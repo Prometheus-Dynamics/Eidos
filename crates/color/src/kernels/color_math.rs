@@ -182,9 +182,9 @@ pub fn rgb_to_encoded_lab(rgb: Rgb8) -> Rgb8 {
         b: 200.0 * (fy - fz),
     };
     Rgb8 {
-        r: ((lab.l / 100.0) * 255.0).round().clamp(0.0, 255.0) as u8,
-        g: (lab.a + 128.0).round().clamp(0.0, 255.0) as u8,
-        b: (lab.b + 128.0).round().clamp(0.0, 255.0) as u8,
+        r: round_unit_to_u8(lab.l / 100.0),
+        g: round_to_u8(lab.a + 128.0),
+        b: round_to_u8(lab.b + 128.0),
     }
 }
 
@@ -496,6 +496,22 @@ fn unit_lookup_index(value: f32) -> usize {
         UNIT_LOOKUP_LEN - 1
     } else {
         (value.mul_add(UNIT_LOOKUP_MAX_INDEX, 0.5)) as usize
+    }
+}
+
+#[inline]
+fn round_unit_to_u8(value: f32) -> u8 {
+    round_to_u8(value * 255.0)
+}
+
+#[inline]
+fn round_to_u8(value: f32) -> u8 {
+    if value <= 0.0 {
+        0
+    } else if value >= 255.0 {
+        255
+    } else {
+        (value + 0.5) as u8
     }
 }
 
