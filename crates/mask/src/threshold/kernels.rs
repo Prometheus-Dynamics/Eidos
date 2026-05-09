@@ -1080,8 +1080,18 @@ fn promote_weak_hysteresis_neighbors(
     x: usize,
     y: usize,
 ) {
-    const WEAK: u8 = 1;
-    const STRONG: u8 = 2;
+    if x > 0 && y > 0 && x + 1 < width && y + 1 < height {
+        let center = y * width + x;
+        promote_hysteresis_neighbor(state, queue, center - width - 1);
+        promote_hysteresis_neighbor(state, queue, center - width);
+        promote_hysteresis_neighbor(state, queue, center - width + 1);
+        promote_hysteresis_neighbor(state, queue, center - 1);
+        promote_hysteresis_neighbor(state, queue, center + 1);
+        promote_hysteresis_neighbor(state, queue, center + width - 1);
+        promote_hysteresis_neighbor(state, queue, center + width);
+        promote_hysteresis_neighbor(state, queue, center + width + 1);
+        return;
+    }
 
     let y_min = y.saturating_sub(1);
     let y_max = y.saturating_add(1).min(height.saturating_sub(1));
@@ -1090,11 +1100,19 @@ fn promote_weak_hysteresis_neighbors(
     for yy in y_min..=y_max {
         for xx in x_min..=x_max {
             let neighbor = yy * width + xx;
-            if state[neighbor] == WEAK {
-                state[neighbor] = STRONG;
-                queue.push(neighbor as u32);
-            }
+            promote_hysteresis_neighbor(state, queue, neighbor);
         }
+    }
+}
+
+#[inline]
+fn promote_hysteresis_neighbor(state: &mut [u8], queue: &mut Vec<u32>, index: usize) {
+    const WEAK: u8 = 1;
+    const STRONG: u8 = 2;
+
+    if state[index] == WEAK {
+        state[index] = STRONG;
+        queue.push(index as u32);
     }
 }
 
