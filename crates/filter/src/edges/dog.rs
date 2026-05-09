@@ -206,47 +206,101 @@ fn ensure_horizontal_row(
     }
     let row = rows.row(y)?;
     let out = &mut ring[slot * width..(slot + 1) * width];
+    match row.kind() {
+        LumaSourceKind::Native | LumaSourceKind::Nv12 => {
+            horizontal_row_u8(row.data(), width, radius, out);
+        }
+        LumaSourceKind::Yuyv => {
+            horizontal_row_yuyv(row.data(), width, radius, out);
+        }
+        LumaSourceKind::PackedColor(channels) => match radius {
+            1 => {
+                for (x, sum) in out.iter_mut().enumerate() {
+                    let x0 = x.saturating_sub(1);
+                    let x1 = x;
+                    let x2 = (x + 1).min(width.saturating_sub(1));
+                    *sum = horizontal_packed_luma(row.data(), channels, x0)
+                        + 2 * horizontal_packed_luma(row.data(), channels, x1)
+                        + horizontal_packed_luma(row.data(), channels, x2);
+                }
+            }
+            2 => {
+                for (x, sum) in out.iter_mut().enumerate() {
+                    let x0 = x.saturating_sub(2);
+                    let x1 = x.saturating_sub(1);
+                    let x2 = x;
+                    let x3 = (x + 1).min(width.saturating_sub(1));
+                    let x4 = (x + 2).min(width.saturating_sub(1));
+                    *sum = horizontal_packed_luma(row.data(), channels, x0)
+                        + 4 * horizontal_packed_luma(row.data(), channels, x1)
+                        + 6 * horizontal_packed_luma(row.data(), channels, x2)
+                        + 4 * horizontal_packed_luma(row.data(), channels, x3)
+                        + horizontal_packed_luma(row.data(), channels, x4);
+                }
+            }
+            _ => {}
+        },
+    }
+    tags[slot] = y;
+    Ok(())
+}
+
+fn horizontal_row_u8(row: &[u8], width: usize, radius: usize, out: &mut [u32]) {
     match radius {
         1 => {
             for (x, sum) in out.iter_mut().enumerate() {
                 let x0 = x.saturating_sub(1);
-                let x1 = x;
                 let x2 = (x + 1).min(width.saturating_sub(1));
-                *sum = horizontal_luma(row, x0)
-                    + 2 * horizontal_luma(row, x1)
-                    + horizontal_luma(row, x2);
+                *sum = u32::from(row[x0]) + 2 * u32::from(row[x]) + u32::from(row[x2]);
             }
         }
         2 => {
             for (x, sum) in out.iter_mut().enumerate() {
                 let x0 = x.saturating_sub(2);
                 let x1 = x.saturating_sub(1);
-                let x2 = x;
                 let x3 = (x + 1).min(width.saturating_sub(1));
                 let x4 = (x + 2).min(width.saturating_sub(1));
-                *sum = horizontal_luma(row, x0)
-                    + 4 * horizontal_luma(row, x1)
-                    + 6 * horizontal_luma(row, x2)
-                    + 4 * horizontal_luma(row, x3)
-                    + horizontal_luma(row, x4);
+                *sum = u32::from(row[x0])
+                    + 4 * u32::from(row[x1])
+                    + 6 * u32::from(row[x])
+                    + 4 * u32::from(row[x3])
+                    + u32::from(row[x4]);
             }
         }
         _ => {}
     }
-    tags[slot] = y;
-    Ok(())
 }
 
-fn horizontal_luma(row: LumaRow<'_>, x: usize) -> u32 {
-    match row.kind() {
-        LumaSourceKind::Native | LumaSourceKind::Nv12 => u32::from(row.data()[x]),
-        LumaSourceKind::Yuyv => u32::from(row.data()[x * 2]),
-        LumaSourceKind::PackedColor(channels) => {
-            let bpp = channels.bytes_per_pixel();
-            let start = x * bpp;
-            u32::from(packed_luma(&row.data()[start..start + bpp], channels))
+fn horizontal_row_yuyv(row: &[u8], width: usize, radius: usize, out: &mut [u32]) {
+    match radius {
+        1 => {
+            for (x, sum) in out.iter_mut().enumerate() {
+                let x0 = x.saturating_sub(1);
+                let x2 = (x + 1).min(width.saturating_sub(1));
+                *sum = u32::from(row[x0 * 2]) + 2 * u32::from(row[x * 2]) + u32::from(row[x2 * 2]);
+            }
         }
+        2 => {
+            for (x, sum) in out.iter_mut().enumerate() {
+                let x0 = x.saturating_sub(2);
+                let x1 = x.saturating_sub(1);
+                let x3 = (x + 1).min(width.saturating_sub(1));
+                let x4 = (x + 2).min(width.saturating_sub(1));
+                *sum = u32::from(row[x0 * 2])
+                    + 4 * u32::from(row[x1 * 2])
+                    + 6 * u32::from(row[x * 2])
+                    + 4 * u32::from(row[x3 * 2])
+                    + u32::from(row[x4 * 2]);
+            }
+        }
+        _ => {}
     }
+}
+
+fn horizontal_packed_luma(row: &[u8], channels: eidos_frame::PackedChannels, x: usize) -> u32 {
+    let bpp = channels.bytes_per_pixel();
+    let start = x * bpp;
+    u32::from(packed_luma(&row[start..start + bpp], channels))
 }
 
 fn materialize_luma(
