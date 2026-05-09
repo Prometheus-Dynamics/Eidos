@@ -2045,6 +2045,7 @@ fn run_mask_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
+            scratch_high_water_bytes = op.scratch_diagnostics().peak_capacity_bytes;
         }
         "filter_majority" => {
             let mut op = MajorityFilter::new(NeighborhoodConfig {

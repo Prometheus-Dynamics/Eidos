@@ -704,7 +704,7 @@ pub(super) fn distance_transform_l2(
     let mut row_output = vec![INF; width.max(height)];
     let mut envelope = vec![0usize; width.max(height)];
     let mut intersections = vec![0.0f64; width.max(height).saturating_add(1)];
-    let mut horizontal = vec![INF; pixels];
+    let horizontal = scratch.named_u32s("distance-transform-l2", pixels);
 
     for y in 0..height {
         let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
@@ -738,7 +738,6 @@ pub(super) fn distance_transform_l2(
         return Ok(());
     }
 
-    let distances = scratch.named_u32s("distance-transform-l2", pixels);
     for x in 0..width {
         for y in 0..height {
             row_input[y] = horizontal[y * width + x];
@@ -750,10 +749,10 @@ pub(super) fn distance_transform_l2(
             &mut intersections[..height.saturating_add(1)],
         );
         for y in 0..height {
-            distances[y * width + x] = (row_output[y] as f32).sqrt().round().min(255.0) as u32;
+            horizontal[y * width + x] = (row_output[y] as f32).sqrt().round().min(255.0) as u32;
         }
     }
-    write_distance_buffer(dst, width, distances)
+    write_distance_buffer(dst, width, horizontal)
 }
 
 pub(super) fn l2_distance_threshold_seeds(
@@ -779,7 +778,7 @@ pub(super) fn l2_distance_threshold_seeds(
     let mut row_output = vec![INF; width.max(height)];
     let mut envelope = vec![0usize; width.max(height)];
     let mut intersections = vec![0.0f64; width.max(height).saturating_add(1)];
-    let mut horizontal = vec![INF; pixels];
+    let horizontal = scratch.named_u32s("watershed-l2-horizontal", pixels);
 
     for y in 0..height {
         let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
@@ -815,7 +814,6 @@ pub(super) fn l2_distance_threshold_seeds(
         .saturating_mul(min_distance)
         .saturating_sub(min_distance)
         .saturating_add(1);
-    let seeds = scratch.named_bytes("watershed-l2-seeds", pixels);
     for x in 0..width {
         for y in 0..height {
             row_input[y] = horizontal[y * width + x];
@@ -827,7 +825,7 @@ pub(super) fn l2_distance_threshold_seeds(
             &mut intersections[..height.saturating_add(1)],
         );
         for y in 0..height {
-            seeds[y * width + x] = if row_output[y] >= squared_cutoff {
+            horizontal[y * width + x] = if row_output[y] >= squared_cutoff {
                 255
             } else {
                 0
@@ -835,11 +833,7 @@ pub(super) fn l2_distance_threshold_seeds(
         }
     }
 
-    let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
-    dst_rows.for_each_row_mut(|y, mut row| {
-        row.data()[..width].copy_from_slice(&seeds[y * width..(y + 1) * width]);
-    });
-    Ok(())
+    write_distance_buffer(dst, width, horizontal)
 }
 
 fn squared_distance_transform_1d(

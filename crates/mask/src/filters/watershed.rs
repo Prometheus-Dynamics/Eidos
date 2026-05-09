@@ -17,6 +17,10 @@ impl WatershedPrep {
         self.config.algorithm
     }
 
+    pub fn scratch_diagnostics(&self) -> ScratchDiagnostics {
+        self.distance.scratch_diagnostics()
+    }
+
     pub fn apply(&mut self, args: DistanceTransformArgs<'_>) -> EidosResult<()> {
         match self.config.algorithm {
             crate::WatershedPrepAlgorithm::ExactL2FelzenszwalbHuttenlocherThreshold => {
