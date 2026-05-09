@@ -51,7 +51,6 @@ impl DifferenceOfGaussians {
         if self.config.border == BorderMode::Clamp
             && self.config.small_radius == 1
             && self.config.large_radius == 2
-            && !matches!(rows.kind(), LumaSourceKind::PackedColor(_))
         {
             let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
             return dog_1_2_clamp_ring(
@@ -213,33 +212,9 @@ fn ensure_horizontal_row(
         LumaSourceKind::Yuyv => {
             horizontal_row_yuyv(row.data(), width, radius, out);
         }
-        LumaSourceKind::PackedColor(channels) => match radius {
-            1 => {
-                for (x, sum) in out.iter_mut().enumerate() {
-                    let x0 = x.saturating_sub(1);
-                    let x1 = x;
-                    let x2 = (x + 1).min(width.saturating_sub(1));
-                    *sum = horizontal_packed_luma(row.data(), channels, x0)
-                        + 2 * horizontal_packed_luma(row.data(), channels, x1)
-                        + horizontal_packed_luma(row.data(), channels, x2);
-                }
-            }
-            2 => {
-                for (x, sum) in out.iter_mut().enumerate() {
-                    let x0 = x.saturating_sub(2);
-                    let x1 = x.saturating_sub(1);
-                    let x2 = x;
-                    let x3 = (x + 1).min(width.saturating_sub(1));
-                    let x4 = (x + 2).min(width.saturating_sub(1));
-                    *sum = horizontal_packed_luma(row.data(), channels, x0)
-                        + 4 * horizontal_packed_luma(row.data(), channels, x1)
-                        + 6 * horizontal_packed_luma(row.data(), channels, x2)
-                        + 4 * horizontal_packed_luma(row.data(), channels, x3)
-                        + horizontal_packed_luma(row.data(), channels, x4);
-                }
-            }
-            _ => {}
-        },
+        LumaSourceKind::PackedColor(channels) => {
+            horizontal_row_packed(row.data(), channels, width, radius, out);
+        }
     }
     tags[slot] = y;
     Ok(())
@@ -297,10 +272,57 @@ fn horizontal_row_yuyv(row: &[u8], width: usize, radius: usize, out: &mut [u32])
     }
 }
 
-fn horizontal_packed_luma(row: &[u8], channels: eidos_frame::PackedChannels, x: usize) -> u32 {
+fn horizontal_row_packed(
+    row: &[u8],
+    channels: eidos_frame::PackedChannels,
+    width: usize,
+    radius: usize,
+    out: &mut [u32],
+) {
     let bpp = channels.bytes_per_pixel();
+    let offsets = packed_rgb_offsets(channels);
+    match radius {
+        1 => {
+            for (x, sum) in out.iter_mut().enumerate() {
+                let x0 = x.saturating_sub(1);
+                let x2 = (x + 1).min(width.saturating_sub(1));
+                *sum = packed_luma_at(row, bpp, offsets, x0)
+                    + 2 * packed_luma_at(row, bpp, offsets, x)
+                    + packed_luma_at(row, bpp, offsets, x2);
+            }
+        }
+        2 => {
+            for (x, sum) in out.iter_mut().enumerate() {
+                let x0 = x.saturating_sub(2);
+                let x1 = x.saturating_sub(1);
+                let x3 = (x + 1).min(width.saturating_sub(1));
+                let x4 = (x + 2).min(width.saturating_sub(1));
+                *sum = packed_luma_at(row, bpp, offsets, x0)
+                    + 4 * packed_luma_at(row, bpp, offsets, x1)
+                    + 6 * packed_luma_at(row, bpp, offsets, x)
+                    + 4 * packed_luma_at(row, bpp, offsets, x3)
+                    + packed_luma_at(row, bpp, offsets, x4);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[inline]
+fn packed_rgb_offsets(channels: eidos_frame::PackedChannels) -> (usize, usize, usize) {
+    match channels {
+        eidos_frame::PackedChannels::Rgb | eidos_frame::PackedChannels::Rgba => (0, 1, 2),
+        eidos_frame::PackedChannels::Bgr | eidos_frame::PackedChannels::Bgra => (2, 1, 0),
+    }
+}
+
+#[inline]
+fn packed_luma_at(row: &[u8], bpp: usize, offsets: (usize, usize, usize), x: usize) -> u32 {
     let start = x * bpp;
-    u32::from(packed_luma(&row[start..start + bpp], channels))
+    let r = row[start + offsets.0] as u32;
+    let g = row[start + offsets.1] as u32;
+    let b = row[start + offsets.2] as u32;
+    (77 * r + 150 * g + 29 * b) >> 8
 }
 
 fn materialize_luma(
