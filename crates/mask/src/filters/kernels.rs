@@ -712,7 +712,7 @@ pub(super) fn distance_transform_l2(
             &mut starts[..height.saturating_add(1)],
         );
         for y in 0..height {
-            horizontal[y * width + x] = (row_output[y] as f32).sqrt().round().min(255.0) as u32;
+            horizontal[y * width + x] = rounded_l2_distance_u8(row_output[y]) as u32;
         }
     }
     write_distance_buffer(dst, width, horizontal)
@@ -932,6 +932,25 @@ fn div_floor_i64(numerator: i64, denominator: i64) -> i64 {
     } else {
         quotient
     }
+}
+
+fn rounded_l2_distance_u8(squared_distance: u32) -> u8 {
+    const MAX_U8_DISTANCE_SQUARED: u32 = 255 * 255;
+    if squared_distance >= MAX_U8_DISTANCE_SQUARED {
+        return 255;
+    }
+    rounded_l2_distance_table()[squared_distance as usize]
+}
+
+fn rounded_l2_distance_table() -> &'static [u8; 255 * 255] {
+    static TABLE: std::sync::OnceLock<[u8; 255 * 255]> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| {
+        let mut table = [0; 255 * 255];
+        for (squared, distance) in table.iter_mut().enumerate() {
+            *distance = (squared as f32).sqrt().round().min(255.0) as u8;
+        }
+        table
+    })
 }
 
 #[inline]
