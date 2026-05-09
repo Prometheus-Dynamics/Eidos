@@ -88,8 +88,10 @@ impl ContourFinder {
                 reason: "contour queue index exceeds reserved u32 label capacity",
             });
         }
-        self.labels.clear();
-        self.labels.resize(pixels, 0);
+        if self.labels.len() != pixels {
+            self.labels.resize(pixels, 0);
+        }
+        self.labels.fill(0);
         let mut mask_rows = Vec::with_capacity(height);
         for y in 0..height {
             let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
@@ -97,8 +99,10 @@ impl ContourFinder {
             })?;
             mask_rows.push(row.data());
         }
-        self.boundary_marks.clear();
-        self.boundary_marks.resize(pixels, false);
+        if self.boundary_marks.len() != pixels {
+            self.boundary_marks.resize(pixels, false);
+        }
+        self.boundary_marks.fill(false);
         self.label_to_contour.clear();
         self.label_to_contour.push(None);
         self.hierarchy.clear();
