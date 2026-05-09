@@ -995,6 +995,48 @@ fn distance_transform_supports_chessboard_and_l2_metrics_and_label_policy() {
 }
 
 #[test]
+fn distance_transform_l2_rounds_exact_euclidean_distances() {
+    let mut src = FrameFixture::new(FixtureSize {
+        width: 5,
+        height: 5,
+    })
+    .pattern(FixturePattern::Solid(255))
+    .build_mask()
+    .expect("src");
+    src.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            if y == 2 {
+                row.data()[2] = 0;
+            }
+        });
+    let mut dst = FrameFixture::new(FixtureSize {
+        width: 5,
+        height: 5,
+    })
+    .build_mask()
+    .expect("dst");
+
+    DistanceTransform::new()
+        .apply_metric(
+            DistanceMetric::L2,
+            DistanceTransformArgs {
+                src: &src,
+                dst: &mut dst,
+            },
+        )
+        .expect("l2");
+
+    let rows = dst.as_frame().visible_rows(0).expect("rows");
+    assert_eq!(rows.row(0).unwrap().data(), &[3, 2, 2, 2, 3]);
+    assert_eq!(rows.row(1).unwrap().data(), &[2, 1, 1, 1, 2]);
+    assert_eq!(rows.row(2).unwrap().data(), &[2, 1, 0, 1, 2]);
+    assert_eq!(rows.row(3).unwrap().data(), &[2, 1, 1, 1, 2]);
+    assert_eq!(rows.row(4).unwrap().data(), &[3, 2, 2, 2, 3]);
+}
+
+#[test]
 fn cleanup_removes_small_noise_and_small_holes() {
     let mut noise = FrameFixture::new(FixtureSize {
         width: 6,

@@ -666,7 +666,7 @@ pub(super) fn distance_transform_l2(
     let mut row_input = vec![INF; width.max(height)];
     let mut row_output = vec![INF; width.max(height)];
     let mut envelope = vec![0usize; width.max(height)];
-    let mut intersections = vec![0.0f64; width.max(height).saturating_add(1)];
+    let mut starts = vec![0i64; width.max(height).saturating_add(1)];
     let horizontal = scratch.named_u32s("distance-transform-l2", pixels);
 
     for y in 0..height {
@@ -685,7 +685,7 @@ pub(super) fn distance_transform_l2(
             &row_input[..width],
             &mut row_output[..width],
             &mut envelope[..width],
-            &mut intersections[..width.saturating_add(1)],
+            &mut starts[..width.saturating_add(1)],
         );
         horizontal[y * width..(y + 1) * width].copy_from_slice(&row_output[..width]);
     }
@@ -709,7 +709,7 @@ pub(super) fn distance_transform_l2(
             &row_input[..height],
             &mut row_output[..height],
             &mut envelope[..height],
-            &mut intersections[..height.saturating_add(1)],
+            &mut starts[..height.saturating_add(1)],
         );
         for y in 0..height {
             horizontal[y * width + x] = (row_output[y] as f32).sqrt().round().min(255.0) as u32;
@@ -811,7 +811,7 @@ pub(super) fn l2_distance_threshold_seeds(
     let mut row_input = vec![INF; width.max(height)];
     let mut row_output = vec![INF; width.max(height)];
     let mut envelope = vec![0usize; width.max(height)];
-    let mut intersections = vec![0.0f64; width.max(height).saturating_add(1)];
+    let mut starts = vec![0i64; width.max(height).saturating_add(1)];
     let horizontal = scratch.named_u32s("watershed-l2-horizontal", pixels);
 
     for y in 0..height {
@@ -830,7 +830,7 @@ pub(super) fn l2_distance_threshold_seeds(
             &row_input[..width],
             &mut row_output[..width],
             &mut envelope[..width],
-            &mut intersections[..width.saturating_add(1)],
+            &mut starts[..width.saturating_add(1)],
         );
         horizontal[y * width..(y + 1) * width].copy_from_slice(&row_output[..width]);
     }
@@ -856,7 +856,7 @@ pub(super) fn l2_distance_threshold_seeds(
             &row_input[..height],
             &mut row_output[..height],
             &mut envelope[..height],
-            &mut intersections[..height.saturating_add(1)],
+            &mut starts[..height.saturating_add(1)],
         );
         for y in 0..height {
             horizontal[y * width + x] = if row_output[y] >= squared_cutoff {
@@ -874,41 +874,38 @@ fn squared_distance_transform_1d(
     input: &[u32],
     output: &mut [u32],
     envelope: &mut [usize],
-    intersections: &mut [f64],
+    starts: &mut [i64],
 ) {
     if input.is_empty() {
         return;
     }
     let mut k = 0usize;
     envelope[0] = 0;
-    intersections[0] = f64::NEG_INFINITY;
-    intersections[1] = f64::INFINITY;
+    starts[0] = i64::MIN;
+    starts[1] = i64::MAX;
 
     for q in 1..input.len() {
-        let mut s = distance_intersection(input, q, envelope[k]);
-        while s <= intersections[k] {
-            if k == 0 {
-                break;
-            }
+        let mut s = distance_start(input, q, envelope[k]);
+        while k > 0 && s <= starts[k] {
             k -= 1;
-            s = distance_intersection(input, q, envelope[k]);
+            s = distance_start(input, q, envelope[k]);
         }
-        if s <= intersections[k] {
+        if s <= starts[k] {
             envelope[0] = q;
-            intersections[0] = f64::NEG_INFINITY;
-            intersections[1] = f64::INFINITY;
+            starts[0] = i64::MIN;
+            starts[1] = i64::MAX;
             k = 0;
         } else {
             k += 1;
             envelope[k] = q;
-            intersections[k] = s;
-            intersections[k + 1] = f64::INFINITY;
+            starts[k] = s;
+            starts[k + 1] = i64::MAX;
         }
     }
 
     k = 0;
     for (q, dst) in output.iter_mut().enumerate().take(input.len()) {
-        while intersections[k + 1] < q as f64 {
+        while starts[k + 1] <= q as i64 {
             k += 1;
         }
         let source = envelope[k];
@@ -917,12 +914,24 @@ fn squared_distance_transform_1d(
     }
 }
 
-fn distance_intersection(input: &[u32], q: usize, source: usize) -> f64 {
-    let q = q as f64;
-    let source = source as f64;
-    let q_value = input[q as usize] as f64 + q * q;
-    let source_value = input[source as usize] as f64 + source * source;
-    (q_value - source_value) / (2.0 * q - 2.0 * source)
+fn distance_start(input: &[u32], q: usize, source: usize) -> i64 {
+    let q_i = q as i64;
+    let source_i = source as i64;
+    let q_value = input[q] as i64 + q_i * q_i;
+    let source_value = input[source] as i64 + source_i * source_i;
+    let numerator = q_value - source_value;
+    let denominator = 2 * (q_i - source_i);
+    div_floor_i64(numerator, denominator) + 1
+}
+
+fn div_floor_i64(numerator: i64, denominator: i64) -> i64 {
+    let quotient = numerator / denominator;
+    let remainder = numerator % denominator;
+    if remainder != 0 && ((remainder < 0) != (denominator < 0)) {
+        quotient - 1
+    } else {
+        quotient
+    }
 }
 
 #[inline]
