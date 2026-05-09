@@ -2215,7 +2215,7 @@ fn run_filter_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
-            scratch_high_water_bytes = op.scratch_capacity_pixels() * std::mem::size_of::<u32>();
+            scratch_high_water_bytes = op.scratch_capacity_bytes();
         }
         "blur_median" => {
             let mut op = MedianBlur::new(BlurConfig {

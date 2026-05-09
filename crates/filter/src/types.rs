@@ -349,6 +349,7 @@ pub struct GaussianBlur {
     pub(crate) config: BlurConfig,
     pub(crate) vertical_sums: Vec<u32>,
     pub(crate) horizontal_sums: Vec<u32>,
+    pub(crate) horizontal_tags: Vec<usize>,
     pub(crate) kernel: Vec<u32>,
 }
 

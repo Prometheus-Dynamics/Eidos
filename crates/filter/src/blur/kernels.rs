@@ -489,14 +489,17 @@ pub(super) fn gaussian_blur_rows(
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     vertical_sums: &mut Vec<u32>,
     horizontal_sums: &mut Vec<u32>,
+    horizontal_tags: &mut Vec<usize>,
     kernel: &mut Vec<u32>,
 ) -> EidosResult<()> {
     if config.radius == 1 && config.border == BorderMode::Clamp {
         vertical_sums.resize(src.width(), 0);
-        horizontal_sums.resize(src.width().saturating_mul(src.len()), 0);
+        horizontal_sums.resize(src.width().saturating_mul(3), 0);
+        horizontal_tags.clear();
+        horizontal_tags.resize(3, usize::MAX);
         kernel.clear();
         kernel.extend_from_slice(&[1, 2, 1]);
-        return gaussian_blur_rows_3x3_separable_clamp(src, dst, horizontal_sums);
+        return gaussian_blur_rows_3x3_separable_clamp(src, dst, horizontal_sums, horizontal_tags);
     }
     let radius = config.radius as i32;
     let width = src.width();
@@ -574,21 +577,11 @@ fn gaussian_blur_rows_3x3_separable_clamp(
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     horizontal_sums: &mut [u32],
+    horizontal_tags: &mut [usize],
 ) -> EidosResult<()> {
     let width = src.width();
     let height = src.len();
-    for y in 0..height {
-        let row = src.row(y)?;
-        let out = &mut horizontal_sums[y * width..(y + 1) * width];
-        for (x, sum) in out.iter_mut().enumerate() {
-            let x0 = x.saturating_sub(1);
-            let x1 = x;
-            let x2 = (x + 1).min(width.saturating_sub(1));
-            *sum = horizontal_3tap(row, x0, x1, x2);
-        }
-    }
-
-    let result = Ok(());
+    let mut result = Ok(());
     dst.for_each_row_mut(|y, mut dst_row| {
         if result.is_err() {
             return;
@@ -596,15 +589,56 @@ fn gaussian_blur_rows_3x3_separable_clamp(
         let y0 = y.saturating_sub(1);
         let y1 = y;
         let y2 = (y + 1).min(height.saturating_sub(1));
-        let row0 = &horizontal_sums[y0 * width..(y0 + 1) * width];
-        let row1 = &horizontal_sums[y1 * width..(y1 + 1) * width];
-        let row2 = &horizontal_sums[y2 * width..(y2 + 1) * width];
+        for yy in [y0, y1, y2] {
+            if let Err(err) =
+                ensure_gaussian_3tap_row(src, width, yy, horizontal_sums, horizontal_tags)
+            {
+                result = Err(err);
+                return;
+            }
+        }
+        let row0 = gaussian_3tap_ring_row(horizontal_sums, width, y0, horizontal_tags.len());
+        let row1 = gaussian_3tap_ring_row(horizontal_sums, width, y1, horizontal_tags.len());
+        let row2 = gaussian_3tap_ring_row(horizontal_sums, width, y2, horizontal_tags.len());
         for (x, dst) in dst_row.data().iter_mut().enumerate().take(width) {
             let sum = row0[x] + 2 * row1[x] + row2[x];
             *dst = ((sum + 8) / 16) as u8;
         }
     });
     result
+}
+
+fn ensure_gaussian_3tap_row(
+    src: LumaRows<'_>,
+    width: usize,
+    y: usize,
+    horizontal_sums: &mut [u32],
+    horizontal_tags: &mut [usize],
+) -> EidosResult<()> {
+    let slot = y % horizontal_tags.len();
+    if horizontal_tags[slot] == y {
+        return Ok(());
+    }
+    let row = src.row(y)?;
+    let out = &mut horizontal_sums[slot * width..(slot + 1) * width];
+    for (x, sum) in out.iter_mut().enumerate() {
+        let x0 = x.saturating_sub(1);
+        let x1 = x;
+        let x2 = (x + 1).min(width.saturating_sub(1));
+        *sum = horizontal_3tap(row, x0, x1, x2);
+    }
+    horizontal_tags[slot] = y;
+    Ok(())
+}
+
+fn gaussian_3tap_ring_row(
+    horizontal_sums: &[u32],
+    width: usize,
+    y: usize,
+    ring_rows: usize,
+) -> &[u32] {
+    let slot = y % ring_rows;
+    &horizontal_sums[slot * width..(slot + 1) * width]
 }
 
 fn horizontal_3tap(row: eidos_frame::LumaRow<'_>, x0: usize, x1: usize, x2: usize) -> u32 {
@@ -622,13 +656,14 @@ fn horizontal_3tap(row: eidos_frame::LumaRow<'_>, x0: usize, x1: usize, x2: usiz
         }
         LumaSourceKind::PackedColor(channels) => {
             let bpp = channels.bytes_per_pixel();
+            let offsets = packed_rgb_offsets(channels);
             let data = row.data();
             let x0 = x0 * bpp;
             let x1 = x1 * bpp;
             let x2 = x2 * bpp;
-            u32::from(packed_luma(&data[x0..x0 + bpp], channels))
-                + 2 * u32::from(packed_luma(&data[x1..x1 + bpp], channels))
-                + u32::from(packed_luma(&data[x2..x2 + bpp], channels))
+            u32::from(packed_luma_fast(&data[x0..x0 + bpp], offsets))
+                + 2 * u32::from(packed_luma_fast(&data[x1..x1 + bpp], offsets))
+                + u32::from(packed_luma_fast(&data[x2..x2 + bpp], offsets))
         }
     }
 }
@@ -913,6 +948,7 @@ fn luma_3x3(
         }
         LumaSourceKind::PackedColor(channels) => {
             let bpp = channels.bytes_per_pixel();
+            let offsets = packed_rgb_offsets(channels);
             let a = row0.data();
             let b = row1.data();
             let c = row2.data();
@@ -920,18 +956,34 @@ fn luma_3x3(
             let x1 = x1 * bpp;
             let x2 = x2 * bpp;
             Ok([
-                packed_luma(&a[x0..x0 + bpp], channels),
-                packed_luma(&a[x1..x1 + bpp], channels),
-                packed_luma(&a[x2..x2 + bpp], channels),
-                packed_luma(&b[x0..x0 + bpp], channels),
-                packed_luma(&b[x1..x1 + bpp], channels),
-                packed_luma(&b[x2..x2 + bpp], channels),
-                packed_luma(&c[x0..x0 + bpp], channels),
-                packed_luma(&c[x1..x1 + bpp], channels),
-                packed_luma(&c[x2..x2 + bpp], channels),
+                packed_luma_fast(&a[x0..x0 + bpp], offsets),
+                packed_luma_fast(&a[x1..x1 + bpp], offsets),
+                packed_luma_fast(&a[x2..x2 + bpp], offsets),
+                packed_luma_fast(&b[x0..x0 + bpp], offsets),
+                packed_luma_fast(&b[x1..x1 + bpp], offsets),
+                packed_luma_fast(&b[x2..x2 + bpp], offsets),
+                packed_luma_fast(&c[x0..x0 + bpp], offsets),
+                packed_luma_fast(&c[x1..x1 + bpp], offsets),
+                packed_luma_fast(&c[x2..x2 + bpp], offsets),
             ])
         }
     }
+}
+
+#[inline]
+fn packed_rgb_offsets(channels: eidos_frame::PackedChannels) -> (usize, usize, usize) {
+    match channels {
+        eidos_frame::PackedChannels::Rgb | eidos_frame::PackedChannels::Rgba => (0, 1, 2),
+        eidos_frame::PackedChannels::Bgr | eidos_frame::PackedChannels::Bgra => (2, 1, 0),
+    }
+}
+
+#[inline]
+fn packed_luma_fast(pixel: &[u8], offsets: (usize, usize, usize)) -> u8 {
+    let r = pixel[offsets.0] as u16;
+    let g = pixel[offsets.1] as u16;
+    let b = pixel[offsets.2] as u16;
+    ((77u16 * r + 150u16 * g + 29u16 * b) >> 8) as u8
 }
 
 fn local_filter_value_3x3(mode: LocalFilterMode, window: [u8; 9]) -> u8 {
