@@ -990,16 +990,14 @@ pub(super) fn hysteresis_threshold_rows(
 
     for y in 0..height {
         let row = src.row(y)?;
-        for x in 0..width {
-            let value = row.value(x)?;
-            let index = y * width + x;
-            if value >= high {
-                state[index] = STRONG;
-                queue.push(index as u32);
-            } else if value >= low {
-                state[index] = WEAK;
-            }
-        }
+        classify_hysteresis_row(
+            row,
+            low,
+            high,
+            &mut state[y * width..(y + 1) * width],
+            queue,
+            y * width,
+        )?;
     }
 
     let mut head = 0usize;
@@ -1031,6 +1029,74 @@ pub(super) fn hysteresis_threshold_rows(
         }
     });
     Ok(())
+}
+
+fn classify_hysteresis_row(
+    row: eidos_frame::LumaRow<'_>,
+    low: u8,
+    high: u8,
+    state: &mut [u8],
+    queue: &mut Vec<u32>,
+    row_offset: usize,
+) -> EidosResult<()> {
+    match row.kind() {
+        LumaSourceKind::Native | LumaSourceKind::Nv12 => {
+            classify_hysteresis_values(
+                row.data()[..state.len()].iter().copied(),
+                low,
+                high,
+                state,
+                queue,
+                row_offset,
+            );
+        }
+        LumaSourceKind::Yuyv => {
+            classify_hysteresis_values(
+                row.data().chunks_exact(2).map(|pixel| pixel[0]),
+                low,
+                high,
+                state,
+                queue,
+                row_offset,
+            );
+        }
+        LumaSourceKind::PackedColor(channels) => {
+            let bpp = channels.bytes_per_pixel();
+            let offsets = packed_rgb_offsets(channels);
+            classify_hysteresis_values(
+                row.data()
+                    .chunks_exact(bpp)
+                    .map(|pixel| packed_luma_fast(pixel, offsets)),
+                low,
+                high,
+                state,
+                queue,
+                row_offset,
+            );
+        }
+    }
+    Ok(())
+}
+
+fn classify_hysteresis_values(
+    values: impl Iterator<Item = u8>,
+    low: u8,
+    high: u8,
+    state: &mut [u8],
+    queue: &mut Vec<u32>,
+    row_offset: usize,
+) {
+    const WEAK: u8 = 1;
+    const STRONG: u8 = 2;
+
+    for (x, value) in values.take(state.len()).enumerate() {
+        if value >= high {
+            state[x] = STRONG;
+            queue.push((row_offset + x) as u32);
+        } else if value >= low {
+            state[x] = WEAK;
+        }
+    }
 }
 
 fn gaussian_integer_kernel(radius: usize) -> Vec<u32> {
