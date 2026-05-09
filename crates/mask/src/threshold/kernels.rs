@@ -601,38 +601,26 @@ fn adaptive_gaussian_radius3_packed_threshold_rows(
             };
         let src_row = &luma_row_ring[src_row_slot * width..(src_row_slot + 1) * width];
         let dst_data = dst_row.data();
-        for (x, dst) in dst_data.iter_mut().enumerate().take(width) {
-            let (window_sum, horizontal_weight) = if x >= 3 && x + 3 < width {
-                (
-                    column_sums[x - 3] * K0
-                        + column_sums[x - 2] * K1
-                        + column_sums[x - 1] * K2
-                        + column_sums[x] * K3
-                        + column_sums[x + 1] * K2
-                        + column_sums[x + 2] * K1
-                        + column_sums[x + 3] * K0,
-                    FULL_WEIGHT,
-                )
-            } else {
-                let x_min = x.saturating_sub(3);
-                let x_max = x.saturating_add(3).min(width.saturating_sub(1));
-                let mut sum = 0u32;
-                let mut weight_sum = 0u32;
-                for xx in x_min..=x_max {
-                    let weight = radius3_weight(xx + 3 - x);
-                    weight_sum += weight;
-                    sum += column_sums[xx] * weight;
-                }
-                (sum, weight_sum)
-            };
+        let left_end = width.min(3);
+        for x in 0..left_end {
+            let (window_sum, horizontal_weight) =
+                radius3_horizontal_edge_window(column_sums, width, x);
             let count = (horizontal_weight * vertical_weight).max(1);
-            let mean = ((window_sum + count / 2) / count) as i16;
-            let value = src_row[x] as i16;
-            *dst = if value >= mean.saturating_sub(config.offset) {
-                255
-            } else {
-                0
-            };
+            dst_data[x] = radius3_threshold_value(src_row[x], window_sum, count, config.offset);
+        }
+        if width > 6 {
+            let count = (FULL_WEIGHT * vertical_weight).max(1);
+            for x in 3..width - 3 {
+                let window_sum = radius3_horizontal_full_window(column_sums, x);
+                dst_data[x] = radius3_threshold_value(src_row[x], window_sum, count, config.offset);
+            }
+        }
+        let right_start = if width > 6 { width - 3 } else { left_end };
+        for x in right_start..width {
+            let (window_sum, horizontal_weight) =
+                radius3_horizontal_edge_window(column_sums, width, x);
+            let count = (horizontal_weight * vertical_weight).max(1);
+            dst_data[x] = radius3_threshold_value(src_row[x], window_sum, count, config.offset);
         }
     });
     result
@@ -729,6 +717,40 @@ fn adaptive_gaussian_radius3_threshold_rows(
         }
     });
     result
+}
+
+#[inline]
+fn radius3_horizontal_full_window(column_sums: &[u32], x: usize) -> u32 {
+    column_sums[x - 3]
+        + column_sums[x - 2] * 6
+        + column_sums[x - 1] * 15
+        + column_sums[x] * 20
+        + column_sums[x + 1] * 15
+        + column_sums[x + 2] * 6
+        + column_sums[x + 3]
+}
+
+fn radius3_horizontal_edge_window(column_sums: &[u32], width: usize, x: usize) -> (u32, u32) {
+    let x_min = x.saturating_sub(3);
+    let x_max = x.saturating_add(3).min(width.saturating_sub(1));
+    let mut sum = 0u32;
+    let mut weight_sum = 0u32;
+    for xx in x_min..=x_max {
+        let weight = radius3_weight(xx + 3 - x);
+        weight_sum += weight;
+        sum += column_sums[xx] * weight;
+    }
+    (sum, weight_sum)
+}
+
+#[inline]
+fn radius3_threshold_value(value: u8, window_sum: u32, count: u32, offset: i16) -> u8 {
+    let mean = ((window_sum + count / 2) / count) as i16;
+    if value as i16 >= mean.saturating_sub(offset) {
+        255
+    } else {
+        0
+    }
 }
 
 fn ensure_packed_luma_ring_row(
