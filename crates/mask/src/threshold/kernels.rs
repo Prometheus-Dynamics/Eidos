@@ -977,11 +977,16 @@ pub(super) fn hysteresis_threshold_rows(
 
     let height = src.len();
     let width = src.width();
+    let pixels = width.saturating_mul(height);
+    if pixels > u32::MAX as usize {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "hysteresis queue exceeds u32 pixel index capacity",
+        });
+    }
     let low = config.low.min(config.high);
     let high = config.low.max(config.high);
-    let state = scratch.named_bytes("hysteresis-state", width.saturating_mul(height));
+    let (state, queue) = scratch.named_bytes_and_u32_stack_buffer("hysteresis-state", pixels);
     state.fill(0);
-    let mut queue = Vec::new();
 
     for y in 0..height {
         let row = src.row(y)?;
@@ -990,7 +995,7 @@ pub(super) fn hysteresis_threshold_rows(
             let index = y * width + x;
             if value >= high {
                 state[index] = STRONG;
-                queue.push(index);
+                queue.push(index as u32);
             } else if value >= low {
                 state[index] = WEAK;
             }
@@ -999,7 +1004,7 @@ pub(super) fn hysteresis_threshold_rows(
 
     let mut head = 0usize;
     while head < queue.len() {
-        let index = queue[head];
+        let index = queue[head] as usize;
         head += 1;
         let x = index % width;
         let y = index / width;
@@ -1012,7 +1017,7 @@ pub(super) fn hysteresis_threshold_rows(
                 let neighbor = yy * width + xx;
                 if state[neighbor] == WEAK {
                     state[neighbor] = STRONG;
-                    queue.push(neighbor);
+                    queue.push(neighbor as u32);
                 }
             }
         }

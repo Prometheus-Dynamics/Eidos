@@ -86,8 +86,9 @@ pub(super) fn fill_mask_holes(mask: &mut MaskFrame, scratch: &mut Scratch) -> Ei
     let rows = mask.as_frame().visible_rows(0)?;
     let width = rows.row_bytes();
     let height = rows.len();
-    let (visited, queue) =
-        scratch.named_bytes_and_stack_buffer("hole-fill-visited", width.saturating_mul(height));
+    let pixels = width.saturating_mul(height);
+    validate_u32_queue_capacity(pixels, "hole fill queue exceeds u32 pixel index capacity")?;
+    let (visited, queue) = scratch.named_bytes_and_u32_stack_buffer("hole-fill-visited", pixels);
     visited.fill(0);
 
     for y in 0..height {
@@ -105,7 +106,7 @@ pub(super) fn fill_mask_holes(mask: &mut MaskFrame, scratch: &mut Scratch) -> Ei
 
     let mut head = 0usize;
     while head < queue.len() {
-        let index = queue[head];
+        let index = queue[head] as usize;
         head += 1;
         let x = index % width;
         let y = index / width;
@@ -275,14 +276,16 @@ pub(super) fn seeded_flood_fill(
         return Ok(0);
     }
 
-    let (visited, queue) = scratch
-        .named_bytes_and_stack_buffer("seeded-flood-fill-visited", width.saturating_mul(height));
+    let pixels = width.saturating_mul(height);
+    validate_u32_queue_capacity(pixels, "flood fill queue exceeds u32 pixel index capacity")?;
+    let (visited, queue) =
+        scratch.named_bytes_and_u32_stack_buffer("seeded-flood-fill-visited", pixels);
     visited.fill(0);
     enqueue_matching_mask(rows, width, visited, queue, seed_x, seed_y, target_on)?;
 
     let mut head = 0usize;
     while head < queue.len() {
-        let index = queue[head];
+        let index = queue[head] as usize;
         head += 1;
         let x = index % width;
         let y = index / width;
@@ -342,10 +345,10 @@ pub(super) fn seeded_flood_fill_output(
         })?
         .data()[seed_x]
         != 0;
-    let (visited, queue) = scratch.named_bytes_and_stack_buffer(
-        "seeded-flood-fill-output-visited",
-        width.saturating_mul(height),
-    );
+    let pixels = width.saturating_mul(height);
+    validate_u32_queue_capacity(pixels, "flood fill queue exceeds u32 pixel index capacity")?;
+    let (visited, queue) =
+        scratch.named_bytes_and_u32_stack_buffer("seeded-flood-fill-output-visited", pixels);
     visited.fill(0);
     enqueue_matching_mask(rows, width, visited, queue, seed_x, seed_y, target_on)?;
     flood_mask_region(rows, width, height, visited, queue, target_on)?;
@@ -377,8 +380,13 @@ pub(super) fn tolerance_luma_flood_fill(
         });
     }
     let seed_value = rows.row(seed_y)?.value(seed_x)?;
-    let (visited, queue) = scratch
-        .named_bytes_and_stack_buffer("luma-flood-fill-visited", width.saturating_mul(height));
+    let pixels = width.saturating_mul(height);
+    validate_u32_queue_capacity(
+        pixels,
+        "luma flood fill queue exceeds u32 pixel index capacity",
+    )?;
+    let (visited, queue) =
+        scratch.named_bytes_and_u32_stack_buffer("luma-flood-fill-visited", pixels);
     visited.fill(0);
     enqueue_matching_luma(
         rows,
@@ -392,7 +400,7 @@ pub(super) fn tolerance_luma_flood_fill(
     )?;
     let mut head = 0usize;
     while head < queue.len() {
-        let index = queue[head];
+        let index = queue[head] as usize;
         head += 1;
         let x = index % width;
         let y = index / width;
@@ -454,12 +462,12 @@ pub(super) fn flood_mask_region(
     width: usize,
     height: usize,
     visited: &mut [u8],
-    queue: &mut Vec<usize>,
+    queue: &mut Vec<u32>,
     target_on: bool,
 ) -> EidosResult<()> {
     let mut head = 0usize;
     while head < queue.len() {
-        let index = queue[head];
+        let index = queue[head] as usize;
         head += 1;
         let x = index % width;
         let y = index / width;
@@ -1095,7 +1103,7 @@ pub(super) fn enqueue_background(
     rows: eidos_core::VisibleRows<'_>,
     width: usize,
     visited: &mut [u8],
-    queue: &mut Vec<usize>,
+    queue: &mut Vec<u32>,
     x: usize,
     y: usize,
 ) -> EidosResult<()> {
@@ -1108,7 +1116,14 @@ pub(super) fn enqueue_background(
     })?;
     if row.data()[x] == 0 {
         visited[index] = 1;
-        queue.push(index);
+        queue.push(index as u32);
+    }
+    Ok(())
+}
+
+fn validate_u32_queue_capacity(pixels: usize, reason: &'static str) -> EidosResult<()> {
+    if pixels > u32::MAX as usize {
+        return Err(EidosError::InvalidFrameDescriptor { reason });
     }
     Ok(())
 }
@@ -1117,7 +1132,7 @@ pub(super) fn enqueue_matching_mask(
     rows: eidos_core::VisibleRows<'_>,
     width: usize,
     visited: &mut [u8],
-    queue: &mut Vec<usize>,
+    queue: &mut Vec<u32>,
     x: usize,
     y: usize,
     target_on: bool,
@@ -1131,7 +1146,7 @@ pub(super) fn enqueue_matching_mask(
     })?;
     if (row.data()[x] != 0) == target_on {
         visited[index] = 1;
-        queue.push(index);
+        queue.push(index as u32);
     }
     Ok(())
 }
@@ -1140,7 +1155,7 @@ pub(super) fn enqueue_matching_luma(
     rows: eidos_frame::LumaRows<'_>,
     width: usize,
     visited: &mut [u8],
-    queue: &mut Vec<usize>,
+    queue: &mut Vec<u32>,
     x: usize,
     y: usize,
     seed_value: u8,
@@ -1153,7 +1168,7 @@ pub(super) fn enqueue_matching_luma(
     let row = rows.row(y)?;
     if row.value(x)?.abs_diff(seed_value) <= tolerance {
         visited[index] = 1;
-        queue.push(index);
+        queue.push(index as u32);
     }
     Ok(())
 }
