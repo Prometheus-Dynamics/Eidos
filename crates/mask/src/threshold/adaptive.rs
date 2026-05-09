@@ -51,6 +51,7 @@ impl AdaptiveGaussianThreshold {
             config,
             scratch: Scratch::new(),
             column_sums: Vec::new(),
+            radius3_column_sums: Vec::new(),
             luma_row_ring: Vec::new(),
             luma_row_tags: Vec::new(),
         }
@@ -66,12 +67,17 @@ impl AdaptiveGaussianThreshold {
             .column_sums
             .capacity()
             .saturating_mul(std::mem::size_of::<u64>());
+        let radius3_column_bytes = self
+            .radius3_column_sums
+            .capacity()
+            .saturating_mul(std::mem::size_of::<u32>());
         let ring_bytes = self.luma_row_ring.capacity();
         let tag_bytes = self
             .luma_row_tags
             .capacity()
             .saturating_mul(std::mem::size_of::<usize>());
         let extra_bytes = column_bytes
+            .saturating_add(radius3_column_bytes)
             .saturating_add(ring_bytes)
             .saturating_add(tag_bytes);
         diagnostics.live_bytes = diagnostics.live_bytes.saturating_add(extra_bytes);
@@ -101,6 +107,7 @@ impl AdaptiveGaussianThreshold {
             &mut dst_rows,
             &mut self.scratch,
             &mut self.column_sums,
+            &mut self.radius3_column_sums,
             &mut self.luma_row_ring,
             &mut self.luma_row_tags,
         )

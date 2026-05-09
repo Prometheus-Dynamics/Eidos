@@ -617,6 +617,7 @@ pub struct AdaptiveGaussianThreshold {
     pub(crate) config: AdaptiveThresholdConfig,
     pub(crate) scratch: Scratch,
     pub(crate) column_sums: Vec<u64>,
+    pub(crate) radius3_column_sums: Vec<u32>,
     pub(crate) luma_row_ring: Vec<u8>,
     pub(crate) luma_row_tags: Vec<usize>,
 }

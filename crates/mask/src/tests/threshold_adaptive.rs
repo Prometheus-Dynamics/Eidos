@@ -220,7 +220,7 @@ fn adaptive_gaussian_threshold_radius_three_uses_binomial_window() {
 
     let diagnostics = threshold.scratch_diagnostics();
     assert_eq!(diagnostics.named_regions, 0);
-    assert!(diagnostics.peak_capacity_bytes >= 9 * std::mem::size_of::<u64>());
+    assert!(diagnostics.peak_capacity_bytes >= 9 * std::mem::size_of::<u32>());
     let plane = mask.as_frame().planes().pop().expect("mask plane");
     assert_eq!(plane.data()[3 * 9 + 3], 255);
     assert_eq!(plane.data()[2 * 9 + 3], 0);
