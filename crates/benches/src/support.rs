@@ -646,6 +646,13 @@ fn operation_support_catalog() -> Vec<OperationSupportSummary> {
             LUMA_DERIVED,
         ),
         ("mask", "distance_transform", MASK_NATIVE, EMPTY_FORMATS),
+        (
+            "mask",
+            "distance_transform_chessboard",
+            MASK_NATIVE,
+            EMPTY_FORMATS,
+        ),
+        ("mask", "distance_transform_l2", MASK_NATIVE, EMPTY_FORMATS),
         ("mask", "remove_small_noise", MASK_NATIVE, EMPTY_FORMATS),
         ("mask", "remove_small_holes", MASK_NATIVE, EMPTY_FORMATS),
         ("mask", "prepare_watershed", MASK_NATIVE, EMPTY_FORMATS),
@@ -894,6 +901,8 @@ fn append_mask_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
         ("flood_fill_seeded", MASK_NATIVE, EMPTY_FORMATS),
         ("flood_fill_luma_tolerance", LUMA_NATIVE, LUMA_DERIVED),
         ("distance_transform", MASK_NATIVE, EMPTY_FORMATS),
+        ("distance_transform_chessboard", MASK_NATIVE, EMPTY_FORMATS),
+        ("distance_transform_l2", MASK_NATIVE, EMPTY_FORMATS),
         ("remove_small_noise", MASK_NATIVE, EMPTY_FORMATS),
         ("remove_small_holes", MASK_NATIVE, EMPTY_FORMATS),
         ("prepare_watershed", MASK_NATIVE, EMPTY_FORMATS),
@@ -1449,7 +1458,9 @@ fn mask_operation_id(operation: &str) -> CvOperationId {
         "clear_border" => CvOperationId::MaskBorderClear,
         "flood_fill_seeded" => CvOperationId::MaskSeededFloodFill,
         "flood_fill_luma_tolerance" => CvOperationId::MaskToleranceLumaFloodFill,
-        "distance_transform" => CvOperationId::MaskDistanceTransform,
+        "distance_transform" | "distance_transform_chessboard" | "distance_transform_l2" => {
+            CvOperationId::MaskDistanceTransform
+        }
         "remove_small_noise" => CvOperationId::MaskRemoveSmallNoise,
         "remove_small_holes" => CvOperationId::MaskRemoveSmallHoles,
         "prepare_watershed" => CvOperationId::MaskWatershedPrep,
@@ -1603,6 +1614,8 @@ fn is_benchmarkable(crate_name: &str, operation: &str, path: &CvPathDeclaration)
                 | ("mask", "flood_fill_seeded")
                 | ("mask", "flood_fill_luma_tolerance")
                 | ("mask", "distance_transform")
+                | ("mask", "distance_transform_chessboard")
+                | ("mask", "distance_transform_l2")
                 | ("mask", "remove_small_noise")
                 | ("mask", "remove_small_holes")
                 | ("mask", "prepare_watershed")
@@ -2007,11 +2020,17 @@ fn run_mask_catalog_row(
             }
             scratch_high_water_bytes = op.scratch_diagnostics().peak_capacity_bytes;
         }
-        "distance_transform" => {
+        "distance_transform" | "distance_transform_chessboard" | "distance_transform_l2" => {
             let mut op = DistanceTransform::new();
+            let metric = match row.operation {
+                "distance_transform" => DistanceMetric::L1,
+                "distance_transform_chessboard" => DistanceMetric::Chessboard,
+                "distance_transform_l2" => DistanceMetric::L2,
+                _ => unreachable!("distance transform operation filter matched unknown metric"),
+            };
             for _ in 0..iterations {
                 op.apply_metric(
-                    DistanceMetric::L1,
+                    metric,
                     DistanceTransformArgs {
                         src: &mask,
                         dst: &mut dst,
@@ -4174,6 +4193,12 @@ fn operation_method(crate_name: &str, operation: &str) -> &'static str {
         ("mask", "flood_fill_seeded") => "seeded 4-connected binary flood fill",
         ("mask", "flood_fill_luma_tolerance") => "seeded 4-connected luma tolerance flood fill",
         ("mask", "distance_transform") => "two-pass city-block L1 distance transform",
+        ("mask", "distance_transform_chessboard") => {
+            "two-pass chessboard Chebyshev distance transform"
+        }
+        ("mask", "distance_transform_l2") => {
+            "Felzenszwalb-Huttenlocher exact L2 distance transform"
+        }
         ("mask", "remove_small_noise") => "run-length component max-area foreground cleanup",
         ("mask", "remove_small_holes") => "background inversion plus component max-area hole fill",
         ("mask", "prepare_watershed") => {
