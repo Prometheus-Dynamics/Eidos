@@ -40,7 +40,6 @@ pub struct ContourFinderArgs<'a> {
 /// following implementation.
 pub struct ContourFinder {
     pub(crate) config: ContourFinderConfig,
-    pub(crate) mask: Vec<u8>,
     pub(crate) labels: Vec<u32>,
     pub(crate) queue: Vec<u32>,
     pub(crate) boundary_marks: Vec<bool>,

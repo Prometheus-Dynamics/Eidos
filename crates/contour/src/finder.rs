@@ -15,7 +15,6 @@ impl ContourFinder {
     pub fn new(config: ContourFinderConfig) -> Self {
         Self {
             config,
-            mask: Vec::new(),
             labels: Vec::new(),
             queue: Vec::new(),
             boundary_marks: Vec::new(),
@@ -90,9 +89,13 @@ impl ContourFinder {
         }
         self.labels.clear();
         self.labels.resize(pixels, 0);
-        self.mask.clear();
-        self.mask.resize(pixels, 0);
-        materialize_mask(rows, width, height, &mut self.mask)?;
+        let mut mask_rows = Vec::with_capacity(height);
+        for y in 0..height {
+            let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "contour row is outside frame data",
+            })?;
+            mask_rows.push(row.data());
+        }
         self.boundary_marks.clear();
         self.boundary_marks.resize(pixels, false);
         self.label_to_contour.clear();
@@ -106,10 +109,11 @@ impl ContourFinder {
         for y in 0..height {
             for x in 0..width {
                 let index = y * width + x;
-                if self.mask[index] == 0 || self.labels[index] != 0 {
+                if mask_rows[y][x] == 0 || self.labels[index] != 0 {
                     continue;
                 }
-                let contour = self.trace_component_boundary(width, height, x, y, next_label)?;
+                let contour =
+                    self.trace_component_boundary(&mask_rows, width, height, x, y, next_label)?;
                 if !contour.points.is_empty() {
                     let contour_index = self.contours.items.len();
                     self.contours.items.push(contour);
@@ -124,11 +128,10 @@ impl ContourFinder {
         }
 
         if !self.config.external_only {
-            self.trace_hole_contours(width, height)?;
+            self.trace_hole_contours(&mask_rows, width, height)?;
         }
 
         let scratch_bytes = self.labels.capacity() * size_of::<u32>()
-            + self.mask.capacity()
             + self.boundary_marks.capacity().div_ceil(8)
             + self.queue.capacity() * size_of::<u32>()
             + self.label_to_contour.capacity() * size_of::<Option<usize>>();
@@ -141,6 +144,7 @@ impl ContourFinder {
 
     fn trace_component_boundary(
         &mut self,
+        mask_rows: &[&[u8]],
         width: usize,
         height: usize,
         start_x: usize,
@@ -162,7 +166,7 @@ impl ContourFinder {
             let x = index % width;
             let y = index / width;
 
-            if is_boundary(&self.mask, width, height, x, y) {
+            if is_boundary(mask_rows, width, height, x, y) {
                 contour.points.push(PointI {
                     x: (x as i32).saturating_add(self.config.roi_offset.x),
                     y: (y as i32).saturating_add(self.config.roi_offset.y),
@@ -170,22 +174,27 @@ impl ContourFinder {
             }
 
             for (nx, ny) in component_neighbors(self.config.connectivity, width, height, x, y) {
-                self.try_enqueue(width, nx, ny, label);
+                self.try_enqueue(mask_rows, width, nx, ny, label);
             }
         }
 
         Ok(contour)
     }
 
-    fn trace_hole_contours(&mut self, width: usize, height: usize) -> EidosResult<()> {
+    fn trace_hole_contours(
+        &mut self,
+        mask_rows: &[&[u8]],
+        width: usize,
+        height: usize,
+    ) -> EidosResult<()> {
         for y in 0..height {
             for x in 0..width {
                 let index = y * width + x;
-                if self.labels[index] == BACKGROUND_VISITED_LABEL || self.mask[index] != 0 {
+                if self.labels[index] == BACKGROUND_VISITED_LABEL || mask_rows[y][x] != 0 {
                     continue;
                 }
                 if let Some((parent, contour)) =
-                    self.trace_background_component(width, height, x, y)?
+                    self.trace_background_component(mask_rows, width, height, x, y)?
                 {
                     let contour_index = self.contours.items.len();
                     self.contours.items.push(contour);
@@ -205,6 +214,7 @@ impl ContourFinder {
 
     fn trace_background_component(
         &mut self,
+        mask_rows: &[&[u8]],
         width: usize,
         height: usize,
         start_x: usize,
@@ -226,10 +236,10 @@ impl ContourFinder {
             let y = index / width;
             touches_frame_border |= x == 0 || y == 0 || x + 1 == width || y + 1 == height;
 
-            self.visit_background_neighbor(width, x.wrapping_sub(1), y, x > 0);
-            self.visit_background_neighbor(width, x + 1, y, x + 1 < width);
-            self.visit_background_neighbor(width, x, y.wrapping_sub(1), y > 0);
-            self.visit_background_neighbor(width, x, y + 1, y + 1 < height);
+            self.visit_background_neighbor(mask_rows, width, x.wrapping_sub(1), y, x > 0);
+            self.visit_background_neighbor(mask_rows, width, x + 1, y, x + 1 < width);
+            self.visit_background_neighbor(mask_rows, width, x, y.wrapping_sub(1), y > 0);
+            self.visit_background_neighbor(mask_rows, width, x, y + 1, y + 1 < height);
 
             for (nx, ny) in component_neighbors(self.config.connectivity, width, height, x, y) {
                 let neighbor_index = ny * width + nx;
@@ -275,12 +285,19 @@ impl ContourFinder {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn visit_background_neighbor(&mut self, width: usize, nx: usize, ny: usize, in_bounds: bool) {
+    fn visit_background_neighbor(
+        &mut self,
+        mask_rows: &[&[u8]],
+        width: usize,
+        nx: usize,
+        ny: usize,
+        in_bounds: bool,
+    ) {
         if !in_bounds {
             return;
         }
         let index = ny * width + nx;
-        if self.labels[index] != 0 || self.mask[index] != 0 {
+        if self.labels[index] != 0 || mask_rows[ny][nx] != 0 {
             return;
         }
         self.labels[index] = BACKGROUND_VISITED_LABEL;
@@ -295,12 +312,12 @@ impl ContourFinder {
         }
     }
 
-    fn try_enqueue(&mut self, width: usize, x: usize, y: usize, label: u32) {
+    fn try_enqueue(&mut self, mask_rows: &[&[u8]], width: usize, x: usize, y: usize, label: u32) {
         let index = y * width + x;
         if self.labels[index] != 0 {
             return;
         }
-        if self.mask[index] == 0 {
+        if mask_rows[y][x] == 0 {
             return;
         }
         self.labels[index] = label;
@@ -458,28 +475,13 @@ const fn contour_path(fourcc: FourCc, input_reads_per_pixel: u8) -> CvPathDeclar
     )
     .with_scratch(true)
 }
-fn materialize_mask(
-    rows: eidos_core::VisibleRows<'_>,
-    width: usize,
-    height: usize,
-    dst: &mut [u8],
-) -> EidosResult<()> {
-    for y in 0..height {
-        let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "contour row is outside frame data",
-        })?;
-        dst[y * width..(y + 1) * width].copy_from_slice(&row.data()[..width]);
-    }
-    Ok(())
-}
-
-fn is_boundary(mask: &[u8], width: usize, height: usize, x: usize, y: usize) -> bool {
+fn is_boundary(mask_rows: &[&[u8]], width: usize, height: usize, x: usize, y: usize) -> bool {
     x == 0
         || y == 0
         || x + 1 == width
         || y + 1 == height
-        || mask[y * width + x - 1] == 0
-        || mask[y * width + x + 1] == 0
-        || mask[(y - 1) * width + x] == 0
-        || mask[(y + 1) * width + x] == 0
+        || mask_rows[y][x - 1] == 0
+        || mask_rows[y][x + 1] == 0
+        || mask_rows[y - 1][x] == 0
+        || mask_rows[y + 1][x] == 0
 }
