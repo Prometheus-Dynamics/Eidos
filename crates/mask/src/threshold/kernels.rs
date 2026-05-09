@@ -321,11 +321,23 @@ pub(super) fn adaptive_gaussian_threshold_rows(
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     scratch: &mut Scratch,
     column_sums: &mut Vec<u64>,
+    luma_row_ring: &mut Vec<u8>,
+    luma_row_tags: &mut Vec<usize>,
 ) -> EidosResult<()> {
     let height = src.len();
     let width = src.width();
     let radius = config.radius;
-    if radius == 3 && !matches!(src.kind(), LumaSourceKind::PackedColor(_)) {
+    if radius == 3 {
+        if matches!(src.kind(), LumaSourceKind::PackedColor(_)) {
+            return adaptive_gaussian_radius3_packed_threshold_rows(
+                config,
+                src,
+                dst,
+                column_sums,
+                luma_row_ring,
+                luma_row_tags,
+            );
+        }
         return adaptive_gaussian_radius3_source_threshold_rows(config, src, dst, column_sums);
     }
     let values = scratch.named_bytes("adaptive-gaussian-luma", width.saturating_mul(height));
@@ -502,6 +514,126 @@ fn adaptive_gaussian_radius3_source_threshold_rows(
     result
 }
 
+fn adaptive_gaussian_radius3_packed_threshold_rows(
+    config: AdaptiveThresholdConfig,
+    src: eidos_frame::LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    column_sums: &mut Vec<u64>,
+    luma_row_ring: &mut Vec<u8>,
+    luma_row_tags: &mut Vec<usize>,
+) -> EidosResult<()> {
+    const K0: u64 = 1;
+    const K1: u64 = 6;
+    const K2: u64 = 15;
+    const K3: u64 = 20;
+    const FULL_WEIGHT: u64 = K0 + K1 + K2 + K3 + K2 + K1 + K0;
+
+    let height = src.len();
+    let width = src.width();
+    column_sums.resize(width, 0);
+    luma_row_ring.resize(width.saturating_mul(7), 0);
+    luma_row_tags.clear();
+    luma_row_tags.resize(7, usize::MAX);
+
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let vertical_weight = if y >= 3 && y + 3 < height {
+            let row_indices = [y - 3, y - 2, y - 1, y, y + 1, y + 2, y + 3];
+            let mut slots = [0usize; 7];
+            for (slot, yy) in slots.iter_mut().zip(row_indices) {
+                match ensure_packed_luma_ring_row(src, width, yy, luma_row_ring, luma_row_tags) {
+                    Ok(row_slot) => *slot = row_slot,
+                    Err(err) => {
+                        result = Err(err);
+                        return;
+                    }
+                }
+            }
+            for x in 0..width {
+                column_sums[x] = u64::from(luma_row_ring[slots[0] * width + x]) * K0
+                    + u64::from(luma_row_ring[slots[1] * width + x]) * K1
+                    + u64::from(luma_row_ring[slots[2] * width + x]) * K2
+                    + u64::from(luma_row_ring[slots[3] * width + x]) * K3
+                    + u64::from(luma_row_ring[slots[4] * width + x]) * K2
+                    + u64::from(luma_row_ring[slots[5] * width + x]) * K1
+                    + u64::from(luma_row_ring[slots[6] * width + x]) * K0;
+            }
+            FULL_WEIGHT
+        } else {
+            column_sums.fill(0);
+            let y_min = y.saturating_sub(3);
+            let y_max = y.saturating_add(3).min(height.saturating_sub(1));
+            let mut weight_sum = 0u64;
+            for yy in y_min..=y_max {
+                let weight = radius3_weight(yy + 3 - y);
+                weight_sum = weight_sum.saturating_add(weight);
+                let row_slot =
+                    match ensure_packed_luma_ring_row(src, width, yy, luma_row_ring, luma_row_tags)
+                    {
+                        Ok(row_slot) => row_slot,
+                        Err(err) => {
+                            result = Err(err);
+                            return;
+                        }
+                    };
+                let src_row = &luma_row_ring[row_slot * width..(row_slot + 1) * width];
+                for (sum, value) in column_sums.iter_mut().zip(src_row.iter().copied()) {
+                    *sum = sum.saturating_add(u64::from(value).saturating_mul(weight));
+                }
+            }
+            weight_sum
+        };
+
+        let src_row_slot =
+            match ensure_packed_luma_ring_row(src, width, y, luma_row_ring, luma_row_tags) {
+                Ok(row_slot) => row_slot,
+                Err(err) => {
+                    result = Err(err);
+                    return;
+                }
+            };
+        let src_row = &luma_row_ring[src_row_slot * width..(src_row_slot + 1) * width];
+        let dst_data = dst_row.data();
+        for (x, dst) in dst_data.iter_mut().enumerate().take(width) {
+            let (window_sum, horizontal_weight) = if x >= 3 && x + 3 < width {
+                (
+                    column_sums[x - 3] * K0
+                        + column_sums[x - 2] * K1
+                        + column_sums[x - 1] * K2
+                        + column_sums[x] * K3
+                        + column_sums[x + 1] * K2
+                        + column_sums[x + 2] * K1
+                        + column_sums[x + 3] * K0,
+                    FULL_WEIGHT,
+                )
+            } else {
+                let x_min = x.saturating_sub(3);
+                let x_max = x.saturating_add(3).min(width.saturating_sub(1));
+                let mut sum = 0u64;
+                let mut weight_sum = 0u64;
+                for xx in x_min..=x_max {
+                    let weight = radius3_weight(xx + 3 - x);
+                    weight_sum = weight_sum.saturating_add(weight);
+                    sum = sum.saturating_add(column_sums[xx].saturating_mul(weight));
+                }
+                (sum, weight_sum)
+            };
+            let count = horizontal_weight.saturating_mul(vertical_weight).max(1);
+            let mean = ((window_sum + count / 2) / count) as i16;
+            let value = src_row[x] as i16;
+            *dst = if value >= mean.saturating_sub(config.offset) {
+                255
+            } else {
+                0
+            };
+        }
+    });
+    result
+}
+
 fn adaptive_gaussian_radius3_threshold_rows(
     config: AdaptiveThresholdConfig,
     values: &[u8],
@@ -595,6 +727,33 @@ fn adaptive_gaussian_radius3_threshold_rows(
     result
 }
 
+fn ensure_packed_luma_ring_row(
+    src: eidos_frame::LumaRows<'_>,
+    width: usize,
+    y: usize,
+    luma_row_ring: &mut [u8],
+    luma_row_tags: &mut [usize],
+) -> EidosResult<usize> {
+    let slot = y % luma_row_tags.len();
+    if luma_row_tags[slot] == y {
+        return Ok(slot);
+    }
+    let row = src.row(y)?;
+    let LumaSourceKind::PackedColor(channels) = row.kind() else {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "adaptive Gaussian packed luma ring requires a packed color source row",
+        });
+    };
+    let bpp = channels.bytes_per_pixel();
+    let offsets = packed_rgb_offsets(channels);
+    let out = &mut luma_row_ring[slot * width..(slot + 1) * width];
+    for (dst, pixel) in out.iter_mut().zip(row.data().chunks_exact(bpp)) {
+        *dst = packed_luma_fast(pixel, offsets);
+    }
+    luma_row_tags[slot] = y;
+    Ok(slot)
+}
+
 #[inline]
 fn radius3_weight(index: usize) -> u64 {
     const WEIGHTS: [u64; 7] = [1, 6, 15, 20, 15, 6, 1];
@@ -606,7 +765,14 @@ fn radius3_luma_value(row: eidos_frame::LumaRow<'_>, x: usize) -> u8 {
     match row.kind() {
         LumaSourceKind::Native | LumaSourceKind::Nv12 => row.data()[x],
         LumaSourceKind::Yuyv => row.data()[x * 2],
-        LumaSourceKind::PackedColor(_) => unreachable!(),
+        LumaSourceKind::PackedColor(channels) => {
+            let bpp = channels.bytes_per_pixel();
+            let start = x * bpp;
+            packed_luma_fast(
+                &row.data()[start..start + bpp],
+                packed_rgb_offsets(channels),
+            )
+        }
     }
 }
 
