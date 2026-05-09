@@ -166,11 +166,12 @@ pub fn rgb8_to_lab(rgb: Rgb8) -> LabF32 {
 }
 
 pub fn rgb_to_encoded_lab(rgb: Rgb8) -> Rgb8 {
-    let xyz = rgb_to_xyz_tables();
+    let xyz = rgb_to_xyz_rg_tables();
     let lab_f = lab_f_unit_table();
-    let x = xyz.x_r[rgb.r as usize] + xyz.x_g[rgb.g as usize] + xyz.x_b[rgb.b as usize];
-    let y = xyz.y_r[rgb.r as usize] + xyz.y_g[rgb.g as usize] + xyz.y_b[rgb.b as usize];
-    let z = xyz.z_r[rgb.r as usize] + xyz.z_g[rgb.g as usize] + xyz.z_b[rgb.b as usize];
+    let rg_index = ((rgb.r as usize) << 8) | rgb.g as usize;
+    let x = xyz.x_rg[rg_index] + xyz.x_b[rgb.b as usize];
+    let y = xyz.y_rg[rg_index] + xyz.y_b[rgb.b as usize];
+    let z = xyz.z_rg[rg_index] + xyz.z_b[rgb.b as usize];
     let fx = lab_f[unit_lookup_index(x)];
     let fy = lab_f[unit_lookup_index(y)];
     let fz = lab_f[unit_lookup_index(z)];
@@ -360,6 +361,15 @@ struct RgbToXyzTables {
     z_b: [f32; 256],
 }
 
+struct RgbToXyzRgTables {
+    x_rg: Box<[f32; 256 * 256]>,
+    y_rg: Box<[f32; 256 * 256]>,
+    z_rg: Box<[f32; 256 * 256]>,
+    x_b: [f32; 256],
+    y_b: [f32; 256],
+    z_b: [f32; 256],
+}
+
 fn rgb_to_xyz_tables() -> &'static RgbToXyzTables {
     static TABLES: OnceLock<RgbToXyzTables> = OnceLock::new();
     TABLES.get_or_init(|| {
@@ -388,6 +398,33 @@ fn rgb_to_xyz_tables() -> &'static RgbToXyzTables {
             tables.z_b[value] = 0.950_304_1 * linear / 1.088_83;
         }
         tables
+    })
+}
+
+fn rgb_to_xyz_rg_tables() -> &'static RgbToXyzRgTables {
+    static TABLES: OnceLock<RgbToXyzRgTables> = OnceLock::new();
+    TABLES.get_or_init(|| {
+        let xyz = rgb_to_xyz_tables();
+        let mut x_rg = Box::new([0.0; 256 * 256]);
+        let mut y_rg = Box::new([0.0; 256 * 256]);
+        let mut z_rg = Box::new([0.0; 256 * 256]);
+        for r in 0..256 {
+            let row = r * 256;
+            for g in 0..256 {
+                let index = row + g;
+                x_rg[index] = xyz.x_r[r] + xyz.x_g[g];
+                y_rg[index] = xyz.y_r[r] + xyz.y_g[g];
+                z_rg[index] = xyz.z_r[r] + xyz.z_g[g];
+            }
+        }
+        RgbToXyzRgTables {
+            x_rg,
+            y_rg,
+            z_rg,
+            x_b: xyz.x_b,
+            y_b: xyz.y_b,
+            z_b: xyz.z_b,
+        }
     })
 }
 
