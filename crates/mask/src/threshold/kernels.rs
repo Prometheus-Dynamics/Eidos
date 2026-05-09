@@ -972,7 +972,6 @@ pub(super) fn hysteresis_threshold_rows(
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     scratch: &mut Scratch,
 ) -> EidosResult<()> {
-    const WEAK: u8 = 1;
     const STRONG: u8 = 2;
 
     let height = src.len();
@@ -990,14 +989,16 @@ pub(super) fn hysteresis_threshold_rows(
 
     for y in 0..height {
         let row = src.row(y)?;
-        classify_hysteresis_row(
-            row,
-            low,
-            high,
-            &mut state[y * width..(y + 1) * width],
-            queue,
-            y * width,
-        )?;
+        classify_hysteresis_row(row, low, high, &mut state[y * width..(y + 1) * width])?;
+    }
+
+    for y in 0..height {
+        for x in 0..width {
+            let index = y * width + x;
+            if state[index] == STRONG {
+                promote_weak_hysteresis_neighbors(state, queue, width, height, x, y);
+            }
+        }
     }
 
     let mut head = 0usize;
@@ -1006,19 +1007,7 @@ pub(super) fn hysteresis_threshold_rows(
         head += 1;
         let x = index % width;
         let y = index / width;
-        let y_min = y.saturating_sub(1);
-        let y_max = y.saturating_add(1).min(height.saturating_sub(1));
-        let x_min = x.saturating_sub(1);
-        let x_max = x.saturating_add(1).min(width.saturating_sub(1));
-        for yy in y_min..=y_max {
-            for xx in x_min..=x_max {
-                let neighbor = yy * width + xx;
-                if state[neighbor] == WEAK {
-                    state[neighbor] = STRONG;
-                    queue.push(neighbor as u32);
-                }
-            }
-        }
+        promote_weak_hysteresis_neighbors(state, queue, width, height, x, y);
     }
 
     dst.for_each_row_mut(|y, mut dst_row| {
@@ -1036,19 +1025,10 @@ fn classify_hysteresis_row(
     low: u8,
     high: u8,
     state: &mut [u8],
-    queue: &mut Vec<u32>,
-    row_offset: usize,
 ) -> EidosResult<()> {
     match row.kind() {
         LumaSourceKind::Native | LumaSourceKind::Nv12 => {
-            classify_hysteresis_values(
-                row.data()[..state.len()].iter().copied(),
-                low,
-                high,
-                state,
-                queue,
-                row_offset,
-            );
+            classify_hysteresis_values(row.data()[..state.len()].iter().copied(), low, high, state);
         }
         LumaSourceKind::Yuyv => {
             classify_hysteresis_values(
@@ -1056,8 +1036,6 @@ fn classify_hysteresis_row(
                 low,
                 high,
                 state,
-                queue,
-                row_offset,
             );
         }
         LumaSourceKind::PackedColor(channels) => {
@@ -1070,8 +1048,6 @@ fn classify_hysteresis_row(
                 low,
                 high,
                 state,
-                queue,
-                row_offset,
             );
         }
     }
@@ -1083,8 +1059,6 @@ fn classify_hysteresis_values(
     low: u8,
     high: u8,
     state: &mut [u8],
-    queue: &mut Vec<u32>,
-    row_offset: usize,
 ) {
     const WEAK: u8 = 1;
     const STRONG: u8 = 2;
@@ -1092,9 +1066,34 @@ fn classify_hysteresis_values(
     for (x, value) in values.take(state.len()).enumerate() {
         if value >= high {
             state[x] = STRONG;
-            queue.push((row_offset + x) as u32);
         } else if value >= low {
             state[x] = WEAK;
+        }
+    }
+}
+
+fn promote_weak_hysteresis_neighbors(
+    state: &mut [u8],
+    queue: &mut Vec<u32>,
+    width: usize,
+    height: usize,
+    x: usize,
+    y: usize,
+) {
+    const WEAK: u8 = 1;
+    const STRONG: u8 = 2;
+
+    let y_min = y.saturating_sub(1);
+    let y_max = y.saturating_add(1).min(height.saturating_sub(1));
+    let x_min = x.saturating_sub(1);
+    let x_max = x.saturating_add(1).min(width.saturating_sub(1));
+    for yy in y_min..=y_max {
+        for xx in x_min..=x_max {
+            let neighbor = yy * width + xx;
+            if state[neighbor] == WEAK {
+                state[neighbor] = STRONG;
+                queue.push(neighbor as u32);
+            }
         }
     }
 }
