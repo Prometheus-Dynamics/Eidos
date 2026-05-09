@@ -171,9 +171,7 @@ impl ContourFinder {
                 });
             }
 
-            for (nx, ny) in component_neighbors(self.config.connectivity, width, height, x, y) {
-                self.try_enqueue(mask_rows, width, nx, ny, label);
-            }
+            self.enqueue_component_neighbors(mask_rows, width, height, x, y, label);
         }
 
         Ok(contour)
@@ -237,21 +235,7 @@ impl ContourFinder {
             self.visit_background_neighbor(mask_rows, width, x, y.wrapping_sub(1), y > 0);
             self.visit_background_neighbor(mask_rows, width, x, y + 1, y + 1 < height);
 
-            for (nx, ny) in component_neighbors(self.config.connectivity, width, height, x, y) {
-                let neighbor_index = ny * width + nx;
-                let label = self.labels[neighbor_index];
-                if label == 0 || label == BACKGROUND_VISITED_LABEL {
-                    continue;
-                }
-                self.boundary_marks[neighbor_index] = true;
-                if parent.is_none() || label < parent_label {
-                    parent_label = label;
-                    parent = self
-                        .label_to_contour
-                        .get(label as usize)
-                        .and_then(|contour| *contour);
-                }
-            }
+            self.mark_labeled_neighbors(width, height, x, y, &mut parent, &mut parent_label);
         }
 
         if touches_frame_border {
@@ -319,56 +303,103 @@ impl ContourFinder {
         self.labels[index] = label;
         self.queue.push(index as u32);
     }
-}
 
-fn component_neighbors(
-    connectivity: ContourConnectivity,
-    width: usize,
-    height: usize,
-    x: usize,
-    y: usize,
-) -> impl Iterator<Item = (usize, usize)> {
-    let include_diagonal = connectivity == ContourConnectivity::Eight;
-    [
-        (x.checked_sub(1), Some(y)),
-        ((x + 1 < width).then_some(x + 1), Some(y)),
-        (Some(x), y.checked_sub(1)),
-        (Some(x), (y + 1 < height).then_some(y + 1)),
-        (
-            include_diagonal
-                .then_some(())
-                .and_then(|_| x.checked_sub(1)),
-            include_diagonal
-                .then_some(())
-                .and_then(|_| y.checked_sub(1)),
-        ),
-        (
-            include_diagonal
-                .then_some(())
-                .and_then(|_| (x + 1 < width).then_some(x + 1)),
-            include_diagonal
-                .then_some(())
-                .and_then(|_| y.checked_sub(1)),
-        ),
-        (
-            include_diagonal
-                .then_some(())
-                .and_then(|_| x.checked_sub(1)),
-            include_diagonal
-                .then_some(())
-                .and_then(|_| (y + 1 < height).then_some(y + 1)),
-        ),
-        (
-            include_diagonal
-                .then_some(())
-                .and_then(|_| (x + 1 < width).then_some(x + 1)),
-            include_diagonal
-                .then_some(())
-                .and_then(|_| (y + 1 < height).then_some(y + 1)),
-        ),
-    ]
-    .into_iter()
-    .filter_map(|(x, y)| Some((x?, y?)))
+    fn enqueue_component_neighbors(
+        &mut self,
+        mask_rows: &[&[u8]],
+        width: usize,
+        height: usize,
+        x: usize,
+        y: usize,
+        label: u32,
+    ) {
+        if x > 0 {
+            self.try_enqueue(mask_rows, width, x - 1, y, label);
+        }
+        if x + 1 < width {
+            self.try_enqueue(mask_rows, width, x + 1, y, label);
+        }
+        if y > 0 {
+            self.try_enqueue(mask_rows, width, x, y - 1, label);
+        }
+        if y + 1 < height {
+            self.try_enqueue(mask_rows, width, x, y + 1, label);
+        }
+        if self.config.connectivity == ContourConnectivity::Eight {
+            if x > 0 && y > 0 {
+                self.try_enqueue(mask_rows, width, x - 1, y - 1, label);
+            }
+            if x + 1 < width && y > 0 {
+                self.try_enqueue(mask_rows, width, x + 1, y - 1, label);
+            }
+            if x > 0 && y + 1 < height {
+                self.try_enqueue(mask_rows, width, x - 1, y + 1, label);
+            }
+            if x + 1 < width && y + 1 < height {
+                self.try_enqueue(mask_rows, width, x + 1, y + 1, label);
+            }
+        }
+    }
+
+    fn mark_labeled_neighbors(
+        &mut self,
+        width: usize,
+        height: usize,
+        x: usize,
+        y: usize,
+        parent: &mut Option<usize>,
+        parent_label: &mut u32,
+    ) {
+        if x > 0 {
+            self.mark_labeled_neighbor(width, x - 1, y, parent, parent_label);
+        }
+        if x + 1 < width {
+            self.mark_labeled_neighbor(width, x + 1, y, parent, parent_label);
+        }
+        if y > 0 {
+            self.mark_labeled_neighbor(width, x, y - 1, parent, parent_label);
+        }
+        if y + 1 < height {
+            self.mark_labeled_neighbor(width, x, y + 1, parent, parent_label);
+        }
+        if self.config.connectivity == ContourConnectivity::Eight {
+            if x > 0 && y > 0 {
+                self.mark_labeled_neighbor(width, x - 1, y - 1, parent, parent_label);
+            }
+            if x + 1 < width && y > 0 {
+                self.mark_labeled_neighbor(width, x + 1, y - 1, parent, parent_label);
+            }
+            if x > 0 && y + 1 < height {
+                self.mark_labeled_neighbor(width, x - 1, y + 1, parent, parent_label);
+            }
+            if x + 1 < width && y + 1 < height {
+                self.mark_labeled_neighbor(width, x + 1, y + 1, parent, parent_label);
+            }
+        }
+    }
+
+    fn mark_labeled_neighbor(
+        &mut self,
+        width: usize,
+        x: usize,
+        y: usize,
+        parent: &mut Option<usize>,
+        parent_label: &mut u32,
+    ) {
+        let index = y * width + x;
+        let label = self.labels[index];
+        if label == 0 || label == BACKGROUND_VISITED_LABEL {
+            return;
+        }
+        self.boundary_marks[index] = true;
+        if parent.is_none() || label < *parent_label {
+            *parent_label = label;
+            *parent = self
+                .label_to_contour
+                .get(label as usize)
+                .and_then(|contour| *contour);
+        }
+    }
 }
 
 impl Default for ContourFinderConfig {
