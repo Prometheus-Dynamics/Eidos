@@ -1,0 +1,1060 @@
+use super::*;
+pub(super) fn blur_rows(
+    config: BlurConfig,
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    vertical_sums: &mut Vec<u32>,
+    horizontal_sums: &mut Vec<u32>,
+) -> EidosResult<()> {
+    let radius = config.radius as i32;
+    let width = src.width();
+    let height = src.len();
+    let diameter = config.radius.saturating_mul(2).saturating_add(1);
+    let area = diameter.saturating_mul(diameter).max(1);
+    let ring_rows = diameter as usize;
+    vertical_sums.resize(width, 0);
+    horizontal_sums.resize(width.saturating_mul(ring_rows), 0);
+    vertical_sums.fill(0);
+    for yy in -radius..=radius {
+        add_horizontal_sum_row(
+            config.border,
+            src,
+            width,
+            height,
+            yy,
+            radius,
+            diameter,
+            ring_rows,
+            horizontal_sums,
+            vertical_sums,
+        )?;
+    }
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        for (x, dst) in dst_row.data().iter_mut().enumerate().take(width) {
+            *dst = ((vertical_sums[x] + area / 2) / area).min(255) as u8;
+        }
+        if y + 1 < height {
+            if let Err(err) = subtract_horizontal_sum_row(
+                width,
+                y as i32 - radius,
+                radius,
+                ring_rows,
+                horizontal_sums,
+                vertical_sums,
+            )
+            .and_then(|()| {
+                add_horizontal_sum_row(
+                    config.border,
+                    src,
+                    width,
+                    height,
+                    y as i32 + radius + 1,
+                    radius,
+                    diameter,
+                    ring_rows,
+                    horizontal_sums,
+                    vertical_sums,
+                )
+            }) {
+                result = Err(err);
+            }
+        }
+    });
+    result
+}
+
+fn horizontal_sum_row_into(
+    border: BorderMode,
+    src: LumaRows<'_>,
+    width: usize,
+    height: usize,
+    y: i32,
+    radius: i32,
+    diameter: u32,
+    out: &mut [u32],
+) -> EidosResult<()> {
+    if y >= 0 && y < height as i32 {
+        return horizontal_box_sums(border, src, width, height, y, radius, out);
+    }
+    match border {
+        BorderMode::Constant(value) => {
+            out.fill(u32::from(value).saturating_mul(diameter));
+            Ok(())
+        }
+        BorderMode::Transparent => {
+            out.fill(0);
+            Ok(())
+        }
+        BorderMode::Skip => Err(EidosError::InvalidFrameDescriptor {
+            reason: "sample skipped by border policy",
+        }),
+        BorderMode::Clamp | BorderMode::Mirror | BorderMode::Repeat | BorderMode::Reflect101 => {
+            let Some((_, mapped_y)) = border_coord(border, 1, height, 0, y) else {
+                return Err(EidosError::InvalidFrameDescriptor {
+                    reason: "source frame has no sampleable rows",
+                });
+            };
+            horizontal_box_sums(border, src, width, height, mapped_y as i32, radius, out)
+        }
+    }
+}
+
+fn add_horizontal_sum_row(
+    border: BorderMode,
+    src: LumaRows<'_>,
+    width: usize,
+    height: usize,
+    y: i32,
+    radius: i32,
+    diameter: u32,
+    ring_rows: usize,
+    horizontal_sums: &mut [u32],
+    vertical_sums: &mut [u32],
+) -> EidosResult<()> {
+    {
+        let row = horizontal_ring_row_mut(horizontal_sums, width, y, radius, ring_rows)?;
+        horizontal_sum_row_into(border, src, width, height, y, radius, diameter, row)?;
+    }
+    let row = horizontal_ring_row(horizontal_sums, width, y, radius, ring_rows)?;
+    for (sum, row_sum) in vertical_sums.iter_mut().zip(row.iter()) {
+        *sum = sum.saturating_add(*row_sum);
+    }
+    Ok(())
+}
+
+fn subtract_horizontal_sum_row(
+    width: usize,
+    y: i32,
+    radius: i32,
+    ring_rows: usize,
+    horizontal_sums: &mut [u32],
+    vertical_sums: &mut [u32],
+) -> EidosResult<()> {
+    let row = horizontal_ring_row(horizontal_sums, width, y, radius, ring_rows)?;
+    for (sum, row_sum) in vertical_sums.iter_mut().zip(row.iter()) {
+        *sum = sum.saturating_sub(*row_sum);
+    }
+    Ok(())
+}
+
+fn horizontal_ring_row<'a>(
+    horizontal_sums: &'a [u32],
+    width: usize,
+    y: i32,
+    radius: i32,
+    ring_rows: usize,
+) -> EidosResult<&'a [u32]> {
+    let slot = horizontal_ring_slot(y, radius, ring_rows)?;
+    let start = slot
+        .checked_mul(width)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "box blur scratch row offset overflowed",
+        })?;
+    let end = start
+        .checked_add(width)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "box blur scratch row end overflowed",
+        })?;
+    horizontal_sums
+        .get(start..end)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "box blur scratch row is outside buffer",
+        })
+}
+
+fn horizontal_ring_row_mut<'a>(
+    horizontal_sums: &'a mut [u32],
+    width: usize,
+    y: i32,
+    radius: i32,
+    ring_rows: usize,
+) -> EidosResult<&'a mut [u32]> {
+    let slot = horizontal_ring_slot(y, radius, ring_rows)?;
+    let start = slot
+        .checked_mul(width)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "box blur scratch row offset overflowed",
+        })?;
+    let end = start
+        .checked_add(width)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "box blur scratch row end overflowed",
+        })?;
+    horizontal_sums
+        .get_mut(start..end)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "box blur scratch row is outside buffer",
+        })
+}
+
+fn horizontal_ring_slot(y: i32, radius: i32, ring_rows: usize) -> EidosResult<usize> {
+    if ring_rows == 0 {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "box blur scratch row ring is empty",
+        });
+    }
+    Ok((y + radius).rem_euclid(ring_rows as i32) as usize)
+}
+
+pub(super) fn bilateral_rows(
+    config: BilateralConfig,
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    spatial_weights: &mut Vec<f32>,
+    range_weights: &mut Vec<f32>,
+) -> EidosResult<()> {
+    if config.radius == 1 && config.border == BorderMode::Clamp {
+        return bilateral_rows_3x3_clamp(config, src, dst, range_weights);
+    }
+    let radius = config.radius as i32;
+    let width = src.width();
+    let height = src.len();
+    let spatial_denom = 2.0 * config.spatial_sigma * config.spatial_sigma;
+    let range_denom = 2.0 * config.range_sigma * config.range_sigma;
+    let diameter = config.radius.saturating_mul(2).saturating_add(1) as usize;
+    spatial_weights.resize(diameter.saturating_mul(diameter), 0.0);
+    for ky in 0..diameter {
+        for kx in 0..diameter {
+            let dx = kx as i32 - radius;
+            let dy = ky as i32 - radius;
+            spatial_weights[ky * diameter + kx] =
+                (-((dx * dx + dy * dy) as f32) / spatial_denom).exp();
+        }
+    }
+    range_weights.resize(256, 0.0);
+    for (dr, weight) in range_weights.iter_mut().enumerate() {
+        let dr = dr as f32;
+        *weight = (-(dr * dr) / range_denom).exp();
+    }
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        for (x, dst) in dst_row.data().iter_mut().enumerate().take(width) {
+            let center = match sample_luma(config.border, src, width, height, x as i32, y as i32) {
+                Ok(value) => value,
+                Err(err) => {
+                    result = Err(err);
+                    return;
+                }
+            };
+            let mut weighted = 0.0f32;
+            let mut weights = 0.0f32;
+            for yy in y as i32 - radius..=y as i32 + radius {
+                for xx in x as i32 - radius..=x as i32 + radius {
+                    let sample = match sample_luma(config.border, src, width, height, xx, yy) {
+                        Ok(value) => value,
+                        Err(err) => {
+                            result = Err(err);
+                            return;
+                        }
+                    };
+                    let dx = (xx - x as i32) as f32;
+                    let dy = (yy - y as i32) as f32;
+                    let spatial_index =
+                        ((dy as i32 + radius) as usize) * diameter + (dx as i32 + radius) as usize;
+                    let dr = sample.abs_diff(center) as usize;
+                    let weight = spatial_weights[spatial_index] * range_weights[dr];
+                    weighted += sample as f32 * weight;
+                    weights += weight;
+                }
+            }
+            *dst = (weighted / weights.max(f32::EPSILON))
+                .round()
+                .clamp(0.0, 255.0) as u8;
+        }
+    });
+    result
+}
+
+fn bilateral_rows_3x3_clamp(
+    config: BilateralConfig,
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    range_weights: &mut Vec<f32>,
+) -> EidosResult<()> {
+    let width = src.width();
+    let height = src.len();
+    let spatial_denom = 2.0 * config.spatial_sigma * config.spatial_sigma;
+    let range_denom = 2.0 * config.range_sigma * config.range_sigma;
+    let corner_weight = (-(2.0f32) / spatial_denom).exp();
+    let side_weight = (-(1.0f32) / spatial_denom).exp();
+    let spatial = [
+        corner_weight,
+        side_weight,
+        corner_weight,
+        side_weight,
+        1.0,
+        side_weight,
+        corner_weight,
+        side_weight,
+        corner_weight,
+    ];
+    range_weights.resize(256, 0.0);
+    for (dr, weight) in range_weights.iter_mut().enumerate() {
+        let dr = dr as f32;
+        *weight = (-(dr * dr) / range_denom).exp();
+    }
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let y0 = y.saturating_sub(1);
+        let y1 = y;
+        let y2 = (y + 1).min(height.saturating_sub(1));
+        let row0 = match src.row(y0) {
+            Ok(row) => row,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        let row1 = match src.row(y1) {
+            Ok(row) => row,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        let row2 = match src.row(y2) {
+            Ok(row) => row,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        for (x, dst) in dst_row.data().iter_mut().enumerate().take(width) {
+            let x0 = x.saturating_sub(1);
+            let x1 = x;
+            let x2 = (x + 1).min(width.saturating_sub(1));
+            let window = match luma_3x3(row0, row1, row2, x0, x1, x2) {
+                Ok(window) => window,
+                Err(err) => {
+                    result = Err(err);
+                    return;
+                }
+            };
+            let center = window[4];
+            let mut weighted = 0.0f32;
+            let mut weights = 0.0f32;
+            for (sample, spatial_weight) in window.into_iter().zip(spatial) {
+                let weight = spatial_weight * range_weights[sample.abs_diff(center) as usize];
+                weighted += sample as f32 * weight;
+                weights += weight;
+            }
+            *dst = (weighted / weights.max(f32::EPSILON))
+                .round()
+                .clamp(0.0, 255.0) as u8;
+        }
+    });
+    result
+}
+
+pub(super) fn local_filter_rows(
+    config: LocalFilterConfig,
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    window: &mut Vec<u8>,
+) -> EidosResult<()> {
+    if config.radius == 1 && config.border == BorderMode::Clamp {
+        window.reserve(9);
+        return local_filter_rows_3x3_clamp(config.mode, src, dst);
+    }
+    let radius = config.radius as i32;
+    let width = src.width();
+    let height = src.len();
+    let diameter = config.radius.saturating_mul(2).saturating_add(1) as usize;
+    window.reserve(diameter.saturating_mul(diameter));
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        for (x, dst) in dst_row.data().iter_mut().enumerate().take(width) {
+            window.clear();
+            for yy in y as i32 - radius..=y as i32 + radius {
+                for xx in x as i32 - radius..=x as i32 + radius {
+                    match sample_luma(config.border, src, width, height, xx, yy) {
+                        Ok(value) => window.push(value),
+                        Err(err) => {
+                            result = Err(err);
+                            return;
+                        }
+                    }
+                }
+            }
+            *dst = local_filter_value(config.mode, window);
+        }
+    });
+    result
+}
+
+pub(super) fn speckle_rows(
+    config: SpeckleDenoiseConfig,
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    window: &mut Vec<u8>,
+) -> EidosResult<()> {
+    if config.radius == 1 && config.border == BorderMode::Clamp {
+        window.reserve(9);
+        return speckle_rows_3x3_clamp(config, src, dst);
+    }
+    let local = LocalFilterConfig {
+        radius: config.radius,
+        mode: LocalFilterMode::Median,
+        border: config.border,
+    };
+    let radius = config.radius as i32;
+    let width = src.width();
+    let height = src.len();
+    window.reserve((config.radius.saturating_mul(2).saturating_add(1) as usize).pow(2));
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        for (x, dst) in dst_row.data().iter_mut().enumerate().take(width) {
+            let center = match sample_luma(config.border, src, width, height, x as i32, y as i32) {
+                Ok(value) => value,
+                Err(err) => {
+                    result = Err(err);
+                    return;
+                }
+            };
+            window.clear();
+            for yy in y as i32 - radius..=y as i32 + radius {
+                for xx in x as i32 - radius..=x as i32 + radius {
+                    match sample_luma(local.border, src, width, height, xx, yy) {
+                        Ok(value) => window.push(value),
+                        Err(err) => {
+                            result = Err(err);
+                            return;
+                        }
+                    }
+                }
+            }
+            let median = local_filter_value(local.mode, window);
+            *dst = if center.abs_diff(median) >= config.threshold {
+                median
+            } else {
+                center
+            };
+        }
+    });
+    result
+}
+
+fn local_filter_value(mode: LocalFilterMode, window: &mut [u8]) -> u8 {
+    match mode {
+        LocalFilterMode::Min => *window.iter().min().unwrap_or(&0),
+        LocalFilterMode::Max => *window.iter().max().unwrap_or(&0),
+        LocalFilterMode::Mean => {
+            let sum: u32 = window.iter().map(|value| *value as u32).sum();
+            ((sum + window.len() as u32 / 2) / window.len().max(1) as u32).min(255) as u8
+        }
+        LocalFilterMode::Range => {
+            let min = *window.iter().min().unwrap_or(&0);
+            let max = *window.iter().max().unwrap_or(&0);
+            max.saturating_sub(min)
+        }
+        LocalFilterMode::Median => {
+            window.sort_unstable();
+            window[window.len() / 2]
+        }
+        LocalFilterMode::Rank { rank } => {
+            window.sort_unstable();
+            let index = ((rank as usize * window.len().saturating_sub(1)) + 50) / 100;
+            window[index]
+        }
+    }
+}
+
+pub(super) fn validate_positive_sigma(value: f32, name: &'static str) -> EidosResult<()> {
+    if value.is_finite() && value > 0.0 {
+        Ok(())
+    } else {
+        Err(EidosError::InvalidFrameDescriptor { reason: name })
+    }
+}
+
+pub(super) fn gaussian_blur_rows(
+    config: BlurConfig,
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    vertical_sums: &mut Vec<u32>,
+    horizontal_sums: &mut Vec<u32>,
+    kernel: &mut Vec<u32>,
+) -> EidosResult<()> {
+    if config.radius == 1 && config.border == BorderMode::Clamp {
+        vertical_sums.resize(src.width(), 0);
+        horizontal_sums.resize(src.width().saturating_mul(src.len()), 0);
+        kernel.clear();
+        kernel.extend_from_slice(&[1, 2, 1]);
+        return gaussian_blur_rows_3x3_separable_clamp(src, dst, horizontal_sums);
+    }
+    let radius = config.radius as i32;
+    let width = src.width();
+    let height = src.len();
+    *kernel = gaussian_integer_kernel(config.radius as usize);
+    let kernel_sum = kernel.iter().copied().sum::<u32>().max(1);
+    let area = kernel_sum.saturating_mul(kernel_sum).max(1);
+    vertical_sums.resize(width, 0);
+    horizontal_sums.resize(width.saturating_mul(height), 0);
+    for y in 0..height {
+        gaussian_horizontal_sum_row(
+            config.border,
+            src,
+            width,
+            height,
+            y as i32,
+            radius,
+            kernel,
+            kernel_sum,
+            &mut horizontal_sums[y * width..(y + 1) * width],
+        )?;
+    }
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        vertical_sums.fill(0);
+        for yy in y as i32 - radius..=y as i32 + radius {
+            let wy = kernel[(yy - (y as i32 - radius)) as usize];
+            if yy < 0 || yy >= height as i32 {
+                match config.border {
+                    BorderMode::Constant(value) => {
+                        let horizontal = u32::from(value)
+                            .saturating_mul(kernel_sum)
+                            .saturating_mul(wy);
+                        for sum in vertical_sums.iter_mut().take(width) {
+                            *sum = sum.saturating_add(horizontal);
+                        }
+                        continue;
+                    }
+                    BorderMode::Transparent => continue,
+                    BorderMode::Skip
+                    | BorderMode::Clamp
+                    | BorderMode::Mirror
+                    | BorderMode::Repeat
+                    | BorderMode::Reflect101 => {}
+                }
+            }
+            let row = match gaussian_horizontal_row_for_y(
+                config.border,
+                horizontal_sums,
+                width,
+                height,
+                yy,
+            ) {
+                Ok(row) => row,
+                Err(err) => {
+                    result = Err(err);
+                    return;
+                }
+            };
+            for (sum, horizontal) in vertical_sums.iter_mut().zip(row.iter()) {
+                *sum = sum.saturating_add(horizontal.saturating_mul(wy));
+            }
+        }
+        for (x, dst) in dst_row.data().iter_mut().enumerate().take(width) {
+            *dst = ((vertical_sums[x] + area / 2) / area).min(255) as u8;
+        }
+    });
+    result
+}
+
+fn gaussian_blur_rows_3x3_separable_clamp(
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    horizontal_sums: &mut [u32],
+) -> EidosResult<()> {
+    let width = src.width();
+    let height = src.len();
+    for y in 0..height {
+        let row = src.row(y)?;
+        let out = &mut horizontal_sums[y * width..(y + 1) * width];
+        for (x, sum) in out.iter_mut().enumerate() {
+            let x0 = x.saturating_sub(1);
+            let x1 = x;
+            let x2 = (x + 1).min(width.saturating_sub(1));
+            *sum = horizontal_3tap(row, x0, x1, x2);
+        }
+    }
+
+    let result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let y0 = y.saturating_sub(1);
+        let y1 = y;
+        let y2 = (y + 1).min(height.saturating_sub(1));
+        let row0 = &horizontal_sums[y0 * width..(y0 + 1) * width];
+        let row1 = &horizontal_sums[y1 * width..(y1 + 1) * width];
+        let row2 = &horizontal_sums[y2 * width..(y2 + 1) * width];
+        for (x, dst) in dst_row.data().iter_mut().enumerate().take(width) {
+            let sum = row0[x] + 2 * row1[x] + row2[x];
+            *dst = ((sum + 8) / 16) as u8;
+        }
+    });
+    result
+}
+
+fn horizontal_3tap(row: eidos_frame::LumaRow<'_>, x0: usize, x1: usize, x2: usize) -> u32 {
+    match row.kind() {
+        LumaSourceKind::Native | LumaSourceKind::Nv12 => {
+            let data = row.data();
+            u32::from(data[x0]) + 2 * u32::from(data[x1]) + u32::from(data[x2])
+        }
+        LumaSourceKind::Yuyv => {
+            let data = row.data();
+            let x0 = x0 * 2;
+            let x1 = x1 * 2;
+            let x2 = x2 * 2;
+            u32::from(data[x0]) + 2 * u32::from(data[x1]) + u32::from(data[x2])
+        }
+        LumaSourceKind::PackedColor(channels) => {
+            let bpp = channels.bytes_per_pixel();
+            let data = row.data();
+            let x0 = x0 * bpp;
+            let x1 = x1 * bpp;
+            let x2 = x2 * bpp;
+            u32::from(packed_luma(&data[x0..x0 + bpp], channels))
+                + 2 * u32::from(packed_luma(&data[x1..x1 + bpp], channels))
+                + u32::from(packed_luma(&data[x2..x2 + bpp], channels))
+        }
+    }
+}
+
+fn gaussian_horizontal_sum_row(
+    border: BorderMode,
+    src: LumaRows<'_>,
+    width: usize,
+    height: usize,
+    y: i32,
+    radius: i32,
+    kernel: &[u32],
+    kernel_sum: u32,
+    out: &mut [u32],
+) -> EidosResult<()> {
+    if y < 0 || y >= height as i32 {
+        match border {
+            BorderMode::Constant(value) => {
+                out.fill(u32::from(value).saturating_mul(kernel_sum));
+                return Ok(());
+            }
+            BorderMode::Transparent => {
+                out.fill(0);
+                return Ok(());
+            }
+            BorderMode::Skip => {
+                return Err(EidosError::InvalidFrameDescriptor {
+                    reason: "sample skipped by border policy",
+                });
+            }
+            BorderMode::Clamp
+            | BorderMode::Mirror
+            | BorderMode::Repeat
+            | BorderMode::Reflect101 => {}
+        }
+    }
+
+    for (x, sum) in out.iter_mut().enumerate().take(width) {
+        let mut horizontal = 0u32;
+        for xx in x as i32 - radius..=x as i32 + radius {
+            let wx = kernel[(xx - (x as i32 - radius)) as usize];
+            let value = sample_luma(border, src, width, height, xx, y)?;
+            horizontal = horizontal.saturating_add((value as u32).saturating_mul(wx));
+        }
+        *sum = horizontal;
+    }
+    Ok(())
+}
+
+fn gaussian_horizontal_row_for_y<'a>(
+    border: BorderMode,
+    horizontal_sums: &'a [u32],
+    width: usize,
+    height: usize,
+    y: i32,
+) -> EidosResult<&'a [u32]> {
+    let mapped_y = if y >= 0 && y < height as i32 {
+        y as usize
+    } else {
+        match border {
+            BorderMode::Constant(_) | BorderMode::Transparent => {
+                return Err(EidosError::InvalidFrameDescriptor {
+                    reason: "constant Gaussian border row must be handled before lookup",
+                });
+            }
+            BorderMode::Skip => {
+                return Err(EidosError::InvalidFrameDescriptor {
+                    reason: "sample skipped by border policy",
+                });
+            }
+            BorderMode::Clamp
+            | BorderMode::Mirror
+            | BorderMode::Repeat
+            | BorderMode::Reflect101 => {
+                let Some((_, mapped_y)) = border_coord(border, 1, height, 0, y) else {
+                    return Err(EidosError::InvalidFrameDescriptor {
+                        reason: "source frame has no sampleable rows",
+                    });
+                };
+                mapped_y
+            }
+        }
+    };
+    let start = mapped_y
+        .checked_mul(width)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "Gaussian blur scratch row offset overflowed",
+        })?;
+    let end = start
+        .checked_add(width)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "Gaussian blur scratch row end overflowed",
+        })?;
+    horizontal_sums
+        .get(start..end)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "Gaussian blur scratch row is outside buffer",
+        })
+}
+
+pub(super) fn median_blur_rows(
+    config: BlurConfig,
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    window: &mut Vec<u8>,
+) -> EidosResult<()> {
+    if config.radius == 1 && config.border == BorderMode::Clamp {
+        window.reserve(9);
+        return local_filter_rows_3x3_clamp(LocalFilterMode::Median, src, dst);
+    }
+    let radius = config.radius as i32;
+    let width = src.width();
+    let height = src.len();
+    let diameter = config.radius.saturating_mul(2).saturating_add(1) as usize;
+    let window_len = diameter.saturating_mul(diameter).max(1);
+    window.clear();
+    window.reserve(window_len);
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        for (x, dst) in dst_row.data().iter_mut().enumerate().take(width) {
+            window.clear();
+            for yy in y as i32 - radius..=y as i32 + radius {
+                for xx in x as i32 - radius..=x as i32 + radius {
+                    match sample_luma(config.border, src, width, height, xx, yy) {
+                        Ok(value) => window.push(value),
+                        Err(err) => {
+                            result = Err(err);
+                            return;
+                        }
+                    }
+                }
+            }
+            window.sort_unstable();
+            *dst = window[window.len() / 2];
+        }
+    });
+    result
+}
+
+fn local_filter_rows_3x3_clamp(
+    mode: LocalFilterMode,
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+) -> EidosResult<()> {
+    let width = src.width();
+    let height = src.len();
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let y0 = y.saturating_sub(1);
+        let y1 = y;
+        let y2 = (y + 1).min(height.saturating_sub(1));
+        let row0 = match src.row(y0) {
+            Ok(row) => row,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        let row1 = match src.row(y1) {
+            Ok(row) => row,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        let row2 = match src.row(y2) {
+            Ok(row) => row,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        for (x, dst) in dst_row.data().iter_mut().enumerate().take(width) {
+            let x0 = x.saturating_sub(1);
+            let x1 = x;
+            let x2 = (x + 1).min(width.saturating_sub(1));
+            let window = match luma_3x3(row0, row1, row2, x0, x1, x2) {
+                Ok(window) => window,
+                Err(err) => {
+                    result = Err(err);
+                    return;
+                }
+            };
+            *dst = local_filter_value_3x3(mode, window);
+        }
+    });
+    result
+}
+
+fn speckle_rows_3x3_clamp(
+    config: SpeckleDenoiseConfig,
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+) -> EidosResult<()> {
+    let width = src.width();
+    let height = src.len();
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let y0 = y.saturating_sub(1);
+        let y1 = y;
+        let y2 = (y + 1).min(height.saturating_sub(1));
+        let row0 = match src.row(y0) {
+            Ok(row) => row,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        let row1 = match src.row(y1) {
+            Ok(row) => row,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        let row2 = match src.row(y2) {
+            Ok(row) => row,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        for (x, dst) in dst_row.data().iter_mut().enumerate().take(width) {
+            let x0 = x.saturating_sub(1);
+            let x1 = x;
+            let x2 = (x + 1).min(width.saturating_sub(1));
+            let window = match luma_3x3(row0, row1, row2, x0, x1, x2) {
+                Ok(window) => window,
+                Err(err) => {
+                    result = Err(err);
+                    return;
+                }
+            };
+            let center = window[4];
+            let median = median9(window);
+            *dst = if center.abs_diff(median) >= config.threshold {
+                median
+            } else {
+                center
+            };
+        }
+    });
+    result
+}
+
+fn luma_3x3(
+    row0: eidos_frame::LumaRow<'_>,
+    row1: eidos_frame::LumaRow<'_>,
+    row2: eidos_frame::LumaRow<'_>,
+    x0: usize,
+    x1: usize,
+    x2: usize,
+) -> EidosResult<[u8; 9]> {
+    match row0.kind() {
+        LumaSourceKind::Native | LumaSourceKind::Nv12 => {
+            let a = row0.data();
+            let b = row1.data();
+            let c = row2.data();
+            Ok([
+                a[x0], a[x1], a[x2], b[x0], b[x1], b[x2], c[x0], c[x1], c[x2],
+            ])
+        }
+        LumaSourceKind::Yuyv => {
+            let a = row0.data();
+            let b = row1.data();
+            let c = row2.data();
+            let x0 = x0 * 2;
+            let x1 = x1 * 2;
+            let x2 = x2 * 2;
+            Ok([
+                a[x0], a[x1], a[x2], b[x0], b[x1], b[x2], c[x0], c[x1], c[x2],
+            ])
+        }
+        LumaSourceKind::PackedColor(channels) => {
+            let bpp = channels.bytes_per_pixel();
+            let a = row0.data();
+            let b = row1.data();
+            let c = row2.data();
+            let x0 = x0 * bpp;
+            let x1 = x1 * bpp;
+            let x2 = x2 * bpp;
+            Ok([
+                packed_luma(&a[x0..x0 + bpp], channels),
+                packed_luma(&a[x1..x1 + bpp], channels),
+                packed_luma(&a[x2..x2 + bpp], channels),
+                packed_luma(&b[x0..x0 + bpp], channels),
+                packed_luma(&b[x1..x1 + bpp], channels),
+                packed_luma(&b[x2..x2 + bpp], channels),
+                packed_luma(&c[x0..x0 + bpp], channels),
+                packed_luma(&c[x1..x1 + bpp], channels),
+                packed_luma(&c[x2..x2 + bpp], channels),
+            ])
+        }
+    }
+}
+
+fn local_filter_value_3x3(mode: LocalFilterMode, window: [u8; 9]) -> u8 {
+    match mode {
+        LocalFilterMode::Min => window.into_iter().min().unwrap_or(0),
+        LocalFilterMode::Max => window.into_iter().max().unwrap_or(0),
+        LocalFilterMode::Mean => {
+            let sum: u32 = window.into_iter().map(u32::from).sum();
+            ((sum + 4) / 9) as u8
+        }
+        LocalFilterMode::Range => {
+            let min = window.into_iter().min().unwrap_or(0);
+            let max = window.into_iter().max().unwrap_or(0);
+            max.saturating_sub(min)
+        }
+        LocalFilterMode::Median => median9(window),
+        LocalFilterMode::Rank { rank } => {
+            let mut sorted = window;
+            sorted.sort_unstable();
+            let index = ((rank as usize * 8) + 50) / 100;
+            sorted[index]
+        }
+    }
+}
+
+fn median9(mut values: [u8; 9]) -> u8 {
+    macro_rules! sort_pair {
+        ($a:expr, $b:expr) => {
+            if values[$a] > values[$b] {
+                values.swap($a, $b);
+            }
+        };
+    }
+    sort_pair!(1, 2);
+    sort_pair!(4, 5);
+    sort_pair!(7, 8);
+    sort_pair!(0, 1);
+    sort_pair!(3, 4);
+    sort_pair!(6, 7);
+    sort_pair!(1, 2);
+    sort_pair!(4, 5);
+    sort_pair!(7, 8);
+    sort_pair!(0, 3);
+    sort_pair!(5, 8);
+    sort_pair!(4, 7);
+    sort_pair!(3, 6);
+    sort_pair!(1, 4);
+    sort_pair!(2, 5);
+    sort_pair!(4, 7);
+    sort_pair!(4, 2);
+    sort_pair!(6, 4);
+    sort_pair!(4, 2);
+    values[4]
+}
+
+fn gaussian_integer_kernel(radius: usize) -> Vec<u32> {
+    if radius == 0 {
+        return vec![1];
+    }
+    let order = radius.saturating_mul(2);
+    let mut weights = Vec::with_capacity(order.saturating_add(1));
+    let mut value = 1u32;
+    weights.push(value);
+    for k in 1..=order {
+        let numerator = order.saturating_sub(k).saturating_add(1) as u32;
+        value = value.saturating_mul(numerator) / k as u32;
+        weights.push(value.max(1));
+    }
+    weights
+}
+
+fn horizontal_box_sums(
+    border: BorderMode,
+    src: LumaRows<'_>,
+    width: usize,
+    height: usize,
+    y: i32,
+    radius: i32,
+    sums: &mut [u32],
+) -> EidosResult<()> {
+    if sums.is_empty() {
+        return Ok(());
+    }
+    if border == BorderMode::Clamp {
+        return horizontal_box_sums_clamp(src, width, y as usize, radius, sums);
+    }
+    let mut sum = 0u32;
+    for xx in -radius..=radius {
+        sum += sample_luma(border, src, width, height, xx, y)? as u32;
+    }
+    sums[0] = sum;
+    for (x, value) in sums.iter_mut().enumerate().take(width).skip(1) {
+        sum = sum
+            .saturating_sub(
+                sample_luma(border, src, width, height, x as i32 - radius - 1, y)? as u32,
+            )
+            .saturating_add(sample_luma(border, src, width, height, x as i32 + radius, y)? as u32);
+        *value = sum;
+    }
+    Ok(())
+}
+
+fn horizontal_box_sums_clamp(
+    src: LumaRows<'_>,
+    width: usize,
+    y: usize,
+    radius: i32,
+    sums: &mut [u32],
+) -> EidosResult<()> {
+    let row = src.row(y)?;
+    let max_x = width.saturating_sub(1) as i32;
+    let mut sum = 0u32;
+    for xx in -radius..=radius {
+        sum = sum.saturating_add(row.value(xx.clamp(0, max_x) as usize)? as u32);
+    }
+    sums[0] = sum;
+    for (x, value) in sums.iter_mut().enumerate().take(width).skip(1) {
+        let left = (x as i32 - radius - 1).clamp(0, max_x) as usize;
+        let right = (x as i32 + radius).clamp(0, max_x) as usize;
+        sum = sum
+            .saturating_sub(row.value(left)? as u32)
+            .saturating_add(row.value(right)? as u32);
+        *value = sum;
+    }
+    Ok(())
+}

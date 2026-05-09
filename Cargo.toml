@@ -1,0 +1,77 @@
+[workspace]
+members = [
+    "crates/eidos",
+    "crates/aruco",
+    "crates/benches",
+    "crates/calibration",
+    "crates/color",
+    "crates/contour",
+    "crates/core",
+    "crates/detectors",
+    "crates/draw",
+    "crates/filter",
+    "crates/frame",
+    "crates/geometry",
+    "crates/io",
+    "crates/macros",
+    "crates/mask",
+    "crates/motion",
+    "crates/sampling",
+    "crates/scratch",
+    "crates/temporal",
+    "crates/test-fixtures",
+    "examples",
+]
+resolver = "3"
+
+[workspace.package]
+edition = "2024"
+version = "1.0.0"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/Prometheus-Dynamics/eidos"
+homepage = "https://github.com/Prometheus-Dynamics/eidos"
+rust-version = "1.94"
+authors = ["Mathias Petersen"]
+
+[workspace.dependencies]
+eidos = { path = "crates/eidos", version = "1.0.0" }
+eidos-aruco = { path = "crates/aruco", version = "1.0.0" }
+eidos-benches = { path = "crates/benches", version = "1.0.0" }
+eidos-calibration = { path = "crates/calibration", version = "1.0.0" }
+eidos-color = { path = "crates/color", version = "1.0.0" }
+eidos-contour = { path = "crates/contour", version = "1.0.0" }
+eidos-core = { path = "crates/core", version = "1.0.0" }
+eidos-detectors = { path = "crates/detectors", version = "1.0.0" }
+eidos-draw = { path = "crates/draw", version = "1.0.0" }
+eidos-filter = { path = "crates/filter", version = "1.0.0" }
+eidos-frame = { path = "crates/frame", version = "1.0.0" }
+eidos-geometry = { path = "crates/geometry", version = "1.0.0" }
+eidos-io = { path = "crates/io", version = "1.0.0" }
+eidos-macros = { path = "crates/macros", version = "1.0.0" }
+eidos-mask = { path = "crates/mask", version = "1.0.0" }
+eidos-motion = { path = "crates/motion", version = "1.0.0" }
+eidos-sampling = { path = "crates/sampling", version = "1.0.0" }
+eidos-scratch = { path = "crates/scratch", version = "1.0.0" }
+eidos-temporal = { path = "crates/temporal", version = "1.0.0" }
+eidos-test-fixtures = { path = "crates/test-fixtures", version = "1.0.0" }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.149"
+smallvec = "1.15.1"
+styx = { version = "2.0.0", git = "https://github.com/Prometheus-Dynamics/Styx.git", branch = "dev", default-features = false, features = ["framelease"] }
+thiserror = "2.0.18"
+tokio = { version = "1.52.1", default-features = false }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.20", default-features = false, features = ["fmt", "env-filter"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unsafe_op_in_unsafe_fn = "deny"
+unused_lifetimes = "deny"
+unused_attributes = "deny"
+
+[workspace.lints.clippy]
+dbg_macro = "deny"
+print_stderr = "deny"
+print_stdout = "deny"
+todo = "deny"
+unimplemented = "deny"

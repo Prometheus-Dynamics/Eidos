@@ -1,0 +1,20 @@
+[package]
+name = "eidos-frame"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+description = "FrameLease validation and access helpers for Eidos."
+
+[dependencies]
+eidos-core.workspace = true
+smallvec.workspace = true
+styx.workspace = true
+
+[features]
+default = []
+
+[lints]
+workspace = true

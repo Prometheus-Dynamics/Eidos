@@ -1,0 +1,303 @@
+use std::collections::HashMap;
+
+use eidos_aruco::ArucoDetection2d;
+#[cfg(feature = "serde")]
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct SmoothingConfig {
+    pub alpha: f32,
+    pub max_missing_frames: u32,
+    pub reset_corner_distance: Option<i32>,
+    pub max_smooth_hamming_distance: Option<u8>,
+}
+
+impl Default for SmoothingConfig {
+    fn default() -> Self {
+        Self {
+            alpha: 0.5,
+            max_missing_frames: 5,
+            reset_corner_distance: None,
+            max_smooth_hamming_distance: None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct PoseSmoothingConfig {
+    pub alpha: f32,
+    pub normalize_rotation: bool,
+}
+
+impl Default for PoseSmoothingConfig {
+    fn default() -> Self {
+        Self {
+            alpha: 0.5,
+            normalize_rotation: true,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct DetectionTrack {
+    pub detection: ArucoDetection2d,
+    pub missing_frames: u32,
+    pub last_seen_frame: Option<u64>,
+}
+
+pub struct DetectionSmoother {
+    pub(crate) config: SmoothingConfig,
+    pub(crate) tracks: HashMap<u32, DetectionTrack>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct ObservationSmoothingConfig {
+    pub alpha: f32,
+    pub max_missing_frames: u32,
+    pub reset_point_distance: Option<f32>,
+}
+
+impl Default for ObservationSmoothingConfig {
+    fn default() -> Self {
+        Self {
+            alpha: 0.5,
+            max_missing_frames: 5,
+            reset_point_distance: None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct ObservationPoint {
+    pub x: f32,
+    pub y: f32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct StructuredObservation {
+    pub id: u64,
+    pub points: Vec<ObservationPoint>,
+    pub confidence: f32,
+}
+
+pub trait TemporalObservation {
+    fn observation_id(&self) -> u64;
+    fn observation_points(&self) -> &[ObservationPoint];
+    fn observation_confidence(&self) -> f32;
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ObservationTrack {
+    pub observation: StructuredObservation,
+    pub missing_frames: u32,
+    pub last_seen_frame: Option<u64>,
+}
+
+pub struct ObservationSmoother {
+    pub(crate) config: ObservationSmoothingConfig,
+    pub(crate) tracks: HashMap<u64, ObservationTrack>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct RotationSmoothingConfig {
+    pub alpha: f32,
+    pub wrap_radians: bool,
+}
+
+impl Default for RotationSmoothingConfig {
+    fn default() -> Self {
+        Self {
+            alpha: 0.5,
+            wrap_radians: true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct ConfidenceWeightedSmoothingConfig {
+    pub alpha: f32,
+    pub min_confidence_weight: f32,
+}
+
+impl Default for ConfidenceWeightedSmoothingConfig {
+    fn default() -> Self {
+        Self {
+            alpha: 0.5,
+            min_confidence_weight: 0.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct PoseObservation {
+    pub id: u64,
+    pub position: [f32; 3],
+    pub rotation: [f32; 4],
+    pub confidence: f32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PoseObservationTrack {
+    pub observation: PoseObservation,
+    pub missing_frames: u32,
+    pub last_seen_frame: Option<u64>,
+}
+
+pub struct PoseObservationSmoother {
+    pub(crate) config: PoseSmoothingConfig,
+    pub(crate) max_missing_frames: u32,
+    pub(crate) tracks: HashMap<u64, PoseObservationTrack>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub enum TrackLifecycle {
+    Tentative,
+    Confirmed,
+    Lost,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct TrackAssociationGate {
+    pub max_point_distance: Option<f32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct TrackStabilizationConfig {
+    pub min_confirmed_observations: u32,
+    pub max_missing_frames: u32,
+    pub quality_decay: f32,
+    pub association_gate: TrackAssociationGate,
+}
+
+impl Default for TrackStabilizationConfig {
+    fn default() -> Self {
+        Self {
+            min_confirmed_observations: 2,
+            max_missing_frames: 5,
+            quality_decay: 0.8,
+            association_gate: TrackAssociationGate::default(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct StabilizedTrack {
+    pub id: u64,
+    pub observation: StructuredObservation,
+    pub lifecycle: TrackLifecycle,
+    pub age_frames: u32,
+    pub hit_frames: u32,
+    pub missing_frames: u32,
+    pub quality: f32,
+    pub first_seen_frame: Option<u64>,
+    pub last_seen_frame: Option<u64>,
+}
+
+pub struct TrackStabilizer {
+    pub(crate) config: TrackStabilizationConfig,
+    pub(crate) tracks: HashMap<u64, StabilizedTrack>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct ConsensusConfig {
+    pub window_frames: usize,
+    pub min_votes: usize,
+    pub trim_fraction: f32,
+    pub outlier_distance: Option<f32>,
+}
+
+impl Default for ConsensusConfig {
+    fn default() -> Self {
+        Self {
+            window_frames: 5,
+            min_votes: 3,
+            trim_fraction: 0.0,
+            outlier_distance: None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub enum ConsensusRejectReason {
+    InsufficientVotes,
+    MismatchedPointCount,
+    OutlierRejected,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConsensusRejectedObservation {
+    pub id: u64,
+    pub votes: usize,
+    pub reason: ConsensusRejectReason,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConsensusResult {
+    pub accepted: Vec<StructuredObservation>,
+    pub rejected: Vec<ConsensusRejectedObservation>,
+}
+
+pub struct ObservationConsensus {
+    pub(crate) config: ConsensusConfig,
+    pub(crate) frames: Vec<Vec<StructuredObservation>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub enum PredictionMode {
+    ConstantPosition,
+    ConstantVelocity,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct PredictionConfig {
+    pub mode: PredictionMode,
+    pub horizon_frames: f32,
+    pub velocity_damping: f32,
+}
+
+impl Default for PredictionConfig {
+    fn default() -> Self {
+        Self {
+            mode: PredictionMode::ConstantPosition,
+            horizon_frames: 1.0,
+            velocity_damping: 1.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct ObservationVelocity {
+    pub dx: f32,
+    pub dy: f32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PredictedObservation {
+    pub observation: StructuredObservation,
+    pub velocities: Vec<ObservationVelocity>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub enum PredictionError {
+    EmptyHistory,
+    MismatchedObservationIds,
+    MismatchedPointCount,
+    KalmanFilterNotSelected,
+}

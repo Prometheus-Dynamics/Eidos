@@ -1,0 +1,104 @@
+use super::*;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rotation {
+    Rotate90,
+    Rotate180,
+    Rotate270,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FlipAxis {
+    Horizontal,
+    Vertical,
+    Both,
+}
+
+pub struct ResizeArgs<'a> {
+    pub src: &'a FrameLease,
+    pub dst: &'a mut FrameLease,
+    pub interpolation: Interpolation,
+}
+
+pub struct ResizeRoiArgs<'a> {
+    pub src: &'a FrameLease,
+    pub dst: &'a mut FrameLease,
+    pub src_roi: RectI,
+    pub interpolation: Interpolation,
+}
+
+/// Coordinate map for future remap/undistort kernels.
+///
+/// Floating coordinates use pixel-center semantics: integer `(0.0, 0.0)` is
+/// the center of the top-left source pixel. Interpolation samples around those
+/// centers instead of treating coordinates as pixel corners.
+pub struct RemapArgs<'a> {
+    pub src: &'a FrameLease,
+    pub dst: &'a mut FrameLease,
+    pub map: &'a [PointF],
+    pub interpolation: Interpolation,
+    pub border: BorderMode,
+}
+pub struct WarpAffineArgs<'a> {
+    pub src: &'a FrameLease,
+    pub dst: &'a mut FrameLease,
+    pub dst_to_src: AffineTransform,
+    pub interpolation: Interpolation,
+    pub border: BorderMode,
+}
+
+pub struct WarpPerspectiveArgs<'a> {
+    pub src: &'a FrameLease,
+    pub dst: &'a mut FrameLease,
+    pub dst_to_src: PerspectiveTransform,
+    pub interpolation: Interpolation,
+    pub border: BorderMode,
+}
+
+/// Destination-required undistort contract consumed by calibration outputs.
+///
+/// The actual calibration model lives in `eidos-calibration`; geometry only
+/// owns the frame-to-frame contract and interpolation policy.
+pub struct UndistortArgs<'a, C> {
+    pub src: &'a FrameLease,
+    pub dst: &'a mut FrameLease,
+    pub calibration: &'a C,
+    pub interpolation: Interpolation,
+}
+
+pub struct RotateArgs<'a> {
+    pub src: &'a FrameLease,
+    pub dst: &'a mut FrameLease,
+    pub rotation: Rotation,
+}
+
+pub struct FlipArgs<'a> {
+    pub src: &'a FrameLease,
+    pub dst: &'a mut FrameLease,
+    pub axis: FlipAxis,
+}
+
+pub struct CropArgs<'a> {
+    pub src: &'a FrameLease,
+    pub dst: &'a mut FrameLease,
+    pub rect: RectI,
+}
+
+pub struct NearestResizer {
+    pub(crate) metrics: CvMetricsState,
+}
+
+#[derive(Default)]
+pub struct FrameRotator;
+
+#[derive(Default)]
+pub struct FrameFlipper;
+
+#[derive(Default)]
+pub struct FrameCropper;
+
+#[derive(Default)]
+pub struct Remapper;
+
+#[derive(Default)]
+pub struct FrameWarper;

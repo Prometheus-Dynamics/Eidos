@@ -1,0 +1,49 @@
+[package]
+name = "eidos"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+description = "Facade crate for the Eidos workspace."
+
+[dependencies]
+eidos-aruco.workspace = true
+eidos-calibration.workspace = true
+eidos-color.workspace = true
+eidos-contour.workspace = true
+eidos-core.workspace = true
+eidos-detectors.workspace = true
+eidos-draw.workspace = true
+eidos-filter.workspace = true
+eidos-frame.workspace = true
+eidos-geometry.workspace = true
+eidos-io.workspace = true
+eidos-mask.workspace = true
+eidos-motion.workspace = true
+eidos-sampling.workspace = true
+eidos-temporal.workspace = true
+serde = { workspace = true, optional = true }
+
+[features]
+default = []
+labels = ["eidos-core/labels", "eidos-io/labels"]
+metrics = [
+    "eidos-color/metrics",
+    "eidos-contour/metrics",
+    "eidos-core/metrics",
+    "eidos-filter/metrics",
+    "eidos-geometry/metrics",
+    "eidos-mask/metrics",
+    "eidos-motion/metrics",
+]
+serde = [
+    "dep:serde",
+    "eidos-calibration/serde",
+    "eidos-core/serde",
+    "eidos-temporal/serde",
+]
+
+[lints]
+workspace = true

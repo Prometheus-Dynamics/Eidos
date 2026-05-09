@@ -1,0 +1,570 @@
+use crate::{
+    Component, ComponentFeature, ComponentFeatures, ComponentFilterArgs, ComponentFilterConfig,
+    ComponentMoments, ComponentNormalizedMoments, Components, ConnectedComponents,
+    ConnectedComponentsAlgorithm, ConnectedComponentsArgs, Connectivity, EidosResult, LabelImage,
+    LabelImageFormat, LabelStorage,
+};
+use eidos_core::EidosError;
+use eidos_frame::{validate_mask_dst, validate_writable};
+use std::collections::{HashMap, HashSet};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ComponentRun {
+    y: usize,
+    start_x: usize,
+    end_x: usize,
+    label: u32,
+}
+
+impl ConnectedComponents {
+    pub fn new() -> Self {
+        Self {
+            labels: Vec::new(),
+            queue: Vec::new(),
+            components: Components::default(),
+            width: 0,
+            height: 0,
+            connectivity: Connectivity::Four,
+            algorithm: ConnectedComponentsAlgorithm::RunLength,
+        }
+    }
+
+    pub fn with_connectivity(connectivity: Connectivity) -> Self {
+        Self {
+            connectivity,
+            ..Self::new()
+        }
+    }
+
+    pub fn with_algorithm(algorithm: ConnectedComponentsAlgorithm) -> Self {
+        Self {
+            algorithm,
+            ..Self::new()
+        }
+    }
+
+    pub fn algorithm(&self) -> ConnectedComponentsAlgorithm {
+        self.algorithm
+    }
+
+    pub fn connectivity(&self) -> Connectivity {
+        self.connectivity
+    }
+
+    pub fn label_image_format(&self) -> LabelImageFormat {
+        LabelImageFormat {
+            storage: LabelStorage::U32,
+        }
+    }
+
+    pub fn label_image(&self) -> LabelImage {
+        LabelImage {
+            width: self.width as u32,
+            height: self.height as u32,
+            labels: self.labels.clone(),
+        }
+    }
+
+    pub fn apply(&mut self, args: ConnectedComponentsArgs<'_>) -> EidosResult<&Components> {
+        match self.algorithm {
+            ConnectedComponentsAlgorithm::RunLength => self.apply_run_length(args),
+            ConnectedComponentsAlgorithm::FloodFill => self.apply_flood_fill(args),
+        }
+    }
+
+    pub fn apply_flood_fill(
+        &mut self,
+        args: ConnectedComponentsArgs<'_>,
+    ) -> EidosResult<&Components> {
+        validate_mask_dst(args.mask)?;
+        let rows = args.mask.as_frame().visible_rows(0)?;
+        let width = rows.row_bytes();
+        let height = rows.len();
+        let pixels = width
+            .checked_mul(height)
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "component label buffer size overflowed",
+            })?;
+        self.labels.clear();
+        self.labels.resize(pixels, 0);
+        self.components.items.clear();
+        self.width = width;
+        self.height = height;
+
+        let mut next_label = 1u32;
+        for y in 0..height {
+            let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "component scan row is outside frame data",
+            })?;
+            for x in 0..width {
+                let index = y * width + x;
+                if row.data()[x] == 0 || self.labels[index] != 0 {
+                    continue;
+                }
+                let component = self.flood_component(rows, width, height, x, y, next_label)?;
+                self.components.items.push(component);
+                next_label = next_label.saturating_add(1);
+            }
+        }
+        Ok(&self.components)
+    }
+
+    pub fn apply_run_length(
+        &mut self,
+        args: ConnectedComponentsArgs<'_>,
+    ) -> EidosResult<&Components> {
+        validate_mask_dst(args.mask)?;
+        let rows = args.mask.as_frame().visible_rows(0)?;
+        let width = rows.row_bytes();
+        let height = rows.len();
+        let pixels = width
+            .checked_mul(height)
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "component label buffer size overflowed",
+            })?;
+        self.labels.clear();
+        self.labels.resize(pixels, 0);
+        self.components.items.clear();
+        self.width = width;
+        self.height = height;
+
+        let mut runs = Vec::<ComponentRun>::new();
+        let mut prev_row = Vec::<ComponentRun>::new();
+        let mut current_row = Vec::<ComponentRun>::new();
+        let mut parents = vec![0u32];
+        let mut next_label = 1u32;
+
+        for y in 0..height {
+            let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "component RLE scan row is outside frame data",
+            })?;
+            current_row.clear();
+            let mut x = 0usize;
+            while x < width {
+                while x < width && row.data()[x] == 0 {
+                    x += 1;
+                }
+                if x == width {
+                    break;
+                }
+                let start_x = x;
+                while x < width && row.data()[x] != 0 {
+                    x += 1;
+                }
+                let end_x = x - 1;
+                let label = next_label;
+                next_label = next_label.saturating_add(1);
+                parents.push(label);
+                let run = ComponentRun {
+                    y,
+                    start_x,
+                    end_x,
+                    label,
+                };
+                for previous in prev_row.iter().copied() {
+                    if runs_touch(self.connectivity, run, previous) {
+                        union_labels(&mut parents, run.label, previous.label);
+                    }
+                }
+                current_row.push(run);
+                runs.push(run);
+            }
+            std::mem::swap(&mut prev_row, &mut current_row);
+        }
+
+        let mut final_labels = HashMap::<u32, u32>::new();
+        let mut next_final_label = 1u32;
+        for run in runs {
+            let root = find_label(&mut parents, run.label);
+            let final_label = *final_labels.entry(root).or_insert_with(|| {
+                let label = next_final_label;
+                next_final_label = next_final_label.saturating_add(1);
+                self.components.items.push(Component {
+                    label,
+                    area: 0,
+                    min_x: run.start_x as u32,
+                    min_y: run.y as u32,
+                    max_x: run.end_x as u32,
+                    max_y: run.y as u32,
+                });
+                label
+            });
+            let component = self
+                .components
+                .items
+                .get_mut(final_label.saturating_sub(1) as usize)
+                .ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "component RLE label index is outside component table",
+                })?;
+            let run_area = run.end_x.saturating_sub(run.start_x).saturating_add(1) as u32;
+            component.area = component.area.saturating_add(run_area);
+            component.min_x = component.min_x.min(run.start_x as u32);
+            component.min_y = component.min_y.min(run.y as u32);
+            component.max_x = component.max_x.max(run.end_x as u32);
+            component.max_y = component.max_y.max(run.y as u32);
+            for x in run.start_x..=run.end_x {
+                self.labels[run.y * width + x] = final_label;
+            }
+        }
+
+        Ok(&self.components)
+    }
+
+    pub fn labels(&self) -> &[u32] {
+        &self.labels
+    }
+
+    pub fn filter_mask(
+        &mut self,
+        config: ComponentFilterConfig,
+        args: ComponentFilterArgs<'_>,
+    ) -> EidosResult<()> {
+        validate_mask_dst(args.mask)?;
+        validate_writable(args.mask.as_frame_mut())?;
+
+        let mut rows = args.mask.as_frame_mut().visible_rows_mut(0)?;
+        let width = rows.row_bytes();
+        let height = rows.len();
+        let pixels = width
+            .checked_mul(height)
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "component filter label buffer size overflowed",
+            })?;
+        if self.labels.len() != pixels {
+            return Err(EidosError::IncompatibleFrames {
+                reason: "component labels do not match mask shape",
+            });
+        }
+
+        let max_label = self
+            .components
+            .items
+            .iter()
+            .map(|component| component.label as usize)
+            .max()
+            .unwrap_or(0);
+        let mut keep = vec![false; max_label.saturating_add(1)];
+        for component in self.components.items.iter().copied() {
+            if component_matches_filter(component, config) {
+                keep[component.label as usize] = true;
+            }
+        }
+
+        rows.for_each_row_mut(|y, mut row| {
+            for (x, pixel) in row.data().iter_mut().enumerate().take(width) {
+                let label = self.labels[y * width + x] as usize;
+                if label == 0 || keep.get(label).copied() != Some(true) {
+                    *pixel = 0;
+                }
+            }
+        });
+        Ok(())
+    }
+
+    pub fn keep_labels(&self, labels: &[u32], args: ComponentFilterArgs<'_>) -> EidosResult<()> {
+        self.filter_mask_by_label_set(labels, true, args)
+    }
+
+    pub fn remove_labels(&self, labels: &[u32], args: ComponentFilterArgs<'_>) -> EidosResult<()> {
+        self.filter_mask_by_label_set(labels, false, args)
+    }
+
+    pub fn keep_top_n_by_area(&self, n: usize, args: ComponentFilterArgs<'_>) -> EidosResult<()> {
+        let mut components = self.components.items.clone();
+        components.sort_by(|a, b| b.area.cmp(&a.area).then_with(|| a.label.cmp(&b.label)));
+        let keep: Vec<u32> = components
+            .into_iter()
+            .take(n)
+            .map(|component| component.label)
+            .collect();
+        self.keep_labels(&keep, args)
+    }
+
+    pub fn label_at(&self, width: usize, x: usize, y: usize) -> Option<u32> {
+        self.labels
+            .get(y.checked_mul(width)?.checked_add(x)?)
+            .copied()
+    }
+
+    fn filter_mask_by_label_set(
+        &self,
+        labels: &[u32],
+        keep_selected: bool,
+        args: ComponentFilterArgs<'_>,
+    ) -> EidosResult<()> {
+        validate_mask_dst(args.mask)?;
+        validate_writable(args.mask.as_frame_mut())?;
+        let selected: HashSet<u32> = labels.iter().copied().filter(|label| *label != 0).collect();
+        let mut rows = args.mask.as_frame_mut().visible_rows_mut(0)?;
+        let width = rows.row_bytes();
+        let height = rows.len();
+        self.ensure_label_shape(width, height)?;
+        rows.for_each_row_mut(|y, mut row| {
+            for (x, pixel) in row.data().iter_mut().enumerate().take(width) {
+                let label = self.labels[y * width + x];
+                let is_selected = selected.contains(&label);
+                let keep = if keep_selected {
+                    is_selected
+                } else {
+                    !is_selected
+                };
+                if label == 0 || !keep {
+                    *pixel = 0;
+                }
+            }
+        });
+        Ok(())
+    }
+
+    fn ensure_label_shape(&self, width: usize, height: usize) -> EidosResult<()> {
+        let pixels = width
+            .checked_mul(height)
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "component label shape overflowed",
+            })?;
+        if self.labels.len() == pixels {
+            Ok(())
+        } else {
+            Err(EidosError::IncompatibleFrames {
+                reason: "component labels do not match mask shape",
+            })
+        }
+    }
+
+    fn flood_component(
+        &mut self,
+        rows: eidos_core::VisibleRows<'_>,
+        width: usize,
+        height: usize,
+        start_x: usize,
+        start_y: usize,
+        label: u32,
+    ) -> EidosResult<Component> {
+        self.queue.clear();
+        let start = start_y * width + start_x;
+        self.labels[start] = label;
+        self.queue.push(start);
+
+        let mut area = 0u32;
+        let mut min_x = start_x;
+        let mut max_x = start_x;
+        let mut min_y = start_y;
+        let mut max_y = start_y;
+        let mut head = 0usize;
+
+        while head < self.queue.len() {
+            let index = self.queue[head];
+            head += 1;
+            let x = index % width;
+            let y = index / width;
+            area = area.saturating_add(1);
+            min_x = min_x.min(x);
+            max_x = max_x.max(x);
+            min_y = min_y.min(y);
+            max_y = max_y.max(y);
+
+            if x > 0 {
+                self.try_enqueue(rows, width, x - 1, y, label)?;
+            }
+            if x + 1 < width {
+                self.try_enqueue(rows, width, x + 1, y, label)?;
+            }
+            if y > 0 {
+                self.try_enqueue(rows, width, x, y - 1, label)?;
+            }
+            if y + 1 < height {
+                self.try_enqueue(rows, width, x, y + 1, label)?;
+            }
+            if self.connectivity == Connectivity::Eight {
+                if x > 0 && y > 0 {
+                    self.try_enqueue(rows, width, x - 1, y - 1, label)?;
+                }
+                if x + 1 < width && y > 0 {
+                    self.try_enqueue(rows, width, x + 1, y - 1, label)?;
+                }
+                if x > 0 && y + 1 < height {
+                    self.try_enqueue(rows, width, x - 1, y + 1, label)?;
+                }
+                if x + 1 < width && y + 1 < height {
+                    self.try_enqueue(rows, width, x + 1, y + 1, label)?;
+                }
+            }
+        }
+
+        Ok(Component {
+            label,
+            area,
+            min_x: min_x as u32,
+            min_y: min_y as u32,
+            max_x: max_x as u32,
+            max_y: max_y as u32,
+        })
+    }
+
+    fn try_enqueue(
+        &mut self,
+        rows: eidos_core::VisibleRows<'_>,
+        width: usize,
+        x: usize,
+        y: usize,
+        label: u32,
+    ) -> EidosResult<()> {
+        let index = y * width + x;
+        if self.labels[index] != 0 {
+            return Ok(());
+        }
+        let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "component neighbor row is outside frame data",
+        })?;
+        if row.data()[x] == 0 {
+            return Ok(());
+        }
+        self.labels[index] = label;
+        self.queue.push(index);
+        Ok(())
+    }
+}
+
+impl ComponentFeatures {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn apply<'a>(
+        &'a mut self,
+        components: &ConnectedComponents,
+        min_area: u32,
+    ) -> &'a [ComponentFeature] {
+        self.features.clear();
+        let max_label = components
+            .components
+            .items
+            .iter()
+            .map(|component| component.label as usize)
+            .max()
+            .unwrap_or(0);
+        let mut moments = vec![ComponentMoments::default(); max_label + 1];
+        for y in 0..components.height {
+            for x in 0..components.width {
+                let label = components.labels[y * components.width + x] as usize;
+                if label != 0 && label <= max_label {
+                    let x = x as u64;
+                    let y = y as u64;
+                    let item = &mut moments[label];
+                    item.m00 = item.m00.saturating_add(1);
+                    item.m10 = item.m10.saturating_add(x);
+                    item.m01 = item.m01.saturating_add(y);
+                    item.m20 = item.m20.saturating_add(x.saturating_mul(x));
+                    item.m02 = item.m02.saturating_add(y.saturating_mul(y));
+                    item.m11 = item.m11.saturating_add(x.saturating_mul(y));
+                }
+            }
+        }
+        self.features.extend(
+            components
+                .components
+                .items
+                .iter()
+                .copied()
+                .filter(|component| component.area >= min_area)
+                .map(|component| component_feature_from_component(component, &moments)),
+        );
+        &self.features
+    }
+}
+fn component_feature_from_component(
+    component: Component,
+    moments: &[ComponentMoments],
+) -> ComponentFeature {
+    let label = component.label as usize;
+    let area = component.area.max(1) as f32;
+    let raw_moments = moments.get(label).copied().unwrap_or_default();
+    let centroid = (raw_moments.m10 as f32 / area, raw_moments.m01 as f32 / area);
+    let normalized_moments = normalized_moments(raw_moments, centroid, area);
+    let bbox_area = component.width().saturating_mul(component.height()).max(1) as f32;
+    ComponentFeature {
+        label: component.label,
+        area: component.area,
+        bounds: (
+            component.min_x,
+            component.min_y,
+            component.width(),
+            component.height(),
+        ),
+        centroid,
+        raw_moments,
+        normalized_moments,
+        extent: component.area as f32 / bbox_area,
+        aspect_ratio: component.width() as f32 / component.height().max(1) as f32,
+    }
+}
+
+fn normalized_moments(
+    moments: ComponentMoments,
+    centroid: (f32, f32),
+    area: f32,
+) -> ComponentNormalizedMoments {
+    let cx = centroid.0;
+    let cy = centroid.1;
+    ComponentNormalizedMoments {
+        mu20: moments.m20 as f32 / area - cx * cx,
+        mu02: moments.m02 as f32 / area - cy * cy,
+        mu11: moments.m11 as f32 / area - cx * cy,
+    }
+}
+
+fn component_matches_filter(component: Component, config: ComponentFilterConfig) -> bool {
+    min_max_matches(component.area, config.min_area, config.max_area)
+        && min_max_matches(component.width(), config.min_width, config.max_width)
+        && min_max_matches(component.height(), config.min_height, config.max_height)
+}
+
+fn min_max_matches(value: u32, min: Option<u32>, max: Option<u32>) -> bool {
+    if let Some(min) = min
+        && value < min
+    {
+        return false;
+    }
+    if let Some(max) = max
+        && value > max
+    {
+        return false;
+    }
+    true
+}
+impl Default for ConnectedComponents {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn runs_touch(connectivity: Connectivity, current: ComponentRun, previous: ComponentRun) -> bool {
+    let current_start = match connectivity {
+        Connectivity::Four => current.start_x,
+        Connectivity::Eight => current.start_x.saturating_sub(1),
+    };
+    let current_end = match connectivity {
+        Connectivity::Four => current.end_x,
+        Connectivity::Eight => current.end_x.saturating_add(1),
+    };
+    current_start <= previous.end_x && previous.start_x <= current_end
+}
+
+fn find_label(parents: &mut [u32], label: u32) -> u32 {
+    let index = label as usize;
+    if parents[index] != label {
+        parents[index] = find_label(parents, parents[index]);
+    }
+    parents[index]
+}
+
+fn union_labels(parents: &mut [u32], left: u32, right: u32) {
+    let left_root = find_label(parents, left);
+    let right_root = find_label(parents, right);
+    if left_root == right_root {
+        return;
+    }
+    let root = left_root.min(right_root);
+    let child = left_root.max(right_root);
+    parents[child as usize] = root;
+}

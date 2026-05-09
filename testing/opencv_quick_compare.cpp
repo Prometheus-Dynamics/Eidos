@@ -1,0 +1,184 @@
+#include <opencv2/imgproc.hpp>
+#include <opencv2/core.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <iomanip>
+#include <iostream>
+#include <numeric>
+#include <string>
+#include <vector>
+
+namespace {
+
+using Clock = std::chrono::steady_clock;
+
+struct Result {
+    std::string crate_name;
+    std::string operation;
+    std::string mode;
+    double ms;
+};
+
+void fill_gray(cv::Mat& mat) {
+    for (int y = 0; y < mat.rows; ++y) {
+        auto* row = mat.ptr<std::uint8_t>(y);
+        for (int x = 0; x < mat.cols; ++x) {
+            row[x] = static_cast<std::uint8_t>((x * 13 + y * 7) & 0xff);
+        }
+    }
+}
+
+void fill_bgr(cv::Mat& mat) {
+    for (int y = 0; y < mat.rows; ++y) {
+        auto* row = mat.ptr<cv::Vec3b>(y);
+        for (int x = 0; x < mat.cols; ++x) {
+            row[x] = cv::Vec3b(
+                static_cast<std::uint8_t>((x * 5 + y * 3) & 0xff),
+                static_cast<std::uint8_t>((x * 11 + y * 7) & 0xff),
+                static_cast<std::uint8_t>((x * 17 + y * 13) & 0xff));
+        }
+    }
+}
+
+void fill_bayer(cv::Mat& mat) {
+    for (int y = 0; y < mat.rows; ++y) {
+        auto* row = mat.ptr<std::uint8_t>(y);
+        for (int x = 0; x < mat.cols; ++x) {
+            row[x] = static_cast<std::uint8_t>((x * 19 + y * 23) & 0xff);
+        }
+    }
+}
+
+void fill_mask(cv::Mat& mat) {
+    mat.setTo(0);
+    for (int y = 32; y < mat.rows - 32; y += 96) {
+        for (int x = 32; x < mat.cols - 32; x += 128) {
+            cv::rectangle(mat, cv::Rect(x, y, 48, 36), cv::Scalar(255), cv::FILLED);
+        }
+    }
+}
+
+template <typename F>
+double time_ms(int warmup, int iterations, F&& f) {
+    for (int i = 0; i < warmup; ++i) {
+        f();
+    }
+    const auto start = Clock::now();
+    for (int i = 0; i < iterations; ++i) {
+        f();
+    }
+    const auto end = Clock::now();
+    return std::chrono::duration<double, std::milli>(end - start).count() / iterations;
+}
+
+void run_mode(const std::string& mode, bool optimized, int width, int height, int iterations, std::vector<Result>& out) {
+    cv::setUseOptimized(optimized);
+    cv::setNumThreads(1);
+
+    cv::Mat gray(height, width, CV_8UC1);
+    cv::Mat gray2(height, width, CV_8UC1);
+    cv::Mat mask(height, width, CV_8UC1);
+    cv::Mat bgr(height, width, CV_8UC3);
+    cv::Mat lab(height, width, CV_8UC3);
+    cv::Mat bayer(height, width, CV_8UC1);
+    cv::Mat out8(height, width, CV_8UC1);
+    cv::Mat out3(height, width, CV_8UC3);
+    cv::Mat tmp(height, width, CV_8UC1);
+    cv::Mat tmp2(height, width, CV_8UC1);
+    fill_gray(gray);
+    gray2 = 255 - gray;
+    fill_mask(mask);
+    fill_bgr(bgr);
+    fill_bayer(bayer);
+    cv::cvtColor(bgr, lab, cv::COLOR_BGR2Lab);
+
+    cv::Mat map_x(height, width, CV_32FC1);
+    cv::Mat map_y(height, width, CV_32FC1);
+    for (int y = 0; y < height; ++y) {
+        float* mx = map_x.ptr<float>(y);
+        float* my = map_y.ptr<float>(y);
+        for (int x = 0; x < width; ++x) {
+            mx[x] = static_cast<float>(x);
+            my[x] = static_cast<float>(y);
+        }
+    }
+    const cv::Mat affine = (cv::Mat_<double>(2, 3) << 1.0, 0.0, 0.0, 0.0, 1.0, 0.0);
+
+    auto add = [&](const char* crate_name, const char* operation, auto&& f) {
+        out.push_back({crate_name, operation, mode, time_ms(2, iterations, f)});
+    };
+
+    add("mask", "threshold", [&] { cv::threshold(gray, out8, 128, 255, cv::THRESH_BINARY); });
+    add("mask", "threshold_adaptive_mean", [&] {
+        cv::adaptiveThreshold(gray, out8, 255, cv::ADAPTIVE_THRESH_MEAN_C, cv::THRESH_BINARY, 7, 5);
+    });
+    add("mask", "threshold_adaptive_gaussian", [&] {
+        cv::adaptiveThreshold(gray, out8, 255, cv::ADAPTIVE_THRESH_GAUSSIAN_C, cv::THRESH_BINARY, 7, 5);
+    });
+    add("filter", "blur_gaussian", [&] {
+        cv::GaussianBlur(gray, out8, cv::Size(3, 3), 0.0, 0.0, cv::BORDER_REPLICATE);
+    });
+    add("filter", "blur_median", [&] { cv::medianBlur(gray, out8, 3); });
+    add("filter", "filter_bilateral", [&] {
+        cv::bilateralFilter(gray, out8, 3, 16.0, 1.5, cv::BORDER_REPLICATE);
+    });
+    add("filter", "difference_of_gaussians", [&] {
+        cv::GaussianBlur(gray, tmp, cv::Size(3, 3), 0.0, 0.0, cv::BORDER_REPLICATE);
+        cv::GaussianBlur(gray, tmp2, cv::Size(5, 5), 0.0, 0.0, cv::BORDER_REPLICATE);
+        cv::absdiff(tmp, tmp2, out8);
+    });
+    add("filter", "unsharp_mask", [&] {
+        cv::GaussianBlur(gray, tmp, cv::Size(3, 3), 0.0, 0.0, cv::BORDER_REPLICATE);
+        cv::addWeighted(gray, 1.75, tmp, -0.75, 0.0, out8);
+    });
+    add("filter", "high_boost_sharpen", [&] {
+        cv::GaussianBlur(gray, tmp, cv::Size(3, 3), 0.0, 0.0, cv::BORDER_REPLICATE);
+        cv::addWeighted(gray, 1.5, tmp, -0.5, 0.0, out8);
+    });
+    add("motion", "absolute_difference", [&] { cv::absdiff(gray, gray2, out8); });
+    add("motion", "scene_change", [&] {
+        cv::absdiff(gray, gray2, tmp);
+        volatile double score = cv::sum(tmp)[0];
+        (void)score;
+    });
+    add("geometry", "remap", [&] {
+        cv::remap(gray, out8, map_x, map_y, cv::INTER_NEAREST, cv::BORDER_REPLICATE);
+    });
+    add("geometry", "warp", [&] {
+        cv::warpAffine(gray, out8, affine, gray.size(), cv::INTER_NEAREST, cv::BORDER_REPLICATE);
+    });
+    add("color", "rgb_to_lab", [&] { cv::cvtColor(bgr, lab, cv::COLOR_BGR2Lab); });
+    add("color", "lab_to_rgb", [&] { cv::cvtColor(lab, out3, cv::COLOR_Lab2BGR); });
+    add("color", "bayer_demosaic_to_rgb", [&] { cv::cvtColor(bayer, out3, cv::COLOR_BayerRG2BGR); });
+    add("contour", "connected_component_boundaries", [&] {
+        std::vector<std::vector<cv::Point>> contours;
+        std::vector<cv::Vec4i> hierarchy;
+        cv::findContours(mask.clone(), contours, hierarchy, cv::RETR_CCOMP, cv::CHAIN_APPROX_NONE);
+    });
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    const int width = argc > 1 ? std::stoi(argv[1]) : 1920;
+    const int height = argc > 2 ? std::stoi(argv[2]) : 1080;
+    const int iterations = argc > 3 ? std::stoi(argv[3]) : 20;
+    std::vector<Result> results;
+    run_mode("opencv_optimized_single_thread", true, width, height, iterations, results);
+    run_mode("opencv_scalarish_single_thread", false, width, height, iterations, results);
+
+    std::cout << "# OpenCV Quick Compare\n\n";
+    std::cout << "- OpenCV version: " << CV_VERSION << "\n";
+    std::cout << "- Size: " << width << "x" << height << "\n";
+    std::cout << "- Iterations: " << iterations << "\n";
+    std::cout << "- Threads: 1\n\n";
+    std::cout << "| Crate | Operation | Mode | Time/iter |\n";
+    std::cout << "| --- | --- | --- | ---: |\n";
+    std::cout << std::fixed << std::setprecision(3);
+    for (const auto& result : results) {
+        std::cout << "| " << result.crate_name << " | " << result.operation << " | "
+                  << result.mode << " | " << result.ms << " ms |\n";
+    }
+}

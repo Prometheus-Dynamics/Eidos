@@ -1,0 +1,24 @@
+[package]
+name = "eidos-geometry"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+description = "Frame geometry operations for Eidos."
+
+[dependencies]
+eidos-core.workspace = true
+eidos-frame.workspace = true
+eidos-sampling.workspace = true
+
+[dev-dependencies]
+eidos-test-fixtures.workspace = true
+
+[features]
+default = []
+metrics = ["eidos-core/metrics"]
+
+[lints]
+workspace = true

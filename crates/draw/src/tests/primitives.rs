@@ -1,0 +1,728 @@
+use super::*;
+use eidos_test_fixtures::{FixtureFormat, FixtureSize, FrameFixture};
+
+#[test]
+fn draws_point_with_rgb_channel_order() {
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 1,
+    })
+    .format(FixtureFormat::Rgb3)
+    .build()
+    .expect("frame");
+
+    PrimitiveDrawer::new(DrawConfig::default())
+        .apply(DrawArgs {
+            frame: &mut frame,
+            primitives: &[DrawPrimitive::Point {
+                point: PointI { x: 1, y: 0 },
+                color: Rgba8::RED,
+            }],
+        })
+        .expect("draw");
+
+    let plane = frame.planes().pop().expect("plane");
+    assert_eq!(&plane.data()[0..6], &[0, 0, 0, 255, 0, 0]);
+}
+
+#[test]
+fn draws_point_with_bgr_channel_order() {
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 1,
+        height: 1,
+    })
+    .format(FixtureFormat::Bgr3)
+    .build()
+    .expect("frame");
+
+    PrimitiveDrawer::new(DrawConfig::default())
+        .apply(DrawArgs {
+            frame: &mut frame,
+            primitives: &[DrawPrimitive::Point {
+                point: PointI { x: 0, y: 0 },
+                color: Rgba8::RED,
+            }],
+        })
+        .expect("draw");
+
+    let plane = frame.planes().pop().expect("plane");
+    assert_eq!(&plane.data()[0..3], &[0, 0, 255]);
+}
+
+#[test]
+fn draws_point_with_bgra_channel_order_and_alpha() {
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 1,
+        height: 1,
+    })
+    .format(FixtureFormat::Bgra)
+    .build()
+    .expect("frame");
+
+    PrimitiveDrawer::new(DrawConfig::default())
+        .apply(DrawArgs {
+            frame: &mut frame,
+            primitives: &[DrawPrimitive::Point {
+                point: PointI { x: 0, y: 0 },
+                color: Rgba8 {
+                    r: 1,
+                    g: 2,
+                    b: 3,
+                    a: 4,
+                },
+            }],
+        })
+        .expect("draw");
+
+    let plane = frame.planes().pop().expect("plane");
+    assert_eq!(&plane.data()[0..4], &[3, 2, 1, 4]);
+}
+
+#[test]
+fn draws_clipped_rect_without_touching_padding() {
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 3,
+    })
+    .format(FixtureFormat::Rgba)
+    .stride_padding(2)
+    .build()
+    .expect("frame");
+
+    PrimitiveDrawer::new(DrawConfig::default())
+        .apply(DrawArgs {
+            frame: &mut frame,
+            primitives: &[DrawPrimitive::Rect {
+                rect: RectI {
+                    x: -1,
+                    y: 1,
+                    width: 4,
+                    height: 3,
+                },
+                color: Rgba8 {
+                    r: 5,
+                    g: 6,
+                    b: 7,
+                    a: 8,
+                },
+                filled: false,
+            }],
+        })
+        .expect("draw");
+
+    let plane = frame.planes().pop().expect("plane");
+    assert_eq!(&plane.data()[16..18], &[0xA5, 0xA5]);
+    assert_eq!(&plane.data()[18..22], &[5, 6, 7, 8]);
+    assert_eq!(&plane.data()[22..26], &[5, 6, 7, 8]);
+    assert_eq!(&plane.data()[26..30], &[5, 6, 7, 8]);
+    assert_eq!(&plane.data()[34..36], &[0xA5, 0xA5]);
+    assert_eq!(&plane.data()[44..48], &[5, 6, 7, 8]);
+    assert_eq!(&plane.data()[52..54], &[0xA5, 0xA5]);
+}
+
+#[test]
+fn draws_clipped_diagonal_line() {
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 4,
+    })
+    .format(FixtureFormat::Rgb3)
+    .stride_padding(1)
+    .build()
+    .expect("frame");
+
+    PrimitiveDrawer::new(DrawConfig::default())
+        .apply(DrawArgs {
+            frame: &mut frame,
+            primitives: &[DrawPrimitive::Line {
+                start: PointI { x: -1, y: -1 },
+                end: PointI { x: 3, y: 3 },
+                color: Rgba8::BLUE,
+            }],
+        })
+        .expect("draw");
+
+    let plane = frame.planes().pop().expect("plane");
+    assert_eq!(&plane.data()[0..3], &[0, 0, 255]);
+    assert_eq!(&plane.data()[13 + 3..13 + 6], &[0, 0, 255]);
+    assert_eq!(&plane.data()[26 + 6..26 + 9], &[0, 0, 255]);
+    assert_eq!(&plane.data()[39 + 9..39 + 12], &[0, 0, 255]);
+    assert_eq!(&plane.data()[12..13], &[0xA5]);
+}
+
+#[test]
+fn clips_lines_at_every_frame_edge() {
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 3,
+    })
+    .format(FixtureFormat::Rgb3)
+    .build()
+    .expect("frame");
+
+    PrimitiveDrawer::new(DrawConfig::default())
+        .apply(DrawArgs {
+            frame: &mut frame,
+            primitives: &[
+                DrawPrimitive::Line {
+                    start: PointI { x: -2, y: 0 },
+                    end: PointI { x: 1, y: 0 },
+                    color: Rgba8::RED,
+                },
+                DrawPrimitive::Line {
+                    start: PointI { x: 1, y: 2 },
+                    end: PointI { x: 4, y: 2 },
+                    color: Rgba8::GREEN,
+                },
+                DrawPrimitive::Line {
+                    start: PointI { x: 2, y: -2 },
+                    end: PointI { x: 2, y: 1 },
+                    color: Rgba8::BLUE,
+                },
+                DrawPrimitive::Line {
+                    start: PointI { x: 0, y: 1 },
+                    end: PointI { x: 0, y: 4 },
+                    color: Rgba8 {
+                        r: 255,
+                        g: 255,
+                        b: 255,
+                        a: 255,
+                    },
+                },
+            ],
+        })
+        .expect("draw");
+
+    let plane = frame.planes().pop().expect("plane");
+    assert_eq!(&plane.data()[0..3], &[255, 0, 0]);
+    assert_eq!(&plane.data()[3..6], &[255, 0, 0]);
+    assert_eq!(&plane.data()[6..9], &[0, 0, 255]);
+    assert_eq!(&plane.data()[9..12], &[255, 255, 255]);
+    assert_eq!(&plane.data()[15..18], &[0, 0, 255]);
+    assert_eq!(&plane.data()[18..21], &[255, 255, 255]);
+    assert_eq!(&plane.data()[21..24], &[0, 255, 0]);
+    assert_eq!(&plane.data()[24..27], &[0, 255, 0]);
+}
+
+#[test]
+fn draws_arrow_with_head() {
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 5,
+        height: 5,
+    })
+    .format(FixtureFormat::Rgb3)
+    .build()
+    .expect("frame");
+
+    PrimitiveDrawer::new(DrawConfig::default())
+        .apply(DrawArgs {
+            frame: &mut frame,
+            primitives: &[DrawPrimitive::Arrow {
+                start: PointI { x: 0, y: 2 },
+                end: PointI { x: 4, y: 2 },
+                color: Rgba8::RED,
+                head_len: 2,
+            }],
+        })
+        .expect("draw");
+
+    let plane = frame.planes().pop().expect("plane");
+    assert_eq!(&plane.data()[30..33], &[255, 0, 0]);
+    assert_eq!(&plane.data()[42..45], &[255, 0, 0]);
+    assert_eq!(&plane.data()[21..24], &[255, 0, 0]);
+    assert_eq!(&plane.data()[51..54], &[255, 0, 0]);
+}
+
+#[test]
+fn draws_vector_from_delta() {
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 5,
+        height: 5,
+    })
+    .format(FixtureFormat::Rgb3)
+    .build()
+    .expect("frame");
+
+    PrimitiveDrawer::new(DrawConfig::default())
+        .apply(DrawArgs {
+            frame: &mut frame,
+            primitives: &[DrawPrimitive::Vector {
+                start: PointI { x: 2, y: 0 },
+                dx: 0,
+                dy: 4,
+                color: Rgba8::GREEN,
+                head_len: 2,
+            }],
+        })
+        .expect("draw");
+
+    let plane = frame.planes().pop().expect("plane");
+    assert_eq!(&plane.data()[6..9], &[0, 255, 0]);
+    assert_eq!(&plane.data()[66..69], &[0, 255, 0]);
+    assert_eq!(&plane.data()[48..51], &[0, 255, 0]);
+    assert_eq!(&plane.data()[54..57], &[0, 255, 0]);
+}
+
+#[test]
+fn zero_length_arrow_draws_single_point() {
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 3,
+    })
+    .format(FixtureFormat::Rgb3)
+    .build()
+    .expect("frame");
+
+    PrimitiveDrawer::new(DrawConfig::default())
+        .apply(DrawArgs {
+            frame: &mut frame,
+            primitives: &[DrawPrimitive::Arrow {
+                start: PointI { x: 1, y: 1 },
+                end: PointI { x: 1, y: 1 },
+                color: Rgba8::BLUE,
+                head_len: 2,
+            }],
+        })
+        .expect("draw");
+
+    let plane = frame.planes().pop().expect("plane");
+    assert_eq!(&plane.data()[12..15], &[0, 0, 255]);
+    assert_eq!(&plane.data()[0..3], &[0, 0, 0]);
+    assert_eq!(&plane.data()[24..27], &[0, 0, 0]);
+}
+
+#[test]
+fn draws_open_polyline_segments_without_closing() {
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 3,
+    })
+    .format(FixtureFormat::Rgb3)
+    .build()
+    .expect("frame");
+
+    PrimitiveDrawer::new(DrawConfig::default())
+        .apply(DrawArgs {
+            frame: &mut frame,
+            primitives: &[DrawPrimitive::Polyline {
+                points: vec![
+                    PointI { x: 0, y: 0 },
+                    PointI { x: 2, y: 0 },
+                    PointI { x: 2, y: 2 },
+                ],
+                closed: false,
+                color: Rgba8::RED,
+            }],
+        })
+        .expect("draw");
+
+    let plane = frame.planes().pop().expect("plane");
+    assert_eq!(&plane.data()[0..3], &[255, 0, 0]);
+    assert_eq!(&plane.data()[3..6], &[255, 0, 0]);
+    assert_eq!(&plane.data()[6..9], &[255, 0, 0]);
+    assert_eq!(&plane.data()[18..21], &[255, 0, 0]);
+    assert_eq!(&plane.data()[30..33], &[255, 0, 0]);
+    assert_eq!(&plane.data()[24..27], &[0, 0, 0]);
+}
+
+#[test]
+fn closed_polyline_draws_final_segment() {
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 3,
+    })
+    .format(FixtureFormat::Rgb3)
+    .build()
+    .expect("frame");
+
+    PrimitiveDrawer::new(DrawConfig::default())
+        .apply(DrawArgs {
+            frame: &mut frame,
+            primitives: &[DrawPrimitive::Polyline {
+                points: vec![
+                    PointI { x: 0, y: 0 },
+                    PointI { x: 2, y: 0 },
+                    PointI { x: 2, y: 2 },
+                ],
+                closed: true,
+                color: Rgba8::GREEN,
+            }],
+        })
+        .expect("draw");
+
+    let plane = frame.planes().pop().expect("plane");
+    assert_eq!(&plane.data()[0..3], &[0, 255, 0]);
+    assert_eq!(&plane.data()[12..15], &[0, 255, 0]);
+    assert_eq!(&plane.data()[24..27], &[0, 255, 0]);
+}
+
+#[test]
+fn filled_polygon_draws_interior_and_preserves_padding() {
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 5,
+        height: 4,
+    })
+    .format(FixtureFormat::Rgba)
+    .stride_padding(2)
+    .build()
+    .expect("frame");
+
+    PrimitiveDrawer::new(DrawConfig::default())
+        .apply(DrawArgs {
+            frame: &mut frame,
+            primitives: &[DrawPrimitive::Polygon {
+                points: vec![
+                    PointI { x: 1, y: 1 },
+                    PointI { x: 3, y: 1 },
+                    PointI { x: 3, y: 2 },
+                    PointI { x: 1, y: 2 },
+                ],
+                color: Rgba8::BLUE,
+                filled: true,
+            }],
+        })
+        .expect("draw");
+
+    let plane = frame.planes().pop().expect("plane");
+    let row_stride = 22;
+    assert_eq!(
+        &plane.data()[row_stride + 4..row_stride + 8],
+        &[0, 0, 255, 255]
+    );
+    assert_eq!(
+        &plane.data()[row_stride + 12..row_stride + 16],
+        &[0, 0, 255, 255]
+    );
+    assert_eq!(
+        &plane.data()[2 * row_stride + 8..2 * row_stride + 12],
+        &[0, 0, 255, 255]
+    );
+    assert_eq!(&plane.data()[20..22], &[0xA5, 0xA5]);
+    assert_eq!(&plane.data()[42..44], &[0xA5, 0xA5]);
+}
+
+#[test]
+fn polygon_clips_edges_outside_frame() {
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 3,
+    })
+    .format(FixtureFormat::Rgb3)
+    .build()
+    .expect("frame");
+
+    PrimitiveDrawer::new(DrawConfig::default())
+        .apply(DrawArgs {
+            frame: &mut frame,
+            primitives: &[DrawPrimitive::Polygon {
+                points: vec![
+                    PointI { x: 1, y: -2 },
+                    PointI { x: 3, y: 1 },
+                    PointI { x: 1, y: 4 },
+                    PointI { x: -1, y: 1 },
+                ],
+                color: Rgba8::RED,
+                filled: false,
+            }],
+        })
+        .expect("draw");
+
+    let plane = frame.planes().pop().expect("plane");
+    assert_eq!(&plane.data()[0..3], &[255, 0, 0]);
+    assert_eq!(&plane.data()[6..9], &[255, 0, 0]);
+    assert_eq!(&plane.data()[18..21], &[255, 0, 0]);
+    assert_eq!(&plane.data()[24..27], &[255, 0, 0]);
+}
+
+#[test]
+fn draws_quad_outline_from_geometry_type() {
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 4,
+    })
+    .format(FixtureFormat::Rgb3)
+    .build()
+    .expect("frame");
+
+    PrimitiveDrawer::new(DrawConfig::default())
+        .apply(DrawArgs {
+            frame: &mut frame,
+            primitives: &[DrawPrimitive::Quad {
+                quad: Quad::from_points_i([
+                    PointI { x: 1, y: 1 },
+                    PointI { x: 3, y: 1 },
+                    PointI { x: 3, y: 3 },
+                    PointI { x: 1, y: 3 },
+                ]),
+                color: Rgba8::GREEN,
+                filled: false,
+            }],
+        })
+        .expect("draw");
+
+    let plane = frame.planes().pop().expect("plane");
+    assert_eq!(&plane.data()[15..18], &[0, 255, 0]);
+    assert_eq!(&plane.data()[21..24], &[0, 255, 0]);
+    assert_eq!(&plane.data()[45..48], &[0, 255, 0]);
+    assert_eq!(&plane.data()[30..33], &[0, 0, 0]);
+}
+
+#[test]
+fn draws_filled_quad_from_float_corners() {
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 5,
+        height: 4,
+    })
+    .format(FixtureFormat::Rgb3)
+    .build()
+    .expect("frame");
+
+    PrimitiveDrawer::new(DrawConfig::default())
+        .apply(DrawArgs {
+            frame: &mut frame,
+            primitives: &[DrawPrimitive::Quad {
+                quad: Quad::new([
+                    PointF { x: 1.2, y: 1.1 },
+                    PointF { x: 3.1, y: 1.0 },
+                    PointF { x: 3.2, y: 2.2 },
+                    PointF { x: 1.0, y: 2.0 },
+                ]),
+                color: Rgba8::BLUE,
+                filled: true,
+            }],
+        })
+        .expect("draw");
+
+    let plane = frame.planes().pop().expect("plane");
+    assert_eq!(&plane.data()[18..21], &[0, 0, 255]);
+    assert_eq!(&plane.data()[21..24], &[0, 0, 255]);
+    assert_eq!(&plane.data()[33..36], &[0, 0, 255]);
+}
+
+#[test]
+fn draws_rotated_rect_outline() {
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 5,
+        height: 5,
+    })
+    .format(FixtureFormat::Rgb3)
+    .build()
+    .expect("frame");
+
+    PrimitiveDrawer::new(DrawConfig::default())
+        .apply(DrawArgs {
+            frame: &mut frame,
+            primitives: &[DrawPrimitive::RotatedRect {
+                rect: RotatedRect::new(
+                    PointF { x: 2.0, y: 2.0 },
+                    SizeF {
+                        width: 2.0,
+                        height: 2.0,
+                    },
+                    0.0,
+                ),
+                color: Rgba8::RED,
+                filled: false,
+            }],
+        })
+        .expect("draw");
+
+    let plane = frame.planes().pop().expect("plane");
+    assert_eq!(&plane.data()[18..21], &[255, 0, 0]);
+    assert_eq!(&plane.data()[24..27], &[255, 0, 0]);
+    assert_eq!(&plane.data()[48..51], &[255, 0, 0]);
+    assert_eq!(&plane.data()[36..39], &[0, 0, 0]);
+}
+
+#[test]
+fn draws_luma_frame_with_documented_grayscale_policy() {
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 1,
+    })
+    .build()
+    .expect("frame");
+
+    PrimitiveDrawer::new(DrawConfig::default())
+        .apply(DrawArgs {
+            frame: &mut frame,
+            primitives: &[
+                DrawPrimitive::Point {
+                    point: PointI { x: 0, y: 0 },
+                    color: Rgba8::RED,
+                },
+                DrawPrimitive::Line {
+                    start: PointI { x: 1, y: 0 },
+                    end: PointI { x: 2, y: 0 },
+                    color: Rgba8::GREEN,
+                },
+            ],
+        })
+        .expect("draw");
+
+    assert_eq!(grayscale_draw_policy(), GrayscaleDrawPolicy::RgbaLuma);
+    let plane = frame.planes().pop().expect("plane");
+    assert_eq!(&plane.data()[0..3], &[77, 149, 149]);
+}
+
+#[test]
+fn additive_blend_and_overlay_policy_are_explicit() {
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 1,
+        height: 1,
+    })
+    .format(FixtureFormat::Rgb3)
+    .build()
+    .expect("frame");
+
+    PrimitiveDrawer::new(DrawConfig {
+        blend: BlendMode::Additive,
+        ..DrawConfig::default()
+    })
+    .apply(DrawArgs {
+        frame: &mut frame,
+        primitives: &[
+            DrawPrimitive::Point {
+                point: PointI { x: 0, y: 0 },
+                color: Rgba8 {
+                    r: 20,
+                    g: 30,
+                    b: 40,
+                    a: 255,
+                },
+            },
+            DrawPrimitive::Point {
+                point: PointI { x: 0, y: 0 },
+                color: Rgba8 {
+                    r: 250,
+                    g: 10,
+                    b: 240,
+                    a: 128,
+                },
+            },
+        ],
+    })
+    .expect("draw");
+
+    assert_eq!(anti_alias_policy(), AntiAliasPolicy::Deferred);
+    let plane = frame.planes().pop().expect("plane");
+    assert_eq!(&plane.data()[0..3], &[145, 35, 160]);
+}
+
+#[test]
+fn keypoint_track_frustum_and_border_circle_primitives_draw() {
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 6,
+        height: 6,
+    })
+    .format(FixtureFormat::Rgb3)
+    .build()
+    .expect("frame");
+
+    PrimitiveDrawer::new(DrawConfig::default())
+        .apply(DrawArgs {
+            frame: &mut frame,
+            primitives: &[
+                DrawPrimitive::Keypoint {
+                    point: PointI { x: 2, y: 2 },
+                    radius: 1,
+                    color: Rgba8::RED,
+                },
+                DrawPrimitive::Track {
+                    previous: PointI { x: 0, y: 5 },
+                    current: PointI { x: 5, y: 5 },
+                    color: Rgba8::GREEN,
+                    head_len: 1,
+                },
+                DrawPrimitive::Frustum {
+                    corners: [
+                        PointI { x: 0, y: 0 },
+                        PointI { x: 1, y: 0 },
+                        PointI { x: 1, y: 1 },
+                        PointI { x: 0, y: 1 },
+                        PointI { x: 4, y: 0 },
+                        PointI { x: 5, y: 0 },
+                        PointI { x: 5, y: 1 },
+                        PointI { x: 4, y: 1 },
+                    ],
+                    color: Rgba8::BLUE,
+                },
+                DrawPrimitive::Circle {
+                    center: PointI { x: 0, y: 0 },
+                    radius: 2,
+                    color: Rgba8 {
+                        r: 255,
+                        g: 255,
+                        b: 255,
+                        a: 255,
+                    },
+                    filled: false,
+                },
+            ],
+        })
+        .expect("draw");
+
+    let plane = frame.planes().pop().expect("plane");
+    assert_eq!(&plane.data()[42..45], &[255, 0, 0]);
+    assert_eq!(&plane.data()[90..93], &[0, 255, 0]);
+    assert_eq!(&plane.data()[15..18], &[0, 0, 255]);
+    assert_eq!(&plane.data()[36..39], &[255, 255, 255]);
+}
+
+#[test]
+fn rejects_read_only_compressed_and_gpu_only_frames_for_drawing() {
+    let mut read_only = FrameFixture::new(FixtureSize {
+        width: 1,
+        height: 1,
+    })
+    .format(FixtureFormat::Rgb3)
+    .read_only()
+    .build()
+    .expect("read-only frame");
+    let err = PrimitiveDrawer::new(DrawConfig::default())
+        .apply(DrawArgs {
+            frame: &mut read_only,
+            primitives: &[DrawPrimitive::Point {
+                point: PointI { x: 0, y: 0 },
+                color: Rgba8::GREEN,
+            }],
+        })
+        .expect_err("read-only frame should fail");
+    assert!(matches!(err, EidosError::FrameNotWritable { .. }));
+
+    let mut compressed = FrameFixture::new(FixtureSize {
+        width: 1,
+        height: 1,
+    })
+    .format(FixtureFormat::Mjpg)
+    .build()
+    .expect("compressed frame");
+    let err = PrimitiveDrawer::new(DrawConfig::default())
+        .apply(DrawArgs {
+            frame: &mut compressed,
+            primitives: &[DrawPrimitive::Point {
+                point: PointI { x: 0, y: 0 },
+                color: Rgba8::GREEN,
+            }],
+        })
+        .expect_err("compressed frame should fail");
+    assert!(matches!(err, EidosError::FrameNotReadable { .. }));
+
+    let mut gpu_only = FrameFixture::new(FixtureSize {
+        width: 1,
+        height: 1,
+    })
+    .format(FixtureFormat::Rgb3)
+    .build_gpu_only()
+    .expect("gpu-only frame");
+    let err = PrimitiveDrawer::new(DrawConfig::default())
+        .apply(DrawArgs {
+            frame: &mut gpu_only,
+            primitives: &[DrawPrimitive::Point {
+                point: PointI { x: 0, y: 0 },
+                color: Rgba8::GREEN,
+            }],
+        })
+        .expect_err("gpu-only frame should fail");
+    assert!(matches!(err, EidosError::FrameNotReadable { .. }));
+}

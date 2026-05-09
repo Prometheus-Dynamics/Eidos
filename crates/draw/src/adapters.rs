@@ -1,0 +1,324 @@
+use crate::{
+    ComponentLabelDrawArgs, ComponentLabelDrawer, ComponentLabelStyle, ContourDrawArgs,
+    ContourDrawer, DetectionDrawArgs, DetectionDrawer, DrawArgs, DrawConfig, DrawPrimitive,
+    EidosResult, FlowVectorDrawArgs, FlowVectorDrawer, FlowVectorStyle, LabelText, PointI,
+    PoseAxesDrawArgs, PoseAxesDrawer, PoseAxesStyle, PrimitiveDrawer, RectI, Rgba8, TextAnchor,
+};
+use eidos_aruco::ArucoDetection2d;
+use eidos_calibration::{
+    CameraCalibration, DevicePose, Point3, Rotation3, Translation3, project_camera_point,
+};
+use eidos_mask::{Component, Components};
+use eidos_motion::{FlowVector, SparseFlowObservation, SparseFlowStatus};
+
+impl ContourDrawer {
+    pub fn new(color: Rgba8, config: DrawConfig) -> Self {
+        Self { color, config }
+    }
+
+    pub fn apply(&mut self, args: ContourDrawArgs<'_>) -> EidosResult<()> {
+        let primitives = args
+            .contours
+            .items
+            .iter()
+            .flat_map(|contour| {
+                contour
+                    .points
+                    .windows(2)
+                    .map(|points| (points[0], points[1]))
+            })
+            .map(|(start, end)| DrawPrimitive::Line {
+                start,
+                end,
+                color: self.color,
+            })
+            .collect::<Vec<_>>();
+        PrimitiveDrawer::new(self.config).apply(DrawArgs {
+            frame: args.frame,
+            primitives: &primitives,
+        })
+    }
+}
+
+impl DetectionDrawer {
+    pub fn new(color: Rgba8, config: DrawConfig) -> Self {
+        Self { color, config }
+    }
+
+    pub fn apply(&mut self, args: DetectionDrawArgs<'_>) -> EidosResult<()> {
+        let primitives = args
+            .detections
+            .items
+            .iter()
+            .flat_map(|detection| detection_primitives(detection, self.color))
+            .collect::<Vec<_>>();
+        PrimitiveDrawer::new(self.config).apply(DrawArgs {
+            frame: args.frame,
+            primitives: &primitives,
+        })
+    }
+}
+
+impl ComponentLabelDrawer {
+    pub fn new(style: ComponentLabelStyle, config: DrawConfig) -> Self {
+        Self { style, config }
+    }
+
+    pub fn style(&self) -> ComponentLabelStyle {
+        self.style
+    }
+
+    pub fn component_primitives(&self, components: &Components) -> Vec<DrawPrimitive> {
+        components
+            .items
+            .iter()
+            .map(|component| DrawPrimitive::Rect {
+                rect: component_rect(*component),
+                color: self.style.bounds_color,
+                filled: false,
+            })
+            .collect()
+    }
+
+    pub fn component_labels(&self, components: &Components) -> Vec<LabelText> {
+        components
+            .items
+            .iter()
+            .map(|component| component_label(*component, self.style))
+            .collect()
+    }
+
+    pub fn apply(&mut self, args: ComponentLabelDrawArgs<'_>) -> EidosResult<Vec<LabelText>> {
+        let primitives = self.component_primitives(args.components);
+        PrimitiveDrawer::new(self.config).apply(DrawArgs {
+            frame: args.frame,
+            primitives: &primitives,
+        })?;
+        Ok(self.component_labels(args.components))
+    }
+}
+
+impl PoseAxesDrawer {
+    pub fn new(style: PoseAxesStyle, config: DrawConfig) -> Self {
+        Self { style, config }
+    }
+
+    pub fn style(&self) -> PoseAxesStyle {
+        self.style
+    }
+
+    pub fn axes_primitives(
+        &self,
+        pose: DevicePose,
+        calibration: CameraCalibration,
+    ) -> Vec<DrawPrimitive> {
+        pose_axes_primitives(pose, calibration, self.style)
+    }
+
+    pub fn apply(&mut self, args: PoseAxesDrawArgs<'_>) -> EidosResult<()> {
+        let primitives = self.axes_primitives(args.pose, args.calibration);
+        PrimitiveDrawer::new(self.config).apply(DrawArgs {
+            frame: args.frame,
+            primitives: &primitives,
+        })
+    }
+}
+
+impl FlowVectorDrawer {
+    pub fn new(style: FlowVectorStyle, config: DrawConfig) -> Self {
+        Self { style, config }
+    }
+
+    pub fn style(&self) -> FlowVectorStyle {
+        self.style
+    }
+
+    pub fn observation_primitives(
+        &self,
+        observations: &[SparseFlowObservation],
+    ) -> Vec<DrawPrimitive> {
+        observations
+            .iter()
+            .filter_map(|observation| flow_observation_primitive(*observation, self.style))
+            .collect()
+    }
+
+    pub fn apply(&mut self, args: FlowVectorDrawArgs<'_>) -> EidosResult<()> {
+        let primitives = self.observation_primitives(args.observations);
+        PrimitiveDrawer::new(self.config).apply(DrawArgs {
+            frame: args.frame,
+            primitives: &primitives,
+        })
+    }
+}
+
+fn detection_primitives(detection: &ArucoDetection2d, color: Rgba8) -> [DrawPrimitive; 4] {
+    let corners = detection.quad.corners;
+    [
+        DrawPrimitive::Line {
+            start: corners[0],
+            end: corners[1],
+            color,
+        },
+        DrawPrimitive::Line {
+            start: corners[1],
+            end: corners[2],
+            color,
+        },
+        DrawPrimitive::Line {
+            start: corners[2],
+            end: corners[3],
+            color,
+        },
+        DrawPrimitive::Line {
+            start: corners[3],
+            end: corners[0],
+            color,
+        },
+    ]
+}
+
+fn component_rect(component: Component) -> RectI {
+    RectI {
+        x: component.min_x as i32,
+        y: component.min_y as i32,
+        width: component.width(),
+        height: component.height(),
+    }
+}
+
+fn component_label(component: Component, style: ComponentLabelStyle) -> LabelText {
+    let text = if style.show_area {
+        format!("#{} {}px", component.label, component.area)
+    } else {
+        format!("#{}", component.label)
+    };
+    LabelText {
+        text,
+        position: PointI {
+            x: component.min_x as i32,
+            y: component.min_y as i32,
+        },
+        anchor: TextAnchor::BottomLeft,
+        style: style.label_style,
+    }
+}
+
+fn pose_axes_primitives(
+    pose: DevicePose,
+    calibration: CameraCalibration,
+    style: PoseAxesStyle,
+) -> Vec<DrawPrimitive> {
+    let Some(origin) = project_pose_point(pose, calibration, Point3::default()) else {
+        return Vec::new();
+    };
+    let axes = [
+        (
+            Point3 {
+                x: style.axis_length,
+                y: 0.0,
+                z: 0.0,
+            },
+            style.x_color,
+        ),
+        (
+            Point3 {
+                x: 0.0,
+                y: style.axis_length,
+                z: 0.0,
+            },
+            style.y_color,
+        ),
+        (
+            Point3 {
+                x: 0.0,
+                y: 0.0,
+                z: style.axis_length,
+            },
+            style.z_color,
+        ),
+    ];
+
+    axes.into_iter()
+        .filter_map(|(point, color)| {
+            project_pose_point(pose, calibration, point).map(|end| DrawPrimitive::Arrow {
+                start: origin,
+                end,
+                color,
+                head_len: style.head_len,
+            })
+        })
+        .collect()
+}
+
+fn project_pose_point(
+    pose: DevicePose,
+    calibration: CameraCalibration,
+    point: Point3,
+) -> Option<PointI> {
+    let camera_point = transform_pose_point(pose.translation, pose.rotation, point);
+    project_camera_point(camera_point, calibration).map(|pixel| PointI {
+        x: pixel.u.round() as i32,
+        y: pixel.v.round() as i32,
+    })
+}
+
+fn transform_pose_point(translation: Translation3, rotation: Rotation3, point: Point3) -> Point3 {
+    let (sr, cr) = rotation.roll.sin_cos();
+    let (sp, cp) = rotation.pitch.sin_cos();
+    let (sy, cy) = rotation.yaw.sin_cos();
+
+    let x =
+        cy * cp * point.x + (cy * sp * sr - sy * cr) * point.y + (cy * sp * cr + sy * sr) * point.z;
+    let y =
+        sy * cp * point.x + (sy * sp * sr + cy * cr) * point.y + (sy * sp * cr - cy * sr) * point.z;
+    let z = -sp * point.x + cp * sr * point.y + cp * cr * point.z;
+
+    Point3 {
+        x: x + translation.x,
+        y: y + translation.y,
+        z: z + translation.z,
+    }
+}
+
+fn flow_observation_primitive(
+    observation: SparseFlowObservation,
+    style: FlowVectorStyle,
+) -> Option<DrawPrimitive> {
+    let color = match observation.status {
+        SparseFlowStatus::Tracked => style.tracked_color,
+        _ if style.draw_rejected => style.rejected_color,
+        _ => return None,
+    };
+    flow_vector_primitive(observation.flow, color, style.scale, style.head_len)
+}
+
+fn flow_vector_primitive(
+    flow: FlowVector,
+    color: Rgba8,
+    scale: f32,
+    head_len: u32,
+) -> Option<DrawPrimitive> {
+    if !flow.start.x.is_finite()
+        || !flow.start.y.is_finite()
+        || !flow.dx.is_finite()
+        || !flow.dy.is_finite()
+        || !scale.is_finite()
+    {
+        return None;
+    }
+    let start = PointI {
+        x: flow.start.x.round() as i32,
+        y: flow.start.y.round() as i32,
+    };
+    let end = PointI {
+        x: (flow.start.x + flow.dx * scale).round() as i32,
+        y: (flow.start.y + flow.dy * scale).round() as i32,
+    };
+    Some(DrawPrimitive::Arrow {
+        start,
+        end,
+        color,
+        head_len,
+    })
+}

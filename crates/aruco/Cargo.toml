@@ -1,0 +1,26 @@
+[package]
+name = "eidos-aruco"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+description = "ArUco dictionaries, marker decode, and pose support for Eidos."
+
+[dependencies]
+eidos-calibration.workspace = true
+eidos-core.workspace = true
+eidos-frame.workspace = true
+eidos-geometry.workspace = true
+eidos-sampling.workspace = true
+eidos-scratch.workspace = true
+
+[dev-dependencies]
+eidos-test-fixtures.workspace = true
+
+[features]
+default = []
+
+[lints]
+workspace = true

@@ -1,0 +1,740 @@
+use super::*;
+use eidos_sampling::border_coord;
+pub(super) fn sobel_rows(
+    border: BorderMode,
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+) -> EidosResult<()> {
+    if border == BorderMode::Clamp {
+        return gradient_rows_clamp(src, dst, SOBEL_PLAN);
+    }
+    let width = src.width();
+    let height = src.len();
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        for (x, dst) in dst_row.data().iter_mut().enumerate().take(width) {
+            match sobel_pixel(border, src, width, height, x, y) {
+                Ok(value) => *dst = value,
+                Err(err) => {
+                    result = Err(err);
+                    return;
+                }
+            }
+        }
+    });
+    result
+}
+
+pub(super) fn gaussian_to_buffer(
+    radius: u32,
+    border: BorderMode,
+    rows: LumaRows<'_>,
+    width: usize,
+    height: usize,
+    dst: &mut [u8],
+    horizontal_sums: &mut Vec<u32>,
+) -> EidosResult<()> {
+    let kernel = gaussian_integer_kernel(radius as usize);
+    let radius = radius as i32;
+    let kernel_sum = kernel.iter().copied().sum::<u32>().max(1);
+    let area = kernel_sum.saturating_mul(kernel_sum).max(1);
+    horizontal_sums.resize(width.saturating_mul(height), 0);
+    for y in 0..height {
+        gaussian_horizontal_sum_row(
+            border,
+            rows,
+            width,
+            height,
+            y as i32,
+            radius,
+            &kernel,
+            &mut horizontal_sums[y * width..(y + 1) * width],
+        )?;
+    }
+    let mut vertical_sums = vec![0u32; width];
+    for y in 0..height {
+        vertical_sums.fill(0);
+        for yy in y as i32 - radius..=y as i32 + radius {
+            let wy = kernel[(yy - (y as i32 - radius)) as usize];
+            if yy < 0 || yy >= height as i32 {
+                match border {
+                    BorderMode::Constant(value) => {
+                        let horizontal = u32::from(value)
+                            .saturating_mul(kernel_sum)
+                            .saturating_mul(wy);
+                        for sum in vertical_sums.iter_mut().take(width) {
+                            *sum = sum.saturating_add(horizontal);
+                        }
+                        continue;
+                    }
+                    BorderMode::Transparent => continue,
+                    BorderMode::Skip
+                    | BorderMode::Clamp
+                    | BorderMode::Mirror
+                    | BorderMode::Repeat
+                    | BorderMode::Reflect101 => {}
+                }
+            }
+            let row = gaussian_horizontal_row_for_y(border, horizontal_sums, width, height, yy)?;
+            for (sum, horizontal) in vertical_sums.iter_mut().zip(row.iter()) {
+                *sum = sum.saturating_add(horizontal.saturating_mul(wy));
+            }
+        }
+        for x in 0..width {
+            dst[y * width + x] = ((vertical_sums[x] + area / 2) / area).min(255) as u8;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn gaussian_to_buffer_luma_clamp(
+    radius: u32,
+    src: &[u8],
+    width: usize,
+    height: usize,
+    dst: &mut [u8],
+    horizontal_sums: &mut Vec<u32>,
+) {
+    let kernel = gaussian_integer_kernel(radius as usize);
+    let radius = radius as usize;
+    let kernel_sum = kernel.iter().copied().sum::<u32>().max(1);
+    let area = kernel_sum.saturating_mul(kernel_sum).max(1);
+    horizontal_sums.resize(width.saturating_mul(height), 0);
+
+    for y in 0..height {
+        let src_row = &src[y * width..(y + 1) * width];
+        let out = &mut horizontal_sums[y * width..(y + 1) * width];
+        for (x, sum) in out.iter_mut().enumerate() {
+            let mut horizontal = 0u32;
+            for (k, weight) in kernel.iter().enumerate() {
+                let offset = k as isize - radius as isize;
+                let xx = x.saturating_add_signed(offset).min(width.saturating_sub(1));
+                horizontal =
+                    horizontal.saturating_add(u32::from(src_row[xx]).saturating_mul(*weight));
+            }
+            *sum = horizontal;
+        }
+    }
+
+    let mut vertical_sums = vec![0u32; width];
+    for y in 0..height {
+        vertical_sums.fill(0);
+        for (k, weight) in kernel.iter().enumerate() {
+            let offset = k as isize - radius as isize;
+            let yy = y
+                .saturating_add_signed(offset)
+                .min(height.saturating_sub(1));
+            let row = &horizontal_sums[yy * width..(yy + 1) * width];
+            for (sum, horizontal) in vertical_sums.iter_mut().zip(row.iter()) {
+                *sum = sum.saturating_add(horizontal.saturating_mul(*weight));
+            }
+        }
+        for x in 0..width {
+            dst[y * width + x] = ((vertical_sums[x] + area / 2) / area).min(255) as u8;
+        }
+    }
+}
+
+fn gaussian_horizontal_sum_row(
+    border: BorderMode,
+    rows: LumaRows<'_>,
+    width: usize,
+    height: usize,
+    y: i32,
+    radius: i32,
+    kernel: &[u32],
+    out: &mut [u32],
+) -> EidosResult<()> {
+    for (x, sum) in out.iter_mut().enumerate().take(width) {
+        let mut horizontal = 0u32;
+        for xx in x as i32 - radius..=x as i32 + radius {
+            let wx = kernel[(xx - (x as i32 - radius)) as usize];
+            let value = sample_luma(border, rows, width, height, xx, y)?;
+            horizontal = horizontal.saturating_add((value as u32).saturating_mul(wx));
+        }
+        *sum = horizontal;
+    }
+    Ok(())
+}
+
+fn gaussian_horizontal_row_for_y<'a>(
+    border: BorderMode,
+    horizontal_sums: &'a [u32],
+    width: usize,
+    height: usize,
+    y: i32,
+) -> EidosResult<&'a [u32]> {
+    let mapped_y = if y >= 0 && y < height as i32 {
+        y as usize
+    } else {
+        match border {
+            BorderMode::Constant(_) | BorderMode::Transparent => {
+                return Err(EidosError::InvalidFrameDescriptor {
+                    reason: "constant Gaussian border row must be handled before lookup",
+                });
+            }
+            BorderMode::Skip => {
+                return Err(EidosError::InvalidFrameDescriptor {
+                    reason: "sample skipped by border policy",
+                });
+            }
+            BorderMode::Clamp
+            | BorderMode::Mirror
+            | BorderMode::Repeat
+            | BorderMode::Reflect101 => {
+                let Some((_, mapped_y)) = border_coord(border, 1, height, 0, y) else {
+                    return Err(EidosError::InvalidFrameDescriptor {
+                        reason: "source frame has no sampleable rows",
+                    });
+                };
+                mapped_y
+            }
+        }
+    };
+    let start = mapped_y
+        .checked_mul(width)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "Gaussian blur scratch row offset overflowed",
+        })?;
+    let end = start
+        .checked_add(width)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "Gaussian blur scratch row end overflowed",
+        })?;
+    horizontal_sums
+        .get(start..end)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "Gaussian blur scratch row is outside buffer",
+        })
+}
+
+fn gaussian_integer_kernel(radius: usize) -> Vec<u32> {
+    if radius == 0 {
+        return vec![1];
+    }
+    let order = radius.saturating_mul(2);
+    let mut weights = Vec::with_capacity(order.saturating_add(1));
+    let mut value = 1u32;
+    weights.push(value);
+    for k in 1..=order {
+        let numerator = order.saturating_sub(k).saturating_add(1) as u32;
+        value = value.saturating_mul(numerator) / k as u32;
+        weights.push(value.max(1));
+    }
+    weights
+}
+
+pub(super) fn laplacian_buffer_pixel(
+    buffer: &[u8],
+    width: usize,
+    height: usize,
+    x: usize,
+    y: usize,
+) -> u8 {
+    let center = buffer[y * width + x] as i16;
+    let up = buffer[y.saturating_sub(1) * width + x] as i16;
+    let down = buffer[y.saturating_add(1).min(height.saturating_sub(1)) * width + x] as i16;
+    let left = buffer[y * width + x.saturating_sub(1)] as i16;
+    let right = buffer[y * width + x.saturating_add(1).min(width.saturating_sub(1))] as i16;
+    (4 * center - up - down - left - right)
+        .unsigned_abs()
+        .min(255) as u8
+}
+
+pub(super) fn non_max_suppression_rows(
+    magnitude: &crate::EdgeFrame,
+    orientation: &crate::LumaFrame,
+    dst: &mut crate::EdgeFrame,
+    config: NonMaxSuppressionConfig,
+) -> EidosResult<()> {
+    let mag_rows = magnitude.as_frame().visible_rows(0)?;
+    let ori_rows = orientation.as_frame().visible_rows(0)?;
+    let width = mag_rows.row_bytes();
+    let height = mag_rows.len();
+    let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
+    let mut result = Ok(());
+    dst_rows.for_each_row_mut(|y, mut row| {
+        if result.is_err() {
+            return;
+        }
+        let Some(mag_row) = mag_rows.row(y) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "NMS magnitude row is outside edge data",
+            });
+            return;
+        };
+        let Some(ori_row) = ori_rows.row(y) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "NMS orientation row is outside luma data",
+            });
+            return;
+        };
+        for x in 0..width {
+            let value = mag_row.data()[x];
+            if value < config.threshold {
+                row.data()[x] = 0;
+                continue;
+            }
+            let ((x0, y0), (x1, y1)) = nms_neighbors(ori_row.data()[x], x, y, width, height);
+            let n0 = mag_rows
+                .row(y0)
+                .map(|neighbor| neighbor.data()[x0])
+                .unwrap_or(0);
+            let n1 = mag_rows
+                .row(y1)
+                .map(|neighbor| neighbor.data()[x1])
+                .unwrap_or(0);
+            row.data()[x] = if value >= n0 && value >= n1 { value } else { 0 };
+        }
+    });
+    result
+}
+
+fn nms_neighbors(
+    orientation: u8,
+    x: usize,
+    y: usize,
+    width: usize,
+    height: usize,
+) -> ((usize, usize), (usize, usize)) {
+    let sector = ((orientation as u16 + 16) / 32) % 4;
+    let left = x.saturating_sub(1);
+    let right = x.saturating_add(1).min(width.saturating_sub(1));
+    let up = y.saturating_sub(1);
+    let down = y.saturating_add(1).min(height.saturating_sub(1));
+    match sector {
+        0 => ((left, y), (right, y)),
+        1 => ((right, up), (left, down)),
+        2 => ((x, up), (x, down)),
+        _ => ((left, up), (right, down)),
+    }
+}
+
+pub(super) fn laplacian_rows(
+    border: BorderMode,
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+) -> EidosResult<()> {
+    if border == BorderMode::Clamp {
+        return laplacian_rows_clamp(src, dst);
+    }
+    let width = src.width();
+    let height = src.len();
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        for (x, dst) in dst_row.data().iter_mut().enumerate().take(width) {
+            match laplacian_pixel(border, src, width, height, x, y) {
+                Ok(value) => *dst = value,
+                Err(err) => {
+                    result = Err(err);
+                    return;
+                }
+            }
+        }
+    });
+    result
+}
+
+pub(super) fn scharr_rows(
+    border: BorderMode,
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+) -> EidosResult<()> {
+    gradient_rows(border, src, dst, SCHARR_PLAN)
+}
+
+pub(super) fn prewitt_rows(
+    border: BorderMode,
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+) -> EidosResult<()> {
+    gradient_rows(border, src, dst, PREWITT_PLAN)
+}
+
+pub(super) fn roberts_rows(
+    border: BorderMode,
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+) -> EidosResult<()> {
+    let width = src.width();
+    let height = src.len();
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        for (x, dst) in dst_row.data().iter_mut().enumerate().take(width) {
+            match roberts_pixel(border, src, width, height, x, y) {
+                Ok(value) => *dst = value,
+                Err(err) => {
+                    result = Err(err);
+                    return;
+                }
+            }
+        }
+    });
+    result
+}
+
+fn gradient_rows(
+    border: BorderMode,
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    plan: GradientKernelPlan,
+) -> EidosResult<()> {
+    if border == BorderMode::Clamp {
+        return gradient_rows_clamp(src, dst, plan);
+    }
+    let width = src.width();
+    let height = src.len();
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        for (x, dst) in dst_row.data().iter_mut().enumerate().take(width) {
+            match gradient_pixel(border, src, width, height, x, y, plan) {
+                Ok(value) => *dst = value,
+                Err(err) => {
+                    result = Err(err);
+                    return;
+                }
+            }
+        }
+    });
+    result
+}
+
+pub(super) fn gradient_output_rows(
+    config: EdgeConfig,
+    src: LumaRows<'_>,
+    magnitude: &mut eidos_core::VisibleRowsMut<'_>,
+    orientation: Option<&mut eidos_core::VisibleRowsMut<'_>>,
+) -> EidosResult<()> {
+    let width = src.width();
+    let height = src.len();
+    let plan = gradient_kernel(config.kernel).ok_or(EidosError::IncompatibleFrames {
+        reason: "gradient output requires a directional edge kernel",
+    })?;
+    if config.border == BorderMode::Clamp {
+        return gradient_output_rows_clamp(src, magnitude, orientation, plan);
+    }
+    let mut result = Ok(());
+    let mut orientation_values = orientation
+        .as_ref()
+        .map(|_| vec![0u8; width.saturating_mul(height)]);
+    magnitude.for_each_row_mut(|y, mut magnitude_row| {
+        if result.is_err() {
+            return;
+        }
+        for x in 0..width {
+            match gradient_components(config.border, src, width, height, x, y, plan) {
+                Ok((gx, gy)) => {
+                    magnitude_row.data()[x] = gradient_magnitude(gx, gy, plan.divisor);
+                    if let Some(values) = orientation_values.as_mut() {
+                        values[y * width + x] = gradient_orientation(gx, gy);
+                    }
+                }
+                Err(err) => {
+                    result = Err(err);
+                    return;
+                }
+            }
+        }
+    });
+    result?;
+    if let (Some(orientation), Some(values)) = (orientation, orientation_values) {
+        orientation.for_each_row_mut(|y, mut row| {
+            let start = y * width;
+            let end = start + width;
+            row.data()[..width].copy_from_slice(&values[start..end]);
+        });
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+struct GradientKernelPlan {
+    x: &'static [i16; 9],
+    y: &'static [i16; 9],
+    divisor: u16,
+}
+
+fn gradient_kernel(kernel: EdgeKernel) -> Option<GradientKernelPlan> {
+    match kernel {
+        EdgeKernel::Sobel => Some(SOBEL_PLAN),
+        EdgeKernel::Scharr => Some(SCHARR_PLAN),
+        EdgeKernel::Prewitt => Some(PREWITT_PLAN),
+        EdgeKernel::Laplacian | EdgeKernel::Roberts => None,
+    }
+}
+
+fn sobel_pixel(
+    border: BorderMode,
+    src: LumaRows<'_>,
+    width: usize,
+    height: usize,
+    x: usize,
+    y: usize,
+) -> EidosResult<u8> {
+    let (gx, gy) = gradient_components(border, src, width, height, x, y, SOBEL_PLAN)?;
+    Ok(gradient_magnitude(gx, gy, 4))
+}
+
+const SOBEL_X: [i16; 9] = [-1, 0, 1, -2, 0, 2, -1, 0, 1];
+const SOBEL_Y: [i16; 9] = [-1, -2, -1, 0, 0, 0, 1, 2, 1];
+const PREWITT_X: [i16; 9] = [-1, 0, 1, -1, 0, 1, -1, 0, 1];
+const PREWITT_Y: [i16; 9] = [-1, -1, -1, 0, 0, 0, 1, 1, 1];
+const SCHARR_X: [i16; 9] = [-3, 0, 3, -10, 0, 10, -3, 0, 3];
+const SCHARR_Y: [i16; 9] = [-3, -10, -3, 0, 0, 0, 3, 10, 3];
+const SOBEL_PLAN: GradientKernelPlan = GradientKernelPlan {
+    x: &SOBEL_X,
+    y: &SOBEL_Y,
+    divisor: 4,
+};
+const PREWITT_PLAN: GradientKernelPlan = GradientKernelPlan {
+    x: &PREWITT_X,
+    y: &PREWITT_Y,
+    divisor: 3,
+};
+const SCHARR_PLAN: GradientKernelPlan = GradientKernelPlan {
+    x: &SCHARR_X,
+    y: &SCHARR_Y,
+    divisor: 16,
+};
+
+fn gradient_pixel(
+    border: BorderMode,
+    src: LumaRows<'_>,
+    width: usize,
+    height: usize,
+    x: usize,
+    y: usize,
+    plan: GradientKernelPlan,
+) -> EidosResult<u8> {
+    let (gx, gy) = gradient_components(border, src, width, height, x, y, plan)?;
+    Ok(gradient_magnitude(gx, gy, plan.divisor))
+}
+
+fn gradient_components(
+    border: BorderMode,
+    src: LumaRows<'_>,
+    width: usize,
+    height: usize,
+    x: usize,
+    y: usize,
+    plan: GradientKernelPlan,
+) -> EidosResult<(i16, i16)> {
+    let mut gx = 0i16;
+    let mut gy = 0i16;
+    let mut index = 0usize;
+    for yy in y as i32 - 1..=y as i32 + 1 {
+        for xx in x as i32 - 1..=x as i32 + 1 {
+            let value = sample_luma(border, src, width, height, xx, yy)? as i16;
+            gx += plan.x[index] * value;
+            gy += plan.y[index] * value;
+            index += 1;
+        }
+    }
+    Ok((gx, gy))
+}
+
+fn gradient_rows_clamp(
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    plan: GradientKernelPlan,
+) -> EidosResult<()> {
+    let width = src.width();
+    let height = src.len();
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let rows = match clamp_triplet(src, y, height) {
+            Ok(rows) => rows,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        let dst_data = &mut dst_row.data()[..width];
+        for (x, dst) in dst_data.iter_mut().enumerate() {
+            let (gx, gy) = gradient_components_clamp(rows, x, width, plan);
+            *dst = gradient_magnitude(gx, gy, plan.divisor);
+        }
+    });
+    result
+}
+
+fn gradient_output_rows_clamp(
+    src: LumaRows<'_>,
+    magnitude: &mut eidos_core::VisibleRowsMut<'_>,
+    orientation: Option<&mut eidos_core::VisibleRowsMut<'_>>,
+    plan: GradientKernelPlan,
+) -> EidosResult<()> {
+    let width = src.width();
+    let height = src.len();
+    let mut result = Ok(());
+    let mut orientation_values = orientation
+        .as_ref()
+        .map(|_| vec![0u8; width.saturating_mul(height)]);
+    magnitude.for_each_row_mut(|y, mut magnitude_row| {
+        if result.is_err() {
+            return;
+        }
+        let rows = match clamp_triplet(src, y, height) {
+            Ok(rows) => rows,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        let magnitude_data = &mut magnitude_row.data()[..width];
+        for (x, magnitude) in magnitude_data.iter_mut().enumerate() {
+            let (gx, gy) = gradient_components_clamp(rows, x, width, plan);
+            *magnitude = gradient_magnitude(gx, gy, plan.divisor);
+            if let Some(values) = orientation_values.as_mut() {
+                values[y * width + x] = gradient_orientation(gx, gy);
+            }
+        }
+    });
+    result?;
+    if let (Some(orientation), Some(values)) = (orientation, orientation_values) {
+        orientation.for_each_row_mut(|y, mut row| {
+            let start = y * width;
+            let end = start + width;
+            row.data()[..width].copy_from_slice(&values[start..end]);
+        });
+    }
+    Ok(())
+}
+
+fn laplacian_rows_clamp(
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+) -> EidosResult<()> {
+    let width = src.width();
+    let height = src.len();
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let rows = match clamp_triplet(src, y, height) {
+            Ok(rows) => rows,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        let dst_data = &mut dst_row.data()[..width];
+        for (x, dst) in dst_data.iter_mut().enumerate() {
+            let left = x.saturating_sub(1);
+            let right = x.saturating_add(1).min(width.saturating_sub(1));
+            let center = fast_luma(rows[1], x) as i16;
+            let up = fast_luma(rows[0], x) as i16;
+            let down = fast_luma(rows[2], x) as i16;
+            let left = fast_luma(rows[1], left) as i16;
+            let right = fast_luma(rows[1], right) as i16;
+            *dst = (4 * center - up - down - left - right)
+                .unsigned_abs()
+                .min(255) as u8;
+        }
+    });
+    result
+}
+
+fn gradient_components_clamp(
+    rows: [LumaRow<'_>; 3],
+    x: usize,
+    width: usize,
+    plan: GradientKernelPlan,
+) -> (i16, i16) {
+    let left = x.saturating_sub(1);
+    let right = x.saturating_add(1).min(width.saturating_sub(1));
+    let xs = [left, x, right];
+    let mut gx = 0i16;
+    let mut gy = 0i16;
+    let mut index = 0usize;
+    for row in rows {
+        for xx in xs {
+            let value = fast_luma(row, xx) as i16;
+            gx += plan.x[index] * value;
+            gy += plan.y[index] * value;
+            index += 1;
+        }
+    }
+    (gx, gy)
+}
+
+fn clamp_triplet(src: LumaRows<'_>, y: usize, height: usize) -> EidosResult<[LumaRow<'_>; 3]> {
+    let up = y.saturating_sub(1);
+    let down = y.saturating_add(1).min(height.saturating_sub(1));
+    Ok([src.row(up)?, src.row(y)?, src.row(down)?])
+}
+
+fn fast_luma(row: LumaRow<'_>, x: usize) -> u8 {
+    match row.kind() {
+        LumaSourceKind::Native | LumaSourceKind::Nv12 => row.data()[x],
+        LumaSourceKind::Yuyv => row.data()[x * 2],
+        LumaSourceKind::PackedColor(channels) => {
+            let bpp = channels.bytes_per_pixel();
+            let start = x * bpp;
+            packed_luma(&row.data()[start..start + bpp], channels)
+        }
+    }
+}
+
+fn gradient_magnitude(gx: i16, gy: i16, divisor: u16) -> u8 {
+    ((gx.unsigned_abs() + gy.unsigned_abs()) / divisor).min(255) as u8
+}
+
+fn gradient_orientation(gx: i16, gy: i16) -> u8 {
+    if gx == 0 && gy == 0 {
+        return 0;
+    }
+    let angle = (gy as f32).atan2(gx as f32);
+    ((angle + std::f32::consts::PI) * (255.0 / (std::f32::consts::PI * 2.0))).round() as u8
+}
+
+fn laplacian_pixel(
+    border: BorderMode,
+    src: LumaRows<'_>,
+    width: usize,
+    height: usize,
+    x: usize,
+    y: usize,
+) -> EidosResult<u8> {
+    let center = sample_luma(border, src, width, height, x as i32, y as i32)? as i16;
+    let up = sample_luma(border, src, width, height, x as i32, y as i32 - 1)? as i16;
+    let down = sample_luma(border, src, width, height, x as i32, y as i32 + 1)? as i16;
+    let left = sample_luma(border, src, width, height, x as i32 - 1, y as i32)? as i16;
+    let right = sample_luma(border, src, width, height, x as i32 + 1, y as i32)? as i16;
+    Ok((4 * center - up - down - left - right)
+        .unsigned_abs()
+        .min(255) as u8)
+}
+
+fn roberts_pixel(
+    border: BorderMode,
+    src: LumaRows<'_>,
+    width: usize,
+    height: usize,
+    x: usize,
+    y: usize,
+) -> EidosResult<u8> {
+    let center = sample_luma(border, src, width, height, x as i32, y as i32)? as i16;
+    let right = sample_luma(border, src, width, height, x as i32 + 1, y as i32)? as i16;
+    let down = sample_luma(border, src, width, height, x as i32, y as i32 + 1)? as i16;
+    let diagonal = sample_luma(border, src, width, height, x as i32 + 1, y as i32 + 1)? as i16;
+    let gx = center - diagonal;
+    let gy = right - down;
+    Ok((gx.unsigned_abs() + gy.unsigned_abs()).min(255) as u8)
+}

@@ -1,0 +1,185 @@
+use std::collections::HashMap;
+
+use crate::{
+    ConsensusConfig, ConsensusRejectReason, ConsensusRejectedObservation, ConsensusResult,
+    ObservationConsensus, ObservationPoint, StructuredObservation,
+};
+
+impl ObservationConsensus {
+    pub fn new(config: ConsensusConfig) -> Self {
+        Self {
+            config: normalized_consensus_config(config),
+            frames: Vec::new(),
+        }
+    }
+
+    pub fn config(&self) -> ConsensusConfig {
+        self.config
+    }
+
+    pub fn reset(&mut self) {
+        self.frames.clear();
+    }
+
+    pub fn frame_count(&self) -> usize {
+        self.frames.len()
+    }
+
+    pub fn update(&mut self, observations: &[StructuredObservation]) -> ConsensusResult {
+        self.frames.push(observations.to_vec());
+        while self.frames.len() > self.config.window_frames {
+            self.frames.remove(0);
+        }
+        self.evaluate()
+    }
+
+    pub fn evaluate(&self) -> ConsensusResult {
+        let mut grouped: HashMap<u64, Vec<&StructuredObservation>> = HashMap::new();
+        for frame in &self.frames {
+            for observation in frame {
+                grouped.entry(observation.id).or_default().push(observation);
+            }
+        }
+
+        let mut accepted = Vec::new();
+        let mut rejected = Vec::new();
+        for (id, observations) in grouped {
+            match fuse_observations(self.config, id, &observations) {
+                Ok(observation) => accepted.push(observation),
+                Err(reason) => rejected.push(ConsensusRejectedObservation {
+                    id,
+                    votes: observations.len(),
+                    reason,
+                }),
+            }
+        }
+        accepted.sort_by_key(|observation| observation.id);
+        rejected.sort_by_key(|observation| observation.id);
+        ConsensusResult { accepted, rejected }
+    }
+}
+
+fn normalized_consensus_config(config: ConsensusConfig) -> ConsensusConfig {
+    let window_frames = config.window_frames.max(1);
+    ConsensusConfig {
+        window_frames,
+        min_votes: config.min_votes.max(1).min(window_frames),
+        trim_fraction: config.trim_fraction.clamp(0.0, 0.49),
+        outlier_distance: config.outlier_distance.map(|distance| distance.max(0.0)),
+    }
+}
+
+fn fuse_observations(
+    config: ConsensusConfig,
+    id: u64,
+    observations: &[&StructuredObservation],
+) -> Result<StructuredObservation, ConsensusRejectReason> {
+    if observations.len() < config.min_votes {
+        return Err(ConsensusRejectReason::InsufficientVotes);
+    }
+    let point_count = observations[0].points.len();
+    if observations
+        .iter()
+        .any(|observation| observation.points.len() != point_count)
+    {
+        return Err(ConsensusRejectReason::MismatchedPointCount);
+    }
+    let inliers = inlier_observations(config, observations, point_count);
+    if inliers.len() < config.min_votes {
+        return Err(ConsensusRejectReason::OutlierRejected);
+    }
+
+    let mut points = Vec::with_capacity(point_count);
+    for point_index in 0..point_count {
+        let xs: Vec<_> = inliers
+            .iter()
+            .map(|observation| observation.points[point_index].x)
+            .collect();
+        let ys: Vec<_> = inliers
+            .iter()
+            .map(|observation| observation.points[point_index].y)
+            .collect();
+        points.push(ObservationPoint {
+            x: trimmed_mean(xs, config.trim_fraction),
+            y: trimmed_mean(ys, config.trim_fraction),
+        });
+    }
+    let confidence = trimmed_mean(
+        inliers
+            .iter()
+            .map(|observation| observation.confidence)
+            .collect(),
+        config.trim_fraction,
+    );
+    Ok(StructuredObservation {
+        id,
+        points,
+        confidence,
+    })
+}
+
+fn inlier_observations<'a>(
+    config: ConsensusConfig,
+    observations: &[&'a StructuredObservation],
+    point_count: usize,
+) -> Vec<&'a StructuredObservation> {
+    let Some(max_distance) = config.outlier_distance else {
+        return observations.to_vec();
+    };
+    let median_points = median_points(observations, point_count);
+    observations
+        .iter()
+        .copied()
+        .filter(|observation| {
+            observation
+                .points
+                .iter()
+                .zip(&median_points)
+                .all(|(point, median)| point_distance(*point, *median) <= max_distance)
+        })
+        .collect()
+}
+
+fn median_points(
+    observations: &[&StructuredObservation],
+    point_count: usize,
+) -> Vec<ObservationPoint> {
+    let mut points = Vec::with_capacity(point_count);
+    for point_index in 0..point_count {
+        let xs: Vec<_> = observations
+            .iter()
+            .map(|observation| observation.points[point_index].x)
+            .collect();
+        let ys: Vec<_> = observations
+            .iter()
+            .map(|observation| observation.points[point_index].y)
+            .collect();
+        points.push(ObservationPoint {
+            x: median(xs),
+            y: median(ys),
+        });
+    }
+    points
+}
+
+fn trimmed_mean(mut values: Vec<f32>, trim_fraction: f32) -> f32 {
+    if values.is_empty() {
+        return 0.0;
+    }
+    values.sort_by(f32::total_cmp);
+    let trim = ((values.len() as f32) * trim_fraction).floor() as usize;
+    let start = trim.min(values.len().saturating_sub(1));
+    let end = values.len().saturating_sub(trim).max(start + 1);
+    let kept = &values[start..end];
+    kept.iter().sum::<f32>() / kept.len() as f32
+}
+
+fn median(values: Vec<f32>) -> f32 {
+    trimmed_mean(values, 0.5)
+}
+
+fn point_distance(lhs: ObservationPoint, rhs: ObservationPoint) -> f32 {
+    let dx = lhs.x - rhs.x;
+    let dy = lhs.y - rhs.y;
+    dx.mul_add(dx, dy * dy).sqrt()
+}

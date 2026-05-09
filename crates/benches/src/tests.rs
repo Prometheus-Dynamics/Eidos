@@ -1,0 +1,627 @@
+use super::*;
+
+#[test]
+fn scenario_names_include_required_dimensions() {
+    let scenario = BenchScenario::new(
+        "mask",
+        "threshold",
+        "bgr3",
+        BenchFrameSize::HD,
+        "padded",
+        BenchReusePolicy::ReuseOperation,
+    );
+
+    assert_eq!(scenario.name, "mask/threshold/bgr3/1280x720/padded/reused");
+    assert_eq!(scenario.family, BenchPrimitiveFamily::Mask);
+    assert_eq!(scenario.output_format, "bgr3");
+    assert_eq!(scenario.roi_label(), "full-frame");
+}
+
+#[test]
+fn scratch_reuse_observation_exposes_growth_difference() {
+    let observation = observe_scratch_reuse(4, |scratch| {
+        scratch.named_bytes("tmp", BenchFrameSize::VGA.pixels());
+    });
+
+    assert_eq!(observation.iterations, 4);
+    assert_eq!(observation.reused.growth_events, 1);
+    assert_eq!(observation.one_shot_growth_events, 4);
+    assert!(observation.reused.peak_capacity_bytes >= BenchFrameSize::VGA.pixels());
+}
+
+#[test]
+fn deterministic_fixture_helper_builds_shared_inputs() {
+    let frame = deterministic_frame_fixture(BenchFrameSize::VGA, FixtureFormat::Bgr3, 4)
+        .build()
+        .expect("fixture");
+
+    assert_eq!(frame.meta().format.code, FixtureFormat::Bgr3.fourcc());
+}
+
+#[test]
+fn motion_highlight_benchmark_is_named_separately_from_difference() {
+    let difference = motion_frame_difference_scenario(
+        "bgr3",
+        BenchFrameSize::VGA,
+        "padded",
+        BenchReusePolicy::ReuseOperation,
+    );
+    let highlight = motion_highlight_scenario(
+        "bgr3",
+        BenchFrameSize::VGA,
+        "padded",
+        BenchReusePolicy::ReuseOperation,
+    );
+
+    assert_eq!(
+        difference.name,
+        "motion/frame_difference/bgr3/640x480/padded/reused"
+    );
+    assert_eq!(
+        highlight.name,
+        "motion/highlight/bgr3/640x480/padded/reused"
+    );
+}
+
+#[test]
+fn frame_luma_access_benchmark_covers_padded_stride() {
+    let scenario = frame_luma_access_scenario(
+        "nv12",
+        BenchFrameSize::FHD,
+        "padded",
+        BenchReusePolicy::ReuseOperation,
+    );
+
+    assert_eq!(
+        scenario.name,
+        "frame/luma_access/nv12/1920x1080/padded/reused"
+    );
+}
+
+#[test]
+fn frame_packed_pixel_access_benchmark_covers_packed_helpers() {
+    let scenario = frame_packed_pixel_access_scenario(
+        "rgba",
+        BenchFrameSize::HD,
+        "padded",
+        BenchReusePolicy::ReuseOperation,
+    );
+
+    assert_eq!(
+        scenario.name,
+        "frame/packed_pixel_access/rgba/1280x720/padded/reused"
+    );
+}
+
+#[test]
+fn operation_benchmark_scenarios_cover_major_crates() {
+    let scenarios = [
+        mask_operation_scenario(
+            "threshold_fixed",
+            "r8",
+            BenchFrameSize::HD,
+            "tight",
+            BenchReusePolicy::ReuseOperation,
+        ),
+        mask_operation_scenario(
+            "threshold_otsu",
+            "bgr3",
+            BenchFrameSize::HD,
+            "padded",
+            BenchReusePolicy::ReuseOperation,
+        ),
+        mask_operation_scenario(
+            "morphology",
+            "mask",
+            BenchFrameSize::HD,
+            "padded",
+            BenchReusePolicy::ReuseOperation,
+        ),
+        filter_operation_scenario(
+            "blur",
+            "bgr3",
+            BenchFrameSize::FHD,
+            "padded",
+            BenchReusePolicy::ReuseOperation,
+        ),
+        filter_operation_scenario(
+            "convolution",
+            "r8",
+            BenchFrameSize::FHD,
+            "tight",
+            BenchReusePolicy::ReuseOperation,
+        ),
+        filter_operation_scenario(
+            "edge",
+            "bgr3",
+            BenchFrameSize::FHD,
+            "padded",
+            BenchReusePolicy::ReuseOperation,
+        ),
+        contour_extraction_scenario(
+            BenchFrameSize::HD,
+            "padded",
+            BenchReusePolicy::ReuseOperation,
+        ),
+        aruco_detector_scenario(
+            BenchFrameSize::HD,
+            "padded",
+            BenchReusePolicy::ReuseOperation,
+        ),
+        sampling_luma_scenario(
+            "luma_bilinear",
+            "r8",
+            BenchFrameSize::HD,
+            "padded",
+            BenchReusePolicy::ReuseOperation,
+        ),
+        sampling_aruco_quad_scenario(
+            BenchFrameSize::HD,
+            "padded",
+            BenchReusePolicy::ReuseOperation,
+        ),
+        draw_overlay_scenario(
+            "rgba",
+            BenchFrameSize::HD,
+            "padded",
+            BenchReusePolicy::ReuseOperation,
+        ),
+    ];
+
+    assert_eq!(
+        scenarios[0].name,
+        "mask/threshold_fixed/r8/1280x720/tight/reused"
+    );
+    assert_eq!(
+        scenarios[5].name,
+        "filter/edge/bgr3/1920x1080/padded/reused"
+    );
+    assert_eq!(
+        scenarios[10].name,
+        "draw/overlay/rgba/1280x720/padded/reused"
+    );
+}
+
+#[test]
+fn sampling_benchmark_scenarios_cover_aruco_primitives() {
+    let bilinear = sampling_luma_scenario(
+        "luma_bilinear",
+        "r8",
+        BenchFrameSize::VGA,
+        "tight",
+        BenchReusePolicy::ReuseOperation,
+    );
+    let quad = sampling_aruco_quad_scenario(
+        BenchFrameSize::VGA,
+        "padded",
+        BenchReusePolicy::ReuseOperation,
+    );
+
+    assert_eq!(
+        bilinear.name,
+        "sampling/luma_bilinear/r8/640x480/tight/reused"
+    );
+    assert_eq!(
+        quad.name,
+        "sampling/aruco_quad_patch/luma/640x480/padded/reused"
+    );
+}
+
+#[test]
+fn sampling_smoke_benchmark_runners_return_reports() {
+    let bilinear = run_sampling_luma_bilinear_smoke(
+        BenchFrameSize {
+            width: 8,
+            height: 8,
+        },
+        4,
+    )
+    .expect("run");
+    let quad = run_sampling_aruco_quad_patch_smoke(
+        BenchFrameSize {
+            width: 8,
+            height: 8,
+        },
+        4,
+    )
+    .expect("run");
+
+    assert_eq!(bilinear.measurement.iterations, 4);
+    assert_eq!(quad.measurement.iterations, 4);
+    assert_eq!(
+        bilinear.scenario.name,
+        "sampling/luma_bilinear/r8/custom/tight/reused"
+    );
+    assert_eq!(
+        quad.scenario.name,
+        "sampling/aruco_quad_patch/luma/custom/padded/reused"
+    );
+}
+
+#[test]
+fn support_matrix_reports_declared_and_benchmarkable_paths() {
+    let rows = support_matrix_rows();
+    let markdown = support_matrix_markdown(&rows);
+    let summary = operation_support_summary(&rows);
+    let summary_markdown = operation_support_summary_markdown(&summary);
+
+    assert!(rows.iter().any(|row| row.crate_name == "mask"
+        && row.operation == "threshold"
+        && row.path_kind == eidos_core::CvPathKind::Native));
+    assert!(rows.iter().any(|row| row.crate_name == "color"
+        && row.operation == "convert_to_luma"
+        && row.path_kind == eidos_core::CvPathKind::Converted));
+    assert!(rows.iter().all(|row| row.benchmarkable));
+    assert!(markdown.contains("| filter | blur_box | separable sliding-window box blur"));
+    assert!(markdown.contains("| contour | connected_component_boundaries | flood-fill connected"));
+    assert!(markdown.contains("| geometry | resize_nearest |"));
+    assert!(summary_markdown.contains("Legend: ✅ native/direct"));
+    assert!(summary_markdown.contains("| mask | threshold |"));
+    assert!(summary_markdown.contains("🟨"));
+    assert!(summary_markdown.contains("❌"));
+}
+
+#[test]
+fn support_matrix_benchmark_smoke_runs_all_current_runners() {
+    let reports = run_support_matrix_benchmarks(
+        BenchFrameSize {
+            width: 8,
+            height: 8,
+        },
+        1,
+    )
+    .expect("support benchmarks");
+    let markdown = support_benchmarks_markdown(&reports);
+
+    assert!(reports.iter().any(|report| report.row.crate_name == "mask"));
+    assert!(
+        reports
+            .iter()
+            .any(|report| report.row.crate_name == "filter")
+    );
+    assert!(
+        reports
+            .iter()
+            .any(|report| report.row.crate_name == "color")
+    );
+    assert!(
+        reports
+            .iter()
+            .any(|report| report.row.crate_name == "motion")
+    );
+    assert!(
+        reports
+            .iter()
+            .any(|report| report.row.crate_name == "geometry")
+    );
+    assert!(
+        reports
+            .iter()
+            .any(|report| report.row.crate_name == "contour")
+    );
+    assert!(
+        reports.iter().any(
+            |report| report.report.metrics_enabled && report.report.operation_metrics.is_some()
+        )
+    );
+    assert!(
+        reports
+            .iter()
+            .all(|report| report.report.measurement.iterations == 1)
+    );
+    assert!(markdown.contains("# Eidos Support Matrix Benchmarks"));
+}
+
+#[test]
+fn support_metrics_markdown_groups_reports_by_crate() {
+    let reports = run_support_matrix_benchmarks(
+        BenchFrameSize {
+            width: 8,
+            height: 8,
+        },
+        1,
+    )
+    .expect("support benchmarks");
+    let index = support_metrics_index_markdown(&reports);
+    let crate_markdowns = support_metrics_crate_markdowns(&reports);
+    let coverage = support_metrics_coverage_markdown();
+
+    assert!(index.contains("# Eidos Metrics"));
+    assert!(index.contains("[filter](filter.md)"));
+    assert!(index.contains("[coverage gaps](coverage.md)"));
+    assert!(coverage.contains("# Eidos Metrics Coverage Gaps"));
+    assert!(!coverage.contains("| mask | threshold_otsu |"));
+    assert!(!coverage.contains("| filter | blur_gaussian |"));
+    assert!(!coverage.contains("| color | threshold_color |"));
+    assert!(!coverage.contains("| color | bayer_to_luma |"));
+    assert!(!coverage.contains("| color | bayer_demosaic_to_rgb |"));
+    assert!(!coverage.contains("| color | convert_color |"));
+    assert!(
+        crate_markdowns
+            .iter()
+            .any(|(crate_name, markdown)| crate_name == "filter"
+                && markdown.contains("# Eidos filter Metrics")
+                && markdown.contains("| Operation | Method | Input | Output | Declared Path |")
+                && markdown.contains("Scratch B/px"))
+    );
+    assert!(
+        crate_markdowns
+            .iter()
+            .any(|(crate_name, markdown)| crate_name == "contour"
+                && markdown.contains("connected_component_boundaries")
+                && markdown.contains("background-component hole hierarchy"))
+    );
+}
+
+#[test]
+fn benchmark_reports_use_stable_text_and_include_hardware() {
+    let report = BenchReport {
+        harness: selected_harness(),
+        scenario: frame_luma_access_scenario(
+            "r8",
+            BenchFrameSize::VGA,
+            "tight",
+            BenchReusePolicy::ReuseOperation,
+        ),
+        hardware: HardwareInfo {
+            cpu_model: "test-cpu".to_string(),
+            compiler_profile: "release".to_string(),
+        },
+        measurement: BenchMeasurement {
+            iterations: 10,
+            setup_elapsed_ns: 15,
+            operation_elapsed_ns: 250,
+            elapsed_ns: 250,
+            scratch_high_water_bytes: 64,
+        },
+        metrics_enabled: false,
+        operation_metrics: None,
+    };
+
+    let text = report.to_stable_text();
+
+    assert!(text.starts_with("format=eidos-bench-report-v1\n"));
+    assert!(text.contains("scenario=frame/luma_access/r8/640x480/tight/reused\n"));
+    assert!(text.contains("crate=frame\n"));
+    assert!(text.contains("operation=luma_access\n"));
+    assert!(text.contains("input_format=r8\n"));
+    assert!(text.contains("output_format=r8\n"));
+    assert!(text.contains("dimensions=640x480\n"));
+    assert!(text.contains("roi=full-frame\n"));
+    assert!(text.contains("cpu_model=test-cpu\n"));
+    assert!(text.contains("compiler_profile=release\n"));
+    assert!(text.contains("setup_elapsed_ns=15\n"));
+    assert!(text.contains("operation_elapsed_ns=250\n"));
+    assert!(text.contains("ns_per_iter=25\n"));
+    assert!(text.contains("metrics_enabled=false\n"));
+    assert!(text.contains("metrics_selected_path=n/a\n"));
+    assert!(text.contains("notes=descriptive baseline measurement only\n"));
+}
+
+#[test]
+fn operation_smoke_benchmark_reports_operation_metrics() {
+    let report = run_mask_threshold_luma_smoke(
+        BenchFrameSize {
+            width: 8,
+            height: 8,
+        },
+        4,
+        eidos_core::CvMetricsLevel::Summary,
+    )
+    .expect("run");
+    let metrics = report.operation_metrics.as_ref().expect("metrics");
+
+    assert!(report.metrics_enabled);
+    assert_eq!(report.measurement.iterations, 4);
+    assert_eq!(
+        metrics.operation_id,
+        eidos_core::CvOperationId::MaskThresholdLuma
+    );
+    assert_eq!(metrics.selected_path, eidos_core::CvPathKind::Native);
+    assert_eq!(metrics.dimensions.expect("dimensions").width, 8);
+    assert_eq!(metrics.roi_dimensions, None);
+    assert_eq!(metrics.counters.input_pixels_read, 64);
+    assert_eq!(metrics.counters.output_pixels_written, 64);
+
+    let text = report.to_stable_text();
+    assert!(text.contains("metrics_enabled=true\n"));
+    assert!(text.contains("metrics_selected_path=Native\n"));
+    assert!(text.contains("metrics_roi=full-frame\n"));
+}
+
+#[test]
+fn operation_smoke_benchmark_can_compare_metrics_overhead() {
+    let report = run_mask_threshold_luma_metrics_overhead_smoke(
+        BenchFrameSize {
+            width: 8,
+            height: 8,
+        },
+        2,
+    )
+    .expect("run");
+
+    assert!(!report.metrics_off.metrics_enabled);
+    assert!(report.metrics_on.metrics_enabled);
+    assert!(report.metrics_off.operation_metrics.is_none());
+    assert!(report.metrics_on.operation_metrics.is_some());
+    assert_eq!(report.metrics_on.measurement.iterations, 2);
+}
+
+#[test]
+fn regression_detection_compares_same_scenario_reports() {
+    let scenario = filter_operation_scenario(
+        "blur",
+        "bgr3",
+        BenchFrameSize::HD,
+        "padded",
+        BenchReusePolicy::ReuseOperation,
+    );
+    let baseline = BenchReport {
+        harness: BenchmarkHarness::CustomSmoke,
+        scenario: scenario.clone(),
+        hardware: HardwareInfo {
+            cpu_model: "cpu".to_string(),
+            compiler_profile: "release".to_string(),
+        },
+        measurement: BenchMeasurement {
+            iterations: 10,
+            setup_elapsed_ns: 0,
+            operation_elapsed_ns: 1_000,
+            elapsed_ns: 1_000,
+            scratch_high_water_bytes: 0,
+        },
+        metrics_enabled: false,
+        operation_metrics: None,
+    };
+    let candidate = BenchReport {
+        measurement: BenchMeasurement {
+            iterations: 10,
+            setup_elapsed_ns: 0,
+            operation_elapsed_ns: 1_300,
+            elapsed_ns: 1_300,
+            scratch_high_water_bytes: 0,
+        },
+        ..baseline.clone()
+    };
+
+    let regression = detect_regression(&baseline, &candidate, 20).expect("regression");
+
+    assert_eq!(regression.scenario_name, scenario.name);
+    assert_eq!(regression.percent, 30);
+}
+
+#[test]
+fn baseline_scenario_inventory_covers_pre_acceleration_primitive_families() {
+    let scenarios = all_baseline_scenarios();
+    let families = [
+        BenchPrimitiveFamily::Mask,
+        BenchPrimitiveFamily::Filter,
+        BenchPrimitiveFamily::Sampling,
+        BenchPrimitiveFamily::Geometry,
+        BenchPrimitiveFamily::Color,
+        BenchPrimitiveFamily::Contour,
+        BenchPrimitiveFamily::Calibration,
+        BenchPrimitiveFamily::Motion,
+        BenchPrimitiveFamily::Temporal,
+    ];
+
+    for family in families {
+        assert!(
+            scenarios.iter().any(|scenario| scenario.family == family),
+            "missing family {family:?}"
+        );
+    }
+
+    assert!(
+        scenarios
+            .iter()
+            .any(|scenario| scenario.name == "contour/measure/mask/1280x720/padded/reused")
+    );
+    assert!(scenarios.iter().any(
+        |scenario| scenario.name == "calibration/project_points/points_f32/640x480/n/a/reused"
+    ));
+    assert!(
+        scenarios
+            .iter()
+            .any(|scenario| scenario.name == "motion/scene_change/r8/1280x720/padded/reused")
+    );
+}
+
+#[test]
+fn baseline_scenarios_record_format_roi_and_output_contracts() {
+    let roi = baseline_geometry_scenarios()
+        .into_iter()
+        .find(|scenario| scenario.operation == "resize_roi")
+        .expect("roi scenario");
+    let labels = baseline_mask_scenarios()
+        .into_iter()
+        .find(|scenario| scenario.operation == "connected_components")
+        .expect("component scenario");
+
+    assert_eq!(roi.roi_label(), "640x480");
+    assert_eq!(roi.format, "bgr3");
+    assert_eq!(roi.output_format, "bgr3");
+    assert_eq!(labels.format, "mask");
+    assert_eq!(labels.output_format, "labels_u32");
+}
+
+#[test]
+fn baseline_geometry_scenarios_cover_warp_and_remap() {
+    let scenarios = baseline_geometry_scenarios();
+    for operation in [
+        "affine_warp",
+        "perspective_warp",
+        "remap",
+        "fixed_point_map",
+    ] {
+        assert!(
+            scenarios
+                .iter()
+                .any(|scenario| scenario.operation == operation),
+            "missing geometry benchmark scenario {operation}"
+        );
+    }
+}
+
+#[test]
+fn baseline_method_scenarios_cover_mask_filter_and_contour_batches() {
+    let mask = baseline_mask_scenarios();
+    for operation in [
+        "threshold_fixed",
+        "threshold_otsu",
+        "threshold_triangle",
+        "threshold_adaptive",
+        "morphology",
+        "connected_components",
+        "flood_fill",
+        "distance_transform",
+        "thinning_skeleton",
+    ] {
+        assert!(
+            mask.iter().any(|scenario| scenario.operation == operation),
+            "missing mask benchmark scenario {operation}"
+        );
+    }
+
+    let filter = baseline_filter_scenarios();
+    for operation in [
+        "box_blur",
+        "gaussian_blur",
+        "bilateral",
+        "convolution_f32",
+        "sobel",
+        "scharr",
+        "dog",
+        "log",
+        "high_boost",
+        "pyramid",
+        "rank",
+    ] {
+        assert!(
+            filter
+                .iter()
+                .any(|scenario| scenario.operation == operation),
+            "missing filter benchmark scenario {operation}"
+        );
+    }
+
+    let contour = baseline_contour_scenarios();
+    for operation in [
+        "extract",
+        "extract_hierarchy",
+        "measure",
+        "rank_top_n",
+        "simplify",
+        "convex_hull",
+        "min_area_rect",
+        "quad_candidate",
+        "shape_match",
+    ] {
+        assert!(
+            contour
+                .iter()
+                .any(|scenario| scenario.operation == operation),
+            "missing contour benchmark scenario {operation}"
+        );
+    }
+}

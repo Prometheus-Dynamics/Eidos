@@ -1,0 +1,510 @@
+use super::*;
+use eidos_test_fixtures::{FixtureFormat, FixturePattern, FixtureSize, FrameFixture};
+
+use eidos_core::{
+    CvEventKind, CvInstrumentedOp, CvMetricsLevel, CvOutputStorage, CvPathKind, CvPathPolicy,
+    EidosError, FourCc, MaskFrame, cv_path_declaration, set_global_metrics_level,
+};
+use eidos_frame::FrameRoi;
+
+#[test]
+fn thresholds_native_luma_into_mask() {
+    let frame = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 1,
+    })
+    .pattern(FixturePattern::HorizontalGradient)
+    .build()
+    .expect("frame");
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 1,
+    })
+    .build_mask()
+    .expect("mask");
+
+    ThresholdLuma::new(ThresholdConfig { level: 2 })
+        .apply(ThresholdArgs {
+            src: &frame,
+            dst: &mut mask,
+        })
+        .expect("threshold");
+
+    let plane = mask.as_frame().planes().pop().expect("mask plane");
+    assert_eq!(&plane.data()[0..4], &[0, 0, 255, 255]);
+}
+
+#[test]
+fn threshold_metrics_report_native_path_after_normal_apply() {
+    let frame = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 1,
+    })
+    .pattern(FixturePattern::HorizontalGradient)
+    .build()
+    .expect("frame");
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 1,
+    })
+    .build_mask()
+    .expect("mask");
+    let mut op = ThresholdLuma::new(ThresholdConfig { level: 2 })
+        .with_metrics_level(CvMetricsLevel::Summary);
+
+    op.apply(ThresholdArgs {
+        src: &frame,
+        dst: &mut mask,
+    })
+    .expect("threshold");
+
+    let metrics = op.metrics();
+    assert_eq!(metrics.selected_path, CvPathKind::Native);
+    assert_eq!(metrics.input_format, Some(FourCc::R8));
+    assert_eq!(metrics.output_format, Some(FourCc::R8));
+    assert_eq!(metrics.counters.input_pixels_read, 4);
+    assert_eq!(metrics.counters.output_pixels_written, 4);
+    assert_eq!(metrics.events[0].kind, CvEventKind::SelectedNativePath);
+}
+
+#[test]
+fn threshold_supported_paths_can_be_queried_without_running() {
+    let native =
+        cv_path_declaration(ThresholdLuma::supported_paths(), FourCc::R8, FourCc::R8).expect("R8");
+    assert_eq!(native.path_kind, CvPathKind::Native);
+    assert_eq!(native.io_shape.input_reads_per_pixel, 1);
+    assert!(!native.materializes_intermediate);
+    assert!(!native.expects_scratch);
+
+    let packed = cv_path_declaration(ThresholdLuma::supported_paths(), FourCc::BGR3, FourCc::GREY)
+        .expect("BGR3");
+    assert_eq!(packed.path_kind, CvPathKind::DerivedLuma);
+    assert_eq!(packed.io_shape.input_reads_per_pixel, 3);
+    assert_eq!(packed.io_shape.output_writes_per_pixel, 1);
+    assert!(!packed.materializes_intermediate);
+
+    assert!(
+        cv_path_declaration(ThresholdLuma::supported_paths(), FourCc::MJPG, FourCc::R8).is_none()
+    );
+}
+
+#[test]
+fn threshold_metrics_report_derived_luma_and_native_policy_rejection() {
+    let frame = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 1,
+    })
+    .format(FixtureFormat::Bgr3)
+    .pattern(FixturePattern::Solid(255))
+    .build()
+    .expect("frame");
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 1,
+    })
+    .build_mask()
+    .expect("mask");
+    let mut op = ThresholdLuma::new(ThresholdConfig { level: 200 })
+        .with_metrics_level(CvMetricsLevel::Summary);
+
+    op.apply(ThresholdArgs {
+        src: &frame,
+        dst: &mut mask,
+    })
+    .expect("threshold");
+
+    assert_eq!(op.metrics().selected_path, CvPathKind::DerivedLuma);
+    assert_eq!(
+        op.metrics().events[0].kind,
+        CvEventKind::SelectedDerivedLumaPath
+    );
+
+    op.set_path_policy(CvPathPolicy::RequireNative);
+    let err = op
+        .apply(ThresholdArgs {
+            src: &frame,
+            dst: &mut mask,
+        })
+        .expect_err("derived path should fail when native is required");
+
+    assert!(matches!(err, EidosError::OperationFailed { .. }));
+    assert_eq!(op.metrics().counters.fallback_paths, 1);
+    assert_eq!(
+        op.metrics().events[0].kind,
+        CvEventKind::PathRejectedByPolicy
+    );
+}
+
+#[test]
+fn threshold_constructor_reads_global_metrics_default() {
+    set_global_metrics_level(CvMetricsLevel::Detailed);
+    let mut op = ThresholdLuma::new(ThresholdConfig { level: 1 });
+    assert_eq!(op.metrics_level(), CvMetricsLevel::Detailed);
+
+    op.set_metrics_level(CvMetricsLevel::Off);
+    set_global_metrics_level(CvMetricsLevel::Trace);
+    assert_eq!(op.metrics_level(), CvMetricsLevel::Off);
+    assert_eq!(
+        ThresholdLuma::new(ThresholdConfig { level: 1 }).metrics_level(),
+        CvMetricsLevel::Trace
+    );
+    set_global_metrics_level(CvMetricsLevel::Off);
+}
+
+#[test]
+fn threshold_can_target_roi_without_touching_rest_of_mask() {
+    let frame = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 3,
+    })
+    .pattern(FixturePattern::HorizontalGradient)
+    .build()
+    .expect("frame");
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 3,
+    })
+    .pattern(FixturePattern::Solid(7))
+    .build_mask()
+    .expect("mask");
+
+    ThresholdLuma::new(ThresholdConfig { level: 2 })
+        .apply_roi(RoiThresholdArgs {
+            src: &frame,
+            dst: &mut mask,
+            roi: FrameRoi {
+                x: 1,
+                y: 1,
+                width: 2,
+                height: 1,
+            },
+        })
+        .expect("threshold ROI");
+
+    let rows = mask.as_frame().visible_rows(0).expect("rows");
+    assert_eq!(rows.row(0).unwrap().data(), &[7, 7, 7, 7]);
+    assert_eq!(rows.row(1).unwrap().data(), &[7, 0, 255, 7]);
+    assert_eq!(rows.row(2).unwrap().data(), &[7, 7, 7, 7]);
+}
+
+#[test]
+fn thresholds_packed_bgr_without_materializing_luma_frame() {
+    let frame = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 1,
+    })
+    .format(FixtureFormat::Bgr3)
+    .stride_padding(3)
+    .pattern(FixturePattern::Solid(255))
+    .build()
+    .expect("frame");
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 1,
+    })
+    .stride_padding(2)
+    .build_mask()
+    .expect("mask");
+
+    ThresholdLuma::new(ThresholdConfig { level: 200 })
+        .apply(ThresholdArgs {
+            src: &frame,
+            dst: &mut mask,
+        })
+        .expect("threshold");
+
+    let plane = mask.as_frame().planes().pop().expect("mask plane");
+    assert_eq!(&plane.data()[0..2], &[255, 255]);
+    assert_eq!(&plane.data()[2..4], &[0xA5, 0xA5]);
+}
+
+#[test]
+fn thresholds_padded_native_luma_rows() {
+    let frame = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 2,
+    })
+    .stride_padding(3)
+    .pattern(FixturePattern::HorizontalGradient)
+    .build()
+    .expect("frame");
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 2,
+    })
+    .stride_padding(2)
+    .build_mask()
+    .expect("mask");
+
+    ThresholdLuma::new(ThresholdConfig { level: 2 })
+        .apply(ThresholdArgs {
+            src: &frame,
+            dst: &mut mask,
+        })
+        .expect("threshold");
+
+    let plane = mask.as_frame().planes().pop().expect("mask plane");
+    assert_eq!(&plane.data()[0..4], &[0, 0, 255, 255]);
+    assert_eq!(&plane.data()[4..6], &[0xA5, 0xA5]);
+    assert_eq!(&plane.data()[6..10], &[0, 0, 255, 255]);
+    assert_eq!(&plane.data()[10..12], &[0xA5, 0xA5]);
+}
+
+#[test]
+fn thresholds_yuyv_luma_without_unpacking() {
+    let frame = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 1,
+    })
+    .format(FixtureFormat::Yuyv)
+    .stride_padding(2)
+    .pattern(FixturePattern::Solid(180))
+    .build()
+    .expect("frame");
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 1,
+    })
+    .build_mask()
+    .expect("mask");
+
+    ThresholdLuma::new(ThresholdConfig { level: 128 })
+        .apply(ThresholdArgs {
+            src: &frame,
+            dst: &mut mask,
+        })
+        .expect("threshold");
+
+    let plane = mask.as_frame().planes().pop().expect("mask plane");
+    assert_eq!(&plane.data()[0..3], &[255, 255, 255]);
+}
+
+#[test]
+fn threshold_metrics_report_yuyv_derived_luma_path() {
+    let frame = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 1,
+    })
+    .format(FixtureFormat::Yuyv)
+    .stride_padding(2)
+    .pattern(FixturePattern::Solid(180))
+    .build()
+    .expect("frame");
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 1,
+    })
+    .build_mask()
+    .expect("mask");
+    let mut op = ThresholdLuma::new(ThresholdConfig { level: 128 })
+        .with_metrics_level(CvMetricsLevel::Summary);
+
+    op.apply(ThresholdArgs {
+        src: &frame,
+        dst: &mut mask,
+    })
+    .expect("threshold");
+
+    assert_eq!(op.metrics().selected_path, CvPathKind::DerivedLuma);
+    assert_eq!(op.metrics().input_format, Some(FourCc::YUYV));
+    assert_eq!(
+        op.metrics().events[0].kind,
+        CvEventKind::SelectedDerivedLumaPath
+    );
+}
+
+#[test]
+fn thresholds_nv12_luma_plane_without_touching_uv() {
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 2,
+    })
+    .format(FixtureFormat::Nv12)
+    .build()
+    .expect("nv12 frame");
+    frame
+        .visible_rows_mut(0)
+        .expect("y plane")
+        .for_each_row_mut(|_, mut row| {
+            row.data().copy_from_slice(&[0, 64, 128, 255]);
+        });
+    frame
+        .visible_rows_mut(1)
+        .expect("uv plane")
+        .for_each_row_mut(|_, mut row| {
+            row.data().fill(200);
+        });
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 2,
+    })
+    .build_mask()
+    .expect("mask");
+
+    ThresholdLuma::new(ThresholdConfig { level: 128 })
+        .apply(ThresholdArgs {
+            src: &frame,
+            dst: &mut mask,
+        })
+        .expect("threshold");
+
+    let plane = mask.as_frame().planes().pop().expect("mask plane");
+    assert_eq!(&plane.data()[0..4], &[0, 0, 255, 255]);
+    assert_eq!(&plane.data()[4..8], &[0, 0, 255, 255]);
+    let uv = frame.visible_rows(1).expect("uv plane");
+    assert_eq!(uv.row(0).expect("uv row").data(), &[200, 200, 200, 200]);
+}
+
+#[test]
+fn threshold_metrics_report_nv12_direct_y_plane_path() {
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 2,
+    })
+    .format(FixtureFormat::Nv12)
+    .build()
+    .expect("nv12 frame");
+    frame
+        .visible_rows_mut(0)
+        .expect("y plane")
+        .for_each_row_mut(|_, mut row| {
+            row.data().copy_from_slice(&[0, 64, 128, 255]);
+        });
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 2,
+    })
+    .build_mask()
+    .expect("mask");
+    let mut op = ThresholdLuma::new(ThresholdConfig { level: 128 })
+        .with_metrics_level(CvMetricsLevel::Summary);
+
+    op.apply(ThresholdArgs {
+        src: &frame,
+        dst: &mut mask,
+    })
+    .expect("threshold");
+
+    assert_eq!(op.metrics().selected_path, CvPathKind::Native);
+    assert_eq!(op.metrics().input_format, Some(FourCc::NV12));
+    assert_eq!(op.metrics().events[0].kind, CvEventKind::SelectedNativePath);
+}
+
+#[test]
+fn threshold_can_allocate_mask_destination() {
+    let frame = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 2,
+    })
+    .format(FixtureFormat::Bgr3)
+    .build()
+    .expect("frame");
+    let op = ThresholdLuma::new(ThresholdConfig { level: 1 });
+
+    let mask = op.allocate_dst(&frame, 99).expect("mask");
+
+    assert_eq!(mask.as_frame().descriptor().timestamp, 99);
+    assert_eq!(mask.as_frame().descriptor().fourcc, FourCc::R8);
+    assert_eq!(mask.as_frame().descriptor().width, 4);
+    assert_eq!(mask.as_frame().descriptor().height, 2);
+}
+
+#[test]
+fn threshold_can_apply_to_new_mask() {
+    let frame = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 1,
+    })
+    .pattern(FixturePattern::HorizontalGradient)
+    .build()
+    .expect("frame");
+
+    let mask = ThresholdLuma::new(ThresholdConfig { level: 2 })
+        .apply_to_new(&frame, 44)
+        .expect("mask");
+
+    assert_eq!(mask.as_frame().descriptor().timestamp, 44);
+    let plane = mask.as_frame().planes().pop().expect("mask plane");
+    assert_eq!(&plane.data()[0..4], &[0, 0, 255, 255]);
+}
+
+#[test]
+fn threshold_output_policy_can_allocate_mask() {
+    let frame = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 1,
+    })
+    .pattern(FixturePattern::HorizontalGradient)
+    .build()
+    .expect("frame");
+
+    let mut op = ThresholdLuma::new(ThresholdConfig { level: 2 })
+        .with_metrics_level(CvMetricsLevel::Summary);
+
+    let output = op
+        .apply_with_output(ThresholdOutputArgs {
+            src: &frame,
+            output: MaskOutput::Alloc(MaskSpec {
+                timestamp: 88,
+                stride_alignment: Some(4),
+                plane_alignment: None,
+            }),
+        })
+        .expect("threshold");
+
+    let MaskOutputResult::Allocated(mask) = output else {
+        panic!("expected allocated mask");
+    };
+    assert_eq!(mask.as_frame().descriptor().timestamp, 88);
+    assert_eq!(mask.as_frame().planes().pop().expect("plane").stride(), 4);
+    assert_eq!(op.metrics().output_storage, CvOutputStorage::Allocated);
+    assert_eq!(op.metrics().counters.output_allocations, 1);
+    assert!(op.metrics().counters.output_bytes_allocated >= 4);
+    assert_eq!(
+        op.metrics().events.last().expect("event").kind,
+        CvEventKind::AllocatedOutput
+    );
+}
+
+#[test]
+fn threshold_output_policy_accepts_grey_borrowed_mask() {
+    let frame = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 1,
+    })
+    .pattern(FixturePattern::HorizontalGradient)
+    .build()
+    .expect("frame");
+    let grey = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 1,
+    })
+    .format(FixtureFormat::Grey)
+    .build()
+    .expect("grey mask frame");
+    let mut mask = MaskFrame::try_from_frame(grey).expect("mask");
+
+    let mut op = ThresholdLuma::new(ThresholdConfig { level: 1 })
+        .with_metrics_level(CvMetricsLevel::Summary);
+
+    let output = op
+        .apply_with_output(ThresholdOutputArgs {
+            src: &frame,
+            output: MaskOutput::Borrowed(&mut mask),
+        })
+        .expect("threshold");
+
+    let MaskOutputResult::Borrowed(mask) = output else {
+        panic!("expected borrowed mask");
+    };
+    assert_eq!(mask.as_frame().descriptor().fourcc, FourCc::GREY);
+    let plane = mask.as_frame().planes().pop().expect("plane");
+    assert_eq!(&plane.data()[0..3], &[0, 255, 255]);
+    assert_eq!(op.metrics().output_storage, CvOutputStorage::Borrowed);
+    assert_eq!(op.metrics().counters.output_allocations, 0);
+    assert_eq!(op.metrics().counters.output_bytes_allocated, 0);
+    assert_eq!(
+        op.metrics().events.last().expect("event").kind,
+        CvEventKind::BorrowedOutput
+    );
+}

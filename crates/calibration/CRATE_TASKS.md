@@ -1,0 +1,122 @@
+# eidos-calibration Task List
+
+Calibration crate. This crate owns camera models, projection/distortion math, homographies, pose estimation, calibration solvers, and calibration diagnostics. Detector pipelines and marker-family decode stay outside this crate.
+
+## Identity
+
+- [x] Own intrinsics, distortion coefficients, and lens models.
+- [x] Own projection, undistortion, homography, and pose math.
+- [ ] Own full camera calibration solvers and diagnostics.
+- [x] Provide reusable math for detector and geometry crates without owning their pipelines.
+- [x] Keep ArUco-specific behavior out of calibration.
+
+## CV Method Ownership
+
+- [x] Camera models
+  - [x] Pinhole intrinsics
+  - [x] Fisheye coefficients
+  - [x] Brown-Conrady distortion model audit
+  - [x] Rational/tangential model decision
+  - [x] Stereo camera model
+  - [x] Serialization/report schema
+  - [x] Regression fixtures
+- [x] Projection and unprojection
+  - [x] Camera/world point projection
+  - [x] Normalized point distortion
+  - [x] Iterative undistortion
+  - [x] Batch projection API
+  - [x] Batch undistortion API
+  - [x] Jacobians for solvers
+  - [x] Benchmark/regression coverage
+- [x] Homography
+  - [x] Apply homography
+  - [x] Estimate from four point pairs
+  - [x] DLT from N point pairs
+    - [x] Least-squares 8-parameter solve
+  - [x] Normalized DLT
+  - [x] RANSAC robust homography
+    - [x] Deterministic four-point sample enumeration
+    - [x] Inlier indices and mean reprojection error output
+  - [x] Homography decomposition
+  - [x] Degeneracy diagnostics
+  - [x] Benchmark/regression coverage
+- [x] Pose estimation
+  - [x] Centroid/procrustes first cut
+  - [x] PnP first cut
+  - [x] PnP iterative refinement
+    - [x] Planar homography Gauss-Newton refinement
+    - [x] Reprojection mean error output
+  - [x] PnP RANSAC
+    - [x] Robust planar PnP inlier selection
+    - [x] Inlier refit/refinement
+  - [x] Planar pose specialized solver
+  - [x] EPnP/IPPE decision
+  - [x] Pose covariance/quality
+  - [x] Benchmark/regression coverage
+- [x] Rotation math
+  - [x] Rodrigues vector to matrix
+  - [x] Matrix to Rodrigues vector
+  - [x] Quaternion conversions
+  - [x] SO(3)/SE(3) compose/invert helpers
+  - [x] Numeric stability tests
+  - [ ] Benchmark/regression coverage
+- [x] Reprojection residuals
+  - [x] Single error
+  - [x] Residual vector
+  - [x] Robust loss functions
+  - [x] Batch residual APIs
+  - [x] Solver diagnostics output
+  - [x] Benchmark/regression coverage
+- [ ] Camera calibration solve
+  - [x] Baseline planar affine intrinsics initialization path
+  - [ ] Zhang calibration
+  - [ ] Intrinsics hint solve
+  - [ ] Fixed-intrinsics extrinsics solve
+  - [ ] Bundle adjustment
+  - [x] Multi-view validation/split reports
+  - [x] Checkerboard observations
+    - [x] Pattern model
+    - [x] Row-major planar object point generation
+    - [x] Image-point pairing into `CalibrationView`
+  - [x] Circle/asymmetric circle grid observations
+    - [x] Symmetric circle grid layout
+    - [x] Asymmetric staggered circle grid layout
+    - [x] Image-point pairing into `CalibrationView`
+  - [x] Charuco/marker-board observation handoff
+  - [ ] Benchmark/regression coverage
+- [x] Frame undistort/remap contract
+  - [x] Destination-required API shape
+  - [x] Delegates pixels/warps to `eidos-geometry`
+  - [x] Map generation API
+  - [ ] Map cache reuse
+  - [x] Stereo rectify map generation
+  - [x] Benchmark/regression coverage
+- [ ] Stereo calibration and 3D reconstruction
+  - [x] Stereo calibration plan
+    - [x] Paired calibration-view model
+    - [x] Stereo problem input model
+    - [x] Ordered implementation steps
+    - [x] Paired-view validation contract
+  - [x] Stereo calibration solve
+  - [x] Essential/fundamental matrix estimation
+  - [x] Epipolar line helpers
+  - [x] Stereo rectification
+  - [x] Triangulation
+    - [x] Projection matrix model
+    - [x] Linear two-view point triangulation
+    - [x] Batch triangulation with pair-count validation
+    - [x] Reprojection error output
+  - [x] Disparity-to-depth reprojection helper
+  - [x] Benchmark/regression coverage
+- [x] Multi-camera / robot calibration
+  - [x] Hand-eye calibration decision
+  - [x] Camera-to-camera extrinsics
+  - [x] Calibration target board model
+  - [x] Multi-camera reprojection diagnostics
+  - [ ] Benchmark/regression coverage
+
+## Format Targets
+
+- [x] Structured points and calibration data
+- [x] Frame operations delegated through geometry/sampling for R8 and packed color
+- [x] Calibration observation fixtures for synthetic and noisy inputs

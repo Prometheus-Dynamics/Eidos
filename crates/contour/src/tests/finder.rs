@@ -1,0 +1,367 @@
+use super::*;
+use eidos_core::{
+    CvEventKind, CvInstrumentedOp, CvMetricsLevel, CvPathKind, FourCc, cv_path_declaration,
+};
+use eidos_test_fixtures::{FixturePattern, FixtureSize, FrameFixture};
+
+#[test]
+fn contour_finder_returns_empty_for_empty_mask() {
+    let mask = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 3,
+    })
+    .stride_padding(2)
+    .build_mask()
+    .expect("mask");
+
+    let contours = ContourFinder::default()
+        .apply(ContourFinderArgs { mask: &mask })
+        .expect("contours")
+        .clone();
+
+    assert!(contours.items.is_empty());
+}
+
+#[test]
+fn contour_finder_extracts_rectangle_boundary_on_padded_mask() {
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 5,
+        height: 4,
+    })
+    .stride_padding(3)
+    .build_mask()
+    .expect("mask");
+    mask.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            if (1..=2).contains(&y) {
+                row.data()[1..=3].fill(255);
+            }
+        });
+
+    let contours = ContourFinder::default()
+        .apply(ContourFinderArgs { mask: &mask })
+        .expect("contours")
+        .clone();
+
+    assert_eq!(contours.items.len(), 1);
+    assert_eq!(contours.items[0].points.len(), 6);
+    let measurements = ContourMeasurer::new().apply(&contours).clone();
+    assert_eq!(
+        measurements.items[0],
+        ContourMeasurement {
+            bounds: RectI {
+                x: 1,
+                y: 1,
+                width: 3,
+                height: 2,
+            },
+            point_count: 6,
+        }
+    );
+}
+
+#[test]
+fn contour_finder_metrics_report_native_path_and_scratch() {
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 5,
+        height: 4,
+    })
+    .stride_padding(3)
+    .build_mask()
+    .expect("mask");
+    mask.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            if (1..=2).contains(&y) {
+                row.data()[1..=3].fill(255);
+            }
+        });
+    let mut finder = ContourFinder::default().with_metrics_level(CvMetricsLevel::Detailed);
+
+    let contours = finder
+        .apply(ContourFinderArgs { mask: &mask })
+        .expect("contours")
+        .clone();
+
+    assert_eq!(contours.items.len(), 1);
+    assert_eq!(finder.metrics().selected_path, CvPathKind::Native);
+    assert_eq!(finder.metrics().input_format, Some(FourCc::R8));
+    assert_eq!(finder.metrics().counters.input_pixels_read, 20);
+    assert!(finder.metrics().counters.scratch_high_water_bytes > 0);
+    assert_eq!(
+        finder.metrics().events[0].kind,
+        CvEventKind::SelectedNativePath
+    );
+    assert!(
+        finder
+            .metrics()
+            .events
+            .iter()
+            .any(|event| event.kind == CvEventKind::ReusedScratch)
+    );
+
+    let path = cv_path_declaration(ContourFinder::supported_paths(), FourCc::R8, FourCc::R8)
+        .expect("path");
+    assert_eq!(path.path_kind, CvPathKind::Native);
+    assert!(path.expects_scratch);
+}
+
+#[test]
+fn contour_finder_applies_roi_offset_to_points_and_measurements() {
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 4,
+    })
+    .build_mask()
+    .expect("mask");
+    mask.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            if (1..=2).contains(&y) {
+                row.data()[1..=2].fill(255);
+            }
+        });
+    let mut finder = ContourFinder::new(ContourFinderConfig {
+        external_only: false,
+        roi_offset: PointI { x: 10, y: 20 },
+        ..ContourFinderConfig::default()
+    });
+
+    let contours = finder
+        .apply(ContourFinderArgs { mask: &mask })
+        .expect("contours")
+        .clone();
+
+    assert_eq!(contours.items.len(), 1);
+    let measurements = ContourMeasurer::new().apply(&contours).clone();
+    assert_eq!(
+        measurements.items[0].bounds,
+        RectI {
+            x: 11,
+            y: 21,
+            width: 2,
+            height: 2,
+        }
+    );
+}
+
+#[test]
+fn contour_finder_reuses_owned_point_buffers_between_extractions() {
+    let mask = FrameFixture::new(FixtureSize {
+        width: 5,
+        height: 1,
+    })
+    .pattern(FixturePattern::Checkerboard {
+        tile: 1,
+        low: 255,
+        high: 0,
+    })
+    .build_mask()
+    .expect("mask");
+    let mut finder = ContourFinder::default();
+
+    assert_eq!(
+        finder
+            .apply(ContourFinderArgs { mask: &mask })
+            .expect("contours")
+            .items
+            .len(),
+        3
+    );
+    assert_eq!(finder.reusable_point_buffers(), 0);
+
+    assert_eq!(
+        finder
+            .apply(ContourFinderArgs { mask: &mask })
+            .expect("contours")
+            .items
+            .len(),
+        3
+    );
+    assert_eq!(finder.reusable_point_buffers(), 0);
+}
+
+#[test]
+fn contour_finder_keeps_separated_components_distinct() {
+    let mask = FrameFixture::new(FixtureSize {
+        width: 5,
+        height: 1,
+    })
+    .pattern(FixturePattern::Checkerboard {
+        tile: 1,
+        low: 255,
+        high: 0,
+    })
+    .build_mask()
+    .expect("mask");
+
+    let contours = ContourFinder::default()
+        .apply(ContourFinderArgs { mask: &mask })
+        .expect("contours")
+        .clone();
+
+    assert_eq!(contours.items.len(), 3);
+    assert!(
+        contours
+            .items
+            .iter()
+            .all(|contour| contour.points.len() == 1)
+    );
+}
+
+#[test]
+fn contour_finder_defines_four_and_eight_connectivity() {
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 2,
+    })
+    .build_mask()
+    .expect("mask");
+    mask.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            row.data()[y] = 255;
+        });
+
+    let four = ContourFinder::default()
+        .apply(ContourFinderArgs { mask: &mask })
+        .expect("four-connected contours")
+        .clone();
+    assert_eq!(four.items.len(), 2);
+
+    let eight = ContourFinder::new(ContourFinderConfig {
+        connectivity: ContourConnectivity::Eight,
+        ..ContourFinderConfig::default()
+    })
+    .apply(ContourFinderArgs { mask: &mask })
+    .expect("eight-connected contours")
+    .clone();
+    assert_eq!(eight.items.len(), 1);
+}
+
+#[test]
+fn solid_mask_and_hole_shape_are_explicit() {
+    let solid = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 3,
+    })
+    .pattern(FixturePattern::Solid(255))
+    .build_mask()
+    .expect("solid mask");
+    let solid_contours = ContourFinder::default()
+        .apply(ContourFinderArgs { mask: &solid })
+        .expect("solid contours")
+        .clone();
+    assert_eq!(solid_contours.items.len(), 1);
+    assert_eq!(solid_contours.items[0].points.len(), 8);
+
+    let donut = FrameFixture::new(FixtureSize {
+        width: 5,
+        height: 5,
+    })
+    .mask_with_hole(
+        RectI {
+            x: 0,
+            y: 0,
+            width: 5,
+            height: 5,
+        },
+        RectI {
+            x: 2,
+            y: 2,
+            width: 1,
+            height: 1,
+        },
+    )
+    .build_mask()
+    .expect("donut mask");
+    let mut finder = ContourFinder::default();
+    let donut_contours = finder
+        .apply(ContourFinderArgs { mask: &donut })
+        .expect("donut contours")
+        .clone();
+    let hierarchy = finder.hierarchy().to_vec();
+    assert_eq!(donut_contours.items.len(), 2);
+    assert_eq!(hierarchy.len(), 2);
+    assert_eq!(finder.external_indices().collect::<Vec<_>>(), vec![0]);
+    assert_eq!(finder.hole_indices().collect::<Vec<_>>(), vec![1]);
+    assert_eq!(hierarchy[0].parent, None);
+    assert_eq!(hierarchy[0].first_child, Some(1));
+    assert_eq!(hierarchy[1].parent, Some(0));
+    assert!(hierarchy[1].is_hole);
+    assert!(
+        donut_contours.items[0]
+            .points
+            .contains(&PointI { x: 2, y: 1 })
+    );
+    assert!(
+        donut_contours.items[0]
+            .points
+            .contains(&PointI { x: 1, y: 2 })
+    );
+    assert_eq!(donut_contours.items[1].points.len(), 4);
+}
+
+#[test]
+fn contour_finder_can_return_external_contours_only() {
+    let donut = FrameFixture::new(FixtureSize {
+        width: 5,
+        height: 5,
+    })
+    .mask_with_hole(
+        RectI {
+            x: 0,
+            y: 0,
+            width: 5,
+            height: 5,
+        },
+        RectI {
+            x: 2,
+            y: 2,
+            width: 1,
+            height: 1,
+        },
+    )
+    .build_mask()
+    .expect("donut mask");
+    let mut finder = ContourFinder::new(ContourFinderConfig {
+        external_only: true,
+        ..ContourFinderConfig::default()
+    });
+
+    let contours = finder
+        .apply(ContourFinderArgs { mask: &donut })
+        .expect("contours")
+        .clone();
+
+    assert_eq!(contours.items.len(), 1);
+    assert_eq!(finder.hierarchy().len(), 1);
+    assert_eq!(finder.hierarchy()[0].first_child, None);
+}
+
+#[test]
+fn diagonal_touching_pixels_use_four_connectivity() {
+    let mask = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 2,
+    })
+    .pattern(FixturePattern::Checkerboard {
+        tile: 1,
+        low: 255,
+        high: 0,
+    })
+    .build_mask()
+    .expect("mask");
+
+    let contours = ContourFinder::default()
+        .apply(ContourFinderArgs { mask: &mask })
+        .expect("contours")
+        .clone();
+
+    assert_eq!(contours.items.len(), 2);
+}

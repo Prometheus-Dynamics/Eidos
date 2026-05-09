@@ -1,0 +1,113 @@
+use super::*;
+use crate::threshold::kernels::{otsu_level, threshold_luma_rows, triangle_level};
+use crate::threshold::output::allocate_mask_from_spec;
+pub struct OtsuThreshold {
+    histogram: [u32; 256],
+}
+
+impl OtsuThreshold {
+    pub fn new() -> Self {
+        Self {
+            histogram: [0; 256],
+        }
+    }
+
+    pub fn histogram(&self) -> &[u32; 256] {
+        &self.histogram
+    }
+
+    pub fn apply(&mut self, args: OtsuThresholdArgs<'_>) -> EidosResult<u8> {
+        let source = luma_source(args.src, LumaPolicy::PreferNative)?;
+        validate_same_dimensions(args.src, args.dst.as_frame())?;
+        validate_mask_dst(args.dst)?;
+        validate_no_alias_if_required(args.src, args.dst.as_frame())?;
+        validate_writable(args.dst.as_frame_mut())?;
+
+        let source_rows = source.rows()?;
+        self.build_histogram(source_rows)?;
+        let level = otsu_level(&self.histogram);
+
+        let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
+        if source_rows.len() != dst_rows.len() || source_rows.width() != dst_rows.row_bytes() {
+            return Err(EidosError::IncompatibleFrames {
+                reason: "Otsu source luma shape and destination mask shape differ",
+            });
+        }
+        threshold_luma_rows(level, source_rows, &mut dst_rows)?;
+        Ok(level)
+    }
+
+    pub fn apply_to_new(
+        &mut self,
+        src: &FrameLease,
+        timestamp: u64,
+    ) -> EidosResult<(MaskFrame, u8)> {
+        let mut dst = allocate_mask_from_spec(
+            src,
+            MaskSpec {
+                timestamp,
+                ..MaskSpec::default()
+            },
+        )?;
+        let level = self.apply(OtsuThresholdArgs { src, dst: &mut dst })?;
+        Ok((dst, level))
+    }
+
+    fn build_histogram(&mut self, rows: eidos_frame::LumaRows<'_>) -> EidosResult<()> {
+        build_histogram_rows(rows, &mut self.histogram)
+    }
+}
+
+fn build_histogram_rows(
+    rows: eidos_frame::LumaRows<'_>,
+    histogram: &mut [u32; 256],
+) -> EidosResult<()> {
+    histogram.fill(0);
+    for y in 0..rows.len() {
+        let row = rows.row(y)?;
+        for x in 0..rows.width() {
+            let value = row.value(x)?;
+            histogram[value as usize] = histogram[value as usize].saturating_add(1);
+        }
+    }
+    Ok(())
+}
+
+impl Default for OtsuThreshold {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl TriangleThreshold {
+    pub fn new() -> Self {
+        Self {
+            histogram: [0; 256],
+        }
+    }
+
+    pub fn histogram(&self) -> &[u32; 256] {
+        &self.histogram
+    }
+
+    pub fn apply(&mut self, args: OtsuThresholdArgs<'_>) -> EidosResult<u8> {
+        let source = luma_source(args.src, LumaPolicy::PreferNative)?;
+        validate_same_dimensions(args.src, args.dst.as_frame())?;
+        validate_mask_dst(args.dst)?;
+        validate_no_alias_if_required(args.src, args.dst.as_frame())?;
+        validate_writable(args.dst.as_frame_mut())?;
+
+        let source_rows = source.rows()?;
+        build_histogram_rows(source_rows, &mut self.histogram)?;
+        let level = triangle_level(&self.histogram);
+        let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
+        threshold_luma_rows(level, source_rows, &mut dst_rows)?;
+        Ok(level)
+    }
+}
+
+impl Default for TriangleThreshold {
+    fn default() -> Self {
+        Self::new()
+    }
+}

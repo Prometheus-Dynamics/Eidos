@@ -1,0 +1,567 @@
+use super::*;
+pub(super) fn threshold_luma_rows(
+    level: u8,
+    src: eidos_frame::LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+) -> EidosResult<()> {
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let Ok(src_row) = src.row(y) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "source luma row is outside frame data",
+            });
+            return;
+        };
+        if threshold_luma_fast_row(level, src_row, &mut dst_row).is_some() {
+            return;
+        }
+        let dst_data = dst_row.data();
+        for (x, dst) in dst_data.iter_mut().enumerate().take(src.width()) {
+            match src_row.value(x) {
+                Ok(value) => *dst = threshold_value(value, level),
+                Err(err) => {
+                    result = Err(err);
+                    return;
+                }
+            }
+        }
+    });
+    result
+}
+
+fn threshold_luma_fast_row(
+    level: u8,
+    src_row: eidos_frame::LumaRow<'_>,
+    dst_row: &mut eidos_core::VisibleRowMut<'_>,
+) -> Option<()> {
+    let width = src_row.width();
+    let dst = dst_row.data().get_mut(..width)?;
+    if level == 0 {
+        dst.fill(255);
+        return Some(());
+    }
+    match src_row.kind() {
+        LumaSourceKind::Native | LumaSourceKind::Nv12 => {
+            let src = src_row.data().get(..width)?;
+            threshold_luma_slices(level, src.iter().copied(), dst);
+            Some(())
+        }
+        LumaSourceKind::Yuyv => {
+            let src = src_row.data().get(..width.saturating_mul(2))?;
+            threshold_luma_slices(level, src.chunks_exact(2).map(|pixel| pixel[0]), dst);
+            Some(())
+        }
+        LumaSourceKind::PackedColor(channels) => {
+            let bpp = channels.bytes_per_pixel();
+            let src = src_row.data().get(..width.saturating_mul(bpp))?;
+            let offsets = packed_rgb_offsets(channels);
+            threshold_luma_slices(
+                level,
+                src.chunks_exact(bpp)
+                    .map(|pixel| packed_luma_fast(pixel, offsets)),
+                dst,
+            );
+            Some(())
+        }
+    }
+}
+
+fn threshold_luma_slices(level: u8, src: impl Iterator<Item = u8>, dst: &mut [u8]) {
+    for (src, dst) in src.zip(dst.iter_mut()) {
+        *dst = threshold_value(src, level);
+    }
+}
+
+#[inline]
+fn packed_rgb_offsets(channels: PackedChannels) -> (usize, usize, usize) {
+    match channels {
+        PackedChannels::Rgb | PackedChannels::Rgba => (0, 1, 2),
+        PackedChannels::Bgr | PackedChannels::Bgra => (2, 1, 0),
+    }
+}
+
+#[inline]
+fn packed_luma_fast(pixel: &[u8], offsets: (usize, usize, usize)) -> u8 {
+    let r = pixel[offsets.0] as u16;
+    let g = pixel[offsets.1] as u16;
+    let b = pixel[offsets.2] as u16;
+    ((77u16 * r + 150u16 * g + 29u16 * b) >> 8) as u8
+}
+
+pub(super) fn threshold_luma_roi_rows(
+    level: u8,
+    src: eidos_frame::RoiLumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    roi: eidos_frame::FrameRoi,
+) -> EidosResult<()> {
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() || y < roi.y as usize || y >= (roi.y + roi.height) as usize {
+            return;
+        }
+        let Ok(src_row) = src.row(y - roi.y as usize) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "ROI threshold source row is outside frame data",
+            });
+            return;
+        };
+        let dst_data = dst_row.data();
+        for x in 0..roi.width as usize {
+            let dst_x = roi.x as usize + x;
+            match src_row.value(x) {
+                Ok(value) => dst_data[dst_x] = threshold_value(value, level),
+                Err(err) => {
+                    result = Err(err);
+                    return;
+                }
+            }
+        }
+    });
+    result
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum LocalThresholdMode {
+    Sauvola,
+    Niblack,
+}
+
+pub(super) fn local_stats_threshold(
+    args: ThresholdArgs<'_>,
+    config: LocalThresholdConfig,
+    mode: LocalThresholdMode,
+    scratch: &mut Scratch,
+) -> EidosResult<()> {
+    let source = luma_source(args.src, LumaPolicy::PreferNative)?;
+    validate_same_dimensions(args.src, args.dst.as_frame())?;
+    validate_mask_dst(args.dst)?;
+    validate_no_alias_if_required(args.src, args.dst.as_frame())?;
+    validate_writable(args.dst.as_frame_mut())?;
+
+    let source_rows = source.rows()?;
+    let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
+    if source_rows.len() != dst_rows.len() || source_rows.width() != dst_rows.row_bytes() {
+        return Err(EidosError::IncompatibleFrames {
+            reason: "local threshold source luma shape and destination mask shape differ",
+        });
+    }
+    local_stats_threshold_rows(config, mode, source_rows, &mut dst_rows, scratch)
+}
+
+pub(super) fn local_stats_threshold_rows(
+    config: LocalThresholdConfig,
+    mode: LocalThresholdMode,
+    src: eidos_frame::LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    scratch: &mut Scratch,
+) -> EidosResult<()> {
+    let height = src.len();
+    let width = src.width();
+    let radius = config.radius;
+    let values = scratch.named_bytes("local-threshold-values", width.saturating_mul(height));
+    for y in 0..height {
+        let row = src.row(y)?;
+        for x in 0..width {
+            values[y * width + x] = row.value(x)?;
+        }
+    }
+    let result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        for x in 0..width {
+            let x0 = x.saturating_sub(radius);
+            let y0 = y.saturating_sub(radius);
+            let x1 = x.saturating_add(radius).min(width.saturating_sub(1));
+            let y1 = y.saturating_add(radius).min(height.saturating_sub(1));
+            let mut sum = 0u32;
+            let mut sum_sq = 0u32;
+            let mut count = 0u32;
+            for yy in y0..=y1 {
+                for xx in x0..=x1 {
+                    let value = values[yy * width + xx] as u32;
+                    sum = sum.saturating_add(value);
+                    sum_sq = sum_sq.saturating_add(value.saturating_mul(value));
+                    count = count.saturating_add(1);
+                }
+            }
+            let mean = sum as f32 / count.max(1) as f32;
+            let variance = (sum_sq as f32 / count.max(1) as f32 - mean * mean).max(0.0);
+            let stddev = variance.sqrt();
+            let k = config.k_milli as f32 / 1000.0;
+            let threshold = match mode {
+                LocalThresholdMode::Sauvola => mean * (1.0 + k * (stddev / 128.0 - 1.0)),
+                LocalThresholdMode::Niblack => mean + k * stddev,
+            };
+            dst_row.data()[x] = if values[y * width + x] as f32 >= threshold {
+                255
+            } else {
+                0
+            };
+        }
+    });
+    result
+}
+
+pub(super) fn adaptive_mean_threshold_rows(
+    config: AdaptiveThresholdConfig,
+    src: eidos_frame::LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    scratch: &mut Scratch,
+) -> EidosResult<()> {
+    let height = src.len();
+    let width = src.width();
+    let radius = config.radius;
+    let column_sums = scratch.named_u32s("adaptive-column-sums", width);
+    column_sums.fill(0);
+    let mut summed_y_min = 0usize;
+    let mut summed_y_max = 0usize;
+    if height > 0 {
+        summed_y_max = radius.min(height.saturating_sub(1));
+        for yy in summed_y_min..=summed_y_max {
+            let src_row = src.row(yy)?;
+            for (x, sum) in column_sums.iter_mut().enumerate() {
+                *sum = sum.saturating_add(src_row.value(x)? as u32);
+            }
+        }
+    }
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let y_min = y.saturating_sub(radius);
+        let y_max = y.saturating_add(radius).min(height.saturating_sub(1));
+        while summed_y_min < y_min {
+            let Ok(src_row) = src.row(summed_y_min) else {
+                result = Err(EidosError::InvalidFrameDescriptor {
+                    reason: "adaptive threshold source row is outside frame data",
+                });
+                return;
+            };
+            for (x, sum) in column_sums.iter_mut().enumerate() {
+                match src_row.value(x) {
+                    Ok(value) => *sum = sum.saturating_sub(value as u32),
+                    Err(err) => {
+                        result = Err(err);
+                        return;
+                    }
+                }
+            }
+            summed_y_min += 1;
+        }
+        while summed_y_max < y_max {
+            summed_y_max += 1;
+            let Ok(src_row) = src.row(summed_y_max) else {
+                result = Err(EidosError::InvalidFrameDescriptor {
+                    reason: "adaptive threshold source row is outside frame data",
+                });
+                return;
+            };
+            for (x, sum) in column_sums.iter_mut().enumerate() {
+                match src_row.value(x) {
+                    Ok(value) => *sum = sum.saturating_add(value as u32),
+                    Err(err) => {
+                        result = Err(err);
+                        return;
+                    }
+                }
+            }
+        }
+        let vertical_count = y_max.saturating_sub(y_min).saturating_add(1) as u32;
+
+        let dst_data = dst_row.data();
+        let Ok(src_row) = src.row(y) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "adaptive threshold source row is outside frame data",
+            });
+            return;
+        };
+        let mut window_sum = 0u32;
+        let mut left = 0usize;
+        let mut right = 0usize;
+        for (x, dst) in dst_data.iter_mut().enumerate().take(width) {
+            let target_right = x.saturating_add(radius).min(width.saturating_sub(1));
+            while right <= target_right {
+                window_sum = window_sum.saturating_add(column_sums[right]);
+                right += 1;
+            }
+            let target_left = x.saturating_sub(radius);
+            while left < target_left {
+                window_sum = window_sum.saturating_sub(column_sums[left]);
+                left += 1;
+            }
+            let horizontal_count = right.saturating_sub(left) as u32;
+            let count = horizontal_count.saturating_mul(vertical_count).max(1);
+            let mean = ((window_sum + count / 2) / count) as i16;
+            let value = match src_row.value(x) {
+                Ok(value) => value as i16,
+                Err(err) => {
+                    result = Err(err);
+                    return;
+                }
+            };
+            if value >= mean.saturating_sub(config.offset) {
+                *dst = 255;
+            } else {
+                *dst = 0;
+            }
+        }
+    });
+    result
+}
+
+pub(super) fn adaptive_gaussian_threshold_rows(
+    config: AdaptiveThresholdConfig,
+    src: eidos_frame::LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    scratch: &mut Scratch,
+    column_sums: &mut Vec<u64>,
+) -> EidosResult<()> {
+    let height = src.len();
+    let width = src.width();
+    let radius = config.radius;
+    let values = scratch.named_bytes("adaptive-gaussian-luma", width.saturating_mul(height));
+    materialize_luma(src, width, height, values)?;
+    let kernel = gaussian_integer_kernel(radius);
+    column_sums.resize(width, 0);
+    let result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        column_sums.fill(0);
+        let y_min = y.saturating_sub(radius);
+        let y_max = y.saturating_add(radius).min(height.saturating_sub(1));
+        let mut vertical_weight = 0u64;
+        for yy in y_min..=y_max {
+            let weight = kernel[yy + radius - y] as u64;
+            vertical_weight = vertical_weight.saturating_add(weight);
+            let src_row = &values[yy * width..(yy + 1) * width];
+            for (sum, value) in column_sums.iter_mut().zip(src_row.iter().copied()) {
+                *sum = sum.saturating_add(u64::from(value).saturating_mul(weight));
+            }
+        }
+
+        let src_row = &values[y * width..(y + 1) * width];
+        let dst_data = dst_row.data();
+        for (x, dst) in dst_data.iter_mut().enumerate().take(width) {
+            let x_min = x.saturating_sub(radius);
+            let x_max = x.saturating_add(radius).min(width.saturating_sub(1));
+            let mut window_sum = 0u64;
+            let mut horizontal_weight = 0u64;
+            for xx in x_min..=x_max {
+                let weight = kernel[xx + radius - x] as u64;
+                horizontal_weight = horizontal_weight.saturating_add(weight);
+                window_sum = window_sum.saturating_add(column_sums[xx].saturating_mul(weight));
+            }
+            let count = horizontal_weight.saturating_mul(vertical_weight).max(1);
+            let mean = ((window_sum + count / 2) / count) as i16;
+            let value = src_row[x] as i16;
+            if value >= mean.saturating_sub(config.offset) {
+                *dst = 255;
+            } else {
+                *dst = 0;
+            }
+        }
+    });
+    result
+}
+
+fn materialize_luma(
+    src: eidos_frame::LumaRows<'_>,
+    width: usize,
+    height: usize,
+    dst: &mut [u8],
+) -> EidosResult<()> {
+    for y in 0..height {
+        let row = src.row(y)?;
+        let out = &mut dst[y * width..(y + 1) * width];
+        match row.kind() {
+            LumaSourceKind::Native | LumaSourceKind::Nv12 => {
+                out.copy_from_slice(&row.data()[..width]);
+            }
+            LumaSourceKind::Yuyv => {
+                for (dst, pixel) in out.iter_mut().zip(row.data().chunks_exact(2)) {
+                    *dst = pixel[0];
+                }
+            }
+            LumaSourceKind::PackedColor(channels) => {
+                let bpp = channels.bytes_per_pixel();
+                let offsets = packed_rgb_offsets(channels);
+                for (dst, pixel) in out.iter_mut().zip(row.data().chunks_exact(bpp)) {
+                    *dst = packed_luma_fast(pixel, offsets);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn hysteresis_threshold_rows(
+    config: HysteresisThresholdConfig,
+    src: eidos_frame::LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    scratch: &mut Scratch,
+) -> EidosResult<()> {
+    const WEAK: u8 = 1;
+    const STRONG: u8 = 2;
+
+    let height = src.len();
+    let width = src.width();
+    let low = config.low.min(config.high);
+    let high = config.low.max(config.high);
+    let state = scratch.named_bytes("hysteresis-state", width.saturating_mul(height));
+    state.fill(0);
+    let mut queue = Vec::new();
+
+    for y in 0..height {
+        let row = src.row(y)?;
+        for x in 0..width {
+            let value = row.value(x)?;
+            let index = y * width + x;
+            if value >= high {
+                state[index] = STRONG;
+                queue.push(index);
+            } else if value >= low {
+                state[index] = WEAK;
+            }
+        }
+    }
+
+    let mut head = 0usize;
+    while head < queue.len() {
+        let index = queue[head];
+        head += 1;
+        let x = index % width;
+        let y = index / width;
+        let y_min = y.saturating_sub(1);
+        let y_max = y.saturating_add(1).min(height.saturating_sub(1));
+        let x_min = x.saturating_sub(1);
+        let x_max = x.saturating_add(1).min(width.saturating_sub(1));
+        for yy in y_min..=y_max {
+            for xx in x_min..=x_max {
+                let neighbor = yy * width + xx;
+                if state[neighbor] == WEAK {
+                    state[neighbor] = STRONG;
+                    queue.push(neighbor);
+                }
+            }
+        }
+    }
+
+    dst.for_each_row_mut(|y, mut dst_row| {
+        let dst_data = dst_row.data();
+        for (x, dst) in dst_data.iter_mut().enumerate().take(width) {
+            let index = y * width + x;
+            *dst = if state[index] == STRONG { 255 } else { 0 };
+        }
+    });
+    Ok(())
+}
+
+fn gaussian_integer_kernel(radius: usize) -> Vec<u32> {
+    if radius == 0 {
+        return vec![1];
+    }
+    let order = radius.saturating_mul(2);
+    let mut weights = Vec::with_capacity(order.saturating_add(1));
+    let mut value = 1u32;
+    weights.push(value);
+    for k in 1..=order {
+        let numerator = order.saturating_sub(k).saturating_add(1) as u32;
+        value = value.saturating_mul(numerator) / k as u32;
+        weights.push(value.max(1));
+    }
+    weights
+}
+
+fn threshold_value(value: u8, level: u8) -> u8 {
+    if value >= level { 255 } else { 0 }
+}
+
+pub(super) fn otsu_level(histogram: &[u32; 256]) -> u8 {
+    let total: u64 = histogram.iter().map(|&count| count as u64).sum();
+    if total == 0 {
+        return 0;
+    }
+    let sum_total: u64 = histogram
+        .iter()
+        .enumerate()
+        .map(|(value, &count)| value as u64 * count as u64)
+        .sum();
+
+    let mut background_weight = 0u64;
+    let mut background_sum = 0u64;
+    let mut best_level = 0u8;
+    let mut best_between = 0f64;
+
+    for (value, &count) in histogram.iter().enumerate() {
+        background_weight += count as u64;
+        if background_weight == 0 {
+            continue;
+        }
+        let foreground_weight = total - background_weight;
+        if foreground_weight == 0 {
+            break;
+        }
+        background_sum += value as u64 * count as u64;
+        let background_mean = background_sum as f64 / background_weight as f64;
+        let foreground_mean = (sum_total - background_sum) as f64 / foreground_weight as f64;
+        let delta = background_mean - foreground_mean;
+        let between = background_weight as f64 * foreground_weight as f64 * delta * delta;
+        if between > best_between {
+            best_between = between;
+            best_level = value as u8;
+        }
+    }
+    best_level.saturating_add(1)
+}
+
+pub(super) fn triangle_level(histogram: &[u32; 256]) -> u8 {
+    let Some(min) = histogram.iter().position(|count| *count != 0) else {
+        return 0;
+    };
+    let max = histogram
+        .iter()
+        .rposition(|count| *count != 0)
+        .unwrap_or(min);
+    if min == max {
+        return min as u8;
+    }
+    let peak = histogram[min..=max]
+        .iter()
+        .enumerate()
+        .max_by_key(|(_, count)| *count)
+        .map(|(offset, _)| min + offset)
+        .unwrap_or(min);
+    let (left, right) = if peak - min < max - peak {
+        (max, min)
+    } else {
+        (min, max)
+    };
+    let x0 = left as f64;
+    let y0 = histogram[left] as f64;
+    let x1 = right as f64;
+    let y1 = histogram[right] as f64;
+    let dx = x1 - x0;
+    let dy = y1 - y0;
+    let denom = (dx * dx + dy * dy).sqrt().max(f64::EPSILON);
+    let start = left.min(right);
+    let end = left.max(right);
+    let mut best = peak;
+    let mut best_distance = -1.0;
+    for x in start..=end {
+        let y = histogram[x] as f64;
+        let distance = (dy * x as f64 - dx * y + x1 * y0 - y1 * x0).abs() / denom;
+        if distance > best_distance {
+            best_distance = distance;
+            best = x;
+        }
+    }
+    best as u8
+}

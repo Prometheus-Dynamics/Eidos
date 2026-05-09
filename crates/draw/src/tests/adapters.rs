@@ -1,0 +1,373 @@
+use super::*;
+use eidos_test_fixtures::{FixtureFormat, FixtureSize, FrameFixture};
+
+use eidos_aruco::{ArucoDetection2d, ArucoDetections};
+use eidos_calibration::{
+    CameraCalibration, CameraIntrinsics, DevicePose, DistortionCoefficients, LensModel, Rotation3,
+    Translation3,
+};
+use eidos_contour::Contours;
+use eidos_mask::{Component, Components};
+use eidos_motion::{FlowVector, MotionPoint, SparseFlowObservation, SparseFlowStatus};
+
+#[test]
+fn contour_drawer_consumes_structured_contours() {
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 3,
+    })
+    .format(FixtureFormat::Rgb3)
+    .build()
+    .expect("frame");
+    let contours = Contours {
+        items: vec![eidos_contour::Contour {
+            points: vec![
+                PointI { x: 0, y: 0 },
+                PointI { x: 2, y: 0 },
+                PointI { x: 2, y: 2 },
+            ],
+        }],
+    };
+
+    ContourDrawer::new(Rgba8::GREEN, DrawConfig::default())
+        .apply(ContourDrawArgs {
+            frame: &mut frame,
+            contours: &contours,
+        })
+        .expect("contours");
+
+    let plane = frame.planes().pop().expect("plane");
+    assert_eq!(&plane.data()[0..3], &[0, 255, 0]);
+    assert_eq!(&plane.data()[6..9], &[0, 255, 0]);
+    assert_eq!(&plane.data()[24..27], &[0, 255, 0]);
+}
+
+#[test]
+fn detection_drawer_does_not_mutate_detection_structs() {
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 3,
+    })
+    .format(FixtureFormat::Rgb3)
+    .build()
+    .expect("frame");
+    let detections = ArucoDetections {
+        items: vec![ArucoDetection2d {
+            id: 7,
+            rotation: 0,
+            hamming_distance: 0,
+            quad: eidos_aruco::ArucoQuad {
+                corners: [
+                    PointI { x: 0, y: 0 },
+                    PointI { x: 2, y: 0 },
+                    PointI { x: 2, y: 2 },
+                    PointI { x: 0, y: 2 },
+                ],
+            },
+        }],
+    };
+    let before = detections.clone();
+
+    DetectionDrawer::new(Rgba8::BLUE, DrawConfig::default())
+        .apply(DetectionDrawArgs {
+            frame: &mut frame,
+            detections: &detections,
+        })
+        .expect("detections");
+
+    assert_eq!(detections, before);
+    let plane = frame.planes().pop().expect("plane");
+    assert_eq!(&plane.data()[0..3], &[0, 0, 255]);
+    assert_eq!(&plane.data()[24..27], &[0, 0, 255]);
+}
+
+#[test]
+fn component_label_drawer_draws_bounds_and_returns_labels() {
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 5,
+        height: 4,
+    })
+    .format(FixtureFormat::Rgb3)
+    .build()
+    .expect("frame");
+    let components = Components {
+        items: vec![Component {
+            label: 7,
+            area: 6,
+            min_x: 1,
+            min_y: 1,
+            max_x: 3,
+            max_y: 3,
+        }],
+    };
+
+    let labels = ComponentLabelDrawer::new(
+        ComponentLabelStyle {
+            bounds_color: Rgba8::RED,
+            ..ComponentLabelStyle::default()
+        },
+        DrawConfig::default(),
+    )
+    .apply(ComponentLabelDrawArgs {
+        frame: &mut frame,
+        components: &components,
+    })
+    .expect("components");
+
+    assert_eq!(labels.len(), 1);
+    assert_eq!(labels[0].text, "#7 6px");
+    assert_eq!(labels[0].position, PointI { x: 1, y: 1 });
+    assert_eq!(labels[0].anchor, TextAnchor::BottomLeft);
+
+    let plane = frame.planes().pop().expect("plane");
+    assert_eq!(&plane.data()[18..21], &[255, 0, 0]);
+    assert_eq!(&plane.data()[24..27], &[255, 0, 0]);
+    assert_eq!(&plane.data()[48..51], &[255, 0, 0]);
+    assert_eq!(&plane.data()[36..39], &[0, 0, 0]);
+}
+
+#[test]
+fn component_labels_can_hide_area() {
+    let components = Components {
+        items: vec![Component {
+            label: 2,
+            area: 10,
+            min_x: 4,
+            min_y: 5,
+            max_x: 6,
+            max_y: 8,
+        }],
+    };
+    let drawer = ComponentLabelDrawer::new(
+        ComponentLabelStyle {
+            show_area: false,
+            ..ComponentLabelStyle::default()
+        },
+        DrawConfig::default(),
+    );
+
+    let labels = drawer.component_labels(&components);
+
+    assert_eq!(labels[0].text, "#2");
+    assert_eq!(labels[0].position, PointI { x: 4, y: 5 });
+}
+
+#[test]
+fn pose_axes_drawer_projects_pose_axes_to_arrows() {
+    let calibration = CameraCalibration {
+        intrinsics: CameraIntrinsics::new(10.0, 10.0, 2.0, 2.0),
+        distortion: DistortionCoefficients::default(),
+        undistort_iters: 0,
+        lens_model: LensModel::Pinhole,
+    };
+    let pose = DevicePose {
+        translation: Translation3 {
+            x: 0.0,
+            y: 0.0,
+            z: 10.0,
+        },
+        rotation: Rotation3 {
+            roll: 0.0,
+            pitch: 0.0,
+            yaw: 0.0,
+        },
+    };
+
+    let primitives = PoseAxesDrawer::new(
+        PoseAxesStyle {
+            axis_length: 1.0,
+            head_len: 0,
+            ..PoseAxesStyle::default()
+        },
+        DrawConfig::default(),
+    )
+    .axes_primitives(pose, calibration);
+
+    assert_eq!(primitives.len(), 3);
+    assert_eq!(
+        primitives[0],
+        DrawPrimitive::Arrow {
+            start: PointI { x: 2, y: 2 },
+            end: PointI { x: 3, y: 2 },
+            color: Rgba8::RED,
+            head_len: 0
+        }
+    );
+    assert_eq!(
+        primitives[1],
+        DrawPrimitive::Arrow {
+            start: PointI { x: 2, y: 2 },
+            end: PointI { x: 2, y: 3 },
+            color: Rgba8::GREEN,
+            head_len: 0
+        }
+    );
+}
+
+#[test]
+fn pose_axes_drawer_draws_projected_axes() {
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 5,
+        height: 5,
+    })
+    .format(FixtureFormat::Rgb3)
+    .build()
+    .expect("frame");
+    let calibration = CameraCalibration {
+        intrinsics: CameraIntrinsics::new(10.0, 10.0, 2.0, 2.0),
+        distortion: DistortionCoefficients::default(),
+        undistort_iters: 0,
+        lens_model: LensModel::Pinhole,
+    };
+    let pose = DevicePose {
+        translation: Translation3 {
+            x: 0.0,
+            y: 0.0,
+            z: 10.0,
+        },
+        rotation: Rotation3 {
+            roll: 0.0,
+            pitch: 0.0,
+            yaw: 0.0,
+        },
+    };
+
+    PoseAxesDrawer::new(
+        PoseAxesStyle {
+            axis_length: 1.0,
+            head_len: 0,
+            ..PoseAxesStyle::default()
+        },
+        DrawConfig::default(),
+    )
+    .apply(PoseAxesDrawArgs {
+        frame: &mut frame,
+        pose,
+        calibration,
+    })
+    .expect("pose axes");
+
+    let plane = frame.planes().pop().expect("plane");
+    assert_eq!(&plane.data()[36..39], &[0, 0, 255]);
+    assert_eq!(&plane.data()[39..42], &[255, 0, 0]);
+    assert_eq!(&plane.data()[51..54], &[0, 255, 0]);
+}
+
+#[test]
+fn flow_vector_drawer_converts_tracked_observations_to_arrows() {
+    let observations = [
+        SparseFlowObservation {
+            flow: FlowVector {
+                start: MotionPoint { x: 1.0, y: 1.0 },
+                end: MotionPoint { x: 3.0, y: 1.0 },
+                dx: 2.0,
+                dy: 0.0,
+            },
+            status: SparseFlowStatus::Tracked,
+            error: 0.1,
+        },
+        SparseFlowObservation {
+            flow: FlowVector {
+                start: MotionPoint { x: 2.0, y: 2.0 },
+                end: MotionPoint { x: 4.0, y: 2.0 },
+                dx: 2.0,
+                dy: 0.0,
+            },
+            status: SparseFlowStatus::LowTexture,
+            error: 1.0,
+        },
+    ];
+
+    let primitives = FlowVectorDrawer::new(
+        FlowVectorStyle {
+            scale: 2.0,
+            head_len: 0,
+            ..FlowVectorStyle::default()
+        },
+        DrawConfig::default(),
+    )
+    .observation_primitives(&observations);
+
+    assert_eq!(
+        primitives,
+        vec![DrawPrimitive::Arrow {
+            start: PointI { x: 1, y: 1 },
+            end: PointI { x: 5, y: 1 },
+            color: Rgba8::GREEN,
+            head_len: 0,
+        }]
+    );
+}
+
+#[test]
+fn flow_vector_drawer_can_show_rejected_observations() {
+    let observations = [SparseFlowObservation {
+        flow: FlowVector {
+            start: MotionPoint { x: 1.0, y: 1.0 },
+            end: MotionPoint { x: 2.0, y: 1.0 },
+            dx: 1.0,
+            dy: 0.0,
+        },
+        status: SparseFlowStatus::NotConverged,
+        error: 9.0,
+    }];
+
+    let primitives = FlowVectorDrawer::new(
+        FlowVectorStyle {
+            draw_rejected: true,
+            head_len: 0,
+            ..FlowVectorStyle::default()
+        },
+        DrawConfig::default(),
+    )
+    .observation_primitives(&observations);
+
+    assert_eq!(
+        primitives,
+        vec![DrawPrimitive::Arrow {
+            start: PointI { x: 1, y: 1 },
+            end: PointI { x: 2, y: 1 },
+            color: Rgba8::RED,
+            head_len: 0,
+        }]
+    );
+}
+
+#[test]
+fn flow_vector_drawer_draws_tracked_vectors() {
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 5,
+        height: 3,
+    })
+    .format(FixtureFormat::Rgb3)
+    .build()
+    .expect("frame");
+    let observations = [SparseFlowObservation {
+        flow: FlowVector {
+            start: MotionPoint { x: 0.0, y: 1.0 },
+            end: MotionPoint { x: 4.0, y: 1.0 },
+            dx: 4.0,
+            dy: 0.0,
+        },
+        status: SparseFlowStatus::Tracked,
+        error: 0.0,
+    }];
+
+    FlowVectorDrawer::new(
+        FlowVectorStyle {
+            head_len: 0,
+            ..FlowVectorStyle::default()
+        },
+        DrawConfig::default(),
+    )
+    .apply(FlowVectorDrawArgs {
+        frame: &mut frame,
+        observations: &observations,
+    })
+    .expect("flow");
+
+    let plane = frame.planes().pop().expect("plane");
+    assert_eq!(&plane.data()[15..18], &[0, 255, 0]);
+    assert_eq!(&plane.data()[27..30], &[0, 255, 0]);
+    assert_eq!(&plane.data()[0..3], &[0, 0, 0]);
+}

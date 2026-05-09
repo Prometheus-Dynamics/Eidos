@@ -1,0 +1,648 @@
+use eidos_core::{CvMetricsState, FourCc, FrameLease, MaskFrame};
+use eidos_frame::FrameRoi;
+use eidos_scratch::Scratch;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MorphologyOp {
+    Erode,
+    Dilate,
+    Open,
+    Close,
+    Gradient,
+    TopHat,
+    BlackHat,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ThresholdConfig {
+    pub level: u8,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AdaptiveThresholdConfig {
+    pub radius: usize,
+    pub offset: i16,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MaskSpec {
+    pub timestamp: u64,
+    pub stride_alignment: Option<usize>,
+    pub plane_alignment: Option<usize>,
+}
+
+pub struct ThresholdArgs<'a> {
+    pub src: &'a FrameLease,
+    pub dst: &'a mut MaskFrame,
+}
+
+pub enum MaskOutput<'a> {
+    Borrowed(&'a mut MaskFrame),
+    Alloc(MaskSpec),
+}
+
+pub struct ThresholdOutputArgs<'a> {
+    pub src: &'a FrameLease,
+    pub output: MaskOutput<'a>,
+}
+
+#[allow(clippy::large_enum_variant)]
+pub enum MaskOutputResult<'a> {
+    Borrowed(&'a mut MaskFrame),
+    Allocated(MaskFrame),
+}
+
+pub struct InvertMaskArgs<'a> {
+    pub mask: &'a mut MaskFrame,
+}
+
+pub struct OtsuThresholdArgs<'a> {
+    pub src: &'a FrameLease,
+    pub dst: &'a mut MaskFrame,
+}
+
+pub struct RoiThresholdArgs<'a> {
+    pub src: &'a FrameLease,
+    pub dst: &'a mut MaskFrame,
+    pub roi: FrameRoi,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LocalThresholdConfig {
+    pub radius: usize,
+    pub k_milli: i16,
+}
+
+pub struct MaskCopyArgs<'a> {
+    pub src: &'a MaskFrame,
+    pub dst: &'a mut MaskFrame,
+    pub roi: Option<FrameRoi>,
+}
+
+pub struct MaskFillArgs<'a> {
+    pub mask: &'a mut MaskFrame,
+    pub value: u8,
+    pub roi: Option<FrameRoi>,
+}
+
+pub struct MaskSparseApplyArgs<'a> {
+    pub src: &'a MaskFrame,
+    pub dst: &'a mut MaskFrame,
+    pub value: u8,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GrayscaleArithmeticOp {
+    AbsDiff,
+    SaturatingAdd,
+    SaturatingSubtract,
+    Min,
+    Max,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GrayscaleArithmeticConfig {
+    pub op: GrayscaleArithmeticOp,
+    pub threshold: Option<u8>,
+}
+
+pub struct GrayscaleArithmeticArgs<'a> {
+    pub lhs: &'a FrameLease,
+    pub rhs: &'a FrameLease,
+    pub dst: &'a mut MaskFrame,
+}
+
+pub struct GrayscaleArithmetic {
+    pub(crate) config: GrayscaleArithmeticConfig,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HysteresisThresholdConfig {
+    pub low: u8,
+    pub high: u8,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MaskCombineOp {
+    And,
+    Or,
+    Xor,
+    Subtract,
+    Replace,
+}
+
+pub struct MaskCombineArgs<'a> {
+    pub lhs: &'a MaskFrame,
+    pub rhs: &'a MaskFrame,
+    pub dst: &'a mut MaskFrame,
+}
+
+pub struct MaskCombine {
+    pub(crate) op: MaskCombineOp,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MorphologyConfig {
+    pub op: MorphologyOp,
+    pub radius: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MorphologyKernel {
+    Rect {
+        radius: usize,
+    },
+    Cross {
+        radius: usize,
+    },
+    Ellipse {
+        radius: usize,
+    },
+    Binary {
+        width: usize,
+        height: usize,
+        anchor_x: usize,
+        anchor_y: usize,
+        values: Vec<u8>,
+    },
+}
+
+impl MorphologyKernel {
+    pub fn rect(radius: usize) -> Self {
+        Self::Rect { radius }
+    }
+
+    pub fn cross(radius: usize) -> Self {
+        Self::Cross { radius }
+    }
+
+    pub fn ellipse(radius: usize) -> Self {
+        Self::Ellipse { radius }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MorphologyKernelConfig {
+    pub op: MorphologyOp,
+    pub kernel: MorphologyKernel,
+}
+
+pub struct MorphologyArgs<'a> {
+    pub src: &'a MaskFrame,
+    pub dst: &'a mut MaskFrame,
+}
+
+pub struct Morphology {
+    pub(crate) config: MorphologyConfig,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HitOrMissValue {
+    Any,
+    Foreground,
+    Background,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HitOrMissKernel {
+    pub width: usize,
+    pub height: usize,
+    pub anchor_x: usize,
+    pub anchor_y: usize,
+    pub values: Vec<HitOrMissValue>,
+}
+
+pub struct HitOrMissArgs<'a> {
+    pub src: &'a MaskFrame,
+    pub dst: &'a mut MaskFrame,
+}
+
+pub struct HitOrMiss {
+    pub(crate) kernel: HitOrMissKernel,
+}
+
+pub struct MorphologicalReconstructionArgs<'a> {
+    pub marker: &'a MaskFrame,
+    pub mask: &'a MaskFrame,
+    pub dst: &'a mut MaskFrame,
+}
+
+pub struct MorphologicalReconstruction {
+    pub(crate) connectivity: Connectivity,
+}
+
+pub struct ConnectedComponentsArgs<'a> {
+    pub mask: &'a MaskFrame,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Connectivity {
+    Four,
+    Eight,
+}
+
+pub struct ComponentFilterArgs<'a> {
+    pub mask: &'a mut MaskFrame,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ComponentFilterConfig {
+    pub min_area: Option<u32>,
+    pub max_area: Option<u32>,
+    pub min_width: Option<u32>,
+    pub max_width: Option<u32>,
+    pub min_height: Option<u32>,
+    pub max_height: Option<u32>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Components {
+    pub items: Vec<Component>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Component {
+    pub label: u32,
+    pub area: u32,
+    pub min_x: u32,
+    pub min_y: u32,
+    pub max_x: u32,
+    pub max_y: u32,
+}
+
+impl Component {
+    pub fn width(self) -> u32 {
+        self.max_x.saturating_sub(self.min_x).saturating_add(1)
+    }
+
+    pub fn height(self) -> u32 {
+        self.max_y.saturating_sub(self.min_y).saturating_add(1)
+    }
+}
+
+pub struct ConnectedComponents {
+    pub(crate) labels: Vec<u32>,
+    pub(crate) queue: Vec<usize>,
+    pub(crate) components: Components,
+    pub(crate) width: usize,
+    pub(crate) height: usize,
+    pub(crate) connectivity: Connectivity,
+    pub(crate) algorithm: ConnectedComponentsAlgorithm,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConnectedComponentsAlgorithm {
+    RunLength,
+    FloodFill,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LabelImage {
+    pub width: u32,
+    pub height: u32,
+    pub labels: Vec<u32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LabelImageFormat {
+    pub storage: LabelStorage,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LabelStorage {
+    U32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ComponentFeature {
+    pub label: u32,
+    pub area: u32,
+    pub bounds: (u32, u32, u32, u32),
+    pub centroid: (f32, f32),
+    pub raw_moments: ComponentMoments,
+    pub normalized_moments: ComponentNormalizedMoments,
+    pub extent: f32,
+    pub aspect_ratio: f32,
+}
+
+#[derive(Default)]
+pub struct ComponentFeatures {
+    pub(crate) features: Vec<ComponentFeature>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ComponentMoments {
+    pub m00: u64,
+    pub m10: u64,
+    pub m01: u64,
+    pub m20: u64,
+    pub m02: u64,
+    pub m11: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ComponentNormalizedMoments {
+    pub mu20: f32,
+    pub mu02: f32,
+    pub mu11: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MaskDownscaleConfig {
+    pub factor: u32,
+}
+
+pub struct MaskDownscaleArgs<'a> {
+    pub src: &'a MaskFrame,
+    pub dst: &'a mut MaskFrame,
+}
+
+pub struct MaskDownscale {
+    pub(crate) config: MaskDownscaleConfig,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NeighborhoodConfig {
+    pub radius: u32,
+    pub threshold: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AreaCleanupConfig {
+    pub max_area: u32,
+}
+
+pub struct MaskInPlaceArgs<'a> {
+    pub mask: &'a mut MaskFrame,
+}
+
+pub struct SeededFloodFillArgs<'a> {
+    pub mask: &'a mut MaskFrame,
+    pub seed_x: u32,
+    pub seed_y: u32,
+}
+
+pub struct FloodFillOutputArgs<'a> {
+    pub src: &'a MaskFrame,
+    pub dst: &'a mut MaskFrame,
+    pub seed_x: u32,
+    pub seed_y: u32,
+}
+
+pub struct LumaFloodFillArgs<'a> {
+    pub src: &'a FrameLease,
+    pub dst: &'a mut MaskFrame,
+    pub seed_x: u32,
+    pub seed_y: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SeededFloodFillConfig {
+    pub fill: u8,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FloodFillOutputMode {
+    Fill { value: u8 },
+    Copy,
+    Mask,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LumaFloodFillConfig {
+    pub tolerance: u8,
+    pub output: FloodFillOutputMode,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MaskLumaFormatPolicy {
+    SupportedLumaAccess,
+    UnsupportedBayer,
+    UnsupportedHighBitDepth,
+    UnsupportedFormat,
+}
+
+impl MaskLumaFormatPolicy {
+    pub fn for_fourcc(fourcc: FourCc) -> Self {
+        match eidos_frame::FrameFormatClass::from_fourcc(fourcc) {
+            eidos_frame::FrameFormatClass::Luma8
+            | eidos_frame::FrameFormatClass::PackedColor(_)
+            | eidos_frame::FrameFormatClass::Nv12
+            | eidos_frame::FrameFormatClass::Yuyv => Self::SupportedLumaAccess,
+            eidos_frame::FrameFormatClass::Bayer(_) => Self::UnsupportedBayer,
+            eidos_frame::FrameFormatClass::HighBitDepth(_) => Self::UnsupportedHighBitDepth,
+            _ => Self::UnsupportedFormat,
+        }
+    }
+}
+
+pub struct DistanceTransformArgs<'a> {
+    pub src: &'a MaskFrame,
+    pub dst: &'a mut MaskFrame,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DistanceMetric {
+    L1,
+    Chessboard,
+    L2,
+}
+
+impl DistanceMetric {
+    pub fn algorithm_name(self) -> &'static str {
+        match self {
+            Self::L1 => "two-pass city-block L1 distance transform",
+            Self::Chessboard => "two-pass chessboard/L-infinity distance transform",
+            Self::L2 => "Felzenszwalb-Huttenlocher exact squared Euclidean distance transform",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DistanceLabelPolicy {
+    NotProduced,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WatershedPrepConfig {
+    pub min_seed_distance: u8,
+    pub algorithm: WatershedPrepAlgorithm,
+}
+
+impl WatershedPrepConfig {
+    pub fn exact_l2(min_seed_distance: u8) -> Self {
+        Self {
+            min_seed_distance,
+            algorithm: WatershedPrepAlgorithm::ExactL2FelzenszwalbHuttenlocherThreshold,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WatershedPrepAlgorithm {
+    ExactL2FelzenszwalbHuttenlocherThreshold,
+}
+
+impl WatershedPrepAlgorithm {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::ExactL2FelzenszwalbHuttenlocherThreshold => {
+                "Felzenszwalb-Huttenlocher exact L2 EDT with squared-distance seed threshold"
+            }
+        }
+    }
+}
+
+pub struct HoleFill {
+    pub(crate) scratch: Scratch,
+}
+
+pub struct BorderClear {
+    pub(crate) scratch: Scratch,
+}
+
+pub struct SeededFloodFill {
+    pub(crate) config: SeededFloodFillConfig,
+    pub(crate) scratch: Scratch,
+}
+
+pub struct ToleranceLumaFloodFill {
+    pub(crate) config: LumaFloodFillConfig,
+    pub(crate) scratch: Scratch,
+}
+
+pub struct DistanceTransform {
+    pub(crate) scratch: Scratch,
+}
+
+pub struct RemoveSmallNoise {
+    pub(crate) config: AreaCleanupConfig,
+}
+
+pub struct RemoveSmallHoles {
+    pub(crate) config: AreaCleanupConfig,
+    pub(crate) scratch: Scratch,
+}
+
+pub struct WatershedPrep {
+    pub(crate) config: WatershedPrepConfig,
+    pub(crate) distance: DistanceTransform,
+}
+
+pub struct MajorityFilter {
+    pub(crate) config: NeighborhoodConfig,
+    pub(crate) integral: Vec<u32>,
+}
+
+pub struct SparsePruner {
+    pub(crate) config: NeighborhoodConfig,
+    pub(crate) integral: Vec<u32>,
+}
+
+pub struct Skeletonize {
+    pub(crate) config: SkeletonizeConfig,
+    pub(crate) eroded: Option<MaskFrame>,
+    pub(crate) opened: Option<MaskFrame>,
+    pub(crate) next: Option<MaskFrame>,
+    pub(crate) zhang_suen_current: Vec<u8>,
+    pub(crate) zhang_suen_marks: Vec<usize>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SkeletonizeConfig {
+    pub algorithm: SkeletonizeAlgorithm,
+}
+
+impl SkeletonizeConfig {
+    pub fn iterative_morphology() -> Self {
+        Self {
+            algorithm: SkeletonizeAlgorithm::IterativeMorphology,
+        }
+    }
+
+    pub fn zhang_suen() -> Self {
+        Self {
+            algorithm: SkeletonizeAlgorithm::ZhangSuenThinning,
+        }
+    }
+}
+
+impl Default for SkeletonizeConfig {
+    fn default() -> Self {
+        Self::iterative_morphology()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SkeletonizeAlgorithm {
+    IterativeMorphology,
+    ZhangSuenThinning,
+}
+
+impl SkeletonizeAlgorithm {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::IterativeMorphology => "iterative binary morphology skeletonization",
+            Self::ZhangSuenThinning => "Zhang-Suen binary thinning",
+        }
+    }
+}
+
+pub struct GradientGateConfig {
+    pub radius: usize,
+    pub min_gradient: u8,
+}
+
+pub struct GradientGateArgs<'a> {
+    pub mask: &'a mut MaskFrame,
+    pub gray: &'a FrameLease,
+}
+
+pub struct GradientGate {
+    pub(crate) config: GradientGateConfig,
+    pub(crate) gradient: Option<MaskFrame>,
+}
+
+pub struct ThresholdLuma {
+    pub(crate) config: ThresholdConfig,
+    pub(crate) metrics: CvMetricsState,
+}
+
+pub struct AdaptiveMeanThreshold {
+    pub(crate) config: AdaptiveThresholdConfig,
+    pub(crate) scratch: Scratch,
+}
+
+pub struct AdaptiveGaussianThreshold {
+    pub(crate) config: AdaptiveThresholdConfig,
+    pub(crate) scratch: Scratch,
+    pub(crate) column_sums: Vec<u64>,
+}
+
+pub struct HysteresisThreshold {
+    pub(crate) config: HysteresisThresholdConfig,
+    pub(crate) scratch: Scratch,
+}
+
+pub struct TriangleThreshold {
+    pub(crate) histogram: [u32; 256],
+}
+
+pub struct SauvolaThreshold {
+    pub(crate) config: LocalThresholdConfig,
+    pub(crate) scratch: Scratch,
+}
+
+pub struct NiblackThreshold {
+    pub(crate) config: LocalThresholdConfig,
+    pub(crate) scratch: Scratch,
+}
+
+#[derive(Default)]
+pub struct MaskCopy;
+
+#[derive(Default)]
+pub struct MaskFill;
+
+#[derive(Default)]
+pub struct MaskSparseApply;

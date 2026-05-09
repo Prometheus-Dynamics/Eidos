@@ -1,0 +1,423 @@
+use crate::{DetectorPipelineReport, DetectorStage, EidosResult, StageDiagnostic, StageTimer};
+use eidos_aruco::{
+    ArucoDetections, ArucoDictionaryKind, ArucoQuad, ArucoQuads, DecodeQuadsArgs,
+    QuadDetectionDecoder, dictionary,
+};
+use eidos_contour::{
+    ContourFinder, ContourFinderArgs, ContourFinderConfig, ContourMeasurer, PointF, PointI, RectI,
+    quad_candidate,
+};
+use eidos_core::{ColorSpace, EidosError, FourCc, FrameLease, MaskFrame, MediaFormat};
+use eidos_mask::{AdaptiveMeanThreshold, AdaptiveThresholdConfig, ThresholdArgs};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ArucoDetectorConfig {
+    pub dictionary: ArucoDictionaryKind,
+    pub max_correction_bits: u8,
+    pub mask: ArucoMaskPrepConfig,
+    pub quads: CandidateQuadFinderConfig,
+}
+
+impl Default for ArucoDetectorConfig {
+    fn default() -> Self {
+        Self {
+            dictionary: ArucoDictionaryKind::Aruco4x4_50,
+            max_correction_bits: dictionary(ArucoDictionaryKind::Aruco4x4_50).max_correction_bits,
+            mask: ArucoMaskPrepConfig::default(),
+            quads: CandidateQuadFinderConfig::default(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ArucoMaskPrepConfig {
+    pub adaptive: AdaptiveThresholdConfig,
+}
+
+impl Default for ArucoMaskPrepConfig {
+    fn default() -> Self {
+        Self {
+            adaptive: AdaptiveThresholdConfig {
+                radius: 3,
+                offset: 7,
+            },
+        }
+    }
+}
+
+pub struct ArucoMaskPrepArgs<'a> {
+    pub src: &'a FrameLease,
+    pub dst: &'a mut MaskFrame,
+}
+
+pub struct ArucoMaskPrep {
+    threshold: AdaptiveMeanThreshold,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CandidateQuadFinderConfig {
+    pub min_width: u32,
+    pub min_height: u32,
+    pub min_points: usize,
+}
+
+impl Default for CandidateQuadFinderConfig {
+    fn default() -> Self {
+        Self {
+            min_width: 4,
+            min_height: 4,
+            min_points: 4,
+        }
+    }
+}
+
+pub struct CandidateQuadFinder {
+    config: CandidateQuadFinderConfig,
+    contours: ContourFinder,
+    measurer: ContourMeasurer,
+    quads: ArucoQuads,
+}
+
+pub struct CandidateQuadFinderArgs<'a> {
+    pub mask: &'a MaskFrame,
+}
+
+pub struct ArucoDetector {
+    config: ArucoDetectorConfig,
+    mask_prep: ArucoMaskPrep,
+    quad_finder: CandidateQuadFinder,
+    decoder: QuadDetectionDecoder,
+    mask: Option<MaskFrame>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ArucoDetectorOutput {
+    pub detections: ArucoDetections,
+    pub report: DetectorPipelineReport,
+}
+
+impl ArucoDetector {
+    pub fn new(config: ArucoDetectorConfig) -> Self {
+        let dictionary = dictionary(config.dictionary);
+        Self {
+            config,
+            mask_prep: ArucoMaskPrep::new(config.mask),
+            quad_finder: CandidateQuadFinder::new(config.quads),
+            decoder: QuadDetectionDecoder::new(dictionary, config.max_correction_bits),
+            mask: None,
+        }
+    }
+
+    pub fn config(&self) -> ArucoDetectorConfig {
+        self.config
+    }
+
+    pub fn apply(&mut self, frame: &FrameLease) -> EidosResult<ArucoDetections> {
+        Ok(self.apply_with_report(frame)?.detections)
+    }
+
+    pub fn apply_with_report(&mut self, frame: &FrameLease) -> EidosResult<ArucoDetectorOutput> {
+        let mut report = DetectorPipelineReport::default();
+        ensure_mask(&mut self.mask, frame)?;
+        let mask = self
+            .mask
+            .as_mut()
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "ArUco detector mask scratch was not allocated",
+            })?;
+
+        let timer = StageTimer::start(DetectorStage::Preprocess);
+        self.mask_prep.apply(ArucoMaskPrepArgs {
+            src: frame,
+            dst: mask,
+        })?;
+        report.push_timing(timer.finish());
+        report.push_diagnostic(StageDiagnostic {
+            stage: DetectorStage::Preprocess,
+            input_count: 1,
+            output_count: 1,
+            reject_count: 0,
+        });
+
+        let timer = StageTimer::start(DetectorStage::CandidateSource);
+        let quads = self
+            .quad_finder
+            .apply(CandidateQuadFinderArgs { mask })?
+            .clone();
+        report.push_timing(timer.finish());
+        report.push_diagnostic(StageDiagnostic {
+            stage: DetectorStage::CandidateSource,
+            input_count: 1,
+            output_count: quads.items.len(),
+            reject_count: 0,
+        });
+
+        let timer = StageTimer::start(DetectorStage::Decode);
+        let detections = self
+            .decoder
+            .apply(DecodeQuadsArgs {
+                frame,
+                quads: &quads,
+            })?
+            .clone();
+        report.push_timing(timer.finish());
+        report.push_diagnostic(StageDiagnostic {
+            stage: DetectorStage::Decode,
+            input_count: quads.items.len(),
+            output_count: detections.items.len(),
+            reject_count: quads.items.len().saturating_sub(detections.items.len()),
+        });
+        report.push_diagnostic(StageDiagnostic {
+            stage: DetectorStage::Output,
+            input_count: detections.items.len(),
+            output_count: detections.items.len(),
+            reject_count: 0,
+        });
+
+        Ok(ArucoDetectorOutput { detections, report })
+    }
+}
+
+fn ensure_mask(mask: &mut Option<MaskFrame>, frame: &FrameLease) -> EidosResult<()> {
+    let descriptor = frame.descriptor();
+    let needs_alloc = mask.as_ref().is_none_or(|mask| {
+        let mask_descriptor = mask.as_frame().descriptor();
+        mask_descriptor.width != descriptor.width || mask_descriptor.height != descriptor.height
+    });
+    if needs_alloc {
+        let format = MediaFormat::new(
+            FourCc::R8,
+            frame.meta().format.resolution,
+            ColorSpace::Unknown,
+        );
+        *mask = Some(MaskFrame::from_frame_unchecked(
+            FrameLease::allocate_host_owned(format, frame.meta().timestamp)?,
+        ));
+    }
+    Ok(())
+}
+
+impl ArucoMaskPrep {
+    pub fn new(config: ArucoMaskPrepConfig) -> Self {
+        Self {
+            threshold: AdaptiveMeanThreshold::new(config.adaptive),
+        }
+    }
+
+    pub fn apply(&mut self, args: ArucoMaskPrepArgs<'_>) -> EidosResult<()> {
+        self.threshold.apply(ThresholdArgs {
+            src: args.src,
+            dst: args.dst,
+        })
+    }
+}
+
+impl CandidateQuadFinder {
+    pub fn new(config: CandidateQuadFinderConfig) -> Self {
+        Self {
+            config,
+            contours: ContourFinder::new(ContourFinderConfig {
+                external_only: true,
+                ..ContourFinderConfig::default()
+            }),
+            measurer: ContourMeasurer::new(),
+            quads: ArucoQuads::default(),
+        }
+    }
+
+    pub fn apply(&mut self, args: CandidateQuadFinderArgs<'_>) -> EidosResult<&ArucoQuads> {
+        let contours = self
+            .contours
+            .apply(ContourFinderArgs { mask: args.mask })?
+            .clone();
+        let measurements = self.measurer.apply(&contours).clone();
+        self.quads.items.clear();
+        for (contour, measurement) in contours.items.iter().zip(measurements.items) {
+            if measurement.point_count < self.config.min_points
+                || measurement.bounds.width < self.config.min_width
+                || measurement.bounds.height < self.config.min_height
+            {
+                continue;
+            }
+            let quad = quad_candidate(contour)
+                .map(|candidate| aruco_quad_from_points(candidate.quad.corners))
+                .unwrap_or_else(|| bounds_quad(measurement.bounds));
+            self.quads.items.push(quad);
+        }
+        Ok(&self.quads)
+    }
+}
+
+fn aruco_quad_from_points(points: [PointF; 4]) -> ArucoQuad {
+    ArucoQuad {
+        corners: points.map(|point| PointI {
+            x: point.x.round() as i32,
+            y: point.y.round() as i32,
+        }),
+    }
+}
+
+fn bounds_quad(bounds: RectI) -> ArucoQuad {
+    let x0 = bounds.x;
+    let y0 = bounds.y;
+    let x1 = bounds.right().saturating_sub(1);
+    let y1 = bounds.bottom().saturating_sub(1);
+    ArucoQuad {
+        corners: [
+            PointI { x: x0, y: y0 },
+            PointI { x: x1, y: y0 },
+            PointI { x: x1, y: y1 },
+            PointI { x: x0, y: y1 },
+        ],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eidos_test_fixtures::{FixturePattern, FixtureSize, FrameFixture, KnownMarkerDictionary};
+
+    #[test]
+    fn mask_prep_writes_to_caller_provided_mask() {
+        let frame = FrameFixture::new(FixtureSize {
+            width: 3,
+            height: 3,
+        })
+        .pattern(FixturePattern::Checkerboard {
+            tile: 1,
+            low: 0,
+            high: 255,
+        })
+        .build()
+        .expect("frame");
+        let mut mask = FrameFixture::new(FixtureSize {
+            width: 3,
+            height: 3,
+        })
+        .stride_padding(1)
+        .build_mask()
+        .expect("mask");
+
+        ArucoMaskPrep::new(ArucoMaskPrepConfig {
+            adaptive: AdaptiveThresholdConfig {
+                radius: 0,
+                offset: 0,
+            },
+        })
+        .apply(ArucoMaskPrepArgs {
+            src: &frame,
+            dst: &mut mask,
+        })
+        .expect("prep");
+
+        let plane = mask.as_frame().planes().pop().expect("mask plane");
+        assert_eq!(&plane.data()[0..3], &[255, 255, 255]);
+        assert_eq!(&plane.data()[3..4], &[0xA5]);
+    }
+
+    #[test]
+    fn candidate_quad_finder_uses_contour_quad_or_bounds() {
+        let mut mask = FrameFixture::new(FixtureSize {
+            width: 8,
+            height: 6,
+        })
+        .stride_padding(2)
+        .build_mask()
+        .expect("mask");
+        mask.as_frame_mut()
+            .visible_rows_mut(0)
+            .expect("rows")
+            .for_each_row_mut(|y, mut row| {
+                if (1..=4).contains(&y) {
+                    row.data()[2..=5].fill(255);
+                }
+            });
+
+        let quads = CandidateQuadFinder::new(CandidateQuadFinderConfig {
+            min_width: 4,
+            min_height: 4,
+            min_points: 4,
+        })
+        .apply(CandidateQuadFinderArgs { mask: &mask })
+        .expect("quads")
+        .clone();
+
+        assert_eq!(
+            quads.items,
+            vec![ArucoQuad {
+                corners: [
+                    PointI { x: 2, y: 1 },
+                    PointI { x: 5, y: 1 },
+                    PointI { x: 5, y: 4 },
+                    PointI { x: 2, y: 4 },
+                ],
+            }]
+        );
+    }
+
+    #[test]
+    fn full_detector_runs_pipeline() {
+        let dict = dictionary(ArucoDictionaryKind::Aruco4x4_50);
+        let frame = FrameFixture::new(FixtureSize {
+            width: 4,
+            height: 4,
+        })
+        .known_marker(KnownMarkerDictionary::Aruco4x4_50, 22, 0)
+        .build()
+        .expect("frame");
+
+        let output = ArucoDetector::new(ArucoDetectorConfig {
+            dictionary: ArucoDictionaryKind::Aruco4x4_50,
+            max_correction_bits: dict.max_correction_bits,
+            mask: ArucoMaskPrepConfig {
+                adaptive: AdaptiveThresholdConfig {
+                    radius: 0,
+                    offset: 0,
+                },
+            },
+            quads: CandidateQuadFinderConfig {
+                min_width: 4,
+                min_height: 4,
+                min_points: 4,
+            },
+        })
+        .apply_with_report(&frame)
+        .expect("detect");
+
+        let detections = output.detections;
+        assert_eq!(detections.items.len(), 1);
+        assert_eq!(detections.items[0].id, 22);
+        assert_eq!(
+            output
+                .report
+                .stage(DetectorStage::CandidateSource)
+                .expect("candidate diagnostic")
+                .output_count,
+            1
+        );
+        assert_eq!(
+            output
+                .report
+                .stage(DetectorStage::Decode)
+                .expect("decode diagnostic")
+                .output_count,
+            1
+        );
+        assert_eq!(
+            output
+                .report
+                .stage(DetectorStage::Output)
+                .expect("output diagnostic")
+                .output_count,
+            1
+        );
+        assert_eq!(output.report.timings.len(), 3);
+        assert!(
+            output
+                .report
+                .timings
+                .iter()
+                .any(|timing| timing.stage == DetectorStage::Preprocess)
+        );
+    }
+}

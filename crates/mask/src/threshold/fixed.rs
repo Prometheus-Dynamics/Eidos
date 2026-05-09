@@ -1,0 +1,271 @@
+use super::*;
+use crate::threshold::kernels::{threshold_luma_roi_rows, threshold_luma_rows};
+use crate::threshold::output::{allocate_mask_from_spec, mask_storage_bytes};
+impl ThresholdLuma {
+    pub fn new(config: ThresholdConfig) -> Self {
+        Self {
+            config,
+            metrics: eidos_core::CvMetricsState::new(CvOperationId::MaskThresholdLuma),
+        }
+    }
+
+    pub fn config(&self) -> ThresholdConfig {
+        self.config
+    }
+
+    pub fn supported_paths() -> &'static [CvPathDeclaration] {
+        THRESHOLD_LUMA_PATHS
+    }
+
+    pub fn with_metrics_level(mut self, level: CvMetricsLevel) -> Self {
+        self.set_metrics_level(level);
+        self
+    }
+
+    pub fn with_path_policy(mut self, policy: CvPathPolicy) -> Self {
+        self.set_path_policy(policy);
+        self
+    }
+
+    pub fn apply(&mut self, args: ThresholdArgs<'_>) -> EidosResult<()> {
+        let descriptor = args.src.descriptor();
+        let dst_format = args.dst.as_frame().descriptor().fourcc;
+        let dimensions = CvDimensions {
+            width: descriptor.width,
+            height: descriptor.height,
+        };
+        let timer = self
+            .metrics
+            .begin(descriptor.fourcc, dst_format, dimensions, None);
+        let kernel = threshold_luma_kernel(descriptor.fourcc, dst_format)?;
+        let path = kernel.path_kind;
+        if self.path_policy() == CvPathPolicy::RequireNative && !path.is_native() {
+            self.metrics
+                .reject_path_by_policy(CvPathPolicy::RequireNative, path);
+            self.metrics.finish(timer);
+            return Err(EidosError::OperationFailed {
+                context: "eidos-mask::threshold_luma".to_owned(),
+                reason: "selected threshold path is not native".to_owned(),
+            });
+        }
+        self.metrics.select_path(path);
+        let source = luma_source(args.src, LumaPolicy::PreferNative)?;
+        validate_same_dimensions(args.src, args.dst.as_frame())?;
+        validate_mask_dst(args.dst)?;
+        validate_no_alias_if_required(args.src, args.dst.as_frame())?;
+        validate_writable(args.dst.as_frame_mut())?;
+
+        let source_rows = source.rows()?;
+        let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
+        if source_rows.len() != dst_rows.len() || source_rows.width() != dst_rows.row_bytes() {
+            return Err(EidosError::IncompatibleFrames {
+                reason: "threshold source luma shape and destination mask shape differ",
+            });
+        }
+        let result = threshold_luma_rows(self.config.level, source_rows, &mut dst_rows);
+        if result.is_ok() {
+            let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
+            self.metrics.record_pixels(pixels, pixels);
+        }
+        self.metrics.finish(timer);
+        result
+    }
+
+    pub fn apply_roi(&mut self, args: RoiThresholdArgs<'_>) -> EidosResult<()> {
+        let descriptor = args.src.descriptor();
+        let dst_format = args.dst.as_frame().descriptor().fourcc;
+        let dimensions = CvDimensions {
+            width: descriptor.width,
+            height: descriptor.height,
+        };
+        let roi_dimensions = Some(CvDimensions {
+            width: args.roi.width,
+            height: args.roi.height,
+        });
+        let timer = self
+            .metrics
+            .begin(descriptor.fourcc, dst_format, dimensions, roi_dimensions);
+        let kernel = threshold_luma_kernel(descriptor.fourcc, dst_format)?;
+        let path = kernel.path_kind;
+        validate_same_dimensions(args.src, args.dst.as_frame())?;
+        validate_mask_dst(args.dst)?;
+        validate_no_alias_if_required(args.src, args.dst.as_frame())?;
+        validate_writable(args.dst.as_frame_mut())?;
+
+        let roi = roi_view(args.src, args.roi)?;
+        let source_rows = roi.luma_rows(LumaPolicy::PreferNative)?;
+        if self.path_policy() == CvPathPolicy::RequireNative && !path.is_native() {
+            self.metrics
+                .reject_path_by_policy(CvPathPolicy::RequireNative, path);
+            self.metrics.finish(timer);
+            return Err(EidosError::OperationFailed {
+                context: "eidos-mask::threshold_luma".to_owned(),
+                reason: "selected threshold path is not native".to_owned(),
+            });
+        }
+        self.metrics.select_path(path);
+        let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
+        let result =
+            threshold_luma_roi_rows(self.config.level, source_rows, &mut dst_rows, args.roi);
+        if result.is_ok() {
+            let pixels = u64::from(args.roi.width) * u64::from(args.roi.height);
+            self.metrics.record_pixels(pixels, pixels);
+        }
+        self.metrics.finish(timer);
+        result
+    }
+
+    pub fn allocate_dst(&self, src: &FrameLease, timestamp: u64) -> EidosResult<MaskFrame> {
+        allocate_mask_from_spec(
+            src,
+            MaskSpec {
+                timestamp,
+                ..MaskSpec::default()
+            },
+        )
+    }
+
+    pub fn apply_with_output<'a>(
+        &mut self,
+        args: ThresholdOutputArgs<'a>,
+    ) -> EidosResult<MaskOutputResult<'a>> {
+        match args.output {
+            MaskOutput::Borrowed(dst) => {
+                self.apply(ThresholdArgs { src: args.src, dst })?;
+                self.metrics.record_borrowed_output();
+                Ok(MaskOutputResult::Borrowed(dst))
+            }
+            MaskOutput::Alloc(spec) => {
+                let mut dst = allocate_mask_from_spec(args.src, spec)?;
+                let output_bytes = mask_storage_bytes(&dst);
+                self.apply(ThresholdArgs {
+                    src: args.src,
+                    dst: &mut dst,
+                })?;
+                self.metrics.record_allocated_output(output_bytes);
+                Ok(MaskOutputResult::Allocated(dst))
+            }
+        }
+    }
+
+    pub fn apply_to_new(&mut self, src: &FrameLease, timestamp: u64) -> EidosResult<MaskFrame> {
+        match self.apply_with_output(ThresholdOutputArgs {
+            src,
+            output: MaskOutput::Alloc(MaskSpec {
+                timestamp,
+                ..MaskSpec::default()
+            }),
+        })? {
+            MaskOutputResult::Allocated(mask) => Ok(mask),
+            MaskOutputResult::Borrowed(_) => unreachable!("alloc output returned borrowed mask"),
+        }
+    }
+}
+
+impl CvInstrumentedOp for ThresholdLuma {
+    fn operation_id(&self) -> CvOperationId {
+        CvOperationId::MaskThresholdLuma
+    }
+
+    fn supported_paths(&self) -> &'static [CvPathDeclaration] {
+        Self::supported_paths()
+    }
+
+    fn metrics_level(&self) -> CvMetricsLevel {
+        self.metrics.level()
+    }
+
+    fn set_metrics_level(&mut self, level: CvMetricsLevel) {
+        self.metrics.set_level(level);
+    }
+
+    fn path_policy(&self) -> CvPathPolicy {
+        self.metrics.path_policy()
+    }
+
+    fn set_path_policy(&mut self, policy: CvPathPolicy) {
+        self.metrics.set_path_policy(policy);
+    }
+
+    fn metrics(&self) -> &CvOperationMetrics {
+        self.metrics.metrics()
+    }
+
+    fn reset_metrics(&mut self) {
+        self.metrics.reset();
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ThresholdLumaKernel {
+    input_format: FourCc,
+    path_kind: CvPathKind,
+    input_reads_per_pixel: u8,
+}
+
+macro_rules! threshold_luma_kernels {
+    ($(($input:expr, $path:expr, $reads:expr)),+ $(,)?) => {
+        const THRESHOLD_LUMA_KERNELS: &[ThresholdLumaKernel] = &[
+            $(
+                ThresholdLumaKernel {
+                    input_format: $input,
+                    path_kind: $path,
+                    input_reads_per_pixel: $reads,
+                },
+            )+
+        ];
+
+        const THRESHOLD_LUMA_PATHS: &[CvPathDeclaration] = &[
+            $(
+                threshold_path($input, FourCc::R8, $path, $reads),
+                threshold_path($input, FourCc::GREY, $path, $reads),
+            )+
+        ];
+    };
+}
+
+threshold_luma_kernels! {
+    (FourCc::R8, CvPathKind::Native, 1),
+    (FourCc::GREY, CvPathKind::Native, 1),
+    (FourCc::NV12, CvPathKind::Native, 1),
+    (FourCc::YUYV, CvPathKind::DerivedLuma, 2),
+    (FourCc::RG24, CvPathKind::DerivedLuma, 3),
+    (FourCc::RGB3, CvPathKind::DerivedLuma, 3),
+    (FourCc::BGR3, CvPathKind::DerivedLuma, 3),
+    (FourCc::BG24, CvPathKind::DerivedLuma, 3),
+    (FourCc::RGBA, CvPathKind::DerivedLuma, 4),
+    (FourCc::BGRA, CvPathKind::DerivedLuma, 4),
+}
+
+fn threshold_luma_kernel(
+    input_format: FourCc,
+    output_format: FourCc,
+) -> EidosResult<&'static ThresholdLumaKernel> {
+    if !matches!(output_format, FourCc::R8 | FourCc::GREY) {
+        return Err(EidosError::UnsupportedFormat {
+            fourcc: output_format,
+        });
+    }
+    THRESHOLD_LUMA_KERNELS
+        .iter()
+        .find(|kernel| kernel.input_format == input_format)
+        .ok_or(EidosError::UnsupportedFormat {
+            fourcc: input_format,
+        })
+}
+
+const fn threshold_path(
+    input_format: FourCc,
+    output_format: FourCc,
+    path_kind: CvPathKind,
+    input_reads_per_pixel: u8,
+) -> CvPathDeclaration {
+    CvPathDeclaration::new(
+        CvOperationId::MaskThresholdLuma,
+        path_kind,
+        input_format,
+        output_format,
+        input_reads_per_pixel,
+        1,
+    )
+}

@@ -1,0 +1,330 @@
+use crate::{PointF, PointI, Quad, RectI};
+use eidos_core::{CvMetricsState, MaskFrame};
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Contour {
+    pub points: Vec<PointI>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Contours {
+    pub items: Vec<Contour>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ContourHierarchyEntry {
+    pub parent: Option<usize>,
+    pub first_child: Option<usize>,
+    pub next_sibling: Option<usize>,
+    pub is_hole: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ContourFinderConfig {
+    /// When true, suppress the background-component pass that reports holes.
+    pub external_only: bool,
+    pub roi_offset: PointI,
+    /// Foreground component connectivity used by the flood-fill pass.
+    pub connectivity: ContourConnectivity,
+}
+
+pub struct ContourFinderArgs<'a> {
+    pub mask: &'a MaskFrame,
+}
+
+/// Finds foreground connected-component boundaries in a binary mask.
+///
+/// This is a flood-fill connected-component implementation that collects
+/// boundary pixels and, unless `external_only` is set, runs a background
+/// component pass to report hole hierarchy. It is not a Suzuki-Abe border
+/// following implementation.
+pub struct ContourFinder {
+    pub(crate) config: ContourFinderConfig,
+    pub(crate) mask: Vec<u8>,
+    pub(crate) labels: Vec<u32>,
+    pub(crate) hole_labels: Vec<u8>,
+    pub(crate) queue: Vec<u32>,
+    pub(crate) boundary_marks: Vec<bool>,
+    pub(crate) label_to_contour: Vec<Option<usize>>,
+    pub(crate) point_buffers: Vec<Vec<PointI>>,
+    pub(crate) contours: Contours,
+    pub(crate) hierarchy: Vec<ContourHierarchyEntry>,
+    pub(crate) metrics: CvMetricsState,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ContourHierarchyAudit {
+    pub contour_count: usize,
+    pub hierarchy_count: usize,
+    pub external_count: usize,
+    pub hole_count: usize,
+    pub invalid_parent_refs: usize,
+    pub invalid_sibling_refs: usize,
+    pub valid_suzuki_abe_style_hierarchy: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ContourMeasurement {
+    pub bounds: RectI,
+    pub point_count: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContourConnectivity {
+    Four,
+    Eight,
+}
+
+impl Default for ContourConnectivity {
+    fn default() -> Self {
+        Self::Four
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ContourShapeMetrics {
+    pub circularity: f32,
+    pub solidity: f32,
+    pub extent: f32,
+    pub eccentricity: f32,
+    pub orientation_degrees: f32,
+    pub major_axis: f32,
+    pub minor_axis: f32,
+    pub aspect_ratio: f32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ContourMeasurements {
+    pub items: Vec<ContourMeasurement>,
+}
+
+#[derive(Default)]
+pub struct ContourMeasurer {
+    pub(crate) measurements: ContourMeasurements,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ContourFilterConfig {
+    pub min_points: Option<usize>,
+    pub max_points: Option<usize>,
+    pub min_width: Option<u32>,
+    pub min_height: Option<u32>,
+    pub min_area: Option<f32>,
+    pub max_area: Option<f32>,
+    pub min_perimeter: Option<f32>,
+    pub max_perimeter: Option<f32>,
+    pub min_vertices: Option<usize>,
+    pub max_vertices: Option<usize>,
+}
+
+pub struct ContourFilter {
+    pub(crate) config: ContourFilterConfig,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LargestContourMetric {
+    PointCount,
+    BoundsArea,
+    Area,
+    Perimeter,
+    Circularity,
+    Solidity,
+    Extent,
+    AspectRatio,
+}
+
+pub struct LargestContour {
+    pub(crate) metric: LargestContourMetric,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContourSortOrder {
+    Ascending,
+    Descending,
+}
+
+impl Default for ContourSortOrder {
+    fn default() -> Self {
+        Self::Descending
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ContourRankConfig {
+    pub metric: LargestContourMetric,
+    pub order: ContourSortOrder,
+    pub limit: Option<usize>,
+}
+
+impl Default for ContourRankConfig {
+    fn default() -> Self {
+        Self {
+            metric: LargestContourMetric::PointCount,
+            order: ContourSortOrder::Descending,
+            limit: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ContourRankings {
+    pub indices: Vec<usize>,
+}
+
+pub struct ContourRanker {
+    pub(crate) config: ContourRankConfig,
+    pub(crate) rankings: ContourRankings,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ContourAnalysis {
+    pub bounds: RectI,
+    pub point_count: usize,
+    pub area: f32,
+    pub perimeter: f32,
+    pub shape: PolygonShape,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ConvexHull {
+    pub points: Vec<PointI>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ConvexityDefect {
+    pub start: PointI,
+    pub end: PointI,
+    pub farthest: PointI,
+    pub depth: f32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ConvexityDefects {
+    pub items: Vec<ConvexityDefect>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EnclosingCircle {
+    pub center: PointF,
+    pub radius: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct QuadCandidate {
+    pub quad: Quad,
+    pub area: f32,
+    pub perimeter: f32,
+    pub score: f32,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SpatialMoments {
+    pub m00: f64,
+    pub m10: f64,
+    pub m01: f64,
+    pub m20: f64,
+    pub m11: f64,
+    pub m02: f64,
+    pub m30: f64,
+    pub m21: f64,
+    pub m12: f64,
+    pub m03: f64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct HuMoments {
+    pub values: [f64; 7],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShapeMatchMetric {
+    HuI1,
+    HuI2,
+    HuI3,
+}
+
+impl Default for ShapeMatchMetric {
+    fn default() -> Self {
+        Self::HuI2
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShapeMatchResult {
+    pub metric: ShapeMatchMetric,
+    pub score: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PolygonShape {
+    Empty,
+    Triangle,
+    Quadrilateral,
+    Pentagon,
+    Hexagon,
+    Polygon,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SimplifyConfig {
+    pub epsilon: f32,
+    pub closed: bool,
+    pub mode: SimplifyMode,
+}
+
+pub struct ContourSimplifier {
+    pub(crate) config: SimplifyConfig,
+    pub(crate) scratch: Vec<PointI>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SimplifyMode {
+    None,
+    DouglasPeucker,
+}
+
+impl Default for SimplifyMode {
+    fn default() -> Self {
+        Self::DouglasPeucker
+    }
+}
+
+impl Default for SimplifyConfig {
+    fn default() -> Self {
+        Self {
+            epsilon: 1.0,
+            closed: true,
+            mode: SimplifyMode::DouglasPeucker,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MinimumEnclosingTrianglePolicy {
+    Deferred,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct QuadExtractionConfig {
+    pub min_area: f32,
+    pub min_score: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QuadRejectionReason {
+    NotFourHullPoints,
+    DegenerateArea,
+    BelowMinimumArea,
+    BelowMinimumScore,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct QuadExtraction {
+    pub candidate: Option<QuadCandidate>,
+    pub rejection: Option<QuadRejectionReason>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SubpixelRefinementPolicy {
+    HookOnly,
+}

@@ -1,0 +1,492 @@
+use eidos_core::{CvMetricsState, FrameLease, HeatMapFrame, MaskFrame, MotionMask};
+use eidos_frame::{FrameRoi, LumaPolicy};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FrameDifferenceConfig {
+    pub threshold: u8,
+    pub luma_policy: LumaPolicy,
+    pub mode: DifferenceMode,
+    pub cleanup: Option<MotionCleanupConfig>,
+}
+
+impl Default for FrameDifferenceConfig {
+    fn default() -> Self {
+        Self {
+            threshold: 0,
+            luma_policy: LumaPolicy::PreferNative,
+            mode: DifferenceMode::Absolute,
+            cleanup: None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DifferenceMode {
+    Absolute,
+    CurrentBrighter,
+    CurrentDarker,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MotionCleanupConfig {
+    pub min_neighbors: u8,
+}
+
+pub struct FrameDifferenceArgs<'a> {
+    pub prev: &'a FrameLease,
+    pub current: &'a FrameLease,
+    pub dst: &'a mut MotionMask,
+}
+
+pub struct FrameDifferenceRoiArgs<'a> {
+    pub prev: &'a FrameLease,
+    pub current: &'a FrameLease,
+    pub dst: &'a mut MotionMask,
+    pub roi: FrameRoi,
+}
+
+pub struct FrameDifference {
+    pub(crate) config: FrameDifferenceConfig,
+    pub(crate) metrics: CvMetricsState,
+}
+
+pub struct AbsoluteDifferenceArgs<'a> {
+    pub prev: &'a FrameLease,
+    pub current: &'a FrameLease,
+    pub dst: &'a mut HeatMapFrame,
+}
+
+pub struct AbsoluteDifference {
+    pub(crate) luma_policy: LumaPolicy,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ThresholdDifferenceConfig {
+    pub low: u8,
+    pub high: u8,
+    pub luma_policy: LumaPolicy,
+}
+
+impl Default for ThresholdDifferenceConfig {
+    fn default() -> Self {
+        Self {
+            low: 16,
+            high: 32,
+            luma_policy: LumaPolicy::PreferNative,
+        }
+    }
+}
+
+pub struct ThresholdDifference {
+    pub(crate) config: ThresholdDifferenceConfig,
+}
+
+pub struct MotionTrailArgs<'a> {
+    pub mask: &'a MotionMask,
+    pub heatmap: &'a mut HeatMapFrame,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MotionTrailConfig {
+    pub active_increment: u8,
+    pub inactive_decay: u8,
+}
+
+impl Default for MotionTrailConfig {
+    fn default() -> Self {
+        Self {
+            active_increment: 32,
+            inactive_decay: 4,
+        }
+    }
+}
+
+pub struct MotionTrail {
+    pub(crate) config: MotionTrailConfig,
+}
+
+pub struct HeatMapFadeArgs<'a> {
+    pub heatmap: &'a mut HeatMapFrame,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HeatMapFadeConfig {
+    pub decay: u8,
+}
+
+impl Default for HeatMapFadeConfig {
+    fn default() -> Self {
+        Self { decay: 8 }
+    }
+}
+
+pub struct HeatMapFade {
+    pub(crate) config: HeatMapFadeConfig,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HighlightColor {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+}
+
+impl HighlightColor {
+    pub const RED: Self = Self { r: 255, g: 0, b: 0 };
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HighlightMotionConfig {
+    pub color: HighlightColor,
+}
+
+impl Default for HighlightMotionConfig {
+    fn default() -> Self {
+        Self {
+            color: HighlightColor::RED,
+        }
+    }
+}
+
+pub struct HighlightMotionArgs<'a> {
+    pub frame: &'a mut FrameLease,
+    pub mask: &'a MaskFrame,
+}
+
+pub struct MotionHighlighter {
+    pub(crate) config: HighlightMotionConfig,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MotionHighlightBlendMode {
+    #[default]
+    Replace,
+    SourceOver,
+    Additive,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MotionDrawBlendAlignment {
+    pub replace: MotionHighlightBlendMode,
+    pub source_over: MotionHighlightBlendMode,
+    pub additive: MotionHighlightBlendMode,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RunningAverageBackgroundConfig {
+    pub alpha: f32,
+    pub threshold: u8,
+    pub luma_policy: LumaPolicy,
+    pub update_policy: BackgroundUpdatePolicy,
+    pub shadow_policy: BackgroundShadowPolicy,
+}
+
+impl Default for RunningAverageBackgroundConfig {
+    fn default() -> Self {
+        Self {
+            alpha: 0.05,
+            threshold: 0,
+            luma_policy: LumaPolicy::PreferNative,
+            update_policy: BackgroundUpdatePolicy::AdaptAlways,
+            shadow_policy: BackgroundShadowPolicy::Disabled,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BackgroundUpdatePolicy {
+    #[default]
+    AdaptAlways,
+    Freeze,
+    AdaptUnchangedOnly,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BackgroundShadowPolicy {
+    #[default]
+    Disabled,
+    ConservativeDarker,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BackgroundConfidence {
+    pub value: f32,
+}
+
+pub struct RunningAverageBackgroundArgs<'a> {
+    pub frame: &'a FrameLease,
+    pub dst: &'a mut MotionMask,
+}
+
+pub struct RunningAverageBackground {
+    pub(crate) config: RunningAverageBackgroundConfig,
+    pub(crate) width: usize,
+    pub(crate) height: usize,
+    pub(crate) frames: u64,
+    pub(crate) model: Vec<f32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RunningVarianceBackgroundConfig {
+    pub alpha: f32,
+    pub variance_alpha: f32,
+    pub threshold: u8,
+    pub sigma_threshold: f32,
+    pub initial_variance: f32,
+    pub luma_policy: LumaPolicy,
+    pub update_policy: BackgroundUpdatePolicy,
+    pub shadow_policy: BackgroundShadowPolicy,
+}
+
+impl Default for RunningVarianceBackgroundConfig {
+    fn default() -> Self {
+        Self {
+            alpha: 0.05,
+            variance_alpha: 0.05,
+            threshold: 0,
+            sigma_threshold: 3.0,
+            initial_variance: 16.0,
+            luma_policy: LumaPolicy::PreferNative,
+            update_policy: BackgroundUpdatePolicy::AdaptAlways,
+            shadow_policy: BackgroundShadowPolicy::Disabled,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BackgroundModelBoundary {
+    RunningAverage,
+    RunningVariance,
+    MedianDeferred,
+    MixtureDeferred,
+}
+
+pub struct RunningVarianceBackgroundArgs<'a> {
+    pub frame: &'a FrameLease,
+    pub dst: &'a mut MotionMask,
+}
+
+pub struct RunningVarianceBackground {
+    pub(crate) config: RunningVarianceBackgroundConfig,
+    pub(crate) width: usize,
+    pub(crate) height: usize,
+    pub(crate) frames: u64,
+    pub(crate) mean: Vec<f32>,
+    pub(crate) variance: Vec<f32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MotionBounds {
+    pub min_x: usize,
+    pub min_y: usize,
+    pub max_x: usize,
+    pub max_y: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MotionEnergySummary {
+    pub width: usize,
+    pub height: usize,
+    pub total_pixels: usize,
+    pub active_pixels: usize,
+    pub energy_sum: u64,
+    pub active_fraction: f32,
+    pub mean_energy: f32,
+    pub centroid: Option<(f32, f32)>,
+    pub bounds: Option<MotionBounds>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SceneChangeConfig {
+    pub threshold: u8,
+    pub luma_policy: LumaPolicy,
+}
+
+impl Default for SceneChangeConfig {
+    fn default() -> Self {
+        Self {
+            threshold: 32,
+            luma_policy: LumaPolicy::PreferNative,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SceneChangeScore {
+    pub width: usize,
+    pub height: usize,
+    pub total_pixels: usize,
+    pub changed_pixels: usize,
+    pub changed_fraction: f32,
+    pub mean_abs_delta: f32,
+    pub normalized_score: f32,
+    pub max_delta: u8,
+    pub high_delta_pixels: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SceneChangeReport {
+    pub score: SceneChangeScore,
+    pub histogram: [usize; 16],
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MotionPoint {
+    pub x: f32,
+    pub y: f32,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FlowVector {
+    pub start: MotionPoint,
+    pub end: MotionPoint,
+    pub dx: f32,
+    pub dy: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FlowMagnitudeOrientation {
+    pub magnitude: f32,
+    pub orientation_radians: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SparseFlowStatus {
+    Pending,
+    Tracked,
+    OutOfBounds,
+    LowTexture,
+    NotConverged,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SparseFlowObservation {
+    pub flow: FlowVector,
+    pub status: SparseFlowStatus,
+    pub error: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SparseLucasKanadeConfig {
+    pub window_radius: u32,
+    pub pyramid_levels: u8,
+    pub max_iterations: u16,
+    pub epsilon: f32,
+    pub min_eigenvalue: f32,
+    pub luma_policy: LumaPolicy,
+}
+
+impl Default for SparseLucasKanadeConfig {
+    fn default() -> Self {
+        Self {
+            window_radius: 7,
+            pyramid_levels: 3,
+            max_iterations: 10,
+            epsilon: 0.01,
+            min_eigenvalue: 1e-4,
+            luma_policy: LumaPolicy::PreferNative,
+        }
+    }
+}
+
+pub struct SparseLucasKanadeArgs<'a> {
+    pub prev: &'a FrameLease,
+    pub current: &'a FrameLease,
+    pub points: &'a [MotionPoint],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SparseLucasKanadeStep {
+    ValidateInputs,
+    BuildImagePyramids,
+    TrackCoarseToFine,
+    RejectWeakOrDivergedTracks,
+    EmitFlowVectors,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SparseLucasKanadePlan {
+    pub width: usize,
+    pub height: usize,
+    pub point_count: usize,
+    pub config: SparseLucasKanadeConfig,
+    pub steps: Vec<SparseLucasKanadeStep>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DenseBlockMatchingConfig {
+    pub block_radius: u32,
+    pub search_radius: u32,
+    pub stride: u32,
+    pub luma_policy: LumaPolicy,
+}
+
+impl Default for DenseBlockMatchingConfig {
+    fn default() -> Self {
+        Self {
+            block_radius: 4,
+            search_radius: 8,
+            stride: 4,
+            luma_policy: LumaPolicy::PreferNative,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DenseBlockMatchingStep {
+    ValidateInputs,
+    BuildSearchGrid,
+    CompareCandidateBlocks,
+    EmitDenseFlowField,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DenseBlockMatchingPlan {
+    pub width: usize,
+    pub height: usize,
+    pub grid_width: usize,
+    pub grid_height: usize,
+    pub config: DenseBlockMatchingConfig,
+    pub steps: Vec<DenseBlockMatchingStep>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PyramidalFlowBoundary {
+    ComposeSparseAndDensePlans,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MotionRegionLifecycleConfig {
+    pub max_missing_frames: u32,
+    pub merge_distance: u32,
+}
+
+impl Default for MotionRegionLifecycleConfig {
+    fn default() -> Self {
+        Self {
+            max_missing_frames: 3,
+            merge_distance: 8,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MotionRegionTrack {
+    pub id: u32,
+    pub bounds: MotionBounds,
+    pub age_frames: u32,
+    pub missing_frames: u32,
+    pub active: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MotionRegionTracks {
+    pub items: Vec<MotionRegionTrack>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MotionRegionLifecycleReport {
+    pub matched: usize,
+    pub created: usize,
+    pub removed: usize,
+}

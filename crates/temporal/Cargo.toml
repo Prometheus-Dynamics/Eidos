@@ -1,0 +1,20 @@
+[package]
+name = "eidos-temporal"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+description = "Temporal smoothing and stabilization for Eidos."
+
+[dependencies]
+eidos-aruco.workspace = true
+serde = { workspace = true, optional = true }
+
+[features]
+default = []
+serde = ["dep:serde"]
+
+[lints]
+workspace = true

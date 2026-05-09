@@ -1,0 +1,171 @@
+use crate::PointI;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ArucoDictionaryKind {
+    Aruco4x4_50,
+    Aruco4x4_100,
+    Aruco4x4_250,
+    Aruco4x4_1000,
+    Aruco5x5_50,
+    Aruco5x5_100,
+    Aruco5x5_250,
+    Aruco5x5_1000,
+    Aruco6x6_50,
+    Aruco6x6_100,
+    Aruco6x6_250,
+    Aruco6x6_1000,
+    Aruco7x7_50,
+    Aruco7x7_100,
+    Aruco7x7_250,
+    Aruco7x7_1000,
+    ArucoOriginal,
+    ArucoMip36h12,
+    AprilTag16h5,
+    AprilTag25h9,
+    AprilTag36h10,
+    AprilTag36h11,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct ArucoQuad {
+    pub corners: [PointI; 4],
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ArucoQuads {
+    pub items: Vec<ArucoQuad>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ArucoDetection2d {
+    pub id: u32,
+    pub rotation: u8,
+    pub hamming_distance: u8,
+    pub quad: ArucoQuad,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ArucoDetections {
+    pub items: Vec<ArucoDetection2d>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ArucoDictionary {
+    pub kind: ArucoDictionaryKind,
+    pub marker_size: u8,
+    pub marker_count: usize,
+    pub max_correction_bits: u8,
+    pub(crate) marker_chunks: &'static [&'static [ArucoMarker]],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ArucoMarker {
+    pub id: u32,
+    pub rotations: [[u8; 7]; 4],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MarkerMetadata {
+    pub id: u32,
+    pub marker_size: u8,
+    pub payload_bits: u16,
+    pub border_bits: u8,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CorrectionPolicy {
+    pub max_correction_bits: u8,
+    pub inclusive: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DictionaryValidationReport {
+    pub kind: ArucoDictionaryKind,
+    pub declared_marker_count: usize,
+    pub actual_marker_count: usize,
+    pub marker_size: u8,
+    pub duplicate_ids: Vec<u32>,
+    pub collisions: Vec<DictionaryCollision>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DictionaryCollision {
+    pub lhs_id: u32,
+    pub lhs_rotation: u8,
+    pub rhs_id: u32,
+    pub rhs_rotation: u8,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DictionaryLookupTable {
+    pub marker_size: u8,
+    pub byte_count: usize,
+    pub entries: Vec<DictionaryLookupEntry>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DictionaryLookupEntry {
+    pub id: u32,
+    pub rotation: u8,
+    pub bytes: [u8; 7],
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CandidateQuad {
+    pub quad: ArucoQuad,
+    pub source_index: Option<usize>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SampledGrid {
+    pub candidate_index: usize,
+    pub grid_size: u8,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct DecodedMarkerHandoff {
+    pub candidate_index: usize,
+    pub id: u32,
+    pub rotation: u8,
+    pub hamming_distance: u8,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RejectedCandidate {
+    pub candidate_index: usize,
+    pub reason: &'static str,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArucoDetectorBoundary {
+    PrimitiveOnly,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpatialMergeConfig {
+    pub center_dist_px: f32,
+    pub min_area_ratio: f32,
+    pub max_corner_dist_px: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DetectionAreaFilterConfig {
+    pub min_area: f32,
+    pub max_area: Option<f32>,
+    pub suppress_nested: bool,
+    pub nested_area_ratio_max: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DetectionIdFilterConfig {
+    pub min_id: Option<u32>,
+    pub max_id: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DetectionSelectMode {
+    LeftMost,
+    RightMost,
+    TopMost,
+    BottomMost,
+    Largest,
+    Smallest,
+}

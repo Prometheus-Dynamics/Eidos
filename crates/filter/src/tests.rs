@@ -1,0 +1,1259 @@
+use super::*;
+use eidos_core::{
+    CvEventKind, CvInstrumentedOp, CvMetricsLevel, CvPathKind, CvPathPolicy, EidosError, FourCc,
+    cv_path_declaration,
+};
+use eidos_test_fixtures::{FixtureFormat, FixturePattern, FixtureSize, FrameFixture};
+
+fn luma_dst(width: u32, height: u32, stride_padding: usize) -> LumaFrame {
+    LumaFrame::from_frame_unchecked(
+        FrameFixture::new(FixtureSize { width, height })
+            .stride_padding(stride_padding)
+            .build()
+            .expect("dst"),
+    )
+}
+
+fn edge_dst(width: u32, height: u32, stride_padding: usize) -> EdgeFrame {
+    EdgeFrame::from_frame_unchecked(
+        FrameFixture::new(FixtureSize { width, height })
+            .stride_padding(stride_padding)
+            .build()
+            .expect("dst"),
+    )
+}
+
+#[test]
+fn box_blur_radius_zero_copies_luma_to_destination() {
+    let src = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 1,
+    })
+    .pattern(FixturePattern::HorizontalGradient)
+    .build()
+    .expect("src");
+    let mut dst = luma_dst(4, 1, 2);
+
+    BoxBlur::new(BlurConfig {
+        radius: 0,
+        border: BorderMode::Clamp,
+    })
+    .apply(FrameToFrameArgs {
+        src: &src,
+        dst: &mut dst,
+    })
+    .expect("blur");
+
+    let plane = dst.as_frame().planes().pop().expect("dst plane");
+    assert_eq!(&plane.data()[0..4], &[0, 1, 2, 3]);
+    assert_eq!(&plane.data()[4..6], &[0xA5, 0xA5]);
+}
+
+#[test]
+fn box_blur_uses_constant_border() {
+    let src = FrameFixture::new(FixtureSize {
+        width: 1,
+        height: 1,
+    })
+    .pattern(FixturePattern::Solid(90))
+    .build()
+    .expect("src");
+    let mut dst = luma_dst(1, 1, 0);
+
+    BoxBlur::new(BlurConfig {
+        radius: 1,
+        border: BorderMode::Constant(0),
+    })
+    .apply(FrameToFrameArgs {
+        src: &src,
+        dst: &mut dst,
+    })
+    .expect("blur");
+
+    let plane = dst.as_frame().planes().pop().expect("dst plane");
+    assert_eq!(&plane.data()[0..1], &[10]);
+}
+
+#[test]
+fn box_blur_reuses_row_scratch_for_large_radius() {
+    let src = FrameFixture::new(FixtureSize {
+        width: 5,
+        height: 5,
+    })
+    .pattern(FixturePattern::HorizontalGradient)
+    .build()
+    .expect("src");
+    let mut dst = luma_dst(5, 5, 0);
+    let mut blur = BoxBlur::new(BlurConfig {
+        radius: 2,
+        border: BorderMode::Clamp,
+    });
+
+    blur.apply(FrameToFrameArgs {
+        src: &src,
+        dst: &mut dst,
+    })
+    .expect("first blur");
+    assert_eq!(blur.scratch_capacity_pixels(), 5);
+
+    blur.apply(FrameToFrameArgs {
+        src: &src,
+        dst: &mut dst,
+    })
+    .expect("second blur");
+    assert_eq!(blur.scratch_capacity_pixels(), 5);
+}
+
+#[test]
+fn box_blur_metrics_report_native_path_destination_writes_and_scratch() {
+    let src = FrameFixture::new(FixtureSize {
+        width: 5,
+        height: 5,
+    })
+    .pattern(FixturePattern::HorizontalGradient)
+    .build()
+    .expect("src");
+    let mut dst = luma_dst(5, 5, 0);
+    let mut blur = BoxBlur::new(BlurConfig {
+        radius: 2,
+        border: BorderMode::Clamp,
+    })
+    .with_metrics_level(CvMetricsLevel::Detailed);
+
+    blur.apply(FrameToFrameArgs {
+        src: &src,
+        dst: &mut dst,
+    })
+    .expect("blur");
+
+    let metrics = blur.metrics();
+    assert_eq!(metrics.selected_path, CvPathKind::Native);
+    assert_eq!(metrics.input_format, Some(FourCc::R8));
+    assert_eq!(metrics.output_format, Some(FourCc::R8));
+    assert_eq!(metrics.counters.input_pixels_read, 25);
+    assert_eq!(metrics.counters.output_pixels_written, 25);
+    assert!(metrics.counters.scratch_high_water_bytes >= 40);
+    assert_eq!(metrics.events[0].kind, CvEventKind::SelectedNativePath);
+    assert!(
+        metrics
+            .events
+            .iter()
+            .any(|event| event.kind == CvEventKind::ReusedScratch)
+    );
+}
+
+#[test]
+fn box_blur_reads_packed_bgr_luma_without_materializing_gray() {
+    let src = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 1,
+    })
+    .format(FixtureFormat::Bgr3)
+    .pattern(FixturePattern::Solid(255))
+    .build()
+    .expect("src");
+    let mut dst = luma_dst(2, 1, 1);
+
+    BoxBlur::new(BlurConfig {
+        radius: 0,
+        border: BorderMode::Clamp,
+    })
+    .apply(FrameToFrameArgs {
+        src: &src,
+        dst: &mut dst,
+    })
+    .expect("blur");
+
+    let plane = dst.as_frame().planes().pop().expect("dst plane");
+    assert_eq!(&plane.data()[0..2], &[255, 255]);
+    assert_eq!(&plane.data()[2..3], &[0xA5]);
+}
+
+#[test]
+fn box_blur_metrics_report_derived_luma_and_native_policy_rejection() {
+    let src = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 1,
+    })
+    .format(FixtureFormat::Bgr3)
+    .pattern(FixturePattern::Solid(255))
+    .build()
+    .expect("src");
+    let mut dst = luma_dst(2, 1, 0);
+    let mut blur = BoxBlur::new(BlurConfig {
+        radius: 0,
+        border: BorderMode::Clamp,
+    })
+    .with_metrics_level(CvMetricsLevel::Summary);
+
+    blur.apply(FrameToFrameArgs {
+        src: &src,
+        dst: &mut dst,
+    })
+    .expect("blur");
+
+    assert_eq!(blur.metrics().selected_path, CvPathKind::DerivedLuma);
+    assert_eq!(
+        blur.metrics().events[0].kind,
+        CvEventKind::SelectedDerivedLumaPath
+    );
+
+    blur.set_path_policy(CvPathPolicy::RequireNative);
+    let err = blur
+        .apply(FrameToFrameArgs {
+            src: &src,
+            dst: &mut dst,
+        })
+        .expect_err("derived path should fail when native is required");
+
+    assert!(matches!(err, EidosError::OperationFailed { .. }));
+    assert_eq!(blur.metrics().counters.fallback_paths, 1);
+    assert_eq!(
+        blur.metrics().events[0].kind,
+        CvEventKind::PathRejectedByPolicy
+    );
+}
+
+#[test]
+fn box_blur_supported_paths_can_be_queried_without_running() {
+    let native =
+        cv_path_declaration(BoxBlur::supported_paths(), FourCc::R8, FourCc::R8).expect("native");
+    assert_eq!(native.path_kind, CvPathKind::Native);
+    assert!(native.expects_scratch);
+
+    let packed =
+        cv_path_declaration(BoxBlur::supported_paths(), FourCc::BGR3, FourCc::R8).expect("packed");
+    assert_eq!(packed.path_kind, CvPathKind::DerivedLuma);
+    assert_eq!(packed.io_shape.input_reads_per_pixel, 3);
+    assert_eq!(packed.io_shape.output_writes_per_pixel, 1);
+    assert!(!packed.materializes_intermediate);
+
+    assert!(cv_path_declaration(BoxBlur::supported_paths(), FourCc::MJPG, FourCc::R8).is_none());
+}
+
+#[test]
+fn box_blur_reads_all_first_cut_luma_sources() {
+    for format in [
+        FixtureFormat::Rgb3,
+        FixtureFormat::Rgba,
+        FixtureFormat::Bgra,
+        FixtureFormat::Nv12,
+        FixtureFormat::Yuyv,
+    ] {
+        let src = FrameFixture::new(FixtureSize {
+            width: 2,
+            height: 2,
+        })
+        .format(format)
+        .pattern(FixturePattern::Solid(255))
+        .build()
+        .expect("src");
+        let mut dst = luma_dst(2, 2, 1);
+
+        BoxBlur::new(BlurConfig {
+            radius: 0,
+            border: BorderMode::Clamp,
+        })
+        .apply(FrameToFrameArgs {
+            src: &src,
+            dst: &mut dst,
+        })
+        .expect("blur");
+
+        let plane = dst.as_frame().planes().pop().expect("dst plane");
+        assert_eq!(&plane.data()[0..2], &[255, 255]);
+        assert_eq!(&plane.data()[3..5], &[255, 255]);
+    }
+}
+
+#[test]
+fn gaussian_blur_uses_weighted_local_window() {
+    let mut src = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 3,
+    })
+    .pattern(FixturePattern::Solid(10))
+    .build()
+    .expect("src");
+    src.visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            if y == 1 {
+                row.data()[1] = 100;
+            }
+        });
+    let mut dst = luma_dst(3, 3, 1);
+    let mut blur = GaussianBlur::new(BlurConfig {
+        radius: 1,
+        border: BorderMode::Clamp,
+    });
+
+    blur.apply(FrameToFrameArgs {
+        src: &src,
+        dst: &mut dst,
+    })
+    .expect("gaussian blur");
+
+    assert_eq!(blur.scratch_capacity_pixels(), 3);
+    let plane = dst.as_frame().planes().pop().expect("dst plane");
+    assert_eq!(&plane.data()[0..3], &[16, 21, 16]);
+    assert_eq!(&plane.data()[3..4], &[0xA5]);
+    assert_eq!(&plane.data()[4..7], &[21, 33, 21]);
+    assert_eq!(&plane.data()[8..11], &[16, 21, 16]);
+}
+
+#[test]
+fn gaussian_blur_reads_packed_bgr_luma() {
+    let src = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 1,
+    })
+    .format(FixtureFormat::Bgr3)
+    .pattern(FixturePattern::Solid(255))
+    .build()
+    .expect("src");
+    let mut dst = luma_dst(2, 1, 1);
+
+    GaussianBlur::new(BlurConfig {
+        radius: 0,
+        border: BorderMode::Clamp,
+    })
+    .apply(FrameToFrameArgs {
+        src: &src,
+        dst: &mut dst,
+    })
+    .expect("gaussian blur");
+
+    let plane = dst.as_frame().planes().pop().expect("dst plane");
+    assert_eq!(&plane.data()[0..2], &[255, 255]);
+    assert_eq!(&plane.data()[2..3], &[0xA5]);
+}
+
+#[test]
+fn median_blur_removes_isolated_impulse() {
+    let mut src = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 3,
+    })
+    .build()
+    .expect("src");
+    src.visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            if y == 1 {
+                row.data()[1] = 255;
+            }
+        });
+    let mut dst = luma_dst(3, 3, 1);
+    let mut blur = MedianBlur::new(BlurConfig {
+        radius: 1,
+        border: BorderMode::Clamp,
+    });
+
+    blur.apply(FrameToFrameArgs {
+        src: &src,
+        dst: &mut dst,
+    })
+    .expect("median blur");
+
+    assert!(blur.scratch_capacity_pixels() >= 9);
+    let plane = dst.as_frame().planes().pop().expect("dst plane");
+    assert_eq!(&plane.data()[0..3], &[0, 0, 0]);
+    assert_eq!(&plane.data()[3..4], &[0xA5]);
+    assert_eq!(&plane.data()[4..7], &[0, 0, 0]);
+    assert_eq!(&plane.data()[8..11], &[0, 0, 0]);
+}
+
+#[test]
+fn median_blur_uses_border_policy() {
+    let src = FrameFixture::new(FixtureSize {
+        width: 1,
+        height: 1,
+    })
+    .pattern(FixturePattern::Solid(90))
+    .build()
+    .expect("src");
+    let mut dst = luma_dst(1, 1, 0);
+
+    MedianBlur::new(BlurConfig {
+        radius: 1,
+        border: BorderMode::Constant(0),
+    })
+    .apply(FrameToFrameArgs {
+        src: &src,
+        dst: &mut dst,
+    })
+    .expect("median blur");
+
+    let plane = dst.as_frame().planes().pop().expect("dst plane");
+    assert_eq!(&plane.data()[0..1], &[0]);
+}
+
+#[test]
+fn bilateral_and_speckle_denoise_reduce_impulses_without_padding_writes() {
+    let mut src = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 3,
+    })
+    .pattern(FixturePattern::Solid(20))
+    .build()
+    .expect("src");
+    src.visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            if y == 1 {
+                row.data()[1] = 200;
+            }
+        });
+    let mut bilateral = luma_dst(3, 3, 1);
+    let mut speckle = luma_dst(3, 3, 1);
+
+    BilateralFilter::new(BilateralConfig {
+        radius: 1,
+        spatial_sigma: 1.0,
+        range_sigma: 80.0,
+        border: BorderMode::Clamp,
+    })
+    .apply(FrameToFrameArgs {
+        src: &src,
+        dst: &mut bilateral,
+    })
+    .expect("bilateral");
+    SpeckleDenoise::new(SpeckleDenoiseConfig {
+        radius: 1,
+        threshold: 80,
+        border: BorderMode::Clamp,
+    })
+    .apply(FrameToFrameArgs {
+        src: &src,
+        dst: &mut speckle,
+    })
+    .expect("speckle");
+
+    let bilateral_plane = bilateral
+        .as_frame()
+        .planes()
+        .pop()
+        .expect("bilateral plane");
+    assert!(bilateral_plane.data()[4] < 200);
+    assert_eq!(&bilateral_plane.data()[3..4], &[0xA5]);
+    let speckle_plane = speckle.as_frame().planes().pop().expect("speckle plane");
+    assert_eq!(speckle_plane.data()[4], 20);
+    assert_eq!(&speckle_plane.data()[3..4], &[0xA5]);
+}
+
+#[test]
+fn local_filters_cover_rank_min_max_mean_and_range_modes() {
+    let mut src = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 1,
+    })
+    .build()
+    .expect("src");
+    src.visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|_, mut row| row.data().copy_from_slice(&[10, 30, 90]));
+    let mut min = luma_dst(3, 1, 0);
+    let mut max = luma_dst(3, 1, 0);
+    let mut mean = luma_dst(3, 1, 0);
+    let mut range = luma_dst(3, 1, 0);
+    let mut rank = luma_dst(3, 1, 0);
+
+    for (mode, dst) in [
+        (LocalFilterMode::Min, &mut min),
+        (LocalFilterMode::Max, &mut max),
+        (LocalFilterMode::Mean, &mut mean),
+        (LocalFilterMode::Range, &mut range),
+        (LocalFilterMode::Rank { rank: 100 }, &mut rank),
+    ] {
+        LocalFilter::new(LocalFilterConfig {
+            radius: 1,
+            mode,
+            border: BorderMode::Clamp,
+        })
+        .apply(FrameToFrameArgs { src: &src, dst })
+        .expect("local filter");
+    }
+
+    assert_eq!(
+        min.as_frame()
+            .visible_rows(0)
+            .unwrap()
+            .row(0)
+            .unwrap()
+            .data(),
+        &[10, 10, 30]
+    );
+    assert_eq!(
+        max.as_frame()
+            .visible_rows(0)
+            .unwrap()
+            .row(0)
+            .unwrap()
+            .data(),
+        &[30, 90, 90]
+    );
+    assert_eq!(
+        mean.as_frame()
+            .visible_rows(0)
+            .unwrap()
+            .row(0)
+            .unwrap()
+            .data(),
+        &[17, 43, 70]
+    );
+    assert_eq!(
+        range
+            .as_frame()
+            .visible_rows(0)
+            .unwrap()
+            .row(0)
+            .unwrap()
+            .data(),
+        &[20, 80, 60]
+    );
+    assert_eq!(
+        rank.as_frame()
+            .visible_rows(0)
+            .unwrap()
+            .row(0)
+            .unwrap()
+            .data(),
+        &[30, 90, 90]
+    );
+}
+
+#[test]
+fn box_blur_rejects_non_luma_destination() {
+    let src = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 1,
+    })
+    .build()
+    .expect("src");
+    let mut dst = LumaFrame::from_frame_unchecked(
+        FrameFixture::new(FixtureSize {
+            width: 2,
+            height: 1,
+        })
+        .format(FixtureFormat::Bgr3)
+        .build()
+        .expect("dst"),
+    );
+
+    let err = BoxBlur::new(BlurConfig {
+        radius: 1,
+        border: BorderMode::Clamp,
+    })
+    .apply(FrameToFrameArgs {
+        src: &src,
+        dst: &mut dst,
+    })
+    .expect_err("non-luma destination should fail");
+
+    assert!(matches!(err, EidosError::InvalidRasterRole { .. }));
+}
+
+#[test]
+fn box_blur_returns_typed_errors_for_unsupported_sources() {
+    let compressed = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 2,
+    })
+    .format(FixtureFormat::Mjpg)
+    .build()
+    .expect("compressed");
+    let mut dst = luma_dst(2, 2, 0);
+
+    let err = BoxBlur::new(BlurConfig {
+        radius: 0,
+        border: BorderMode::Clamp,
+    })
+    .apply(FrameToFrameArgs {
+        src: &compressed,
+        dst: &mut dst,
+    })
+    .expect_err("compressed source should fail");
+
+    assert!(matches!(
+        err,
+        EidosError::FrameNotReadable { .. } | EidosError::UnsupportedFormat { .. }
+    ));
+}
+
+#[test]
+fn sobel_edges_writes_edge_frame_without_touching_padding() {
+    let src = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 2,
+    })
+    .pattern(FixturePattern::HorizontalGradient)
+    .build()
+    .expect("src");
+    let mut dst = edge_dst(4, 2, 2);
+
+    SobelEdges::new()
+        .apply(EdgeArgs {
+            src: &src,
+            dst: &mut dst,
+        })
+        .expect("sobel");
+
+    let plane = dst.as_frame().planes().pop().expect("dst plane");
+    assert_eq!(&plane.data()[0..4], &[1, 2, 2, 1]);
+    assert_eq!(&plane.data()[4..6], &[0xA5, 0xA5]);
+    assert_eq!(&plane.data()[6..10], &[1, 2, 2, 1]);
+}
+
+#[test]
+fn sobel_edges_reads_packed_bgr_luma() {
+    let src = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 1,
+    })
+    .format(FixtureFormat::Bgr3)
+    .pattern(FixturePattern::HorizontalGradient)
+    .build()
+    .expect("src");
+    let mut dst = edge_dst(3, 1, 0);
+
+    SobelEdges::new()
+        .apply(EdgeArgs {
+            src: &src,
+            dst: &mut dst,
+        })
+        .expect("sobel");
+
+    let plane = dst.as_frame().planes().pop().expect("dst plane");
+    assert_eq!(&plane.data()[0..3], &[3, 6, 3]);
+}
+
+#[test]
+fn convolution_applies_static_kernel_to_luma_rows() {
+    static SHARPEN: [i16; 9] = [0, -1, 0, -1, 5, -1, 0, -1, 0];
+    let src = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 1,
+    })
+    .pattern(FixturePattern::HorizontalGradient)
+    .build()
+    .expect("src");
+    let mut dst = luma_dst(3, 1, 0);
+
+    ConvolveLuma::new(ConvolutionConfig {
+        kernel: &SHARPEN,
+        width: 3,
+        height: 3,
+        divisor: 1,
+        offset: 0,
+        border: BorderMode::Clamp,
+        normalization: KernelNormalization::None,
+    })
+    .apply(FrameToFrameArgs {
+        src: &src,
+        dst: &mut dst,
+    })
+    .expect("convolve");
+
+    let plane = dst.as_frame().planes().pop().expect("dst plane");
+    assert_eq!(&plane.data()[0..3], &[0, 1, 3]);
+}
+
+#[test]
+fn f32_convolution_plan_applies_owned_kernel_anchor_and_border() {
+    let mut src = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 1,
+    })
+    .build()
+    .expect("src");
+    src.visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|_, mut row| row.data().copy_from_slice(&[10, 20, 40]));
+    let mut dst = luma_dst(3, 1, 1);
+    let plan = F32KernelPlan::new(F32KernelConfig {
+        kernel: vec![1.0, 1.0, 1.0],
+        width: 3,
+        height: 1,
+        anchor_x: 1,
+        anchor_y: 0,
+        scale: 1.0 / 3.0,
+        offset: 0.0,
+        border: BorderMode::Clamp,
+    })
+    .expect("plan");
+
+    ConvolveLumaF32::new(plan)
+        .apply(FrameToFrameArgs {
+            src: &src,
+            dst: &mut dst,
+        })
+        .expect("f32 convolve");
+
+    let plane = dst.as_frame().planes().pop().expect("dst plane");
+    assert_eq!(&plane.data()[0..3], &[13, 23, 33]);
+    assert_eq!(&plane.data()[3..4], &[0xA5]);
+}
+
+#[test]
+fn laplacian_edge_config_writes_edges() {
+    let src = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 1,
+    })
+    .pattern(FixturePattern::HorizontalGradient)
+    .build()
+    .expect("src");
+    let mut dst = edge_dst(3, 1, 0);
+
+    EdgeLuma::new(EdgeConfig::laplacian())
+        .apply(EdgeArgs {
+            src: &src,
+            dst: &mut dst,
+        })
+        .expect("laplacian");
+
+    let plane = dst.as_frame().planes().pop().expect("dst plane");
+    assert_eq!(&plane.data()[0..3], &[1, 0, 1]);
+}
+
+#[test]
+fn roberts_edge_config_writes_diagonal_gradient() {
+    let mut src = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 2,
+    })
+    .build()
+    .expect("src");
+    src.visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            if y == 0 {
+                row.data().copy_from_slice(&[10, 20]);
+            } else {
+                row.data().copy_from_slice(&[30, 60]);
+            }
+        });
+    let mut dst = edge_dst(2, 2, 1);
+
+    EdgeLuma::new(EdgeConfig::roberts())
+        .apply(EdgeArgs {
+            src: &src,
+            dst: &mut dst,
+        })
+        .expect("roberts");
+
+    let plane = dst.as_frame().planes().pop().expect("dst plane");
+    assert_eq!(&plane.data()[0..2], &[60, 80]);
+    assert_eq!(&plane.data()[2..3], &[0xA5]);
+}
+
+#[test]
+fn dog_log_and_non_max_suppression_write_edge_primitives() {
+    let mut src = FrameFixture::new(FixtureSize {
+        width: 5,
+        height: 1,
+    })
+    .build()
+    .expect("src");
+    src.visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|_, mut row| row.data().copy_from_slice(&[0, 0, 255, 0, 0]));
+    let mut dog = luma_dst(5, 1, 0);
+    let mut log = edge_dst(5, 1, 0);
+
+    DifferenceOfGaussians::new(DifferenceOfGaussiansConfig {
+        small_radius: 0,
+        large_radius: 1,
+        border: BorderMode::Clamp,
+    })
+    .apply(FrameToFrameArgs {
+        src: &src,
+        dst: &mut dog,
+    })
+    .expect("dog");
+    LaplacianOfGaussian::new(LaplacianOfGaussianConfig {
+        radius: 1,
+        border: BorderMode::Clamp,
+    })
+    .apply(EdgeArgs {
+        src: &src,
+        dst: &mut log,
+    })
+    .expect("log");
+
+    assert!(
+        dog.as_frame()
+            .visible_rows(0)
+            .unwrap()
+            .row(0)
+            .unwrap()
+            .data()[2]
+            > 0
+    );
+    assert!(
+        log.as_frame()
+            .visible_rows(0)
+            .unwrap()
+            .row(0)
+            .unwrap()
+            .data()[2]
+            > 0
+    );
+
+    let mut magnitude = edge_dst(5, 1, 0);
+    magnitude
+        .as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("mag rows")
+        .for_each_row_mut(|_, mut row| row.data().copy_from_slice(&[0, 20, 50, 20, 0]));
+    let mut orientation = luma_dst(5, 1, 0);
+    orientation
+        .as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("ori rows")
+        .for_each_row_mut(|_, mut row| row.data().fill(0));
+    let mut nms = edge_dst(5, 1, 0);
+
+    NonMaxSuppression::new(NonMaxSuppressionConfig { threshold: 10 })
+        .apply(EdgeToEdgeArgs {
+            magnitude: &magnitude,
+            orientation: &orientation,
+            dst: &mut nms,
+        })
+        .expect("nms");
+
+    assert_eq!(
+        nms.as_frame()
+            .visible_rows(0)
+            .unwrap()
+            .row(0)
+            .unwrap()
+            .data(),
+        &[0, 0, 50, 0, 0]
+    );
+}
+
+#[test]
+fn scharr_edge_config_writes_edges() {
+    let src = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 2,
+    })
+    .pattern(FixturePattern::HorizontalGradient)
+    .build()
+    .expect("src");
+    let mut dst = edge_dst(4, 2, 1);
+
+    EdgeLuma::new(EdgeConfig::scharr())
+        .apply(EdgeArgs {
+            src: &src,
+            dst: &mut dst,
+        })
+        .expect("scharr");
+
+    let plane = dst.as_frame().planes().pop().expect("dst plane");
+    assert_eq!(&plane.data()[0..4], &[1, 2, 2, 1]);
+    assert_eq!(&plane.data()[4..5], &[0xA5]);
+    assert_eq!(&plane.data()[5..9], &[1, 2, 2, 1]);
+}
+
+#[test]
+fn prewitt_edge_config_writes_edges() {
+    let src = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 2,
+    })
+    .pattern(FixturePattern::HorizontalGradient)
+    .build()
+    .expect("src");
+    let mut dst = edge_dst(4, 2, 1);
+
+    EdgeLuma::new(EdgeConfig::prewitt())
+        .apply(EdgeArgs {
+            src: &src,
+            dst: &mut dst,
+        })
+        .expect("prewitt");
+
+    let plane = dst.as_frame().planes().pop().expect("dst plane");
+    assert_eq!(&plane.data()[0..4], &[1, 2, 2, 1]);
+    assert_eq!(&plane.data()[4..5], &[0xA5]);
+    assert_eq!(&plane.data()[5..9], &[1, 2, 2, 1]);
+}
+
+#[test]
+fn gradient_output_writes_magnitude_and_orientation_frames() {
+    let src = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 2,
+    })
+    .pattern(FixturePattern::HorizontalGradient)
+    .build()
+    .expect("src");
+    let mut magnitude = edge_dst(4, 2, 1);
+    let mut orientation = luma_dst(4, 2, 1);
+
+    GradientOutput::new(EdgeConfig::sobel())
+        .apply(GradientOutputArgs {
+            src: &src,
+            magnitude: &mut magnitude,
+            orientation: Some(&mut orientation),
+        })
+        .expect("gradient");
+
+    let magnitude_plane = magnitude
+        .as_frame()
+        .planes()
+        .pop()
+        .expect("magnitude plane");
+    assert_eq!(&magnitude_plane.data()[0..4], &[1, 2, 2, 1]);
+    assert_eq!(&magnitude_plane.data()[4..5], &[0xA5]);
+    let orientation_plane = orientation
+        .as_frame()
+        .planes()
+        .pop()
+        .expect("orientation plane");
+    assert_eq!(&orientation_plane.data()[0..4], &[128, 128, 128, 128]);
+    assert_eq!(&orientation_plane.data()[4..5], &[0xA5]);
+}
+
+#[test]
+fn gradient_output_can_write_magnitude_only() {
+    let src = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 1,
+    })
+    .pattern(FixturePattern::HorizontalGradient)
+    .build()
+    .expect("src");
+    let mut magnitude = edge_dst(3, 1, 0);
+
+    GradientOutput::new(EdgeConfig::prewitt())
+        .apply(GradientOutputArgs {
+            src: &src,
+            magnitude: &mut magnitude,
+            orientation: None,
+        })
+        .expect("gradient");
+
+    let plane = magnitude
+        .as_frame()
+        .planes()
+        .pop()
+        .expect("magnitude plane");
+    assert_eq!(&plane.data()[0..3], &[1, 2, 1]);
+}
+
+#[test]
+fn clahe_config_is_destination_required_contract() {
+    let clahe = Clahe::new(ClaheConfig {
+        tile_width: 8,
+        tile_height: 8,
+        clip_limit: 2,
+    });
+
+    assert_eq!(clahe.config().tile_width, 8);
+}
+
+#[test]
+fn clahe_equalizes_luma_tiles_in_place() {
+    let mut frame = LumaFrame::from_frame_unchecked(
+        FrameFixture::new(FixtureSize {
+            width: 4,
+            height: 1,
+        })
+        .pattern(FixturePattern::HorizontalGradient)
+        .build()
+        .expect("frame"),
+    );
+
+    Clahe::new(ClaheConfig {
+        tile_width: 4,
+        tile_height: 1,
+        clip_limit: 0,
+    })
+    .apply(LumaInPlaceArgs { frame: &mut frame })
+    .expect("clahe");
+
+    let plane = frame.as_frame().planes().pop().expect("clahe plane");
+    assert_eq!(&plane.data()[0..4], &[0, 85, 170, 255]);
+}
+
+#[test]
+fn clahe_preserves_tile_padding() {
+    let mut frame = LumaFrame::from_frame_unchecked(
+        FrameFixture::new(FixtureSize {
+            width: 4,
+            height: 1,
+        })
+        .stride_padding(2)
+        .pattern(FixturePattern::HorizontalGradient)
+        .build()
+        .expect("frame"),
+    );
+
+    Clahe::new(ClaheConfig {
+        tile_width: 2,
+        tile_height: 1,
+        clip_limit: 1,
+    })
+    .apply(LumaInPlaceArgs { frame: &mut frame })
+    .expect("clahe");
+
+    let plane = frame.as_frame().planes().pop().expect("clahe plane");
+    assert_eq!(&plane.data()[4..6], &[0xA5, 0xA5]);
+}
+
+#[test]
+fn gamma_and_equalize_mutate_luma_in_place() {
+    let mut frame = LumaFrame::from_frame_unchecked(
+        FrameFixture::new(FixtureSize {
+            width: 4,
+            height: 1,
+        })
+        .pattern(FixturePattern::HorizontalGradient)
+        .build()
+        .expect("frame"),
+    );
+
+    GammaCorrection::new(GammaConfig { gamma: 2.0 })
+        .apply(LumaInPlaceArgs { frame: &mut frame })
+        .expect("gamma");
+    let gamma_plane = frame.as_frame().planes().pop().expect("gamma plane");
+    assert!(gamma_plane.data()[1] > 1);
+
+    EqualizeHistogram::new()
+        .apply(LumaInPlaceArgs { frame: &mut frame })
+        .expect("equalize");
+    let equalized = frame.as_frame().planes().pop().expect("equalized plane");
+    assert_eq!(equalized.data()[0], 0);
+}
+
+#[test]
+fn lut_contrast_stretch_and_minmax_normalize_mutate_luma_in_place() {
+    let mut frame = LumaFrame::from_frame_unchecked(
+        FrameFixture::new(FixtureSize {
+            width: 4,
+            height: 1,
+        })
+        .stride_padding(1)
+        .build()
+        .expect("frame"),
+    );
+    frame
+        .as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|_, mut row| row.data()[..4].copy_from_slice(&[10, 20, 30, 40]));
+
+    ContrastStretch::new(ContrastStretchConfig { low: 20, high: 40 })
+        .apply(LumaInPlaceArgs { frame: &mut frame })
+        .expect("contrast stretch");
+    let plane = frame.as_frame().planes().pop().expect("stretched plane");
+    assert_eq!(&plane.data()[0..4], &[0, 0, 128, 255]);
+    assert_eq!(&plane.data()[4..5], &[0xA5]);
+
+    frame
+        .as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|_, mut row| row.data()[..4].copy_from_slice(&[10, 20, 30, 40]));
+    let range = MinMaxNormalize::new()
+        .apply(LumaInPlaceArgs { frame: &mut frame })
+        .expect("normalize");
+    assert_eq!(range, (10, 40));
+    let plane = frame.as_frame().planes().pop().expect("normalized plane");
+    assert_eq!(&plane.data()[0..4], &[0, 85, 170, 255]);
+
+    let mut table = [0u8; 256];
+    for (index, value) in table.iter_mut().enumerate() {
+        *value = 255 - index as u8;
+    }
+    ApplyLut::new(table)
+        .apply(LutArgs { frame: &mut frame })
+        .expect("lut");
+    let plane = frame.as_frame().planes().pop().expect("lut plane");
+    assert_eq!(&plane.data()[0..4], &[255, 170, 85, 0]);
+}
+
+#[test]
+fn filter_boundary_contracts_are_queryable_from_public_api() {
+    assert_eq!(
+        GuidedFilterDecision::current(),
+        GuidedFilterDecision::BelongsInFilter
+    );
+    assert_eq!(
+        NonLocalMeansBoundary::current(),
+        [
+            NonLocalMeansBoundary::DenoisePrimitiveBelongsInFilter,
+            NonLocalMeansBoundary::PatchSearchAccelerationDeferred,
+        ]
+    );
+    assert_eq!(
+        GaborFrequencyBoundary::current(),
+        [
+            GaborFrequencyBoundary::SpatialGaborBelongsInFilter,
+            GaborFrequencyBoundary::FrequencyDomainTransformsBelongOutsideFilter,
+        ]
+    );
+    assert_eq!(
+        CannyStageOwner::for_stage(CannyStage::Gradient),
+        CannyStageOwner::Filter
+    );
+    assert_eq!(
+        CannyStageOwner::for_stage(CannyStage::Hysteresis),
+        CannyStageOwner::Mask
+    );
+    assert_eq!(
+        CannyStageOwner::for_stage(CannyStage::PipelineComposition),
+        CannyStageOwner::DetectorOrFacade
+    );
+    assert_eq!(
+        HistogramEqualizationHandoff::unmasked_luma(),
+        HistogramEqualizationHandoff::UnmaskedLumaEqualizationInFilter
+    );
+    assert_eq!(
+        HistogramEqualizationHandoff::masked_or_color(),
+        HistogramEqualizationHandoff::MaskedHistogramAndColorStatsInColor
+    );
+}
+
+#[test]
+fn filter_format_policy_exposes_supported_and_rejected_sources() {
+    let native = FilterFormatPolicy::for_method(FilterMethod::Blur, eidos_core::FourCc::R8);
+    let packed = FilterFormatPolicy::for_method(FilterMethod::Edge, eidos_core::FourCc::BGR3);
+    let high = FilterFormatPolicy::for_method(FilterMethod::Convolution, eidos_core::FourCc::R16);
+    let bayer = FilterFormatPolicy::for_method(FilterMethod::Pyramid, eidos_core::FourCc::RGGB);
+    let compressed =
+        FilterFormatPolicy::for_method(FilterMethod::Adjustment, eidos_core::FourCc::MJPG);
+
+    assert_eq!(native.support, FilterFormatSupport::NativeLuma8);
+    assert!(native.is_supported());
+    assert_eq!(packed.support, FilterFormatSupport::DerivedLuma8);
+    assert!(packed.is_supported());
+    assert_eq!(high.support, FilterFormatSupport::UnsupportedHighBitDepth);
+    assert_eq!(bayer.support, FilterFormatSupport::UnsupportedBayer);
+    assert_eq!(
+        compressed.support,
+        FilterFormatSupport::UnsupportedCompressed
+    );
+}
+
+#[test]
+fn image_pyramid_builds_owned_luma_levels() {
+    let mut src = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 4,
+    })
+    .build()
+    .expect("src");
+    src.visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            for x in 0..4 {
+                row.data()[x] = (x as u8).saturating_add((y as u8) * 10);
+            }
+        });
+    let output = ImagePyramid::new(ImagePyramidConfig {
+        levels: 3,
+        border: BorderMode::Clamp,
+    })
+    .apply(FrameToOwnedPyramidArgs { src: &src })
+    .expect("pyramid");
+
+    assert_eq!(output.levels.len(), 3);
+    assert_eq!(output.levels[0].as_frame().descriptor().width, 4);
+    assert_eq!(output.levels[1].as_frame().descriptor().width, 2);
+    assert_eq!(output.levels[2].as_frame().descriptor().width, 1);
+    assert_eq!(
+        output.levels[1]
+            .as_frame()
+            .visible_rows(0)
+            .unwrap()
+            .row(0)
+            .unwrap()
+            .data(),
+        &[6, 8]
+    );
+    assert_eq!(
+        output.levels[2]
+            .as_frame()
+            .visible_rows(0)
+            .unwrap()
+            .row(0)
+            .unwrap()
+            .data(),
+        &[17]
+    );
+}
+
+#[test]
+fn unsharp_mask_boosts_local_contrast_in_place() {
+    let mut frame = LumaFrame::from_frame_unchecked(
+        FrameFixture::new(FixtureSize {
+            width: 3,
+            height: 3,
+        })
+        .pattern(FixturePattern::Solid(50))
+        .build()
+        .expect("frame"),
+    );
+    frame
+        .as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            if y == 1 {
+                row.data()[1] = 100;
+            }
+        });
+    let mut unsharp = UnsharpMask::new(UnsharpMaskConfig {
+        radius: 1,
+        amount: 1.0,
+        border: BorderMode::Clamp,
+    });
+
+    unsharp
+        .apply(LumaInPlaceArgs { frame: &mut frame })
+        .expect("unsharp");
+
+    assert!(unsharp.scratch_capacity_pixels() >= 9);
+    let plane = frame.as_frame().planes().pop().expect("unsharp plane");
+    assert_eq!(&plane.data()[4..5], &[137]);
+}
+
+#[test]
+fn high_boost_sharpen_boosts_local_contrast_in_place() {
+    let mut frame = LumaFrame::from_frame_unchecked(
+        FrameFixture::new(FixtureSize {
+            width: 3,
+            height: 3,
+        })
+        .pattern(FixturePattern::Solid(50))
+        .build()
+        .expect("frame"),
+    );
+    frame
+        .as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            if y == 1 {
+                row.data()[1] = 100;
+            }
+        });
+    let mut sharpen = HighBoostSharpen::new(HighBoostConfig {
+        radius: 1,
+        boost: 2.0,
+        border: BorderMode::Clamp,
+    });
+
+    sharpen
+        .apply(LumaInPlaceArgs { frame: &mut frame })
+        .expect("high boost");
+
+    assert!(sharpen.scratch_capacity_pixels() >= 9);
+    let plane = frame.as_frame().planes().pop().expect("high boost plane");
+    assert_eq!(&plane.data()[4..5], &[137]);
+}

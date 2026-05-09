@@ -1,0 +1,29 @@
+use super::*;
+use crate::difference::kernels::threshold_hysteresis_rows;
+impl ThresholdDifference {
+    pub fn new(config: ThresholdDifferenceConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> ThresholdDifferenceConfig {
+        self.config
+    }
+
+    pub fn apply(&mut self, args: FrameDifferenceArgs<'_>) -> EidosResult<()> {
+        if self.config.low > self.config.high {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "threshold-difference low threshold exceeds high threshold",
+            });
+        }
+        validate_same_dimensions(args.prev, args.current)?;
+        validate_same_dimensions(args.prev, args.dst.as_frame())?;
+        validate_motion_dst(args.dst)?;
+        validate_writable(args.dst.as_frame_mut())?;
+        let prev = luma_source(args.prev, self.config.luma_policy)?;
+        let current = luma_source(args.current, self.config.luma_policy)?;
+        let prev_rows = prev.rows()?;
+        let current_rows = current.rows()?;
+        let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
+        threshold_hysteresis_rows(self.config, prev_rows, current_rows, &mut dst_rows)
+    }
+}

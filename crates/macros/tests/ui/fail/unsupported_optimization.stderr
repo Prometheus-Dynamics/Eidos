@@ -1,0 +1,13 @@
+error: unsupported optimization metadata `gpu`
+  --> tests/ui/fail/unsupported_optimization.rs:5:1
+   |
+ 5 | / eidos_operation_metadata!(
+ 6 | |     BadOptimization,
+ 7 | |     name = "bad_optimization",
+ 8 | |     lifecycle = "dst_required",
+...  |
+14 | |     optimizations = ["gpu"],
+15 | | );
+   | |_^
+   |
+   = note: this error originates in the macro `eidos_operation_metadata` (in Nightly builds, run with -Z macro-backtrace for more info)

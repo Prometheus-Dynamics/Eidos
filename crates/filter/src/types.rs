@@ -1,0 +1,409 @@
+use crate::{BorderMode, EdgeFrame, LumaFrame};
+use eidos_core::{CvMetricsState, FourCc, FrameLease};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BlurConfig {
+    pub radius: u32,
+    pub border: BorderMode,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KernelNormalization {
+    None,
+    Sum,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EdgeKernel {
+    Sobel,
+    Laplacian,
+    Scharr,
+    Prewitt,
+    Roberts,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ConvolutionConfig {
+    pub kernel: &'static [i16],
+    pub width: usize,
+    pub height: usize,
+    pub divisor: i32,
+    pub offset: i32,
+    pub border: BorderMode,
+    pub normalization: KernelNormalization,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EdgeConfig {
+    pub kernel: EdgeKernel,
+    pub border: BorderMode,
+}
+
+impl EdgeConfig {
+    pub fn sobel() -> Self {
+        Self {
+            kernel: EdgeKernel::Sobel,
+            border: BorderMode::Clamp,
+        }
+    }
+
+    pub fn laplacian() -> Self {
+        Self {
+            kernel: EdgeKernel::Laplacian,
+            border: BorderMode::Clamp,
+        }
+    }
+
+    pub fn scharr() -> Self {
+        Self {
+            kernel: EdgeKernel::Scharr,
+            border: BorderMode::Clamp,
+        }
+    }
+
+    pub fn prewitt() -> Self {
+        Self {
+            kernel: EdgeKernel::Prewitt,
+            border: BorderMode::Clamp,
+        }
+    }
+
+    pub fn roberts() -> Self {
+        Self {
+            kernel: EdgeKernel::Roberts,
+            border: BorderMode::Clamp,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClaheConfig {
+    pub tile_width: u32,
+    pub tile_height: u32,
+    pub clip_limit: u32,
+}
+
+pub struct FrameToFrameArgs<'a> {
+    pub src: &'a FrameLease,
+    pub dst: &'a mut LumaFrame,
+}
+
+pub struct FrameToOwnedPyramidArgs<'a> {
+    pub src: &'a FrameLease,
+}
+
+pub struct EdgeArgs<'a> {
+    pub src: &'a FrameLease,
+    pub dst: &'a mut EdgeFrame,
+}
+
+pub struct GradientOutputArgs<'a> {
+    pub src: &'a FrameLease,
+    pub magnitude: &'a mut EdgeFrame,
+    pub orientation: Option<&'a mut LumaFrame>,
+}
+
+pub struct LumaInPlaceArgs<'a> {
+    pub frame: &'a mut LumaFrame,
+}
+
+pub struct LutArgs<'a> {
+    pub frame: &'a mut LumaFrame,
+}
+
+pub struct EdgeToEdgeArgs<'a> {
+    pub magnitude: &'a EdgeFrame,
+    pub orientation: &'a LumaFrame,
+    pub dst: &'a mut EdgeFrame,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct F32KernelConfig {
+    pub kernel: Vec<f32>,
+    pub width: usize,
+    pub height: usize,
+    pub anchor_x: usize,
+    pub anchor_y: usize,
+    pub scale: f32,
+    pub offset: f32,
+    pub border: BorderMode,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct F32KernelPlan {
+    pub(crate) config: F32KernelConfig,
+}
+
+pub struct ConvolveLumaF32 {
+    pub(crate) plan: F32KernelPlan,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ContrastStretchConfig {
+    pub low: u8,
+    pub high: u8,
+}
+
+pub struct ContrastStretch {
+    pub(crate) config: ContrastStretchConfig,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MinMaxNormalize;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ApplyLut {
+    pub(crate) table: [u8; 256],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BilateralConfig {
+    pub radius: u32,
+    pub spatial_sigma: f32,
+    pub range_sigma: f32,
+    pub border: BorderMode,
+}
+
+pub struct BilateralFilter {
+    pub(crate) config: BilateralConfig,
+    pub(crate) spatial_weights: Vec<f32>,
+    pub(crate) range_weights: Vec<f32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LocalFilterMode {
+    Min,
+    Max,
+    Median,
+    Mean,
+    Range,
+    Rank { rank: u8 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LocalFilterConfig {
+    pub radius: u32,
+    pub mode: LocalFilterMode,
+    pub border: BorderMode,
+}
+
+pub struct LocalFilter {
+    pub(crate) config: LocalFilterConfig,
+    pub(crate) window: Vec<u8>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SpeckleDenoiseConfig {
+    pub radius: u32,
+    pub threshold: u8,
+    pub border: BorderMode,
+}
+
+pub struct SpeckleDenoise {
+    pub(crate) config: SpeckleDenoiseConfig,
+    pub(crate) window: Vec<u8>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DifferenceOfGaussiansConfig {
+    pub small_radius: u32,
+    pub large_radius: u32,
+    pub border: BorderMode,
+}
+
+pub struct DifferenceOfGaussians {
+    pub(crate) config: DifferenceOfGaussiansConfig,
+    pub(crate) luma: Vec<u8>,
+    pub(crate) small: Vec<u8>,
+    pub(crate) large: Vec<u8>,
+    pub(crate) gaussian_sums: Vec<u32>,
+    pub(crate) small_horizontal_ring: Vec<u32>,
+    pub(crate) large_horizontal_ring: Vec<u32>,
+    pub(crate) small_ring_tags: Vec<usize>,
+    pub(crate) large_ring_tags: Vec<usize>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LaplacianOfGaussianConfig {
+    pub radius: u32,
+    pub border: BorderMode,
+}
+
+pub struct LaplacianOfGaussian {
+    pub(crate) config: LaplacianOfGaussianConfig,
+    pub(crate) blurred: Vec<u8>,
+    pub(crate) gaussian_sums: Vec<u32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NonMaxSuppressionConfig {
+    pub threshold: u8,
+}
+
+pub struct NonMaxSuppression {
+    pub(crate) config: NonMaxSuppressionConfig,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FilterMethod {
+    Blur,
+    Convolution,
+    Edge,
+    Adjustment,
+    Pyramid,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FilterFormatSupport {
+    NativeLuma8,
+    DerivedLuma8,
+    UnsupportedHighBitDepth,
+    UnsupportedBayer,
+    UnsupportedCompressed,
+    UnsupportedFormat,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FilterFormatPolicy {
+    pub method: FilterMethod,
+    pub fourcc: FourCc,
+    pub support: FilterFormatSupport,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GuidedFilterDecision {
+    BelongsInFilter,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NonLocalMeansBoundary {
+    DenoisePrimitiveBelongsInFilter,
+    PatchSearchAccelerationDeferred,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GaborFrequencyBoundary {
+    SpatialGaborBelongsInFilter,
+    FrequencyDomainTransformsBelongOutsideFilter,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CannyStage {
+    Smooth,
+    Gradient,
+    NonMaxSuppression,
+    Hysteresis,
+    PipelineComposition,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CannyStageOwner {
+    Filter,
+    Mask,
+    DetectorOrFacade,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HistogramEqualizationHandoff {
+    UnmaskedLumaEqualizationInFilter,
+    MaskedHistogramAndColorStatsInColor,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ImagePyramidConfig {
+    pub levels: usize,
+    pub border: BorderMode,
+}
+
+pub struct ImagePyramid {
+    pub(crate) config: ImagePyramidConfig,
+}
+
+#[derive(Default)]
+pub struct ImagePyramidOutput {
+    pub levels: Vec<LumaFrame>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct UnsharpMaskConfig {
+    pub radius: u32,
+    pub amount: f32,
+    pub border: BorderMode,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HighBoostConfig {
+    pub radius: u32,
+    pub boost: f32,
+    pub border: BorderMode,
+}
+
+pub struct BoxBlur {
+    pub(crate) config: BlurConfig,
+    pub(crate) vertical_sums: Vec<u32>,
+    pub(crate) horizontal_sums: Vec<u32>,
+    pub(crate) metrics: CvMetricsState,
+}
+
+pub struct GaussianBlur {
+    pub(crate) config: BlurConfig,
+    pub(crate) vertical_sums: Vec<u32>,
+    pub(crate) horizontal_sums: Vec<u32>,
+    pub(crate) kernel: Vec<u32>,
+}
+
+pub struct MedianBlur {
+    pub(crate) config: BlurConfig,
+    pub(crate) window: Vec<u8>,
+}
+
+pub struct ConvolveLuma {
+    pub(crate) config: ConvolutionConfig,
+}
+
+pub struct EdgeLuma {
+    pub(crate) config: EdgeConfig,
+}
+
+pub struct GradientOutput {
+    pub(crate) config: EdgeConfig,
+}
+
+pub struct SobelEdges {
+    pub(crate) edge: EdgeLuma,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GammaConfig {
+    pub gamma: f32,
+}
+
+pub struct GammaCorrection {
+    pub(crate) config: GammaConfig,
+    pub(crate) table: [u8; 256],
+}
+
+pub struct EqualizeHistogram {
+    pub(crate) histogram: [u32; 256],
+    pub(crate) table: [u8; 256],
+}
+
+pub struct UnsharpMask {
+    pub(crate) config: UnsharpMaskConfig,
+    pub(crate) blurred: Vec<u8>,
+    pub(crate) kernel: Vec<u32>,
+    pub(crate) blend_table: Vec<u8>,
+}
+
+pub struct HighBoostSharpen {
+    pub(crate) config: HighBoostConfig,
+    pub(crate) blurred: Vec<u8>,
+    pub(crate) kernel: Vec<u32>,
+    pub(crate) blend_table: Vec<u8>,
+}
+
+pub struct Clahe {
+    pub(crate) config: ClaheConfig,
+    pub(crate) histogram: [u32; 256],
+    pub(crate) table: [u8; 256],
+}

@@ -1,0 +1,34 @@
+[package]
+name = "eidos-benches"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+description = "Benchmark harnesses and shared benchmark helpers for Eidos."
+publish = false
+
+[dependencies]
+eidos-core.workspace = true
+eidos-aruco.workspace = true
+eidos-calibration.workspace = true
+eidos-frame.workspace = true
+eidos-color = { workspace = true, features = ["metrics"] }
+eidos-contour = { workspace = true, features = ["metrics"] }
+eidos-detectors.workspace = true
+eidos-draw.workspace = true
+eidos-filter = { workspace = true, features = ["metrics"] }
+eidos-geometry = { workspace = true, features = ["metrics"] }
+eidos-mask = { workspace = true, features = ["metrics"] }
+eidos-motion = { workspace = true, features = ["metrics"] }
+eidos-sampling.workspace = true
+eidos-scratch.workspace = true
+eidos-temporal.workspace = true
+eidos-test-fixtures.workspace = true
+
+[features]
+default = []
+
+[lints]
+workspace = true

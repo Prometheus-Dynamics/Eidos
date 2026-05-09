@@ -1,0 +1,536 @@
+use super::color_math::{
+    encoded_hsv_to_rgb, encoded_lab_to_rgb8, hsv_to_rgb, rgb_to_encoded_hsv, rgb_to_encoded_lab,
+    rgb_to_hsv, rgb_to_ycbcr, ycbcr_to_rgb,
+};
+use crate::{ColorAdjustConfig, EidosResult, Rgb8};
+use eidos_core::{EidosError, LumaFrame};
+use eidos_frame::{FrameFormatClass, PackedChannels, read_rgb8, rgb8_luma, write_rgb8};
+
+pub(crate) fn adjust_rows(
+    config: ColorAdjustConfig,
+    channels: PackedChannels,
+    width: usize,
+    rows: &mut eidos_core::VisibleRowsMut<'_>,
+) -> EidosResult<()> {
+    if config.saturation == 1.0 && config.hue_degrees == 0.0 {
+        let lut = adjustment_lut(config);
+        return adjust_rows_with_lut(channels, width, rows, &lut);
+    }
+    let bpp = channels.bytes_per_pixel();
+    rows.for_each_row_mut(|_, mut row| {
+        for pixel in row.data().chunks_exact_mut(bpp).take(width) {
+            adjust_pixel(config, channels, pixel);
+        }
+    });
+    Ok(())
+}
+
+fn adjust_rows_with_lut(
+    channels: PackedChannels,
+    width: usize,
+    rows: &mut eidos_core::VisibleRowsMut<'_>,
+    lut: &[u8; 256],
+) -> EidosResult<()> {
+    let bpp = channels.bytes_per_pixel();
+    let offsets = rgba_offsets(channels);
+    rows.for_each_row_mut(|_, mut row| {
+        for pixel in row.data().chunks_exact_mut(bpp).take(width) {
+            pixel[offsets.r] = lut[pixel[offsets.r] as usize];
+            pixel[offsets.g] = lut[pixel[offsets.g] as usize];
+            pixel[offsets.b] = lut[pixel[offsets.b] as usize];
+        }
+    });
+    Ok(())
+}
+
+fn adjustment_lut(config: ColorAdjustConfig) -> [u8; 256] {
+    let mut lut = [0; 256];
+    for (value, adjusted) in lut.iter_mut().enumerate() {
+        *adjusted = adjust_channel(value as u8, config);
+    }
+    lut
+}
+
+fn adjust_pixel(config: ColorAdjustConfig, channels: PackedChannels, pixel: &mut [u8]) {
+    let rgb = read_rgb8(pixel, channels);
+    let mut adjusted = Rgb8 {
+        r: adjust_channel(rgb.r, config),
+        g: adjust_channel(rgb.g, config),
+        b: adjust_channel(rgb.b, config),
+    };
+    if config.saturation != 1.0 || config.hue_degrees != 0.0 {
+        let (mut h, mut s, v) = rgb_to_hsv(adjusted.r, adjusted.g, adjusted.b);
+        h = (h + config.hue_degrees).rem_euclid(360.0);
+        s = (s * config.saturation).clamp(0.0, 1.0);
+        adjusted = hsv_to_rgb(h, s, v);
+    }
+    write_rgb8(pixel, channels, adjusted);
+}
+
+fn adjust_channel(value: u8, config: ColorAdjustConfig) -> u8 {
+    let adjusted = ((value as f32 - 128.0) * config.contrast) + 128.0 + config.brightness;
+    adjusted.round().clamp(0.0, 255.0) as u8
+}
+
+pub(crate) fn validate_luma_dst(dst: &LumaFrame) -> EidosResult<()> {
+    let descriptor = dst.as_frame().descriptor();
+    if matches!(
+        FrameFormatClass::from_fourcc(descriptor.fourcc),
+        FrameFormatClass::Luma8
+    ) {
+        Ok(())
+    } else {
+        Err(EidosError::InvalidRasterRole {
+            role: dst.role(),
+            fourcc: descriptor.fourcc,
+        })
+    }
+}
+
+pub(crate) fn luma_rows(
+    channels: PackedChannels,
+    width: usize,
+    src: eidos_core::VisibleRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+) -> EidosResult<()> {
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let Some(src_row) = src.row(y) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "luma source row is outside frame data",
+            });
+            return;
+        };
+        match channels {
+            PackedChannels::Rgb => {
+                for (src_pixel, dst) in src_row
+                    .data()
+                    .chunks_exact(3)
+                    .zip(dst_row.data().iter_mut())
+                    .take(width)
+                {
+                    *dst = rgb8_luma(Rgb8 {
+                        r: src_pixel[0],
+                        g: src_pixel[1],
+                        b: src_pixel[2],
+                    });
+                }
+            }
+            PackedChannels::Bgr => {
+                for (src_pixel, dst) in src_row
+                    .data()
+                    .chunks_exact(3)
+                    .zip(dst_row.data().iter_mut())
+                    .take(width)
+                {
+                    *dst = rgb8_luma(Rgb8 {
+                        r: src_pixel[2],
+                        g: src_pixel[1],
+                        b: src_pixel[0],
+                    });
+                }
+            }
+            PackedChannels::Rgba => {
+                for (src_pixel, dst) in src_row
+                    .data()
+                    .chunks_exact(4)
+                    .zip(dst_row.data().iter_mut())
+                    .take(width)
+                {
+                    *dst = rgb8_luma(Rgb8 {
+                        r: src_pixel[0],
+                        g: src_pixel[1],
+                        b: src_pixel[2],
+                    });
+                }
+            }
+            PackedChannels::Bgra => {
+                for (src_pixel, dst) in src_row
+                    .data()
+                    .chunks_exact(4)
+                    .zip(dst_row.data().iter_mut())
+                    .take(width)
+                {
+                    *dst = rgb8_luma(Rgb8 {
+                        r: src_pixel[2],
+                        g: src_pixel[1],
+                        b: src_pixel[0],
+                    });
+                }
+            }
+        }
+    });
+    result
+}
+
+pub(crate) fn channel_swap_rows(
+    src_channels: PackedChannels,
+    dst_channels: PackedChannels,
+    width: usize,
+    src: eidos_core::VisibleRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+) -> EidosResult<()> {
+    copy_packed_channel_order_rows(src_channels, dst_channels, width, src, dst)
+}
+
+pub(crate) fn rgb_to_hsv_rows(
+    src_channels: PackedChannels,
+    dst_channels: PackedChannels,
+    width: usize,
+    src: eidos_core::VisibleRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+) -> EidosResult<()> {
+    transform_packed_rgb_rows(
+        src_channels,
+        dst_channels,
+        width,
+        src,
+        dst,
+        rgb_to_encoded_hsv,
+    )
+}
+
+pub(crate) fn hsv_to_rgb_rows(
+    src_channels: PackedChannels,
+    dst_channels: PackedChannels,
+    width: usize,
+    src: eidos_core::VisibleRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+) -> EidosResult<()> {
+    transform_packed_rgb_rows(src_channels, dst_channels, width, src, dst, |rgb| {
+        encoded_hsv_to_rgb(rgb.r, rgb.g, rgb.b)
+    })
+}
+
+pub(crate) fn rgb_to_ycbcr_rows(
+    src_channels: PackedChannels,
+    dst_channels: PackedChannels,
+    width: usize,
+    src: eidos_core::VisibleRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+) -> EidosResult<()> {
+    transform_packed_rgb_rows(src_channels, dst_channels, width, src, dst, rgb_to_ycbcr)
+}
+
+pub(crate) fn ycbcr_to_rgb_rows(
+    src_channels: PackedChannels,
+    dst_channels: PackedChannels,
+    width: usize,
+    src: eidos_core::VisibleRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+) -> EidosResult<()> {
+    transform_packed_rgb_rows(src_channels, dst_channels, width, src, dst, ycbcr_to_rgb)
+}
+
+pub(crate) fn rgb_to_lab_rows(
+    src_channels: PackedChannels,
+    dst_channels: PackedChannels,
+    width: usize,
+    src: eidos_core::VisibleRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+) -> EidosResult<()> {
+    transform_packed_rgb_rows(
+        src_channels,
+        dst_channels,
+        width,
+        src,
+        dst,
+        rgb_to_encoded_lab,
+    )
+}
+
+pub(crate) fn lab_to_rgb_rows(
+    src_channels: PackedChannels,
+    dst_channels: PackedChannels,
+    width: usize,
+    src: eidos_core::VisibleRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+) -> EidosResult<()> {
+    transform_packed_rgb_rows(src_channels, dst_channels, width, src, dst, |rgb| {
+        encoded_lab_to_rgb8(rgb.r, rgb.g, rgb.b)
+    })
+}
+
+fn transform_packed_rgb_rows<F>(
+    src_channels: PackedChannels,
+    dst_channels: PackedChannels,
+    width: usize,
+    src: eidos_core::VisibleRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    mut convert: F,
+) -> EidosResult<()>
+where
+    F: FnMut(Rgb8) -> Rgb8,
+{
+    if src_channels == dst_channels {
+        return transform_packed_rgb_rows_same_layout(src_channels, width, src, dst, convert);
+    }
+    let src_bpp = src_channels.bytes_per_pixel();
+    let dst_bpp = dst_channels.bytes_per_pixel();
+    let src_offsets = rgba_offsets(src_channels);
+    let dst_offsets = rgba_offsets(dst_channels);
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let Some(src_row) = src.row(y) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "packed color conversion source row is outside frame data",
+            });
+            return;
+        };
+        for (src_pixel, dst_pixel) in src_row
+            .data()
+            .chunks_exact(src_bpp)
+            .zip(dst_row.data().chunks_exact_mut(dst_bpp))
+            .take(width)
+        {
+            let converted = convert(Rgb8 {
+                r: src_pixel[src_offsets.r],
+                g: src_pixel[src_offsets.g],
+                b: src_pixel[src_offsets.b],
+            });
+            dst_pixel[dst_offsets.r] = converted.r;
+            dst_pixel[dst_offsets.g] = converted.g;
+            dst_pixel[dst_offsets.b] = converted.b;
+            if let Some(dst_a) = dst_offsets.a {
+                dst_pixel[dst_a] = src_offsets.a.map(|src_a| src_pixel[src_a]).unwrap_or(255);
+            }
+        }
+    });
+    result
+}
+
+fn transform_packed_rgb_rows_same_layout<F>(
+    channels: PackedChannels,
+    width: usize,
+    src: eidos_core::VisibleRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    mut convert: F,
+) -> EidosResult<()>
+where
+    F: FnMut(Rgb8) -> Rgb8,
+{
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let Some(src_row) = src.row(y) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "packed color conversion source row is outside frame data",
+            });
+            return;
+        };
+        match channels {
+            PackedChannels::Rgb => {
+                for (src_pixel, dst_pixel) in src_row
+                    .data()
+                    .chunks_exact(3)
+                    .zip(dst_row.data().chunks_exact_mut(3))
+                    .take(width)
+                {
+                    let converted = convert(Rgb8 {
+                        r: src_pixel[0],
+                        g: src_pixel[1],
+                        b: src_pixel[2],
+                    });
+                    dst_pixel[0] = converted.r;
+                    dst_pixel[1] = converted.g;
+                    dst_pixel[2] = converted.b;
+                }
+            }
+            PackedChannels::Bgr => {
+                for (src_pixel, dst_pixel) in src_row
+                    .data()
+                    .chunks_exact(3)
+                    .zip(dst_row.data().chunks_exact_mut(3))
+                    .take(width)
+                {
+                    let converted = convert(Rgb8 {
+                        r: src_pixel[2],
+                        g: src_pixel[1],
+                        b: src_pixel[0],
+                    });
+                    dst_pixel[2] = converted.r;
+                    dst_pixel[1] = converted.g;
+                    dst_pixel[0] = converted.b;
+                }
+            }
+            PackedChannels::Rgba => {
+                for (src_pixel, dst_pixel) in src_row
+                    .data()
+                    .chunks_exact(4)
+                    .zip(dst_row.data().chunks_exact_mut(4))
+                    .take(width)
+                {
+                    let converted = convert(Rgb8 {
+                        r: src_pixel[0],
+                        g: src_pixel[1],
+                        b: src_pixel[2],
+                    });
+                    dst_pixel[0] = converted.r;
+                    dst_pixel[1] = converted.g;
+                    dst_pixel[2] = converted.b;
+                    dst_pixel[3] = src_pixel[3];
+                }
+            }
+            PackedChannels::Bgra => {
+                for (src_pixel, dst_pixel) in src_row
+                    .data()
+                    .chunks_exact(4)
+                    .zip(dst_row.data().chunks_exact_mut(4))
+                    .take(width)
+                {
+                    let converted = convert(Rgb8 {
+                        r: src_pixel[2],
+                        g: src_pixel[1],
+                        b: src_pixel[0],
+                    });
+                    dst_pixel[2] = converted.r;
+                    dst_pixel[1] = converted.g;
+                    dst_pixel[0] = converted.b;
+                    dst_pixel[3] = src_pixel[3];
+                }
+            }
+        }
+    });
+    result
+}
+
+fn copy_packed_channel_order_rows(
+    src_channels: PackedChannels,
+    dst_channels: PackedChannels,
+    width: usize,
+    src: eidos_core::VisibleRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+) -> EidosResult<()> {
+    if matches!(
+        (src_channels, dst_channels),
+        (PackedChannels::Rgb, PackedChannels::Bgr)
+            | (PackedChannels::Bgr, PackedChannels::Rgb)
+            | (PackedChannels::Rgba, PackedChannels::Bgra)
+            | (PackedChannels::Bgra, PackedChannels::Rgba)
+    ) {
+        return copy_packed_rgb_bgr_swap_rows(src_channels, width, src, dst);
+    }
+    let src_bpp = src_channels.bytes_per_pixel();
+    let dst_bpp = dst_channels.bytes_per_pixel();
+    let src_offsets = rgba_offsets(src_channels);
+    let dst_offsets = rgba_offsets(dst_channels);
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let Some(src_row) = src.row(y) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "packed color conversion source row is outside frame data",
+            });
+            return;
+        };
+        for (src_pixel, dst_pixel) in src_row
+            .data()
+            .chunks_exact(src_bpp)
+            .zip(dst_row.data().chunks_exact_mut(dst_bpp))
+            .take(width)
+        {
+            dst_pixel[dst_offsets.r] = src_pixel[src_offsets.r];
+            dst_pixel[dst_offsets.g] = src_pixel[src_offsets.g];
+            dst_pixel[dst_offsets.b] = src_pixel[src_offsets.b];
+            if let Some(dst_a) = dst_offsets.a {
+                dst_pixel[dst_a] = src_offsets.a.map(|src_a| src_pixel[src_a]).unwrap_or(255);
+            }
+        }
+    });
+    result
+}
+
+fn copy_packed_rgb_bgr_swap_rows(
+    src_channels: PackedChannels,
+    width: usize,
+    src: eidos_core::VisibleRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+) -> EidosResult<()> {
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let Some(src_row) = src.row(y) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "packed color conversion source row is outside frame data",
+            });
+            return;
+        };
+        match src_channels {
+            PackedChannels::Rgb | PackedChannels::Bgr => {
+                for (src_pixel, dst_pixel) in src_row
+                    .data()
+                    .chunks_exact(3)
+                    .zip(dst_row.data().chunks_exact_mut(3))
+                    .take(width)
+                {
+                    dst_pixel[0] = src_pixel[2];
+                    dst_pixel[1] = src_pixel[1];
+                    dst_pixel[2] = src_pixel[0];
+                }
+            }
+            PackedChannels::Rgba | PackedChannels::Bgra => {
+                for (src_pixel, dst_pixel) in src_row
+                    .data()
+                    .chunks_exact(4)
+                    .zip(dst_row.data().chunks_exact_mut(4))
+                    .take(width)
+                {
+                    dst_pixel[0] = src_pixel[2];
+                    dst_pixel[1] = src_pixel[1];
+                    dst_pixel[2] = src_pixel[0];
+                    dst_pixel[3] = src_pixel[3];
+                }
+            }
+        }
+    });
+    result
+}
+
+#[derive(Clone, Copy)]
+struct RgbaOffsets {
+    r: usize,
+    g: usize,
+    b: usize,
+    a: Option<usize>,
+}
+
+fn rgba_offsets(channels: PackedChannels) -> RgbaOffsets {
+    match channels {
+        PackedChannels::Rgb => RgbaOffsets {
+            r: 0,
+            g: 1,
+            b: 2,
+            a: None,
+        },
+        PackedChannels::Bgr => RgbaOffsets {
+            r: 2,
+            g: 1,
+            b: 0,
+            a: None,
+        },
+        PackedChannels::Rgba => RgbaOffsets {
+            r: 0,
+            g: 1,
+            b: 2,
+            a: Some(3),
+        },
+        PackedChannels::Bgra => RgbaOffsets {
+            r: 2,
+            g: 1,
+            b: 0,
+            a: Some(3),
+        },
+    }
+}

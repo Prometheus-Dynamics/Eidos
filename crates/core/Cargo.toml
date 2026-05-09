@@ -1,0 +1,26 @@
+[package]
+name = "eidos-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+description = "Shared core types for the Eidos workspace."
+
+[dependencies]
+serde = { workspace = true, optional = true }
+styx.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[features]
+default = []
+labels = []
+metrics = []
+serde = ["dep:serde"]
+
+[lints]
+workspace = true

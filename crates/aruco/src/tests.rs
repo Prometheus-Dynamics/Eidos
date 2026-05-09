@@ -1,0 +1,326 @@
+use super::*;
+use eidos_core::FrameLease;
+use eidos_test_fixtures::{FixtureSize, FrameFixture};
+
+#[test]
+fn dictionary_reports_real_4x4_50_metadata() {
+    let dict = dictionary(ArucoDictionaryKind::Aruco4x4_50);
+    assert_eq!(dict.marker_size, 4);
+    assert_eq!(dict.marker_count, 50);
+    assert_eq!(dict.max_correction_bits, 1);
+}
+
+#[test]
+fn dictionary_integrity_covers_all_supported_families() {
+    for (kind, marker_size, marker_count, max_correction_bits) in [
+        (ArucoDictionaryKind::Aruco4x4_50, 4, 50, 1),
+        (ArucoDictionaryKind::Aruco4x4_100, 4, 100, 1),
+        (ArucoDictionaryKind::Aruco4x4_250, 4, 250, 1),
+        (ArucoDictionaryKind::Aruco4x4_1000, 4, 1000, 0),
+        (ArucoDictionaryKind::Aruco5x5_50, 5, 50, 3),
+        (ArucoDictionaryKind::Aruco5x5_100, 5, 100, 3),
+        (ArucoDictionaryKind::Aruco5x5_250, 5, 250, 2),
+        (ArucoDictionaryKind::Aruco5x5_1000, 5, 1000, 2),
+        (ArucoDictionaryKind::Aruco6x6_50, 6, 50, 6),
+        (ArucoDictionaryKind::Aruco6x6_100, 6, 100, 5),
+        (ArucoDictionaryKind::Aruco6x6_250, 6, 250, 5),
+        (ArucoDictionaryKind::Aruco6x6_1000, 6, 1000, 4),
+        (ArucoDictionaryKind::Aruco7x7_50, 7, 50, 9),
+        (ArucoDictionaryKind::Aruco7x7_100, 7, 100, 8),
+        (ArucoDictionaryKind::Aruco7x7_250, 7, 250, 8),
+        (ArucoDictionaryKind::Aruco7x7_1000, 7, 1000, 6),
+        (ArucoDictionaryKind::ArucoOriginal, 5, 1024, 0),
+        (ArucoDictionaryKind::ArucoMip36h12, 6, 250, 12),
+        (ArucoDictionaryKind::AprilTag16h5, 4, 30, 0),
+        (ArucoDictionaryKind::AprilTag25h9, 5, 35, 0),
+        (ArucoDictionaryKind::AprilTag36h10, 6, 2320, 0),
+        (ArucoDictionaryKind::AprilTag36h11, 6, 587, 0),
+    ] {
+        let dict = dictionary(kind);
+        assert_eq!(dict.marker_size, marker_size);
+        assert_eq!(dict.marker_count, marker_count);
+        assert_eq!(dict.marker_len(), marker_count);
+        assert_eq!(dict.max_correction_bits, max_correction_bits);
+
+        let decoder = QuadDecoder::new(dict).max_correction_bits(0);
+        for (expected_id, marker) in dict.marker_iter().enumerate() {
+            assert_eq!(marker.id, expected_id as u32);
+            for rotation in 0..4 {
+                let grid = BitGrid::from_marker(dict, marker.id, rotation).expect("grid");
+                assert_eq!(grid.size(), marker_size);
+                let decoded = decoder.decode_bits(&grid).expect("decode");
+                assert_eq!(decoded.id, marker.id);
+                assert_eq!(decoded.hamming_distance, 0);
+            }
+        }
+    }
+}
+
+#[test]
+fn dictionary_validation_lookup_metadata_and_boundaries_are_explicit() {
+    let dict = dictionary(ArucoDictionaryKind::Aruco4x4_50);
+
+    let report = dict.validate();
+    assert!(report.is_valid());
+    assert_eq!(report.declared_marker_count, 50);
+    assert_eq!(report.actual_marker_count, 50);
+    assert_eq!(report.duplicate_ids, Vec::<u32>::new());
+    assert_eq!(report.collisions, Vec::<DictionaryCollision>::new());
+
+    let lookup = dict.compact_lookup_table();
+    assert_eq!(lookup.marker_size, 4);
+    assert_eq!(lookup.byte_count, 2);
+    assert_eq!(lookup.entries.len(), 50 * 4);
+    assert_eq!(lookup.entries[0].id, 0);
+    assert_eq!(lookup.entries[0].rotation, 0);
+
+    assert_eq!(
+        dict.marker_metadata(3),
+        Some(MarkerMetadata {
+            id: 3,
+            marker_size: 4,
+            payload_bits: 16,
+            border_bits: 1,
+        })
+    );
+    assert_eq!(
+        dict.correction_policy(),
+        CorrectionPolicy {
+            max_correction_bits: 1,
+            inclusive: true,
+        }
+    );
+    assert_eq!(detector_boundary(), ArucoDetectorBoundary::PrimitiveOnly);
+}
+
+#[test]
+fn bit_grid_round_trips_marker_bytes() {
+    let dict = dictionary(ArucoDictionaryKind::Aruco4x4_50);
+    let grid = BitGrid::from_marker(dict, 0, 0).expect("grid");
+    assert_eq!(grid.size(), 4);
+    assert_eq!(grid.packed_bytes(), [181, 50, 0, 0, 0, 0, 0]);
+}
+
+#[test]
+fn decoder_accepts_all_marker_rotations() {
+    let dict = dictionary(ArucoDictionaryKind::Aruco4x4_50);
+    let decoder = QuadDecoder::new(dict);
+    for rotation in 0..4 {
+        let grid = BitGrid::from_marker(dict, 7, rotation).expect("grid");
+        let decoded = decoder.decode_bits(&grid).expect("decode");
+        assert_eq!(decoded.id, 7);
+        assert_eq!(decoded.rotation, rotation);
+        assert_eq!(decoded.hamming_distance, 0);
+    }
+}
+
+#[test]
+fn decoder_supports_allocation_free_packed_byte_decode() {
+    let dict = dictionary(ArucoDictionaryKind::Aruco4x4_50);
+    let grid = BitGrid::from_marker(dict, 9, 1).expect("grid");
+    let bytes = grid.packed_bytes();
+
+    let decoded = decode_packed_bytes(dict, 0, bytes).expect("decode");
+
+    assert_eq!(
+        decoded,
+        DecodedMarker {
+            id: 9,
+            rotation: 1,
+            hamming_distance: 0,
+        }
+    );
+    assert_eq!(
+        QuadDecoder::new(dict).decode_packed_bytes(bytes),
+        Ok(decoded)
+    );
+}
+
+#[test]
+fn aruco_handoff_contract_types_are_crate_local() {
+    let quad = unit_quad_4x4();
+    let candidate = CandidateQuad {
+        quad: quad.clone(),
+        source_index: Some(2),
+    };
+    let grid = SampledGrid {
+        candidate_index: 0,
+        grid_size: 4,
+    };
+    let decoded = DecodedMarkerHandoff {
+        candidate_index: 0,
+        id: 17,
+        rotation: 2,
+        hamming_distance: 1,
+    };
+    let rejected = RejectedCandidate {
+        candidate_index: 1,
+        reason: "decode rejected",
+    };
+
+    assert_eq!(candidate.quad, quad);
+    assert_eq!(candidate.source_index, Some(2));
+    assert_eq!(grid.grid_size, 4);
+    assert_eq!(decoded.hamming_distance, 1);
+    assert_eq!(rejected.reason, "decode rejected");
+}
+
+#[test]
+fn decoder_corrects_one_bit_when_allowed() {
+    let dict = dictionary(ArucoDictionaryKind::Aruco4x4_50);
+    let mut grid = BitGrid::from_marker(dict, 3, 0).expect("grid");
+    grid.bits[0] = !grid.bits[0];
+
+    let decoded = QuadDecoder::new(dict).decode_bits(&grid).expect("decode");
+
+    assert_eq!(decoded.id, 3);
+    assert_eq!(decoded.hamming_distance, 1);
+}
+
+#[test]
+fn decoder_rejects_when_correction_limit_is_too_low() {
+    let dict = dictionary(ArucoDictionaryKind::Aruco4x4_50);
+    let mut grid = BitGrid::from_marker(dict, 3, 0).expect("grid");
+    grid.bits[0] = !grid.bits[0];
+
+    let err = QuadDecoder::new(dict)
+        .max_correction_bits(0)
+        .decode_bits(&grid)
+        .expect_err("decode should reject");
+
+    assert_eq!(
+        err,
+        DecodeReject::TooManyCorrections {
+            best_distance: 1,
+            max: 0,
+        }
+    );
+}
+
+#[test]
+fn bit_grid_sampler_reads_quad_from_luma_frame() {
+    let dict = dictionary(ArucoDictionaryKind::Aruco4x4_50);
+    let grid = BitGrid::from_marker(dict, 11, 0).expect("grid");
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 4,
+    })
+    .stride_padding(3)
+    .build()
+    .expect("frame");
+    write_grid_to_frame(&mut frame, &grid);
+    let quad = unit_quad_4x4();
+
+    let sampled = BitGridSampler::new(BitGridSamplerConfig {
+        marker_size: 4,
+        threshold: 128,
+    })
+    .apply(BitGridSamplerArgs {
+        frame: &frame,
+        quad: &quad,
+    })
+    .expect("sample");
+
+    assert_eq!(sampled.packed_bytes(), grid.packed_bytes());
+}
+
+#[test]
+fn quad_detection_decoder_returns_structured_detection() {
+    let dict = dictionary(ArucoDictionaryKind::Aruco4x4_50);
+    let grid = BitGrid::from_marker(dict, 22, 2).expect("grid");
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 4,
+    })
+    .build()
+    .expect("frame");
+    write_grid_to_frame(&mut frame, &grid);
+    let quad = unit_quad_4x4();
+    let quads = ArucoQuads {
+        items: vec![quad.clone()],
+    };
+
+    let detections = QuadDetectionDecoder::new(dict, dict.max_correction_bits)
+        .apply(DecodeQuadsArgs {
+            frame: &frame,
+            quads: &quads,
+        })
+        .expect("decode")
+        .clone();
+
+    assert_eq!(
+        detections.items,
+        vec![ArucoDetection2d {
+            id: 22,
+            rotation: 2,
+            hamming_distance: 0,
+            quad,
+        }]
+    );
+}
+
+#[test]
+fn tag_pose_estimator_consumes_detections_calibration_and_tag_size() {
+    let detections = ArucoDetections {
+        items: vec![ArucoDetection2d {
+            id: 7,
+            rotation: 0,
+            hamming_distance: 0,
+            quad: ArucoQuad {
+                corners: [
+                    PointI { x: 10, y: 20 },
+                    PointI { x: 60, y: 20 },
+                    PointI { x: 60, y: 70 },
+                    PointI { x: 10, y: 70 },
+                ],
+            },
+        }],
+    };
+    let calibration = CameraCalibration {
+        intrinsics: CameraIntrinsics::new(100.0, 100.0, 10.0, 20.0),
+        distortion: DistortionCoefficients::default(),
+        undistort_iters: 5,
+        lens_model: LensModel::Pinhole,
+    };
+    let mut estimator = TagPoseEstimator::new(1.0);
+
+    let poses = estimator
+        .apply(PoseArgs {
+            detections: &detections,
+            calibration: &calibration,
+        })
+        .expect("poses")
+        .clone();
+
+    assert_eq!(poses.items.len(), 1);
+    assert_eq!(poses.items[0].id, 7);
+    assert!((poses.items[0].translation[0] - 0.5).abs() < 1e-5);
+    assert!((poses.items[0].translation[1] - 0.5).abs() < 1e-5);
+    assert!((poses.items[0].translation[2] - 2.0).abs() < 1e-5);
+
+    let projected =
+        project_tag_corners(poses.items[0], calibration, 1.0).expect("projected corners");
+    assert_eq!(projected, detections.items[0].quad);
+}
+
+fn unit_quad_4x4() -> ArucoQuad {
+    ArucoQuad {
+        corners: [
+            PointI { x: 0, y: 0 },
+            PointI { x: 3, y: 0 },
+            PointI { x: 3, y: 3 },
+            PointI { x: 0, y: 3 },
+        ],
+    }
+}
+
+fn write_grid_to_frame(frame: &mut FrameLease, grid: &BitGrid) {
+    frame
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            for x in 0..grid.size() as usize {
+                row.data()[x] = if grid.bit(x, y) { 255 } else { 0 };
+            }
+        });
+}

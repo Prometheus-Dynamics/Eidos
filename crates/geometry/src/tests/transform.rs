@@ -1,0 +1,617 @@
+use super::*;
+use eidos_core::{
+    CvEventKind, CvInstrumentedOp, CvMetricsLevel, CvPathKind, FourCc, cv_path_declaration,
+};
+use eidos_sampling::BorderMode;
+use eidos_test_fixtures::{FixtureFormat, FixtureSize, FrameFixture};
+
+#[test]
+fn crop_reads_padded_stride_and_clips_partial_rect() {
+    let mut src = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 3,
+    })
+    .stride_padding(2)
+    .build()
+    .expect("src");
+    src.visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            for x in 0..4 {
+                row.data()[x] = (y as u8 * 10) + x as u8;
+            }
+        });
+    let mut dst = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 2,
+    })
+    .build()
+    .expect("dst");
+
+    FrameCropper::new()
+        .apply(CropArgs {
+            src: &src,
+            dst: &mut dst,
+            rect: RectI {
+                x: 2,
+                y: 1,
+                width: 4,
+                height: 3,
+            },
+        })
+        .expect("crop");
+
+    let plane = dst.planes().pop().expect("plane");
+    assert_eq!(&plane.data()[0..2], &[12, 13]);
+    assert_eq!(&plane.data()[2..4], &[22, 23]);
+}
+
+#[test]
+fn resize_nearest_and_linear_write_expected_pixels() {
+    let mut src = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 2,
+    })
+    .build()
+    .expect("src");
+    src.visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            let values = if y == 0 { [0, 100] } else { [150, 250] };
+            row.data()[0..2].copy_from_slice(&values);
+        });
+
+    let mut nearest = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 4,
+    })
+    .build()
+    .expect("nearest dst");
+    NearestResizer::new()
+        .apply(ResizeArgs {
+            src: &src,
+            dst: &mut nearest,
+            interpolation: Interpolation::Nearest,
+        })
+        .expect("nearest resize");
+    let plane = nearest.planes().pop().expect("plane");
+    assert_eq!(&plane.data()[0..4], &[0, 0, 100, 100]);
+
+    let mut linear = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 3,
+    })
+    .build()
+    .expect("linear dst");
+    NearestResizer::new()
+        .apply(ResizeArgs {
+            src: &src,
+            dst: &mut linear,
+            interpolation: Interpolation::Linear,
+        })
+        .expect("linear resize");
+    let plane = linear.planes().pop().expect("plane");
+    assert_eq!(plane.data()[4], 125);
+}
+
+#[test]
+fn resize_metrics_report_native_path_roi_and_supported_paths() {
+    let mut src = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 2,
+    })
+    .build()
+    .expect("src");
+    src.visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            let values = if y == 0 { [0, 100] } else { [150, 250] };
+            row.data()[0..2].copy_from_slice(&values);
+        });
+    let mut dst = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 4,
+    })
+    .build()
+    .expect("dst");
+    let mut op = NearestResizer::new().with_metrics_level(CvMetricsLevel::Summary);
+
+    op.apply_roi(ResizeRoiArgs {
+        src: &src,
+        dst: &mut dst,
+        src_roi: RectI {
+            x: 0,
+            y: 0,
+            width: 2,
+            height: 2,
+        },
+        interpolation: Interpolation::Nearest,
+    })
+    .expect("resize");
+
+    assert_eq!(op.metrics().selected_path, CvPathKind::Native);
+    assert_eq!(op.metrics().input_format, Some(FourCc::R8));
+    assert_eq!(op.metrics().roi_dimensions.expect("roi").width, 2);
+    assert_eq!(op.metrics().counters.input_pixels_read, 4);
+    assert_eq!(op.metrics().counters.output_pixels_written, 16);
+    assert_eq!(op.metrics().events[0].kind, CvEventKind::SelectedNativePath);
+
+    let path = cv_path_declaration(NearestResizer::supported_paths(), FourCc::R8, FourCc::R8)
+        .expect("path");
+    assert_eq!(path.path_kind, CvPathKind::Native);
+    assert_eq!(path.io_shape.input_reads_per_pixel, 1);
+}
+
+#[test]
+fn area_resize_downscales_integer_ratios() {
+    let mut src = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 4,
+    })
+    .build()
+    .expect("src");
+    src.visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            for x in 0..4 {
+                row.data()[x] = (y as u8 * 10) + x as u8;
+            }
+        });
+    let mut dst = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 2,
+    })
+    .build()
+    .expect("dst");
+
+    NearestResizer::new()
+        .apply(ResizeArgs {
+            src: &src,
+            dst: &mut dst,
+            interpolation: Interpolation::Area,
+        })
+        .expect("area resize");
+
+    let plane = dst.planes().pop().expect("plane");
+    assert_eq!(&plane.data()[0..4], &[6, 8, 26, 28]);
+}
+
+#[test]
+fn packed_color_and_roi_resize_paths_use_first_plane_pixels() {
+    let mut src = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 1,
+    })
+    .format(FixtureFormat::Bgr3)
+    .build()
+    .expect("packed src");
+    src.visible_rows_mut(0)
+        .expect("packed rows")
+        .for_each_row_mut(|_, mut row| row.data()[0..6].copy_from_slice(&[0, 1, 2, 3, 4, 5]));
+    let mut packed = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 1,
+    })
+    .format(FixtureFormat::Bgr3)
+    .build()
+    .expect("packed dst");
+
+    NearestResizer::new()
+        .apply(ResizeArgs {
+            src: &src,
+            dst: &mut packed,
+            interpolation: Interpolation::Nearest,
+        })
+        .expect("packed resize");
+    let plane = packed.planes().pop().expect("packed plane");
+    assert_eq!(&plane.data()[0..12], &[0, 1, 2, 0, 1, 2, 3, 4, 5, 3, 4, 5]);
+
+    let mut roi_src = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 1,
+    })
+    .build()
+    .expect("roi src");
+    roi_src
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|_, mut row| row.data()[0..4].copy_from_slice(&[9, 10, 11, 12]));
+    let mut roi_dst = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 1,
+    })
+    .build()
+    .expect("roi dst");
+
+    NearestResizer::new()
+        .apply_roi(ResizeRoiArgs {
+            src: &roi_src,
+            dst: &mut roi_dst,
+            src_roi: RectI {
+                x: 1,
+                y: 0,
+                width: 2,
+                height: 1,
+            },
+            interpolation: Interpolation::Nearest,
+        })
+        .expect("roi resize");
+    let plane = roi_dst.planes().pop().expect("roi plane");
+    assert_eq!(&plane.data()[0..2], &[10, 11]);
+}
+
+#[test]
+fn rotate_non_square_frame_requires_destination_with_swapped_dimensions() {
+    let src = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 3,
+    })
+    .build()
+    .expect("src");
+    let mut wrong = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 3,
+    })
+    .build()
+    .expect("wrong dst");
+
+    let err = match FrameRotator::new().apply(RotateArgs {
+        src: &src,
+        dst: &mut wrong,
+        rotation: Rotation::Rotate90,
+    }) {
+        Ok(_) => panic!("rotation with wrong destination shape should fail"),
+        Err(err) => err,
+    };
+
+    assert!(matches!(err, EidosError::IncompatibleFrames { .. }));
+}
+
+#[test]
+fn flip_writes_to_matching_destination() {
+    let mut src = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 2,
+    })
+    .build()
+    .expect("src");
+    src.visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            let values = if y == 0 { [1, 2, 3] } else { [4, 5, 6] };
+            row.data()[0..3].copy_from_slice(&values);
+        });
+    let mut dst = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 2,
+    })
+    .build()
+    .expect("dst");
+
+    FrameFlipper::new()
+        .apply(FlipArgs {
+            src: &src,
+            dst: &mut dst,
+            axis: FlipAxis::Both,
+        })
+        .expect("flip");
+
+    let plane = dst.planes().pop().expect("plane");
+    assert_eq!(&plane.data()[0..3], &[6, 5, 4]);
+    assert_eq!(&plane.data()[3..6], &[3, 2, 1]);
+}
+
+#[test]
+fn remap_and_undistort_contracts_are_destination_required() {
+    struct CalibrationStub;
+
+    let src = FrameFixture::new(FixtureSize {
+        width: 1,
+        height: 1,
+    })
+    .build()
+    .expect("src");
+    let mut remap_dst = FrameFixture::new(FixtureSize {
+        width: 1,
+        height: 1,
+    })
+    .build()
+    .expect("remap dst");
+    let mut undistort_dst = FrameFixture::new(FixtureSize {
+        width: 1,
+        height: 1,
+    })
+    .build()
+    .expect("undistort dst");
+    let map = [PointF { x: 0.0, y: 0.0 }];
+    let calibration = CalibrationStub;
+
+    let remap = RemapArgs {
+        src: &src,
+        dst: &mut remap_dst,
+        map: &map,
+        interpolation: Interpolation::Linear,
+        border: BorderMode::Clamp,
+    };
+    assert_eq!(remap.map[0], PointF { x: 0.0, y: 0.0 });
+
+    let undistort = UndistortArgs {
+        src: &src,
+        dst: &mut undistort_dst,
+        calibration: &calibration,
+        interpolation: Interpolation::Linear,
+    };
+    assert!(matches!(undistort.interpolation, Interpolation::Linear));
+}
+
+#[test]
+fn remap_grid_builds_from_affine_transform() {
+    let grid =
+        RemapGrid::from_affine(2, 2, AffineTransform::translation(10.0, 20.0)).expect("grid");
+
+    assert_eq!(grid.width, 2);
+    assert_eq!(grid.height, 2);
+    assert_eq!(
+        grid.point(0, 0).expect("point"),
+        PointF { x: 10.0, y: 20.0 }
+    );
+    assert_eq!(
+        grid.point(1, 1).expect("point"),
+        PointF { x: 11.0, y: 21.0 }
+    );
+    assert!(RemapGrid::new(2, 2, vec![PointF::default(); 3]).is_err());
+}
+
+#[test]
+fn geometry_policies_and_fixed_point_maps_are_explicit() {
+    assert_eq!(
+        Interpolation::Cubic.sampling_kernel(),
+        eidos_sampling::InterpolationKernel::Bicubic { a_milli: -500 }
+    );
+    assert_eq!(
+        Interpolation::Lanczos3.sampling_kernel(),
+        eidos_sampling::InterpolationKernel::Lanczos { lobes: 3 }
+    );
+    assert_eq!(
+        GeometryFormatPolicy::for_fourcc(eidos_core::FourCc::BGR3).support,
+        GeometryFormatSupport::PackedColor8
+    );
+    assert_eq!(
+        GeometryFormatPolicy::for_fourcc(eidos_core::FourCc::NV12).support,
+        GeometryFormatSupport::MultiPlaneReadOnly
+    );
+    assert_eq!(
+        GeometryFormatPolicy::for_fourcc(eidos_core::FourCc::R16).support,
+        GeometryFormatSupport::UnsupportedHighBitDepth
+    );
+    assert_eq!(
+        InPlaceTransformPolicy::SameSizeAllowed,
+        InPlaceTransformPolicy::SameSizeAllowed
+    );
+    assert_eq!(
+        MultiPlaneWritePolicy::ReadOnlyUntilPlaneWritersExist,
+        MultiPlaneWritePolicy::ReadOnlyUntilPlaneWritersExist
+    );
+
+    let fixed = FixedPointRemapGrid::new(1, 1, 8, vec![(384, 640)]).expect("fixed");
+    assert_eq!(fixed.point(0, 0).unwrap(), PointF { x: 1.5, y: 2.5 });
+    assert_eq!(
+        fixed.to_remap_grid().unwrap().point(0, 0).unwrap(),
+        PointF { x: 1.5, y: 2.5 }
+    );
+}
+
+#[test]
+fn remap_grid_supports_roi_origin_and_camera_model_generation() {
+    let grid = RemapGrid::from_affine_with_origin(
+        1,
+        1,
+        CoordinateOrigin {
+            src: PointF { x: 10.0, y: 20.0 },
+            dst: PointF { x: 2.0, y: 3.0 },
+        },
+        AffineTransform::translation(10.0, 20.0),
+    )
+    .expect("origin grid");
+    assert_eq!(grid.point(0, 0).unwrap(), PointF { x: 2.0, y: 3.0 });
+
+    struct IdentityCamera;
+    impl CameraMapModel for IdentityCamera {
+        fn map_pixel(&self, dst: PointF) -> Option<PointF> {
+            Some(PointF {
+                x: dst.x + 1.0,
+                y: dst.y + 2.0,
+            })
+        }
+    }
+
+    let camera = RemapGrid::from_camera_model(1, 1, &IdentityCamera).expect("camera map");
+    assert_eq!(camera.point(0, 0).unwrap(), PointF { x: 1.0, y: 2.0 });
+}
+
+#[test]
+fn remapper_uses_coordinate_map_with_linear_interpolation() {
+    let mut src = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 2,
+    })
+    .build()
+    .expect("src");
+    src.visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            let values = if y == 0 { [0, 100] } else { [150, 250] };
+            row.data()[0..2].copy_from_slice(&values);
+        });
+    let mut dst = FrameFixture::new(FixtureSize {
+        width: 1,
+        height: 1,
+    })
+    .build()
+    .expect("dst");
+    let map = [PointF { x: 0.5, y: 0.5 }];
+
+    Remapper::new()
+        .apply(RemapArgs {
+            src: &src,
+            dst: &mut dst,
+            map: &map,
+            interpolation: Interpolation::Linear,
+            border: BorderMode::Clamp,
+        })
+        .expect("remap");
+
+    let plane = dst.planes().pop().expect("plane");
+    assert_eq!(plane.data()[0], 125);
+}
+
+#[test]
+fn warp_affine_translates_destination_to_source_coordinates() {
+    let mut src = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 1,
+    })
+    .build()
+    .expect("src");
+    src.visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|_, mut row| row.data()[0..4].copy_from_slice(&[9, 10, 11, 12]));
+    let mut dst = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 1,
+    })
+    .build()
+    .expect("dst");
+
+    FrameWarper::new()
+        .warp_affine(WarpAffineArgs {
+            src: &src,
+            dst: &mut dst,
+            dst_to_src: AffineTransform::translation(1.0, 0.0),
+            interpolation: Interpolation::Nearest,
+            border: BorderMode::Constant(0),
+        })
+        .expect("warp");
+
+    let plane = dst.planes().pop().expect("plane");
+    assert_eq!(&plane.data()[0..3], &[10, 11, 12]);
+}
+
+#[test]
+fn warp_perspective_supports_constant_border_for_unmappable_points() {
+    let src = FrameFixture::new(FixtureSize {
+        width: 1,
+        height: 1,
+    })
+    .build()
+    .expect("src");
+    let mut dst = FrameFixture::new(FixtureSize {
+        width: 1,
+        height: 1,
+    })
+    .build()
+    .expect("dst");
+
+    FrameWarper::new()
+        .warp_perspective(WarpPerspectiveArgs {
+            src: &src,
+            dst: &mut dst,
+            dst_to_src: PerspectiveTransform::new([
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0],
+            ]),
+            interpolation: Interpolation::Nearest,
+            border: BorderMode::Constant(42),
+        })
+        .expect("warp");
+
+    let plane = dst.planes().pop().expect("plane");
+    assert_eq!(plane.data()[0], 42);
+}
+
+#[test]
+fn affine_and_perspective_warp_cover_packed_color_and_reject_multiplane_writes() {
+    let mut src = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 1,
+    })
+    .format(FixtureFormat::Bgr3)
+    .build()
+    .expect("packed src");
+    src.visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|_, mut row| row.data()[0..6].copy_from_slice(&[1, 2, 3, 4, 5, 6]));
+    let mut affine = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 1,
+    })
+    .format(FixtureFormat::Bgr3)
+    .build()
+    .expect("affine dst");
+    let mut perspective = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 1,
+    })
+    .format(FixtureFormat::Bgr3)
+    .build()
+    .expect("perspective dst");
+
+    FrameWarper::new()
+        .warp_affine(WarpAffineArgs {
+            src: &src,
+            dst: &mut affine,
+            dst_to_src: AffineTransform::IDENTITY,
+            interpolation: Interpolation::Nearest,
+            border: BorderMode::Clamp,
+        })
+        .expect("packed affine");
+    FrameWarper::new()
+        .warp_perspective(WarpPerspectiveArgs {
+            src: &src,
+            dst: &mut perspective,
+            dst_to_src: PerspectiveTransform::IDENTITY,
+            interpolation: Interpolation::Nearest,
+            border: BorderMode::Clamp,
+        })
+        .expect("packed perspective");
+
+    assert_eq!(
+        &affine.planes().pop().expect("affine plane").data()[0..6],
+        &[1, 2, 3, 4, 5, 6]
+    );
+    assert_eq!(
+        &perspective
+            .planes()
+            .pop()
+            .expect("perspective plane")
+            .data()[0..6],
+        &[1, 2, 3, 4, 5, 6]
+    );
+
+    let nv12 = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 2,
+    })
+    .format(FixtureFormat::Nv12)
+    .build()
+    .expect("nv12 src");
+    let mut nv12_dst = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 2,
+    })
+    .format(FixtureFormat::Nv12)
+    .build()
+    .expect("nv12 dst");
+    assert!(
+        FrameWarper::new()
+            .warp_affine(WarpAffineArgs {
+                src: &nv12,
+                dst: &mut nv12_dst,
+                dst_to_src: AffineTransform::IDENTITY,
+                interpolation: Interpolation::Nearest,
+                border: BorderMode::Clamp,
+            })
+            .is_err()
+    );
+}

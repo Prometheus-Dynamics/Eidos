@@ -1,0 +1,24 @@
+[package]
+name = "eidos-mask"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+description = "FrameLease-backed mask algorithms for Eidos."
+
+[dependencies]
+eidos-core.workspace = true
+eidos-frame.workspace = true
+eidos-scratch.workspace = true
+
+[dev-dependencies]
+eidos-test-fixtures.workspace = true
+
+[features]
+default = []
+metrics = ["eidos-core/metrics"]
+
+[lints]
+workspace = true

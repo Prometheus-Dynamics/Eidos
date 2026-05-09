@@ -1,0 +1,25 @@
+[package]
+name = "eidos-color"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+description = "Color operations for Eidos."
+
+[dependencies]
+eidos-core.workspace = true
+eidos-frame.workspace = true
+eidos-mask.workspace = true
+
+[dev-dependencies]
+eidos-contour.workspace = true
+eidos-test-fixtures.workspace = true
+
+[features]
+default = []
+metrics = ["eidos-core/metrics"]
+
+[lints]
+workspace = true

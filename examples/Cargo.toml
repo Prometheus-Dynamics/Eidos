@@ -1,0 +1,134 @@
+[package]
+name = "eidos-examples"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Top-level examples for the Eidos workspace."
+
+[dependencies]
+eidos.workspace = true
+eidos-test-fixtures.workspace = true
+image = { version = "0.25.9", default-features = false, features = ["png", "jpeg"] }
+font8x8 = "0.3.1"
+minifb = { version = "0.28.0", optional = true }
+
+[features]
+default = ["preview-window"]
+preview-window = ["dep:minifb"]
+
+[[bin]]
+name = "eidos_mask_threshold"
+path = "eidos-mask/threshold_mask.rs"
+
+[[bin]]
+name = "eidos_mask_image_threshold"
+path = "eidos-mask/image_threshold.rs"
+
+[[bin]]
+name = "eidos_mask_threshold_lab"
+path = "eidos-mask/threshold_lab.rs"
+required-features = ["preview-window"]
+
+[[bin]]
+name = "eidos_mask_otsu_threshold"
+path = "eidos-mask/otsu_threshold.rs"
+
+[[bin]]
+name = "eidos_mask_adaptive_mean_threshold"
+path = "eidos-mask/adaptive_mean_threshold.rs"
+
+[[bin]]
+name = "eidos_mask_adaptive_gaussian_threshold"
+path = "eidos-mask/adaptive_gaussian_threshold.rs"
+
+[[bin]]
+name = "eidos_mask_hysteresis_threshold"
+path = "eidos-mask/hysteresis_threshold.rs"
+
+[[bin]]
+name = "eidos_mask_invert"
+path = "eidos-mask/invert_mask.rs"
+
+[[bin]]
+name = "eidos_mask_combine_and"
+path = "eidos-mask/mask_combine_and.rs"
+
+[[bin]]
+name = "eidos_mask_combine_or"
+path = "eidos-mask/mask_combine_or.rs"
+
+[[bin]]
+name = "eidos_mask_combine_xor"
+path = "eidos-mask/mask_combine_xor.rs"
+
+[[bin]]
+name = "eidos_mask_combine_subtract"
+path = "eidos-mask/mask_combine_subtract.rs"
+
+[[bin]]
+name = "eidos_mask_combine_replace"
+path = "eidos-mask/mask_combine_replace.rs"
+
+[[bin]]
+name = "eidos_mask_morphology_lab"
+path = "eidos-mask/morphology_lab.rs"
+required-features = ["preview-window"]
+
+[[bin]]
+name = "eidos_mask_connected_components"
+path = "eidos-mask/connected_components.rs"
+
+[[bin]]
+name = "eidos_mask_component_features"
+path = "eidos-mask/component_features.rs"
+
+[[bin]]
+name = "eidos_mask_component_filter"
+path = "eidos-mask/component_filter.rs"
+
+[[bin]]
+name = "eidos_mask_downscale"
+path = "eidos-mask/mask_downscale.rs"
+
+[[bin]]
+name = "eidos_mask_majority_filter"
+path = "eidos-mask/majority_filter.rs"
+
+[[bin]]
+name = "eidos_mask_sparse_pruner"
+path = "eidos-mask/sparse_pruner.rs"
+
+[[bin]]
+name = "eidos_mask_hole_fill"
+path = "eidos-mask/hole_fill.rs"
+
+[[bin]]
+name = "eidos_mask_border_clear"
+path = "eidos-mask/border_clear.rs"
+
+[[bin]]
+name = "eidos_mask_seeded_flood_fill"
+path = "eidos-mask/seeded_flood_fill.rs"
+
+[[bin]]
+name = "eidos_mask_distance_transform"
+path = "eidos-mask/distance_transform.rs"
+
+[[bin]]
+name = "eidos_mask_skeletonize"
+path = "eidos-mask/skeletonize.rs"
+
+[[bin]]
+name = "eidos_mask_gradient_gate"
+path = "eidos-mask/gradient_gate.rs"
+
+[[bin]]
+name = "eidos_detectors_aruco_pose"
+path = "eidos-detectors/aruco_pose.rs"
+
+[lints]
+workspace = true

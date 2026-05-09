@@ -1,0 +1,157 @@
+use super::*;
+
+#[test]
+fn clear_does_not_drop_capacity() {
+    let mut scratch = Scratch::new();
+    scratch.reserve_bytes(128);
+    let capacity = scratch.capacity_bytes();
+
+    scratch.clear();
+
+    assert_eq!(scratch.live_bytes(), 0);
+    assert_eq!(scratch.capacity_bytes(), capacity);
+}
+
+#[test]
+fn buffers_reuse_capacity_when_size_shrinks() {
+    let mut scratch = Scratch::new();
+    scratch.row_buffer(64);
+    let capacity = scratch.capacity_bytes();
+    scratch.row_buffer(8);
+
+    assert_eq!(scratch.row_buffer(8).len(), 8);
+    assert_eq!(scratch.capacity_bytes(), capacity);
+}
+
+#[test]
+fn diagnostics_track_growth_and_named_regions() {
+    let mut scratch = Scratch::new();
+    scratch.named_bytes("labels", 32);
+    scratch.index_buffer(4);
+
+    let diagnostics = scratch.diagnostics();
+    assert_eq!(diagnostics.named_regions, 1);
+    assert!(diagnostics.growth_events >= 1);
+    assert!(diagnostics.peak_capacity_bytes >= diagnostics.capacity_bytes);
+}
+
+#[test]
+fn typed_named_regions_are_reused() {
+    let mut scratch = Scratch::new();
+    scratch.named_u32s("labels", 16);
+    let capacity = scratch.capacity_bytes();
+    scratch.clear();
+    scratch.named_u32s("labels", 4);
+
+    assert_eq!(scratch.capacity_bytes(), capacity);
+    assert_eq!(scratch.diagnostics().named_regions, 1);
+}
+
+#[test]
+fn additional_typed_regions_are_reused_and_cleared() {
+    let mut scratch = Scratch::new();
+    scratch.named_i32s("grad_x", 8).copy_from_slice(&[1; 8]);
+    scratch.named_f32s("weights", 4).copy_from_slice(&[0.5; 4]);
+    let capacity = scratch.capacity_bytes();
+
+    scratch.clear();
+
+    assert_eq!(scratch.capacity_bytes(), capacity);
+    assert_eq!(scratch.named_i32s("grad_x", 2), &[0, 0]);
+    assert_eq!(scratch.named_f32s("weights", 2), &[0.0, 0.0]);
+}
+
+#[test]
+fn row_ring_is_owned_scratch_storage() {
+    let mut owner = OperationScratch::new();
+    let ring = owner
+        .scratch_mut()
+        .row_ring(RowRingSpec { rows: 3, width: 5 });
+
+    assert_eq!(ring.len(), 15);
+}
+
+#[test]
+fn named_method_helpers_share_standard_regions() {
+    let mut scratch = Scratch::new();
+    assert_eq!(scratch.integral_rows_u32(3, 4).len(), 12);
+    assert_eq!(scratch.label_image_u32(5, 2).len(), 10);
+    assert_eq!(scratch.queue_usize(7).len(), 7);
+    assert_eq!(scratch.flood_fill_queue_usize(8).len(), 8);
+    assert_eq!(scratch.union_find_parents_usize(6).len(), 6);
+    assert_eq!(scratch.union_find_ranks_u8(6).len(), 6);
+    assert_eq!(scratch.graph_edges_usize(6).len(), 6);
+    assert_eq!(scratch.graph_search_frontier_usize(5).len(), 5);
+    assert_eq!(
+        scratch
+            .sliding_row_cache_u8(RowRingSpec { rows: 2, width: 7 })
+            .len(),
+        14
+    );
+    assert_eq!(
+        scratch
+            .pyramid_u8(PyramidSpec {
+                base_width: 8,
+                base_height: 4,
+                levels: 3,
+            })
+            .len(),
+        42
+    );
+}
+
+#[test]
+fn scratch_request_reports_size_and_overflow_without_allocating() {
+    let scratch = Scratch::new();
+    let request = scratch
+        .request::<u32>("eidos-mask", "labels", 16)
+        .expect("request");
+    assert_eq!(request.owner, "eidos-mask");
+    assert_eq!(request.name, "labels");
+    assert_eq!(request.elements, 16);
+    assert_eq!(request.bytes, 64);
+    assert_eq!(request.alignment_bytes, std::mem::align_of::<u32>());
+
+    let aligned =
+        ScratchRequest::new_aligned::<u8>("eidos-filter", "row", 16, 32).expect("aligned request");
+    assert_eq!(aligned.alignment_bytes, 32);
+
+    let err = scratch
+        .request::<u64>("eidos-mask", "too_large", usize::MAX)
+        .expect_err("overflow");
+    assert!(matches!(err, ScratchRequestError::SizeOverflow { .. }));
+}
+
+#[test]
+fn checked_reservation_reports_capacity_limit_and_allows_growth() {
+    let mut scratch = Scratch::new();
+    let err = scratch
+        .try_reserve_bytes(128, Some(64))
+        .expect_err("capacity limit");
+    assert!(matches!(
+        err,
+        ScratchRequestError::CapacityLimitExceeded { .. }
+    ));
+
+    assert_eq!(
+        scratch
+            .try_reserve_bytes(32, Some(64))
+            .expect("within cap")
+            .len(),
+        32
+    );
+}
+
+#[test]
+fn reset_diagnostics_reports_previous_lifecycle_and_keeps_capacity() {
+    let mut scratch = Scratch::new();
+    scratch.named_bytes("tmp", 32);
+    let before = scratch.diagnostics();
+    assert!(before.growth_events > 0);
+
+    let previous = scratch.reset_diagnostics();
+
+    assert_eq!(previous, before);
+    assert_eq!(scratch.diagnostics().growth_events, 0);
+    assert_eq!(scratch.capacity_bytes(), before.capacity_bytes);
+}

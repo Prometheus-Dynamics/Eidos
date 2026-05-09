@@ -1,0 +1,26 @@
+[package]
+name = "eidos-io"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+description = "Optional debug and test IO helpers for Eidos."
+
+[dependencies]
+eidos-core = { workspace = true, features = ["serde"] }
+eidos-frame.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+smallvec.workspace = true
+
+[dev-dependencies]
+eidos-test-fixtures.workspace = true
+
+[features]
+default = []
+labels = ["eidos-core/labels"]
+
+[lints]
+workspace = true

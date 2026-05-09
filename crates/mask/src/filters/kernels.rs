@@ -1,0 +1,1288 @@
+use super::*;
+
+pub(super) fn downscale_mask_rows(
+    src: eidos_core::VisibleRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    factor: usize,
+) -> EidosResult<()> {
+    let mut result = Ok(());
+    let dst_width = dst.row_bytes();
+    dst.for_each_row_mut(|dy, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        for dx in 0..dst_width {
+            let sx0 = dx * factor;
+            let sy0 = dy * factor;
+            let mut sum = 0u32;
+            let mut count = 0u32;
+            for sy in sy0..(sy0 + factor).min(src.len()) {
+                let Some(src_row) = src.row(sy) else {
+                    result = Err(EidosError::InvalidFrameDescriptor {
+                        reason: "downscale source row is outside mask data",
+                    });
+                    return;
+                };
+                for sx in sx0..(sx0 + factor).min(src.row_bytes()) {
+                    sum += src_row.data()[sx] as u32;
+                    count += 1;
+                }
+            }
+            dst_row.data()[dx] = if count == 0 { 0 } else { (sum / count) as u8 };
+        }
+    });
+    result
+}
+
+pub(super) fn neighborhood_mask(
+    mask: &mut MaskFrame,
+    config: NeighborhoodConfig,
+    majority: bool,
+    integral: &mut Vec<u32>,
+) -> EidosResult<()> {
+    validate_mask_dst(mask)?;
+    validate_writable(mask.as_frame_mut())?;
+    let radius = config.radius as usize;
+    if radius == 0 {
+        return Ok(());
+    }
+    let rows = mask.as_frame().visible_rows(0)?;
+    let width = rows.row_bytes();
+    let height = rows.len();
+    build_integral(rows, width, height, integral)?;
+    let mut dst = vec![0u8; width.saturating_mul(height)];
+    for y in 0..height {
+        for x in 0..width {
+            let x0 = x.saturating_sub(radius);
+            let y0 = y.saturating_sub(radius);
+            let x1 = x.saturating_add(radius).min(width.saturating_sub(1));
+            let y1 = y.saturating_add(radius).min(height.saturating_sub(1));
+            let sum = integral_sum(integral, width + 1, x0, y0, x1 + 1, y1 + 1);
+            let current = rows.row(y).map(|row| row.data()[x]).unwrap_or(0);
+            dst[y * width + x] = if majority {
+                let threshold = if config.threshold == 0 {
+                    (((x1 - x0 + 1) * (y1 - y0 + 1)) / 2 + 1) as u32
+                } else {
+                    config.threshold
+                };
+                if sum >= threshold { 255 } else { 0 }
+            } else if current != 0 && sum <= config.threshold.max(1) {
+                0
+            } else {
+                current
+            };
+        }
+    }
+    let mut rows = mask.as_frame_mut().visible_rows_mut(0)?;
+    rows.for_each_row_mut(|y, mut row| {
+        row.data()[..width].copy_from_slice(&dst[y * width..(y + 1) * width]);
+    });
+    Ok(())
+}
+
+pub(super) fn fill_mask_holes(mask: &mut MaskFrame, scratch: &mut Scratch) -> EidosResult<()> {
+    validate_mask_dst(mask)?;
+    validate_writable(mask.as_frame_mut())?;
+    let rows = mask.as_frame().visible_rows(0)?;
+    let width = rows.row_bytes();
+    let height = rows.len();
+    let visited = scratch.named_bytes("hole-fill-visited", width.saturating_mul(height));
+    visited.fill(0);
+    let mut queue = Vec::new();
+
+    for y in 0..height {
+        enqueue_background(rows, width, visited, &mut queue, 0, y)?;
+        if width > 1 {
+            enqueue_background(rows, width, visited, &mut queue, width - 1, y)?;
+        }
+    }
+    for x in 0..width {
+        enqueue_background(rows, width, visited, &mut queue, x, 0)?;
+        if height > 1 {
+            enqueue_background(rows, width, visited, &mut queue, x, height - 1)?;
+        }
+    }
+
+    let mut head = 0usize;
+    while head < queue.len() {
+        let index = queue[head];
+        head += 1;
+        let x = index % width;
+        let y = index / width;
+        if x > 0 {
+            enqueue_background(rows, width, visited, &mut queue, x - 1, y)?;
+        }
+        if x + 1 < width {
+            enqueue_background(rows, width, visited, &mut queue, x + 1, y)?;
+        }
+        if y > 0 {
+            enqueue_background(rows, width, visited, &mut queue, x, y - 1)?;
+        }
+        if y + 1 < height {
+            enqueue_background(rows, width, visited, &mut queue, x, y + 1)?;
+        }
+    }
+
+    let mut rows_mut = mask.as_frame_mut().visible_rows_mut(0)?;
+    rows_mut.for_each_row_mut(|y, mut row| {
+        for x in 0..width {
+            let index = y * width + x;
+            if row.data()[x] == 0 && visited[index] == 0 {
+                row.data()[x] = 255;
+            }
+        }
+    });
+    Ok(())
+}
+
+pub(super) fn clear_border_components(
+    mask: &mut MaskFrame,
+    scratch: &mut Scratch,
+) -> EidosResult<()> {
+    validate_mask_dst(mask)?;
+    validate_writable(mask.as_frame_mut())?;
+    let _ = scratch.named_bytes("border-clear-rle", 0);
+    let rows = mask.as_frame().visible_rows(0)?;
+    let width = rows.row_bytes();
+    let height = rows.len();
+    let mut runs = Vec::<BorderRun>::new();
+    let mut prev_row = Vec::<BorderRun>::new();
+    let mut current_row = Vec::<BorderRun>::new();
+    let mut parents = vec![0usize];
+    let mut touches_border = vec![false];
+    let mut next_label = 1usize;
+
+    for y in 0..height {
+        let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "border clear row is outside mask data",
+        })?;
+        current_row.clear();
+        let mut x = 0usize;
+        while x < width {
+            while x < width && row.data()[x] == 0 {
+                x += 1;
+            }
+            if x == width {
+                break;
+            }
+            let start_x = x;
+            while x < width && row.data()[x] != 0 {
+                x += 1;
+            }
+            let end_x = x - 1;
+            let label = next_label;
+            next_label = next_label.saturating_add(1);
+            parents.push(label);
+            touches_border.push(y == 0 || y + 1 == height || start_x == 0 || end_x + 1 == width);
+            let run = BorderRun {
+                y,
+                start_x,
+                end_x,
+                label,
+            };
+            for previous in prev_row.iter().copied() {
+                if border_runs_touch(run, previous) {
+                    union_border_labels(&mut parents, run.label, previous.label);
+                }
+            }
+            current_row.push(run);
+            runs.push(run);
+        }
+        std::mem::swap(&mut prev_row, &mut current_row);
+    }
+
+    for label in 1..parents.len() {
+        let root = find_border_label(&mut parents, label);
+        if touches_border[label] {
+            touches_border[root] = true;
+        }
+    }
+
+    let mut rows_mut = mask.as_frame_mut().visible_rows_mut(0)?;
+    let mut run_index = 0usize;
+    rows_mut.for_each_row_mut(|y, mut row| {
+        while run_index < runs.len() && runs[run_index].y < y {
+            run_index += 1;
+        }
+        let mut index = run_index;
+        while index < runs.len() && runs[index].y == y {
+            let run = runs[index];
+            let root = find_border_label(&mut parents, run.label);
+            if touches_border[root] {
+                row.data()[run.start_x..=run.end_x].fill(0);
+            }
+            index += 1;
+        }
+    });
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+struct BorderRun {
+    y: usize,
+    start_x: usize,
+    end_x: usize,
+    label: usize,
+}
+
+fn border_runs_touch(current: BorderRun, previous: BorderRun) -> bool {
+    current.start_x <= previous.end_x && previous.start_x <= current.end_x
+}
+
+fn find_border_label(parents: &mut [usize], label: usize) -> usize {
+    if parents[label] != label {
+        parents[label] = find_border_label(parents, parents[label]);
+    }
+    parents[label]
+}
+
+fn union_border_labels(parents: &mut [usize], left: usize, right: usize) {
+    let left_root = find_border_label(parents, left);
+    let right_root = find_border_label(parents, right);
+    if left_root == right_root {
+        return;
+    }
+    let root = left_root.min(right_root);
+    let child = left_root.max(right_root);
+    parents[child] = root;
+}
+
+pub(super) fn seeded_flood_fill(
+    mask: &mut MaskFrame,
+    seed_x: u32,
+    seed_y: u32,
+    fill: u8,
+    scratch: &mut Scratch,
+) -> EidosResult<u32> {
+    validate_mask_dst(mask)?;
+    validate_writable(mask.as_frame_mut())?;
+    let rows = mask.as_frame().visible_rows(0)?;
+    let width = rows.row_bytes();
+    let height = rows.len();
+    let seed_x = seed_x as usize;
+    let seed_y = seed_y as usize;
+    if seed_x >= width || seed_y >= height {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "flood fill seed is outside mask bounds",
+        });
+    }
+    let seed_row = rows.row(seed_y).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "flood fill seed row is outside mask data",
+    })?;
+    let target_on = seed_row.data()[seed_x] != 0;
+    let fill_value = if fill == 0 { 0 } else { 255 };
+    if target_on == (fill_value != 0) {
+        return Ok(0);
+    }
+
+    let visited = scratch.named_bytes("seeded-flood-fill-visited", width.saturating_mul(height));
+    visited.fill(0);
+    let mut queue = Vec::new();
+    enqueue_matching_mask(rows, width, visited, &mut queue, seed_x, seed_y, target_on)?;
+
+    let mut head = 0usize;
+    while head < queue.len() {
+        let index = queue[head];
+        head += 1;
+        let x = index % width;
+        let y = index / width;
+        if x > 0 {
+            enqueue_matching_mask(rows, width, visited, &mut queue, x - 1, y, target_on)?;
+        }
+        if x + 1 < width {
+            enqueue_matching_mask(rows, width, visited, &mut queue, x + 1, y, target_on)?;
+        }
+        if y > 0 {
+            enqueue_matching_mask(rows, width, visited, &mut queue, x, y - 1, target_on)?;
+        }
+        if y + 1 < height {
+            enqueue_matching_mask(rows, width, visited, &mut queue, x, y + 1, target_on)?;
+        }
+    }
+
+    let mut rows_mut = mask.as_frame_mut().visible_rows_mut(0)?;
+    rows_mut.for_each_row_mut(|y, mut row| {
+        for x in 0..width {
+            let index = y * width + x;
+            if visited[index] != 0 {
+                row.data()[x] = fill_value;
+            }
+        }
+    });
+    Ok(queue.len() as u32)
+}
+
+pub(super) fn seeded_flood_fill_output(
+    src: &MaskFrame,
+    dst: &mut MaskFrame,
+    seed_x: u32,
+    seed_y: u32,
+    mode: FloodFillOutputMode,
+    scratch: &mut Scratch,
+) -> EidosResult<u32> {
+    validate_mask_dst(src)?;
+    validate_mask_dst(dst)?;
+    validate_same_dimensions(src.as_frame(), dst.as_frame())?;
+    validate_no_alias_if_required(src.as_frame(), dst.as_frame())?;
+    validate_writable(dst.as_frame_mut())?;
+    let rows = src.as_frame().visible_rows(0)?;
+    let width = rows.row_bytes();
+    let height = rows.len();
+    let seed_x = seed_x as usize;
+    let seed_y = seed_y as usize;
+    if seed_x >= width || seed_y >= height {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "flood fill seed is outside mask bounds",
+        });
+    }
+    let target_on = rows
+        .row(seed_y)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "flood fill seed row is outside mask data",
+        })?
+        .data()[seed_x]
+        != 0;
+    let visited = scratch.named_bytes(
+        "seeded-flood-fill-output-visited",
+        width.saturating_mul(height),
+    );
+    visited.fill(0);
+    let mut queue = Vec::new();
+    enqueue_matching_mask(rows, width, visited, &mut queue, seed_x, seed_y, target_on)?;
+    flood_mask_region(rows, width, height, visited, &mut queue, target_on)?;
+    write_flood_output_from_mask(rows, dst, width, visited, mode)?;
+    Ok(queue.len() as u32)
+}
+
+pub(super) fn tolerance_luma_flood_fill(
+    src: &eidos_core::FrameLease,
+    dst: &mut MaskFrame,
+    seed_x: u32,
+    seed_y: u32,
+    config: LumaFloodFillConfig,
+    scratch: &mut Scratch,
+) -> EidosResult<u32> {
+    let source = luma_source(src, LumaPolicy::PreferNative)?;
+    validate_same_dimensions(src, dst.as_frame())?;
+    validate_mask_dst(dst)?;
+    validate_no_alias_if_required(src, dst.as_frame())?;
+    validate_writable(dst.as_frame_mut())?;
+    let rows = source.rows()?;
+    let width = rows.width();
+    let height = rows.len();
+    let seed_x = seed_x as usize;
+    let seed_y = seed_y as usize;
+    if seed_x >= width || seed_y >= height {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "luma flood fill seed is outside frame bounds",
+        });
+    }
+    let seed_value = rows.row(seed_y)?.value(seed_x)?;
+    let visited = scratch.named_bytes("luma-flood-fill-visited", width.saturating_mul(height));
+    visited.fill(0);
+    let mut queue = Vec::new();
+    enqueue_matching_luma(
+        rows,
+        width,
+        visited,
+        &mut queue,
+        seed_x,
+        seed_y,
+        seed_value,
+        config.tolerance,
+    )?;
+    let mut head = 0usize;
+    while head < queue.len() {
+        let index = queue[head];
+        head += 1;
+        let x = index % width;
+        let y = index / width;
+        if x > 0 {
+            enqueue_matching_luma(
+                rows,
+                width,
+                visited,
+                &mut queue,
+                x - 1,
+                y,
+                seed_value,
+                config.tolerance,
+            )?;
+        }
+        if x + 1 < width {
+            enqueue_matching_luma(
+                rows,
+                width,
+                visited,
+                &mut queue,
+                x + 1,
+                y,
+                seed_value,
+                config.tolerance,
+            )?;
+        }
+        if y > 0 {
+            enqueue_matching_luma(
+                rows,
+                width,
+                visited,
+                &mut queue,
+                x,
+                y - 1,
+                seed_value,
+                config.tolerance,
+            )?;
+        }
+        if y + 1 < height {
+            enqueue_matching_luma(
+                rows,
+                width,
+                visited,
+                &mut queue,
+                x,
+                y + 1,
+                seed_value,
+                config.tolerance,
+            )?;
+        }
+    }
+    write_flood_output_from_luma(rows, dst, width, visited, config.output)?;
+    Ok(queue.len() as u32)
+}
+
+pub(super) fn flood_mask_region(
+    rows: eidos_core::VisibleRows<'_>,
+    width: usize,
+    height: usize,
+    visited: &mut [u8],
+    queue: &mut Vec<usize>,
+    target_on: bool,
+) -> EidosResult<()> {
+    let mut head = 0usize;
+    while head < queue.len() {
+        let index = queue[head];
+        head += 1;
+        let x = index % width;
+        let y = index / width;
+        if x > 0 {
+            enqueue_matching_mask(rows, width, visited, queue, x - 1, y, target_on)?;
+        }
+        if x + 1 < width {
+            enqueue_matching_mask(rows, width, visited, queue, x + 1, y, target_on)?;
+        }
+        if y > 0 {
+            enqueue_matching_mask(rows, width, visited, queue, x, y - 1, target_on)?;
+        }
+        if y + 1 < height {
+            enqueue_matching_mask(rows, width, visited, queue, x, y + 1, target_on)?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn write_flood_output_from_mask(
+    src: eidos_core::VisibleRows<'_>,
+    dst: &mut MaskFrame,
+    width: usize,
+    visited: &[u8],
+    mode: FloodFillOutputMode,
+) -> EidosResult<()> {
+    let mut rows = dst.as_frame_mut().visible_rows_mut(0)?;
+    rows.for_each_row_mut(|y, mut row| {
+        for x in 0..width {
+            let index = y * width + x;
+            row.data()[x] = if visited[index] == 0 {
+                0
+            } else {
+                match mode {
+                    FloodFillOutputMode::Fill { value } => {
+                        if value == 0 {
+                            0
+                        } else {
+                            255
+                        }
+                    }
+                    FloodFillOutputMode::Copy => {
+                        src.row(y).map(|src_row| src_row.data()[x]).unwrap_or(0)
+                    }
+                    FloodFillOutputMode::Mask => 255,
+                }
+            };
+        }
+    });
+    Ok(())
+}
+
+pub(super) fn write_flood_output_from_luma(
+    src: eidos_frame::LumaRows<'_>,
+    dst: &mut MaskFrame,
+    width: usize,
+    visited: &[u8],
+    mode: FloodFillOutputMode,
+) -> EidosResult<()> {
+    let mut rows = dst.as_frame_mut().visible_rows_mut(0)?;
+    let mut result = Ok(());
+    rows.for_each_row_mut(|y, mut row| {
+        if result.is_err() {
+            return;
+        }
+        let src_row = match src.row(y) {
+            Ok(row) => row,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        for x in 0..width {
+            let index = y * width + x;
+            row.data()[x] = if visited[index] == 0 {
+                0
+            } else {
+                match mode {
+                    FloodFillOutputMode::Fill { value } => {
+                        if value == 0 {
+                            0
+                        } else {
+                            255
+                        }
+                    }
+                    FloodFillOutputMode::Copy => src_row.value(x).unwrap_or(0),
+                    FloodFillOutputMode::Mask => 255,
+                }
+            };
+        }
+    });
+    result
+}
+
+pub(super) fn distance_transform_l1(
+    src: &MaskFrame,
+    dst: &mut MaskFrame,
+    scratch: &mut Scratch,
+) -> EidosResult<()> {
+    const INF: u32 = 1_000_000;
+
+    validate_mask_dst(src)?;
+    validate_mask_dst(dst)?;
+    validate_same_dimensions(src.as_frame(), dst.as_frame())?;
+    validate_no_alias_if_required(src.as_frame(), dst.as_frame())?;
+    validate_writable(dst.as_frame_mut())?;
+
+    let rows = src.as_frame().visible_rows(0)?;
+    let width = rows.row_bytes();
+    let height = rows.len();
+    let distances = scratch.named_u32s("distance-transform-l1", width.saturating_mul(height));
+
+    for y in 0..height {
+        let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "distance transform source row is outside mask data",
+        })?;
+        for x in 0..width {
+            distances[y * width + x] = if row.data()[x] == 0 { 0 } else { INF };
+        }
+    }
+
+    for y in 0..height {
+        for x in 0..width {
+            let index = y * width + x;
+            let mut best = distances[index];
+            if x > 0 {
+                best = best.min(distances[index - 1].saturating_add(1));
+            }
+            if y > 0 {
+                best = best.min(distances[index - width].saturating_add(1));
+            }
+            distances[index] = best;
+        }
+    }
+
+    for y in (0..height).rev() {
+        for x in (0..width).rev() {
+            let index = y * width + x;
+            let mut best = distances[index];
+            if x + 1 < width {
+                best = best.min(distances[index + 1].saturating_add(1));
+            }
+            if y + 1 < height {
+                best = best.min(distances[index + width].saturating_add(1));
+            }
+            distances[index] = best;
+        }
+    }
+
+    let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
+    dst_rows.for_each_row_mut(|y, mut row| {
+        for x in 0..width {
+            let distance = distances[y * width + x].min(255) as u8;
+            row.data()[x] = distance;
+        }
+    });
+    Ok(())
+}
+
+pub(super) fn distance_transform_chessboard(
+    src: &MaskFrame,
+    dst: &mut MaskFrame,
+    scratch: &mut Scratch,
+) -> EidosResult<()> {
+    const INF: u32 = 1_000_000;
+    validate_mask_dst(src)?;
+    validate_mask_dst(dst)?;
+    validate_same_dimensions(src.as_frame(), dst.as_frame())?;
+    validate_no_alias_if_required(src.as_frame(), dst.as_frame())?;
+    validate_writable(dst.as_frame_mut())?;
+
+    let rows = src.as_frame().visible_rows(0)?;
+    let width = rows.row_bytes();
+    let height = rows.len();
+    let distances = scratch.named_u32s(
+        "distance-transform-chessboard",
+        width.saturating_mul(height),
+    );
+    initialize_distance_buffer(rows, width, height, distances, INF)?;
+
+    for y in 0..height {
+        for x in 0..width {
+            let index = y * width + x;
+            let mut best = distances[index];
+            if x > 0 {
+                best = best.min(distances[index - 1].saturating_add(1));
+            }
+            if y > 0 {
+                best = best.min(distances[index - width].saturating_add(1));
+                if x > 0 {
+                    best = best.min(distances[index - width - 1].saturating_add(1));
+                }
+                if x + 1 < width {
+                    best = best.min(distances[index - width + 1].saturating_add(1));
+                }
+            }
+            distances[index] = best;
+        }
+    }
+
+    for y in (0..height).rev() {
+        for x in (0..width).rev() {
+            let index = y * width + x;
+            let mut best = distances[index];
+            if x + 1 < width {
+                best = best.min(distances[index + 1].saturating_add(1));
+            }
+            if y + 1 < height {
+                best = best.min(distances[index + width].saturating_add(1));
+                if x > 0 {
+                    best = best.min(distances[index + width - 1].saturating_add(1));
+                }
+                if x + 1 < width {
+                    best = best.min(distances[index + width + 1].saturating_add(1));
+                }
+            }
+            distances[index] = best;
+        }
+    }
+    write_distance_buffer(dst, width, distances)
+}
+
+pub(super) fn distance_transform_l2(
+    src: &MaskFrame,
+    dst: &mut MaskFrame,
+    scratch: &mut Scratch,
+) -> EidosResult<()> {
+    const INF: u32 = 1_000_000_000;
+
+    validate_mask_dst(src)?;
+    validate_mask_dst(dst)?;
+    validate_same_dimensions(src.as_frame(), dst.as_frame())?;
+    validate_no_alias_if_required(src.as_frame(), dst.as_frame())?;
+    validate_writable(dst.as_frame_mut())?;
+
+    let rows = src.as_frame().visible_rows(0)?;
+    let width = rows.row_bytes();
+    let height = rows.len();
+    let pixels = width.saturating_mul(height);
+    let mut has_background = false;
+    let mut row_input = vec![INF; width.max(height)];
+    let mut row_output = vec![INF; width.max(height)];
+    let mut envelope = vec![0usize; width.max(height)];
+    let mut intersections = vec![0.0f64; width.max(height).saturating_add(1)];
+    let mut horizontal = vec![INF; pixels];
+
+    for y in 0..height {
+        let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "distance transform source row is outside mask data",
+        })?;
+        for x in 0..width {
+            row_input[x] = if row.data()[x] == 0 {
+                has_background = true;
+                0
+            } else {
+                INF
+            };
+        }
+        squared_distance_transform_1d(
+            &row_input[..width],
+            &mut row_output[..width],
+            &mut envelope[..width],
+            &mut intersections[..width.saturating_add(1)],
+        );
+        horizontal[y * width..(y + 1) * width].copy_from_slice(&row_output[..width]);
+    }
+
+    if !has_background {
+        let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
+        dst_rows.for_each_row_mut(|_, mut row| {
+            row.data()
+                .iter_mut()
+                .take(width)
+                .for_each(|pixel| *pixel = 255);
+        });
+        return Ok(());
+    }
+
+    let distances = scratch.named_u32s("distance-transform-l2", pixels);
+    for x in 0..width {
+        for y in 0..height {
+            row_input[y] = horizontal[y * width + x];
+        }
+        squared_distance_transform_1d(
+            &row_input[..height],
+            &mut row_output[..height],
+            &mut envelope[..height],
+            &mut intersections[..height.saturating_add(1)],
+        );
+        for y in 0..height {
+            distances[y * width + x] = (row_output[y] as f32).sqrt().round().min(255.0) as u32;
+        }
+    }
+    write_distance_buffer(dst, width, distances)
+}
+
+pub(super) fn l2_distance_threshold_seeds(
+    src: &MaskFrame,
+    dst: &mut MaskFrame,
+    min_seed_distance: u8,
+    scratch: &mut Scratch,
+) -> EidosResult<()> {
+    const INF: u32 = 1_000_000_000;
+
+    validate_mask_dst(src)?;
+    validate_mask_dst(dst)?;
+    validate_same_dimensions(src.as_frame(), dst.as_frame())?;
+    validate_no_alias_if_required(src.as_frame(), dst.as_frame())?;
+    validate_writable(dst.as_frame_mut())?;
+
+    let rows = src.as_frame().visible_rows(0)?;
+    let width = rows.row_bytes();
+    let height = rows.len();
+    let pixels = width.saturating_mul(height);
+    let mut has_background = false;
+    let mut row_input = vec![INF; width.max(height)];
+    let mut row_output = vec![INF; width.max(height)];
+    let mut envelope = vec![0usize; width.max(height)];
+    let mut intersections = vec![0.0f64; width.max(height).saturating_add(1)];
+    let mut horizontal = vec![INF; pixels];
+
+    for y in 0..height {
+        let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "distance transform source row is outside mask data",
+        })?;
+        for x in 0..width {
+            row_input[x] = if row.data()[x] == 0 {
+                has_background = true;
+                0
+            } else {
+                INF
+            };
+        }
+        squared_distance_transform_1d(
+            &row_input[..width],
+            &mut row_output[..width],
+            &mut envelope[..width],
+            &mut intersections[..width.saturating_add(1)],
+        );
+        horizontal[y * width..(y + 1) * width].copy_from_slice(&row_output[..width]);
+    }
+
+    if !has_background || min_seed_distance == 0 {
+        let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
+        dst_rows.for_each_row_mut(|_, mut row| {
+            row.data()[..width].fill(255);
+        });
+        return Ok(());
+    }
+
+    let min_distance = min_seed_distance as u32;
+    let squared_cutoff = min_distance
+        .saturating_mul(min_distance)
+        .saturating_sub(min_distance)
+        .saturating_add(1);
+    let seeds = scratch.named_bytes("watershed-l2-seeds", pixels);
+    for x in 0..width {
+        for y in 0..height {
+            row_input[y] = horizontal[y * width + x];
+        }
+        squared_distance_transform_1d(
+            &row_input[..height],
+            &mut row_output[..height],
+            &mut envelope[..height],
+            &mut intersections[..height.saturating_add(1)],
+        );
+        for y in 0..height {
+            seeds[y * width + x] = if row_output[y] >= squared_cutoff {
+                255
+            } else {
+                0
+            };
+        }
+    }
+
+    let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
+    dst_rows.for_each_row_mut(|y, mut row| {
+        row.data()[..width].copy_from_slice(&seeds[y * width..(y + 1) * width]);
+    });
+    Ok(())
+}
+
+fn squared_distance_transform_1d(
+    input: &[u32],
+    output: &mut [u32],
+    envelope: &mut [usize],
+    intersections: &mut [f64],
+) {
+    if input.is_empty() {
+        return;
+    }
+    let mut k = 0usize;
+    envelope[0] = 0;
+    intersections[0] = f64::NEG_INFINITY;
+    intersections[1] = f64::INFINITY;
+
+    for q in 1..input.len() {
+        let mut s = distance_intersection(input, q, envelope[k]);
+        while s <= intersections[k] {
+            if k == 0 {
+                break;
+            }
+            k -= 1;
+            s = distance_intersection(input, q, envelope[k]);
+        }
+        if s <= intersections[k] {
+            envelope[0] = q;
+            intersections[0] = f64::NEG_INFINITY;
+            intersections[1] = f64::INFINITY;
+            k = 0;
+        } else {
+            k += 1;
+            envelope[k] = q;
+            intersections[k] = s;
+            intersections[k + 1] = f64::INFINITY;
+        }
+    }
+
+    k = 0;
+    for (q, dst) in output.iter_mut().enumerate().take(input.len()) {
+        while intersections[k + 1] < q as f64 {
+            k += 1;
+        }
+        let source = envelope[k];
+        let delta = q.abs_diff(source) as u32;
+        *dst = input[source].saturating_add(delta.saturating_mul(delta));
+    }
+}
+
+fn distance_intersection(input: &[u32], q: usize, source: usize) -> f64 {
+    let q = q as f64;
+    let source = source as f64;
+    let q_value = input[q as usize] as f64 + q * q;
+    let source_value = input[source as usize] as f64 + source * source;
+    (q_value - source_value) / (2.0 * q - 2.0 * source)
+}
+
+pub(super) fn initialize_distance_buffer(
+    rows: eidos_core::VisibleRows<'_>,
+    width: usize,
+    height: usize,
+    distances: &mut [u32],
+    foreground_value: u32,
+) -> EidosResult<()> {
+    for y in 0..height {
+        let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "distance transform source row is outside mask data",
+        })?;
+        for x in 0..width {
+            distances[y * width + x] = if row.data()[x] == 0 {
+                0
+            } else {
+                foreground_value
+            };
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn write_distance_buffer(
+    dst: &mut MaskFrame,
+    width: usize,
+    distances: &[u32],
+) -> EidosResult<()> {
+    let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
+    dst_rows.for_each_row_mut(|y, mut row| {
+        for x in 0..width {
+            row.data()[x] = distances[y * width + x].min(255) as u8;
+        }
+    });
+    Ok(())
+}
+
+pub(super) fn remove_small_noise(
+    mask: &mut MaskFrame,
+    config: AreaCleanupConfig,
+) -> EidosResult<()> {
+    let mut components = ConnectedComponents::new();
+    components.apply(ConnectedComponentsArgs { mask })?;
+    let remove: Vec<u32> = components
+        .components
+        .items
+        .iter()
+        .filter(|component| component.area <= config.max_area)
+        .map(|component| component.label)
+        .collect();
+    components.remove_labels(&remove, crate::ComponentFilterArgs { mask })
+}
+
+pub(super) fn remove_small_holes(
+    mask: &mut MaskFrame,
+    config: AreaCleanupConfig,
+    scratch: &mut Scratch,
+) -> EidosResult<()> {
+    let mut background = clone_mask(mask)?;
+    invert_binary_mask(&mut background)?;
+    clear_border_components(&mut background, scratch)?;
+    let mut components = ConnectedComponents::new();
+    let remove: Vec<u32> = components
+        .apply(ConnectedComponentsArgs { mask: &background })?
+        .items
+        .iter()
+        .filter(|component| component.area <= config.max_area)
+        .map(|component| component.label)
+        .collect();
+    components.keep_labels(
+        &remove,
+        crate::ComponentFilterArgs {
+            mask: &mut background,
+        },
+    )?;
+    apply_hole_mask(mask, &background)?;
+    Ok(())
+}
+
+pub(super) fn invert_binary_mask(mask: &mut MaskFrame) -> EidosResult<()> {
+    validate_mask_dst(mask)?;
+    validate_writable(mask.as_frame_mut())?;
+    let width = mask.as_frame().plane_shape(0)?.width;
+    let mut rows = mask.as_frame_mut().visible_rows_mut(0)?;
+    rows.for_each_row_mut(|_, mut row| {
+        for value in &mut row.data()[..width] {
+            *value = if *value == 0 { 255 } else { 0 };
+        }
+    });
+    Ok(())
+}
+
+pub(super) fn apply_hole_mask(mask: &mut MaskFrame, holes: &MaskFrame) -> EidosResult<()> {
+    validate_same_dimensions(mask.as_frame(), holes.as_frame())?;
+    let width = mask.as_frame().plane_shape(0)?.width;
+    let hole_rows = holes.as_frame().visible_rows(0)?;
+    let mut rows = mask.as_frame_mut().visible_rows_mut(0)?;
+    rows.for_each_row_mut(|y, mut row| {
+        if let Some(hole_row) = hole_rows.row(y) {
+            for x in 0..width {
+                if hole_row.data()[x] != 0 {
+                    row.data()[x] = 255;
+                }
+            }
+        }
+    });
+    Ok(())
+}
+
+pub(super) fn enqueue_background(
+    rows: eidos_core::VisibleRows<'_>,
+    width: usize,
+    visited: &mut [u8],
+    queue: &mut Vec<usize>,
+    x: usize,
+    y: usize,
+) -> EidosResult<()> {
+    let index = y * width + x;
+    if visited[index] != 0 {
+        return Ok(());
+    }
+    let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "hole fill row is outside mask data",
+    })?;
+    if row.data()[x] == 0 {
+        visited[index] = 1;
+        queue.push(index);
+    }
+    Ok(())
+}
+
+pub(super) fn enqueue_matching_mask(
+    rows: eidos_core::VisibleRows<'_>,
+    width: usize,
+    visited: &mut [u8],
+    queue: &mut Vec<usize>,
+    x: usize,
+    y: usize,
+    target_on: bool,
+) -> EidosResult<()> {
+    let index = y * width + x;
+    if visited[index] != 0 {
+        return Ok(());
+    }
+    let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "flood fill row is outside mask data",
+    })?;
+    if (row.data()[x] != 0) == target_on {
+        visited[index] = 1;
+        queue.push(index);
+    }
+    Ok(())
+}
+
+pub(super) fn enqueue_matching_luma(
+    rows: eidos_frame::LumaRows<'_>,
+    width: usize,
+    visited: &mut [u8],
+    queue: &mut Vec<usize>,
+    x: usize,
+    y: usize,
+    seed_value: u8,
+    tolerance: u8,
+) -> EidosResult<()> {
+    let index = y * width + x;
+    if visited[index] != 0 {
+        return Ok(());
+    }
+    let row = rows.row(y)?;
+    if row.value(x)?.abs_diff(seed_value) <= tolerance {
+        visited[index] = 1;
+        queue.push(index);
+    }
+    Ok(())
+}
+
+pub(super) fn build_integral(
+    rows: eidos_core::VisibleRows<'_>,
+    width: usize,
+    height: usize,
+    integral: &mut Vec<u32>,
+) -> EidosResult<()> {
+    let iw = width + 1;
+    integral.clear();
+    integral.resize(iw * (height + 1), 0);
+    for y in 0..height {
+        let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "integral source row is outside mask data",
+        })?;
+        let mut row_sum = 0u32;
+        for x in 0..width {
+            row_sum += u32::from(row.data()[x] != 0);
+            integral[(y + 1) * iw + x + 1] = integral[y * iw + x + 1] + row_sum;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn integral_sum(
+    integral: &[u32],
+    stride: usize,
+    x0: usize,
+    y0: usize,
+    x1: usize,
+    y1: usize,
+) -> u32 {
+    integral[y1 * stride + x1] + integral[y0 * stride + x0]
+        - integral[y0 * stride + x1]
+        - integral[y1 * stride + x0]
+}
+
+pub(super) fn clone_mask(src: &MaskFrame) -> EidosResult<MaskFrame> {
+    let mut dst = allocate_mask_like(eidos_frame::AllocateMaskLike {
+        src: src.as_frame(),
+        timestamp: src.as_frame().meta().timestamp,
+        stride_alignment: None,
+        plane_alignment: None,
+    })?;
+    copy_mask(src, &mut dst)?;
+    Ok(dst)
+}
+
+pub(super) fn copy_mask(src: &MaskFrame, dst: &mut MaskFrame) -> EidosResult<()> {
+    validate_same_dimensions(src.as_frame(), dst.as_frame())?;
+    let src_rows = src.as_frame().visible_rows(0)?;
+    let width = src_rows.row_bytes();
+    let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
+    dst_rows.for_each_row_mut(|y, mut row| {
+        if let Some(src_row) = src_rows.row(y) {
+            row.data()[..width].copy_from_slice(&src_row.data()[..width]);
+        }
+    });
+    Ok(())
+}
+
+pub(super) fn zero_mask(mask: &mut MaskFrame) -> EidosResult<()> {
+    let width = mask.as_frame().plane_shape(0)?.width;
+    let mut rows = mask.as_frame_mut().visible_rows_mut(0)?;
+    rows.for_each_row_mut(|_, mut row| row.data()[..width].fill(0));
+    Ok(())
+}
+
+pub(super) fn mask_has_any(mask: &MaskFrame) -> EidosResult<bool> {
+    let width = mask.as_frame().plane_shape(0)?.width;
+    let rows = mask.as_frame().visible_rows(0)?;
+    for y in 0..rows.len() {
+        let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "mask row is outside data",
+        })?;
+        if row.data()[..width].iter().any(|value| *value != 0) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+pub(super) fn skeleton_accumulate(
+    dst: &mut MaskFrame,
+    eroded: &MaskFrame,
+    opened: &MaskFrame,
+) -> EidosResult<()> {
+    let width = dst.as_frame().plane_shape(0)?.width;
+    let eroded_rows = eroded.as_frame().visible_rows(0)?;
+    let opened_rows = opened.as_frame().visible_rows(0)?;
+    let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
+    dst_rows.for_each_row_mut(|y, mut dst_row| {
+        if let (Some(eroded_row), Some(opened_row)) = (eroded_rows.row(y), opened_rows.row(y)) {
+            for x in 0..width {
+                let diff = eroded_row.data()[x].saturating_sub(opened_row.data()[x]);
+                dst_row.data()[x] = dst_row.data()[x].saturating_add(diff);
+            }
+        }
+    });
+    Ok(())
+}
+
+pub(super) fn zhang_suen_thinning(
+    src: &MaskFrame,
+    dst: &mut MaskFrame,
+    current: &mut Vec<u8>,
+    marks: &mut Vec<usize>,
+) -> EidosResult<()> {
+    let rows = src.as_frame().visible_rows(0)?;
+    let width = rows.row_bytes();
+    let height = rows.len();
+    let pixels = width.saturating_mul(height);
+    current.clear();
+    current.resize(pixels, 0);
+    for y in 0..height {
+        let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "Zhang-Suen source row is outside mask data",
+        })?;
+        for x in 0..width {
+            current[y * width + x] = u8::from(row.data()[x] != 0);
+        }
+    }
+
+    if width >= 3 && height >= 3 {
+        loop {
+            let first_changed = zhang_suen_subiteration(current, marks, width, height, false);
+            let second_changed = zhang_suen_subiteration(current, marks, width, height, true);
+            if !first_changed && !second_changed {
+                break;
+            }
+        }
+    }
+
+    let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
+    dst_rows.for_each_row_mut(|y, mut row| {
+        for x in 0..width {
+            row.data()[x] = if current[y * width + x] != 0 { 255 } else { 0 };
+        }
+    });
+    Ok(())
+}
+
+fn zhang_suen_subiteration(
+    current: &mut [u8],
+    marks: &mut Vec<usize>,
+    width: usize,
+    height: usize,
+    second: bool,
+) -> bool {
+    marks.clear();
+    for y in 1..height - 1 {
+        for x in 1..width - 1 {
+            let index = y * width + x;
+            if current[index] == 0 {
+                continue;
+            }
+            let p2 = current[index - width];
+            let p3 = current[index - width + 1];
+            let p4 = current[index + 1];
+            let p5 = current[index + width + 1];
+            let p6 = current[index + width];
+            let p7 = current[index + width - 1];
+            let p8 = current[index - 1];
+            let p9 = current[index - width - 1];
+            let neighbors = p2 + p3 + p4 + p5 + p6 + p7 + p8 + p9;
+            if !(2..=6).contains(&neighbors) {
+                continue;
+            }
+            let transitions = u8::from(p2 == 0 && p3 != 0)
+                + u8::from(p3 == 0 && p4 != 0)
+                + u8::from(p4 == 0 && p5 != 0)
+                + u8::from(p5 == 0 && p6 != 0)
+                + u8::from(p6 == 0 && p7 != 0)
+                + u8::from(p7 == 0 && p8 != 0)
+                + u8::from(p8 == 0 && p9 != 0)
+                + u8::from(p9 == 0 && p2 != 0);
+            if transitions != 1 {
+                continue;
+            }
+            let should_delete = if second {
+                p2 * p4 * p8 == 0 && p2 * p6 * p8 == 0
+            } else {
+                p2 * p4 * p6 == 0 && p4 * p6 * p8 == 0
+            };
+            if should_delete {
+                marks.push(index);
+            }
+        }
+    }
+    let changed = !marks.is_empty();
+    for index in marks.drain(..) {
+        current[index] = 0;
+    }
+    changed
+}
+
+pub(super) fn gate_mask_by_gradient(
+    mask: &mut MaskFrame,
+    gradient: &MaskFrame,
+    min_gradient: u8,
+) -> EidosResult<()> {
+    let width = mask.as_frame().plane_shape(0)?.width;
+    let gradient_rows = gradient.as_frame().visible_rows(0)?;
+    let mut mask_rows = mask.as_frame_mut().visible_rows_mut(0)?;
+    mask_rows.for_each_row_mut(|y, mut row| {
+        if let Some(gradient_row) = gradient_rows.row(y) {
+            for x in 0..width {
+                if row.data()[x] != 0 && gradient_row.data()[x] < min_gradient {
+                    row.data()[x] = 0;
+                }
+            }
+        }
+    });
+    Ok(())
+}
