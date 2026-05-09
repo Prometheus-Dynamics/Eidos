@@ -997,13 +997,36 @@ fn median_filter_u8_rows_3x3(
     width: usize,
     dst: &mut [u8],
 ) {
-    for (x, dst) in dst.iter_mut().enumerate().take(width) {
-        let x0 = x.saturating_sub(1) * stride;
+    if width == 0 {
+        return;
+    }
+    dst[0] = median9([
+        row0[0],
+        row0[0],
+        row0[stride.min(row0.len().saturating_sub(1))],
+        row1[0],
+        row1[0],
+        row1[stride.min(row1.len().saturating_sub(1))],
+        row2[0],
+        row2[0],
+        row2[stride.min(row2.len().saturating_sub(1))],
+    ]);
+    for (x, dst) in dst.iter_mut().enumerate().take(width - 1).skip(1) {
+        let x0 = (x - 1) * stride;
         let x1 = x * stride;
-        let x2 = (x + 1).min(width.saturating_sub(1)) * stride;
+        let x2 = (x + 1) * stride;
         *dst = median9([
             row0[x0], row0[x1], row0[x2], row1[x0], row1[x1], row1[x2], row2[x0], row2[x1],
             row2[x2],
+        ]);
+    }
+    if width > 1 {
+        let x = width - 1;
+        let x0 = (x - 1) * stride;
+        let x1 = x * stride;
+        dst[x] = median9([
+            row0[x0], row0[x1], row0[x1], row1[x0], row1[x1], row1[x1], row2[x0], row2[x1],
+            row2[x1],
         ]);
     }
 }
