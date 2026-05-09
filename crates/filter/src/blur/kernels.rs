@@ -364,7 +364,7 @@ pub(super) fn local_filter_rows(
 ) -> EidosResult<()> {
     if config.radius == 1 && config.border == BorderMode::Clamp {
         window.reserve(9);
-        return local_filter_rows_3x3_clamp(config.mode, src, dst);
+        return local_filter_rows_3x3_clamp(config.mode, src, dst, window);
     }
     let radius = config.radius as i32;
     let width = src.width();
@@ -772,7 +772,7 @@ pub(super) fn median_blur_rows(
 ) -> EidosResult<()> {
     if config.radius == 1 && config.border == BorderMode::Clamp {
         window.reserve(9);
-        return local_filter_rows_3x3_clamp(LocalFilterMode::Median, src, dst);
+        return local_filter_rows_3x3_clamp(LocalFilterMode::Median, src, dst, window);
     }
     let radius = config.radius as i32;
     let width = src.width();
@@ -810,9 +810,10 @@ fn local_filter_rows_3x3_clamp(
     mode: LocalFilterMode,
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
+    scratch: &mut Vec<u8>,
 ) -> EidosResult<()> {
     if mode == LocalFilterMode::Median {
-        return median_filter_rows_3x3_clamp(src, dst);
+        return median_filter_rows_3x3_clamp(src, dst, scratch);
     }
     let width = src.width();
     let height = src.len();
@@ -865,9 +866,13 @@ fn local_filter_rows_3x3_clamp(
 fn median_filter_rows_3x3_clamp(
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
+    scratch: &mut Vec<u8>,
 ) -> EidosResult<()> {
     let width = src.width();
     let height = src.len();
+    if matches!(src.kind(), LumaSourceKind::PackedColor(_)) {
+        return median_filter_packed_rows_3x3_cached(src, dst, scratch);
+    }
     let mut result = Ok(());
     dst.for_each_row_mut(|y, mut dst_row| {
         if result.is_err() {
@@ -919,6 +924,69 @@ fn median_filter_rows_3x3_clamp(
         }
     });
     result
+}
+
+fn median_filter_packed_rows_3x3_cached(
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    scratch: &mut Vec<u8>,
+) -> EidosResult<()> {
+    let width = src.width();
+    let height = src.len();
+    scratch.resize(width.saturating_mul(3), 0);
+    let mut tags = [usize::MAX; 3];
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let y0 = y.saturating_sub(1);
+        let y1 = y;
+        let y2 = (y + 1).min(height.saturating_sub(1));
+        for yy in [y0, y1, y2] {
+            if let Err(err) = ensure_packed_luma_cache_row(src, width, yy, scratch, &mut tags) {
+                result = Err(err);
+                return;
+            }
+        }
+        let row0 = packed_luma_cache_row(scratch, width, y0);
+        let row1 = packed_luma_cache_row(scratch, width, y1);
+        let row2 = packed_luma_cache_row(scratch, width, y2);
+        median_filter_u8_rows_3x3(row0, row1, row2, 1, width, dst_row.data());
+    });
+    result
+}
+
+fn ensure_packed_luma_cache_row(
+    src: LumaRows<'_>,
+    width: usize,
+    y: usize,
+    scratch: &mut [u8],
+    tags: &mut [usize; 3],
+) -> EidosResult<()> {
+    let slot = y % tags.len();
+    if tags[slot] == y {
+        return Ok(());
+    }
+    let row = src.row(y)?;
+    let LumaSourceKind::PackedColor(channels) = row.kind() else {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "packed median luma cache requires packed color rows",
+        });
+    };
+    let bpp = channels.bytes_per_pixel();
+    let offsets = packed_rgb_offsets(channels);
+    let out = &mut scratch[slot * width..(slot + 1) * width];
+    for (dst, pixel) in out.iter_mut().zip(row.data().chunks_exact(bpp)) {
+        *dst = packed_luma_fast(pixel, offsets);
+    }
+    tags[slot] = y;
+    Ok(())
+}
+
+fn packed_luma_cache_row(scratch: &[u8], width: usize, y: usize) -> &[u8] {
+    let slot = y % 3;
+    &scratch[slot * width..(slot + 1) * width]
 }
 
 fn median_filter_u8_rows_3x3(
