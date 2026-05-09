@@ -438,7 +438,7 @@ fn linear_to_srgb(value: f32) -> u8 {
     (srgb * 255.0).round().clamp(0.0, 255.0) as u8
 }
 
-const UNIT_LOOKUP_LEN: usize = 65_536;
+const UNIT_LOOKUP_LEN: usize = 8_192;
 const UNIT_LOOKUP_MAX_INDEX: f32 = (UNIT_LOOKUP_LEN - 1) as f32;
 
 #[inline]
