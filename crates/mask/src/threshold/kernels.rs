@@ -329,6 +329,22 @@ pub(super) fn adaptive_gaussian_threshold_rows(
     let width = src.width();
     let radius = config.radius;
     if radius == 3 {
+        if matches!(src.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12) {
+            return adaptive_gaussian_radius3_strided_threshold_rows::<1>(
+                config,
+                src,
+                dst,
+                radius3_column_sums,
+            );
+        }
+        if matches!(src.kind(), LumaSourceKind::Yuyv) {
+            return adaptive_gaussian_radius3_strided_threshold_rows::<2>(
+                config,
+                src,
+                dst,
+                radius3_column_sums,
+            );
+        }
         if matches!(src.kind(), LumaSourceKind::PackedColor(_)) {
             return adaptive_gaussian_radius3_packed_threshold_rows(
                 config,
@@ -398,6 +414,124 @@ pub(super) fn adaptive_gaussian_threshold_rows(
             } else {
                 *dst = 0;
             }
+        }
+    });
+    result
+}
+
+fn adaptive_gaussian_radius3_strided_threshold_rows<const STRIDE: usize>(
+    config: AdaptiveThresholdConfig,
+    src: eidos_frame::LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    column_sums: &mut Vec<u32>,
+) -> EidosResult<()> {
+    const K0: u32 = 1;
+    const K1: u32 = 6;
+    const K2: u32 = 15;
+    const K3: u32 = 20;
+    const FULL_WEIGHT: u32 = K0 + K1 + K2 + K3 + K2 + K1 + K0;
+
+    let height = src.len();
+    let width = src.width();
+    column_sums.resize(width, 0);
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let vertical_weight = if y >= 3 && y + 3 < height {
+            let rows = match (
+                src.row(y - 3),
+                src.row(y - 2),
+                src.row(y - 1),
+                src.row(y),
+                src.row(y + 1),
+                src.row(y + 2),
+                src.row(y + 3),
+            ) {
+                (Ok(r0), Ok(r1), Ok(r2), Ok(r3), Ok(r4), Ok(r5), Ok(r6)) => [
+                    r0.data(),
+                    r1.data(),
+                    r2.data(),
+                    r3.data(),
+                    r4.data(),
+                    r5.data(),
+                    r6.data(),
+                ],
+                _ => {
+                    result = Err(EidosError::InvalidFrameDescriptor {
+                        reason: "adaptive Gaussian threshold source row is outside frame data",
+                    });
+                    return;
+                }
+            };
+            for x in 0..width {
+                let sx = x * STRIDE;
+                column_sums[x] = u32::from(rows[0][sx]) * K0
+                    + u32::from(rows[1][sx]) * K1
+                    + u32::from(rows[2][sx]) * K2
+                    + u32::from(rows[3][sx]) * K3
+                    + u32::from(rows[4][sx]) * K2
+                    + u32::from(rows[5][sx]) * K1
+                    + u32::from(rows[6][sx]) * K0;
+            }
+            FULL_WEIGHT
+        } else {
+            column_sums.fill(0);
+            let y_min = y.saturating_sub(3);
+            let y_max = y.saturating_add(3).min(height.saturating_sub(1));
+            let mut weight_sum = 0u32;
+            for yy in y_min..=y_max {
+                let Ok(src_row) = src.row(yy) else {
+                    result = Err(EidosError::InvalidFrameDescriptor {
+                        reason: "adaptive Gaussian threshold source row is outside frame data",
+                    });
+                    return;
+                };
+                let src_data = src_row.data();
+                let weight = radius3_weight(yy + 3 - y);
+                weight_sum += weight;
+                for (x, sum) in column_sums.iter_mut().enumerate().take(width) {
+                    *sum += u32::from(src_data[x * STRIDE]) * weight;
+                }
+            }
+            weight_sum
+        };
+
+        let Ok(src_row) = src.row(y) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "adaptive Gaussian threshold source row is outside frame data",
+            });
+            return;
+        };
+        let src_data = src_row.data();
+        let dst_data = dst_row.data();
+        for (x, dst) in dst_data.iter_mut().enumerate().take(width) {
+            let (window_sum, horizontal_weight) = if x >= 3 && x + 3 < width {
+                (
+                    column_sums[x - 3] * K0
+                        + column_sums[x - 2] * K1
+                        + column_sums[x - 1] * K2
+                        + column_sums[x] * K3
+                        + column_sums[x + 1] * K2
+                        + column_sums[x + 2] * K1
+                        + column_sums[x + 3] * K0,
+                    FULL_WEIGHT,
+                )
+            } else {
+                let x_min = x.saturating_sub(3);
+                let x_max = x.saturating_add(3).min(width.saturating_sub(1));
+                let mut sum = 0u32;
+                let mut weight_sum = 0u32;
+                for xx in x_min..=x_max {
+                    let weight = radius3_weight(xx + 3 - x);
+                    weight_sum += weight;
+                    sum += column_sums[xx] * weight;
+                }
+                (sum, weight_sum)
+            };
+            let count = (horizontal_weight * vertical_weight).max(1);
+            *dst = radius3_threshold_value(src_data[x * STRIDE], window_sum, count, config.offset);
         }
     });
     result
