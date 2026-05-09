@@ -207,16 +207,18 @@ fn adaptive_gaussian_threshold_radius_three_uses_binomial_window() {
     .build_mask()
     .expect("mask");
 
-    AdaptiveGaussianThreshold::new(AdaptiveThresholdConfig {
+    let mut threshold = AdaptiveGaussianThreshold::new(AdaptiveThresholdConfig {
         radius: 3,
         offset: 0,
-    })
-    .apply(ThresholdArgs {
-        src: &frame,
-        dst: &mut mask,
-    })
-    .expect("adaptive Gaussian threshold");
+    });
+    threshold
+        .apply(ThresholdArgs {
+            src: &frame,
+            dst: &mut mask,
+        })
+        .expect("adaptive Gaussian threshold");
 
+    assert_eq!(threshold.scratch_diagnostics().named_regions, 0);
     let plane = mask.as_frame().planes().pop().expect("mask plane");
     assert_eq!(plane.data()[3 * 9 + 3], 255);
     assert_eq!(plane.data()[2 * 9 + 3], 0);
