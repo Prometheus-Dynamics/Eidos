@@ -811,6 +811,9 @@ fn local_filter_rows_3x3_clamp(
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
 ) -> EidosResult<()> {
+    if mode == LocalFilterMode::Median {
+        return median_filter_rows_3x3_clamp(src, dst);
+    }
     let width = src.width();
     let height = src.len();
     let mut result = Ok(());
@@ -857,6 +860,112 @@ fn local_filter_rows_3x3_clamp(
         }
     });
     result
+}
+
+fn median_filter_rows_3x3_clamp(
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+) -> EidosResult<()> {
+    let width = src.width();
+    let height = src.len();
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let y0 = y.saturating_sub(1);
+        let y1 = y;
+        let y2 = (y + 1).min(height.saturating_sub(1));
+        let rows = match (src.row(y0), src.row(y1), src.row(y2)) {
+            (Ok(row0), Ok(row1), Ok(row2)) => (row0, row1, row2),
+            _ => {
+                result = Err(EidosError::InvalidFrameDescriptor {
+                    reason: "median filter source row is outside frame data",
+                });
+                return;
+            }
+        };
+        match rows.0.kind() {
+            LumaSourceKind::Native | LumaSourceKind::Nv12 => {
+                median_filter_u8_rows_3x3(
+                    rows.0.data(),
+                    rows.1.data(),
+                    rows.2.data(),
+                    1,
+                    width,
+                    dst_row.data(),
+                );
+            }
+            LumaSourceKind::Yuyv => {
+                median_filter_u8_rows_3x3(
+                    rows.0.data(),
+                    rows.1.data(),
+                    rows.2.data(),
+                    2,
+                    width,
+                    dst_row.data(),
+                );
+            }
+            LumaSourceKind::PackedColor(channels) => {
+                median_filter_packed_rows_3x3(
+                    rows.0.data(),
+                    rows.1.data(),
+                    rows.2.data(),
+                    channels,
+                    width,
+                    dst_row.data(),
+                );
+            }
+        }
+    });
+    result
+}
+
+fn median_filter_u8_rows_3x3(
+    row0: &[u8],
+    row1: &[u8],
+    row2: &[u8],
+    stride: usize,
+    width: usize,
+    dst: &mut [u8],
+) {
+    for (x, dst) in dst.iter_mut().enumerate().take(width) {
+        let x0 = x.saturating_sub(1) * stride;
+        let x1 = x * stride;
+        let x2 = (x + 1).min(width.saturating_sub(1)) * stride;
+        *dst = median9([
+            row0[x0], row0[x1], row0[x2], row1[x0], row1[x1], row1[x2], row2[x0], row2[x1],
+            row2[x2],
+        ]);
+    }
+}
+
+fn median_filter_packed_rows_3x3(
+    row0: &[u8],
+    row1: &[u8],
+    row2: &[u8],
+    channels: eidos_frame::PackedChannels,
+    width: usize,
+    dst: &mut [u8],
+) {
+    let bpp = channels.bytes_per_pixel();
+    let offsets = packed_rgb_offsets(channels);
+    for (x, dst) in dst.iter_mut().enumerate().take(width) {
+        let x0 = x.saturating_sub(1) * bpp;
+        let x1 = x * bpp;
+        let x2 = (x + 1).min(width.saturating_sub(1)) * bpp;
+        *dst = median9([
+            packed_luma_fast(&row0[x0..x0 + bpp], offsets),
+            packed_luma_fast(&row0[x1..x1 + bpp], offsets),
+            packed_luma_fast(&row0[x2..x2 + bpp], offsets),
+            packed_luma_fast(&row1[x0..x0 + bpp], offsets),
+            packed_luma_fast(&row1[x1..x1 + bpp], offsets),
+            packed_luma_fast(&row1[x2..x2 + bpp], offsets),
+            packed_luma_fast(&row2[x0..x0 + bpp], offsets),
+            packed_luma_fast(&row2[x1..x1 + bpp], offsets),
+            packed_luma_fast(&row2[x2..x2 + bpp], offsets),
+        ]);
+    }
 }
 
 fn speckle_rows_3x3_clamp(
