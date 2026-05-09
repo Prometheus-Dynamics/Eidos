@@ -870,7 +870,10 @@ fn median_filter_rows_3x3_clamp(
 ) -> EidosResult<()> {
     let width = src.width();
     let height = src.len();
-    if matches!(src.kind(), LumaSourceKind::PackedColor(_)) {
+    if matches!(
+        src.kind(),
+        LumaSourceKind::PackedColor(_) | LumaSourceKind::Yuyv
+    ) {
         return median_filter_packed_rows_3x3_cached(src, dst, scratch);
     }
     let mut result = Ok(());
@@ -892,25 +895,15 @@ fn median_filter_rows_3x3_clamp(
         };
         match rows.0.kind() {
             LumaSourceKind::Native | LumaSourceKind::Nv12 => {
-                median_filter_u8_rows_3x3(
+                median_filter_contiguous_u8_rows_3x3(
                     rows.0.data(),
                     rows.1.data(),
                     rows.2.data(),
-                    1,
                     width,
                     dst_row.data(),
                 );
             }
-            LumaSourceKind::Yuyv => {
-                median_filter_u8_rows_3x3(
-                    rows.0.data(),
-                    rows.1.data(),
-                    rows.2.data(),
-                    2,
-                    width,
-                    dst_row.data(),
-                );
-            }
+            LumaSourceKind::Yuyv => unreachable!("YUYV median rows use the luma row cache"),
             LumaSourceKind::PackedColor(channels) => {
                 median_filter_packed_rows_3x3(
                     rows.0.data(),
@@ -952,7 +945,7 @@ fn median_filter_packed_rows_3x3_cached(
         let row0 = packed_luma_cache_row(scratch, width, y0);
         let row1 = packed_luma_cache_row(scratch, width, y1);
         let row2 = packed_luma_cache_row(scratch, width, y2);
-        median_filter_u8_rows_3x3(row0, row1, row2, 1, width, dst_row.data());
+        median_filter_contiguous_u8_rows_3x3(row0, row1, row2, width, dst_row.data());
     });
     result
 }
@@ -969,16 +962,25 @@ fn ensure_packed_luma_cache_row(
         return Ok(());
     }
     let row = src.row(y)?;
-    let LumaSourceKind::PackedColor(channels) = row.kind() else {
-        return Err(EidosError::InvalidFrameDescriptor {
-            reason: "packed median luma cache requires packed color rows",
-        });
-    };
-    let bpp = channels.bytes_per_pixel();
-    let offsets = packed_rgb_offsets(channels);
     let out = &mut scratch[slot * width..(slot + 1) * width];
-    for (dst, pixel) in out.iter_mut().zip(row.data().chunks_exact(bpp)) {
-        *dst = packed_luma_fast(pixel, offsets);
+    match row.kind() {
+        LumaSourceKind::Yuyv => {
+            for (dst, pixel) in out.iter_mut().zip(row.data().chunks_exact(2)) {
+                *dst = pixel[0];
+            }
+        }
+        LumaSourceKind::PackedColor(channels) => {
+            let bpp = channels.bytes_per_pixel();
+            let offsets = packed_rgb_offsets(channels);
+            for (dst, pixel) in out.iter_mut().zip(row.data().chunks_exact(bpp)) {
+                *dst = packed_luma_fast(pixel, offsets);
+            }
+        }
+        LumaSourceKind::Native | LumaSourceKind::Nv12 => {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "median luma cache requires YUYV or packed color rows",
+            });
+        }
     }
     tags[slot] = y;
     Ok(())
@@ -989,11 +991,10 @@ fn packed_luma_cache_row(scratch: &[u8], width: usize, y: usize) -> &[u8] {
     &scratch[slot * width..(slot + 1) * width]
 }
 
-fn median_filter_u8_rows_3x3(
+fn median_filter_contiguous_u8_rows_3x3(
     row0: &[u8],
     row1: &[u8],
     row2: &[u8],
-    stride: usize,
     width: usize,
     dst: &mut [u8],
 ) {
@@ -1003,30 +1004,39 @@ fn median_filter_u8_rows_3x3(
     dst[0] = median9([
         row0[0],
         row0[0],
-        row0[stride.min(row0.len().saturating_sub(1))],
+        row0[1.min(row0.len().saturating_sub(1))],
         row1[0],
         row1[0],
-        row1[stride.min(row1.len().saturating_sub(1))],
+        row1[1.min(row1.len().saturating_sub(1))],
         row2[0],
         row2[0],
-        row2[stride.min(row2.len().saturating_sub(1))],
+        row2[1.min(row2.len().saturating_sub(1))],
     ]);
-    for (x, dst) in dst.iter_mut().enumerate().take(width - 1).skip(1) {
-        let x0 = (x - 1) * stride;
-        let x1 = x * stride;
-        let x2 = (x + 1) * stride;
-        *dst = median9([
-            row0[x0], row0[x1], row0[x2], row1[x0], row1[x1], row1[x2], row2[x0], row2[x1],
-            row2[x2],
+    for x in 1..width.saturating_sub(1) {
+        dst[x] = median9([
+            row0[x - 1],
+            row0[x],
+            row0[x + 1],
+            row1[x - 1],
+            row1[x],
+            row1[x + 1],
+            row2[x - 1],
+            row2[x],
+            row2[x + 1],
         ]);
     }
     if width > 1 {
         let x = width - 1;
-        let x0 = (x - 1) * stride;
-        let x1 = x * stride;
         dst[x] = median9([
-            row0[x0], row0[x1], row0[x1], row1[x0], row1[x1], row1[x1], row2[x0], row2[x1],
-            row2[x1],
+            row0[x - 1],
+            row0[x],
+            row0[x],
+            row1[x - 1],
+            row1[x],
+            row1[x],
+            row2[x - 1],
+            row2[x],
+            row2[x],
         ]);
     }
 }
