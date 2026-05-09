@@ -165,30 +165,42 @@ fn dog_1_2_clamp_ring(
             }
         }
 
-        for (x, dst) in dst_row.data().iter_mut().enumerate().take(width) {
-            let mut small = 0u32;
-            for (k, weight) in SMALL_WEIGHTS.iter().enumerate() {
-                let yy = y
-                    .saturating_add_signed(k as isize - 1)
-                    .min(height.saturating_sub(1));
-                let slot = yy % SMALL_WEIGHTS.len();
-                small = small.saturating_add(small_ring[slot * width + x].saturating_mul(*weight));
-            }
-            let small = (small + 8) / 16;
-
-            let mut large = 0u32;
-            for (k, weight) in LARGE_WEIGHTS.iter().enumerate() {
-                let yy = y
-                    .saturating_add_signed(k as isize - 2)
-                    .min(height.saturating_sub(1));
-                let slot = yy % LARGE_WEIGHTS.len();
-                large = large.saturating_add(large_ring[slot * width + x].saturating_mul(*weight));
-            }
-            let large = (large + 128) / 256;
-            *dst = small.abs_diff(large).min(255) as u8;
-        }
+        dog_combine_1_2_clamp_row(y, height, width, small_ring, large_ring, dst_row.data());
     });
     result
+}
+
+fn dog_combine_1_2_clamp_row(
+    y: usize,
+    height: usize,
+    width: usize,
+    small_ring: &[u32],
+    large_ring: &[u32],
+    dst: &mut [u8],
+) {
+    let sy0 = y.saturating_sub(1);
+    let sy1 = y;
+    let sy2 = (y + 1).min(height.saturating_sub(1));
+    let ly0 = y.saturating_sub(2);
+    let ly1 = y.saturating_sub(1);
+    let ly2 = y;
+    let ly3 = (y + 1).min(height.saturating_sub(1));
+    let ly4 = (y + 2).min(height.saturating_sub(1));
+
+    let s0 = &small_ring[(sy0 % 3) * width..(sy0 % 3 + 1) * width];
+    let s1 = &small_ring[(sy1 % 3) * width..(sy1 % 3 + 1) * width];
+    let s2 = &small_ring[(sy2 % 3) * width..(sy2 % 3 + 1) * width];
+    let l0 = &large_ring[(ly0 % 5) * width..(ly0 % 5 + 1) * width];
+    let l1 = &large_ring[(ly1 % 5) * width..(ly1 % 5 + 1) * width];
+    let l2 = &large_ring[(ly2 % 5) * width..(ly2 % 5 + 1) * width];
+    let l3 = &large_ring[(ly3 % 5) * width..(ly3 % 5 + 1) * width];
+    let l4 = &large_ring[(ly4 % 5) * width..(ly4 % 5 + 1) * width];
+
+    for x in 0..width {
+        let small = (s0[x] + 2 * s1[x] + s2[x] + 8) / 16;
+        let large = (l0[x] + 4 * l1[x] + 6 * l2[x] + 4 * l3[x] + l4[x] + 128) / 256;
+        dst[x] = small.abs_diff(large).min(255) as u8;
+    }
 }
 
 fn ensure_horizontal_row(
