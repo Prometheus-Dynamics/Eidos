@@ -184,6 +184,45 @@ fn adaptive_gaussian_threshold_uses_weighted_local_window() {
 }
 
 #[test]
+fn adaptive_gaussian_threshold_radius_three_uses_binomial_window() {
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 9,
+        height: 9,
+    })
+    .pattern(FixturePattern::Solid(10))
+    .build()
+    .expect("frame");
+    frame
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            if y == 3 {
+                row.data()[3] = 100;
+            }
+        });
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 9,
+        height: 9,
+    })
+    .build_mask()
+    .expect("mask");
+
+    AdaptiveGaussianThreshold::new(AdaptiveThresholdConfig {
+        radius: 3,
+        offset: 0,
+    })
+    .apply(ThresholdArgs {
+        src: &frame,
+        dst: &mut mask,
+    })
+    .expect("adaptive Gaussian threshold");
+
+    let plane = mask.as_frame().planes().pop().expect("mask plane");
+    assert_eq!(plane.data()[3 * 9 + 3], 255);
+    assert_eq!(plane.data()[2 * 9 + 3], 0);
+}
+
+#[test]
 fn adaptive_gaussian_threshold_reads_bgr_luma_and_allocates_output() {
     let frame = FrameFixture::new(FixtureSize {
         width: 2,

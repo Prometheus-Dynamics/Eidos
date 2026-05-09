@@ -327,6 +327,16 @@ pub(super) fn adaptive_gaussian_threshold_rows(
     let radius = config.radius;
     let values = scratch.named_bytes("adaptive-gaussian-luma", width.saturating_mul(height));
     materialize_luma(src, width, height, values)?;
+    if radius == 3 {
+        return adaptive_gaussian_radius3_threshold_rows(
+            config,
+            values,
+            width,
+            height,
+            dst,
+            column_sums,
+        );
+    }
     let kernel = gaussian_integer_kernel(radius);
     column_sums.resize(width, 0);
     let result = Ok(());
@@ -370,6 +380,105 @@ pub(super) fn adaptive_gaussian_threshold_rows(
         }
     });
     result
+}
+
+fn adaptive_gaussian_radius3_threshold_rows(
+    config: AdaptiveThresholdConfig,
+    values: &[u8],
+    width: usize,
+    height: usize,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    column_sums: &mut Vec<u64>,
+) -> EidosResult<()> {
+    const K0: u64 = 1;
+    const K1: u64 = 6;
+    const K2: u64 = 15;
+    const K3: u64 = 20;
+    const FULL_WEIGHT: u64 = K0 + K1 + K2 + K3 + K2 + K1 + K0;
+
+    column_sums.resize(width, 0);
+    let result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let vertical_weight = if y >= 3 && y + 3 < height {
+            let y0 = (y - 3) * width;
+            let y1 = (y - 2) * width;
+            let y2 = (y - 1) * width;
+            let y3 = y * width;
+            let y4 = (y + 1) * width;
+            let y5 = (y + 2) * width;
+            let y6 = (y + 3) * width;
+            for x in 0..width {
+                column_sums[x] = u64::from(values[y0 + x]) * K0
+                    + u64::from(values[y1 + x]) * K1
+                    + u64::from(values[y2 + x]) * K2
+                    + u64::from(values[y3 + x]) * K3
+                    + u64::from(values[y4 + x]) * K2
+                    + u64::from(values[y5 + x]) * K1
+                    + u64::from(values[y6 + x]) * K0;
+            }
+            FULL_WEIGHT
+        } else {
+            column_sums.fill(0);
+            let y_min = y.saturating_sub(3);
+            let y_max = y.saturating_add(3).min(height.saturating_sub(1));
+            let mut weight_sum = 0u64;
+            for yy in y_min..=y_max {
+                let weight = radius3_weight(yy + 3 - y);
+                weight_sum = weight_sum.saturating_add(weight);
+                let src_row = &values[yy * width..(yy + 1) * width];
+                for (sum, value) in column_sums.iter_mut().zip(src_row.iter().copied()) {
+                    *sum = sum.saturating_add(u64::from(value).saturating_mul(weight));
+                }
+            }
+            weight_sum
+        };
+
+        let src_row = &values[y * width..(y + 1) * width];
+        let dst_data = dst_row.data();
+        for (x, dst) in dst_data.iter_mut().enumerate().take(width) {
+            let (window_sum, horizontal_weight) = if x >= 3 && x + 3 < width {
+                (
+                    column_sums[x - 3] * K0
+                        + column_sums[x - 2] * K1
+                        + column_sums[x - 1] * K2
+                        + column_sums[x] * K3
+                        + column_sums[x + 1] * K2
+                        + column_sums[x + 2] * K1
+                        + column_sums[x + 3] * K0,
+                    FULL_WEIGHT,
+                )
+            } else {
+                let x_min = x.saturating_sub(3);
+                let x_max = x.saturating_add(3).min(width.saturating_sub(1));
+                let mut sum = 0u64;
+                let mut weight_sum = 0u64;
+                for xx in x_min..=x_max {
+                    let weight = radius3_weight(xx + 3 - x);
+                    weight_sum = weight_sum.saturating_add(weight);
+                    sum = sum.saturating_add(column_sums[xx].saturating_mul(weight));
+                }
+                (sum, weight_sum)
+            };
+            let count = horizontal_weight.saturating_mul(vertical_weight).max(1);
+            let mean = ((window_sum + count / 2) / count) as i16;
+            let value = src_row[x] as i16;
+            *dst = if value >= mean.saturating_sub(config.offset) {
+                255
+            } else {
+                0
+            };
+        }
+    });
+    result
+}
+
+#[inline]
+fn radius3_weight(index: usize) -> u64 {
+    const WEIGHTS: [u64; 7] = [1, 6, 15, 20, 15, 6, 1];
+    WEIGHTS[index]
 }
 
 fn materialize_luma(
