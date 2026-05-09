@@ -159,10 +159,8 @@ impl ContourFinder {
         let mut points = self.point_buffers.pop().unwrap_or_default();
         points.clear();
         let mut contour = Contour { points };
-        let mut head = 0usize;
-        while head < self.queue.len() {
-            let index = self.queue[head] as usize;
-            head += 1;
+        while let Some(index) = self.queue.pop() {
+            let index = index as usize;
             let x = index % width;
             let y = index / width;
 
@@ -228,10 +226,8 @@ impl ContourFinder {
         let mut parent = None;
         let mut parent_label = 0u32;
 
-        let mut head = 0usize;
-        while head < self.queue.len() {
-            let index = self.queue[head] as usize;
-            head += 1;
+        while let Some(index) = self.queue.pop() {
+            let index = index as usize;
             let x = index % width;
             let y = index / width;
             touches_frame_border |= x == 0 || y == 0 || x + 1 == width || y + 1 == height;
