@@ -176,15 +176,10 @@ pub fn rgb_to_encoded_lab(rgb: Rgb8) -> Rgb8 {
     let fx = lab_f[unit_lookup_index(x)];
     let fy = lab_f[unit_lookup_index(y)];
     let fz = lab_f[unit_lookup_index(z)];
-    let lab = LabF32 {
-        l: 116.0 * fy - 16.0,
-        a: 500.0 * (fx - fy),
-        b: 200.0 * (fy - fz),
-    };
     Rgb8 {
-        r: round_unit_to_u8(lab.l / 100.0),
-        g: round_to_u8(lab.a + 128.0),
-        b: round_to_u8(lab.b + 128.0),
+        r: round_unit_to_u8((116.0 * fy - 16.0) / 100.0),
+        g: round_to_u8(500.0 * (fx - fy) + 128.0),
+        b: round_to_u8(200.0 * (fy - fz) + 128.0),
     }
 }
 
