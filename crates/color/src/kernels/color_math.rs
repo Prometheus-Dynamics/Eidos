@@ -205,9 +205,9 @@ pub fn encoded_lab_to_rgb8(l: u8, a: u8, b: u8) -> Rgb8 {
     let a_index = a as usize;
     let b_index = b as usize;
     let tables = encoded_lab_tables();
-    let x = 0.950_47 * tables.x[l_index * 256 + a_index];
+    let x = tables.x[l_index * 256 + a_index];
     let y = tables.y[l_index];
-    let z = 1.088_83 * tables.z[l_index * 256 + b_index];
+    let z = tables.z[l_index * 256 + b_index];
     let r = 3.240_454_2 * x - 1.537_138_5 * y - 0.498_531_4 * z;
     let g = -0.969_266 * x + 1.876_010_8 * y + 0.041_556 * z;
     let b = 0.055_643_4 * x - 0.204_025_9 * y + 1.057_225_2 * z;
@@ -449,10 +449,10 @@ fn encoded_lab_tables() -> &'static EncodedLabTables {
             let fy = (l as f32 * 100.0 / 255.0 + 16.0) / 116.0;
             y[l] = lab_f_inv(fy);
             for a in 0..256 {
-                x[l * 256 + a] = lab_f_inv(fy + (a as f32 - 128.0) / 500.0);
+                x[l * 256 + a] = 0.950_47 * lab_f_inv(fy + (a as f32 - 128.0) / 500.0);
             }
             for b in 0..256 {
-                z[l * 256 + b] = lab_f_inv(fy - (b as f32 - 128.0) / 200.0);
+                z[l * 256 + b] = 1.088_83 * lab_f_inv(fy - (b as f32 - 128.0) / 200.0);
             }
         }
         EncodedLabTables { y, x, z }
