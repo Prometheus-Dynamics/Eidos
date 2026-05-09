@@ -43,6 +43,7 @@ pub struct ContourFinder {
     pub(crate) labels: Vec<u32>,
     pub(crate) queue: Vec<u32>,
     pub(crate) boundary_marks: Vec<bool>,
+    pub(crate) marked_boundary_indices: Vec<u32>,
     pub(crate) label_to_contour: Vec<Option<usize>>,
     pub(crate) point_buffers: Vec<Vec<PointI>>,
     pub(crate) contours: Contours,

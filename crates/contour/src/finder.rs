@@ -18,6 +18,7 @@ impl ContourFinder {
             labels: Vec::new(),
             queue: Vec::new(),
             boundary_marks: Vec::new(),
+            marked_boundary_indices: Vec::new(),
             label_to_contour: Vec::new(),
             point_buffers: Vec::new(),
             contours: Contours::default(),
@@ -134,6 +135,7 @@ impl ContourFinder {
         let scratch_bytes = self.labels.capacity() * size_of::<u32>()
             + self.boundary_marks.capacity().div_ceil(8)
             + self.queue.capacity() * size_of::<u32>()
+            + self.marked_boundary_indices.capacity() * size_of::<u32>()
             + self.label_to_contour.capacity() * size_of::<Option<usize>>();
         self.metrics.select_path(kernel.path_kind);
         self.metrics.record_pixels(pixels as u64, 0);
@@ -217,6 +219,7 @@ impl ContourFinder {
         start_y: usize,
     ) -> EidosResult<Option<(usize, Contour)>> {
         self.queue.clear();
+        self.marked_boundary_indices.clear();
         let start = start_y * width + start_x;
         self.labels[start] = BACKGROUND_VISITED_LABEL;
         self.queue.push(start as u32);
@@ -239,27 +242,25 @@ impl ContourFinder {
         }
 
         if touches_frame_border {
-            self.clear_marked_boundary(width, height);
+            self.clear_marked_boundary();
             return Ok(None);
         }
         let Some(parent) = parent else {
-            self.clear_marked_boundary(width, height);
+            self.clear_marked_boundary();
             return Ok(None);
         };
 
         let mut points = self.point_buffers.pop().unwrap_or_default();
         points.clear();
-        for yy in 0..height {
-            for xx in 0..width {
-                let index = yy * width + xx;
-                if self.boundary_marks[index] {
-                    points.push(PointI {
-                        x: (xx as i32).saturating_add(self.config.roi_offset.x),
-                        y: (yy as i32).saturating_add(self.config.roi_offset.y),
-                    });
-                    self.boundary_marks[index] = false;
-                }
-            }
+        for index in self.marked_boundary_indices.drain(..) {
+            let index = index as usize;
+            let x = index % width;
+            let y = index / width;
+            points.push(PointI {
+                x: (x as i32).saturating_add(self.config.roi_offset.x),
+                y: (y as i32).saturating_add(self.config.roi_offset.y),
+            });
+            self.boundary_marks[index] = false;
         }
         Ok(Some((parent, Contour { points })))
     }
@@ -284,11 +285,9 @@ impl ContourFinder {
         self.queue.push(index as u32);
     }
 
-    fn clear_marked_boundary(&mut self, width: usize, height: usize) {
-        for yy in 0..height {
-            for xx in 0..width {
-                self.boundary_marks[yy * width + xx] = false;
-            }
+    fn clear_marked_boundary(&mut self) {
+        for index in self.marked_boundary_indices.drain(..) {
+            self.boundary_marks[index as usize] = false;
         }
     }
 
@@ -391,7 +390,10 @@ impl ContourFinder {
         if label == 0 || label == BACKGROUND_VISITED_LABEL {
             return;
         }
-        self.boundary_marks[index] = true;
+        if !self.boundary_marks[index] {
+            self.boundary_marks[index] = true;
+            self.marked_boundary_indices.push(index as u32);
+        }
         if parent.is_none() || label < *parent_label {
             *parent_label = label;
             *parent = self
