@@ -480,7 +480,13 @@ const UNIT_LOOKUP_MAX_INDEX: f32 = (UNIT_LOOKUP_LEN - 1) as f32;
 
 #[inline]
 fn unit_lookup_index(value: f32) -> usize {
-    (value.clamp(0.0, 1.0) * UNIT_LOOKUP_MAX_INDEX).round() as usize
+    if value <= 0.0 {
+        0
+    } else if value >= 1.0 {
+        UNIT_LOOKUP_LEN - 1
+    } else {
+        (value.mul_add(UNIT_LOOKUP_MAX_INDEX, 0.5)) as usize
+    }
 }
 
 fn lab_f_unit_table() -> &'static Box<[f32; UNIT_LOOKUP_LEN]> {
