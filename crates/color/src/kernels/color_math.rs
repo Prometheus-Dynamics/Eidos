@@ -177,7 +177,7 @@ pub fn rgb_to_encoded_lab(rgb: Rgb8) -> Rgb8 {
     let fy = lab_f[unit_lookup_index(y)];
     let fz = lab_f[unit_lookup_index(z)];
     Rgb8 {
-        r: round_unit_to_u8((116.0 * fy - 16.0) / 100.0),
+        r: round_to_u8((116.0 * fy - 16.0) * 2.55),
         g: round_to_u8(500.0 * (fx - fy) + 128.0),
         b: round_to_u8(200.0 * (fy - fz) + 128.0),
     }
@@ -492,11 +492,6 @@ fn unit_lookup_index(value: f32) -> usize {
     } else {
         (value.mul_add(UNIT_LOOKUP_MAX_INDEX, 0.5)) as usize
     }
-}
-
-#[inline]
-fn round_unit_to_u8(value: f32) -> u8 {
-    round_to_u8(value * 255.0)
 }
 
 #[inline]
