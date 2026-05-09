@@ -465,59 +465,45 @@ fn demosaic_interior_pixel_from_rows(
     plan: BayerDemosaicPlan,
     x: usize,
 ) -> crate::Rgb8 {
-    let mut sums = [0u16; 3];
-    let mut counts = [0u16; 3];
     let top = rows.rows[0];
     let center = rows.rows[1];
     let bottom = rows.rows[2];
-    accumulate_bayer_group(
-        &mut sums,
-        &mut counts,
-        plan.color_index(x, center.y),
-        center.data[x] as u16,
-        1,
-    );
-    accumulate_bayer_group(
-        &mut sums,
-        &mut counts,
-        plan.color_index(x - 1, center.y),
-        center.data[x - 1] as u16 + center.data[x + 1] as u16,
-        2,
-    );
-    accumulate_bayer_group(
-        &mut sums,
-        &mut counts,
-        plan.color_index(x, top.y),
-        top.data[x] as u16 + bottom.data[x] as u16,
-        2,
-    );
-    accumulate_bayer_group(
-        &mut sums,
-        &mut counts,
-        plan.color_index(x - 1, top.y),
-        top.data[x - 1] as u16
-            + top.data[x + 1] as u16
-            + bottom.data[x - 1] as u16
-            + bottom.data[x + 1] as u16,
-        4,
-    );
-    crate::Rgb8 {
-        r: ((sums[0] + counts[0] / 2) / counts[0]) as u8,
-        g: ((sums[1] + counts[1] / 2) / counts[1]) as u8,
-        b: ((sums[2] + counts[2] / 2) / counts[2]) as u8,
+    let center_index = plan.color_index(x, center.y);
+    let horizontal_index = plan.color_index(x - 1, center.y);
+    let center_value = center.data[x] as u16;
+    let horizontal_sum = center.data[x - 1] as u16 + center.data[x + 1] as u16;
+    let vertical_sum = top.data[x] as u16 + bottom.data[x] as u16;
+    let diagonal_sum = top.data[x - 1] as u16
+        + top.data[x + 1] as u16
+        + bottom.data[x - 1] as u16
+        + bottom.data[x + 1] as u16;
+    match center_index {
+        0 => crate::Rgb8 {
+            r: center_value as u8,
+            g: avg_bayer_sum(horizontal_sum + vertical_sum, 4),
+            b: avg_bayer_sum(diagonal_sum, 4),
+        },
+        2 => crate::Rgb8 {
+            r: avg_bayer_sum(diagonal_sum, 4),
+            g: avg_bayer_sum(horizontal_sum + vertical_sum, 4),
+            b: center_value as u8,
+        },
+        _ if horizontal_index == 0 => crate::Rgb8 {
+            r: avg_bayer_sum(horizontal_sum, 2),
+            g: avg_bayer_sum(center_value + diagonal_sum, 5),
+            b: avg_bayer_sum(vertical_sum, 2),
+        },
+        _ => crate::Rgb8 {
+            r: avg_bayer_sum(vertical_sum, 2),
+            g: avg_bayer_sum(center_value + diagonal_sum, 5),
+            b: avg_bayer_sum(horizontal_sum, 2),
+        },
     }
 }
 
 #[inline]
-fn accumulate_bayer_group(
-    sums: &mut [u16; 3],
-    counts: &mut [u16; 3],
-    index: usize,
-    sum: u16,
-    count: u16,
-) {
-    sums[index] += sum;
-    counts[index] += count;
+fn avg_bayer_sum(sum: u16, count: u16) -> u8 {
+    ((sum + count / 2) / count) as u8
 }
 
 fn average_or_center(sum: u16, count: u16, center_row: &[u8], x: usize) -> u8 {
