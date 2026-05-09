@@ -318,6 +318,109 @@ fn lab_pixel_and_frame_conversions_round_trip() {
 }
 
 #[test]
+fn encoded_lab_paths_track_exact_lab_math() {
+    for rgb in [
+        Rgb8 { r: 0, g: 0, b: 0 },
+        Rgb8 {
+            r: 24,
+            g: 180,
+            b: 96,
+        },
+        Rgb8 {
+            r: 120,
+            g: 80,
+            b: 200,
+        },
+        Rgb8 {
+            r: 255,
+            g: 255,
+            b: 255,
+        },
+    ] {
+        let exact = rgb8_to_lab(rgb);
+        let mut src = FrameFixture::new(FixtureSize {
+            width: 1,
+            height: 1,
+        })
+        .format(FixtureFormat::Rgb3)
+        .build()
+        .expect("src");
+        fill_pixels(&mut src, &[rgb]);
+        let mut lab_frame = FrameFixture::new(FixtureSize {
+            width: 1,
+            height: 1,
+        })
+        .format(FixtureFormat::Rgb3)
+        .build()
+        .expect("lab");
+        RgbToLabFrame::new()
+            .apply(ColorConvertArgs {
+                src: &src,
+                dst: &mut lab_frame,
+            })
+            .expect("to lab");
+        let encoded = lab_frame.planes().pop().expect("lab").data().to_vec();
+        let expected = Rgb8 {
+            r: ((exact.l / 100.0) * 255.0).round().clamp(0.0, 255.0) as u8,
+            g: (exact.a + 128.0).round().clamp(0.0, 255.0) as u8,
+            b: (exact.b + 128.0).round().clamp(0.0, 255.0) as u8,
+        };
+        assert!((encoded[0] as i16 - expected.r as i16).abs() <= 1);
+        assert!((encoded[1] as i16 - expected.g as i16).abs() <= 1);
+        assert!((encoded[2] as i16 - expected.b as i16).abs() <= 1);
+    }
+
+    for lab in [
+        Rgb8 {
+            r: 0,
+            g: 128,
+            b: 128,
+        },
+        Rgb8 {
+            r: 104,
+            g: 168,
+            b: 76,
+        },
+        Rgb8 {
+            r: 255,
+            g: 128,
+            b: 128,
+        },
+    ] {
+        let exact = lab_to_rgb8(LabF32 {
+            l: lab.r as f32 * 100.0 / 255.0,
+            a: lab.g as f32 - 128.0,
+            b: lab.b as f32 - 128.0,
+        });
+        let mut lab_frame = FrameFixture::new(FixtureSize {
+            width: 1,
+            height: 1,
+        })
+        .format(FixtureFormat::Rgb3)
+        .build()
+        .expect("lab");
+        fill_pixels(&mut lab_frame, &[lab]);
+        let mut dst = FrameFixture::new(FixtureSize {
+            width: 1,
+            height: 1,
+        })
+        .format(FixtureFormat::Rgb3)
+        .build()
+        .expect("dst");
+        LabToRgbFrame::new()
+            .apply(ColorConvertArgs {
+                src: &lab_frame,
+                dst: &mut dst,
+            })
+            .expect("to rgb");
+        let encoded = dst.planes().pop().expect("dst").data().to_vec();
+        assert!((encoded[0] as i16 - exact.r as i16).abs() <= 1);
+        assert!((encoded[1] as i16 - exact.g as i16).abs() <= 1);
+        assert!((encoded[2] as i16 - exact.b as i16).abs() <= 1);
+    }
+}
+
+#[test]
 fn packed_color_conversion_can_be_roi_limited() {
     let mut src = FrameFixture::new(FixtureSize {
         width: 2,
