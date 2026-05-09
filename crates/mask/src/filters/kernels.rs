@@ -640,45 +640,8 @@ pub(super) fn distance_transform_chessboard(
     );
     initialize_distance_buffer(rows, width, height, distances, INF)?;
 
-    for y in 0..height {
-        for x in 0..width {
-            let index = y * width + x;
-            let mut best = distances[index];
-            if x > 0 {
-                best = best.min(capped_distance_increment(distances[index - 1]));
-            }
-            if y > 0 {
-                best = best.min(capped_distance_increment(distances[index - width]));
-                if x > 0 {
-                    best = best.min(capped_distance_increment(distances[index - width - 1]));
-                }
-                if x + 1 < width {
-                    best = best.min(capped_distance_increment(distances[index - width + 1]));
-                }
-            }
-            distances[index] = best;
-        }
-    }
-
-    for y in (0..height).rev() {
-        for x in (0..width).rev() {
-            let index = y * width + x;
-            let mut best = distances[index];
-            if x + 1 < width {
-                best = best.min(capped_distance_increment(distances[index + 1]));
-            }
-            if y + 1 < height {
-                best = best.min(capped_distance_increment(distances[index + width]));
-                if x > 0 {
-                    best = best.min(capped_distance_increment(distances[index + width - 1]));
-                }
-                if x + 1 < width {
-                    best = best.min(capped_distance_increment(distances[index + width + 1]));
-                }
-            }
-            distances[index] = best;
-        }
-    }
+    chessboard_forward_pass(distances, width, height);
+    chessboard_backward_pass(distances, width, height);
     write_distance_buffer(dst, width, distances)
 }
 
@@ -753,6 +716,77 @@ pub(super) fn distance_transform_l2(
         }
     }
     write_distance_buffer(dst, width, horizontal)
+}
+
+fn chessboard_forward_pass(distances: &mut [u32], width: usize, height: usize) {
+    if width == 0 || height == 0 {
+        return;
+    }
+    for x in 1..width {
+        let best = distances[x].min(capped_distance_increment(distances[x - 1]));
+        distances[x] = best;
+    }
+    for y in 1..height {
+        let row = y * width;
+        let prev = row - width;
+        distances[row] = distances[row]
+            .min(capped_distance_increment(distances[prev]))
+            .min(capped_distance_increment(
+                distances[prev + 1.min(width - 1)],
+            ));
+        for x in 1..width.saturating_sub(1) {
+            let index = row + x;
+            distances[index] = distances[index]
+                .min(capped_distance_increment(distances[index - 1]))
+                .min(capped_distance_increment(distances[prev + x - 1]))
+                .min(capped_distance_increment(distances[prev + x]))
+                .min(capped_distance_increment(distances[prev + x + 1]));
+        }
+        if width > 1 {
+            let x = width - 1;
+            let index = row + x;
+            distances[index] = distances[index]
+                .min(capped_distance_increment(distances[index - 1]))
+                .min(capped_distance_increment(distances[prev + x - 1]))
+                .min(capped_distance_increment(distances[prev + x]));
+        }
+    }
+}
+
+fn chessboard_backward_pass(distances: &mut [u32], width: usize, height: usize) {
+    if width == 0 || height == 0 {
+        return;
+    }
+    let bottom = (height - 1) * width;
+    for x in (0..width.saturating_sub(1)).rev() {
+        let index = bottom + x;
+        distances[index] = distances[index].min(capped_distance_increment(distances[index + 1]));
+    }
+    for y in (0..height.saturating_sub(1)).rev() {
+        let row = y * width;
+        let next = row + width;
+        if width > 1 {
+            let x = width - 1;
+            let index = row + x;
+            distances[index] = distances[index]
+                .min(capped_distance_increment(distances[next + x]))
+                .min(capped_distance_increment(distances[next + x - 1]));
+        }
+        for x in (1..width.saturating_sub(1)).rev() {
+            let index = row + x;
+            distances[index] = distances[index]
+                .min(capped_distance_increment(distances[index + 1]))
+                .min(capped_distance_increment(distances[next + x - 1]))
+                .min(capped_distance_increment(distances[next + x]))
+                .min(capped_distance_increment(distances[next + x + 1]));
+        }
+        distances[row] = distances[row]
+            .min(capped_distance_increment(distances[row + 1.min(width - 1)]))
+            .min(capped_distance_increment(distances[next]))
+            .min(capped_distance_increment(
+                distances[next + 1.min(width - 1)],
+            ));
+    }
 }
 
 pub(super) fn l2_distance_threshold_seeds(
