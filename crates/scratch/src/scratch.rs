@@ -91,6 +91,26 @@ impl Scratch {
         &mut self.stack
     }
 
+    pub fn named_bytes_and_stack_buffer(
+        &mut self,
+        name: impl Into<String>,
+        len: usize,
+    ) -> (&mut [u8], &mut Vec<usize>) {
+        let base_capacity = self.capacity_bytes();
+        let region = self.named.entry(name.into()).or_default();
+        let old_region_capacity = region.capacity();
+        region.resize(len, 0);
+        let new_region_capacity = region.capacity();
+        if new_region_capacity > old_region_capacity {
+            self.growth_events = self.growth_events.saturating_add(1);
+            self.peak_capacity_bytes = self
+                .peak_capacity_bytes
+                .max(base_capacity - old_region_capacity + new_region_capacity);
+        }
+        self.stack.clear();
+        (region, &mut self.stack)
+    }
+
     pub fn named_bytes(&mut self, name: impl Into<String>, len: usize) -> &mut [u8] {
         let base_capacity = self.capacity_bytes();
         let region = self.named.entry(name.into()).or_default();

@@ -86,20 +86,20 @@ pub(super) fn fill_mask_holes(mask: &mut MaskFrame, scratch: &mut Scratch) -> Ei
     let rows = mask.as_frame().visible_rows(0)?;
     let width = rows.row_bytes();
     let height = rows.len();
-    let visited = scratch.named_bytes("hole-fill-visited", width.saturating_mul(height));
+    let (visited, queue) =
+        scratch.named_bytes_and_stack_buffer("hole-fill-visited", width.saturating_mul(height));
     visited.fill(0);
-    let mut queue = Vec::new();
 
     for y in 0..height {
-        enqueue_background(rows, width, visited, &mut queue, 0, y)?;
+        enqueue_background(rows, width, visited, queue, 0, y)?;
         if width > 1 {
-            enqueue_background(rows, width, visited, &mut queue, width - 1, y)?;
+            enqueue_background(rows, width, visited, queue, width - 1, y)?;
         }
     }
     for x in 0..width {
-        enqueue_background(rows, width, visited, &mut queue, x, 0)?;
+        enqueue_background(rows, width, visited, queue, x, 0)?;
         if height > 1 {
-            enqueue_background(rows, width, visited, &mut queue, x, height - 1)?;
+            enqueue_background(rows, width, visited, queue, x, height - 1)?;
         }
     }
 
@@ -110,16 +110,16 @@ pub(super) fn fill_mask_holes(mask: &mut MaskFrame, scratch: &mut Scratch) -> Ei
         let x = index % width;
         let y = index / width;
         if x > 0 {
-            enqueue_background(rows, width, visited, &mut queue, x - 1, y)?;
+            enqueue_background(rows, width, visited, queue, x - 1, y)?;
         }
         if x + 1 < width {
-            enqueue_background(rows, width, visited, &mut queue, x + 1, y)?;
+            enqueue_background(rows, width, visited, queue, x + 1, y)?;
         }
         if y > 0 {
-            enqueue_background(rows, width, visited, &mut queue, x, y - 1)?;
+            enqueue_background(rows, width, visited, queue, x, y - 1)?;
         }
         if y + 1 < height {
-            enqueue_background(rows, width, visited, &mut queue, x, y + 1)?;
+            enqueue_background(rows, width, visited, queue, x, y + 1)?;
         }
     }
 
@@ -275,10 +275,10 @@ pub(super) fn seeded_flood_fill(
         return Ok(0);
     }
 
-    let visited = scratch.named_bytes("seeded-flood-fill-visited", width.saturating_mul(height));
+    let (visited, queue) = scratch
+        .named_bytes_and_stack_buffer("seeded-flood-fill-visited", width.saturating_mul(height));
     visited.fill(0);
-    let mut queue = Vec::new();
-    enqueue_matching_mask(rows, width, visited, &mut queue, seed_x, seed_y, target_on)?;
+    enqueue_matching_mask(rows, width, visited, queue, seed_x, seed_y, target_on)?;
 
     let mut head = 0usize;
     while head < queue.len() {
@@ -287,16 +287,16 @@ pub(super) fn seeded_flood_fill(
         let x = index % width;
         let y = index / width;
         if x > 0 {
-            enqueue_matching_mask(rows, width, visited, &mut queue, x - 1, y, target_on)?;
+            enqueue_matching_mask(rows, width, visited, queue, x - 1, y, target_on)?;
         }
         if x + 1 < width {
-            enqueue_matching_mask(rows, width, visited, &mut queue, x + 1, y, target_on)?;
+            enqueue_matching_mask(rows, width, visited, queue, x + 1, y, target_on)?;
         }
         if y > 0 {
-            enqueue_matching_mask(rows, width, visited, &mut queue, x, y - 1, target_on)?;
+            enqueue_matching_mask(rows, width, visited, queue, x, y - 1, target_on)?;
         }
         if y + 1 < height {
-            enqueue_matching_mask(rows, width, visited, &mut queue, x, y + 1, target_on)?;
+            enqueue_matching_mask(rows, width, visited, queue, x, y + 1, target_on)?;
         }
     }
 
@@ -342,14 +342,13 @@ pub(super) fn seeded_flood_fill_output(
         })?
         .data()[seed_x]
         != 0;
-    let visited = scratch.named_bytes(
+    let (visited, queue) = scratch.named_bytes_and_stack_buffer(
         "seeded-flood-fill-output-visited",
         width.saturating_mul(height),
     );
     visited.fill(0);
-    let mut queue = Vec::new();
-    enqueue_matching_mask(rows, width, visited, &mut queue, seed_x, seed_y, target_on)?;
-    flood_mask_region(rows, width, height, visited, &mut queue, target_on)?;
+    enqueue_matching_mask(rows, width, visited, queue, seed_x, seed_y, target_on)?;
+    flood_mask_region(rows, width, height, visited, queue, target_on)?;
     write_flood_output_from_mask(rows, dst, width, visited, mode)?;
     Ok(queue.len() as u32)
 }
@@ -378,14 +377,14 @@ pub(super) fn tolerance_luma_flood_fill(
         });
     }
     let seed_value = rows.row(seed_y)?.value(seed_x)?;
-    let visited = scratch.named_bytes("luma-flood-fill-visited", width.saturating_mul(height));
+    let (visited, queue) = scratch
+        .named_bytes_and_stack_buffer("luma-flood-fill-visited", width.saturating_mul(height));
     visited.fill(0);
-    let mut queue = Vec::new();
     enqueue_matching_luma(
         rows,
         width,
         visited,
-        &mut queue,
+        queue,
         seed_x,
         seed_y,
         seed_value,
@@ -402,7 +401,7 @@ pub(super) fn tolerance_luma_flood_fill(
                 rows,
                 width,
                 visited,
-                &mut queue,
+                queue,
                 x - 1,
                 y,
                 seed_value,
@@ -414,7 +413,7 @@ pub(super) fn tolerance_luma_flood_fill(
                 rows,
                 width,
                 visited,
-                &mut queue,
+                queue,
                 x + 1,
                 y,
                 seed_value,
@@ -426,7 +425,7 @@ pub(super) fn tolerance_luma_flood_fill(
                 rows,
                 width,
                 visited,
-                &mut queue,
+                queue,
                 x,
                 y - 1,
                 seed_value,
@@ -438,7 +437,7 @@ pub(super) fn tolerance_luma_flood_fill(
                 rows,
                 width,
                 visited,
-                &mut queue,
+                queue,
                 x,
                 y + 1,
                 seed_value,

@@ -64,6 +64,25 @@ fn additional_typed_regions_are_reused_and_cleared() {
 }
 
 #[test]
+fn named_bytes_and_stack_buffer_reuses_disjoint_regions() {
+    let mut scratch = Scratch::new();
+    {
+        let (visited, queue) = scratch.named_bytes_and_stack_buffer("visited", 8);
+        visited[0] = 1;
+        queue.push(3);
+        queue.push(5);
+    }
+    let capacity = scratch.capacity_bytes();
+
+    let (visited, queue) = scratch.named_bytes_and_stack_buffer("visited", 4);
+    visited.fill(0);
+
+    assert_eq!(visited, &[0, 0, 0, 0]);
+    assert!(queue.is_empty());
+    assert_eq!(scratch.capacity_bytes(), capacity);
+}
+
+#[test]
 fn row_ring_is_owned_scratch_storage() {
     let mut owner = OperationScratch::new();
     let ring = owner
