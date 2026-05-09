@@ -309,57 +309,128 @@ pub(super) fn demosaic_bayer_to_packed(
         let border_row = y == 0 || y + 1 == height || width < 3;
         match dst_channels {
             PackedChannels::Rgb => {
-                for (x, pixel) in dst_row.data().chunks_exact_mut(3).take(width).enumerate() {
-                    let rgb = demosaic_rgb_for_pixel(rows, plan, width, border_row, x);
-                    pixel[0] = rgb.r;
-                    pixel[1] = rgb.g;
-                    pixel[2] = rgb.b;
+                let dst = dst_row.data();
+                if border_row {
+                    for (x, pixel) in dst.chunks_exact_mut(3).take(width).enumerate() {
+                        let rgb = demosaic_pixel_from_rows(rows, plan, width, x);
+                        pixel[0] = rgb.r;
+                        pixel[1] = rgb.g;
+                        pixel[2] = rgb.b;
+                    }
+                } else {
+                    let rgb = demosaic_pixel_from_rows(rows, plan, width, 0);
+                    dst[0] = rgb.r;
+                    dst[1] = rgb.g;
+                    dst[2] = rgb.b;
+                    for x in 1..width - 1 {
+                        let rgb = demosaic_interior_pixel_from_rows(rows, plan, x);
+                        let offset = x * 3;
+                        dst[offset] = rgb.r;
+                        dst[offset + 1] = rgb.g;
+                        dst[offset + 2] = rgb.b;
+                    }
+                    let rgb = demosaic_pixel_from_rows(rows, plan, width, width - 1);
+                    let offset = (width - 1) * 3;
+                    dst[offset] = rgb.r;
+                    dst[offset + 1] = rgb.g;
+                    dst[offset + 2] = rgb.b;
                 }
             }
             PackedChannels::Bgr => {
-                for (x, pixel) in dst_row.data().chunks_exact_mut(3).take(width).enumerate() {
-                    let rgb = demosaic_rgb_for_pixel(rows, plan, width, border_row, x);
-                    pixel[0] = rgb.b;
-                    pixel[1] = rgb.g;
-                    pixel[2] = rgb.r;
+                let dst = dst_row.data();
+                if border_row {
+                    for (x, pixel) in dst.chunks_exact_mut(3).take(width).enumerate() {
+                        let rgb = demosaic_pixel_from_rows(rows, plan, width, x);
+                        pixel[0] = rgb.b;
+                        pixel[1] = rgb.g;
+                        pixel[2] = rgb.r;
+                    }
+                } else {
+                    let rgb = demosaic_pixel_from_rows(rows, plan, width, 0);
+                    dst[0] = rgb.b;
+                    dst[1] = rgb.g;
+                    dst[2] = rgb.r;
+                    for x in 1..width - 1 {
+                        let rgb = demosaic_interior_pixel_from_rows(rows, plan, x);
+                        let offset = x * 3;
+                        dst[offset] = rgb.b;
+                        dst[offset + 1] = rgb.g;
+                        dst[offset + 2] = rgb.r;
+                    }
+                    let rgb = demosaic_pixel_from_rows(rows, plan, width, width - 1);
+                    let offset = (width - 1) * 3;
+                    dst[offset] = rgb.b;
+                    dst[offset + 1] = rgb.g;
+                    dst[offset + 2] = rgb.r;
                 }
             }
             PackedChannels::Rgba => {
-                for (x, pixel) in dst_row.data().chunks_exact_mut(4).take(width).enumerate() {
-                    let rgb = demosaic_rgb_for_pixel(rows, plan, width, border_row, x);
-                    pixel[0] = rgb.r;
-                    pixel[1] = rgb.g;
-                    pixel[2] = rgb.b;
-                    pixel[3] = 255;
+                let dst = dst_row.data();
+                if border_row {
+                    for (x, pixel) in dst.chunks_exact_mut(4).take(width).enumerate() {
+                        let rgb = demosaic_pixel_from_rows(rows, plan, width, x);
+                        pixel[0] = rgb.r;
+                        pixel[1] = rgb.g;
+                        pixel[2] = rgb.b;
+                        pixel[3] = 255;
+                    }
+                } else {
+                    let rgb = demosaic_pixel_from_rows(rows, plan, width, 0);
+                    dst[0] = rgb.r;
+                    dst[1] = rgb.g;
+                    dst[2] = rgb.b;
+                    dst[3] = 255;
+                    for x in 1..width - 1 {
+                        let rgb = demosaic_interior_pixel_from_rows(rows, plan, x);
+                        let offset = x * 4;
+                        dst[offset] = rgb.r;
+                        dst[offset + 1] = rgb.g;
+                        dst[offset + 2] = rgb.b;
+                        dst[offset + 3] = 255;
+                    }
+                    let rgb = demosaic_pixel_from_rows(rows, plan, width, width - 1);
+                    let offset = (width - 1) * 4;
+                    dst[offset] = rgb.r;
+                    dst[offset + 1] = rgb.g;
+                    dst[offset + 2] = rgb.b;
+                    dst[offset + 3] = 255;
                 }
             }
             PackedChannels::Bgra => {
-                for (x, pixel) in dst_row.data().chunks_exact_mut(4).take(width).enumerate() {
-                    let rgb = demosaic_rgb_for_pixel(rows, plan, width, border_row, x);
-                    pixel[0] = rgb.b;
-                    pixel[1] = rgb.g;
-                    pixel[2] = rgb.r;
-                    pixel[3] = 255;
+                let dst = dst_row.data();
+                if border_row {
+                    for (x, pixel) in dst.chunks_exact_mut(4).take(width).enumerate() {
+                        let rgb = demosaic_pixel_from_rows(rows, plan, width, x);
+                        pixel[0] = rgb.b;
+                        pixel[1] = rgb.g;
+                        pixel[2] = rgb.r;
+                        pixel[3] = 255;
+                    }
+                } else {
+                    let rgb = demosaic_pixel_from_rows(rows, plan, width, 0);
+                    dst[0] = rgb.b;
+                    dst[1] = rgb.g;
+                    dst[2] = rgb.r;
+                    dst[3] = 255;
+                    for x in 1..width - 1 {
+                        let rgb = demosaic_interior_pixel_from_rows(rows, plan, x);
+                        let offset = x * 4;
+                        dst[offset] = rgb.b;
+                        dst[offset + 1] = rgb.g;
+                        dst[offset + 2] = rgb.r;
+                        dst[offset + 3] = 255;
+                    }
+                    let rgb = demosaic_pixel_from_rows(rows, plan, width, width - 1);
+                    let offset = (width - 1) * 4;
+                    dst[offset] = rgb.b;
+                    dst[offset + 1] = rgb.g;
+                    dst[offset + 2] = rgb.r;
+                    dst[offset + 3] = 255;
                 }
             }
         }
     });
     result
-}
-
-#[inline]
-fn demosaic_rgb_for_pixel(
-    rows: BayerRows<'_>,
-    plan: BayerDemosaicPlan,
-    width: usize,
-    border_row: bool,
-    x: usize,
-) -> crate::Rgb8 {
-    if border_row || x == 0 || x + 1 == width {
-        demosaic_pixel_from_rows(rows, plan, width, x)
-    } else {
-        demosaic_interior_pixel_from_rows(rows, plan, x)
-    }
 }
 
 #[derive(Clone, Copy)]
