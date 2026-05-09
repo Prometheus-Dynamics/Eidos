@@ -701,6 +701,14 @@ pub(super) fn distance_transform_l2(
         return Ok(());
     }
 
+    let mut dst_planes = dst.as_frame_mut().planes_mut();
+    let Some(mut dst_plane) = dst_planes.pop() else {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "distance transform destination has no mask plane",
+        });
+    };
+    let dst_stride = dst_plane.stride();
+    let dst_data = dst_plane.data();
     for x in 0..width {
         for y in 0..height {
             row_input[y] = horizontal[y * width + x];
@@ -712,10 +720,10 @@ pub(super) fn distance_transform_l2(
             &mut starts[..height.saturating_add(1)],
         );
         for y in 0..height {
-            horizontal[y * width + x] = rounded_l2_distance_u8(row_output[y]) as u32;
+            dst_data[y * dst_stride + x] = rounded_l2_distance_u8(row_output[y]);
         }
     }
-    write_distance_buffer(dst, width, horizontal)
+    Ok(())
 }
 
 fn chessboard_forward_pass(distances: &mut [u32], width: usize, height: usize) {
