@@ -560,7 +560,7 @@ pub(super) fn distance_transform_l1(
     dst: &mut MaskFrame,
     scratch: &mut Scratch,
 ) -> EidosResult<()> {
-    const INF: u32 = 1_000_000;
+    const INF: u32 = 255;
 
     validate_mask_dst(src)?;
     validate_mask_dst(dst)?;
@@ -587,10 +587,10 @@ pub(super) fn distance_transform_l1(
             let index = y * width + x;
             let mut best = distances[index];
             if x > 0 {
-                best = best.min(distances[index - 1].saturating_add(1));
+                best = best.min(capped_distance_increment(distances[index - 1]));
             }
             if y > 0 {
-                best = best.min(distances[index - width].saturating_add(1));
+                best = best.min(capped_distance_increment(distances[index - width]));
             }
             distances[index] = best;
         }
@@ -601,10 +601,10 @@ pub(super) fn distance_transform_l1(
             let index = y * width + x;
             let mut best = distances[index];
             if x + 1 < width {
-                best = best.min(distances[index + 1].saturating_add(1));
+                best = best.min(capped_distance_increment(distances[index + 1]));
             }
             if y + 1 < height {
-                best = best.min(distances[index + width].saturating_add(1));
+                best = best.min(capped_distance_increment(distances[index + width]));
             }
             distances[index] = best;
         }
@@ -613,8 +613,7 @@ pub(super) fn distance_transform_l1(
     let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
     dst_rows.for_each_row_mut(|y, mut row| {
         for x in 0..width {
-            let distance = distances[y * width + x].min(255) as u8;
-            row.data()[x] = distance;
+            row.data()[x] = distances[y * width + x] as u8;
         }
     });
     Ok(())
@@ -625,7 +624,7 @@ pub(super) fn distance_transform_chessboard(
     dst: &mut MaskFrame,
     scratch: &mut Scratch,
 ) -> EidosResult<()> {
-    const INF: u32 = 1_000_000;
+    const INF: u32 = 255;
     validate_mask_dst(src)?;
     validate_mask_dst(dst)?;
     validate_same_dimensions(src.as_frame(), dst.as_frame())?;
@@ -646,15 +645,15 @@ pub(super) fn distance_transform_chessboard(
             let index = y * width + x;
             let mut best = distances[index];
             if x > 0 {
-                best = best.min(distances[index - 1].saturating_add(1));
+                best = best.min(capped_distance_increment(distances[index - 1]));
             }
             if y > 0 {
-                best = best.min(distances[index - width].saturating_add(1));
+                best = best.min(capped_distance_increment(distances[index - width]));
                 if x > 0 {
-                    best = best.min(distances[index - width - 1].saturating_add(1));
+                    best = best.min(capped_distance_increment(distances[index - width - 1]));
                 }
                 if x + 1 < width {
-                    best = best.min(distances[index - width + 1].saturating_add(1));
+                    best = best.min(capped_distance_increment(distances[index - width + 1]));
                 }
             }
             distances[index] = best;
@@ -666,15 +665,15 @@ pub(super) fn distance_transform_chessboard(
             let index = y * width + x;
             let mut best = distances[index];
             if x + 1 < width {
-                best = best.min(distances[index + 1].saturating_add(1));
+                best = best.min(capped_distance_increment(distances[index + 1]));
             }
             if y + 1 < height {
-                best = best.min(distances[index + width].saturating_add(1));
+                best = best.min(capped_distance_increment(distances[index + width]));
                 if x > 0 {
-                    best = best.min(distances[index + width - 1].saturating_add(1));
+                    best = best.min(capped_distance_increment(distances[index + width - 1]));
                 }
                 if x + 1 < width {
-                    best = best.min(distances[index + width + 1].saturating_add(1));
+                    best = best.min(capped_distance_increment(distances[index + width + 1]));
                 }
             }
             distances[index] = best;
@@ -896,6 +895,11 @@ fn distance_intersection(input: &[u32], q: usize, source: usize) -> f64 {
     let q_value = input[q as usize] as f64 + q * q;
     let source_value = input[source as usize] as f64 + source * source;
     (q_value - source_value) / (2.0 * q - 2.0 * source)
+}
+
+#[inline]
+fn capped_distance_increment(distance: u32) -> u32 {
+    if distance < 255 { distance + 1 } else { 255 }
 }
 
 pub(super) fn initialize_distance_buffer(
