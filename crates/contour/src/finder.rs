@@ -9,13 +9,14 @@ use eidos_core::{
 use eidos_frame::validate_mask_dst;
 use std::mem::size_of;
 
+const BACKGROUND_VISITED_LABEL: u32 = u32::MAX;
+
 impl ContourFinder {
     pub fn new(config: ContourFinderConfig) -> Self {
         Self {
             config,
             mask: Vec::new(),
             labels: Vec::new(),
-            hole_labels: Vec::new(),
             queue: Vec::new(),
             boundary_marks: Vec::new(),
             label_to_contour: Vec::new(),
@@ -82,9 +83,9 @@ impl ContourFinder {
             .ok_or(EidosError::InvalidFrameDescriptor {
                 reason: "contour label buffer size overflowed",
             })?;
-        if pixels > u32::MAX as usize {
+        if pixels >= u32::MAX as usize {
             return Err(EidosError::InvalidFrameDescriptor {
-                reason: "contour queue index exceeds u32 capacity",
+                reason: "contour queue index exceeds reserved u32 label capacity",
             });
         }
         self.labels.clear();
@@ -92,8 +93,6 @@ impl ContourFinder {
         self.mask.clear();
         self.mask.resize(pixels, 0);
         materialize_mask(rows, width, height, &mut self.mask)?;
-        self.hole_labels.clear();
-        self.hole_labels.resize(pixels, 0);
         self.boundary_marks.clear();
         self.boundary_marks.resize(pixels, false);
         self.label_to_contour.clear();
@@ -130,7 +129,6 @@ impl ContourFinder {
 
         let scratch_bytes = self.labels.capacity() * size_of::<u32>()
             + self.mask.capacity()
-            + self.hole_labels.capacity() * size_of::<u8>()
             + self.boundary_marks.capacity().div_ceil(8)
             + self.queue.capacity() * size_of::<u32>()
             + self.label_to_contour.capacity() * size_of::<Option<usize>>();
@@ -183,7 +181,7 @@ impl ContourFinder {
         for y in 0..height {
             for x in 0..width {
                 let index = y * width + x;
-                if self.hole_labels[index] != 0 || self.mask[index] != 0 {
+                if self.labels[index] == BACKGROUND_VISITED_LABEL || self.mask[index] != 0 {
                     continue;
                 }
                 if let Some((parent, contour)) =
@@ -214,7 +212,7 @@ impl ContourFinder {
     ) -> EidosResult<Option<(usize, Contour)>> {
         self.queue.clear();
         let start = start_y * width + start_x;
-        self.hole_labels[start] = 1;
+        self.labels[start] = BACKGROUND_VISITED_LABEL;
         self.queue.push(start as u32);
         let mut touches_frame_border = false;
         let mut parent = None;
@@ -236,7 +234,7 @@ impl ContourFinder {
             for (nx, ny) in component_neighbors(self.config.connectivity, width, height, x, y) {
                 let neighbor_index = ny * width + nx;
                 let label = self.labels[neighbor_index];
-                if label == 0 {
+                if label == 0 || label == BACKGROUND_VISITED_LABEL {
                     continue;
                 }
                 self.boundary_marks[neighbor_index] = true;
@@ -282,10 +280,10 @@ impl ContourFinder {
             return;
         }
         let index = ny * width + nx;
-        if self.hole_labels[index] != 0 || self.mask[index] != 0 {
+        if self.labels[index] != 0 || self.mask[index] != 0 {
             return;
         }
-        self.hole_labels[index] = 1;
+        self.labels[index] = BACKGROUND_VISITED_LABEL;
         self.queue.push(index as u32);
     }
 
