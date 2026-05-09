@@ -38,13 +38,15 @@ fn diagnostics_track_growth_and_named_regions() {
 #[test]
 fn typed_named_regions_are_reused() {
     let mut scratch = Scratch::new();
+    scratch.named_u16s("scores", 16);
     scratch.named_u32s("labels", 16);
     let capacity = scratch.capacity_bytes();
     scratch.clear();
+    scratch.named_u16s("scores", 4);
     scratch.named_u32s("labels", 4);
 
     assert_eq!(scratch.capacity_bytes(), capacity);
-    assert_eq!(scratch.diagnostics().named_regions, 1);
+    assert_eq!(scratch.diagnostics().named_regions, 2);
 }
 
 #[test]

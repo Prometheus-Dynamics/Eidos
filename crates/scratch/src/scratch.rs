@@ -15,6 +15,9 @@ impl Scratch {
         for region in self.named.values_mut() {
             region.clear();
         }
+        for region in self.named_u16.values_mut() {
+            region.clear();
+        }
         for region in self.named_u32.values_mut() {
             region.clear();
         }
@@ -114,6 +117,22 @@ impl Scratch {
             self.peak_capacity_bytes = self.peak_capacity_bytes.max(
                 base_capacity - old_region_capacity * std::mem::size_of::<u32>()
                     + new_region_capacity * std::mem::size_of::<u32>(),
+            );
+        }
+        region
+    }
+
+    pub fn named_u16s(&mut self, name: impl Into<String>, len: usize) -> &mut [u16] {
+        let base_capacity = self.capacity_bytes();
+        let region = self.named_u16.entry(name.into()).or_default();
+        let old_region_capacity = region.capacity();
+        region.resize(len, 0);
+        let new_region_capacity = region.capacity();
+        if new_region_capacity > old_region_capacity {
+            self.growth_events = self.growth_events.saturating_add(1);
+            self.peak_capacity_bytes = self.peak_capacity_bytes.max(
+                base_capacity - old_region_capacity * std::mem::size_of::<u16>()
+                    + new_region_capacity * std::mem::size_of::<u16>(),
             );
         }
         region
@@ -246,6 +265,9 @@ impl Scratch {
         for region in self.named.values_mut() {
             region.shrink_to_fit();
         }
+        for region in self.named_u16.values_mut() {
+            region.shrink_to_fit();
+        }
         for region in self.named_u32.values_mut() {
             region.shrink_to_fit();
         }
@@ -277,6 +299,11 @@ impl Scratch {
             + self.indices.capacity() * std::mem::size_of::<usize>()
             + self.stack.capacity() * std::mem::size_of::<usize>()
             + self.named.values().map(Vec::capacity).sum::<usize>()
+            + self
+                .named_u16
+                .values()
+                .map(|region| region.capacity() * std::mem::size_of::<u16>())
+                .sum::<usize>()
             + self
                 .named_u32
                 .values()
@@ -311,6 +338,11 @@ impl Scratch {
             + self.stack.len() * std::mem::size_of::<usize>()
             + self.named.values().map(Vec::len).sum::<usize>()
             + self
+                .named_u16
+                .values()
+                .map(|region| region.len() * std::mem::size_of::<u16>())
+                .sum::<usize>()
+            + self
                 .named_u32
                 .values()
                 .map(|region| region.len() * std::mem::size_of::<u32>())
@@ -344,6 +376,7 @@ impl Scratch {
             peak_capacity_bytes: self.peak_capacity_bytes.max(self.capacity_bytes()),
             growth_events: self.growth_events,
             named_regions: self.named.len()
+                + self.named_u16.len()
                 + self.named_u32.len()
                 + self.named_u64.len()
                 + self.named_usize.len()

@@ -4197,12 +4197,12 @@ fn operation_method(crate_name: &str, operation: &str) -> &'static str {
             "two-pass chessboard Chebyshev distance transform"
         }
         ("mask", "distance_transform_l2") => {
-            "Felzenszwalb-Huttenlocher exact L2 distance transform"
+            "Felzenszwalb-Huttenlocher squared Euclidean distance transform, exact to u8 cap"
         }
         ("mask", "remove_small_noise") => "run-length component max-area foreground cleanup",
         ("mask", "remove_small_holes") => "background inversion plus component max-area hole fill",
         ("mask", "prepare_watershed") => {
-            "Felzenszwalb-Huttenlocher exact L2 EDT watershed seed preparation"
+            "Felzenszwalb-Huttenlocher squared Euclidean EDT with exact seed threshold"
         }
         ("mask", "filter_majority") => "integral-image 3x3 majority filter",
         ("mask", "prune_sparse") => "integral-image 3x3 sparse-neighborhood pruning",

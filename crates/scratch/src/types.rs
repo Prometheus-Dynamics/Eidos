@@ -92,6 +92,7 @@ pub struct Scratch {
     pub(crate) indices: Vec<usize>,
     pub(crate) stack: Vec<usize>,
     pub(crate) named: HashMap<String, Vec<u8>>,
+    pub(crate) named_u16: HashMap<String, Vec<u16>>,
     pub(crate) named_u32: HashMap<String, Vec<u32>>,
     pub(crate) named_u64: HashMap<String, Vec<u64>>,
     pub(crate) named_usize: HashMap<String, Vec<usize>>,

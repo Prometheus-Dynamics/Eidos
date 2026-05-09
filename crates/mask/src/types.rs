@@ -453,7 +453,9 @@ impl DistanceMetric {
         match self {
             Self::L1 => "two-pass city-block L1 distance transform",
             Self::Chessboard => "two-pass chessboard/L-infinity distance transform",
-            Self::L2 => "Felzenszwalb-Huttenlocher exact squared Euclidean distance transform",
+            Self::L2 => {
+                "Felzenszwalb-Huttenlocher squared Euclidean distance transform, exact to u8 cap"
+            }
         }
     }
 }
@@ -487,7 +489,7 @@ impl WatershedPrepAlgorithm {
     pub fn name(self) -> &'static str {
         match self {
             Self::ExactL2FelzenszwalbHuttenlocherThreshold => {
-                "Felzenszwalb-Huttenlocher exact L2 EDT with squared-distance seed threshold"
+                "Felzenszwalb-Huttenlocher squared Euclidean distance transform with exact seed threshold"
             }
         }
     }

@@ -651,6 +651,7 @@ pub(super) fn distance_transform_l2(
     scratch: &mut Scratch,
 ) -> EidosResult<()> {
     const INF: u32 = 1_000_000_000;
+    const OUTPUT_CAP: u16 = 255 * 255;
 
     validate_mask_dst(src)?;
     validate_mask_dst(dst)?;
@@ -664,10 +665,10 @@ pub(super) fn distance_transform_l2(
     let pixels = width.saturating_mul(height);
     let mut has_background = false;
     let mut row_input = vec![INF; width.max(height)];
-    let mut row_output = vec![INF; width.max(height)];
+    let mut row_output = vec![0u16; width.max(height)];
     let mut envelope = vec![0usize; width.max(height)];
     let mut starts = vec![0i64; width.max(height).saturating_add(1)];
-    let horizontal = scratch.named_u32s("distance-transform-l2", pixels);
+    let horizontal = scratch.named_u16s("distance-transform-l2-capped", pixels);
 
     for y in 0..height {
         let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
@@ -681,11 +682,12 @@ pub(super) fn distance_transform_l2(
                 INF
             };
         }
-        squared_distance_transform_1d(
+        squared_distance_transform_1d_capped_u16(
             &row_input[..width],
             &mut row_output[..width],
             &mut envelope[..width],
             &mut starts[..width.saturating_add(1)],
+            OUTPUT_CAP,
         );
         horizontal[y * width..(y + 1) * width].copy_from_slice(&row_output[..width]);
     }
@@ -711,13 +713,14 @@ pub(super) fn distance_transform_l2(
     let dst_data = dst_plane.data();
     for x in 0..width {
         for y in 0..height {
-            row_input[y] = horizontal[y * width + x];
+            row_input[y] = horizontal[y * width + x] as u32;
         }
-        squared_distance_transform_1d(
+        squared_distance_transform_1d_capped_u16(
             &row_input[..height],
             &mut row_output[..height],
             &mut envelope[..height],
             &mut starts[..height.saturating_add(1)],
+            OUTPUT_CAP,
         );
         for y in 0..height {
             dst_data[y * dst_stride + x] = rounded_l2_distance_u8(row_output[y]);
@@ -817,10 +820,16 @@ pub(super) fn l2_distance_threshold_seeds(
     let pixels = width.saturating_mul(height);
     let mut has_background = false;
     let mut row_input = vec![INF; width.max(height)];
-    let mut row_output = vec![INF; width.max(height)];
+    let mut row_output = vec![0u16; width.max(height)];
     let mut envelope = vec![0usize; width.max(height)];
     let mut starts = vec![0i64; width.max(height).saturating_add(1)];
-    let horizontal = scratch.named_u32s("watershed-l2-horizontal", pixels);
+    let horizontal = scratch.named_u16s("watershed-l2-horizontal-capped", pixels);
+    let min_distance = min_seed_distance as u32;
+    let squared_cutoff = min_distance
+        .saturating_mul(min_distance)
+        .saturating_sub(min_distance)
+        .saturating_add(1)
+        .min(u16::MAX as u32) as u16;
 
     for y in 0..height {
         let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
@@ -834,11 +843,12 @@ pub(super) fn l2_distance_threshold_seeds(
                 INF
             };
         }
-        squared_distance_transform_1d(
+        squared_distance_transform_1d_capped_u16(
             &row_input[..width],
             &mut row_output[..width],
             &mut envelope[..width],
             &mut starts[..width.saturating_add(1)],
+            squared_cutoff,
         );
         horizontal[y * width..(y + 1) * width].copy_from_slice(&row_output[..width]);
     }
@@ -851,23 +861,27 @@ pub(super) fn l2_distance_threshold_seeds(
         return Ok(());
     }
 
-    let min_distance = min_seed_distance as u32;
-    let squared_cutoff = min_distance
-        .saturating_mul(min_distance)
-        .saturating_sub(min_distance)
-        .saturating_add(1);
+    let mut dst_planes = dst.as_frame_mut().planes_mut();
+    let Some(mut dst_plane) = dst_planes.pop() else {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "watershed seed destination has no mask plane",
+        });
+    };
+    let dst_stride = dst_plane.stride();
+    let dst_data = dst_plane.data();
     for x in 0..width {
         for y in 0..height {
-            row_input[y] = horizontal[y * width + x];
+            row_input[y] = horizontal[y * width + x] as u32;
         }
-        squared_distance_transform_1d(
+        squared_distance_transform_1d_capped_u16(
             &row_input[..height],
             &mut row_output[..height],
             &mut envelope[..height],
             &mut starts[..height.saturating_add(1)],
+            squared_cutoff,
         );
         for y in 0..height {
-            horizontal[y * width + x] = if row_output[y] >= squared_cutoff {
+            dst_data[y * dst_stride + x] = if row_output[y] >= squared_cutoff {
                 255
             } else {
                 0
@@ -875,14 +889,15 @@ pub(super) fn l2_distance_threshold_seeds(
         }
     }
 
-    write_distance_buffer(dst, width, horizontal)
+    Ok(())
 }
 
-fn squared_distance_transform_1d(
+fn squared_distance_transform_1d_capped_u16(
     input: &[u32],
-    output: &mut [u32],
+    output: &mut [u16],
     envelope: &mut [usize],
     starts: &mut [i64],
+    cap: u16,
 ) {
     if input.is_empty() {
         return;
@@ -911,6 +926,7 @@ fn squared_distance_transform_1d(
         }
     }
 
+    let cap_u32 = cap as u32;
     k = 0;
     for (q, dst) in output.iter_mut().enumerate().take(input.len()) {
         while starts[k + 1] <= q as i64 {
@@ -918,7 +934,8 @@ fn squared_distance_transform_1d(
         }
         let source = envelope[k];
         let delta = q.abs_diff(source) as u32;
-        *dst = input[source].saturating_add(delta.saturating_mul(delta));
+        let distance = input[source].saturating_add(delta.saturating_mul(delta));
+        *dst = distance.min(cap_u32) as u16;
     }
 }
 
@@ -942,8 +959,9 @@ fn div_floor_i64(numerator: i64, denominator: i64) -> i64 {
     }
 }
 
-fn rounded_l2_distance_u8(squared_distance: u32) -> u8 {
+fn rounded_l2_distance_u8(squared_distance: u16) -> u8 {
     const MAX_U8_DISTANCE_SQUARED: u32 = 255 * 255;
+    let squared_distance = squared_distance as u32;
     if squared_distance >= MAX_U8_DISTANCE_SQUARED {
         return 255;
     }
