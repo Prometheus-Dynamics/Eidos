@@ -12,6 +12,8 @@ impl DifferenceOfGaussians {
             large_horizontal_ring: Vec::new(),
             small_ring_tags: Vec::new(),
             large_ring_tags: Vec::new(),
+            packed_luma_ring: Vec::new(),
+            packed_luma_tags: Vec::new(),
         }
     }
 
@@ -32,6 +34,8 @@ impl DifferenceOfGaussians {
             + self.large_horizontal_ring.capacity() * std::mem::size_of::<u32>()
             + self.small_ring_tags.capacity() * std::mem::size_of::<usize>()
             + self.large_ring_tags.capacity() * std::mem::size_of::<usize>()
+            + self.packed_luma_ring.capacity()
+            + self.packed_luma_tags.capacity() * std::mem::size_of::<usize>()
     }
 
     pub fn apply(&mut self, args: FrameToFrameArgs<'_>) -> EidosResult<()> {
@@ -60,6 +64,8 @@ impl DifferenceOfGaussians {
                 &mut self.large_horizontal_ring,
                 &mut self.small_ring_tags,
                 &mut self.large_ring_tags,
+                &mut self.packed_luma_ring,
+                &mut self.packed_luma_tags,
             );
         }
         self.small.resize(width.saturating_mul(height), 0);
@@ -121,6 +127,8 @@ fn dog_1_2_clamp_ring(
     large_ring: &mut Vec<u32>,
     small_tags: &mut Vec<usize>,
     large_tags: &mut Vec<usize>,
+    packed_luma_ring: &mut Vec<u8>,
+    packed_luma_tags: &mut Vec<usize>,
 ) -> EidosResult<()> {
     const SMALL_WEIGHTS: [u32; 3] = [1, 2, 1];
     const LARGE_WEIGHTS: [u32; 5] = [1, 4, 6, 4, 1];
@@ -133,6 +141,11 @@ fn dog_1_2_clamp_ring(
     small_tags.resize(SMALL_WEIGHTS.len(), usize::MAX);
     large_tags.clear();
     large_tags.resize(LARGE_WEIGHTS.len(), usize::MAX);
+    if matches!(rows.kind(), LumaSourceKind::PackedColor(_)) {
+        packed_luma_ring.resize(width.saturating_mul(LARGE_WEIGHTS.len()), 0);
+        packed_luma_tags.clear();
+        packed_luma_tags.resize(LARGE_WEIGHTS.len(), usize::MAX);
+    }
 
     let mut result = Ok(());
     dst.for_each_row_mut(|y, mut dst_row| {
@@ -140,26 +153,62 @@ fn dog_1_2_clamp_ring(
             return;
         }
         for yy in y.saturating_sub(1)..=(y + 1).min(height.saturating_sub(1)) {
-            if let Err(err) = ensure_horizontal_row(rows, width, yy, 1, small_ring, small_tags) {
+            if let Err(err) = ensure_horizontal_row(
+                rows,
+                width,
+                yy,
+                1,
+                small_ring,
+                small_tags,
+                packed_luma_ring,
+                packed_luma_tags,
+            ) {
                 result = Err(err);
                 return;
             }
         }
         if y == 0 {
-            if let Err(err) = ensure_horizontal_row(rows, width, 0, 1, small_ring, small_tags) {
+            if let Err(err) = ensure_horizontal_row(
+                rows,
+                width,
+                0,
+                1,
+                small_ring,
+                small_tags,
+                packed_luma_ring,
+                packed_luma_tags,
+            ) {
                 result = Err(err);
                 return;
             }
         }
 
         for yy in y.saturating_sub(2)..=(y + 2).min(height.saturating_sub(1)) {
-            if let Err(err) = ensure_horizontal_row(rows, width, yy, 2, large_ring, large_tags) {
+            if let Err(err) = ensure_horizontal_row(
+                rows,
+                width,
+                yy,
+                2,
+                large_ring,
+                large_tags,
+                packed_luma_ring,
+                packed_luma_tags,
+            ) {
                 result = Err(err);
                 return;
             }
         }
         if y <= 1 {
-            if let Err(err) = ensure_horizontal_row(rows, width, 0, 2, large_ring, large_tags) {
+            if let Err(err) = ensure_horizontal_row(
+                rows,
+                width,
+                0,
+                2,
+                large_ring,
+                large_tags,
+                packed_luma_ring,
+                packed_luma_tags,
+            ) {
                 result = Err(err);
                 return;
             }
@@ -210,6 +259,8 @@ fn ensure_horizontal_row(
     radius: usize,
     ring: &mut [u32],
     tags: &mut [usize],
+    packed_luma_ring: &mut [u8],
+    packed_luma_tags: &mut [usize],
 ) -> EidosResult<()> {
     let slot = y % tags.len();
     if tags[slot] == y {
@@ -225,11 +276,40 @@ fn ensure_horizontal_row(
             horizontal_row_yuyv(row.data(), width, radius, out);
         }
         LumaSourceKind::PackedColor(channels) => {
-            horizontal_row_packed(row.data(), channels, width, radius, out);
+            let luma_row = ensure_packed_luma_row(
+                row.data(),
+                channels,
+                width,
+                y,
+                packed_luma_ring,
+                packed_luma_tags,
+            );
+            horizontal_row_u8(luma_row, width, radius, out);
         }
     }
     tags[slot] = y;
     Ok(())
+}
+
+fn ensure_packed_luma_row<'a>(
+    row: &[u8],
+    channels: eidos_frame::PackedChannels,
+    width: usize,
+    y: usize,
+    packed_luma_ring: &'a mut [u8],
+    packed_luma_tags: &mut [usize],
+) -> &'a [u8] {
+    let slot = y % packed_luma_tags.len();
+    let out = &mut packed_luma_ring[slot * width..(slot + 1) * width];
+    if packed_luma_tags[slot] != y {
+        let bpp = channels.bytes_per_pixel();
+        let offsets = packed_rgb_offsets(channels);
+        for (dst, pixel) in out.iter_mut().zip(row.chunks_exact(bpp)) {
+            *dst = packed_luma_fast(pixel, offsets);
+        }
+        packed_luma_tags[slot] = y;
+    }
+    out
 }
 
 fn horizontal_row_u8(row: &[u8], width: usize, radius: usize, out: &mut [u32]) {
@@ -284,42 +364,6 @@ fn horizontal_row_yuyv(row: &[u8], width: usize, radius: usize, out: &mut [u32])
     }
 }
 
-fn horizontal_row_packed(
-    row: &[u8],
-    channels: eidos_frame::PackedChannels,
-    width: usize,
-    radius: usize,
-    out: &mut [u32],
-) {
-    let bpp = channels.bytes_per_pixel();
-    let offsets = packed_rgb_offsets(channels);
-    match radius {
-        1 => {
-            for (x, sum) in out.iter_mut().enumerate() {
-                let x0 = x.saturating_sub(1);
-                let x2 = (x + 1).min(width.saturating_sub(1));
-                *sum = packed_luma_at(row, bpp, offsets, x0)
-                    + 2 * packed_luma_at(row, bpp, offsets, x)
-                    + packed_luma_at(row, bpp, offsets, x2);
-            }
-        }
-        2 => {
-            for (x, sum) in out.iter_mut().enumerate() {
-                let x0 = x.saturating_sub(2);
-                let x1 = x.saturating_sub(1);
-                let x3 = (x + 1).min(width.saturating_sub(1));
-                let x4 = (x + 2).min(width.saturating_sub(1));
-                *sum = packed_luma_at(row, bpp, offsets, x0)
-                    + 4 * packed_luma_at(row, bpp, offsets, x1)
-                    + 6 * packed_luma_at(row, bpp, offsets, x)
-                    + 4 * packed_luma_at(row, bpp, offsets, x3)
-                    + packed_luma_at(row, bpp, offsets, x4);
-            }
-        }
-        _ => {}
-    }
-}
-
 #[inline]
 fn packed_rgb_offsets(channels: eidos_frame::PackedChannels) -> (usize, usize, usize) {
     match channels {
@@ -329,12 +373,11 @@ fn packed_rgb_offsets(channels: eidos_frame::PackedChannels) -> (usize, usize, u
 }
 
 #[inline]
-fn packed_luma_at(row: &[u8], bpp: usize, offsets: (usize, usize, usize), x: usize) -> u32 {
-    let start = x * bpp;
-    let r = row[start + offsets.0] as u32;
-    let g = row[start + offsets.1] as u32;
-    let b = row[start + offsets.2] as u32;
-    (77 * r + 150 * g + 29 * b) >> 8
+fn packed_luma_fast(pixel: &[u8], offsets: (usize, usize, usize)) -> u8 {
+    let r = pixel[offsets.0] as u16;
+    let g = pixel[offsets.1] as u16;
+    let b = pixel[offsets.2] as u16;
+    ((77 * r + 150 * g + 29 * b) >> 8) as u8
 }
 
 fn materialize_luma(
