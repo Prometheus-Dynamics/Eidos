@@ -59,7 +59,16 @@ impl AdaptiveGaussianThreshold {
     }
 
     pub fn scratch_diagnostics(&self) -> ScratchDiagnostics {
-        self.scratch.diagnostics()
+        let mut diagnostics = self.scratch.diagnostics();
+        let column_bytes = self
+            .column_sums
+            .capacity()
+            .saturating_mul(std::mem::size_of::<u64>());
+        diagnostics.live_bytes = diagnostics.live_bytes.saturating_add(column_bytes);
+        diagnostics.capacity_bytes = diagnostics.capacity_bytes.saturating_add(column_bytes);
+        diagnostics.peak_capacity_bytes =
+            diagnostics.peak_capacity_bytes.saturating_add(column_bytes);
+        diagnostics
     }
 
     pub fn apply(&mut self, args: ThresholdArgs<'_>) -> EidosResult<()> {
