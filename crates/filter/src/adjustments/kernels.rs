@@ -34,7 +34,7 @@ pub(super) fn gaussian_blur_into_scratch(
     blurred.resize(width.saturating_mul(height), 0);
     *kernel = gaussian_integer_kernel(radius as usize);
     if border == crate::BorderMode::Clamp && radius == 1 {
-        kernel.resize(width.saturating_mul(height), 0);
+        kernel.resize(width.saturating_mul(3), 0);
         return gaussian_blur_3x3_separable_clamp(rows, blurred, kernel).map(|()| width);
     }
     let radius = radius as i32;
@@ -64,29 +64,51 @@ fn gaussian_blur_3x3_separable_clamp(
 ) -> EidosResult<()> {
     let width = rows.width();
     let height = rows.len();
-    for y in 0..height {
-        let row = rows.row(y)?;
-        let out = &mut horizontal_sums[y * width..(y + 1) * width];
-        for (x, sum) in out.iter_mut().enumerate() {
-            let x0 = x.saturating_sub(1);
-            let x1 = x;
-            let x2 = (x + 1).min(width.saturating_sub(1));
-            *sum = horizontal_3tap(row, x0, x1, x2);
-        }
-    }
+    let mut tags = [usize::MAX; 3];
     for y in 0..height {
         let y0 = y.saturating_sub(1);
         let y1 = y;
         let y2 = (y + 1).min(height.saturating_sub(1));
-        let row0 = &horizontal_sums[y0 * width..(y0 + 1) * width];
-        let row1 = &horizontal_sums[y1 * width..(y1 + 1) * width];
-        let row2 = &horizontal_sums[y2 * width..(y2 + 1) * width];
+        for yy in [y0, y1, y2] {
+            ensure_horizontal_3tap_row(rows, width, yy, horizontal_sums, &mut tags)?;
+        }
+        let row0 = horizontal_ring_row(horizontal_sums, width, y0);
+        let row1 = horizontal_ring_row(horizontal_sums, width, y1);
+        let row2 = horizontal_ring_row(horizontal_sums, width, y2);
         let out = &mut blurred[y * width..(y + 1) * width];
         for (x, dst) in out.iter_mut().enumerate() {
             *dst = ((row0[x] + 2 * row1[x] + row2[x] + 8) / 16) as u8;
         }
     }
     Ok(())
+}
+
+fn ensure_horizontal_3tap_row(
+    rows: LumaRows<'_>,
+    width: usize,
+    y: usize,
+    horizontal_sums: &mut [u32],
+    tags: &mut [usize; 3],
+) -> EidosResult<()> {
+    let slot = y % tags.len();
+    if tags[slot] == y {
+        return Ok(());
+    }
+    let row = rows.row(y)?;
+    let out = &mut horizontal_sums[slot * width..(slot + 1) * width];
+    for (x, sum) in out.iter_mut().enumerate() {
+        let x0 = x.saturating_sub(1);
+        let x1 = x;
+        let x2 = (x + 1).min(width.saturating_sub(1));
+        *sum = horizontal_3tap(row, x0, x1, x2);
+    }
+    tags[slot] = y;
+    Ok(())
+}
+
+fn horizontal_ring_row(horizontal_sums: &[u32], width: usize, y: usize) -> &[u32] {
+    let slot = y % 3;
+    &horizontal_sums[slot * width..(slot + 1) * width]
 }
 
 fn horizontal_3tap(row: LumaRow<'_>, x0: usize, x1: usize, x2: usize) -> u32 {

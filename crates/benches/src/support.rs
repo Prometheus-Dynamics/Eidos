@@ -2215,7 +2215,7 @@ fn run_filter_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
-            scratch_high_water_bytes = op.scratch_capacity_bytes();
+            scratch_high_water_bytes = op.scratch_capacity_pixels();
         }
         "blur_median" => {
             let mut op = MedianBlur::new(BlurConfig {
@@ -2442,7 +2442,7 @@ fn run_filter_catalog_row(
                 op.apply(LumaInPlaceArgs { frame: &mut luma })?;
                 checksum = checksum.saturating_add(luma.as_frame().descriptor().width as u64);
             }
-            scratch_high_water_bytes = op.scratch_capacity_pixels();
+            scratch_high_water_bytes = op.scratch_capacity_bytes();
         }
         "high_boost_sharpen" => {
             let mut op = HighBoostSharpen::new(HighBoostConfig {
@@ -2454,7 +2454,7 @@ fn run_filter_catalog_row(
                 op.apply(LumaInPlaceArgs { frame: &mut luma })?;
                 checksum = checksum.saturating_add(luma.as_frame().descriptor().width as u64);
             }
-            scratch_high_water_bytes = op.scratch_capacity_pixels();
+            scratch_high_water_bytes = op.scratch_capacity_bytes();
         }
         "clahe" => {
             let mut op = Clahe::new(ClaheConfig {

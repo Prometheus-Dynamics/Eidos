@@ -19,6 +19,13 @@ impl HighBoostSharpen {
         self.blurred.capacity()
     }
 
+    pub fn scratch_capacity_bytes(&self) -> usize {
+        self.blurred
+            .capacity()
+            .saturating_add(self.kernel.capacity() * std::mem::size_of::<u32>())
+            .saturating_add(self.blend_table.capacity())
+    }
+
     pub fn apply(&mut self, args: LumaInPlaceArgs<'_>) -> EidosResult<()> {
         validate_luma_dst(args.frame)?;
         validate_writable(args.frame.as_frame_mut())?;
