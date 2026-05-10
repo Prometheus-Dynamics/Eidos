@@ -506,32 +506,34 @@ fn adaptive_gaussian_radius3_strided_threshold_rows<const STRIDE: usize>(
         };
         let src_data = src_row.data();
         let dst_data = dst_row.data();
-        for (x, dst) in dst_data.iter_mut().enumerate().take(width) {
-            let (window_sum, horizontal_weight) = if x >= 3 && x + 3 < width {
-                (
-                    column_sums[x - 3] * K0
-                        + column_sums[x - 2] * K1
-                        + column_sums[x - 1] * K2
-                        + column_sums[x] * K3
-                        + column_sums[x + 1] * K2
-                        + column_sums[x + 2] * K1
-                        + column_sums[x + 3] * K0,
-                    FULL_WEIGHT,
-                )
-            } else {
-                let x_min = x.saturating_sub(3);
-                let x_max = x.saturating_add(3).min(width.saturating_sub(1));
-                let mut sum = 0u32;
-                let mut weight_sum = 0u32;
-                for xx in x_min..=x_max {
-                    let weight = radius3_weight(xx + 3 - x);
-                    weight_sum += weight;
-                    sum += column_sums[xx] * weight;
-                }
-                (sum, weight_sum)
-            };
+        let left_edge = width.min(3);
+        for x in 0..left_edge {
+            let (window_sum, horizontal_weight) =
+                radius3_horizontal_edge_window(column_sums, width, x);
             let count = (horizontal_weight * vertical_weight).max(1);
-            *dst = radius3_threshold_value(src_data[x * STRIDE], window_sum, count, config.offset);
+            dst_data[x] =
+                radius3_threshold_value(src_data[x * STRIDE], window_sum, count, config.offset);
+        }
+        if width > 6 {
+            let count = FULL_WEIGHT * vertical_weight;
+            for x in 3..width - 3 {
+                let window_sum = column_sums[x - 3] * K0
+                    + column_sums[x - 2] * K1
+                    + column_sums[x - 1] * K2
+                    + column_sums[x] * K3
+                    + column_sums[x + 1] * K2
+                    + column_sums[x + 2] * K1
+                    + column_sums[x + 3] * K0;
+                dst_data[x] =
+                    radius3_threshold_value(src_data[x * STRIDE], window_sum, count, config.offset);
+            }
+        }
+        for x in width.saturating_sub(3).max(left_edge)..width {
+            let (window_sum, horizontal_weight) =
+                radius3_horizontal_edge_window(column_sums, width, x);
+            let count = (horizontal_weight * vertical_weight).max(1);
+            dst_data[x] =
+                radius3_threshold_value(src_data[x * STRIDE], window_sum, count, config.offset);
         }
     });
     result
