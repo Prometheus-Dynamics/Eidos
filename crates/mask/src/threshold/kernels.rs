@@ -1063,12 +1063,7 @@ fn radius3_box_edge_window(column_sums: &[u32], width: usize, x: usize) -> (u32,
 
 #[inline]
 fn mean_threshold_value(value: u8, window_sum: u32, count: u32, offset: i16) -> u8 {
-    let mean = ((window_sum + count / 2) / count) as i16;
-    if value as i16 >= mean.saturating_sub(offset) {
-        255
-    } else {
-        0
-    }
+    rounded_mean_threshold_value(value, window_sum, count, offset)
 }
 
 pub(super) fn adaptive_gaussian_threshold_rows(
@@ -1393,13 +1388,12 @@ fn adaptive_gaussian_radius3_source_threshold_rows(
                 (sum, weight_sum)
             };
             let count = (horizontal_weight * vertical_weight).max(1);
-            let mean = ((window_sum + count / 2) / count) as i16;
-            let value = radius3_luma_value(src_row, x) as i16;
-            *dst = if value >= mean.saturating_sub(config.offset) {
-                255
-            } else {
-                0
-            };
+            *dst = radius3_threshold_value(
+                radius3_luma_value(src_row, x),
+                window_sum,
+                count,
+                config.offset,
+            );
         }
     });
     result
@@ -1599,13 +1593,7 @@ fn adaptive_gaussian_radius3_threshold_rows(
                 (sum, weight_sum)
             };
             let count = (horizontal_weight * vertical_weight).max(1);
-            let mean = ((window_sum + count / 2) / count) as i16;
-            let value = src_row[x] as i16;
-            *dst = if value >= mean.saturating_sub(config.offset) {
-                255
-            } else {
-                0
-            };
+            *dst = radius3_threshold_value(src_row[x], window_sum, count, config.offset);
         }
     });
     result
@@ -1637,6 +1625,11 @@ fn radius3_horizontal_edge_window(column_sums: &[u32], width: usize, x: usize) -
 
 #[inline]
 fn radius3_threshold_value(value: u8, window_sum: u32, count: u32, offset: i16) -> u8 {
+    rounded_mean_threshold_value(value, window_sum, count, offset)
+}
+
+#[inline]
+fn rounded_mean_threshold_value(value: u8, window_sum: u32, count: u32, offset: i16) -> u8 {
     let adjusted = i32::from(value) + i32::from(offset);
     if adjusted < 0 {
         return 0;
