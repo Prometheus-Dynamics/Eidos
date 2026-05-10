@@ -188,7 +188,7 @@ impl ContourFinder {
         for y in 0..height {
             for x in 0..width {
                 let index = y * width + x;
-                if self.boundary_marks[index] || !is_boundary(mask_rows, width, height, x, y) {
+                if self.boundary_marks[index] || !is_boundary_at(mask_rows, width, height, x, y) {
                     continue;
                 }
                 let contour = self.trace_boundary_component(mask_rows, width, height, x, y);
@@ -244,7 +244,7 @@ impl ContourFinder {
                     continue;
                 }
                 let index = yy * width + xx;
-                if self.boundary_marks[index] || !is_boundary(mask_rows, width, height, xx, yy) {
+                if self.boundary_marks[index] || !is_boundary_at(mask_rows, width, height, xx, yy) {
                     continue;
                 }
                 self.boundary_marks[index] = true;
@@ -758,6 +758,27 @@ const fn contour_path(fourcc: FourCc, input_reads_per_pixel: u8) -> CvPathDeclar
     )
     .with_scratch(true)
 }
+
+#[inline]
+fn is_boundary_at(mask_rows: &[&[u8]], width: usize, height: usize, x: usize, y: usize) -> bool {
+    if x > 0 && y > 0 && x + 1 < width && y + 1 < height {
+        is_boundary_interior(mask_rows, x, y)
+    } else {
+        is_boundary(mask_rows, width, height, x, y)
+    }
+}
+
+#[inline]
+fn is_boundary_interior(mask_rows: &[&[u8]], x: usize, y: usize) -> bool {
+    let row = mask_rows[y];
+    row[x] != 0
+        && (row[x - 1] == 0
+            || row[x + 1] == 0
+            || mask_rows[y - 1][x] == 0
+            || mask_rows[y + 1][x] == 0)
+}
+
+#[inline]
 fn is_boundary(mask_rows: &[&[u8]], width: usize, height: usize, x: usize, y: usize) -> bool {
     mask_rows[y][x] != 0
         && (x == 0

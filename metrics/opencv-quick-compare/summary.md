@@ -11,25 +11,25 @@
 | mask | threshold | 59.55 us | 46.00 us | 1.3x slower |
 | mask | threshold_adaptive_mean | 6.24 ms | 2.00 ms | 3.1x slower |
 | mask | threshold_adaptive_gaussian | 6.87 ms | 2.53 ms | 2.7x slower |
-| filter | blur_gaussian | 2.33 ms | 467.00 us | 5.0x slower |
-| filter | blur_median | 550.44 us | 583.00 us | 1.1x faster |
-| filter | filter_bilateral | 16.61 ms | 3.79 ms | 4.4x slower |
-| filter | difference_of_gaussians | 6.12 ms | 1.41 ms | 4.3x slower |
-| filter | unsharp_mask | 4.99 ms | 830.00 us | 6.0x slower |
-| filter | high_boost_sharpen | 5.01 ms | 833.00 us | 6.0x slower |
-| motion | absolute_difference | 93.07 us | 68.00 us | 1.4x slower |
-| motion | scene_change | 309.36 us | 112.00 us | 2.8x slower |
-| geometry | remap | 3.18 ms | 2.65 ms | 1.2x slower |
-| geometry | warp | 59.34 us | 2.10 ms | 35.4x faster |
-| color | rgb_to_lab | 28.34 ms | 8.07 ms | 3.5x slower |
-| color | lab_to_rgb | 19.52 ms | 8.61 ms | 2.3x slower |
-| color | bayer_demosaic_to_rgb | 8.92 ms | 688.00 us | 13.0x slower |
-| contour | connected_component_boundaries | 16.32 ms | 570.00 us | 28.6x slower |
-| contour | raster_boundary_scan | 5.53 ms | 570.00 us | 9.7x slower |
+| filter | blur_gaussian | 2.37 ms | 467.00 us | 5.1x slower |
+| filter | blur_median | 550.09 us | 583.00 us | 1.1x faster |
+| filter | filter_bilateral | 16.57 ms | 3.79 ms | 4.4x slower |
+| filter | difference_of_gaussians | 6.04 ms | 1.41 ms | 4.3x slower |
+| filter | unsharp_mask | 5.01 ms | 830.00 us | 6.0x slower |
+| filter | high_boost_sharpen | 4.98 ms | 833.00 us | 6.0x slower |
+| motion | absolute_difference | 83.83 us | 68.00 us | 1.2x slower |
+| motion | scene_change | 310.55 us | 112.00 us | 2.8x slower |
+| geometry | remap | 3.14 ms | 2.65 ms | 1.2x slower |
+| geometry | warp | 56.85 us | 2.10 ms | 37.0x faster |
+| color | rgb_to_lab | 29.07 ms | 8.07 ms | 3.6x slower |
+| color | lab_to_rgb | 18.90 ms | 8.61 ms | 2.2x slower |
+| color | bayer_demosaic_to_rgb | 8.78 ms | 688.00 us | 12.8x slower |
+| contour | connected_component_boundaries | 16.51 ms | 570.00 us | 29.0x slower |
+| contour | raster_boundary_scan | 5.39 ms | 570.00 us | 9.5x slower |
 
 ## Takeaways
 
-The recent pre-acceleration passes materially changed the comparison. Adaptive mean threshold moved from about 35 ms to about 6.2 ms on native luma and about 13.7-14.1 ms on packed RGB/RGBA formats. Scene-change sum-only now uses an unrolled native-luma absolute-difference sum and is about 0.31 ms on native R8/GREY/NV12 with zero scratch or temp allocation; YUYV remains about 0.93 ms and packed RGB/RGBA remains about 3.55-3.65 ms. The new `raster_boundary_scan` contour mode is about 5.5 ms with 253.58 KiB scratch, while the full connected-component boundary path remains about 16.0 ms with 9.16 MiB scratch.
+The recent pre-acceleration passes materially changed the comparison. Adaptive mean threshold moved from about 35 ms to about 6.2 ms on native luma and about 13.7-14.1 ms on packed RGB/RGBA formats. Scene-change sum-only now uses an unrolled native-luma absolute-difference sum and is about 0.31 ms on native R8/GREY/NV12 with zero scratch or temp allocation; YUYV remains about 0.91 ms and packed RGB/RGBA remains about 3.58-3.59 ms. The `raster_boundary_scan` contour mode now uses an interior-only boundary predicate on its hot path and is about 5.39 ms with 253.58 KiB scratch, while the full connected-component boundary path remains about 16.5 ms with 9.16 MiB scratch.
 
 The latest bilateral passes keep the same 3x3 bilateral algorithm and fixed-weight range/spatial weighting, but cache YUYV and packed-color luma rows before the neighborhood loop and collapse duplicated fixed-weight tables to the three unique 3x3 spatial classes: corner, side, and center. Derived-luma bilateral remains about 16.4-18.5 ms. Reusable bilateral scratch is now about 3.00 KiB for fixed weights on native paths and 8.66 KiB when the three-row luma cache is active, down from 9.00 KiB and 14.66 KiB respectively.
 
