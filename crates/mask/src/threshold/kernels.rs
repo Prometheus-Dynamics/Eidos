@@ -1322,8 +1322,13 @@ fn radius3_horizontal_edge_window(column_sums: &[u32], width: usize, x: usize) -
 
 #[inline]
 fn radius3_threshold_value(value: u8, window_sum: u32, count: u32, offset: i16) -> u8 {
-    let mean = ((window_sum + count / 2) / count) as i16;
-    if value as i16 >= mean.saturating_sub(offset) {
+    let adjusted = i32::from(value) + i32::from(offset);
+    if adjusted < 0 {
+        return 0;
+    }
+    let rounded_numerator = u64::from(window_sum) + u64::from(count / 2);
+    let upper = (adjusted as u64 + 1).saturating_mul(u64::from(count));
+    if rounded_numerator < upper {
         255
     } else {
         0
