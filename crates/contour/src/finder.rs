@@ -99,10 +99,12 @@ impl ContourFinder {
             })?;
             mask_rows.push(row.data());
         }
-        if self.boundary_marks.len() != pixels {
-            self.boundary_marks.resize(pixels, false);
+        if !self.config.external_only {
+            if self.boundary_marks.len() != pixels {
+                self.boundary_marks.resize(pixels, false);
+            }
+            self.boundary_marks.fill(false);
         }
-        self.boundary_marks.fill(false);
         self.label_to_contour.clear();
         self.label_to_contour.push(None);
         self.hierarchy.clear();
@@ -136,8 +138,13 @@ impl ContourFinder {
             self.trace_hole_contours(&mask_rows, width, height)?;
         }
 
+        let boundary_mark_bytes = if self.config.external_only {
+            0
+        } else {
+            self.boundary_marks.capacity().div_ceil(8)
+        };
         let scratch_bytes = self.labels.capacity() * size_of::<u32>()
-            + self.boundary_marks.capacity().div_ceil(8)
+            + boundary_mark_bytes
             + self.queue.capacity() * size_of::<u32>()
             + self.marked_boundary_indices.capacity() * size_of::<u32>()
             + self.label_to_contour.capacity() * size_of::<Option<usize>>();

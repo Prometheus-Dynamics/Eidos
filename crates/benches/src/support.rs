@@ -93,6 +93,12 @@ pub fn support_matrix_rows() -> Vec<SupportMatrixRow> {
         "connected_component_boundaries",
         ContourFinder::supported_paths(),
     );
+    append_paths(
+        &mut rows,
+        "contour",
+        "connected_component_external_boundaries",
+        ContourFinder::supported_paths(),
+    );
     append_mask_catalog_paths(&mut rows);
     append_filter_catalog_paths(&mut rows);
     append_color_catalog_paths(&mut rows);
@@ -764,6 +770,12 @@ fn operation_support_catalog() -> Vec<OperationSupportSummary> {
         (
             "contour",
             "connected_component_boundaries",
+            MASK_NATIVE,
+            EMPTY_FORMATS,
+        ),
+        (
+            "contour",
+            "connected_component_external_boundaries",
             MASK_NATIVE,
             EMPTY_FORMATS,
         ),
@@ -1690,6 +1702,7 @@ fn is_benchmarkable(crate_name: &str, operation: &str, path: &CvPathDeclaration)
                 | ("geometry", "remap")
                 | ("geometry", "warp")
                 | ("contour", "connected_component_boundaries")
+                | ("contour", "connected_component_external_boundaries")
         )
 }
 
@@ -1710,6 +1723,9 @@ fn run_support_row(
         ("geometry", "resize_nearest") => run_nearest_resize_row(row, size, iterations),
         ("geometry", _) => run_geometry_catalog_row(row, size, iterations),
         ("contour", "connected_component_boundaries") => {
+            run_connected_component_boundaries_row(row, size, iterations)
+        }
+        ("contour", "connected_component_external_boundaries") => {
             run_connected_component_boundaries_row(row, size, iterations)
         }
         ("contour", _) => run_contour_analysis_catalog_row(row, size, iterations),
@@ -3105,8 +3121,11 @@ fn run_connected_component_boundaries_row(
 ) -> Result<BenchReport, EidosError> {
     let setup_start = Instant::now();
     let mask = build_mask_frame(size, row.input_format)?;
-    let mut op = ContourFinder::new(eidos_contour::ContourFinderConfig::default())
-        .with_metrics_level(CvMetricsLevel::Summary);
+    let config = eidos_contour::ContourFinderConfig {
+        external_only: row.operation == "connected_component_external_boundaries",
+        ..eidos_contour::ContourFinderConfig::default()
+    };
+    let mut op = ContourFinder::new(config).with_metrics_level(CvMetricsLevel::Summary);
     let setup_elapsed_ns = setup_start.elapsed().as_nanos();
     let start = Instant::now();
     let mut checksum = 0u64;
@@ -4278,6 +4297,9 @@ fn operation_method(crate_name: &str, operation: &str) -> &'static str {
         ("geometry", "warp") => "identity affine nearest warp, clamp border",
         ("contour", "connected_component_boundaries") => {
             "flood-fill connected components, boundary pixels, background-component hole hierarchy"
+        }
+        ("contour", "connected_component_external_boundaries") => {
+            "flood-fill connected components, external boundary pixels only"
         }
         _ => "not benchmarked",
     }
