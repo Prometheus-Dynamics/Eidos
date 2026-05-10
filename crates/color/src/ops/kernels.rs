@@ -374,48 +374,80 @@ fn demosaic_interior_row_to_3ch(
     bgr: bool,
 ) {
     let rgb = demosaic_pixel_from_rows(rows, plan, width, 0);
-    write_3ch_pixel(dst, 0, rgb, bgr);
+    write_3ch_pixel_at(dst, 0, rgb, bgr);
     let mut x = 1usize;
     match (pattern, y & 1 == 0) {
         (BayerPattern::Rggb, true) | (BayerPattern::Grbg, false) => {
             while x + 1 < width {
-                write_green_red_horizontal_pixel(rows, x, dst, bgr);
+                if bgr {
+                    write_green_red_horizontal_pixel::<true>(rows, x, dst)
+                } else {
+                    write_green_red_horizontal_pixel::<false>(rows, x, dst)
+                };
                 if x + 1 < width - 1 {
-                    write_red_pixel(rows, x + 1, dst, bgr);
+                    if bgr {
+                        write_red_pixel::<true>(rows, x + 1, dst)
+                    } else {
+                        write_red_pixel::<false>(rows, x + 1, dst)
+                    };
                 }
                 x += 2;
             }
         }
         (BayerPattern::Rggb, false) | (BayerPattern::Grbg, true) => {
             while x + 1 < width {
-                write_blue_pixel(rows, x, dst, bgr);
+                if bgr {
+                    write_blue_pixel::<true>(rows, x, dst)
+                } else {
+                    write_blue_pixel::<false>(rows, x, dst)
+                };
                 if x + 1 < width - 1 {
-                    write_green_blue_horizontal_pixel(rows, x + 1, dst, bgr);
+                    if bgr {
+                        write_green_blue_horizontal_pixel::<true>(rows, x + 1, dst)
+                    } else {
+                        write_green_blue_horizontal_pixel::<false>(rows, x + 1, dst)
+                    };
                 }
                 x += 2;
             }
         }
         (BayerPattern::Bggr, true) | (BayerPattern::Gbrg, false) => {
             while x + 1 < width {
-                write_green_blue_horizontal_pixel(rows, x, dst, bgr);
+                if bgr {
+                    write_green_blue_horizontal_pixel::<true>(rows, x, dst)
+                } else {
+                    write_green_blue_horizontal_pixel::<false>(rows, x, dst)
+                };
                 if x + 1 < width - 1 {
-                    write_blue_pixel(rows, x + 1, dst, bgr);
+                    if bgr {
+                        write_blue_pixel::<true>(rows, x + 1, dst)
+                    } else {
+                        write_blue_pixel::<false>(rows, x + 1, dst)
+                    };
                 }
                 x += 2;
             }
         }
         (BayerPattern::Bggr, false) | (BayerPattern::Gbrg, true) => {
             while x + 1 < width {
-                write_red_pixel(rows, x, dst, bgr);
+                if bgr {
+                    write_red_pixel::<true>(rows, x, dst)
+                } else {
+                    write_red_pixel::<false>(rows, x, dst)
+                };
                 if x + 1 < width - 1 {
-                    write_green_red_horizontal_pixel(rows, x + 1, dst, bgr);
+                    if bgr {
+                        write_green_red_horizontal_pixel::<true>(rows, x + 1, dst)
+                    } else {
+                        write_green_red_horizontal_pixel::<false>(rows, x + 1, dst)
+                    };
                 }
                 x += 2;
             }
         }
     }
     let rgb = demosaic_pixel_from_rows(rows, plan, width, width - 1);
-    write_3ch_pixel(dst, width - 1, rgb, bgr);
+    write_3ch_pixel_at(dst, width - 1, rgb, bgr);
 }
 
 fn demosaic_interior_row_to_4ch(
@@ -428,52 +460,84 @@ fn demosaic_interior_row_to_4ch(
     bgr: bool,
 ) {
     let rgb = demosaic_pixel_from_rows(rows, plan, width, 0);
-    write_4ch_pixel(dst, 0, rgb, bgr);
+    write_4ch_pixel_at(dst, 0, rgb, bgr);
     let mut x = 1usize;
     match (pattern, y & 1 == 0) {
         (BayerPattern::Rggb, true) | (BayerPattern::Grbg, false) => {
             while x + 1 < width {
-                write_green_red_horizontal_pixel_4ch(rows, x, dst, bgr);
+                if bgr {
+                    write_green_red_horizontal_pixel_4ch::<true>(rows, x, dst)
+                } else {
+                    write_green_red_horizontal_pixel_4ch::<false>(rows, x, dst)
+                };
                 if x + 1 < width - 1 {
-                    write_red_pixel_4ch(rows, x + 1, dst, bgr);
+                    if bgr {
+                        write_red_pixel_4ch::<true>(rows, x + 1, dst)
+                    } else {
+                        write_red_pixel_4ch::<false>(rows, x + 1, dst)
+                    };
                 }
                 x += 2;
             }
         }
         (BayerPattern::Rggb, false) | (BayerPattern::Grbg, true) => {
             while x + 1 < width {
-                write_blue_pixel_4ch(rows, x, dst, bgr);
+                if bgr {
+                    write_blue_pixel_4ch::<true>(rows, x, dst)
+                } else {
+                    write_blue_pixel_4ch::<false>(rows, x, dst)
+                };
                 if x + 1 < width - 1 {
-                    write_green_blue_horizontal_pixel_4ch(rows, x + 1, dst, bgr);
+                    if bgr {
+                        write_green_blue_horizontal_pixel_4ch::<true>(rows, x + 1, dst)
+                    } else {
+                        write_green_blue_horizontal_pixel_4ch::<false>(rows, x + 1, dst)
+                    };
                 }
                 x += 2;
             }
         }
         (BayerPattern::Bggr, true) | (BayerPattern::Gbrg, false) => {
             while x + 1 < width {
-                write_green_blue_horizontal_pixel_4ch(rows, x, dst, bgr);
+                if bgr {
+                    write_green_blue_horizontal_pixel_4ch::<true>(rows, x, dst)
+                } else {
+                    write_green_blue_horizontal_pixel_4ch::<false>(rows, x, dst)
+                };
                 if x + 1 < width - 1 {
-                    write_blue_pixel_4ch(rows, x + 1, dst, bgr);
+                    if bgr {
+                        write_blue_pixel_4ch::<true>(rows, x + 1, dst)
+                    } else {
+                        write_blue_pixel_4ch::<false>(rows, x + 1, dst)
+                    };
                 }
                 x += 2;
             }
         }
         (BayerPattern::Bggr, false) | (BayerPattern::Gbrg, true) => {
             while x + 1 < width {
-                write_red_pixel_4ch(rows, x, dst, bgr);
+                if bgr {
+                    write_red_pixel_4ch::<true>(rows, x, dst)
+                } else {
+                    write_red_pixel_4ch::<false>(rows, x, dst)
+                };
                 if x + 1 < width - 1 {
-                    write_green_red_horizontal_pixel_4ch(rows, x + 1, dst, bgr);
+                    if bgr {
+                        write_green_red_horizontal_pixel_4ch::<true>(rows, x + 1, dst)
+                    } else {
+                        write_green_red_horizontal_pixel_4ch::<false>(rows, x + 1, dst)
+                    };
                 }
                 x += 2;
             }
         }
     }
     let rgb = demosaic_pixel_from_rows(rows, plan, width, width - 1);
-    write_4ch_pixel(dst, width - 1, rgb, bgr);
+    write_4ch_pixel_at(dst, width - 1, rgb, bgr);
 }
 
 #[inline]
-fn write_red_pixel(rows: BayerRows<'_>, x: usize, dst: &mut [u8], bgr: bool) {
+fn write_red_pixel<const BGR: bool>(rows: BayerRows<'_>, x: usize, dst: &mut [u8]) {
     let top = rows.rows[0].data;
     let center = rows.rows[1].data;
     let bottom = rows.rows[2].data;
@@ -481,7 +545,7 @@ fn write_red_pixel(rows: BayerRows<'_>, x: usize, dst: &mut [u8], bgr: bool) {
     let vertical_sum = top[x] as u16 + bottom[x] as u16;
     let diagonal_sum =
         top[x - 1] as u16 + top[x + 1] as u16 + bottom[x - 1] as u16 + bottom[x + 1] as u16;
-    write_3ch_pixel(
+    write_3ch_pixel::<BGR>(
         dst,
         x,
         crate::Rgb8 {
@@ -489,12 +553,11 @@ fn write_red_pixel(rows: BayerRows<'_>, x: usize, dst: &mut [u8], bgr: bool) {
             g: avg_bayer_sum4(horizontal_sum + vertical_sum),
             b: avg_bayer_sum4(diagonal_sum),
         },
-        bgr,
     );
 }
 
 #[inline]
-fn write_red_pixel_4ch(rows: BayerRows<'_>, x: usize, dst: &mut [u8], bgr: bool) {
+fn write_red_pixel_4ch<const BGR: bool>(rows: BayerRows<'_>, x: usize, dst: &mut [u8]) {
     let top = rows.rows[0].data;
     let center = rows.rows[1].data;
     let bottom = rows.rows[2].data;
@@ -502,7 +565,7 @@ fn write_red_pixel_4ch(rows: BayerRows<'_>, x: usize, dst: &mut [u8], bgr: bool)
     let vertical_sum = top[x] as u16 + bottom[x] as u16;
     let diagonal_sum =
         top[x - 1] as u16 + top[x + 1] as u16 + bottom[x - 1] as u16 + bottom[x + 1] as u16;
-    write_4ch_pixel(
+    write_4ch_pixel::<BGR>(
         dst,
         x,
         crate::Rgb8 {
@@ -510,12 +573,11 @@ fn write_red_pixel_4ch(rows: BayerRows<'_>, x: usize, dst: &mut [u8], bgr: bool)
             g: avg_bayer_sum4(horizontal_sum + vertical_sum),
             b: avg_bayer_sum4(diagonal_sum),
         },
-        bgr,
     );
 }
 
 #[inline]
-fn write_blue_pixel(rows: BayerRows<'_>, x: usize, dst: &mut [u8], bgr: bool) {
+fn write_blue_pixel<const BGR: bool>(rows: BayerRows<'_>, x: usize, dst: &mut [u8]) {
     let top = rows.rows[0].data;
     let center = rows.rows[1].data;
     let bottom = rows.rows[2].data;
@@ -523,7 +585,7 @@ fn write_blue_pixel(rows: BayerRows<'_>, x: usize, dst: &mut [u8], bgr: bool) {
     let vertical_sum = top[x] as u16 + bottom[x] as u16;
     let diagonal_sum =
         top[x - 1] as u16 + top[x + 1] as u16 + bottom[x - 1] as u16 + bottom[x + 1] as u16;
-    write_3ch_pixel(
+    write_3ch_pixel::<BGR>(
         dst,
         x,
         crate::Rgb8 {
@@ -531,12 +593,11 @@ fn write_blue_pixel(rows: BayerRows<'_>, x: usize, dst: &mut [u8], bgr: bool) {
             g: avg_bayer_sum4(horizontal_sum + vertical_sum),
             b: center[x],
         },
-        bgr,
     );
 }
 
 #[inline]
-fn write_blue_pixel_4ch(rows: BayerRows<'_>, x: usize, dst: &mut [u8], bgr: bool) {
+fn write_blue_pixel_4ch<const BGR: bool>(rows: BayerRows<'_>, x: usize, dst: &mut [u8]) {
     let top = rows.rows[0].data;
     let center = rows.rows[1].data;
     let bottom = rows.rows[2].data;
@@ -544,7 +605,7 @@ fn write_blue_pixel_4ch(rows: BayerRows<'_>, x: usize, dst: &mut [u8], bgr: bool
     let vertical_sum = top[x] as u16 + bottom[x] as u16;
     let diagonal_sum =
         top[x - 1] as u16 + top[x + 1] as u16 + bottom[x - 1] as u16 + bottom[x + 1] as u16;
-    write_4ch_pixel(
+    write_4ch_pixel::<BGR>(
         dst,
         x,
         crate::Rgb8 {
@@ -552,12 +613,15 @@ fn write_blue_pixel_4ch(rows: BayerRows<'_>, x: usize, dst: &mut [u8], bgr: bool
             g: avg_bayer_sum4(horizontal_sum + vertical_sum),
             b: center[x],
         },
-        bgr,
     );
 }
 
 #[inline]
-fn write_green_red_horizontal_pixel(rows: BayerRows<'_>, x: usize, dst: &mut [u8], bgr: bool) {
+fn write_green_red_horizontal_pixel<const BGR: bool>(
+    rows: BayerRows<'_>,
+    x: usize,
+    dst: &mut [u8],
+) {
     let top = rows.rows[0].data;
     let center = rows.rows[1].data;
     let bottom = rows.rows[2].data;
@@ -565,7 +629,7 @@ fn write_green_red_horizontal_pixel(rows: BayerRows<'_>, x: usize, dst: &mut [u8
     let vertical_sum = top[x] as u16 + bottom[x] as u16;
     let diagonal_sum =
         top[x - 1] as u16 + top[x + 1] as u16 + bottom[x - 1] as u16 + bottom[x + 1] as u16;
-    write_3ch_pixel(
+    write_3ch_pixel::<BGR>(
         dst,
         x,
         crate::Rgb8 {
@@ -573,12 +637,15 @@ fn write_green_red_horizontal_pixel(rows: BayerRows<'_>, x: usize, dst: &mut [u8
             g: avg_bayer_sum5(center[x] as u16 + diagonal_sum),
             b: avg_bayer_sum2(vertical_sum),
         },
-        bgr,
     );
 }
 
 #[inline]
-fn write_green_red_horizontal_pixel_4ch(rows: BayerRows<'_>, x: usize, dst: &mut [u8], bgr: bool) {
+fn write_green_red_horizontal_pixel_4ch<const BGR: bool>(
+    rows: BayerRows<'_>,
+    x: usize,
+    dst: &mut [u8],
+) {
     let top = rows.rows[0].data;
     let center = rows.rows[1].data;
     let bottom = rows.rows[2].data;
@@ -586,7 +653,7 @@ fn write_green_red_horizontal_pixel_4ch(rows: BayerRows<'_>, x: usize, dst: &mut
     let vertical_sum = top[x] as u16 + bottom[x] as u16;
     let diagonal_sum =
         top[x - 1] as u16 + top[x + 1] as u16 + bottom[x - 1] as u16 + bottom[x + 1] as u16;
-    write_4ch_pixel(
+    write_4ch_pixel::<BGR>(
         dst,
         x,
         crate::Rgb8 {
@@ -594,12 +661,15 @@ fn write_green_red_horizontal_pixel_4ch(rows: BayerRows<'_>, x: usize, dst: &mut
             g: avg_bayer_sum5(center[x] as u16 + diagonal_sum),
             b: avg_bayer_sum2(vertical_sum),
         },
-        bgr,
     );
 }
 
 #[inline]
-fn write_green_blue_horizontal_pixel(rows: BayerRows<'_>, x: usize, dst: &mut [u8], bgr: bool) {
+fn write_green_blue_horizontal_pixel<const BGR: bool>(
+    rows: BayerRows<'_>,
+    x: usize,
+    dst: &mut [u8],
+) {
     let top = rows.rows[0].data;
     let center = rows.rows[1].data;
     let bottom = rows.rows[2].data;
@@ -607,7 +677,7 @@ fn write_green_blue_horizontal_pixel(rows: BayerRows<'_>, x: usize, dst: &mut [u
     let vertical_sum = top[x] as u16 + bottom[x] as u16;
     let diagonal_sum =
         top[x - 1] as u16 + top[x + 1] as u16 + bottom[x - 1] as u16 + bottom[x + 1] as u16;
-    write_3ch_pixel(
+    write_3ch_pixel::<BGR>(
         dst,
         x,
         crate::Rgb8 {
@@ -615,12 +685,15 @@ fn write_green_blue_horizontal_pixel(rows: BayerRows<'_>, x: usize, dst: &mut [u
             g: avg_bayer_sum5(center[x] as u16 + diagonal_sum),
             b: avg_bayer_sum2(horizontal_sum),
         },
-        bgr,
     );
 }
 
 #[inline]
-fn write_green_blue_horizontal_pixel_4ch(rows: BayerRows<'_>, x: usize, dst: &mut [u8], bgr: bool) {
+fn write_green_blue_horizontal_pixel_4ch<const BGR: bool>(
+    rows: BayerRows<'_>,
+    x: usize,
+    dst: &mut [u8],
+) {
     let top = rows.rows[0].data;
     let center = rows.rows[1].data;
     let bottom = rows.rows[2].data;
@@ -628,7 +701,7 @@ fn write_green_blue_horizontal_pixel_4ch(rows: BayerRows<'_>, x: usize, dst: &mu
     let vertical_sum = top[x] as u16 + bottom[x] as u16;
     let diagonal_sum =
         top[x - 1] as u16 + top[x + 1] as u16 + bottom[x - 1] as u16 + bottom[x + 1] as u16;
-    write_4ch_pixel(
+    write_4ch_pixel::<BGR>(
         dst,
         x,
         crate::Rgb8 {
@@ -636,14 +709,13 @@ fn write_green_blue_horizontal_pixel_4ch(rows: BayerRows<'_>, x: usize, dst: &mu
             g: avg_bayer_sum5(center[x] as u16 + diagonal_sum),
             b: avg_bayer_sum2(horizontal_sum),
         },
-        bgr,
     );
 }
 
 #[inline]
-fn write_3ch_pixel(dst: &mut [u8], x: usize, rgb: crate::Rgb8, bgr: bool) {
+fn write_3ch_pixel<const BGR: bool>(dst: &mut [u8], x: usize, rgb: crate::Rgb8) {
     let offset = x * 3;
-    if bgr {
+    if BGR {
         dst[offset] = rgb.b;
         dst[offset + 1] = rgb.g;
         dst[offset + 2] = rgb.r;
@@ -655,9 +727,9 @@ fn write_3ch_pixel(dst: &mut [u8], x: usize, rgb: crate::Rgb8, bgr: bool) {
 }
 
 #[inline]
-fn write_4ch_pixel(dst: &mut [u8], x: usize, rgb: crate::Rgb8, bgr: bool) {
+fn write_4ch_pixel<const BGR: bool>(dst: &mut [u8], x: usize, rgb: crate::Rgb8) {
     let offset = x * 4;
-    if bgr {
+    if BGR {
         dst[offset] = rgb.b;
         dst[offset + 1] = rgb.g;
         dst[offset + 2] = rgb.r;
@@ -667,6 +739,24 @@ fn write_4ch_pixel(dst: &mut [u8], x: usize, rgb: crate::Rgb8, bgr: bool) {
         dst[offset + 2] = rgb.b;
     }
     dst[offset + 3] = 255;
+}
+
+#[inline]
+fn write_3ch_pixel_at(dst: &mut [u8], x: usize, rgb: crate::Rgb8, bgr: bool) {
+    if bgr {
+        write_3ch_pixel::<true>(dst, x, rgb);
+    } else {
+        write_3ch_pixel::<false>(dst, x, rgb);
+    }
+}
+
+#[inline]
+fn write_4ch_pixel_at(dst: &mut [u8], x: usize, rgb: crate::Rgb8, bgr: bool) {
+    if bgr {
+        write_4ch_pixel::<true>(dst, x, rgb);
+    } else {
+        write_4ch_pixel::<false>(dst, x, rgb);
+    }
 }
 
 #[inline]
