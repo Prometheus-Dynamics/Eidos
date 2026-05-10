@@ -30,6 +30,14 @@ impl Clahe {
         let tile_height = self.config.tile_height.max(1) as usize;
         let tiles_x = width.div_ceil(tile_width);
         let tiles_y = height.div_ceil(tile_height);
+        let mut planes = args.frame.as_frame_mut().planes_mut();
+        let Some(mut plane) = planes.pop() else {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "CLAHE frame has no luma plane",
+            });
+        };
+        let stride = plane.stride();
+        let data = plane.data();
 
         for tile_y in 0..tiles_y {
             for tile_x in 0..tiles_x {
@@ -37,35 +45,38 @@ impl Clahe {
                 let y0 = tile_y * tile_height;
                 let x1 = x0.saturating_add(tile_width).min(width);
                 let y1 = y0.saturating_add(tile_height).min(height);
-                self.build_tile_histogram(args.frame, x0, y0, x1, y1)?;
+                build_tile_histogram(&data[..], stride, x0, y0, x1, y1, &mut self.histogram)?;
                 clip_histogram(&mut self.histogram, self.config.clip_limit);
                 build_equalize_table(&self.histogram, &mut self.table);
-                apply_tile_table(args.frame, x0, y0, x1, y1, &self.table)?;
+                apply_tile_table(data, stride, x0, y0, x1, y1, &self.table)?;
             }
         }
         Ok(())
     }
+}
 
-    fn build_tile_histogram(
-        &mut self,
-        frame: &eidos_core::LumaFrame,
-        x0: usize,
-        y0: usize,
-        x1: usize,
-        y1: usize,
-    ) -> EidosResult<()> {
-        self.histogram.fill(0);
-        let rows = frame.as_frame().visible_rows(0)?;
-        for y in y0..y1 {
-            let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
-                reason: "CLAHE tile source row is outside frame data",
-            })?;
-            for value in &row.data()[x0..x1] {
-                self.histogram[*value as usize] = self.histogram[*value as usize].saturating_add(1);
-            }
+fn build_tile_histogram(
+    data: &[u8],
+    stride: usize,
+    x0: usize,
+    y0: usize,
+    x1: usize,
+    y1: usize,
+    histogram: &mut [u32; 256],
+) -> EidosResult<()> {
+    histogram.fill(0);
+    for y in y0..y1 {
+        let row_start = y * stride;
+        let row =
+            data.get(row_start..row_start + stride)
+                .ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "CLAHE tile source row is outside frame data",
+                })?;
+        for value in &row[x0..x1] {
+            histogram[*value as usize] = histogram[*value as usize].saturating_add(1);
         }
-        Ok(())
     }
+    Ok(())
 }
 
 fn clip_histogram(histogram: &mut [u32; 256], clip_limit: u32) {
@@ -116,21 +127,14 @@ fn build_equalize_table(histogram: &[u32; 256], table: &mut [u8; 256]) {
 }
 
 fn apply_tile_table(
-    frame: &mut eidos_core::LumaFrame,
+    data: &mut [u8],
+    stride: usize,
     x0: usize,
     y0: usize,
     x1: usize,
     y1: usize,
     table: &[u8; 256],
 ) -> EidosResult<()> {
-    let mut planes = frame.as_frame_mut().planes_mut();
-    let Some(mut plane) = planes.pop() else {
-        return Err(EidosError::InvalidFrameDescriptor {
-            reason: "CLAHE destination has no luma plane",
-        });
-    };
-    let stride = plane.stride();
-    let data = plane.data();
     for y in y0..y1 {
         let row_start = y * stride;
         let row = data.get_mut(row_start..row_start + stride).ok_or(
