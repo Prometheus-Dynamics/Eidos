@@ -367,33 +367,19 @@ pub(super) fn demosaic_bayer_to_packed(
             PackedChannels::Rgba => {
                 let dst = dst_row.data();
                 if border_row {
-                    for (x, pixel) in dst.chunks_exact_mut(4).take(width).enumerate() {
+                    for x in 0..width {
                         let rgb = demosaic_pixel_from_rows(rows, plan, width, x);
-                        pixel[0] = rgb.r;
-                        pixel[1] = rgb.g;
-                        pixel[2] = rgb.b;
-                        pixel[3] = 255;
+                        write_rgba_pixel(dst, x, rgb);
                     }
                 } else {
                     let rgb = demosaic_pixel_from_rows(rows, plan, width, 0);
-                    dst[0] = rgb.r;
-                    dst[1] = rgb.g;
-                    dst[2] = rgb.b;
-                    dst[3] = 255;
+                    write_rgba_pixel(dst, 0, rgb);
                     for x in 1..width - 1 {
                         let rgb = demosaic_interior_pixel_from_rows(rows, plan, x);
-                        let offset = x * 4;
-                        dst[offset] = rgb.r;
-                        dst[offset + 1] = rgb.g;
-                        dst[offset + 2] = rgb.b;
-                        dst[offset + 3] = 255;
+                        write_rgba_pixel(dst, x, rgb);
                     }
                     let rgb = demosaic_pixel_from_rows(rows, plan, width, width - 1);
-                    let offset = (width - 1) * 4;
-                    dst[offset] = rgb.r;
-                    dst[offset + 1] = rgb.g;
-                    dst[offset + 2] = rgb.b;
-                    dst[offset + 3] = 255;
+                    write_rgba_pixel(dst, width - 1, rgb);
                 }
             }
             PackedChannels::Bgra => {
@@ -431,6 +417,17 @@ pub(super) fn demosaic_bayer_to_packed(
         }
     });
     result
+}
+
+#[inline]
+fn write_rgba_pixel(dst: &mut [u8], x: usize, rgb: crate::Rgb8) {
+    write_rgba_bytes(dst, x, [rgb.r, rgb.g, rgb.b, 255]);
+}
+
+#[inline]
+fn write_rgba_bytes(dst: &mut [u8], x: usize, bytes: [u8; 4]) {
+    let offset = x * 4;
+    dst[offset..offset + 4].copy_from_slice(&bytes);
 }
 
 #[derive(Clone, Copy)]
