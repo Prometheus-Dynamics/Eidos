@@ -4,19 +4,19 @@ Rows are grouped by operation, format path, resolution, and output. `ns/px` and 
 
 | Operation | Method | Input | Output | Declared Path | Metrics Path | Size | Iterations | Time/iter | ns/px | MP/s | Total op time | Scratch | Scratch B/px | Temp Alloc | Output Alloc | Output Allocs | Conversions | Metrics Materializes | Declared Materializes |
 | --- | --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| remap | identity point-map nearest remap, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 20 | 3.15 ms | 1 | 658.69 | 62.96 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| remap | identity point-map nearest remap, clamp border | GREY | GREY | Native | n/a | 1920x1080 | 20 | 3.14 ms | 1 | 659.34 | 62.90 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| remap | identity point-map nearest remap, clamp border | RG24 | RG24 | Native | n/a | 1920x1080 | 20 | 3.43 ms | 1 | 605.08 | 68.54 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| remap | identity point-map nearest remap, clamp border | RGB3 | RGB3 | Native | n/a | 1920x1080 | 20 | 3.45 ms | 1 | 600.66 | 69.04 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| remap | identity point-map nearest remap, clamp border | BGR3 | BGR3 | Native | n/a | 1920x1080 | 20 | 3.37 ms | 1 | 615.68 | 67.36 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| remap | identity point-map nearest remap, clamp border | BG24 | BG24 | Native | n/a | 1920x1080 | 20 | 3.36 ms | 1 | 617.99 | 67.11 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| remap | identity point-map nearest remap, clamp border | RGBA | RGBA | Native | n/a | 1920x1080 | 20 | 3.60 ms | 1 | 576.53 | 71.93 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| remap | identity point-map nearest remap, clamp border | BGRA | BGRA | Native | n/a | 1920x1080 | 20 | 3.63 ms | 1 | 571.26 | 72.60 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| warp | identity affine nearest warp, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 20 | 47.66 us | 0 | 43504.53 | 953.28 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| warp | identity affine nearest warp, clamp border | GREY | GREY | Native | n/a | 1920x1080 | 20 | 44.75 us | 0 | 46340.54 | 894.94 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| warp | identity affine nearest warp, clamp border | RG24 | RG24 | Native | n/a | 1920x1080 | 20 | 117.85 us | 0 | 17594.65 | 2.36 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| warp | identity affine nearest warp, clamp border | RGB3 | RGB3 | Native | n/a | 1920x1080 | 20 | 150.17 us | 0 | 13808.72 | 3.00 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| warp | identity affine nearest warp, clamp border | BGR3 | BGR3 | Native | n/a | 1920x1080 | 20 | 127.99 us | 0 | 16201.14 | 2.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| warp | identity affine nearest warp, clamp border | BG24 | BG24 | Native | n/a | 1920x1080 | 20 | 180.22 us | 0 | 11505.75 | 3.60 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| warp | identity affine nearest warp, clamp border | RGBA | RGBA | Native | n/a | 1920x1080 | 20 | 231.89 us | 0 | 8942.33 | 4.64 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| warp | identity affine nearest warp, clamp border | BGRA | BGRA | Native | n/a | 1920x1080 | 20 | 245.15 us | 0 | 8458.67 | 4.90 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| remap | identity point-map nearest remap, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 20 | 3.17 ms | 1 | 654.97 | 63.32 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| remap | identity point-map nearest remap, clamp border | GREY | GREY | Native | n/a | 1920x1080 | 20 | 3.17 ms | 1 | 653.83 | 63.43 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| remap | identity point-map nearest remap, clamp border | RG24 | RG24 | Native | n/a | 1920x1080 | 20 | 3.31 ms | 1 | 626.71 | 66.17 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| remap | identity point-map nearest remap, clamp border | RGB3 | RGB3 | Native | n/a | 1920x1080 | 20 | 3.33 ms | 1 | 623.45 | 66.52 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| remap | identity point-map nearest remap, clamp border | BGR3 | BGR3 | Native | n/a | 1920x1080 | 20 | 3.39 ms | 1 | 611.28 | 67.84 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| remap | identity point-map nearest remap, clamp border | BG24 | BG24 | Native | n/a | 1920x1080 | 20 | 3.36 ms | 1 | 617.95 | 67.11 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| remap | identity point-map nearest remap, clamp border | RGBA | RGBA | Native | n/a | 1920x1080 | 20 | 3.48 ms | 1 | 595.12 | 69.69 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| remap | identity point-map nearest remap, clamp border | BGRA | BGRA | Native | n/a | 1920x1080 | 20 | 3.47 ms | 1 | 598.42 | 69.30 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| warp | identity affine nearest warp, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 20 | 56.40 us | 0 | 36767.26 | 1.13 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| warp | identity affine nearest warp, clamp border | GREY | GREY | Native | n/a | 1920x1080 | 20 | 40.55 us | 0 | 51133.09 | 811.06 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| warp | identity affine nearest warp, clamp border | RG24 | RG24 | Native | n/a | 1920x1080 | 20 | 185.89 us | 0 | 11154.86 | 3.72 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| warp | identity affine nearest warp, clamp border | RGB3 | RGB3 | Native | n/a | 1920x1080 | 20 | 177.49 us | 0 | 11683.04 | 3.55 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| warp | identity affine nearest warp, clamp border | BGR3 | BGR3 | Native | n/a | 1920x1080 | 20 | 127.64 us | 0 | 16245.05 | 2.55 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| warp | identity affine nearest warp, clamp border | BG24 | BG24 | Native | n/a | 1920x1080 | 20 | 127.76 us | 0 | 16230.31 | 2.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| warp | identity affine nearest warp, clamp border | RGBA | RGBA | Native | n/a | 1920x1080 | 20 | 218.32 us | 0 | 9497.85 | 4.37 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| warp | identity affine nearest warp, clamp border | BGRA | BGRA | Native | n/a | 1920x1080 | 20 | 171.25 us | 0 | 12108.83 | 3.42 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |

@@ -108,6 +108,15 @@ impl ContourFinder {
             self.metrics.finish(timer);
             return Ok(&self.contours);
         }
+        if self.config.external_only {
+            self.trace_external_component_boundaries(&mask_rows, width, height, pixels);
+            self.metrics.select_path(kernel.path_kind);
+            self.metrics.record_pixels(pixels as u64, 0);
+            self.metrics
+                .record_scratch_high_water(self.external_component_scratch_bytes());
+            self.metrics.finish(timer);
+            return Ok(&self.contours);
+        }
         if self.labels.len() != pixels {
             self.labels.resize(pixels, 0);
         }
@@ -250,6 +259,135 @@ impl ContourFinder {
             + self.hierarchy.capacity() * size_of::<ContourHierarchyEntry>()
     }
 
+    fn trace_external_component_boundaries(
+        &mut self,
+        mask_rows: &[&[u8]],
+        width: usize,
+        height: usize,
+        pixels: usize,
+    ) {
+        if self.boundary_marks.len() != pixels {
+            self.boundary_marks.resize(pixels, false);
+        }
+        self.boundary_marks.fill(false);
+        self.queue.clear();
+        for y in 0..height {
+            for x in 0..width {
+                let index = y * width + x;
+                if mask_rows[y][x] == 0 || self.boundary_marks[index] {
+                    continue;
+                }
+                let contour =
+                    self.trace_external_component_boundary(mask_rows, width, height, x, y);
+                if !contour.points.is_empty() {
+                    self.contours.items.push(contour);
+                    self.hierarchy.push(ContourHierarchyEntry::default());
+                }
+            }
+        }
+    }
+
+    fn trace_external_component_boundary(
+        &mut self,
+        mask_rows: &[&[u8]],
+        width: usize,
+        height: usize,
+        start_x: usize,
+        start_y: usize,
+    ) -> Contour {
+        let start = start_y * width + start_x;
+        self.boundary_marks[start] = true;
+        self.queue.push(start as u32);
+
+        let mut points = self.point_buffers.pop().unwrap_or_default();
+        points.clear();
+        while let Some(index) = self.queue.pop() {
+            let index = index as usize;
+            let x = index % width;
+            let y = index / width;
+
+            if is_boundary(mask_rows, width, height, x, y) {
+                points.push(PointI {
+                    x: (x as i32).saturating_add(self.config.roi_offset.x),
+                    y: (y as i32).saturating_add(self.config.roi_offset.y),
+                });
+            }
+
+            self.enqueue_external_component_neighbors(mask_rows, width, height, x, y);
+        }
+
+        Contour { points }
+    }
+
+    fn enqueue_external_component_neighbors(
+        &mut self,
+        mask_rows: &[&[u8]],
+        width: usize,
+        height: usize,
+        x: usize,
+        y: usize,
+    ) {
+        self.try_enqueue_external(mask_rows, width, x.wrapping_sub(1), y, x > 0);
+        self.try_enqueue_external(mask_rows, width, x + 1, y, x + 1 < width);
+        self.try_enqueue_external(mask_rows, width, x, y.wrapping_sub(1), y > 0);
+        self.try_enqueue_external(mask_rows, width, x, y + 1, y + 1 < height);
+        if self.config.connectivity == ContourConnectivity::Eight {
+            self.try_enqueue_external(
+                mask_rows,
+                width,
+                x.wrapping_sub(1),
+                y.wrapping_sub(1),
+                x > 0 && y > 0,
+            );
+            self.try_enqueue_external(
+                mask_rows,
+                width,
+                x + 1,
+                y.wrapping_sub(1),
+                x + 1 < width && y > 0,
+            );
+            self.try_enqueue_external(
+                mask_rows,
+                width,
+                x.wrapping_sub(1),
+                y + 1,
+                x > 0 && y + 1 < height,
+            );
+            self.try_enqueue_external(
+                mask_rows,
+                width,
+                x + 1,
+                y + 1,
+                x + 1 < width && y + 1 < height,
+            );
+        }
+    }
+
+    fn try_enqueue_external(
+        &mut self,
+        mask_rows: &[&[u8]],
+        width: usize,
+        x: usize,
+        y: usize,
+        in_bounds: bool,
+    ) {
+        if !in_bounds {
+            return;
+        }
+        let index = y * width + x;
+        if self.boundary_marks[index] || mask_rows[y][x] == 0 {
+            return;
+        }
+        self.boundary_marks[index] = true;
+        self.queue.push(index as u32);
+    }
+
+    fn external_component_scratch_bytes(&self) -> usize {
+        self.boundary_marks.capacity().div_ceil(8)
+            + self.queue.capacity() * size_of::<u32>()
+            + self.hierarchy.capacity() * size_of::<ContourHierarchyEntry>()
+    }
+
     fn trace_component_boundary(
         &mut self,
         mask_rows: &[&[u8]],
@@ -337,6 +475,7 @@ impl ContourFinder {
             let index = index as usize;
             let x = index % width;
             let y = index / width;
+            let was_border_background = touches_frame_border;
             touches_frame_border |= x == 0 || y == 0 || x + 1 == width || y + 1 == height;
 
             self.visit_background_neighbor(mask_rows, width, x.wrapping_sub(1), y, x > 0);
@@ -344,6 +483,14 @@ impl ContourFinder {
             self.visit_background_neighbor(mask_rows, width, x, y.wrapping_sub(1), y > 0);
             self.visit_background_neighbor(mask_rows, width, x, y + 1, y + 1 < height);
 
+            if touches_frame_border {
+                if !was_border_background {
+                    self.clear_marked_boundary();
+                    parent = None;
+                    parent_label = 0;
+                }
+                continue;
+            }
             self.mark_labeled_neighbors(width, height, x, y, &mut parent, &mut parent_label);
         }
 
