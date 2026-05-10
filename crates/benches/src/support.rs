@@ -2421,6 +2421,7 @@ fn run_filter_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
+            scratch_high_water_bytes = op.scratch_capacity_pixels();
         }
         "difference_of_gaussians" => {
             let mut op = DifferenceOfGaussians::new(DifferenceOfGaussiansConfig {

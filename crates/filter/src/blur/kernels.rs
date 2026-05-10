@@ -685,7 +685,7 @@ pub(super) fn speckle_rows(
 ) -> EidosResult<()> {
     if config.radius == 1 && config.border == BorderMode::Clamp {
         window.reserve(9);
-        return speckle_rows_3x3_clamp(config, src, dst);
+        return speckle_rows_3x3_clamp(config, src, dst, window);
     }
     let local = LocalFilterConfig {
         radius: config.radius,
@@ -1394,9 +1394,16 @@ fn speckle_rows_3x3_clamp(
     config: SpeckleDenoiseConfig,
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
+    scratch: &mut Vec<u8>,
 ) -> EidosResult<()> {
     let width = src.width();
     let height = src.len();
+    if matches!(
+        src.kind(),
+        LumaSourceKind::PackedColor(_) | LumaSourceKind::Yuyv
+    ) {
+        return speckle_packed_rows_3x3_cached(config, src, dst, scratch);
+    }
     let mut result = Ok(());
     dst.for_each_row_mut(|y, mut dst_row| {
         if result.is_err() {
@@ -1405,48 +1412,135 @@ fn speckle_rows_3x3_clamp(
         let y0 = y.saturating_sub(1);
         let y1 = y;
         let y2 = (y + 1).min(height.saturating_sub(1));
-        let row0 = match src.row(y0) {
-            Ok(row) => row,
-            Err(err) => {
-                result = Err(err);
+        let rows = match (src.row(y0), src.row(y1), src.row(y2)) {
+            (Ok(row0), Ok(row1), Ok(row2)) => (row0, row1, row2),
+            _ => {
+                result = Err(EidosError::InvalidFrameDescriptor {
+                    reason: "speckle denoise source row is outside frame data",
+                });
                 return;
             }
         };
-        let row1 = match src.row(y1) {
-            Ok(row) => row,
-            Err(err) => {
-                result = Err(err);
-                return;
+        match rows.0.kind() {
+            LumaSourceKind::Native | LumaSourceKind::Nv12 => {
+                speckle_contiguous_u8_rows_3x3(
+                    rows.0.data(),
+                    rows.1.data(),
+                    rows.2.data(),
+                    width,
+                    config.threshold,
+                    dst_row.data(),
+                );
             }
-        };
-        let row2 = match src.row(y2) {
-            Ok(row) => row,
-            Err(err) => {
-                result = Err(err);
-                return;
+            LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_) => {
+                unreachable!("derived-luma speckle rows use the luma row cache")
             }
-        };
-        for (x, dst) in dst_row.data().iter_mut().enumerate().take(width) {
-            let x0 = x.saturating_sub(1);
-            let x1 = x;
-            let x2 = (x + 1).min(width.saturating_sub(1));
-            let window = match luma_3x3(row0, row1, row2, x0, x1, x2) {
-                Ok(window) => window,
-                Err(err) => {
-                    result = Err(err);
-                    return;
-                }
-            };
-            let center = window[4];
-            let median = median9(window);
-            *dst = if center.abs_diff(median) >= config.threshold {
-                median
-            } else {
-                center
-            };
         }
     });
     result
+}
+
+fn speckle_packed_rows_3x3_cached(
+    config: SpeckleDenoiseConfig,
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    scratch: &mut Vec<u8>,
+) -> EidosResult<()> {
+    let width = src.width();
+    let height = src.len();
+    scratch.resize(width.saturating_mul(3), 0);
+    let mut tags = [usize::MAX; 3];
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let y0 = y.saturating_sub(1);
+        let y1 = y;
+        let y2 = (y + 1).min(height.saturating_sub(1));
+        for yy in [y0, y1, y2] {
+            if let Err(err) = ensure_packed_luma_cache_row(src, width, yy, scratch, &mut tags) {
+                result = Err(err);
+                return;
+            }
+        }
+        let row0 = packed_luma_cache_row(scratch, width, y0);
+        let row1 = packed_luma_cache_row(scratch, width, y1);
+        let row2 = packed_luma_cache_row(scratch, width, y2);
+        speckle_contiguous_u8_rows_3x3(row0, row1, row2, width, config.threshold, dst_row.data());
+    });
+    result
+}
+
+fn speckle_contiguous_u8_rows_3x3(
+    row0: &[u8],
+    row1: &[u8],
+    row2: &[u8],
+    width: usize,
+    threshold: u8,
+    dst: &mut [u8],
+) {
+    if width == 0 {
+        return;
+    }
+    dst[0] = speckle_value(
+        [
+            row0[0],
+            row0[0],
+            row0[1.min(row0.len().saturating_sub(1))],
+            row1[0],
+            row1[0],
+            row1[1.min(row1.len().saturating_sub(1))],
+            row2[0],
+            row2[0],
+            row2[1.min(row2.len().saturating_sub(1))],
+        ],
+        threshold,
+    );
+    for x in 1..width.saturating_sub(1) {
+        dst[x] = speckle_value(
+            [
+                row0[x - 1],
+                row0[x],
+                row0[x + 1],
+                row1[x - 1],
+                row1[x],
+                row1[x + 1],
+                row2[x - 1],
+                row2[x],
+                row2[x + 1],
+            ],
+            threshold,
+        );
+    }
+    if width > 1 {
+        let x = width - 1;
+        dst[x] = speckle_value(
+            [
+                row0[x - 1],
+                row0[x],
+                row0[x],
+                row1[x - 1],
+                row1[x],
+                row1[x],
+                row2[x - 1],
+                row2[x],
+                row2[x],
+            ],
+            threshold,
+        );
+    }
+}
+
+#[inline]
+fn speckle_value(window: [u8; 9], threshold: u8) -> u8 {
+    let center = window[4];
+    let median = median9(window);
+    if center.abs_diff(median) >= threshold {
+        median
+    } else {
+        center
+    }
 }
 
 fn luma_3x3(
