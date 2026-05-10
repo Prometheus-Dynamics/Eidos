@@ -968,24 +968,22 @@ fn horizontal_3tap_packed_row(
     }
     let bpp = channels.bytes_per_pixel();
     let offsets = packed_rgb_offsets(channels);
-    out[0] = 3 * u32::from(packed_luma_fast(&data[..bpp], offsets))
-        + u32::from(packed_luma_fast(
-            &data[(width.min(2) - 1) * bpp..width.min(2) * bpp],
-            offsets,
-        ));
+    let mut prev = packed_luma_fast(&data[..bpp], offsets);
+    let mut center = if width > 1 {
+        packed_luma_fast(&data[bpp..2 * bpp], offsets)
+    } else {
+        prev
+    };
+    out[0] = 3 * u32::from(prev) + u32::from(center);
     for x in 1..width.saturating_sub(1) {
-        let prev = (x - 1) * bpp;
-        let center = x * bpp;
-        let next = (x + 1) * bpp;
-        out[x] = u32::from(packed_luma_fast(&data[prev..prev + bpp], offsets))
-            + 2 * u32::from(packed_luma_fast(&data[center..center + bpp], offsets))
-            + u32::from(packed_luma_fast(&data[next..next + bpp], offsets));
+        let next_start = (x + 1) * bpp;
+        let next = packed_luma_fast(&data[next_start..next_start + bpp], offsets);
+        out[x] = u32::from(prev) + 2 * u32::from(center) + u32::from(next);
+        prev = center;
+        center = next;
     }
     if width > 1 {
-        let prev = (width - 2) * bpp;
-        let center = (width - 1) * bpp;
-        out[width - 1] = u32::from(packed_luma_fast(&data[prev..prev + bpp], offsets))
-            + 3 * u32::from(packed_luma_fast(&data[center..center + bpp], offsets));
+        out[width - 1] = u32::from(prev) + 3 * u32::from(center);
     }
 }
 
