@@ -2967,8 +2967,12 @@ fn run_motion_catalog_row(
             }
         }
         "scene_change" => {
+            let config = SceneChangeConfig {
+                mode: SceneChangeMode::ScoreOnly,
+                ..SceneChangeConfig::default()
+            };
             for _ in 0..iterations {
-                let score = score_scene_change(&prev, &current, SceneChangeConfig::default())?;
+                let score = score_scene_change(&prev, &current, config)?;
                 checksum = checksum.saturating_add(score.changed_pixels as u64);
             }
         }

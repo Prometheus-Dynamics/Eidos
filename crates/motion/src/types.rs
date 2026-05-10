@@ -300,6 +300,14 @@ pub struct MotionEnergySummary {
 pub struct SceneChangeConfig {
     pub threshold: u8,
     pub luma_policy: LumaPolicy,
+    pub mode: SceneChangeMode,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SceneChangeMode {
+    ScoreOnly,
+    #[default]
+    FullReport,
 }
 
 impl Default for SceneChangeConfig {
@@ -307,6 +315,7 @@ impl Default for SceneChangeConfig {
         Self {
             threshold: 32,
             luma_policy: LumaPolicy::PreferNative,
+            mode: SceneChangeMode::FullReport,
         }
     }
 }
