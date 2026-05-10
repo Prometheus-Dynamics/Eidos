@@ -72,10 +72,9 @@ pub(super) fn blend_gaussian_3x3_clamp_in_place(
         let y1 = y;
         let y2 = (y + 1).min(height.saturating_sub(1));
         {
-            let source = luma_source(frame.as_frame(), LumaPolicy::PreferNative)?;
-            let rows = source.rows()?;
+            let rows = frame.as_frame().visible_rows(0)?;
             for yy in [y0, y1, y2] {
-                ensure_horizontal_3tap_row(rows, width, yy, horizontal_sums, &mut tags)?;
+                ensure_native_horizontal_3tap_row(&rows, width, yy, horizontal_sums, &mut tags)?;
             }
         }
         let row0 = horizontal_ring_row(horizontal_sums, width, y0);
@@ -111,6 +110,26 @@ pub(super) fn blend_gaussian_3x3_clamp_in_place(
         }
     }
     Ok(width)
+}
+
+fn ensure_native_horizontal_3tap_row(
+    rows: &eidos_core::VisibleRows<'_>,
+    width: usize,
+    y: usize,
+    horizontal_sums: &mut [u32],
+    tags: &mut [usize; 3],
+) -> EidosResult<()> {
+    let slot = y % tags.len();
+    if tags[slot] == y {
+        return Ok(());
+    }
+    let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "Gaussian source row is outside frame data",
+    })?;
+    let out = &mut horizontal_sums[slot * width..(slot + 1) * width];
+    horizontal_3tap_native_row(row.data(), width, out);
+    tags[slot] = y;
+    Ok(())
 }
 
 fn gaussian_blur_3x3_separable_clamp(
