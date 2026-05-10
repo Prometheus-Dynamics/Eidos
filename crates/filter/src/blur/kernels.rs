@@ -423,26 +423,88 @@ fn bilateral_rows_3x3_clamp_native(
         let b = row1.data();
         let c = row2.data();
         let dst_data = dst_row.data();
-        for x in 0..width {
-            let x0 = x.saturating_sub(1);
-            let x1 = x;
-            let x2 = (x + 1).min(width.saturating_sub(1));
-            let center = b[x1];
-            let window = [
-                a[x0], a[x1], a[x2], b[x0], b[x1], b[x2], c[x0], c[x1], c[x2],
-            ];
-            let mut weighted = 0u64;
-            let mut weights = 0u64;
-            for (position, sample) in window.into_iter().enumerate() {
-                let weight =
-                    u64::from(fixed_weights[position * 256 + sample.abs_diff(center) as usize]);
-                weighted = weighted.saturating_add(u64::from(sample).saturating_mul(weight));
-                weights = weights.saturating_add(weight);
-            }
-            dst_data[x] = ((weighted + weights / 2) / weights.max(1)).min(255) as u8;
+        if width == 0 {
+            return;
+        }
+        dst_data[0] = bilateral_3x3_fixed_clamp_edge(a, b, c, 0, width, fixed_weights);
+        for x in 1..width.saturating_sub(1) {
+            dst_data[x] = bilateral_3x3_fixed_interior(a, b, c, x, fixed_weights);
+        }
+        if width > 1 {
+            let x = width - 1;
+            dst_data[x] = bilateral_3x3_fixed_clamp_edge(a, b, c, x, width, fixed_weights);
         }
     });
     result
+}
+
+#[inline]
+fn bilateral_3x3_fixed_clamp_edge(
+    a: &[u8],
+    b: &[u8],
+    c: &[u8],
+    x: usize,
+    width: usize,
+    weights: &[u32],
+) -> u8 {
+    let x0 = x.saturating_sub(1);
+    let x1 = x;
+    let x2 = (x + 1).min(width.saturating_sub(1));
+    bilateral_3x3_fixed_samples(
+        [
+            a[x0], a[x1], a[x2], b[x0], b[x1], b[x2], c[x0], c[x1], c[x2],
+        ],
+        b[x1],
+        weights,
+    )
+}
+
+#[inline]
+fn bilateral_3x3_fixed_interior(a: &[u8], b: &[u8], c: &[u8], x: usize, weights: &[u32]) -> u8 {
+    let center = b[x];
+    let mut weighted = 0u64;
+    let mut weight_sum = 0u64;
+    accumulate_bilateral_sample(a[x - 1], center, 0, weights, &mut weighted, &mut weight_sum);
+    accumulate_bilateral_sample(a[x], center, 1, weights, &mut weighted, &mut weight_sum);
+    accumulate_bilateral_sample(a[x + 1], center, 2, weights, &mut weighted, &mut weight_sum);
+    accumulate_bilateral_sample(b[x - 1], center, 3, weights, &mut weighted, &mut weight_sum);
+    accumulate_bilateral_sample(center, center, 4, weights, &mut weighted, &mut weight_sum);
+    accumulate_bilateral_sample(b[x + 1], center, 5, weights, &mut weighted, &mut weight_sum);
+    accumulate_bilateral_sample(c[x - 1], center, 6, weights, &mut weighted, &mut weight_sum);
+    accumulate_bilateral_sample(c[x], center, 7, weights, &mut weighted, &mut weight_sum);
+    accumulate_bilateral_sample(c[x + 1], center, 8, weights, &mut weighted, &mut weight_sum);
+    ((weighted + weight_sum / 2) / weight_sum.max(1)).min(255) as u8
+}
+
+#[inline]
+fn bilateral_3x3_fixed_samples(samples: [u8; 9], center: u8, weights: &[u32]) -> u8 {
+    let mut weighted = 0u64;
+    let mut weight_sum = 0u64;
+    for (position, sample) in samples.into_iter().enumerate() {
+        accumulate_bilateral_sample(
+            sample,
+            center,
+            position,
+            weights,
+            &mut weighted,
+            &mut weight_sum,
+        );
+    }
+    ((weighted + weight_sum / 2) / weight_sum.max(1)).min(255) as u8
+}
+
+#[inline]
+fn accumulate_bilateral_sample(
+    sample: u8,
+    center: u8,
+    position: usize,
+    weights: &[u32],
+    weighted: &mut u64,
+    weight_sum: &mut u64,
+) {
+    let weight = u64::from(weights[position * 256 + sample.abs_diff(center) as usize]);
+    *weighted = weighted.saturating_add(u64::from(sample).saturating_mul(weight));
+    *weight_sum = weight_sum.saturating_add(weight);
 }
 
 pub(super) fn local_filter_rows(
