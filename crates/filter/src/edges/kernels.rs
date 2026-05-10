@@ -244,6 +244,160 @@ pub(super) fn laplacian_buffer_pixel(
         .min(255) as u8
 }
 
+pub(super) fn log_radius1_clamp_rows(
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    blurred_ring: &mut Vec<u8>,
+    horizontal_ring: &mut Vec<u32>,
+) -> EidosResult<()> {
+    let width = src.width();
+    let height = src.len();
+    if width == 0 || height == 0 {
+        return Ok(());
+    }
+    blurred_ring.resize(width.saturating_mul(3), 0);
+    horizontal_ring.resize(width.saturating_mul(3), 0);
+    ensure_log_horizontal_radius1(src, width, height, 0, horizontal_ring)?;
+    ensure_log_horizontal_radius1(src, width, height, 1, horizontal_ring)?;
+    fill_log_blurred_radius1(horizontal_ring, blurred_ring, width, height, 0)?;
+
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let bottom_y = y.saturating_add(1).min(height.saturating_sub(1));
+        if let Err(err) =
+            ensure_log_horizontal_radius1(src, width, height, bottom_y + 1, horizontal_ring)
+                .and_then(|()| {
+                    fill_log_blurred_radius1(horizontal_ring, blurred_ring, width, height, bottom_y)
+                })
+        {
+            result = Err(err);
+            return;
+        }
+        let top = match log_ring_row(blurred_ring, width, y.saturating_sub(1)) {
+            Ok(row) => row,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        let center = match log_ring_row(blurred_ring, width, y) {
+            Ok(row) => row,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        let bottom = match log_ring_row(blurred_ring, width, bottom_y) {
+            Ok(row) => row,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        for x in 0..width {
+            let left = x.saturating_sub(1);
+            let right = x.saturating_add(1).min(width.saturating_sub(1));
+            let value = 4 * i16::from(center[x])
+                - i16::from(top[x])
+                - i16::from(bottom[x])
+                - i16::from(center[left])
+                - i16::from(center[right]);
+            dst_row.data()[x] = value.unsigned_abs().min(255) as u8;
+        }
+    });
+    result
+}
+
+fn ensure_log_horizontal_radius1(
+    src: LumaRows<'_>,
+    width: usize,
+    height: usize,
+    y: usize,
+    horizontal_ring: &mut [u32],
+) -> EidosResult<()> {
+    let clamped_y = y.min(height.saturating_sub(1));
+    fill_log_horizontal_radius1(
+        src,
+        width,
+        clamped_y,
+        log_ring_row_mut(horizontal_ring, width, clamped_y)?,
+    );
+    Ok(())
+}
+
+fn fill_log_horizontal_radius1(src: LumaRows<'_>, width: usize, y: usize, out: &mut [u32]) {
+    let Ok(row) = src.row(y) else {
+        return;
+    };
+    for (x, sum) in out.iter_mut().enumerate().take(width) {
+        let left = x.saturating_sub(1);
+        let right = x.saturating_add(1).min(width.saturating_sub(1));
+        *sum = u32::from(fast_luma(row, left))
+            + 2 * u32::from(fast_luma(row, x))
+            + u32::from(fast_luma(row, right));
+    }
+}
+
+fn fill_log_blurred_radius1(
+    horizontal_ring: &[u32],
+    blurred_ring: &mut [u8],
+    width: usize,
+    height: usize,
+    y: usize,
+) -> EidosResult<()> {
+    let top = log_ring_row(horizontal_ring, width, y.saturating_sub(1))?;
+    let center = log_ring_row(horizontal_ring, width, y)?;
+    let bottom = log_ring_row(
+        horizontal_ring,
+        width,
+        y.saturating_add(1).min(height.saturating_sub(1)),
+    )?;
+    let out = log_ring_row_mut(blurred_ring, width, y)?;
+    for x in 0..width {
+        out[x] = ((top[x] + 2 * center[x] + bottom[x] + 8) / 16).min(255) as u8;
+    }
+    Ok(())
+}
+
+fn log_ring_row<T>(ring: &[T], width: usize, y: usize) -> EidosResult<&[T]> {
+    let slot = y % 3;
+    let start = slot
+        .checked_mul(width)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "LoG ring row offset overflowed",
+        })?;
+    let end = start
+        .checked_add(width)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "LoG ring row end overflowed",
+        })?;
+    ring.get(start..end)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "LoG ring row is outside scratch buffer",
+        })
+}
+
+fn log_ring_row_mut<T>(ring: &mut [T], width: usize, y: usize) -> EidosResult<&mut [T]> {
+    let slot = y % 3;
+    let start = slot
+        .checked_mul(width)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "LoG ring row offset overflowed",
+        })?;
+    let end = start
+        .checked_add(width)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "LoG ring row end overflowed",
+        })?;
+    ring.get_mut(start..end)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "LoG ring row is outside scratch buffer",
+        })
+}
+
 pub(super) fn non_max_suppression_rows(
     magnitude: &crate::EdgeFrame,
     orientation: &crate::LumaFrame,

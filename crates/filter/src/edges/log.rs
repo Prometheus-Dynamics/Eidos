@@ -1,5 +1,5 @@
 use super::*;
-use crate::edges::kernels::{gaussian_to_buffer, laplacian_buffer_pixel};
+use crate::edges::kernels::{gaussian_to_buffer, laplacian_buffer_pixel, log_radius1_clamp_rows};
 impl LaplacianOfGaussian {
     pub fn new(config: LaplacianOfGaussianConfig) -> Self {
         Self {
@@ -26,6 +26,15 @@ impl LaplacianOfGaussian {
         let rows = src.rows()?;
         let width = rows.width();
         let height = rows.len();
+        let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
+        if self.config.radius == 1 && self.config.border == BorderMode::Clamp {
+            return log_radius1_clamp_rows(
+                rows,
+                &mut dst_rows,
+                &mut self.blurred,
+                &mut self.gaussian_sums,
+            );
+        }
         self.blurred.resize(width.saturating_mul(height), 0);
         gaussian_to_buffer(
             self.config.radius,
@@ -36,7 +45,6 @@ impl LaplacianOfGaussian {
             &mut self.blurred,
             &mut self.gaussian_sums,
         )?;
-        let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
         dst_rows.for_each_row_mut(|y, mut row| {
             for x in 0..width {
                 row.data()[x] = laplacian_buffer_pixel(&self.blurred, width, height, x, y);
