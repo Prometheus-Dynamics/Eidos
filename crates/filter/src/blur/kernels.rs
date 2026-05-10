@@ -594,7 +594,7 @@ fn bilateral_3x3_fixed_interior(a: &[u8], b: &[u8], c: &[u8], x: usize, weights:
     accumulate_bilateral_sample(c[x - 1], center, 6, weights, &mut weighted, &mut weight_sum);
     accumulate_bilateral_sample(c[x], center, 7, weights, &mut weighted, &mut weight_sum);
     accumulate_bilateral_sample(c[x + 1], center, 8, weights, &mut weighted, &mut weight_sum);
-    ((weighted + weight_sum / 2) / weight_sum.max(1)).min(255) as u8
+    ((weighted + weight_sum / 2) / weight_sum).min(255) as u8
 }
 
 #[inline]
@@ -615,7 +615,7 @@ fn bilateral_3x3_fixed_samples(samples: [u8; 9], center: u8, weights: &[u32]) ->
             &mut weight_sum,
         );
     }
-    ((weighted + weight_sum / 2) / weight_sum.max(1)).min(255) as u8
+    ((weighted + weight_sum / 2) / weight_sum).min(255) as u8
 }
 
 #[inline]
