@@ -655,6 +655,10 @@ impl ContourFinder {
         start_x: usize,
         start_y: usize,
     ) -> EidosResult<Option<(usize, Contour)>> {
+        if self.config.connectivity == ContourConnectivity::Four {
+            return Ok(self
+                .trace_background_component_scanline(mask_rows, width, height, start_x, start_y));
+        }
         self.queue.clear();
         self.marked_boundary_indices.clear();
         let start = start_y * width + start_x;
@@ -709,6 +713,142 @@ impl ContourFinder {
             self.boundary_marks[index] = false;
         }
         Ok(Some((parent, Contour { points })))
+    }
+
+    fn trace_background_component_scanline(
+        &mut self,
+        mask_rows: &[&[u8]],
+        width: usize,
+        height: usize,
+        start_x: usize,
+        start_y: usize,
+    ) -> Option<(usize, Contour)> {
+        self.queue.clear();
+        self.marked_boundary_indices.clear();
+        self.queue.push((start_y * width + start_x) as u32);
+
+        let mut touches_frame_border = false;
+        let mut parent = None;
+        let mut parent_label = 0u32;
+
+        while let Some(seed) = self.queue.pop() {
+            let seed = seed as usize;
+            if self.labels[seed] != 0 {
+                continue;
+            }
+            let y = seed / width;
+            let x = seed - y * width;
+            if mask_rows[y][x] != 0 {
+                continue;
+            }
+
+            let row = mask_rows[y];
+            let row_base = y * width;
+            let mut left = x;
+            while left > 0 {
+                let next = left - 1;
+                if row[next] != 0 || self.labels[row_base + next] != 0 {
+                    break;
+                }
+                left = next;
+            }
+            let mut right = x;
+            while right + 1 < width {
+                let next = right + 1;
+                if row[next] != 0 || self.labels[row_base + next] != 0 {
+                    break;
+                }
+                right = next;
+            }
+
+            for xx in left..=right {
+                self.labels[row_base + xx] = BACKGROUND_VISITED_LABEL;
+            }
+
+            let was_border_background = touches_frame_border;
+            touches_frame_border |= y == 0 || y + 1 == height || left == 0 || right + 1 == width;
+            if touches_frame_border {
+                if !was_border_background {
+                    self.clear_marked_boundary();
+                    parent = None;
+                    parent_label = 0;
+                }
+            } else {
+                self.mark_labeled_scanline_run_neighbors(
+                    width,
+                    height,
+                    left,
+                    right,
+                    y,
+                    &mut parent,
+                    &mut parent_label,
+                );
+            }
+
+            if y > 0 {
+                self.enqueue_background_scanline_neighbor_runs(
+                    mask_rows,
+                    width,
+                    y - 1,
+                    left,
+                    right,
+                );
+            }
+            if y + 1 < height {
+                self.enqueue_background_scanline_neighbor_runs(
+                    mask_rows,
+                    width,
+                    y + 1,
+                    left,
+                    right,
+                );
+            }
+        }
+
+        if touches_frame_border {
+            self.clear_marked_boundary();
+            return None;
+        }
+        let parent = parent?;
+
+        let mut points = self.point_buffers.pop().unwrap_or_default();
+        points.clear();
+        for index in self.marked_boundary_indices.drain(..) {
+            let index = index as usize;
+            let x = index % width;
+            let y = index / width;
+            points.push(PointI {
+                x: (x as i32).saturating_add(self.config.roi_offset.x),
+                y: (y as i32).saturating_add(self.config.roi_offset.y),
+            });
+            self.boundary_marks[index] = false;
+        }
+        Some((parent, Contour { points }))
+    }
+
+    fn enqueue_background_scanline_neighbor_runs(
+        &mut self,
+        mask_rows: &[&[u8]],
+        width: usize,
+        y: usize,
+        left: usize,
+        right: usize,
+    ) {
+        let row = mask_rows[y];
+        let row_base = y * width;
+        let mut x = left;
+        while x <= right {
+            let index = row_base + x;
+            if row[x] != 0 || self.labels[index] != 0 {
+                x += 1;
+                continue;
+            }
+            self.queue.push(index as u32);
+            x += 1;
+            while x <= right && row[x] == 0 && self.labels[row_base + x] == 0 {
+                x += 1;
+            }
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -819,6 +959,34 @@ impl ContourFinder {
             }
             if x + 1 < width && y + 1 < height {
                 self.mark_labeled_neighbor(width, x + 1, y + 1, parent, parent_label);
+            }
+        }
+    }
+
+    fn mark_labeled_scanline_run_neighbors(
+        &mut self,
+        width: usize,
+        height: usize,
+        left: usize,
+        right: usize,
+        y: usize,
+        parent: &mut Option<usize>,
+        parent_label: &mut u32,
+    ) {
+        if left > 0 {
+            self.mark_labeled_neighbor(width, left - 1, y, parent, parent_label);
+        }
+        if right + 1 < width {
+            self.mark_labeled_neighbor(width, right + 1, y, parent, parent_label);
+        }
+        if y > 0 {
+            for x in left..=right {
+                self.mark_labeled_neighbor(width, x, y - 1, parent, parent_label);
+            }
+        }
+        if y + 1 < height {
+            for x in left..=right {
+                self.mark_labeled_neighbor(width, x, y + 1, parent, parent_label);
             }
         }
     }
