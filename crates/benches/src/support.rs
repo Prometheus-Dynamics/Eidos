@@ -542,6 +542,12 @@ const PACKED_NATIVE: &[FourCc] = &[
     FourCc::RGBA,
     FourCc::BGRA,
 ];
+const PACKED_COLOR_DEPTH_CHANGE_PATHS: &[(FourCc, FourCc)] = &[
+    (FourCc::RG24, FourCc::RGBA),
+    (FourCc::RGBA, FourCc::RG24),
+    (FourCc::BGR3, FourCc::BGRA),
+    (FourCc::BGRA, FourCc::BGR3),
+];
 const ALPHA_NATIVE: &[FourCc] = &[FourCc::RGBA, FourCc::BGRA];
 const BAYER_NATIVE: &[FourCc] = &[FourCc::RGGB, FourCc::BGGR, FourCc::GBRG, FourCc::GRBG];
 const COLOR_PLANAR_COSTLY: &[FourCc] = &[FourCc::NV12, FourCc::YUYV];
@@ -1095,6 +1101,14 @@ fn append_color_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
                 operation,
                 *input_format,
                 *input_format,
+                CvPathKind::Native,
+            ));
+        }
+        for (input_format, output_format) in PACKED_COLOR_DEPTH_CHANGE_PATHS {
+            rows.push(color_row(
+                operation,
+                *input_format,
+                *output_format,
                 CvPathKind::Native,
             ));
         }

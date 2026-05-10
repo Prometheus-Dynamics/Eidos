@@ -30,11 +30,6 @@ pub(super) fn convert_packed_color(
             });
         }
     };
-    if src_channels.bytes_per_pixel() != dst_channels.bytes_per_pixel() {
-        return Err(EidosError::IncompatibleFrames {
-            reason: "packed color conversion source and destination channel counts differ",
-        });
-    }
     let width = args.src.plane_shape(0)?.width;
     let src_rows = args.src.visible_rows(0)?;
     let mut dst_rows = dst.frame().visible_rows_mut(0)?;
@@ -69,11 +64,6 @@ where
             });
         }
     };
-    if src_channels.bytes_per_pixel() != dst_channels.bytes_per_pixel() {
-        return Err(EidosError::IncompatibleFrames {
-            reason: "packed color ROI conversion source and destination channel counts differ",
-        });
-    }
     let src_bpp = src_channels.bytes_per_pixel();
     let dst_bpp = dst_channels.bytes_per_pixel();
     let src_rows = args.src.visible_rows(0)?;

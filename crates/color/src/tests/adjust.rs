@@ -253,6 +253,72 @@ fn rgb_to_hsv_converts_packed_frame_and_preserves_alpha() {
 }
 
 #[test]
+fn rgb_to_hsv_adds_opaque_alpha_for_rgb_to_rgba_output() {
+    let mut src = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 1,
+    })
+    .format(FixtureFormat::Rgb3)
+    .build()
+    .expect("src");
+    fill_pixels(
+        &mut src,
+        &[Rgb8 { r: 255, g: 0, b: 0 }, Rgb8 { r: 0, g: 255, b: 0 }],
+    );
+    let mut dst = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 1,
+    })
+    .format(FixtureFormat::Rgba)
+    .build()
+    .expect("dst");
+
+    RgbToHsvFrame::new()
+        .apply(ColorConvertArgs {
+            src: &src,
+            dst: &mut dst,
+        })
+        .expect("rgb to hsv");
+
+    let plane = dst.planes().pop().expect("plane");
+    assert_eq!(&plane.data()[0..4], &[0, 255, 255, 255]);
+    assert_eq!(&plane.data()[4..8], &[85, 255, 255, 255]);
+}
+
+#[test]
+fn rgb_to_hsv_drops_alpha_for_rgba_to_rgb_output() {
+    let mut src = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 1,
+    })
+    .format(FixtureFormat::Rgba)
+    .build()
+    .expect("src");
+    fill_pixels(
+        &mut src,
+        &[Rgb8 { r: 255, g: 0, b: 0 }, Rgb8 { r: 0, g: 0, b: 255 }],
+    );
+    let mut dst = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 1,
+    })
+    .format(FixtureFormat::Rgb3)
+    .build()
+    .expect("dst");
+
+    RgbToHsvFrame::new()
+        .apply(ColorConvertArgs {
+            src: &src,
+            dst: &mut dst,
+        })
+        .expect("rgb to hsv");
+
+    let plane = dst.planes().pop().expect("plane");
+    assert_eq!(&plane.data()[0..3], &[0, 255, 255]);
+    assert_eq!(&plane.data()[3..6], &[170, 255, 255]);
+}
+
+#[test]
 fn hsv_to_rgb_converts_encoded_hsv_frame() {
     let mut src = FrameFixture::new(FixtureSize {
         width: 2,
