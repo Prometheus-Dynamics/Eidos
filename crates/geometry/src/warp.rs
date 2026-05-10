@@ -136,8 +136,14 @@ fn copy_first_plane(
 }
 
 fn is_identity_remap(map: &[PointF], width: usize) -> bool {
-    map.iter().enumerate().all(|(index, point)| {
-        point.x == (index % width) as f32 && point.y == (index / width) as f32
+    if width == 0 {
+        return map.is_empty();
+    }
+    map.chunks_exact(width).enumerate().all(|(y, row)| {
+        let y = y as f32;
+        row.iter()
+            .enumerate()
+            .all(|(x, point)| point.x == x as f32 && point.y == y)
     })
 }
 
