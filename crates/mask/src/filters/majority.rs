@@ -6,11 +6,18 @@ impl MajorityFilter {
         Self {
             config,
             integral: Vec::new(),
+            output: Vec::new(),
         }
     }
 
     pub fn apply(&mut self, args: MaskInPlaceArgs<'_>) -> EidosResult<()> {
-        neighborhood_mask(args.mask, self.config, true, &mut self.integral)
+        neighborhood_mask(
+            args.mask,
+            self.config,
+            true,
+            &mut self.integral,
+            &mut self.output,
+        )
     }
 }
 
@@ -19,10 +26,17 @@ impl SparsePruner {
         Self {
             config,
             integral: Vec::new(),
+            output: Vec::new(),
         }
     }
 
     pub fn apply(&mut self, args: MaskInPlaceArgs<'_>) -> EidosResult<()> {
-        neighborhood_mask(args.mask, self.config, false, &mut self.integral)
+        neighborhood_mask(
+            args.mask,
+            self.config,
+            false,
+            &mut self.integral,
+            &mut self.output,
+        )
     }
 }

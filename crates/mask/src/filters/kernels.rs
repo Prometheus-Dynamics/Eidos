@@ -122,6 +122,7 @@ pub(super) fn neighborhood_mask(
     config: NeighborhoodConfig,
     majority: bool,
     integral: &mut Vec<u32>,
+    output: &mut Vec<u8>,
 ) -> EidosResult<()> {
     validate_mask_dst(mask)?;
     validate_writable(mask.as_frame_mut())?;
@@ -133,7 +134,8 @@ pub(super) fn neighborhood_mask(
     let width = rows.row_bytes();
     let height = rows.len();
     build_integral(rows, width, height, integral)?;
-    let mut dst = vec![0u8; width.saturating_mul(height)];
+    output.clear();
+    output.resize(width.saturating_mul(height), 0);
     for y in 0..height {
         for x in 0..width {
             let x0 = x.saturating_sub(radius);
@@ -142,7 +144,7 @@ pub(super) fn neighborhood_mask(
             let y1 = y.saturating_add(radius).min(height.saturating_sub(1));
             let sum = integral_sum(integral, width + 1, x0, y0, x1 + 1, y1 + 1);
             let current = rows.row(y).map(|row| row.data()[x]).unwrap_or(0);
-            dst[y * width + x] = if majority {
+            output[y * width + x] = if majority {
                 let threshold = if config.threshold == 0 {
                     (((x1 - x0 + 1) * (y1 - y0 + 1)) / 2 + 1) as u32
                 } else {
@@ -158,7 +160,7 @@ pub(super) fn neighborhood_mask(
     }
     let mut rows = mask.as_frame_mut().visible_rows_mut(0)?;
     rows.for_each_row_mut(|y, mut row| {
-        row.data()[..width].copy_from_slice(&dst[y * width..(y + 1) * width]);
+        row.data()[..width].copy_from_slice(&output[y * width..(y + 1) * width]);
     });
     Ok(())
 }

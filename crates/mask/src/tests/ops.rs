@@ -653,6 +653,39 @@ fn border_clear_uses_four_connected_border_policy() {
 }
 
 #[test]
+fn neighborhood_filters_reuse_output_storage_between_frames() {
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 8,
+        height: 4,
+    })
+    .pattern(FixturePattern::Checkerboard {
+        tile: 1,
+        low: 0,
+        high: 255,
+    })
+    .build_mask()
+    .expect("mask");
+    let mut majority = MajorityFilter::new(NeighborhoodConfig {
+        radius: 1,
+        threshold: 0,
+    });
+
+    majority
+        .apply(MaskInPlaceArgs { mask: &mut mask })
+        .expect("majority first");
+    let integral_capacity = majority.integral.capacity();
+    let output_capacity = majority.output.capacity();
+
+    majority
+        .apply(MaskInPlaceArgs { mask: &mut mask })
+        .expect("majority second");
+
+    assert_eq!(majority.integral.capacity(), integral_capacity);
+    assert_eq!(majority.output.capacity(), output_capacity);
+    assert!(output_capacity >= 32);
+}
+
+#[test]
 fn downscale_factor_two_averages_visible_blocks_without_padding() {
     let mut src = FrameFixture::new(FixtureSize {
         width: 4,

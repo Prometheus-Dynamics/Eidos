@@ -534,11 +534,13 @@ pub struct WatershedPrep {
 pub struct MajorityFilter {
     pub(crate) config: NeighborhoodConfig,
     pub(crate) integral: Vec<u32>,
+    pub(crate) output: Vec<u8>,
 }
 
 pub struct SparsePruner {
     pub(crate) config: NeighborhoodConfig,
     pub(crate) integral: Vec<u32>,
+    pub(crate) output: Vec<u8>,
 }
 
 pub struct Skeletonize {
