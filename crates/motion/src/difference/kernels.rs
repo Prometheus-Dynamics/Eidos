@@ -179,10 +179,12 @@ fn packed_rgb_offsets(channels: PackedChannels) -> (usize, usize, usize) {
 
 #[inline]
 fn packed_luma_fast(pixel: &[u8], offsets: (usize, usize, usize)) -> u8 {
-    let r = pixel[offsets.0] as usize;
-    let g = pixel[offsets.1] as usize;
-    let b = pixel[offsets.2] as usize;
-    ((LUMA_R[r] + LUMA_G[g] + LUMA_B[b]) >> 8) as u8
+    packed_luma_rgb(pixel[offsets.0], pixel[offsets.1], pixel[offsets.2])
+}
+
+#[inline]
+fn packed_luma_rgb(r: u8, g: u8, b: u8) -> u8 {
+    ((LUMA_R[r as usize] + LUMA_G[g as usize] + LUMA_B[b as usize]) >> 8) as u8
 }
 
 const LUMA_R: [u16; 256] = weighted_luma_table(77);
@@ -357,6 +359,13 @@ fn write_abs_diff_fast_row(
             LumaSourceKind::PackedColor(prev_channels),
             LumaSourceKind::PackedColor(current_channels),
         ) => {
+            if prev_channels == current_channels {
+                let bpp = prev_channels.bytes_per_pixel();
+                let prev = prev_row.data().get(..width.saturating_mul(bpp))?;
+                let current = current_row.data().get(..width.saturating_mul(bpp))?;
+                write_abs_diff_packed_same_layout(prev, current, prev_channels, dst);
+                return Some(());
+            }
             let prev_bpp = prev_channels.bytes_per_pixel();
             let current_bpp = current_channels.bytes_per_pixel();
             let prev = prev_row.data().get(..width.saturating_mul(prev_bpp))?;
@@ -377,6 +386,40 @@ fn write_abs_diff_fast_row(
             Some(())
         }
         _ => None,
+    }
+}
+
+fn write_abs_diff_packed_same_layout(
+    prev: &[u8],
+    current: &[u8],
+    channels: PackedChannels,
+    dst: &mut [u8],
+) {
+    match channels {
+        PackedChannels::Rgb | PackedChannels::Rgba => {
+            let bpp = channels.bytes_per_pixel();
+            for ((prev, current), dst) in prev
+                .chunks_exact(bpp)
+                .zip(current.chunks_exact(bpp))
+                .zip(dst.iter_mut())
+            {
+                let prev_luma = packed_luma_rgb(prev[0], prev[1], prev[2]);
+                let current_luma = packed_luma_rgb(current[0], current[1], current[2]);
+                *dst = current_luma.abs_diff(prev_luma);
+            }
+        }
+        PackedChannels::Bgr | PackedChannels::Bgra => {
+            let bpp = channels.bytes_per_pixel();
+            for ((prev, current), dst) in prev
+                .chunks_exact(bpp)
+                .zip(current.chunks_exact(bpp))
+                .zip(dst.iter_mut())
+            {
+                let prev_luma = packed_luma_rgb(prev[2], prev[1], prev[0]);
+                let current_luma = packed_luma_rgb(current[2], current[1], current[0]);
+                *dst = current_luma.abs_diff(prev_luma);
+            }
+        }
     }
 }
 
