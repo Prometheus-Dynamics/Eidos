@@ -200,18 +200,29 @@ pub fn lab_to_rgb8(lab: LabF32) -> Rgb8 {
     }
 }
 
+#[allow(dead_code)]
 pub fn encoded_lab_to_rgb8(l: u8, a: u8, b: u8) -> Rgb8 {
+    let tables = encoded_lab_tables();
+    let srgb = linear_to_srgb_unit_table();
+    encoded_lab_to_rgb8_with_tables(l, a, b, tables, srgb)
+}
+
+pub(super) fn encoded_lab_to_rgb8_with_tables(
+    l: u8,
+    a: u8,
+    b: u8,
+    tables: &EncodedLabTables,
+    srgb: &[u8; UNIT_LOOKUP_LEN],
+) -> Rgb8 {
     let l_index = l as usize;
     let a_index = a as usize;
     let b_index = b as usize;
-    let tables = encoded_lab_tables();
     let x = tables.x[l_index * 256 + a_index];
     let y = tables.y[l_index];
     let z = tables.z[l_index * 256 + b_index];
     let r = 3.240_454_2 * x - 1.537_138_5 * y - 0.498_531_4 * z;
     let g = -0.969_266 * x + 1.876_010_8 * y + 0.041_556 * z;
     let b = 0.055_643_4 * x - 0.204_025_9 * y + 1.057_225_2 * z;
-    let srgb = linear_to_srgb_unit_table();
     Rgb8 {
         r: srgb[unit_lookup_index(r)],
         g: srgb[unit_lookup_index(g)],
@@ -357,7 +368,7 @@ struct RgbToXyzTables {
     z_b: [f32; 256],
 }
 
-struct RgbToXyzRgTables {
+pub(super) struct RgbToXyzRgTables {
     rg: Box<[Xyz; 256 * 256]>,
     x_b: [f32; 256],
     y_b: [f32; 256],
@@ -402,7 +413,7 @@ fn rgb_to_xyz_tables() -> &'static RgbToXyzTables {
     })
 }
 
-fn rgb_to_xyz_rg_tables() -> &'static RgbToXyzRgTables {
+pub(super) fn rgb_to_xyz_rg_tables() -> &'static RgbToXyzRgTables {
     static TABLES: OnceLock<RgbToXyzRgTables> = OnceLock::new();
     TABLES.get_or_init(|| {
         let xyz = rgb_to_xyz_tables();
@@ -433,13 +444,13 @@ fn rgb_to_xyz_rg_tables() -> &'static RgbToXyzRgTables {
     })
 }
 
-struct EncodedLabTables {
+pub(super) struct EncodedLabTables {
     y: [f32; 256],
     x: Box<[f32; 256 * 256]>,
     z: Box<[f32; 256 * 256]>,
 }
 
-fn encoded_lab_tables() -> &'static EncodedLabTables {
+pub(super) fn encoded_lab_tables() -> &'static EncodedLabTables {
     static TABLES: OnceLock<EncodedLabTables> = OnceLock::new();
     TABLES.get_or_init(|| {
         let mut y = [0.0; 256];
@@ -505,7 +516,7 @@ fn round_to_u8(value: f32) -> u8 {
     }
 }
 
-fn lab_f_unit_table() -> &'static Box<[f32; UNIT_LOOKUP_LEN]> {
+pub(super) fn lab_f_unit_table() -> &'static Box<[f32; UNIT_LOOKUP_LEN]> {
     static TABLE: OnceLock<Box<[f32; UNIT_LOOKUP_LEN]>> = OnceLock::new();
     TABLE.get_or_init(|| {
         let mut table = Box::new([0.0; UNIT_LOOKUP_LEN]);
@@ -516,7 +527,7 @@ fn lab_f_unit_table() -> &'static Box<[f32; UNIT_LOOKUP_LEN]> {
     })
 }
 
-fn linear_to_srgb_unit_table() -> &'static Box<[u8; UNIT_LOOKUP_LEN]> {
+pub(super) fn linear_to_srgb_unit_table() -> &'static Box<[u8; UNIT_LOOKUP_LEN]> {
     static TABLE: OnceLock<Box<[u8; UNIT_LOOKUP_LEN]>> = OnceLock::new();
     TABLE.get_or_init(|| {
         let mut table = Box::new([0; UNIT_LOOKUP_LEN]);
