@@ -3,7 +3,11 @@ use super::*;
 
 impl RemoveSmallNoise {
     pub fn new(config: AreaCleanupConfig) -> Self {
-        Self { config }
+        Self {
+            config,
+            components: ConnectedComponents::new(),
+            selected_labels: Vec::new(),
+        }
     }
 
     pub fn config(&self) -> AreaCleanupConfig {
@@ -11,7 +15,12 @@ impl RemoveSmallNoise {
     }
 
     pub fn apply(&mut self, args: MaskInPlaceArgs<'_>) -> EidosResult<()> {
-        remove_small_noise(args.mask, self.config)
+        remove_small_noise(
+            args.mask,
+            self.config,
+            &mut self.components,
+            &mut self.selected_labels,
+        )
     }
 }
 
@@ -20,6 +29,9 @@ impl RemoveSmallHoles {
         Self {
             config,
             scratch: Scratch::new(),
+            background: None,
+            components: ConnectedComponents::new(),
+            selected_labels: Vec::new(),
         }
     }
 
@@ -32,6 +44,13 @@ impl RemoveSmallHoles {
     }
 
     pub fn apply(&mut self, args: MaskInPlaceArgs<'_>) -> EidosResult<()> {
-        remove_small_holes(args.mask, self.config, &mut self.scratch)
+        remove_small_holes(
+            args.mask,
+            self.config,
+            &mut self.scratch,
+            &mut self.background,
+            &mut self.components,
+            &mut self.selected_labels,
+        )
     }
 }

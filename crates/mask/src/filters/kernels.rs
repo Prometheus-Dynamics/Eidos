@@ -1111,42 +1111,75 @@ pub(super) fn write_distance_buffer(
 pub(super) fn remove_small_noise(
     mask: &mut MaskFrame,
     config: AreaCleanupConfig,
+    components: &mut ConnectedComponents,
+    remove: &mut Vec<u32>,
 ) -> EidosResult<()> {
-    let mut components = ConnectedComponents::new();
-    components.apply(ConnectedComponentsArgs { mask })?;
-    let remove: Vec<u32> = components
-        .components
-        .items
-        .iter()
-        .filter(|component| component.area <= config.max_area)
-        .map(|component| component.label)
-        .collect();
-    components.remove_labels(&remove, crate::ComponentFilterArgs { mask })
+    remove.clear();
+    remove.extend(
+        components
+            .apply(ConnectedComponentsArgs { mask })?
+            .items
+            .iter()
+            .filter(|component| component.area <= config.max_area)
+            .map(|component| component.label),
+    );
+    components.remove_labels(remove, crate::ComponentFilterArgs { mask })
+}
+
+fn reusable_background_mask<'a>(
+    src: &MaskFrame,
+    background: &'a mut Option<MaskFrame>,
+) -> EidosResult<&'a mut MaskFrame> {
+    let src_descriptor = src.as_frame().descriptor();
+    let reuse = background
+        .as_ref()
+        .map(|mask| {
+            let descriptor = mask.as_frame().descriptor();
+            descriptor.width == src_descriptor.width
+                && descriptor.height == src_descriptor.height
+                && descriptor.fourcc == src_descriptor.fourcc
+        })
+        .unwrap_or(false);
+    if !reuse {
+        *background = Some(allocate_mask_like(eidos_frame::AllocateMaskLike {
+            src: src.as_frame(),
+            timestamp: src.as_frame().meta().timestamp,
+            stride_alignment: None,
+            plane_alignment: None,
+        })?);
+    }
+    let background = background
+        .as_mut()
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "hole cleanup background mask was not allocated",
+        })?;
+    background.as_frame_mut().meta_mut().timestamp = src.as_frame().meta().timestamp;
+    copy_mask(src, background)?;
+    Ok(background)
 }
 
 pub(super) fn remove_small_holes(
     mask: &mut MaskFrame,
     config: AreaCleanupConfig,
     scratch: &mut Scratch,
+    background: &mut Option<MaskFrame>,
+    components: &mut ConnectedComponents,
+    remove: &mut Vec<u32>,
 ) -> EidosResult<()> {
-    let mut background = clone_mask(mask)?;
-    invert_binary_mask(&mut background)?;
-    clear_border_components(&mut background, scratch)?;
-    let mut components = ConnectedComponents::new();
-    let remove: Vec<u32> = components
-        .apply(ConnectedComponentsArgs { mask: &background })?
-        .items
-        .iter()
-        .filter(|component| component.area <= config.max_area)
-        .map(|component| component.label)
-        .collect();
-    components.keep_labels(
-        &remove,
-        crate::ComponentFilterArgs {
-            mask: &mut background,
-        },
-    )?;
-    apply_hole_mask(mask, &background)?;
+    let background = reusable_background_mask(mask, background)?;
+    invert_binary_mask(background)?;
+    clear_border_components(background, scratch)?;
+    remove.clear();
+    remove.extend(
+        components
+            .apply(ConnectedComponentsArgs { mask: background })?
+            .items
+            .iter()
+            .filter(|component| component.area <= config.max_area)
+            .map(|component| component.label),
+    );
+    components.keep_labels(remove, crate::ComponentFilterArgs { mask: background })?;
+    apply_hole_mask(mask, background)?;
     Ok(())
 }
 

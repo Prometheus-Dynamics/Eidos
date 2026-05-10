@@ -1156,9 +1156,55 @@ fn cleanup_removes_small_noise_and_small_holes() {
     remove
         .apply(MaskInPlaceArgs { mask: &mut holes })
         .expect("remove holes");
+    let background_ptr = remove
+        .background
+        .as_ref()
+        .expect("background")
+        .as_frame()
+        .visible_rows(0)
+        .expect("background rows")
+        .row(0)
+        .expect("background row")
+        .data()
+        .as_ptr();
     let rows = holes.as_frame().visible_rows(0).expect("rows");
     assert_eq!(rows.row(2).unwrap().data()[2], 255);
     assert_eq!(rows.row(2).unwrap().data()[4], 0);
+    let mut next_holes = FrameFixture::new(FixtureSize {
+        width: 5,
+        height: 5,
+    })
+    .pattern(FixturePattern::Solid(255))
+    .build_mask()
+    .expect("next holes");
+    next_holes
+        .as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            if y == 1 {
+                row.data()[1] = 0;
+            }
+        });
+    remove
+        .apply(MaskInPlaceArgs {
+            mask: &mut next_holes,
+        })
+        .expect("remove next holes");
+    let reused_background_ptr = remove
+        .background
+        .as_ref()
+        .expect("background")
+        .as_frame()
+        .visible_rows(0)
+        .expect("background rows")
+        .row(0)
+        .expect("background row")
+        .data()
+        .as_ptr();
+    assert_eq!(background_ptr, reused_background_ptr);
+    assert!(remove.components.labels.capacity() >= 25);
+    assert!(remove.selected_labels.capacity() >= 1);
     assert!(remove.scratch_diagnostics().named_regions >= 1);
 }
 

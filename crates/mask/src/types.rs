@@ -519,11 +519,16 @@ pub struct DistanceTransform {
 
 pub struct RemoveSmallNoise {
     pub(crate) config: AreaCleanupConfig,
+    pub(crate) components: ConnectedComponents,
+    pub(crate) selected_labels: Vec<u32>,
 }
 
 pub struct RemoveSmallHoles {
     pub(crate) config: AreaCleanupConfig,
     pub(crate) scratch: Scratch,
+    pub(crate) background: Option<MaskFrame>,
+    pub(crate) components: ConnectedComponents,
+    pub(crate) selected_labels: Vec<u32>,
 }
 
 pub struct WatershedPrep {
