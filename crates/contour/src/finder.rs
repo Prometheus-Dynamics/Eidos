@@ -133,9 +133,15 @@ impl ContourFinder {
 
         let mut next_label = 1u32;
         for y in 0..height {
-            for x in 0..width {
+            let row = mask_rows[y];
+            let row_base = y * width;
+            let mut x = 0usize;
+            while x < width {
                 let index = y * width + x;
                 if mask_rows[y][x] == 0 || self.labels[index] != 0 {
+                    while x < width && (row[x] == 0 || self.labels[row_base + x] != 0) {
+                        x += 1;
+                    }
                     continue;
                 }
                 let contour =
@@ -150,6 +156,7 @@ impl ContourFinder {
                     self.label_to_contour[next_label as usize] = Some(contour_index);
                 }
                 next_label = next_label.saturating_add(1);
+                x += 1;
             }
         }
 
@@ -273,9 +280,15 @@ impl ContourFinder {
         self.boundary_marks.fill(false);
         self.queue.clear();
         for y in 0..height {
-            for x in 0..width {
+            let row = mask_rows[y];
+            let row_base = y * width;
+            let mut x = 0usize;
+            while x < width {
                 let index = y * width + x;
                 if mask_rows[y][x] == 0 || self.boundary_marks[index] {
+                    while x < width && (row[x] == 0 || self.boundary_marks[row_base + x]) {
+                        x += 1;
+                    }
                     continue;
                 }
                 let contour =
@@ -284,6 +297,7 @@ impl ContourFinder {
                     self.contours.items.push(contour);
                     self.hierarchy.push(ContourHierarchyEntry::default());
                 }
+                x += 1;
             }
         }
     }
@@ -623,9 +637,17 @@ impl ContourFinder {
         height: usize,
     ) -> EidosResult<()> {
         for y in 0..height {
-            for x in 0..width {
+            let row = mask_rows[y];
+            let row_base = y * width;
+            let mut x = 0usize;
+            while x < width {
                 let index = y * width + x;
                 if self.labels[index] == BACKGROUND_VISITED_LABEL || mask_rows[y][x] != 0 {
+                    while x < width
+                        && (row[x] != 0 || self.labels[row_base + x] == BACKGROUND_VISITED_LABEL)
+                    {
+                        x += 1;
+                    }
                     continue;
                 }
                 if let Some((parent, contour)) =
@@ -642,6 +664,7 @@ impl ContourFinder {
                     });
                     self.hierarchy[parent].first_child = Some(contour_index);
                 }
+                x += 1;
             }
         }
         Ok(())
