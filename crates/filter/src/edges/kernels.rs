@@ -659,6 +659,15 @@ fn gradient_components_clamp(
 ) -> (i16, i16) {
     let left = x.saturating_sub(1);
     let right = x.saturating_add(1).min(width.saturating_sub(1));
+    if plan.x == &SOBEL_X && plan.y == &SOBEL_Y {
+        return sobel_components_clamp(rows, left, x, right);
+    }
+    if plan.x == &PREWITT_X && plan.y == &PREWITT_Y {
+        return prewitt_components_clamp(rows, left, x, right);
+    }
+    if plan.x == &SCHARR_X && plan.y == &SCHARR_Y {
+        return scharr_components_clamp(rows, left, x, right);
+    }
     let xs = [left, x, right];
     let mut gx = 0i16;
     let mut gy = 0i16;
@@ -674,6 +683,66 @@ fn gradient_components_clamp(
     (gx, gy)
 }
 
+fn sobel_components_clamp(
+    rows: [LumaRow<'_>; 3],
+    left: usize,
+    center_x: usize,
+    right: usize,
+) -> (i16, i16) {
+    let tl = fast_luma(rows[0], left) as i16;
+    let tc = fast_luma(rows[0], center_x) as i16;
+    let tr = fast_luma(rows[0], right) as i16;
+    let ml = fast_luma(rows[1], left) as i16;
+    let mr = fast_luma(rows[1], right) as i16;
+    let bl = fast_luma(rows[2], left) as i16;
+    let bc = fast_luma(rows[2], center_x) as i16;
+    let br = fast_luma(rows[2], right) as i16;
+    (
+        (tr + 2 * mr + br) - (tl + 2 * ml + bl),
+        (bl + 2 * bc + br) - (tl + 2 * tc + tr),
+    )
+}
+
+fn prewitt_components_clamp(
+    rows: [LumaRow<'_>; 3],
+    left: usize,
+    center_x: usize,
+    right: usize,
+) -> (i16, i16) {
+    let tl = fast_luma(rows[0], left) as i16;
+    let tc = fast_luma(rows[0], center_x) as i16;
+    let tr = fast_luma(rows[0], right) as i16;
+    let ml = fast_luma(rows[1], left) as i16;
+    let mr = fast_luma(rows[1], right) as i16;
+    let bl = fast_luma(rows[2], left) as i16;
+    let bc = fast_luma(rows[2], center_x) as i16;
+    let br = fast_luma(rows[2], right) as i16;
+    (
+        (tr + mr + br) - (tl + ml + bl),
+        (bl + bc + br) - (tl + tc + tr),
+    )
+}
+
+fn scharr_components_clamp(
+    rows: [LumaRow<'_>; 3],
+    left: usize,
+    center_x: usize,
+    right: usize,
+) -> (i16, i16) {
+    let tl = fast_luma(rows[0], left) as i16;
+    let tc = fast_luma(rows[0], center_x) as i16;
+    let tr = fast_luma(rows[0], right) as i16;
+    let ml = fast_luma(rows[1], left) as i16;
+    let mr = fast_luma(rows[1], right) as i16;
+    let bl = fast_luma(rows[2], left) as i16;
+    let bc = fast_luma(rows[2], center_x) as i16;
+    let br = fast_luma(rows[2], right) as i16;
+    (
+        (3 * tr + 10 * mr + 3 * br) - (3 * tl + 10 * ml + 3 * bl),
+        (3 * bl + 10 * bc + 3 * br) - (3 * tl + 10 * tc + 3 * tr),
+    )
+}
+
 fn clamp_triplet(src: LumaRows<'_>, y: usize, height: usize) -> EidosResult<[LumaRow<'_>; 3]> {
     let up = y.saturating_sub(1);
     let down = y.saturating_add(1).min(height.saturating_sub(1));
@@ -687,9 +756,24 @@ fn fast_luma(row: LumaRow<'_>, x: usize) -> u8 {
         LumaSourceKind::PackedColor(channels) => {
             let bpp = channels.bytes_per_pixel();
             let start = x * bpp;
-            packed_luma(&row.data()[start..start + bpp], channels)
+            match channels {
+                PackedChannels::Rgb | PackedChannels::Rgba => rgb_luma(
+                    row.data()[start],
+                    row.data()[start + 1],
+                    row.data()[start + 2],
+                ),
+                PackedChannels::Bgr | PackedChannels::Bgra => rgb_luma(
+                    row.data()[start + 2],
+                    row.data()[start + 1],
+                    row.data()[start],
+                ),
+            }
         }
     }
+}
+
+fn rgb_luma(r: u8, g: u8, b: u8) -> u8 {
+    ((77u16 * r as u16 + 150u16 * g as u16 + 29u16 * b as u16) >> 8) as u8
 }
 
 fn gradient_magnitude(gx: i16, gy: i16, divisor: u16) -> u8 {

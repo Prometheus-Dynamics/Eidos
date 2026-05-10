@@ -7,7 +7,7 @@ use crate::{
 };
 use eidos_core::EidosError;
 use eidos_frame::{
-    LumaPolicy, LumaRow, LumaRows, LumaSourceKind, luma_source, packed_luma,
+    LumaPolicy, LumaRow, LumaRows, LumaSourceKind, PackedChannels, luma_source, packed_luma,
     validate_no_alias_if_required, validate_same_dimensions, validate_writable,
 };
 use eidos_sampling::sample_luma;
