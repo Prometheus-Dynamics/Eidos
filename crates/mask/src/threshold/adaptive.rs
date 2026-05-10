@@ -9,6 +9,8 @@ impl AdaptiveMeanThreshold {
         Self {
             config,
             scratch: Scratch::new(),
+            luma_row_ring: Vec::new(),
+            luma_row_tags: Vec::new(),
         }
     }
 
@@ -17,7 +19,18 @@ impl AdaptiveMeanThreshold {
     }
 
     pub fn scratch_diagnostics(&self) -> ScratchDiagnostics {
-        self.scratch.diagnostics()
+        let mut diagnostics = self.scratch.diagnostics();
+        let ring_bytes = self.luma_row_ring.capacity();
+        let tag_bytes = self
+            .luma_row_tags
+            .capacity()
+            .saturating_mul(std::mem::size_of::<usize>());
+        let extra_bytes = ring_bytes.saturating_add(tag_bytes);
+        diagnostics.live_bytes = diagnostics.live_bytes.saturating_add(extra_bytes);
+        diagnostics.capacity_bytes = diagnostics.capacity_bytes.saturating_add(extra_bytes);
+        diagnostics.peak_capacity_bytes =
+            diagnostics.peak_capacity_bytes.saturating_add(extra_bytes);
+        diagnostics
     }
 
     pub fn apply(&mut self, args: ThresholdArgs<'_>) -> EidosResult<()> {
@@ -34,7 +47,14 @@ impl AdaptiveMeanThreshold {
                 reason: "adaptive threshold source luma shape and destination mask shape differ",
             });
         }
-        adaptive_mean_threshold_rows(self.config, source_rows, &mut dst_rows, &mut self.scratch)
+        adaptive_mean_threshold_rows(
+            self.config,
+            source_rows,
+            &mut dst_rows,
+            &mut self.scratch,
+            &mut self.luma_row_ring,
+            &mut self.luma_row_tags,
+        )
     }
 
     pub fn apply_with_output<'a>(

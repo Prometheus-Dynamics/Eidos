@@ -613,6 +613,8 @@ pub struct ThresholdLuma {
 pub struct AdaptiveMeanThreshold {
     pub(crate) config: AdaptiveThresholdConfig,
     pub(crate) scratch: Scratch,
+    pub(crate) luma_row_ring: Vec<u8>,
+    pub(crate) luma_row_tags: Vec<usize>,
 }
 
 pub struct AdaptiveGaussianThreshold {

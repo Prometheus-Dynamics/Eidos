@@ -270,6 +270,8 @@ pub(super) fn adaptive_mean_threshold_rows(
     src: eidos_frame::LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     scratch: &mut Scratch,
+    luma_row_ring: &mut Vec<u8>,
+    luma_row_tags: &mut Vec<usize>,
 ) -> EidosResult<()> {
     let height = src.len();
     let width = src.width();
@@ -281,7 +283,15 @@ pub(super) fn adaptive_mean_threshold_rows(
         return adaptive_mean_threshold_strided_rows::<2>(config, src, dst, scratch);
     }
     if let LumaSourceKind::PackedColor(channels) = src.kind() {
-        return adaptive_mean_threshold_packed_rows(config, src, dst, scratch, channels);
+        return adaptive_mean_threshold_packed_rows(
+            config,
+            src,
+            dst,
+            scratch,
+            channels,
+            luma_row_ring,
+            luma_row_tags,
+        );
     }
     let column_sums = scratch.named_u32s("adaptive-column-sums", width);
     column_sums.fill(0);
@@ -388,12 +398,18 @@ fn adaptive_mean_threshold_packed_rows(
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     scratch: &mut Scratch,
     channels: PackedChannels,
+    luma_row_ring: &mut Vec<u8>,
+    luma_row_tags: &mut Vec<usize>,
 ) -> EidosResult<()> {
     let height = src.len();
     let width = src.width();
     let radius = config.radius;
+    let ring_rows = radius.saturating_mul(2).saturating_add(1).max(1);
     let bpp = channels.bytes_per_pixel();
     let offsets = packed_rgb_offsets(channels);
+    luma_row_ring.resize(width.saturating_mul(ring_rows), 0);
+    luma_row_tags.clear();
+    luma_row_tags.resize(ring_rows, usize::MAX);
     let column_sums = scratch.named_u32s("adaptive-column-sums", width);
     column_sums.fill(0);
     let mut summed_y_min = 0usize;
@@ -401,8 +417,16 @@ fn adaptive_mean_threshold_packed_rows(
     if height > 0 {
         summed_y_max = radius.min(height.saturating_sub(1));
         for yy in summed_y_min..=summed_y_max {
-            let src_row = src.row(yy)?;
-            add_packed_luma_row(src_row.data(), width, bpp, offsets, column_sums);
+            let src_row = ensure_adaptive_mean_packed_luma_row(
+                src,
+                width,
+                yy,
+                bpp,
+                offsets,
+                luma_row_ring,
+                luma_row_tags,
+            )?;
+            add_luma_row(src_row, column_sums);
         }
     }
     let mut result = Ok(());
@@ -413,33 +437,59 @@ fn adaptive_mean_threshold_packed_rows(
         let y_min = y.saturating_sub(radius);
         let y_max = y.saturating_add(radius).min(height.saturating_sub(1));
         while summed_y_min < y_min {
-            let Ok(src_row) = src.row(summed_y_min) else {
-                result = Err(EidosError::InvalidFrameDescriptor {
-                    reason: "adaptive threshold source row is outside frame data",
-                });
-                return;
+            let src_row = match ensure_adaptive_mean_packed_luma_row(
+                src,
+                width,
+                summed_y_min,
+                bpp,
+                offsets,
+                luma_row_ring,
+                luma_row_tags,
+            ) {
+                Ok(row) => row,
+                Err(err) => {
+                    result = Err(err);
+                    return;
+                }
             };
-            subtract_packed_luma_row(src_row.data(), width, bpp, offsets, column_sums);
+            subtract_luma_row(src_row, column_sums);
             summed_y_min += 1;
         }
         while summed_y_max < y_max {
             summed_y_max += 1;
-            let Ok(src_row) = src.row(summed_y_max) else {
-                result = Err(EidosError::InvalidFrameDescriptor {
-                    reason: "adaptive threshold source row is outside frame data",
-                });
-                return;
+            let src_row = match ensure_adaptive_mean_packed_luma_row(
+                src,
+                width,
+                summed_y_max,
+                bpp,
+                offsets,
+                luma_row_ring,
+                luma_row_tags,
+            ) {
+                Ok(row) => row,
+                Err(err) => {
+                    result = Err(err);
+                    return;
+                }
             };
-            add_packed_luma_row(src_row.data(), width, bpp, offsets, column_sums);
+            add_luma_row(src_row, column_sums);
         }
         let vertical_count = y_max.saturating_sub(y_min).saturating_add(1) as u32;
-        let Ok(src_row) = src.row(y) else {
-            result = Err(EidosError::InvalidFrameDescriptor {
-                reason: "adaptive threshold source row is outside frame data",
-            });
-            return;
+        let src_data = match ensure_adaptive_mean_packed_luma_row(
+            src,
+            width,
+            y,
+            bpp,
+            offsets,
+            luma_row_ring,
+            luma_row_tags,
+        ) {
+            Ok(row) => row,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
         };
-        let src_data = src_row.data();
         let dst_data = dst_row.data();
         let mut window_sum = 0u32;
         let mut left = 0usize;
@@ -458,7 +508,7 @@ fn adaptive_mean_threshold_packed_rows(
             let horizontal_count = right.saturating_sub(left) as u32;
             let count = horizontal_count.saturating_mul(vertical_count).max(1);
             let mean = ((window_sum + count / 2) / count) as i16;
-            let value = packed_luma_fast(&src_data[x * bpp..x * bpp + bpp], offsets) as i16;
+            let value = src_data[x] as i16;
             dst_data[x] = if value >= mean.saturating_sub(config.offset) {
                 255
             } else {
@@ -469,33 +519,36 @@ fn adaptive_mean_threshold_packed_rows(
     result
 }
 
-fn add_packed_luma_row(
-    data: &[u8],
+fn ensure_adaptive_mean_packed_luma_row<'a>(
+    src: eidos_frame::LumaRows<'_>,
     width: usize,
+    y: usize,
     bpp: usize,
     offsets: (usize, usize, usize),
-    column_sums: &mut [u32],
-) {
-    for (x, sum) in column_sums.iter_mut().enumerate().take(width) {
-        *sum = sum.saturating_add(u32::from(packed_luma_fast(
-            &data[x * bpp..x * bpp + bpp],
-            offsets,
-        )));
+    luma_row_ring: &'a mut [u8],
+    luma_row_tags: &mut [usize],
+) -> EidosResult<&'a [u8]> {
+    let slot = y % luma_row_tags.len();
+    let out = &mut luma_row_ring[slot * width..(slot + 1) * width];
+    if luma_row_tags[slot] != y {
+        let row = src.row(y)?;
+        for (dst, pixel) in out.iter_mut().zip(row.data().chunks_exact(bpp)) {
+            *dst = packed_luma_fast(pixel, offsets);
+        }
+        luma_row_tags[slot] = y;
+    }
+    Ok(out)
+}
+
+fn add_luma_row(data: &[u8], column_sums: &mut [u32]) {
+    for (sum, value) in column_sums.iter_mut().zip(data.iter().copied()) {
+        *sum = sum.saturating_add(u32::from(value));
     }
 }
 
-fn subtract_packed_luma_row(
-    data: &[u8],
-    width: usize,
-    bpp: usize,
-    offsets: (usize, usize, usize),
-    column_sums: &mut [u32],
-) {
-    for (x, sum) in column_sums.iter_mut().enumerate().take(width) {
-        *sum = sum.saturating_sub(u32::from(packed_luma_fast(
-            &data[x * bpp..x * bpp + bpp],
-            offsets,
-        )));
+fn subtract_luma_row(data: &[u8], column_sums: &mut [u32]) {
+    for (sum, value) in column_sums.iter_mut().zip(data.iter().copied()) {
+        *sum = sum.saturating_sub(u32::from(value));
     }
 }
 
