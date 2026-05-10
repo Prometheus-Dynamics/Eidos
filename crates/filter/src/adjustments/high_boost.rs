@@ -8,6 +8,7 @@ impl HighBoostSharpen {
             blurred: Vec::new(),
             kernel: Vec::new(),
             blend_table: Vec::new(),
+            blend_table_boost: None,
         }
     }
 
@@ -43,7 +44,10 @@ impl HighBoostSharpen {
         )?;
         let boost = self.config.boost;
         let blur_weight = boost - 1.0;
-        build_high_boost_table(boost, blur_weight, &mut self.blend_table);
+        if self.blend_table_boost != Some(boost) {
+            build_high_boost_table(boost, blur_weight, &mut self.blend_table);
+            self.blend_table_boost = Some(boost);
+        }
         let mut dst_rows = args.frame.as_frame_mut().visible_rows_mut(0)?;
         dst_rows.for_each_row_mut(|y, mut row| {
             for x in 0..width {

@@ -397,6 +397,7 @@ pub struct UnsharpMask {
     pub(crate) blurred: Vec<u8>,
     pub(crate) kernel: Vec<u32>,
     pub(crate) blend_table: Vec<u8>,
+    pub(crate) blend_table_amount: Option<f32>,
 }
 
 pub struct HighBoostSharpen {
@@ -404,6 +405,7 @@ pub struct HighBoostSharpen {
     pub(crate) blurred: Vec<u8>,
     pub(crate) kernel: Vec<u32>,
     pub(crate) blend_table: Vec<u8>,
+    pub(crate) blend_table_boost: Option<f32>,
 }
 
 pub struct Clahe {

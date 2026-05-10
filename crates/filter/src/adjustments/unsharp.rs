@@ -8,6 +8,7 @@ impl UnsharpMask {
             blurred: Vec::new(),
             kernel: Vec::new(),
             blend_table: Vec::new(),
+            blend_table_amount: None,
         }
     }
 
@@ -37,7 +38,10 @@ impl UnsharpMask {
             &mut self.kernel,
         )?;
         let amount = self.config.amount.max(0.0);
-        build_unsharp_table(amount, &mut self.blend_table);
+        if self.blend_table_amount != Some(amount) {
+            build_unsharp_table(amount, &mut self.blend_table);
+            self.blend_table_amount = Some(amount);
+        }
         let mut dst_rows = args.frame.as_frame_mut().visible_rows_mut(0)?;
         dst_rows.for_each_row_mut(|y, mut row| {
             for x in 0..width {
