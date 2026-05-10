@@ -66,6 +66,55 @@ pub(super) fn sobel_luma_buffer_clamp_rows(
     Ok(())
 }
 
+pub(super) fn gradient_output_luma_buffer_clamp_rows(
+    src: &[u8],
+    width: usize,
+    height: usize,
+    magnitude: &mut eidos_core::VisibleRowsMut<'_>,
+    orientation: Option<&mut eidos_core::VisibleRowsMut<'_>>,
+    orientation_values: &mut [u8],
+) -> EidosResult<()> {
+    let expected_len = width.saturating_mul(height);
+    if src.len() < expected_len || orientation_values.len() < expected_len {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "Sobel gradient materialized buffer is smaller than frame dimensions",
+        });
+    }
+    magnitude.for_each_row_mut(|y, mut magnitude_row| {
+        let y0 = y.saturating_sub(1);
+        let y2 = (y + 1).min(height.saturating_sub(1));
+        let a = &src[y0 * width..(y0 + 1) * width];
+        let b = &src[y * width..(y + 1) * width];
+        let c = &src[y2 * width..(y2 + 1) * width];
+        let magnitude_data = &mut magnitude_row.data()[..width];
+        for (x, magnitude) in magnitude_data.iter_mut().enumerate() {
+            let left = x.saturating_sub(1);
+            let right = x.saturating_add(1).min(width.saturating_sub(1));
+            let (gx, gy) = sobel_components_from_samples([
+                i16::from(a[left]),
+                i16::from(a[x]),
+                i16::from(a[right]),
+                i16::from(b[left]),
+                i16::from(b[x]),
+                i16::from(b[right]),
+                i16::from(c[left]),
+                i16::from(c[x]),
+                i16::from(c[right]),
+            ]);
+            *magnitude = gradient_magnitude(gx, gy, SOBEL_PLAN.divisor);
+            orientation_values[y * width + x] = gradient_orientation(gx, gy);
+        }
+    });
+    if let Some(orientation) = orientation {
+        orientation.for_each_row_mut(|y, mut row| {
+            let start = y * width;
+            let end = start + width;
+            row.data()[..width].copy_from_slice(&orientation_values[start..end]);
+        });
+    }
+    Ok(())
+}
+
 pub(super) fn gaussian_to_buffer(
     radius: u32,
     border: BorderMode,

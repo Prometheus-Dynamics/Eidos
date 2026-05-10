@@ -1,10 +1,11 @@
 use super::*;
-use crate::edges::kernels::gradient_output_rows;
+use crate::edges::kernels::{gradient_output_luma_buffer_clamp_rows, gradient_output_rows};
 impl GradientOutput {
     pub fn new(config: EdgeConfig) -> Self {
         Self {
             config,
             orientation_values: Vec::new(),
+            luma_scratch: Vec::new(),
         }
     }
 
@@ -13,7 +14,9 @@ impl GradientOutput {
     }
 
     pub fn scratch_capacity_bytes(&self) -> usize {
-        self.orientation_values.capacity()
+        self.orientation_values
+            .capacity()
+            .saturating_add(self.luma_scratch.capacity())
     }
 
     pub fn apply(&mut self, args: GradientOutputArgs<'_>) -> EidosResult<()> {
@@ -48,13 +51,30 @@ impl GradientOutput {
                         reason: "gradient source luma shape and orientation shape differ",
                     });
                 }
-                gradient_output_rows(
-                    self.config,
-                    src_rows,
-                    &mut magnitude_rows,
-                    Some(&mut orientation_rows),
-                    &mut self.orientation_values,
-                )
+                if self.config.kernel == EdgeKernel::Sobel
+                    && self.config.border == BorderMode::Clamp
+                    && matches!(src_rows.kind(), LumaSourceKind::PackedColor(_))
+                {
+                    materialize_luma_rows(src_rows, &mut self.luma_scratch)?;
+                    self.orientation_values
+                        .resize(src_rows.width().saturating_mul(src_rows.len()), 0);
+                    gradient_output_luma_buffer_clamp_rows(
+                        &self.luma_scratch,
+                        src_rows.width(),
+                        src_rows.len(),
+                        &mut magnitude_rows,
+                        Some(&mut orientation_rows),
+                        &mut self.orientation_values,
+                    )
+                } else {
+                    gradient_output_rows(
+                        self.config,
+                        src_rows,
+                        &mut magnitude_rows,
+                        Some(&mut orientation_rows),
+                        &mut self.orientation_values,
+                    )
+                }
             }
             None => gradient_output_rows(
                 self.config,
@@ -65,4 +85,31 @@ impl GradientOutput {
             ),
         }
     }
+}
+
+fn materialize_luma_rows(src: LumaRows<'_>, scratch: &mut Vec<u8>) -> EidosResult<()> {
+    let width = src.width();
+    let height = src.len();
+    scratch.resize(width.saturating_mul(height), 0);
+    for y in 0..height {
+        let row = src.row(y)?;
+        let out = &mut scratch[y * width..(y + 1) * width];
+        match row.kind() {
+            LumaSourceKind::Native | LumaSourceKind::Nv12 => {
+                out.copy_from_slice(&row.data()[..width]);
+            }
+            LumaSourceKind::Yuyv => {
+                for (dst, pixel) in out.iter_mut().zip(row.data().chunks_exact(2)) {
+                    *dst = pixel[0];
+                }
+            }
+            LumaSourceKind::PackedColor(channels) => {
+                let bpp = channels.bytes_per_pixel();
+                for (dst, pixel) in out.iter_mut().zip(row.data().chunks_exact(bpp)) {
+                    *dst = packed_luma(pixel, channels);
+                }
+            }
+        }
+    }
+    Ok(())
 }
