@@ -443,6 +443,95 @@ fn bilateral_and_speckle_denoise_reduce_impulses_without_padding_writes() {
 }
 
 #[test]
+fn bilateral_cached_derived_luma_matches_native_luma() {
+    const VALUES: [[u8; 4]; 3] = [[10, 40, 80, 120], [20, 200, 90, 130], [30, 50, 100, 140]];
+
+    let mut native_src = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 3,
+    })
+    .pattern(FixturePattern::Solid(0))
+    .build()
+    .expect("native src");
+    native_src
+        .visible_rows_mut(0)
+        .expect("native rows")
+        .for_each_row_mut(|y, mut row| row.data().copy_from_slice(&VALUES[y]));
+    let mut native_dst = luma_dst(4, 3, 0);
+    BilateralFilter::new(BilateralConfig {
+        radius: 1,
+        spatial_sigma: 1.5,
+        range_sigma: 16.0,
+        border: BorderMode::Clamp,
+    })
+    .apply(FrameToFrameArgs {
+        src: &native_src,
+        dst: &mut native_dst,
+    })
+    .expect("native bilateral");
+    let expected = native_dst
+        .as_frame()
+        .planes()
+        .pop()
+        .expect("native dst")
+        .data()
+        .to_vec();
+
+    for format in [
+        FixtureFormat::Yuyv,
+        FixtureFormat::Bgr3,
+        FixtureFormat::Rgba,
+    ] {
+        let mut src = FrameFixture::new(FixtureSize {
+            width: 4,
+            height: 3,
+        })
+        .format(format)
+        .pattern(FixturePattern::Solid(0))
+        .build()
+        .expect("derived src");
+        src.visible_rows_mut(0)
+            .expect("derived rows")
+            .for_each_row_mut(|y, mut row| match format {
+                FixtureFormat::Yuyv => {
+                    for (pixel, value) in row.data().chunks_exact_mut(2).zip(VALUES[y]) {
+                        pixel[0] = value;
+                        pixel[1] = 128;
+                    }
+                }
+                FixtureFormat::Bgr3 => {
+                    for (pixel, value) in row.data().chunks_exact_mut(3).zip(VALUES[y]) {
+                        pixel.copy_from_slice(&[value, value, value]);
+                    }
+                }
+                FixtureFormat::Rgba => {
+                    for (pixel, value) in row.data().chunks_exact_mut(4).zip(VALUES[y]) {
+                        pixel.copy_from_slice(&[value, value, value, 255]);
+                    }
+                }
+                _ => unreachable!("test only covers cached derived-luma formats"),
+            });
+        let mut dst = luma_dst(4, 3, 0);
+        let mut op = BilateralFilter::new(BilateralConfig {
+            radius: 1,
+            spatial_sigma: 1.5,
+            range_sigma: 16.0,
+            border: BorderMode::Clamp,
+        });
+
+        op.apply(FrameToFrameArgs {
+            src: &src,
+            dst: &mut dst,
+        })
+        .expect("derived bilateral");
+
+        let plane = dst.as_frame().planes().pop().expect("derived dst");
+        assert_eq!(plane.data(), expected.as_slice());
+        assert!(op.scratch_capacity_bytes() >= 9 * 256 * std::mem::size_of::<u32>());
+    }
+}
+
+#[test]
 fn local_filters_cover_rank_min_max_mean_and_range_modes() {
     let mut src = FrameFixture::new(FixtureSize {
         width: 3,

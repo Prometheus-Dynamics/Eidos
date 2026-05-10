@@ -2391,6 +2391,7 @@ fn run_filter_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
+            scratch_high_water_bytes = op.scratch_capacity_bytes();
         }
         "filter_local" => {
             let mut op = LocalFilter::new(LocalFilterConfig {

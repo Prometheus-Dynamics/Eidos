@@ -207,9 +207,19 @@ pub(super) fn bilateral_rows(
     spatial_weights: &mut Vec<f32>,
     range_weights: &mut Vec<f32>,
     fixed_weights: &mut Vec<u32>,
+    luma_ring: &mut Vec<u8>,
+    luma_tags: &mut Vec<usize>,
 ) -> EidosResult<()> {
     if config.radius == 1 && config.border == BorderMode::Clamp {
-        return bilateral_rows_3x3_clamp(config, src, dst, range_weights, fixed_weights);
+        return bilateral_rows_3x3_clamp(
+            config,
+            src,
+            dst,
+            range_weights,
+            fixed_weights,
+            luma_ring,
+            luma_tags,
+        );
     }
     let radius = config.radius as i32;
     let width = src.width();
@@ -279,11 +289,26 @@ fn bilateral_rows_3x3_clamp(
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     range_weights: &mut Vec<f32>,
     fixed_weights: &mut Vec<u32>,
+    luma_ring: &mut Vec<u8>,
+    luma_tags: &mut Vec<usize>,
 ) -> EidosResult<()> {
     let width = src.width();
     let height = src.len();
     if matches!(src.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12) {
         return bilateral_rows_3x3_clamp_native(config, src, dst, fixed_weights);
+    }
+    if matches!(
+        src.kind(),
+        LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_)
+    ) {
+        return bilateral_rows_3x3_clamp_cached_luma(
+            config,
+            src,
+            dst,
+            fixed_weights,
+            luma_ring,
+            luma_tags,
+        );
     }
     let spatial_denom = 2.0 * config.spatial_sigma * config.spatial_sigma;
     let range_denom = 2.0 * config.range_sigma * config.range_sigma;
@@ -361,38 +386,78 @@ fn bilateral_rows_3x3_clamp(
     result
 }
 
+fn bilateral_rows_3x3_clamp_cached_luma(
+    config: BilateralConfig,
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    fixed_weights: &mut Vec<u32>,
+    luma_ring: &mut Vec<u8>,
+    luma_tags: &mut Vec<usize>,
+) -> EidosResult<()> {
+    let width = src.width();
+    let height = src.len();
+    luma_ring.resize(width.saturating_mul(3), 0);
+    luma_tags.clear();
+    luma_tags.resize(3, usize::MAX);
+    prepare_bilateral_fixed_weights(config, fixed_weights);
+
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let y0 = y.saturating_sub(1);
+        let y1 = y;
+        let y2 = (y + 1).min(height.saturating_sub(1));
+        let slot0 = match ensure_bilateral_luma_ring_row(src, width, y0, luma_ring, luma_tags) {
+            Ok(slot) => slot,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        let slot1 = match ensure_bilateral_luma_ring_row(src, width, y1, luma_ring, luma_tags) {
+            Ok(slot) => slot,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        let slot2 = match ensure_bilateral_luma_ring_row(src, width, y2, luma_ring, luma_tags) {
+            Ok(slot) => slot,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        let a = &luma_ring[slot0 * width..(slot0 + 1) * width];
+        let b = &luma_ring[slot1 * width..(slot1 + 1) * width];
+        let c = &luma_ring[slot2 * width..(slot2 + 1) * width];
+        let dst_data = dst_row.data();
+        if width == 0 {
+            return;
+        }
+        dst_data[0] = bilateral_3x3_fixed_clamp_edge(a, b, c, 0, width, fixed_weights);
+        for x in 1..width.saturating_sub(1) {
+            dst_data[x] = bilateral_3x3_fixed_interior(a, b, c, x, fixed_weights);
+        }
+        if width > 1 {
+            let x = width - 1;
+            dst_data[x] = bilateral_3x3_fixed_clamp_edge(a, b, c, x, width, fixed_weights);
+        }
+    });
+    result
+}
+
 fn bilateral_rows_3x3_clamp_native(
     config: BilateralConfig,
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     fixed_weights: &mut Vec<u32>,
 ) -> EidosResult<()> {
-    const WEIGHT_SCALE: f32 = 1_048_576.0;
     let width = src.width();
     let height = src.len();
-    let spatial_denom = 2.0 * config.spatial_sigma * config.spatial_sigma;
-    let range_denom = 2.0 * config.range_sigma * config.range_sigma;
-    let corner_weight = (-(2.0f32) / spatial_denom).exp();
-    let side_weight = (-(1.0f32) / spatial_denom).exp();
-    let spatial = [
-        corner_weight,
-        side_weight,
-        corner_weight,
-        side_weight,
-        1.0,
-        side_weight,
-        corner_weight,
-        side_weight,
-        corner_weight,
-    ];
-    fixed_weights.resize(9 * 256, 0);
-    for (position, spatial_weight) in spatial.into_iter().enumerate() {
-        for dr in 0..=255usize {
-            let diff = dr as f32;
-            let weight = spatial_weight * (-(diff * diff) / range_denom).exp();
-            fixed_weights[position * 256 + dr] = (weight * WEIGHT_SCALE).round().max(1.0) as u32;
-        }
-    }
+    prepare_bilateral_fixed_weights(config, fixed_weights);
     let mut result = Ok(());
     dst.for_each_row_mut(|y, mut dst_row| {
         if result.is_err() {
@@ -436,6 +501,70 @@ fn bilateral_rows_3x3_clamp_native(
         }
     });
     result
+}
+
+fn prepare_bilateral_fixed_weights(config: BilateralConfig, fixed_weights: &mut Vec<u32>) {
+    const WEIGHT_SCALE: f32 = 1_048_576.0;
+    if fixed_weights.len() == 9 * 256 {
+        return;
+    }
+    let spatial_denom = 2.0 * config.spatial_sigma * config.spatial_sigma;
+    let range_denom = 2.0 * config.range_sigma * config.range_sigma;
+    let corner_weight = (-(2.0f32) / spatial_denom).exp();
+    let side_weight = (-(1.0f32) / spatial_denom).exp();
+    let spatial = [
+        corner_weight,
+        side_weight,
+        corner_weight,
+        side_weight,
+        1.0,
+        side_weight,
+        corner_weight,
+        side_weight,
+        corner_weight,
+    ];
+    fixed_weights.resize(9 * 256, 0);
+    for (position, spatial_weight) in spatial.into_iter().enumerate() {
+        for dr in 0..=255usize {
+            let diff = dr as f32;
+            let weight = spatial_weight * (-(diff * diff) / range_denom).exp();
+            fixed_weights[position * 256 + dr] = (weight * WEIGHT_SCALE).round().max(1.0) as u32;
+        }
+    }
+}
+
+fn ensure_bilateral_luma_ring_row(
+    src: LumaRows<'_>,
+    width: usize,
+    y: usize,
+    luma_ring: &mut [u8],
+    luma_tags: &mut [usize],
+) -> EidosResult<usize> {
+    let slot = y % luma_tags.len();
+    if luma_tags[slot] == y {
+        return Ok(slot);
+    }
+    let row = src.row(y)?;
+    let out = &mut luma_ring[slot * width..(slot + 1) * width];
+    match row.kind() {
+        LumaSourceKind::Yuyv => {
+            for (dst, pixel) in out.iter_mut().zip(row.data().chunks_exact(2)) {
+                *dst = pixel[0];
+            }
+        }
+        LumaSourceKind::PackedColor(channels) => {
+            let bpp = channels.bytes_per_pixel();
+            let offsets = packed_rgb_offsets(channels);
+            for (dst, pixel) in out.iter_mut().zip(row.data().chunks_exact(bpp)) {
+                *dst = packed_luma_fast(pixel, offsets);
+            }
+        }
+        LumaSourceKind::Native | LumaSourceKind::Nv12 => {
+            out.copy_from_slice(&row.data()[..width]);
+        }
+    }
+    luma_tags[slot] = y;
+    Ok(slot)
 }
 
 #[inline]

@@ -7,11 +7,31 @@ impl BilateralFilter {
             spatial_weights: Vec::new(),
             range_weights: Vec::new(),
             fixed_weights: Vec::new(),
+            luma_ring: Vec::new(),
+            luma_tags: Vec::new(),
         }
     }
 
     pub fn config(&self) -> BilateralConfig {
         self.config
+    }
+
+    pub fn scratch_capacity_bytes(&self) -> usize {
+        self.spatial_weights
+            .capacity()
+            .saturating_add(self.range_weights.capacity())
+            .saturating_mul(std::mem::size_of::<f32>())
+            .saturating_add(
+                self.fixed_weights
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<u32>()),
+            )
+            .saturating_add(self.luma_ring.capacity())
+            .saturating_add(
+                self.luma_tags
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<usize>()),
+            )
     }
 
     pub fn apply(&mut self, args: FrameToFrameArgs<'_>) -> EidosResult<()> {
@@ -37,6 +57,8 @@ impl BilateralFilter {
             &mut self.spatial_weights,
             &mut self.range_weights,
             &mut self.fixed_weights,
+            &mut self.luma_ring,
+            &mut self.luma_tags,
         )
     }
 }
