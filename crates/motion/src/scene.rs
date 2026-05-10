@@ -20,6 +20,7 @@ pub fn score_scene_change(
         });
     }
     match config.mode {
+        SceneChangeMode::SumOnly => sum_scene_rows(prev_rows, current_rows),
         SceneChangeMode::ScoreOnly => score_scene_rows(prev_rows, current_rows, config),
         SceneChangeMode::FullReport => {
             report_scene_rows(prev_rows, current_rows, config).map(|r| r.score)
@@ -43,6 +44,36 @@ pub fn report_scene_change(
         });
     }
     report_scene_rows(prev_rows, current_rows, config)
+}
+
+fn sum_scene_rows(prev: LumaRows<'_>, current: LumaRows<'_>) -> EidosResult<SceneChangeScore> {
+    let width = prev.width();
+    let height = prev.len();
+    let total_pixels = width.saturating_mul(height);
+    let mut delta_sum = 0u64;
+
+    for y in 0..height {
+        let prev_row = prev.row(y)?;
+        let current_row = current.row(y)?;
+        delta_sum = delta_sum.saturating_add(sum_scene_row(prev_row, current_row)?);
+    }
+
+    let mean_abs_delta = if total_pixels == 0 {
+        0.0
+    } else {
+        delta_sum as f32 / total_pixels as f32
+    };
+    Ok(SceneChangeScore {
+        width,
+        height,
+        total_pixels,
+        changed_pixels: 0,
+        changed_fraction: 0.0,
+        mean_abs_delta,
+        normalized_score: mean_abs_delta / 255.0,
+        max_delta: 0,
+        high_delta_pixels: 0,
+    })
 }
 
 fn score_scene_rows(
@@ -227,6 +258,66 @@ fn accumulate_scene_row(
             Ok(())
         }
     }
+}
+
+fn sum_scene_row(prev_row: LumaRow<'_>, current_row: LumaRow<'_>) -> EidosResult<u64> {
+    match (prev_row.kind(), current_row.kind()) {
+        (
+            LumaSourceKind::Native | LumaSourceKind::Nv12,
+            LumaSourceKind::Native | LumaSourceKind::Nv12,
+        ) => {
+            let prev = &prev_row.data()[..prev_row.width()];
+            let current = &current_row.data()[..current_row.width()];
+            let mut sum = 0u64;
+            for x in 0..prev.len() {
+                sum += u64::from(current[x].abs_diff(prev[x]));
+            }
+            Ok(sum)
+        }
+        (LumaSourceKind::Yuyv, LumaSourceKind::Yuyv) => sum_scene_slices(
+            prev_row.data()[..prev_row.width() * 2]
+                .chunks_exact(2)
+                .map(|pixel| pixel[0]),
+            current_row.data()[..current_row.width() * 2]
+                .chunks_exact(2)
+                .map(|pixel| pixel[0]),
+        ),
+        (
+            LumaSourceKind::PackedColor(prev_channels),
+            LumaSourceKind::PackedColor(current_channels),
+        ) => {
+            let prev_bpp = prev_channels.bytes_per_pixel();
+            let current_bpp = current_channels.bytes_per_pixel();
+            let prev_offsets = packed_rgb_offsets(prev_channels);
+            let current_offsets = packed_rgb_offsets(current_channels);
+            sum_scene_slices(
+                prev_row.data()[..prev_row.width() * prev_bpp]
+                    .chunks_exact(prev_bpp)
+                    .map(|pixel| packed_luma_fast(pixel, prev_offsets)),
+                current_row.data()[..current_row.width() * current_bpp]
+                    .chunks_exact(current_bpp)
+                    .map(|pixel| packed_luma_fast(pixel, current_offsets)),
+            )
+        }
+        _ => {
+            let mut sum = 0u64;
+            for x in 0..prev_row.width() {
+                sum += u64::from(current_row.value(x)?.abs_diff(prev_row.value(x)?));
+            }
+            Ok(sum)
+        }
+    }
+}
+
+fn sum_scene_slices(
+    prev: impl Iterator<Item = u8>,
+    current: impl Iterator<Item = u8>,
+) -> EidosResult<u64> {
+    let mut sum = 0u64;
+    for (prev, current) in prev.zip(current) {
+        sum += u64::from(current.abs_diff(prev));
+    }
+    Ok(sum)
 }
 
 fn accumulate_scene_score_row(

@@ -90,6 +90,21 @@ fn scene_change_score_counts_global_luma_delta() {
     assert_eq!(report.histogram[0], 5);
     assert_eq!(report.histogram[2], 1);
     assert_eq!(report.histogram[6], 1);
+
+    let sum_only = score_scene_change(
+        &prev,
+        &current,
+        SceneChangeConfig {
+            mode: SceneChangeMode::SumOnly,
+            ..SceneChangeConfig::default()
+        },
+    )
+    .expect("sum-only score");
+    assert_eq!(sum_only.total_pixels, 8);
+    assert_eq!(sum_only.changed_pixels, 0);
+    assert_eq!(sum_only.max_delta, 0);
+    assert!((sum_only.mean_abs_delta - 20.0).abs() < 1e-6);
+    assert!((sum_only.normalized_score - (20.0 / 255.0)).abs() < 1e-6);
 }
 
 #[test]

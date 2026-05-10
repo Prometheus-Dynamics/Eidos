@@ -305,6 +305,9 @@ pub struct SceneChangeConfig {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SceneChangeMode {
+    /// Only compute the absolute luma delta sum and derived mean/normalized
+    /// score. This is the closest mode to OpenCV's `absdiff + sum` primitive.
+    SumOnly,
     ScoreOnly,
     #[default]
     FullReport,

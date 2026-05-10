@@ -2984,12 +2984,12 @@ fn run_motion_catalog_row(
         }
         "scene_change" => {
             let config = SceneChangeConfig {
-                mode: SceneChangeMode::ScoreOnly,
+                mode: SceneChangeMode::SumOnly,
                 ..SceneChangeConfig::default()
             };
             for _ in 0..iterations {
                 let score = score_scene_change(&prev, &current, config)?;
-                checksum = checksum.saturating_add(score.changed_pixels as u64);
+                checksum = checksum.saturating_add(score.mean_abs_delta.to_bits() as u64);
             }
         }
         _ => {
@@ -4313,7 +4313,7 @@ fn operation_method(crate_name: &str, operation: &str) -> &'static str {
         ("motion", "sparse_lucas_kanade") => "sparse Lucas-Kanade planning",
         ("motion", "dense_block_matching") => "dense block-matching planning",
         ("motion", "extract_regions") => "run-length connected motion-region extraction",
-        ("motion", "scene_change") => "global absolute luma scene-change score",
+        ("motion", "scene_change") => "global absolute luma scene-change sum",
         ("geometry", "resize_nearest") => "nearest-neighbor downscale resampling",
         ("geometry", "rotate") => "180-degree frame rotation copy",
         ("geometry", "flip") => "horizontal frame flip copy",
