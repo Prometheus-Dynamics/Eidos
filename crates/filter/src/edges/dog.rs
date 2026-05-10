@@ -30,8 +30,8 @@ impl DifferenceOfGaussians {
             + self.small.capacity()
             + self.large.capacity()
             + self.gaussian_sums.capacity() * std::mem::size_of::<u32>()
-            + self.small_horizontal_ring.capacity() * std::mem::size_of::<u32>()
-            + self.large_horizontal_ring.capacity() * std::mem::size_of::<u32>()
+            + self.small_horizontal_ring.capacity() * std::mem::size_of::<u16>()
+            + self.large_horizontal_ring.capacity() * std::mem::size_of::<u16>()
             + self.small_ring_tags.capacity() * std::mem::size_of::<usize>()
             + self.large_ring_tags.capacity() * std::mem::size_of::<usize>()
             + self.packed_luma_ring.capacity()
@@ -123,8 +123,8 @@ impl DifferenceOfGaussians {
 fn dog_1_2_clamp_ring(
     rows: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
-    small_ring: &mut Vec<u32>,
-    large_ring: &mut Vec<u32>,
+    small_ring: &mut Vec<u16>,
+    large_ring: &mut Vec<u16>,
     small_tags: &mut Vec<usize>,
     large_tags: &mut Vec<usize>,
     packed_luma_ring: &mut Vec<u8>,
@@ -141,7 +141,10 @@ fn dog_1_2_clamp_ring(
     small_tags.resize(SMALL_WEIGHTS.len(), usize::MAX);
     large_tags.clear();
     large_tags.resize(LARGE_WEIGHTS.len(), usize::MAX);
-    if matches!(rows.kind(), LumaSourceKind::PackedColor(_)) {
+    if matches!(
+        rows.kind(),
+        LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_)
+    ) {
         packed_luma_ring.resize(width.saturating_mul(LARGE_WEIGHTS.len()), 0);
         packed_luma_tags.clear();
         packed_luma_tags.resize(LARGE_WEIGHTS.len(), usize::MAX);
@@ -194,8 +197,8 @@ fn dog_combine_1_2_clamp_row(
     y: usize,
     height: usize,
     width: usize,
-    small_ring: &[u32],
-    large_ring: &[u32],
+    small_ring: &[u16],
+    large_ring: &[u16],
     dst: &mut [u8],
 ) {
     let sy0 = y.saturating_sub(1);
@@ -217,8 +220,14 @@ fn dog_combine_1_2_clamp_row(
     let l4 = &large_ring[(ly4 % 5) * width..(ly4 % 5 + 1) * width];
 
     for x in 0..width {
-        let small = (s0[x] + 2 * s1[x] + s2[x] + 8) / 16;
-        let large = (l0[x] + 4 * l1[x] + 6 * l2[x] + 4 * l3[x] + l4[x] + 128) / 256;
+        let small = (u32::from(s0[x]) + 2 * u32::from(s1[x]) + u32::from(s2[x]) + 8) / 16;
+        let large = (u32::from(l0[x])
+            + 4 * u32::from(l1[x])
+            + 6 * u32::from(l2[x])
+            + 4 * u32::from(l3[x])
+            + u32::from(l4[x])
+            + 128)
+            / 256;
         dst[x] = small.abs_diff(large) as u8;
     }
 }
@@ -227,9 +236,9 @@ fn ensure_horizontal_rows_1_2(
     rows: LumaRows<'_>,
     width: usize,
     y: usize,
-    small_ring: &mut [u32],
+    small_ring: &mut [u16],
     small_tags: &mut [usize],
-    large_ring: &mut [u32],
+    large_ring: &mut [u16],
     large_tags: &mut [usize],
     packed_luma_ring: &mut [u8],
     packed_luma_tags: &mut [usize],
@@ -250,7 +259,9 @@ fn ensure_horizontal_rows_1_2(
             horizontal_rows_u8_radius1_radius2(row.data(), width, small_out, large_out);
         }
         LumaSourceKind::Yuyv => {
-            horizontal_rows_yuyv_radius1_radius2(row.data(), width, small_out, large_out);
+            let luma_row =
+                ensure_yuyv_luma_row(row.data(), width, y, packed_luma_ring, packed_luma_tags);
+            horizontal_rows_u8_radius1_radius2(luma_row, width, small_out, large_out);
         }
         LumaSourceKind::PackedColor(channels) => {
             let luma_row = ensure_packed_luma_row(
@@ -274,7 +285,7 @@ fn ensure_horizontal_row(
     width: usize,
     y: usize,
     radius: usize,
-    ring: &mut [u32],
+    ring: &mut [u16],
     tags: &mut [usize],
     packed_luma_ring: &mut [u8],
     packed_luma_tags: &mut [usize],
@@ -290,7 +301,9 @@ fn ensure_horizontal_row(
             horizontal_row_u8(row.data(), width, radius, out);
         }
         LumaSourceKind::Yuyv => {
-            horizontal_row_yuyv(row.data(), width, radius, out);
+            let luma_row =
+                ensure_yuyv_luma_row(row.data(), width, y, packed_luma_ring, packed_luma_tags);
+            horizontal_row_u8(luma_row, width, radius, out);
         }
         LumaSourceKind::PackedColor(channels) => {
             let luma_row = ensure_packed_luma_row(
@@ -329,7 +342,25 @@ fn ensure_packed_luma_row<'a>(
     out
 }
 
-fn horizontal_row_u8(row: &[u8], width: usize, radius: usize, out: &mut [u32]) {
+fn ensure_yuyv_luma_row<'a>(
+    row: &[u8],
+    width: usize,
+    y: usize,
+    luma_ring: &'a mut [u8],
+    luma_tags: &mut [usize],
+) -> &'a [u8] {
+    let slot = y % luma_tags.len();
+    let out = &mut luma_ring[slot * width..(slot + 1) * width];
+    if luma_tags[slot] != y {
+        for (dst, pixel) in out.iter_mut().zip(row.chunks_exact(2)) {
+            *dst = pixel[0];
+        }
+        luma_tags[slot] = y;
+    }
+    out
+}
+
+fn horizontal_row_u8(row: &[u8], width: usize, radius: usize, out: &mut [u16]) {
     match radius {
         1 => horizontal_row_u8_radius1(row, width, out),
         2 => horizontal_row_u8_radius2(row, width, out),
@@ -340,189 +371,101 @@ fn horizontal_row_u8(row: &[u8], width: usize, radius: usize, out: &mut [u32]) {
 fn horizontal_rows_u8_radius1_radius2(
     row: &[u8],
     width: usize,
-    radius1: &mut [u32],
-    radius2: &mut [u32],
+    radius1: &mut [u16],
+    radius2: &mut [u16],
 ) {
     if width == 0 {
         return;
     }
     if width == 1 {
-        let value = u32::from(row[0]);
+        let value = u16::from(row[0]);
         radius1[0] = 4 * value;
         radius2[0] = 16 * value;
         return;
     }
     if width == 2 {
-        let left = u32::from(row[0]);
-        let right = u32::from(row[1]);
+        let left = u16::from(row[0]);
+        let right = u16::from(row[1]);
         radius1[0] = 3 * left + right;
         radius1[1] = left + 3 * right;
         radius2[0] = 11 * left + 5 * right;
         radius2[1] = 5 * left + 11 * right;
         return;
     }
-    radius1[0] = 3 * u32::from(row[0]) + u32::from(row[1]);
-    radius2[0] = 11 * u32::from(row[0]) + 4 * u32::from(row[1]) + u32::from(row[2]);
-    radius1[1] = u32::from(row[0]) + 2 * u32::from(row[1]) + u32::from(row[2]);
-    radius2[1] = 5 * u32::from(row[0])
-        + 6 * u32::from(row[1])
-        + 4 * u32::from(row[2])
-        + u32::from(row[3.min(width - 1)]);
+    radius1[0] = 3 * u16::from(row[0]) + u16::from(row[1]);
+    radius2[0] = 11 * u16::from(row[0]) + 4 * u16::from(row[1]) + u16::from(row[2]);
+    radius1[1] = u16::from(row[0]) + 2 * u16::from(row[1]) + u16::from(row[2]);
+    radius2[1] = 5 * u16::from(row[0])
+        + 6 * u16::from(row[1])
+        + 4 * u16::from(row[2])
+        + u16::from(row[3.min(width - 1)]);
     for x in 2..width - 2 {
-        radius1[x] = u32::from(row[x - 1]) + 2 * u32::from(row[x]) + u32::from(row[x + 1]);
-        radius2[x] = u32::from(row[x - 2])
-            + 4 * u32::from(row[x - 1])
-            + 6 * u32::from(row[x])
-            + 4 * u32::from(row[x + 1])
-            + u32::from(row[x + 2]);
+        radius1[x] = u16::from(row[x - 1]) + 2 * u16::from(row[x]) + u16::from(row[x + 1]);
+        radius2[x] = u16::from(row[x - 2])
+            + 4 * u16::from(row[x - 1])
+            + 6 * u16::from(row[x])
+            + 4 * u16::from(row[x + 1])
+            + u16::from(row[x + 2]);
     }
     let penultimate = width - 2;
-    radius1[penultimate] = u32::from(row[penultimate - 1])
-        + 2 * u32::from(row[penultimate])
-        + u32::from(row[penultimate + 1]);
-    radius2[penultimate] = u32::from(row[width.saturating_sub(4)])
-        + 4 * u32::from(row[width - 3])
-        + 6 * u32::from(row[width - 2])
-        + 5 * u32::from(row[width - 1]);
-    radius1[width - 1] = u32::from(row[width - 2]) + 3 * u32::from(row[width - 1]);
+    radius1[penultimate] = u16::from(row[penultimate - 1])
+        + 2 * u16::from(row[penultimate])
+        + u16::from(row[penultimate + 1]);
+    radius2[penultimate] = u16::from(row[width.saturating_sub(4)])
+        + 4 * u16::from(row[width - 3])
+        + 6 * u16::from(row[width - 2])
+        + 5 * u16::from(row[width - 1]);
+    radius1[width - 1] = u16::from(row[width - 2]) + 3 * u16::from(row[width - 1]);
     radius2[width - 1] =
-        u32::from(row[width - 3]) + 4 * u32::from(row[width - 2]) + 11 * u32::from(row[width - 1]);
+        u16::from(row[width - 3]) + 4 * u16::from(row[width - 2]) + 11 * u16::from(row[width - 1]);
 }
 
-fn horizontal_row_yuyv(row: &[u8], width: usize, radius: usize, out: &mut [u32]) {
-    match radius {
-        1 => horizontal_row_yuyv_radius1(row, width, out),
-        2 => horizontal_row_yuyv_radius2(row, width, out),
-        _ => {}
-    }
-}
-
-fn horizontal_rows_yuyv_radius1_radius2(
-    row: &[u8],
-    width: usize,
-    radius1: &mut [u32],
-    radius2: &mut [u32],
-) {
+fn horizontal_row_u8_radius1(row: &[u8], width: usize, out: &mut [u16]) {
     if width == 0 {
         return;
     }
     if width == 1 {
-        let value = u32::from(row[0]);
-        radius1[0] = 4 * value;
-        radius2[0] = 16 * value;
+        out[0] = 4 * u16::from(row[0]);
         return;
     }
-    if width == 2 {
-        let left = u32::from(row[0]);
-        let right = u32::from(row[2]);
-        radius1[0] = 3 * left + right;
-        radius1[1] = left + 3 * right;
-        radius2[0] = 11 * left + 5 * right;
-        radius2[1] = 5 * left + 11 * right;
-        return;
-    }
-    horizontal_row_yuyv_radius1(row, width, radius1);
-    horizontal_row_yuyv_radius2(row, width, radius2);
-}
-
-fn horizontal_row_u8_radius1(row: &[u8], width: usize, out: &mut [u32]) {
-    if width == 0 {
-        return;
-    }
-    if width == 1 {
-        out[0] = 4 * u32::from(row[0]);
-        return;
-    }
-    out[0] = 3 * u32::from(row[0]) + u32::from(row[1]);
+    out[0] = 3 * u16::from(row[0]) + u16::from(row[1]);
     for x in 1..width - 1 {
-        out[x] = u32::from(row[x - 1]) + 2 * u32::from(row[x]) + u32::from(row[x + 1]);
+        out[x] = u16::from(row[x - 1]) + 2 * u16::from(row[x]) + u16::from(row[x + 1]);
     }
-    out[width - 1] = u32::from(row[width - 2]) + 3 * u32::from(row[width - 1]);
+    out[width - 1] = u16::from(row[width - 2]) + 3 * u16::from(row[width - 1]);
 }
 
-fn horizontal_row_u8_radius2(row: &[u8], width: usize, out: &mut [u32]) {
+fn horizontal_row_u8_radius2(row: &[u8], width: usize, out: &mut [u16]) {
     if width == 0 {
         return;
     }
     if width == 1 {
-        out[0] = 16 * u32::from(row[0]);
+        out[0] = 16 * u16::from(row[0]);
         return;
     }
     if width == 2 {
-        out[0] = 11 * u32::from(row[0]) + 5 * u32::from(row[1]);
-        out[1] = 5 * u32::from(row[0]) + 11 * u32::from(row[1]);
+        out[0] = 11 * u16::from(row[0]) + 5 * u16::from(row[1]);
+        out[1] = 5 * u16::from(row[0]) + 11 * u16::from(row[1]);
         return;
     }
-    out[0] = 11 * u32::from(row[0]) + 4 * u32::from(row[1]) + u32::from(row[2]);
-    out[1] = 5 * u32::from(row[0])
-        + 6 * u32::from(row[1])
-        + 4 * u32::from(row[2])
-        + u32::from(row[3.min(width - 1)]);
+    out[0] = 11 * u16::from(row[0]) + 4 * u16::from(row[1]) + u16::from(row[2]);
+    out[1] = 5 * u16::from(row[0])
+        + 6 * u16::from(row[1])
+        + 4 * u16::from(row[2])
+        + u16::from(row[3.min(width - 1)]);
     for x in 2..width - 2 {
-        out[x] = u32::from(row[x - 2])
-            + 4 * u32::from(row[x - 1])
-            + 6 * u32::from(row[x])
-            + 4 * u32::from(row[x + 1])
-            + u32::from(row[x + 2]);
+        out[x] = u16::from(row[x - 2])
+            + 4 * u16::from(row[x - 1])
+            + 6 * u16::from(row[x])
+            + 4 * u16::from(row[x + 1])
+            + u16::from(row[x + 2]);
     }
-    out[width - 2] = u32::from(row[width.saturating_sub(4)])
-        + 4 * u32::from(row[width - 3])
-        + 6 * u32::from(row[width - 2])
-        + 5 * u32::from(row[width - 1]);
+    out[width - 2] = u16::from(row[width.saturating_sub(4)])
+        + 4 * u16::from(row[width - 3])
+        + 6 * u16::from(row[width - 2])
+        + 5 * u16::from(row[width - 1]);
     out[width - 1] =
-        u32::from(row[width - 3]) + 4 * u32::from(row[width - 2]) + 11 * u32::from(row[width - 1]);
-}
-
-fn horizontal_row_yuyv_radius1(row: &[u8], width: usize, out: &mut [u32]) {
-    if width == 0 {
-        return;
-    }
-    if width == 1 {
-        out[0] = 4 * u32::from(row[0]);
-        return;
-    }
-    out[0] = 3 * u32::from(row[0]) + u32::from(row[2]);
-    for x in 1..width - 1 {
-        let sx = x * 2;
-        out[x] = u32::from(row[sx - 2]) + 2 * u32::from(row[sx]) + u32::from(row[sx + 2]);
-    }
-    let last = (width - 1) * 2;
-    out[width - 1] = u32::from(row[last - 2]) + 3 * u32::from(row[last]);
-}
-
-fn horizontal_row_yuyv_radius2(row: &[u8], width: usize, out: &mut [u32]) {
-    if width == 0 {
-        return;
-    }
-    if width == 1 {
-        out[0] = 16 * u32::from(row[0]);
-        return;
-    }
-    if width == 2 {
-        out[0] = 11 * u32::from(row[0]) + 5 * u32::from(row[2]);
-        out[1] = 5 * u32::from(row[0]) + 11 * u32::from(row[2]);
-        return;
-    }
-    out[0] = 11 * u32::from(row[0]) + 4 * u32::from(row[2]) + u32::from(row[4]);
-    let x3 = 3.min(width - 1) * 2;
-    out[1] =
-        5 * u32::from(row[0]) + 6 * u32::from(row[2]) + 4 * u32::from(row[4]) + u32::from(row[x3]);
-    for x in 2..width - 2 {
-        let sx = x * 2;
-        out[x] = u32::from(row[sx - 4])
-            + 4 * u32::from(row[sx - 2])
-            + 6 * u32::from(row[sx])
-            + 4 * u32::from(row[sx + 2])
-            + u32::from(row[sx + 4]);
-    }
-    let penultimate = (width - 2) * 2;
-    out[width - 2] = u32::from(row[(width.saturating_sub(4)) * 2])
-        + 4 * u32::from(row[penultimate - 2])
-        + 6 * u32::from(row[penultimate])
-        + 5 * u32::from(row[penultimate + 2]);
-    let last = (width - 1) * 2;
-    out[width - 1] =
-        u32::from(row[last - 4]) + 4 * u32::from(row[last - 2]) + 11 * u32::from(row[last]);
+        u16::from(row[width - 3]) + 4 * u16::from(row[width - 2]) + 11 * u16::from(row[width - 1]);
 }
 
 #[inline]
