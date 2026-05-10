@@ -843,18 +843,8 @@ fn sobel_components_clamp(
     center_x: usize,
     right: usize,
 ) -> (i16, i16) {
-    let tl = fast_luma(rows[0], left) as i16;
-    let tc = fast_luma(rows[0], center_x) as i16;
-    let tr = fast_luma(rows[0], right) as i16;
-    let ml = fast_luma(rows[1], left) as i16;
-    let mr = fast_luma(rows[1], right) as i16;
-    let bl = fast_luma(rows[2], left) as i16;
-    let bc = fast_luma(rows[2], center_x) as i16;
-    let br = fast_luma(rows[2], right) as i16;
-    (
-        (tr + 2 * mr + br) - (tl + 2 * ml + bl),
-        (bl + 2 * bc + br) - (tl + 2 * tc + tr),
-    )
+    let samples = gradient_samples_clamp(rows, left, center_x, right);
+    sobel_components_from_samples(samples)
 }
 
 fn prewitt_components_clamp(
@@ -863,14 +853,7 @@ fn prewitt_components_clamp(
     center_x: usize,
     right: usize,
 ) -> (i16, i16) {
-    let tl = fast_luma(rows[0], left) as i16;
-    let tc = fast_luma(rows[0], center_x) as i16;
-    let tr = fast_luma(rows[0], right) as i16;
-    let ml = fast_luma(rows[1], left) as i16;
-    let mr = fast_luma(rows[1], right) as i16;
-    let bl = fast_luma(rows[2], left) as i16;
-    let bc = fast_luma(rows[2], center_x) as i16;
-    let br = fast_luma(rows[2], right) as i16;
+    let [tl, tc, tr, ml, _, mr, bl, bc, br] = gradient_samples_clamp(rows, left, center_x, right);
     (
         (tr + mr + br) - (tl + ml + bl),
         (bl + bc + br) - (tl + tc + tr),
@@ -883,17 +866,120 @@ fn scharr_components_clamp(
     center_x: usize,
     right: usize,
 ) -> (i16, i16) {
-    let tl = fast_luma(rows[0], left) as i16;
-    let tc = fast_luma(rows[0], center_x) as i16;
-    let tr = fast_luma(rows[0], right) as i16;
-    let ml = fast_luma(rows[1], left) as i16;
-    let mr = fast_luma(rows[1], right) as i16;
-    let bl = fast_luma(rows[2], left) as i16;
-    let bc = fast_luma(rows[2], center_x) as i16;
-    let br = fast_luma(rows[2], right) as i16;
+    let [tl, tc, tr, ml, _, mr, bl, bc, br] = gradient_samples_clamp(rows, left, center_x, right);
     (
         (3 * tr + 10 * mr + 3 * br) - (3 * tl + 10 * ml + 3 * bl),
         (3 * bl + 10 * bc + 3 * br) - (3 * tl + 10 * tc + 3 * tr),
+    )
+}
+
+fn gradient_samples_clamp(
+    rows: [LumaRow<'_>; 3],
+    left: usize,
+    center_x: usize,
+    right: usize,
+) -> [i16; 9] {
+    match rows[0].kind() {
+        LumaSourceKind::Native | LumaSourceKind::Nv12 => {
+            gradient_samples_strided(rows, left, center_x, right, 1)
+        }
+        LumaSourceKind::Yuyv => gradient_samples_strided(rows, left, center_x, right, 2),
+        LumaSourceKind::PackedColor(channels) => {
+            let stride = channels.bytes_per_pixel();
+            match channels {
+                PackedChannels::Rgb | PackedChannels::Rgba => {
+                    gradient_samples_packed_rgb(rows, left, center_x, right, stride)
+                }
+                PackedChannels::Bgr | PackedChannels::Bgra => {
+                    gradient_samples_packed_bgr(rows, left, center_x, right, stride)
+                }
+            }
+        }
+    }
+}
+
+fn gradient_samples_strided(
+    rows: [LumaRow<'_>; 3],
+    left: usize,
+    center_x: usize,
+    right: usize,
+    stride: usize,
+) -> [i16; 9] {
+    let a = rows[0].data();
+    let b = rows[1].data();
+    let c = rows[2].data();
+    [
+        i16::from(a[left * stride]),
+        i16::from(a[center_x * stride]),
+        i16::from(a[right * stride]),
+        i16::from(b[left * stride]),
+        i16::from(b[center_x * stride]),
+        i16::from(b[right * stride]),
+        i16::from(c[left * stride]),
+        i16::from(c[center_x * stride]),
+        i16::from(c[right * stride]),
+    ]
+}
+
+fn gradient_samples_packed_rgb(
+    rows: [LumaRow<'_>; 3],
+    left: usize,
+    center_x: usize,
+    right: usize,
+    stride: usize,
+) -> [i16; 9] {
+    let a = rows[0].data();
+    let b = rows[1].data();
+    let c = rows[2].data();
+    [
+        packed_rgb_luma_i16(a, left * stride),
+        packed_rgb_luma_i16(a, center_x * stride),
+        packed_rgb_luma_i16(a, right * stride),
+        packed_rgb_luma_i16(b, left * stride),
+        packed_rgb_luma_i16(b, center_x * stride),
+        packed_rgb_luma_i16(b, right * stride),
+        packed_rgb_luma_i16(c, left * stride),
+        packed_rgb_luma_i16(c, center_x * stride),
+        packed_rgb_luma_i16(c, right * stride),
+    ]
+}
+
+fn gradient_samples_packed_bgr(
+    rows: [LumaRow<'_>; 3],
+    left: usize,
+    center_x: usize,
+    right: usize,
+    stride: usize,
+) -> [i16; 9] {
+    let a = rows[0].data();
+    let b = rows[1].data();
+    let c = rows[2].data();
+    [
+        packed_bgr_luma_i16(a, left * stride),
+        packed_bgr_luma_i16(a, center_x * stride),
+        packed_bgr_luma_i16(a, right * stride),
+        packed_bgr_luma_i16(b, left * stride),
+        packed_bgr_luma_i16(b, center_x * stride),
+        packed_bgr_luma_i16(b, right * stride),
+        packed_bgr_luma_i16(c, left * stride),
+        packed_bgr_luma_i16(c, center_x * stride),
+        packed_bgr_luma_i16(c, right * stride),
+    ]
+}
+
+fn packed_rgb_luma_i16(data: &[u8], start: usize) -> i16 {
+    i16::from(rgb_luma(data[start], data[start + 1], data[start + 2]))
+}
+
+fn packed_bgr_luma_i16(data: &[u8], start: usize) -> i16 {
+    i16::from(rgb_luma(data[start + 2], data[start + 1], data[start]))
+}
+
+fn sobel_components_from_samples(samples: [i16; 9]) -> (i16, i16) {
+    let [tl, tc, tr, ml, _, mr, bl, bc, br] = samples;
+    (
+        (tr + 2 * mr + br) - (tl + 2 * ml + bl),
+        (bl + 2 * bc + br) - (tl + 2 * tc + tr),
     )
 }
 
