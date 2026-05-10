@@ -583,13 +583,13 @@ fn bilateral_3x3_fixed_clamp_edge(
 #[inline]
 fn bilateral_3x3_fixed_interior(a: &[u8], b: &[u8], c: &[u8], x: usize, weights: &[u32]) -> u8 {
     let center = b[x];
-    let mut weighted = 0u32;
-    let mut weight_sum = 0u32;
+    let center_weight = weights[2 * 256];
+    let mut weighted = u32::from(center) * center_weight;
+    let mut weight_sum = center_weight;
     accumulate_bilateral_sample(a[x - 1], center, 0, weights, &mut weighted, &mut weight_sum);
     accumulate_bilateral_sample(a[x], center, 1, weights, &mut weighted, &mut weight_sum);
     accumulate_bilateral_sample(a[x + 1], center, 2, weights, &mut weighted, &mut weight_sum);
     accumulate_bilateral_sample(b[x - 1], center, 3, weights, &mut weighted, &mut weight_sum);
-    accumulate_bilateral_sample(center, center, 4, weights, &mut weighted, &mut weight_sum);
     accumulate_bilateral_sample(b[x + 1], center, 5, weights, &mut weighted, &mut weight_sum);
     accumulate_bilateral_sample(c[x - 1], center, 6, weights, &mut weighted, &mut weight_sum);
     accumulate_bilateral_sample(c[x], center, 7, weights, &mut weighted, &mut weight_sum);
@@ -599,9 +599,13 @@ fn bilateral_3x3_fixed_interior(a: &[u8], b: &[u8], c: &[u8], x: usize, weights:
 
 #[inline]
 fn bilateral_3x3_fixed_samples(samples: [u8; 9], center: u8, weights: &[u32]) -> u8 {
-    let mut weighted = 0u32;
-    let mut weight_sum = 0u32;
+    let center_weight = weights[2 * 256];
+    let mut weighted = u32::from(center) * center_weight;
+    let mut weight_sum = center_weight;
     for (position, sample) in samples.into_iter().enumerate() {
+        if position == 4 {
+            continue;
+        }
         accumulate_bilateral_sample(
             sample,
             center,
