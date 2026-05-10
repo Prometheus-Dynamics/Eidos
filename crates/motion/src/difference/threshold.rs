@@ -2,11 +2,23 @@ use super::*;
 use crate::difference::kernels::threshold_hysteresis_rows;
 impl ThresholdDifference {
     pub fn new(config: ThresholdDifferenceConfig) -> Self {
-        Self { config }
+        Self {
+            config,
+            state_ring: Vec::new(),
+            state_tags: Vec::new(),
+        }
     }
 
     pub fn config(&self) -> ThresholdDifferenceConfig {
         self.config
+    }
+
+    pub fn scratch_capacity_bytes(&self) -> usize {
+        self.state_ring.capacity().saturating_add(
+            self.state_tags
+                .capacity()
+                .saturating_mul(std::mem::size_of::<usize>()),
+        )
     }
 
     pub fn apply(&mut self, args: FrameDifferenceArgs<'_>) -> EidosResult<()> {
@@ -24,6 +36,13 @@ impl ThresholdDifference {
         let prev_rows = prev.rows()?;
         let current_rows = current.rows()?;
         let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
-        threshold_hysteresis_rows(self.config, prev_rows, current_rows, &mut dst_rows)
+        threshold_hysteresis_rows(
+            self.config,
+            prev_rows,
+            current_rows,
+            &mut dst_rows,
+            &mut self.state_ring,
+            &mut self.state_tags,
+        )
     }
 }

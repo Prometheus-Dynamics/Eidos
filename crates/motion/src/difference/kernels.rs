@@ -428,33 +428,118 @@ pub(super) fn threshold_hysteresis_rows(
     prev: LumaRows<'_>,
     current: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
+    state_ring: &mut Vec<u8>,
+    state_tags: &mut Vec<usize>,
 ) -> EidosResult<()> {
     const WEAK: u8 = 1;
     const STRONG: u8 = 2;
 
     let width = prev.width();
     let height = prev.len();
-    let mut state = vec![0u8; width.saturating_mul(height)];
-    for y in 0..height {
-        let prev_row = prev.row(y)?;
-        let current_row = current.row(y)?;
-        fill_threshold_state_row(
+    state_ring.resize(width.saturating_mul(3), 0);
+    state_tags.clear();
+    state_tags.resize(3, usize::MAX);
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut row| {
+        if result.is_err() {
+            return;
+        }
+        let y0 = y.saturating_sub(1);
+        let y1 = y.saturating_add(1).min(height.saturating_sub(1));
+        let prev_slot = match ensure_threshold_state_row(
             config.low,
             config.high,
-            prev_row,
-            current_row,
-            &mut state[y * width..(y + 1) * width],
-        )?;
-    }
-    dst.for_each_row_mut(|y, mut row| {
+            prev,
+            current,
+            width,
+            y0,
+            state_ring,
+            state_tags,
+        ) {
+            Ok(slot) => slot,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        let current_slot = if y == y0 {
+            prev_slot
+        } else {
+            match ensure_threshold_state_row(
+                config.low,
+                config.high,
+                prev,
+                current,
+                width,
+                y,
+                state_ring,
+                state_tags,
+            ) {
+                Ok(slot) => slot,
+                Err(err) => {
+                    result = Err(err);
+                    return;
+                }
+            }
+        };
+        let next_slot = if y1 == y {
+            current_slot
+        } else {
+            match ensure_threshold_state_row(
+                config.low,
+                config.high,
+                prev,
+                current,
+                width,
+                y1,
+                state_ring,
+                state_tags,
+            ) {
+                Ok(slot) => slot,
+                Err(err) => {
+                    result = Err(err);
+                    return;
+                }
+            }
+        };
+        let prev_state = &state_ring[prev_slot * width..(prev_slot + 1) * width];
+        let current_state = &state_ring[current_slot * width..(current_slot + 1) * width];
+        let next_state = &state_ring[next_slot * width..(next_slot + 1) * width];
         for x in 0..width {
-            let index = y * width + x;
-            let keep = state[index] == STRONG
-                || (state[index] == WEAK && touches_strong(&state, width, height, x, y));
+            let keep = current_state[x] == STRONG
+                || (current_state[x] == WEAK
+                    && touches_strong_rows(prev_state, current_state, next_state, width, x));
             row.data()[x] = if keep { 255 } else { 0 };
         }
     });
-    Ok(())
+    result
+}
+
+fn ensure_threshold_state_row(
+    low: u8,
+    high: u8,
+    prev: LumaRows<'_>,
+    current: LumaRows<'_>,
+    width: usize,
+    y: usize,
+    state_ring: &mut [u8],
+    state_tags: &mut [usize],
+) -> EidosResult<usize> {
+    let slot = y % state_tags.len();
+    if state_tags[slot] == y {
+        return Ok(slot);
+    }
+    let prev_row = prev.row(y)?;
+    let current_row = current.row(y)?;
+    fill_threshold_state_row(
+        low,
+        high,
+        prev_row,
+        current_row,
+        &mut state_ring[slot * width..(slot + 1) * width],
+    )?;
+    state_tags[slot] = y;
+    Ok(slot)
 }
 
 fn fill_threshold_state_row(
@@ -553,12 +638,10 @@ fn threshold_state(delta: u8, low: u8, high: u8) -> u8 {
     }
 }
 
-fn touches_strong(strong: &[u8], width: usize, height: usize, x: usize, y: usize) -> bool {
-    let y0 = y.saturating_sub(1);
-    let y1 = y.saturating_add(1).min(height.saturating_sub(1));
+fn touches_strong_rows(prev: &[u8], current: &[u8], next: &[u8], width: usize, x: usize) -> bool {
     let x0 = x.saturating_sub(1);
     let x1 = x.saturating_add(1).min(width.saturating_sub(1));
-    (y0..=y1).any(|yy| (x0..=x1).any(|xx| strong[yy * width + xx] == 2))
+    prev[x0..=x1].contains(&2) || current[x0..=x1].contains(&2) || next[x0..=x1].contains(&2)
 }
 
 pub(super) fn validate_heatmap_r8(heatmap: &eidos_core::HeatMapFrame) -> EidosResult<()> {

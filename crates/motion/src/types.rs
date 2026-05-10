@@ -79,6 +79,8 @@ impl Default for ThresholdDifferenceConfig {
 
 pub struct ThresholdDifference {
     pub(crate) config: ThresholdDifferenceConfig,
+    pub(crate) state_ring: Vec<u8>,
+    pub(crate) state_tags: Vec<usize>,
 }
 
 pub struct MotionTrailArgs<'a> {

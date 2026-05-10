@@ -194,17 +194,27 @@ fn absolute_roi_threshold_and_heatmap_trail_primitives_work() {
     assert_eq!(&plane.data()[0..8], &[0, 0, 255, 0, 0, 0, 255, 0]);
 
     let mut hysteresis = motion_mask(4, 2, 0);
-    ThresholdDifference::new(ThresholdDifferenceConfig {
+    let mut threshold = ThresholdDifference::new(ThresholdDifferenceConfig {
         low: 25,
         high: 60,
         ..ThresholdDifferenceConfig::default()
-    })
-    .apply(FrameDifferenceArgs {
-        prev: &prev,
-        current: &current,
-        dst: &mut hysteresis,
-    })
-    .expect("hysteresis");
+    });
+    threshold
+        .apply(FrameDifferenceArgs {
+            prev: &prev,
+            current: &current,
+            dst: &mut hysteresis,
+        })
+        .expect("hysteresis");
+    let scratch_capacity = threshold.scratch_capacity_bytes();
+    threshold
+        .apply(FrameDifferenceArgs {
+            prev: &prev,
+            current: &current,
+            dst: &mut hysteresis,
+        })
+        .expect("hysteresis reuse");
+    assert_eq!(threshold.scratch_capacity_bytes(), scratch_capacity);
     let plane = hysteresis
         .as_frame()
         .planes()

@@ -2896,6 +2896,7 @@ fn run_motion_catalog_row(
     let setup_elapsed_ns = setup_start.elapsed().as_nanos();
     let start = Instant::now();
     let mut checksum = 0u64;
+    let mut scratch_high_water_bytes = 0usize;
 
     match row.operation {
         "absolute_difference" => {
@@ -2919,6 +2920,7 @@ fn run_motion_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(motion.as_frame().descriptor().width as u64);
             }
+            scratch_high_water_bytes = op.scratch_capacity_bytes();
         }
         "trail_motion" => {
             let mut op = MotionTrail::new(MotionTrailConfig::default());
@@ -3019,7 +3021,15 @@ fn run_motion_catalog_row(
         }
     }
 
-    finish_report_with_scratch(row, size, iterations, setup_elapsed_ns, start, checksum, 0)
+    finish_report_with_scratch(
+        row,
+        size,
+        iterations,
+        setup_elapsed_ns,
+        start,
+        checksum,
+        scratch_high_water_bytes,
+    )
 }
 
 fn run_nearest_resize_row(
