@@ -985,6 +985,8 @@ fn append_filter_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
         ("convolve_luma", LUMA_NATIVE, LUMA_DERIVED),
         ("edge_luma", LUMA_NATIVE, LUMA_DERIVED),
         ("sobel_edges", LUMA_NATIVE, LUMA_DERIVED),
+        ("prewitt_edges", LUMA_NATIVE, LUMA_DERIVED),
+        ("scharr_edges", LUMA_NATIVE, LUMA_DERIVED),
         ("compute_gradient", LUMA_NATIVE, LUMA_DERIVED),
         ("convolve_luma_f32", LUMA_NATIVE, LUMA_DERIVED),
         ("contrast_stretch", LUMA_NATIVE, EMPTY_FORMATS),
@@ -1520,6 +1522,7 @@ fn filter_operation_id(operation: &str) -> CvOperationId {
         "convolve_luma" => CvOperationId::FilterConvolveLuma,
         "edge_luma" => CvOperationId::FilterEdgeLuma,
         "sobel_edges" => CvOperationId::FilterSobelEdges,
+        "prewitt_edges" | "scharr_edges" => CvOperationId::FilterEdgeLuma,
         "compute_gradient" => CvOperationId::FilterGradientOutput,
         "convolve_luma_f32" => CvOperationId::FilterConvolveLumaF32,
         "contrast_stretch" => CvOperationId::FilterContrastStretch,
@@ -2328,6 +2331,28 @@ fn run_filter_catalog_row(
         }
         "sobel_edges" => {
             let mut op = SobelEdges::new();
+            for _ in 0..iterations {
+                op.apply(EdgeArgs {
+                    src: &src,
+                    dst: &mut edge,
+                })?;
+                checksum = checksum.saturating_add(edge.as_frame().descriptor().width as u64);
+            }
+            scratch_high_water_bytes = op.scratch_capacity_bytes();
+        }
+        "prewitt_edges" => {
+            let mut op = EdgeLuma::new(EdgeConfig::prewitt());
+            for _ in 0..iterations {
+                op.apply(EdgeArgs {
+                    src: &src,
+                    dst: &mut edge,
+                })?;
+                checksum = checksum.saturating_add(edge.as_frame().descriptor().width as u64);
+            }
+            scratch_high_water_bytes = op.scratch_capacity_bytes();
+        }
+        "scharr_edges" => {
+            let mut op = EdgeLuma::new(EdgeConfig::scharr());
             for _ in 0..iterations {
                 op.apply(EdgeArgs {
                     src: &src,
@@ -4291,6 +4316,8 @@ fn operation_method(crate_name: &str, operation: &str) -> &'static str {
         ("filter", "convolve_luma") => "3x3 i16 sharpen convolution, clamp border",
         ("filter", "edge_luma") => "3x3 Laplacian edge response",
         ("filter", "sobel_edges") => "3x3 Sobel edge magnitude",
+        ("filter", "prewitt_edges") => "3x3 Prewitt edge magnitude",
+        ("filter", "scharr_edges") => "3x3 Scharr edge magnitude",
         ("filter", "compute_gradient") => "3x3 Sobel magnitude and orientation",
         ("filter", "convolve_luma_f32") => "3x3 f32 sharpen convolution, clamp border",
         ("filter", "contrast_stretch") => "linear low/high contrast stretch",

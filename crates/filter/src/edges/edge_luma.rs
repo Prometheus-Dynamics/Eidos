@@ -1,7 +1,7 @@
 use super::*;
 use crate::edges::kernels::{
-    laplacian_rows, prewitt_rows, roberts_rows, scharr_rows, sobel_luma_buffer_clamp_rows,
-    sobel_rows,
+    laplacian_rows, prewitt_luma_buffer_clamp_rows, prewitt_rows, roberts_rows,
+    scharr_luma_buffer_clamp_rows, scharr_rows, sobel_luma_buffer_clamp_rows, sobel_rows,
 };
 impl EdgeLuma {
     pub fn new(config: EdgeConfig) -> Self {
@@ -50,8 +50,36 @@ impl EdgeLuma {
                 }
             }
             EdgeKernel::Laplacian => laplacian_rows(self.config.border, src_rows, &mut dst_rows),
-            EdgeKernel::Scharr => scharr_rows(self.config.border, src_rows, &mut dst_rows),
-            EdgeKernel::Prewitt => prewitt_rows(self.config.border, src_rows, &mut dst_rows),
+            EdgeKernel::Scharr => {
+                if self.config.border == BorderMode::Clamp
+                    && matches!(src_rows.kind(), LumaSourceKind::PackedColor(_))
+                {
+                    materialize_luma_rows(src_rows, &mut self.luma_scratch)?;
+                    scharr_luma_buffer_clamp_rows(
+                        &self.luma_scratch,
+                        src_rows.width(),
+                        src_rows.len(),
+                        &mut dst_rows,
+                    )
+                } else {
+                    scharr_rows(self.config.border, src_rows, &mut dst_rows)
+                }
+            }
+            EdgeKernel::Prewitt => {
+                if self.config.border == BorderMode::Clamp
+                    && matches!(src_rows.kind(), LumaSourceKind::PackedColor(_))
+                {
+                    materialize_luma_rows(src_rows, &mut self.luma_scratch)?;
+                    prewitt_luma_buffer_clamp_rows(
+                        &self.luma_scratch,
+                        src_rows.width(),
+                        src_rows.len(),
+                        &mut dst_rows,
+                    )
+                } else {
+                    prewitt_rows(self.config.border, src_rows, &mut dst_rows)
+                }
+            }
             EdgeKernel::Roberts => roberts_rows(self.config.border, src_rows, &mut dst_rows),
         }
     }

@@ -66,6 +66,82 @@ pub(super) fn sobel_luma_buffer_clamp_rows(
     Ok(())
 }
 
+pub(super) fn prewitt_luma_buffer_clamp_rows(
+    src: &[u8],
+    width: usize,
+    height: usize,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+) -> EidosResult<()> {
+    if src.len() < width.saturating_mul(height) {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "Prewitt materialized luma buffer is smaller than frame dimensions",
+        });
+    }
+    dst.for_each_row_mut(|y, mut dst_row| {
+        let y0 = y.saturating_sub(1);
+        let y2 = (y + 1).min(height.saturating_sub(1));
+        let a = &src[y0 * width..(y0 + 1) * width];
+        let b = &src[y * width..(y + 1) * width];
+        let c = &src[y2 * width..(y2 + 1) * width];
+        let dst_data = &mut dst_row.data()[..width];
+        for (x, dst) in dst_data.iter_mut().enumerate() {
+            let left = x.saturating_sub(1);
+            let right = x.saturating_add(1).min(width.saturating_sub(1));
+            let (gx, gy) = prewitt_components_from_samples([
+                i16::from(a[left]),
+                i16::from(a[x]),
+                i16::from(a[right]),
+                i16::from(b[left]),
+                i16::from(b[x]),
+                i16::from(b[right]),
+                i16::from(c[left]),
+                i16::from(c[x]),
+                i16::from(c[right]),
+            ]);
+            *dst = gradient_magnitude(gx, gy, PREWITT_PLAN.divisor);
+        }
+    });
+    Ok(())
+}
+
+pub(super) fn scharr_luma_buffer_clamp_rows(
+    src: &[u8],
+    width: usize,
+    height: usize,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+) -> EidosResult<()> {
+    if src.len() < width.saturating_mul(height) {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "Scharr materialized luma buffer is smaller than frame dimensions",
+        });
+    }
+    dst.for_each_row_mut(|y, mut dst_row| {
+        let y0 = y.saturating_sub(1);
+        let y2 = (y + 1).min(height.saturating_sub(1));
+        let a = &src[y0 * width..(y0 + 1) * width];
+        let b = &src[y * width..(y + 1) * width];
+        let c = &src[y2 * width..(y2 + 1) * width];
+        let dst_data = &mut dst_row.data()[..width];
+        for (x, dst) in dst_data.iter_mut().enumerate() {
+            let left = x.saturating_sub(1);
+            let right = x.saturating_add(1).min(width.saturating_sub(1));
+            let (gx, gy) = scharr_components_from_samples([
+                i16::from(a[left]),
+                i16::from(a[x]),
+                i16::from(a[right]),
+                i16::from(b[left]),
+                i16::from(b[x]),
+                i16::from(b[right]),
+                i16::from(c[left]),
+                i16::from(c[x]),
+                i16::from(c[right]),
+            ]);
+            *dst = gradient_magnitude(gx, gy, SCHARR_PLAN.divisor);
+        }
+    });
+    Ok(())
+}
+
 pub(super) fn gradient_output_luma_buffer_clamp_rows(
     src: &[u8],
     width: usize,
@@ -1156,6 +1232,22 @@ fn sobel_components_from_samples(samples: [i16; 9]) -> (i16, i16) {
     (
         (tr + 2 * mr + br) - (tl + 2 * ml + bl),
         (bl + 2 * bc + br) - (tl + 2 * tc + tr),
+    )
+}
+
+fn prewitt_components_from_samples(samples: [i16; 9]) -> (i16, i16) {
+    let [tl, tc, tr, ml, _, mr, bl, bc, br] = samples;
+    (
+        (tr + mr + br) - (tl + ml + bl),
+        (bl + bc + br) - (tl + tc + tr),
+    )
+}
+
+fn scharr_components_from_samples(samples: [i16; 9]) -> (i16, i16) {
+    let [tl, tc, tr, ml, _, mr, bl, bc, br] = samples;
+    (
+        (3 * tr + 10 * mr + 3 * br) - (3 * tl + 10 * ml + 3 * bl),
+        (3 * bl + 10 * bc + 3 * br) - (3 * tl + 10 * tc + 3 * tr),
     )
 }
 
