@@ -4,7 +4,7 @@ use crate::{
 };
 use eidos_core::EidosError;
 use eidos_frame::{
-    LumaPolicy, LumaRow, LumaRows, LumaSourceKind, luma_source, packed_luma,
+    LumaPolicy, LumaRow, LumaRows, LumaSourceKind, PackedChannels, luma_source,
     validate_no_alias_if_required, validate_same_dimensions, validate_writable,
 };
 
@@ -235,6 +235,12 @@ fn convolve_rows_clamp(
     };
     let radius_x = config.width / 2;
     let radius_y = config.height / 2;
+    if config.width == 3 && config.height == 3 && radius_x == 1 && radius_y == 1 {
+        if is_i16_cross_sharpen(config) {
+            return convolve_cross_sharpen_rows_3x3_clamp(config, src, dst, width, height);
+        }
+        return convolve_rows_3x3_clamp(config, src, dst, width, height, divisor);
+    }
     let mut result = Ok(());
     dst.for_each_row_mut(|y, mut dst_row| {
         if result.is_err() {
@@ -262,6 +268,104 @@ fn convolve_rows_clamp(
     result
 }
 
+fn convolve_cross_sharpen_rows_3x3_clamp(
+    config: ConvolutionConfig,
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    width: usize,
+    height: usize,
+) -> EidosResult<()> {
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let [row0, row1, row2] = match clamp_three_rows(src, y, height) {
+            Ok(rows) => rows,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        let dst_data = dst_row.data();
+        if width == 0 {
+            return;
+        }
+        dst_data[0] = cross_sharpen_pixel_clamp_edge([row0, row1, row2], 0, width, config.offset);
+        for (x, dst) in dst_data
+            .iter_mut()
+            .enumerate()
+            .take(width.saturating_sub(1))
+            .skip(1)
+        {
+            *dst = cross_sharpen_pixel_interior([row0, row1, row2], x, config.offset);
+        }
+        if width > 1 {
+            let x = width - 1;
+            dst_data[x] =
+                cross_sharpen_pixel_clamp_edge([row0, row1, row2], x, width, config.offset);
+        }
+    });
+    result
+}
+
+fn convolve_rows_3x3_clamp(
+    config: ConvolutionConfig,
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    width: usize,
+    height: usize,
+    divisor: i32,
+) -> EidosResult<()> {
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let [row0, row1, row2] = match clamp_three_rows(src, y, height) {
+            Ok(rows) => rows,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        let kernel = config.kernel;
+        let dst_data = dst_row.data();
+        if width == 0 {
+            return;
+        }
+        dst_data[0] = convolve_3x3_pixel_clamp_edge(
+            [row0, row1, row2],
+            0,
+            width,
+            kernel,
+            divisor,
+            config.offset,
+        );
+        for (x, dst) in dst_data
+            .iter_mut()
+            .enumerate()
+            .take(width.saturating_sub(1))
+            .skip(1)
+        {
+            *dst =
+                convolve_3x3_pixel_interior([row0, row1, row2], x, kernel, divisor, config.offset);
+        }
+        if width > 1 {
+            let x = width - 1;
+            dst_data[x] = convolve_3x3_pixel_clamp_edge(
+                [row0, row1, row2],
+                x,
+                width,
+                kernel,
+                divisor,
+                config.offset,
+            );
+        }
+    });
+    result
+}
+
 fn convolve_f32_rows_clamp(
     config: &F32KernelConfig,
     src: LumaRows<'_>,
@@ -269,6 +373,12 @@ fn convolve_f32_rows_clamp(
     width: usize,
     height: usize,
 ) -> EidosResult<()> {
+    if config.width == 3 && config.height == 3 && config.anchor_x == 1 && config.anchor_y == 1 {
+        if is_f32_cross_sharpen(config) {
+            return convolve_f32_cross_sharpen_rows_3x3_clamp(config, src, dst, width, height);
+        }
+        return convolve_f32_rows_3x3_clamp(config, src, dst, width, height);
+    }
     let mut result = Ok(());
     dst.for_each_row_mut(|y, mut dst_row| {
         if result.is_err() {
@@ -294,6 +404,269 @@ fn convolve_f32_rows_clamp(
         }
     });
     result
+}
+
+fn convolve_f32_cross_sharpen_rows_3x3_clamp(
+    config: &F32KernelConfig,
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    width: usize,
+    height: usize,
+) -> EidosResult<()> {
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let [row0, row1, row2] = match clamp_three_rows(src, y, height) {
+            Ok(rows) => rows,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        let dst_data = dst_row.data();
+        if width == 0 {
+            return;
+        }
+        dst_data[0] =
+            cross_sharpen_pixel_clamp_edge([row0, row1, row2], 0, width, config.offset as i32);
+        for (x, dst) in dst_data
+            .iter_mut()
+            .enumerate()
+            .take(width.saturating_sub(1))
+            .skip(1)
+        {
+            *dst = cross_sharpen_pixel_interior([row0, row1, row2], x, config.offset as i32);
+        }
+        if width > 1 {
+            let x = width - 1;
+            dst_data[x] =
+                cross_sharpen_pixel_clamp_edge([row0, row1, row2], x, width, config.offset as i32);
+        }
+    });
+    result
+}
+
+fn convolve_f32_rows_3x3_clamp(
+    config: &F32KernelConfig,
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    width: usize,
+    height: usize,
+) -> EidosResult<()> {
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let [row0, row1, row2] = match clamp_three_rows(src, y, height) {
+            Ok(rows) => rows,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        let dst_data = dst_row.data();
+        if width == 0 {
+            return;
+        }
+        dst_data[0] = convolve_f32_3x3_pixel_clamp_edge([row0, row1, row2], 0, width, config);
+        for (x, dst) in dst_data
+            .iter_mut()
+            .enumerate()
+            .take(width.saturating_sub(1))
+            .skip(1)
+        {
+            *dst = convolve_f32_3x3_pixel_interior([row0, row1, row2], x, config);
+        }
+        if width > 1 {
+            let x = width - 1;
+            dst_data[x] = convolve_f32_3x3_pixel_clamp_edge([row0, row1, row2], x, width, config);
+        }
+    });
+    result
+}
+
+fn clamp_three_rows<'a>(
+    src: LumaRows<'a>,
+    y: usize,
+    height: usize,
+) -> EidosResult<[LumaRow<'a>; 3]> {
+    let y0 = y.saturating_sub(1);
+    let y2 = y.saturating_add(1).min(height.saturating_sub(1));
+    Ok([src.row(y0)?, src.row(y)?, src.row(y2)?])
+}
+
+fn convolve_3x3_pixel_clamp_edge(
+    rows: [LumaRow<'_>; 3],
+    x: usize,
+    width: usize,
+    kernel: &[i16],
+    divisor: i32,
+    offset: i32,
+) -> u8 {
+    let x0 = x.saturating_sub(1);
+    let x1 = x;
+    let x2 = x.saturating_add(1).min(width.saturating_sub(1));
+    convolve_3x3_samples(
+        [
+            fast_luma(rows[0], x0),
+            fast_luma(rows[0], x1),
+            fast_luma(rows[0], x2),
+            fast_luma(rows[1], x0),
+            fast_luma(rows[1], x1),
+            fast_luma(rows[1], x2),
+            fast_luma(rows[2], x0),
+            fast_luma(rows[2], x1),
+            fast_luma(rows[2], x2),
+        ],
+        kernel,
+        divisor,
+        offset,
+    )
+}
+
+fn convolve_3x3_pixel_interior(
+    rows: [LumaRow<'_>; 3],
+    x: usize,
+    kernel: &[i16],
+    divisor: i32,
+    offset: i32,
+) -> u8 {
+    convolve_3x3_samples(
+        [
+            fast_luma(rows[0], x - 1),
+            fast_luma(rows[0], x),
+            fast_luma(rows[0], x + 1),
+            fast_luma(rows[1], x - 1),
+            fast_luma(rows[1], x),
+            fast_luma(rows[1], x + 1),
+            fast_luma(rows[2], x - 1),
+            fast_luma(rows[2], x),
+            fast_luma(rows[2], x + 1),
+        ],
+        kernel,
+        divisor,
+        offset,
+    )
+}
+
+fn convolve_3x3_samples(samples: [u8; 9], kernel: &[i16], divisor: i32, offset: i32) -> u8 {
+    let mut sum = 0i32;
+    for (sample, weight) in samples.into_iter().zip(kernel.iter().copied()) {
+        sum += i32::from(sample) * i32::from(weight);
+    }
+    ((sum / divisor) + offset).clamp(0, 255) as u8
+}
+
+fn convolve_f32_3x3_pixel_clamp_edge(
+    rows: [LumaRow<'_>; 3],
+    x: usize,
+    width: usize,
+    config: &F32KernelConfig,
+) -> u8 {
+    let x0 = x.saturating_sub(1);
+    let x1 = x;
+    let x2 = x.saturating_add(1).min(width.saturating_sub(1));
+    convolve_f32_3x3_samples(
+        [
+            fast_luma(rows[0], x0),
+            fast_luma(rows[0], x1),
+            fast_luma(rows[0], x2),
+            fast_luma(rows[1], x0),
+            fast_luma(rows[1], x1),
+            fast_luma(rows[1], x2),
+            fast_luma(rows[2], x0),
+            fast_luma(rows[2], x1),
+            fast_luma(rows[2], x2),
+        ],
+        config,
+    )
+}
+
+fn convolve_f32_3x3_pixel_interior(
+    rows: [LumaRow<'_>; 3],
+    x: usize,
+    config: &F32KernelConfig,
+) -> u8 {
+    convolve_f32_3x3_samples(
+        [
+            fast_luma(rows[0], x - 1),
+            fast_luma(rows[0], x),
+            fast_luma(rows[0], x + 1),
+            fast_luma(rows[1], x - 1),
+            fast_luma(rows[1], x),
+            fast_luma(rows[1], x + 1),
+            fast_luma(rows[2], x - 1),
+            fast_luma(rows[2], x),
+            fast_luma(rows[2], x + 1),
+        ],
+        config,
+    )
+}
+
+fn convolve_f32_3x3_samples(samples: [u8; 9], config: &F32KernelConfig) -> u8 {
+    let mut sum = 0.0f32;
+    for (sample, weight) in samples.into_iter().zip(config.kernel.iter().copied()) {
+        sum += f32::from(sample) * weight;
+    }
+    sum.mul_add(config.scale, config.offset)
+        .round()
+        .clamp(0.0, 255.0) as u8
+}
+
+fn cross_sharpen_pixel_clamp_edge(
+    rows: [LumaRow<'_>; 3],
+    x: usize,
+    width: usize,
+    offset: i32,
+) -> u8 {
+    let x0 = x.saturating_sub(1);
+    let x1 = x;
+    let x2 = x.saturating_add(1).min(width.saturating_sub(1));
+    cross_sharpen_samples(
+        fast_luma(rows[0], x1),
+        fast_luma(rows[1], x0),
+        fast_luma(rows[1], x1),
+        fast_luma(rows[1], x2),
+        fast_luma(rows[2], x1),
+        offset,
+    )
+}
+
+fn cross_sharpen_pixel_interior(rows: [LumaRow<'_>; 3], x: usize, offset: i32) -> u8 {
+    cross_sharpen_samples(
+        fast_luma(rows[0], x),
+        fast_luma(rows[1], x - 1),
+        fast_luma(rows[1], x),
+        fast_luma(rows[1], x + 1),
+        fast_luma(rows[2], x),
+        offset,
+    )
+}
+
+fn cross_sharpen_samples(top: u8, left: u8, center: u8, right: u8, bottom: u8, offset: i32) -> u8 {
+    (i32::from(center) * 5
+        - i32::from(top)
+        - i32::from(left)
+        - i32::from(right)
+        - i32::from(bottom)
+        + offset)
+        .clamp(0, 255) as u8
+}
+
+fn is_i16_cross_sharpen(config: ConvolutionConfig) -> bool {
+    config.divisor == 1
+        && config.offset == 0
+        && config.normalization == KernelNormalization::None
+        && config.kernel == [0, -1, 0, -1, 5, -1, 0, -1, 0]
+}
+
+fn is_f32_cross_sharpen(config: &F32KernelConfig) -> bool {
+    config.scale == 1.0
+        && config.offset == 0.0
+        && config.kernel == [0.0, -1.0, 0.0, -1.0, 5.0, -1.0, 0.0, -1.0, 0.0]
 }
 
 fn clamp_window_rows<'a>(
@@ -331,7 +704,22 @@ fn fast_luma(row: LumaRow<'_>, x: usize) -> u8 {
         LumaSourceKind::PackedColor(channels) => {
             let bpp = channels.bytes_per_pixel();
             let start = x * bpp;
-            packed_luma(&row.data()[start..start + bpp], channels)
+            match channels {
+                PackedChannels::Rgb | PackedChannels::Rgba => rgb_luma(
+                    row.data()[start],
+                    row.data()[start + 1],
+                    row.data()[start + 2],
+                ),
+                PackedChannels::Bgr | PackedChannels::Bgra => rgb_luma(
+                    row.data()[start + 2],
+                    row.data()[start + 1],
+                    row.data()[start],
+                ),
+            }
         }
     }
+}
+
+fn rgb_luma(r: u8, g: u8, b: u8) -> u8 {
+    ((77u16 * r as u16 + 150u16 * g as u16 + 29u16 * b as u16) >> 8) as u8
 }
