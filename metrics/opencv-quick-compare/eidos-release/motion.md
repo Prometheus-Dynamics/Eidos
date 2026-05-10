@@ -4,23 +4,23 @@ Rows are grouped by operation, format path, resolution, and output. `ns/px` and 
 
 | Operation | Method | Input | Output | Declared Path | Metrics Path | Size | Iterations | Time/iter | ns/px | MP/s | Total op time | Scratch | Scratch B/px | Temp Alloc | Output Alloc | Output Allocs | Conversions | Metrics Materializes | Declared Materializes |
 | --- | --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| absolute_difference | absolute luma difference heat map | R8 | R8 | Native | n/a | 1920x1080 | 20 | 86.82 us | 0 | 23883.07 | 1.74 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| absolute_difference | absolute luma difference heat map | GREY | R8 | Native | n/a | 1920x1080 | 20 | 83.25 us | 0 | 24908.41 | 1.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| absolute_difference | absolute luma difference heat map | NV12 | R8 | Native | n/a | 1920x1080 | 20 | 86.67 us | 0 | 23926.06 | 1.73 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| absolute_difference | absolute luma difference heat map | YUYV | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 854.09 us | 0 | 2427.85 | 17.08 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| absolute_difference | absolute luma difference heat map | RG24 | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 3.92 ms | 1 | 529.51 | 78.32 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| absolute_difference | absolute luma difference heat map | RGB3 | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 4.00 ms | 1 | 518.84 | 79.93 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| absolute_difference | absolute luma difference heat map | BGR3 | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 3.97 ms | 1 | 521.98 | 79.45 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| absolute_difference | absolute luma difference heat map | BG24 | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 3.96 ms | 1 | 524.18 | 79.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| absolute_difference | absolute luma difference heat map | RGBA | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 3.96 ms | 1 | 524.18 | 79.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| absolute_difference | absolute luma difference heat map | BGRA | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 3.97 ms | 1 | 522.54 | 79.37 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| scene_change | global absolute luma scene-change sum | R8 | R8 | Native | n/a | 1920x1080 | 20 | 858.90 us | 0 | 2414.24 | 17.18 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| scene_change | global absolute luma scene-change sum | GREY | R8 | Native | n/a | 1920x1080 | 20 | 859.31 us | 0 | 2413.10 | 17.19 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| scene_change | global absolute luma scene-change sum | NV12 | R8 | Native | n/a | 1920x1080 | 20 | 856.17 us | 0 | 2421.95 | 17.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| scene_change | global absolute luma scene-change sum | YUYV | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 886.96 us | 0 | 2337.88 | 17.74 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| scene_change | global absolute luma scene-change sum | RG24 | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 3.55 ms | 1 | 583.30 | 71.10 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| scene_change | global absolute luma scene-change sum | RGB3 | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 3.57 ms | 1 | 580.24 | 71.47 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| scene_change | global absolute luma scene-change sum | BGR3 | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 3.56 ms | 1 | 583.07 | 71.13 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| scene_change | global absolute luma scene-change sum | BG24 | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 3.61 ms | 1 | 575.17 | 72.10 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| scene_change | global absolute luma scene-change sum | RGBA | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 3.62 ms | 1 | 573.42 | 72.32 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| scene_change | global absolute luma scene-change sum | BGRA | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 3.55 ms | 1 | 584.49 | 70.95 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| absolute_difference | absolute luma difference heat map | R8 | R8 | Native | n/a | 1920x1080 | 20 | 83.17 us | 0 | 24931.17 | 1.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| absolute_difference | absolute luma difference heat map | GREY | R8 | Native | n/a | 1920x1080 | 20 | 80.29 us | 0 | 25827.67 | 1.61 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| absolute_difference | absolute luma difference heat map | NV12 | R8 | Native | n/a | 1920x1080 | 20 | 80.44 us | 0 | 25778.54 | 1.61 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| absolute_difference | absolute luma difference heat map | YUYV | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 864.27 us | 0 | 2399.25 | 17.29 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| absolute_difference | absolute luma difference heat map | RG24 | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 3.94 ms | 1 | 526.13 | 78.82 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| absolute_difference | absolute luma difference heat map | RGB3 | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 3.91 ms | 1 | 530.96 | 78.11 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| absolute_difference | absolute luma difference heat map | BGR3 | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 3.91 ms | 1 | 530.88 | 78.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| absolute_difference | absolute luma difference heat map | BG24 | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 3.93 ms | 1 | 528.21 | 78.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| absolute_difference | absolute luma difference heat map | RGBA | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 3.95 ms | 1 | 524.82 | 79.02 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| absolute_difference | absolute luma difference heat map | BGRA | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 3.92 ms | 1 | 528.96 | 78.40 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| scene_change | global absolute luma scene-change sum | R8 | R8 | Native | n/a | 1920x1080 | 20 | 853.41 us | 0 | 2429.78 | 17.07 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| scene_change | global absolute luma scene-change sum | GREY | R8 | Native | n/a | 1920x1080 | 20 | 856.03 us | 0 | 2422.35 | 17.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| scene_change | global absolute luma scene-change sum | NV12 | R8 | Native | n/a | 1920x1080 | 20 | 880.86 us | 0 | 2354.07 | 17.62 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| scene_change | global absolute luma scene-change sum | YUYV | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 882.79 us | 0 | 2348.90 | 17.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| scene_change | global absolute luma scene-change sum | RG24 | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 3.54 ms | 1 | 585.50 | 70.83 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| scene_change | global absolute luma scene-change sum | RGB3 | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 3.55 ms | 1 | 583.74 | 71.05 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| scene_change | global absolute luma scene-change sum | BGR3 | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 3.56 ms | 1 | 581.94 | 71.26 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| scene_change | global absolute luma scene-change sum | BG24 | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 3.59 ms | 1 | 578.22 | 71.72 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| scene_change | global absolute luma scene-change sum | RGBA | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 3.57 ms | 1 | 581.33 | 71.34 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| scene_change | global absolute luma scene-change sum | BGRA | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 3.57 ms | 1 | 581.65 | 71.30 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |

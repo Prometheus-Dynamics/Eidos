@@ -1307,7 +1307,8 @@ fn unsharp_mask_boosts_local_contrast_in_place() {
         .apply(LumaInPlaceArgs { frame: &mut frame })
         .expect("unsharp");
 
-    assert!(unsharp.scratch_capacity_pixels() >= 9);
+    assert_eq!(unsharp.scratch_capacity_pixels(), 0);
+    assert!(unsharp.scratch_capacity_bytes() >= 256 * 256);
     let plane = frame.as_frame().planes().pop().expect("unsharp plane");
     assert_eq!(&plane.data()[4..5], &[137]);
 }
@@ -1342,7 +1343,8 @@ fn high_boost_sharpen_boosts_local_contrast_in_place() {
         .apply(LumaInPlaceArgs { frame: &mut frame })
         .expect("high boost");
 
-    assert!(sharpen.scratch_capacity_pixels() >= 9);
+    assert_eq!(sharpen.scratch_capacity_pixels(), 0);
+    assert!(sharpen.scratch_capacity_bytes() >= 256 * 256);
     let plane = frame.as_frame().planes().pop().expect("high boost plane");
     assert_eq!(&plane.data()[4..5], &[137]);
 }

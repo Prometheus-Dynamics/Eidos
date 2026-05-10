@@ -1,5 +1,5 @@
 use super::*;
-use crate::adjustments::kernels::gaussian_blur_into_scratch;
+use crate::adjustments::kernels::{blend_gaussian_3x3_clamp_in_place, gaussian_blur_into_scratch};
 
 impl HighBoostSharpen {
     pub fn new(config: HighBoostConfig) -> Self {
@@ -35,6 +35,16 @@ impl HighBoostSharpen {
                 reason: "high-boost factor must be finite and at least 1.0",
             });
         }
+        let boost = self.config.boost;
+        let blur_weight = boost - 1.0;
+        if self.blend_table_boost != Some(boost) {
+            build_high_boost_table(boost, blur_weight, &mut self.blend_table);
+            self.blend_table_boost = Some(boost);
+        }
+        if self.config.radius == 1 && self.config.border == crate::BorderMode::Clamp {
+            blend_gaussian_3x3_clamp_in_place(args.frame, &mut self.kernel, &self.blend_table)?;
+            return Ok(());
+        }
         let width = gaussian_blur_into_scratch(
             args.frame,
             self.config.radius,
@@ -42,12 +52,6 @@ impl HighBoostSharpen {
             &mut self.blurred,
             &mut self.kernel,
         )?;
-        let boost = self.config.boost;
-        let blur_weight = boost - 1.0;
-        if self.blend_table_boost != Some(boost) {
-            build_high_boost_table(boost, blur_weight, &mut self.blend_table);
-            self.blend_table_boost = Some(boost);
-        }
         let mut dst_rows = args.frame.as_frame_mut().visible_rows_mut(0)?;
         dst_rows.for_each_row_mut(|y, mut row| {
             for x in 0..width {

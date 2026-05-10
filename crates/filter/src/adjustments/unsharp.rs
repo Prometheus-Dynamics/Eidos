@@ -1,5 +1,5 @@
 use super::*;
-use crate::adjustments::kernels::gaussian_blur_into_scratch;
+use crate::adjustments::kernels::{blend_gaussian_3x3_clamp_in_place, gaussian_blur_into_scratch};
 
 impl UnsharpMask {
     pub fn new(config: UnsharpMaskConfig) -> Self {
@@ -30,6 +30,15 @@ impl UnsharpMask {
     pub fn apply(&mut self, args: LumaInPlaceArgs<'_>) -> EidosResult<()> {
         validate_luma_dst(args.frame)?;
         validate_writable(args.frame.as_frame_mut())?;
+        let amount = self.config.amount.max(0.0);
+        if self.blend_table_amount != Some(amount) {
+            build_unsharp_table(amount, &mut self.blend_table);
+            self.blend_table_amount = Some(amount);
+        }
+        if self.config.radius == 1 && self.config.border == crate::BorderMode::Clamp {
+            blend_gaussian_3x3_clamp_in_place(args.frame, &mut self.kernel, &self.blend_table)?;
+            return Ok(());
+        }
         let width = gaussian_blur_into_scratch(
             args.frame,
             self.config.radius,
@@ -37,11 +46,6 @@ impl UnsharpMask {
             &mut self.blurred,
             &mut self.kernel,
         )?;
-        let amount = self.config.amount.max(0.0);
-        if self.blend_table_amount != Some(amount) {
-            build_unsharp_table(amount, &mut self.blend_table);
-            self.blend_table_amount = Some(amount);
-        }
         let mut dst_rows = args.frame.as_frame_mut().visible_rows_mut(0)?;
         dst_rows.for_each_row_mut(|y, mut row| {
             for x in 0..width {

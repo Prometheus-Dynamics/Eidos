@@ -57,6 +57,62 @@ pub(super) fn gaussian_blur_into_scratch(
     Ok(width)
 }
 
+pub(super) fn blend_gaussian_3x3_clamp_in_place(
+    frame: &mut crate::LumaFrame,
+    horizontal_sums: &mut Vec<u32>,
+    blend_table: &[u8],
+) -> EidosResult<usize> {
+    let shape = frame.as_frame().plane_shape(0)?;
+    let width = shape.width;
+    let height = shape.height;
+    horizontal_sums.resize(width.saturating_mul(3), 0);
+    let mut tags = [usize::MAX; 3];
+    for y in 0..height {
+        let y0 = y.saturating_sub(1);
+        let y1 = y;
+        let y2 = (y + 1).min(height.saturating_sub(1));
+        {
+            let source = luma_source(frame.as_frame(), LumaPolicy::PreferNative)?;
+            let rows = source.rows()?;
+            for yy in [y0, y1, y2] {
+                ensure_horizontal_3tap_row(rows, width, yy, horizontal_sums, &mut tags)?;
+            }
+        }
+        let row0 = horizontal_ring_row(horizontal_sums, width, y0);
+        let row1 = horizontal_ring_row(horizontal_sums, width, y1);
+        let row2 = horizontal_ring_row(horizontal_sums, width, y2);
+        let mut planes = frame.as_frame_mut().planes_mut();
+        let plane = planes
+            .get_mut(0)
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "luma plane is missing",
+            })?;
+        let stride = plane.stride();
+        let data = plane.data();
+        let start = y
+            .checked_mul(stride)
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "luma row offset overflowed",
+            })?;
+        let end = start
+            .checked_add(width)
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "luma row end offset overflowed",
+            })?;
+        let row = data
+            .get_mut(start..end)
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "luma row is outside plane data",
+            })?;
+        for x in 0..width {
+            let original = row[x] as usize;
+            let blurred = ((row0[x] + 2 * row1[x] + row2[x] + 8) / 16) as usize;
+            row[x] = blend_table[(original << 8) | blurred];
+        }
+    }
+    Ok(width)
+}
+
 fn gaussian_blur_3x3_separable_clamp(
     rows: LumaRows<'_>,
     blurred: &mut [u8],
