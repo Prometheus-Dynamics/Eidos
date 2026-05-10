@@ -318,7 +318,7 @@ pub(super) fn demosaic_bayer_to_packed(
                         pixel[2] = rgb.b;
                     }
                 } else {
-                    demosaic_interior_row_to_3ch(rows, plan, pattern, y, width, dst, false);
+                    demosaic_interior_row_to_3ch::<false>(rows, plan, pattern, y, width, dst);
                 }
             }
             PackedChannels::Bgr => {
@@ -331,7 +331,7 @@ pub(super) fn demosaic_bayer_to_packed(
                         pixel[2] = rgb.r;
                     }
                 } else {
-                    demosaic_interior_row_to_3ch(rows, plan, pattern, y, width, dst, true);
+                    demosaic_interior_row_to_3ch::<true>(rows, plan, pattern, y, width, dst);
                 }
             }
             PackedChannels::Rgba => {
@@ -342,7 +342,7 @@ pub(super) fn demosaic_bayer_to_packed(
                         write_rgba_pixel(dst, x, rgb);
                     }
                 } else {
-                    demosaic_interior_row_to_4ch(rows, plan, pattern, y, width, dst, false);
+                    demosaic_interior_row_to_4ch::<false>(rows, plan, pattern, y, width, dst);
                 }
             }
             PackedChannels::Bgra => {
@@ -356,7 +356,7 @@ pub(super) fn demosaic_bayer_to_packed(
                         pixel[3] = 255;
                     }
                 } else {
-                    demosaic_interior_row_to_4ch(rows, plan, pattern, y, width, dst, true);
+                    demosaic_interior_row_to_4ch::<true>(rows, plan, pattern, y, width, dst);
                 }
             }
         }
@@ -364,176 +364,110 @@ pub(super) fn demosaic_bayer_to_packed(
     result
 }
 
-fn demosaic_interior_row_to_3ch(
+fn demosaic_interior_row_to_3ch<const BGR: bool>(
     rows: BayerRows<'_>,
     plan: BayerDemosaicPlan,
     pattern: BayerPattern,
     y: usize,
     width: usize,
     dst: &mut [u8],
-    bgr: bool,
 ) {
     let rgb = demosaic_pixel_from_rows(rows, plan, width, 0);
-    write_3ch_pixel_at(dst, 0, rgb, bgr);
+    write_3ch_pixel::<BGR>(dst, 0, rgb);
     let mut x = 1usize;
     match (pattern, y & 1 == 0) {
         (BayerPattern::Rggb, true) | (BayerPattern::Grbg, false) => {
             while x + 1 < width {
-                if bgr {
-                    write_green_red_horizontal_pixel::<true>(rows, x, dst)
-                } else {
-                    write_green_red_horizontal_pixel::<false>(rows, x, dst)
-                };
+                write_green_red_horizontal_pixel::<BGR>(rows, x, dst);
                 if x + 1 < width - 1 {
-                    if bgr {
-                        write_red_pixel::<true>(rows, x + 1, dst)
-                    } else {
-                        write_red_pixel::<false>(rows, x + 1, dst)
-                    };
+                    write_red_pixel::<BGR>(rows, x + 1, dst);
                 }
                 x += 2;
             }
         }
         (BayerPattern::Rggb, false) | (BayerPattern::Grbg, true) => {
             while x + 1 < width {
-                if bgr {
-                    write_blue_pixel::<true>(rows, x, dst)
-                } else {
-                    write_blue_pixel::<false>(rows, x, dst)
-                };
+                write_blue_pixel::<BGR>(rows, x, dst);
                 if x + 1 < width - 1 {
-                    if bgr {
-                        write_green_blue_horizontal_pixel::<true>(rows, x + 1, dst)
-                    } else {
-                        write_green_blue_horizontal_pixel::<false>(rows, x + 1, dst)
-                    };
+                    write_green_blue_horizontal_pixel::<BGR>(rows, x + 1, dst);
                 }
                 x += 2;
             }
         }
         (BayerPattern::Bggr, true) | (BayerPattern::Gbrg, false) => {
             while x + 1 < width {
-                if bgr {
-                    write_green_blue_horizontal_pixel::<true>(rows, x, dst)
-                } else {
-                    write_green_blue_horizontal_pixel::<false>(rows, x, dst)
-                };
+                write_green_blue_horizontal_pixel::<BGR>(rows, x, dst);
                 if x + 1 < width - 1 {
-                    if bgr {
-                        write_blue_pixel::<true>(rows, x + 1, dst)
-                    } else {
-                        write_blue_pixel::<false>(rows, x + 1, dst)
-                    };
+                    write_blue_pixel::<BGR>(rows, x + 1, dst);
                 }
                 x += 2;
             }
         }
         (BayerPattern::Bggr, false) | (BayerPattern::Gbrg, true) => {
             while x + 1 < width {
-                if bgr {
-                    write_red_pixel::<true>(rows, x, dst)
-                } else {
-                    write_red_pixel::<false>(rows, x, dst)
-                };
+                write_red_pixel::<BGR>(rows, x, dst);
                 if x + 1 < width - 1 {
-                    if bgr {
-                        write_green_red_horizontal_pixel::<true>(rows, x + 1, dst)
-                    } else {
-                        write_green_red_horizontal_pixel::<false>(rows, x + 1, dst)
-                    };
+                    write_green_red_horizontal_pixel::<BGR>(rows, x + 1, dst);
                 }
                 x += 2;
             }
         }
     }
     let rgb = demosaic_pixel_from_rows(rows, plan, width, width - 1);
-    write_3ch_pixel_at(dst, width - 1, rgb, bgr);
+    write_3ch_pixel::<BGR>(dst, width - 1, rgb);
 }
 
-fn demosaic_interior_row_to_4ch(
+fn demosaic_interior_row_to_4ch<const BGR: bool>(
     rows: BayerRows<'_>,
     plan: BayerDemosaicPlan,
     pattern: BayerPattern,
     y: usize,
     width: usize,
     dst: &mut [u8],
-    bgr: bool,
 ) {
     let rgb = demosaic_pixel_from_rows(rows, plan, width, 0);
-    write_4ch_pixel_at(dst, 0, rgb, bgr);
+    write_4ch_pixel::<BGR>(dst, 0, rgb);
     let mut x = 1usize;
     match (pattern, y & 1 == 0) {
         (BayerPattern::Rggb, true) | (BayerPattern::Grbg, false) => {
             while x + 1 < width {
-                if bgr {
-                    write_green_red_horizontal_pixel_4ch::<true>(rows, x, dst)
-                } else {
-                    write_green_red_horizontal_pixel_4ch::<false>(rows, x, dst)
-                };
+                write_green_red_horizontal_pixel_4ch::<BGR>(rows, x, dst);
                 if x + 1 < width - 1 {
-                    if bgr {
-                        write_red_pixel_4ch::<true>(rows, x + 1, dst)
-                    } else {
-                        write_red_pixel_4ch::<false>(rows, x + 1, dst)
-                    };
+                    write_red_pixel_4ch::<BGR>(rows, x + 1, dst);
                 }
                 x += 2;
             }
         }
         (BayerPattern::Rggb, false) | (BayerPattern::Grbg, true) => {
             while x + 1 < width {
-                if bgr {
-                    write_blue_pixel_4ch::<true>(rows, x, dst)
-                } else {
-                    write_blue_pixel_4ch::<false>(rows, x, dst)
-                };
+                write_blue_pixel_4ch::<BGR>(rows, x, dst);
                 if x + 1 < width - 1 {
-                    if bgr {
-                        write_green_blue_horizontal_pixel_4ch::<true>(rows, x + 1, dst)
-                    } else {
-                        write_green_blue_horizontal_pixel_4ch::<false>(rows, x + 1, dst)
-                    };
+                    write_green_blue_horizontal_pixel_4ch::<BGR>(rows, x + 1, dst);
                 }
                 x += 2;
             }
         }
         (BayerPattern::Bggr, true) | (BayerPattern::Gbrg, false) => {
             while x + 1 < width {
-                if bgr {
-                    write_green_blue_horizontal_pixel_4ch::<true>(rows, x, dst)
-                } else {
-                    write_green_blue_horizontal_pixel_4ch::<false>(rows, x, dst)
-                };
+                write_green_blue_horizontal_pixel_4ch::<BGR>(rows, x, dst);
                 if x + 1 < width - 1 {
-                    if bgr {
-                        write_blue_pixel_4ch::<true>(rows, x + 1, dst)
-                    } else {
-                        write_blue_pixel_4ch::<false>(rows, x + 1, dst)
-                    };
+                    write_blue_pixel_4ch::<BGR>(rows, x + 1, dst);
                 }
                 x += 2;
             }
         }
         (BayerPattern::Bggr, false) | (BayerPattern::Gbrg, true) => {
             while x + 1 < width {
-                if bgr {
-                    write_red_pixel_4ch::<true>(rows, x, dst)
-                } else {
-                    write_red_pixel_4ch::<false>(rows, x, dst)
-                };
+                write_red_pixel_4ch::<BGR>(rows, x, dst);
                 if x + 1 < width - 1 {
-                    if bgr {
-                        write_green_red_horizontal_pixel_4ch::<true>(rows, x + 1, dst)
-                    } else {
-                        write_green_red_horizontal_pixel_4ch::<false>(rows, x + 1, dst)
-                    };
+                    write_green_red_horizontal_pixel_4ch::<BGR>(rows, x + 1, dst);
                 }
                 x += 2;
             }
         }
     }
     let rgb = demosaic_pixel_from_rows(rows, plan, width, width - 1);
-    write_4ch_pixel_at(dst, width - 1, rgb, bgr);
+    write_4ch_pixel::<BGR>(dst, width - 1, rgb);
 }
 
 #[inline]
@@ -739,24 +673,6 @@ fn write_4ch_pixel<const BGR: bool>(dst: &mut [u8], x: usize, rgb: crate::Rgb8) 
         dst[offset + 2] = rgb.b;
     }
     dst[offset + 3] = 255;
-}
-
-#[inline]
-fn write_3ch_pixel_at(dst: &mut [u8], x: usize, rgb: crate::Rgb8, bgr: bool) {
-    if bgr {
-        write_3ch_pixel::<true>(dst, x, rgb);
-    } else {
-        write_3ch_pixel::<false>(dst, x, rgb);
-    }
-}
-
-#[inline]
-fn write_4ch_pixel_at(dst: &mut [u8], x: usize, rgb: crate::Rgb8, bgr: bool) {
-    if bgr {
-        write_4ch_pixel::<true>(dst, x, rgb);
-    } else {
-        write_4ch_pixel::<false>(dst, x, rgb);
-    }
 }
 
 #[inline]
