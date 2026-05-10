@@ -9,6 +9,7 @@ impl Clahe {
             config,
             histogram: [0; 256],
             table: [0; 256],
+            touched_bins: Vec::new(),
         }
     }
 
@@ -45,10 +46,24 @@ impl Clahe {
                 let y0 = tile_y * tile_height;
                 let x1 = x0.saturating_add(tile_width).min(width);
                 let y1 = y0.saturating_add(tile_height).min(height);
-                build_tile_histogram(&data[..], stride, x0, y0, x1, y1, &mut self.histogram)?;
-                clip_histogram(&mut self.histogram, self.config.clip_limit);
-                build_equalize_table(&self.histogram, &mut self.table);
+                build_tile_histogram(
+                    &data[..],
+                    stride,
+                    x0,
+                    y0,
+                    x1,
+                    y1,
+                    &mut self.histogram,
+                    &mut self.touched_bins,
+                )?;
+                build_touched_equalize_table(
+                    &self.histogram,
+                    &mut self.touched_bins,
+                    self.config.clip_limit,
+                    &mut self.table,
+                );
                 apply_tile_table(data, stride, x0, y0, x1, y1, &self.table)?;
+                clear_touched_histogram(&mut self.histogram, &self.touched_bins);
             }
         }
         Ok(())
@@ -63,8 +78,9 @@ fn build_tile_histogram(
     x1: usize,
     y1: usize,
     histogram: &mut [u32; 256],
+    touched_bins: &mut Vec<u8>,
 ) -> EidosResult<()> {
-    histogram.fill(0);
+    touched_bins.clear();
     for y in y0..y1 {
         let row_start = y * stride;
         let row =
@@ -73,56 +89,106 @@ fn build_tile_histogram(
                     reason: "CLAHE tile source row is outside frame data",
                 })?;
         for value in &row[x0..x1] {
-            histogram[*value as usize] = histogram[*value as usize].saturating_add(1);
+            let count = &mut histogram[*value as usize];
+            if *count == 0 {
+                touched_bins.push(*value);
+            }
+            *count = count.saturating_add(1);
         }
     }
     Ok(())
 }
 
-fn clip_histogram(histogram: &mut [u32; 256], clip_limit: u32) {
-    if clip_limit == 0 {
+fn build_touched_equalize_table(
+    histogram: &[u32; 256],
+    touched_bins: &mut Vec<u8>,
+    clip_limit: u32,
+    table: &mut [u8; 256],
+) {
+    if touched_bins.is_empty() {
         return;
     }
+    touched_bins.sort_unstable();
+    let total: u32 = touched_bins
+        .iter()
+        .map(|bin| histogram[*bin as usize])
+        .sum();
+    if total == 0 {
+        return;
+    }
+
     let mut excess = 0u32;
-    for count in histogram.iter_mut() {
-        if *count > clip_limit {
-            excess = excess.saturating_add(*count - clip_limit);
-            *count = clip_limit;
+    let mut clipped_sum = 0u32;
+    for bin in touched_bins.iter() {
+        let count = histogram[*bin as usize];
+        let clipped = if clip_limit == 0 {
+            count
+        } else {
+            count.min(clip_limit)
+        };
+        clipped_sum = clipped_sum.saturating_add(clipped);
+        if clip_limit != 0 && count > clip_limit {
+            excess = excess.saturating_add(count - clip_limit);
         }
     }
+
     let add_each = excess / 256;
-    let mut remainder = excess % 256;
-    for count in histogram.iter_mut() {
-        *count = count.saturating_add(add_each);
-        if remainder > 0 {
-            *count = count.saturating_add(1);
-            remainder -= 1;
+    let remainder = excess % 256;
+    let cdf_min = if add_each > 0 || remainder > 0 {
+        add_each + u32::from(remainder > 0)
+    } else {
+        histogram[touched_bins[0] as usize]
+    };
+
+    if cdf_min == total {
+        for bin in touched_bins.iter().copied() {
+            table[bin as usize] = bin;
         }
+        return;
     }
+
+    let mut cdf = 0u32;
+    let mut previous_bin = 0usize;
+    for bin in touched_bins.iter().copied() {
+        let bin_index = bin as usize;
+        cdf = cdf.saturating_add(redistributed_cdf(
+            add_each,
+            remainder,
+            previous_bin,
+            bin_index,
+        ));
+        let count = if clip_limit == 0 {
+            histogram[bin_index]
+        } else {
+            histogram[bin_index].min(clip_limit)
+        };
+        cdf = cdf
+            .saturating_add(count)
+            .saturating_add(add_each)
+            .saturating_add(u32::from((bin_index as u32) < remainder));
+        let value = ((cdf.saturating_sub(cdf_min)) as f32 / (total - cdf_min) as f32) * 255.0;
+        table[bin_index] = value.round().clamp(0.0, 255.0) as u8;
+        previous_bin = bin_index + 1;
+    }
+
+    debug_assert_eq!(clipped_sum.saturating_add(excess), total);
 }
 
-fn build_equalize_table(histogram: &[u32; 256], table: &mut [u8; 256]) {
-    let total: u32 = histogram.iter().sum();
-    if total == 0 {
-        table.fill(0);
-        return;
+fn redistributed_cdf(add_each: u32, remainder: u32, start: usize, end: usize) -> u32 {
+    if end <= start {
+        return 0;
     }
-    let cdf_min = histogram
-        .iter()
-        .copied()
-        .find(|count| *count != 0)
-        .unwrap_or(0);
-    if cdf_min == total {
-        for (i, value) in table.iter_mut().enumerate() {
-            *value = i as u8;
-        }
-        return;
-    }
-    let mut cdf = 0u32;
-    for (i, count) in histogram.iter().enumerate() {
-        cdf += *count;
-        let value = ((cdf.saturating_sub(cdf_min)) as f32 / (total - cdf_min) as f32) * 255.0;
-        table[i] = value.round().clamp(0.0, 255.0) as u8;
+    let len = (end - start) as u32;
+    let remainder_before_end = remainder.min(end as u32);
+    let remainder_before_start = remainder.min(start as u32);
+    add_each
+        .saturating_mul(len)
+        .saturating_add(remainder_before_end.saturating_sub(remainder_before_start))
+}
+
+fn clear_touched_histogram(histogram: &mut [u32; 256], touched_bins: &[u8]) {
+    for bin in touched_bins {
+        histogram[*bin as usize] = 0;
     }
 }
 

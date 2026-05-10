@@ -414,4 +414,5 @@ pub struct Clahe {
     pub(crate) config: ClaheConfig,
     pub(crate) histogram: [u32; 256],
     pub(crate) table: [u8; 256],
+    pub(crate) touched_bins: Vec<u8>,
 }
