@@ -24,8 +24,8 @@
 | color | rgb_to_lab | 29.07 ms | 8.07 ms | 3.6x slower |
 | color | lab_to_rgb | 18.90 ms | 8.61 ms | 2.2x slower |
 | color | bayer_demosaic_to_rgb | 8.78 ms | 688.00 us | 12.8x slower |
-| contour | connected_component_boundaries | 16.51 ms | 570.00 us | 29.0x slower |
-| contour | raster_boundary_scan | 5.39 ms | 570.00 us | 9.5x slower |
+| contour | connected_component_boundaries | 15.55 ms | 570.00 us | 27.3x slower |
+| contour | raster_boundary_scan | 5.61 ms | 570.00 us | 9.8x slower |
 
 ## Takeaways
 
@@ -47,7 +47,7 @@ The latest Gaussian-family sharpening pass keeps the `separable Gaussian unsharp
 
 The latest Difference of Gaussians pass keeps the `separable binomial difference of Gaussians` algorithm for the radius-1/radius-2 clamp fast path, but fuses radius-1 and radius-2 horizontal sums for contiguous luma rows so native and packed-color paths no longer walk the cached luma row twice. The focused 1080p run in `metrics/preaccel-pass-dog-fused-horizontal` is about 4.33-4.49 ms on native luma, about 5.20 ms on YUYV, and about 6.00-6.04 ms on packed RGB/RGBA. Scratch remains 60.07 KiB for native/YUYV and 69.48 KiB for packed paths, with no temp or output allocation. OpenCV's optimized reference remains about 1.41 ms, so there is still a scalar kernel gap even after removing the avoidable row walk.
 
-The latest contour pass keeps the full `flood-fill connected components, boundary pixels, background-component hole hierarchy` algorithm intact, but skips boundary marking once a background component is known to touch the frame border. The external-only connected-component mode now avoids the full u32 label plane and uses the boundary bitset as visited state, reducing 1080p reusable scratch from about 8.91 MiB to 1.25 MiB. That external-only mode is not a direct OpenCV `findContours` hierarchy comparison; it is a lower-memory operating mode for callers that only need external component boundaries.
+The latest contour passes keep the full `flood-fill connected components, boundary pixels, background-component hole hierarchy` algorithm intact, skip boundary marking once a background component is known to touch the frame border, and build the per-apply row table with inline `SmallVec` storage for common video heights. The focused 1080p run in `metrics/preaccel-pass-contour-smallvec-rows` puts the full hierarchy path at about 15.55-15.70 ms with 9.16 MiB scratch, external-only connected-component boundaries at about 16.24-16.29 ms with 1.25 MiB scratch, and `raster_boundary_scan` at about 5.61-5.77 ms with 253.58 KiB scratch. The external-only mode still is not a direct OpenCV `findContours` hierarchy comparison; it is a lower-memory operating mode for callers that only need external component boundaries.
 
 The latest Lab pass keeps the `CIE Lab D65 encoded sRGB inverse transform` algorithm and static lookup-table policy, but hoists the encoded Lab and linear-sRGB table handles out of the per-pixel conversion wrapper for row kernels. The refreshed 1080p comparison shows `lab_to_rgb` at about 19.1 ms and `rgb_to_lab` at about 28.4 ms, still with no scratch or temp allocation.
 

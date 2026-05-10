@@ -201,6 +201,7 @@ dependencies = [
  "eidos-geometry",
  "eidos-mask",
  "eidos-test-fixtures",
+ "smallvec",
 ]
 
 [[package]]

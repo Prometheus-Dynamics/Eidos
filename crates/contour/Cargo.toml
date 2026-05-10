@@ -13,6 +13,7 @@ eidos-core.workspace = true
 eidos-frame.workspace = true
 eidos-geometry.workspace = true
 eidos-mask.workspace = true
+smallvec.workspace = true
 
 [dev-dependencies]
 eidos-test-fixtures.workspace = true

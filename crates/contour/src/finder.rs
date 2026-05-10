@@ -7,6 +7,7 @@ use eidos_core::{
     CvPathDeclaration, CvPathKind, CvPathPolicy, EidosError, FourCc,
 };
 use eidos_frame::validate_mask_dst;
+use smallvec::SmallVec;
 use std::mem::size_of;
 
 const BACKGROUND_VISITED_LABEL: u32 = u32::MAX;
@@ -88,7 +89,7 @@ impl ContourFinder {
                 reason: "contour queue index exceeds reserved u32 label capacity",
             });
         }
-        let mut mask_rows = Vec::with_capacity(height);
+        let mut mask_rows = SmallVec::<[&[u8]; 2048]>::new();
         for y in 0..height {
             let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
                 reason: "contour row is outside frame data",
