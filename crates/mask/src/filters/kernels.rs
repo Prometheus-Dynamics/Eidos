@@ -747,26 +747,23 @@ fn chessboard_forward_pass(distances: &mut [u32], width: usize, height: usize) {
     for y in 1..height {
         let row = y * width;
         let prev = row - width;
-        distances[row] = distances[row]
-            .min(capped_distance_increment(distances[prev]))
-            .min(capped_distance_increment(
-                distances[prev + 1.min(width - 1)],
-            ));
+        let neighbor = distances[prev].min(distances[prev + 1.min(width - 1)]);
+        distances[row] = distances[row].min(capped_distance_increment(neighbor));
         for x in 1..width.saturating_sub(1) {
             let index = row + x;
-            distances[index] = distances[index]
-                .min(capped_distance_increment(distances[index - 1]))
-                .min(capped_distance_increment(distances[prev + x - 1]))
-                .min(capped_distance_increment(distances[prev + x]))
-                .min(capped_distance_increment(distances[prev + x + 1]));
+            let neighbor = distances[index - 1]
+                .min(distances[prev + x - 1])
+                .min(distances[prev + x])
+                .min(distances[prev + x + 1]);
+            distances[index] = distances[index].min(capped_distance_increment(neighbor));
         }
         if width > 1 {
             let x = width - 1;
             let index = row + x;
-            distances[index] = distances[index]
-                .min(capped_distance_increment(distances[index - 1]))
-                .min(capped_distance_increment(distances[prev + x - 1]))
-                .min(capped_distance_increment(distances[prev + x]));
+            let neighbor = distances[index - 1]
+                .min(distances[prev + x - 1])
+                .min(distances[prev + x]);
+            distances[index] = distances[index].min(capped_distance_increment(neighbor));
         }
     }
 }
@@ -786,24 +783,21 @@ fn chessboard_backward_pass(distances: &mut [u32], width: usize, height: usize) 
         if width > 1 {
             let x = width - 1;
             let index = row + x;
-            distances[index] = distances[index]
-                .min(capped_distance_increment(distances[next + x]))
-                .min(capped_distance_increment(distances[next + x - 1]));
+            let neighbor = distances[next + x].min(distances[next + x - 1]);
+            distances[index] = distances[index].min(capped_distance_increment(neighbor));
         }
         for x in (1..width.saturating_sub(1)).rev() {
             let index = row + x;
-            distances[index] = distances[index]
-                .min(capped_distance_increment(distances[index + 1]))
-                .min(capped_distance_increment(distances[next + x - 1]))
-                .min(capped_distance_increment(distances[next + x]))
-                .min(capped_distance_increment(distances[next + x + 1]));
+            let neighbor = distances[index + 1]
+                .min(distances[next + x - 1])
+                .min(distances[next + x])
+                .min(distances[next + x + 1]);
+            distances[index] = distances[index].min(capped_distance_increment(neighbor));
         }
-        distances[row] = distances[row]
-            .min(capped_distance_increment(distances[row + 1.min(width - 1)]))
-            .min(capped_distance_increment(distances[next]))
-            .min(capped_distance_increment(
-                distances[next + 1.min(width - 1)],
-            ));
+        let neighbor = distances[row + 1.min(width - 1)]
+            .min(distances[next])
+            .min(distances[next + 1.min(width - 1)]);
+        distances[row] = distances[row].min(capped_distance_increment(neighbor));
     }
 }
 
