@@ -85,9 +85,14 @@ fn packed_rgb_offsets(channels: PackedChannels) -> (usize, usize, usize) {
 
 #[inline]
 fn packed_luma_fast(pixel: &[u8], offsets: (usize, usize, usize)) -> u8 {
-    let r = pixel[offsets.0] as u16;
-    let g = pixel[offsets.1] as u16;
-    let b = pixel[offsets.2] as u16;
+    packed_luma_rgb(pixel[offsets.0], pixel[offsets.1], pixel[offsets.2])
+}
+
+#[inline]
+fn packed_luma_rgb(r: u8, g: u8, b: u8) -> u8 {
+    let r = r as u16;
+    let g = g as u16;
+    let b = b as u16;
     ((77u16 * r + 150u16 * g + 29u16 * b) >> 8) as u8
 }
 
@@ -906,11 +911,28 @@ fn ensure_packed_luma_ring_row(
             reason: "adaptive Gaussian packed luma ring requires a packed color source row",
         });
     };
-    let bpp = channels.bytes_per_pixel();
-    let offsets = packed_rgb_offsets(channels);
     let out = &mut luma_row_ring[slot * width..(slot + 1) * width];
-    for (dst, pixel) in out.iter_mut().zip(row.data().chunks_exact(bpp)) {
-        *dst = packed_luma_fast(pixel, offsets);
+    match channels {
+        PackedChannels::Rgb => {
+            for (dst, pixel) in out.iter_mut().zip(row.data().chunks_exact(3)) {
+                *dst = packed_luma_rgb(pixel[0], pixel[1], pixel[2]);
+            }
+        }
+        PackedChannels::Bgr => {
+            for (dst, pixel) in out.iter_mut().zip(row.data().chunks_exact(3)) {
+                *dst = packed_luma_rgb(pixel[2], pixel[1], pixel[0]);
+            }
+        }
+        PackedChannels::Rgba => {
+            for (dst, pixel) in out.iter_mut().zip(row.data().chunks_exact(4)) {
+                *dst = packed_luma_rgb(pixel[0], pixel[1], pixel[2]);
+            }
+        }
+        PackedChannels::Bgra => {
+            for (dst, pixel) in out.iter_mut().zip(row.data().chunks_exact(4)) {
+                *dst = packed_luma_rgb(pixel[2], pixel[1], pixel[0]);
+            }
+        }
     }
     luma_row_tags[slot] = y;
     Ok(slot)
