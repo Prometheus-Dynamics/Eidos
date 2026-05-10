@@ -1,6 +1,6 @@
 use crate::EidosResult;
 use eidos_core::EidosError;
-use eidos_frame::{LumaPolicy, LumaRow, LumaRows, LumaSourceKind, luma_source, packed_luma};
+use eidos_frame::{LumaPolicy, LumaRows, LumaSourceKind, luma_source, packed_luma};
 use eidos_sampling::sample_luma;
 
 pub(super) fn min_max_luma(frame: &crate::LumaFrame) -> EidosResult<(u8, u8)> {
@@ -152,11 +152,16 @@ fn ensure_horizontal_3tap_row(
     }
     let row = rows.row(y)?;
     let out = &mut horizontal_sums[slot * width..(slot + 1) * width];
-    for (x, sum) in out.iter_mut().enumerate() {
-        let x0 = x.saturating_sub(1);
-        let x1 = x;
-        let x2 = (x + 1).min(width.saturating_sub(1));
-        *sum = horizontal_3tap(row, x0, x1, x2);
+    match row.kind() {
+        LumaSourceKind::Native | LumaSourceKind::Nv12 => {
+            horizontal_3tap_native_row(row.data(), width, out);
+        }
+        LumaSourceKind::Yuyv => {
+            horizontal_3tap_strided_row::<2>(row.data(), width, out);
+        }
+        LumaSourceKind::PackedColor(channels) => {
+            horizontal_3tap_packed_row(row.data(), width, channels, out);
+        }
     }
     tags[slot] = y;
     Ok(())
@@ -167,29 +172,63 @@ fn horizontal_ring_row(horizontal_sums: &[u32], width: usize, y: usize) -> &[u32
     &horizontal_sums[slot * width..(slot + 1) * width]
 }
 
-fn horizontal_3tap(row: LumaRow<'_>, x0: usize, x1: usize, x2: usize) -> u32 {
-    match row.kind() {
-        LumaSourceKind::Native | LumaSourceKind::Nv12 => {
-            let data = row.data();
-            u32::from(data[x0]) + 2 * u32::from(data[x1]) + u32::from(data[x2])
-        }
-        LumaSourceKind::Yuyv => {
-            let data = row.data();
-            let x0 = x0 * 2;
-            let x1 = x1 * 2;
-            let x2 = x2 * 2;
-            u32::from(data[x0]) + 2 * u32::from(data[x1]) + u32::from(data[x2])
-        }
-        LumaSourceKind::PackedColor(channels) => {
-            let bpp = channels.bytes_per_pixel();
-            let data = row.data();
-            let x0 = x0 * bpp;
-            let x1 = x1 * bpp;
-            let x2 = x2 * bpp;
-            u32::from(packed_luma(&data[x0..x0 + bpp], channels))
-                + 2 * u32::from(packed_luma(&data[x1..x1 + bpp], channels))
-                + u32::from(packed_luma(&data[x2..x2 + bpp], channels))
-        }
+fn horizontal_3tap_native_row(data: &[u8], width: usize, out: &mut [u32]) {
+    if width == 0 {
+        return;
+    }
+    out[0] = 3 * u32::from(data[0]) + u32::from(data[width.min(2) - 1]);
+    for x in 1..width.saturating_sub(1) {
+        out[x] = u32::from(data[x - 1]) + 2 * u32::from(data[x]) + u32::from(data[x + 1]);
+    }
+    if width > 1 {
+        out[width - 1] = u32::from(data[width - 2]) + 3 * u32::from(data[width - 1]);
+    }
+}
+
+fn horizontal_3tap_strided_row<const STRIDE: usize>(data: &[u8], width: usize, out: &mut [u32]) {
+    if width == 0 {
+        return;
+    }
+    out[0] = 3 * u32::from(data[0]) + u32::from(data[(width.min(2) - 1) * STRIDE]);
+    for x in 1..width.saturating_sub(1) {
+        out[x] = u32::from(data[(x - 1) * STRIDE])
+            + 2 * u32::from(data[x * STRIDE])
+            + u32::from(data[(x + 1) * STRIDE]);
+    }
+    if width > 1 {
+        out[width - 1] =
+            u32::from(data[(width - 2) * STRIDE]) + 3 * u32::from(data[(width - 1) * STRIDE]);
+    }
+}
+
+fn horizontal_3tap_packed_row(
+    data: &[u8],
+    width: usize,
+    channels: eidos_frame::PackedChannels,
+    out: &mut [u32],
+) {
+    if width == 0 {
+        return;
+    }
+    let bpp = channels.bytes_per_pixel();
+    out[0] = 3 * u32::from(packed_luma(&data[..bpp], channels))
+        + u32::from(packed_luma(
+            &data[(width.min(2) - 1) * bpp..width.min(2) * bpp],
+            channels,
+        ));
+    for x in 1..width.saturating_sub(1) {
+        let prev = (x - 1) * bpp;
+        let center = x * bpp;
+        let next = (x + 1) * bpp;
+        out[x] = u32::from(packed_luma(&data[prev..prev + bpp], channels))
+            + 2 * u32::from(packed_luma(&data[center..center + bpp], channels))
+            + u32::from(packed_luma(&data[next..next + bpp], channels));
+    }
+    if width > 1 {
+        let prev = (width - 2) * bpp;
+        let center = (width - 1) * bpp;
+        out[width - 1] = u32::from(packed_luma(&data[prev..prev + bpp], channels))
+            + 3 * u32::from(packed_luma(&data[center..center + bpp], channels));
     }
 }
 
