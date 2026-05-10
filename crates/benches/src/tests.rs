@@ -258,6 +258,13 @@ fn support_matrix_reports_declared_and_benchmarkable_paths() {
     assert!(
         markdown.contains("| contour | simplify_contours | Douglas-Peucker contour simplification")
     );
+    assert!(markdown.contains("| draw | draw_primitives | Bresenham lines"));
+    assert!(
+        markdown
+            .contains("| aruco | sample_bit_grid | perspective-correct ArUco bit-grid sampling")
+    );
+    assert!(markdown.contains("| detectors | detect_aruco | ArUco marker detection pipeline"));
+    assert!(markdown.contains("| temporal | predict | constant-velocity temporal prediction"));
     assert!(markdown.contains("| geometry | resize_nearest |"));
     assert!(summary_markdown.contains("Legend: ✅ native/direct"));
     assert!(summary_markdown.contains("| mask | threshold |"));
