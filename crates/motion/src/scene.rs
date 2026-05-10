@@ -319,17 +319,25 @@ fn sum_abs_diff_slices(prev: &[u8], current: &[u8]) -> u64 {
     let mut sum1 = 0u64;
     let mut sum2 = 0u64;
     let mut sum3 = 0u64;
+    let mut sum4 = 0u64;
+    let mut sum5 = 0u64;
+    let mut sum6 = 0u64;
+    let mut sum7 = 0u64;
 
-    let chunks = prev.chunks_exact(4).zip(current.chunks_exact(4));
+    let chunks = prev.chunks_exact(8).zip(current.chunks_exact(8));
     for (prev, current) in chunks {
         sum0 += u64::from(current[0].abs_diff(prev[0]));
         sum1 += u64::from(current[1].abs_diff(prev[1]));
         sum2 += u64::from(current[2].abs_diff(prev[2]));
         sum3 += u64::from(current[3].abs_diff(prev[3]));
+        sum4 += u64::from(current[4].abs_diff(prev[4]));
+        sum5 += u64::from(current[5].abs_diff(prev[5]));
+        sum6 += u64::from(current[6].abs_diff(prev[6]));
+        sum7 += u64::from(current[7].abs_diff(prev[7]));
     }
 
-    let remainder_start = len - (len % 4);
-    let mut sum = sum0 + sum1 + sum2 + sum3;
+    let remainder_start = len - (len % 8);
+    let mut sum = sum0 + sum1 + sum2 + sum3 + sum4 + sum5 + sum6 + sum7;
     for x in remainder_start..len {
         sum += u64::from(current[x].abs_diff(prev[x]));
     }
