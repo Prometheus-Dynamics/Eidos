@@ -4331,6 +4331,17 @@ fn operation_method(crate_name: &str, operation: &str) -> &'static str {
         ("contour", "raster_boundary_scan") => {
             "raster boundary-pixel scan, external boundary groups only"
         }
+        ("contour", "measure_contours") => "axis-aligned contour bounds and point count scan",
+        ("contour", "filter_contours") => "predicate filter over contour measurements",
+        ("contour", "select_largest_contour") => "single-pass largest contour selection",
+        ("contour", "rank_contours") => "sort contour indices by configured metric",
+        ("contour", "analyze_contours") => "spatial moments, Hu moments, and shape metrics",
+        ("contour", "convex_hull") => "monotonic-chain convex hull",
+        ("contour", "convexity_defects") => "convex-hull edge farthest-point defects",
+        ("contour", "enclosing_circle") => "Ritter-style minimum enclosing circle approximation",
+        ("contour", "simplify_contours") => "Douglas-Peucker contour simplification",
+        ("contour", "extract_quads") => "Douglas-Peucker quad candidate extraction",
+        ("contour", "shape_matching") => "Hu-moment contour shape distance",
         _ => "not benchmarked",
     }
 }
