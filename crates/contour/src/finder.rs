@@ -1,6 +1,6 @@
 use crate::{
     Contour, ContourConnectivity, ContourFinder, ContourFinderArgs, ContourFinderConfig,
-    ContourHierarchyEntry, Contours, EidosResult, PointI,
+    ContourHierarchyEntry, ContourTraceAlgorithm, Contours, EidosResult, PointI,
 };
 use eidos_core::{
     CvDimensions, CvInstrumentedOp, CvMetricsLevel, CvOperationId, CvOperationMetrics,
@@ -88,10 +88,6 @@ impl ContourFinder {
                 reason: "contour queue index exceeds reserved u32 label capacity",
             });
         }
-        if self.labels.len() != pixels {
-            self.labels.resize(pixels, 0);
-        }
-        self.labels.fill(0);
         let mut mask_rows = Vec::with_capacity(height);
         for y in 0..height {
             let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
@@ -99,6 +95,23 @@ impl ContourFinder {
             })?;
             mask_rows.push(row.data());
         }
+        self.hierarchy.clear();
+        for contour in self.contours.items.drain(..) {
+            self.point_buffers.push(contour.points);
+        }
+        if self.config.algorithm == ContourTraceAlgorithm::RasterBoundaryScan {
+            self.trace_raster_boundary_scan(&mask_rows, width, height, pixels);
+            self.metrics.select_path(kernel.path_kind);
+            self.metrics.record_pixels(pixels as u64, 0);
+            self.metrics
+                .record_scratch_high_water(self.raster_boundary_scratch_bytes());
+            self.metrics.finish(timer);
+            return Ok(&self.contours);
+        }
+        if self.labels.len() != pixels {
+            self.labels.resize(pixels, 0);
+        }
+        self.labels.fill(0);
         if !self.config.external_only {
             if self.boundary_marks.len() != pixels {
                 self.boundary_marks.resize(pixels, false);
@@ -107,10 +120,6 @@ impl ContourFinder {
         }
         self.label_to_contour.clear();
         self.label_to_contour.push(None);
-        self.hierarchy.clear();
-        for contour in self.contours.items.drain(..) {
-            self.point_buffers.push(contour.points);
-        }
 
         let mut next_label = 1u32;
         for y in 0..height {
@@ -153,6 +162,92 @@ impl ContourFinder {
         self.metrics.record_scratch_high_water(scratch_bytes);
         self.metrics.finish(timer);
         Ok(&self.contours)
+    }
+
+    fn trace_raster_boundary_scan(
+        &mut self,
+        mask_rows: &[&[u8]],
+        width: usize,
+        height: usize,
+        pixels: usize,
+    ) {
+        if self.boundary_marks.len() != pixels {
+            self.boundary_marks.resize(pixels, false);
+        }
+        self.boundary_marks.fill(false);
+        self.queue.clear();
+        for y in 0..height {
+            for x in 0..width {
+                let index = y * width + x;
+                if self.boundary_marks[index] || !is_boundary(mask_rows, width, height, x, y) {
+                    continue;
+                }
+                let contour = self.trace_boundary_component(mask_rows, width, height, x, y);
+                if !contour.points.is_empty() {
+                    self.contours.items.push(contour);
+                    self.hierarchy.push(ContourHierarchyEntry::default());
+                }
+            }
+        }
+    }
+
+    fn trace_boundary_component(
+        &mut self,
+        mask_rows: &[&[u8]],
+        width: usize,
+        height: usize,
+        start_x: usize,
+        start_y: usize,
+    ) -> Contour {
+        let start = start_y * width + start_x;
+        self.boundary_marks[start] = true;
+        self.queue.push(start as u32);
+        let mut points = self.point_buffers.pop().unwrap_or_default();
+        points.clear();
+        while let Some(index) = self.queue.pop() {
+            let index = index as usize;
+            let x = index % width;
+            let y = index / width;
+            points.push(PointI {
+                x: (x as i32).saturating_add(self.config.roi_offset.x),
+                y: (y as i32).saturating_add(self.config.roi_offset.y),
+            });
+            self.enqueue_boundary_neighbors(mask_rows, width, height, x, y);
+        }
+        Contour { points }
+    }
+
+    fn enqueue_boundary_neighbors(
+        &mut self,
+        mask_rows: &[&[u8]],
+        width: usize,
+        height: usize,
+        x: usize,
+        y: usize,
+    ) {
+        let x0 = x.saturating_sub(1);
+        let x1 = (x + 1).min(width.saturating_sub(1));
+        let y0 = y.saturating_sub(1);
+        let y1 = (y + 1).min(height.saturating_sub(1));
+        for yy in y0..=y1 {
+            for xx in x0..=x1 {
+                if xx == x && yy == y {
+                    continue;
+                }
+                let index = yy * width + xx;
+                if self.boundary_marks[index] || !is_boundary(mask_rows, width, height, xx, yy) {
+                    continue;
+                }
+                self.boundary_marks[index] = true;
+                self.queue.push(index as u32);
+            }
+        }
+    }
+
+    fn raster_boundary_scratch_bytes(&self) -> usize {
+        self.boundary_marks.capacity().div_ceil(8)
+            + self.queue.capacity() * size_of::<u32>()
+            + self.hierarchy.capacity() * size_of::<ContourHierarchyEntry>()
     }
 
     fn trace_component_boundary(
@@ -421,6 +516,7 @@ impl Default for ContourFinderConfig {
             external_only: false,
             roi_offset: PointI { x: 0, y: 0 },
             connectivity: ContourConnectivity::Four,
+            algorithm: ContourTraceAlgorithm::ConnectedComponentBoundary,
         }
     }
 }
@@ -516,12 +612,13 @@ const fn contour_path(fourcc: FourCc, input_reads_per_pixel: u8) -> CvPathDeclar
     .with_scratch(true)
 }
 fn is_boundary(mask_rows: &[&[u8]], width: usize, height: usize, x: usize, y: usize) -> bool {
-    x == 0
-        || y == 0
-        || x + 1 == width
-        || y + 1 == height
-        || mask_rows[y][x - 1] == 0
-        || mask_rows[y][x + 1] == 0
-        || mask_rows[y - 1][x] == 0
-        || mask_rows[y + 1][x] == 0
+    mask_rows[y][x] != 0
+        && (x == 0
+            || y == 0
+            || x + 1 == width
+            || y + 1 == height
+            || mask_rows[y][x - 1] == 0
+            || mask_rows[y][x + 1] == 0
+            || mask_rows[y - 1][x] == 0
+            || mask_rows[y + 1][x] == 0)
 }

@@ -63,6 +63,39 @@ fn contour_finder_extracts_rectangle_boundary_on_padded_mask() {
 }
 
 #[test]
+fn raster_boundary_scan_groups_boundary_pixels_without_component_labels() {
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 5,
+        height: 4,
+    })
+    .stride_padding(3)
+    .build_mask()
+    .expect("mask");
+    mask.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            if (1..=2).contains(&y) {
+                row.data()[1..=3].fill(255);
+            }
+        });
+    let mut finder = ContourFinder::new(ContourFinderConfig {
+        algorithm: ContourTraceAlgorithm::RasterBoundaryScan,
+        ..ContourFinderConfig::default()
+    });
+
+    let contours = finder
+        .apply(ContourFinderArgs { mask: &mask })
+        .expect("contours")
+        .clone();
+
+    assert_eq!(contours.items.len(), 1);
+    assert_eq!(contours.items[0].points.len(), 6);
+    assert!(finder.labels.is_empty());
+    assert!(finder.metrics().counters.scratch_high_water_bytes > 0);
+}
+
+#[test]
 fn contour_finder_metrics_report_native_path_and_scratch() {
     let mut mask = FrameFixture::new(FixtureSize {
         width: 5,

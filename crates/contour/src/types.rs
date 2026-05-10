@@ -26,18 +26,14 @@ pub struct ContourFinderConfig {
     pub roi_offset: PointI,
     /// Foreground component connectivity used by the flood-fill pass.
     pub connectivity: ContourConnectivity,
+    pub algorithm: ContourTraceAlgorithm,
 }
 
 pub struct ContourFinderArgs<'a> {
     pub mask: &'a MaskFrame,
 }
 
-/// Finds foreground connected-component boundaries in a binary mask.
-///
-/// This is a flood-fill connected-component implementation that collects
-/// boundary pixels and, unless `external_only` is set, runs a background
-/// component pass to report hole hierarchy. It is not a Suzuki-Abe border
-/// following implementation.
+/// Finds foreground boundaries in a binary mask.
 pub struct ContourFinder {
     pub(crate) config: ContourFinderConfig,
     pub(crate) labels: Vec<u32>,
@@ -72,6 +68,23 @@ pub struct ContourMeasurement {
 pub enum ContourConnectivity {
     Four,
     Eight,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContourTraceAlgorithm {
+    /// Flood-fill connected foreground components, collect boundary pixels,
+    /// and optionally run a background-component pass for hole hierarchy.
+    ConnectedComponentBoundary,
+    /// Scan and group boundary pixels directly. This is not Suzuki-Abe border
+    /// following; it is an external boundary-pixel grouping path for lower
+    /// memory pressure when hierarchy is not required.
+    RasterBoundaryScan,
+}
+
+impl Default for ContourTraceAlgorithm {
+    fn default() -> Self {
+        Self::ConnectedComponentBoundary
+    }
 }
 
 impl Default for ContourConnectivity {

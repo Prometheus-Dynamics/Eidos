@@ -20,10 +20,11 @@ pub use types::{
     ContourFinder, ContourFinderArgs, ContourFinderConfig, ContourHierarchyAudit,
     ContourHierarchyEntry, ContourMeasurement, ContourMeasurements, ContourMeasurer,
     ContourRankConfig, ContourRanker, ContourRankings, ContourShapeMetrics, ContourSimplifier,
-    ContourSortOrder, Contours, ConvexHull, ConvexityDefect, ConvexityDefects, EnclosingCircle,
-    HuMoments, LargestContour, LargestContourMetric, MinimumEnclosingTrianglePolicy, PolygonShape,
-    QuadCandidate, QuadExtraction, QuadExtractionConfig, QuadRejectionReason, ShapeMatchMetric,
-    ShapeMatchResult, SimplifyConfig, SimplifyMode, SpatialMoments, SubpixelRefinementPolicy,
+    ContourSortOrder, ContourTraceAlgorithm, Contours, ConvexHull, ConvexityDefect,
+    ConvexityDefects, EnclosingCircle, HuMoments, LargestContour, LargestContourMetric,
+    MinimumEnclosingTrianglePolicy, PolygonShape, QuadCandidate, QuadExtraction,
+    QuadExtractionConfig, QuadRejectionReason, ShapeMatchMetric, ShapeMatchResult, SimplifyConfig,
+    SimplifyMode, SpatialMoments, SubpixelRefinementPolicy,
 };
 
 #[cfg(test)]

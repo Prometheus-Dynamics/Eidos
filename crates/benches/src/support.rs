@@ -3,7 +3,7 @@ use crate::{
     detect_hardware_info, deterministic_frame_fixture, selected_harness,
 };
 use eidos_color::*;
-use eidos_contour::{ContourFinder, ContourFinderArgs};
+use eidos_contour::{ContourFinder, ContourFinderArgs, ContourTraceAlgorithm};
 use eidos_core::{
     CvInstrumentedOp, CvMetricsLevel, CvOperationId, CvOperationMetrics, CvPathDeclaration,
     CvPathKind, EidosError, FourCc, HeatMapFrame, LumaFrame, MaskFrame, MotionMask,
@@ -97,6 +97,12 @@ pub fn support_matrix_rows() -> Vec<SupportMatrixRow> {
         &mut rows,
         "contour",
         "connected_component_external_boundaries",
+        ContourFinder::supported_paths(),
+    );
+    append_paths(
+        &mut rows,
+        "contour",
+        "raster_boundary_scan",
         ContourFinder::supported_paths(),
     );
     append_mask_catalog_paths(&mut rows);
@@ -776,6 +782,12 @@ fn operation_support_catalog() -> Vec<OperationSupportSummary> {
         (
             "contour",
             "connected_component_external_boundaries",
+            MASK_NATIVE,
+            EMPTY_FORMATS,
+        ),
+        (
+            "contour",
+            "raster_boundary_scan",
             MASK_NATIVE,
             EMPTY_FORMATS,
         ),
@@ -1703,6 +1715,7 @@ fn is_benchmarkable(crate_name: &str, operation: &str, path: &CvPathDeclaration)
                 | ("geometry", "warp")
                 | ("contour", "connected_component_boundaries")
                 | ("contour", "connected_component_external_boundaries")
+                | ("contour", "raster_boundary_scan")
         )
 }
 
@@ -1726,6 +1739,9 @@ fn run_support_row(
             run_connected_component_boundaries_row(row, size, iterations)
         }
         ("contour", "connected_component_external_boundaries") => {
+            run_connected_component_boundaries_row(row, size, iterations)
+        }
+        ("contour", "raster_boundary_scan") => {
             run_connected_component_boundaries_row(row, size, iterations)
         }
         ("contour", _) => run_contour_analysis_catalog_row(row, size, iterations),
@@ -3127,6 +3143,11 @@ fn run_connected_component_boundaries_row(
     let mask = build_mask_frame(size, row.input_format)?;
     let config = eidos_contour::ContourFinderConfig {
         external_only: row.operation == "connected_component_external_boundaries",
+        algorithm: if row.operation == "raster_boundary_scan" {
+            ContourTraceAlgorithm::RasterBoundaryScan
+        } else {
+            ContourTraceAlgorithm::ConnectedComponentBoundary
+        },
         ..eidos_contour::ContourFinderConfig::default()
     };
     let mut op = ContourFinder::new(config).with_metrics_level(CvMetricsLevel::Summary);
@@ -4304,6 +4325,9 @@ fn operation_method(crate_name: &str, operation: &str) -> &'static str {
         }
         ("contour", "connected_component_external_boundaries") => {
             "flood-fill connected components, external boundary pixels only"
+        }
+        ("contour", "raster_boundary_scan") => {
+            "raster boundary-pixel scan, external boundary groups only"
         }
         _ => "not benchmarked",
     }
