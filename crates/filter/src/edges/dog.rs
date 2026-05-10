@@ -361,8 +361,32 @@ fn horizontal_rows_u8_radius1_radius2(
         radius2[1] = 5 * left + 11 * right;
         return;
     }
-    horizontal_row_u8_radius1(row, width, radius1);
-    horizontal_row_u8_radius2(row, width, radius2);
+    radius1[0] = 3 * u32::from(row[0]) + u32::from(row[1]);
+    radius2[0] = 11 * u32::from(row[0]) + 4 * u32::from(row[1]) + u32::from(row[2]);
+    radius1[1] = u32::from(row[0]) + 2 * u32::from(row[1]) + u32::from(row[2]);
+    radius2[1] = 5 * u32::from(row[0])
+        + 6 * u32::from(row[1])
+        + 4 * u32::from(row[2])
+        + u32::from(row[3.min(width - 1)]);
+    for x in 2..width - 2 {
+        radius1[x] = u32::from(row[x - 1]) + 2 * u32::from(row[x]) + u32::from(row[x + 1]);
+        radius2[x] = u32::from(row[x - 2])
+            + 4 * u32::from(row[x - 1])
+            + 6 * u32::from(row[x])
+            + 4 * u32::from(row[x + 1])
+            + u32::from(row[x + 2]);
+    }
+    let penultimate = width - 2;
+    radius1[penultimate] = u32::from(row[penultimate - 1])
+        + 2 * u32::from(row[penultimate])
+        + u32::from(row[penultimate + 1]);
+    radius2[penultimate] = u32::from(row[width.saturating_sub(4)])
+        + 4 * u32::from(row[width - 3])
+        + 6 * u32::from(row[width - 2])
+        + 5 * u32::from(row[width - 1]);
+    radius1[width - 1] = u32::from(row[width - 2]) + 3 * u32::from(row[width - 1]);
+    radius2[width - 1] =
+        u32::from(row[width - 3]) + 4 * u32::from(row[width - 2]) + 11 * u32::from(row[width - 1]);
 }
 
 fn horizontal_row_yuyv(row: &[u8], width: usize, radius: usize, out: &mut [u32]) {
