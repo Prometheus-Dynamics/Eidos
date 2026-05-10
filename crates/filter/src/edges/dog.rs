@@ -152,63 +152,34 @@ fn dog_1_2_clamp_ring(
         if result.is_err() {
             return;
         }
-        for yy in y.saturating_sub(1)..=(y + 1).min(height.saturating_sub(1)) {
-            if let Err(err) = ensure_horizontal_row(
-                rows,
-                width,
-                yy,
-                1,
-                small_ring,
-                small_tags,
-                packed_luma_ring,
-                packed_luma_tags,
-            ) {
-                result = Err(err);
-                return;
-            }
-        }
-        if y == 0 {
-            if let Err(err) = ensure_horizontal_row(
-                rows,
-                width,
-                0,
-                1,
-                small_ring,
-                small_tags,
-                packed_luma_ring,
-                packed_luma_tags,
-            ) {
-                result = Err(err);
-                return;
-            }
-        }
-
+        let small_start = y.saturating_sub(1);
+        let small_end = (y + 1).min(height.saturating_sub(1));
         for yy in y.saturating_sub(2)..=(y + 2).min(height.saturating_sub(1)) {
-            if let Err(err) = ensure_horizontal_row(
-                rows,
-                width,
-                yy,
-                2,
-                large_ring,
-                large_tags,
-                packed_luma_ring,
-                packed_luma_tags,
-            ) {
-                result = Err(err);
-                return;
-            }
-        }
-        if y <= 1 {
-            if let Err(err) = ensure_horizontal_row(
-                rows,
-                width,
-                0,
-                2,
-                large_ring,
-                large_tags,
-                packed_luma_ring,
-                packed_luma_tags,
-            ) {
+            let err = if (small_start..=small_end).contains(&yy) {
+                ensure_horizontal_rows_1_2(
+                    rows,
+                    width,
+                    yy,
+                    small_ring,
+                    small_tags,
+                    large_ring,
+                    large_tags,
+                    packed_luma_ring,
+                    packed_luma_tags,
+                )
+            } else {
+                ensure_horizontal_row(
+                    rows,
+                    width,
+                    yy,
+                    2,
+                    large_ring,
+                    large_tags,
+                    packed_luma_ring,
+                    packed_luma_tags,
+                )
+            };
+            if let Err(err) = err {
                 result = Err(err);
                 return;
             }
@@ -250,6 +221,52 @@ fn dog_combine_1_2_clamp_row(
         let large = (l0[x] + 4 * l1[x] + 6 * l2[x] + 4 * l3[x] + l4[x] + 128) / 256;
         dst[x] = small.abs_diff(large) as u8;
     }
+}
+
+fn ensure_horizontal_rows_1_2(
+    rows: LumaRows<'_>,
+    width: usize,
+    y: usize,
+    small_ring: &mut [u32],
+    small_tags: &mut [usize],
+    large_ring: &mut [u32],
+    large_tags: &mut [usize],
+    packed_luma_ring: &mut [u8],
+    packed_luma_tags: &mut [usize],
+) -> EidosResult<()> {
+    let small_slot = y % small_tags.len();
+    let large_slot = y % large_tags.len();
+    let needs_small = small_tags[small_slot] != y;
+    let needs_large = large_tags[large_slot] != y;
+    if !needs_small && !needs_large {
+        return Ok(());
+    }
+
+    let row = rows.row(y)?;
+    let small_out = &mut small_ring[small_slot * width..(small_slot + 1) * width];
+    let large_out = &mut large_ring[large_slot * width..(large_slot + 1) * width];
+    match row.kind() {
+        LumaSourceKind::Native | LumaSourceKind::Nv12 => {
+            horizontal_rows_u8_radius1_radius2(row.data(), width, small_out, large_out);
+        }
+        LumaSourceKind::Yuyv => {
+            horizontal_rows_yuyv_radius1_radius2(row.data(), width, small_out, large_out);
+        }
+        LumaSourceKind::PackedColor(channels) => {
+            let luma_row = ensure_packed_luma_row(
+                row.data(),
+                channels,
+                width,
+                y,
+                packed_luma_ring,
+                packed_luma_tags,
+            );
+            horizontal_rows_u8_radius1_radius2(luma_row, width, small_out, large_out);
+        }
+    }
+    small_tags[small_slot] = y;
+    large_tags[large_slot] = y;
+    Ok(())
 }
 
 fn ensure_horizontal_row(
@@ -320,12 +337,68 @@ fn horizontal_row_u8(row: &[u8], width: usize, radius: usize, out: &mut [u32]) {
     }
 }
 
+fn horizontal_rows_u8_radius1_radius2(
+    row: &[u8],
+    width: usize,
+    radius1: &mut [u32],
+    radius2: &mut [u32],
+) {
+    if width == 0 {
+        return;
+    }
+    if width == 1 {
+        let value = u32::from(row[0]);
+        radius1[0] = 4 * value;
+        radius2[0] = 16 * value;
+        return;
+    }
+    if width == 2 {
+        let left = u32::from(row[0]);
+        let right = u32::from(row[1]);
+        radius1[0] = 3 * left + right;
+        radius1[1] = left + 3 * right;
+        radius2[0] = 11 * left + 5 * right;
+        radius2[1] = 5 * left + 11 * right;
+        return;
+    }
+    horizontal_row_u8_radius1(row, width, radius1);
+    horizontal_row_u8_radius2(row, width, radius2);
+}
+
 fn horizontal_row_yuyv(row: &[u8], width: usize, radius: usize, out: &mut [u32]) {
     match radius {
         1 => horizontal_row_yuyv_radius1(row, width, out),
         2 => horizontal_row_yuyv_radius2(row, width, out),
         _ => {}
     }
+}
+
+fn horizontal_rows_yuyv_radius1_radius2(
+    row: &[u8],
+    width: usize,
+    radius1: &mut [u32],
+    radius2: &mut [u32],
+) {
+    if width == 0 {
+        return;
+    }
+    if width == 1 {
+        let value = u32::from(row[0]);
+        radius1[0] = 4 * value;
+        radius2[0] = 16 * value;
+        return;
+    }
+    if width == 2 {
+        let left = u32::from(row[0]);
+        let right = u32::from(row[2]);
+        radius1[0] = 3 * left + right;
+        radius1[1] = left + 3 * right;
+        radius2[0] = 11 * left + 5 * right;
+        radius2[1] = 5 * left + 11 * right;
+        return;
+    }
+    horizontal_row_yuyv_radius1(row, width, radius1);
+    horizontal_row_yuyv_radius2(row, width, radius2);
 }
 
 fn horizontal_row_u8_radius1(row: &[u8], width: usize, out: &mut [u32]) {
