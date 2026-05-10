@@ -1,5 +1,6 @@
 use super::kernels::*;
 use super::*;
+use crate::types::BorderClearState;
 
 impl RemoveSmallNoise {
     pub fn new(config: AreaCleanupConfig) -> Self {
@@ -29,6 +30,7 @@ impl RemoveSmallHoles {
         Self {
             config,
             scratch: Scratch::new(),
+            border_state: BorderClearState::default(),
             background: None,
             components: ConnectedComponents::new(),
             selected_labels: Vec::new(),
@@ -48,6 +50,7 @@ impl RemoveSmallHoles {
             args.mask,
             self.config,
             &mut self.scratch,
+            &mut self.border_state,
             &mut self.background,
             &mut self.components,
             &mut self.selected_labels,

@@ -614,6 +614,8 @@ fn border_clear_removes_foreground_connected_to_border() {
     clear
         .apply(MaskInPlaceArgs { mask: &mut mask })
         .expect("border clear");
+    assert!(clear.state.runs.capacity() >= 2);
+    assert!(clear.state.parents.capacity() >= 2);
 
     assert_eq!(clear.scratch_diagnostics().named_regions, 1);
     let plane = mask.as_frame().planes().pop().expect("mask plane");

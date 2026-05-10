@@ -499,8 +499,26 @@ pub struct HoleFill {
     pub(crate) scratch: Scratch,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct BorderRun {
+    pub(crate) y: usize,
+    pub(crate) start_x: usize,
+    pub(crate) end_x: usize,
+    pub(crate) label: usize,
+}
+
+#[derive(Default)]
+pub(crate) struct BorderClearState {
+    pub(crate) runs: Vec<BorderRun>,
+    pub(crate) prev_row: Vec<BorderRun>,
+    pub(crate) current_row: Vec<BorderRun>,
+    pub(crate) parents: Vec<usize>,
+    pub(crate) touches_border: Vec<bool>,
+}
+
 pub struct BorderClear {
     pub(crate) scratch: Scratch,
+    pub(crate) state: BorderClearState,
 }
 
 pub struct SeededFloodFill {
@@ -526,6 +544,7 @@ pub struct RemoveSmallNoise {
 pub struct RemoveSmallHoles {
     pub(crate) config: AreaCleanupConfig,
     pub(crate) scratch: Scratch,
+    pub(crate) border_state: BorderClearState,
     pub(crate) background: Option<MaskFrame>,
     pub(crate) components: ConnectedComponents,
     pub(crate) selected_labels: Vec<u32>,

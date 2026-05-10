@@ -1,4 +1,5 @@
 use super::*;
+use crate::types::{BorderClearState, BorderRun};
 
 pub(super) fn downscale_mask_rows(
     src: eidos_core::VisibleRows<'_>,
@@ -224,6 +225,7 @@ pub(super) fn fill_mask_holes(mask: &mut MaskFrame, scratch: &mut Scratch) -> Ei
 pub(super) fn clear_border_components(
     mask: &mut MaskFrame,
     scratch: &mut Scratch,
+    state: &mut BorderClearState,
 ) -> EidosResult<()> {
     validate_mask_dst(mask)?;
     validate_writable(mask.as_frame_mut())?;
@@ -231,11 +233,20 @@ pub(super) fn clear_border_components(
     let rows = mask.as_frame().visible_rows(0)?;
     let width = rows.row_bytes();
     let height = rows.len();
-    let mut runs = Vec::<BorderRun>::new();
-    let mut prev_row = Vec::<BorderRun>::new();
-    let mut current_row = Vec::<BorderRun>::new();
-    let mut parents = vec![0usize];
-    let mut touches_border = vec![false];
+    let BorderClearState {
+        runs,
+        prev_row,
+        current_row,
+        parents,
+        touches_border,
+    } = state;
+    runs.clear();
+    prev_row.clear();
+    current_row.clear();
+    parents.clear();
+    parents.push(0);
+    touches_border.clear();
+    touches_border.push(false);
     let mut next_label = 1usize;
 
     for y in 0..height {
@@ -268,17 +279,17 @@ pub(super) fn clear_border_components(
             };
             for previous in prev_row.iter().copied() {
                 if border_runs_touch(run, previous) {
-                    union_border_labels(&mut parents, run.label, previous.label);
+                    union_border_labels(parents, run.label, previous.label);
                 }
             }
             current_row.push(run);
             runs.push(run);
         }
-        std::mem::swap(&mut prev_row, &mut current_row);
+        std::mem::swap(prev_row, current_row);
     }
 
     for label in 1..parents.len() {
-        let root = find_border_label(&mut parents, label);
+        let root = find_border_label(parents, label);
         if touches_border[label] {
             touches_border[root] = true;
         }
@@ -293,7 +304,7 @@ pub(super) fn clear_border_components(
         let mut index = run_index;
         while index < runs.len() && runs[index].y == y {
             let run = runs[index];
-            let root = find_border_label(&mut parents, run.label);
+            let root = find_border_label(parents, run.label);
             if touches_border[root] {
                 row.data()[run.start_x..=run.end_x].fill(0);
             }
@@ -301,14 +312,6 @@ pub(super) fn clear_border_components(
         }
     });
     Ok(())
-}
-
-#[derive(Clone, Copy)]
-struct BorderRun {
-    y: usize,
-    start_x: usize,
-    end_x: usize,
-    label: usize,
 }
 
 fn border_runs_touch(current: BorderRun, previous: BorderRun) -> bool {
@@ -1162,13 +1165,14 @@ pub(super) fn remove_small_holes(
     mask: &mut MaskFrame,
     config: AreaCleanupConfig,
     scratch: &mut Scratch,
+    border_state: &mut BorderClearState,
     background: &mut Option<MaskFrame>,
     components: &mut ConnectedComponents,
     remove: &mut Vec<u32>,
 ) -> EidosResult<()> {
     let background = reusable_background_mask(mask, background)?;
     invert_binary_mask(background)?;
-    clear_border_components(background, scratch)?;
+    clear_border_components(background, scratch, border_state)?;
     remove.clear();
     remove.extend(
         components

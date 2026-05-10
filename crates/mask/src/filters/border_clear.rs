@@ -1,10 +1,12 @@
 use super::kernels::*;
 use super::*;
+use crate::types::BorderClearState;
 
 impl BorderClear {
     pub fn new() -> Self {
         Self {
             scratch: Scratch::new(),
+            state: BorderClearState::default(),
         }
     }
 
@@ -13,7 +15,7 @@ impl BorderClear {
     }
 
     pub fn apply(&mut self, args: MaskInPlaceArgs<'_>) -> EidosResult<()> {
-        clear_border_components(args.mask, &mut self.scratch)
+        clear_border_components(args.mask, &mut self.scratch, &mut self.state)
     }
 }
 
