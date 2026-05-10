@@ -1022,14 +1022,21 @@ fn adaptive_gaussian_radius3_packed_threshold_rows(
                     }
                 }
             }
+            let row0 = &luma_row_ring[slots[0] * width..(slots[0] + 1) * width];
+            let row1 = &luma_row_ring[slots[1] * width..(slots[1] + 1) * width];
+            let row2 = &luma_row_ring[slots[2] * width..(slots[2] + 1) * width];
+            let row3 = &luma_row_ring[slots[3] * width..(slots[3] + 1) * width];
+            let row4 = &luma_row_ring[slots[4] * width..(slots[4] + 1) * width];
+            let row5 = &luma_row_ring[slots[5] * width..(slots[5] + 1) * width];
+            let row6 = &luma_row_ring[slots[6] * width..(slots[6] + 1) * width];
             for x in 0..width {
-                column_sums[x] = u32::from(luma_row_ring[slots[0] * width + x]) * K0
-                    + u32::from(luma_row_ring[slots[1] * width + x]) * K1
-                    + u32::from(luma_row_ring[slots[2] * width + x]) * K2
-                    + u32::from(luma_row_ring[slots[3] * width + x]) * K3
-                    + u32::from(luma_row_ring[slots[4] * width + x]) * K2
-                    + u32::from(luma_row_ring[slots[5] * width + x]) * K1
-                    + u32::from(luma_row_ring[slots[6] * width + x]) * K0;
+                column_sums[x] = u32::from(row0[x]) * K0
+                    + u32::from(row1[x]) * K1
+                    + u32::from(row2[x]) * K2
+                    + u32::from(row3[x]) * K3
+                    + u32::from(row4[x]) * K2
+                    + u32::from(row5[x]) * K1
+                    + u32::from(row6[x]) * K0;
             }
             FULL_WEIGHT
         } else {
