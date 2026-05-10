@@ -625,25 +625,103 @@ fn cross_sharpen_pixel_clamp_edge(
     let x0 = x.saturating_sub(1);
     let x1 = x;
     let x2 = x.saturating_add(1).min(width.saturating_sub(1));
-    cross_sharpen_samples(
-        fast_luma(rows[0], x1),
-        fast_luma(rows[1], x0),
-        fast_luma(rows[1], x1),
-        fast_luma(rows[1], x2),
-        fast_luma(rows[2], x1),
-        offset,
-    )
+    let [top, left, center, right, bottom] = cross_sharpen_samples_clamp(rows, x0, x1, x2);
+    cross_sharpen_samples(top, left, center, right, bottom, offset)
 }
 
 fn cross_sharpen_pixel_interior(rows: [LumaRow<'_>; 3], x: usize, offset: i32) -> u8 {
-    cross_sharpen_samples(
-        fast_luma(rows[0], x),
-        fast_luma(rows[1], x - 1),
-        fast_luma(rows[1], x),
-        fast_luma(rows[1], x + 1),
-        fast_luma(rows[2], x),
-        offset,
-    )
+    let [top, left, center, right, bottom] = cross_sharpen_samples_clamp(rows, x - 1, x, x + 1);
+    cross_sharpen_samples(top, left, center, right, bottom, offset)
+}
+
+fn cross_sharpen_samples_clamp(
+    rows: [LumaRow<'_>; 3],
+    left: usize,
+    center_x: usize,
+    right: usize,
+) -> [u8; 5] {
+    match rows[0].kind() {
+        LumaSourceKind::Native | LumaSourceKind::Nv12 => {
+            cross_sharpen_samples_strided(rows, left, center_x, right, 1)
+        }
+        LumaSourceKind::Yuyv => cross_sharpen_samples_strided(rows, left, center_x, right, 2),
+        LumaSourceKind::PackedColor(channels) => {
+            let stride = channels.bytes_per_pixel();
+            match channels {
+                PackedChannels::Rgb | PackedChannels::Rgba => {
+                    cross_sharpen_samples_packed_rgb(rows, left, center_x, right, stride)
+                }
+                PackedChannels::Bgr | PackedChannels::Bgra => {
+                    cross_sharpen_samples_packed_bgr(rows, left, center_x, right, stride)
+                }
+            }
+        }
+    }
+}
+
+fn cross_sharpen_samples_strided(
+    rows: [LumaRow<'_>; 3],
+    left: usize,
+    center_x: usize,
+    right: usize,
+    stride: usize,
+) -> [u8; 5] {
+    let a = rows[0].data();
+    let b = rows[1].data();
+    let c = rows[2].data();
+    [
+        a[center_x * stride],
+        b[left * stride],
+        b[center_x * stride],
+        b[right * stride],
+        c[center_x * stride],
+    ]
+}
+
+fn cross_sharpen_samples_packed_rgb(
+    rows: [LumaRow<'_>; 3],
+    left: usize,
+    center_x: usize,
+    right: usize,
+    stride: usize,
+) -> [u8; 5] {
+    let a = rows[0].data();
+    let b = rows[1].data();
+    let c = rows[2].data();
+    [
+        packed_rgb_luma(a, center_x * stride),
+        packed_rgb_luma(b, left * stride),
+        packed_rgb_luma(b, center_x * stride),
+        packed_rgb_luma(b, right * stride),
+        packed_rgb_luma(c, center_x * stride),
+    ]
+}
+
+fn cross_sharpen_samples_packed_bgr(
+    rows: [LumaRow<'_>; 3],
+    left: usize,
+    center_x: usize,
+    right: usize,
+    stride: usize,
+) -> [u8; 5] {
+    let a = rows[0].data();
+    let b = rows[1].data();
+    let c = rows[2].data();
+    [
+        packed_bgr_luma(a, center_x * stride),
+        packed_bgr_luma(b, left * stride),
+        packed_bgr_luma(b, center_x * stride),
+        packed_bgr_luma(b, right * stride),
+        packed_bgr_luma(c, center_x * stride),
+    ]
+}
+
+fn packed_rgb_luma(data: &[u8], start: usize) -> u8 {
+    rgb_luma(data[start], data[start + 1], data[start + 2])
+}
+
+fn packed_bgr_luma(data: &[u8], start: usize) -> u8 {
+    rgb_luma(data[start + 2], data[start + 1], data[start])
 }
 
 fn cross_sharpen_samples(top: u8, left: u8, center: u8, right: u8, bottom: u8, offset: i32) -> u8 {
