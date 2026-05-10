@@ -6,6 +6,9 @@ pub(super) fn blur_rows(
     vertical_sums: &mut Vec<u32>,
     horizontal_sums: &mut Vec<u32>,
 ) -> EidosResult<()> {
+    if config.radius == 1 && config.border == BorderMode::Clamp {
+        return blur_rows_3x3_clamp(src, dst, vertical_sums, horizontal_sums);
+    }
     let radius = config.radius as i32;
     let width = src.width();
     let height = src.len();
@@ -65,6 +68,129 @@ pub(super) fn blur_rows(
         }
     });
     result
+}
+
+fn blur_rows_3x3_clamp(
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    vertical_sums: &mut Vec<u32>,
+    horizontal_sums: &mut Vec<u32>,
+) -> EidosResult<()> {
+    let width = src.width();
+    let height = src.len();
+    if width == 0 || height == 0 {
+        return Ok(());
+    }
+    vertical_sums.resize(width, 0);
+    horizontal_sums.resize(width.saturating_mul(3), 0);
+    vertical_sums.fill(0);
+
+    for logical_y in -1..=1 {
+        let slot = horizontal_ring_slot(logical_y, 1, 3)?;
+        let row_sums = scratch_row_mut(horizontal_sums, width, slot)?;
+        horizontal_box_sums_3_clamp(src, width, clamp_row(logical_y, height), row_sums)?;
+        for (sum, row_sum) in vertical_sums.iter_mut().zip(row_sums.iter()) {
+            *sum += *row_sum;
+        }
+    }
+
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        for (x, dst) in dst_row.data().iter_mut().enumerate().take(width) {
+            *dst = ((vertical_sums[x] + 4) / 9) as u8;
+        }
+        if y + 1 >= height {
+            return;
+        }
+
+        let logical_old_y = y as i32 - 1;
+        let logical_new_y = y as i32 + 2;
+        let slot = match horizontal_ring_slot(logical_old_y, 1, 3) {
+            Ok(slot) => slot,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        {
+            let row_sums = match scratch_row(horizontal_sums, width, slot) {
+                Ok(row) => row,
+                Err(err) => {
+                    result = Err(err);
+                    return;
+                }
+            };
+            for (sum, row_sum) in vertical_sums.iter_mut().zip(row_sums.iter()) {
+                *sum -= *row_sum;
+            }
+        }
+        {
+            let row_sums = match scratch_row_mut(horizontal_sums, width, slot) {
+                Ok(row) => row,
+                Err(err) => {
+                    result = Err(err);
+                    return;
+                }
+            };
+            if let Err(err) =
+                horizontal_box_sums_3_clamp(src, width, clamp_row(logical_new_y, height), row_sums)
+            {
+                result = Err(err);
+                return;
+            }
+            for (sum, row_sum) in vertical_sums.iter_mut().zip(row_sums.iter()) {
+                *sum += *row_sum;
+            }
+        }
+    });
+    result
+}
+
+fn clamp_row(y: i32, height: usize) -> usize {
+    y.clamp(0, height.saturating_sub(1) as i32) as usize
+}
+
+fn scratch_row(horizontal_sums: &[u32], width: usize, slot: usize) -> EidosResult<&[u32]> {
+    let start = slot
+        .checked_mul(width)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "box blur scratch row offset overflowed",
+        })?;
+    let end = start
+        .checked_add(width)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "box blur scratch row end overflowed",
+        })?;
+    horizontal_sums
+        .get(start..end)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "box blur scratch row is outside buffer",
+        })
+}
+
+fn scratch_row_mut(
+    horizontal_sums: &mut [u32],
+    width: usize,
+    slot: usize,
+) -> EidosResult<&mut [u32]> {
+    let start = slot
+        .checked_mul(width)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "box blur scratch row offset overflowed",
+        })?;
+    let end = start
+        .checked_add(width)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "box blur scratch row end overflowed",
+        })?;
+    horizontal_sums
+        .get_mut(start..end)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "box blur scratch row is outside buffer",
+        })
 }
 
 fn horizontal_sum_row_into(
@@ -1731,19 +1857,152 @@ fn horizontal_box_sums_clamp(
     sums: &mut [u32],
 ) -> EidosResult<()> {
     let row = src.row(y)?;
+    if row.data().len() < luma_row_required_bytes(row.kind(), width) {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "luma row is shorter than the visible width",
+        });
+    }
     let max_x = width.saturating_sub(1) as i32;
     let mut sum = 0u32;
     for xx in -radius..=radius {
-        sum = sum.saturating_add(row.value(xx.clamp(0, max_x) as usize)? as u32);
+        sum = sum.saturating_add(fast_luma(row, xx.clamp(0, max_x) as usize) as u32);
     }
     sums[0] = sum;
     for (x, value) in sums.iter_mut().enumerate().take(width).skip(1) {
         let left = (x as i32 - radius - 1).clamp(0, max_x) as usize;
         let right = (x as i32 + radius).clamp(0, max_x) as usize;
         sum = sum
-            .saturating_sub(row.value(left)? as u32)
-            .saturating_add(row.value(right)? as u32);
+            .saturating_sub(fast_luma(row, left) as u32)
+            .saturating_add(fast_luma(row, right) as u32);
         *value = sum;
     }
     Ok(())
+}
+
+fn horizontal_box_sums_3_clamp(
+    src: LumaRows<'_>,
+    width: usize,
+    y: usize,
+    sums: &mut [u32],
+) -> EidosResult<()> {
+    let row = src.row(y)?;
+    if row.data().len() < luma_row_required_bytes(row.kind(), width) {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "luma row is shorter than the visible width",
+        });
+    }
+    match row.kind() {
+        LumaSourceKind::Native | LumaSourceKind::Nv12 => {
+            horizontal_box_sums_3_stride(row.data(), width, 1, sums)
+        }
+        LumaSourceKind::Yuyv => horizontal_box_sums_3_stride(row.data(), width, 2, sums),
+        LumaSourceKind::PackedColor(eidos_frame::PackedChannels::Rgb)
+        | LumaSourceKind::PackedColor(eidos_frame::PackedChannels::Rgba) => {
+            horizontal_box_sums_3_rgb(row.data(), width, row.kind(), sums)
+        }
+        LumaSourceKind::PackedColor(eidos_frame::PackedChannels::Bgr)
+        | LumaSourceKind::PackedColor(eidos_frame::PackedChannels::Bgra) => {
+            horizontal_box_sums_3_bgr(row.data(), width, row.kind(), sums)
+        }
+    }
+}
+
+fn horizontal_box_sums_3_stride(
+    data: &[u8],
+    width: usize,
+    stride: usize,
+    sums: &mut [u32],
+) -> EidosResult<()> {
+    let first = u32::from(data[0]);
+    let mut sum = first + first + u32::from(data[usize::from(width > 1) * stride]);
+    sums[0] = sum;
+    for (x, value) in sums.iter_mut().enumerate().take(width).skip(1) {
+        let left = x.saturating_sub(2) * stride;
+        let right = (x + 1).min(width - 1) * stride;
+        sum = sum - u32::from(data[left]) + u32::from(data[right]);
+        *value = sum;
+    }
+    Ok(())
+}
+
+fn horizontal_box_sums_3_rgb(
+    data: &[u8],
+    width: usize,
+    kind: LumaSourceKind,
+    sums: &mut [u32],
+) -> EidosResult<()> {
+    let stride = packed_stride(kind);
+    let first = u32::from(rgb_luma(data[0], data[1], data[2]));
+    let second = usize::from(width > 1) * stride;
+    let mut sum =
+        first + first + u32::from(rgb_luma(data[second], data[second + 1], data[second + 2]));
+    sums[0] = sum;
+    for (x, value) in sums.iter_mut().enumerate().take(width).skip(1) {
+        let left = x.saturating_sub(2) * stride;
+        let right = (x + 1).min(width - 1) * stride;
+        sum = sum - u32::from(rgb_luma(data[left], data[left + 1], data[left + 2]))
+            + u32::from(rgb_luma(data[right], data[right + 1], data[right + 2]));
+        *value = sum;
+    }
+    Ok(())
+}
+
+fn horizontal_box_sums_3_bgr(
+    data: &[u8],
+    width: usize,
+    kind: LumaSourceKind,
+    sums: &mut [u32],
+) -> EidosResult<()> {
+    let stride = packed_stride(kind);
+    let first = u32::from(rgb_luma(data[2], data[1], data[0]));
+    let second = usize::from(width > 1) * stride;
+    let mut sum =
+        first + first + u32::from(rgb_luma(data[second + 2], data[second + 1], data[second]));
+    sums[0] = sum;
+    for (x, value) in sums.iter_mut().enumerate().take(width).skip(1) {
+        let left = x.saturating_sub(2) * stride;
+        let right = (x + 1).min(width - 1) * stride;
+        sum = sum - u32::from(rgb_luma(data[left + 2], data[left + 1], data[left]))
+            + u32::from(rgb_luma(data[right + 2], data[right + 1], data[right]));
+        *value = sum;
+    }
+    Ok(())
+}
+
+fn packed_stride(kind: LumaSourceKind) -> usize {
+    match kind {
+        LumaSourceKind::PackedColor(channels) => channels.bytes_per_pixel(),
+        LumaSourceKind::Native | LumaSourceKind::Nv12 | LumaSourceKind::Yuyv => 1,
+    }
+}
+
+fn luma_row_required_bytes(kind: LumaSourceKind, width: usize) -> usize {
+    match kind {
+        LumaSourceKind::Native | LumaSourceKind::Nv12 => width,
+        LumaSourceKind::Yuyv => width.saturating_mul(2),
+        LumaSourceKind::PackedColor(channels) => width.saturating_mul(channels.bytes_per_pixel()),
+    }
+}
+
+fn fast_luma(row: eidos_frame::LumaRow<'_>, x: usize) -> u8 {
+    let data = row.data();
+    match row.kind() {
+        LumaSourceKind::Native | LumaSourceKind::Nv12 => data[x],
+        LumaSourceKind::Yuyv => data[x * 2],
+        LumaSourceKind::PackedColor(channels) => {
+            let start = x * channels.bytes_per_pixel();
+            match channels {
+                eidos_frame::PackedChannels::Rgb | eidos_frame::PackedChannels::Rgba => {
+                    rgb_luma(data[start], data[start + 1], data[start + 2])
+                }
+                eidos_frame::PackedChannels::Bgr | eidos_frame::PackedChannels::Bgra => {
+                    rgb_luma(data[start + 2], data[start + 1], data[start])
+                }
+            }
+        }
+    }
+}
+
+fn rgb_luma(r: u8, g: u8, b: u8) -> u8 {
+    ((77u16 * r as u16 + 150u16 * g as u16 + 29u16 * b as u16) >> 8) as u8
 }
