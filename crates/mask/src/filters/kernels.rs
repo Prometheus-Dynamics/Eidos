@@ -45,6 +45,9 @@ fn downscale_mask_rows_2x2(
     let src_width = src.row_bytes();
     let src_height = src.len();
     let dst_width = dst.row_bytes();
+    let dst_height = dst.len();
+    let full_blocks =
+        dst_width.saturating_mul(2) <= src_width && dst_height.saturating_mul(2) <= src_height;
     dst.for_each_row_mut(|dy, mut dst_row| {
         if result.is_err() {
             return;
@@ -56,21 +59,39 @@ fn downscale_mask_rows_2x2(
             });
             return;
         };
-        let row1 = if sy + 1 < src_height {
-            match src.row(sy + 1) {
-                Some(row) => Some(row),
-                None => {
-                    result = Err(EidosError::InvalidFrameDescriptor {
-                        reason: "downscale source row is outside mask data",
-                    });
-                    return;
-                }
+        let Some(row1) = src.row(sy + 1) else {
+            if full_blocks || sy + 1 < src_height {
+                result = Err(EidosError::InvalidFrameDescriptor {
+                    reason: "downscale source row is outside mask data",
+                });
+                return;
             }
-        } else {
-            None
+            let row0 = row0.data();
+            for dx in 0..dst_width {
+                let sx = dx * 2;
+                let mut sum = u32::from(row0[sx]);
+                let mut count = 1u32;
+                if sx + 1 < src_width {
+                    sum += u32::from(row0[sx + 1]);
+                    count += 1;
+                }
+                dst_row.data()[dx] = (sum / count) as u8;
+            }
+            return;
         };
         let row0 = row0.data();
-        let row1 = row1.as_ref().map(|row| row.data());
+        let row1 = row1.data();
+        if full_blocks {
+            for dx in 0..dst_width {
+                let sx = dx * 2;
+                dst_row.data()[dx] = ((u32::from(row0[sx])
+                    + u32::from(row0[sx + 1])
+                    + u32::from(row1[sx])
+                    + u32::from(row1[sx + 1]))
+                    / 4) as u8;
+            }
+            return;
+        }
         for dx in 0..dst_width {
             let sx = dx * 2;
             let mut sum = u32::from(row0[sx]);
@@ -79,13 +100,11 @@ fn downscale_mask_rows_2x2(
                 sum += u32::from(row0[sx + 1]);
                 count += 1;
             }
-            if let Some(row1) = row1 {
-                sum += u32::from(row1[sx]);
+            sum += u32::from(row1[sx]);
+            count += 1;
+            if sx + 1 < src_width {
+                sum += u32::from(row1[sx + 1]);
                 count += 1;
-                if sx + 1 < src_width {
-                    sum += u32::from(row1[sx + 1]);
-                    count += 1;
-                }
             }
             dst_row.data()[dx] = (sum / count) as u8;
         }
