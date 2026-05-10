@@ -433,41 +433,56 @@ fn demosaic_interior_row_to_4ch<const BGR: bool>(
     let rgb = demosaic_pixel_from_rows(rows, plan, width, 0);
     write_4ch_pixel::<BGR>(dst, 0, rgb);
     let mut x = 1usize;
+    let mut offset = 4usize;
     match (pattern, y & 1 == 0) {
         (BayerPattern::Rggb, true) | (BayerPattern::Grbg, false) => {
             while x + 1 < width {
-                write_green_red_horizontal_pixel_4ch_at::<BGR>(rows, x, dst, x * 4);
+                write_green_red_horizontal_pixel_4ch_at::<BGR>(rows, x, dst, offset);
                 if x + 1 < width - 1 {
-                    write_red_pixel_4ch_at::<BGR>(rows, x + 1, dst, (x + 1) * 4);
+                    write_red_pixel_4ch_at::<BGR>(rows, x + 1, dst, offset + 4);
                 }
                 x += 2;
+                offset += 8;
             }
         }
         (BayerPattern::Rggb, false) | (BayerPattern::Grbg, true) => {
             while x + 1 < width {
-                write_blue_pixel_4ch_at::<BGR>(rows, x, dst, x * 4);
+                write_blue_pixel_4ch_at::<BGR>(rows, x, dst, offset);
                 if x + 1 < width - 1 {
-                    write_green_blue_horizontal_pixel_4ch_at::<BGR>(rows, x + 1, dst, (x + 1) * 4);
+                    write_green_blue_horizontal_pixel_4ch_at::<BGR>(
+                        rows,
+                        x + 1,
+                        dst,
+                        offset + 4,
+                    );
                 }
                 x += 2;
+                offset += 8;
             }
         }
         (BayerPattern::Bggr, true) | (BayerPattern::Gbrg, false) => {
             while x + 1 < width {
-                write_green_blue_horizontal_pixel_4ch_at::<BGR>(rows, x, dst, x * 4);
+                write_green_blue_horizontal_pixel_4ch_at::<BGR>(rows, x, dst, offset);
                 if x + 1 < width - 1 {
-                    write_blue_pixel_4ch_at::<BGR>(rows, x + 1, dst, (x + 1) * 4);
+                    write_blue_pixel_4ch_at::<BGR>(rows, x + 1, dst, offset + 4);
                 }
                 x += 2;
+                offset += 8;
             }
         }
         (BayerPattern::Bggr, false) | (BayerPattern::Gbrg, true) => {
             while x + 1 < width {
-                write_red_pixel_4ch_at::<BGR>(rows, x, dst, x * 4);
+                write_red_pixel_4ch_at::<BGR>(rows, x, dst, offset);
                 if x + 1 < width - 1 {
-                    write_green_red_horizontal_pixel_4ch_at::<BGR>(rows, x + 1, dst, (x + 1) * 4);
+                    write_green_red_horizontal_pixel_4ch_at::<BGR>(
+                        rows,
+                        x + 1,
+                        dst,
+                        offset + 4,
+                    );
                 }
                 x += 2;
+                offset += 8;
             }
         }
     }
