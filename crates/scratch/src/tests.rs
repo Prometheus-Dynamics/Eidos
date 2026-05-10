@@ -53,6 +53,7 @@ fn typed_named_regions_are_reused() {
 fn additional_typed_regions_are_reused_and_cleared() {
     let mut scratch = Scratch::new();
     scratch.named_i32s("grad_x", 8).copy_from_slice(&[1; 8]);
+    scratch.named_i64s("starts", 4).copy_from_slice(&[2; 4]);
     scratch.named_f32s("weights", 4).copy_from_slice(&[0.5; 4]);
     let capacity = scratch.capacity_bytes();
 
@@ -60,7 +61,41 @@ fn additional_typed_regions_are_reused_and_cleared() {
 
     assert_eq!(scratch.capacity_bytes(), capacity);
     assert_eq!(scratch.named_i32s("grad_x", 2), &[0, 0]);
+    assert_eq!(scratch.named_i64s("starts", 2), &[0, 0]);
     assert_eq!(scratch.named_f32s("weights", 2), &[0.0, 0.0]);
+}
+
+#[test]
+fn l2_distance_work_buffers_share_reusable_regions() {
+    let mut scratch = Scratch::new();
+    {
+        let (horizontal, row_output, row_input, envelope, starts) =
+            scratch.l2_distance_work_buffers("l2", 8, 4);
+        assert_eq!(horizontal.len(), 8);
+        assert_eq!(row_output.len(), 4);
+        assert_eq!(row_input.len(), 4);
+        assert_eq!(envelope.len(), 4);
+        assert_eq!(starts.len(), 5);
+        horizontal[0] = 7;
+        row_output[0] = 3;
+        row_input[0] = 2;
+        envelope[0] = 1;
+        starts[0] = -1;
+    }
+    let capacity = scratch.capacity_bytes();
+
+    scratch.clear();
+
+    assert_eq!(scratch.capacity_bytes(), capacity);
+    {
+        let (horizontal, row_output, row_input, envelope, starts) =
+            scratch.l2_distance_work_buffers("l2", 4, 2);
+        assert_eq!(horizontal, &[0, 0, 0, 0]);
+        assert_eq!(row_output, &[0, 0]);
+        assert_eq!(row_input, &[0, 0]);
+        assert_eq!(envelope, &[0, 0]);
+        assert_eq!(starts, &[0, 0, 0]);
+    }
 }
 
 #[test]

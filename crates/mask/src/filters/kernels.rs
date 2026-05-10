@@ -670,12 +670,10 @@ pub(super) fn distance_transform_l2(
     let width = rows.row_bytes();
     let height = rows.len();
     let pixels = width.saturating_mul(height);
+    let work_len = width.max(height);
     let mut has_background = false;
-    let mut row_input = vec![INF; width.max(height)];
-    let mut row_output = vec![0u16; width.max(height)];
-    let mut envelope = vec![0usize; width.max(height)];
-    let mut starts = vec![0i64; width.max(height).saturating_add(1)];
-    let horizontal = scratch.named_u16s("distance-transform-l2-capped", pixels);
+    let (horizontal, row_output, row_input, envelope, starts) =
+        scratch.l2_distance_work_buffers("distance-transform-l2-capped", pixels, work_len);
 
     for y in 0..height {
         let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
@@ -819,12 +817,10 @@ pub(super) fn l2_distance_threshold_seeds(
     let width = rows.row_bytes();
     let height = rows.len();
     let pixels = width.saturating_mul(height);
+    let work_len = width.max(height);
     let mut has_background = false;
-    let mut row_input = vec![INF; width.max(height)];
-    let mut row_output = vec![0u16; width.max(height)];
-    let mut envelope = vec![0usize; width.max(height)];
-    let mut starts = vec![0i64; width.max(height).saturating_add(1)];
-    let horizontal = scratch.named_u16s("watershed-l2-horizontal-capped", pixels);
+    let (horizontal, row_output, row_input, envelope, starts) =
+        scratch.l2_distance_work_buffers("watershed-l2-horizontal-capped", pixels, work_len);
     let min_distance = min_seed_distance as u32;
     let squared_cutoff = min_distance
         .saturating_mul(min_distance)

@@ -31,6 +31,9 @@ impl Scratch {
         for region in self.named_i32.values_mut() {
             region.clear();
         }
+        for region in self.named_i64.values_mut() {
+            region.clear();
+        }
         for region in self.named_f32.values_mut() {
             region.clear();
         }
@@ -227,6 +230,74 @@ impl Scratch {
         region
     }
 
+    pub fn named_i64s(&mut self, name: impl Into<String>, len: usize) -> &mut [i64] {
+        let base_capacity = self.capacity_bytes();
+        let region = self.named_i64.entry(name.into()).or_default();
+        let old_region_capacity = region.capacity();
+        region.resize(len, 0);
+        let new_region_capacity = region.capacity();
+        if new_region_capacity > old_region_capacity {
+            self.growth_events = self.growth_events.saturating_add(1);
+            self.peak_capacity_bytes = self.peak_capacity_bytes.max(
+                base_capacity - old_region_capacity * std::mem::size_of::<i64>()
+                    + new_region_capacity * std::mem::size_of::<i64>(),
+            );
+        }
+        region
+    }
+
+    pub fn l2_distance_work_buffers(
+        &mut self,
+        prefix: impl Into<String>,
+        pixels: usize,
+        work_len: usize,
+    ) -> (&mut [u16], &mut [u16], &mut [u32], &mut [usize], &mut [i64]) {
+        let before = self.capacity_bytes();
+        let prefix = prefix.into();
+        let u16_name = format!("{prefix}-u16");
+        let u32_name = format!("{prefix}-input-u32");
+        let usize_name = format!("{prefix}-envelope-usize");
+        let i64_name = format!("{prefix}-starts-i64");
+        let u16_len = pixels.saturating_add(work_len);
+
+        let u16_region = self.named_u16.entry(u16_name).or_default();
+        let old_u16_capacity = u16_region.capacity();
+        u16_region.resize(u16_len, 0);
+        let new_u16_capacity = u16_region.capacity();
+        let (horizontal, row_output) = u16_region.split_at_mut(pixels);
+
+        let row_input = self.named_u32.entry(u32_name).or_default();
+        let old_u32_capacity = row_input.capacity();
+        row_input.resize(work_len, 0);
+        let new_u32_capacity = row_input.capacity();
+
+        let envelope = self.named_usize.entry(usize_name).or_default();
+        let old_usize_capacity = envelope.capacity();
+        envelope.resize(work_len, 0);
+        let new_usize_capacity = envelope.capacity();
+
+        let starts = self.named_i64.entry(i64_name).or_default();
+        let old_i64_capacity = starts.capacity();
+        starts.resize(work_len.saturating_add(1), 0);
+        let new_i64_capacity = starts.capacity();
+
+        let old_bytes = old_u16_capacity * std::mem::size_of::<u16>()
+            + old_u32_capacity * std::mem::size_of::<u32>()
+            + old_usize_capacity * std::mem::size_of::<usize>()
+            + old_i64_capacity * std::mem::size_of::<i64>();
+        let new_bytes = new_u16_capacity * std::mem::size_of::<u16>()
+            + new_u32_capacity * std::mem::size_of::<u32>()
+            + new_usize_capacity * std::mem::size_of::<usize>()
+            + new_i64_capacity * std::mem::size_of::<i64>();
+        if new_bytes > old_bytes {
+            self.growth_events = self.growth_events.saturating_add(1);
+        }
+        let after = before - old_bytes + new_bytes;
+        self.peak_capacity_bytes = self.peak_capacity_bytes.max(after);
+
+        (horizontal, row_output, row_input, envelope, starts)
+    }
+
     pub fn named_f32s(&mut self, name: impl Into<String>, len: usize) -> &mut [f32] {
         let base_capacity = self.capacity_bytes();
         let region = self.named_f32.entry(name.into()).or_default();
@@ -322,6 +393,9 @@ impl Scratch {
         for region in self.named_i32.values_mut() {
             region.shrink_to_fit();
         }
+        for region in self.named_i64.values_mut() {
+            region.shrink_to_fit();
+        }
         for region in self.named_f32.values_mut() {
             region.shrink_to_fit();
         }
@@ -368,6 +442,11 @@ impl Scratch {
                 .map(|region| region.capacity() * std::mem::size_of::<i32>())
                 .sum::<usize>()
             + self
+                .named_i64
+                .values()
+                .map(|region| region.capacity() * std::mem::size_of::<i64>())
+                .sum::<usize>()
+            + self
                 .named_f32
                 .values()
                 .map(|region| region.capacity() * std::mem::size_of::<f32>())
@@ -407,6 +486,11 @@ impl Scratch {
                 .map(|region| region.len() * std::mem::size_of::<i32>())
                 .sum::<usize>()
             + self
+                .named_i64
+                .values()
+                .map(|region| region.len() * std::mem::size_of::<i64>())
+                .sum::<usize>()
+            + self
                 .named_f32
                 .values()
                 .map(|region| region.len() * std::mem::size_of::<f32>())
@@ -425,6 +509,7 @@ impl Scratch {
                 + self.named_u64.len()
                 + self.named_usize.len()
                 + self.named_i32.len()
+                + self.named_i64.len()
                 + self.named_f32.len(),
         }
     }

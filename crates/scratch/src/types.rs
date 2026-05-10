@@ -98,6 +98,7 @@ pub struct Scratch {
     pub(crate) named_u64: HashMap<String, Vec<u64>>,
     pub(crate) named_usize: HashMap<String, Vec<usize>>,
     pub(crate) named_i32: HashMap<String, Vec<i32>>,
+    pub(crate) named_i64: HashMap<String, Vec<i64>>,
     pub(crate) named_f32: HashMap<String, Vec<f32>>,
     pub(crate) peak_capacity_bytes: usize,
     pub(crate) growth_events: u64,
