@@ -87,6 +87,7 @@ void run_mode(const std::string& mode, bool optimized, int width, int height, in
     cv::Mat out3(height, width, CV_8UC3);
     cv::Mat tmp(height, width, CV_8UC1);
     cv::Mat tmp2(height, width, CV_8UC1);
+    cv::Mat half_mask(height / 2, width / 2, CV_8UC1);
     fill_gray(gray);
     gray2 = 255 - gray;
     fill_mask(mask);
@@ -116,6 +117,9 @@ void run_mode(const std::string& mode, bool optimized, int width, int height, in
     });
     add("mask", "threshold_adaptive_gaussian", [&] {
         cv::adaptiveThreshold(gray, out8, 255, cv::ADAPTIVE_THRESH_GAUSSIAN_C, cv::THRESH_BINARY, 7, 5);
+    });
+    add("mask", "downscale", [&] {
+        cv::resize(mask, half_mask, half_mask.size(), 0.0, 0.0, cv::INTER_AREA);
     });
     add("filter", "blur_gaussian", [&] {
         cv::GaussianBlur(gray, out8, cv::Size(3, 3), 0.0, 0.0, cv::BORDER_REPLICATE);

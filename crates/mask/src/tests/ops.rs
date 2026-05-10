@@ -653,6 +653,45 @@ fn border_clear_uses_four_connected_border_policy() {
 }
 
 #[test]
+fn downscale_factor_two_averages_visible_blocks_without_padding() {
+    let mut src = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 4,
+    })
+    .stride_padding(1)
+    .build_mask()
+    .expect("src");
+    src.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            for x in 0..4 {
+                row.data()[x] = (y * 40 + x * 10) as u8;
+            }
+        });
+    let mut dst = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 2,
+    })
+    .stride_padding(1)
+    .build_mask()
+    .expect("dst");
+
+    MaskDownscale::new(MaskDownscaleConfig { factor: 2 })
+        .apply(MaskDownscaleArgs {
+            src: &src,
+            dst: &mut dst,
+        })
+        .expect("downscale");
+
+    let plane = dst.as_frame().planes().pop().expect("dst plane");
+    assert_eq!(&plane.data()[0..2], &[25, 45]);
+    assert_eq!(plane.data()[2], 0xA5);
+    assert_eq!(&plane.data()[3..5], &[105, 125]);
+    assert_eq!(plane.data()[5], 0xA5);
+}
+
+#[test]
 fn seeded_flood_fill_replaces_connected_seed_region_only() {
     let mut mask = FrameFixture::new(FixtureSize {
         width: 5,

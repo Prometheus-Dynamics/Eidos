@@ -5,6 +5,9 @@ pub(super) fn downscale_mask_rows(
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     factor: usize,
 ) -> EidosResult<()> {
+    if factor == 2 {
+        return downscale_mask_rows_2x2(src, dst);
+    }
     let mut result = Ok(());
     let dst_width = dst.row_bytes();
     dst.for_each_row_mut(|dy, mut dst_row| {
@@ -29,6 +32,62 @@ pub(super) fn downscale_mask_rows(
                 }
             }
             dst_row.data()[dx] = if count == 0 { 0 } else { (sum / count) as u8 };
+        }
+    });
+    result
+}
+
+fn downscale_mask_rows_2x2(
+    src: eidos_core::VisibleRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+) -> EidosResult<()> {
+    let mut result = Ok(());
+    let src_width = src.row_bytes();
+    let src_height = src.len();
+    let dst_width = dst.row_bytes();
+    dst.for_each_row_mut(|dy, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let sy = dy * 2;
+        let Some(row0) = src.row(sy) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "downscale source row is outside mask data",
+            });
+            return;
+        };
+        let row1 = if sy + 1 < src_height {
+            match src.row(sy + 1) {
+                Some(row) => Some(row),
+                None => {
+                    result = Err(EidosError::InvalidFrameDescriptor {
+                        reason: "downscale source row is outside mask data",
+                    });
+                    return;
+                }
+            }
+        } else {
+            None
+        };
+        let row0 = row0.data();
+        let row1 = row1.as_ref().map(|row| row.data());
+        for dx in 0..dst_width {
+            let sx = dx * 2;
+            let mut sum = u32::from(row0[sx]);
+            let mut count = 1u32;
+            if sx + 1 < src_width {
+                sum += u32::from(row0[sx + 1]);
+                count += 1;
+            }
+            if let Some(row1) = row1 {
+                sum += u32::from(row1[sx]);
+                count += 1;
+                if sx + 1 < src_width {
+                    sum += u32::from(row1[sx + 1]);
+                    count += 1;
+                }
+            }
+            dst_row.data()[dx] = (sum / count) as u8;
         }
     });
     result
