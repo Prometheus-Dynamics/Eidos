@@ -1,3 +1,4 @@
+use crate::types::LabelPlane;
 use crate::{
     Contour, ContourConnectivity, ContourFinder, ContourFinderArgs, ContourFinderConfig,
     ContourHierarchyEntry, ContourTraceAlgorithm, Contours, EidosResult, PointI,
@@ -10,13 +11,23 @@ use eidos_frame::validate_mask_dst;
 use smallvec::SmallVec;
 use std::mem::size_of;
 
-const BACKGROUND_VISITED_LABEL: u32 = u32::MAX;
+const BACKGROUND_VISITED_LABEL_U16: u32 = u16::MAX as u32;
+const BACKGROUND_VISITED_LABEL_U32: u32 = u32::MAX;
 
 impl ContourFinder {
+    #[inline]
+    fn background_visited_label(&self) -> u32 {
+        if self.labels.is_compact() {
+            BACKGROUND_VISITED_LABEL_U16
+        } else {
+            BACKGROUND_VISITED_LABEL_U32
+        }
+    }
+
     pub fn new(config: ContourFinderConfig) -> Self {
         Self {
             config,
-            labels: Vec::new(),
+            labels: LabelPlane::default(),
             queue: Vec::new(),
             boundary_marks: Vec::new(),
             marked_boundary_indices: Vec::new(),
@@ -96,6 +107,7 @@ impl ContourFinder {
             })?;
             mask_rows.push(row.data());
         }
+        let foreground_runs = count_foreground_runs(&mask_rows, width);
         self.hierarchy.clear();
         for contour in self.contours.items.drain(..) {
             self.point_buffers.push(contour.points);
@@ -118,10 +130,11 @@ impl ContourFinder {
             self.metrics.finish(timer);
             return Ok(&self.contours);
         }
-        if self.labels.len() != pixels {
-            self.labels.resize(pixels, 0);
+        if foreground_runs < BACKGROUND_VISITED_LABEL_U16 as usize {
+            self.labels.use_compact(pixels);
+        } else {
+            self.labels.use_wide(pixels);
         }
-        self.labels.fill(0);
         if !self.config.external_only {
             if self.boundary_marks.len() != pixels {
                 self.boundary_marks.resize(pixels, false);
@@ -138,8 +151,8 @@ impl ContourFinder {
             let mut x = 0usize;
             while x < width {
                 let index = y * width + x;
-                if mask_rows[y][x] == 0 || self.labels[index] != 0 {
-                    while x < width && (row[x] == 0 || self.labels[row_base + x] != 0) {
+                if mask_rows[y][x] == 0 || self.labels.get(index) != 0 {
+                    while x < width && (row[x] == 0 || self.labels.get(row_base + x) != 0) {
                         x += 1;
                     }
                     continue;
@@ -169,7 +182,7 @@ impl ContourFinder {
         } else {
             self.boundary_marks.capacity().div_ceil(8)
         };
-        let scratch_bytes = self.labels.capacity() * size_of::<u32>()
+        let scratch_bytes = self.labels.capacity_bytes()
             + boundary_mark_bytes
             + self.queue.capacity() * size_of::<u32>()
             + self.marked_boundary_indices.capacity() * size_of::<u32>()
@@ -514,7 +527,7 @@ impl ContourFinder {
         }
         self.queue.clear();
         let start = start_y * width + start_x;
-        self.labels[start] = label;
+        self.labels.set(start, label);
         self.queue.push(start as u32);
 
         let mut points = self.point_buffers.pop().unwrap_or_default();
@@ -555,7 +568,7 @@ impl ContourFinder {
 
         while let Some(seed) = self.queue.pop() {
             let seed = seed as usize;
-            if self.labels[seed] != 0 {
+            if self.labels.get(seed) != 0 {
                 continue;
             }
             let y = seed / width;
@@ -569,7 +582,7 @@ impl ContourFinder {
             let mut left = x;
             while left > 0 {
                 let next = left - 1;
-                if row[next] == 0 || self.labels[row_base + next] != 0 {
+                if row[next] == 0 || self.labels.get(row_base + next) != 0 {
                     break;
                 }
                 left = next;
@@ -577,7 +590,7 @@ impl ContourFinder {
             let mut right = x;
             while right + 1 < width {
                 let next = right + 1;
-                if row[next] == 0 || self.labels[row_base + next] != 0 {
+                if row[next] == 0 || self.labels.get(row_base + next) != 0 {
                     break;
                 }
                 right = next;
@@ -585,7 +598,7 @@ impl ContourFinder {
 
             for xx in left..=right {
                 let index = row_base + xx;
-                self.labels[index] = label;
+                self.labels.set(index, label);
                 if is_boundary_in_scanline_run(mask_rows, width, height, row, left, right, xx, y) {
                     points.push(PointI {
                         x: (xx as i32).saturating_add(self.config.roi_offset.x),
@@ -618,13 +631,13 @@ impl ContourFinder {
         let mut x = left;
         while x <= right {
             let index = row_base + x;
-            if row[x] == 0 || self.labels[index] != 0 {
+            if row[x] == 0 || self.labels.get(index) != 0 {
                 x += 1;
                 continue;
             }
             self.queue.push(index as u32);
             x += 1;
-            while x <= right && row[x] != 0 && self.labels[row_base + x] == 0 {
+            while x <= right && row[x] != 0 && self.labels.get(row_base + x) == 0 {
                 x += 1;
             }
         }
@@ -636,15 +649,17 @@ impl ContourFinder {
         width: usize,
         height: usize,
     ) -> EidosResult<()> {
+        let background_visited_label = self.background_visited_label();
         for y in 0..height {
             let row = mask_rows[y];
             let row_base = y * width;
             let mut x = 0usize;
             while x < width {
                 let index = y * width + x;
-                if self.labels[index] == BACKGROUND_VISITED_LABEL || mask_rows[y][x] != 0 {
+                if self.labels.get(index) == background_visited_label || mask_rows[y][x] != 0 {
                     while x < width
-                        && (row[x] != 0 || self.labels[row_base + x] == BACKGROUND_VISITED_LABEL)
+                        && (row[x] != 0
+                            || self.labels.get(row_base + x) == background_visited_label)
                     {
                         x += 1;
                     }
@@ -685,7 +700,8 @@ impl ContourFinder {
         self.queue.clear();
         self.marked_boundary_indices.clear();
         let start = start_y * width + start_x;
-        self.labels[start] = BACKGROUND_VISITED_LABEL;
+        let background_visited_label = self.background_visited_label();
+        self.labels.set(start, background_visited_label);
         self.queue.push(start as u32);
         let mut touches_frame_border = false;
         let mut parent = None;
@@ -750,13 +766,14 @@ impl ContourFinder {
         self.marked_boundary_indices.clear();
         self.queue.push((start_y * width + start_x) as u32);
 
+        let background_visited_label = self.background_visited_label();
         let mut touches_frame_border = false;
         let mut parent = None;
         let mut parent_label = 0u32;
 
         while let Some(seed) = self.queue.pop() {
             let seed = seed as usize;
-            if self.labels[seed] != 0 {
+            if self.labels.get(seed) != 0 {
                 continue;
             }
             let y = seed / width;
@@ -770,7 +787,7 @@ impl ContourFinder {
             let mut left = x;
             while left > 0 {
                 let next = left - 1;
-                if row[next] != 0 || self.labels[row_base + next] != 0 {
+                if row[next] != 0 || self.labels.get(row_base + next) != 0 {
                     break;
                 }
                 left = next;
@@ -778,14 +795,14 @@ impl ContourFinder {
             let mut right = x;
             while right + 1 < width {
                 let next = right + 1;
-                if row[next] != 0 || self.labels[row_base + next] != 0 {
+                if row[next] != 0 || self.labels.get(row_base + next) != 0 {
                     break;
                 }
                 right = next;
             }
 
             for xx in left..=right {
-                self.labels[row_base + xx] = BACKGROUND_VISITED_LABEL;
+                self.labels.set(row_base + xx, background_visited_label);
             }
 
             let was_border_background = touches_frame_border;
@@ -862,13 +879,13 @@ impl ContourFinder {
         let mut x = left;
         while x <= right {
             let index = row_base + x;
-            if row[x] != 0 || self.labels[index] != 0 {
+            if row[x] != 0 || self.labels.get(index) != 0 {
                 x += 1;
                 continue;
             }
             self.queue.push(index as u32);
             x += 1;
-            while x <= right && row[x] == 0 && self.labels[row_base + x] == 0 {
+            while x <= right && row[x] == 0 && self.labels.get(row_base + x) == 0 {
                 x += 1;
             }
         }
@@ -887,10 +904,10 @@ impl ContourFinder {
             return;
         }
         let index = ny * width + nx;
-        if self.labels[index] != 0 || mask_rows[ny][nx] != 0 {
+        if self.labels.get(index) != 0 || mask_rows[ny][nx] != 0 {
             return;
         }
-        self.labels[index] = BACKGROUND_VISITED_LABEL;
+        self.labels.set(index, self.background_visited_label());
         self.queue.push(index as u32);
     }
 
@@ -902,13 +919,13 @@ impl ContourFinder {
 
     fn try_enqueue(&mut self, mask_rows: &[&[u8]], width: usize, x: usize, y: usize, label: u32) {
         let index = y * width + x;
-        if self.labels[index] != 0 {
+        if self.labels.get(index) != 0 {
             return;
         }
         if mask_rows[y][x] == 0 {
             return;
         }
-        self.labels[index] = label;
+        self.labels.set(index, label);
         self.queue.push(index as u32);
     }
 
@@ -1023,8 +1040,8 @@ impl ContourFinder {
         parent_label: &mut u32,
     ) {
         let index = y * width + x;
-        let label = self.labels[index];
-        if label == 0 || label == BACKGROUND_VISITED_LABEL {
+        let label = self.labels.get(index);
+        if label == 0 || label == self.background_visited_label() {
             return;
         }
         if !self.boundary_marks[index] {
@@ -1170,6 +1187,22 @@ fn is_boundary_in_scanline_run(
         return true;
     }
     mask_rows[y - 1][x] == 0 || mask_rows[y + 1][x] == 0
+}
+
+fn count_foreground_runs(mask_rows: &[&[u8]], width: usize) -> usize {
+    let mut runs = 0usize;
+    for row in mask_rows {
+        let mut in_run = false;
+        for value in row.iter().take(width) {
+            if *value == 0 {
+                in_run = false;
+            } else if !in_run {
+                runs = runs.saturating_add(1);
+                in_run = true;
+            }
+        }
+    }
+    runs
 }
 
 #[inline]

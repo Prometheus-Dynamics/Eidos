@@ -36,7 +36,7 @@ pub struct ContourFinderArgs<'a> {
 /// Finds foreground boundaries in a binary mask.
 pub struct ContourFinder {
     pub(crate) config: ContourFinderConfig,
-    pub(crate) labels: Vec<u32>,
+    pub(crate) labels: LabelPlane,
     pub(crate) queue: Vec<u32>,
     pub(crate) boundary_marks: Vec<bool>,
     pub(crate) marked_boundary_indices: Vec<u32>,
@@ -45,6 +45,88 @@ pub struct ContourFinder {
     pub(crate) contours: Contours,
     pub(crate) hierarchy: Vec<ContourHierarchyEntry>,
     pub(crate) metrics: CvMetricsState,
+}
+
+pub(crate) enum LabelPlane {
+    U16(Vec<u16>),
+    U32(Vec<u32>),
+}
+
+impl Default for LabelPlane {
+    fn default() -> Self {
+        Self::U16(Vec::new())
+    }
+}
+
+impl LabelPlane {
+    #[inline(always)]
+    pub(crate) fn use_compact(&mut self, len: usize) {
+        match self {
+            Self::U16(labels) => {
+                labels.resize(len, 0);
+                labels.fill(0);
+            }
+            Self::U32(labels) => {
+                let mut compact = Vec::new();
+                compact.resize(len, 0);
+                labels.clear();
+                *self = Self::U16(compact);
+            }
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn use_wide(&mut self, len: usize) {
+        match self {
+            Self::U16(labels) => {
+                let mut wide = Vec::new();
+                wide.resize(len, 0);
+                labels.clear();
+                *self = Self::U32(wide);
+            }
+            Self::U32(labels) => {
+                labels.resize(len, 0);
+                labels.fill(0);
+            }
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn is_compact(&self) -> bool {
+        matches!(self, Self::U16(_))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_empty(&self) -> bool {
+        match self {
+            Self::U16(labels) => labels.is_empty(),
+            Self::U32(labels) => labels.is_empty(),
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn get(&self, index: usize) -> u32 {
+        match self {
+            Self::U16(labels) => u32::from(labels[index]),
+            Self::U32(labels) => labels[index],
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn set(&mut self, index: usize, label: u32) {
+        match self {
+            Self::U16(labels) => labels[index] = label as u16,
+            Self::U32(labels) => labels[index] = label,
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn capacity_bytes(&self) -> usize {
+        match self {
+            Self::U16(labels) => labels.capacity() * std::mem::size_of::<u16>(),
+            Self::U32(labels) => labels.capacity() * std::mem::size_of::<u32>(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
