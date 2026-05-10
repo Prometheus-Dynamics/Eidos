@@ -6,6 +6,7 @@ impl BilateralFilter {
             config,
             spatial_weights: Vec::new(),
             range_weights: Vec::new(),
+            fixed_weights: Vec::new(),
         }
     }
 
@@ -35,6 +36,7 @@ impl BilateralFilter {
             &mut dst_rows,
             &mut self.spatial_weights,
             &mut self.range_weights,
+            &mut self.fixed_weights,
         )
     }
 }

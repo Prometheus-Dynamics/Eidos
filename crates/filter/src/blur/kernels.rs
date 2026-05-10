@@ -206,9 +206,10 @@ pub(super) fn bilateral_rows(
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     spatial_weights: &mut Vec<f32>,
     range_weights: &mut Vec<f32>,
+    fixed_weights: &mut Vec<u32>,
 ) -> EidosResult<()> {
     if config.radius == 1 && config.border == BorderMode::Clamp {
-        return bilateral_rows_3x3_clamp(config, src, dst, range_weights);
+        return bilateral_rows_3x3_clamp(config, src, dst, range_weights, fixed_weights);
     }
     let radius = config.radius as i32;
     let width = src.width();
@@ -277,9 +278,13 @@ fn bilateral_rows_3x3_clamp(
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     range_weights: &mut Vec<f32>,
+    fixed_weights: &mut Vec<u32>,
 ) -> EidosResult<()> {
     let width = src.width();
     let height = src.len();
+    if matches!(src.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12) {
+        return bilateral_rows_3x3_clamp_native(config, src, dst, fixed_weights);
+    }
     let spatial_denom = 2.0 * config.spatial_sigma * config.spatial_sigma;
     let range_denom = 2.0 * config.range_sigma * config.range_sigma;
     let corner_weight = (-(2.0f32) / spatial_denom).exp();
@@ -351,6 +356,90 @@ fn bilateral_rows_3x3_clamp(
             *dst = (weighted / weights.max(f32::EPSILON))
                 .round()
                 .clamp(0.0, 255.0) as u8;
+        }
+    });
+    result
+}
+
+fn bilateral_rows_3x3_clamp_native(
+    config: BilateralConfig,
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    fixed_weights: &mut Vec<u32>,
+) -> EidosResult<()> {
+    const WEIGHT_SCALE: f32 = 1_048_576.0;
+    let width = src.width();
+    let height = src.len();
+    let spatial_denom = 2.0 * config.spatial_sigma * config.spatial_sigma;
+    let range_denom = 2.0 * config.range_sigma * config.range_sigma;
+    let corner_weight = (-(2.0f32) / spatial_denom).exp();
+    let side_weight = (-(1.0f32) / spatial_denom).exp();
+    let spatial = [
+        corner_weight,
+        side_weight,
+        corner_weight,
+        side_weight,
+        1.0,
+        side_weight,
+        corner_weight,
+        side_weight,
+        corner_weight,
+    ];
+    fixed_weights.resize(9 * 256, 0);
+    for (position, spatial_weight) in spatial.into_iter().enumerate() {
+        for dr in 0..=255usize {
+            let diff = dr as f32;
+            let weight = spatial_weight * (-(diff * diff) / range_denom).exp();
+            fixed_weights[position * 256 + dr] = (weight * WEIGHT_SCALE).round().max(1.0) as u32;
+        }
+    }
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let y0 = y.saturating_sub(1);
+        let y1 = y;
+        let y2 = (y + 1).min(height.saturating_sub(1));
+        let Ok(row0) = src.row(y0) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "bilateral source row is outside frame data",
+            });
+            return;
+        };
+        let Ok(row1) = src.row(y1) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "bilateral source row is outside frame data",
+            });
+            return;
+        };
+        let Ok(row2) = src.row(y2) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "bilateral source row is outside frame data",
+            });
+            return;
+        };
+        let a = row0.data();
+        let b = row1.data();
+        let c = row2.data();
+        let dst_data = dst_row.data();
+        for x in 0..width {
+            let x0 = x.saturating_sub(1);
+            let x1 = x;
+            let x2 = (x + 1).min(width.saturating_sub(1));
+            let center = b[x1];
+            let window = [
+                a[x0], a[x1], a[x2], b[x0], b[x1], b[x2], c[x0], c[x1], c[x2],
+            ];
+            let mut weighted = 0u64;
+            let mut weights = 0u64;
+            for (position, sample) in window.into_iter().enumerate() {
+                let weight =
+                    u64::from(fixed_weights[position * 256 + sample.abs_diff(center) as usize]);
+                weighted = weighted.saturating_add(u64::from(sample).saturating_mul(weight));
+                weights = weights.saturating_add(weight);
+            }
+            dst_data[x] = ((weighted + weights / 2) / weights.max(1)).min(255) as u8;
         }
     });
     result

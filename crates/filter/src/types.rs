@@ -168,6 +168,7 @@ pub struct BilateralFilter {
     pub(crate) config: BilateralConfig,
     pub(crate) spatial_weights: Vec<f32>,
     pub(crate) range_weights: Vec<f32>,
+    pub(crate) fixed_weights: Vec<u32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
