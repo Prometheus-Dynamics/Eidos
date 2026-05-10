@@ -275,7 +275,10 @@ pub(super) fn adaptive_mean_threshold_rows(
     let width = src.width();
     let radius = config.radius;
     if matches!(src.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12) {
-        return adaptive_mean_threshold_native_rows(config, src, dst, scratch);
+        return adaptive_mean_threshold_strided_rows::<1>(config, src, dst, scratch);
+    }
+    if src.kind() == LumaSourceKind::Yuyv {
+        return adaptive_mean_threshold_strided_rows::<2>(config, src, dst, scratch);
     }
     let column_sums = scratch.named_u32s("adaptive-column-sums", width);
     column_sums.fill(0);
@@ -376,7 +379,7 @@ pub(super) fn adaptive_mean_threshold_rows(
     result
 }
 
-fn adaptive_mean_threshold_native_rows(
+fn adaptive_mean_threshold_strided_rows<const STRIDE: usize>(
     config: AdaptiveThresholdConfig,
     src: eidos_frame::LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
@@ -394,8 +397,8 @@ fn adaptive_mean_threshold_native_rows(
         for yy in summed_y_min..=summed_y_max {
             let src_row = src.row(yy)?;
             let data = src_row.data();
-            for (sum, value) in column_sums.iter_mut().zip(data.iter().copied()).take(width) {
-                *sum = sum.saturating_add(u32::from(value));
+            for (x, sum) in column_sums.iter_mut().enumerate().take(width) {
+                *sum = sum.saturating_add(u32::from(data[x * STRIDE]));
             }
         }
     }
@@ -414,8 +417,8 @@ fn adaptive_mean_threshold_native_rows(
                 return;
             };
             let data = src_row.data();
-            for (sum, value) in column_sums.iter_mut().zip(data.iter().copied()).take(width) {
-                *sum = sum.saturating_sub(u32::from(value));
+            for (x, sum) in column_sums.iter_mut().enumerate().take(width) {
+                *sum = sum.saturating_sub(u32::from(data[x * STRIDE]));
             }
             summed_y_min += 1;
         }
@@ -428,8 +431,8 @@ fn adaptive_mean_threshold_native_rows(
                 return;
             };
             let data = src_row.data();
-            for (sum, value) in column_sums.iter_mut().zip(data.iter().copied()).take(width) {
-                *sum = sum.saturating_add(u32::from(value));
+            for (x, sum) in column_sums.iter_mut().enumerate().take(width) {
+                *sum = sum.saturating_add(u32::from(data[x * STRIDE]));
             }
         }
         let vertical_count = y_max.saturating_sub(y_min).saturating_add(1) as u32;
@@ -458,7 +461,7 @@ fn adaptive_mean_threshold_native_rows(
             let horizontal_count = right.saturating_sub(left) as u32;
             let count = horizontal_count.saturating_mul(vertical_count).max(1);
             let mean = ((window_sum + count / 2) / count) as i16;
-            let value = src_data[x] as i16;
+            let value = src_data[x * STRIDE] as i16;
             dst_data[x] = if value >= mean.saturating_sub(config.offset) {
                 255
             } else {
