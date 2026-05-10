@@ -307,22 +307,26 @@ impl Scratch {
 
         let u16_region = self.named_u16.entry(u16_name).or_default();
         let old_u16_capacity = u16_region.capacity();
+        reserve_exact_if_needed(u16_region, u16_len);
         u16_region.resize(u16_len, 0);
         let new_u16_capacity = u16_region.capacity();
         let (horizontal, row_output) = u16_region.split_at_mut(pixels);
 
         let row_input = self.named_u32.entry(u32_name).or_default();
         let old_u32_capacity = row_input.capacity();
+        reserve_exact_if_needed(row_input, work_len);
         row_input.resize(work_len, 0);
         let new_u32_capacity = row_input.capacity();
 
         let envelope = self.named_usize.entry(usize_name).or_default();
         let old_usize_capacity = envelope.capacity();
+        reserve_exact_if_needed(envelope, work_len);
         envelope.resize(work_len, 0);
         let new_usize_capacity = envelope.capacity();
 
         let starts = self.named_i64.entry(i64_name).or_default();
         let old_i64_capacity = starts.capacity();
+        reserve_exact_if_needed(starts, work_len.saturating_add(1));
         starts.resize(work_len.saturating_add(1), 0);
         let new_i64_capacity = starts.capacity();
 
@@ -578,4 +582,10 @@ fn pyramid_elements(spec: PyramidSpec) -> usize {
         height = (height / 2).max(1);
     }
     total
+}
+
+fn reserve_exact_if_needed<T>(buffer: &mut Vec<T>, len: usize) {
+    if len > buffer.capacity() {
+        buffer.reserve_exact(len - buffer.capacity());
+    }
 }

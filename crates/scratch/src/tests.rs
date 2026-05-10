@@ -99,6 +99,21 @@ fn l2_distance_work_buffers_share_reusable_regions() {
 }
 
 #[test]
+fn l2_distance_work_buffers_avoid_large_over_reservation() {
+    let mut scratch = Scratch::new();
+    let pixels = 1920 * 1080;
+    let work_len = 1920;
+    scratch.l2_distance_work_buffers("l2", pixels, work_len);
+
+    let expected_live_bytes = (pixels + work_len) * std::mem::size_of::<u16>()
+        + work_len * std::mem::size_of::<u32>()
+        + work_len * std::mem::size_of::<usize>()
+        + (work_len + 1) * std::mem::size_of::<i64>();
+
+    assert!(scratch.capacity_bytes() <= expected_live_bytes + 64 * 1024);
+}
+
+#[test]
 fn local_threshold_buffers_share_reusable_regions() {
     let mut scratch = Scratch::new();
     {
