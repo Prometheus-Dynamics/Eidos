@@ -8,30 +8,30 @@
 
 | Crate | Operation | Eidos | OpenCV | Eidos / OpenCV |
 | --- | --- | ---: | ---: | ---: |
-| mask | threshold | 57.00 us | 46.00 us | 1.2x slower |
-| mask | threshold_adaptive_mean | 6.31 ms | 2.00 ms | 3.2x slower |
-| mask | threshold_adaptive_gaussian | 6.86 ms | 2.53 ms | 2.7x slower |
-| filter | blur_gaussian | 2.34 ms | 467.00 us | 5.0x slower |
-| filter | blur_median | 557.77 us | 583.00 us | 1.0x faster |
-| filter | filter_bilateral | 16.26 ms | 3.79 ms | 4.3x slower |
-| filter | difference_of_gaussians | 6.08 ms | 1.41 ms | 4.3x slower |
-| filter | unsharp_mask | 5.07 ms | 830.00 us | 6.1x slower |
-| filter | high_boost_sharpen | 5.06 ms | 833.00 us | 6.1x slower |
-| motion | absolute_difference | 95.06 us | 68.00 us | 1.4x slower |
-| motion | scene_change | 311.53 us | 112.00 us | 2.8x slower |
-| geometry | remap | 3.13 ms | 2.65 ms | 1.2x slower |
-| geometry | warp | 50.98 us | 2.10 ms | 41.2x faster |
-| color | rgb_to_lab | 28.24 ms | 8.07 ms | 3.5x slower |
-| color | lab_to_rgb | 19.07 ms | 8.61 ms | 2.2x slower |
-| color | bayer_demosaic_to_rgb | 8.94 ms | 688.00 us | 13.0x slower |
-| contour | connected_component_boundaries | 15.99 ms | 570.00 us | 28.1x slower |
-| contour | raster_boundary_scan | 5.54 ms | 570.00 us | 9.7x slower |
+| mask | threshold | 59.55 us | 46.00 us | 1.3x slower |
+| mask | threshold_adaptive_mean | 6.24 ms | 2.00 ms | 3.1x slower |
+| mask | threshold_adaptive_gaussian | 6.87 ms | 2.53 ms | 2.7x slower |
+| filter | blur_gaussian | 2.33 ms | 467.00 us | 5.0x slower |
+| filter | blur_median | 550.44 us | 583.00 us | 1.1x faster |
+| filter | filter_bilateral | 16.61 ms | 3.79 ms | 4.4x slower |
+| filter | difference_of_gaussians | 6.12 ms | 1.41 ms | 4.3x slower |
+| filter | unsharp_mask | 4.99 ms | 830.00 us | 6.0x slower |
+| filter | high_boost_sharpen | 5.01 ms | 833.00 us | 6.0x slower |
+| motion | absolute_difference | 93.07 us | 68.00 us | 1.4x slower |
+| motion | scene_change | 309.36 us | 112.00 us | 2.8x slower |
+| geometry | remap | 3.18 ms | 2.65 ms | 1.2x slower |
+| geometry | warp | 59.34 us | 2.10 ms | 35.4x faster |
+| color | rgb_to_lab | 28.34 ms | 8.07 ms | 3.5x slower |
+| color | lab_to_rgb | 19.52 ms | 8.61 ms | 2.3x slower |
+| color | bayer_demosaic_to_rgb | 8.92 ms | 688.00 us | 13.0x slower |
+| contour | connected_component_boundaries | 16.32 ms | 570.00 us | 28.6x slower |
+| contour | raster_boundary_scan | 5.53 ms | 570.00 us | 9.7x slower |
 
 ## Takeaways
 
 The recent pre-acceleration passes materially changed the comparison. Adaptive mean threshold moved from about 35 ms to about 6.2 ms on native luma and about 13.7-14.1 ms on packed RGB/RGBA formats. Scene-change sum-only now uses an unrolled native-luma absolute-difference sum and is about 0.31 ms on native R8/GREY/NV12 with zero scratch or temp allocation; YUYV remains about 0.93 ms and packed RGB/RGBA remains about 3.55-3.65 ms. The new `raster_boundary_scan` contour mode is about 5.5 ms with 253.58 KiB scratch, while the full connected-component boundary path remains about 16.0 ms with 9.16 MiB scratch.
 
-The latest bilateral pass keeps the same 3x3 bilateral algorithm and fixed-weight range/spatial weighting, but caches YUYV and packed-color luma rows before the neighborhood loop. Derived-luma bilateral dropped from 56-65 ms to about 15.7-17.8 ms. The benchmark now also reports reusable bilateral scratch: about 9.00 KiB for fixed weights on native paths and 14.66 KiB when the three-row luma cache is active.
+The latest bilateral passes keep the same 3x3 bilateral algorithm and fixed-weight range/spatial weighting, but cache YUYV and packed-color luma rows before the neighborhood loop and collapse duplicated fixed-weight tables to the three unique 3x3 spatial classes: corner, side, and center. Derived-luma bilateral remains about 16.4-18.5 ms. Reusable bilateral scratch is now about 3.00 KiB for fixed weights on native paths and 8.66 KiB when the three-row luma cache is active, down from 9.00 KiB and 14.66 KiB respectively.
 
 The latest Bayer pass keeps the `3x3 Bayer neighborhood-average demosaic` algorithm but removes generic interior dispatch for RGBA/BGRA rows and uses explicit 2/4/5-sample average helpers in the hot path. The focused 1080p Bayer run is now 8.54-9.29 ms across Bayer patterns and packed outputs with no scratch or temp allocation; 4-channel outputs are no longer the clear worst rows.
 

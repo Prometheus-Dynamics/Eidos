@@ -527,7 +527,7 @@ fn bilateral_cached_derived_luma_matches_native_luma() {
 
         let plane = dst.as_frame().planes().pop().expect("derived dst");
         assert_eq!(plane.data(), expected.as_slice());
-        assert!(op.scratch_capacity_bytes() >= 9 * 256 * std::mem::size_of::<u32>());
+        assert!(op.scratch_capacity_bytes() >= 3 * 256 * std::mem::size_of::<u32>());
     }
 }
 

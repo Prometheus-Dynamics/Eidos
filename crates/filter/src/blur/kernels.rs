@@ -505,25 +505,17 @@ fn bilateral_rows_3x3_clamp_native(
 
 fn prepare_bilateral_fixed_weights(config: BilateralConfig, fixed_weights: &mut Vec<u32>) {
     const WEIGHT_SCALE: f32 = 1_048_576.0;
-    if fixed_weights.len() == 9 * 256 {
+    if fixed_weights.len() == 3 * 256 {
         return;
     }
     let spatial_denom = 2.0 * config.spatial_sigma * config.spatial_sigma;
     let range_denom = 2.0 * config.range_sigma * config.range_sigma;
-    let corner_weight = (-(2.0f32) / spatial_denom).exp();
-    let side_weight = (-(1.0f32) / spatial_denom).exp();
     let spatial = [
-        corner_weight,
-        side_weight,
-        corner_weight,
-        side_weight,
+        (-(2.0f32) / spatial_denom).exp(),
+        (-(1.0f32) / spatial_denom).exp(),
         1.0,
-        side_weight,
-        corner_weight,
-        side_weight,
-        corner_weight,
     ];
-    fixed_weights.resize(9 * 256, 0);
+    fixed_weights.resize(3 * 256, 0);
     for (position, spatial_weight) in spatial.into_iter().enumerate() {
         for dr in 0..=255usize {
             let diff = dr as f32;
@@ -631,9 +623,16 @@ fn accumulate_bilateral_sample(
     weighted: &mut u64,
     weight_sum: &mut u64,
 ) {
-    let weight = u64::from(weights[position * 256 + sample.abs_diff(center) as usize]);
+    let weight =
+        u64::from(weights[bilateral_weight_index(position, sample.abs_diff(center) as usize)]);
     *weighted = weighted.saturating_add(u64::from(sample).saturating_mul(weight));
     *weight_sum = weight_sum.saturating_add(weight);
+}
+
+#[inline]
+fn bilateral_weight_index(position: usize, diff: usize) -> usize {
+    const POSITION_TO_WEIGHT_CLASS: [usize; 9] = [0, 1, 0, 1, 2, 1, 0, 1, 0];
+    POSITION_TO_WEIGHT_CLASS[position] * 256 + diff
 }
 
 pub(super) fn local_filter_rows(
