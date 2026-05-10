@@ -377,7 +377,7 @@ impl CvOperationId {
             Self::MotionFrameDifference => "motion.frame_difference",
             Self::GeometryNearestResize => "geometry.nearest_resize",
             Self::ContourConnectedComponents => "contour.connected_components",
-            Self::ContourFinder => "contour.finder",
+            Self::ContourFinder => "contour.connected_component_boundary",
             _ => "reserved",
         }
     }
