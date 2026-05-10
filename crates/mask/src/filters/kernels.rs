@@ -820,7 +820,7 @@ pub(super) fn l2_distance_threshold_seeds(
     let work_len = width.max(height);
     let mut has_background = false;
     let (horizontal, row_output, row_input, envelope, starts) =
-        scratch.l2_distance_work_buffers("watershed-l2-horizontal-capped", pixels, work_len);
+        scratch.l2_threshold_work_buffers("watershed-l2-horizontal-capped", pixels, work_len);
     let min_distance = min_seed_distance as u32;
     let squared_cutoff = min_distance
         .saturating_mul(min_distance)
@@ -847,7 +847,13 @@ pub(super) fn l2_distance_threshold_seeds(
             &mut starts[..width.saturating_add(1)],
             squared_cutoff,
         );
-        horizontal[y * width..(y + 1) * width].copy_from_slice(&row_output[..width]);
+        for (dst, value) in horizontal[y * width..(y + 1) * width]
+            .iter_mut()
+            .zip(row_output.iter().copied())
+            .take(width)
+        {
+            *dst = value.min(u8::MAX as u16) as u8;
+        }
     }
 
     if !has_background || min_seed_distance == 0 {
