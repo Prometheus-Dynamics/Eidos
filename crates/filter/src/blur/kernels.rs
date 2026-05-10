@@ -899,11 +899,16 @@ fn ensure_gaussian_3tap_row(
     }
     let row = src.row(y)?;
     let out = &mut horizontal_sums[slot * width..(slot + 1) * width];
-    for (x, sum) in out.iter_mut().enumerate() {
-        let x0 = x.saturating_sub(1);
-        let x1 = x;
-        let x2 = (x + 1).min(width.saturating_sub(1));
-        *sum = horizontal_3tap(row, x0, x1, x2);
+    match row.kind() {
+        LumaSourceKind::Native | LumaSourceKind::Nv12 => {
+            horizontal_3tap_native_row(row.data(), width, out);
+        }
+        LumaSourceKind::Yuyv => {
+            horizontal_3tap_strided_row::<2>(row.data(), width, out);
+        }
+        LumaSourceKind::PackedColor(channels) => {
+            horizontal_3tap_packed_row(row.data(), width, channels, out);
+        }
     }
     horizontal_tags[slot] = y;
     Ok(())
@@ -919,30 +924,64 @@ fn gaussian_3tap_ring_row(
     &horizontal_sums[slot * width..(slot + 1) * width]
 }
 
-fn horizontal_3tap(row: eidos_frame::LumaRow<'_>, x0: usize, x1: usize, x2: usize) -> u32 {
-    match row.kind() {
-        LumaSourceKind::Native | LumaSourceKind::Nv12 => {
-            let data = row.data();
-            u32::from(data[x0]) + 2 * u32::from(data[x1]) + u32::from(data[x2])
-        }
-        LumaSourceKind::Yuyv => {
-            let data = row.data();
-            let x0 = x0 * 2;
-            let x1 = x1 * 2;
-            let x2 = x2 * 2;
-            u32::from(data[x0]) + 2 * u32::from(data[x1]) + u32::from(data[x2])
-        }
-        LumaSourceKind::PackedColor(channels) => {
-            let bpp = channels.bytes_per_pixel();
-            let offsets = packed_rgb_offsets(channels);
-            let data = row.data();
-            let x0 = x0 * bpp;
-            let x1 = x1 * bpp;
-            let x2 = x2 * bpp;
-            u32::from(packed_luma_fast(&data[x0..x0 + bpp], offsets))
-                + 2 * u32::from(packed_luma_fast(&data[x1..x1 + bpp], offsets))
-                + u32::from(packed_luma_fast(&data[x2..x2 + bpp], offsets))
-        }
+fn horizontal_3tap_native_row(data: &[u8], width: usize, out: &mut [u32]) {
+    if width == 0 {
+        return;
+    }
+    out[0] = 3 * u32::from(data[0]) + u32::from(data[width.min(2) - 1]);
+    for x in 1..width.saturating_sub(1) {
+        out[x] = u32::from(data[x - 1]) + 2 * u32::from(data[x]) + u32::from(data[x + 1]);
+    }
+    if width > 1 {
+        out[width - 1] = u32::from(data[width - 2]) + 3 * u32::from(data[width - 1]);
+    }
+}
+
+fn horizontal_3tap_strided_row<const STRIDE: usize>(data: &[u8], width: usize, out: &mut [u32]) {
+    if width == 0 {
+        return;
+    }
+    out[0] = 3 * u32::from(data[0]) + u32::from(data[(width.min(2) - 1) * STRIDE]);
+    for x in 1..width.saturating_sub(1) {
+        out[x] = u32::from(data[(x - 1) * STRIDE])
+            + 2 * u32::from(data[x * STRIDE])
+            + u32::from(data[(x + 1) * STRIDE]);
+    }
+    if width > 1 {
+        out[width - 1] =
+            u32::from(data[(width - 2) * STRIDE]) + 3 * u32::from(data[(width - 1) * STRIDE]);
+    }
+}
+
+fn horizontal_3tap_packed_row(
+    data: &[u8],
+    width: usize,
+    channels: eidos_frame::PackedChannels,
+    out: &mut [u32],
+) {
+    if width == 0 {
+        return;
+    }
+    let bpp = channels.bytes_per_pixel();
+    let offsets = packed_rgb_offsets(channels);
+    out[0] = 3 * u32::from(packed_luma_fast(&data[..bpp], offsets))
+        + u32::from(packed_luma_fast(
+            &data[(width.min(2) - 1) * bpp..width.min(2) * bpp],
+            offsets,
+        ));
+    for x in 1..width.saturating_sub(1) {
+        let prev = (x - 1) * bpp;
+        let center = x * bpp;
+        let next = (x + 1) * bpp;
+        out[x] = u32::from(packed_luma_fast(&data[prev..prev + bpp], offsets))
+            + 2 * u32::from(packed_luma_fast(&data[center..center + bpp], offsets))
+            + u32::from(packed_luma_fast(&data[next..next + bpp], offsets));
+    }
+    if width > 1 {
+        let prev = (width - 2) * bpp;
+        let center = (width - 1) * bpp;
+        out[width - 1] = u32::from(packed_luma_fast(&data[prev..prev + bpp], offsets))
+            + 3 * u32::from(packed_luma_fast(&data[center..center + bpp], offsets));
     }
 }
 
