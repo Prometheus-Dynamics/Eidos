@@ -81,14 +81,19 @@ fn downscale_mask_rows_2x2(
         };
         let row0 = row0.data();
         let row1 = row1.data();
+        let dst = dst_row.data();
         if full_blocks {
-            for dx in 0..dst_width {
-                let sx = dx * 2;
-                dst_row.data()[dx] = ((u32::from(row0[sx])
-                    + u32::from(row0[sx + 1])
-                    + u32::from(row1[sx])
-                    + u32::from(row1[sx + 1]))
-                    / 4) as u8;
+            for ((top, bottom), out) in row0
+                .chunks_exact(2)
+                .zip(row1.chunks_exact(2))
+                .zip(dst.iter_mut())
+                .take(dst_width)
+            {
+                let sum = u16::from(top[0])
+                    + u16::from(top[1])
+                    + u16::from(bottom[0])
+                    + u16::from(bottom[1]);
+                *out = (sum >> 2) as u8;
             }
             return;
         }
@@ -106,7 +111,7 @@ fn downscale_mask_rows_2x2(
                 sum += u32::from(row1[sx + 1]);
                 count += 1;
             }
-            dst_row.data()[dx] = (sum / count) as u8;
+            dst[dx] = (sum / count) as u8;
         }
     });
     result
