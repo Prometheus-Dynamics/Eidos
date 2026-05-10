@@ -198,6 +198,51 @@ impl Scratch {
         region
     }
 
+    pub fn local_threshold_buffers(
+        &mut self,
+        pixels: usize,
+        columns: usize,
+    ) -> (&mut [u8], &mut [u32], &mut [u64]) {
+        let before = self.capacity_bytes();
+
+        let values = self
+            .named
+            .entry("local-threshold-values".to_owned())
+            .or_default();
+        let old_values_capacity = values.capacity();
+        values.resize(pixels, 0);
+        let new_values_capacity = values.capacity();
+
+        let sums = self
+            .named_u32
+            .entry("local-threshold-column-sums".to_owned())
+            .or_default();
+        let old_sums_capacity = sums.capacity();
+        sums.resize(columns, 0);
+        let new_sums_capacity = sums.capacity();
+
+        let squared_sums = self
+            .named_u64
+            .entry("local-threshold-column-squared-sums".to_owned())
+            .or_default();
+        let old_squared_sums_capacity = squared_sums.capacity();
+        squared_sums.resize(columns, 0);
+        let new_squared_sums_capacity = squared_sums.capacity();
+
+        let old_bytes = old_values_capacity
+            + old_sums_capacity * std::mem::size_of::<u32>()
+            + old_squared_sums_capacity * std::mem::size_of::<u64>();
+        let new_bytes = new_values_capacity
+            + new_sums_capacity * std::mem::size_of::<u32>()
+            + new_squared_sums_capacity * std::mem::size_of::<u64>();
+        if new_bytes > old_bytes {
+            self.growth_events = self.growth_events.saturating_add(1);
+        }
+        self.peak_capacity_bytes = self.peak_capacity_bytes.max(before - old_bytes + new_bytes);
+
+        (values, sums, squared_sums)
+    }
+
     pub fn named_usizes(&mut self, name: impl Into<String>, len: usize) -> &mut [usize] {
         let base_capacity = self.capacity_bytes();
         let region = self.named_usize.entry(name.into()).or_default();

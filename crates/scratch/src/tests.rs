@@ -99,6 +99,31 @@ fn l2_distance_work_buffers_share_reusable_regions() {
 }
 
 #[test]
+fn local_threshold_buffers_share_reusable_regions() {
+    let mut scratch = Scratch::new();
+    {
+        let (values, sums, squared_sums) = scratch.local_threshold_buffers(6, 12);
+        assert_eq!(values.len(), 6);
+        assert_eq!(sums.len(), 12);
+        assert_eq!(squared_sums.len(), 12);
+        values[0] = 7;
+        sums[0] = 11;
+        squared_sums[0] = 13;
+    }
+    let capacity = scratch.capacity_bytes();
+
+    scratch.clear();
+
+    assert_eq!(scratch.capacity_bytes(), capacity);
+    {
+        let (values, sums, squared_sums) = scratch.local_threshold_buffers(3, 4);
+        assert_eq!(values, &[0, 0, 0]);
+        assert_eq!(sums, &[0, 0, 0, 0]);
+        assert_eq!(squared_sums, &[0, 0, 0, 0]);
+    }
+}
+
+#[test]
 fn named_bytes_and_stack_buffer_reuses_disjoint_regions() {
     let mut scratch = Scratch::new();
     {

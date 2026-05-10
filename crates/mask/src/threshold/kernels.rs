@@ -166,11 +166,28 @@ pub(super) fn local_stats_threshold_rows(
     let height = src.len();
     let width = src.width();
     let radius = config.radius;
-    let values = scratch.named_bytes("local-threshold-values", width.saturating_mul(height));
+    let pixels = width.saturating_mul(height);
+    let (values, column_sums, column_squared_sums) = scratch.local_threshold_buffers(pixels, width);
+    column_sums.fill(0);
+    column_squared_sums.fill(0);
     for y in 0..height {
         let row = src.row(y)?;
         for x in 0..width {
             values[y * width + x] = row.value(x)?;
+        }
+    }
+    let mut summed_y_min = 0usize;
+    let mut summed_y_max = 0usize;
+    if height > 0 {
+        summed_y_max = radius.min(height.saturating_sub(1));
+        for yy in summed_y_min..=summed_y_max {
+            let row_start = yy * width;
+            for x in 0..width {
+                let value = values[row_start + x] as u32;
+                column_sums[x] = column_sums[x].saturating_add(value);
+                column_squared_sums[x] =
+                    column_squared_sums[x].saturating_add(u64::from(value.saturating_mul(value)));
+            }
         }
     }
     let result = Ok(());
@@ -178,24 +195,44 @@ pub(super) fn local_stats_threshold_rows(
         if result.is_err() {
             return;
         }
-        for x in 0..width {
-            let x0 = x.saturating_sub(radius);
-            let y0 = y.saturating_sub(radius);
-            let x1 = x.saturating_add(radius).min(width.saturating_sub(1));
-            let y1 = y.saturating_add(radius).min(height.saturating_sub(1));
-            let mut sum = 0u32;
-            let mut sum_sq = 0u32;
-            let mut count = 0u32;
-            for yy in y0..=y1 {
-                for xx in x0..=x1 {
-                    let value = values[yy * width + xx] as u32;
-                    sum = sum.saturating_add(value);
-                    sum_sq = sum_sq.saturating_add(value.saturating_mul(value));
-                    count = count.saturating_add(1);
-                }
+        let y_min = y.saturating_sub(radius);
+        let y_max = y.saturating_add(radius).min(height.saturating_sub(1));
+        while summed_y_min < y_min {
+            let row_start = summed_y_min * width;
+            for x in 0..width {
+                let value = values[row_start + x] as u32;
+                column_sums[x] = column_sums[x].saturating_sub(value);
+                column_squared_sums[x] =
+                    column_squared_sums[x].saturating_sub(u64::from(value.saturating_mul(value)));
             }
-            let mean = sum as f32 / count.max(1) as f32;
-            let variance = (sum_sq as f32 / count.max(1) as f32 - mean * mean).max(0.0);
+            summed_y_min += 1;
+        }
+        while summed_y_max < y_max {
+            summed_y_max += 1;
+            let row_start = summed_y_max * width;
+            for x in 0..width {
+                let value = values[row_start + x] as u32;
+                column_sums[x] = column_sums[x].saturating_add(value);
+                column_squared_sums[x] =
+                    column_squared_sums[x].saturating_add(u64::from(value.saturating_mul(value)));
+            }
+        }
+        if width == 0 {
+            return;
+        }
+        let mut x_min = 0usize;
+        let mut x_max = radius.min(width.saturating_sub(1));
+        let mut window_sum = 0u32;
+        let mut window_squared_sum = 0u64;
+        for x in x_min..=x_max {
+            window_sum = window_sum.saturating_add(column_sums[x]);
+            window_squared_sum = window_squared_sum.saturating_add(column_squared_sums[x]);
+        }
+        let window_height = (summed_y_max - summed_y_min + 1) as u32;
+        for x in 0..width {
+            let count = ((x_max - x_min + 1) as u32).saturating_mul(window_height);
+            let mean = window_sum as f32 / count.max(1) as f32;
+            let variance = (window_squared_sum as f32 / count.max(1) as f32 - mean * mean).max(0.0);
             let stddev = variance.sqrt();
             let k = config.k_milli as f32 / 1000.0;
             let threshold = match mode {
@@ -207,6 +244,22 @@ pub(super) fn local_stats_threshold_rows(
             } else {
                 0
             };
+            if x + 1 < width {
+                let next_x_min = (x + 1).saturating_sub(radius);
+                let next_x_max = (x + 1).saturating_add(radius).min(width.saturating_sub(1));
+                while x_min < next_x_min {
+                    window_sum = window_sum.saturating_sub(column_sums[x_min]);
+                    window_squared_sum =
+                        window_squared_sum.saturating_sub(column_squared_sums[x_min]);
+                    x_min += 1;
+                }
+                while x_max < next_x_max {
+                    x_max += 1;
+                    window_sum = window_sum.saturating_add(column_sums[x_max]);
+                    window_squared_sum =
+                        window_squared_sum.saturating_add(column_squared_sums[x_max]);
+                }
+            }
         }
     });
     result
