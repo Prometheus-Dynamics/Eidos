@@ -373,6 +373,7 @@ pub struct EdgeLuma {
 
 pub struct GradientOutput {
     pub(crate) config: EdgeConfig,
+    pub(crate) orientation_values: Vec<u8>,
 }
 
 pub struct SobelEdges {

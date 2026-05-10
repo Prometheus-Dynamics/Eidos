@@ -570,6 +570,7 @@ pub(super) fn gradient_output_rows(
     src: LumaRows<'_>,
     magnitude: &mut eidos_core::VisibleRowsMut<'_>,
     orientation: Option<&mut eidos_core::VisibleRowsMut<'_>>,
+    orientation_values: &mut Vec<u8>,
 ) -> EidosResult<()> {
     let width = src.width();
     let height = src.len();
@@ -577,12 +578,13 @@ pub(super) fn gradient_output_rows(
         reason: "gradient output requires a directional edge kernel",
     })?;
     if config.border == BorderMode::Clamp {
-        return gradient_output_rows_clamp(src, magnitude, orientation, plan);
+        return gradient_output_rows_clamp(src, magnitude, orientation, orientation_values, plan);
     }
     let mut result = Ok(());
-    let mut orientation_values = orientation
-        .as_ref()
-        .map(|_| vec![0u8; width.saturating_mul(height)]);
+    let mut orientation_slice = orientation.as_ref().map(|_| {
+        orientation_values.resize(width.saturating_mul(height), 0);
+        &mut orientation_values[..]
+    });
     magnitude.for_each_row_mut(|y, mut magnitude_row| {
         if result.is_err() {
             return;
@@ -591,7 +593,7 @@ pub(super) fn gradient_output_rows(
             match gradient_components(config.border, src, width, height, x, y, plan) {
                 Ok((gx, gy)) => {
                     magnitude_row.data()[x] = gradient_magnitude(gx, gy, plan.divisor);
-                    if let Some(values) = orientation_values.as_mut() {
+                    if let Some(values) = orientation_slice.as_mut() {
                         values[y * width + x] = gradient_orientation(gx, gy);
                     }
                 }
@@ -603,7 +605,7 @@ pub(super) fn gradient_output_rows(
         }
     });
     result?;
-    if let (Some(orientation), Some(values)) = (orientation, orientation_values) {
+    if let (Some(orientation), Some(values)) = (orientation, orientation_slice) {
         orientation.for_each_row_mut(|y, mut row| {
             let start = y * width;
             let end = start + width;
@@ -759,14 +761,16 @@ fn gradient_output_rows_clamp(
     src: LumaRows<'_>,
     magnitude: &mut eidos_core::VisibleRowsMut<'_>,
     orientation: Option<&mut eidos_core::VisibleRowsMut<'_>>,
+    orientation_values: &mut Vec<u8>,
     plan: GradientKernelPlan,
 ) -> EidosResult<()> {
     let width = src.width();
     let height = src.len();
     let mut result = Ok(());
-    let mut orientation_values = orientation
-        .as_ref()
-        .map(|_| vec![0u8; width.saturating_mul(height)]);
+    let mut orientation_slice = orientation.as_ref().map(|_| {
+        orientation_values.resize(width.saturating_mul(height), 0);
+        &mut orientation_values[..]
+    });
     magnitude.for_each_row_mut(|y, mut magnitude_row| {
         if result.is_err() {
             return;
@@ -786,7 +790,7 @@ fn gradient_output_rows_clamp(
                     let right = x.saturating_add(1).min(width.saturating_sub(1));
                     let (gx, gy) = sobel_components_clamp(rows, left, x, right);
                     *magnitude = gradient_magnitude(gx, gy, SOBEL_PLAN.divisor);
-                    if let Some(values) = orientation_values.as_mut() {
+                    if let Some(values) = orientation_slice.as_mut() {
                         values[y * width + x] = gradient_orientation(gx, gy);
                     }
                 }
@@ -797,7 +801,7 @@ fn gradient_output_rows_clamp(
                     let right = x.saturating_add(1).min(width.saturating_sub(1));
                     let (gx, gy) = prewitt_components_clamp(rows, left, x, right);
                     *magnitude = gradient_magnitude(gx, gy, PREWITT_PLAN.divisor);
-                    if let Some(values) = orientation_values.as_mut() {
+                    if let Some(values) = orientation_slice.as_mut() {
                         values[y * width + x] = gradient_orientation(gx, gy);
                     }
                 }
@@ -808,7 +812,7 @@ fn gradient_output_rows_clamp(
                     let right = x.saturating_add(1).min(width.saturating_sub(1));
                     let (gx, gy) = scharr_components_clamp(rows, left, x, right);
                     *magnitude = gradient_magnitude(gx, gy, SCHARR_PLAN.divisor);
-                    if let Some(values) = orientation_values.as_mut() {
+                    if let Some(values) = orientation_slice.as_mut() {
                         values[y * width + x] = gradient_orientation(gx, gy);
                     }
                 }
@@ -817,7 +821,7 @@ fn gradient_output_rows_clamp(
                 for (x, magnitude) in magnitude_data.iter_mut().enumerate() {
                     let (gx, gy) = gradient_components_clamp(rows, x, width, plan);
                     *magnitude = gradient_magnitude(gx, gy, plan.divisor);
-                    if let Some(values) = orientation_values.as_mut() {
+                    if let Some(values) = orientation_slice.as_mut() {
                         values[y * width + x] = gradient_orientation(gx, gy);
                     }
                 }
@@ -825,7 +829,7 @@ fn gradient_output_rows_clamp(
         }
     });
     result?;
-    if let (Some(orientation), Some(values)) = (orientation, orientation_values) {
+    if let (Some(orientation), Some(values)) = (orientation, orientation_slice) {
         orientation.for_each_row_mut(|y, mut row| {
             let start = y * width;
             let end = start + width;

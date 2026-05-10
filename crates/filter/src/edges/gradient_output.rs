@@ -2,11 +2,18 @@ use super::*;
 use crate::edges::kernels::gradient_output_rows;
 impl GradientOutput {
     pub fn new(config: EdgeConfig) -> Self {
-        Self { config }
+        Self {
+            config,
+            orientation_values: Vec::new(),
+        }
     }
 
     pub fn config(&self) -> EdgeConfig {
         self.config
+    }
+
+    pub fn scratch_capacity_bytes(&self) -> usize {
+        self.orientation_values.capacity()
     }
 
     pub fn apply(&mut self, args: GradientOutputArgs<'_>) -> EidosResult<()> {
@@ -46,9 +53,16 @@ impl GradientOutput {
                     src_rows,
                     &mut magnitude_rows,
                     Some(&mut orientation_rows),
+                    &mut self.orientation_values,
                 )
             }
-            None => gradient_output_rows(self.config, src_rows, &mut magnitude_rows, None),
+            None => gradient_output_rows(
+                self.config,
+                src_rows,
+                &mut magnitude_rows,
+                None,
+                &mut self.orientation_values,
+            ),
         }
     }
 }

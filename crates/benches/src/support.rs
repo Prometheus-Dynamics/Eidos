@@ -2345,6 +2345,7 @@ fn run_filter_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(edge.as_frame().descriptor().width as u64);
             }
+            scratch_high_water_bytes = op.scratch_capacity_bytes();
         }
         "convolve_luma_f32" => {
             let plan = F32KernelPlan::new(F32KernelConfig {
