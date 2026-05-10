@@ -767,16 +767,11 @@ pub(super) fn adaptive_gaussian_threshold_rows(
                 radius3_column_sums,
             );
         }
-        if matches!(src.kind(), LumaSourceKind::Yuyv) {
-            return adaptive_gaussian_radius3_strided_threshold_rows::<2>(
-                config,
-                src,
-                dst,
-                radius3_column_sums,
-            );
-        }
-        if matches!(src.kind(), LumaSourceKind::PackedColor(_)) {
-            return adaptive_gaussian_radius3_packed_threshold_rows(
+        if matches!(
+            src.kind(),
+            LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_)
+        ) {
+            return adaptive_gaussian_radius3_luma_ring_threshold_rows(
                 config,
                 src,
                 dst,
@@ -1084,7 +1079,7 @@ fn adaptive_gaussian_radius3_source_threshold_rows(
     result
 }
 
-fn adaptive_gaussian_radius3_packed_threshold_rows(
+fn adaptive_gaussian_radius3_luma_ring_threshold_rows(
     config: AdaptiveThresholdConfig,
     src: eidos_frame::LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
@@ -1114,7 +1109,7 @@ fn adaptive_gaussian_radius3_packed_threshold_rows(
             let row_indices = [y - 3, y - 2, y - 1, y, y + 1, y + 2, y + 3];
             let mut slots = [0usize; 7];
             for (slot, yy) in slots.iter_mut().zip(row_indices) {
-                match ensure_packed_luma_ring_row(src, width, yy, luma_row_ring, luma_row_tags) {
+                match ensure_luma_ring_row(src, width, yy, luma_row_ring, luma_row_tags) {
                     Ok(row_slot) => *slot = row_slot,
                     Err(err) => {
                         result = Err(err);
@@ -1148,8 +1143,7 @@ fn adaptive_gaussian_radius3_packed_threshold_rows(
                 let weight = radius3_weight(yy + 3 - y);
                 weight_sum += weight;
                 let row_slot =
-                    match ensure_packed_luma_ring_row(src, width, yy, luma_row_ring, luma_row_tags)
-                    {
+                    match ensure_luma_ring_row(src, width, yy, luma_row_ring, luma_row_tags) {
                         Ok(row_slot) => row_slot,
                         Err(err) => {
                             result = Err(err);
@@ -1164,14 +1158,13 @@ fn adaptive_gaussian_radius3_packed_threshold_rows(
             weight_sum
         };
 
-        let src_row_slot =
-            match ensure_packed_luma_ring_row(src, width, y, luma_row_ring, luma_row_tags) {
-                Ok(row_slot) => row_slot,
-                Err(err) => {
-                    result = Err(err);
-                    return;
-                }
-            };
+        let src_row_slot = match ensure_luma_ring_row(src, width, y, luma_row_ring, luma_row_tags) {
+            Ok(row_slot) => row_slot,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
         let src_row = &luma_row_ring[src_row_slot * width..(src_row_slot + 1) * width];
         let dst_data = dst_row.data();
         let left_end = width.min(3);
@@ -1326,7 +1319,7 @@ fn radius3_threshold_value(value: u8, window_sum: u32, count: u32, offset: i16) 
     }
 }
 
-fn ensure_packed_luma_ring_row(
+fn ensure_luma_ring_row(
     src: eidos_frame::LumaRows<'_>,
     width: usize,
     y: usize,
@@ -1338,32 +1331,37 @@ fn ensure_packed_luma_ring_row(
         return Ok(slot);
     }
     let row = src.row(y)?;
-    let LumaSourceKind::PackedColor(channels) = row.kind() else {
-        return Err(EidosError::InvalidFrameDescriptor {
-            reason: "adaptive Gaussian packed luma ring requires a packed color source row",
-        });
-    };
     let out = &mut luma_row_ring[slot * width..(slot + 1) * width];
-    match channels {
-        PackedChannels::Rgb => {
+    match row.kind() {
+        LumaSourceKind::Yuyv => {
+            for (dst, pixel) in out.iter_mut().zip(row.data().chunks_exact(2)) {
+                *dst = pixel[0];
+            }
+        }
+        LumaSourceKind::PackedColor(PackedChannels::Rgb) => {
             for (dst, pixel) in out.iter_mut().zip(row.data().chunks_exact(3)) {
                 *dst = packed_luma_rgb(pixel[0], pixel[1], pixel[2]);
             }
         }
-        PackedChannels::Bgr => {
+        LumaSourceKind::PackedColor(PackedChannels::Bgr) => {
             for (dst, pixel) in out.iter_mut().zip(row.data().chunks_exact(3)) {
                 *dst = packed_luma_rgb(pixel[2], pixel[1], pixel[0]);
             }
         }
-        PackedChannels::Rgba => {
+        LumaSourceKind::PackedColor(PackedChannels::Rgba) => {
             for (dst, pixel) in out.iter_mut().zip(row.data().chunks_exact(4)) {
                 *dst = packed_luma_rgb(pixel[0], pixel[1], pixel[2]);
             }
         }
-        PackedChannels::Bgra => {
+        LumaSourceKind::PackedColor(PackedChannels::Bgra) => {
             for (dst, pixel) in out.iter_mut().zip(row.data().chunks_exact(4)) {
                 *dst = packed_luma_rgb(pixel[2], pixel[1], pixel[0]);
             }
+        }
+        LumaSourceKind::Native | LumaSourceKind::Nv12 => {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "adaptive Gaussian luma row ring requires a derived-luma source row",
+            });
         }
     }
     luma_row_tags[slot] = y;
