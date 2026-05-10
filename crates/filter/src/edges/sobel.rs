@@ -9,6 +9,10 @@ impl SobelEdges {
     pub fn apply(&mut self, args: EdgeArgs<'_>) -> EidosResult<()> {
         self.edge.apply(args)
     }
+
+    pub fn scratch_capacity_bytes(&self) -> usize {
+        self.edge.scratch_capacity_bytes()
+    }
 }
 
 impl Default for SobelEdges {

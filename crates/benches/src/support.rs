@@ -2324,6 +2324,7 @@ fn run_filter_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(edge.as_frame().descriptor().width as u64);
             }
+            scratch_high_water_bytes = op.scratch_capacity_bytes();
         }
         "sobel_edges" => {
             let mut op = SobelEdges::new();
@@ -2334,6 +2335,7 @@ fn run_filter_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(edge.as_frame().descriptor().width as u64);
             }
+            scratch_high_water_bytes = op.scratch_capacity_bytes();
         }
         "compute_gradient" => {
             let mut op = GradientOutput::new(EdgeConfig::sobel());

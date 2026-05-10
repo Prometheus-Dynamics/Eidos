@@ -369,6 +369,7 @@ pub struct ConvolveLuma {
 
 pub struct EdgeLuma {
     pub(crate) config: EdgeConfig,
+    pub(crate) luma_scratch: Vec<u8>,
 }
 
 pub struct GradientOutput {

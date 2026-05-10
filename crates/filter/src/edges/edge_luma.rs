@@ -1,12 +1,22 @@
 use super::*;
-use crate::edges::kernels::{laplacian_rows, prewitt_rows, roberts_rows, scharr_rows, sobel_rows};
+use crate::edges::kernels::{
+    laplacian_rows, prewitt_rows, roberts_rows, scharr_rows, sobel_luma_buffer_clamp_rows,
+    sobel_rows,
+};
 impl EdgeLuma {
     pub fn new(config: EdgeConfig) -> Self {
-        Self { config }
+        Self {
+            config,
+            luma_scratch: Vec::new(),
+        }
     }
 
     pub fn config(&self) -> EdgeConfig {
         self.config
+    }
+
+    pub fn scratch_capacity_bytes(&self) -> usize {
+        self.luma_scratch.capacity()
     }
 
     pub fn apply(&mut self, args: EdgeArgs<'_>) -> EidosResult<()> {
@@ -24,11 +34,52 @@ impl EdgeLuma {
             });
         }
         match self.config.kernel {
-            EdgeKernel::Sobel => sobel_rows(self.config.border, src_rows, &mut dst_rows),
+            EdgeKernel::Sobel => {
+                if self.config.border == BorderMode::Clamp
+                    && matches!(src_rows.kind(), LumaSourceKind::PackedColor(_))
+                {
+                    materialize_luma_rows(src_rows, &mut self.luma_scratch)?;
+                    sobel_luma_buffer_clamp_rows(
+                        &self.luma_scratch,
+                        src_rows.width(),
+                        src_rows.len(),
+                        &mut dst_rows,
+                    )
+                } else {
+                    sobel_rows(self.config.border, src_rows, &mut dst_rows)
+                }
+            }
             EdgeKernel::Laplacian => laplacian_rows(self.config.border, src_rows, &mut dst_rows),
             EdgeKernel::Scharr => scharr_rows(self.config.border, src_rows, &mut dst_rows),
             EdgeKernel::Prewitt => prewitt_rows(self.config.border, src_rows, &mut dst_rows),
             EdgeKernel::Roberts => roberts_rows(self.config.border, src_rows, &mut dst_rows),
         }
     }
+}
+
+fn materialize_luma_rows(src: LumaRows<'_>, scratch: &mut Vec<u8>) -> EidosResult<()> {
+    let width = src.width();
+    let height = src.len();
+    scratch.resize(width.saturating_mul(height), 0);
+    for y in 0..height {
+        let row = src.row(y)?;
+        let out = &mut scratch[y * width..(y + 1) * width];
+        match row.kind() {
+            LumaSourceKind::Native | LumaSourceKind::Nv12 => {
+                out.copy_from_slice(&row.data()[..width]);
+            }
+            LumaSourceKind::Yuyv => {
+                for (dst, pixel) in out.iter_mut().zip(row.data().chunks_exact(2)) {
+                    *dst = pixel[0];
+                }
+            }
+            LumaSourceKind::PackedColor(channels) => {
+                let bpp = channels.bytes_per_pixel();
+                for (dst, pixel) in out.iter_mut().zip(row.data().chunks_exact(bpp)) {
+                    *dst = packed_luma(pixel, channels);
+                }
+            }
+        }
+    }
+    Ok(())
 }
