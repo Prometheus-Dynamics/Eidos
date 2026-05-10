@@ -268,11 +268,7 @@ fn sum_scene_row(prev_row: LumaRow<'_>, current_row: LumaRow<'_>) -> EidosResult
         ) => {
             let prev = &prev_row.data()[..prev_row.width()];
             let current = &current_row.data()[..current_row.width()];
-            let mut sum = 0u64;
-            for x in 0..prev.len() {
-                sum += u64::from(current[x].abs_diff(prev[x]));
-            }
-            Ok(sum)
+            Ok(sum_abs_diff_slices(prev, current))
         }
         (LumaSourceKind::Yuyv, LumaSourceKind::Yuyv) => sum_scene_slices(
             prev_row.data()[..prev_row.width() * 2]
@@ -307,6 +303,31 @@ fn sum_scene_row(prev_row: LumaRow<'_>, current_row: LumaRow<'_>) -> EidosResult
             Ok(sum)
         }
     }
+}
+
+fn sum_abs_diff_slices(prev: &[u8], current: &[u8]) -> u64 {
+    let len = prev.len().min(current.len());
+    let prev = &prev[..len];
+    let current = &current[..len];
+    let mut sum0 = 0u64;
+    let mut sum1 = 0u64;
+    let mut sum2 = 0u64;
+    let mut sum3 = 0u64;
+
+    let chunks = prev.chunks_exact(4).zip(current.chunks_exact(4));
+    for (prev, current) in chunks {
+        sum0 += u64::from(current[0].abs_diff(prev[0]));
+        sum1 += u64::from(current[1].abs_diff(prev[1]));
+        sum2 += u64::from(current[2].abs_diff(prev[2]));
+        sum3 += u64::from(current[3].abs_diff(prev[3]));
+    }
+
+    let remainder_start = len - (len % 4);
+    let mut sum = sum0 + sum1 + sum2 + sum3;
+    for x in remainder_start..len {
+        sum += u64::from(current[x].abs_diff(prev[x]));
+    }
+    sum
 }
 
 fn sum_scene_slices(
