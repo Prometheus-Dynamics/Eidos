@@ -123,14 +123,24 @@ fn apply_tile_table(
     y1: usize,
     table: &[u8; 256],
 ) -> EidosResult<()> {
-    let mut rows = frame.as_frame_mut().visible_rows_mut(0)?;
-    rows.for_each_row_mut(|y, mut row| {
-        if y < y0 || y >= y1 {
-            return;
-        }
-        for value in &mut row.data()[x0..x1] {
+    let mut planes = frame.as_frame_mut().planes_mut();
+    let Some(mut plane) = planes.pop() else {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "CLAHE destination has no luma plane",
+        });
+    };
+    let stride = plane.stride();
+    let data = plane.data();
+    for y in y0..y1 {
+        let row_start = y * stride;
+        let row = data.get_mut(row_start..row_start + stride).ok_or(
+            EidosError::InvalidFrameDescriptor {
+                reason: "CLAHE tile destination row is outside frame data",
+            },
+        )?;
+        for value in &mut row[x0..x1] {
             *value = table[*value as usize];
         }
-    });
+    }
     Ok(())
 }
