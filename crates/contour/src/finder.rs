@@ -107,7 +107,6 @@ impl ContourFinder {
             })?;
             mask_rows.push(row.data());
         }
-        let foreground_runs = count_foreground_runs(&mask_rows, width);
         self.hierarchy.clear();
         for contour in self.contours.items.drain(..) {
             self.point_buffers.push(contour.points);
@@ -130,6 +129,7 @@ impl ContourFinder {
             self.metrics.finish(timer);
             return Ok(&self.contours);
         }
+        let foreground_runs = count_foreground_runs(&mask_rows, width);
         if foreground_runs < BACKGROUND_VISITED_LABEL_U16 as usize {
             self.labels.use_compact(pixels);
         } else {
