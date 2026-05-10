@@ -719,9 +719,37 @@ fn gradient_rows_clamp(
             }
         };
         let dst_data = &mut dst_row.data()[..width];
-        for (x, dst) in dst_data.iter_mut().enumerate() {
-            let (gx, gy) = gradient_components_clamp(rows, x, width, plan);
-            *dst = gradient_magnitude(gx, gy, plan.divisor);
+        match gradient_clamp_kind(plan) {
+            GradientClampKind::Sobel => {
+                for (x, dst) in dst_data.iter_mut().enumerate() {
+                    let left = x.saturating_sub(1);
+                    let right = x.saturating_add(1).min(width.saturating_sub(1));
+                    let (gx, gy) = sobel_components_clamp(rows, left, x, right);
+                    *dst = gradient_magnitude(gx, gy, SOBEL_PLAN.divisor);
+                }
+            }
+            GradientClampKind::Prewitt => {
+                for (x, dst) in dst_data.iter_mut().enumerate() {
+                    let left = x.saturating_sub(1);
+                    let right = x.saturating_add(1).min(width.saturating_sub(1));
+                    let (gx, gy) = prewitt_components_clamp(rows, left, x, right);
+                    *dst = gradient_magnitude(gx, gy, PREWITT_PLAN.divisor);
+                }
+            }
+            GradientClampKind::Scharr => {
+                for (x, dst) in dst_data.iter_mut().enumerate() {
+                    let left = x.saturating_sub(1);
+                    let right = x.saturating_add(1).min(width.saturating_sub(1));
+                    let (gx, gy) = scharr_components_clamp(rows, left, x, right);
+                    *dst = gradient_magnitude(gx, gy, SCHARR_PLAN.divisor);
+                }
+            }
+            GradientClampKind::Generic => {
+                for (x, dst) in dst_data.iter_mut().enumerate() {
+                    let (gx, gy) = gradient_components_clamp(rows, x, width, plan);
+                    *dst = gradient_magnitude(gx, gy, plan.divisor);
+                }
+            }
         }
     });
     result
@@ -751,11 +779,48 @@ fn gradient_output_rows_clamp(
             }
         };
         let magnitude_data = &mut magnitude_row.data()[..width];
-        for (x, magnitude) in magnitude_data.iter_mut().enumerate() {
-            let (gx, gy) = gradient_components_clamp(rows, x, width, plan);
-            *magnitude = gradient_magnitude(gx, gy, plan.divisor);
-            if let Some(values) = orientation_values.as_mut() {
-                values[y * width + x] = gradient_orientation(gx, gy);
+        match gradient_clamp_kind(plan) {
+            GradientClampKind::Sobel => {
+                for (x, magnitude) in magnitude_data.iter_mut().enumerate() {
+                    let left = x.saturating_sub(1);
+                    let right = x.saturating_add(1).min(width.saturating_sub(1));
+                    let (gx, gy) = sobel_components_clamp(rows, left, x, right);
+                    *magnitude = gradient_magnitude(gx, gy, SOBEL_PLAN.divisor);
+                    if let Some(values) = orientation_values.as_mut() {
+                        values[y * width + x] = gradient_orientation(gx, gy);
+                    }
+                }
+            }
+            GradientClampKind::Prewitt => {
+                for (x, magnitude) in magnitude_data.iter_mut().enumerate() {
+                    let left = x.saturating_sub(1);
+                    let right = x.saturating_add(1).min(width.saturating_sub(1));
+                    let (gx, gy) = prewitt_components_clamp(rows, left, x, right);
+                    *magnitude = gradient_magnitude(gx, gy, PREWITT_PLAN.divisor);
+                    if let Some(values) = orientation_values.as_mut() {
+                        values[y * width + x] = gradient_orientation(gx, gy);
+                    }
+                }
+            }
+            GradientClampKind::Scharr => {
+                for (x, magnitude) in magnitude_data.iter_mut().enumerate() {
+                    let left = x.saturating_sub(1);
+                    let right = x.saturating_add(1).min(width.saturating_sub(1));
+                    let (gx, gy) = scharr_components_clamp(rows, left, x, right);
+                    *magnitude = gradient_magnitude(gx, gy, SCHARR_PLAN.divisor);
+                    if let Some(values) = orientation_values.as_mut() {
+                        values[y * width + x] = gradient_orientation(gx, gy);
+                    }
+                }
+            }
+            GradientClampKind::Generic => {
+                for (x, magnitude) in magnitude_data.iter_mut().enumerate() {
+                    let (gx, gy) = gradient_components_clamp(rows, x, width, plan);
+                    *magnitude = gradient_magnitude(gx, gy, plan.divisor);
+                    if let Some(values) = orientation_values.as_mut() {
+                        values[y * width + x] = gradient_orientation(gx, gy);
+                    }
+                }
             }
         }
     });
@@ -768,6 +833,26 @@ fn gradient_output_rows_clamp(
         });
     }
     Ok(())
+}
+
+#[derive(Clone, Copy)]
+enum GradientClampKind {
+    Sobel,
+    Prewitt,
+    Scharr,
+    Generic,
+}
+
+fn gradient_clamp_kind(plan: GradientKernelPlan) -> GradientClampKind {
+    if plan.x == &SOBEL_X && plan.y == &SOBEL_Y {
+        GradientClampKind::Sobel
+    } else if plan.x == &PREWITT_X && plan.y == &PREWITT_Y {
+        GradientClampKind::Prewitt
+    } else if plan.x == &SCHARR_X && plan.y == &SCHARR_Y {
+        GradientClampKind::Scharr
+    } else {
+        GradientClampKind::Generic
+    }
 }
 
 fn laplacian_rows_clamp(
