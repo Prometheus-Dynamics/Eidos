@@ -63,11 +63,33 @@ fn build_histogram_rows(
     histogram: &mut [u32; 256],
 ) -> EidosResult<()> {
     histogram.fill(0);
-    for y in 0..rows.len() {
-        let row = rows.row(y)?;
-        for x in 0..rows.width() {
-            let value = row.value(x)?;
-            histogram[value as usize] = histogram[value as usize].saturating_add(1);
+    let width = rows.width();
+    match rows.kind() {
+        LumaSourceKind::Native | LumaSourceKind::Nv12 => {
+            for y in 0..rows.len() {
+                let row = rows.row(y)?;
+                for value in &row.data()[..width] {
+                    histogram[*value as usize] = histogram[*value as usize].saturating_add(1);
+                }
+            }
+        }
+        LumaSourceKind::Yuyv => {
+            for y in 0..rows.len() {
+                let row = rows.row(y)?;
+                for x in 0..width {
+                    let value = row.data()[x * 2];
+                    histogram[value as usize] = histogram[value as usize].saturating_add(1);
+                }
+            }
+        }
+        LumaSourceKind::PackedColor(_) => {
+            for y in 0..rows.len() {
+                let row = rows.row(y)?;
+                for x in 0..width {
+                    let value = row.value(x)?;
+                    histogram[value as usize] = histogram[value as usize].saturating_add(1);
+                }
+            }
         }
     }
     Ok(())
