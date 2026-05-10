@@ -12,8 +12,8 @@ pub use kernels::{
     ycbcr_to_rgb,
 };
 pub use types::{
-    AlphaPremultiply, AlphaUnpremultiply, ApplyMaskArgs, BayerColorPolicy, BayerDemosaicToRgb,
-    BayerToLuma, ChannelSwap, ColorAdjust, ColorAdjustArgs, ColorAdjustConfig,
+    AlphaPremultiply, AlphaUnpremultiply, ApplyMaskArgs, BayerColorPolicy, BayerDemosaicAlgorithm,
+    BayerDemosaicToRgb, BayerToLuma, ChannelSwap, ColorAdjust, ColorAdjustArgs, ColorAdjustConfig,
     ColorAdjustmentBoundaries, ColorConvertArgs, ColorConvertRoiArgs, ColorHistogram,
     ColorHistogramArgs, ColorHistogramResult, ColorHistogramRoiArgs, ColorMask, ColorMaskArgs,
     ColorMaskConfig, ColorMaskMaskedArgs, ColorMaskRoiArgs, ColorPercentileStats, ColorPercentiles,

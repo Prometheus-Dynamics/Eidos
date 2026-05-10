@@ -45,7 +45,9 @@ fn bayer_to_luma_and_demosaic_are_owned_by_color() {
             dst: &mut luma,
         })
         .expect("bayer luma");
-    BayerDemosaicToRgb::new()
+    let mut demosaic = BayerDemosaicToRgb::new();
+    assert_eq!(demosaic.algorithm(), BayerDemosaicAlgorithm::Bilinear3x3);
+    demosaic
         .apply(ColorConvertArgs {
             src: &bayer,
             dst: &mut rgb,
@@ -64,7 +66,7 @@ fn bayer_to_luma_and_demosaic_are_owned_by_color() {
 }
 
 #[test]
-fn bayer_demosaic_uses_neighborhood_average_for_interior_pixels() {
+fn bayer_demosaic_uses_bilinear_neighbors_for_interior_pixels() {
     let mut bayer = FrameFixture::new(FixtureSize {
         width: 4,
         height: 4,

@@ -5,8 +5,8 @@ use crate::kernels::{
     validate_luma_dst, ycbcr_to_rgb_rows,
 };
 use crate::{
-    AlphaPremultiply, AlphaUnpremultiply, ApplyMaskArgs, BayerColorPolicy, BayerDemosaicToRgb,
-    BayerToLuma, ChannelSwap, ColorAdjust, ColorAdjustArgs, ColorAdjustConfig,
+    AlphaPremultiply, AlphaUnpremultiply, ApplyMaskArgs, BayerColorPolicy, BayerDemosaicAlgorithm,
+    BayerDemosaicToRgb, BayerToLuma, ChannelSwap, ColorAdjust, ColorAdjustArgs, ColorAdjustConfig,
     ColorAdjustmentBoundaries, ColorConvertArgs, ColorConvertRoiArgs, ColorHistogram,
     ColorHistogramArgs, ColorHistogramResult, ColorHistogramRoiArgs, ColorMask, ColorMaskArgs,
     ColorMaskConfig, ColorMaskMaskedArgs, ColorMaskRoiArgs, ColorPercentileStats, ColorPercentiles,

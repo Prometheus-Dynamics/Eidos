@@ -126,6 +126,11 @@ pub struct BayerToLuma;
 #[derive(Default)]
 pub struct BayerDemosaicToRgb;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BayerDemosaicAlgorithm {
+    Bilinear3x3,
+}
+
 #[derive(Default)]
 pub struct ChannelSwap;
 

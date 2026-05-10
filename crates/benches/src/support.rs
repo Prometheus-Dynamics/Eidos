@@ -4285,7 +4285,7 @@ fn operation_method(crate_name: &str, operation: &str) -> &'static str {
         ("color", "threshold_color") => "luma-range color mask threshold",
         ("color", "adjust_color") => "per-channel brightness/contrast adjustment",
         ("color", "bayer_to_luma") => "raw Bayer plane copy to luma",
-        ("color", "bayer_demosaic_to_rgb") => "3x3 Bayer neighborhood-average demosaic",
+        ("color", "bayer_demosaic_to_rgb") => "3x3 bilinear Bayer demosaic",
         ("color", "channel_swap") => "out-of-place RGB/BGR channel-order swap",
         ("color", "in_place_channel_swap") => "in-place RGB/BGR channel-order swap",
         ("color", "alpha_premultiply") => "straight-alpha RGB premultiply",

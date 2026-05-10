@@ -25,6 +25,10 @@ impl BayerDemosaicToRgb {
         Self
     }
 
+    pub fn algorithm(&self) -> BayerDemosaicAlgorithm {
+        BayerDemosaicAlgorithm::Bilinear3x3
+    }
+
     pub fn apply(&mut self, args: ColorConvertArgs<'_>) -> EidosResult<()> {
         validate_same_dimensions(args.src, args.dst)?;
         validate_no_alias_if_required(args.src, args.dst)?;
