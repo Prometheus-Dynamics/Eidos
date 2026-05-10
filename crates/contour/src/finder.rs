@@ -371,7 +371,7 @@ impl ContourFinder {
             for xx in left..=right {
                 let index = row_base + xx;
                 self.boundary_marks[index] = true;
-                if is_boundary_at(mask_rows, width, height, xx, y) {
+                if is_boundary_in_scanline_run(mask_rows, width, height, row, left, right, xx, y) {
                     points.push(PointI {
                         x: (xx as i32).saturating_add(self.config.roi_offset.x),
                         y: (y as i32).saturating_add(self.config.roi_offset.y),
@@ -572,7 +572,7 @@ impl ContourFinder {
             for xx in left..=right {
                 let index = row_base + xx;
                 self.labels[index] = label;
-                if is_boundary_at(mask_rows, width, height, xx, y) {
+                if is_boundary_in_scanline_run(mask_rows, width, height, row, left, right, xx, y) {
                     points.push(PointI {
                         x: (xx as i32).saturating_add(self.config.roi_offset.x),
                         y: (y as i32).saturating_add(self.config.roi_offset.y),
@@ -959,6 +959,26 @@ fn is_boundary_at(mask_rows: &[&[u8]], width: usize, height: usize, x: usize, y:
     } else {
         is_boundary(mask_rows, width, height, x, y)
     }
+}
+
+#[inline]
+fn is_boundary_in_scanline_run(
+    mask_rows: &[&[u8]],
+    width: usize,
+    height: usize,
+    row: &[u8],
+    left: usize,
+    right: usize,
+    x: usize,
+    y: usize,
+) -> bool {
+    if x == 0 || y == 0 || x + 1 == width || y + 1 == height {
+        return true;
+    }
+    if (x == left && row[x - 1] == 0) || (x == right && row[x + 1] == 0) {
+        return true;
+    }
+    mask_rows[y - 1][x] == 0 || mask_rows[y + 1][x] == 0
 }
 
 #[inline]
