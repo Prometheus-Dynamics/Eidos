@@ -7,6 +7,14 @@ use eidos_mask::{Component, Components};
 
 use crate::validation::validate_motion_dst;
 
+#[derive(Clone, Copy)]
+struct MotionRun {
+    y: usize,
+    start_x: usize,
+    end_x: usize,
+    label: usize,
+}
+
 pub fn summarize_motion_energy(mask: &MotionMask) -> EidosResult<MotionEnergySummary> {
     validate_motion_dst(mask)?;
     let rows = mask.as_frame().visible_rows(0)?;
@@ -86,34 +94,106 @@ pub fn motion_regions(mask: &MotionMask) -> EidosResult<Components> {
     let rows = mask.as_frame().visible_rows(0)?;
     let width = rows.row_bytes();
     let height = rows.len();
-    let mut labels = vec![0u32; width.saturating_mul(height)];
-    let mut queue = Vec::new();
-    let mut items = Vec::new();
-    let mut next_label = 1u32;
+    let mut runs = Vec::<MotionRun>::new();
+    let mut prev_row = Vec::<MotionRun>::new();
+    let mut current_row = Vec::<MotionRun>::new();
+    let mut parents = vec![0usize];
+    let mut next_label = 1usize;
     for y in 0..height {
         let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
             reason: "motion region row is outside mask data",
         })?;
-        for x in 0..width {
-            let index = y * width + x;
-            if row.data()[x] == 0 || labels[index] != 0 {
-                continue;
+        current_row.clear();
+        let data = row.data();
+        let mut x = 0usize;
+        while x < width {
+            while x < width && data[x] == 0 {
+                x += 1;
             }
-            let component = flood_motion_component(
-                rows,
-                width,
-                height,
-                x,
-                y,
-                next_label,
-                &mut labels,
-                &mut queue,
-            )?;
-            items.push(component);
+            if x == width {
+                break;
+            }
+            let start_x = x;
+            while x < width && data[x] != 0 {
+                x += 1;
+            }
+            let end_x = x - 1;
+            let label = next_label;
             next_label = next_label.saturating_add(1);
+            parents.push(label);
+            let run = MotionRun {
+                y,
+                start_x,
+                end_x,
+                label,
+            };
+            for previous in prev_row.iter().copied() {
+                if motion_runs_touch(run, previous) {
+                    union_motion_labels(&mut parents, run.label, previous.label);
+                }
+            }
+            current_row.push(run);
+            runs.push(run);
         }
+        std::mem::swap(&mut prev_row, &mut current_row);
+    }
+
+    let mut root_to_component = vec![usize::MAX; parents.len()];
+    let mut items = Vec::<Component>::new();
+    for run in runs {
+        let root = find_motion_label(&mut parents, run.label);
+        let component_index = if root_to_component[root] == usize::MAX {
+            let index = items.len();
+            let label = index.saturating_add(1) as u32;
+            items.push(Component {
+                label,
+                area: 0,
+                min_x: run.start_x as u32,
+                min_y: run.y as u32,
+                max_x: run.end_x as u32,
+                max_y: run.y as u32,
+            });
+            root_to_component[root] = index;
+            index
+        } else {
+            root_to_component[root]
+        };
+        let component =
+            items
+                .get_mut(component_index)
+                .ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "motion region component index is outside component table",
+                })?;
+        let run_area = run.end_x.saturating_sub(run.start_x).saturating_add(1) as u32;
+        component.area = component.area.saturating_add(run_area);
+        component.min_x = component.min_x.min(run.start_x as u32);
+        component.min_y = component.min_y.min(run.y as u32);
+        component.max_x = component.max_x.max(run.end_x as u32);
+        component.max_y = component.max_y.max(run.y as u32);
     }
     Ok(Components { items })
+}
+
+fn motion_runs_touch(current: MotionRun, previous: MotionRun) -> bool {
+    current.start_x <= previous.end_x && previous.start_x <= current.end_x
+}
+
+fn find_motion_label(parents: &mut [usize], label: usize) -> usize {
+    if parents[label] != label {
+        parents[label] = find_motion_label(parents, parents[label]);
+    }
+    parents[label]
+}
+
+fn union_motion_labels(parents: &mut [usize], left: usize, right: usize) {
+    let left_root = find_motion_label(parents, left);
+    let right_root = find_motion_label(parents, right);
+    if left_root == right_root {
+        return;
+    }
+    let root = left_root.min(right_root);
+    let child = left_root.max(right_root);
+    parents[child] = root;
 }
 
 pub fn motion_region_lifecycle_defaults() -> MotionRegionLifecycleConfig {
@@ -197,78 +277,6 @@ pub fn update_motion_region_lifecycle(
         report.created += 1;
     }
     report
-}
-
-fn flood_motion_component(
-    rows: eidos_core::VisibleRows<'_>,
-    width: usize,
-    height: usize,
-    start_x: usize,
-    start_y: usize,
-    label: u32,
-    labels: &mut [u32],
-    queue: &mut Vec<usize>,
-) -> EidosResult<Component> {
-    queue.clear();
-    let start = start_y * width + start_x;
-    labels[start] = label;
-    queue.push(start);
-    let mut head = 0usize;
-    let mut area = 0u32;
-    let mut min_x = start_x as u32;
-    let mut min_y = start_y as u32;
-    let mut max_x = start_x as u32;
-    let mut max_y = start_y as u32;
-    while head < queue.len() {
-        let index = queue[head];
-        head += 1;
-        let x = index % width;
-        let y = index / width;
-        area = area.saturating_add(1);
-        min_x = min_x.min(x as u32);
-        min_y = min_y.min(y as u32);
-        max_x = max_x.max(x as u32);
-        max_y = max_y.max(y as u32);
-        for (nx, ny) in neighbors4(width, height, x, y) {
-            let next = ny * width + nx;
-            if labels[next] != 0 || !motion_on(rows, nx, ny)? {
-                continue;
-            }
-            labels[next] = label;
-            queue.push(next);
-        }
-    }
-    Ok(Component {
-        label,
-        area,
-        min_x,
-        min_y,
-        max_x,
-        max_y,
-    })
-}
-
-fn motion_on(rows: eidos_core::VisibleRows<'_>, x: usize, y: usize) -> EidosResult<bool> {
-    let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
-        reason: "motion region row is outside mask data",
-    })?;
-    Ok(row.data().get(x).copied().unwrap_or(0) != 0)
-}
-
-fn neighbors4(
-    width: usize,
-    height: usize,
-    x: usize,
-    y: usize,
-) -> impl Iterator<Item = (usize, usize)> {
-    [
-        (x.checked_sub(1), Some(y)),
-        ((x + 1 < width).then_some(x + 1), Some(y)),
-        (Some(x), y.checked_sub(1)),
-        (Some(x), (y + 1 < height).then_some(y + 1)),
-    ]
-    .into_iter()
-    .filter_map(|(x, y)| Some((x?, y?)))
 }
 
 fn component_bounds(component: &Component) -> MotionBounds {
