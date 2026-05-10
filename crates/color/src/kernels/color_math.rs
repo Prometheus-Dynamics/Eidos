@@ -168,6 +168,14 @@ pub fn rgb8_to_lab(rgb: Rgb8) -> LabF32 {
 pub fn rgb_to_encoded_lab(rgb: Rgb8) -> Rgb8 {
     let xyz = rgb_to_xyz_rg_tables();
     let lab_f = lab_f_unit_table();
+    rgb_to_encoded_lab_with_tables(rgb, xyz, lab_f)
+}
+
+pub(super) fn rgb_to_encoded_lab_with_tables(
+    rgb: Rgb8,
+    xyz: &RgbToXyzRgTables,
+    lab_f: &[f32; UNIT_LOOKUP_LEN],
+) -> Rgb8 {
     let rg_index = ((rgb.r as usize) << 8) | rgb.g as usize;
     let rg = xyz.rg[rg_index];
     let x = rg.x + xyz.x_b[rgb.b as usize];
@@ -217,16 +225,12 @@ pub(super) fn encoded_lab_to_rgb8_with_tables(
     let l_index = l as usize;
     let a_index = a as usize;
     let b_index = b as usize;
-    let x = tables.x[l_index * 256 + a_index];
-    let y = tables.y[l_index];
+    let xy = tables.xy[l_index * 256 + a_index];
     let z = tables.z[l_index * 256 + b_index];
-    let r = 3.240_454_2 * x - 1.537_138_5 * y - 0.498_531_4 * z;
-    let g = -0.969_266 * x + 1.876_010_8 * y + 0.041_556 * z;
-    let b = 0.055_643_4 * x - 0.204_025_9 * y + 1.057_225_2 * z;
     Rgb8 {
-        r: srgb[unit_lookup_index(r)],
-        g: srgb[unit_lookup_index(g)],
-        b: srgb[unit_lookup_index(b)],
+        r: srgb[unit_lookup_index(xy.r + z.r)],
+        g: srgb[unit_lookup_index(xy.g + z.g)],
+        b: srgb[unit_lookup_index(xy.b + z.b)],
     }
 }
 
@@ -444,29 +448,56 @@ pub(super) fn rgb_to_xyz_rg_tables() -> &'static RgbToXyzRgTables {
     })
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct LinearRgb {
+    r: f32,
+    g: f32,
+    b: f32,
+}
+
 pub(super) struct EncodedLabTables {
-    y: [f32; 256],
-    x: Box<[f32; 256 * 256]>,
-    z: Box<[f32; 256 * 256]>,
+    xy: Box<[LinearRgb; 256 * 256]>,
+    z: Box<[LinearRgb; 256 * 256]>,
 }
 
 pub(super) fn encoded_lab_tables() -> &'static EncodedLabTables {
     static TABLES: OnceLock<EncodedLabTables> = OnceLock::new();
     TABLES.get_or_init(|| {
-        let mut y = [0.0; 256];
-        let mut x = Box::new([0.0; 256 * 256]);
-        let mut z = Box::new([0.0; 256 * 256]);
+        let mut xy = Box::new(
+            [LinearRgb {
+                r: 0.0,
+                g: 0.0,
+                b: 0.0,
+            }; 256 * 256],
+        );
+        let mut z = Box::new(
+            [LinearRgb {
+                r: 0.0,
+                g: 0.0,
+                b: 0.0,
+            }; 256 * 256],
+        );
         for l in 0..256 {
             let fy = (l as f32 * 100.0 / 255.0 + 16.0) / 116.0;
-            y[l] = lab_f_inv(fy);
+            let y = lab_f_inv(fy);
             for a in 0..256 {
-                x[l * 256 + a] = 0.950_47 * lab_f_inv(fy + (a as f32 - 128.0) / 500.0);
+                let x = 0.950_47 * lab_f_inv(fy + (a as f32 - 128.0) / 500.0);
+                xy[l * 256 + a] = LinearRgb {
+                    r: 3.240_454_2 * x - 1.537_138_5 * y,
+                    g: -0.969_266 * x + 1.876_010_8 * y,
+                    b: 0.055_643_4 * x - 0.204_025_9 * y,
+                };
             }
             for b in 0..256 {
-                z[l * 256 + b] = 1.088_83 * lab_f_inv(fy - (b as f32 - 128.0) / 200.0);
+                let z_value = 1.088_83 * lab_f_inv(fy - (b as f32 - 128.0) / 200.0);
+                z[l * 256 + b] = LinearRgb {
+                    r: -0.498_531_4 * z_value,
+                    g: 0.041_556 * z_value,
+                    b: 1.057_225_2 * z_value,
+                };
             }
         }
-        EncodedLabTables { y, x, z }
+        EncodedLabTables { xy, z }
     })
 }
 
