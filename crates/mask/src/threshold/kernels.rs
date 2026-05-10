@@ -491,29 +491,41 @@ fn adaptive_mean_threshold_packed_rows(
             }
         };
         let dst_data = dst_row.data();
-        let mut window_sum = 0u32;
-        let mut left = 0usize;
-        let mut right = 0usize;
-        for x in 0..width {
-            let target_right = x.saturating_add(radius).min(width.saturating_sub(1));
-            while right <= target_right {
-                window_sum = window_sum.saturating_add(column_sums[right]);
-                right += 1;
+        if radius == 3 {
+            adaptive_mean_radius3_threshold_luma_row(
+                src_data,
+                1,
+                column_sums,
+                dst_data,
+                width,
+                vertical_count,
+                config.offset,
+            );
+        } else {
+            let mut window_sum = 0u32;
+            let mut left = 0usize;
+            let mut right = 0usize;
+            for x in 0..width {
+                let target_right = x.saturating_add(radius).min(width.saturating_sub(1));
+                while right <= target_right {
+                    window_sum = window_sum.saturating_add(column_sums[right]);
+                    right += 1;
+                }
+                let target_left = x.saturating_sub(radius);
+                while left < target_left {
+                    window_sum = window_sum.saturating_sub(column_sums[left]);
+                    left += 1;
+                }
+                let horizontal_count = right.saturating_sub(left) as u32;
+                let count = horizontal_count.saturating_mul(vertical_count).max(1);
+                let mean = ((window_sum + count / 2) / count) as i16;
+                let value = src_data[x] as i16;
+                dst_data[x] = if value >= mean.saturating_sub(config.offset) {
+                    255
+                } else {
+                    0
+                };
             }
-            let target_left = x.saturating_sub(radius);
-            while left < target_left {
-                window_sum = window_sum.saturating_sub(column_sums[left]);
-                left += 1;
-            }
-            let horizontal_count = right.saturating_sub(left) as u32;
-            let count = horizontal_count.saturating_mul(vertical_count).max(1);
-            let mean = ((window_sum + count / 2) / count) as i16;
-            let value = src_data[x] as i16;
-            dst_data[x] = if value >= mean.saturating_sub(config.offset) {
-                255
-            } else {
-                0
-            };
         }
     });
     result
@@ -617,32 +629,120 @@ fn adaptive_mean_threshold_strided_rows<const STRIDE: usize>(
         };
         let src_data = src_row.data();
         let dst_data = dst_row.data();
-        let mut window_sum = 0u32;
-        let mut left = 0usize;
-        let mut right = 0usize;
-        for x in 0..width {
-            let target_right = x.saturating_add(radius).min(width.saturating_sub(1));
-            while right <= target_right {
-                window_sum = window_sum.saturating_add(column_sums[right]);
-                right += 1;
+        if radius == 3 {
+            adaptive_mean_radius3_threshold_luma_row(
+                src_data,
+                STRIDE,
+                column_sums,
+                dst_data,
+                width,
+                vertical_count,
+                config.offset,
+            );
+        } else {
+            let mut window_sum = 0u32;
+            let mut left = 0usize;
+            let mut right = 0usize;
+            for x in 0..width {
+                let target_right = x.saturating_add(radius).min(width.saturating_sub(1));
+                while right <= target_right {
+                    window_sum = window_sum.saturating_add(column_sums[right]);
+                    right += 1;
+                }
+                let target_left = x.saturating_sub(radius);
+                while left < target_left {
+                    window_sum = window_sum.saturating_sub(column_sums[left]);
+                    left += 1;
+                }
+                let horizontal_count = right.saturating_sub(left) as u32;
+                let count = horizontal_count.saturating_mul(vertical_count).max(1);
+                let mean = ((window_sum + count / 2) / count) as i16;
+                let value = src_data[x * STRIDE] as i16;
+                dst_data[x] = if value >= mean.saturating_sub(config.offset) {
+                    255
+                } else {
+                    0
+                };
             }
-            let target_left = x.saturating_sub(radius);
-            while left < target_left {
-                window_sum = window_sum.saturating_sub(column_sums[left]);
-                left += 1;
-            }
-            let horizontal_count = right.saturating_sub(left) as u32;
-            let count = horizontal_count.saturating_mul(vertical_count).max(1);
-            let mean = ((window_sum + count / 2) / count) as i16;
-            let value = src_data[x * STRIDE] as i16;
-            dst_data[x] = if value >= mean.saturating_sub(config.offset) {
-                255
-            } else {
-                0
-            };
         }
     });
     result
+}
+
+fn adaptive_mean_radius3_threshold_luma_row(
+    src_data: &[u8],
+    src_stride: usize,
+    column_sums: &[u32],
+    dst_data: &mut [u8],
+    width: usize,
+    vertical_count: u32,
+    offset: i16,
+) {
+    const RADIUS: usize = 3;
+    const FULL_WIDTH: u32 = 7;
+    if width == 0 {
+        return;
+    }
+    let left_end = width.min(RADIUS);
+    for x in 0..left_end {
+        let (window_sum, horizontal_count) = radius3_box_edge_window(column_sums, width, x);
+        dst_data[x] = mean_threshold_value(
+            src_data[x * src_stride],
+            window_sum,
+            horizontal_count.saturating_mul(vertical_count).max(1),
+            offset,
+        );
+    }
+    if width > RADIUS * 2 {
+        let mut window_sum = column_sums[..FULL_WIDTH as usize]
+            .iter()
+            .copied()
+            .sum::<u32>();
+        let count = FULL_WIDTH.saturating_mul(vertical_count).max(1);
+        let interior_end = width - RADIUS;
+        for x in RADIUS..interior_end {
+            dst_data[x] = mean_threshold_value(src_data[x * src_stride], window_sum, count, offset);
+            if x + 1 < interior_end {
+                window_sum = window_sum
+                    .saturating_sub(column_sums[x - RADIUS])
+                    .saturating_add(column_sums[x + RADIUS + 1]);
+            }
+        }
+    }
+    let right_start = if width > RADIUS * 2 {
+        width - RADIUS
+    } else {
+        left_end
+    };
+    for x in right_start..width {
+        let (window_sum, horizontal_count) = radius3_box_edge_window(column_sums, width, x);
+        dst_data[x] = mean_threshold_value(
+            src_data[x * src_stride],
+            window_sum,
+            horizontal_count.saturating_mul(vertical_count).max(1),
+            offset,
+        );
+    }
+}
+
+fn radius3_box_edge_window(column_sums: &[u32], width: usize, x: usize) -> (u32, u32) {
+    let x_min = x.saturating_sub(3);
+    let x_max = x.saturating_add(3).min(width.saturating_sub(1));
+    let mut sum = 0u32;
+    for value in column_sums.iter().take(x_max + 1).skip(x_min) {
+        sum = sum.saturating_add(*value);
+    }
+    (sum, x_max.saturating_sub(x_min).saturating_add(1) as u32)
+}
+
+#[inline]
+fn mean_threshold_value(value: u8, window_sum: u32, count: u32, offset: i16) -> u8 {
+    let mean = ((window_sum + count / 2) / count) as i16;
+    if value as i16 >= mean.saturating_sub(offset) {
+        255
+    } else {
+        0
+    }
 }
 
 pub(super) fn adaptive_gaussian_threshold_rows(

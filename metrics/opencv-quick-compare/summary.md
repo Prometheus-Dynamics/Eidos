@@ -9,7 +9,7 @@
 | Crate | Operation | Eidos | OpenCV | Eidos / OpenCV |
 | --- | --- | ---: | ---: | ---: |
 | mask | threshold | 59.55 us | 46.00 us | 1.3x slower |
-| mask | threshold_adaptive_mean | 6.24 ms | 2.00 ms | 3.1x slower |
+| mask | threshold_adaptive_mean | 3.91 ms | 2.00 ms | 2.0x slower |
 | mask | threshold_adaptive_gaussian | 6.87 ms | 2.53 ms | 2.7x slower |
 | filter | blur_gaussian | 2.37 ms | 467.00 us | 5.1x slower |
 | filter | blur_median | 550.09 us | 583.00 us | 1.1x faster |
@@ -31,7 +31,7 @@
 
 The recent pre-acceleration passes materially changed the comparison. Adaptive mean threshold moved from about 35 ms to about 6.2 ms on native luma and about 13.7-14.1 ms on packed RGB/RGBA formats. Scene-change sum-only now uses an unrolled native-luma absolute-difference sum and is about 0.31 ms on native R8/GREY/NV12 with zero scratch or temp allocation; YUYV remains about 0.91 ms and packed RGB/RGBA remains about 3.58-3.59 ms. The `raster_boundary_scan` contour mode now uses an interior-only boundary predicate on its hot path and is about 5.39 ms with 253.58 KiB scratch, while the full connected-component boundary path remains about 16.5 ms with 9.16 MiB scratch.
 
-The latest adaptive mean threshold pass keeps the `box-window local mean adaptive threshold` algorithm, but caches packed-color luma rows in a small reusable ring instead of recomputing luma as rows enter, leave, and are thresholded. The focused 1080p run in `metrics/preaccel-pass-adaptive-mean-packed-ring` keeps native luma at about 6.32-6.41 ms and YUYV at about 7.65-7.68 ms, while packed RGB/RGBA drops from about 13.3-13.6 ms to about 8.0-8.5 ms. Packed-color scratch rises from 7.50 KiB to 20.68 KiB; this is a bounded 7-row cache, not a full-frame materialization, and temp/output allocation remains zero.
+The latest adaptive mean threshold pass keeps the `box-window local mean adaptive threshold` algorithm, but splits the common radius-3 row kernel into fixed edge and interior spans after the small packed-color luma ring has been populated. The focused 1080p run in `metrics/preaccel-pass-adaptive-mean-radius3-row-split` puts native luma at about 3.91-4.03 ms, YUYV at about 5.25-5.29 ms, and packed RGB/RGBA at about 5.62-5.87 ms. Packed-color scratch remains 20.68 KiB for the bounded 7-row cache, native/YUYV scratch remains 7.50 KiB, and temp/output allocation remains zero. OpenCV's optimized reference remains about 2.00 ms.
 
 The latest adaptive Gaussian threshold pass keeps the `Gaussian-weighted local adaptive threshold` algorithm for the radius-3 separable-binomial fast path, but uses row slices from the packed-color luma ring while building vertical weighted sums instead of recalculating ring offsets for every column. The focused 1080p run in `metrics/preaccel-pass-adaptive-gaussian-packed-row-slices` keeps native luma at about 6.80-6.97 ms and YUYV at about 9.41-9.42 ms, while packed RGB/RGBA drops to about 5.85-6.14 ms. Packed-color scratch remains 20.68 KiB, temp/output allocation remains zero, and OpenCV's optimized reference remains about 2.53 ms.
 
