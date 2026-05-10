@@ -82,17 +82,53 @@ fn build_histogram_rows(
                 }
             }
         }
-        LumaSourceKind::PackedColor(_) => {
+        LumaSourceKind::PackedColor(channels) => {
             for y in 0..rows.len() {
                 let row = rows.row(y)?;
-                for x in 0..width {
-                    let value = row.value(x)?;
-                    histogram[value as usize] = histogram[value as usize].saturating_add(1);
-                }
+                build_packed_histogram_row(row.data(), width, channels, histogram);
             }
         }
     }
     Ok(())
+}
+
+fn build_packed_histogram_row(
+    row: &[u8],
+    width: usize,
+    channels: PackedChannels,
+    histogram: &mut [u32; 256],
+) {
+    match channels {
+        PackedChannels::Rgb => {
+            for pixel in row.chunks_exact(3).take(width) {
+                let value = packed_rgb_luma(pixel[0], pixel[1], pixel[2]);
+                histogram[value as usize] = histogram[value as usize].saturating_add(1);
+            }
+        }
+        PackedChannels::Bgr => {
+            for pixel in row.chunks_exact(3).take(width) {
+                let value = packed_rgb_luma(pixel[2], pixel[1], pixel[0]);
+                histogram[value as usize] = histogram[value as usize].saturating_add(1);
+            }
+        }
+        PackedChannels::Rgba => {
+            for pixel in row.chunks_exact(4).take(width) {
+                let value = packed_rgb_luma(pixel[0], pixel[1], pixel[2]);
+                histogram[value as usize] = histogram[value as usize].saturating_add(1);
+            }
+        }
+        PackedChannels::Bgra => {
+            for pixel in row.chunks_exact(4).take(width) {
+                let value = packed_rgb_luma(pixel[2], pixel[1], pixel[0]);
+                histogram[value as usize] = histogram[value as usize].saturating_add(1);
+            }
+        }
+    }
+}
+
+#[inline]
+fn packed_rgb_luma(r: u8, g: u8, b: u8) -> u8 {
+    ((77u16 * r as u16 + 150u16 * g as u16 + 29u16 * b as u16) >> 8) as u8
 }
 
 impl Default for OtsuThreshold {
