@@ -4323,10 +4323,10 @@ fn operation_method(crate_name: &str, operation: &str) -> &'static str {
         ("geometry", "remap") => "identity point-map nearest remap, clamp border",
         ("geometry", "warp") => "identity affine nearest warp, clamp border",
         ("contour", "connected_component_boundaries") => {
-            "flood-fill connected components, boundary pixels, background-component hole hierarchy"
+            "scanline four-connected components, boundary pixels, background-component hole hierarchy"
         }
         ("contour", "connected_component_external_boundaries") => {
-            "flood-fill connected components, external boundary pixels only"
+            "scanline four-connected components, external boundary pixels only"
         }
         ("contour", "raster_boundary_scan") => {
             "raster boundary-pixel scan, external boundary groups only"

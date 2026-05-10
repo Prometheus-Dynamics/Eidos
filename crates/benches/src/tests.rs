@@ -253,7 +253,9 @@ fn support_matrix_reports_declared_and_benchmarkable_paths() {
         && row.path_kind == eidos_core::CvPathKind::Converted));
     assert!(rows.iter().all(|row| row.benchmarkable));
     assert!(markdown.contains("| filter | blur_box | separable sliding-window box blur"));
-    assert!(markdown.contains("| contour | connected_component_boundaries | flood-fill connected"));
+    assert!(
+        markdown.contains("| contour | connected_component_boundaries | scanline four-connected")
+    );
     assert!(markdown.contains("| contour | convex_hull | monotonic-chain convex hull"));
     assert!(
         markdown.contains("| contour | simplify_contours | Douglas-Peucker contour simplification")
