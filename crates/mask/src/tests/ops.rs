@@ -631,6 +631,86 @@ fn seeded_flood_fill_oracle(
     (out, count)
 }
 
+fn hole_fill_oracle(src: &[u8], width: usize, height: usize) -> Vec<u8> {
+    let mut out = src.to_vec();
+    let mut visited = vec![false; width * height];
+    for y in 0..height {
+        for x in 0..width {
+            let index = y * width + x;
+            if src[index] != 0 || visited[index] {
+                continue;
+            }
+            let region = four_connected_region(src, width, height, x, y, false, &mut visited);
+            let touches_border = region
+                .iter()
+                .any(|&(x, y)| x == 0 || y == 0 || x + 1 == width || y + 1 == height);
+            if !touches_border {
+                for (x, y) in region {
+                    out[y * width + x] = 255;
+                }
+            }
+        }
+    }
+    out
+}
+
+fn border_clear_oracle(src: &[u8], width: usize, height: usize) -> Vec<u8> {
+    let mut out = src.to_vec();
+    let mut visited = vec![false; width * height];
+    for y in 0..height {
+        for x in 0..width {
+            let index = y * width + x;
+            if src[index] == 0 || visited[index] {
+                continue;
+            }
+            let region = four_connected_region(src, width, height, x, y, true, &mut visited);
+            let touches_border = region
+                .iter()
+                .any(|&(x, y)| x == 0 || y == 0 || x + 1 == width || y + 1 == height);
+            if touches_border {
+                for (x, y) in region {
+                    out[y * width + x] = 0;
+                }
+            }
+        }
+    }
+    out
+}
+
+fn four_connected_region(
+    src: &[u8],
+    width: usize,
+    height: usize,
+    seed_x: usize,
+    seed_y: usize,
+    target_on: bool,
+    visited: &mut [bool],
+) -> Vec<(usize, usize)> {
+    let mut region = Vec::new();
+    let mut queue = std::collections::VecDeque::from([(seed_x, seed_y)]);
+    visited[seed_y * width + seed_x] = true;
+    while let Some((x, y)) = queue.pop_front() {
+        if (src[y * width + x] != 0) != target_on {
+            continue;
+        }
+        region.push((x, y));
+        let neighbors = [
+            x.checked_sub(1).map(|nx| (nx, y)),
+            (x + 1 < width).then_some((x + 1, y)),
+            y.checked_sub(1).map(|ny| (x, ny)),
+            (y + 1 < height).then_some((x, y + 1)),
+        ];
+        for neighbor in neighbors.into_iter().flatten() {
+            let index = neighbor.1 * width + neighbor.0;
+            if !visited[index] {
+                visited[index] = true;
+                queue.push_back(neighbor);
+            }
+        }
+    }
+    region
+}
+
 #[test]
 fn hit_or_miss_matches_foreground_background_kernel() {
     let mut src = FrameFixture::new(FixtureSize {
@@ -903,6 +983,46 @@ fn border_clear_uses_four_connected_border_policy() {
 
     let plane = mask.as_frame().planes().pop().expect("mask plane");
     assert_eq!(plane.data(), &[0, 0, 0, 0, 255, 0, 0, 0, 0]);
+}
+
+#[test]
+fn hole_fill_matches_full_mask_four_connected_oracle() {
+    let source = [
+        0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 255, 255,
+        255, 255, 0, 0, 0, 0, 0, 0,
+    ];
+    let mut mask = mask_frame(6, 5, 2, &source);
+
+    HoleFill::new()
+        .apply(MaskInPlaceArgs { mask: &mut mask })
+        .expect("hole fill");
+
+    assert_eq!(
+        visible_mask_bytes(&mask, 6, 5),
+        hole_fill_oracle(&source, 6, 5)
+    );
+    let plane = mask.as_frame().planes().pop().expect("mask plane");
+    assert_eq!(&plane.data()[6..8], &[0xA5, 0xA5]);
+}
+
+#[test]
+fn border_clear_matches_full_mask_four_connected_oracle() {
+    let source = [
+        255, 255, 0, 0, 0, 255, 0, 255, 0, 255, 255, 0, 0, 255, 0, 0, 255, 0, 0, 0, 255, 255,
+        255, 0, 255, 0, 0, 0, 0, 0,
+    ];
+    let mut mask = mask_frame(6, 5, 2, &source);
+
+    BorderClear::new()
+        .apply(MaskInPlaceArgs { mask: &mut mask })
+        .expect("border clear");
+
+    assert_eq!(
+        visible_mask_bytes(&mask, 6, 5),
+        border_clear_oracle(&source, 6, 5)
+    );
+    let plane = mask.as_frame().planes().pop().expect("mask plane");
+    assert_eq!(&plane.data()[38..40], &[0xA5, 0xA5]);
 }
 
 #[test]
