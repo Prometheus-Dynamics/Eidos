@@ -1183,22 +1183,31 @@ fn demosaic_pattern_equal_rows_to_3ch<const BGR: bool, const GREEN_SMOOTHED: boo
     let interior_end = width - 1;
     let pair_count = interior_end.saturating_sub(1) / 2;
     let mut x = 1usize;
-    for pair in dst[3..].chunks_exact_mut(6).take(pair_count) {
-        match (pattern, y & 1 == 0) {
-            (BayerPattern::Rggb, true) | (BayerPattern::Gbrg, false) => {
+    match (pattern, y & 1 == 0) {
+        (BayerPattern::Rggb, true) | (BayerPattern::Gbrg, false) => {
+            for pair in dst[3..].chunks_exact_mut(6).take(pair_count) {
                 write_rggb_equal_row_even_pair::<BGR, GREEN_SMOOTHED>(row, x, pair);
-            }
-            (BayerPattern::Rggb, false) | (BayerPattern::Gbrg, true) => {
-                write_rggb_equal_row_odd_pair::<BGR, GREEN_SMOOTHED>(row, x, pair);
-            }
-            (BayerPattern::Bggr, true) | (BayerPattern::Grbg, false) => {
-                write_bggr_equal_row_even_pair::<BGR, GREEN_SMOOTHED>(row, x, pair);
-            }
-            (BayerPattern::Bggr, false) | (BayerPattern::Grbg, true) => {
-                write_bggr_equal_row_odd_pair::<BGR, GREEN_SMOOTHED>(row, x, pair);
+                x += 2;
             }
         }
-        x += 2;
+        (BayerPattern::Rggb, false) | (BayerPattern::Gbrg, true) => {
+            for pair in dst[3..].chunks_exact_mut(6).take(pair_count) {
+                write_rggb_equal_row_odd_pair::<BGR, GREEN_SMOOTHED>(row, x, pair);
+                x += 2;
+            }
+        }
+        (BayerPattern::Bggr, true) | (BayerPattern::Grbg, false) => {
+            for pair in dst[3..].chunks_exact_mut(6).take(pair_count) {
+                write_bggr_equal_row_even_pair::<BGR, GREEN_SMOOTHED>(row, x, pair);
+                x += 2;
+            }
+        }
+        (BayerPattern::Bggr, false) | (BayerPattern::Grbg, true) => {
+            for pair in dst[3..].chunks_exact_mut(6).take(pair_count) {
+                write_bggr_equal_row_odd_pair::<BGR, GREEN_SMOOTHED>(row, x, pair);
+                x += 2;
+            }
+        }
     }
 
     if x < interior_end {
@@ -1257,22 +1266,31 @@ fn demosaic_pattern_equal_rows_to_4ch<const BGR: bool, const GREEN_SMOOTHED: boo
     let interior_end = width - 1;
     let pair_count = interior_end.saturating_sub(1) / 2;
     let mut x = 1usize;
-    for pair in dst[4..].chunks_exact_mut(8).take(pair_count) {
-        match (pattern, y & 1 == 0) {
-            (BayerPattern::Rggb, true) | (BayerPattern::Gbrg, false) => {
+    match (pattern, y & 1 == 0) {
+        (BayerPattern::Rggb, true) | (BayerPattern::Gbrg, false) => {
+            for pair in dst[4..].chunks_exact_mut(8).take(pair_count) {
                 write_rggb_equal_row_even_pair_4ch::<BGR, GREEN_SMOOTHED>(row, x, pair);
-            }
-            (BayerPattern::Rggb, false) | (BayerPattern::Gbrg, true) => {
-                write_rggb_equal_row_odd_pair_4ch::<BGR, GREEN_SMOOTHED>(row, x, pair);
-            }
-            (BayerPattern::Bggr, true) | (BayerPattern::Grbg, false) => {
-                write_bggr_equal_row_even_pair_4ch::<BGR, GREEN_SMOOTHED>(row, x, pair);
-            }
-            (BayerPattern::Bggr, false) | (BayerPattern::Grbg, true) => {
-                write_bggr_equal_row_odd_pair_4ch::<BGR, GREEN_SMOOTHED>(row, x, pair);
+                x += 2;
             }
         }
-        x += 2;
+        (BayerPattern::Rggb, false) | (BayerPattern::Gbrg, true) => {
+            for pair in dst[4..].chunks_exact_mut(8).take(pair_count) {
+                write_rggb_equal_row_odd_pair_4ch::<BGR, GREEN_SMOOTHED>(row, x, pair);
+                x += 2;
+            }
+        }
+        (BayerPattern::Bggr, true) | (BayerPattern::Grbg, false) => {
+            for pair in dst[4..].chunks_exact_mut(8).take(pair_count) {
+                write_bggr_equal_row_even_pair_4ch::<BGR, GREEN_SMOOTHED>(row, x, pair);
+                x += 2;
+            }
+        }
+        (BayerPattern::Bggr, false) | (BayerPattern::Grbg, true) => {
+            for pair in dst[4..].chunks_exact_mut(8).take(pair_count) {
+                write_bggr_equal_row_odd_pair_4ch::<BGR, GREEN_SMOOTHED>(row, x, pair);
+                x += 2;
+            }
+        }
     }
 
     if x < interior_end {
