@@ -544,6 +544,49 @@ fn downscale_average_oracle(src: &[u8], width: usize, height: usize, factor: usi
     out
 }
 
+fn distance_transform_oracle(
+    src: &[u8],
+    width: usize,
+    height: usize,
+    metric: DistanceMetric,
+) -> Vec<u8> {
+    let background: Vec<(usize, usize)> = src
+        .iter()
+        .enumerate()
+        .filter_map(|(index, &value)| (value == 0).then_some((index % width, index / width)))
+        .collect();
+    if background.is_empty() {
+        return vec![255; width * height];
+    }
+
+    let mut out = vec![0; width * height];
+    for y in 0..height {
+        for x in 0..width {
+            let index = y * width + x;
+            if src[index] == 0 {
+                continue;
+            }
+            let best = background
+                .iter()
+                .map(|&(bx, by)| metric_distance(x, y, bx, by, metric))
+                .min()
+                .unwrap_or(255);
+            out[index] = best.min(255) as u8;
+        }
+    }
+    out
+}
+
+fn metric_distance(x: usize, y: usize, bx: usize, by: usize, metric: DistanceMetric) -> u32 {
+    let dx = x.abs_diff(bx) as u32;
+    let dy = y.abs_diff(by) as u32;
+    match metric {
+        DistanceMetric::L1 => dx + dy,
+        DistanceMetric::Chessboard => dx.max(dy),
+        DistanceMetric::L2 => (((dx * dx + dy * dy) as f64).sqrt().round()) as u32,
+    }
+}
+
 #[test]
 fn hit_or_miss_matches_foreground_background_kernel() {
     let mut src = FrameFixture::new(FixtureSize {
@@ -1260,6 +1303,39 @@ fn distance_transform_supports_chessboard_and_l2_metrics_and_label_policy() {
             .data()[2],
         2
     );
+}
+
+#[test]
+fn distance_transform_metrics_match_full_mask_oracles() {
+    let source = [
+        0, 255, 255, 0, 255, 255, 255, 255, 0, 255, 255, 255, 0, 255, 255, 255, 255, 255, 255, 255,
+        0, 255, 255, 255, 255, 255, 255, 0, 255, 255,
+    ];
+    let src = mask_frame(6, 5, 2, &source);
+    let mut distance = DistanceTransform::new();
+
+    for metric in [
+        DistanceMetric::L1,
+        DistanceMetric::Chessboard,
+        DistanceMetric::L2,
+    ] {
+        let mut dst = mask_frame(6, 5, 3, &[0; 30]);
+        distance
+            .apply_metric(
+                metric,
+                DistanceTransformArgs {
+                    src: &src,
+                    dst: &mut dst,
+                },
+            )
+            .expect("distance transform");
+
+        assert_eq!(
+            visible_mask_bytes(&dst, 6, 5),
+            distance_transform_oracle(&source, 6, 5, metric),
+            "metric {metric:?}"
+        );
+    }
 }
 
 #[test]
