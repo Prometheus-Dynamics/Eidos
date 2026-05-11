@@ -223,6 +223,23 @@ fn accumulate_scene_row(
             LumaSourceKind::PackedColor(prev_channels),
             LumaSourceKind::PackedColor(current_channels),
         ) => {
+            if prev_channels == current_channels {
+                let bpp = prev_channels.bytes_per_pixel();
+                let prev = &prev_row.data()[..prev_row.width() * bpp];
+                let current = &current_row.data()[..current_row.width() * bpp];
+                accumulate_scene_packed_same_layout(
+                    prev,
+                    current,
+                    prev_channels,
+                    threshold,
+                    changed_pixels,
+                    high_delta_pixels,
+                    histogram,
+                    delta_sum,
+                    max_delta,
+                );
+                return Ok(());
+            }
             let prev_bpp = prev_channels.bytes_per_pixel();
             let current_bpp = current_channels.bytes_per_pixel();
             let prev_offsets = packed_rgb_offsets(prev_channels);
@@ -466,6 +483,22 @@ fn accumulate_scene_score_row(
             LumaSourceKind::PackedColor(prev_channels),
             LumaSourceKind::PackedColor(current_channels),
         ) => {
+            if prev_channels == current_channels {
+                let bpp = prev_channels.bytes_per_pixel();
+                let prev = &prev_row.data()[..prev_row.width() * bpp];
+                let current = &current_row.data()[..current_row.width() * bpp];
+                accumulate_scene_score_packed_same_layout(
+                    prev,
+                    current,
+                    prev_channels,
+                    threshold,
+                    changed_pixels,
+                    high_delta_pixels,
+                    delta_sum,
+                    max_delta,
+                );
+                return Ok(());
+            }
             let prev_bpp = prev_channels.bytes_per_pixel();
             let current_bpp = current_channels.bytes_per_pixel();
             let prev_offsets = packed_rgb_offsets(prev_channels);
@@ -522,6 +555,84 @@ fn accumulate_scene_score_slices(
     Ok(())
 }
 
+fn accumulate_scene_score_packed_same_layout(
+    prev: &[u8],
+    current: &[u8],
+    channels: PackedChannels,
+    threshold: u8,
+    changed_pixels: &mut usize,
+    high_delta_pixels: &mut usize,
+    delta_sum: &mut u64,
+    max_delta: &mut u8,
+) {
+    match channels {
+        PackedChannels::Rgb => accumulate_scene_score_packed_same_layout_offsets::<3, 0, 1, 2>(
+            prev,
+            current,
+            threshold,
+            changed_pixels,
+            high_delta_pixels,
+            delta_sum,
+            max_delta,
+        ),
+        PackedChannels::Bgr => accumulate_scene_score_packed_same_layout_offsets::<3, 2, 1, 0>(
+            prev,
+            current,
+            threshold,
+            changed_pixels,
+            high_delta_pixels,
+            delta_sum,
+            max_delta,
+        ),
+        PackedChannels::Rgba => accumulate_scene_score_packed_same_layout_offsets::<4, 0, 1, 2>(
+            prev,
+            current,
+            threshold,
+            changed_pixels,
+            high_delta_pixels,
+            delta_sum,
+            max_delta,
+        ),
+        PackedChannels::Bgra => accumulate_scene_score_packed_same_layout_offsets::<4, 2, 1, 0>(
+            prev,
+            current,
+            threshold,
+            changed_pixels,
+            high_delta_pixels,
+            delta_sum,
+            max_delta,
+        ),
+    }
+}
+
+fn accumulate_scene_score_packed_same_layout_offsets<
+    const BPP: usize,
+    const R: usize,
+    const G: usize,
+    const B: usize,
+>(
+    prev: &[u8],
+    current: &[u8],
+    threshold: u8,
+    changed_pixels: &mut usize,
+    high_delta_pixels: &mut usize,
+    delta_sum: &mut u64,
+    max_delta: &mut u8,
+) {
+    for (prev, current) in prev.chunks_exact(BPP).zip(current.chunks_exact(BPP)) {
+        let prev_luma = packed_luma_rgb(prev[R], prev[G], prev[B]);
+        let current_luma = packed_luma_rgb(current[R], current[G], current[B]);
+        accumulate_score_delta(
+            current_luma.abs_diff(prev_luma),
+            threshold,
+            changed_pixels,
+            high_delta_pixels,
+            delta_sum,
+            max_delta,
+        );
+    }
+}
+
 #[inline]
 fn accumulate_score_delta(
     delta: u8,
@@ -563,6 +674,91 @@ fn accumulate_scene_slices(
         );
     }
     Ok(())
+}
+
+fn accumulate_scene_packed_same_layout(
+    prev: &[u8],
+    current: &[u8],
+    channels: PackedChannels,
+    threshold: u8,
+    changed_pixels: &mut usize,
+    high_delta_pixels: &mut usize,
+    histogram: &mut [usize; 16],
+    delta_sum: &mut u64,
+    max_delta: &mut u8,
+) {
+    match channels {
+        PackedChannels::Rgb => accumulate_scene_packed_same_layout_offsets::<3, 0, 1, 2>(
+            prev,
+            current,
+            threshold,
+            changed_pixels,
+            high_delta_pixels,
+            histogram,
+            delta_sum,
+            max_delta,
+        ),
+        PackedChannels::Bgr => accumulate_scene_packed_same_layout_offsets::<3, 2, 1, 0>(
+            prev,
+            current,
+            threshold,
+            changed_pixels,
+            high_delta_pixels,
+            histogram,
+            delta_sum,
+            max_delta,
+        ),
+        PackedChannels::Rgba => accumulate_scene_packed_same_layout_offsets::<4, 0, 1, 2>(
+            prev,
+            current,
+            threshold,
+            changed_pixels,
+            high_delta_pixels,
+            histogram,
+            delta_sum,
+            max_delta,
+        ),
+        PackedChannels::Bgra => accumulate_scene_packed_same_layout_offsets::<4, 2, 1, 0>(
+            prev,
+            current,
+            threshold,
+            changed_pixels,
+            high_delta_pixels,
+            histogram,
+            delta_sum,
+            max_delta,
+        ),
+    }
+}
+
+fn accumulate_scene_packed_same_layout_offsets<
+    const BPP: usize,
+    const R: usize,
+    const G: usize,
+    const B: usize,
+>(
+    prev: &[u8],
+    current: &[u8],
+    threshold: u8,
+    changed_pixels: &mut usize,
+    high_delta_pixels: &mut usize,
+    histogram: &mut [usize; 16],
+    delta_sum: &mut u64,
+    max_delta: &mut u8,
+) {
+    for (prev, current) in prev.chunks_exact(BPP).zip(current.chunks_exact(BPP)) {
+        let prev_luma = packed_luma_rgb(prev[R], prev[G], prev[B]);
+        let current_luma = packed_luma_rgb(current[R], current[G], current[B]);
+        accumulate_delta(
+            current_luma.abs_diff(prev_luma),
+            threshold,
+            changed_pixels,
+            high_delta_pixels,
+            histogram,
+            delta_sum,
+            max_delta,
+        );
+    }
 }
 
 fn accumulate_delta(
