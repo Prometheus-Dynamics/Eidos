@@ -219,11 +219,35 @@ fn dog_combine_1_2_clamp_row(
     let l3 = &large_ring[(ly3 % 5) * width..(ly3 % 5 + 1) * width];
     let l4 = &large_ring[(ly4 % 5) * width..(ly4 % 5 + 1) * width];
 
-    for x in 0..width {
-        let small = (s0[x] + 2 * s1[x] + s2[x] + 8) >> 4;
-        let large = (l0[x] + 4 * l1[x] + 6 * l2[x] + 4 * l3[x] + l4[x] + 128) >> 8;
-        dst[x] = small.abs_diff(large) as u8;
+    let mut x = 0usize;
+    while x + 4 <= width {
+        dst[x] = dog_combine_1_2_pixel(s0, s1, s2, l0, l1, l2, l3, l4, x);
+        dst[x + 1] = dog_combine_1_2_pixel(s0, s1, s2, l0, l1, l2, l3, l4, x + 1);
+        dst[x + 2] = dog_combine_1_2_pixel(s0, s1, s2, l0, l1, l2, l3, l4, x + 2);
+        dst[x + 3] = dog_combine_1_2_pixel(s0, s1, s2, l0, l1, l2, l3, l4, x + 3);
+        x += 4;
     }
+    while x < width {
+        dst[x] = dog_combine_1_2_pixel(s0, s1, s2, l0, l1, l2, l3, l4, x);
+        x += 1;
+    }
+}
+
+#[inline(always)]
+fn dog_combine_1_2_pixel(
+    s0: &[u16],
+    s1: &[u16],
+    s2: &[u16],
+    l0: &[u16],
+    l1: &[u16],
+    l2: &[u16],
+    l3: &[u16],
+    l4: &[u16],
+    x: usize,
+) -> u8 {
+    let small = (s0[x] + 2 * s1[x] + s2[x] + 8) >> 4;
+    let large = (l0[x] + 4 * l1[x] + 6 * l2[x] + 4 * l3[x] + l4[x] + 128) >> 8;
+    small.abs_diff(large) as u8
 }
 
 fn ensure_horizontal_rows_1_2(
