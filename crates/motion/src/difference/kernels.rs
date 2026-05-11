@@ -202,11 +202,13 @@ fn difference_packed_same_layout<
 ) {
     match config.mode {
         DifferenceMode::Absolute => {
-            for (x, dst) in dst.iter_mut().enumerate() {
-                let start = x * BPP;
-                let prev = packed_luma_rgb(prev[start + R], prev[start + G], prev[start + B]);
-                let current =
-                    packed_luma_rgb(current[start + R], current[start + G], current[start + B]);
+            for ((prev, current), dst) in prev
+                .chunks_exact(BPP)
+                .zip(current.chunks_exact(BPP))
+                .zip(dst.iter_mut())
+            {
+                let prev = packed_luma_rgb(prev[R], prev[G], prev[B]);
+                let current = packed_luma_rgb(current[R], current[G], current[B]);
                 *dst = if current.abs_diff(prev) > config.threshold {
                     255
                 } else {
@@ -215,11 +217,13 @@ fn difference_packed_same_layout<
             }
         }
         DifferenceMode::CurrentBrighter => {
-            for (x, dst) in dst.iter_mut().enumerate() {
-                let start = x * BPP;
-                let prev = packed_luma_rgb(prev[start + R], prev[start + G], prev[start + B]);
-                let current =
-                    packed_luma_rgb(current[start + R], current[start + G], current[start + B]);
+            for ((prev, current), dst) in prev
+                .chunks_exact(BPP)
+                .zip(current.chunks_exact(BPP))
+                .zip(dst.iter_mut())
+            {
+                let prev = packed_luma_rgb(prev[R], prev[G], prev[B]);
+                let current = packed_luma_rgb(current[R], current[G], current[B]);
                 *dst = if current.saturating_sub(prev) > config.threshold {
                     255
                 } else {
@@ -228,11 +232,13 @@ fn difference_packed_same_layout<
             }
         }
         DifferenceMode::CurrentDarker => {
-            for (x, dst) in dst.iter_mut().enumerate() {
-                let start = x * BPP;
-                let prev = packed_luma_rgb(prev[start + R], prev[start + G], prev[start + B]);
-                let current =
-                    packed_luma_rgb(current[start + R], current[start + G], current[start + B]);
+            for ((prev, current), dst) in prev
+                .chunks_exact(BPP)
+                .zip(current.chunks_exact(BPP))
+                .zip(dst.iter_mut())
+            {
+                let prev = packed_luma_rgb(prev[R], prev[G], prev[B]);
+                let current = packed_luma_rgb(current[R], current[G], current[B]);
                 *dst = if prev.saturating_sub(current) > config.threshold {
                     255
                 } else {

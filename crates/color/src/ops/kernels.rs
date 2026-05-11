@@ -360,6 +360,82 @@ pub(super) fn demosaic_bayer_to_packed(
             },
         }
     }
+    if pattern == BayerPattern::Bggr {
+        match dst_channels {
+            PackedChannels::Rgb => match algorithm {
+                crate::BayerDemosaicAlgorithm::Bilinear3x3 => {
+                    return demosaic_rggb_bilinear_fast::<true, 3, false>(
+                        &src_rows,
+                        &mut dst_rows,
+                        width,
+                        height,
+                    );
+                }
+                crate::BayerDemosaicAlgorithm::GreenSmoothedBilinear3x3 => {
+                    return demosaic_rggb_bilinear_fast::<true, 3, true>(
+                        &src_rows,
+                        &mut dst_rows,
+                        width,
+                        height,
+                    );
+                }
+            },
+            PackedChannels::Bgr => match algorithm {
+                crate::BayerDemosaicAlgorithm::Bilinear3x3 => {
+                    return demosaic_rggb_bilinear_fast::<false, 3, false>(
+                        &src_rows,
+                        &mut dst_rows,
+                        width,
+                        height,
+                    );
+                }
+                crate::BayerDemosaicAlgorithm::GreenSmoothedBilinear3x3 => {
+                    return demosaic_rggb_bilinear_fast::<false, 3, true>(
+                        &src_rows,
+                        &mut dst_rows,
+                        width,
+                        height,
+                    );
+                }
+            },
+            PackedChannels::Rgba => match algorithm {
+                crate::BayerDemosaicAlgorithm::Bilinear3x3 => {
+                    return demosaic_rggb_bilinear_fast::<true, 4, false>(
+                        &src_rows,
+                        &mut dst_rows,
+                        width,
+                        height,
+                    );
+                }
+                crate::BayerDemosaicAlgorithm::GreenSmoothedBilinear3x3 => {
+                    return demosaic_rggb_bilinear_fast::<true, 4, true>(
+                        &src_rows,
+                        &mut dst_rows,
+                        width,
+                        height,
+                    );
+                }
+            },
+            PackedChannels::Bgra => match algorithm {
+                crate::BayerDemosaicAlgorithm::Bilinear3x3 => {
+                    return demosaic_rggb_bilinear_fast::<false, 4, false>(
+                        &src_rows,
+                        &mut dst_rows,
+                        width,
+                        height,
+                    );
+                }
+                crate::BayerDemosaicAlgorithm::GreenSmoothedBilinear3x3 => {
+                    return demosaic_rggb_bilinear_fast::<false, 4, true>(
+                        &src_rows,
+                        &mut dst_rows,
+                        width,
+                        height,
+                    );
+                }
+            },
+        }
+    }
     let plan = BayerDemosaicPlan::new(pattern);
     let mut result = Ok(());
     dst_rows.for_each_row_mut(|y, mut dst_row| {

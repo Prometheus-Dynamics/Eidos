@@ -1,5 +1,6 @@
 use super::*;
 use eidos_sampling::border_coord;
+use std::sync::OnceLock;
 pub(super) fn sobel_rows(
     border: BorderMode,
     src: LumaRows<'_>,
@@ -2011,6 +2012,33 @@ fn gradient_magnitude(gx: i16, gy: i16, divisor: u16) -> u8 {
 }
 
 fn gradient_orientation(gx: i16, gy: i16) -> u8 {
+    const LUT_RADIUS: i16 = 1020;
+    if gx.unsigned_abs() <= LUT_RADIUS as u16 && gy.unsigned_abs() <= LUT_RADIUS as u16 {
+        let width = usize::from(LUT_RADIUS as u16) * 2 + 1;
+        let gx_index = (gx + LUT_RADIUS) as usize;
+        let gy_index = (gy + LUT_RADIUS) as usize;
+        return gradient_orientation_lut()[gy_index * width + gx_index];
+    }
+    gradient_orientation_atan2(gx, gy)
+}
+
+fn gradient_orientation_lut() -> &'static [u8] {
+    const LUT_RADIUS: i16 = 1020;
+    static LUT: OnceLock<Box<[u8]>> = OnceLock::new();
+    LUT.get_or_init(|| {
+        let width = usize::from(LUT_RADIUS as u16) * 2 + 1;
+        let mut values = vec![0u8; width * width].into_boxed_slice();
+        for gy in -LUT_RADIUS..=LUT_RADIUS {
+            let row = (gy + LUT_RADIUS) as usize * width;
+            for gx in -LUT_RADIUS..=LUT_RADIUS {
+                values[row + (gx + LUT_RADIUS) as usize] = gradient_orientation_atan2(gx, gy);
+            }
+        }
+        values
+    })
+}
+
+fn gradient_orientation_atan2(gx: i16, gy: i16) -> u8 {
     if gx == 0 && gy == 0 {
         return 0;
     }
