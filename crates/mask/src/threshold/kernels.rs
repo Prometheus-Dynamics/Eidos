@@ -1842,9 +1842,8 @@ fn ensure_luma_ring_row(
             let prev_row = src.row(y - 1)?;
             if prev_row.kind() == row.kind() && prev_row.data() == row.data() {
                 let src_start = prev_slot * width;
-                let src_end = src_start + width;
                 let dst_start = slot * width;
-                luma_row_ring.copy_within(src_start..src_end, dst_start);
+                copy_luma_ring_row(luma_row_ring, src_start, dst_start, width);
                 luma_row_tags[slot] = y;
                 return Ok(slot);
             }
@@ -1885,6 +1884,17 @@ fn ensure_luma_ring_row(
     }
     luma_row_tags[slot] = y;
     Ok(slot)
+}
+
+#[inline(always)]
+fn copy_luma_ring_row(rows: &mut [u8], src_start: usize, dst_start: usize, width: usize) {
+    if src_start < dst_start {
+        let (left, right) = rows.split_at_mut(dst_start);
+        right[..width].copy_from_slice(&left[src_start..src_start + width]);
+    } else {
+        let (left, right) = rows.split_at_mut(src_start);
+        left[dst_start..dst_start + width].copy_from_slice(&right[..width]);
+    }
 }
 
 #[inline]
