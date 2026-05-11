@@ -880,9 +880,7 @@ fn ensure_adaptive_mean_packed_luma_row<'a>(
     let out = &mut luma_row_ring[slot * width..(slot + 1) * width];
     if luma_row_tags[slot] != y {
         let row = src.row(y)?;
-        for (dst, pixel) in out.iter_mut().zip(row.data().chunks_exact(bpp)) {
-            *dst = packed_luma_fast(pixel, offsets);
-        }
+        fill_packed_luma_row(row.data(), width, bpp, offsets, out);
         luma_row_tags[slot] = y;
     }
     Ok(out)
@@ -1890,26 +1888,12 @@ fn ensure_luma_ring_row(
                 *dst = pixel[0];
             }
         }
-        LumaSourceKind::PackedColor(PackedChannels::Rgb) => {
-            for (dst, pixel) in out.iter_mut().zip(row.data().chunks_exact(3)) {
-                *dst = packed_luma_rgb(pixel[0], pixel[1], pixel[2]);
-            }
-        }
-        LumaSourceKind::PackedColor(PackedChannels::Bgr) => {
-            for (dst, pixel) in out.iter_mut().zip(row.data().chunks_exact(3)) {
-                *dst = packed_luma_rgb(pixel[2], pixel[1], pixel[0]);
-            }
-        }
-        LumaSourceKind::PackedColor(PackedChannels::Rgba) => {
-            for (dst, pixel) in out.iter_mut().zip(row.data().chunks_exact(4)) {
-                *dst = packed_luma_rgb(pixel[0], pixel[1], pixel[2]);
-            }
-        }
-        LumaSourceKind::PackedColor(PackedChannels::Bgra) => {
-            for (dst, pixel) in out.iter_mut().zip(row.data().chunks_exact(4)) {
-                *dst = packed_luma_rgb(pixel[2], pixel[1], pixel[0]);
-            }
-        }
+        LumaSourceKind::PackedColor(channels) => fill_packed_luma_row_for_channels(
+            row.data(),
+            width,
+            channels,
+            out,
+        ),
         LumaSourceKind::Native | LumaSourceKind::Nv12 => {
             return Err(EidosError::InvalidFrameDescriptor {
                 reason: "adaptive Gaussian luma row ring requires a derived-luma source row",
@@ -1918,6 +1902,65 @@ fn ensure_luma_ring_row(
     }
     luma_row_tags[slot] = y;
     Ok(slot)
+}
+
+#[inline]
+fn fill_packed_luma_row(
+    data: &[u8],
+    width: usize,
+    bpp: usize,
+    offsets: (usize, usize, usize),
+    out: &mut [u8],
+) {
+    match (bpp, offsets) {
+        (3, (2, 1, 0)) => fill_packed_luma_row_offsets::<3, 2, 1, 0>(data, width, out),
+        (4, (2, 1, 0)) => fill_packed_luma_row_offsets::<4, 2, 1, 0>(data, width, out),
+        _ => {
+            for (dst, pixel) in out.iter_mut().zip(data.chunks_exact(bpp)).take(width) {
+                *dst = packed_luma_fast(pixel, offsets);
+            }
+        }
+    }
+}
+
+#[inline]
+fn fill_packed_luma_row_for_channels(
+    data: &[u8],
+    width: usize,
+    channels: PackedChannels,
+    out: &mut [u8],
+) {
+    match channels {
+        PackedChannels::Rgb => {
+            for (dst, pixel) in out.iter_mut().zip(data.chunks_exact(3)).take(width) {
+                *dst = packed_luma_rgb(pixel[0], pixel[1], pixel[2]);
+            }
+        }
+        PackedChannels::Bgr => fill_packed_luma_row_offsets::<3, 2, 1, 0>(data, width, out),
+        PackedChannels::Rgba => {
+            for (dst, pixel) in out.iter_mut().zip(data.chunks_exact(4)).take(width) {
+                *dst = packed_luma_rgb(pixel[0], pixel[1], pixel[2]);
+            }
+        }
+        PackedChannels::Bgra => fill_packed_luma_row_offsets::<4, 2, 1, 0>(data, width, out),
+    }
+}
+
+#[inline]
+fn fill_packed_luma_row_offsets<
+    const BPP: usize,
+    const R: usize,
+    const G: usize,
+    const B: usize,
+>(
+    data: &[u8],
+    width: usize,
+    out: &mut [u8],
+) {
+    for x in 0..width {
+        let start = x * BPP;
+        out[x] = packed_luma_rgb(data[start + R], data[start + G], data[start + B]);
+    }
 }
 
 #[inline(always)]
