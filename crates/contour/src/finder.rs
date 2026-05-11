@@ -782,9 +782,8 @@ impl ContourFinder {
                 right = next;
             }
 
-            for xx in left..=right {
-                self.labels.set(row_base + xx, label);
-            }
+            self.labels
+                .fill_range(row_base + left, row_base + right + 1, label);
 
             if run_vertical_neighbors_cover(mask_rows, left, right, y, height) {
                 push_boundary_run_endpoint(
@@ -1014,9 +1013,11 @@ impl ContourFinder {
                 right = next;
             }
 
-            for xx in left..=right {
-                self.labels.set(row_base + xx, background_visited_label);
-            }
+            self.labels.fill_range(
+                row_base + left,
+                row_base + right + 1,
+                background_visited_label,
+            );
 
             let was_border_background = touches_frame_border;
             touches_frame_border |= y == 0 || y + 1 == height || left == 0 || right + 1 == width;

@@ -1,8 +1,8 @@
 use crate::pixels::{read_pixel, write_pixel};
 use crate::{
-    DrawConfig, EidosResult, FrameOverlay, FrameOverlayArgs, HeatMapColorMap, HeatMapDrawArgs,
-    HeatMapDrawer, HeatMapStyle, LabelMapDrawArgs, LabelMapDrawer, LabelMapStyle, MaskOverlay,
-    MaskOverlayArgs, Rgba8,
+    BlendMode, DrawConfig, EidosResult, FrameOverlay, FrameOverlayArgs, HeatMapColorMap,
+    HeatMapDrawArgs, HeatMapDrawer, HeatMapStyle, LabelMapDrawArgs, LabelMapDrawer, LabelMapStyle,
+    MaskOverlay, MaskOverlayArgs, Rgba8,
 };
 use eidos_core::{EidosError, FourCc};
 use eidos_frame::{FrameFormatClass, packed_color_source, validate_writable};
@@ -81,6 +81,36 @@ impl FrameOverlay {
         let width = args.dst.descriptor().width as usize;
         let dst_bpp = dst_channels.bytes_per_pixel();
         let mut dst_rows = args.dst.visible_rows_mut(0)?;
+        if self.config.blend == BlendMode::Replace && src_channels == dst_channels {
+            let visible_bytes = width.saturating_mul(dst_bpp);
+            let src_visible_rows = src.visible_rows(0)?;
+            let mut result = Ok(());
+            dst_rows.for_each_row_mut(|y, mut dst_row| {
+                if result.is_err() {
+                    return;
+                }
+                let Some(src_row) = src_visible_rows.row(y) else {
+                    result = Err(EidosError::InvalidFrameDescriptor {
+                        reason: "frame overlay source row is outside row data",
+                    });
+                    return;
+                };
+                let Some(src_data) = src_row.data().get(..visible_bytes) else {
+                    result = Err(EidosError::InvalidFrameDescriptor {
+                        reason: "frame overlay source row is shorter than visible width",
+                    });
+                    return;
+                };
+                let Some(dst_data) = dst_row.data().get_mut(..visible_bytes) else {
+                    result = Err(EidosError::InvalidFrameDescriptor {
+                        reason: "frame overlay destination row is shorter than visible width",
+                    });
+                    return;
+                };
+                dst_data.copy_from_slice(src_data);
+            });
+            return result;
+        }
         let mut result = Ok(());
         dst_rows.for_each_row_mut(|y, mut dst_row| {
             if result.is_err() {

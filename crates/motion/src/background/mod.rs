@@ -6,8 +6,8 @@ use crate::{
 };
 use eidos_core::EidosError;
 use eidos_frame::{
-    LumaRows, luma_source, validate_no_alias_if_required, validate_same_dimensions,
-    validate_writable,
+    LumaRows, LumaSourceKind, PackedChannels, luma_source, validate_no_alias_if_required,
+    validate_same_dimensions, validate_writable,
 };
 
 use crate::validation::validate_motion_dst;

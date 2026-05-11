@@ -165,6 +165,15 @@ impl LabelPlane {
     }
 
     #[inline(always)]
+    pub(crate) fn fill_range(&mut self, start: usize, end: usize, label: u32) {
+        match self {
+            Self::U8(labels) => labels[start..end].fill(label as u8),
+            Self::U16(labels) => labels[start..end].fill(label as u16),
+            Self::U32(labels) => labels[start..end].fill(label),
+        }
+    }
+
+    #[inline(always)]
     pub(crate) fn capacity_bytes(&self) -> usize {
         match self {
             Self::U8(labels) => labels.capacity() * std::mem::size_of::<u8>(),
