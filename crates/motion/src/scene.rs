@@ -1,7 +1,7 @@
 use crate::{EidosResult, SceneChangeConfig, SceneChangeMode, SceneChangeReport, SceneChangeScore};
 use eidos_core::{EidosError, FrameLease};
 use eidos_frame::{
-    LumaRow, LumaRows, LumaSourceKind, PackedChannels, luma_source, validate_same_dimensions,
+    luma_source, validate_same_dimensions, LumaRow, LumaRows, LumaSourceKind, PackedChannels,
 };
 
 pub fn score_scene_change(
@@ -387,24 +387,39 @@ fn sum_scene_slices(
 }
 
 fn sum_scene_packed_same_layout(prev: &[u8], current: &[u8], channels: PackedChannels) -> u64 {
-    let mut sum = 0u64;
     match channels {
-        PackedChannels::Rgb | PackedChannels::Rgba => {
-            let bpp = channels.bytes_per_pixel();
-            for (prev, current) in prev.chunks_exact(bpp).zip(current.chunks_exact(bpp)) {
-                let prev_luma = packed_luma_rgb(prev[0], prev[1], prev[2]);
-                let current_luma = packed_luma_rgb(current[0], current[1], current[2]);
-                sum += u64::from(current_luma.abs_diff(prev_luma));
-            }
+        PackedChannels::Rgb => {
+            return sum_scene_packed_same_layout_offsets::<3, 0, 1, 2>(prev, current)
         }
-        PackedChannels::Bgr | PackedChannels::Bgra => {
-            let bpp = channels.bytes_per_pixel();
-            for (prev, current) in prev.chunks_exact(bpp).zip(current.chunks_exact(bpp)) {
-                let prev_luma = packed_luma_rgb(prev[2], prev[1], prev[0]);
-                let current_luma = packed_luma_rgb(current[2], current[1], current[0]);
-                sum += u64::from(current_luma.abs_diff(prev_luma));
-            }
+        PackedChannels::Bgr => {
+            return sum_scene_packed_same_layout_offsets::<3, 2, 1, 0>(prev, current)
         }
+        PackedChannels::Rgba => {
+            return sum_scene_packed_same_layout_offsets::<4, 0, 1, 2>(prev, current)
+        }
+        PackedChannels::Bgra => {
+            return sum_scene_packed_same_layout_offsets::<4, 2, 1, 0>(prev, current)
+        }
+    }
+}
+
+fn sum_scene_packed_same_layout_offsets<
+    const BPP: usize,
+    const R: usize,
+    const G: usize,
+    const B: usize,
+>(
+    prev: &[u8],
+    current: &[u8],
+) -> u64 {
+    let mut sum = 0u64;
+    let pixels = prev.len() / BPP;
+    for x in 0..pixels {
+        let start = x * BPP;
+        let prev_luma = packed_luma_rgb(prev[start + R], prev[start + G], prev[start + B]);
+        let current_luma =
+            packed_luma_rgb(current[start + R], current[start + G], current[start + B]);
+        sum += u64::from(current_luma.abs_diff(prev_luma));
     }
     sum
 }

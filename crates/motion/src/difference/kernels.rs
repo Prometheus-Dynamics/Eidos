@@ -116,6 +116,26 @@ fn difference_packed_slices(
     current_channels: PackedChannels,
     dst: &mut [u8],
 ) {
+    if prev_channels == current_channels {
+        match prev_channels {
+            PackedChannels::Rgb => {
+                difference_packed_same_layout::<3, 0, 1, 2>(config, prev, current, dst);
+                return;
+            }
+            PackedChannels::Bgr => {
+                difference_packed_same_layout::<3, 2, 1, 0>(config, prev, current, dst);
+                return;
+            }
+            PackedChannels::Rgba => {
+                difference_packed_same_layout::<4, 0, 1, 2>(config, prev, current, dst);
+                return;
+            }
+            PackedChannels::Bgra => {
+                difference_packed_same_layout::<4, 2, 1, 0>(config, prev, current, dst);
+                return;
+            }
+        }
+    }
     let prev_bpp = prev_channels.bytes_per_pixel();
     let current_bpp = current_channels.bytes_per_pixel();
     let prev_offsets = packed_rgb_offsets(prev_channels);
@@ -159,6 +179,60 @@ fn difference_packed_slices(
             {
                 let prev = packed_luma_fast(prev, prev_offsets);
                 let current = packed_luma_fast(current, current_offsets);
+                *dst = if prev.saturating_sub(current) > config.threshold {
+                    255
+                } else {
+                    0
+                };
+            }
+        }
+    }
+}
+
+fn difference_packed_same_layout<
+    const BPP: usize,
+    const R: usize,
+    const G: usize,
+    const B: usize,
+>(
+    config: FrameDifferenceConfig,
+    prev: &[u8],
+    current: &[u8],
+    dst: &mut [u8],
+) {
+    match config.mode {
+        DifferenceMode::Absolute => {
+            for (x, dst) in dst.iter_mut().enumerate() {
+                let start = x * BPP;
+                let prev = packed_luma_rgb(prev[start + R], prev[start + G], prev[start + B]);
+                let current =
+                    packed_luma_rgb(current[start + R], current[start + G], current[start + B]);
+                *dst = if current.abs_diff(prev) > config.threshold {
+                    255
+                } else {
+                    0
+                };
+            }
+        }
+        DifferenceMode::CurrentBrighter => {
+            for (x, dst) in dst.iter_mut().enumerate() {
+                let start = x * BPP;
+                let prev = packed_luma_rgb(prev[start + R], prev[start + G], prev[start + B]);
+                let current =
+                    packed_luma_rgb(current[start + R], current[start + G], current[start + B]);
+                *dst = if current.saturating_sub(prev) > config.threshold {
+                    255
+                } else {
+                    0
+                };
+            }
+        }
+        DifferenceMode::CurrentDarker => {
+            for (x, dst) in dst.iter_mut().enumerate() {
+                let start = x * BPP;
+                let prev = packed_luma_rgb(prev[start + R], prev[start + G], prev[start + B]);
+                let current =
+                    packed_luma_rgb(current[start + R], current[start + G], current[start + B]);
                 *dst = if prev.saturating_sub(current) > config.threshold {
                     255
                 } else {
