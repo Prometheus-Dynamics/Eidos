@@ -107,14 +107,35 @@ pub(super) fn blend_gaussian_3x3_clamp_in_place(
             .ok_or(EidosError::InvalidFrameDescriptor {
                 reason: "luma row is outside plane data",
             })?;
-        for x in 0..width {
-            let original = row[x] as usize;
-            let blurred = ((u32::from(row0[x]) + 2 * u32::from(row1[x]) + u32::from(row2[x]) + 8)
-                / 16) as usize;
-            row[x] = blend_table[(original << 8) | blurred];
+        let mut x = 0usize;
+        while x + 4 <= width {
+            blend_gaussian_3x3_pixel(row, row0, row1, row2, blend_table, x);
+            blend_gaussian_3x3_pixel(row, row0, row1, row2, blend_table, x + 1);
+            blend_gaussian_3x3_pixel(row, row0, row1, row2, blend_table, x + 2);
+            blend_gaussian_3x3_pixel(row, row0, row1, row2, blend_table, x + 3);
+            x += 4;
+        }
+        while x < width {
+            blend_gaussian_3x3_pixel(row, row0, row1, row2, blend_table, x);
+            x += 1;
         }
     }
     Ok(width)
+}
+
+#[inline(always)]
+fn blend_gaussian_3x3_pixel(
+    row: &mut [u8],
+    row0: &[u16],
+    row1: &[u16],
+    row2: &[u16],
+    blend_table: &[u8],
+    x: usize,
+) {
+    let original = row[x] as usize;
+    let blurred =
+        ((u32::from(row0[x]) + 2 * u32::from(row1[x]) + u32::from(row2[x]) + 8) / 16) as usize;
+    row[x] = blend_table[(original << 8) | blurred];
 }
 
 fn ensure_native_horizontal_3tap_plane_row_u16(
