@@ -467,6 +467,71 @@ fn solid_mask_and_hole_shape_are_explicit() {
 }
 
 #[test]
+fn contour_finder_reports_multi_component_hole_hierarchy() {
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 8,
+        height: 5,
+    })
+    .stride_padding(2)
+    .build_mask()
+    .expect("mask");
+    mask.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| match y {
+            1 => {
+                row.data()[1..=3].fill(255);
+                row.data()[6] = 255;
+            }
+            2 => {
+                row.data()[1] = 255;
+                row.data()[3] = 255;
+                row.data()[6] = 255;
+            }
+            3 => {
+                row.data()[1..=3].fill(255);
+                row.data()[6] = 255;
+            }
+            _ => {}
+        });
+    let mut finder = ContourFinder::default();
+
+    let contours = finder
+        .apply(ContourFinderArgs { mask: &mask })
+        .expect("contours")
+        .clone();
+    let hierarchy = finder.hierarchy().to_vec();
+    let measurements = ContourMeasurer::new().apply(&contours).clone();
+    let external = finder.external_indices().collect::<Vec<_>>();
+    let holes = finder.hole_indices().collect::<Vec<_>>();
+
+    assert_eq!(contours.items.len(), 3);
+    assert_eq!(external.len(), 2);
+    assert_eq!(holes.len(), 1);
+    let hole = holes[0];
+    let parent = hierarchy[hole].parent.expect("hole parent");
+    assert!(external.contains(&parent));
+    assert_eq!(hierarchy[parent].first_child, Some(hole));
+    assert!(hierarchy[hole].is_hole);
+    assert_eq!(
+        measurements.items[parent].bounds,
+        RectI {
+            x: 1,
+            y: 1,
+            width: 3,
+            height: 3,
+        }
+    );
+    assert!(external.iter().any(|&index| measurements.items[index].bounds
+        == RectI {
+            x: 6,
+            y: 1,
+            width: 1,
+            height: 3,
+        }));
+}
+
+#[test]
 fn contour_finder_can_return_external_contours_only() {
     let donut = FrameFixture::new(FixtureSize {
         width: 5,
