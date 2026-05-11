@@ -1,6 +1,6 @@
 use super::kernels::*;
 use super::*;
-use crate::ops::morphology_single;
+use crate::ops::morphology_erode_rect3x3_single_with_any;
 
 impl Skeletonize {
     pub fn new() -> Self {
@@ -53,29 +53,22 @@ impl Skeletonize {
         validate_writable(args.dst.as_frame_mut())?;
         zero_mask(args.dst)?;
         self.eroded = Some(clone_mask(args.src)?);
-        self.opened = Some(allocate_mask_like(eidos_frame::AllocateMaskLike {
-            src: args.src.as_frame(),
-            timestamp: args.src.as_frame().meta().timestamp,
-            stride_alignment: None,
-            plane_alignment: None,
-        })?);
+        self.opened = None;
         self.next = Some(allocate_mask_like(eidos_frame::AllocateMaskLike {
             src: args.src.as_frame(),
             timestamp: args.src.as_frame().meta().timestamp,
             stride_alignment: None,
             plane_alignment: None,
         })?);
-        while self
+        let mut current_has_foreground = self
             .eroded
             .as_ref()
-            .is_some_and(|mask| mask_has_any(mask).unwrap_or(false))
-        {
+            .is_some_and(|mask| mask_has_any(mask).unwrap_or(false));
+        while current_has_foreground {
             let eroded = self.eroded.as_ref().expect("eroded");
-            let opened = self.opened.as_mut().expect("opened");
             let next = self.next.as_mut().expect("next");
-            morphology_single(eroded, next, 1, false)?;
-            morphology_single(next, opened, 1, true)?;
-            skeleton_accumulate(args.dst, eroded, opened)?;
+            current_has_foreground = morphology_erode_rect3x3_single_with_any(eroded, next)?;
+            skeleton_accumulate_eroded_minus_dilated(args.dst, eroded, next)?;
             std::mem::swap(&mut self.eroded, &mut self.next);
         }
         Ok(())

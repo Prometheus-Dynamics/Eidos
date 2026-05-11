@@ -20,6 +20,6 @@ mod kernels;
 mod morphology;
 mod reconstruction;
 
-pub(crate) use kernels::morphology_single;
+pub(crate) use kernels::morphology_erode_rect3x3_single_with_any;
 
 pub use basic::InvertMask;

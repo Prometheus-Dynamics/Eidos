@@ -1885,24 +1885,161 @@ pub(super) fn mask_has_any(mask: &MaskFrame) -> EidosResult<bool> {
     Ok(false)
 }
 
-pub(super) fn skeleton_accumulate(
+pub(super) fn skeleton_accumulate_eroded_minus_dilated(
     dst: &mut MaskFrame,
     eroded: &MaskFrame,
-    opened: &MaskFrame,
+    dilate_src: &MaskFrame,
 ) -> EidosResult<()> {
     let width = dst.as_frame().plane_shape(0)?.width;
     let eroded_rows = eroded.as_frame().visible_rows(0)?;
-    let opened_rows = opened.as_frame().visible_rows(0)?;
+    let dilate_rows = dilate_src.as_frame().visible_rows(0)?;
+    let height = eroded_rows.len();
     let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
+    if width < 3 || height < 3 {
+        return skeleton_accumulate_eroded_minus_dilated_generic(
+            &mut dst_rows,
+            eroded_rows,
+            dilate_rows,
+            width,
+            height,
+        );
+    }
+
+    let mut result = Ok(());
     dst_rows.for_each_row_mut(|y, mut dst_row| {
-        if let (Some(eroded_row), Some(opened_row)) = (eroded_rows.row(y), opened_rows.row(y)) {
+        if result.is_err() {
+            return;
+        }
+        let Some(eroded_row) = eroded_rows.row(y) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "skeleton eroded row is outside mask data",
+            });
+            return;
+        };
+        let dst = dst_row.data();
+        let eroded = eroded_row.data();
+        if y == 0 || y + 1 == height {
             for x in 0..width {
-                let diff = eroded_row.data()[x].saturating_sub(opened_row.data()[x]);
-                dst_row.data()[x] = dst_row.data()[x].saturating_add(diff);
+                let opened = match skeleton_dilate3x3_value(dilate_rows, width, height, x, y) {
+                    Ok(value) => value,
+                    Err(err) => {
+                        result = Err(err);
+                        return;
+                    }
+                };
+                if eroded[x] != 0 && !opened {
+                    dst[x] = 255;
+                }
+            }
+            return;
+        }
+
+        let Some(prev) = dilate_rows.row(y - 1) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "skeleton dilation row is outside mask data",
+            });
+            return;
+        };
+        let Some(curr) = dilate_rows.row(y) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "skeleton dilation row is outside mask data",
+            });
+            return;
+        };
+        let Some(next) = dilate_rows.row(y + 1) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "skeleton dilation row is outside mask data",
+            });
+            return;
+        };
+        let prev = prev.data();
+        let curr = curr.data();
+        let next = next.data();
+
+        for &x in &[0, width - 1] {
+            let opened = match skeleton_dilate3x3_value(dilate_rows, width, height, x, y) {
+                Ok(value) => value,
+                Err(err) => {
+                    result = Err(err);
+                    return;
+                }
+            };
+            if eroded[x] != 0 && !opened {
+                dst[x] = 255;
+            }
+        }
+        for x in 1..width - 1 {
+            let opened = prev[x - 1] != 0
+                || prev[x] != 0
+                || prev[x + 1] != 0
+                || curr[x - 1] != 0
+                || curr[x] != 0
+                || curr[x + 1] != 0
+                || next[x - 1] != 0
+                || next[x] != 0
+                || next[x + 1] != 0;
+            if eroded[x] != 0 && !opened {
+                dst[x] = 255;
             }
         }
     });
-    Ok(())
+    result
+}
+
+fn skeleton_accumulate_eroded_minus_dilated_generic(
+    dst_rows: &mut eidos_core::VisibleRowsMut<'_>,
+    eroded_rows: eidos_core::VisibleRows<'_>,
+    dilate_rows: eidos_core::VisibleRows<'_>,
+    width: usize,
+    height: usize,
+) -> EidosResult<()> {
+    let mut result = Ok(());
+    dst_rows.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let Some(eroded_row) = eroded_rows.row(y) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "skeleton eroded row is outside mask data",
+            });
+            return;
+        };
+        for x in 0..width {
+            let opened = match skeleton_dilate3x3_value(dilate_rows, width, height, x, y) {
+                Ok(value) => value,
+                Err(err) => {
+                    result = Err(err);
+                    return;
+                }
+            };
+            if eroded_row.data()[x] != 0 && !opened {
+                dst_row.data()[x] = 255;
+            }
+        }
+    });
+    result
+}
+
+fn skeleton_dilate3x3_value(
+    rows: eidos_core::VisibleRows<'_>,
+    width: usize,
+    height: usize,
+    x: usize,
+    y: usize,
+) -> EidosResult<bool> {
+    let y_min = y.saturating_sub(1);
+    let y_max = y.saturating_add(1).min(height.saturating_sub(1));
+    let x_min = x.saturating_sub(1);
+    let x_max = x.saturating_add(1).min(width.saturating_sub(1));
+    for yy in y_min..=y_max {
+        let row = rows.row(yy).ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "skeleton dilation row is outside mask data",
+        })?;
+        if row.data()[x_min..=x_max].iter().any(|value| *value != 0) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 pub(super) fn zhang_suen_thinning(
