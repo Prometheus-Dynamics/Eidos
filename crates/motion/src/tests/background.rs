@@ -443,6 +443,102 @@ fn running_variance_background_uses_sigma_gate_and_adapts() {
 }
 
 #[test]
+fn running_variance_background_matches_full_frame_oracle_for_sigma_and_update_policies() {
+    let first_values = [40, 80, 120, 160, 20, 60, 100, 140, 0, 90, 150, 210];
+    let second_values = [45, 110, 130, 200, 45, 55, 135, 130, 35, 130, 120, 220];
+    let third_values = [70, 100, 170, 180, 35, 95, 125, 175, 10, 100, 190, 250];
+    let first = grey_frame(4, 3, 1, &first_values);
+    let second = grey_frame(4, 3, 1, &second_values);
+    let third = grey_frame(4, 3, 1, &third_values);
+
+    for update_policy in [
+        BackgroundUpdatePolicy::AdaptAlways,
+        BackgroundUpdatePolicy::AdaptUnchangedOnly,
+        BackgroundUpdatePolicy::Freeze,
+    ] {
+        let config = RunningVarianceBackgroundConfig {
+            alpha: 0.5,
+            variance_alpha: 0.25,
+            threshold: 18,
+            sigma_threshold: 2.0,
+            initial_variance: 36.0,
+            update_policy,
+            ..RunningVarianceBackgroundConfig::default()
+        };
+        let mut model = RunningVarianceBackground::new(config);
+        let mut dst = motion_mask(4, 3, 1);
+        let mut expected_mean: Vec<f32> =
+            first_values.iter().map(|&value| f32::from(value)).collect();
+        let mut expected_variance = vec![config.initial_variance; first_values.len()];
+
+        model
+            .apply(RunningVarianceBackgroundArgs {
+                frame: &first,
+                dst: &mut dst,
+            })
+            .expect("initialize");
+        assert_eq!(
+            visible_mask_pixels(&dst, 4, 3),
+            vec![0; 12],
+            "initial frame should only seed the {update_policy:?} variance model"
+        );
+
+        let expected_second = running_variance_oracle_step(
+            config,
+            &mut expected_mean,
+            &mut expected_variance,
+            &second_values,
+        );
+        model
+            .apply(RunningVarianceBackgroundArgs {
+                frame: &second,
+                dst: &mut dst,
+            })
+            .expect("second");
+        assert_eq!(
+            visible_mask_pixels(&dst, 4, 3),
+            expected_second,
+            "second frame {update_policy:?}"
+        );
+
+        let expected_third = running_variance_oracle_step(
+            config,
+            &mut expected_mean,
+            &mut expected_variance,
+            &third_values,
+        );
+        model
+            .apply(RunningVarianceBackgroundArgs {
+                frame: &third,
+                dst: &mut dst,
+            })
+            .expect("third");
+        assert_eq!(
+            visible_mask_pixels(&dst, 4, 3),
+            expected_third,
+            "third frame {update_policy:?}"
+        );
+
+        for (index, (&mean, &variance)) in expected_mean.iter().zip(&expected_variance).enumerate()
+        {
+            let x = index % 4;
+            let y = index / 4;
+            let actual = model
+                .confidence_at(x, y, third_values[index])
+                .expect("confidence");
+            let normalized =
+                (f32::from(third_values[index]) - mean).abs() / variance.max(1.0).sqrt().max(1.0);
+            let expected_confidence =
+                (1.0 - normalized / config.sigma_threshold.max(1.0)).clamp(0.0, 1.0);
+            assert!(
+                (actual.value - expected_confidence).abs() < 1e-6,
+                "confidence {update_policy:?} at ({x},{y})"
+            );
+        }
+    }
+}
+
+#[test]
 fn running_variance_background_reads_first_class_luma_sources() {
     for format in [
         FixtureFormat::Rgb3,
@@ -637,6 +733,33 @@ fn running_average_oracle_step(
             BackgroundUpdatePolicy::AdaptUnchangedOnly => !changed,
         } {
             *background += config.alpha * (current - *background);
+        }
+        out.push(if changed { 255 } else { 0 });
+    }
+    out
+}
+
+fn running_variance_oracle_step(
+    config: RunningVarianceBackgroundConfig,
+    mean: &mut [f32],
+    variance: &mut [f32],
+    pixels: &[u8],
+) -> Vec<u8> {
+    let mut out = Vec::with_capacity(pixels.len());
+    for ((mean, variance), &pixel) in mean.iter_mut().zip(variance).zip(pixels) {
+        let current = f32::from(pixel);
+        let diff = current - *mean;
+        let sigma_gate = config.sigma_threshold * variance.max(0.0).sqrt();
+        let changed = diff.abs() > f32::from(config.threshold).max(sigma_gate);
+        if match config.update_policy {
+            BackgroundUpdatePolicy::AdaptAlways => true,
+            BackgroundUpdatePolicy::Freeze => false,
+            BackgroundUpdatePolicy::AdaptUnchangedOnly => !changed,
+        } {
+            *mean += config.alpha * diff;
+            let updated_diff = current - *mean;
+            *variance += config.variance_alpha * (updated_diff * updated_diff - *variance);
+            *variance = variance.max(0.0);
         }
         out.push(if changed { 255 } else { 0 });
     }
