@@ -515,6 +515,10 @@ fn demosaic_rggb_bilinear_fast<const BGR: bool, const BPP: usize, const GREEN_SM
         let top = rows.rows[0].data;
         let center = rows.rows[1].data;
         let bottom = rows.rows[2].data;
+        if top[..width] == center[..width] && center[..width] == bottom[..width] {
+            demosaic_rggb_equal_rows_to_packed::<BGR, BPP, GREEN_SMOOTHED>(center, y, width, dst);
+            return;
+        }
         let first = demosaic_pixel_from_rows(rows, plan, width, 0);
         write_bilinear_fast_components_at::<BGR, BPP>(dst, 0, first.r, first.g, first.b);
 
@@ -560,10 +564,7 @@ fn demosaic_rggb_bilinear_fast<const BGR: bool, const BPP: usize, const GREEN_SM
         } else {
             while x + 1 < interior_end {
                 let green = avg_bayer_sum4(
-                    center[x - 1] as u16
-                        + center[x + 1] as u16
-                        + top[x] as u16
-                        + bottom[x] as u16,
+                    center[x - 1] as u16 + center[x + 1] as u16 + top[x] as u16 + bottom[x] as u16,
                 );
                 let red = avg_bayer_sum4(
                     top[x - 1] as u16
@@ -583,10 +584,7 @@ fn demosaic_rggb_bilinear_fast<const BGR: bool, const BPP: usize, const GREEN_SM
             }
             if x < interior_end {
                 let green = avg_bayer_sum4(
-                    center[x - 1] as u16
-                        + center[x + 1] as u16
-                        + top[x] as u16
-                        + bottom[x] as u16,
+                    center[x - 1] as u16 + center[x + 1] as u16 + top[x] as u16 + bottom[x] as u16,
                 );
                 let red = avg_bayer_sum4(
                     top[x - 1] as u16
@@ -608,6 +606,152 @@ fn demosaic_rggb_bilinear_fast<const BGR: bool, const BPP: usize, const GREEN_SM
         );
     });
     result
+}
+
+fn demosaic_rggb_equal_rows_to_packed<
+    const BGR: bool,
+    const BPP: usize,
+    const GREEN_SMOOTHED: bool,
+>(
+    row: &[u8],
+    y: usize,
+    width: usize,
+    dst: &mut [u8],
+) {
+    if width == 0 {
+        return;
+    }
+    let first = demosaic_rggb_equal_rows_pixel::<GREEN_SMOOTHED>(row, y, width, 0);
+    write_bilinear_fast_components_at::<BGR, BPP>(dst, 0, first.r, first.g, first.b);
+
+    let mut x = 1usize;
+    let mut offset = BPP;
+    let interior_end = width - 1;
+    if y & 1 == 0 {
+        while x + 1 < interior_end {
+            let green = equal_row_green_site::<GREEN_SMOOTHED>(row, x);
+            let red = avg_bayer_sum2(row[x - 1] as u16 + row[x + 1] as u16);
+            write_bilinear_fast_components_at::<BGR, BPP>(dst, offset, red, green, row[x]);
+
+            let rx = x + 1;
+            let neighbor = avg_bayer_sum2(row[rx - 1] as u16 + row[rx + 1] as u16);
+            write_bilinear_fast_components_at::<BGR, BPP>(
+                dst,
+                offset + BPP,
+                row[rx],
+                avg_bayer_sum4(row[rx - 1] as u16 + row[rx + 1] as u16 + u16::from(row[rx]) * 2),
+                neighbor,
+            );
+            x += 2;
+            offset += BPP * 2;
+        }
+        if x < interior_end {
+            let green = equal_row_green_site::<GREEN_SMOOTHED>(row, x);
+            let red = avg_bayer_sum2(row[x - 1] as u16 + row[x + 1] as u16);
+            write_bilinear_fast_components_at::<BGR, BPP>(dst, offset, red, green, row[x]);
+        }
+    } else {
+        while x + 1 < interior_end {
+            let neighbor = avg_bayer_sum2(row[x - 1] as u16 + row[x + 1] as u16);
+            write_bilinear_fast_components_at::<BGR, BPP>(
+                dst,
+                offset,
+                neighbor,
+                avg_bayer_sum4(row[x - 1] as u16 + row[x + 1] as u16 + u16::from(row[x]) * 2),
+                row[x],
+            );
+
+            let gx = x + 1;
+            let green = equal_row_green_site::<GREEN_SMOOTHED>(row, gx);
+            let blue = avg_bayer_sum2(row[gx - 1] as u16 + row[gx + 1] as u16);
+            write_bilinear_fast_components_at::<BGR, BPP>(dst, offset + BPP, row[gx], green, blue);
+            x += 2;
+            offset += BPP * 2;
+        }
+        if x < interior_end {
+            let neighbor = avg_bayer_sum2(row[x - 1] as u16 + row[x + 1] as u16);
+            write_bilinear_fast_components_at::<BGR, BPP>(
+                dst,
+                offset,
+                neighbor,
+                avg_bayer_sum4(row[x - 1] as u16 + row[x + 1] as u16 + u16::from(row[x]) * 2),
+                row[x],
+            );
+        }
+    }
+
+    if width > 1 {
+        let last = demosaic_rggb_equal_rows_pixel::<GREEN_SMOOTHED>(row, y, width, width - 1);
+        write_bilinear_fast_components_at::<BGR, BPP>(
+            dst,
+            (width - 1) * BPP,
+            last.r,
+            last.g,
+            last.b,
+        );
+    }
+}
+
+fn demosaic_rggb_equal_rows_pixel<const GREEN_SMOOTHED: bool>(
+    row: &[u8],
+    y: usize,
+    width: usize,
+    x: usize,
+) -> crate::Rgb8 {
+    let left = x.saturating_sub(1);
+    let right = (x + 1).min(width.saturating_sub(1));
+    if y & 1 == 0 {
+        if x & 1 == 0 {
+            let neighbor = avg_bayer_sum2(row[left] as u16 + row[right] as u16);
+            crate::Rgb8 {
+                r: row[x],
+                g: avg_bayer_sum4(row[left] as u16 + row[right] as u16 + u16::from(row[x]) * 2),
+                b: neighbor,
+            }
+        } else {
+            crate::Rgb8 {
+                r: avg_bayer_sum2(row[left] as u16 + row[right] as u16),
+                g: equal_row_green_site_clamped::<GREEN_SMOOTHED>(row, left, x, right),
+                b: row[x],
+            }
+        }
+    } else if x & 1 == 0 {
+        crate::Rgb8 {
+            r: avg_bayer_sum2(row[left] as u16 + row[right] as u16),
+            g: equal_row_green_site_clamped::<GREEN_SMOOTHED>(row, left, x, right),
+            b: row[x],
+        }
+    } else {
+        let neighbor = avg_bayer_sum2(row[left] as u16 + row[right] as u16);
+        crate::Rgb8 {
+            r: neighbor,
+            g: avg_bayer_sum4(row[left] as u16 + row[right] as u16 + u16::from(row[x]) * 2),
+            b: row[x],
+        }
+    }
+}
+
+#[inline(always)]
+fn equal_row_green_site_clamped<const GREEN_SMOOTHED: bool>(
+    row: &[u8],
+    left: usize,
+    x: usize,
+    right: usize,
+) -> u8 {
+    if GREEN_SMOOTHED {
+        avg_bayer_sum5(row[x] as u16 + 2 * u16::from(row[left]) + 2 * u16::from(row[right]))
+    } else {
+        row[x]
+    }
+}
+
+#[inline(always)]
+fn equal_row_green_site<const GREEN_SMOOTHED: bool>(row: &[u8], x: usize) -> u8 {
+    if GREEN_SMOOTHED {
+        avg_bayer_sum5(row[x] as u16 + 2 * u16::from(row[x - 1]) + 2 * u16::from(row[x + 1]))
+    } else {
+        row[x]
+    }
 }
 
 fn demosaic_interior_row_to_3ch<const BGR: bool, const GREEN_SMOOTHED: bool>(

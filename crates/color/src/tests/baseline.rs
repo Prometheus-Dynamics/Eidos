@@ -1,8 +1,8 @@
 use super::helpers::fill_pixels;
 use super::*;
 use eidos_core::{
-    CvEventKind, CvInstrumentedOp, CvMetricsLevel, CvPathKind, CvPathPolicy, EidosError, FourCc,
-    LumaFrame, cv_path_declaration,
+    cv_path_declaration, CvEventKind, CvInstrumentedOp, CvMetricsLevel, CvPathKind, CvPathPolicy,
+    EidosError, FourCc, LumaFrame,
 };
 use eidos_test_fixtures::{FixtureFormat, FixturePattern, FixtureSize, FrameFixture};
 
@@ -145,6 +145,44 @@ fn bayer_demosaic_standard_bilinear_keeps_measured_green_sites() {
 }
 
 #[test]
+fn bayer_demosaic_handles_repeated_rows_at_edges() {
+    let mut bayer = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 4,
+    })
+    .format(FixtureFormat::BayerRggb)
+    .pattern(FixturePattern::Zero)
+    .build()
+    .expect("bayer");
+    bayer
+        .planes_mut()
+        .pop()
+        .expect("plane")
+        .data()
+        .copy_from_slice(&[
+            10, 20, 30, 40, 10, 20, 30, 40, 10, 20, 30, 40, 10, 20, 30, 40,
+        ]);
+    let mut rgb = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 4,
+    })
+    .format(FixtureFormat::Rgb3)
+    .build()
+    .expect("rgb");
+
+    BayerDemosaicToRgb::new_with_algorithm(BayerDemosaicAlgorithm::Bilinear3x3)
+        .apply(ColorConvertArgs {
+            src: &bayer,
+            dst: &mut rgb,
+        })
+        .expect("demosaic");
+
+    let data = rgb.planes().pop().expect("rgb").data();
+    assert_eq!(&data[(1 * 4) * 3..(1 * 4 + 1) * 3], &[15, 10, 10]);
+    assert_eq!(&data[(1 * 4 + 3) * 3..(1 * 4 + 4) * 3], &[35, 38, 40]);
+}
+
+#[test]
 fn color_to_luma_supports_coefficients_and_roi() {
     let mut src = FrameFixture::new(FixtureSize {
         width: 3,
@@ -245,18 +283,14 @@ fn color_to_luma_metrics_report_conversion_roi_and_coefficients() {
     assert_eq!(metrics.counters.input_pixels_read, 2);
     assert_eq!(metrics.counters.output_pixels_written, 2);
     assert_eq!(metrics.counters.conversions, 1);
-    assert!(
-        metrics
-            .events
-            .iter()
-            .any(|event| event.kind == CvEventKind::ConvertedFormat)
-    );
-    assert!(
-        metrics
-            .events
-            .iter()
-            .any(|event| event.kind == CvEventKind::CoefficientPolicy && event.a == 2)
-    );
+    assert!(metrics
+        .events
+        .iter()
+        .any(|event| event.kind == CvEventKind::ConvertedFormat));
+    assert!(metrics
+        .events
+        .iter()
+        .any(|event| event.kind == CvEventKind::CoefficientPolicy && event.a == 2));
 }
 
 #[test]
