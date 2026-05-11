@@ -516,7 +516,9 @@ fn demosaic_rggb_bilinear_fast<const BGR: bool, const BPP: usize, const GREEN_SM
         let center = rows.rows[1].data;
         let bottom = rows.rows[2].data;
         if top[..width] == center[..width] && center[..width] == bottom[..width] {
-            demosaic_rggb_equal_rows_to_packed::<BGR, BPP, GREEN_SMOOTHED>(center, y, width, dst);
+            demosaic_rggb_equal_rows_to_packed::<BGR, BPP, GREEN_SMOOTHED>(
+                center, plan, y, width, dst,
+            );
             return;
         }
         let first = demosaic_pixel_from_rows(rows, plan, width, 0);
@@ -614,6 +616,7 @@ fn demosaic_rggb_equal_rows_to_packed<
     const GREEN_SMOOTHED: bool,
 >(
     row: &[u8],
+    plan: BayerDemosaicPlan,
     y: usize,
     width: usize,
     dst: &mut [u8],
@@ -621,7 +624,7 @@ fn demosaic_rggb_equal_rows_to_packed<
     if width == 0 {
         return;
     }
-    let first = demosaic_rggb_equal_rows_pixel::<GREEN_SMOOTHED>(row, y, width, 0);
+    let first = demosaic_equal_rows_pixel(row, plan, y, width, 0);
     write_bilinear_fast_components_at::<BGR, BPP>(dst, 0, first.r, first.g, first.b);
 
     let mut x = 1usize;
@@ -681,7 +684,7 @@ fn demosaic_rggb_equal_rows_to_packed<
     }
 
     if width > 1 {
-        let last = demosaic_rggb_equal_rows_pixel::<GREEN_SMOOTHED>(row, y, width, width - 1);
+        let last = demosaic_equal_rows_pixel(row, plan, y, width, width - 1);
         write_bilinear_fast_components_at::<BGR, BPP>(
             dst,
             (width - 1) * BPP,
@@ -692,56 +695,28 @@ fn demosaic_rggb_equal_rows_to_packed<
     }
 }
 
-fn demosaic_rggb_equal_rows_pixel<const GREEN_SMOOTHED: bool>(
+fn demosaic_equal_rows_pixel(
     row: &[u8],
+    plan: BayerDemosaicPlan,
     y: usize,
     width: usize,
     x: usize,
 ) -> crate::Rgb8 {
-    let left = x.saturating_sub(1);
-    let right = (x + 1).min(width.saturating_sub(1));
-    if y & 1 == 0 {
-        if x & 1 == 0 {
-            let neighbor = avg_bayer_sum2(row[left] as u16 + row[right] as u16);
-            crate::Rgb8 {
-                r: row[x],
-                g: avg_bayer_sum4(row[left] as u16 + row[right] as u16 + u16::from(row[x]) * 2),
-                b: neighbor,
-            }
-        } else {
-            crate::Rgb8 {
-                r: avg_bayer_sum2(row[left] as u16 + row[right] as u16),
-                g: equal_row_green_site_clamped::<GREEN_SMOOTHED>(row, left, x, right),
-                b: row[x],
-            }
-        }
-    } else if x & 1 == 0 {
-        crate::Rgb8 {
-            r: avg_bayer_sum2(row[left] as u16 + row[right] as u16),
-            g: equal_row_green_site_clamped::<GREEN_SMOOTHED>(row, left, x, right),
-            b: row[x],
-        }
-    } else {
-        let neighbor = avg_bayer_sum2(row[left] as u16 + row[right] as u16);
-        crate::Rgb8 {
-            r: neighbor,
-            g: avg_bayer_sum4(row[left] as u16 + row[right] as u16 + u16::from(row[x]) * 2),
-            b: row[x],
+    let mut sums = [0u16; 3];
+    let mut counts = [0u16; 3];
+    let x_start = x.saturating_sub(1);
+    let x_end = x.saturating_add(1).min(width.saturating_sub(1));
+    for yy in y - 1..=y + 1 {
+        for xx in x_start..=x_end {
+            let index = plan.color_index(xx, yy);
+            sums[index] += row[xx] as u16;
+            counts[index] += 1;
         }
     }
-}
-
-#[inline(always)]
-fn equal_row_green_site_clamped<const GREEN_SMOOTHED: bool>(
-    row: &[u8],
-    left: usize,
-    x: usize,
-    right: usize,
-) -> u8 {
-    if GREEN_SMOOTHED {
-        avg_bayer_sum5(row[x] as u16 + 2 * u16::from(row[left]) + 2 * u16::from(row[right]))
-    } else {
-        row[x]
+    crate::Rgb8 {
+        r: average_or_center(sums[0], counts[0], row, x),
+        g: average_or_center(sums[1], counts[1], row, x),
+        b: average_or_center(sums[2], counts[2], row, x),
     }
 }
 

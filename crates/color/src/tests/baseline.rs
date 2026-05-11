@@ -178,8 +178,8 @@ fn bayer_demosaic_handles_repeated_rows_at_edges() {
         .expect("demosaic");
 
     let data = rgb.planes().pop().expect("rgb").data();
-    assert_eq!(&data[(1 * 4) * 3..(1 * 4 + 1) * 3], &[15, 10, 10]);
-    assert_eq!(&data[(1 * 4 + 3) * 3..(1 * 4 + 4) * 3], &[35, 38, 40]);
+    assert_eq!(&data[(1 * 4) * 3..(1 * 4 + 1) * 3], &[10, 17, 20]);
+    assert_eq!(&data[(1 * 4 + 3) * 3..(1 * 4 + 4) * 3], &[30, 37, 40]);
 }
 
 #[test]
