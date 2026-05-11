@@ -49,20 +49,49 @@ pub struct ContourFinder {
 }
 
 pub(crate) enum LabelPlane {
+    U8(Vec<u8>),
     U16(Vec<u16>),
     U32(Vec<u32>),
 }
 
 impl Default for LabelPlane {
     fn default() -> Self {
-        Self::U16(Vec::new())
+        Self::U8(Vec::new())
     }
 }
 
 impl LabelPlane {
     #[inline(always)]
+    pub(crate) fn use_tiny(&mut self, len: usize) {
+        match self {
+            Self::U8(labels) => {
+                labels.resize(len, 0);
+                labels.fill(0);
+            }
+            Self::U16(labels) => {
+                let mut tiny = Vec::new();
+                tiny.resize(len, 0);
+                labels.clear();
+                *self = Self::U8(tiny);
+            }
+            Self::U32(labels) => {
+                let mut tiny = Vec::new();
+                tiny.resize(len, 0);
+                labels.clear();
+                *self = Self::U8(tiny);
+            }
+        }
+    }
+
+    #[inline(always)]
     pub(crate) fn use_compact(&mut self, len: usize) {
         match self {
+            Self::U8(labels) => {
+                let mut compact = Vec::new();
+                compact.resize(len, 0);
+                labels.clear();
+                *self = Self::U16(compact);
+            }
             Self::U16(labels) => {
                 labels.resize(len, 0);
                 labels.fill(0);
@@ -79,6 +108,12 @@ impl LabelPlane {
     #[inline(always)]
     pub(crate) fn use_wide(&mut self, len: usize) {
         match self {
+            Self::U8(labels) => {
+                let mut wide = Vec::new();
+                wide.resize(len, 0);
+                labels.clear();
+                *self = Self::U32(wide);
+            }
             Self::U16(labels) => {
                 let mut wide = Vec::new();
                 wide.resize(len, 0);
@@ -97,9 +132,15 @@ impl LabelPlane {
         matches!(self, Self::U16(_))
     }
 
+    #[inline(always)]
+    pub(crate) fn is_tiny(&self) -> bool {
+        matches!(self, Self::U8(_))
+    }
+
     #[cfg(test)]
     pub(crate) fn is_empty(&self) -> bool {
         match self {
+            Self::U8(labels) => labels.is_empty(),
             Self::U16(labels) => labels.is_empty(),
             Self::U32(labels) => labels.is_empty(),
         }
@@ -108,6 +149,7 @@ impl LabelPlane {
     #[inline(always)]
     pub(crate) fn get(&self, index: usize) -> u32 {
         match self {
+            Self::U8(labels) => u32::from(labels[index]),
             Self::U16(labels) => u32::from(labels[index]),
             Self::U32(labels) => labels[index],
         }
@@ -116,6 +158,7 @@ impl LabelPlane {
     #[inline(always)]
     pub(crate) fn set(&mut self, index: usize, label: u32) {
         match self {
+            Self::U8(labels) => labels[index] = label as u8,
             Self::U16(labels) => labels[index] = label as u16,
             Self::U32(labels) => labels[index] = label,
         }
@@ -124,6 +167,7 @@ impl LabelPlane {
     #[inline(always)]
     pub(crate) fn capacity_bytes(&self) -> usize {
         match self {
+            Self::U8(labels) => labels.capacity() * std::mem::size_of::<u8>(),
             Self::U16(labels) => labels.capacity() * std::mem::size_of::<u16>(),
             Self::U32(labels) => labels.capacity() * std::mem::size_of::<u32>(),
         }

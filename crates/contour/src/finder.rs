@@ -13,11 +13,14 @@ use std::mem::size_of;
 
 const BACKGROUND_VISITED_LABEL_U16: u32 = u16::MAX as u32;
 const BACKGROUND_VISITED_LABEL_U32: u32 = u32::MAX;
+const BACKGROUND_VISITED_LABEL_U8: u32 = u8::MAX as u32;
 
 impl ContourFinder {
     #[inline]
     fn background_visited_label(&self) -> u32 {
-        if self.labels.is_compact() {
+        if self.labels.is_tiny() {
+            BACKGROUND_VISITED_LABEL_U8
+        } else if self.labels.is_compact() {
             BACKGROUND_VISITED_LABEL_U16
         } else {
             BACKGROUND_VISITED_LABEL_U32
@@ -139,9 +142,12 @@ impl ContourFinder {
             self.metrics.finish(timer);
             return Ok(&self.contours);
         }
+        let mut use_tiny_labels = true;
         let mut use_wide_labels = false;
         'trace_components: loop {
-            if use_wide_labels {
+            if use_tiny_labels {
+                self.labels.use_tiny(pixels);
+            } else if use_wide_labels {
                 self.labels.use_wide(pixels);
             } else {
                 self.labels.use_compact(pixels);
@@ -166,7 +172,12 @@ impl ContourFinder {
                         }
                         continue;
                     }
+                    if use_tiny_labels && next_label == BACKGROUND_VISITED_LABEL_U8 {
+                        use_tiny_labels = false;
+                        continue 'trace_components;
+                    }
                     if !use_wide_labels && next_label == BACKGROUND_VISITED_LABEL_U16 {
+                        use_tiny_labels = false;
                         use_wide_labels = true;
                         continue 'trace_components;
                     }
