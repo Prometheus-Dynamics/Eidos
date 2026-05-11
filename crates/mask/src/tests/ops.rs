@@ -1,4 +1,5 @@
 use super::*;
+use eidos_core::MaskFrame;
 use eidos_frame::FrameRoi;
 use eidos_test_fixtures::{FixturePattern, FixtureSize, FrameFixture};
 
@@ -377,6 +378,150 @@ fn morphology_supports_cross_ellipse_and_binary_kernels() {
             .data()[2],
         255
     );
+}
+
+#[test]
+fn rectangular_morphology_modes_match_full_mask_oracles() {
+    let source = [
+        0, 0, 255, 0, 0, 0, 0, 0, 255, 255, 255, 0, 255, 0, 255, 255, 255, 255, 255, 0, 0, 0,
+        255, 255, 255, 0, 0, 0, 0, 0, 255, 0, 0, 0, 0,
+    ];
+    let src = mask_frame(7, 5, 2, &source);
+    let ops = [
+        MorphologyOp::Erode,
+        MorphologyOp::Dilate,
+        MorphologyOp::Open,
+        MorphologyOp::Close,
+        MorphologyOp::Gradient,
+        MorphologyOp::TopHat,
+        MorphologyOp::BlackHat,
+    ];
+
+    for op in ops {
+        let mut dst = mask_frame(7, 5, 3, &[0; 35]);
+        Morphology::new(MorphologyConfig { op, radius: 1 })
+            .apply(MorphologyArgs {
+                src: &src,
+                dst: &mut dst,
+            })
+            .expect("morphology");
+
+        assert_eq!(
+            visible_mask_bytes(&dst, 7, 5),
+            morphology_rect_oracle(&source, 7, 5, op, 1),
+            "op {op:?}"
+        );
+    }
+}
+
+fn mask_frame(width: u32, height: u32, stride_padding: usize, pixels: &[u8]) -> MaskFrame {
+    let mut mask = FrameFixture::new(FixtureSize { width, height })
+        .stride_padding(stride_padding)
+        .build_mask()
+        .expect("mask");
+    {
+        let mut planes = mask.as_frame_mut().planes_mut();
+        let mut plane = planes.pop().expect("plane");
+        let stride = plane.stride();
+        let width = width as usize;
+        for (index, value) in pixels.iter().enumerate() {
+            let y = index / width;
+            let x = index % width;
+            plane.data()[y * stride + x] = *value;
+        }
+    }
+    mask
+}
+
+fn visible_mask_bytes(mask: &MaskFrame, width: usize, height: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(width * height);
+    let plane = mask.as_frame().planes().pop().expect("plane");
+    let stride = plane.stride();
+    for y in 0..height {
+        let start = y * stride;
+        out.extend_from_slice(&plane.data()[start..start + width]);
+    }
+    out
+}
+
+fn morphology_rect_oracle(
+    src: &[u8],
+    width: usize,
+    height: usize,
+    op: MorphologyOp,
+    radius: usize,
+) -> Vec<u8> {
+    match op {
+        MorphologyOp::Erode => erode_rect_oracle(src, width, height, radius),
+        MorphologyOp::Dilate => dilate_rect_oracle(src, width, height, radius),
+        MorphologyOp::Open => {
+            let eroded = erode_rect_oracle(src, width, height, radius);
+            dilate_rect_oracle(&eroded, width, height, radius)
+        }
+        MorphologyOp::Close => {
+            let dilated = dilate_rect_oracle(src, width, height, radius);
+            erode_rect_oracle(&dilated, width, height, radius)
+        }
+        MorphologyOp::Gradient => {
+            let eroded = erode_rect_oracle(src, width, height, radius);
+            let dilated = dilate_rect_oracle(src, width, height, radius);
+            subtract_mask_oracle(&dilated, &eroded)
+        }
+        MorphologyOp::TopHat => {
+            let opened = morphology_rect_oracle(src, width, height, MorphologyOp::Open, radius);
+            subtract_mask_oracle(src, &opened)
+        }
+        MorphologyOp::BlackHat => {
+            let closed = morphology_rect_oracle(src, width, height, MorphologyOp::Close, radius);
+            subtract_mask_oracle(&closed, src)
+        }
+    }
+}
+
+fn erode_rect_oracle(src: &[u8], width: usize, height: usize, radius: usize) -> Vec<u8> {
+    let mut out = vec![0; width * height];
+    for y in 0..height {
+        for x in 0..width {
+            if x < radius || y < radius || x + radius >= width || y + radius >= height {
+                continue;
+            }
+            let mut keep = true;
+            for yy in y - radius..=y + radius {
+                for xx in x - radius..=x + radius {
+                    keep &= src[yy * width + xx] != 0;
+                }
+            }
+            out[y * width + x] = if keep { 255 } else { 0 };
+        }
+    }
+    out
+}
+
+fn dilate_rect_oracle(src: &[u8], width: usize, height: usize, radius: usize) -> Vec<u8> {
+    let mut out = vec![0; width * height];
+    for y in 0..height {
+        let y_min = y.saturating_sub(radius);
+        let y_max = (y + radius).min(height - 1);
+        for x in 0..width {
+            let x_min = x.saturating_sub(radius);
+            let x_max = (x + radius).min(width - 1);
+            let mut set = false;
+            for yy in y_min..=y_max {
+                for xx in x_min..=x_max {
+                    set |= src[yy * width + xx] != 0;
+                }
+            }
+            out[y * width + x] = if set { 255 } else { 0 };
+        }
+    }
+    out
+}
+
+fn subtract_mask_oracle(lhs: &[u8], rhs: &[u8]) -> Vec<u8> {
+    lhs.iter()
+        .zip(rhs)
+        .map(|(lhs, rhs)| lhs.saturating_sub(*rhs))
+        .collect()
 }
 
 #[test]
