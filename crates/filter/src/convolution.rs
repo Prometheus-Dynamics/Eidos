@@ -274,13 +274,24 @@ fn convolve_rows_clamp(
     let radius_x = config.width / 2;
     let radius_y = config.height / 2;
     if config.width == 3 && config.height == 3 && radius_x == 1 && radius_y == 1 {
-        if matches!(src.kind(), LumaSourceKind::PackedColor(_)) {
+        if matches!(src.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12) {
             if is_i16_cross_sharpen(config) {
-                return convolve_cross_sharpen_rows_3x3_clamp_packed_luma_ring(
+                return convolve_cross_sharpen_rows_3x3_clamp_native(
+                    config, src, dst, width, height,
+                );
+            }
+            return convolve_rows_3x3_clamp_native(config, src, dst, width, height, divisor);
+        }
+        if matches!(
+            src.kind(),
+            LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_)
+        ) {
+            if is_i16_cross_sharpen(config) {
+                return convolve_cross_sharpen_rows_3x3_clamp_luma_ring(
                     config, src, dst, width, height, luma_ring, luma_tags,
                 );
             }
-            return convolve_rows_3x3_clamp_packed_luma_ring(
+            return convolve_rows_3x3_clamp_luma_ring(
                 config, src, dst, width, height, divisor, luma_ring, luma_tags,
             );
         }
@@ -357,6 +368,49 @@ fn convolve_cross_sharpen_rows_3x3_clamp(
     result
 }
 
+fn convolve_cross_sharpen_rows_3x3_clamp_native(
+    config: ConvolutionConfig,
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    width: usize,
+    height: usize,
+) -> EidosResult<()> {
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let [row0, row1, row2] = match clamp_three_rows(src, y, height) {
+            Ok(rows) => rows,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        let a = row0.data();
+        let b = row1.data();
+        let c = row2.data();
+        let dst_data = dst_row.data();
+        if width == 0 {
+            return;
+        }
+        dst_data[0] = cross_sharpen_luma_slices(a, b, c, 0, 0, width.min(2) - 1, config.offset);
+        for (x, dst) in dst_data
+            .iter_mut()
+            .enumerate()
+            .take(width.saturating_sub(1))
+            .skip(1)
+        {
+            *dst = cross_sharpen_luma_slices(a, b, c, x - 1, x, x + 1, config.offset);
+        }
+        if width > 1 {
+            let x = width - 1;
+            dst_data[x] = cross_sharpen_luma_slices(a, b, c, x - 1, x, x, config.offset);
+        }
+    });
+    result
+}
+
 fn convolve_rows_3x3_clamp(
     config: ConvolutionConfig,
     src: LumaRows<'_>,
@@ -414,6 +468,68 @@ fn convolve_rows_3x3_clamp(
     result
 }
 
+fn convolve_rows_3x3_clamp_native(
+    config: ConvolutionConfig,
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    width: usize,
+    height: usize,
+    divisor: i32,
+) -> EidosResult<()> {
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let [row0, row1, row2] = match clamp_three_rows(src, y, height) {
+            Ok(rows) => rows,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        let a = row0.data();
+        let b = row1.data();
+        let c = row2.data();
+        let dst_data = dst_row.data();
+        if width == 0 {
+            return;
+        }
+        dst_data[0] =
+            convolve_3x3_luma_slices_edge(a, b, c, 0, width, config.kernel, divisor, config.offset);
+        for (x, dst) in dst_data
+            .iter_mut()
+            .enumerate()
+            .take(width.saturating_sub(1))
+            .skip(1)
+        {
+            *dst = convolve_3x3_luma_slices_interior(
+                a,
+                b,
+                c,
+                x,
+                config.kernel,
+                divisor,
+                config.offset,
+            );
+        }
+        if width > 1 {
+            let x = width - 1;
+            dst_data[x] = convolve_3x3_luma_slices_edge(
+                a,
+                b,
+                c,
+                x,
+                width,
+                config.kernel,
+                divisor,
+                config.offset,
+            );
+        }
+    });
+    result
+}
+
 fn convolve_f32_rows_clamp(
     config: &F32KernelConfig,
     src: LumaRows<'_>,
@@ -424,13 +540,24 @@ fn convolve_f32_rows_clamp(
     luma_tags: &mut Vec<usize>,
 ) -> EidosResult<()> {
     if config.width == 3 && config.height == 3 && config.anchor_x == 1 && config.anchor_y == 1 {
-        if matches!(src.kind(), LumaSourceKind::PackedColor(_)) {
+        if matches!(src.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12) {
             if is_f32_cross_sharpen(config) {
-                return convolve_f32_cross_sharpen_rows_3x3_clamp_packed_luma_ring(
+                return convolve_f32_cross_sharpen_rows_3x3_clamp_native(
+                    config, src, dst, width, height,
+                );
+            }
+            return convolve_f32_rows_3x3_clamp_native(config, src, dst, width, height);
+        }
+        if matches!(
+            src.kind(),
+            LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_)
+        ) {
+            if is_f32_cross_sharpen(config) {
+                return convolve_f32_cross_sharpen_rows_3x3_clamp_luma_ring(
                     config, src, dst, width, height, luma_ring, luma_tags,
                 );
             }
-            return convolve_f32_rows_3x3_clamp_packed_luma_ring(
+            return convolve_f32_rows_3x3_clamp_luma_ring(
                 config, src, dst, width, height, luma_ring, luma_tags,
             );
         }
@@ -466,7 +593,7 @@ fn convolve_f32_rows_clamp(
     result
 }
 
-fn convolve_cross_sharpen_rows_3x3_clamp_packed_luma_ring(
+fn convolve_cross_sharpen_rows_3x3_clamp_luma_ring(
     config: ConvolutionConfig,
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
@@ -478,7 +605,7 @@ fn convolve_cross_sharpen_rows_3x3_clamp_packed_luma_ring(
     convolve_cross_sharpen_luma_ring(src, dst, width, height, config.offset, luma_ring, luma_tags)
 }
 
-fn convolve_f32_cross_sharpen_rows_3x3_clamp_packed_luma_ring(
+fn convolve_f32_cross_sharpen_rows_3x3_clamp_luma_ring(
     config: &F32KernelConfig,
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
@@ -516,21 +643,21 @@ fn convolve_cross_sharpen_luma_ring(
         let y0 = y.saturating_sub(1);
         let y1 = y;
         let y2 = y.saturating_add(1).min(height.saturating_sub(1));
-        let slot0 = match ensure_packed_luma_ring_row(src, width, y0, luma_ring, luma_tags) {
+        let slot0 = match ensure_luma_ring_row(src, width, y0, luma_ring, luma_tags) {
             Ok(slot) => slot,
             Err(err) => {
                 result = Err(err);
                 return;
             }
         };
-        let slot1 = match ensure_packed_luma_ring_row(src, width, y1, luma_ring, luma_tags) {
+        let slot1 = match ensure_luma_ring_row(src, width, y1, luma_ring, luma_tags) {
             Ok(slot) => slot,
             Err(err) => {
                 result = Err(err);
                 return;
             }
         };
-        let slot2 = match ensure_packed_luma_ring_row(src, width, y2, luma_ring, luma_tags) {
+        let slot2 = match ensure_luma_ring_row(src, width, y2, luma_ring, luma_tags) {
             Ok(slot) => slot,
             Err(err) => {
                 result = Err(err);
@@ -561,7 +688,7 @@ fn convolve_cross_sharpen_luma_ring(
     result
 }
 
-fn convolve_rows_3x3_clamp_packed_luma_ring(
+fn convolve_rows_3x3_clamp_luma_ring(
     config: ConvolutionConfig,
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
@@ -580,21 +707,21 @@ fn convolve_rows_3x3_clamp_packed_luma_ring(
         let y0 = y.saturating_sub(1);
         let y1 = y;
         let y2 = y.saturating_add(1).min(height.saturating_sub(1));
-        let slot0 = match ensure_packed_luma_ring_row(src, width, y0, luma_ring, luma_tags) {
+        let slot0 = match ensure_luma_ring_row(src, width, y0, luma_ring, luma_tags) {
             Ok(slot) => slot,
             Err(err) => {
                 result = Err(err);
                 return;
             }
         };
-        let slot1 = match ensure_packed_luma_ring_row(src, width, y1, luma_ring, luma_tags) {
+        let slot1 = match ensure_luma_ring_row(src, width, y1, luma_ring, luma_tags) {
             Ok(slot) => slot,
             Err(err) => {
                 result = Err(err);
                 return;
             }
         };
-        let slot2 = match ensure_packed_luma_ring_row(src, width, y2, luma_ring, luma_tags) {
+        let slot2 = match ensure_luma_ring_row(src, width, y2, luma_ring, luma_tags) {
             Ok(slot) => slot,
             Err(err) => {
                 result = Err(err);
@@ -643,7 +770,7 @@ fn convolve_rows_3x3_clamp_packed_luma_ring(
     result
 }
 
-fn convolve_f32_rows_3x3_clamp_packed_luma_ring(
+fn convolve_f32_rows_3x3_clamp_luma_ring(
     config: &F32KernelConfig,
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
@@ -661,21 +788,21 @@ fn convolve_f32_rows_3x3_clamp_packed_luma_ring(
         let y0 = y.saturating_sub(1);
         let y1 = y;
         let y2 = y.saturating_add(1).min(height.saturating_sub(1));
-        let slot0 = match ensure_packed_luma_ring_row(src, width, y0, luma_ring, luma_tags) {
+        let slot0 = match ensure_luma_ring_row(src, width, y0, luma_ring, luma_tags) {
             Ok(slot) => slot,
             Err(err) => {
                 result = Err(err);
                 return;
             }
         };
-        let slot1 = match ensure_packed_luma_ring_row(src, width, y1, luma_ring, luma_tags) {
+        let slot1 = match ensure_luma_ring_row(src, width, y1, luma_ring, luma_tags) {
             Ok(slot) => slot,
             Err(err) => {
                 result = Err(err);
                 return;
             }
         };
-        let slot2 = match ensure_packed_luma_ring_row(src, width, y2, luma_ring, luma_tags) {
+        let slot2 = match ensure_luma_ring_row(src, width, y2, luma_ring, luma_tags) {
             Ok(slot) => slot,
             Err(err) => {
                 result = Err(err);
@@ -748,6 +875,50 @@ fn convolve_f32_cross_sharpen_rows_3x3_clamp(
     result
 }
 
+fn convolve_f32_cross_sharpen_rows_3x3_clamp_native(
+    config: &F32KernelConfig,
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    width: usize,
+    height: usize,
+) -> EidosResult<()> {
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let [row0, row1, row2] = match clamp_three_rows(src, y, height) {
+            Ok(rows) => rows,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        let a = row0.data();
+        let b = row1.data();
+        let c = row2.data();
+        let dst_data = dst_row.data();
+        if width == 0 {
+            return;
+        }
+        let offset = config.offset as i32;
+        dst_data[0] = cross_sharpen_luma_slices(a, b, c, 0, 0, width.min(2) - 1, offset);
+        for (x, dst) in dst_data
+            .iter_mut()
+            .enumerate()
+            .take(width.saturating_sub(1))
+            .skip(1)
+        {
+            *dst = cross_sharpen_luma_slices(a, b, c, x - 1, x, x + 1, offset);
+        }
+        if width > 1 {
+            let x = width - 1;
+            dst_data[x] = cross_sharpen_luma_slices(a, b, c, x - 1, x, x, offset);
+        }
+    });
+    result
+}
+
 fn convolve_f32_rows_3x3_clamp(
     config: &F32KernelConfig,
     src: LumaRows<'_>,
@@ -783,6 +954,49 @@ fn convolve_f32_rows_3x3_clamp(
         if width > 1 {
             let x = width - 1;
             dst_data[x] = convolve_f32_3x3_pixel_clamp_edge([row0, row1, row2], x, width, config);
+        }
+    });
+    result
+}
+
+fn convolve_f32_rows_3x3_clamp_native(
+    config: &F32KernelConfig,
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    width: usize,
+    height: usize,
+) -> EidosResult<()> {
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let [row0, row1, row2] = match clamp_three_rows(src, y, height) {
+            Ok(rows) => rows,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        let a = row0.data();
+        let b = row1.data();
+        let c = row2.data();
+        let dst_data = dst_row.data();
+        if width == 0 {
+            return;
+        }
+        dst_data[0] = convolve_f32_3x3_luma_slices_edge(a, b, c, 0, width, config);
+        for (x, dst) in dst_data
+            .iter_mut()
+            .enumerate()
+            .take(width.saturating_sub(1))
+            .skip(1)
+        {
+            *dst = convolve_f32_3x3_luma_slices_interior(a, b, c, x, config);
+        }
+        if width > 1 {
+            let x = width - 1;
+            dst_data[x] = convolve_f32_3x3_luma_slices_edge(a, b, c, x, width, config);
         }
     });
     result
@@ -1203,7 +1417,7 @@ fn prepare_luma_ring(
     luma_tags.resize(rows, usize::MAX);
 }
 
-fn ensure_packed_luma_ring_row(
+fn ensure_luma_ring_row(
     src: LumaRows<'_>,
     width: usize,
     y: usize,
@@ -1216,26 +1430,48 @@ fn ensure_packed_luma_ring_row(
     }
     let row = src.row(y)?;
     let out = &mut luma_ring[slot * width..(slot + 1) * width];
-    let LumaSourceKind::PackedColor(channels) = row.kind() else {
-        return Err(EidosError::InvalidFrameDescriptor {
-            reason: "packed luma ring requires packed color rows",
-        });
-    };
-    let bpp = channels.bytes_per_pixel();
-    if row.data().len() < width.saturating_mul(bpp) {
-        return Err(EidosError::InvalidFrameDescriptor {
-            reason: "packed color row is shorter than visible width",
-        });
-    }
-    match channels {
-        PackedChannels::Rgb | PackedChannels::Rgba => {
-            for (dst, pixel) in out.iter_mut().zip(row.data().chunks_exact(bpp)) {
-                *dst = rgb_luma(pixel[0], pixel[1], pixel[2]);
+    match row.kind() {
+        LumaSourceKind::Native | LumaSourceKind::Nv12 => {
+            let src = row
+                .data()
+                .get(..width)
+                .ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "native luma row is shorter than visible width",
+                })?;
+            out.copy_from_slice(src);
+        }
+        LumaSourceKind::Yuyv => {
+            let row_bytes = width.saturating_mul(2);
+            let src = row
+                .data()
+                .get(..row_bytes)
+                .ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "YUYV luma row is shorter than visible width",
+                })?;
+            for (dst, pixel) in out.iter_mut().zip(src.chunks_exact(2)) {
+                *dst = pixel[0];
             }
         }
-        PackedChannels::Bgr | PackedChannels::Bgra => {
-            for (dst, pixel) in out.iter_mut().zip(row.data().chunks_exact(bpp)) {
-                *dst = rgb_luma(pixel[2], pixel[1], pixel[0]);
+        LumaSourceKind::PackedColor(channels) => {
+            let bpp = channels.bytes_per_pixel();
+            let row_bytes = width.saturating_mul(bpp);
+            let src = row
+                .data()
+                .get(..row_bytes)
+                .ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "packed color row is shorter than visible width",
+                })?;
+            match channels {
+                PackedChannels::Rgb | PackedChannels::Rgba => {
+                    for (dst, pixel) in out.iter_mut().zip(src.chunks_exact(bpp)) {
+                        *dst = rgb_luma(pixel[0], pixel[1], pixel[2]);
+                    }
+                }
+                PackedChannels::Bgr | PackedChannels::Bgra => {
+                    for (dst, pixel) in out.iter_mut().zip(src.chunks_exact(bpp)) {
+                        *dst = rgb_luma(pixel[2], pixel[1], pixel[0]);
+                    }
+                }
             }
         }
     }
