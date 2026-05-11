@@ -904,6 +904,45 @@ fn write_rggb_equal_row_odd_pair<const BGR: bool, const GREEN_SMOOTHED: bool>(
     );
 }
 
+#[inline(always)]
+fn write_bggr_equal_row_even_pair<const BGR: bool, const GREEN_SMOOTHED: bool>(
+    row: &[u8],
+    x: usize,
+    dst: &mut [u8],
+) {
+    let green = equal_row_green_site::<GREEN_SMOOTHED>(row, x);
+    let blue = avg_bayer_sum2(row[x - 1] as u16 + row[x + 1] as u16);
+    write_3ch_pair_components::<BGR>(
+        dst,
+        row[x],
+        green,
+        blue,
+        avg_bayer_sum2(row[x] as u16 + row[x + 2] as u16),
+        avg_bayer_sum4(row[x] as u16 + row[x + 2] as u16 + u16::from(row[x + 1]) * 2),
+        row[x + 1],
+    );
+}
+
+#[inline(always)]
+fn write_bggr_equal_row_odd_pair<const BGR: bool, const GREEN_SMOOTHED: bool>(
+    row: &[u8],
+    x: usize,
+    dst: &mut [u8],
+) {
+    let neighbor = avg_bayer_sum2(row[x - 1] as u16 + row[x + 1] as u16);
+    let green = avg_bayer_sum4(row[x - 1] as u16 + row[x + 1] as u16 + u16::from(row[x]) * 2);
+    let gx = x + 1;
+    write_3ch_pair_components::<BGR>(
+        dst,
+        row[x],
+        green,
+        neighbor,
+        avg_bayer_sum2(row[gx - 1] as u16 + row[gx + 1] as u16),
+        equal_row_green_site::<GREEN_SMOOTHED>(row, gx),
+        row[gx],
+    );
+}
+
 fn demosaic_equal_rows_pixel(
     row: &[u8],
     plan: BayerDemosaicPlan,
@@ -944,6 +983,12 @@ fn demosaic_pattern_equal_rows_to_packed<
     dst: &mut [u8],
 ) {
     if width == 0 {
+        return;
+    }
+    if BPP == 3 {
+        demosaic_pattern_equal_rows_to_3ch::<BGR, GREEN_SMOOTHED>(
+            row, plan, pattern, y, width, dst,
+        );
         return;
     }
     let first = demosaic_equal_rows_pixel(row, plan, y, width, 0);
@@ -1026,6 +1071,80 @@ fn demosaic_pattern_equal_rows_to_packed<
             last.g,
             last.b,
         );
+    }
+}
+
+fn demosaic_pattern_equal_rows_to_3ch<const BGR: bool, const GREEN_SMOOTHED: bool>(
+    row: &[u8],
+    plan: BayerDemosaicPlan,
+    pattern: BayerPattern,
+    y: usize,
+    width: usize,
+    dst: &mut [u8],
+) {
+    let first = demosaic_equal_rows_pixel(row, plan, y, width, 0);
+    write_3ch_components_at::<BGR>(dst, 0, first.r, first.g, first.b);
+
+    let interior_end = width - 1;
+    let pair_count = interior_end.saturating_sub(1) / 2;
+    let mut x = 1usize;
+    for pair in dst[3..].chunks_exact_mut(6).take(pair_count) {
+        match (pattern, y & 1 == 0) {
+            (BayerPattern::Rggb, true) | (BayerPattern::Gbrg, false) => {
+                write_rggb_equal_row_even_pair::<BGR, GREEN_SMOOTHED>(row, x, pair);
+            }
+            (BayerPattern::Rggb, false) | (BayerPattern::Gbrg, true) => {
+                write_rggb_equal_row_odd_pair::<BGR, GREEN_SMOOTHED>(row, x, pair);
+            }
+            (BayerPattern::Bggr, true) | (BayerPattern::Grbg, false) => {
+                write_bggr_equal_row_even_pair::<BGR, GREEN_SMOOTHED>(row, x, pair);
+            }
+            (BayerPattern::Bggr, false) | (BayerPattern::Grbg, true) => {
+                write_bggr_equal_row_odd_pair::<BGR, GREEN_SMOOTHED>(row, x, pair);
+            }
+        }
+        x += 2;
+    }
+
+    if x < interior_end {
+        let offset = x * 3;
+        match (pattern, y & 1 == 0) {
+            (BayerPattern::Rggb, true) | (BayerPattern::Gbrg, false) => {
+                let green = equal_row_green_site::<GREEN_SMOOTHED>(row, x);
+                let red = avg_bayer_sum2(row[x - 1] as u16 + row[x + 1] as u16);
+                write_3ch_components_at::<BGR>(dst, offset, red, green, row[x]);
+            }
+            (BayerPattern::Rggb, false) | (BayerPattern::Gbrg, true) => {
+                let neighbor = avg_bayer_sum2(row[x - 1] as u16 + row[x + 1] as u16);
+                write_3ch_components_at::<BGR>(
+                    dst,
+                    offset,
+                    neighbor,
+                    avg_bayer_sum4(row[x - 1] as u16 + row[x + 1] as u16 + u16::from(row[x]) * 2),
+                    row[x],
+                );
+            }
+            (BayerPattern::Bggr, true) | (BayerPattern::Grbg, false) => {
+                let green = equal_row_green_site::<GREEN_SMOOTHED>(row, x);
+                let blue = avg_bayer_sum2(row[x - 1] as u16 + row[x + 1] as u16);
+                write_3ch_components_at::<BGR>(dst, offset, row[x], green, blue);
+            }
+            (BayerPattern::Bggr, false) | (BayerPattern::Grbg, true) => {
+                let neighbor = avg_bayer_sum2(row[x - 1] as u16 + row[x + 1] as u16);
+                write_3ch_components_at::<BGR>(
+                    dst,
+                    offset,
+                    row[x],
+                    avg_bayer_sum4(row[x - 1] as u16 + row[x + 1] as u16 + u16::from(row[x]) * 2),
+                    neighbor,
+                );
+            }
+        }
+    }
+
+    if width > 1 {
+        let last = demosaic_equal_rows_pixel(row, plan, y, width, width - 1);
+        write_3ch_components_at::<BGR>(dst, (width - 1) * 3, last.r, last.g, last.b);
     }
 }
 
