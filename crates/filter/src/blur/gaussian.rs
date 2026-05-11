@@ -6,6 +6,7 @@ impl GaussianBlur {
             config,
             vertical_sums: Vec::new(),
             horizontal_sums: Vec::new(),
+            horizontal_sums_u16: Vec::new(),
             horizontal_tags: Vec::new(),
             kernel: Vec::new(),
         }
@@ -25,6 +26,11 @@ impl GaussianBlur {
             .saturating_add(self.horizontal_sums.capacity())
             .saturating_add(self.kernel.capacity())
             .saturating_mul(std::mem::size_of::<u32>())
+            .saturating_add(
+                self.horizontal_sums_u16
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<u16>()),
+            )
             .saturating_add(
                 self.horizontal_tags
                     .capacity()
@@ -52,6 +58,7 @@ impl GaussianBlur {
             &mut dst_rows,
             &mut self.vertical_sums,
             &mut self.horizontal_sums,
+            &mut self.horizontal_sums_u16,
             &mut self.horizontal_tags,
             &mut self.kernel,
         )

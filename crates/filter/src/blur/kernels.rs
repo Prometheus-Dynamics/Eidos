@@ -956,17 +956,33 @@ pub(super) fn gaussian_blur_rows(
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     vertical_sums: &mut Vec<u32>,
     horizontal_sums: &mut Vec<u32>,
+    horizontal_sums_u16: &mut Vec<u16>,
     horizontal_tags: &mut Vec<usize>,
     kernel: &mut Vec<u32>,
 ) -> EidosResult<()> {
     if config.radius == 1 && config.border == BorderMode::Clamp {
-        vertical_sums.resize(src.width(), 0);
-        horizontal_sums.resize(src.width().saturating_mul(3), 0);
         horizontal_tags.clear();
         horizontal_tags.resize(3, usize::MAX);
         kernel.clear();
         kernel.extend_from_slice(&[1, 2, 1]);
-        return gaussian_blur_rows_3x3_separable_clamp(src, dst, horizontal_sums, horizontal_tags);
+        if matches!(src.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12) {
+            vertical_sums.resize(src.width(), 0);
+            horizontal_sums.resize(src.width().saturating_mul(3), 0);
+            return gaussian_blur_rows_3x3_separable_clamp_u32(
+                src,
+                dst,
+                horizontal_sums,
+                horizontal_tags,
+            );
+        }
+        vertical_sums.resize(src.width(), 0);
+        horizontal_sums_u16.resize(src.width().saturating_mul(3), 0);
+        return gaussian_blur_rows_3x3_separable_clamp_u16(
+            src,
+            dst,
+            horizontal_sums_u16,
+            horizontal_tags,
+        );
     }
     let radius = config.radius as i32;
     let width = src.width();
@@ -1040,7 +1056,7 @@ pub(super) fn gaussian_blur_rows(
     result
 }
 
-fn gaussian_blur_rows_3x3_separable_clamp(
+fn gaussian_blur_rows_3x3_separable_clamp_u32(
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     horizontal_sums: &mut [u32],
@@ -1058,24 +1074,24 @@ fn gaussian_blur_rows_3x3_separable_clamp(
         let y2 = (y + 1).min(height.saturating_sub(1));
         for yy in [y0, y1, y2] {
             if let Err(err) =
-                ensure_gaussian_3tap_row(src, width, yy, horizontal_sums, horizontal_tags)
+                ensure_gaussian_3tap_row_u32(src, width, yy, horizontal_sums, horizontal_tags)
             {
                 result = Err(err);
                 return;
             }
         }
-        let row0 = gaussian_3tap_ring_row(horizontal_sums, width, y0, horizontal_tags.len());
-        let row1 = gaussian_3tap_ring_row(horizontal_sums, width, y1, horizontal_tags.len());
-        let row2 = gaussian_3tap_ring_row(horizontal_sums, width, y2, horizontal_tags.len());
+        let row0 = gaussian_3tap_ring_row_u32(horizontal_sums, width, y0, horizontal_tags.len());
+        let row1 = gaussian_3tap_ring_row_u32(horizontal_sums, width, y1, horizontal_tags.len());
+        let row2 = gaussian_3tap_ring_row_u32(horizontal_sums, width, y2, horizontal_tags.len());
         for (x, dst) in dst_row.data().iter_mut().enumerate().take(width) {
             let sum = row0[x] + 2 * row1[x] + row2[x];
-            *dst = ((sum + 8) / 16) as u8;
+            *dst = ((sum + 8) >> 4) as u8;
         }
     });
     result
 }
 
-fn ensure_gaussian_3tap_row(
+fn ensure_gaussian_3tap_row_u32(
     src: LumaRows<'_>,
     width: usize,
     y: usize,
@@ -1090,20 +1106,20 @@ fn ensure_gaussian_3tap_row(
     let out = &mut horizontal_sums[slot * width..(slot + 1) * width];
     match row.kind() {
         LumaSourceKind::Native | LumaSourceKind::Nv12 => {
-            horizontal_3tap_native_row(row.data(), width, out);
+            horizontal_3tap_native_row_u32(row.data(), width, out);
         }
         LumaSourceKind::Yuyv => {
-            horizontal_3tap_strided_row::<2>(row.data(), width, out);
+            horizontal_3tap_strided_row_u32::<2>(row.data(), width, out);
         }
         LumaSourceKind::PackedColor(channels) => {
-            horizontal_3tap_packed_row(row.data(), width, channels, out);
+            horizontal_3tap_packed_row_u32(row.data(), width, channels, out);
         }
     }
     horizontal_tags[slot] = y;
     Ok(())
 }
 
-fn gaussian_3tap_ring_row(
+fn gaussian_3tap_ring_row_u32(
     horizontal_sums: &[u32],
     width: usize,
     y: usize,
@@ -1113,7 +1129,7 @@ fn gaussian_3tap_ring_row(
     &horizontal_sums[slot * width..(slot + 1) * width]
 }
 
-fn horizontal_3tap_native_row(data: &[u8], width: usize, out: &mut [u32]) {
+fn horizontal_3tap_native_row_u32(data: &[u8], width: usize, out: &mut [u32]) {
     if width == 0 {
         return;
     }
@@ -1126,7 +1142,11 @@ fn horizontal_3tap_native_row(data: &[u8], width: usize, out: &mut [u32]) {
     }
 }
 
-fn horizontal_3tap_strided_row<const STRIDE: usize>(data: &[u8], width: usize, out: &mut [u32]) {
+fn horizontal_3tap_strided_row_u32<const STRIDE: usize>(
+    data: &[u8],
+    width: usize,
+    out: &mut [u32],
+) {
     if width == 0 {
         return;
     }
@@ -1142,7 +1162,7 @@ fn horizontal_3tap_strided_row<const STRIDE: usize>(data: &[u8], width: usize, o
     }
 }
 
-fn horizontal_3tap_packed_row(
+fn horizontal_3tap_packed_row_u32(
     data: &[u8],
     width: usize,
     channels: eidos_frame::PackedChannels,
@@ -1169,6 +1189,138 @@ fn horizontal_3tap_packed_row(
     }
     if width > 1 {
         out[width - 1] = u32::from(prev) + 3 * u32::from(center);
+    }
+}
+
+fn gaussian_blur_rows_3x3_separable_clamp_u16(
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    horizontal_sums: &mut [u16],
+    horizontal_tags: &mut [usize],
+) -> EidosResult<()> {
+    let width = src.width();
+    let height = src.len();
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let y0 = y.saturating_sub(1);
+        let y1 = y;
+        let y2 = (y + 1).min(height.saturating_sub(1));
+        for yy in [y0, y1, y2] {
+            if let Err(err) =
+                ensure_gaussian_3tap_row_u16(src, width, yy, horizontal_sums, horizontal_tags)
+            {
+                result = Err(err);
+                return;
+            }
+        }
+        let row0 = gaussian_3tap_ring_row_u16(horizontal_sums, width, y0, horizontal_tags.len());
+        let row1 = gaussian_3tap_ring_row_u16(horizontal_sums, width, y1, horizontal_tags.len());
+        let row2 = gaussian_3tap_ring_row_u16(horizontal_sums, width, y2, horizontal_tags.len());
+        for (x, dst) in dst_row.data().iter_mut().enumerate().take(width) {
+            let sum = row0[x] + 2 * row1[x] + row2[x];
+            *dst = ((sum + 8) >> 4) as u8;
+        }
+    });
+    result
+}
+
+fn ensure_gaussian_3tap_row_u16(
+    src: LumaRows<'_>,
+    width: usize,
+    y: usize,
+    horizontal_sums: &mut [u16],
+    horizontal_tags: &mut [usize],
+) -> EidosResult<()> {
+    let slot = y % horizontal_tags.len();
+    if horizontal_tags[slot] == y {
+        return Ok(());
+    }
+    let row = src.row(y)?;
+    let out = &mut horizontal_sums[slot * width..(slot + 1) * width];
+    match row.kind() {
+        LumaSourceKind::Native | LumaSourceKind::Nv12 => {
+            horizontal_3tap_native_row(row.data(), width, out);
+        }
+        LumaSourceKind::Yuyv => {
+            horizontal_3tap_strided_row::<2>(row.data(), width, out);
+        }
+        LumaSourceKind::PackedColor(channels) => {
+            horizontal_3tap_packed_row(row.data(), width, channels, out);
+        }
+    }
+    horizontal_tags[slot] = y;
+    Ok(())
+}
+
+fn gaussian_3tap_ring_row_u16(
+    horizontal_sums: &[u16],
+    width: usize,
+    y: usize,
+    ring_rows: usize,
+) -> &[u16] {
+    let slot = y % ring_rows;
+    &horizontal_sums[slot * width..(slot + 1) * width]
+}
+
+fn horizontal_3tap_native_row(data: &[u8], width: usize, out: &mut [u16]) {
+    if width == 0 {
+        return;
+    }
+    out[0] = 3 * u16::from(data[0]) + u16::from(data[width.min(2) - 1]);
+    for x in 1..width.saturating_sub(1) {
+        out[x] = u16::from(data[x - 1]) + 2 * u16::from(data[x]) + u16::from(data[x + 1]);
+    }
+    if width > 1 {
+        out[width - 1] = u16::from(data[width - 2]) + 3 * u16::from(data[width - 1]);
+    }
+}
+
+fn horizontal_3tap_strided_row<const STRIDE: usize>(data: &[u8], width: usize, out: &mut [u16]) {
+    if width == 0 {
+        return;
+    }
+    out[0] = 3 * u16::from(data[0]) + u16::from(data[(width.min(2) - 1) * STRIDE]);
+    for x in 1..width.saturating_sub(1) {
+        out[x] = u16::from(data[(x - 1) * STRIDE])
+            + 2 * u16::from(data[x * STRIDE])
+            + u16::from(data[(x + 1) * STRIDE]);
+    }
+    if width > 1 {
+        out[width - 1] =
+            u16::from(data[(width - 2) * STRIDE]) + 3 * u16::from(data[(width - 1) * STRIDE]);
+    }
+}
+
+fn horizontal_3tap_packed_row(
+    data: &[u8],
+    width: usize,
+    channels: eidos_frame::PackedChannels,
+    out: &mut [u16],
+) {
+    if width == 0 {
+        return;
+    }
+    let bpp = channels.bytes_per_pixel();
+    let offsets = packed_rgb_offsets(channels);
+    let mut prev = packed_luma_fast(&data[..bpp], offsets);
+    let mut center = if width > 1 {
+        packed_luma_fast(&data[bpp..2 * bpp], offsets)
+    } else {
+        prev
+    };
+    out[0] = 3 * u16::from(prev) + u16::from(center);
+    for x in 1..width.saturating_sub(1) {
+        let next_start = (x + 1) * bpp;
+        let next = packed_luma_fast(&data[next_start..next_start + bpp], offsets);
+        out[x] = u16::from(prev) + 2 * u16::from(center) + u16::from(next);
+        prev = center;
+        center = next;
+    }
+    if width > 1 {
+        out[width - 1] = u16::from(prev) + 3 * u16::from(center);
     }
 }
 
