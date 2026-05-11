@@ -67,33 +67,31 @@ pub(super) fn blend_gaussian_3x3_clamp_in_place(
     let height = shape.height;
     horizontal_sums.resize(width.saturating_mul(3), 0);
     let mut tags = [usize::MAX; 3];
+    let mut planes = frame.as_frame_mut().planes_mut();
+    let plane = planes
+        .get_mut(0)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "luma plane is missing",
+        })?;
+    let stride = plane.stride();
+    let data = plane.data();
     for y in 0..height {
         let y0 = y.saturating_sub(1);
         let y1 = y;
         let y2 = (y + 1).min(height.saturating_sub(1));
-        {
-            let rows = frame.as_frame().visible_rows(0)?;
-            for yy in [y0, y1, y2] {
-                ensure_native_horizontal_3tap_row_u16(
-                    &rows,
-                    width,
-                    yy,
-                    horizontal_sums,
-                    &mut tags,
-                )?;
-            }
+        for yy in [y0, y1, y2] {
+            ensure_native_horizontal_3tap_plane_row_u16(
+                data,
+                stride,
+                width,
+                yy,
+                horizontal_sums,
+                &mut tags,
+            )?;
         }
         let row0 = horizontal_ring_row_u16(horizontal_sums, width, y0);
         let row1 = horizontal_ring_row_u16(horizontal_sums, width, y1);
         let row2 = horizontal_ring_row_u16(horizontal_sums, width, y2);
-        let mut planes = frame.as_frame_mut().planes_mut();
-        let plane = planes
-            .get_mut(0)
-            .ok_or(EidosError::InvalidFrameDescriptor {
-                reason: "luma plane is missing",
-            })?;
-        let stride = plane.stride();
-        let data = plane.data();
         let start = y
             .checked_mul(stride)
             .ok_or(EidosError::InvalidFrameDescriptor {
@@ -119,8 +117,9 @@ pub(super) fn blend_gaussian_3x3_clamp_in_place(
     Ok(width)
 }
 
-fn ensure_native_horizontal_3tap_row_u16(
-    rows: &eidos_core::VisibleRows<'_>,
+fn ensure_native_horizontal_3tap_plane_row_u16(
+    data: &mut [u8],
+    stride: usize,
     width: usize,
     y: usize,
     horizontal_sums: &mut [u16],
@@ -130,11 +129,23 @@ fn ensure_native_horizontal_3tap_row_u16(
     if tags[slot] == y {
         return Ok(());
     }
-    let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
-        reason: "Gaussian source row is outside frame data",
-    })?;
+    let start = y
+        .checked_mul(stride)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "Gaussian source row offset overflowed",
+        })?;
+    let end = start
+        .checked_add(width)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "Gaussian source row end overflowed",
+        })?;
+    let row = data
+        .get(start..end)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "Gaussian source row is outside frame data",
+        })?;
     let out = &mut horizontal_sums[slot * width..(slot + 1) * width];
-    horizontal_3tap_native_row_u16(row.data(), width, out);
+    horizontal_3tap_native_row_u16(row, width, out);
     tags[slot] = y;
     Ok(())
 }
