@@ -165,20 +165,20 @@ pub fn rgb8_to_lab(rgb: Rgb8) -> LabF32 {
     }
 }
 
-pub(super) fn rgb_to_encoded_lab_with_tables(
-    rgb: Rgb8,
-    xyz: &RgbToXyzTables,
-    lab_f: &[i32; UNIT_LOOKUP_LEN],
-) -> Rgb8 {
+pub(super) fn rgb_to_encoded_lab_fixed(rgb: Rgb8, lab_f: &[i32; UNIT_LOOKUP_LEN]) -> Rgb8 {
+    let xyz = rgb_to_xyz_unit_index_tables();
     let r = rgb.r as usize;
     let g = rgb.g as usize;
     let b = rgb.b as usize;
-    let x = xyz.x_r[r] + xyz.x_g[g] + xyz.x_b[b];
-    let y = xyz.y_r[r] + xyz.y_g[g] + xyz.y_b[b];
-    let z = xyz.z_r[r] + xyz.z_g[g] + xyz.z_b[b];
-    let fx = lab_f[unit_lookup_index(x)];
-    let fy = lab_f[unit_lookup_index(y)];
-    let fz = lab_f[unit_lookup_index(z)];
+    let fx = lab_f[fixed_unit_lookup_index(
+        xyz.x_r[r] + xyz.x_g[g] + xyz.x_b[b],
+    )];
+    let fy = lab_f[fixed_unit_lookup_index(
+        xyz.y_r[r] + xyz.y_g[g] + xyz.y_b[b],
+    )];
+    let fz = lab_f[fixed_unit_lookup_index(
+        xyz.z_r[r] + xyz.z_g[g] + xyz.z_b[b],
+    )];
     Rgb8 {
         r: round_fixed_to_u8(i64::from(116 * fy - 16 * LAB_F_FIXED_SCALE) * 255, 100),
         g: round_fixed_to_u8(i64::from(500 * (fx - fy) + 128 * LAB_F_FIXED_SCALE), 1),
@@ -398,6 +398,48 @@ pub(super) fn rgb_to_xyz_tables() -> &'static RgbToXyzTables {
     })
 }
 
+struct RgbToXyzUnitIndexTables {
+    x_r: [i32; 256],
+    x_g: [i32; 256],
+    x_b: [i32; 256],
+    y_r: [i32; 256],
+    y_g: [i32; 256],
+    y_b: [i32; 256],
+    z_r: [i32; 256],
+    z_g: [i32; 256],
+    z_b: [i32; 256],
+}
+
+fn rgb_to_xyz_unit_index_tables() -> &'static RgbToXyzUnitIndexTables {
+    static TABLES: OnceLock<RgbToXyzUnitIndexTables> = OnceLock::new();
+    TABLES.get_or_init(|| {
+        let xyz = rgb_to_xyz_tables();
+        let mut tables = RgbToXyzUnitIndexTables {
+            x_r: [0; 256],
+            x_g: [0; 256],
+            x_b: [0; 256],
+            y_r: [0; 256],
+            y_g: [0; 256],
+            y_b: [0; 256],
+            z_r: [0; 256],
+            z_g: [0; 256],
+            z_b: [0; 256],
+        };
+        for value in 0..256 {
+            tables.x_r[value] = linear_unit_index_contribution(xyz.x_r[value]);
+            tables.x_g[value] = linear_unit_index_contribution(xyz.x_g[value]);
+            tables.x_b[value] = linear_unit_index_contribution(xyz.x_b[value]);
+            tables.y_r[value] = linear_unit_index_contribution(xyz.y_r[value]);
+            tables.y_g[value] = linear_unit_index_contribution(xyz.y_g[value]);
+            tables.y_b[value] = linear_unit_index_contribution(xyz.y_b[value]);
+            tables.z_r[value] = linear_unit_index_contribution(xyz.z_r[value]);
+            tables.z_g[value] = linear_unit_index_contribution(xyz.z_g[value]);
+            tables.z_b[value] = linear_unit_index_contribution(xyz.z_b[value]);
+        }
+        tables
+    })
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct LinearRgbUnitIndex {
     r: i32,
@@ -463,17 +505,6 @@ fn linear_to_srgb(value: f32) -> u8 {
 const UNIT_LOOKUP_LEN: usize = 8_192;
 const UNIT_LOOKUP_MAX_INDEX: f32 = (UNIT_LOOKUP_LEN - 1) as f32;
 const LAB_F_FIXED_SCALE: i32 = 32_768;
-
-#[inline]
-fn unit_lookup_index(value: f32) -> usize {
-    if value <= 0.0 {
-        0
-    } else if value >= 1.0 {
-        UNIT_LOOKUP_LEN - 1
-    } else {
-        (value.mul_add(UNIT_LOOKUP_MAX_INDEX, 0.5)) as usize
-    }
-}
 
 #[inline]
 fn linear_unit_index_contribution(value: f32) -> i32 {
