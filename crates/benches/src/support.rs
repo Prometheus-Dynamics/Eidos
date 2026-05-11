@@ -105,6 +105,12 @@ pub fn support_matrix_rows() -> Vec<SupportMatrixRow> {
         "raster_boundary_scan",
         ContourFinder::supported_paths(),
     );
+    append_paths(
+        &mut rows,
+        "contour",
+        "suzuki_abe_external_border_following",
+        ContourFinder::supported_paths(),
+    );
     append_mask_catalog_paths(&mut rows);
     append_filter_catalog_paths(&mut rows);
     append_color_catalog_paths(&mut rows);
@@ -794,6 +800,12 @@ fn operation_support_catalog() -> Vec<OperationSupportSummary> {
         (
             "contour",
             "raster_boundary_scan",
+            MASK_NATIVE,
+            EMPTY_FORMATS,
+        ),
+        (
+            "contour",
+            "suzuki_abe_external_border_following",
             MASK_NATIVE,
             EMPTY_FORMATS,
         ),
@@ -1733,6 +1745,7 @@ fn is_benchmarkable(crate_name: &str, operation: &str, path: &CvPathDeclaration)
                 | ("contour", "connected_component_boundaries")
                 | ("contour", "connected_component_external_boundaries")
                 | ("contour", "raster_boundary_scan")
+                | ("contour", "suzuki_abe_external_border_following")
         )
 }
 
@@ -1759,6 +1772,9 @@ fn run_support_row(
             run_connected_component_boundaries_row(row, size, iterations)
         }
         ("contour", "raster_boundary_scan") => {
+            run_connected_component_boundaries_row(row, size, iterations)
+        }
+        ("contour", "suzuki_abe_external_border_following") => {
             run_connected_component_boundaries_row(row, size, iterations)
         }
         ("contour", _) => run_contour_analysis_catalog_row(row, size, iterations),
@@ -3197,10 +3213,12 @@ fn run_connected_component_boundaries_row(
     let mask = build_mask_frame(size, row.input_format)?;
     let config = eidos_contour::ContourFinderConfig {
         external_only: row.operation == "connected_component_external_boundaries",
-        algorithm: if row.operation == "raster_boundary_scan" {
-            ContourTraceAlgorithm::RasterBoundaryScan
-        } else {
-            ContourTraceAlgorithm::ConnectedComponentBoundary
+        algorithm: match row.operation {
+            "raster_boundary_scan" => ContourTraceAlgorithm::RasterBoundaryScan,
+            "suzuki_abe_external_border_following" => {
+                ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing
+            }
+            _ => ContourTraceAlgorithm::ConnectedComponentBoundary,
         },
         ..eidos_contour::ContourFinderConfig::default()
     };
@@ -4384,6 +4402,9 @@ fn operation_method(crate_name: &str, operation: &str) -> &'static str {
         }
         ("contour", "raster_boundary_scan") => {
             "raster boundary-pixel scan, external boundary groups only"
+        }
+        ("contour", "suzuki_abe_external_border_following") => {
+            "Suzuki-Abe-style Moore-neighbor external border following"
         }
         ("contour", "measure_contours") => "axis-aligned contour bounds and point count scan",
         ("contour", "filter_contours") => "predicate filter over contour measurements",

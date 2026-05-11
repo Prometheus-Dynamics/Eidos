@@ -39,6 +39,7 @@ pub struct ContourFinder {
     pub(crate) labels: LabelPlane,
     pub(crate) queue: Vec<u32>,
     pub(crate) boundary_marks: Vec<bool>,
+    pub(crate) background_marks: Vec<bool>,
     pub(crate) marked_boundary_indices: Vec<u32>,
     pub(crate) label_to_contour: Vec<Option<usize>>,
     pub(crate) point_buffers: Vec<Vec<PointI>>,
@@ -157,6 +158,11 @@ pub enum ContourTraceAlgorithm {
     /// Flood-fill connected foreground components, collect boundary pixels,
     /// and optionally run a background-component pass for hole hierarchy.
     ConnectedComponentBoundary,
+    /// Suzuki-Abe-style Moore-neighbor border following for external contours.
+    /// This path follows foreground borders directly instead of labeling full
+    /// components. It does not build hole hierarchy; use
+    /// `ConnectedComponentBoundary` when hole contours are required.
+    SuzukiAbeExternalBorderFollowing,
     /// Scan and group boundary pixels directly. This is not Suzuki-Abe border
     /// following; it is an external boundary-pixel grouping path for lower
     /// memory pressure when hierarchy is not required.

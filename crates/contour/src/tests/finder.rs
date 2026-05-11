@@ -96,6 +96,85 @@ fn raster_boundary_scan_groups_boundary_pixels_without_component_labels() {
 }
 
 #[test]
+fn suzuki_abe_external_border_following_traces_rectangle_boundary() {
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 5,
+        height: 4,
+    })
+    .stride_padding(3)
+    .build_mask()
+    .expect("mask");
+    mask.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            if (1..=2).contains(&y) {
+                row.data()[1..=3].fill(255);
+            }
+        });
+    let mut finder = ContourFinder::new(ContourFinderConfig {
+        algorithm: ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing,
+        ..ContourFinderConfig::default()
+    });
+
+    let contours = finder
+        .apply(ContourFinderArgs { mask: &mask })
+        .expect("contours")
+        .clone();
+
+    assert_eq!(contours.items.len(), 1);
+    assert_eq!(contours.items[0].points.len(), 6);
+    assert!(finder.labels.is_empty());
+    let measurements = ContourMeasurer::new().apply(&contours).clone();
+    assert_eq!(
+        measurements.items[0].bounds,
+        RectI {
+            x: 1,
+            y: 1,
+            width: 3,
+            height: 2,
+        }
+    );
+}
+
+#[test]
+fn suzuki_abe_external_border_following_ignores_hole_borders() {
+    let donut = FrameFixture::new(FixtureSize {
+        width: 5,
+        height: 5,
+    })
+    .mask_with_hole(
+        RectI {
+            x: 0,
+            y: 0,
+            width: 5,
+            height: 5,
+        },
+        RectI {
+            x: 2,
+            y: 2,
+            width: 1,
+            height: 1,
+        },
+    )
+    .build_mask()
+    .expect("donut mask");
+    let mut finder = ContourFinder::new(ContourFinderConfig {
+        algorithm: ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing,
+        ..ContourFinderConfig::default()
+    });
+
+    let contours = finder
+        .apply(ContourFinderArgs { mask: &donut })
+        .expect("contours")
+        .clone();
+
+    assert_eq!(contours.items.len(), 1);
+    assert_eq!(finder.hierarchy().len(), 1);
+    assert!(!finder.hierarchy()[0].is_hole);
+}
+
+#[test]
 fn contour_finder_metrics_report_native_path_and_scratch() {
     let mut mask = FrameFixture::new(FixtureSize {
         width: 5,

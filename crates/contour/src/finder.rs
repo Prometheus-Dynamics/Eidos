@@ -30,6 +30,7 @@ impl ContourFinder {
             labels: LabelPlane::default(),
             queue: Vec::new(),
             boundary_marks: Vec::new(),
+            background_marks: Vec::new(),
             marked_boundary_indices: Vec::new(),
             label_to_contour: Vec::new(),
             point_buffers: Vec::new(),
@@ -113,6 +114,15 @@ impl ContourFinder {
         }
         if self.config.algorithm == ContourTraceAlgorithm::RasterBoundaryScan {
             self.trace_raster_boundary_scan(&mask_rows, width, height, pixels);
+            self.metrics.select_path(kernel.path_kind);
+            self.metrics.record_pixels(pixels as u64, 0);
+            self.metrics
+                .record_scratch_high_water(self.raster_boundary_scratch_bytes());
+            self.metrics.finish(timer);
+            return Ok(&self.contours);
+        }
+        if self.config.algorithm == ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing {
+            self.trace_suzuki_abe_external_borders(&mask_rows, width, height, pixels);
             self.metrics.select_path(kernel.path_kind);
             self.metrics.record_pixels(pixels as u64, 0);
             self.metrics
@@ -287,8 +297,162 @@ impl ContourFinder {
 
     fn raster_boundary_scratch_bytes(&self) -> usize {
         self.boundary_marks.capacity().div_ceil(8)
+            + self.background_marks.capacity().div_ceil(8)
             + self.queue.capacity() * size_of::<u32>()
             + self.hierarchy.capacity() * size_of::<ContourHierarchyEntry>()
+    }
+
+    fn trace_suzuki_abe_external_borders(
+        &mut self,
+        mask_rows: &[&[u8]],
+        width: usize,
+        height: usize,
+        pixels: usize,
+    ) {
+        if self.boundary_marks.len() != pixels {
+            self.boundary_marks.resize(pixels, false);
+        }
+        self.boundary_marks.fill(false);
+        self.mark_frame_connected_background(mask_rows, width, height, pixels);
+        for y in 0..height {
+            let row = mask_rows[y];
+            let row_base = y * width;
+            for x in 0..width {
+                let index = row_base + x;
+                if self.boundary_marks[index]
+                    || row[x] == 0
+                    || !self.is_suzuki_abe_external_start(row_base, row, x)
+                {
+                    continue;
+                }
+                let contour = self.trace_moore_external_border(mask_rows, width, height, x, y);
+                if !contour.points.is_empty() {
+                    self.contours.items.push(contour);
+                    self.hierarchy.push(ContourHierarchyEntry::default());
+                }
+            }
+        }
+    }
+
+    fn mark_frame_connected_background(
+        &mut self,
+        mask_rows: &[&[u8]],
+        width: usize,
+        height: usize,
+        pixels: usize,
+    ) {
+        if self.background_marks.len() != pixels {
+            self.background_marks.resize(pixels, false);
+        }
+        self.background_marks.fill(false);
+        self.queue.clear();
+        if width == 0 || height == 0 {
+            return;
+        }
+        for x in 0..width {
+            self.try_enqueue_external_background(mask_rows, width, x, 0);
+            if height > 1 {
+                self.try_enqueue_external_background(mask_rows, width, x, height - 1);
+            }
+        }
+        for y in 1..height.saturating_sub(1) {
+            self.try_enqueue_external_background(mask_rows, width, 0, y);
+            if width > 1 {
+                self.try_enqueue_external_background(mask_rows, width, width - 1, y);
+            }
+        }
+        while let Some(index) = self.queue.pop() {
+            let index = index as usize;
+            let x = index % width;
+            let y = index / width;
+            if x > 0 {
+                self.try_enqueue_external_background(mask_rows, width, x - 1, y);
+            }
+            if x + 1 < width {
+                self.try_enqueue_external_background(mask_rows, width, x + 1, y);
+            }
+            if y > 0 {
+                self.try_enqueue_external_background(mask_rows, width, x, y - 1);
+            }
+            if y + 1 < height {
+                self.try_enqueue_external_background(mask_rows, width, x, y + 1);
+            }
+        }
+    }
+
+    fn try_enqueue_external_background(
+        &mut self,
+        mask_rows: &[&[u8]],
+        width: usize,
+        x: usize,
+        y: usize,
+    ) {
+        let index = y * width + x;
+        if self.background_marks[index] || mask_rows[y][x] != 0 {
+            return;
+        }
+        self.background_marks[index] = true;
+        self.queue.push(index as u32);
+    }
+
+    #[inline]
+    fn is_suzuki_abe_external_start(&self, row_base: usize, row: &[u8], x: usize) -> bool {
+        x == 0 || (row[x - 1] == 0 && self.background_marks[row_base + x - 1])
+    }
+
+    fn trace_moore_external_border(
+        &mut self,
+        mask_rows: &[&[u8]],
+        width: usize,
+        height: usize,
+        start_x: usize,
+        start_y: usize,
+    ) -> Contour {
+        let mut points = self.point_buffers.pop().unwrap_or_default();
+        points.clear();
+
+        let start = BorderPoint {
+            x: start_x as isize,
+            y: start_y as isize,
+        };
+        let mut current = start;
+        let mut previous = BorderPoint {
+            x: start.x - 1,
+            y: start.y,
+        };
+        let mut second = None;
+        let mut steps = 0usize;
+        let max_steps = width.saturating_mul(height).saturating_mul(8).max(1);
+
+        loop {
+            let current_index = current.y as usize * width + current.x as usize;
+            if !self.boundary_marks[current_index] {
+                self.boundary_marks[current_index] = true;
+                points.push(PointI {
+                    x: (current.x as i32).saturating_add(self.config.roi_offset.x),
+                    y: (current.y as i32).saturating_add(self.config.roi_offset.y),
+                });
+            }
+
+            let Some((next, next_previous)) =
+                next_moore_border_point(mask_rows, width, height, current, previous)
+            else {
+                break;
+            };
+            if second.is_none() {
+                second = Some(next);
+            } else if current == start && Some(next) == second {
+                break;
+            }
+            previous = next_previous;
+            current = next;
+            steps = steps.saturating_add(1);
+            if steps > max_steps {
+                break;
+            }
+        }
+
+        Contour { points }
     }
 
     fn trace_external_component_boundaries(
@@ -1198,6 +1362,71 @@ fn is_boundary_in_scanline_run(
         return true;
     }
     mask_rows[y - 1][x] == 0 || mask_rows[y + 1][x] == 0
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct BorderPoint {
+    x: isize,
+    y: isize,
+}
+
+const MOORE_DIRECTIONS: [BorderPoint; 8] = [
+    BorderPoint { x: -1, y: 0 },
+    BorderPoint { x: -1, y: -1 },
+    BorderPoint { x: 0, y: -1 },
+    BorderPoint { x: 1, y: -1 },
+    BorderPoint { x: 1, y: 0 },
+    BorderPoint { x: 1, y: 1 },
+    BorderPoint { x: 0, y: 1 },
+    BorderPoint { x: -1, y: 1 },
+];
+
+fn next_moore_border_point(
+    mask_rows: &[&[u8]],
+    width: usize,
+    height: usize,
+    current: BorderPoint,
+    previous: BorderPoint,
+) -> Option<(BorderPoint, BorderPoint)> {
+    let previous_dir = moore_direction_index(BorderPoint {
+        x: previous.x - current.x,
+        y: previous.y - current.y,
+    })
+    .unwrap_or(0);
+    let mut last_checked = previous;
+    for step in 1..=8 {
+        let direction = MOORE_DIRECTIONS[(previous_dir + step) & 7];
+        let candidate = BorderPoint {
+            x: current.x + direction.x,
+            y: current.y + direction.y,
+        };
+        if is_foreground_point(mask_rows, width, height, candidate) {
+            return Some((candidate, last_checked));
+        }
+        last_checked = candidate;
+    }
+    None
+}
+
+#[inline]
+fn moore_direction_index(direction: BorderPoint) -> Option<usize> {
+    MOORE_DIRECTIONS
+        .iter()
+        .position(|candidate| *candidate == direction)
+}
+
+#[inline]
+fn is_foreground_point(
+    mask_rows: &[&[u8]],
+    width: usize,
+    height: usize,
+    point: BorderPoint,
+) -> bool {
+    point.x >= 0
+        && point.y >= 0
+        && (point.x as usize) < width
+        && (point.y as usize) < height
+        && mask_rows[point.y as usize][point.x as usize] != 0
 }
 
 #[inline]
