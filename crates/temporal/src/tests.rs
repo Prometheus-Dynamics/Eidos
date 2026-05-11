@@ -386,6 +386,34 @@ fn track_stabilizer_association_gate_resets_same_id_track() {
 }
 
 #[test]
+fn track_stabilizer_resets_same_id_track_when_observation_shape_changes() {
+    let mut stabilizer = TrackStabilizer::new(TrackStabilizationConfig {
+        min_confirmed_observations: 2,
+        max_missing_frames: 3,
+        quality_decay: 0.5,
+        association_gate: TrackAssociationGate {
+            max_point_distance: Some(4.0),
+        },
+    });
+    stabilizer.update_for_frame(&[observation_at(1, &[(0.0, 0.0), (2.0, 2.0)])], 10);
+    stabilizer.update_for_frame(&[observation_at(1, &[(1.0, 1.0), (3.0, 3.0)])], 11);
+    assert_eq!(
+        stabilizer.track(1).expect("track").lifecycle,
+        TrackLifecycle::Confirmed
+    );
+
+    let tracks = stabilizer.update_for_frame(&[observation_at(1, &[(5.0, 5.0)])], 12);
+
+    assert_eq!(tracks.len(), 1);
+    assert_eq!(tracks[0].lifecycle, TrackLifecycle::Tentative);
+    assert_eq!(tracks[0].age_frames, 1);
+    assert_eq!(tracks[0].hit_frames, 1);
+    assert_eq!(tracks[0].observation.points, vec![ObservationPoint { x: 5.0, y: 5.0 }]);
+    assert_eq!(tracks[0].first_seen_frame, Some(12));
+    assert_eq!(tracks[0].last_seen_frame, Some(12));
+}
+
+#[test]
 fn track_stabilizer_normalizes_config() {
     let stabilizer = TrackStabilizer::new(TrackStabilizationConfig {
         min_confirmed_observations: 0,
