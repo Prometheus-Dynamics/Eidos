@@ -772,13 +772,40 @@ impl ContourFinder {
             }
 
             for xx in left..=right {
-                let index = row_base + xx;
-                self.labels.set(index, label);
-                if is_boundary_in_scanline_run(mask_rows, width, height, row, left, right, xx, y) {
-                    points.push(PointI {
-                        x: (xx as i32).saturating_add(self.config.roi_offset.x),
-                        y: (y as i32).saturating_add(self.config.roi_offset.y),
-                    });
+                self.labels.set(row_base + xx, label);
+            }
+
+            if run_vertical_neighbors_cover(mask_rows, left, right, y, height) {
+                push_boundary_run_endpoint(
+                    &mut points,
+                    self.config.roi_offset,
+                    mask_rows,
+                    width,
+                    height,
+                    left,
+                    y,
+                );
+                if right != left {
+                    push_boundary_run_endpoint(
+                        &mut points,
+                        self.config.roi_offset,
+                        mask_rows,
+                        width,
+                        height,
+                        right,
+                        y,
+                    );
+                }
+            } else {
+                for xx in left..=right {
+                    if is_boundary_in_scanline_run(
+                        mask_rows, width, height, row, left, right, xx, y,
+                    ) {
+                        points.push(PointI {
+                            x: (xx as i32).saturating_add(self.config.roi_offset.x),
+                            y: (y as i32).saturating_add(self.config.roi_offset.y),
+                        });
+                    }
                 }
             }
 
@@ -1362,6 +1389,43 @@ fn is_boundary_in_scanline_run(
         return true;
     }
     mask_rows[y - 1][x] == 0 || mask_rows[y + 1][x] == 0
+}
+
+#[inline]
+fn run_vertical_neighbors_cover(
+    mask_rows: &[&[u8]],
+    left: usize,
+    right: usize,
+    y: usize,
+    height: usize,
+) -> bool {
+    if y == 0 || y + 1 == height {
+        return false;
+    }
+    mask_rows[y - 1][left..=right]
+        .iter()
+        .all(|pixel| *pixel != 0)
+        && mask_rows[y + 1][left..=right]
+            .iter()
+            .all(|pixel| *pixel != 0)
+}
+
+#[inline]
+fn push_boundary_run_endpoint(
+    points: &mut Vec<PointI>,
+    roi_offset: PointI,
+    mask_rows: &[&[u8]],
+    width: usize,
+    height: usize,
+    x: usize,
+    y: usize,
+) {
+    if is_boundary(mask_rows, width, height, x, y) {
+        points.push(PointI {
+            x: (x as i32).saturating_add(roi_offset.x),
+            y: (y as i32).saturating_add(roi_offset.y),
+        });
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
