@@ -114,22 +114,61 @@ fn median_blur_oracle(src: &[u8], width: usize, height: usize, radius: usize) ->
     out
 }
 
+fn bilateral_clamp_oracle(
+    src: &[u8],
+    width: usize,
+    height: usize,
+    config: BilateralConfig,
+) -> Vec<u8> {
+    let radius = config.radius as isize;
+    let spatial_denom = 2.0 * config.spatial_sigma * config.spatial_sigma;
+    let range_denom = 2.0 * config.range_sigma * config.range_sigma;
+    let mut out = vec![0; width * height];
+    for y in 0..height {
+        for x in 0..width {
+            let center = sample_clamp(src, width, height, x as isize, y as isize);
+            let mut weighted = 0.0f32;
+            let mut weights = 0.0f32;
+            for yy in y as isize - radius..=y as isize + radius {
+                for xx in x as isize - radius..=x as isize + radius {
+                    let sample = sample_clamp(src, width, height, xx, yy);
+                    let dx = xx - x as isize;
+                    let dy = yy - y as isize;
+                    let spatial = (-((dx * dx + dy * dy) as f32) / spatial_denom).exp();
+                    let dr = f32::from(sample.abs_diff(center));
+                    let range = (-(dr * dr) / range_denom).exp();
+                    let weight = spatial * range;
+                    weighted += f32::from(sample) * weight;
+                    weights += weight;
+                }
+            }
+            out[y * width + x] = (weighted / weights.max(f32::EPSILON))
+                .round()
+                .clamp(0.0, 255.0) as u8;
+        }
+    }
+    out
+}
+
 fn edge_kernel_oracle(src: &[u8], width: usize, height: usize, kernel: EdgeKernel) -> Vec<u8> {
     let mut out = vec![0; width * height];
     for y in 0..height {
         for x in 0..width {
             out[y * width + x] = match kernel {
                 EdgeKernel::Sobel => {
-                    let (gx, gy) = gradient_components_oracle(src, width, height, x, y, &SOBEL_X, &SOBEL_Y);
+                    let (gx, gy) =
+                        gradient_components_oracle(src, width, height, x, y, &SOBEL_X, &SOBEL_Y);
                     gradient_magnitude_oracle(gx, gy, 4)
                 }
                 EdgeKernel::Scharr => {
-                    let (gx, gy) = gradient_components_oracle(src, width, height, x, y, &SCHARR_X, &SCHARR_Y);
+                    let (gx, gy) =
+                        gradient_components_oracle(src, width, height, x, y, &SCHARR_X, &SCHARR_Y);
                     gradient_magnitude_oracle(gx, gy, 16)
                 }
                 EdgeKernel::Prewitt => {
-                    let (gx, gy) =
-                        gradient_components_oracle(src, width, height, x, y, &PREWITT_X, &PREWITT_Y);
+                    let (gx, gy) = gradient_components_oracle(
+                        src, width, height, x, y, &PREWITT_X, &PREWITT_Y,
+                    );
                     gradient_magnitude_oracle(gx, gy, 3)
                 }
                 EdgeKernel::Laplacian => {
@@ -685,6 +724,37 @@ fn bilateral_and_speckle_denoise_reduce_impulses_without_padding_writes() {
     let speckle_plane = speckle.as_frame().planes().pop().expect("speckle plane");
     assert_eq!(speckle_plane.data()[4], 20);
     assert_eq!(&speckle_plane.data()[3..4], &[0xA5]);
+}
+
+#[test]
+fn bilateral_filter_radius_one_matches_clamp_gaussian_oracle() {
+    let source = [
+        10, 30, 60, 90, 120, 20, 50, 200, 95, 130, 30, 45, 85, 110, 140, 25, 70, 100, 150, 180,
+    ];
+    let src = luma_src(5, 4, 2, &source);
+    let mut dst = luma_dst(5, 4, 3);
+    let config = BilateralConfig {
+        radius: 1,
+        spatial_sigma: 1.25,
+        range_sigma: 32.0,
+        border: BorderMode::Clamp,
+    };
+
+    BilateralFilter::new(config)
+        .apply(FrameToFrameArgs {
+            src: &src,
+            dst: &mut dst,
+        })
+        .expect("bilateral");
+
+    let actual = visible_luma_bytes(dst.as_frame(), 5, 4);
+    let expected = bilateral_clamp_oracle(&source, 5, 4, config);
+    for (index, (&actual, &expected)) in actual.iter().zip(&expected).enumerate() {
+        assert!(
+            actual.abs_diff(expected) <= 1,
+            "bilateral pixel {index}: actual {actual}, expected {expected}"
+        );
+    }
 }
 
 #[test]
