@@ -1403,22 +1403,38 @@ pub(super) fn zhang_suen_thinning(
     let pixels = width.saturating_mul(height);
     current.clear();
     current.resize(pixels, 0);
+    let mut active = ScanBounds::empty();
     for y in 0..height {
         let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
             reason: "Zhang-Suen source row is outside mask data",
         })?;
         for x in 0..width {
-            current[y * width + x] = u8::from(row.data()[x] != 0);
+            let foreground = row.data()[x] != 0;
+            current[y * width + x] = u8::from(foreground);
+            if foreground {
+                active.include(x, y);
+            }
         }
     }
 
-    if width >= 3 && height >= 3 {
+    if width >= 3 && height >= 3 && !active.is_empty() {
+        let mut first_bounds = active.expanded(width, height);
         loop {
-            let first_changed = zhang_suen_subiteration(current, marks, width, height, false);
-            let second_changed = zhang_suen_subiteration(current, marks, width, height, true);
-            if !first_changed && !second_changed {
+            let first_changed =
+                zhang_suen_subiteration(current, marks, width, first_bounds, false);
+            let second_scan_bounds = first_changed.unwrap_or(first_bounds);
+            let second_changed =
+                zhang_suen_subiteration(current, marks, width, second_scan_bounds, true);
+            let next_bounds = match (first_changed, second_changed) {
+                (Some(first), Some(second)) => Some(first.union(second).expanded(width, height)),
+                (Some(first), None) => Some(first.expanded(width, height)),
+                (None, Some(second)) => Some(second.expanded(width, height)),
+                (None, None) => None,
+            };
+            let Some(next_bounds) = next_bounds else {
                 break;
-            }
+            };
+            first_bounds = next_bounds;
         }
     }
 
@@ -1431,16 +1447,83 @@ pub(super) fn zhang_suen_thinning(
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+struct ScanBounds {
+    min_x: usize,
+    min_y: usize,
+    max_x: usize,
+    max_y: usize,
+}
+
+impl ScanBounds {
+    fn empty() -> Self {
+        Self {
+            min_x: usize::MAX,
+            min_y: usize::MAX,
+            max_x: 0,
+            max_y: 0,
+        }
+    }
+
+    fn is_empty(self) -> bool {
+        self.min_x == usize::MAX
+    }
+
+    fn include(&mut self, x: usize, y: usize) {
+        self.min_x = self.min_x.min(x);
+        self.min_y = self.min_y.min(y);
+        self.max_x = self.max_x.max(x);
+        self.max_y = self.max_y.max(y);
+    }
+
+    fn expanded(self, width: usize, height: usize) -> Self {
+        if self.is_empty() {
+            return self;
+        }
+        Self {
+            min_x: self.min_x.saturating_sub(1).max(1),
+            min_y: self.min_y.saturating_sub(1).max(1),
+            max_x: self
+                .max_x
+                .saturating_add(1)
+                .min(width.saturating_sub(2)),
+            max_y: self
+                .max_y
+                .saturating_add(1)
+                .min(height.saturating_sub(2)),
+        }
+    }
+
+    fn union(self, other: Self) -> Self {
+        if self.is_empty() {
+            return other;
+        }
+        if other.is_empty() {
+            return self;
+        }
+        Self {
+            min_x: self.min_x.min(other.min_x),
+            min_y: self.min_y.min(other.min_y),
+            max_x: self.max_x.max(other.max_x),
+            max_y: self.max_y.max(other.max_y),
+        }
+    }
+}
+
 fn zhang_suen_subiteration(
     current: &mut [u8],
     marks: &mut Vec<usize>,
     width: usize,
-    height: usize,
+    bounds: ScanBounds,
     second: bool,
-) -> bool {
+) -> Option<ScanBounds> {
     marks.clear();
-    for y in 1..height - 1 {
-        for x in 1..width - 1 {
+    if bounds.is_empty() || bounds.min_x > bounds.max_x || bounds.min_y > bounds.max_y {
+        return None;
+    }
+    let mut changed_bounds = ScanBounds::empty();
+    for y in bounds.min_y..=bounds.max_y {
+        for x in bounds.min_x..=bounds.max_x {
             let index = y * width + x;
             if current[index] == 0 {
                 continue;
@@ -1475,6 +1558,7 @@ fn zhang_suen_subiteration(
             };
             if should_delete {
                 marks.push(index);
+                changed_bounds.include(x, y);
             }
         }
     }
@@ -1482,7 +1566,7 @@ fn zhang_suen_subiteration(
     for index in marks.drain(..) {
         current[index] = 0;
     }
-    changed
+    changed.then_some(changed_bounds)
 }
 
 pub(super) fn gate_mask_by_gradient(
