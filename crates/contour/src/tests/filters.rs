@@ -105,3 +105,62 @@ fn simplifier_preserves_endpoints_and_respects_epsilon() {
         vec![PointI { x: 0, y: 0 }, PointI { x: 3, y: 0 }]
     );
 }
+
+#[test]
+fn douglas_peucker_simplifier_matches_expected_polyline_vertices() {
+    let mut contours = Contours {
+        items: vec![Contour {
+            points: vec![
+                PointI { x: 0, y: 0 },
+                PointI { x: 1, y: 0 },
+                PointI { x: 2, y: 3 },
+                PointI { x: 3, y: 0 },
+                PointI { x: 4, y: 0 },
+                PointI { x: 5, y: 2 },
+                PointI { x: 6, y: 0 },
+            ],
+        }],
+    };
+
+    ContourSimplifier::new(SimplifyConfig {
+        epsilon: 1.0,
+        closed: false,
+        mode: SimplifyMode::DouglasPeucker,
+    })
+    .apply(&mut contours);
+
+    assert_eq!(
+        contours.items[0].points,
+        vec![
+            PointI { x: 0, y: 0 },
+            PointI { x: 2, y: 3 },
+            PointI { x: 3, y: 0 },
+            PointI { x: 5, y: 2 },
+            PointI { x: 6, y: 0 },
+        ]
+    );
+}
+
+#[test]
+fn simplifier_none_mode_leaves_contours_unchanged() {
+    let original = Contour {
+        points: vec![
+            PointI { x: 0, y: 0 },
+            PointI { x: 1, y: 0 },
+            PointI { x: 2, y: 0 },
+            PointI { x: 3, y: 0 },
+        ],
+    };
+    let mut contours = Contours {
+        items: vec![original.clone()],
+    };
+
+    ContourSimplifier::new(SimplifyConfig {
+        epsilon: 10.0,
+        closed: false,
+        mode: SimplifyMode::None,
+    })
+    .apply(&mut contours);
+
+    assert_eq!(contours.items[0], original);
+}
