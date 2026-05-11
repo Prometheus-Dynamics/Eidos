@@ -312,36 +312,67 @@ fn sum_scene_row(prev_row: LumaRow<'_>, current_row: LumaRow<'_>) -> EidosResult
 }
 
 fn sum_abs_diff_slices(prev: &[u8], current: &[u8]) -> u64 {
+    const BLOCK_LEN: usize = 32 * 1024;
     let len = prev.len().min(current.len());
     let prev = &prev[..len];
     let current = &current[..len];
-    let mut sum0 = 0u64;
-    let mut sum1 = 0u64;
-    let mut sum2 = 0u64;
-    let mut sum3 = 0u64;
-    let mut sum4 = 0u64;
-    let mut sum5 = 0u64;
-    let mut sum6 = 0u64;
-    let mut sum7 = 0u64;
+    let block_len = BLOCK_LEN - (BLOCK_LEN % 8);
+    let mut sum = 0u64;
+    let mut block_start = 0usize;
 
-    let chunks = prev.chunks_exact(8).zip(current.chunks_exact(8));
-    for (prev, current) in chunks {
-        sum0 += u64::from(current[0].abs_diff(prev[0]));
-        sum1 += u64::from(current[1].abs_diff(prev[1]));
-        sum2 += u64::from(current[2].abs_diff(prev[2]));
-        sum3 += u64::from(current[3].abs_diff(prev[3]));
-        sum4 += u64::from(current[4].abs_diff(prev[4]));
-        sum5 += u64::from(current[5].abs_diff(prev[5]));
-        sum6 += u64::from(current[6].abs_diff(prev[6]));
-        sum7 += u64::from(current[7].abs_diff(prev[7]));
+    while block_start + block_len <= len {
+        sum += sum_abs_diff_block_u32(
+            &prev[block_start..block_start + block_len],
+            &current[block_start..block_start + block_len],
+        );
+        block_start += block_len;
     }
 
-    let remainder_start = len - (len % 8);
-    let mut sum = sum0 + sum1 + sum2 + sum3 + sum4 + sum5 + sum6 + sum7;
-    for x in remainder_start..len {
+    let remainder_len = len - block_start;
+    let vector_len = remainder_len - (remainder_len % 8);
+    if vector_len > 0 {
+        sum += sum_abs_diff_block_u32(
+            &prev[block_start..block_start + vector_len],
+            &current[block_start..block_start + vector_len],
+        );
+        block_start += vector_len;
+    }
+    for x in block_start..len {
         sum += u64::from(current[x].abs_diff(prev[x]));
     }
     sum
+}
+
+#[inline]
+fn sum_abs_diff_block_u32(prev: &[u8], current: &[u8]) -> u64 {
+    let mut sum0 = 0u32;
+    let mut sum1 = 0u32;
+    let mut sum2 = 0u32;
+    let mut sum3 = 0u32;
+    let mut sum4 = 0u32;
+    let mut sum5 = 0u32;
+    let mut sum6 = 0u32;
+    let mut sum7 = 0u32;
+
+    for (prev, current) in prev.chunks_exact(8).zip(current.chunks_exact(8)) {
+        sum0 += u32::from(current[0].abs_diff(prev[0]));
+        sum1 += u32::from(current[1].abs_diff(prev[1]));
+        sum2 += u32::from(current[2].abs_diff(prev[2]));
+        sum3 += u32::from(current[3].abs_diff(prev[3]));
+        sum4 += u32::from(current[4].abs_diff(prev[4]));
+        sum5 += u32::from(current[5].abs_diff(prev[5]));
+        sum6 += u32::from(current[6].abs_diff(prev[6]));
+        sum7 += u32::from(current[7].abs_diff(prev[7]));
+    }
+
+    u64::from(sum0)
+        + u64::from(sum1)
+        + u64::from(sum2)
+        + u64::from(sum3)
+        + u64::from(sum4)
+        + u64::from(sum5)
+        + u64::from(sum6)
+        + u64::from(sum7)
 }
 
 fn sum_scene_slices(
