@@ -343,6 +343,59 @@ pub fn extract_luma_patch_subpixel(
     })
 }
 
+pub fn fill_luma_remap_nearest(
+    border: BorderMode,
+    src: LumaRows<'_>,
+    source: SampleSize,
+    map: &DenseRemapMap,
+    dst: &mut [u8],
+) -> EidosResult<()> {
+    if dst.len() != map.width.saturating_mul(map.height) {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "dense remap output length must match map dimensions",
+        });
+    }
+    for y in 0..map.height {
+        let row_start = y * map.width;
+        let row_end = row_start + map.width;
+        let map_row = &map.points[row_start..row_end];
+        let dst_row = &mut dst[row_start..row_end];
+        if border == BorderMode::Clamp
+            && y < source.height
+            && map.width <= source.width
+            && dense_remap_row_is_identity(map_row, y)
+        {
+            let src_row = src.row(y)?;
+            dst_row.copy_from_slice(&src_row.data()[..map.width]);
+            continue;
+        }
+        for (x, out) in dst_row.iter_mut().enumerate() {
+            let point = map_row[x];
+            if !point.x.is_finite() || !point.y.is_finite() {
+                return Err(EidosError::InvalidFrameDescriptor {
+                    reason: "dense remap coordinates must be finite",
+                });
+            }
+            *out = sample_luma(
+                border,
+                src,
+                source.width,
+                source.height,
+                point.x.round() as i32,
+                point.y.round() as i32,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn dense_remap_row_is_identity(points: &[RemapPoint], y: usize) -> bool {
+    points
+        .iter()
+        .enumerate()
+        .all(|(x, point)| point.x == x as f32 && point.y == y as f32)
+}
+
 pub fn extract_quad_luma_patch(
     border: BorderMode,
     src: LumaRows<'_>,
@@ -1083,6 +1136,36 @@ mod tests {
         .unwrap();
         assert_eq!(remap.point(1, 0).unwrap(), RemapPoint { x: 1.75, y: 0.0 });
         assert!(remap.point(2, 0).is_err());
+    }
+
+    #[test]
+    fn dense_nearest_luma_remap_fills_borrowed_output() {
+        let rows = luma_rows(FixturePattern::HorizontalGradient);
+        let map = DenseRemapMap::new(
+            3,
+            1,
+            vec![
+                RemapPoint { x: 0.0, y: 0.0 },
+                RemapPoint { x: 2.0, y: 0.0 },
+                RemapPoint { x: 1.0, y: 0.0 },
+            ],
+        )
+        .unwrap();
+        let mut dst = [0u8; 3];
+
+        fill_luma_remap_nearest(
+            BorderMode::Clamp,
+            rows,
+            SampleSize {
+                width: 4,
+                height: 3,
+            },
+            &map,
+            &mut dst,
+        )
+        .unwrap();
+
+        assert_eq!(dst, [0, 2, 1]);
     }
 
     #[test]

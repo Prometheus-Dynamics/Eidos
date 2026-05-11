@@ -3620,17 +3620,18 @@ fn run_sampling_catalog_row(
                     })
                 })
                 .collect::<Vec<_>>();
+            let map =
+                eidos_sampling::DenseRemapMap::new(sample_size.width, sample_size.height, map)?;
+            let mut dst = vec![0u8; sample_size.width * sample_size.height];
             for _ in 0..iterations {
-                for point in &map {
-                    checksum = checksum.saturating_add(eidos_sampling::sample_luma_bilinear(
+                eidos_sampling::fill_luma_remap_nearest(
                         eidos_sampling::BorderMode::Clamp,
                         rows,
-                        sample_size.width,
-                        sample_size.height,
-                        point.x,
-                        point.y,
-                    )? as u64);
-                }
+                        sample_size,
+                        &map,
+                        &mut dst,
+                    )?;
+                checksum = checksum.saturating_add(dst[0] as u64);
             }
         }
         _ => return missing_runner("sampling", row.operation),
