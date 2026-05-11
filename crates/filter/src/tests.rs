@@ -150,6 +150,54 @@ fn bilateral_clamp_oracle(
     out
 }
 
+fn local_filter_clamp_oracle(
+    src: &[u8],
+    width: usize,
+    height: usize,
+    radius: usize,
+    mode: LocalFilterMode,
+) -> Vec<u8> {
+    let mut out = vec![0; width * height];
+    let mut window = Vec::with_capacity((radius * 2 + 1) * (radius * 2 + 1));
+    for y in 0..height {
+        for x in 0..width {
+            window.clear();
+            for yy in y as isize - radius as isize..=y as isize + radius as isize {
+                for xx in x as isize - radius as isize..=x as isize + radius as isize {
+                    window.push(sample_clamp(src, width, height, xx, yy));
+                }
+            }
+            out[y * width + x] = local_filter_oracle_value(&mut window, mode);
+        }
+    }
+    out
+}
+
+fn local_filter_oracle_value(window: &mut [u8], mode: LocalFilterMode) -> u8 {
+    match mode {
+        LocalFilterMode::Min => *window.iter().min().expect("window min"),
+        LocalFilterMode::Max => *window.iter().max().expect("window max"),
+        LocalFilterMode::Mean => {
+            let sum: u32 = window.iter().map(|&value| u32::from(value)).sum();
+            ((sum + window.len() as u32 / 2) / window.len() as u32) as u8
+        }
+        LocalFilterMode::Range => {
+            let min = *window.iter().min().expect("window min");
+            let max = *window.iter().max().expect("window max");
+            max.saturating_sub(min)
+        }
+        LocalFilterMode::Median => {
+            window.sort_unstable();
+            window[window.len() / 2]
+        }
+        LocalFilterMode::Rank { rank } => {
+            window.sort_unstable();
+            let index = ((rank as usize * window.len().saturating_sub(1)) + 50) / 100;
+            window[index]
+        }
+    }
+}
+
 fn edge_kernel_oracle(src: &[u8], width: usize, height: usize, kernel: EdgeKernel) -> Vec<u8> {
     let mut out = vec![0; width * height];
     for y in 0..height {
@@ -925,6 +973,41 @@ fn local_filters_cover_rank_min_max_mean_and_range_modes() {
             .data(),
         &[30, 90, 90]
     );
+}
+
+#[test]
+fn local_filters_match_full_frame_clamp_oracles() {
+    let source = [
+        5, 30, 80, 120, 160, 20, 45, 90, 140, 180, 15, 60, 110, 150, 210, 35, 70, 100, 170, 220,
+    ];
+    let src = luma_src(5, 4, 2, &source);
+
+    for mode in [
+        LocalFilterMode::Min,
+        LocalFilterMode::Max,
+        LocalFilterMode::Mean,
+        LocalFilterMode::Range,
+        LocalFilterMode::Median,
+        LocalFilterMode::Rank { rank: 75 },
+    ] {
+        let mut dst = luma_dst(5, 4, 3);
+        LocalFilter::new(LocalFilterConfig {
+            radius: 1,
+            mode,
+            border: BorderMode::Clamp,
+        })
+        .apply(FrameToFrameArgs {
+            src: &src,
+            dst: &mut dst,
+        })
+        .expect("local filter");
+
+        assert_eq!(
+            visible_luma_bytes(dst.as_frame(), 5, 4),
+            local_filter_clamp_oracle(&source, 5, 4, 1, mode),
+            "mode {mode:?}"
+        );
+    }
 }
 
 #[test]
