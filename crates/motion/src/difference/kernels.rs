@@ -74,7 +74,7 @@ fn difference_fast_row(
     ) {
         let prev = prev_row.data().get(..width)?;
         let current = current_row.data().get(..width)?;
-        difference_slices(config, prev.iter().copied(), current.iter().copied(), dst);
+        difference_native_slices(config, prev, current, dst);
         return Some(());
     }
     if matches!(
@@ -83,12 +83,7 @@ fn difference_fast_row(
     ) {
         let prev = prev_row.data().get(..width.saturating_mul(2))?;
         let current = current_row.data().get(..width.saturating_mul(2))?;
-        difference_slices(
-            config,
-            prev.chunks_exact(2).map(|pixel| pixel[0]),
-            current.chunks_exact(2).map(|pixel| pixel[0]),
-            dst,
-        );
+        difference_yuyv_slices(config, prev, current, dst);
         return Some(());
     }
     if let (
@@ -267,6 +262,11 @@ fn packed_luma_rgb(r: u8, g: u8, b: u8) -> u8 {
     ((LUMA_R[r as usize] + LUMA_G[g as usize] + LUMA_B[b as usize]) >> 8) as u8
 }
 
+#[inline(always)]
+fn mask_if_gt(value: u8, threshold: u8) -> u8 {
+    0u8.wrapping_sub((value > threshold) as u8)
+}
+
 const LUMA_R: [u16; 256] = weighted_luma_table(77);
 const LUMA_G: [u16; 256] = weighted_luma_table(150);
 const LUMA_B: [u16; 256] = weighted_luma_table(29);
@@ -279,43 +279,6 @@ const fn weighted_luma_table(weight: u16) -> [u16; 256] {
         index += 1;
     }
     table
-}
-
-fn difference_slices(
-    config: FrameDifferenceConfig,
-    prev: impl Iterator<Item = u8>,
-    current: impl Iterator<Item = u8>,
-    dst: &mut [u8],
-) {
-    match config.mode {
-        DifferenceMode::Absolute => {
-            for ((prev, current), dst) in prev.zip(current).zip(dst.iter_mut()) {
-                *dst = if current.abs_diff(prev) > config.threshold {
-                    255
-                } else {
-                    0
-                };
-            }
-        }
-        DifferenceMode::CurrentBrighter => {
-            for ((prev, current), dst) in prev.zip(current).zip(dst.iter_mut()) {
-                *dst = if current.saturating_sub(prev) > config.threshold {
-                    255
-                } else {
-                    0
-                };
-            }
-        }
-        DifferenceMode::CurrentDarker => {
-            for ((prev, current), dst) in prev.zip(current).zip(dst.iter_mut()) {
-                *dst = if prev.saturating_sub(current) > config.threshold {
-                    255
-                } else {
-                    0
-                };
-            }
-        }
-    }
 }
 
 pub(super) fn difference_roi_rows(
@@ -728,6 +691,62 @@ pub(super) fn validate_heatmap_r8(heatmap: &eidos_core::HeatMapFrame) -> EidosRe
     match heatmap.as_frame().descriptor().fourcc {
         FourCc::R8 | FourCc::GREY => Ok(()),
         fourcc => Err(EidosError::UnsupportedFormat { fourcc }),
+    }
+}
+
+fn difference_native_slices(
+    config: FrameDifferenceConfig,
+    prev: &[u8],
+    current: &[u8],
+    dst: &mut [u8],
+) {
+    match config.mode {
+        DifferenceMode::Absolute => {
+            for ((prev, current), dst) in prev.iter().zip(current).zip(dst.iter_mut()) {
+                *dst = mask_if_gt(current.abs_diff(*prev), config.threshold);
+            }
+        }
+        DifferenceMode::CurrentBrighter => {
+            for ((prev, current), dst) in prev.iter().zip(current).zip(dst.iter_mut()) {
+                *dst = mask_if_gt(current.saturating_sub(*prev), config.threshold);
+            }
+        }
+        DifferenceMode::CurrentDarker => {
+            for ((prev, current), dst) in prev.iter().zip(current).zip(dst.iter_mut()) {
+                *dst = mask_if_gt((*prev).saturating_sub(*current), config.threshold);
+            }
+        }
+    }
+}
+
+fn difference_yuyv_slices(
+    config: FrameDifferenceConfig,
+    prev: &[u8],
+    current: &[u8],
+    dst: &mut [u8],
+) {
+    match config.mode {
+        DifferenceMode::Absolute => {
+            let mut offset = 0usize;
+            for dst in dst.iter_mut() {
+                *dst = mask_if_gt(current[offset].abs_diff(prev[offset]), config.threshold);
+                offset += 2;
+            }
+        }
+        DifferenceMode::CurrentBrighter => {
+            let mut offset = 0usize;
+            for dst in dst.iter_mut() {
+                *dst = mask_if_gt(current[offset].saturating_sub(prev[offset]), config.threshold);
+                offset += 2;
+            }
+        }
+        DifferenceMode::CurrentDarker => {
+            let mut offset = 0usize;
+            for dst in dst.iter_mut() {
+                *dst = mask_if_gt(prev[offset].saturating_sub(current[offset]), config.threshold);
+                offset += 2;
+            }
+        }
     }
 }
 
