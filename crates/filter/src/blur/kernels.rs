@@ -564,8 +564,19 @@ fn bilateral_rows_3x3_clamp_cached_luma(
             return;
         }
         dst_data[0] = bilateral_3x3_fixed_clamp_edge(a, b, c, 0, width, fixed_weights);
+        let corner_weights = &fixed_weights[0..256];
+        let side_weights = &fixed_weights[256..512];
+        let center_weight = fixed_weights[2 * 256];
         for x in 1..width.saturating_sub(1) {
-            dst_data[x] = bilateral_3x3_fixed_interior(a, b, c, x, fixed_weights);
+            dst_data[x] = bilateral_3x3_fixed_interior(
+                a,
+                b,
+                c,
+                x,
+                corner_weights,
+                side_weights,
+                center_weight,
+            );
         }
         if width > 1 {
             let x = width - 1;
@@ -618,8 +629,19 @@ fn bilateral_rows_3x3_clamp_native(
             return;
         }
         dst_data[0] = bilateral_3x3_fixed_clamp_edge(a, b, c, 0, width, fixed_weights);
+        let corner_weights = &fixed_weights[0..256];
+        let side_weights = &fixed_weights[256..512];
+        let center_weight = fixed_weights[2 * 256];
         for x in 1..width.saturating_sub(1) {
-            dst_data[x] = bilateral_3x3_fixed_interior(a, b, c, x, fixed_weights);
+            dst_data[x] = bilateral_3x3_fixed_interior(
+                a,
+                b,
+                c,
+                x,
+                corner_weights,
+                side_weights,
+                center_weight,
+            );
         }
         if width > 1 {
             let x = width - 1;
@@ -713,11 +735,16 @@ fn bilateral_3x3_fixed_clamp_edge(
 }
 
 #[inline(always)]
-fn bilateral_3x3_fixed_interior(a: &[u8], b: &[u8], c: &[u8], x: usize, weights: &[u32]) -> u8 {
-    let corner_weights = &weights[0..256];
-    let side_weights = &weights[256..512];
+fn bilateral_3x3_fixed_interior(
+    a: &[u8],
+    b: &[u8],
+    c: &[u8],
+    x: usize,
+    corner_weights: &[u32],
+    side_weights: &[u32],
+    center_weight: u32,
+) -> u8 {
     let center = b[x];
-    let center_weight = weights[2 * 256];
     let mut weighted = u32::from(center) * center_weight;
     let mut weight_sum = center_weight;
     let sample = a[x - 1];
