@@ -1,7 +1,7 @@
 use super::*;
 use eidos_core::{
-    cv_path_declaration, CvEventKind, CvInstrumentedOp, CvMetricsLevel, CvPathKind, FourCc,
-    FrameLease,
+    CvEventKind, CvInstrumentedOp, CvMetricsLevel, CvPathKind, FourCc, FrameLease,
+    cv_path_declaration,
 };
 use eidos_sampling::BorderMode;
 use eidos_test_fixtures::{FixtureFormat, FixtureSize, FrameFixture};
@@ -585,12 +585,16 @@ fn luma_frame(width: u32, height: u32, stride_padding: usize, pixels: &[u8]) -> 
 }
 
 fn visible_luma_bytes(frame: &FrameLease, width: usize, height: usize) -> Vec<u8> {
-    let mut out = Vec::with_capacity(width * height);
+    visible_plane_bytes(frame, width, height)
+}
+
+fn visible_plane_bytes(frame: &FrameLease, row_bytes: usize, height: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(row_bytes * height);
     let plane = frame.planes().pop().expect("plane");
     let stride = plane.stride();
     for y in 0..height {
         let start = y * stride;
-        out.extend_from_slice(&plane.data()[start..start + width]);
+        out.extend_from_slice(&plane.data()[start..start + row_bytes]);
     }
     out
 }
@@ -865,6 +869,65 @@ fn remap_linear_matches_coordinate_oracle_with_constant_border() {
 }
 
 #[test]
+fn remap_nearest_preserves_packed_bgra_groups_and_constant_border() {
+    let mut src = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 2,
+    })
+    .format(FixtureFormat::Bgra)
+    .stride_padding(2)
+    .build()
+    .expect("src");
+    src.visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            let values = match y {
+                0 => [30, 20, 10, 1, 60, 50, 40, 2],
+                1 => [90, 80, 70, 3, 120, 110, 100, 4],
+                _ => unreachable!(),
+            };
+            row.data()[0..8].copy_from_slice(&values);
+        });
+    let mut dst = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 2,
+    })
+    .format(FixtureFormat::Bgra)
+    .stride_padding(1)
+    .build()
+    .expect("dst");
+    let map = [
+        PointF { x: 1.0, y: 0.0 },
+        PointF { x: 0.0, y: 1.0 },
+        PointF { x: -1.0, y: 0.0 },
+        PointF { x: 0.49, y: 0.49 },
+        PointF { x: 1.0, y: 1.0 },
+        PointF { x: 2.0, y: 2.0 },
+    ];
+
+    Remapper::new()
+        .apply(RemapArgs {
+            src: &src,
+            dst: &mut dst,
+            map: &map,
+            interpolation: Interpolation::Nearest,
+            border: BorderMode::Constant(7),
+        })
+        .expect("remap");
+
+    assert_eq!(
+        visible_plane_bytes(&dst, 12, 2),
+        vec![
+            60, 50, 40, 2, 90, 80, 70, 3, 7, 7, 7, 7, 30, 20, 10, 1, 120, 110, 100, 4, 7,
+            7, 7, 7,
+        ]
+    );
+    let plane = dst.planes().pop().expect("plane");
+    assert_eq!(plane.data()[12], 0xA5);
+    assert_eq!(plane.data()[25], 0xA5);
+}
+
+#[test]
 fn warp_affine_translates_destination_to_source_coordinates() {
     let mut src = FrameFixture::new(FixtureSize {
         width: 4,
@@ -1002,13 +1065,15 @@ fn affine_and_perspective_warp_cover_packed_color_and_reject_multiplane_writes()
     .format(FixtureFormat::Nv12)
     .build()
     .expect("nv12 dst");
-    assert!(FrameWarper::new()
-        .warp_affine(WarpAffineArgs {
-            src: &nv12,
-            dst: &mut nv12_dst,
-            dst_to_src: AffineTransform::IDENTITY,
-            interpolation: Interpolation::Nearest,
-            border: BorderMode::Clamp,
-        })
-        .is_err());
+    assert!(
+        FrameWarper::new()
+            .warp_affine(WarpAffineArgs {
+                src: &nv12,
+                dst: &mut nv12_dst,
+                dst_to_src: AffineTransform::IDENTITY,
+                interpolation: Interpolation::Nearest,
+                border: BorderMode::Clamp,
+            })
+            .is_err()
+    );
 }
