@@ -42,6 +42,10 @@ fn luma_src(width: u32, height: u32, stride_padding: usize, pixels: &[u8]) -> Fr
     frame
 }
 
+fn luma_frame(width: u32, height: u32, stride_padding: usize, pixels: &[u8]) -> LumaFrame {
+    LumaFrame::from_frame_unchecked(luma_src(width, height, stride_padding, pixels))
+}
+
 fn visible_luma_bytes(frame: &FrameLease, width: usize, height: usize) -> Vec<u8> {
     let mut out = Vec::with_capacity(width * height);
     let plane = frame.planes().pop().expect("plane");
@@ -94,6 +98,97 @@ fn gaussian_3x3_clamp_oracle(src: &[u8], width: usize, height: usize) -> Vec<u8>
         }
     }
     out
+}
+
+fn gaussian_clamp_oracle(src: &[u8], width: usize, height: usize, radius: usize) -> Vec<u8> {
+    let kernel = gaussian_kernel_oracle(radius);
+    let kernel_sum = kernel.iter().sum::<u32>();
+    let area = kernel_sum * kernel_sum;
+    let mut out = vec![0; width * height];
+    for y in 0..height {
+        for x in 0..width {
+            let mut sum = 0u32;
+            for (ky, &wy) in kernel.iter().enumerate() {
+                for (kx, &wx) in kernel.iter().enumerate() {
+                    let yy = (y as isize + ky as isize - radius as isize)
+                        .clamp(0, height as isize - 1) as usize;
+                    let xx = (x as isize + kx as isize - radius as isize)
+                        .clamp(0, width as isize - 1) as usize;
+                    sum += u32::from(src[yy * width + xx]) * wy * wx;
+                }
+            }
+            out[y * width + x] = ((sum + area / 2) / area).min(255) as u8;
+        }
+    }
+    out
+}
+
+fn gaussian_kernel_oracle(radius: usize) -> Vec<u32> {
+    if radius == 0 {
+        return vec![1];
+    }
+    let order = radius * 2;
+    let mut weights = Vec::with_capacity(order + 1);
+    let mut value = 1u32;
+    weights.push(value);
+    for k in 1..=order {
+        value = value * (order - k + 1) as u32 / k as u32;
+        weights.push(value.max(1));
+    }
+    weights
+}
+
+fn dog_clamp_oracle(
+    src: &[u8],
+    width: usize,
+    height: usize,
+    small_radius: usize,
+    large_radius: usize,
+) -> Vec<u8> {
+    let small = gaussian_clamp_oracle(src, width, height, small_radius);
+    let large = gaussian_clamp_oracle(src, width, height, large_radius);
+    small
+        .iter()
+        .zip(large)
+        .map(|(&small, large)| small.abs_diff(large))
+        .collect()
+}
+
+fn unsharp_oracle(
+    src: &[u8],
+    width: usize,
+    height: usize,
+    radius: usize,
+    amount: f32,
+) -> Vec<u8> {
+    let blurred = gaussian_clamp_oracle(src, width, height, radius);
+    src.iter()
+        .zip(blurred)
+        .map(|(&original, blurred)| {
+            (f32::from(original) + (f32::from(original) - f32::from(blurred)) * amount)
+                .round()
+                .clamp(0.0, 255.0) as u8
+        })
+        .collect()
+}
+
+fn high_boost_oracle(
+    src: &[u8],
+    width: usize,
+    height: usize,
+    radius: usize,
+    boost: f32,
+) -> Vec<u8> {
+    let blurred = gaussian_clamp_oracle(src, width, height, radius);
+    let blur_weight = boost - 1.0;
+    src.iter()
+        .zip(blurred)
+        .map(|(&original, blurred)| {
+            (f32::from(original) * boost - f32::from(blurred) * blur_weight)
+                .round()
+                .clamp(0.0, 255.0) as u8
+        })
+        .collect()
 }
 
 fn median_blur_oracle(src: &[u8], width: usize, height: usize, radius: usize) -> Vec<u8> {
@@ -1493,6 +1588,34 @@ fn dog_radius_1_2_preserves_repeated_row_binomial_result() {
 }
 
 #[test]
+fn dog_radius_modes_match_full_frame_gaussian_oracles() {
+    let source = [
+        3, 17, 29, 43, 61, 71, 83, 97, 109, 127, 139, 149, 163, 181, 193, 211, 223, 227, 239, 251,
+    ];
+    let src = luma_src(5, 4, 2, &source);
+
+    for (small_radius, large_radius) in [(0, 1), (1, 2)] {
+        let mut dst = luma_dst(5, 4, 3);
+        DifferenceOfGaussians::new(DifferenceOfGaussiansConfig {
+            small_radius,
+            large_radius,
+            border: BorderMode::Clamp,
+        })
+        .apply(FrameToFrameArgs {
+            src: &src,
+            dst: &mut dst,
+        })
+        .expect("dog");
+
+        assert_eq!(
+            visible_luma_bytes(dst.as_frame(), 5, 4),
+            dog_clamp_oracle(&source, 5, 4, small_radius as usize, large_radius as usize),
+            "DoG radius {small_radius}/{large_radius}"
+        );
+    }
+}
+
+#[test]
 fn scharr_edge_config_writes_edges() {
     let src = FrameFixture::new(FixtureSize {
         width: 4,
@@ -1883,6 +2006,29 @@ fn unsharp_mask_boosts_local_contrast_in_place() {
 }
 
 #[test]
+fn unsharp_mask_matches_full_frame_gaussian_blend_oracle() {
+    let source = [
+        20, 24, 35, 40, 50, 22, 120, 60, 42, 55, 25, 64, 200, 70, 58, 30, 45, 66, 80, 95,
+    ];
+    let mut frame = luma_frame(5, 4, 2, &source);
+
+    UnsharpMask::new(UnsharpMaskConfig {
+        radius: 1,
+        amount: 0.75,
+        border: BorderMode::Clamp,
+    })
+    .apply(LumaInPlaceArgs { frame: &mut frame })
+    .expect("unsharp");
+
+    assert_eq!(
+        visible_luma_bytes(frame.as_frame(), 5, 4),
+        unsharp_oracle(&source, 5, 4, 1, 0.75)
+    );
+    let plane = frame.as_frame().planes().pop().expect("unsharp plane");
+    assert_eq!(&plane.data()[5..7], &[0xA5, 0xA5]);
+}
+
+#[test]
 fn high_boost_sharpen_boosts_local_contrast_in_place() {
     let mut frame = LumaFrame::from_frame_unchecked(
         FrameFixture::new(FixtureSize {
@@ -1916,4 +2062,27 @@ fn high_boost_sharpen_boosts_local_contrast_in_place() {
     assert!(sharpen.scratch_capacity_bytes() >= 256 * 256);
     let plane = frame.as_frame().planes().pop().expect("high boost plane");
     assert_eq!(&plane.data()[4..5], &[137]);
+}
+
+#[test]
+fn high_boost_sharpen_matches_full_frame_gaussian_blend_oracle() {
+    let source = [
+        20, 24, 35, 40, 50, 22, 120, 60, 42, 55, 25, 64, 200, 70, 58, 30, 45, 66, 80, 95,
+    ];
+    let mut frame = luma_frame(5, 4, 2, &source);
+
+    HighBoostSharpen::new(HighBoostConfig {
+        radius: 1,
+        boost: 1.6,
+        border: BorderMode::Clamp,
+    })
+    .apply(LumaInPlaceArgs { frame: &mut frame })
+    .expect("high boost");
+
+    assert_eq!(
+        visible_luma_bytes(frame.as_frame(), 5, 4),
+        high_boost_oracle(&source, 5, 4, 1, 1.6)
+    );
+    let plane = frame.as_frame().planes().pop().expect("high boost plane");
+    assert_eq!(&plane.data()[5..7], &[0xA5, 0xA5]);
 }
