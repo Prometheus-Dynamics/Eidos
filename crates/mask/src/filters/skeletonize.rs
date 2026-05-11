@@ -1,7 +1,5 @@
 use super::kernels::*;
 use super::*;
-use crate::ops::morphology_erode_rect3x3_single_with_any;
-
 impl Skeletonize {
     pub fn new() -> Self {
         Self::with_config(SkeletonizeConfig::default())
@@ -46,6 +44,8 @@ impl Skeletonize {
     }
 
     fn apply_iterative_morphology(&mut self, args: MorphologyArgs<'_>) -> EidosResult<()> {
+        const BOUNDED_EROSION_START: usize = 32;
+
         validate_mask_dst(args.src)?;
         validate_mask_dst(args.dst)?;
         validate_same_dimensions(args.src.as_frame(), args.dst.as_frame())?;
@@ -60,16 +60,32 @@ impl Skeletonize {
             stride_alignment: None,
             plane_alignment: None,
         })?);
-        let mut current_has_foreground = self
-            .eroded
-            .as_ref()
-            .is_some_and(|mask| mask_has_any(mask).unwrap_or(false));
-        while current_has_foreground {
+        zero_mask(self.next.as_mut().expect("next"))?;
+        let mut current_bounds = mask_foreground_bounds(self.eroded.as_ref().expect("eroded"))?;
+        let mut next_dirty_bounds = None;
+        let mut iteration = 0usize;
+        while let Some(mut bounds) = current_bounds {
             let eroded = self.eroded.as_ref().expect("eroded");
             let next = self.next.as_mut().expect("next");
-            current_has_foreground = morphology_erode_rect3x3_single_with_any(eroded, next)?;
-            skeleton_accumulate_eroded_minus_dilated(args.dst, eroded, next)?;
+            if iteration == BOUNDED_EROSION_START {
+                current_bounds = mask_foreground_bounds(eroded)?;
+                let Some(refreshed_bounds) = current_bounds else {
+                    break;
+                };
+                bounds = refreshed_bounds;
+            }
+            if iteration < BOUNDED_EROSION_START {
+                current_bounds =
+                    skeleton_erode_rect3x3_full_has_any(eroded, next)?.then_some(bounds);
+                skeleton_accumulate_eroded_minus_dilated_full(args.dst, eroded, next)?;
+            } else {
+                current_bounds =
+                    skeleton_erode_rect3x3_bounded(eroded, next, bounds, next_dirty_bounds)?;
+                skeleton_accumulate_eroded_minus_dilated_bounded(args.dst, eroded, next, bounds)?;
+            }
             std::mem::swap(&mut self.eroded, &mut self.next);
+            next_dirty_bounds = Some(bounds);
+            iteration += 1;
         }
         Ok(())
     }

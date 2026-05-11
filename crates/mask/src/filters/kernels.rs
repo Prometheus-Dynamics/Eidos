@@ -1927,21 +1927,231 @@ pub(super) fn zero_mask(mask: &mut MaskFrame) -> EidosResult<()> {
     Ok(())
 }
 
-pub(super) fn mask_has_any(mask: &MaskFrame) -> EidosResult<bool> {
+#[derive(Clone, Copy, Debug)]
+pub(super) struct MaskBounds {
+    min_x: usize,
+    min_y: usize,
+    max_x: usize,
+    max_y: usize,
+}
+
+impl MaskBounds {
+    fn empty() -> Self {
+        Self {
+            min_x: usize::MAX,
+            min_y: usize::MAX,
+            max_x: 0,
+            max_y: 0,
+        }
+    }
+
+    fn include(&mut self, x: usize, y: usize) {
+        self.min_x = self.min_x.min(x);
+        self.min_y = self.min_y.min(y);
+        self.max_x = self.max_x.max(x);
+        self.max_y = self.max_y.max(y);
+    }
+
+    fn into_option(self) -> Option<Self> {
+        (self.min_x != usize::MAX).then_some(self)
+    }
+}
+
+pub(super) fn mask_foreground_bounds(mask: &MaskFrame) -> EidosResult<Option<MaskBounds>> {
     let width = mask.as_frame().plane_shape(0)?.width;
     let rows = mask.as_frame().visible_rows(0)?;
+    let mut bounds = MaskBounds::empty();
     for y in 0..rows.len() {
         let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
             reason: "mask row is outside data",
         })?;
-        if row.data()[..width].iter().any(|value| *value != 0) {
-            return Ok(true);
+        for (x, value) in row.data()[..width].iter().enumerate() {
+            if *value != 0 {
+                bounds.include(x, y);
+            }
         }
     }
-    Ok(false)
+    Ok(bounds.into_option())
 }
 
-pub(super) fn skeleton_accumulate_eroded_minus_dilated(
+pub(super) fn skeleton_erode_rect3x3_full_has_any(
+    src: &MaskFrame,
+    dst: &mut MaskFrame,
+) -> EidosResult<bool> {
+    validate_same_dimensions(src.as_frame(), dst.as_frame())?;
+    let src_rows = src.as_frame().visible_rows(0)?;
+    let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
+    if src_rows.len() != dst_rows.len() || src_rows.row_bytes() != dst_rows.row_bytes() {
+        return Err(EidosError::IncompatibleFrames {
+            reason: "skeleton erosion source and destination shapes differ",
+        });
+    }
+
+    let height = src_rows.len();
+    let width = src_rows.row_bytes();
+    if width < 3 || height < 3 {
+        dst_rows.for_each_row_mut(|_, mut row| row.data()[..width].fill(0));
+        return Ok(false);
+    }
+
+    let mut result = Ok(());
+    let mut any = false;
+    dst_rows.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let dst = dst_row.data();
+        if y == 0 || y + 1 == height {
+            dst[..width].fill(0);
+            return;
+        }
+
+        let Some(prev) = src_rows.row(y - 1) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "skeleton erosion source row is outside mask data",
+            });
+            return;
+        };
+        let Some(curr) = src_rows.row(y) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "skeleton erosion source row is outside mask data",
+            });
+            return;
+        };
+        let Some(next) = src_rows.row(y + 1) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "skeleton erosion source row is outside mask data",
+            });
+            return;
+        };
+        let prev = prev.data();
+        let curr = curr.data();
+        let next = next.data();
+        dst[0] = 0;
+        dst[width - 1] = 0;
+        for x in 1..width - 1 {
+            let eroded = prev[x - 1] != 0
+                && prev[x] != 0
+                && prev[x + 1] != 0
+                && curr[x - 1] != 0
+                && curr[x] != 0
+                && curr[x + 1] != 0
+                && next[x - 1] != 0
+                && next[x] != 0
+                && next[x + 1] != 0;
+            if eroded {
+                dst[x] = 255;
+                any = true;
+            } else {
+                dst[x] = 0;
+            }
+        }
+    });
+    result.map(|()| any)
+}
+
+pub(super) fn skeleton_erode_rect3x3_bounded(
+    src: &MaskFrame,
+    dst: &mut MaskFrame,
+    bounds: MaskBounds,
+    clear_bounds: Option<MaskBounds>,
+) -> EidosResult<Option<MaskBounds>> {
+    validate_same_dimensions(src.as_frame(), dst.as_frame())?;
+    if let Some(clear_bounds) = clear_bounds {
+        clear_mask_bounds(dst, clear_bounds)?;
+    }
+
+    let src_rows = src.as_frame().visible_rows(0)?;
+    let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
+    if src_rows.len() != dst_rows.len() || src_rows.row_bytes() != dst_rows.row_bytes() {
+        return Err(EidosError::IncompatibleFrames {
+            reason: "skeleton erosion source and destination shapes differ",
+        });
+    }
+    let height = src_rows.len();
+    let width = src_rows.row_bytes();
+    if width < 3 || height < 3 {
+        return Ok(None);
+    }
+
+    let min_x = bounds.min_x.saturating_add(1).max(1);
+    let min_y = bounds.min_y.saturating_add(1).max(1);
+    let max_x = bounds.max_x.saturating_sub(1).min(width - 2);
+    let max_y = bounds.max_y.saturating_sub(1).min(height - 2);
+    if min_x > max_x || min_y > max_y {
+        return Ok(None);
+    }
+
+    let mut next_bounds = MaskBounds::empty();
+    let mut result = Ok(());
+    dst_rows.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() || y < min_y || y > max_y {
+            return;
+        }
+        let Some(prev) = src_rows.row(y - 1) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "skeleton erosion source row is outside mask data",
+            });
+            return;
+        };
+        let Some(curr) = src_rows.row(y) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "skeleton erosion source row is outside mask data",
+            });
+            return;
+        };
+        let Some(next) = src_rows.row(y + 1) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "skeleton erosion source row is outside mask data",
+            });
+            return;
+        };
+        let prev = prev.data();
+        let curr = curr.data();
+        let next = next.data();
+        let dst = dst_row.data();
+        for x in min_x..=max_x {
+            let eroded = prev[x - 1] != 0
+                && prev[x] != 0
+                && prev[x + 1] != 0
+                && curr[x - 1] != 0
+                && curr[x] != 0
+                && curr[x + 1] != 0
+                && next[x - 1] != 0
+                && next[x] != 0
+                && next[x + 1] != 0;
+            if eroded {
+                dst[x] = 255;
+                next_bounds.include(x, y);
+            }
+        }
+    });
+    result.map(|()| next_bounds.into_option())
+}
+
+fn clear_mask_bounds(mask: &mut MaskFrame, bounds: MaskBounds) -> EidosResult<()> {
+    let width = mask.as_frame().plane_shape(0)?.width;
+    let mut rows = mask.as_frame_mut().visible_rows_mut(0)?;
+    let height = rows.len();
+    if width == 0 || height == 0 {
+        return Ok(());
+    }
+    let min_x = bounds.min_x.min(width - 1);
+    let max_x = bounds.max_x.min(width - 1);
+    let min_y = bounds.min_y.min(height - 1);
+    let max_y = bounds.max_y.min(height - 1);
+    if min_x > max_x || min_y > max_y {
+        return Ok(());
+    }
+    rows.for_each_row_mut(|y, mut row| {
+        if y >= min_y && y <= max_y {
+            row.data()[min_x..=max_x].fill(0);
+        }
+    });
+    Ok(())
+}
+
+pub(super) fn skeleton_accumulate_eroded_minus_dilated_full(
     dst: &mut MaskFrame,
     eroded: &MaskFrame,
     dilate_src: &MaskFrame,
@@ -2070,6 +2280,131 @@ fn skeleton_accumulate_eroded_minus_dilated_generic(
             };
             if eroded_row.data()[x] != 0 && !opened {
                 dst_row.data()[x] = 255;
+            }
+        }
+    });
+    result
+}
+
+pub(super) fn skeleton_accumulate_eroded_minus_dilated_bounded(
+    dst: &mut MaskFrame,
+    eroded: &MaskFrame,
+    dilate_src: &MaskFrame,
+    bounds: MaskBounds,
+) -> EidosResult<()> {
+    let width = dst.as_frame().plane_shape(0)?.width;
+    let eroded_rows = eroded.as_frame().visible_rows(0)?;
+    let dilate_rows = dilate_src.as_frame().visible_rows(0)?;
+    let height = eroded_rows.len();
+    let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
+    if eroded_rows.row_bytes() != width || dilate_rows.row_bytes() != width || height == 0 {
+        return Err(EidosError::IncompatibleFrames {
+            reason: "skeleton accumulation source and destination shapes differ",
+        });
+    }
+
+    let min_x = bounds.min_x.min(width.saturating_sub(1));
+    let max_x = bounds.max_x.min(width.saturating_sub(1));
+    let min_y = bounds.min_y.min(height.saturating_sub(1));
+    let max_y = bounds.max_y.min(height.saturating_sub(1));
+    if min_x > max_x || min_y > max_y {
+        return Ok(());
+    }
+
+    let mut result = Ok(());
+    dst_rows.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() || y < min_y || y > max_y {
+            return;
+        }
+        let Some(eroded_row) = eroded_rows.row(y) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "skeleton eroded row is outside mask data",
+            });
+            return;
+        };
+        let dst = dst_row.data();
+        let eroded = eroded_row.data();
+        if y == 0 || y + 1 == height {
+            for x in min_x..=max_x {
+                let opened = match skeleton_dilate3x3_value(dilate_rows, width, height, x, y) {
+                    Ok(value) => value,
+                    Err(err) => {
+                        result = Err(err);
+                        return;
+                    }
+                };
+                if eroded[x] != 0 && !opened {
+                    dst[x] = 255;
+                }
+            }
+            return;
+        }
+
+        let Some(prev) = dilate_rows.row(y - 1) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "skeleton dilation row is outside mask data",
+            });
+            return;
+        };
+        let Some(curr) = dilate_rows.row(y) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "skeleton dilation row is outside mask data",
+            });
+            return;
+        };
+        let Some(next) = dilate_rows.row(y + 1) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "skeleton dilation row is outside mask data",
+            });
+            return;
+        };
+        let prev = prev.data();
+        let curr = curr.data();
+        let next = next.data();
+
+        if min_x == 0 {
+            let opened = match skeleton_dilate3x3_value(dilate_rows, width, height, 0, y) {
+                Ok(value) => value,
+                Err(err) => {
+                    result = Err(err);
+                    return;
+                }
+            };
+            if eroded[0] != 0 && !opened {
+                dst[0] = 255;
+            }
+        }
+
+        let interior_start = min_x.max(1);
+        let interior_end = max_x.min(width.saturating_sub(2));
+        if interior_start <= interior_end {
+            for x in interior_start..=interior_end {
+                let opened = prev[x - 1] != 0
+                    || prev[x] != 0
+                    || prev[x + 1] != 0
+                    || curr[x - 1] != 0
+                    || curr[x] != 0
+                    || curr[x + 1] != 0
+                    || next[x - 1] != 0
+                    || next[x] != 0
+                    || next[x + 1] != 0;
+                if eroded[x] != 0 && !opened {
+                    dst[x] = 255;
+                }
+            }
+        }
+
+        if max_x + 1 == width && width > 1 {
+            let x = width - 1;
+            let opened = match skeleton_dilate3x3_value(dilate_rows, width, height, x, y) {
+                Ok(value) => value,
+                Err(err) => {
+                    result = Err(err);
+                    return;
+                }
+            };
+            if eroded[x] != 0 && !opened {
+                dst[x] = 255;
             }
         }
     });
