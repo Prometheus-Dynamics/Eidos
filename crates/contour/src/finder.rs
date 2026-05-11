@@ -321,18 +321,26 @@ impl ContourFinder {
         for y in 0..height {
             let row = mask_rows[y];
             let row_base = y * width;
-            for x in 0..width {
-                let index = row_base + x;
-                if self.boundary_marks[index] != 0
-                    || row[x] == 0
-                    || !self.is_suzuki_abe_external_start(row_base, row, x)
-                {
-                    continue;
+            let mut x = 0usize;
+            while x < width {
+                while x < width && row[x] == 0 {
+                    x += 1;
                 }
-                let contour = self.trace_moore_external_border(mask_rows, width, height, x, y);
-                if !contour.points.is_empty() {
-                    self.contours.items.push(contour);
-                    self.hierarchy.push(ContourHierarchyEntry::default());
+                if x >= width {
+                    break;
+                }
+                let index = row_base + x;
+                if self.boundary_marks[index] == 0
+                    && self.is_suzuki_abe_external_start(row_base, row, x)
+                {
+                    let contour = self.trace_moore_external_border(mask_rows, width, height, x, y);
+                    if !contour.points.is_empty() {
+                        self.contours.items.push(contour);
+                        self.hierarchy.push(ContourHierarchyEntry::default());
+                    }
+                }
+                while x < width && row[x] != 0 {
+                    x += 1;
                 }
             }
         }
