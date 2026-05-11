@@ -1369,15 +1369,25 @@ fn adaptive_gaussian_radius3_strided_threshold_rows<const STRIDE: usize>(
                     return;
                 }
             };
-            for x in 0..width {
-                let sx = x * STRIDE;
-                column_sums[x] = u32::from(rows[0][sx]) * K0
-                    + u32::from(rows[1][sx]) * K1
-                    + u32::from(rows[2][sx]) * K2
-                    + u32::from(rows[3][sx]) * K3
-                    + u32::from(rows[4][sx]) * K2
-                    + u32::from(rows[5][sx]) * K1
-                    + u32::from(rows[6][sx]) * K0;
+            if STRIDE == 1 && radius3_rows_equal(rows, width) {
+                for (sum, value) in column_sums
+                    .iter_mut()
+                    .zip(rows[3].iter().copied())
+                    .take(width)
+                {
+                    *sum = u32::from(value) * FULL_WEIGHT;
+                }
+            } else {
+                for x in 0..width {
+                    let sx = x * STRIDE;
+                    column_sums[x] = u32::from(rows[0][sx]) * K0
+                        + u32::from(rows[1][sx]) * K1
+                        + u32::from(rows[2][sx]) * K2
+                        + u32::from(rows[3][sx]) * K3
+                        + u32::from(rows[4][sx]) * K2
+                        + u32::from(rows[5][sx]) * K1
+                        + u32::from(rows[6][sx]) * K0;
+                }
             }
             FULL_WEIGHT
         } else {
@@ -1779,6 +1789,17 @@ fn radius3_horizontal_edge_window(column_sums: &[u32], width: usize, x: usize) -
         sum += column_sums[xx] * weight;
     }
     (sum, weight_sum)
+}
+
+#[inline]
+fn radius3_rows_equal(rows: [&[u8]; 7], width: usize) -> bool {
+    let base = &rows[3][..width];
+    &rows[0][..width] == base
+        && &rows[1][..width] == base
+        && &rows[2][..width] == base
+        && &rows[4][..width] == base
+        && &rows[5][..width] == base
+        && &rows[6][..width] == base
 }
 
 #[inline]
