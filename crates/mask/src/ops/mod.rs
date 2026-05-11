@@ -20,4 +20,6 @@ mod kernels;
 mod morphology;
 mod reconstruction;
 
+pub(crate) use kernels::morphology_single;
+
 pub use basic::InvertMask;

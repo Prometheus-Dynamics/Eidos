@@ -691,7 +691,7 @@ fn combine_value(op: MaskCombineOp, lhs: u8, rhs: u8) -> u8 {
     if on { 255 } else { 0 }
 }
 
-pub(super) fn morphology_single(
+pub(crate) fn morphology_single(
     src: &MaskFrame,
     dst: &mut MaskFrame,
     radius: usize,

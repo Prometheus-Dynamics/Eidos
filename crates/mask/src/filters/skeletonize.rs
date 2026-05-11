@@ -1,5 +1,6 @@
 use super::kernels::*;
 use super::*;
+use crate::ops::morphology_single;
 
 impl Skeletonize {
     pub fn new() -> Self {
@@ -72,23 +73,9 @@ impl Skeletonize {
             let eroded = self.eroded.as_ref().expect("eroded");
             let opened = self.opened.as_mut().expect("opened");
             let next = self.next.as_mut().expect("next");
-            Morphology::new(MorphologyConfig {
-                op: MorphologyOp::Open,
-                radius: 1,
-            })
-            .apply(MorphologyArgs {
-                src: eroded,
-                dst: opened,
-            })?;
+            morphology_single(eroded, next, 1, false)?;
+            morphology_single(next, opened, 1, true)?;
             skeleton_accumulate(args.dst, eroded, opened)?;
-            Morphology::new(MorphologyConfig {
-                op: MorphologyOp::Erode,
-                radius: 1,
-            })
-            .apply(MorphologyArgs {
-                src: eroded,
-                dst: next,
-            })?;
             std::mem::swap(&mut self.eroded, &mut self.next);
         }
         Ok(())
