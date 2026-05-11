@@ -925,6 +925,13 @@ fn gradient_rows_clamp(
 ) -> EidosResult<()> {
     let width = src.width();
     let height = src.len();
+    match src.kind() {
+        LumaSourceKind::Native | LumaSourceKind::Nv12 => {
+            return gradient_rows_clamp_strided(src, dst, plan, 1);
+        }
+        LumaSourceKind::Yuyv => return gradient_rows_clamp_strided(src, dst, plan, 2),
+        LumaSourceKind::PackedColor(_) => {}
+    }
     let mut result = Ok(());
     dst.for_each_row_mut(|y, mut dst_row| {
         if result.is_err() {
@@ -961,6 +968,96 @@ fn gradient_rows_clamp(
                     let right = x.saturating_add(1).min(width.saturating_sub(1));
                     let (gx, gy) = scharr_components_clamp(rows, left, x, right);
                     *dst = gradient_magnitude(gx, gy, SCHARR_PLAN.divisor);
+                }
+            }
+            GradientClampKind::Generic => {
+                for (x, dst) in dst_data.iter_mut().enumerate() {
+                    let (gx, gy) = gradient_components_clamp(rows, x, width, plan);
+                    *dst = gradient_magnitude(gx, gy, plan.divisor);
+                }
+            }
+        }
+    });
+    result
+}
+
+fn gradient_rows_clamp_strided(
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    plan: GradientKernelPlan,
+    stride: usize,
+) -> EidosResult<()> {
+    let width = src.width();
+    let height = src.len();
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let rows = match clamp_triplet(src, y, height) {
+            Ok(rows) => rows,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        let a = rows[0].data();
+        let b = rows[1].data();
+        let c = rows[2].data();
+        if !rows_have_strided_width([a, b, c], width, stride) {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "gradient source row is shorter than visible width",
+            });
+            return;
+        }
+        let dst_data = &mut dst_row.data()[..width];
+        if width == 0 {
+            return;
+        }
+        match gradient_clamp_kind(plan) {
+            GradientClampKind::Sobel => {
+                dst_data[0] = sobel_strided(a, b, c, 0, 0, width.min(2) - 1, stride);
+                for (x, out) in dst_data
+                    .iter_mut()
+                    .enumerate()
+                    .take(width.saturating_sub(1))
+                    .skip(1)
+                {
+                    *out = sobel_strided(a, b, c, x - 1, x, x + 1, stride);
+                }
+                if width > 1 {
+                    let x = width - 1;
+                    dst_data[x] = sobel_strided(a, b, c, x - 1, x, x, stride);
+                }
+            }
+            GradientClampKind::Prewitt => {
+                dst_data[0] = prewitt_strided(a, b, c, 0, 0, width.min(2) - 1, stride);
+                for (x, out) in dst_data
+                    .iter_mut()
+                    .enumerate()
+                    .take(width.saturating_sub(1))
+                    .skip(1)
+                {
+                    *out = prewitt_strided(a, b, c, x - 1, x, x + 1, stride);
+                }
+                if width > 1 {
+                    let x = width - 1;
+                    dst_data[x] = prewitt_strided(a, b, c, x - 1, x, x, stride);
+                }
+            }
+            GradientClampKind::Scharr => {
+                dst_data[0] = scharr_strided(a, b, c, 0, 0, width.min(2) - 1, stride);
+                for (x, out) in dst_data
+                    .iter_mut()
+                    .enumerate()
+                    .take(width.saturating_sub(1))
+                    .skip(1)
+                {
+                    *out = scharr_strided(a, b, c, x - 1, x, x + 1, stride);
+                }
+                if width > 1 {
+                    let x = width - 1;
+                    dst_data[x] = scharr_strided(a, b, c, x - 1, x, x, stride);
                 }
             }
             GradientClampKind::Generic => {
@@ -1082,6 +1179,13 @@ fn laplacian_rows_clamp(
 ) -> EidosResult<()> {
     let width = src.width();
     let height = src.len();
+    match src.kind() {
+        LumaSourceKind::Native | LumaSourceKind::Nv12 => {
+            return laplacian_rows_clamp_strided(src, dst, 1);
+        }
+        LumaSourceKind::Yuyv => return laplacian_rows_clamp_strided(src, dst, 2),
+        LumaSourceKind::PackedColor(_) => {}
+    }
     let mut result = Ok(());
     dst.for_each_row_mut(|y, mut dst_row| {
         if result.is_err() {
@@ -1106,6 +1210,55 @@ fn laplacian_rows_clamp(
             *dst = (4 * center - up - down - left - right)
                 .unsigned_abs()
                 .min(255) as u8;
+        }
+    });
+    result
+}
+
+fn laplacian_rows_clamp_strided(
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    stride: usize,
+) -> EidosResult<()> {
+    let width = src.width();
+    let height = src.len();
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let rows = match clamp_triplet(src, y, height) {
+            Ok(rows) => rows,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        let a = rows[0].data();
+        let b = rows[1].data();
+        let c = rows[2].data();
+        if !rows_have_strided_width([a, b, c], width, stride) {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "Laplacian source row is shorter than visible width",
+            });
+            return;
+        }
+        let dst_data = &mut dst_row.data()[..width];
+        if width == 0 {
+            return;
+        }
+        dst_data[0] = laplacian_strided(a, b, c, 0, 0, width.min(2) - 1, stride);
+        for (x, out) in dst_data
+            .iter_mut()
+            .enumerate()
+            .take(width.saturating_sub(1))
+            .skip(1)
+        {
+            *out = laplacian_strided(a, b, c, x - 1, x, x + 1, stride);
+        }
+        if width > 1 {
+            let x = width - 1;
+            dst_data[x] = laplacian_strided(a, b, c, x - 1, x, x, stride);
         }
     });
     result
@@ -1336,6 +1489,105 @@ fn fast_luma(row: LumaRow<'_>, x: usize) -> u8 {
 
 fn rgb_luma(r: u8, g: u8, b: u8) -> u8 {
     ((77u16 * r as u16 + 150u16 * g as u16 + 29u16 * b as u16) >> 8) as u8
+}
+
+fn rows_have_strided_width(rows: [&[u8]; 3], width: usize, stride: usize) -> bool {
+    let required = width.saturating_sub(1).saturating_mul(stride) + usize::from(width > 0);
+    rows.into_iter().all(|row| row.len() >= required)
+}
+
+#[inline(always)]
+fn sample_strided(row: &[u8], x: usize, stride: usize) -> i16 {
+    i16::from(row[x * stride])
+}
+
+#[inline(always)]
+fn sobel_strided(
+    a: &[u8],
+    b: &[u8],
+    c: &[u8],
+    left: usize,
+    center: usize,
+    right: usize,
+    stride: usize,
+) -> u8 {
+    let tl = sample_strided(a, left, stride);
+    let tc = sample_strided(a, center, stride);
+    let tr = sample_strided(a, right, stride);
+    let ml = sample_strided(b, left, stride);
+    let mr = sample_strided(b, right, stride);
+    let bl = sample_strided(c, left, stride);
+    let bc = sample_strided(c, center, stride);
+    let br = sample_strided(c, right, stride);
+    let gx = (tr + 2 * mr + br) - (tl + 2 * ml + bl);
+    let gy = (bl + 2 * bc + br) - (tl + 2 * tc + tr);
+    gradient_magnitude(gx, gy, SOBEL_PLAN.divisor)
+}
+
+#[inline(always)]
+fn prewitt_strided(
+    a: &[u8],
+    b: &[u8],
+    c: &[u8],
+    left: usize,
+    center: usize,
+    right: usize,
+    stride: usize,
+) -> u8 {
+    let tl = sample_strided(a, left, stride);
+    let tc = sample_strided(a, center, stride);
+    let tr = sample_strided(a, right, stride);
+    let ml = sample_strided(b, left, stride);
+    let mr = sample_strided(b, right, stride);
+    let bl = sample_strided(c, left, stride);
+    let bc = sample_strided(c, center, stride);
+    let br = sample_strided(c, right, stride);
+    let gx = (tr + mr + br) - (tl + ml + bl);
+    let gy = (bl + bc + br) - (tl + tc + tr);
+    gradient_magnitude(gx, gy, PREWITT_PLAN.divisor)
+}
+
+#[inline(always)]
+fn scharr_strided(
+    a: &[u8],
+    b: &[u8],
+    c: &[u8],
+    left: usize,
+    center: usize,
+    right: usize,
+    stride: usize,
+) -> u8 {
+    let tl = sample_strided(a, left, stride);
+    let tc = sample_strided(a, center, stride);
+    let tr = sample_strided(a, right, stride);
+    let ml = sample_strided(b, left, stride);
+    let mr = sample_strided(b, right, stride);
+    let bl = sample_strided(c, left, stride);
+    let bc = sample_strided(c, center, stride);
+    let br = sample_strided(c, right, stride);
+    let gx = (3 * tr + 10 * mr + 3 * br) - (3 * tl + 10 * ml + 3 * bl);
+    let gy = (3 * bl + 10 * bc + 3 * br) - (3 * tl + 10 * tc + 3 * tr);
+    gradient_magnitude(gx, gy, SCHARR_PLAN.divisor)
+}
+
+#[inline(always)]
+fn laplacian_strided(
+    a: &[u8],
+    b: &[u8],
+    c: &[u8],
+    left: usize,
+    center: usize,
+    right: usize,
+    stride: usize,
+) -> u8 {
+    let center_value = sample_strided(b, center, stride);
+    let up = sample_strided(a, center, stride);
+    let down = sample_strided(c, center, stride);
+    let left = sample_strided(b, left, stride);
+    let right = sample_strided(b, right, stride);
+    (4 * center_value - up - down - left - right)
+        .unsigned_abs()
+        .min(255) as u8
 }
 
 fn gradient_magnitude(gx: i16, gy: i16, divisor: u16) -> u8 {
