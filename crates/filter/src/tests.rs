@@ -1,7 +1,7 @@
 use super::*;
 use eidos_core::{
-    CvEventKind, CvInstrumentedOp, CvMetricsLevel, CvPathKind, CvPathPolicy, EidosError, FourCc,
-    cv_path_declaration,
+    cv_path_declaration, CvEventKind, CvInstrumentedOp, CvMetricsLevel, CvPathKind, CvPathPolicy,
+    EidosError, FourCc,
 };
 use eidos_test_fixtures::{FixtureFormat, FixturePattern, FixtureSize, FrameFixture};
 
@@ -134,12 +134,10 @@ fn box_blur_metrics_report_native_path_destination_writes_and_scratch() {
     assert_eq!(metrics.counters.output_pixels_written, 25);
     assert!(metrics.counters.scratch_high_water_bytes >= 40);
     assert_eq!(metrics.events[0].kind, CvEventKind::SelectedNativePath);
-    assert!(
-        metrics
-            .events
-            .iter()
-            .any(|event| event.kind == CvEventKind::ReusedScratch)
-    );
+    assert!(metrics
+        .events
+        .iter()
+        .any(|event| event.kind == CvEventKind::ReusedScratch));
 }
 
 #[test]
@@ -921,6 +919,58 @@ fn dog_log_and_non_max_suppression_write_edge_primitives() {
             .data(),
         &[0, 0, 50, 0, 0]
     );
+}
+
+#[test]
+fn dog_radius_1_2_preserves_repeated_row_binomial_result() {
+    let source_row = [0u8, 16, 64, 128, 255];
+    let mut src = FrameFixture::new(FixtureSize {
+        width: source_row.len() as u32,
+        height: 5,
+    })
+    .build()
+    .expect("src");
+    src.visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|_, mut row| row.data().copy_from_slice(&source_row));
+    let mut dst = luma_dst(source_row.len() as u32, 5, 0);
+
+    DifferenceOfGaussians::new(DifferenceOfGaussiansConfig {
+        small_radius: 1,
+        large_radius: 2,
+        border: BorderMode::Clamp,
+    })
+    .apply(FrameToFrameArgs {
+        src: &src,
+        dst: &mut dst,
+    })
+    .expect("dog");
+
+    let mut expected = [0u8; 5];
+    for x in 0..source_row.len() {
+        let xm2 = x.saturating_sub(2);
+        let xm1 = x.saturating_sub(1);
+        let xp1 = (x + 1).min(source_row.len() - 1);
+        let xp2 = (x + 2).min(source_row.len() - 1);
+        let small_h =
+            u16::from(source_row[xm1]) + 2 * u16::from(source_row[x]) + u16::from(source_row[xp1]);
+        let large_h = u16::from(source_row[xm2])
+            + 4 * u16::from(source_row[xm1])
+            + 6 * u16::from(source_row[x])
+            + 4 * u16::from(source_row[xp1])
+            + u16::from(source_row[xp2]);
+        let small = (4 * small_h + 8) >> 4;
+        let large = (16 * large_h + 128) >> 8;
+        expected[x] = small.abs_diff(large) as u8;
+    }
+
+    let rows = dst.as_frame().visible_rows(0).expect("dst rows");
+    for y in 0..5 {
+        assert_eq!(
+            &rows.row(y).expect("row").data()[..source_row.len()],
+            &expected
+        );
+    }
 }
 
 #[test]

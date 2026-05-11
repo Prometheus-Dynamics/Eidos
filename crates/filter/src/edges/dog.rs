@@ -155,6 +155,33 @@ fn dog_1_2_clamp_ring(
         if result.is_err() {
             return;
         }
+        match dog_rows_equal_radius2(rows, width, y, height) {
+            Ok(true) => {
+                if let Err(err) = ensure_horizontal_rows_1_2(
+                    rows,
+                    width,
+                    y,
+                    small_ring,
+                    small_tags,
+                    large_ring,
+                    large_tags,
+                    packed_luma_ring,
+                    packed_luma_tags,
+                ) {
+                    result = Err(err);
+                    return;
+                }
+                let small = &small_ring[(y % 3) * width..(y % 3 + 1) * width];
+                let large = &large_ring[(y % 5) * width..(y % 5 + 1) * width];
+                dog_combine_1_2_equal_rows(width, small, large, dst_row.data());
+                return;
+            }
+            Ok(false) => {}
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        }
         let small_start = y.saturating_sub(1);
         let small_end = (y + 1).min(height.saturating_sub(1));
         for yy in y.saturating_sub(2)..=(y + 2).min(height.saturating_sub(1)) {
@@ -191,6 +218,44 @@ fn dog_1_2_clamp_ring(
         dog_combine_1_2_clamp_row(y, height, width, small_ring, large_ring, dst_row.data());
     });
     result
+}
+
+fn dog_rows_equal_radius2(
+    rows: LumaRows<'_>,
+    width: usize,
+    y: usize,
+    height: usize,
+) -> EidosResult<bool> {
+    if width == 0 || height == 0 {
+        return Ok(true);
+    }
+    let y0 = y.saturating_sub(2);
+    let y1 = y.saturating_sub(1);
+    let y2 = y;
+    let y3 = (y + 1).min(height - 1);
+    let y4 = (y + 2).min(height - 1);
+    let center = rows.row(y2)?;
+    let center_data = center.data();
+    let cmp_len = match center.kind() {
+        LumaSourceKind::Native | LumaSourceKind::Nv12 => width,
+        LumaSourceKind::Yuyv => width.saturating_mul(2),
+        LumaSourceKind::PackedColor(channels) => width.saturating_mul(channels.bytes_per_pixel()),
+    };
+    for yy in [y0, y1, y3, y4] {
+        let row = rows.row(yy)?;
+        if row.kind() != center.kind() || row.data()[..cmp_len] != center_data[..cmp_len] {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn dog_combine_1_2_equal_rows(width: usize, small: &[u16], large: &[u16], dst: &mut [u8]) {
+    for x in 0..width {
+        let small = (4 * small[x] + 8) >> 4;
+        let large = (16 * large[x] + 128) >> 8;
+        dst[x] = small.abs_diff(large) as u8;
+    }
 }
 
 fn dog_combine_1_2_clamp_row(
