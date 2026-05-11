@@ -1,5 +1,6 @@
 use super::*;
 use crate::tests::helpers::fill_pixels;
+use eidos_core::Rgba8;
 use eidos_test_fixtures::{FixtureFormat, FixtureSize, FrameFixture};
 
 #[test]
@@ -514,6 +515,91 @@ fn color_stats_reports_mean_stddev_min_max() {
 }
 
 #[test]
+fn color_histogram_stats_and_percentiles_match_full_frame_oracles() {
+    let pixels = [
+        Rgba8 {
+            r: 10,
+            g: 40,
+            b: 90,
+            a: 7,
+        },
+        Rgba8 {
+            r: 20,
+            g: 40,
+            b: 80,
+            a: 17,
+        },
+        Rgba8 {
+            r: 30,
+            g: 60,
+            b: 70,
+            a: 27,
+        },
+        Rgba8 {
+            r: 40,
+            g: 80,
+            b: 60,
+            a: 37,
+        },
+        Rgba8 {
+            r: 50,
+            g: 100,
+            b: 50,
+            a: 47,
+        },
+        Rgba8 {
+            r: 60,
+            g: 120,
+            b: 40,
+            a: 57,
+        },
+    ];
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 2,
+    })
+    .format(FixtureFormat::Bgra)
+    .stride_padding(2)
+    .build()
+    .expect("frame");
+    frame
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            for x in 0..3 {
+                let pixel = pixels[y * 3 + x];
+                let offset = x * 4;
+                row.data()[offset..offset + 4]
+                    .copy_from_slice(&[pixel.b, pixel.g, pixel.r, pixel.a]);
+            }
+        });
+
+    let histogram = ColorHistogram::new()
+        .calculate(ColorHistogramArgs { src: &frame })
+        .expect("histogram");
+    let expected_histogram = color_histogram_oracle(&pixels, 4);
+    assert_eq!(histogram.channel_count, 4);
+    assert_eq!(histogram.channels, expected_histogram);
+
+    let joint = JointHistogram::new()
+        .calculate(JointHistogramArgs { src: &frame })
+        .expect("joint");
+    assert_eq!(joint.first_channel, 0);
+    assert_eq!(joint.second_channel, 1);
+    assert_eq!(joint.bins, joint_histogram_rg_oracle(&pixels));
+
+    let stats = ColorStats::new()
+        .calculate(ColorStatsArgs { src: &frame })
+        .expect("stats");
+    assert_color_stats_eq(&stats, &color_stats_oracle(&pixels, 4));
+
+    let percentiles = ColorPercentileStats::new()
+        .calculate(ColorStatsArgs { src: &frame })
+        .expect("percentiles");
+    assert_eq!(percentiles, color_percentiles_oracle(&pixels, 4));
+}
+
+#[test]
 fn color_boundary_policies_are_queryable() {
     assert_eq!(
         BayerColorPolicy::current(),
@@ -637,4 +723,106 @@ fn joint_histogram_roi_mask_weighted_and_percentile_stats_are_available() {
         .expect("roi histogram");
     assert_eq!(roi_histogram.channels[0][30], 1);
     assert_eq!(roi_histogram.channels[0][10], 0);
+}
+
+fn color_histogram_oracle(pixels: &[Rgba8], channel_count: usize) -> [[u32; 256]; 4] {
+    let mut channels = [[0u32; 256]; 4];
+    for pixel in pixels {
+        for (channel, value) in [pixel.r, pixel.g, pixel.b, pixel.a]
+            .into_iter()
+            .enumerate()
+            .take(channel_count)
+        {
+            channels[channel][value as usize] += 1;
+        }
+    }
+    channels
+}
+
+fn joint_histogram_rg_oracle(pixels: &[Rgba8]) -> Vec<u32> {
+    let mut bins = vec![0u32; 256 * 256];
+    for pixel in pixels {
+        bins[pixel.r as usize * 256 + pixel.g as usize] += 1;
+    }
+    bins
+}
+
+fn color_stats_oracle(pixels: &[Rgba8], channel_count: usize) -> ColorStatsResult {
+    let mut sum = [0u64; 4];
+    let mut sum_sq = [0u64; 4];
+    let mut min = [u8::MAX; 4];
+    let mut max = [u8::MIN; 4];
+    for pixel in pixels {
+        for (channel, value) in [pixel.r, pixel.g, pixel.b, pixel.a]
+            .into_iter()
+            .enumerate()
+            .take(channel_count)
+        {
+            let value_u64 = u64::from(value);
+            sum[channel] += value_u64;
+            sum_sq[channel] += value_u64 * value_u64;
+            min[channel] = min[channel].min(value);
+            max[channel] = max[channel].max(value);
+        }
+    }
+    let count = pixels.len() as u64;
+    let mut mean = [0.0; 4];
+    let mut stddev = [0.0; 4];
+    for channel in 0..channel_count {
+        mean[channel] = sum[channel] as f64 / count as f64;
+        let mean_sq = sum_sq[channel] as f64 / count as f64;
+        stddev[channel] = (mean_sq - mean[channel] * mean[channel]).max(0.0).sqrt();
+    }
+    ColorStatsResult {
+        channel_count,
+        count,
+        mean,
+        stddev,
+        min,
+        max,
+    }
+}
+
+fn color_percentiles_oracle(pixels: &[Rgba8], channel_count: usize) -> ColorPercentiles {
+    let mut histograms = color_histogram_oracle(pixels, channel_count);
+    let mut p50 = [0u8; 4];
+    let mut p90 = [0u8; 4];
+    for channel in 0..channel_count {
+        p50[channel] = percentile_oracle(&mut histograms[channel], pixels.len() as u64, 50);
+        p90[channel] = percentile_oracle(&mut histograms[channel], pixels.len() as u64, 90);
+    }
+    ColorPercentiles {
+        channel_count,
+        p50,
+        p90,
+    }
+}
+
+fn percentile_oracle(histogram: &mut [u32; 256], count: u64, percentile: u64) -> u8 {
+    let target = ((count.saturating_sub(1) * percentile) + 50) / 100;
+    let mut seen = 0u64;
+    for (value, frequency) in histogram.iter().enumerate() {
+        seen += u64::from(*frequency);
+        if seen > target {
+            return value as u8;
+        }
+    }
+    255
+}
+
+fn assert_color_stats_eq(actual: &ColorStatsResult, expected: &ColorStatsResult) {
+    assert_eq!(actual.channel_count, expected.channel_count);
+    assert_eq!(actual.count, expected.count);
+    assert_eq!(actual.min, expected.min);
+    assert_eq!(actual.max, expected.max);
+    for channel in 0..actual.channel_count {
+        assert!(
+            (actual.mean[channel] - expected.mean[channel]).abs() < 1e-12,
+            "mean channel {channel}"
+        );
+        assert!(
+            (actual.stddev[channel] - expected.stddev[channel]).abs() < 1e-12,
+            "stddev channel {channel}"
+        );
+    }
 }
