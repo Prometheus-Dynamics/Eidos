@@ -168,7 +168,7 @@ pub fn rgb8_to_lab(rgb: Rgb8) -> LabF32 {
 pub(super) fn rgb_to_encoded_lab_with_tables(
     rgb: Rgb8,
     xyz: &RgbToXyzTables,
-    lab_f: &[f32; UNIT_LOOKUP_LEN],
+    lab_f: &[i32; UNIT_LOOKUP_LEN],
 ) -> Rgb8 {
     let r = rgb.r as usize;
     let g = rgb.g as usize;
@@ -180,9 +180,9 @@ pub(super) fn rgb_to_encoded_lab_with_tables(
     let fy = lab_f[unit_lookup_index(y)];
     let fz = lab_f[unit_lookup_index(z)];
     Rgb8 {
-        r: round_to_u8((116.0 * fy - 16.0) * 2.55),
-        g: round_to_u8(500.0 * (fx - fy) + 128.0),
-        b: round_to_u8(200.0 * (fy - fz) + 128.0),
+        r: round_fixed_to_u8(i64::from(116 * fy - 16 * LAB_F_FIXED_SCALE) * 255, 100),
+        g: round_fixed_to_u8(i64::from(500 * (fx - fy) + 128 * LAB_F_FIXED_SCALE), 1),
+        b: round_fixed_to_u8(i64::from(200 * (fy - fz) + 128 * LAB_F_FIXED_SCALE), 1),
     }
 }
 
@@ -223,9 +223,9 @@ pub(super) fn encoded_lab_to_rgb8_with_tables(
     let xy = tables.xy[l_index * 256 + a_index];
     let z = tables.z[l_index * 256 + b_index];
     Rgb8 {
-        r: srgb[unit_lookup_index(xy.r + z.r)],
-        g: srgb[unit_lookup_index(xy.g + z.g)],
-        b: srgb[unit_lookup_index(xy.b + z.b)],
+        r: srgb[fixed_unit_lookup_index(xy.r + z.r)],
+        g: srgb[fixed_unit_lookup_index(xy.g + z.g)],
+        b: srgb[fixed_unit_lookup_index(xy.b + z.b)],
     }
 }
 
@@ -399,51 +399,39 @@ pub(super) fn rgb_to_xyz_tables() -> &'static RgbToXyzTables {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct LinearRgb {
-    r: f32,
-    g: f32,
-    b: f32,
+pub(super) struct LinearRgbUnitIndex {
+    r: i32,
+    g: i32,
+    b: i32,
 }
 
 pub(super) struct EncodedLabTables {
-    xy: Box<[LinearRgb; 256 * 256]>,
-    z: Box<[LinearRgb; 256 * 256]>,
+    xy: Box<[LinearRgbUnitIndex; 256 * 256]>,
+    z: Box<[LinearRgbUnitIndex; 256 * 256]>,
 }
 
 pub(super) fn encoded_lab_tables() -> &'static EncodedLabTables {
     static TABLES: OnceLock<EncodedLabTables> = OnceLock::new();
     TABLES.get_or_init(|| {
-        let mut xy = Box::new(
-            [LinearRgb {
-                r: 0.0,
-                g: 0.0,
-                b: 0.0,
-            }; 256 * 256],
-        );
-        let mut z = Box::new(
-            [LinearRgb {
-                r: 0.0,
-                g: 0.0,
-                b: 0.0,
-            }; 256 * 256],
-        );
+        let mut xy = Box::new([LinearRgbUnitIndex { r: 0, g: 0, b: 0 }; 256 * 256]);
+        let mut z = Box::new([LinearRgbUnitIndex { r: 0, g: 0, b: 0 }; 256 * 256]);
         for l in 0..256 {
             let fy = (l as f32 * 100.0 / 255.0 + 16.0) / 116.0;
             let y = lab_f_inv(fy);
             for a in 0..256 {
                 let x = 0.950_47 * lab_f_inv(fy + (a as f32 - 128.0) / 500.0);
-                xy[l * 256 + a] = LinearRgb {
-                    r: 3.240_454_2 * x - 1.537_138_5 * y,
-                    g: -0.969_266 * x + 1.876_010_8 * y,
-                    b: 0.055_643_4 * x - 0.204_025_9 * y,
+                xy[l * 256 + a] = LinearRgbUnitIndex {
+                    r: linear_unit_index_contribution(3.240_454_2 * x - 1.537_138_5 * y),
+                    g: linear_unit_index_contribution(-0.969_266 * x + 1.876_010_8 * y),
+                    b: linear_unit_index_contribution(0.055_643_4 * x - 0.204_025_9 * y),
                 };
             }
             for b in 0..256 {
                 let z_value = 1.088_83 * lab_f_inv(fy - (b as f32 - 128.0) / 200.0);
-                z[l * 256 + b] = LinearRgb {
-                    r: -0.498_531_4 * z_value,
-                    g: 0.041_556 * z_value,
-                    b: 1.057_225_2 * z_value,
+                z[l * 256 + b] = LinearRgbUnitIndex {
+                    r: linear_unit_index_contribution(-0.498_531_4 * z_value),
+                    g: linear_unit_index_contribution(0.041_556 * z_value),
+                    b: linear_unit_index_contribution(1.057_225_2 * z_value),
                 };
             }
         }
@@ -474,6 +462,7 @@ fn linear_to_srgb(value: f32) -> u8 {
 
 const UNIT_LOOKUP_LEN: usize = 8_192;
 const UNIT_LOOKUP_MAX_INDEX: f32 = (UNIT_LOOKUP_LEN - 1) as f32;
+const LAB_F_FIXED_SCALE: i32 = 32_768;
 
 #[inline]
 fn unit_lookup_index(value: f32) -> usize {
@@ -487,22 +476,33 @@ fn unit_lookup_index(value: f32) -> usize {
 }
 
 #[inline]
-fn round_to_u8(value: f32) -> u8 {
-    if value <= 0.0 {
-        0
-    } else if value >= 255.0 {
-        255
-    } else {
-        (value + 0.5) as u8
-    }
+fn linear_unit_index_contribution(value: f32) -> i32 {
+    (value * UNIT_LOOKUP_MAX_INDEX).round() as i32
 }
 
-pub(super) fn lab_f_unit_table() -> &'static Box<[f32; UNIT_LOOKUP_LEN]> {
-    static TABLE: OnceLock<Box<[f32; UNIT_LOOKUP_LEN]>> = OnceLock::new();
+#[inline]
+fn fixed_unit_lookup_index(value: i32) -> usize {
+    value.clamp(0, (UNIT_LOOKUP_LEN - 1) as i32) as usize
+}
+
+#[inline]
+fn round_fixed_to_u8(numerator: i64, extra_denominator: i64) -> u8 {
+    let denominator = i64::from(LAB_F_FIXED_SCALE) * extra_denominator;
+    let rounded = if numerator >= 0 {
+        (numerator + denominator / 2) / denominator
+    } else {
+        (numerator - denominator / 2) / denominator
+    };
+    rounded.clamp(0, 255) as u8
+}
+
+pub(super) fn lab_f_fixed_table() -> &'static Box<[i32; UNIT_LOOKUP_LEN]> {
+    static TABLE: OnceLock<Box<[i32; UNIT_LOOKUP_LEN]>> = OnceLock::new();
     TABLE.get_or_init(|| {
-        let mut table = Box::new([0.0; UNIT_LOOKUP_LEN]);
+        let mut table = Box::new([0; UNIT_LOOKUP_LEN]);
         for (index, value) in table.iter_mut().enumerate() {
-            *value = lab_f(index as f32 / UNIT_LOOKUP_MAX_INDEX);
+            *value = (lab_f(index as f32 / UNIT_LOOKUP_MAX_INDEX) * LAB_F_FIXED_SCALE as f32)
+                .round() as i32;
         }
         table
     })
