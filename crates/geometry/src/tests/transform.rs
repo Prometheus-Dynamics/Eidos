@@ -1,6 +1,7 @@
 use super::*;
 use eidos_core::{
-    CvEventKind, CvInstrumentedOp, CvMetricsLevel, CvPathKind, FourCc, cv_path_declaration,
+    CvEventKind, CvInstrumentedOp, CvMetricsLevel, CvPathKind, FourCc, FrameLease,
+    cv_path_declaration,
 };
 use eidos_sampling::BorderMode;
 use eidos_test_fixtures::{FixtureFormat, FixtureSize, FrameFixture};
@@ -174,6 +175,58 @@ fn area_resize_downscales_integer_ratios() {
 
     let plane = dst.planes().pop().expect("plane");
     assert_eq!(&plane.data()[0..4], &[6, 8, 26, 28]);
+}
+
+#[test]
+fn resize_luma_modes_match_full_frame_oracles() {
+    let source = [
+        3, 17, 29, 43, 61, 71, 83, 97, 109, 127, 139, 149, 163, 181, 193, 211, 223, 227, 239, 251,
+    ];
+    let src = luma_frame(5, 4, 3, &source);
+
+    let mut nearest = luma_frame(7, 3, 2, &[0; 21]);
+    NearestResizer::new()
+        .apply(ResizeArgs {
+            src: &src,
+            dst: &mut nearest,
+            interpolation: Interpolation::Nearest,
+        })
+        .expect("nearest resize");
+    assert_eq!(
+        visible_luma_bytes(&nearest, 7, 3),
+        resize_nearest_oracle(&source, 5, 4, 7, 3)
+    );
+
+    let mut linear = luma_frame(4, 6, 1, &[0; 24]);
+    NearestResizer::new()
+        .apply(ResizeArgs {
+            src: &src,
+            dst: &mut linear,
+            interpolation: Interpolation::Linear,
+        })
+        .expect("linear resize");
+    assert_eq!(
+        visible_luma_bytes(&linear, 4, 6),
+        resize_linear_oracle(&source, 5, 4, 4, 6)
+    );
+
+    let area_source = [
+        2, 4, 6, 8, 10, 12, 20, 22, 24, 26, 28, 30, 40, 42, 44, 46, 48, 50, 60, 62, 64, 66, 68,
+        70,
+    ];
+    let area_src = luma_frame(6, 4, 5, &area_source);
+    let mut area = luma_frame(3, 2, 4, &[0; 6]);
+    NearestResizer::new()
+        .apply(ResizeArgs {
+            src: &area_src,
+            dst: &mut area,
+            interpolation: Interpolation::Area,
+        })
+        .expect("area resize");
+    assert_eq!(
+        visible_luma_bytes(&area, 3, 2),
+        resize_area_oracle(&area_source, 6, 4, 3, 2)
+    );
 }
 
 #[test]
@@ -401,6 +454,166 @@ fn geometry_policies_and_fixed_point_maps_are_explicit() {
     );
 }
 
+fn luma_frame(width: u32, height: u32, stride_padding: usize, pixels: &[u8]) -> FrameLease {
+    let mut frame = FrameFixture::new(FixtureSize { width, height })
+        .stride_padding(stride_padding)
+        .build()
+        .expect("frame");
+    {
+        let mut planes = frame.planes_mut();
+        let mut plane = planes.pop().expect("plane");
+        let stride = plane.stride();
+        let width = width as usize;
+        for (index, value) in pixels.iter().enumerate() {
+            let y = index / width;
+            let x = index % width;
+            plane.data()[y * stride + x] = *value;
+        }
+    }
+    frame
+}
+
+fn visible_luma_bytes(frame: &FrameLease, width: usize, height: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(width * height);
+    let plane = frame.planes().pop().expect("plane");
+    let stride = plane.stride();
+    for y in 0..height {
+        let start = y * stride;
+        out.extend_from_slice(&plane.data()[start..start + width]);
+    }
+    out
+}
+
+fn resize_nearest_oracle(
+    src: &[u8],
+    src_width: usize,
+    src_height: usize,
+    dst_width: usize,
+    dst_height: usize,
+) -> Vec<u8> {
+    let mut out = vec![0; dst_width * dst_height];
+    for dy in 0..dst_height {
+        let sy = dy * src_height / dst_height;
+        for dx in 0..dst_width {
+            let sx = dx * src_width / dst_width;
+            out[dy * dst_width + dx] = src[sy * src_width + sx];
+        }
+    }
+    out
+}
+
+fn resize_linear_oracle(
+    src: &[u8],
+    src_width: usize,
+    src_height: usize,
+    dst_width: usize,
+    dst_height: usize,
+) -> Vec<u8> {
+    let mut out = vec![0; dst_width * dst_height];
+    for dy in 0..dst_height {
+        let fy = if dst_height <= 1 {
+            0.0
+        } else {
+            dy as f32 * (src_height - 1) as f32 / (dst_height - 1) as f32
+        };
+        let y0 = fy.floor() as usize;
+        let y1 = (y0 + 1).min(src_height - 1);
+        let wy = fy - y0 as f32;
+        for dx in 0..dst_width {
+            let fx = if dst_width <= 1 {
+                0.0
+            } else {
+                dx as f32 * (src_width - 1) as f32 / (dst_width - 1) as f32
+            };
+            let x0 = fx.floor() as usize;
+            let x1 = (x0 + 1).min(src_width - 1);
+            let wx = fx - x0 as f32;
+            let p00 = src[y0 * src_width + x0] as f32;
+            let p10 = src[y0 * src_width + x1] as f32;
+            let p01 = src[y1 * src_width + x0] as f32;
+            let p11 = src[y1 * src_width + x1] as f32;
+            let top = p00 * (1.0 - wx) + p10 * wx;
+            let bottom = p01 * (1.0 - wx) + p11 * wx;
+            out[dy * dst_width + dx] = (top * (1.0 - wy) + bottom * wy).round() as u8;
+        }
+    }
+    out
+}
+
+fn resize_area_oracle(
+    src: &[u8],
+    src_width: usize,
+    src_height: usize,
+    dst_width: usize,
+    dst_height: usize,
+) -> Vec<u8> {
+    let scale_x = src_width / dst_width;
+    let scale_y = src_height / dst_height;
+    let area = (scale_x * scale_y) as u32;
+    let mut out = vec![0; dst_width * dst_height];
+    for dy in 0..dst_height {
+        for dx in 0..dst_width {
+            let mut sum = 0u32;
+            for oy in 0..scale_y {
+                for ox in 0..scale_x {
+                    sum += u32::from(src[(dy * scale_y + oy) * src_width + (dx * scale_x + ox)]);
+                }
+            }
+            out[dy * dst_width + dx] = ((sum + area / 2) / area) as u8;
+        }
+    }
+    out
+}
+
+fn remap_linear_constant_oracle(
+    src: &[u8],
+    src_width: usize,
+    src_height: usize,
+    map: &[PointF],
+    border_value: u8,
+) -> Vec<u8> {
+    map.iter()
+        .map(|point| {
+            if !point.x.is_finite() || !point.y.is_finite() {
+                return border_value;
+            }
+            let x0 = point.x.floor();
+            let y0 = point.y.floor();
+            let wx = point.x - x0;
+            let wy = point.y - y0;
+            let x0 = x0 as i32;
+            let y0 = y0 as i32;
+            let p00 = sample_constant(src, src_width, src_height, x0, y0, border_value) as f32;
+            let p10 =
+                sample_constant(src, src_width, src_height, x0 + 1, y0, border_value) as f32;
+            let p01 =
+                sample_constant(src, src_width, src_height, x0, y0 + 1, border_value) as f32;
+            let p11 =
+                sample_constant(src, src_width, src_height, x0 + 1, y0 + 1, border_value) as f32;
+            let top = p00 * (1.0 - wx) + p10 * wx;
+            let bottom = p01 * (1.0 - wx) + p11 * wx;
+            (top * (1.0 - wy) + bottom * wy)
+                .round()
+                .clamp(0.0, 255.0) as u8
+        })
+        .collect()
+}
+
+fn sample_constant(
+    src: &[u8],
+    src_width: usize,
+    src_height: usize,
+    x: i32,
+    y: i32,
+    border_value: u8,
+) -> u8 {
+    if x < 0 || y < 0 || x as usize >= src_width || y as usize >= src_height {
+        border_value
+    } else {
+        src[y as usize * src_width + x as usize]
+    }
+}
+
 #[test]
 fn remap_grid_supports_roi_origin_and_camera_model_generation() {
     let grid = RemapGrid::from_affine_with_origin(
@@ -463,6 +676,39 @@ fn remapper_uses_coordinate_map_with_linear_interpolation() {
 
     let plane = dst.planes().pop().expect("plane");
     assert_eq!(plane.data()[0], 125);
+}
+
+#[test]
+fn remap_linear_matches_coordinate_oracle_with_constant_border() {
+    let source = [5, 20, 35, 50, 65, 80, 95, 110, 125, 140, 155, 170];
+    let src = luma_frame(4, 3, 2, &source);
+    let mut dst = luma_frame(3, 3, 4, &[0; 9]);
+    let map = [
+        PointF { x: -0.25, y: 0.0 },
+        PointF { x: 0.5, y: 0.5 },
+        PointF { x: 3.2, y: 1.0 },
+        PointF { x: 1.25, y: 1.75 },
+        PointF { x: 2.0, y: 2.0 },
+        PointF { x: 1.5, y: -0.5 },
+        PointF { x: 0.0, y: 2.25 },
+        PointF { x: 2.7, y: 1.4 },
+        PointF { x: 4.0, y: 3.0 },
+    ];
+
+    Remapper::new()
+        .apply(RemapArgs {
+            src: &src,
+            dst: &mut dst,
+            map: &map,
+            interpolation: Interpolation::Linear,
+            border: BorderMode::Constant(9),
+        })
+        .expect("remap");
+
+    assert_eq!(
+        visible_luma_bytes(&dst, 3, 3),
+        remap_linear_constant_oracle(&source, 4, 3, &map, 9)
+    );
 }
 
 #[test]
