@@ -378,6 +378,104 @@ pub(super) fn demosaic_bayer_to_packed(
                 return;
             }
         };
+        if !border_row {
+            let top = rows.rows[0].data;
+            let center = rows.rows[1].data;
+            let bottom = rows.rows[2].data;
+            if top[..width] == center[..width] && center[..width] == bottom[..width] {
+                match dst_channels {
+                    PackedChannels::Rgb => match algorithm {
+                        crate::BayerDemosaicAlgorithm::Bilinear3x3 => {
+                            demosaic_pattern_equal_rows_to_packed::<false, 3, false>(
+                                center,
+                                plan,
+                                pattern,
+                                y,
+                                width,
+                                dst_row.data(),
+                            );
+                        }
+                        crate::BayerDemosaicAlgorithm::GreenSmoothedBilinear3x3 => {
+                            demosaic_pattern_equal_rows_to_packed::<false, 3, true>(
+                                center,
+                                plan,
+                                pattern,
+                                y,
+                                width,
+                                dst_row.data(),
+                            );
+                        }
+                    },
+                    PackedChannels::Bgr => match algorithm {
+                        crate::BayerDemosaicAlgorithm::Bilinear3x3 => {
+                            demosaic_pattern_equal_rows_to_packed::<true, 3, false>(
+                                center,
+                                plan,
+                                pattern,
+                                y,
+                                width,
+                                dst_row.data(),
+                            );
+                        }
+                        crate::BayerDemosaicAlgorithm::GreenSmoothedBilinear3x3 => {
+                            demosaic_pattern_equal_rows_to_packed::<true, 3, true>(
+                                center,
+                                plan,
+                                pattern,
+                                y,
+                                width,
+                                dst_row.data(),
+                            );
+                        }
+                    },
+                    PackedChannels::Rgba => match algorithm {
+                        crate::BayerDemosaicAlgorithm::Bilinear3x3 => {
+                            demosaic_pattern_equal_rows_to_packed::<false, 4, false>(
+                                center,
+                                plan,
+                                pattern,
+                                y,
+                                width,
+                                dst_row.data(),
+                            );
+                        }
+                        crate::BayerDemosaicAlgorithm::GreenSmoothedBilinear3x3 => {
+                            demosaic_pattern_equal_rows_to_packed::<false, 4, true>(
+                                center,
+                                plan,
+                                pattern,
+                                y,
+                                width,
+                                dst_row.data(),
+                            );
+                        }
+                    },
+                    PackedChannels::Bgra => match algorithm {
+                        crate::BayerDemosaicAlgorithm::Bilinear3x3 => {
+                            demosaic_pattern_equal_rows_to_packed::<true, 4, false>(
+                                center,
+                                plan,
+                                pattern,
+                                y,
+                                width,
+                                dst_row.data(),
+                            );
+                        }
+                        crate::BayerDemosaicAlgorithm::GreenSmoothedBilinear3x3 => {
+                            demosaic_pattern_equal_rows_to_packed::<true, 4, true>(
+                                center,
+                                plan,
+                                pattern,
+                                y,
+                                width,
+                                dst_row.data(),
+                            );
+                        }
+                    },
+                }
+                return;
+            }
+        }
         match dst_channels {
             PackedChannels::Rgb => {
                 let dst = dst_row.data();
@@ -720,6 +818,104 @@ fn demosaic_equal_rows_pixel(
     }
 }
 
+fn demosaic_pattern_equal_rows_to_packed<
+    const BGR: bool,
+    const BPP: usize,
+    const GREEN_SMOOTHED: bool,
+>(
+    row: &[u8],
+    plan: BayerDemosaicPlan,
+    pattern: BayerPattern,
+    y: usize,
+    width: usize,
+    dst: &mut [u8],
+) {
+    if width == 0 {
+        return;
+    }
+    let first = demosaic_equal_rows_pixel(row, plan, y, width, 0);
+    write_bilinear_fast_components_at::<BGR, BPP>(dst, 0, first.r, first.g, first.b);
+
+    let mut x = 1usize;
+    let mut offset = BPP;
+    let interior_end = width - 1;
+    match (pattern, y & 1 == 0) {
+        (BayerPattern::Rggb, true) | (BayerPattern::Grbg, false) => {
+            while x + 1 < interior_end {
+                write_equal_green_red_horizontal_pixel_at::<BGR, BPP, GREEN_SMOOTHED>(
+                    row, x, dst, offset,
+                );
+                write_equal_red_pixel_at::<BGR, BPP>(row, x + 1, dst, offset + BPP);
+                x += 2;
+                offset += BPP * 2;
+            }
+            if x < interior_end {
+                write_equal_green_red_horizontal_pixel_at::<BGR, BPP, GREEN_SMOOTHED>(
+                    row, x, dst, offset,
+                );
+            }
+        }
+        (BayerPattern::Rggb, false) | (BayerPattern::Grbg, true) => {
+            while x + 1 < interior_end {
+                write_equal_blue_pixel_at::<BGR, BPP>(row, x, dst, offset);
+                write_equal_green_blue_horizontal_pixel_at::<BGR, BPP, GREEN_SMOOTHED>(
+                    row,
+                    x + 1,
+                    dst,
+                    offset + BPP,
+                );
+                x += 2;
+                offset += BPP * 2;
+            }
+            if x < interior_end {
+                write_equal_blue_pixel_at::<BGR, BPP>(row, x, dst, offset);
+            }
+        }
+        (BayerPattern::Bggr, true) | (BayerPattern::Gbrg, false) => {
+            while x + 1 < interior_end {
+                write_equal_green_blue_horizontal_pixel_at::<BGR, BPP, GREEN_SMOOTHED>(
+                    row, x, dst, offset,
+                );
+                write_equal_blue_pixel_at::<BGR, BPP>(row, x + 1, dst, offset + BPP);
+                x += 2;
+                offset += BPP * 2;
+            }
+            if x < interior_end {
+                write_equal_green_blue_horizontal_pixel_at::<BGR, BPP, GREEN_SMOOTHED>(
+                    row, x, dst, offset,
+                );
+            }
+        }
+        (BayerPattern::Bggr, false) | (BayerPattern::Gbrg, true) => {
+            while x + 1 < interior_end {
+                write_equal_red_pixel_at::<BGR, BPP>(row, x, dst, offset);
+                write_equal_green_red_horizontal_pixel_at::<BGR, BPP, GREEN_SMOOTHED>(
+                    row,
+                    x + 1,
+                    dst,
+                    offset + BPP,
+                );
+                x += 2;
+                offset += BPP * 2;
+            }
+            if x < interior_end {
+                write_equal_red_pixel_at::<BGR, BPP>(row, x, dst, offset);
+            }
+        }
+    }
+
+    if width > 1 {
+        let last = demosaic_equal_rows_pixel(row, plan, y, width, width - 1);
+        write_bilinear_fast_components_at::<BGR, BPP>(
+            dst,
+            (width - 1) * BPP,
+            last.r,
+            last.g,
+            last.b,
+        );
+    }
+}
+
 #[inline(always)]
 fn equal_row_green_site<const GREEN_SMOOTHED: bool>(row: &[u8], x: usize) -> u8 {
     if GREEN_SMOOTHED {
@@ -727,6 +923,80 @@ fn equal_row_green_site<const GREEN_SMOOTHED: bool>(row: &[u8], x: usize) -> u8 
     } else {
         row[x]
     }
+}
+
+#[inline(always)]
+fn write_equal_red_pixel_at<const BGR: bool, const BPP: usize>(
+    row: &[u8],
+    x: usize,
+    dst: &mut [u8],
+    offset: usize,
+) {
+    let neighbor = avg_bayer_sum2(row[x - 1] as u16 + row[x + 1] as u16);
+    write_bilinear_fast_components_at::<BGR, BPP>(
+        dst,
+        offset,
+        row[x],
+        avg_bayer_sum4(row[x - 1] as u16 + row[x + 1] as u16 + u16::from(row[x]) * 2),
+        neighbor,
+    );
+}
+
+#[inline(always)]
+fn write_equal_blue_pixel_at<const BGR: bool, const BPP: usize>(
+    row: &[u8],
+    x: usize,
+    dst: &mut [u8],
+    offset: usize,
+) {
+    let neighbor = avg_bayer_sum2(row[x - 1] as u16 + row[x + 1] as u16);
+    write_bilinear_fast_components_at::<BGR, BPP>(
+        dst,
+        offset,
+        neighbor,
+        avg_bayer_sum4(row[x - 1] as u16 + row[x + 1] as u16 + u16::from(row[x]) * 2),
+        row[x],
+    );
+}
+
+#[inline(always)]
+fn write_equal_green_red_horizontal_pixel_at<
+    const BGR: bool,
+    const BPP: usize,
+    const GREEN_SMOOTHED: bool,
+>(
+    row: &[u8],
+    x: usize,
+    dst: &mut [u8],
+    offset: usize,
+) {
+    write_bilinear_fast_components_at::<BGR, BPP>(
+        dst,
+        offset,
+        avg_bayer_sum2(row[x - 1] as u16 + row[x + 1] as u16),
+        equal_row_green_site::<GREEN_SMOOTHED>(row, x),
+        row[x],
+    );
+}
+
+#[inline(always)]
+fn write_equal_green_blue_horizontal_pixel_at<
+    const BGR: bool,
+    const BPP: usize,
+    const GREEN_SMOOTHED: bool,
+>(
+    row: &[u8],
+    x: usize,
+    dst: &mut [u8],
+    offset: usize,
+) {
+    write_bilinear_fast_components_at::<BGR, BPP>(
+        dst,
+        offset,
+        row[x],
+        equal_row_green_site::<GREEN_SMOOTHED>(row, x),
+        avg_bayer_sum2(row[x - 1] as u16 + row[x + 1] as u16),
+    );
 }
 
 fn demosaic_interior_row_to_3ch<const BGR: bool, const GREEN_SMOOTHED: bool>(
