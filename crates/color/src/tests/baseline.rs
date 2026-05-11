@@ -1,8 +1,8 @@
 use super::helpers::fill_pixels;
 use super::*;
 use eidos_core::{
-    CvEventKind, CvInstrumentedOp, CvMetricsLevel, CvPathKind, CvPathPolicy, EidosError, FourCc,
-    LumaFrame, cv_path_declaration,
+    cv_path_declaration, CvEventKind, CvInstrumentedOp, CvMetricsLevel, CvPathKind, CvPathPolicy,
+    EidosError, FourCc, LumaFrame,
 };
 use eidos_test_fixtures::{FixtureFormat, FixturePattern, FixtureSize, FrameFixture};
 
@@ -243,7 +243,7 @@ fn bayer_bilinear_matches_full_frame_oracle_for_patterns_and_layouts() {
 }
 
 #[test]
-fn bayer_bilinear_equal_row_fast_path_matches_oracle_for_patterns_and_layouts() {
+fn bayer_bilinear_equal_rows_match_oracle_for_patterns_and_layouts() {
     let row = [5, 13, 37, 61, 89, 113];
     let mut source = Vec::new();
     for _ in 0..5 {
@@ -543,18 +543,14 @@ fn color_to_luma_metrics_report_conversion_roi_and_coefficients() {
     assert_eq!(metrics.counters.input_pixels_read, 2);
     assert_eq!(metrics.counters.output_pixels_written, 2);
     assert_eq!(metrics.counters.conversions, 1);
-    assert!(
-        metrics
-            .events
-            .iter()
-            .any(|event| event.kind == CvEventKind::ConvertedFormat)
-    );
-    assert!(
-        metrics
-            .events
-            .iter()
-            .any(|event| event.kind == CvEventKind::CoefficientPolicy && event.a == 2)
-    );
+    assert!(metrics
+        .events
+        .iter()
+        .any(|event| event.kind == CvEventKind::ConvertedFormat));
+    assert!(metrics
+        .events
+        .iter()
+        .any(|event| event.kind == CvEventKind::CoefficientPolicy && event.a == 2));
 }
 
 #[test]
