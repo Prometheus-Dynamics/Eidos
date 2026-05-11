@@ -582,12 +582,13 @@ fn seeded_flood_fill_output_mask(
     let pixels = width.saturating_mul(height);
     validate_u32_queue_capacity(pixels, "flood fill queue exceeds u32 pixel index capacity")?;
     zero_mask(dst)?;
-    let (_, queue) =
-        scratch.named_bytes_and_u32_stack_buffer("seeded-flood-fill-output-mask", 0);
+    let (_, queue) = scratch.named_bytes_and_u32_stack_buffer("seeded-flood-fill-output-mask", 0);
     let mut planes = dst.as_frame_mut().planes_mut();
-    let plane = planes.get_mut(0).ok_or(EidosError::InvalidFrameDescriptor {
-        reason: "flood fill output mask has no writable plane",
-    })?;
+    let plane = planes
+        .get_mut(0)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "flood fill output mask has no writable plane",
+        })?;
     let dst_stride = plane.stride();
     let dst_data = plane.data();
     let mut filled = 0u32;
@@ -621,9 +622,11 @@ fn tolerance_luma_flood_fill_mask(
     zero_mask(dst)?;
     let (_, queue) = scratch.named_bytes_and_u32_stack_buffer("luma-flood-fill-mask", 0);
     let mut planes = dst.as_frame_mut().planes_mut();
-    let plane = planes.get_mut(0).ok_or(EidosError::InvalidFrameDescriptor {
-        reason: "luma flood fill output mask has no writable plane",
-    })?;
+    let plane = planes
+        .get_mut(0)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "luma flood fill output mask has no writable plane",
+        })?;
     let dst_stride = plane.stride();
     let dst_data = plane.data();
     let mut filled = 0u32;
@@ -989,7 +992,6 @@ pub(super) fn distance_transform_l2(
     dst: &mut MaskFrame,
     scratch: &mut Scratch,
 ) -> EidosResult<()> {
-    const INF: u32 = 1_000_000_000;
     const OUTPUT_CAP: u16 = 255 * 255;
 
     validate_mask_dst(src)?;
@@ -1011,22 +1013,11 @@ pub(super) fn distance_transform_l2(
         let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
             reason: "distance transform source row is outside mask data",
         })?;
-        for x in 0..width {
-            row_input[x] = if row.data()[x] == 0 {
-                has_background = true;
-                0
-            } else {
-                INF
-            };
-        }
-        squared_distance_transform_1d_capped_u16(
-            &row_input[..width],
-            &mut row_output[..width],
-            &mut envelope[..width],
-            &mut starts[..width.saturating_add(1)],
-            OUTPUT_CAP,
+        has_background |= horizontal_binary_distance_row_u8(
+            row.data(),
+            width,
+            &mut horizontal[y * width..(y + 1) * width],
         );
-        horizontal[y * width..(y + 1) * width].copy_from_slice(&row_output[..width]);
     }
 
     if !has_background {
@@ -1050,7 +1041,8 @@ pub(super) fn distance_transform_l2(
     let dst_data = dst_plane.data();
     for x in 0..width {
         for y in 0..height {
-            row_input[y] = horizontal[y * width + x] as u32;
+            let distance = u32::from(horizontal[y * width + x]);
+            row_input[y] = distance.saturating_mul(distance);
         }
         squared_distance_transform_1d_capped_u16(
             &row_input[..height],
@@ -1064,6 +1056,43 @@ pub(super) fn distance_transform_l2(
         }
     }
     Ok(())
+}
+
+// The first EDT dimension sees only binary costs, so nearest-seed distance is
+// equivalent to the capped 1D lower-envelope result without building envelopes.
+fn horizontal_binary_distance_row_u8(src: &[u8], width: usize, out: &mut [u8]) -> bool {
+    let src = &src[..width];
+    if src.iter().all(|&pixel| pixel != 0) {
+        out.fill(255);
+        return false;
+    }
+    if src.iter().all(|&pixel| pixel == 0) {
+        out.fill(0);
+        return true;
+    }
+
+    let mut has_background = false;
+    let mut distance = 255u16;
+    for x in 0..width {
+        if src[x] == 0 {
+            distance = 0;
+            has_background = true;
+        } else if distance < 255 {
+            distance += 1;
+        }
+        out[x] = distance as u8;
+    }
+
+    distance = 255;
+    for x in (0..width).rev() {
+        if src[x] == 0 {
+            distance = 0;
+        } else if distance < 255 {
+            distance += 1;
+        }
+        out[x] = out[x].min(distance as u8);
+    }
+    has_background
 }
 
 fn chessboard_forward_pass(distances: &mut [u32], width: usize, height: usize) {
@@ -1237,12 +1266,21 @@ fn squared_distance_transform_1d_capped_u16(
     if input.is_empty() {
         return;
     }
+    let cap_u32 = cap as u32;
     let mut k = 0usize;
-    envelope[0] = 0;
-    starts[0] = i64::MIN;
-    starts[1] = i64::MAX;
+    let mut has_candidate = false;
 
-    for q in 1..input.len() {
+    for q in 0..input.len() {
+        if input[q] >= cap_u32 {
+            continue;
+        }
+        if !has_candidate {
+            envelope[0] = q;
+            starts[0] = i64::MIN;
+            starts[1] = i64::MAX;
+            has_candidate = true;
+            continue;
+        }
         let mut s = distance_start(input, q, envelope[k]);
         while k > 0 && s <= starts[k] {
             k -= 1;
@@ -1261,7 +1299,11 @@ fn squared_distance_transform_1d_capped_u16(
         }
     }
 
-    let cap_u32 = cap as u32;
+    if !has_candidate {
+        output[..input.len()].fill(cap);
+        return;
+    }
+
     k = 0;
     for (q, dst) in output.iter_mut().enumerate().take(input.len()) {
         while starts[k + 1] <= q as i64 {
@@ -1331,7 +1373,11 @@ pub(super) fn initialize_distance_buffer(
             reason: "distance transform source row is outside mask data",
         })?;
         for x in 0..width {
-            distances[y * width + x] = if row.data()[x] == 0 { 0 } else { foreground_value };
+            distances[y * width + x] = if row.data()[x] == 0 {
+                0
+            } else {
+                foreground_value
+            };
         }
     }
     Ok(())
@@ -1727,16 +1773,12 @@ fn luma_row_value(row: eidos_frame::LumaRow<'_>, x: usize) -> u8 {
 fn packed_luma_at(data: &[u8], x: usize, channels: eidos_frame::PackedChannels) -> u8 {
     let start = x * channels.bytes_per_pixel();
     match channels {
-        eidos_frame::PackedChannels::Rgb | eidos_frame::PackedChannels::Rgba => luma_rgb(
-            data[start],
-            data[start + 1],
-            data[start + 2],
-        ),
-        eidos_frame::PackedChannels::Bgr | eidos_frame::PackedChannels::Bgra => luma_rgb(
-            data[start + 2],
-            data[start + 1],
-            data[start],
-        ),
+        eidos_frame::PackedChannels::Rgb | eidos_frame::PackedChannels::Rgba => {
+            luma_rgb(data[start], data[start + 1], data[start + 2])
+        }
+        eidos_frame::PackedChannels::Bgr | eidos_frame::PackedChannels::Bgra => {
+            luma_rgb(data[start + 2], data[start + 1], data[start])
+        }
     }
 }
 

@@ -105,7 +105,8 @@ fn l2_distance_work_buffers_avoid_large_over_reservation() {
     let work_len = 1920;
     scratch.l2_distance_work_buffers("l2", pixels, work_len);
 
-    let expected_live_bytes = (pixels + work_len) * std::mem::size_of::<u16>()
+    let expected_live_bytes = pixels
+        + work_len * std::mem::size_of::<u16>()
         + work_len * std::mem::size_of::<u32>()
         + work_len * std::mem::size_of::<usize>()
         + (work_len + 1) * std::mem::size_of::<i64>();

@@ -296,21 +296,26 @@ impl Scratch {
         prefix: impl Into<String>,
         pixels: usize,
         work_len: usize,
-    ) -> (&mut [u16], &mut [u16], &mut [u32], &mut [usize], &mut [i64]) {
+    ) -> (&mut [u8], &mut [u16], &mut [u32], &mut [usize], &mut [i64]) {
         let before = self.capacity_bytes();
         let prefix = prefix.into();
-        let u16_name = format!("{prefix}-u16");
+        let u8_name = format!("{prefix}-horizontal-u8");
+        let u16_name = format!("{prefix}-row-output-u16");
         let u32_name = format!("{prefix}-input-u32");
         let usize_name = format!("{prefix}-envelope-usize");
         let i64_name = format!("{prefix}-starts-i64");
-        let u16_len = pixels.saturating_add(work_len);
 
-        let u16_region = self.named_u16.entry(u16_name).or_default();
-        let old_u16_capacity = u16_region.capacity();
-        reserve_exact_if_needed(u16_region, u16_len);
-        u16_region.resize(u16_len, 0);
-        let new_u16_capacity = u16_region.capacity();
-        let (horizontal, row_output) = u16_region.split_at_mut(pixels);
+        let horizontal = self.named.entry(u8_name).or_default();
+        let old_u8_capacity = horizontal.capacity();
+        reserve_exact_if_needed(horizontal, pixels);
+        horizontal.resize(pixels, 0);
+        let new_u8_capacity = horizontal.capacity();
+
+        let row_output = self.named_u16.entry(u16_name).or_default();
+        let old_u16_capacity = row_output.capacity();
+        reserve_exact_if_needed(row_output, work_len);
+        row_output.resize(work_len, 0);
+        let new_u16_capacity = row_output.capacity();
 
         let row_input = self.named_u32.entry(u32_name).or_default();
         let old_u32_capacity = row_input.capacity();
@@ -330,11 +335,13 @@ impl Scratch {
         starts.resize(work_len.saturating_add(1), 0);
         let new_i64_capacity = starts.capacity();
 
-        let old_bytes = old_u16_capacity * std::mem::size_of::<u16>()
+        let old_bytes = old_u8_capacity
+            + old_u16_capacity * std::mem::size_of::<u16>()
             + old_u32_capacity * std::mem::size_of::<u32>()
             + old_usize_capacity * std::mem::size_of::<usize>()
             + old_i64_capacity * std::mem::size_of::<i64>();
-        let new_bytes = new_u16_capacity * std::mem::size_of::<u16>()
+        let new_bytes = new_u8_capacity
+            + new_u16_capacity * std::mem::size_of::<u16>()
             + new_u32_capacity * std::mem::size_of::<u32>()
             + new_usize_capacity * std::mem::size_of::<usize>()
             + new_i64_capacity * std::mem::size_of::<i64>();
