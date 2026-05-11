@@ -1,7 +1,7 @@
 use super::*;
 use eidos_core::{
-    CvEventKind, CvInstrumentedOp, CvMetricsLevel, CvPathKind, FourCc, FrameLease,
-    cv_path_declaration,
+    cv_path_declaration, CvEventKind, CvInstrumentedOp, CvMetricsLevel, CvPathKind, FourCc,
+    FrameLease,
 };
 use eidos_sampling::BorderMode;
 use eidos_test_fixtures::{FixtureFormat, FixtureSize, FrameFixture};
@@ -211,8 +211,7 @@ fn resize_luma_modes_match_full_frame_oracles() {
     );
 
     let area_source = [
-        2, 4, 6, 8, 10, 12, 20, 22, 24, 26, 28, 30, 40, 42, 44, 46, 48, 50, 60, 62, 64, 66, 68,
-        70,
+        2, 4, 6, 8, 10, 12, 20, 22, 24, 26, 28, 30, 40, 42, 44, 46, 48, 50, 60, 62, 64, 66, 68, 70,
     ];
     let area_src = luma_frame(6, 4, 5, &area_source);
     let mut area = luma_frame(3, 2, 4, &[0; 6]);
@@ -352,6 +351,118 @@ fn flip_writes_to_matching_destination() {
     let plane = dst.planes().pop().expect("plane");
     assert_eq!(&plane.data()[0..3], &[6, 5, 4]);
     assert_eq!(&plane.data()[3..6], &[3, 2, 1]);
+}
+
+#[test]
+fn rotate_flip_and_crop_luma_match_full_frame_oracles() {
+    let source = [1, 2, 3, 4, 10, 20, 30, 40, 100, 110, 120, 130];
+    let src = luma_frame(4, 3, 3, &source);
+
+    for (rotation, dst_width, dst_height) in [
+        (Rotation::Rotate90, 3, 4),
+        (Rotation::Rotate180, 4, 3),
+        (Rotation::Rotate270, 3, 4),
+    ] {
+        let mut dst = luma_frame(
+            dst_width as u32,
+            dst_height as u32,
+            2,
+            &vec![0; dst_width * dst_height],
+        );
+        FrameRotator::new()
+            .apply(RotateArgs {
+                src: &src,
+                dst: &mut dst,
+                rotation,
+            })
+            .expect("rotate");
+        assert_eq!(
+            visible_luma_bytes(&dst, dst_width, dst_height),
+            rotate_luma_oracle(&source, 4, 3, rotation),
+            "rotation {rotation:?}"
+        );
+    }
+
+    for axis in [FlipAxis::Horizontal, FlipAxis::Vertical, FlipAxis::Both] {
+        let mut dst = luma_frame(4, 3, 2, &[0; 12]);
+        FrameFlipper::new()
+            .apply(FlipArgs {
+                src: &src,
+                dst: &mut dst,
+                axis,
+            })
+            .expect("flip");
+        assert_eq!(
+            visible_luma_bytes(&dst, 4, 3),
+            flip_luma_oracle(&source, 4, 3, axis),
+            "axis {axis:?}"
+        );
+    }
+
+    let mut crop = luma_frame(2, 2, 4, &[0; 4]);
+    let rect = RectI {
+        x: 1,
+        y: 1,
+        width: 2,
+        height: 2,
+    };
+    FrameCropper::new()
+        .apply(CropArgs {
+            src: &src,
+            dst: &mut crop,
+            rect,
+        })
+        .expect("crop");
+    assert_eq!(
+        visible_luma_bytes(&crop, 2, 2),
+        crop_luma_oracle(&source, 4, rect)
+    );
+}
+
+#[test]
+fn rotate_preserves_packed_pixel_channel_groups() {
+    let mut src = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 3,
+    })
+    .format(FixtureFormat::Bgr3)
+    .stride_padding(2)
+    .build()
+    .expect("packed src");
+    src.visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            let values = match y {
+                0 => [1, 2, 3, 4, 5, 6],
+                1 => [10, 11, 12, 13, 14, 15],
+                _ => [20, 21, 22, 23, 24, 25],
+            };
+            row.data()[0..6].copy_from_slice(&values);
+        });
+    let mut dst = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 2,
+    })
+    .format(FixtureFormat::Bgr3)
+    .stride_padding(1)
+    .build()
+    .expect("packed dst");
+
+    FrameRotator::new()
+        .apply(RotateArgs {
+            src: &src,
+            dst: &mut dst,
+            rotation: Rotation::Rotate90,
+        })
+        .expect("packed rotate");
+
+    let plane = dst.planes().pop().expect("plane");
+    let stride = plane.stride();
+    assert_eq!(&plane.data()[0..9], &[20, 21, 22, 10, 11, 12, 1, 2, 3]);
+    assert_eq!(
+        &plane.data()[stride..stride + 9],
+        &[23, 24, 25, 13, 14, 15, 4, 5, 6]
+    );
 }
 
 #[test]
@@ -565,6 +676,52 @@ fn resize_area_oracle(
     out
 }
 
+fn rotate_luma_oracle(src: &[u8], width: usize, height: usize, rotation: Rotation) -> Vec<u8> {
+    let (dst_width, dst_height) = match rotation {
+        Rotation::Rotate90 | Rotation::Rotate270 => (height, width),
+        Rotation::Rotate180 => (width, height),
+    };
+    let mut out = vec![0; dst_width * dst_height];
+    for dy in 0..dst_height {
+        for dx in 0..dst_width {
+            let (sx, sy) = match rotation {
+                Rotation::Rotate90 => (dy, height - 1 - dx),
+                Rotation::Rotate180 => (width - 1 - dx, height - 1 - dy),
+                Rotation::Rotate270 => (width - 1 - dy, dx),
+            };
+            out[dy * dst_width + dx] = src[sy * width + sx];
+        }
+    }
+    out
+}
+
+fn flip_luma_oracle(src: &[u8], width: usize, height: usize, axis: FlipAxis) -> Vec<u8> {
+    let mut out = vec![0; width * height];
+    for dy in 0..height {
+        for dx in 0..width {
+            let sx = match axis {
+                FlipAxis::Horizontal | FlipAxis::Both => width - 1 - dx,
+                FlipAxis::Vertical => dx,
+            };
+            let sy = match axis {
+                FlipAxis::Vertical | FlipAxis::Both => height - 1 - dy,
+                FlipAxis::Horizontal => dy,
+            };
+            out[dy * width + dx] = src[sy * width + sx];
+        }
+    }
+    out
+}
+
+fn crop_luma_oracle(src: &[u8], src_width: usize, rect: RectI) -> Vec<u8> {
+    let mut out = Vec::with_capacity((rect.width * rect.height) as usize);
+    for y in rect.y..rect.y + rect.height as i32 {
+        let start = y as usize * src_width + rect.x as usize;
+        out.extend_from_slice(&src[start..start + rect.width as usize]);
+    }
+    out
+}
+
 fn remap_linear_constant_oracle(
     src: &[u8],
     src_width: usize,
@@ -584,17 +741,13 @@ fn remap_linear_constant_oracle(
             let x0 = x0 as i32;
             let y0 = y0 as i32;
             let p00 = sample_constant(src, src_width, src_height, x0, y0, border_value) as f32;
-            let p10 =
-                sample_constant(src, src_width, src_height, x0 + 1, y0, border_value) as f32;
-            let p01 =
-                sample_constant(src, src_width, src_height, x0, y0 + 1, border_value) as f32;
+            let p10 = sample_constant(src, src_width, src_height, x0 + 1, y0, border_value) as f32;
+            let p01 = sample_constant(src, src_width, src_height, x0, y0 + 1, border_value) as f32;
             let p11 =
                 sample_constant(src, src_width, src_height, x0 + 1, y0 + 1, border_value) as f32;
             let top = p00 * (1.0 - wx) + p10 * wx;
             let bottom = p01 * (1.0 - wx) + p11 * wx;
-            (top * (1.0 - wy) + bottom * wy)
-                .round()
-                .clamp(0.0, 255.0) as u8
+            (top * (1.0 - wy) + bottom * wy).round().clamp(0.0, 255.0) as u8
         })
         .collect()
 }
@@ -849,15 +1002,13 @@ fn affine_and_perspective_warp_cover_packed_color_and_reject_multiplane_writes()
     .format(FixtureFormat::Nv12)
     .build()
     .expect("nv12 dst");
-    assert!(
-        FrameWarper::new()
-            .warp_affine(WarpAffineArgs {
-                src: &nv12,
-                dst: &mut nv12_dst,
-                dst_to_src: AffineTransform::IDENTITY,
-                interpolation: Interpolation::Nearest,
-                border: BorderMode::Clamp,
-            })
-            .is_err()
-    );
+    assert!(FrameWarper::new()
+        .warp_affine(WarpAffineArgs {
+            src: &nv12,
+            dst: &mut nv12_dst,
+            dst_to_src: AffineTransform::IDENTITY,
+            interpolation: Interpolation::Nearest,
+            border: BorderMode::Clamp,
+        })
+        .is_err());
 }
