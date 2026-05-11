@@ -2286,19 +2286,6 @@ fn ensure_luma_ring_row(
         return Ok(slot);
     }
     let row = src.row(y)?;
-    if y > 0 {
-        let prev_slot = (y - 1) % luma_row_tags.len();
-        if luma_row_tags[prev_slot] == y - 1 {
-            let prev_row = src.row(y - 1)?;
-            if prev_row.kind() == row.kind() && prev_row.data() == row.data() {
-                let src_start = prev_slot * width;
-                let dst_start = slot * width;
-                copy_luma_ring_row(luma_row_ring, src_start, dst_start, width);
-                luma_row_tags[slot] = y;
-                return Ok(slot);
-            }
-        }
-    }
     let out = &mut luma_row_ring[slot * width..(slot + 1) * width];
     match row.kind() {
         LumaSourceKind::Yuyv => {
@@ -2378,17 +2365,6 @@ fn fill_packed_luma_row_offsets<
     for x in 0..width {
         let start = x * BPP;
         out[x] = packed_luma_rgb(data[start + R], data[start + G], data[start + B]);
-    }
-}
-
-#[inline(always)]
-fn copy_luma_ring_row(rows: &mut [u8], src_start: usize, dst_start: usize, width: usize) {
-    if src_start < dst_start {
-        let (left, right) = rows.split_at_mut(dst_start);
-        right[..width].copy_from_slice(&left[src_start..src_start + width]);
-    } else {
-        let (left, right) = rows.split_at_mut(src_start);
-        left[dst_start..dst_start + width].copy_from_slice(&right[..width]);
     }
 }
 
