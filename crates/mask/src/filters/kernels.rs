@@ -366,10 +366,17 @@ pub(super) fn seeded_flood_fill(
 
     let pixels = width.saturating_mul(height);
     validate_u32_queue_capacity(pixels, "flood fill queue exceeds u32 pixel index capacity")?;
-    let (visited, queue) =
-        scratch.named_bytes_and_u32_stack_buffer("seeded-flood-fill-visited", pixels);
-    visited.fill(0);
-    enqueue_matching_mask(rows, width, visited, queue, seed_x, seed_y, target_on)?;
+    let (_, queue) = scratch.named_bytes_and_u32_stack_buffer("seeded-flood-fill-in-place", 0);
+    let mut planes = mask.as_frame_mut().planes_mut();
+    let plane = planes
+        .get_mut(0)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "flood fill mask has no writable plane",
+        })?;
+    let stride = plane.stride();
+    let data = plane.data();
+    queue.push((seed_y * width + seed_x) as u32);
+    data[seed_y * stride + seed_x] = fill_value;
 
     let mut head = 0usize;
     while head < queue.len() {
@@ -377,29 +384,24 @@ pub(super) fn seeded_flood_fill(
         head += 1;
         let x = index % width;
         let y = index / width;
-        if x > 0 {
-            enqueue_matching_mask(rows, width, visited, queue, x - 1, y, target_on)?;
+        if x > 0 && mark_matching_mask_in_place(data, stride, x - 1, y, target_on, fill_value) {
+            queue.push((y * width + x - 1) as u32);
         }
-        if x + 1 < width {
-            enqueue_matching_mask(rows, width, visited, queue, x + 1, y, target_on)?;
+        if x + 1 < width
+            && mark_matching_mask_in_place(data, stride, x + 1, y, target_on, fill_value)
+        {
+            queue.push((y * width + x + 1) as u32);
         }
-        if y > 0 {
-            enqueue_matching_mask(rows, width, visited, queue, x, y - 1, target_on)?;
+        if y > 0 && mark_matching_mask_in_place(data, stride, x, y - 1, target_on, fill_value) {
+            queue.push(((y - 1) * width + x) as u32);
         }
-        if y + 1 < height {
-            enqueue_matching_mask(rows, width, visited, queue, x, y + 1, target_on)?;
+        if y + 1 < height
+            && mark_matching_mask_in_place(data, stride, x, y + 1, target_on, fill_value)
+        {
+            queue.push(((y + 1) * width + x) as u32);
         }
     }
 
-    let mut rows_mut = mask.as_frame_mut().visible_rows_mut(0)?;
-    rows_mut.for_each_row_mut(|y, mut row| {
-        for x in 0..width {
-            let index = y * width + x;
-            if visited[index] != 0 {
-                row.data()[x] = fill_value;
-            }
-        }
-    });
     Ok(queue.len() as u32)
 }
 
@@ -1553,6 +1555,22 @@ pub(super) fn enqueue_matching_mask(
         queue.push(index as u32);
     }
     Ok(())
+}
+
+fn mark_matching_mask_in_place(
+    data: &mut [u8],
+    stride: usize,
+    x: usize,
+    y: usize,
+    target_on: bool,
+    fill_value: u8,
+) -> bool {
+    let offset = y * stride + x;
+    if (data[offset] != 0) == target_on {
+        data[offset] = fill_value;
+        return true;
+    }
+    false
 }
 
 pub(super) fn enqueue_matching_luma(
