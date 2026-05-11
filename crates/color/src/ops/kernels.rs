@@ -722,6 +722,10 @@ fn demosaic_rggb_equal_rows_to_packed<
     if width == 0 {
         return;
     }
+    if BPP == 3 {
+        demosaic_rggb_equal_rows_to_3ch::<BGR, GREEN_SMOOTHED>(row, plan, y, width, dst);
+        return;
+    }
     let first = demosaic_equal_rows_pixel(row, plan, y, width, 0);
     write_bilinear_fast_components_at::<BGR, BPP>(dst, 0, first.r, first.g, first.b);
 
@@ -791,6 +795,113 @@ fn demosaic_rggb_equal_rows_to_packed<
             last.b,
         );
     }
+}
+
+fn demosaic_rggb_equal_rows_to_3ch<const BGR: bool, const GREEN_SMOOTHED: bool>(
+    row: &[u8],
+    plan: BayerDemosaicPlan,
+    y: usize,
+    width: usize,
+    dst: &mut [u8],
+) {
+    let first = demosaic_equal_rows_pixel(row, plan, y, width, 0);
+    write_3ch_components_at::<BGR>(dst, 0, first.r, first.g, first.b);
+
+    let interior_end = width - 1;
+    let pair_count = interior_end.saturating_sub(1) / 2;
+    let mut x = 1usize;
+    let quad_count = pair_count / 2;
+    for quad in dst[3..].chunks_exact_mut(12).take(quad_count) {
+        if y & 1 == 0 {
+            let (first, second) = quad.split_at_mut(6);
+            write_rggb_equal_row_even_pair::<BGR, GREEN_SMOOTHED>(row, x, first);
+            write_rggb_equal_row_even_pair::<BGR, GREEN_SMOOTHED>(row, x + 2, second);
+        } else {
+            let (first, second) = quad.split_at_mut(6);
+            write_rggb_equal_row_odd_pair::<BGR, GREEN_SMOOTHED>(row, x, first);
+            write_rggb_equal_row_odd_pair::<BGR, GREEN_SMOOTHED>(row, x + 2, second);
+        }
+        x += 4;
+    }
+    if pair_count & 1 != 0 {
+        let offset = x * 3;
+        if y & 1 == 0 {
+            write_rggb_equal_row_even_pair::<BGR, GREEN_SMOOTHED>(
+                row,
+                x,
+                &mut dst[offset..offset + 6],
+            );
+        } else {
+            write_rggb_equal_row_odd_pair::<BGR, GREEN_SMOOTHED>(
+                row,
+                x,
+                &mut dst[offset..offset + 6],
+            );
+        }
+        x += 2;
+    }
+
+    if x < interior_end {
+        let offset = x * 3;
+        if y & 1 == 0 {
+            let green = equal_row_green_site::<GREEN_SMOOTHED>(row, x);
+            let red = avg_bayer_sum2(row[x - 1] as u16 + row[x + 1] as u16);
+            write_3ch_components_at::<BGR>(dst, offset, red, green, row[x]);
+        } else {
+            let neighbor = avg_bayer_sum2(row[x - 1] as u16 + row[x + 1] as u16);
+            write_3ch_components_at::<BGR>(
+                dst,
+                offset,
+                neighbor,
+                avg_bayer_sum4(row[x - 1] as u16 + row[x + 1] as u16 + u16::from(row[x]) * 2),
+                row[x],
+            );
+        }
+    }
+
+    if width > 1 {
+        let last = demosaic_equal_rows_pixel(row, plan, y, width, width - 1);
+        write_3ch_components_at::<BGR>(dst, (width - 1) * 3, last.r, last.g, last.b);
+    }
+}
+
+#[inline(always)]
+fn write_rggb_equal_row_even_pair<const BGR: bool, const GREEN_SMOOTHED: bool>(
+    row: &[u8],
+    x: usize,
+    dst: &mut [u8],
+) {
+    let green = equal_row_green_site::<GREEN_SMOOTHED>(row, x);
+    let red = avg_bayer_sum2(row[x - 1] as u16 + row[x + 1] as u16);
+    write_3ch_pair_components::<BGR>(
+        dst,
+        red,
+        green,
+        row[x],
+        row[x + 1],
+        avg_bayer_sum4(row[x] as u16 + row[x + 2] as u16 + u16::from(row[x + 1]) * 2),
+        avg_bayer_sum2(row[x] as u16 + row[x + 2] as u16),
+    );
+}
+
+#[inline(always)]
+fn write_rggb_equal_row_odd_pair<const BGR: bool, const GREEN_SMOOTHED: bool>(
+    row: &[u8],
+    x: usize,
+    dst: &mut [u8],
+) {
+    let neighbor = avg_bayer_sum2(row[x - 1] as u16 + row[x + 1] as u16);
+    let green = avg_bayer_sum4(row[x - 1] as u16 + row[x + 1] as u16 + u16::from(row[x]) * 2);
+    let gx = x + 1;
+    write_3ch_pair_components::<BGR>(
+        dst,
+        neighbor,
+        green,
+        row[x],
+        row[gx],
+        equal_row_green_site::<GREEN_SMOOTHED>(row, gx),
+        avg_bayer_sum2(row[gx - 1] as u16 + row[gx + 1] as u16),
+    );
 }
 
 fn demosaic_equal_rows_pixel(
@@ -1386,6 +1497,33 @@ fn write_3ch_components_at<const BGR: bool>(dst: &mut [u8], offset: usize, r: u8
         dst[offset] = r;
         dst[offset + 1] = g;
         dst[offset + 2] = b;
+    }
+}
+
+#[inline(always)]
+fn write_3ch_pair_components<const BGR: bool>(
+    dst: &mut [u8],
+    r0: u8,
+    g0: u8,
+    b0: u8,
+    r1: u8,
+    g1: u8,
+    b1: u8,
+) {
+    if BGR {
+        dst[0] = b0;
+        dst[1] = g0;
+        dst[2] = r0;
+        dst[3] = b1;
+        dst[4] = g1;
+        dst[5] = r1;
+    } else {
+        dst[0] = r0;
+        dst[1] = g0;
+        dst[2] = b0;
+        dst[3] = r1;
+        dst[4] = g1;
+        dst[5] = b1;
     }
 }
 
