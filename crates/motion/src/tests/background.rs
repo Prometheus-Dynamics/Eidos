@@ -1,5 +1,5 @@
 use super::*;
-use eidos_core::EidosError;
+use eidos_core::{EidosError, FrameLease};
 use eidos_test_fixtures::{FixtureFormat, FixturePattern, FixtureSize, FrameFixture};
 
 #[test]
@@ -77,6 +77,88 @@ fn running_average_background_marks_changes_and_adapts_model() {
     let plane = dst.as_frame().planes().pop().expect("dst plane");
     assert_eq!(&plane.data()[0..2], &[0, 0]);
     assert_eq!(model.frame_count(), 3);
+}
+
+#[test]
+fn running_average_background_matches_full_frame_oracle_for_update_policies() {
+    let first_values = [10, 40, 80, 120, 30, 60, 90, 150, 0, 100, 160, 220];
+    let second_values = [12, 70, 60, 160, 80, 50, 125, 120, 40, 140, 130, 210];
+    let third_values = [30, 65, 100, 130, 85, 90, 110, 170, 10, 100, 170, 250];
+    let first = grey_frame(4, 3, 2, &first_values);
+    let second = grey_frame(4, 3, 2, &second_values);
+    let third = grey_frame(4, 3, 2, &third_values);
+
+    for update_policy in [
+        BackgroundUpdatePolicy::AdaptAlways,
+        BackgroundUpdatePolicy::AdaptUnchangedOnly,
+        BackgroundUpdatePolicy::Freeze,
+    ] {
+        let config = RunningAverageBackgroundConfig {
+            alpha: 0.25,
+            threshold: 25,
+            update_policy,
+            ..RunningAverageBackgroundConfig::default()
+        };
+        let mut model = RunningAverageBackground::new(config);
+        let mut dst = motion_mask(4, 3, 2);
+        let mut expected_model: Vec<f32> =
+            first_values.iter().map(|&value| f32::from(value)).collect();
+
+        model
+            .apply(RunningAverageBackgroundArgs {
+                frame: &first,
+                dst: &mut dst,
+            })
+            .expect("initialize");
+        assert_eq!(
+            visible_mask_pixels(&dst, 4, 3),
+            vec![0; 12],
+            "initial frame should only seed the {update_policy:?} model"
+        );
+
+        let expected_second =
+            running_average_oracle_step(config, &mut expected_model, &second_values);
+        model
+            .apply(RunningAverageBackgroundArgs {
+                frame: &second,
+                dst: &mut dst,
+            })
+            .expect("second");
+        assert_eq!(
+            visible_mask_pixels(&dst, 4, 3),
+            expected_second,
+            "second frame {update_policy:?}"
+        );
+
+        let expected_third =
+            running_average_oracle_step(config, &mut expected_model, &third_values);
+        model
+            .apply(RunningAverageBackgroundArgs {
+                frame: &third,
+                dst: &mut dst,
+            })
+            .expect("third");
+        assert_eq!(
+            visible_mask_pixels(&dst, 4, 3),
+            expected_third,
+            "third frame {update_policy:?}"
+        );
+
+        for (index, expected_background) in expected_model.iter().enumerate() {
+            let x = index % 4;
+            let y = index / 4;
+            let actual = model
+                .confidence_at(x, y, third_values[index])
+                .expect("confidence");
+            let expected_confidence = (1.0
+                - (f32::from(third_values[index]) - *expected_background).abs() / 255.0)
+                .clamp(0.0, 1.0);
+            assert!(
+                (actual.value - expected_confidence).abs() < 1e-6,
+                "confidence {update_policy:?} at ({x},{y})"
+            );
+        }
+    }
 }
 
 #[test]
@@ -507,4 +589,56 @@ fn running_variance_background_rejects_invalid_config_and_shape_changes() {
         })
         .expect_err("shape change should fail");
     assert!(matches!(err, EidosError::IncompatibleFrames { .. }));
+}
+
+fn grey_frame(width: u32, height: u32, stride_padding: usize, pixels: &[u8]) -> FrameLease {
+    let mut frame = FrameFixture::new(FixtureSize { width, height })
+        .format(FixtureFormat::Grey)
+        .stride_padding(stride_padding)
+        .build()
+        .expect("grey frame");
+    {
+        let mut planes = frame.planes_mut();
+        let mut plane = planes.pop().expect("plane");
+        let stride = plane.stride();
+        let width = width as usize;
+        for (index, value) in pixels.iter().enumerate() {
+            let y = index / width;
+            let x = index % width;
+            plane.data()[y * stride + x] = *value;
+        }
+    }
+    frame
+}
+
+fn visible_mask_pixels(mask: &MotionMask, width: usize, height: usize) -> Vec<u8> {
+    let frame = mask.as_frame();
+    let plane = frame.planes().pop().expect("plane");
+    let stride = plane.stride();
+    let mut out = Vec::with_capacity(width * height);
+    for y in 0..height {
+        out.extend_from_slice(&plane.data()[y * stride..y * stride + width]);
+    }
+    out
+}
+
+fn running_average_oracle_step(
+    config: RunningAverageBackgroundConfig,
+    model: &mut [f32],
+    pixels: &[u8],
+) -> Vec<u8> {
+    let mut out = Vec::with_capacity(pixels.len());
+    for (background, &pixel) in model.iter_mut().zip(pixels) {
+        let current = f32::from(pixel);
+        let changed = (current - *background).abs() > f32::from(config.threshold);
+        if match config.update_policy {
+            BackgroundUpdatePolicy::AdaptAlways => true,
+            BackgroundUpdatePolicy::Freeze => false,
+            BackgroundUpdatePolicy::AdaptUnchangedOnly => !changed,
+        } {
+            *background += config.alpha * (current - *background);
+        }
+        out.push(if changed { 255 } else { 0 });
+    }
+    out
 }
