@@ -165,22 +165,17 @@ pub fn rgb8_to_lab(rgb: Rgb8) -> LabF32 {
     }
 }
 
-pub fn rgb_to_encoded_lab(rgb: Rgb8) -> Rgb8 {
-    let xyz = rgb_to_xyz_rg_tables();
-    let lab_f = lab_f_unit_table();
-    rgb_to_encoded_lab_with_tables(rgb, xyz, lab_f)
-}
-
 pub(super) fn rgb_to_encoded_lab_with_tables(
     rgb: Rgb8,
-    xyz: &RgbToXyzRgTables,
+    xyz: &RgbToXyzTables,
     lab_f: &[f32; UNIT_LOOKUP_LEN],
 ) -> Rgb8 {
-    let rg_index = ((rgb.r as usize) << 8) | rgb.g as usize;
-    let rg = xyz.rg[rg_index];
-    let x = rg.x + xyz.x_b[rgb.b as usize];
-    let y = rg.y + xyz.y_b[rgb.b as usize];
-    let z = rg.z + xyz.z_b[rgb.b as usize];
+    let r = rgb.r as usize;
+    let g = rgb.g as usize;
+    let b = rgb.b as usize;
+    let x = xyz.x_r[r] + xyz.x_g[g] + xyz.x_b[b];
+    let y = xyz.y_r[r] + xyz.y_g[g] + xyz.y_b[b];
+    let z = xyz.z_r[r] + xyz.z_g[g] + xyz.z_b[b];
     let fx = lab_f[unit_lookup_index(x)];
     let fy = lab_f[unit_lookup_index(y)];
     let fz = lab_f[unit_lookup_index(z)];
@@ -360,7 +355,7 @@ fn encoded_hue_table() -> &'static [EncodedHue; 256] {
     })
 }
 
-struct RgbToXyzTables {
+pub(super) struct RgbToXyzTables {
     x_r: [f32; 256],
     x_g: [f32; 256],
     x_b: [f32; 256],
@@ -372,21 +367,7 @@ struct RgbToXyzTables {
     z_b: [f32; 256],
 }
 
-pub(super) struct RgbToXyzRgTables {
-    rg: Box<[Xyz; 256 * 256]>,
-    x_b: [f32; 256],
-    y_b: [f32; 256],
-    z_b: [f32; 256],
-}
-
-#[derive(Clone, Copy)]
-struct Xyz {
-    x: f32,
-    y: f32,
-    z: f32,
-}
-
-fn rgb_to_xyz_tables() -> &'static RgbToXyzTables {
+pub(super) fn rgb_to_xyz_tables() -> &'static RgbToXyzTables {
     static TABLES: OnceLock<RgbToXyzTables> = OnceLock::new();
     TABLES.get_or_init(|| {
         let srgb = srgb_to_linear_table();
@@ -414,37 +395,6 @@ fn rgb_to_xyz_tables() -> &'static RgbToXyzTables {
             tables.z_b[value] = 0.950_304_1 * linear / 1.088_83;
         }
         tables
-    })
-}
-
-pub(super) fn rgb_to_xyz_rg_tables() -> &'static RgbToXyzRgTables {
-    static TABLES: OnceLock<RgbToXyzRgTables> = OnceLock::new();
-    TABLES.get_or_init(|| {
-        let xyz = rgb_to_xyz_tables();
-        let mut rg = Box::new(
-            [Xyz {
-                x: 0.0,
-                y: 0.0,
-                z: 0.0,
-            }; 256 * 256],
-        );
-        for r in 0..256 {
-            let row = r * 256;
-            for g in 0..256 {
-                let index = row + g;
-                rg[index] = Xyz {
-                    x: xyz.x_r[r] + xyz.x_g[g],
-                    y: xyz.y_r[r] + xyz.y_g[g],
-                    z: xyz.z_r[r] + xyz.z_g[g],
-                };
-            }
-        }
-        RgbToXyzRgTables {
-            rg,
-            x_b: xyz.x_b,
-            y_b: xyz.y_b,
-            z_b: xyz.z_b,
-        }
     })
 }
 
