@@ -1,5 +1,5 @@
 use super::*;
-use crate::edges::kernels::{gradient_output_luma_buffer_clamp_rows, gradient_output_rows};
+use crate::edges::kernels::{gradient_output_rows, gradient_output_rows_clamp_direct};
 impl GradientOutput {
     pub fn new(config: EdgeConfig) -> Self {
         Self {
@@ -33,40 +33,39 @@ impl GradientOutput {
 
         let src = luma_source(args.src, LumaPolicy::PreferNative)?;
         let src_rows = src.rows()?;
-        let mut magnitude_rows = args.magnitude.as_frame_mut().visible_rows_mut(0)?;
-        if src_rows.len() != magnitude_rows.len() || src_rows.width() != magnitude_rows.row_bytes()
-        {
-            return Err(EidosError::IncompatibleFrames {
-                reason: "gradient source luma shape and magnitude shape differ",
-            });
-        }
         match args.orientation {
             Some(orientation) => {
                 validate_writable(orientation.as_frame_mut())?;
-                let mut orientation_rows = orientation.as_frame_mut().visible_rows_mut(0)?;
-                if src_rows.len() != orientation_rows.len()
-                    || src_rows.width() != orientation_rows.row_bytes()
+                if self.config.border == BorderMode::Clamp
+                    && matches!(
+                        self.config.kernel,
+                        EdgeKernel::Sobel | EdgeKernel::Prewitt | EdgeKernel::Scharr
+                    )
                 {
-                    return Err(EidosError::IncompatibleFrames {
-                        reason: "gradient source luma shape and orientation shape differ",
-                    });
-                }
-                if self.config.kernel == EdgeKernel::Sobel
-                    && self.config.border == BorderMode::Clamp
-                    && matches!(src_rows.kind(), LumaSourceKind::PackedColor(_))
-                {
-                    materialize_luma_rows(src_rows, &mut self.luma_scratch)?;
-                    self.orientation_values
-                        .resize(src_rows.width().saturating_mul(src_rows.len()), 0);
-                    gradient_output_luma_buffer_clamp_rows(
-                        &self.luma_scratch,
-                        src_rows.width(),
-                        src_rows.len(),
-                        &mut magnitude_rows,
-                        Some(&mut orientation_rows),
-                        &mut self.orientation_values,
+                    gradient_output_rows_clamp_direct(
+                        self.config,
+                        src_rows,
+                        args.magnitude,
+                        orientation,
+                        &mut self.luma_scratch,
                     )
                 } else {
+                    let mut magnitude_rows = args.magnitude.as_frame_mut().visible_rows_mut(0)?;
+                    if src_rows.len() != magnitude_rows.len()
+                        || src_rows.width() != magnitude_rows.row_bytes()
+                    {
+                        return Err(EidosError::IncompatibleFrames {
+                            reason: "gradient source luma shape and magnitude shape differ",
+                        });
+                    }
+                    let mut orientation_rows = orientation.as_frame_mut().visible_rows_mut(0)?;
+                    if src_rows.len() != orientation_rows.len()
+                        || src_rows.width() != orientation_rows.row_bytes()
+                    {
+                        return Err(EidosError::IncompatibleFrames {
+                            reason: "gradient source luma shape and orientation shape differ",
+                        });
+                    }
                     gradient_output_rows(
                         self.config,
                         src_rows,
@@ -76,40 +75,23 @@ impl GradientOutput {
                     )
                 }
             }
-            None => gradient_output_rows(
-                self.config,
-                src_rows,
-                &mut magnitude_rows,
-                None,
-                &mut self.orientation_values,
-            ),
-        }
-    }
-}
-
-fn materialize_luma_rows(src: LumaRows<'_>, scratch: &mut Vec<u8>) -> EidosResult<()> {
-    let width = src.width();
-    let height = src.len();
-    scratch.resize(width.saturating_mul(height), 0);
-    for y in 0..height {
-        let row = src.row(y)?;
-        let out = &mut scratch[y * width..(y + 1) * width];
-        match row.kind() {
-            LumaSourceKind::Native | LumaSourceKind::Nv12 => {
-                out.copy_from_slice(&row.data()[..width]);
-            }
-            LumaSourceKind::Yuyv => {
-                for (dst, pixel) in out.iter_mut().zip(row.data().chunks_exact(2)) {
-                    *dst = pixel[0];
+            None => {
+                let mut magnitude_rows = args.magnitude.as_frame_mut().visible_rows_mut(0)?;
+                if src_rows.len() != magnitude_rows.len()
+                    || src_rows.width() != magnitude_rows.row_bytes()
+                {
+                    return Err(EidosError::IncompatibleFrames {
+                        reason: "gradient source luma shape and magnitude shape differ",
+                    });
                 }
-            }
-            LumaSourceKind::PackedColor(channels) => {
-                let bpp = channels.bytes_per_pixel();
-                for (dst, pixel) in out.iter_mut().zip(row.data().chunks_exact(bpp)) {
-                    *dst = packed_luma(pixel, channels);
-                }
+                gradient_output_rows(
+                    self.config,
+                    src_rows,
+                    &mut magnitude_rows,
+                    None,
+                    &mut self.orientation_values,
+                )
             }
         }
     }
-    Ok(())
 }

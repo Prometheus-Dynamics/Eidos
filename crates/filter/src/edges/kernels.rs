@@ -143,55 +143,6 @@ pub(super) fn scharr_luma_buffer_clamp_rows(
     Ok(())
 }
 
-pub(super) fn gradient_output_luma_buffer_clamp_rows(
-    src: &[u8],
-    width: usize,
-    height: usize,
-    magnitude: &mut eidos_core::VisibleRowsMut<'_>,
-    orientation: Option<&mut eidos_core::VisibleRowsMut<'_>>,
-    orientation_values: &mut [u8],
-) -> EidosResult<()> {
-    let expected_len = width.saturating_mul(height);
-    if src.len() < expected_len || orientation_values.len() < expected_len {
-        return Err(EidosError::InvalidFrameDescriptor {
-            reason: "Sobel gradient materialized buffer is smaller than frame dimensions",
-        });
-    }
-    magnitude.for_each_row_mut(|y, mut magnitude_row| {
-        let y0 = y.saturating_sub(1);
-        let y2 = (y + 1).min(height.saturating_sub(1));
-        let a = &src[y0 * width..(y0 + 1) * width];
-        let b = &src[y * width..(y + 1) * width];
-        let c = &src[y2 * width..(y2 + 1) * width];
-        let magnitude_data = &mut magnitude_row.data()[..width];
-        for (x, magnitude) in magnitude_data.iter_mut().enumerate() {
-            let left = x.saturating_sub(1);
-            let right = x.saturating_add(1).min(width.saturating_sub(1));
-            let (gx, gy) = sobel_components_from_samples([
-                i16::from(a[left]),
-                i16::from(a[x]),
-                i16::from(a[right]),
-                i16::from(b[left]),
-                i16::from(b[x]),
-                i16::from(b[right]),
-                i16::from(c[left]),
-                i16::from(c[x]),
-                i16::from(c[right]),
-            ]);
-            *magnitude = gradient_magnitude(gx, gy, SOBEL_PLAN.divisor);
-            orientation_values[y * width + x] = gradient_orientation(gx, gy);
-        }
-    });
-    if let Some(orientation) = orientation {
-        orientation.for_each_row_mut(|y, mut row| {
-            let start = y * width;
-            let end = start + width;
-            row.data()[..width].copy_from_slice(&orientation_values[start..end]);
-        });
-    }
-    Ok(())
-}
-
 pub(super) fn gaussian_to_buffer(
     radius: u32,
     border: BorderMode,
@@ -1366,6 +1317,252 @@ fn gradient_output_rows_clamp_strided(
         });
     }
     Ok(())
+}
+
+pub(super) fn gradient_output_rows_clamp_direct(
+    config: EdgeConfig,
+    src: LumaRows<'_>,
+    magnitude: &mut crate::EdgeFrame,
+    orientation: &mut crate::LumaFrame,
+    luma_ring: &mut Vec<u8>,
+) -> EidosResult<()> {
+    let plan = gradient_kernel(config.kernel).ok_or(EidosError::IncompatibleFrames {
+        reason: "gradient output requires a directional edge kernel",
+    })?;
+    let width = src.width();
+    let height = src.len();
+    let magnitude_shape = magnitude.as_frame().plane_shape(0)?;
+    let orientation_shape = orientation.as_frame().plane_shape(0)?;
+    if magnitude_shape.height != height
+        || orientation_shape.height != height
+        || magnitude_shape.row_bytes < width
+        || orientation_shape.row_bytes < width
+    {
+        return Err(EidosError::IncompatibleFrames {
+            reason: "gradient output source and destination row shapes differ",
+        });
+    }
+
+    let mut magnitude_planes = magnitude.as_frame_mut().planes_mut();
+    let magnitude_plane =
+        magnitude_planes
+            .get_mut(0)
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "gradient magnitude plane is missing",
+            })?;
+    let magnitude_stride = magnitude_plane.stride();
+    let magnitude_data = magnitude_plane.data();
+
+    let mut orientation_planes = orientation.as_frame_mut().planes_mut();
+    let orientation_plane =
+        orientation_planes
+            .get_mut(0)
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "gradient orientation plane is missing",
+            })?;
+    let orientation_stride = orientation_plane.stride();
+    let orientation_data = orientation_plane.data();
+
+    match src.kind() {
+        LumaSourceKind::Native | LumaSourceKind::Nv12 => gradient_output_direct_strided_rows(
+            src,
+            width,
+            height,
+            1,
+            plan,
+            magnitude_data,
+            magnitude_stride,
+            orientation_data,
+            orientation_stride,
+        ),
+        LumaSourceKind::Yuyv => gradient_output_direct_strided_rows(
+            src,
+            width,
+            height,
+            2,
+            plan,
+            magnitude_data,
+            magnitude_stride,
+            orientation_data,
+            orientation_stride,
+        ),
+        LumaSourceKind::PackedColor(_) => {
+            luma_ring.resize(width.saturating_mul(3), 0);
+            let mut tags = [usize::MAX; 3];
+            for y in 0..height {
+                let y0 = y.saturating_sub(1);
+                let y1 = y;
+                let y2 = (y + 1).min(height.saturating_sub(1));
+                let slot0 = ensure_packed_luma_ring_row(src, width, y0, luma_ring, &mut tags)?;
+                let slot1 = ensure_packed_luma_ring_row(src, width, y1, luma_ring, &mut tags)?;
+                let slot2 = ensure_packed_luma_ring_row(src, width, y2, luma_ring, &mut tags)?;
+                let a = &luma_ring[slot0 * width..(slot0 + 1) * width];
+                let b = &luma_ring[slot1 * width..(slot1 + 1) * width];
+                let c = &luma_ring[slot2 * width..(slot2 + 1) * width];
+                let magnitude_row =
+                    visible_output_row_mut(magnitude_data, magnitude_stride, width, y)?;
+                let orientation_row =
+                    visible_output_row_mut(orientation_data, orientation_stride, width, y)?;
+                write_gradient_output_direct_row(
+                    a,
+                    b,
+                    c,
+                    width,
+                    1,
+                    plan,
+                    magnitude_row,
+                    orientation_row,
+                );
+            }
+            Ok(())
+        }
+    }
+}
+
+fn gradient_output_direct_strided_rows(
+    src: LumaRows<'_>,
+    width: usize,
+    height: usize,
+    stride: usize,
+    plan: GradientKernelPlan,
+    magnitude_data: &mut [u8],
+    magnitude_stride: usize,
+    orientation_data: &mut [u8],
+    orientation_stride: usize,
+) -> EidosResult<()> {
+    for y in 0..height {
+        let rows = clamp_triplet(src, y, height)?;
+        let a = rows[0].data();
+        let b = rows[1].data();
+        let c = rows[2].data();
+        if !rows_have_strided_width([a, b, c], width, stride) {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "gradient source row is shorter than visible width",
+            });
+        }
+        let magnitude_row = visible_output_row_mut(magnitude_data, magnitude_stride, width, y)?;
+        let orientation_row =
+            visible_output_row_mut(orientation_data, orientation_stride, width, y)?;
+        write_gradient_output_direct_row(
+            a,
+            b,
+            c,
+            width,
+            stride,
+            plan,
+            magnitude_row,
+            orientation_row,
+        );
+    }
+    Ok(())
+}
+
+fn visible_output_row_mut(
+    data: &mut [u8],
+    stride: usize,
+    width: usize,
+    y: usize,
+) -> EidosResult<&mut [u8]> {
+    let start = y
+        .checked_mul(stride)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "gradient output row offset overflowed",
+        })?;
+    let end = start
+        .checked_add(width)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "gradient output row end overflowed",
+        })?;
+    data.get_mut(start..end)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "gradient output row is outside plane data",
+        })
+}
+
+fn write_gradient_output_direct_row(
+    a: &[u8],
+    b: &[u8],
+    c: &[u8],
+    width: usize,
+    stride: usize,
+    plan: GradientKernelPlan,
+    magnitude: &mut [u8],
+    orientation: &mut [u8],
+) {
+    if width == 0 {
+        return;
+    }
+    let kernel = match gradient_clamp_kind(plan) {
+        GradientClampKind::Sobel => SobelLikeKernel::Sobel,
+        GradientClampKind::Prewitt => SobelLikeKernel::Prewitt,
+        GradientClampKind::Scharr => SobelLikeKernel::Scharr,
+        GradientClampKind::Generic => unreachable!("generic gradient output uses row dispatch"),
+    };
+    write_gradient_output_direct_pixel(
+        a,
+        b,
+        c,
+        (0, 0, width.min(2) - 1),
+        stride,
+        kernel,
+        &mut magnitude[0],
+        &mut orientation[0],
+    );
+    for x in 1..width.saturating_sub(1) {
+        write_gradient_output_direct_pixel(
+            a,
+            b,
+            c,
+            (x - 1, x, x + 1),
+            stride,
+            kernel,
+            &mut magnitude[x],
+            &mut orientation[x],
+        );
+    }
+    if width > 1 {
+        let x = width - 1;
+        write_gradient_output_direct_pixel(
+            a,
+            b,
+            c,
+            (x - 1, x, x),
+            stride,
+            kernel,
+            &mut magnitude[x],
+            &mut orientation[x],
+        );
+    }
+}
+
+#[inline(always)]
+fn write_gradient_output_direct_pixel(
+    a: &[u8],
+    b: &[u8],
+    c: &[u8],
+    xs: (usize, usize, usize),
+    stride: usize,
+    kernel: SobelLikeKernel,
+    magnitude: &mut u8,
+    orientation: &mut u8,
+) {
+    let (left, center, right) = xs;
+    let (gx, gy, divisor) = match kernel {
+        SobelLikeKernel::Sobel => {
+            let (gx, gy) = sobel_components_strided(a, b, c, left, center, right, stride);
+            (gx, gy, SOBEL_PLAN.divisor)
+        }
+        SobelLikeKernel::Prewitt => {
+            let (gx, gy) = prewitt_components_strided(a, b, c, left, center, right, stride);
+            (gx, gy, PREWITT_PLAN.divisor)
+        }
+        SobelLikeKernel::Scharr => {
+            let (gx, gy) = scharr_components_strided(a, b, c, left, center, right, stride);
+            (gx, gy, SCHARR_PLAN.divisor)
+        }
+    };
+    *magnitude = gradient_magnitude(gx, gy, divisor);
+    *orientation = gradient_orientation(gx, gy);
 }
 
 #[derive(Clone, Copy)]
