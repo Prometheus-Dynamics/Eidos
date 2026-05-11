@@ -1,4 +1,6 @@
 use super::*;
+use eidos_core::MaskFrame;
+use std::collections::VecDeque;
 use eidos_test_fixtures::{FixtureSize, FrameFixture};
 
 #[test]
@@ -177,6 +179,128 @@ fn connected_components_exposes_four_and_eight_connectivity_policy() {
             .len(),
         1
     );
+}
+
+#[test]
+fn connected_components_match_independent_label_oracle_for_connectivity_modes() {
+    let pixels = [
+        255, 0, 0, 0, 255, 255, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 0, 0, 0, 255, 0,
+        255, 0, 0, 255, 0, 255, 0, 0, 0, 255, 0, 0,
+    ];
+    let mask = mask_frame(7, 5, 3, &pixels);
+
+    for connectivity in [Connectivity::Four, Connectivity::Eight] {
+        let (expected_components, expected_labels) =
+            connected_components_oracle(&pixels, 7, 5, connectivity);
+
+        let mut components = ConnectedComponents::with_connectivity(connectivity);
+        let found = components
+            .apply(ConnectedComponentsArgs { mask: &mask })
+            .expect("components")
+            .clone();
+        assert_eq!(found.items, expected_components, "connectivity {connectivity:?}");
+        assert_eq!(components.labels(), expected_labels, "connectivity {connectivity:?}");
+
+        let mut rle = ConnectedComponents::with_connectivity(connectivity);
+        let rle_found = rle
+            .apply_run_length(ConnectedComponentsArgs { mask: &mask })
+            .expect("run length")
+            .clone();
+        assert_eq!(rle_found.items, expected_components, "run length {connectivity:?}");
+        assert_eq!(rle.labels(), expected_labels, "run length {connectivity:?}");
+    }
+}
+
+fn mask_frame(width: u32, height: u32, stride_padding: usize, pixels: &[u8]) -> MaskFrame {
+    let mut mask = FrameFixture::new(FixtureSize { width, height })
+        .stride_padding(stride_padding)
+        .build_mask()
+        .expect("mask");
+    {
+        let mut planes = mask.as_frame_mut().planes_mut();
+        let mut plane = planes.pop().expect("plane");
+        let stride = plane.stride();
+        let width = width as usize;
+        for (index, value) in pixels.iter().enumerate() {
+            let y = index / width;
+            let x = index % width;
+            plane.data()[y * stride + x] = *value;
+        }
+    }
+    mask
+}
+
+fn connected_components_oracle(
+    src: &[u8],
+    width: usize,
+    height: usize,
+    connectivity: Connectivity,
+) -> (Vec<Component>, Vec<u32>) {
+    let mut labels = vec![0u32; width * height];
+    let mut components = Vec::new();
+    let mut next_label = 1u32;
+    let mut queue = VecDeque::new();
+    for y in 0..height {
+        for x in 0..width {
+            let index = y * width + x;
+            if src[index] == 0 || labels[index] != 0 {
+                continue;
+            }
+            labels[index] = next_label;
+            queue.push_back((x, y));
+            let mut component = Component {
+                label: next_label,
+                area: 0,
+                min_x: x as u32,
+                min_y: y as u32,
+                max_x: x as u32,
+                max_y: y as u32,
+            };
+            while let Some((cx, cy)) = queue.pop_front() {
+                component.area += 1;
+                component.min_x = component.min_x.min(cx as u32);
+                component.min_y = component.min_y.min(cy as u32);
+                component.max_x = component.max_x.max(cx as u32);
+                component.max_y = component.max_y.max(cy as u32);
+                for (nx, ny) in component_neighbors(cx, cy, width, height, connectivity) {
+                    let neighbor_index = ny * width + nx;
+                    if src[neighbor_index] != 0 && labels[neighbor_index] == 0 {
+                        labels[neighbor_index] = next_label;
+                        queue.push_back((nx, ny));
+                    }
+                }
+            }
+            components.push(component);
+            next_label += 1;
+        }
+    }
+    (components, labels)
+}
+
+fn component_neighbors(
+    x: usize,
+    y: usize,
+    width: usize,
+    height: usize,
+    connectivity: Connectivity,
+) -> Vec<(usize, usize)> {
+    let mut neighbors = Vec::with_capacity(8);
+    for dy in -1isize..=1 {
+        for dx in -1isize..=1 {
+            if dx == 0 && dy == 0 {
+                continue;
+            }
+            if connectivity == Connectivity::Four && dx.unsigned_abs() + dy.unsigned_abs() != 1 {
+                continue;
+            }
+            let nx = x as isize + dx;
+            let ny = y as isize + dy;
+            if nx >= 0 && ny >= 0 && (nx as usize) < width && (ny as usize) < height {
+                neighbors.push((nx as usize, ny as usize));
+            }
+        }
+    }
+    neighbors
 }
 
 #[test]
