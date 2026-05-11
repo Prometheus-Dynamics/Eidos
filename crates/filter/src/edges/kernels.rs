@@ -1080,6 +1080,31 @@ fn gradient_output_rows_clamp(
 ) -> EidosResult<()> {
     let width = src.width();
     let height = src.len();
+    if !matches!(gradient_clamp_kind(plan), GradientClampKind::Generic) {
+        match src.kind() {
+            LumaSourceKind::Native | LumaSourceKind::Nv12 => {
+                return gradient_output_rows_clamp_strided(
+                    src,
+                    magnitude,
+                    orientation,
+                    orientation_values,
+                    plan,
+                    1,
+                );
+            }
+            LumaSourceKind::Yuyv => {
+                return gradient_output_rows_clamp_strided(
+                    src,
+                    magnitude,
+                    orientation,
+                    orientation_values,
+                    plan,
+                    2,
+                );
+            }
+            LumaSourceKind::PackedColor(_) => {}
+        }
+    }
     let mut result = Ok(());
     let mut orientation_slice = orientation.as_ref().map(|_| {
         orientation_values.resize(width.saturating_mul(height), 0);
@@ -1140,6 +1165,195 @@ fn gradient_output_rows_clamp(
                     }
                 }
             }
+        }
+    });
+    result?;
+    if let (Some(orientation), Some(values)) = (orientation, orientation_slice) {
+        orientation.for_each_row_mut(|y, mut row| {
+            let start = y * width;
+            let end = start + width;
+            row.data()[..width].copy_from_slice(&values[start..end]);
+        });
+    }
+    Ok(())
+}
+
+fn gradient_output_rows_clamp_strided(
+    src: LumaRows<'_>,
+    magnitude: &mut eidos_core::VisibleRowsMut<'_>,
+    orientation: Option<&mut eidos_core::VisibleRowsMut<'_>>,
+    orientation_values: &mut Vec<u8>,
+    plan: GradientKernelPlan,
+    stride: usize,
+) -> EidosResult<()> {
+    let width = src.width();
+    let height = src.len();
+    let mut result = Ok(());
+    let mut orientation_slice = orientation.as_ref().map(|_| {
+        orientation_values.resize(width.saturating_mul(height), 0);
+        &mut orientation_values[..]
+    });
+    magnitude.for_each_row_mut(|y, mut magnitude_row| {
+        if result.is_err() {
+            return;
+        }
+        let rows = match clamp_triplet(src, y, height) {
+            Ok(rows) => rows,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        let a = rows[0].data();
+        let b = rows[1].data();
+        let c = rows[2].data();
+        if !rows_have_strided_width([a, b, c], width, stride) {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "gradient source row is shorter than visible width",
+            });
+            return;
+        }
+        let magnitude_data = &mut magnitude_row.data()[..width];
+        if width == 0 {
+            return;
+        }
+        match gradient_clamp_kind(plan) {
+            GradientClampKind::Sobel => {
+                write_gradient_output_strided_pixel(
+                    a,
+                    b,
+                    c,
+                    (0, 0, width.min(2) - 1),
+                    stride,
+                    SobelLikeKernel::Sobel,
+                    &mut magnitude_data[0],
+                    orientation_slice.as_deref_mut(),
+                    y * width,
+                );
+                for (x, magnitude) in magnitude_data
+                    .iter_mut()
+                    .enumerate()
+                    .take(width.saturating_sub(1))
+                    .skip(1)
+                {
+                    write_gradient_output_strided_pixel(
+                        a,
+                        b,
+                        c,
+                        (x - 1, x, x + 1),
+                        stride,
+                        SobelLikeKernel::Sobel,
+                        magnitude,
+                        orientation_slice.as_deref_mut(),
+                        y * width + x,
+                    );
+                }
+                if width > 1 {
+                    let x = width - 1;
+                    write_gradient_output_strided_pixel(
+                        a,
+                        b,
+                        c,
+                        (x - 1, x, x),
+                        stride,
+                        SobelLikeKernel::Sobel,
+                        &mut magnitude_data[x],
+                        orientation_slice.as_deref_mut(),
+                        y * width + x,
+                    );
+                }
+            }
+            GradientClampKind::Prewitt => {
+                write_gradient_output_strided_pixel(
+                    a,
+                    b,
+                    c,
+                    (0, 0, width.min(2) - 1),
+                    stride,
+                    SobelLikeKernel::Prewitt,
+                    &mut magnitude_data[0],
+                    orientation_slice.as_deref_mut(),
+                    y * width,
+                );
+                for (x, magnitude) in magnitude_data
+                    .iter_mut()
+                    .enumerate()
+                    .take(width.saturating_sub(1))
+                    .skip(1)
+                {
+                    write_gradient_output_strided_pixel(
+                        a,
+                        b,
+                        c,
+                        (x - 1, x, x + 1),
+                        stride,
+                        SobelLikeKernel::Prewitt,
+                        magnitude,
+                        orientation_slice.as_deref_mut(),
+                        y * width + x,
+                    );
+                }
+                if width > 1 {
+                    let x = width - 1;
+                    write_gradient_output_strided_pixel(
+                        a,
+                        b,
+                        c,
+                        (x - 1, x, x),
+                        stride,
+                        SobelLikeKernel::Prewitt,
+                        &mut magnitude_data[x],
+                        orientation_slice.as_deref_mut(),
+                        y * width + x,
+                    );
+                }
+            }
+            GradientClampKind::Scharr => {
+                write_gradient_output_strided_pixel(
+                    a,
+                    b,
+                    c,
+                    (0, 0, width.min(2) - 1),
+                    stride,
+                    SobelLikeKernel::Scharr,
+                    &mut magnitude_data[0],
+                    orientation_slice.as_deref_mut(),
+                    y * width,
+                );
+                for (x, magnitude) in magnitude_data
+                    .iter_mut()
+                    .enumerate()
+                    .take(width.saturating_sub(1))
+                    .skip(1)
+                {
+                    write_gradient_output_strided_pixel(
+                        a,
+                        b,
+                        c,
+                        (x - 1, x, x + 1),
+                        stride,
+                        SobelLikeKernel::Scharr,
+                        magnitude,
+                        orientation_slice.as_deref_mut(),
+                        y * width + x,
+                    );
+                }
+                if width > 1 {
+                    let x = width - 1;
+                    write_gradient_output_strided_pixel(
+                        a,
+                        b,
+                        c,
+                        (x - 1, x, x),
+                        stride,
+                        SobelLikeKernel::Scharr,
+                        &mut magnitude_data[x],
+                        orientation_slice.as_deref_mut(),
+                        y * width + x,
+                    );
+                }
+            }
+            GradientClampKind::Generic => unreachable!("generic gradient output uses row dispatch"),
         }
     });
     result?;
@@ -1511,6 +1725,20 @@ fn sobel_strided(
     right: usize,
     stride: usize,
 ) -> u8 {
+    let (gx, gy) = sobel_components_strided(a, b, c, left, center, right, stride);
+    gradient_magnitude(gx, gy, SOBEL_PLAN.divisor)
+}
+
+#[inline(always)]
+fn sobel_components_strided(
+    a: &[u8],
+    b: &[u8],
+    c: &[u8],
+    left: usize,
+    center: usize,
+    right: usize,
+    stride: usize,
+) -> (i16, i16) {
     let tl = sample_strided(a, left, stride);
     let tc = sample_strided(a, center, stride);
     let tr = sample_strided(a, right, stride);
@@ -1521,7 +1749,7 @@ fn sobel_strided(
     let br = sample_strided(c, right, stride);
     let gx = (tr + 2 * mr + br) - (tl + 2 * ml + bl);
     let gy = (bl + 2 * bc + br) - (tl + 2 * tc + tr);
-    gradient_magnitude(gx, gy, SOBEL_PLAN.divisor)
+    (gx, gy)
 }
 
 #[inline(always)]
@@ -1534,6 +1762,20 @@ fn prewitt_strided(
     right: usize,
     stride: usize,
 ) -> u8 {
+    let (gx, gy) = prewitt_components_strided(a, b, c, left, center, right, stride);
+    gradient_magnitude(gx, gy, PREWITT_PLAN.divisor)
+}
+
+#[inline(always)]
+fn prewitt_components_strided(
+    a: &[u8],
+    b: &[u8],
+    c: &[u8],
+    left: usize,
+    center: usize,
+    right: usize,
+    stride: usize,
+) -> (i16, i16) {
     let tl = sample_strided(a, left, stride);
     let tc = sample_strided(a, center, stride);
     let tr = sample_strided(a, right, stride);
@@ -1544,7 +1786,7 @@ fn prewitt_strided(
     let br = sample_strided(c, right, stride);
     let gx = (tr + mr + br) - (tl + ml + bl);
     let gy = (bl + bc + br) - (tl + tc + tr);
-    gradient_magnitude(gx, gy, PREWITT_PLAN.divisor)
+    (gx, gy)
 }
 
 #[inline(always)]
@@ -1557,6 +1799,20 @@ fn scharr_strided(
     right: usize,
     stride: usize,
 ) -> u8 {
+    let (gx, gy) = scharr_components_strided(a, b, c, left, center, right, stride);
+    gradient_magnitude(gx, gy, SCHARR_PLAN.divisor)
+}
+
+#[inline(always)]
+fn scharr_components_strided(
+    a: &[u8],
+    b: &[u8],
+    c: &[u8],
+    left: usize,
+    center: usize,
+    right: usize,
+    stride: usize,
+) -> (i16, i16) {
     let tl = sample_strided(a, left, stride);
     let tc = sample_strided(a, center, stride);
     let tr = sample_strided(a, right, stride);
@@ -1567,7 +1823,47 @@ fn scharr_strided(
     let br = sample_strided(c, right, stride);
     let gx = (3 * tr + 10 * mr + 3 * br) - (3 * tl + 10 * ml + 3 * bl);
     let gy = (3 * bl + 10 * bc + 3 * br) - (3 * tl + 10 * tc + 3 * tr);
-    gradient_magnitude(gx, gy, SCHARR_PLAN.divisor)
+    (gx, gy)
+}
+
+#[derive(Clone, Copy)]
+enum SobelLikeKernel {
+    Sobel,
+    Prewitt,
+    Scharr,
+}
+
+#[inline(always)]
+fn write_gradient_output_strided_pixel(
+    a: &[u8],
+    b: &[u8],
+    c: &[u8],
+    xs: (usize, usize, usize),
+    stride: usize,
+    kernel: SobelLikeKernel,
+    magnitude: &mut u8,
+    orientation_values: Option<&mut [u8]>,
+    offset: usize,
+) {
+    let (left, center, right) = xs;
+    let (gx, gy, divisor) = match kernel {
+        SobelLikeKernel::Sobel => {
+            let (gx, gy) = sobel_components_strided(a, b, c, left, center, right, stride);
+            (gx, gy, SOBEL_PLAN.divisor)
+        }
+        SobelLikeKernel::Prewitt => {
+            let (gx, gy) = prewitt_components_strided(a, b, c, left, center, right, stride);
+            (gx, gy, PREWITT_PLAN.divisor)
+        }
+        SobelLikeKernel::Scharr => {
+            let (gx, gy) = scharr_components_strided(a, b, c, left, center, right, stride);
+            (gx, gy, SCHARR_PLAN.divisor)
+        }
+    };
+    *magnitude = gradient_magnitude(gx, gy, divisor);
+    if let Some(values) = orientation_values {
+        values[offset] = gradient_orientation(gx, gy);
+    }
 }
 
 #[inline(always)]
