@@ -1,7 +1,7 @@
 use super::color_math::{
     encoded_hsv_to_rgb, encoded_lab_tables, encoded_lab_to_rgb8_with_tables, hsv_to_rgb,
-    lab_f_fixed_table, linear_to_srgb_unit_table, rgb_to_encoded_hsv,
-    rgb_to_encoded_lab_fixed, rgb_to_hsv, rgb_to_ycbcr, ycbcr_to_rgb,
+    linear_to_srgb_unit_table, rgb_to_encoded_hsv, rgb_to_encoded_lab_fixed_tables,
+    rgb_to_encoded_lab_fixed_with_tables, rgb_to_hsv, rgb_to_ycbcr, ycbcr_to_rgb,
 };
 use crate::{ColorAdjustConfig, EidosResult, Rgb8};
 use eidos_core::{EidosError, LumaFrame};
@@ -233,9 +233,9 @@ pub(crate) fn rgb_to_lab_rows(
     src: eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
 ) -> EidosResult<()> {
-    let lab_f = lab_f_fixed_table();
+    let (lab_f, xyz, encode) = rgb_to_encoded_lab_fixed_tables();
     transform_packed_rgb_rows(src_channels, dst_channels, width, src, dst, |rgb| {
-        rgb_to_encoded_lab_fixed(rgb, lab_f)
+        rgb_to_encoded_lab_fixed_with_tables(rgb, lab_f, xyz, encode)
     })
 }
 

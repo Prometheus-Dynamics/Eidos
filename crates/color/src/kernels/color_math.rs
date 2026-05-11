@@ -165,9 +165,25 @@ pub fn rgb8_to_lab(rgb: Rgb8) -> LabF32 {
     }
 }
 
-pub(super) fn rgb_to_encoded_lab_fixed(rgb: Rgb8, lab_f: &[i32; UNIT_LOOKUP_LEN]) -> Rgb8 {
-    let xyz = rgb_to_xyz_unit_index_tables();
-    let encode = encoded_lab_channel_tables();
+pub(super) fn rgb_to_encoded_lab_fixed_tables(
+) -> (
+    &'static Box<[i32; UNIT_LOOKUP_LEN]>,
+    &'static RgbToXyzUnitIndexTables,
+    &'static EncodedLabChannelTables,
+) {
+    (
+        lab_f_fixed_table(),
+        rgb_to_xyz_unit_index_tables(),
+        encoded_lab_channel_tables(),
+    )
+}
+
+pub(super) fn rgb_to_encoded_lab_fixed_with_tables(
+    rgb: Rgb8,
+    lab_f: &[i32; UNIT_LOOKUP_LEN],
+    xyz: &RgbToXyzUnitIndexTables,
+    encode: &EncodedLabChannelTables,
+) -> Rgb8 {
     let r = rgb.r as usize;
     let g = rgb.g as usize;
     let b = rgb.b as usize;
@@ -396,7 +412,7 @@ pub(super) fn rgb_to_xyz_tables() -> &'static RgbToXyzTables {
     })
 }
 
-struct RgbToXyzUnitIndexTables {
+pub(super) struct RgbToXyzUnitIndexTables {
     x_r: [i32; 256],
     x_g: [i32; 256],
     x_b: [i32; 256],
@@ -438,7 +454,7 @@ fn rgb_to_xyz_unit_index_tables() -> &'static RgbToXyzUnitIndexTables {
     })
 }
 
-struct EncodedLabChannelTables {
+pub(super) struct EncodedLabChannelTables {
     l: Box<[u8; UNIT_LOOKUP_LEN]>,
     a: Box<[u8; LAB_DIFF_LOOKUP_LEN]>,
     b: Box<[u8; LAB_DIFF_LOOKUP_LEN]>,
