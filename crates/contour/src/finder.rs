@@ -1795,6 +1795,21 @@ fn trace_background_component_scanline_u8(
 ) -> Option<(usize, Contour)> {
     queue.clear();
     marked_boundary_indices.clear();
+
+    if let Some(hole) = trace_isolated_background_pixel_hole_u8(
+        labels,
+        label_to_contour,
+        point_buffers,
+        roi_offset,
+        mask_rows,
+        width,
+        height,
+        start_x,
+        start_y,
+    ) {
+        return Some(hole);
+    }
+
     queue.push((start_y * width + start_x) as u32);
 
     let mut touches_frame_border = false;
@@ -1899,6 +1914,77 @@ fn trace_background_component_scanline_u8(
             y: (y as i32).saturating_add(roi_offset.y),
         });
     }
+    Some((parent, Contour { points }))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn trace_isolated_background_pixel_hole_u8(
+    labels: &mut [u8],
+    label_to_contour: &[Option<usize>],
+    point_buffers: &mut Vec<Vec<PointI>>,
+    roi_offset: PointI,
+    mask_rows: &[&[u8]],
+    width: usize,
+    height: usize,
+    x: usize,
+    y: usize,
+) -> Option<(usize, Contour)> {
+    if x == 0 || y == 0 || x + 1 == width || y + 1 == height {
+        return None;
+    }
+
+    let row = mask_rows[y];
+    if row[x - 1] == 0 || row[x + 1] == 0 || mask_rows[y - 1][x] == 0 || mask_rows[y + 1][x] == 0
+    {
+        return None;
+    }
+
+    let index = y * width + x;
+    let left_index = index - 1;
+    let right_index = index + 1;
+    let top_index = index - width;
+    let bottom_index = index + width;
+    let left_label = labels[left_index];
+    let right_label = labels[right_index];
+    let top_label = labels[top_index];
+    let bottom_label = labels[bottom_index];
+    let background_label = BACKGROUND_VISITED_LABEL_U8 as u8;
+    if left_label == 0
+        || right_label == 0
+        || top_label == 0
+        || bottom_label == 0
+        || left_label == background_label
+        || right_label == background_label
+        || top_label == background_label
+        || bottom_label == background_label
+    {
+        return None;
+    }
+
+    let parent_label = left_label.min(right_label).min(top_label).min(bottom_label);
+    let parent = label_to_contour
+        .get(parent_label as usize)
+        .and_then(|contour| *contour)?;
+
+    labels[index] = background_label;
+    let mut points = point_buffers.pop().unwrap_or_default();
+    points.clear();
+    points.push(PointI {
+        x: (x as i32).saturating_add(roi_offset.x),
+        y: ((y - 1) as i32).saturating_add(roi_offset.y),
+    });
+    points.push(PointI {
+        x: ((x - 1) as i32).saturating_add(roi_offset.x),
+        y: (y as i32).saturating_add(roi_offset.y),
+    });
+    points.push(PointI {
+        x: ((x + 1) as i32).saturating_add(roi_offset.x),
+        y: (y as i32).saturating_add(roi_offset.y),
+    });
+    points.push(PointI {
+        x: (x as i32).saturating_add(roi_offset.x),
+        y: ((y + 1) as i32).saturating_add(roi_offset.y),
+    });
     Some((parent, Contour { points }))
 }
 
