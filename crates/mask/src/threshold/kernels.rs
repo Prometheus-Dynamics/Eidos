@@ -603,9 +603,15 @@ pub(super) fn adaptive_mean_threshold_rows(
     let width = src.width();
     let radius = config.radius;
     if matches!(src.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12) {
+        if radius == 3 {
+            return adaptive_mean_radius3_strided_rows_u16::<1>(config, src, dst, scratch);
+        }
         return adaptive_mean_threshold_strided_rows::<1>(config, src, dst, scratch);
     }
     if src.kind() == LumaSourceKind::Yuyv {
+        if radius == 3 {
+            return adaptive_mean_radius3_strided_rows_u16::<2>(config, src, dst, scratch);
+        }
         return adaptive_mean_threshold_strided_rows::<2>(config, src, dst, scratch);
     }
     if let LumaSourceKind::PackedColor(channels) = src.kind() {
@@ -995,6 +1001,148 @@ fn adaptive_mean_threshold_strided_rows<const STRIDE: usize>(
     result
 }
 
+fn adaptive_mean_radius3_strided_rows_u16<const STRIDE: usize>(
+    config: AdaptiveThresholdConfig,
+    src: eidos_frame::LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    scratch: &mut Scratch,
+) -> EidosResult<()> {
+    const RADIUS: usize = 3;
+    let height = src.len();
+    let width = src.width();
+    let column_sums = scratch.named_u16s("adaptive-radius3-column-sums", width);
+    column_sums.fill(0);
+    let mut summed_y_min = 0usize;
+    let mut summed_y_max = 0usize;
+    if height > 0 {
+        summed_y_max = RADIUS.min(height.saturating_sub(1));
+        for yy in summed_y_min..=summed_y_max {
+            let src_row = src.row(yy)?;
+            add_strided_row_u16::<STRIDE>(src_row.data(), width, column_sums);
+        }
+    }
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let y_min = y.saturating_sub(RADIUS);
+        let y_max = y.saturating_add(RADIUS).min(height.saturating_sub(1));
+        while summed_y_min < y_min {
+            let Ok(src_row) = src.row(summed_y_min) else {
+                result = Err(EidosError::InvalidFrameDescriptor {
+                    reason: "adaptive threshold source row is outside frame data",
+                });
+                return;
+            };
+            subtract_strided_row_u16::<STRIDE>(src_row.data(), width, column_sums);
+            summed_y_min += 1;
+        }
+        while summed_y_max < y_max {
+            summed_y_max += 1;
+            let Ok(src_row) = src.row(summed_y_max) else {
+                result = Err(EidosError::InvalidFrameDescriptor {
+                    reason: "adaptive threshold source row is outside frame data",
+                });
+                return;
+            };
+            add_strided_row_u16::<STRIDE>(src_row.data(), width, column_sums);
+        }
+        let vertical_count = y_max.saturating_sub(y_min).saturating_add(1) as u32;
+        let Ok(src_row) = src.row(y) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "adaptive threshold source row is outside frame data",
+            });
+            return;
+        };
+        adaptive_mean_radius3_threshold_luma_row_u16(
+            src_row.data(),
+            STRIDE,
+            column_sums,
+            dst_row.data(),
+            width,
+            vertical_count,
+            config.offset,
+        );
+    });
+    result
+}
+
+#[inline]
+fn add_strided_row_u16<const STRIDE: usize>(data: &[u8], width: usize, column_sums: &mut [u16]) {
+    for (x, sum) in column_sums.iter_mut().enumerate().take(width) {
+        *sum += u16::from(data[x * STRIDE]);
+    }
+}
+
+#[inline]
+fn subtract_strided_row_u16<const STRIDE: usize>(
+    data: &[u8],
+    width: usize,
+    column_sums: &mut [u16],
+) {
+    for (x, sum) in column_sums.iter_mut().enumerate().take(width) {
+        *sum -= u16::from(data[x * STRIDE]);
+    }
+}
+
+fn adaptive_mean_radius3_threshold_luma_row_u16(
+    src_data: &[u8],
+    src_stride: usize,
+    column_sums: &[u16],
+    dst_data: &mut [u8],
+    width: usize,
+    vertical_count: u32,
+    offset: i16,
+) {
+    const RADIUS: usize = 3;
+    const FULL_WIDTH: u32 = 7;
+    if width == 0 {
+        return;
+    }
+    let left_end = width.min(RADIUS);
+    for x in 0..left_end {
+        let (window_sum, horizontal_count) = radius3_box_edge_window_u16(column_sums, width, x);
+        dst_data[x] = mean_threshold_value(
+            src_data[x * src_stride],
+            window_sum,
+            horizontal_count.saturating_mul(vertical_count).max(1),
+            offset,
+        );
+    }
+    if width > RADIUS * 2 {
+        let mut window_sum = column_sums[..FULL_WIDTH as usize]
+            .iter()
+            .copied()
+            .map(u32::from)
+            .sum::<u32>();
+        let count = FULL_WIDTH.saturating_mul(vertical_count).max(1);
+        let interior_end = width - RADIUS;
+        for x in RADIUS..interior_end {
+            dst_data[x] = mean_threshold_value(src_data[x * src_stride], window_sum, count, offset);
+            if x + 1 < interior_end {
+                window_sum = window_sum
+                    .saturating_sub(u32::from(column_sums[x - RADIUS]))
+                    .saturating_add(u32::from(column_sums[x + RADIUS + 1]));
+            }
+        }
+    }
+    let right_start = if width > RADIUS * 2 {
+        width - RADIUS
+    } else {
+        left_end
+    };
+    for x in right_start..width {
+        let (window_sum, horizontal_count) = radius3_box_edge_window_u16(column_sums, width, x);
+        dst_data[x] = mean_threshold_value(
+            src_data[x * src_stride],
+            window_sum,
+            horizontal_count.saturating_mul(vertical_count).max(1),
+            offset,
+        );
+    }
+}
+
 fn adaptive_mean_radius3_threshold_luma_row(
     src_data: &[u8],
     src_stride: usize,
@@ -1049,6 +1197,16 @@ fn adaptive_mean_radius3_threshold_luma_row(
             offset,
         );
     }
+}
+
+fn radius3_box_edge_window_u16(column_sums: &[u16], width: usize, x: usize) -> (u32, u32) {
+    let x_min = x.saturating_sub(3);
+    let x_max = x.saturating_add(3).min(width.saturating_sub(1));
+    let mut sum = 0u32;
+    for value in column_sums.iter().take(x_max + 1).skip(x_min) {
+        sum += u32::from(*value);
+    }
+    (sum, x_max.saturating_sub(x_min).saturating_add(1) as u32)
 }
 
 fn radius3_box_edge_window(column_sums: &[u32], width: usize, x: usize) -> (u32, u32) {
