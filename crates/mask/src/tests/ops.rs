@@ -383,8 +383,8 @@ fn morphology_supports_cross_ellipse_and_binary_kernels() {
 #[test]
 fn rectangular_morphology_modes_match_full_mask_oracles() {
     let source = [
-        0, 0, 255, 0, 0, 0, 0, 0, 255, 255, 255, 0, 255, 0, 255, 255, 255, 255, 255, 0, 0, 0,
-        255, 255, 255, 0, 0, 0, 0, 0, 255, 0, 0, 0, 0,
+        0, 0, 255, 0, 0, 0, 0, 0, 255, 255, 255, 0, 255, 0, 255, 255, 255, 255, 255, 0, 0, 0, 255,
+        255, 255, 0, 0, 0, 0, 0, 255, 0, 0, 0, 0,
     ];
     let src = mask_frame(7, 5, 2, &source);
     let ops = [
@@ -522,6 +522,26 @@ fn subtract_mask_oracle(lhs: &[u8], rhs: &[u8]) -> Vec<u8> {
         .zip(rhs)
         .map(|(lhs, rhs)| lhs.saturating_sub(*rhs))
         .collect()
+}
+
+fn downscale_average_oracle(src: &[u8], width: usize, height: usize, factor: usize) -> Vec<u8> {
+    let dst_width = (width / factor).max(1);
+    let dst_height = (height / factor).max(1);
+    let mut out = vec![0; dst_width * dst_height];
+    for dy in 0..dst_height {
+        for dx in 0..dst_width {
+            let mut sum = 0u32;
+            let mut count = 0u32;
+            for sy in dy * factor..(dy * factor + factor).min(height) {
+                for sx in dx * factor..(dx * factor + factor).min(width) {
+                    sum += u32::from(src[sy * width + sx]);
+                    count += 1;
+                }
+            }
+            out[dy * dst_width + dx] = if count == 0 { 0 } else { (sum / count) as u8 };
+        }
+    }
+    out
 }
 
 #[test]
@@ -662,15 +682,14 @@ fn morphology_open_removes_isolated_pixel() {
     })
     .expect("open");
 
-    assert!(
-        dst.as_frame()
-            .planes()
-            .pop()
-            .expect("dst plane")
-            .data()
-            .iter()
-            .all(|value| *value == 0)
-    );
+    assert!(dst
+        .as_frame()
+        .planes()
+        .pop()
+        .expect("dst plane")
+        .data()
+        .iter()
+        .all(|value| *value == 0));
 }
 
 #[test]
@@ -869,6 +888,36 @@ fn downscale_factor_two_averages_visible_blocks_without_padding() {
     assert_eq!(plane.data()[2], 0xA5);
     assert_eq!(&plane.data()[3..5], &[105, 125]);
     assert_eq!(plane.data()[5], 0xA5);
+}
+
+#[test]
+fn downscale_matches_block_average_oracles_for_factor_modes() {
+    let source = [
+        3, 17, 29, 43, 61, 71, 83, 97, 109, 127, 139, 149, 163, 181, 193, 211, 223, 227, 239, 251,
+        5, 15, 25, 35, 45, 55, 65, 75, 85, 95, 105, 115, 125, 135, 145,
+    ];
+    let src = mask_frame(7, 5, 4, &source);
+
+    for (factor, dst_width, dst_height) in [(2, 3, 2), (3, 2, 1)] {
+        let mut dst = mask_frame(
+            dst_width as u32,
+            dst_height as u32,
+            3,
+            &vec![0; dst_width * dst_height],
+        );
+        MaskDownscale::new(MaskDownscaleConfig { factor })
+            .apply(MaskDownscaleArgs {
+                src: &src,
+                dst: &mut dst,
+            })
+            .expect("downscale");
+
+        assert_eq!(
+            visible_mask_bytes(&dst, dst_width, dst_height),
+            downscale_average_oracle(&source, 7, 5, factor as usize),
+            "factor {factor}"
+        );
+    }
 }
 
 #[test]
