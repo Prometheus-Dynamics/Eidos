@@ -7,6 +7,7 @@ impl UnsharpMask {
             config,
             blurred: Vec::new(),
             kernel: Vec::new(),
+            horizontal_sums: Vec::new(),
             blend_table: Vec::new(),
             blend_table_amount: None,
         }
@@ -24,6 +25,7 @@ impl UnsharpMask {
         self.blurred
             .capacity()
             .saturating_add(self.kernel.capacity() * std::mem::size_of::<u32>())
+            .saturating_add(self.horizontal_sums.capacity() * std::mem::size_of::<u16>())
             .saturating_add(self.blend_table.capacity())
     }
 
@@ -36,7 +38,11 @@ impl UnsharpMask {
             self.blend_table_amount = Some(amount);
         }
         if self.config.radius == 1 && self.config.border == crate::BorderMode::Clamp {
-            blend_gaussian_3x3_clamp_in_place(args.frame, &mut self.kernel, &self.blend_table)?;
+            blend_gaussian_3x3_clamp_in_place(
+                args.frame,
+                &mut self.horizontal_sums,
+                &self.blend_table,
+            )?;
             return Ok(());
         }
         let width = gaussian_blur_into_scratch(

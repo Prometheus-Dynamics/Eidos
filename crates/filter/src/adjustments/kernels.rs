@@ -59,7 +59,7 @@ pub(super) fn gaussian_blur_into_scratch(
 
 pub(super) fn blend_gaussian_3x3_clamp_in_place(
     frame: &mut crate::LumaFrame,
-    horizontal_sums: &mut Vec<u32>,
+    horizontal_sums: &mut Vec<u16>,
     blend_table: &[u8],
 ) -> EidosResult<usize> {
     let shape = frame.as_frame().plane_shape(0)?;
@@ -74,12 +74,18 @@ pub(super) fn blend_gaussian_3x3_clamp_in_place(
         {
             let rows = frame.as_frame().visible_rows(0)?;
             for yy in [y0, y1, y2] {
-                ensure_native_horizontal_3tap_row(&rows, width, yy, horizontal_sums, &mut tags)?;
+                ensure_native_horizontal_3tap_row_u16(
+                    &rows,
+                    width,
+                    yy,
+                    horizontal_sums,
+                    &mut tags,
+                )?;
             }
         }
-        let row0 = horizontal_ring_row(horizontal_sums, width, y0);
-        let row1 = horizontal_ring_row(horizontal_sums, width, y1);
-        let row2 = horizontal_ring_row(horizontal_sums, width, y2);
+        let row0 = horizontal_ring_row_u16(horizontal_sums, width, y0);
+        let row1 = horizontal_ring_row_u16(horizontal_sums, width, y1);
+        let row2 = horizontal_ring_row_u16(horizontal_sums, width, y2);
         let mut planes = frame.as_frame_mut().planes_mut();
         let plane = planes
             .get_mut(0)
@@ -105,18 +111,19 @@ pub(super) fn blend_gaussian_3x3_clamp_in_place(
             })?;
         for x in 0..width {
             let original = row[x] as usize;
-            let blurred = ((row0[x] + 2 * row1[x] + row2[x] + 8) / 16) as usize;
+            let blurred = ((u32::from(row0[x]) + 2 * u32::from(row1[x]) + u32::from(row2[x]) + 8)
+                / 16) as usize;
             row[x] = blend_table[(original << 8) | blurred];
         }
     }
     Ok(width)
 }
 
-fn ensure_native_horizontal_3tap_row(
+fn ensure_native_horizontal_3tap_row_u16(
     rows: &eidos_core::VisibleRows<'_>,
     width: usize,
     y: usize,
-    horizontal_sums: &mut [u32],
+    horizontal_sums: &mut [u16],
     tags: &mut [usize; 3],
 ) -> EidosResult<()> {
     let slot = y % tags.len();
@@ -127,9 +134,27 @@ fn ensure_native_horizontal_3tap_row(
         reason: "Gaussian source row is outside frame data",
     })?;
     let out = &mut horizontal_sums[slot * width..(slot + 1) * width];
-    horizontal_3tap_native_row(row.data(), width, out);
+    horizontal_3tap_native_row_u16(row.data(), width, out);
     tags[slot] = y;
     Ok(())
+}
+
+fn horizontal_ring_row_u16(horizontal_sums: &[u16], width: usize, y: usize) -> &[u16] {
+    let slot = y % 3;
+    &horizontal_sums[slot * width..(slot + 1) * width]
+}
+
+fn horizontal_3tap_native_row_u16(data: &[u8], width: usize, out: &mut [u16]) {
+    if width == 0 {
+        return;
+    }
+    out[0] = 3 * u16::from(data[0]) + u16::from(data[width.min(2) - 1]);
+    for x in 1..width.saturating_sub(1) {
+        out[x] = u16::from(data[x - 1]) + 2 * u16::from(data[x]) + u16::from(data[x + 1]);
+    }
+    if width > 1 {
+        out[width - 1] = u16::from(data[width - 2]) + 3 * u16::from(data[width - 1]);
+    }
 }
 
 fn gaussian_blur_3x3_separable_clamp(
