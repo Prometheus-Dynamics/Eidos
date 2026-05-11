@@ -132,6 +132,36 @@ fn rodrigues_round_trips_axis_angle_vector() {
 }
 
 #[test]
+fn rodrigues_handles_identity_and_small_angle_vectors() {
+    let identity = rodrigues_to_matrix(RodriguesVector {
+        x: 0.0,
+        y: 0.0,
+        z: 0.0,
+    });
+    assert_close(identity.m[0][0], 1.0);
+    assert_close(identity.m[1][1], 1.0);
+    assert_close(identity.m[2][2], 1.0);
+    assert_eq!(
+        matrix_to_rodrigues(identity),
+        RodriguesVector {
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+        }
+    );
+
+    let small = RodriguesVector {
+        x: 1.0e-6,
+        y: -2.0e-6,
+        z: 3.0e-6,
+    };
+    let round_trip = matrix_to_rodrigues(rodrigues_to_matrix(small));
+    assert!((round_trip.x - small.x).abs() < 1.0e-12);
+    assert!((round_trip.y - small.y).abs() < 1.0e-12);
+    assert!((round_trip.z - small.z).abs() < 1.0e-12);
+}
+
+#[test]
 fn residual_helper_returns_per_point_errors() {
     let calibration = CameraCalibration {
         intrinsics: CameraIntrinsics::new(100.0, 100.0, 10.0, 20.0),
