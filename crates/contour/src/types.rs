@@ -147,6 +147,15 @@ impl LabelPlane {
     }
 
     #[inline(always)]
+    pub(crate) fn clear(&mut self) {
+        match self {
+            Self::U8(labels) => labels.clear(),
+            Self::U16(labels) => labels.clear(),
+            Self::U32(labels) => labels.clear(),
+        }
+    }
+
+    #[inline(always)]
     pub(crate) fn get(&self, index: usize) -> u32 {
         match self {
             Self::U8(labels) => u32::from(labels[index]),
