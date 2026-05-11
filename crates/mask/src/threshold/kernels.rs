@@ -1612,14 +1612,20 @@ fn adaptive_gaussian_radius3_luma_ring_threshold_rows(
             let row4 = &luma_row_ring[slots[4] * width..(slots[4] + 1) * width];
             let row5 = &luma_row_ring[slots[5] * width..(slots[5] + 1) * width];
             let row6 = &luma_row_ring[slots[6] * width..(slots[6] + 1) * width];
-            for x in 0..width {
-                column_sums[x] = u32::from(row0[x]) * K0
-                    + u32::from(row1[x]) * K1
-                    + u32::from(row2[x]) * K2
-                    + u32::from(row3[x]) * K3
-                    + u32::from(row4[x]) * K2
-                    + u32::from(row5[x]) * K1
-                    + u32::from(row6[x]) * K0;
+            if radius3_rows_equal([row0, row1, row2, row3, row4, row5, row6], width) {
+                for (sum, value) in column_sums.iter_mut().zip(row3.iter().copied()).take(width) {
+                    *sum = u32::from(value) * FULL_WEIGHT;
+                }
+            } else {
+                for x in 0..width {
+                    column_sums[x] = u32::from(row0[x]) * K0
+                        + u32::from(row1[x]) * K1
+                        + u32::from(row2[x]) * K2
+                        + u32::from(row3[x]) * K3
+                        + u32::from(row4[x]) * K2
+                        + u32::from(row5[x]) * K1
+                        + u32::from(row6[x]) * K0;
+                }
             }
             FULL_WEIGHT
         } else {
