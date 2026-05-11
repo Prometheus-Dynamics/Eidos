@@ -714,50 +714,38 @@ fn bilateral_3x3_fixed_interior(a: &[u8], b: &[u8], c: &[u8], x: usize, weights:
     let center_weight = weights[2 * 256];
     let mut weighted = u32::from(center) * center_weight;
     let mut weight_sum = center_weight;
-    accumulate_bilateral_sample_from(
-        a[x - 1],
-        center,
-        corner_weights,
-        &mut weighted,
-        &mut weight_sum,
-    );
-    accumulate_bilateral_sample_from(a[x], center, side_weights, &mut weighted, &mut weight_sum);
-    accumulate_bilateral_sample_from(
-        a[x + 1],
-        center,
-        corner_weights,
-        &mut weighted,
-        &mut weight_sum,
-    );
-    accumulate_bilateral_sample_from(
-        b[x - 1],
-        center,
-        side_weights,
-        &mut weighted,
-        &mut weight_sum,
-    );
-    accumulate_bilateral_sample_from(
-        b[x + 1],
-        center,
-        side_weights,
-        &mut weighted,
-        &mut weight_sum,
-    );
-    accumulate_bilateral_sample_from(
-        c[x - 1],
-        center,
-        corner_weights,
-        &mut weighted,
-        &mut weight_sum,
-    );
-    accumulate_bilateral_sample_from(c[x], center, side_weights, &mut weighted, &mut weight_sum);
-    accumulate_bilateral_sample_from(
-        c[x + 1],
-        center,
-        corner_weights,
-        &mut weighted,
-        &mut weight_sum,
-    );
+    let sample = a[x - 1];
+    let weight = corner_weights[sample.abs_diff(center) as usize];
+    weighted += u32::from(sample) * weight;
+    weight_sum += weight;
+    let sample = a[x];
+    let weight = side_weights[sample.abs_diff(center) as usize];
+    weighted += u32::from(sample) * weight;
+    weight_sum += weight;
+    let sample = a[x + 1];
+    let weight = corner_weights[sample.abs_diff(center) as usize];
+    weighted += u32::from(sample) * weight;
+    weight_sum += weight;
+    let sample = b[x - 1];
+    let weight = side_weights[sample.abs_diff(center) as usize];
+    weighted += u32::from(sample) * weight;
+    weight_sum += weight;
+    let sample = b[x + 1];
+    let weight = side_weights[sample.abs_diff(center) as usize];
+    weighted += u32::from(sample) * weight;
+    weight_sum += weight;
+    let sample = c[x - 1];
+    let weight = corner_weights[sample.abs_diff(center) as usize];
+    weighted += u32::from(sample) * weight;
+    weight_sum += weight;
+    let sample = c[x];
+    let weight = side_weights[sample.abs_diff(center) as usize];
+    weighted += u32::from(sample) * weight;
+    weight_sum += weight;
+    let sample = c[x + 1];
+    let weight = corner_weights[sample.abs_diff(center) as usize];
+    weighted += u32::from(sample) * weight;
+    weight_sum += weight;
     ((weighted + weight_sum / 2) / weight_sum) as u8
 }
 
@@ -792,19 +780,6 @@ fn accumulate_bilateral_sample(
     weight_sum: &mut u32,
 ) {
     let weight = weights[bilateral_weight_index(position, sample.abs_diff(center) as usize)];
-    *weighted += u32::from(sample) * weight;
-    *weight_sum += weight;
-}
-
-#[inline(always)]
-fn accumulate_bilateral_sample_from(
-    sample: u8,
-    center: u8,
-    weights: &[u32],
-    weighted: &mut u32,
-    weight_sum: &mut u32,
-) {
-    let weight = weights[sample.abs_diff(center) as usize];
     *weighted += u32::from(sample) * weight;
     *weight_sum += weight;
 }
