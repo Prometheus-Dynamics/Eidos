@@ -6,7 +6,7 @@ use eidos_core::{
     ColorSpace, EidosError, FourCc, FrameAllocation, FrameLease, FrameMutability, FrameResidency,
     MediaFormat, Resolution,
 };
-use eidos_frame::{LumaPolicy, luma_source};
+use eidos_frame::{LumaPolicy, LumaSourceKind, luma_source, packed_luma};
 use eidos_sampling::sample_luma;
 
 impl ImagePyramid {
@@ -90,12 +90,38 @@ fn copy_luma_to_frame(src: eidos_frame::LumaRows<'_>, dst: &mut LumaFrame) -> Ei
                 return;
             }
         };
-        for x in 0..width {
-            match src_row.value(x) {
-                Ok(value) => row.data()[x] = value,
-                Err(err) => {
-                    result = Err(err);
+        let dst = &mut row.data()[..width];
+        match src_row.kind() {
+            LumaSourceKind::Native | LumaSourceKind::Nv12 => {
+                if src_row.data().len() < width {
+                    result = Err(EidosError::InvalidFrameDescriptor {
+                        reason: "native luma row is shorter than pyramid level width",
+                    });
                     return;
+                }
+                dst.copy_from_slice(&src_row.data()[..width]);
+            }
+            LumaSourceKind::Yuyv => {
+                if src_row.data().len() < width.saturating_mul(2) {
+                    result = Err(EidosError::InvalidFrameDescriptor {
+                        reason: "YUYV row is shorter than pyramid level width",
+                    });
+                    return;
+                }
+                for (out, pixel) in dst.iter_mut().zip(src_row.data().chunks_exact(2)) {
+                    *out = pixel[0];
+                }
+            }
+            LumaSourceKind::PackedColor(channels) => {
+                let bpp = channels.bytes_per_pixel();
+                if src_row.data().len() < width.saturating_mul(bpp) {
+                    result = Err(EidosError::InvalidFrameDescriptor {
+                        reason: "packed color row is shorter than pyramid level width",
+                    });
+                    return;
+                }
+                for (out, pixel) in dst.iter_mut().zip(src_row.data().chunks_exact(bpp)) {
+                    *out = packed_luma(pixel, channels);
                 }
             }
         }
@@ -114,6 +140,11 @@ fn downsample_luma_level(
     let src_height = src_rows.len();
     let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
     let dst_width = dst_rows.row_bytes();
+    if border == crate::BorderMode::Clamp
+        && matches!(src_rows.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12)
+    {
+        return downsample_luma_level_clamp_native(src_rows, &mut dst_rows, dst_width);
+    }
     let mut result = Ok(());
     dst_rows.for_each_row_mut(|y, mut row| {
         if result.is_err() {
@@ -135,6 +166,56 @@ fn downsample_luma_level(
                 }
             }
             row.data()[x] = ((sum + 2) / 4).min(255) as u8;
+        }
+    });
+    result
+}
+
+fn downsample_luma_level_clamp_native(
+    src_rows: eidos_frame::LumaRows<'_>,
+    dst_rows: &mut eidos_core::VisibleRowsMut<'_>,
+    dst_width: usize,
+) -> EidosResult<()> {
+    let src_width = src_rows.width();
+    let src_height = src_rows.len();
+    let mut result = Ok(());
+    dst_rows.for_each_row_mut(|y, mut row| {
+        if result.is_err() {
+            return;
+        }
+        let sy = y * 2;
+        let sy1 = (sy + 1).min(src_height.saturating_sub(1));
+        let top = match src_rows.row(sy) {
+            Ok(row) => row,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        let bottom = match src_rows.row(sy1) {
+            Ok(row) => row,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        let top_data = top.data();
+        let bottom_data = bottom.data();
+        if top_data.len() < src_width || bottom_data.len() < src_width {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "native luma row is shorter than pyramid level width",
+            });
+            return;
+        }
+        let dst = &mut row.data()[..dst_width];
+        for (x, out) in dst.iter_mut().enumerate() {
+            let sx = x * 2;
+            let sx1 = (sx + 1).min(src_width.saturating_sub(1));
+            let sum = u32::from(top_data[sx])
+                + u32::from(top_data[sx1])
+                + u32::from(bottom_data[sx])
+                + u32::from(bottom_data[sx1]);
+            *out = ((sum + 2) / 4) as u8;
         }
     });
     result
