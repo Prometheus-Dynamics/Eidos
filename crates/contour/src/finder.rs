@@ -159,6 +159,14 @@ impl ContourFinder {
             }
             self.hierarchy.clear();
 
+            if use_tiny_labels && self.config.connectivity == ContourConnectivity::Four {
+                if self.trace_connected_component_boundaries_u8(&mask_rows, width, height) {
+                    use_tiny_labels = false;
+                    continue 'trace_components;
+                }
+                break;
+            }
+
             let mut next_label = 1u32;
             for y in 0..height {
                 let row = mask_rows[y];
@@ -212,6 +220,90 @@ impl ContourFinder {
         self.metrics.record_scratch_high_water(scratch_bytes);
         self.metrics.finish(timer);
         Ok(&self.contours)
+    }
+
+    fn trace_connected_component_boundaries_u8(
+        &mut self,
+        mask_rows: &[&[u8]],
+        width: usize,
+        height: usize,
+    ) -> bool {
+        let Self {
+            config,
+            labels,
+            queue,
+            marked_boundary_indices,
+            label_to_contour,
+            point_buffers,
+            contours,
+            hierarchy,
+            ..
+        } = self;
+        let LabelPlane::U8(labels) = labels else {
+            return false;
+        };
+        let config = *config;
+        let labels = labels.as_mut_slice();
+        let mut next_label = 1u8;
+
+        for y in 0..height {
+            let row = mask_rows[y];
+            let row_base = y * width;
+            let mut x = 0usize;
+            while x < width {
+                let index = row_base + x;
+                if row[x] == 0 || labels[index] != 0 {
+                    while x < width && (row[x] == 0 || labels[row_base + x] != 0) {
+                        x += 1;
+                    }
+                    continue;
+                }
+                if next_label == BACKGROUND_VISITED_LABEL_U8 as u8 {
+                    return true;
+                }
+
+                let contour = trace_component_boundary_scanline_u8(
+                    labels,
+                    queue,
+                    point_buffers,
+                    config.roi_offset,
+                    mask_rows,
+                    width,
+                    height,
+                    x,
+                    y,
+                    next_label,
+                );
+                if !contour.points.is_empty() {
+                    let contour_index = contours.items.len();
+                    contours.items.push(contour);
+                    hierarchy.push(ContourHierarchyEntry::default());
+                    if label_to_contour.len() <= next_label as usize {
+                        label_to_contour.resize(next_label as usize + 1, None);
+                    }
+                    label_to_contour[next_label as usize] = Some(contour_index);
+                }
+                next_label = next_label.saturating_add(1);
+                x += 1;
+            }
+        }
+
+        if !config.external_only {
+            trace_hole_contours_u8(
+                labels,
+                queue,
+                marked_boundary_indices,
+                label_to_contour,
+                point_buffers,
+                contours,
+                hierarchy,
+                config.roi_offset,
+                mask_rows,
+                width,
+                height,
+            );
+        }
+        false
     }
 
     fn trace_raster_boundary_scan(
@@ -1516,4 +1608,414 @@ fn is_boundary(mask_rows: &[&[u8]], width: usize, height: usize, x: usize, y: us
             || mask_rows[y][x + 1] == 0
             || mask_rows[y - 1][x] == 0
             || mask_rows[y + 1][x] == 0)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn trace_component_boundary_scanline_u8(
+    labels: &mut [u8],
+    queue: &mut Vec<u32>,
+    point_buffers: &mut Vec<Vec<PointI>>,
+    roi_offset: PointI,
+    mask_rows: &[&[u8]],
+    width: usize,
+    height: usize,
+    start_x: usize,
+    start_y: usize,
+    label: u8,
+) -> Contour {
+    queue.clear();
+    queue.push((start_y * width + start_x) as u32);
+
+    let mut points = point_buffers.pop().unwrap_or_default();
+    points.clear();
+
+    while let Some(seed) = queue.pop() {
+        let seed = seed as usize;
+        if labels[seed] != 0 {
+            continue;
+        }
+        let y = seed / width;
+        let x = seed - y * width;
+        if mask_rows[y][x] == 0 {
+            continue;
+        }
+
+        let row = mask_rows[y];
+        let row_base = y * width;
+        let mut left = x;
+        while left > 0 {
+            let next = left - 1;
+            if row[next] == 0 || labels[row_base + next] != 0 {
+                break;
+            }
+            left = next;
+        }
+        let mut right = x;
+        while right + 1 < width {
+            let next = right + 1;
+            if row[next] == 0 || labels[row_base + next] != 0 {
+                break;
+            }
+            right = next;
+        }
+
+        labels[row_base + left..row_base + right + 1].fill(label);
+
+        if run_vertical_neighbors_cover(mask_rows, left, right, y, height) {
+            push_boundary_run_endpoint(&mut points, roi_offset, mask_rows, width, height, left, y);
+            if right != left {
+                push_boundary_run_endpoint(
+                    &mut points,
+                    roi_offset,
+                    mask_rows,
+                    width,
+                    height,
+                    right,
+                    y,
+                );
+            }
+        } else {
+            for xx in left..=right {
+                if is_boundary_in_scanline_run(mask_rows, width, height, row, left, right, xx, y) {
+                    points.push(PointI {
+                        x: (xx as i32).saturating_add(roi_offset.x),
+                        y: (y as i32).saturating_add(roi_offset.y),
+                    });
+                }
+            }
+        }
+
+        if y > 0 {
+            enqueue_scanline_neighbor_runs_u8(labels, queue, mask_rows, width, y - 1, left, right);
+        }
+        if y + 1 < height {
+            enqueue_scanline_neighbor_runs_u8(labels, queue, mask_rows, width, y + 1, left, right);
+        }
+    }
+
+    Contour { points }
+}
+
+fn enqueue_scanline_neighbor_runs_u8(
+    labels: &[u8],
+    queue: &mut Vec<u32>,
+    mask_rows: &[&[u8]],
+    width: usize,
+    y: usize,
+    left: usize,
+    right: usize,
+) {
+    let row = mask_rows[y];
+    let row_base = y * width;
+    let mut x = left;
+    while x <= right {
+        let index = row_base + x;
+        if row[x] == 0 || labels[index] != 0 {
+            x += 1;
+            continue;
+        }
+        queue.push(index as u32);
+        x += 1;
+        while x <= right && row[x] != 0 && labels[row_base + x] == 0 {
+            x += 1;
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn trace_hole_contours_u8(
+    labels: &mut [u8],
+    queue: &mut Vec<u32>,
+    marked_boundary_indices: &mut Vec<u32>,
+    label_to_contour: &[Option<usize>],
+    point_buffers: &mut Vec<Vec<PointI>>,
+    contours: &mut Contours,
+    hierarchy: &mut Vec<ContourHierarchyEntry>,
+    roi_offset: PointI,
+    mask_rows: &[&[u8]],
+    width: usize,
+    height: usize,
+) {
+    for y in 0..height {
+        let row = mask_rows[y];
+        let row_base = y * width;
+        let mut x = 0usize;
+        while x < width {
+            let index = row_base + x;
+            if labels[index] == BACKGROUND_VISITED_LABEL_U8 as u8 || row[x] != 0 {
+                while x < width
+                    && (row[x] != 0 || labels[row_base + x] == BACKGROUND_VISITED_LABEL_U8 as u8)
+                {
+                    x += 1;
+                }
+                continue;
+            }
+            if let Some((parent, contour)) = trace_background_component_scanline_u8(
+                labels,
+                queue,
+                marked_boundary_indices,
+                label_to_contour,
+                point_buffers,
+                roi_offset,
+                mask_rows,
+                width,
+                height,
+                x,
+                y,
+            ) {
+                let contour_index = contours.items.len();
+                contours.items.push(contour);
+                let next_sibling = hierarchy[parent].first_child;
+                hierarchy.push(ContourHierarchyEntry {
+                    parent: Some(parent),
+                    first_child: None,
+                    next_sibling,
+                    is_hole: true,
+                });
+                hierarchy[parent].first_child = Some(contour_index);
+            }
+            x += 1;
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn trace_background_component_scanline_u8(
+    labels: &mut [u8],
+    queue: &mut Vec<u32>,
+    marked_boundary_indices: &mut Vec<u32>,
+    label_to_contour: &[Option<usize>],
+    point_buffers: &mut Vec<Vec<PointI>>,
+    roi_offset: PointI,
+    mask_rows: &[&[u8]],
+    width: usize,
+    height: usize,
+    start_x: usize,
+    start_y: usize,
+) -> Option<(usize, Contour)> {
+    queue.clear();
+    marked_boundary_indices.clear();
+    queue.push((start_y * width + start_x) as u32);
+
+    let mut touches_frame_border = false;
+    let mut parent = None;
+    let mut parent_label = 0u8;
+
+    while let Some(seed) = queue.pop() {
+        let seed = seed as usize;
+        if labels[seed] != 0 {
+            continue;
+        }
+        let y = seed / width;
+        let x = seed - y * width;
+        if mask_rows[y][x] != 0 {
+            continue;
+        }
+
+        let row = mask_rows[y];
+        let row_base = y * width;
+        let mut left = x;
+        while left > 0 {
+            let next = left - 1;
+            if row[next] != 0 || labels[row_base + next] != 0 {
+                break;
+            }
+            left = next;
+        }
+        let mut right = x;
+        while right + 1 < width {
+            let next = right + 1;
+            if row[next] != 0 || labels[row_base + next] != 0 {
+                break;
+            }
+            right = next;
+        }
+
+        labels[row_base + left..row_base + right + 1].fill(BACKGROUND_VISITED_LABEL_U8 as u8);
+
+        let was_border_background = touches_frame_border;
+        touches_frame_border |= y == 0 || y + 1 == height || left == 0 || right + 1 == width;
+        if touches_frame_border {
+            if !was_border_background {
+                marked_boundary_indices.clear();
+                parent = None;
+                parent_label = 0;
+            }
+        } else {
+            mark_labeled_scanline_run_neighbors_u8(
+                labels,
+                label_to_contour,
+                marked_boundary_indices,
+                width,
+                height,
+                left,
+                right,
+                y,
+                &mut parent,
+                &mut parent_label,
+            );
+        }
+
+        if y > 0 {
+            enqueue_background_scanline_neighbor_runs_u8(
+                labels,
+                queue,
+                mask_rows,
+                width,
+                y - 1,
+                left,
+                right,
+            );
+        }
+        if y + 1 < height {
+            enqueue_background_scanline_neighbor_runs_u8(
+                labels,
+                queue,
+                mask_rows,
+                width,
+                y + 1,
+                left,
+                right,
+            );
+        }
+    }
+
+    if touches_frame_border {
+        marked_boundary_indices.clear();
+        return None;
+    }
+    let parent = parent?;
+
+    let mut points = point_buffers.pop().unwrap_or_default();
+    points.clear();
+    marked_boundary_indices.sort_unstable();
+    marked_boundary_indices.dedup();
+    for index in marked_boundary_indices.drain(..) {
+        let index = index as usize;
+        let x = index % width;
+        let y = index / width;
+        points.push(PointI {
+            x: (x as i32).saturating_add(roi_offset.x),
+            y: (y as i32).saturating_add(roi_offset.y),
+        });
+    }
+    Some((parent, Contour { points }))
+}
+
+fn enqueue_background_scanline_neighbor_runs_u8(
+    labels: &[u8],
+    queue: &mut Vec<u32>,
+    mask_rows: &[&[u8]],
+    width: usize,
+    y: usize,
+    left: usize,
+    right: usize,
+) {
+    let row = mask_rows[y];
+    let row_base = y * width;
+    let mut x = left;
+    while x <= right {
+        let index = row_base + x;
+        if row[x] != 0 || labels[index] != 0 {
+            x += 1;
+            continue;
+        }
+        queue.push(index as u32);
+        x += 1;
+        while x <= right && row[x] == 0 && labels[row_base + x] == 0 {
+            x += 1;
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn mark_labeled_scanline_run_neighbors_u8(
+    labels: &[u8],
+    label_to_contour: &[Option<usize>],
+    marked_boundary_indices: &mut Vec<u32>,
+    width: usize,
+    height: usize,
+    left: usize,
+    right: usize,
+    y: usize,
+    parent: &mut Option<usize>,
+    parent_label: &mut u8,
+) {
+    if left > 0 {
+        mark_labeled_neighbor_u8(
+            labels,
+            label_to_contour,
+            marked_boundary_indices,
+            width,
+            left - 1,
+            y,
+            parent,
+            parent_label,
+        );
+    }
+    if right + 1 < width {
+        mark_labeled_neighbor_u8(
+            labels,
+            label_to_contour,
+            marked_boundary_indices,
+            width,
+            right + 1,
+            y,
+            parent,
+            parent_label,
+        );
+    }
+    if y > 0 {
+        for x in left..=right {
+            mark_labeled_neighbor_u8(
+                labels,
+                label_to_contour,
+                marked_boundary_indices,
+                width,
+                x,
+                y - 1,
+                parent,
+                parent_label,
+            );
+        }
+    }
+    if y + 1 < height {
+        for x in left..=right {
+            mark_labeled_neighbor_u8(
+                labels,
+                label_to_contour,
+                marked_boundary_indices,
+                width,
+                x,
+                y + 1,
+                parent,
+                parent_label,
+            );
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn mark_labeled_neighbor_u8(
+    labels: &[u8],
+    label_to_contour: &[Option<usize>],
+    marked_boundary_indices: &mut Vec<u32>,
+    width: usize,
+    x: usize,
+    y: usize,
+    parent: &mut Option<usize>,
+    parent_label: &mut u8,
+) {
+    let index = y * width + x;
+    let label = labels[index];
+    if label == 0 || label == BACKGROUND_VISITED_LABEL_U8 as u8 {
+        return;
+    }
+    marked_boundary_indices.push(index as u32);
+    if parent.is_none() || label < *parent_label {
+        *parent_label = label;
+        *parent = label_to_contour
+            .get(label as usize)
+            .and_then(|contour| *contour);
+    }
 }
