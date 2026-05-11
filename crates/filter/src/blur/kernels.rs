@@ -563,6 +563,10 @@ fn bilateral_rows_3x3_clamp_cached_luma(
         if width == 0 {
             return;
         }
+        if a == b && b == c {
+            bilateral_3x3_fixed_repeated_row(a, dst_data, width, fixed_weights);
+            return;
+        }
         dst_data[0] = bilateral_3x3_fixed_clamp_edge(a, b, c, 0, width, fixed_weights);
         for x in 1..width.saturating_sub(1) {
             dst_data[x] = bilateral_3x3_fixed_interior(a, b, c, x, fixed_weights);
@@ -615,6 +619,10 @@ fn bilateral_rows_3x3_clamp_native(
         let c = row2.data();
         let dst_data = dst_row.data();
         if width == 0 {
+            return;
+        }
+        if a == b && b == c {
+            bilateral_3x3_fixed_repeated_row(a, dst_data, width, fixed_weights);
             return;
         }
         dst_data[0] = bilateral_3x3_fixed_clamp_edge(a, b, c, 0, width, fixed_weights);
@@ -683,6 +691,64 @@ fn ensure_bilateral_luma_ring_row(
     }
     luma_tags[slot] = y;
     Ok(slot)
+}
+
+#[inline(always)]
+fn bilateral_3x3_fixed_repeated_row(src: &[u8], dst: &mut [u8], width: usize, weights: &[u32]) {
+    let corner_weights = &weights[0..256];
+    let side_weights = &weights[256..512];
+    let center_weight = weights[2 * 256];
+    if width == 1 {
+        dst[0] = src[0];
+        return;
+    }
+    dst[0] = bilateral_repeated_row_sample(
+        src[0],
+        src[0],
+        src[1],
+        corner_weights,
+        side_weights,
+        center_weight,
+    );
+    for x in 1..width - 1 {
+        dst[x] = bilateral_repeated_row_sample(
+            src[x - 1],
+            src[x],
+            src[x + 1],
+            corner_weights,
+            side_weights,
+            center_weight,
+        );
+    }
+    dst[width - 1] = bilateral_repeated_row_sample(
+        src[width - 2],
+        src[width - 1],
+        src[width - 1],
+        corner_weights,
+        side_weights,
+        center_weight,
+    );
+}
+
+#[inline(always)]
+fn bilateral_repeated_row_sample(
+    left: u8,
+    center: u8,
+    right: u8,
+    corner_weights: &[u32],
+    side_weights: &[u32],
+    center_weight: u32,
+) -> u8 {
+    let left_weight = side_weights[left.abs_diff(center) as usize]
+        + 2 * corner_weights[left.abs_diff(center) as usize];
+    let center_weight = center_weight + 2 * side_weights[0] + 2 * corner_weights[0];
+    let right_weight = side_weights[right.abs_diff(center) as usize]
+        + 2 * corner_weights[right.abs_diff(center) as usize];
+    let weighted = u32::from(left) * left_weight
+        + u32::from(center) * center_weight
+        + u32::from(right) * right_weight;
+    let weight_sum = left_weight + center_weight + right_weight;
+    ((weighted + weight_sum / 2) / weight_sum) as u8
 }
 
 #[inline(always)]
