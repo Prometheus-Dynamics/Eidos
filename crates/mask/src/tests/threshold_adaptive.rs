@@ -697,6 +697,41 @@ fn hysteresis_threshold_reads_packed_luma_and_allocates_output() {
 }
 
 #[test]
+fn hysteresis_threshold_clears_reused_destination_state() {
+    let frame = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 2,
+    })
+    .pattern(FixturePattern::Zero)
+    .build()
+    .expect("frame");
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 2,
+    })
+    .stride_padding(1)
+    .build_mask()
+    .expect("mask");
+    mask.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|_, mut row| row.data()[..4].fill(255));
+
+    HysteresisThreshold::new(HysteresisThresholdConfig { low: 64, high: 128 })
+        .apply(ThresholdArgs {
+            src: &frame,
+            dst: &mut mask,
+        })
+        .expect("hysteresis threshold");
+
+    let plane = mask.as_frame().planes().pop().expect("mask plane");
+    assert_eq!(&plane.data()[0..4], &[0, 0, 0, 0]);
+    assert_eq!(plane.data()[4], 0xA5);
+    assert_eq!(&plane.data()[5..9], &[0, 0, 0, 0]);
+    assert_eq!(plane.data()[9], 0xA5);
+}
+
+#[test]
 fn invert_mask_mutates_visible_rows_only() {
     let mut mask = FrameFixture::new(FixtureSize {
         width: 4,

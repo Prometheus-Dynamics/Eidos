@@ -25,13 +25,13 @@ impl HysteresisThreshold {
         validate_writable(args.dst.as_frame_mut())?;
 
         let source_rows = source.rows()?;
-        let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
+        let dst_rows = args.dst.as_frame().visible_rows(0)?;
         if source_rows.len() != dst_rows.len() || source_rows.width() != dst_rows.row_bytes() {
             return Err(EidosError::IncompatibleFrames {
                 reason: "hysteresis threshold source luma shape and destination mask shape differ",
             });
         }
-        hysteresis_threshold_rows(self.config, source_rows, &mut dst_rows, &mut self.scratch)
+        hysteresis_threshold_rows(self.config, source_rows, args.dst, &mut self.scratch)
     }
 
     pub fn apply_with_output<'a>(
