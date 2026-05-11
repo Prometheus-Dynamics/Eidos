@@ -639,7 +639,8 @@ fn bilateral_rows_3x3_clamp_native(
 
 fn prepare_bilateral_fixed_weights(config: BilateralConfig, fixed_weights: &mut Vec<u32>) {
     const WEIGHT_SCALE: f32 = 1_048_576.0;
-    if fixed_weights.len() == 3 * 256 {
+    const REPEATED_CENTER_WEIGHT: usize = 4 * 256;
+    if fixed_weights.len() == REPEATED_CENTER_WEIGHT + 1 {
         return;
     }
     let spatial_denom = 2.0 * config.spatial_sigma * config.spatial_sigma;
@@ -649,7 +650,7 @@ fn prepare_bilateral_fixed_weights(config: BilateralConfig, fixed_weights: &mut 
         (-(1.0f32) / spatial_denom).exp(),
         1.0,
     ];
-    fixed_weights.resize(3 * 256, 0);
+    fixed_weights.resize(REPEATED_CENTER_WEIGHT + 1, 0);
     for (position, spatial_weight) in spatial.into_iter().enumerate() {
         for dr in 0..=255usize {
             let diff = dr as f32;
@@ -657,6 +658,11 @@ fn prepare_bilateral_fixed_weights(config: BilateralConfig, fixed_weights: &mut 
             fixed_weights[position * 256 + dr] = (weight * WEIGHT_SCALE).round().max(1.0) as u32;
         }
     }
+    for dr in 0..=255usize {
+        fixed_weights[3 * 256 + dr] = fixed_weights[256 + dr] + 2 * fixed_weights[dr];
+    }
+    fixed_weights[REPEATED_CENTER_WEIGHT] =
+        fixed_weights[2 * 256] + 2 * fixed_weights[256] + 2 * fixed_weights[0];
 }
 
 fn ensure_bilateral_luma_ring_row(
@@ -695,9 +701,8 @@ fn ensure_bilateral_luma_ring_row(
 
 #[inline(always)]
 fn bilateral_3x3_fixed_repeated_row(src: &[u8], dst: &mut [u8], width: usize, weights: &[u32]) {
-    let corner_weights = &weights[0..256];
-    let side_weights = &weights[256..512];
-    let center_weight = weights[2 * 256];
+    let repeated_neighbor_weights = &weights[3 * 256..4 * 256];
+    let center_weight = weights[4 * 256];
     if width == 1 {
         dst[0] = src[0];
         return;
@@ -706,8 +711,7 @@ fn bilateral_3x3_fixed_repeated_row(src: &[u8], dst: &mut [u8], width: usize, we
         src[0],
         src[0],
         src[1],
-        corner_weights,
-        side_weights,
+        repeated_neighbor_weights,
         center_weight,
     );
     for x in 1..width - 1 {
@@ -715,8 +719,7 @@ fn bilateral_3x3_fixed_repeated_row(src: &[u8], dst: &mut [u8], width: usize, we
             src[x - 1],
             src[x],
             src[x + 1],
-            corner_weights,
-            side_weights,
+            repeated_neighbor_weights,
             center_weight,
         );
     }
@@ -724,8 +727,7 @@ fn bilateral_3x3_fixed_repeated_row(src: &[u8], dst: &mut [u8], width: usize, we
         src[width - 2],
         src[width - 1],
         src[width - 1],
-        corner_weights,
-        side_weights,
+        repeated_neighbor_weights,
         center_weight,
     );
 }
@@ -735,15 +737,11 @@ fn bilateral_repeated_row_sample(
     left: u8,
     center: u8,
     right: u8,
-    corner_weights: &[u32],
-    side_weights: &[u32],
+    repeated_neighbor_weights: &[u32],
     center_weight: u32,
 ) -> u8 {
-    let left_weight = side_weights[left.abs_diff(center) as usize]
-        + 2 * corner_weights[left.abs_diff(center) as usize];
-    let center_weight = center_weight + 2 * side_weights[0] + 2 * corner_weights[0];
-    let right_weight = side_weights[right.abs_diff(center) as usize]
-        + 2 * corner_weights[right.abs_diff(center) as usize];
+    let left_weight = repeated_neighbor_weights[left.abs_diff(center) as usize];
+    let right_weight = repeated_neighbor_weights[right.abs_diff(center) as usize];
     let weighted = u32::from(left) * left_weight
         + u32::from(center) * center_weight
         + u32::from(right) * right_weight;
