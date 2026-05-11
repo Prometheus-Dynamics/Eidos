@@ -1,6 +1,7 @@
 use super::*;
 use crate::tests::helpers::fill_pixels;
-use eidos_core::Rgba8;
+use eidos_core::{FrameLease, Rgba8};
+use eidos_frame::{FrameFormatClass, PackedChannels};
 use eidos_test_fixtures::{FixtureFormat, FixtureSize, FrameFixture};
 
 #[test]
@@ -430,6 +431,111 @@ fn ycbcr_to_rgb_converts_packed_frame() {
 }
 
 #[test]
+fn ycbcr_round_trip_paths_match_full_frame_packed_oracles() {
+    let pixels = [
+        Rgba8 {
+            r: 255,
+            g: 0,
+            b: 0,
+            a: 17,
+        },
+        Rgba8 {
+            r: 0,
+            g: 255,
+            b: 0,
+            a: 33,
+        },
+        Rgba8 {
+            r: 0,
+            g: 0,
+            b: 255,
+            a: 49,
+        },
+        Rgba8 {
+            r: 64,
+            g: 128,
+            b: 192,
+            a: 65,
+        },
+        Rgba8 {
+            r: 255,
+            g: 255,
+            b: 255,
+            a: 81,
+        },
+        Rgba8 {
+            r: 12,
+            g: 34,
+            b: 56,
+            a: 97,
+        },
+    ];
+
+    for format in [
+        FixtureFormat::Rgb3,
+        FixtureFormat::Bgr3,
+        FixtureFormat::Rgba,
+        FixtureFormat::Bgra,
+    ] {
+        let src = packed_frame(format, 3, 2, 2, &pixels);
+        let mut ycbcr = FrameFixture::new(FixtureSize {
+            width: 3,
+            height: 2,
+        })
+        .format(format)
+        .stride_padding(2)
+        .build()
+        .expect("ycbcr");
+        let mut round_trip = FrameFixture::new(FixtureSize {
+            width: 3,
+            height: 2,
+        })
+        .format(format)
+        .stride_padding(2)
+        .build()
+        .expect("round trip");
+
+        RgbToYcbcrFrame::new()
+            .apply(ColorConvertArgs {
+                src: &src,
+                dst: &mut ycbcr,
+            })
+            .expect("rgb to ycbcr");
+        YcbcrToRgbFrame::new()
+            .apply(ColorConvertArgs {
+                src: &ycbcr,
+                dst: &mut round_trip,
+            })
+            .expect("ycbcr to rgb");
+
+        let ycbcr_expected = pixels
+            .iter()
+            .copied()
+            .map(|pixel| rgb_to_ycbcr_oracle(pixel, format))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            visible_packed_pixels(&ycbcr, format, 3, 2),
+            ycbcr_expected,
+            "YCbCr format {format:?}"
+        );
+        let rgb_expected = ycbcr_expected
+            .iter()
+            .copied()
+            .map(ycbcr_to_rgb_oracle)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            visible_packed_pixels(&round_trip, format, 3, 2),
+            rgb_expected,
+            "round trip format {format:?}"
+        );
+
+        let plane = ycbcr.planes().pop().expect("ycbcr plane");
+        let stride = plane.stride();
+        assert_eq!(&plane.data()[3 * packed_bpp(format)..stride], &[0xA5, 0xA5]);
+    }
+}
+
+#[test]
 fn color_histogram_counts_logical_channels() {
     let mut frame = FrameFixture::new(FixtureSize {
         width: 3,
@@ -825,4 +931,138 @@ fn assert_color_stats_eq(actual: &ColorStatsResult, expected: &ColorStatsResult)
             "stddev channel {channel}"
         );
     }
+}
+
+fn packed_frame(
+    format: FixtureFormat,
+    width: u32,
+    height: u32,
+    stride_padding: usize,
+    pixels: &[Rgba8],
+) -> FrameLease {
+    let mut frame = FrameFixture::new(FixtureSize { width, height })
+        .format(format)
+        .stride_padding(stride_padding)
+        .build()
+        .expect("frame");
+    let mut next = pixels.iter().copied();
+    frame
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|_, mut row| {
+            for chunk in row.data().chunks_exact_mut(packed_bpp(format)).take(width as usize) {
+                encode_packed_pixel(format, next.next().expect("pixel"), chunk);
+            }
+        });
+    assert!(next.next().is_none(), "too many source pixels");
+    frame
+}
+
+fn visible_packed_pixels(
+    frame: &FrameLease,
+    format: FixtureFormat,
+    width: usize,
+    height: usize,
+) -> Vec<Rgba8> {
+    let rows = frame.visible_rows(0).expect("rows");
+    let bpp = packed_bpp(format);
+    let mut out = Vec::with_capacity(width * height);
+    for y in 0..height {
+        let row = rows.row(y).expect("row");
+        for chunk in row.data().chunks_exact(bpp).take(width) {
+            out.push(decode_packed_pixel(format, chunk));
+        }
+    }
+    out
+}
+
+fn encode_packed_pixel(format: FixtureFormat, pixel: Rgba8, dst: &mut [u8]) {
+    match packed_channels(format) {
+        PackedChannels::Rgb => dst.copy_from_slice(&[pixel.r, pixel.g, pixel.b]),
+        PackedChannels::Bgr => dst.copy_from_slice(&[pixel.b, pixel.g, pixel.r]),
+        PackedChannels::Rgba => dst.copy_from_slice(&[pixel.r, pixel.g, pixel.b, pixel.a]),
+        PackedChannels::Bgra => dst.copy_from_slice(&[pixel.b, pixel.g, pixel.r, pixel.a]),
+    }
+}
+
+fn decode_packed_pixel(format: FixtureFormat, src: &[u8]) -> Rgba8 {
+    match packed_channels(format) {
+        PackedChannels::Rgb => Rgba8 {
+            r: src[0],
+            g: src[1],
+            b: src[2],
+            a: 255,
+        },
+        PackedChannels::Bgr => Rgba8 {
+            r: src[2],
+            g: src[1],
+            b: src[0],
+            a: 255,
+        },
+        PackedChannels::Rgba => Rgba8 {
+            r: src[0],
+            g: src[1],
+            b: src[2],
+            a: src[3],
+        },
+        PackedChannels::Bgra => Rgba8 {
+            r: src[2],
+            g: src[1],
+            b: src[0],
+            a: src[3],
+        },
+    }
+}
+
+fn packed_bpp(format: FixtureFormat) -> usize {
+    packed_channels(format).bytes_per_pixel()
+}
+
+fn packed_channels(format: FixtureFormat) -> PackedChannels {
+    let frame = FrameFixture::new(FixtureSize {
+        width: 1,
+        height: 1,
+    })
+    .format(format)
+    .build()
+    .expect("frame");
+    match FrameFormatClass::from_fourcc(frame.descriptor().fourcc) {
+        FrameFormatClass::PackedColor(channels) => channels,
+        other => panic!("expected packed color, got {other:?}"),
+    }
+}
+
+fn rgb_to_ycbcr_oracle(pixel: Rgba8, format: FixtureFormat) -> Rgba8 {
+    Rgba8 {
+        r: bt601_fixed_to_u8(
+            19_595 * i32::from(pixel.r)
+                + 38_470 * i32::from(pixel.g)
+                + 7_471 * i32::from(pixel.b),
+        ),
+        g: bt601_fixed_to_u8(
+            8_388_608 - 11_059 * i32::from(pixel.r) - 21_709 * i32::from(pixel.g)
+                + 32_768 * i32::from(pixel.b),
+        ),
+        b: bt601_fixed_to_u8(
+            8_388_608 + 32_768 * i32::from(pixel.r) - 27_439 * i32::from(pixel.g)
+                - 5_329 * i32::from(pixel.b),
+        ),
+        a: if packed_bpp(format) == 4 { pixel.a } else { 255 },
+    }
+}
+
+fn ycbcr_to_rgb_oracle(pixel: Rgba8) -> Rgba8 {
+    let y = i32::from(pixel.r) << 16;
+    let cb = i32::from(pixel.g) - 128;
+    let cr = i32::from(pixel.b) - 128;
+    Rgba8 {
+        r: bt601_fixed_to_u8(y + 91_881 * cr),
+        g: bt601_fixed_to_u8(y - 22_553 * cb - 46_802 * cr),
+        b: bt601_fixed_to_u8(y + 116_130 * cb),
+        a: pixel.a,
+    }
+}
+
+fn bt601_fixed_to_u8(value: i32) -> u8 {
+    ((value + 32_768) >> 16).clamp(0, 255) as u8
 }
