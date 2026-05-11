@@ -83,6 +83,51 @@ fn motion_region_handoff_and_lifecycle_defaults_are_available() {
 }
 
 #[test]
+fn motion_regions_match_full_mask_four_connected_oracle() {
+    let mut mask = motion_mask(7, 5, 3);
+    mask.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            let data = row.data();
+            match y {
+                0 => {
+                    data[0] = 255;
+                    data[1] = 255;
+                    data[5] = 80;
+                }
+                1 => {
+                    data[1] = 200;
+                    data[3] = 90;
+                    data[5] = 90;
+                }
+                2 => {
+                    data[3] = 120;
+                    data[4] = 120;
+                }
+                3 => {
+                    data[0] = 70;
+                    data[4] = 140;
+                }
+                4 => {
+                    data[0] = 60;
+                    data[6] = 220;
+                }
+                _ => {}
+            }
+        });
+
+    let mut actual = motion_regions(&mask).expect("regions").items;
+    actual.sort_by_key(component_sort_key);
+    let expected = four_connected_motion_components(&mask);
+
+    assert_eq!(actual, expected);
+
+    let plane = mask.as_frame().planes().pop().expect("plane");
+    assert_eq!(&plane.data()[7..10], &[0xA5, 0xA5, 0xA5]);
+}
+
+#[test]
 fn motion_energy_summary_rejects_wrong_mask_format() {
     let mask = MotionMask::from_frame_unchecked(
         FrameFixture::new(FixtureSize {
@@ -212,4 +257,82 @@ fn motion_region_lifecycle_matches_creates_and_removes_tracks() {
     assert_eq!(tracks.items[0].id, 10);
     assert_eq!(tracks.items[0].age_frames, 2);
     assert!(tracks.items[0].active);
+}
+
+fn four_connected_motion_components(mask: &MotionMask) -> Vec<Component> {
+    let rows = mask.as_frame().visible_rows(0).expect("rows");
+    let width = rows.row_bytes();
+    let height = rows.len();
+    let mut active = vec![false; width * height];
+    for y in 0..height {
+        let row = rows.row(y).expect("row");
+        for x in 0..width {
+            active[y * width + x] = row.data()[x] != 0;
+        }
+    }
+
+    let mut visited = vec![false; active.len()];
+    let mut components = Vec::new();
+    for y in 0..height {
+        for x in 0..width {
+            let start = y * width + x;
+            if !active[start] || visited[start] {
+                continue;
+            }
+            let mut queue = std::collections::VecDeque::from([(x, y)]);
+            visited[start] = true;
+            let mut area = 0u32;
+            let mut min_x = x as u32;
+            let mut min_y = y as u32;
+            let mut max_x = x as u32;
+            let mut max_y = y as u32;
+
+            while let Some((cx, cy)) = queue.pop_front() {
+                area += 1;
+                min_x = min_x.min(cx as u32);
+                min_y = min_y.min(cy as u32);
+                max_x = max_x.max(cx as u32);
+                max_y = max_y.max(cy as u32);
+
+                let neighbors = [
+                    cx.checked_sub(1).map(|nx| (nx, cy)),
+                    (cx + 1 < width).then_some((cx + 1, cy)),
+                    cy.checked_sub(1).map(|ny| (cx, ny)),
+                    (cy + 1 < height).then_some((cx, cy + 1)),
+                ];
+                for neighbor in neighbors.into_iter().flatten() {
+                    let index = neighbor.1 * width + neighbor.0;
+                    if active[index] && !visited[index] {
+                        visited[index] = true;
+                        queue.push_back(neighbor);
+                    }
+                }
+            }
+
+            components.push(Component {
+                label: 0,
+                area,
+                min_x,
+                min_y,
+                max_x,
+                max_y,
+            });
+        }
+    }
+
+    components.sort_by_key(component_sort_key);
+    for (index, component) in components.iter_mut().enumerate() {
+        component.label = index.saturating_add(1) as u32;
+    }
+    components
+}
+
+fn component_sort_key(component: &Component) -> (u32, u32, u32, u32, u32) {
+    (
+        component.min_y,
+        component.min_x,
+        component.max_y,
+        component.max_x,
+        component.area,
+    )
 }
