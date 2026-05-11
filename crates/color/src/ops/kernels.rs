@@ -557,7 +557,7 @@ fn demosaic_interior_row_to_4ch<const BGR: bool, const GREEN_SMOOTHED: bool>(
     write_4ch_pixel::<BGR>(dst, width - 1, rgb);
 }
 
-#[inline]
+#[inline(always)]
 fn write_red_pixel_at<const BGR: bool>(
     rows: BayerRows<'_>,
     x: usize,
@@ -582,7 +582,7 @@ fn write_red_pixel_at<const BGR: bool>(
     );
 }
 
-#[inline]
+#[inline(always)]
 fn write_red_pixel_4ch_at<const BGR: bool>(
     rows: BayerRows<'_>,
     x: usize,
@@ -607,7 +607,7 @@ fn write_red_pixel_4ch_at<const BGR: bool>(
     );
 }
 
-#[inline]
+#[inline(always)]
 fn write_blue_pixel_at<const BGR: bool>(
     rows: BayerRows<'_>,
     x: usize,
@@ -632,7 +632,7 @@ fn write_blue_pixel_at<const BGR: bool>(
     );
 }
 
-#[inline]
+#[inline(always)]
 fn write_blue_pixel_4ch_at<const BGR: bool>(
     rows: BayerRows<'_>,
     x: usize,
@@ -657,7 +657,7 @@ fn write_blue_pixel_4ch_at<const BGR: bool>(
     );
 }
 
-#[inline]
+#[inline(always)]
 fn write_green_red_horizontal_pixel_at<const BGR: bool, const GREEN_SMOOTHED: bool>(
     rows: BayerRows<'_>,
     x: usize,
@@ -681,7 +681,7 @@ fn write_green_red_horizontal_pixel_at<const BGR: bool, const GREEN_SMOOTHED: bo
     );
 }
 
-#[inline]
+#[inline(always)]
 fn write_green_red_horizontal_pixel_4ch_at<const BGR: bool, const GREEN_SMOOTHED: bool>(
     rows: BayerRows<'_>,
     x: usize,
@@ -705,7 +705,7 @@ fn write_green_red_horizontal_pixel_4ch_at<const BGR: bool, const GREEN_SMOOTHED
     );
 }
 
-#[inline]
+#[inline(always)]
 fn write_green_blue_horizontal_pixel_at<const BGR: bool, const GREEN_SMOOTHED: bool>(
     rows: BayerRows<'_>,
     x: usize,
@@ -729,7 +729,7 @@ fn write_green_blue_horizontal_pixel_at<const BGR: bool, const GREEN_SMOOTHED: b
     );
 }
 
-#[inline]
+#[inline(always)]
 fn write_green_blue_horizontal_pixel_4ch_at<const BGR: bool, const GREEN_SMOOTHED: bool>(
     rows: BayerRows<'_>,
     x: usize,
@@ -753,7 +753,7 @@ fn write_green_blue_horizontal_pixel_4ch_at<const BGR: bool, const GREEN_SMOOTHE
     );
 }
 
-#[inline]
+#[inline(always)]
 fn green_site_value<const GREEN_SMOOTHED: bool>(
     top: &[u8],
     center: &[u8],
@@ -769,13 +769,13 @@ fn green_site_value<const GREEN_SMOOTHED: bool>(
     }
 }
 
-#[inline]
+#[inline(always)]
 fn write_3ch_pixel<const BGR: bool>(dst: &mut [u8], x: usize, rgb: crate::Rgb8) {
     let offset = x * 3;
     write_3ch_pixel_at::<BGR>(dst, offset, rgb);
 }
 
-#[inline]
+#[inline(always)]
 fn write_3ch_pixel_at<const BGR: bool>(dst: &mut [u8], offset: usize, rgb: crate::Rgb8) {
     if BGR {
         dst[offset] = rgb.b;
@@ -788,13 +788,13 @@ fn write_3ch_pixel_at<const BGR: bool>(dst: &mut [u8], offset: usize, rgb: crate
     }
 }
 
-#[inline]
+#[inline(always)]
 fn write_4ch_pixel<const BGR: bool>(dst: &mut [u8], x: usize, rgb: crate::Rgb8) {
     let offset = x * 4;
     write_4ch_pixel_at::<BGR>(dst, offset, rgb);
 }
 
-#[inline]
+#[inline(always)]
 fn write_4ch_pixel_at<const BGR: bool>(dst: &mut [u8], offset: usize, rgb: crate::Rgb8) {
     if BGR {
         dst[offset] = rgb.b;
@@ -808,12 +808,12 @@ fn write_4ch_pixel_at<const BGR: bool>(dst: &mut [u8], offset: usize, rgb: crate
     dst[offset + 3] = 255;
 }
 
-#[inline]
+#[inline(always)]
 fn write_rgba_pixel(dst: &mut [u8], x: usize, rgb: crate::Rgb8) {
     write_rgba_bytes(dst, x, [rgb.r, rgb.g, rgb.b, 255]);
 }
 
-#[inline]
+#[inline(always)]
 fn write_rgba_bytes(dst: &mut [u8], x: usize, bytes: [u8; 4]) {
     let offset = x * 4;
     dst[offset..offset + 4].copy_from_slice(&bytes);
@@ -956,17 +956,17 @@ fn demosaic_pixel_from_rows(
     }
 }
 
-#[inline]
+#[inline(always)]
 fn avg_bayer_sum2(sum: u16) -> u8 {
     ((sum + 1) >> 1) as u8
 }
 
-#[inline]
+#[inline(always)]
 fn avg_bayer_sum4(sum: u16) -> u8 {
     ((sum + 2) >> 2) as u8
 }
 
-#[inline]
+#[inline(always)]
 fn avg_bayer_sum5(sum: u16) -> u8 {
     ((sum + 2) / 5) as u8
 }
