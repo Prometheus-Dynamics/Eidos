@@ -222,6 +222,71 @@ fn in_place_channel_swap_and_alpha_helpers_mutate_supported_layouts() {
 }
 
 #[test]
+fn alpha_premultiply_and_unpremultiply_match_edge_value_oracles() {
+    let pixels = [
+        Rgba8 {
+            r: 255,
+            g: 128,
+            b: 64,
+            a: 0,
+        },
+        Rgba8 {
+            r: 255,
+            g: 128,
+            b: 64,
+            a: 1,
+        },
+        Rgba8 {
+            r: 255,
+            g: 128,
+            b: 64,
+            a: 127,
+        },
+        Rgba8 {
+            r: 255,
+            g: 128,
+            b: 64,
+            a: 255,
+        },
+    ];
+
+    for format in [FixtureFormat::Rgba, FixtureFormat::Bgra] {
+        let mut frame = packed_frame(format, 4, 1, 2, &pixels);
+        AlphaPremultiply::new()
+            .apply(ColorAdjustArgs { frame: &mut frame })
+            .expect("premultiply");
+
+        let premultiplied = pixels
+            .iter()
+            .copied()
+            .map(alpha_premultiply_oracle)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            visible_packed_pixels(&frame, format, 4, 1),
+            premultiplied,
+            "premultiply {format:?}"
+        );
+
+        AlphaUnpremultiply::new()
+            .apply(ColorAdjustArgs { frame: &mut frame })
+            .expect("unpremultiply");
+        let unpremultiplied = premultiplied
+            .iter()
+            .copied()
+            .map(alpha_unpremultiply_oracle)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            visible_packed_pixels(&frame, format, 4, 1),
+            unpremultiplied,
+            "unpremultiply {format:?}"
+        );
+
+        let plane = frame.planes().pop().expect("plane");
+        assert_eq!(&plane.data()[4 * packed_bpp(format)..], &[0xA5, 0xA5]);
+    }
+}
+
+#[test]
 fn rgb_to_hsv_converts_packed_frame_and_preserves_alpha() {
     let mut src = FrameFixture::new(FixtureSize {
         width: 2,
@@ -950,7 +1015,11 @@ fn packed_frame(
         .visible_rows_mut(0)
         .expect("rows")
         .for_each_row_mut(|_, mut row| {
-            for chunk in row.data().chunks_exact_mut(packed_bpp(format)).take(width as usize) {
+            for chunk in row
+                .data()
+                .chunks_exact_mut(packed_bpp(format))
+                .take(width as usize)
+            {
                 encode_packed_pixel(format, next.next().expect("pixel"), chunk);
             }
         });
@@ -1035,19 +1104,22 @@ fn packed_channels(format: FixtureFormat) -> PackedChannels {
 fn rgb_to_ycbcr_oracle(pixel: Rgba8, format: FixtureFormat) -> Rgba8 {
     Rgba8 {
         r: bt601_fixed_to_u8(
-            19_595 * i32::from(pixel.r)
-                + 38_470 * i32::from(pixel.g)
-                + 7_471 * i32::from(pixel.b),
+            19_595 * i32::from(pixel.r) + 38_470 * i32::from(pixel.g) + 7_471 * i32::from(pixel.b),
         ),
         g: bt601_fixed_to_u8(
             8_388_608 - 11_059 * i32::from(pixel.r) - 21_709 * i32::from(pixel.g)
                 + 32_768 * i32::from(pixel.b),
         ),
         b: bt601_fixed_to_u8(
-            8_388_608 + 32_768 * i32::from(pixel.r) - 27_439 * i32::from(pixel.g)
+            8_388_608 + 32_768 * i32::from(pixel.r)
+                - 27_439 * i32::from(pixel.g)
                 - 5_329 * i32::from(pixel.b),
         ),
-        a: if packed_bpp(format) == 4 { pixel.a } else { 255 },
+        a: if packed_bpp(format) == 4 {
+            pixel.a
+        } else {
+            255
+        },
     }
 }
 
@@ -1065,4 +1137,34 @@ fn ycbcr_to_rgb_oracle(pixel: Rgba8) -> Rgba8 {
 
 fn bt601_fixed_to_u8(value: i32) -> u8 {
     ((value + 32_768) >> 16).clamp(0, 255) as u8
+}
+
+fn alpha_premultiply_oracle(pixel: Rgba8) -> Rgba8 {
+    Rgba8 {
+        r: alpha_premultiply_channel(pixel.r, pixel.a),
+        g: alpha_premultiply_channel(pixel.g, pixel.a),
+        b: alpha_premultiply_channel(pixel.b, pixel.a),
+        a: pixel.a,
+    }
+}
+
+fn alpha_unpremultiply_oracle(pixel: Rgba8) -> Rgba8 {
+    Rgba8 {
+        r: alpha_unpremultiply_channel(pixel.r, pixel.a),
+        g: alpha_unpremultiply_channel(pixel.g, pixel.a),
+        b: alpha_unpremultiply_channel(pixel.b, pixel.a),
+        a: pixel.a,
+    }
+}
+
+fn alpha_premultiply_channel(value: u8, alpha: u8) -> u8 {
+    ((u16::from(value) * u16::from(alpha) + 127) / 255) as u8
+}
+
+fn alpha_unpremultiply_channel(value: u8, alpha: u8) -> u8 {
+    if alpha == 0 {
+        value
+    } else {
+        ((u16::from(value) * 255 + u16::from(alpha) / 2) / u16::from(alpha)).min(255) as u8
+    }
 }
