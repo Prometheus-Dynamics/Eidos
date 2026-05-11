@@ -84,6 +84,10 @@ fn downscale_mask_rows_2x2(
         let row1 = row1.data();
         let dst = dst_row.data();
         if full_blocks {
+            if row0[..src_width] == row1[..src_width] {
+                downscale_mask_rows_2x2_equal_rows(row0, dst, dst_width);
+                return;
+            }
             for ((top, bottom), out) in row0
                 .chunks_exact(2)
                 .zip(row1.chunks_exact(2))
@@ -116,6 +120,12 @@ fn downscale_mask_rows_2x2(
         }
     });
     result
+}
+
+fn downscale_mask_rows_2x2_equal_rows(row: &[u8], dst: &mut [u8], dst_width: usize) {
+    for (pair, out) in row.chunks_exact(2).zip(dst.iter_mut()).take(dst_width) {
+        *out = ((u16::from(pair[0]) + u16::from(pair[1])) >> 1) as u8;
+    }
 }
 
 pub(super) fn neighborhood_mask(
@@ -151,7 +161,11 @@ pub(super) fn neighborhood_mask(
                 } else {
                     config.threshold
                 };
-                if sum >= threshold { 255 } else { 0 }
+                if sum >= threshold {
+                    255
+                } else {
+                    0
+                }
             } else if current != 0 && sum <= config.threshold.max(1) {
                 0
             } else {
@@ -1072,7 +1086,11 @@ fn rounded_l2_distance_table() -> &'static [u8; 255 * 255] {
 
 #[inline]
 fn capped_distance_increment(distance: u32) -> u32 {
-    if distance < 255 { distance + 1 } else { 255 }
+    if distance < 255 {
+        distance + 1
+    } else {
+        255
+    }
 }
 
 pub(super) fn initialize_distance_buffer(
@@ -1420,8 +1438,7 @@ pub(super) fn zhang_suen_thinning(
     if width >= 3 && height >= 3 && !active.is_empty() {
         let mut first_bounds = active.expanded(width, height);
         loop {
-            let first_changed =
-                zhang_suen_subiteration(current, marks, width, first_bounds, false);
+            let first_changed = zhang_suen_subiteration(current, marks, width, first_bounds, false);
             let second_scan_bounds = first_changed.unwrap_or(first_bounds);
             let second_changed =
                 zhang_suen_subiteration(current, marks, width, second_scan_bounds, true);
@@ -1483,14 +1500,8 @@ impl ScanBounds {
         Self {
             min_x: self.min_x.saturating_sub(1).max(1),
             min_y: self.min_y.saturating_sub(1).max(1),
-            max_x: self
-                .max_x
-                .saturating_add(1)
-                .min(width.saturating_sub(2)),
-            max_y: self
-                .max_y
-                .saturating_add(1)
-                .min(height.saturating_sub(2)),
+            max_x: self.max_x.saturating_add(1).min(width.saturating_sub(2)),
+            max_y: self.max_y.saturating_add(1).min(height.saturating_sub(2)),
         }
     }
 
