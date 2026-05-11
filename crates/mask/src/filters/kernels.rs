@@ -1444,7 +1444,7 @@ pub(super) fn enqueue_matching_luma(
         return Ok(());
     }
     let row = rows.row(y)?;
-    if row.value(x)?.abs_diff(seed_value) <= tolerance {
+    if luma_row_value(row, x).abs_diff(seed_value) <= tolerance {
         visited[index] = 1;
         queue.push(index as u32);
     }
@@ -1491,11 +1491,43 @@ fn enqueue_matching_luma_output(
         return Ok(());
     }
     let row = rows.row(y)?;
-    if row.value(x)?.abs_diff(seed_value) <= tolerance {
+    if luma_row_value(row, x).abs_diff(seed_value) <= tolerance {
         dst_data[dst_index] = 255;
         queue.push((y * width + x) as u32);
     }
     Ok(())
+}
+
+#[inline(always)]
+fn luma_row_value(row: eidos_frame::LumaRow<'_>, x: usize) -> u8 {
+    let data = row.data();
+    match row.kind() {
+        eidos_frame::LumaSourceKind::Native | eidos_frame::LumaSourceKind::Nv12 => data[x],
+        eidos_frame::LumaSourceKind::Yuyv => data[x * 2],
+        eidos_frame::LumaSourceKind::PackedColor(channels) => packed_luma_at(data, x, channels),
+    }
+}
+
+#[inline(always)]
+fn packed_luma_at(data: &[u8], x: usize, channels: eidos_frame::PackedChannels) -> u8 {
+    let start = x * channels.bytes_per_pixel();
+    match channels {
+        eidos_frame::PackedChannels::Rgb | eidos_frame::PackedChannels::Rgba => luma_rgb(
+            data[start],
+            data[start + 1],
+            data[start + 2],
+        ),
+        eidos_frame::PackedChannels::Bgr | eidos_frame::PackedChannels::Bgra => luma_rgb(
+            data[start + 2],
+            data[start + 1],
+            data[start],
+        ),
+    }
+}
+
+#[inline(always)]
+fn luma_rgb(r: u8, g: u8, b: u8) -> u8 {
+    ((77u16 * u16::from(r) + 150u16 * u16::from(g) + 29u16 * u16::from(b)) >> 8) as u8
 }
 
 pub(super) fn build_integral(
