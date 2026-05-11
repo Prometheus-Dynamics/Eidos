@@ -17,6 +17,16 @@ impl LaplacianOfGaussian {
         self.blurred.capacity()
     }
 
+    pub fn scratch_capacity_bytes(&self) -> usize {
+        self.blurred
+            .capacity()
+            .saturating_add(
+                self.gaussian_sums
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<u32>()),
+            )
+    }
+
     pub fn apply(&mut self, args: EdgeArgs<'_>) -> EidosResult<()> {
         validate_same_dimensions(args.src, args.dst.as_frame())?;
         validate_edge_dst(args.dst)?;

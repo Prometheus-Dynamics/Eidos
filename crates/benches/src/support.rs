@@ -2516,6 +2516,7 @@ fn run_filter_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(edge.as_frame().descriptor().width as u64);
             }
+            scratch_high_water_bytes = op.scratch_capacity_bytes();
         }
         "non_max_suppression" => {
             let mut op = NonMaxSuppression::new(NonMaxSuppressionConfig { threshold: 8 });

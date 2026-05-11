@@ -495,12 +495,66 @@ fn fill_log_horizontal_radius1(src: LumaRows<'_>, width: usize, y: usize, out: &
     let Ok(row) = src.row(y) else {
         return;
     };
+    match row.kind() {
+        LumaSourceKind::Native | LumaSourceKind::Nv12 => {
+            fill_log_horizontal_radius1_strided(row.data(), width, 1, out);
+        }
+        LumaSourceKind::Yuyv => {
+            fill_log_horizontal_radius1_strided(row.data(), width, 2, out);
+        }
+        LumaSourceKind::PackedColor(channels) => {
+            let stride = channels.bytes_per_pixel();
+            match channels {
+                PackedChannels::Rgb | PackedChannels::Rgba => {
+                    fill_log_horizontal_radius1_packed_rgb(row.data(), width, stride, out);
+                }
+                PackedChannels::Bgr | PackedChannels::Bgra => {
+                    fill_log_horizontal_radius1_packed_bgr(row.data(), width, stride, out);
+                }
+            }
+        }
+    }
+}
+
+fn fill_log_horizontal_radius1_strided(data: &[u8], width: usize, stride: usize, out: &mut [u32]) {
     for (x, sum) in out.iter_mut().enumerate().take(width) {
         let left = x.saturating_sub(1);
         let right = x.saturating_add(1).min(width.saturating_sub(1));
-        *sum = u32::from(fast_luma(row, left))
-            + 2 * u32::from(fast_luma(row, x))
-            + u32::from(fast_luma(row, right));
+        *sum = u32::from(data[left * stride])
+            + 2 * u32::from(data[x * stride])
+            + u32::from(data[right * stride]);
+    }
+}
+
+fn fill_log_horizontal_radius1_packed_rgb(
+    data: &[u8],
+    width: usize,
+    stride: usize,
+    out: &mut [u32],
+) {
+    for (x, sum) in out.iter_mut().enumerate().take(width) {
+        let left = x.saturating_sub(1) * stride;
+        let center = x * stride;
+        let right = x.saturating_add(1).min(width.saturating_sub(1)) * stride;
+        *sum = u32::from(rgb_luma(data[left], data[left + 1], data[left + 2]))
+            + 2 * u32::from(rgb_luma(data[center], data[center + 1], data[center + 2]))
+            + u32::from(rgb_luma(data[right], data[right + 1], data[right + 2]));
+    }
+}
+
+fn fill_log_horizontal_radius1_packed_bgr(
+    data: &[u8],
+    width: usize,
+    stride: usize,
+    out: &mut [u32],
+) {
+    for (x, sum) in out.iter_mut().enumerate().take(width) {
+        let left = x.saturating_sub(1) * stride;
+        let center = x * stride;
+        let right = x.saturating_add(1).min(width.saturating_sub(1)) * stride;
+        *sum = u32::from(rgb_luma(data[left + 2], data[left + 1], data[left]))
+            + 2 * u32::from(rgb_luma(data[center + 2], data[center + 1], data[center]))
+            + u32::from(rgb_luma(data[right + 2], data[right + 1], data[right]));
     }
 }
 
