@@ -391,22 +391,7 @@ fn convolve_cross_sharpen_rows_3x3_clamp_native(
         let b = row1.data();
         let c = row2.data();
         let dst_data = dst_row.data();
-        if width == 0 {
-            return;
-        }
-        dst_data[0] = cross_sharpen_luma_slices(a, b, c, 0, 0, width.min(2) - 1, config.offset);
-        for (x, dst) in dst_data
-            .iter_mut()
-            .enumerate()
-            .take(width.saturating_sub(1))
-            .skip(1)
-        {
-            *dst = cross_sharpen_luma_slices(a, b, c, x - 1, x, x + 1, config.offset);
-        }
-        if width > 1 {
-            let x = width - 1;
-            dst_data[x] = cross_sharpen_luma_slices(a, b, c, x - 1, x, x, config.offset);
-        }
+        write_cross_sharpen_luma_row(a, b, c, &mut dst_data[..width], config.offset);
     });
     result
 }
@@ -668,22 +653,7 @@ fn convolve_cross_sharpen_luma_ring(
         let b = &luma_ring[slot1 * width..(slot1 + 1) * width];
         let c = &luma_ring[slot2 * width..(slot2 + 1) * width];
         let dst_data = dst_row.data();
-        if width == 0 {
-            return;
-        }
-        dst_data[0] = cross_sharpen_luma_slices(a, b, c, 0, 0, width.min(2) - 1, offset);
-        for (x, dst) in dst_data
-            .iter_mut()
-            .enumerate()
-            .take(width.saturating_sub(1))
-            .skip(1)
-        {
-            *dst = cross_sharpen_luma_slices(a, b, c, x - 1, x, x + 1, offset);
-        }
-        if width > 1 {
-            let x = width - 1;
-            dst_data[x] = cross_sharpen_luma_slices(a, b, c, x - 1, x, x, offset);
-        }
+        write_cross_sharpen_luma_row(a, b, c, &mut dst_data[..width], offset);
     });
     result
 }
@@ -898,23 +868,8 @@ fn convolve_f32_cross_sharpen_rows_3x3_clamp_native(
         let b = row1.data();
         let c = row2.data();
         let dst_data = dst_row.data();
-        if width == 0 {
-            return;
-        }
         let offset = config.offset as i32;
-        dst_data[0] = cross_sharpen_luma_slices(a, b, c, 0, 0, width.min(2) - 1, offset);
-        for (x, dst) in dst_data
-            .iter_mut()
-            .enumerate()
-            .take(width.saturating_sub(1))
-            .skip(1)
-        {
-            *dst = cross_sharpen_luma_slices(a, b, c, x - 1, x, x + 1, offset);
-        }
-        if width > 1 {
-            let x = width - 1;
-            dst_data[x] = cross_sharpen_luma_slices(a, b, c, x - 1, x, x, offset);
-        }
+        write_cross_sharpen_luma_row(a, b, c, &mut dst_data[..width], offset);
     });
     result
 }
@@ -1363,6 +1318,32 @@ fn cross_sharpen_luma_slices(
         - i32::from(c[center])
         + offset)
         .clamp(0, 255) as u8
+}
+
+#[inline]
+fn write_cross_sharpen_luma_row(a: &[u8], b: &[u8], c: &[u8], dst: &mut [u8], offset: i32) {
+    let width = dst.len();
+    if width == 0 {
+        return;
+    }
+    dst[0] = cross_sharpen_luma_slices(a, b, c, 0, 0, width.min(2) - 1, offset);
+    let end = width.saturating_sub(1);
+    let mut x = 1usize;
+    while x + 4 <= end {
+        dst[x] = cross_sharpen_luma_slices(a, b, c, x - 1, x, x + 1, offset);
+        dst[x + 1] = cross_sharpen_luma_slices(a, b, c, x, x + 1, x + 2, offset);
+        dst[x + 2] = cross_sharpen_luma_slices(a, b, c, x + 1, x + 2, x + 3, offset);
+        dst[x + 3] = cross_sharpen_luma_slices(a, b, c, x + 2, x + 3, x + 4, offset);
+        x += 4;
+    }
+    while x < end {
+        dst[x] = cross_sharpen_luma_slices(a, b, c, x - 1, x, x + 1, offset);
+        x += 1;
+    }
+    if width > 1 {
+        let x = width - 1;
+        dst[x] = cross_sharpen_luma_slices(a, b, c, x - 1, x, x, offset);
+    }
 }
 
 fn is_i16_cross_sharpen(config: ConvolutionConfig) -> bool {
