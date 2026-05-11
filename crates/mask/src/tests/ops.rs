@@ -677,6 +677,49 @@ fn border_clear_oracle(src: &[u8], width: usize, height: usize) -> Vec<u8> {
     out
 }
 
+fn remove_small_noise_oracle(src: &[u8], width: usize, height: usize, max_area: u32) -> Vec<u8> {
+    let mut out = src.to_vec();
+    let mut visited = vec![false; width * height];
+    for y in 0..height {
+        for x in 0..width {
+            let index = y * width + x;
+            if src[index] == 0 || visited[index] {
+                continue;
+            }
+            let region = four_connected_region(src, width, height, x, y, true, &mut visited);
+            if region.len() as u32 <= max_area {
+                for (x, y) in region {
+                    out[y * width + x] = 0;
+                }
+            }
+        }
+    }
+    out
+}
+
+fn remove_small_holes_oracle(src: &[u8], width: usize, height: usize, max_area: u32) -> Vec<u8> {
+    let mut out = src.to_vec();
+    let mut visited = vec![false; width * height];
+    for y in 0..height {
+        for x in 0..width {
+            let index = y * width + x;
+            if src[index] != 0 || visited[index] {
+                continue;
+            }
+            let region = four_connected_region(src, width, height, x, y, false, &mut visited);
+            let touches_border = region
+                .iter()
+                .any(|&(x, y)| x == 0 || y == 0 || x + 1 == width || y + 1 == height);
+            if !touches_border && region.len() as u32 <= max_area {
+                for (x, y) in region {
+                    out[y * width + x] = 255;
+                }
+            }
+        }
+    }
+    out
+}
+
 fn four_connected_region(
     src: &[u8],
     width: usize,
@@ -1670,6 +1713,39 @@ fn cleanup_removes_small_noise_and_small_holes() {
 }
 
 #[test]
+fn cleanup_area_thresholds_match_full_mask_component_oracles() {
+    let noise_source = [
+        255, 0, 0, 255, 255, 255, 0, 255, 0, 255, 255, 255, 0, 255, 0, 0, 0, 255, 255, 0, 0,
+        255, 255, 0, 0, 0, 0, 0, 0, 255,
+    ];
+    let mut noise = mask_frame(6, 5, 2, &noise_source);
+
+    RemoveSmallNoise::new(AreaCleanupConfig { max_area: 2 })
+        .apply(MaskInPlaceArgs { mask: &mut noise })
+        .expect("remove noise");
+
+    assert_eq!(
+        visible_mask_bytes(&noise, 6, 5),
+        remove_small_noise_oracle(&noise_source, 6, 5, 2)
+    );
+
+    let holes_source = [
+        0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 0, 0, 255, 0, 255, 255, 0, 0, 255, 255, 0,
+        255, 0, 0, 255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0,
+    ];
+    let mut holes = mask_frame(6, 6, 2, &holes_source);
+
+    RemoveSmallHoles::new(AreaCleanupConfig { max_area: 1 })
+        .apply(MaskInPlaceArgs { mask: &mut holes })
+        .expect("remove holes");
+
+    assert_eq!(
+        visible_mask_bytes(&holes, 6, 6),
+        remove_small_holes_oracle(&holes_source, 6, 6, 1)
+    );
+}
+
+#[test]
 fn watershed_prep_keeps_only_distance_seeds() {
     let mut src = FrameFixture::new(FixtureSize {
         width: 5,
@@ -1741,4 +1817,37 @@ fn skeletonize_reduces_thick_component_to_centerline_without_touching_padding() 
     assert_eq!(&plane.data()[14..19], &[0, 0, 255, 0, 0]);
     assert_eq!(&plane.data()[21..26], &[0, 0, 0, 0, 0]);
     assert_eq!(&plane.data()[28..33], &[0, 0, 0, 0, 0]);
+}
+
+#[test]
+fn skeletonize_algorithm_modes_are_named_and_preserve_thin_crosses() {
+    assert_eq!(
+        SkeletonizeAlgorithm::IterativeMorphology.name(),
+        "iterative binary morphology skeletonization"
+    );
+    assert_eq!(
+        SkeletonizeAlgorithm::ZhangSuenThinning.name(),
+        "Zhang-Suen binary thinning"
+    );
+
+    let source = [
+        0, 0, 255, 0, 0, 0, 0, 255, 0, 0, 255, 255, 255, 255, 255, 0, 0, 255, 0, 0, 0, 0, 255,
+        0, 0,
+    ];
+    let src = mask_frame(5, 5, 1, &source);
+    let mut dst = mask_frame(5, 5, 2, &[0; 25]);
+    let mut skeletonize = Skeletonize::with_config(SkeletonizeConfig::zhang_suen());
+
+    assert_eq!(skeletonize.algorithm(), SkeletonizeAlgorithm::ZhangSuenThinning);
+    skeletonize
+        .apply(MorphologyArgs {
+            src: &src,
+            dst: &mut dst,
+        })
+        .expect("Zhang-Suen skeletonize");
+
+    assert_eq!(visible_mask_bytes(&dst, 5, 5), source);
+    assert!(skeletonize.scratch_capacity_bytes() >= 25);
+    let plane = dst.as_frame().planes().pop().expect("dst plane");
+    assert_eq!(&plane.data()[5..7], &[0xA5, 0xA5]);
 }
