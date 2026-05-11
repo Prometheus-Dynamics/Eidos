@@ -587,6 +587,50 @@ fn metric_distance(x: usize, y: usize, bx: usize, by: usize, metric: DistanceMet
     }
 }
 
+fn seeded_flood_fill_oracle(
+    src: &[u8],
+    width: usize,
+    height: usize,
+    seed_x: usize,
+    seed_y: usize,
+    fill: u8,
+) -> (Vec<u8>, u32) {
+    let mut out = src.to_vec();
+    let fill_value = if fill == 0 { 0 } else { 255 };
+    let target_on = src[seed_y * width + seed_x] != 0;
+    if target_on == (fill_value != 0) {
+        return (out, 0);
+    }
+
+    let mut visited = vec![false; width * height];
+    let mut queue = std::collections::VecDeque::from([(seed_x, seed_y)]);
+    visited[seed_y * width + seed_x] = true;
+    let mut count = 0u32;
+    while let Some((x, y)) = queue.pop_front() {
+        let index = y * width + x;
+        if (src[index] != 0) != target_on {
+            continue;
+        }
+        out[index] = fill_value;
+        count += 1;
+
+        let neighbors = [
+            x.checked_sub(1).map(|nx| (nx, y)),
+            (x + 1 < width).then_some((x + 1, y)),
+            y.checked_sub(1).map(|ny| (x, ny)),
+            (y + 1 < height).then_some((x, y + 1)),
+        ];
+        for neighbor in neighbors.into_iter().flatten() {
+            let index = neighbor.1 * width + neighbor.0;
+            if !visited[index] {
+                visited[index] = true;
+                queue.push_back(neighbor);
+            }
+        }
+    }
+    (out, count)
+}
+
 #[test]
 fn hit_or_miss_matches_foreground_background_kernel() {
     let mut src = FrameFixture::new(FixtureSize {
@@ -1034,6 +1078,31 @@ fn seeded_flood_fill_can_fill_background_region() {
         plane.data(),
         &[255, 255, 255, 0, 255, 255, 255, 0, 255, 255, 255, 0]
     );
+}
+
+#[test]
+fn seeded_flood_fill_matches_full_mask_four_connected_oracle() {
+    let source = [
+        255, 255, 0, 0, 255, 0, 0, 255, 0, 255, 255, 0, 255, 0, 0, 0, 255, 0, 255, 255, 0, 255,
+        0, 0, 0, 255, 255, 255, 0, 255,
+    ];
+    let mut mask = mask_frame(6, 5, 2, &source);
+    let (expected, expected_count) = seeded_flood_fill_oracle(&source, 6, 5, 4, 0, 0);
+
+    let filled = SeededFloodFill::new(SeededFloodFillConfig { fill: 0 })
+        .apply(SeededFloodFillArgs {
+            mask: &mut mask,
+            seed_x: 4,
+            seed_y: 0,
+        })
+        .expect("flood fill");
+
+    assert_eq!(filled, expected_count);
+    assert_eq!(visible_mask_bytes(&mask, 6, 5), expected);
+
+    let plane = mask.as_frame().planes().pop().expect("mask plane");
+    assert_eq!(&plane.data()[6..8], &[0xA5, 0xA5]);
+    assert_eq!(&plane.data()[38..40], &[0xA5, 0xA5]);
 }
 
 #[test]
