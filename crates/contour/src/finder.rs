@@ -197,7 +197,7 @@ impl ContourFinder {
                 }
             }
 
-            if !self.config.external_only {
+            if !self.config.external_only && !mask_rows_are_equal(&mask_rows, width) {
                 self.trace_hole_contours(&mask_rows, width, height)?;
             }
             break;
@@ -1380,6 +1380,14 @@ fn is_boundary_at(mask_rows: &[&[u8]], width: usize, height: usize, x: usize, y:
     } else {
         is_boundary(mask_rows, width, height, x, y)
     }
+}
+
+fn mask_rows_are_equal(mask_rows: &[&[u8]], width: usize) -> bool {
+    let Some(first) = mask_rows.first() else {
+        return true;
+    };
+    let first = &first[..width];
+    mask_rows.iter().skip(1).all(|row| &row[..width] == first)
 }
 
 #[inline]
