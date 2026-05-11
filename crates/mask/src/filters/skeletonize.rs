@@ -25,6 +25,18 @@ impl Skeletonize {
         self.config.algorithm
     }
 
+    pub fn scratch_capacity_bytes(&self) -> usize {
+        mask_storage_bytes(self.eroded.as_ref())
+            .saturating_add(mask_storage_bytes(self.opened.as_ref()))
+            .saturating_add(mask_storage_bytes(self.next.as_ref()))
+            .saturating_add(self.zhang_suen_current.capacity())
+            .saturating_add(
+                self.zhang_suen_marks
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<usize>()),
+            )
+    }
+
     pub fn apply(&mut self, args: MorphologyArgs<'_>) -> EidosResult<()> {
         match self.config.algorithm {
             SkeletonizeAlgorithm::IterativeMorphology => self.apply_iterative_morphology(args),
@@ -95,6 +107,12 @@ impl Skeletonize {
             &mut self.zhang_suen_marks,
         )
     }
+}
+
+fn mask_storage_bytes(mask: Option<&MaskFrame>) -> usize {
+    mask.and_then(|mask| mask.as_frame().planes().pop())
+        .map(|plane| plane.data().len())
+        .unwrap_or(0)
 }
 
 impl Default for Skeletonize {

@@ -2168,6 +2168,7 @@ fn run_mask_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
+            scratch_high_water_bytes = op.scratch_capacity_bytes();
         }
         "skeletonize_zhang_suen" => {
             let mut op = Skeletonize::with_config(SkeletonizeConfig::zhang_suen());
@@ -2178,6 +2179,7 @@ fn run_mask_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
+            scratch_high_water_bytes = op.scratch_capacity_bytes();
         }
         "gate_by_gradient" => {
             let mut op = GradientGate::new(GradientGateConfig {
