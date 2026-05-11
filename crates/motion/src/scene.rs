@@ -413,12 +413,9 @@ fn sum_scene_packed_same_layout_offsets<
     current: &[u8],
 ) -> u64 {
     let mut sum = 0u64;
-    let pixels = prev.len() / BPP;
-    for x in 0..pixels {
-        let start = x * BPP;
-        let prev_luma = packed_luma_rgb(prev[start + R], prev[start + G], prev[start + B]);
-        let current_luma =
-            packed_luma_rgb(current[start + R], current[start + G], current[start + B]);
+    for (prev, current) in prev.chunks_exact(BPP).zip(current.chunks_exact(BPP)) {
+        let prev_luma = packed_luma_rgb(prev[R], prev[G], prev[B]);
+        let current_luma = packed_luma_rgb(current[R], current[G], current[B]);
         sum += u64::from(current_luma.abs_diff(prev_luma));
     }
     sum
