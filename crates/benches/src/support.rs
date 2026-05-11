@@ -2343,6 +2343,7 @@ fn run_filter_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
+            scratch_high_water_bytes = op.scratch_capacity_bytes();
         }
         "edge_luma" => {
             let mut op = EdgeLuma::new(EdgeConfig::laplacian());
@@ -2419,6 +2420,7 @@ fn run_filter_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
+            scratch_high_water_bytes = op.scratch_capacity_bytes();
         }
         "contrast_stretch" => {
             let mut op = ContrastStretch::new(ContrastStretchConfig { low: 16, high: 240 });

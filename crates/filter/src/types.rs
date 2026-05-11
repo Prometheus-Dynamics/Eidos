@@ -136,6 +136,8 @@ pub struct F32KernelPlan {
 
 pub struct ConvolveLumaF32 {
     pub(crate) plan: F32KernelPlan,
+    pub(crate) luma_ring: Vec<u8>,
+    pub(crate) luma_tags: Vec<usize>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -365,6 +367,8 @@ pub struct MedianBlur {
 
 pub struct ConvolveLuma {
     pub(crate) config: ConvolutionConfig,
+    pub(crate) luma_ring: Vec<u8>,
+    pub(crate) luma_tags: Vec<usize>,
 }
 
 pub struct EdgeLuma {

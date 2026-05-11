@@ -1,7 +1,8 @@
 use super::*;
 use crate::edges::kernels::{
-    laplacian_rows, prewitt_luma_buffer_clamp_rows, prewitt_rows, roberts_rows,
-    scharr_luma_buffer_clamp_rows, scharr_rows, sobel_luma_buffer_clamp_rows, sobel_rows,
+    laplacian_packed_luma_ring_clamp_rows, laplacian_rows, prewitt_luma_buffer_clamp_rows,
+    prewitt_rows, roberts_rows, scharr_luma_buffer_clamp_rows, scharr_rows,
+    sobel_luma_buffer_clamp_rows, sobel_rows,
 };
 impl EdgeLuma {
     pub fn new(config: EdgeConfig) -> Self {
@@ -49,7 +50,19 @@ impl EdgeLuma {
                     sobel_rows(self.config.border, src_rows, &mut dst_rows)
                 }
             }
-            EdgeKernel::Laplacian => laplacian_rows(self.config.border, src_rows, &mut dst_rows),
+            EdgeKernel::Laplacian => {
+                if self.config.border == BorderMode::Clamp
+                    && matches!(src_rows.kind(), LumaSourceKind::PackedColor(_))
+                {
+                    laplacian_packed_luma_ring_clamp_rows(
+                        src_rows,
+                        &mut dst_rows,
+                        &mut self.luma_scratch,
+                    )
+                } else {
+                    laplacian_rows(self.config.border, src_rows, &mut dst_rows)
+                }
+            }
             EdgeKernel::Scharr => {
                 if self.config.border == BorderMode::Clamp
                     && matches!(src_rows.kind(), LumaSourceKind::PackedColor(_))

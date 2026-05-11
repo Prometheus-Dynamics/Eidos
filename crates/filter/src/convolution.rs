@@ -13,11 +13,21 @@ use eidos_sampling::sample_luma;
 
 impl ConvolveLuma {
     pub fn new(config: ConvolutionConfig) -> Self {
-        Self { config }
+        Self {
+            config,
+            luma_ring: Vec::new(),
+            luma_tags: Vec::new(),
+        }
     }
 
     pub fn config(&self) -> ConvolutionConfig {
         self.config
+    }
+
+    pub fn scratch_capacity_bytes(&self) -> usize {
+        self.luma_ring
+            .capacity()
+            .saturating_add(self.luma_tags.capacity() * std::mem::size_of::<usize>())
     }
 
     pub fn apply(&mut self, args: FrameToFrameArgs<'_>) -> EidosResult<()> {
@@ -35,7 +45,13 @@ impl ConvolveLuma {
                 reason: "convolution source luma shape and destination luma shape differ",
             });
         }
-        convolve_rows(self.config, src_rows, &mut dst_rows)
+        convolve_rows(
+            self.config,
+            src_rows,
+            &mut dst_rows,
+            &mut self.luma_ring,
+            &mut self.luma_tags,
+        )
     }
 }
 
@@ -52,11 +68,21 @@ impl F32KernelPlan {
 
 impl ConvolveLumaF32 {
     pub fn new(plan: F32KernelPlan) -> Self {
-        Self { plan }
+        Self {
+            plan,
+            luma_ring: Vec::new(),
+            luma_tags: Vec::new(),
+        }
     }
 
     pub fn plan(&self) -> &F32KernelPlan {
         &self.plan
+    }
+
+    pub fn scratch_capacity_bytes(&self) -> usize {
+        self.luma_ring
+            .capacity()
+            .saturating_add(self.luma_tags.capacity() * std::mem::size_of::<usize>())
     }
 
     pub fn apply(&mut self, args: FrameToFrameArgs<'_>) -> EidosResult<()> {
@@ -73,7 +99,13 @@ impl ConvolveLumaF32 {
                 reason: "f32 convolution source luma shape and destination luma shape differ",
             });
         }
-        convolve_f32_rows(&self.plan.config, src_rows, &mut dst_rows)
+        convolve_f32_rows(
+            &self.plan.config,
+            src_rows,
+            &mut dst_rows,
+            &mut self.luma_ring,
+            &mut self.luma_tags,
+        )
     }
 }
 
@@ -134,11 +166,13 @@ fn convolve_rows(
     config: ConvolutionConfig,
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
+    luma_ring: &mut Vec<u8>,
+    luma_tags: &mut Vec<usize>,
 ) -> EidosResult<()> {
     let width = src.width();
     let height = src.len();
     if config.border == crate::BorderMode::Clamp {
-        return convolve_rows_clamp(config, src, dst, width, height);
+        return convolve_rows_clamp(config, src, dst, width, height, luma_ring, luma_tags);
     }
     let divisor = if config.normalization == KernelNormalization::Sum {
         config.kernel.iter().map(|value| *value as i32).sum()
@@ -183,11 +217,13 @@ fn convolve_f32_rows(
     config: &F32KernelConfig,
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
+    luma_ring: &mut Vec<u8>,
+    luma_tags: &mut Vec<usize>,
 ) -> EidosResult<()> {
     let width = src.width();
     let height = src.len();
     if config.border == crate::BorderMode::Clamp {
-        return convolve_f32_rows_clamp(config, src, dst, width, height);
+        return convolve_f32_rows_clamp(config, src, dst, width, height, luma_ring, luma_tags);
     }
     let mut result = Ok(());
     dst.for_each_row_mut(|y, mut dst_row| {
@@ -227,6 +263,8 @@ fn convolve_rows_clamp(
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     width: usize,
     height: usize,
+    luma_ring: &mut Vec<u8>,
+    luma_tags: &mut Vec<usize>,
 ) -> EidosResult<()> {
     let divisor = if config.normalization == KernelNormalization::Sum {
         config.kernel.iter().map(|value| *value as i32).sum()
@@ -236,6 +274,16 @@ fn convolve_rows_clamp(
     let radius_x = config.width / 2;
     let radius_y = config.height / 2;
     if config.width == 3 && config.height == 3 && radius_x == 1 && radius_y == 1 {
+        if matches!(src.kind(), LumaSourceKind::PackedColor(_)) {
+            if is_i16_cross_sharpen(config) {
+                return convolve_cross_sharpen_rows_3x3_clamp_packed_luma_ring(
+                    config, src, dst, width, height, luma_ring, luma_tags,
+                );
+            }
+            return convolve_rows_3x3_clamp_packed_luma_ring(
+                config, src, dst, width, height, divisor, luma_ring, luma_tags,
+            );
+        }
         if is_i16_cross_sharpen(config) {
             return convolve_cross_sharpen_rows_3x3_clamp(config, src, dst, width, height);
         }
@@ -372,8 +420,20 @@ fn convolve_f32_rows_clamp(
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     width: usize,
     height: usize,
+    luma_ring: &mut Vec<u8>,
+    luma_tags: &mut Vec<usize>,
 ) -> EidosResult<()> {
     if config.width == 3 && config.height == 3 && config.anchor_x == 1 && config.anchor_y == 1 {
+        if matches!(src.kind(), LumaSourceKind::PackedColor(_)) {
+            if is_f32_cross_sharpen(config) {
+                return convolve_f32_cross_sharpen_rows_3x3_clamp_packed_luma_ring(
+                    config, src, dst, width, height, luma_ring, luma_tags,
+                );
+            }
+            return convolve_f32_rows_3x3_clamp_packed_luma_ring(
+                config, src, dst, width, height, luma_ring, luma_tags,
+            );
+        }
         if is_f32_cross_sharpen(config) {
             return convolve_f32_cross_sharpen_rows_3x3_clamp(config, src, dst, width, height);
         }
@@ -401,6 +461,246 @@ fn convolve_f32_rows_clamp(
                 }
             }
             *dst = (sum.mul_add(config.scale, config.offset).round()).clamp(0.0, 255.0) as u8;
+        }
+    });
+    result
+}
+
+fn convolve_cross_sharpen_rows_3x3_clamp_packed_luma_ring(
+    config: ConvolutionConfig,
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    width: usize,
+    height: usize,
+    luma_ring: &mut Vec<u8>,
+    luma_tags: &mut Vec<usize>,
+) -> EidosResult<()> {
+    convolve_cross_sharpen_luma_ring(src, dst, width, height, config.offset, luma_ring, luma_tags)
+}
+
+fn convolve_f32_cross_sharpen_rows_3x3_clamp_packed_luma_ring(
+    config: &F32KernelConfig,
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    width: usize,
+    height: usize,
+    luma_ring: &mut Vec<u8>,
+    luma_tags: &mut Vec<usize>,
+) -> EidosResult<()> {
+    convolve_cross_sharpen_luma_ring(
+        src,
+        dst,
+        width,
+        height,
+        config.offset as i32,
+        luma_ring,
+        luma_tags,
+    )
+}
+
+fn convolve_cross_sharpen_luma_ring(
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    width: usize,
+    height: usize,
+    offset: i32,
+    luma_ring: &mut Vec<u8>,
+    luma_tags: &mut Vec<usize>,
+) -> EidosResult<()> {
+    prepare_luma_ring(width, 3, luma_ring, luma_tags);
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let y0 = y.saturating_sub(1);
+        let y1 = y;
+        let y2 = y.saturating_add(1).min(height.saturating_sub(1));
+        let slot0 = match ensure_packed_luma_ring_row(src, width, y0, luma_ring, luma_tags) {
+            Ok(slot) => slot,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        let slot1 = match ensure_packed_luma_ring_row(src, width, y1, luma_ring, luma_tags) {
+            Ok(slot) => slot,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        let slot2 = match ensure_packed_luma_ring_row(src, width, y2, luma_ring, luma_tags) {
+            Ok(slot) => slot,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        let a = &luma_ring[slot0 * width..(slot0 + 1) * width];
+        let b = &luma_ring[slot1 * width..(slot1 + 1) * width];
+        let c = &luma_ring[slot2 * width..(slot2 + 1) * width];
+        let dst_data = dst_row.data();
+        if width == 0 {
+            return;
+        }
+        dst_data[0] = cross_sharpen_luma_slices(a, b, c, 0, 0, width.min(2) - 1, offset);
+        for (x, dst) in dst_data
+            .iter_mut()
+            .enumerate()
+            .take(width.saturating_sub(1))
+            .skip(1)
+        {
+            *dst = cross_sharpen_luma_slices(a, b, c, x - 1, x, x + 1, offset);
+        }
+        if width > 1 {
+            let x = width - 1;
+            dst_data[x] = cross_sharpen_luma_slices(a, b, c, x - 1, x, x, offset);
+        }
+    });
+    result
+}
+
+fn convolve_rows_3x3_clamp_packed_luma_ring(
+    config: ConvolutionConfig,
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    width: usize,
+    height: usize,
+    divisor: i32,
+    luma_ring: &mut Vec<u8>,
+    luma_tags: &mut Vec<usize>,
+) -> EidosResult<()> {
+    prepare_luma_ring(width, 3, luma_ring, luma_tags);
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let y0 = y.saturating_sub(1);
+        let y1 = y;
+        let y2 = y.saturating_add(1).min(height.saturating_sub(1));
+        let slot0 = match ensure_packed_luma_ring_row(src, width, y0, luma_ring, luma_tags) {
+            Ok(slot) => slot,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        let slot1 = match ensure_packed_luma_ring_row(src, width, y1, luma_ring, luma_tags) {
+            Ok(slot) => slot,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        let slot2 = match ensure_packed_luma_ring_row(src, width, y2, luma_ring, luma_tags) {
+            Ok(slot) => slot,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        let a = &luma_ring[slot0 * width..(slot0 + 1) * width];
+        let b = &luma_ring[slot1 * width..(slot1 + 1) * width];
+        let c = &luma_ring[slot2 * width..(slot2 + 1) * width];
+        let dst_data = dst_row.data();
+        if width == 0 {
+            return;
+        }
+        dst_data[0] =
+            convolve_3x3_luma_slices_edge(a, b, c, 0, width, config.kernel, divisor, config.offset);
+        for (x, dst) in dst_data
+            .iter_mut()
+            .enumerate()
+            .take(width.saturating_sub(1))
+            .skip(1)
+        {
+            *dst = convolve_3x3_luma_slices_interior(
+                a,
+                b,
+                c,
+                x,
+                config.kernel,
+                divisor,
+                config.offset,
+            );
+        }
+        if width > 1 {
+            let x = width - 1;
+            dst_data[x] = convolve_3x3_luma_slices_edge(
+                a,
+                b,
+                c,
+                x,
+                width,
+                config.kernel,
+                divisor,
+                config.offset,
+            );
+        }
+    });
+    result
+}
+
+fn convolve_f32_rows_3x3_clamp_packed_luma_ring(
+    config: &F32KernelConfig,
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    width: usize,
+    height: usize,
+    luma_ring: &mut Vec<u8>,
+    luma_tags: &mut Vec<usize>,
+) -> EidosResult<()> {
+    prepare_luma_ring(width, 3, luma_ring, luma_tags);
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let y0 = y.saturating_sub(1);
+        let y1 = y;
+        let y2 = y.saturating_add(1).min(height.saturating_sub(1));
+        let slot0 = match ensure_packed_luma_ring_row(src, width, y0, luma_ring, luma_tags) {
+            Ok(slot) => slot,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        let slot1 = match ensure_packed_luma_ring_row(src, width, y1, luma_ring, luma_tags) {
+            Ok(slot) => slot,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        let slot2 = match ensure_packed_luma_ring_row(src, width, y2, luma_ring, luma_tags) {
+            Ok(slot) => slot,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        let a = &luma_ring[slot0 * width..(slot0 + 1) * width];
+        let b = &luma_ring[slot1 * width..(slot1 + 1) * width];
+        let c = &luma_ring[slot2 * width..(slot2 + 1) * width];
+        let dst_data = dst_row.data();
+        if width == 0 {
+            return;
+        }
+        dst_data[0] = convolve_f32_3x3_luma_slices_edge(a, b, c, 0, width, config);
+        for (x, dst) in dst_data
+            .iter_mut()
+            .enumerate()
+            .take(width.saturating_sub(1))
+            .skip(1)
+        {
+            *dst = convolve_f32_3x3_luma_slices_interior(a, b, c, x, config);
+        }
+        if width > 1 {
+            let x = width - 1;
+            dst_data[x] = convolve_f32_3x3_luma_slices_edge(a, b, c, x, width, config);
         }
     });
     result
@@ -560,6 +860,57 @@ fn convolve_3x3_samples(samples: [u8; 9], kernel: &[i16], divisor: i32, offset: 
     ((sum / divisor) + offset).clamp(0, 255) as u8
 }
 
+fn convolve_3x3_luma_slices_edge(
+    a: &[u8],
+    b: &[u8],
+    c: &[u8],
+    x: usize,
+    width: usize,
+    kernel: &[i16],
+    divisor: i32,
+    offset: i32,
+) -> u8 {
+    let x0 = x.saturating_sub(1);
+    let x1 = x;
+    let x2 = x.saturating_add(1).min(width.saturating_sub(1));
+    convolve_3x3_luma_slices_samples(a, b, c, x0, x1, x2, kernel, divisor, offset)
+}
+
+fn convolve_3x3_luma_slices_interior(
+    a: &[u8],
+    b: &[u8],
+    c: &[u8],
+    x: usize,
+    kernel: &[i16],
+    divisor: i32,
+    offset: i32,
+) -> u8 {
+    convolve_3x3_luma_slices_samples(a, b, c, x - 1, x, x + 1, kernel, divisor, offset)
+}
+
+fn convolve_3x3_luma_slices_samples(
+    a: &[u8],
+    b: &[u8],
+    c: &[u8],
+    x0: usize,
+    x1: usize,
+    x2: usize,
+    kernel: &[i16],
+    divisor: i32,
+    offset: i32,
+) -> u8 {
+    let sum = i32::from(a[x0]) * i32::from(kernel[0])
+        + i32::from(a[x1]) * i32::from(kernel[1])
+        + i32::from(a[x2]) * i32::from(kernel[2])
+        + i32::from(b[x0]) * i32::from(kernel[3])
+        + i32::from(b[x1]) * i32::from(kernel[4])
+        + i32::from(b[x2]) * i32::from(kernel[5])
+        + i32::from(c[x0]) * i32::from(kernel[6])
+        + i32::from(c[x1]) * i32::from(kernel[7])
+        + i32::from(c[x2]) * i32::from(kernel[8]);
+    ((sum / divisor) + offset).clamp(0, 255) as u8
+}
+
 fn convolve_f32_3x3_pixel_clamp_edge(
     rows: [LumaRow<'_>; 3],
     x: usize,
@@ -611,6 +962,53 @@ fn convolve_f32_3x3_samples(samples: [u8; 9], config: &F32KernelConfig) -> u8 {
     for (sample, weight) in samples.into_iter().zip(config.kernel.iter().copied()) {
         sum += f32::from(sample) * weight;
     }
+    sum.mul_add(config.scale, config.offset)
+        .round()
+        .clamp(0.0, 255.0) as u8
+}
+
+fn convolve_f32_3x3_luma_slices_edge(
+    a: &[u8],
+    b: &[u8],
+    c: &[u8],
+    x: usize,
+    width: usize,
+    config: &F32KernelConfig,
+) -> u8 {
+    let x0 = x.saturating_sub(1);
+    let x1 = x;
+    let x2 = x.saturating_add(1).min(width.saturating_sub(1));
+    convolve_f32_3x3_luma_slices_samples(a, b, c, x0, x1, x2, config)
+}
+
+fn convolve_f32_3x3_luma_slices_interior(
+    a: &[u8],
+    b: &[u8],
+    c: &[u8],
+    x: usize,
+    config: &F32KernelConfig,
+) -> u8 {
+    convolve_f32_3x3_luma_slices_samples(a, b, c, x - 1, x, x + 1, config)
+}
+
+fn convolve_f32_3x3_luma_slices_samples(
+    a: &[u8],
+    b: &[u8],
+    c: &[u8],
+    x0: usize,
+    x1: usize,
+    x2: usize,
+    config: &F32KernelConfig,
+) -> u8 {
+    let sum = f32::from(a[x0]) * config.kernel[0]
+        + f32::from(a[x1]) * config.kernel[1]
+        + f32::from(a[x2]) * config.kernel[2]
+        + f32::from(b[x0]) * config.kernel[3]
+        + f32::from(b[x1]) * config.kernel[4]
+        + f32::from(b[x2]) * config.kernel[5]
+        + f32::from(c[x0]) * config.kernel[6]
+        + f32::from(c[x1]) * config.kernel[7]
+        + f32::from(c[x2]) * config.kernel[8];
     sum.mul_add(config.scale, config.offset)
         .round()
         .clamp(0.0, 255.0) as u8
@@ -734,6 +1132,25 @@ fn cross_sharpen_samples(top: u8, left: u8, center: u8, right: u8, bottom: u8, o
         .clamp(0, 255) as u8
 }
 
+#[inline(always)]
+fn cross_sharpen_luma_slices(
+    a: &[u8],
+    b: &[u8],
+    c: &[u8],
+    left: usize,
+    center: usize,
+    right: usize,
+    offset: i32,
+) -> u8 {
+    (i32::from(b[center]) * 5
+        - i32::from(a[center])
+        - i32::from(b[left])
+        - i32::from(b[right])
+        - i32::from(c[center])
+        + offset)
+        .clamp(0, 255) as u8
+}
+
 fn is_i16_cross_sharpen(config: ConvolutionConfig) -> bool {
     config.divisor == 1
         && config.offset == 0
@@ -773,6 +1190,57 @@ fn clamp_kernel_x(x: usize, kx: usize, anchor_x: usize, width: usize) -> usize {
     } else {
         x.saturating_add(kx - anchor_x).min(width.saturating_sub(1))
     }
+}
+
+fn prepare_luma_ring(
+    width: usize,
+    rows: usize,
+    luma_ring: &mut Vec<u8>,
+    luma_tags: &mut Vec<usize>,
+) {
+    luma_ring.resize(width.saturating_mul(rows), 0);
+    luma_tags.clear();
+    luma_tags.resize(rows, usize::MAX);
+}
+
+fn ensure_packed_luma_ring_row(
+    src: LumaRows<'_>,
+    width: usize,
+    y: usize,
+    luma_ring: &mut [u8],
+    luma_tags: &mut [usize],
+) -> EidosResult<usize> {
+    let slot = y % luma_tags.len();
+    if luma_tags[slot] == y {
+        return Ok(slot);
+    }
+    let row = src.row(y)?;
+    let out = &mut luma_ring[slot * width..(slot + 1) * width];
+    let LumaSourceKind::PackedColor(channels) = row.kind() else {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "packed luma ring requires packed color rows",
+        });
+    };
+    let bpp = channels.bytes_per_pixel();
+    if row.data().len() < width.saturating_mul(bpp) {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "packed color row is shorter than visible width",
+        });
+    }
+    match channels {
+        PackedChannels::Rgb | PackedChannels::Rgba => {
+            for (dst, pixel) in out.iter_mut().zip(row.data().chunks_exact(bpp)) {
+                *dst = rgb_luma(pixel[0], pixel[1], pixel[2]);
+            }
+        }
+        PackedChannels::Bgr | PackedChannels::Bgra => {
+            for (dst, pixel) in out.iter_mut().zip(row.data().chunks_exact(bpp)) {
+                *dst = rgb_luma(pixel[2], pixel[1], pixel[0]);
+            }
+        }
+    }
+    luma_tags[slot] = y;
+    Ok(slot)
 }
 
 fn fast_luma(row: LumaRow<'_>, x: usize) -> u8 {

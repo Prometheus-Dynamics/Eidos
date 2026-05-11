@@ -1429,6 +1429,68 @@ fn laplacian_rows_clamp(
     result
 }
 
+pub(super) fn laplacian_packed_luma_ring_clamp_rows(
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    luma_ring: &mut Vec<u8>,
+) -> EidosResult<()> {
+    let width = src.width();
+    let height = src.len();
+    luma_ring.resize(width.saturating_mul(3), 0);
+    let mut tags = [usize::MAX; 3];
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let y0 = y.saturating_sub(1);
+        let y1 = y;
+        let y2 = y.saturating_add(1).min(height.saturating_sub(1));
+        let slot0 = match ensure_packed_luma_ring_row(src, width, y0, luma_ring, &mut tags) {
+            Ok(slot) => slot,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        let slot1 = match ensure_packed_luma_ring_row(src, width, y1, luma_ring, &mut tags) {
+            Ok(slot) => slot,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        let slot2 = match ensure_packed_luma_ring_row(src, width, y2, luma_ring, &mut tags) {
+            Ok(slot) => slot,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        let a = &luma_ring[slot0 * width..(slot0 + 1) * width];
+        let b = &luma_ring[slot1 * width..(slot1 + 1) * width];
+        let c = &luma_ring[slot2 * width..(slot2 + 1) * width];
+        let dst_data = &mut dst_row.data()[..width];
+        if width == 0 {
+            return;
+        }
+        dst_data[0] = laplacian_luma_slices(a, b, c, 0, 0, width.min(2) - 1);
+        for (x, out) in dst_data
+            .iter_mut()
+            .enumerate()
+            .take(width.saturating_sub(1))
+            .skip(1)
+        {
+            *out = laplacian_luma_slices(a, b, c, x - 1, x, x + 1);
+        }
+        if width > 1 {
+            let x = width - 1;
+            dst_data[x] = laplacian_luma_slices(a, b, c, x - 1, x, x);
+        }
+    });
+    result
+}
+
 fn laplacian_rows_clamp_strided(
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
@@ -1703,6 +1765,64 @@ fn fast_luma(row: LumaRow<'_>, x: usize) -> u8 {
 
 fn rgb_luma(r: u8, g: u8, b: u8) -> u8 {
     ((77u16 * r as u16 + 150u16 * g as u16 + 29u16 * b as u16) >> 8) as u8
+}
+
+fn ensure_packed_luma_ring_row(
+    src: LumaRows<'_>,
+    width: usize,
+    y: usize,
+    luma_ring: &mut [u8],
+    tags: &mut [usize; 3],
+) -> EidosResult<usize> {
+    let slot = y % tags.len();
+    if tags[slot] == y {
+        return Ok(slot);
+    }
+    let row = src.row(y)?;
+    let out = &mut luma_ring[slot * width..(slot + 1) * width];
+    let LumaSourceKind::PackedColor(channels) = row.kind() else {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "packed luma ring requires packed color rows",
+        });
+    };
+    let bpp = channels.bytes_per_pixel();
+    if row.data().len() < width.saturating_mul(bpp) {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "packed color row is shorter than visible width",
+        });
+    }
+    match channels {
+        PackedChannels::Rgb | PackedChannels::Rgba => {
+            for (dst, pixel) in out.iter_mut().zip(row.data().chunks_exact(bpp)) {
+                *dst = rgb_luma(pixel[0], pixel[1], pixel[2]);
+            }
+        }
+        PackedChannels::Bgr | PackedChannels::Bgra => {
+            for (dst, pixel) in out.iter_mut().zip(row.data().chunks_exact(bpp)) {
+                *dst = rgb_luma(pixel[2], pixel[1], pixel[0]);
+            }
+        }
+    }
+    tags[slot] = y;
+    Ok(slot)
+}
+
+#[inline(always)]
+fn laplacian_luma_slices(
+    a: &[u8],
+    b: &[u8],
+    c: &[u8],
+    left: usize,
+    center: usize,
+    right: usize,
+) -> u8 {
+    (4 * i16::from(b[center])
+        - i16::from(a[center])
+        - i16::from(c[center])
+        - i16::from(b[left])
+        - i16::from(b[right]))
+    .unsigned_abs()
+    .min(255) as u8
 }
 
 fn rows_have_strided_width(rows: [&[u8]; 3], width: usize, stride: usize) -> bool {
