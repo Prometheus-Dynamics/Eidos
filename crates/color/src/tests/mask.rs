@@ -1,6 +1,7 @@
 use super::*;
 use crate::tests::helpers::{fill_pixels, mask};
-use eidos_core::LumaFrame;
+use eidos_core::{FrameLease, LumaFrame};
+use eidos_frame::{FrameFormatClass, PackedChannels};
 use eidos_test_fixtures::{FixtureFormat, FixtureSize, FrameFixture};
 
 use eidos_contour::{ContourFinder, ContourFinderArgs};
@@ -204,6 +205,70 @@ fn hsv_range_mask_supports_wraparound_hue() {
 
     let plane = dst.as_frame().planes().pop().expect("mask plane");
     assert_eq!(&plane.data()[0..2], &[255, 0]);
+}
+
+#[test]
+fn rgb_ranges_mask_matches_full_frame_bgra_oracle_with_padding() {
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 2,
+    })
+    .format(FixtureFormat::Bgra)
+    .build()
+    .expect("frame");
+    let pixels = [
+        Rgb8 { r: 220, g: 20, b: 20 },
+        Rgb8 { r: 20, g: 190, b: 20 },
+        Rgb8 { r: 20, g: 20, b: 220 },
+        Rgb8 { r: 90, g: 90, b: 90 },
+        Rgb8 { r: 250, g: 60, b: 40 },
+        Rgb8 { r: 40, g: 40, b: 40 },
+        Rgb8 { r: 30, g: 30, b: 240 },
+        Rgb8 { r: 180, g: 120, b: 20 },
+    ];
+    write_packed_pixels(&mut frame, &pixels);
+    let mut dst = mask(4, 2, 3);
+    let config = ColorMaskConfig::RgbRanges(vec![
+        (
+            Rgb8 { r: 200, g: 0, b: 0 },
+            Rgb8 {
+                r: 255,
+                g: 80,
+                b: 80,
+            },
+        ),
+        (
+            Rgb8 { r: 0, g: 0, b: 180 },
+            Rgb8 {
+                r: 80,
+                g: 80,
+                b: 255,
+            },
+        ),
+    ]);
+
+    ColorMask::new(config.clone())
+        .apply(ColorMaskArgs {
+            src: &frame,
+            dst: &mut dst,
+        })
+        .expect("mask");
+
+    let expected = pixels
+        .iter()
+        .map(|&rgb| {
+            if rgb_matches_any_range(rgb, &config) {
+                255
+            } else {
+                0
+            }
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(mask_visible_pixels(&dst), expected);
+
+    let plane = dst.as_frame().planes().pop().expect("mask plane");
+    assert_eq!(&plane.data()[4..7], &[0xA5, 0xA5, 0xA5]);
+    assert_eq!(&plane.data()[11..14], &[0xA5, 0xA5, 0xA5]);
 }
 
 #[test]
@@ -481,4 +546,57 @@ fn color_mask_rejects_compressed_source() {
         err,
         EidosError::UnsupportedFormat { .. } | EidosError::FrameNotReadable { .. }
     ));
+}
+
+fn write_packed_pixels(frame: &mut FrameLease, pixels: &[Rgb8]) {
+    let channels = match FrameFormatClass::from_fourcc(frame.descriptor().fourcc) {
+        FrameFormatClass::PackedColor(channels) => channels,
+        other => panic!("expected packed color, got {other:?}"),
+    };
+    let bpp = channels.bytes_per_pixel();
+    let mut next = pixels.iter();
+    frame
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|_, mut row| {
+            for chunk in row.data().chunks_exact_mut(bpp) {
+                let pixel = next.next().expect("pixel");
+                match channels {
+                    PackedChannels::Rgb | PackedChannels::Rgba => {
+                        chunk[0] = pixel.r;
+                        chunk[1] = pixel.g;
+                        chunk[2] = pixel.b;
+                    }
+                    PackedChannels::Bgr | PackedChannels::Bgra => {
+                        chunk[0] = pixel.b;
+                        chunk[1] = pixel.g;
+                        chunk[2] = pixel.r;
+                    }
+                }
+                if bpp == 4 {
+                    chunk[3] = 77;
+                }
+            }
+        });
+    assert!(next.next().is_none(), "too many source pixels");
+}
+
+fn rgb_matches_any_range(rgb: Rgb8, config: &ColorMaskConfig) -> bool {
+    let ColorMaskConfig::RgbRanges(ranges) = config else {
+        panic!("expected RGB ranges");
+    };
+    ranges.iter().any(|(min, max)| {
+        (min.r..=max.r).contains(&rgb.r)
+            && (min.g..=max.g).contains(&rgb.g)
+            && (min.b..=max.b).contains(&rgb.b)
+    })
+}
+
+fn mask_visible_pixels(mask: &eidos_core::MaskFrame) -> Vec<u8> {
+    let rows = mask.as_frame().visible_rows(0).expect("rows");
+    let mut pixels = Vec::with_capacity(rows.row_bytes() * rows.len());
+    for y in 0..rows.len() {
+        pixels.extend_from_slice(rows.row(y).expect("row").data());
+    }
+    pixels
 }
