@@ -63,6 +63,53 @@ fn contour_finder_extracts_rectangle_boundary_on_padded_mask() {
 }
 
 #[test]
+fn connected_component_boundary_reports_exact_non_rectangular_boundary_points() {
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 5,
+        height: 5,
+    })
+    .stride_padding(2)
+    .build_mask()
+    .expect("mask");
+    mask.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| match y {
+            1 => row.data()[1..=3].fill(255),
+            2 => row.data()[1] = 255,
+            3 => row.data()[1..=3].fill(255),
+            _ => {}
+        });
+    let mut finder = ContourFinder::new(ContourFinderConfig {
+        algorithm: ContourTraceAlgorithm::ConnectedComponentBoundary,
+        ..ContourFinderConfig::default()
+    });
+
+    let contours = finder
+        .apply(ContourFinderArgs { mask: &mask })
+        .expect("contours")
+        .clone();
+
+    assert_eq!(contours.items.len(), 1);
+    let mut points = contours.items[0].points.clone();
+    points.sort_by_key(|point| (point.y, point.x));
+    assert_eq!(
+        points,
+        vec![
+            PointI { x: 1, y: 1 },
+            PointI { x: 2, y: 1 },
+            PointI { x: 3, y: 1 },
+            PointI { x: 1, y: 2 },
+            PointI { x: 1, y: 3 },
+            PointI { x: 2, y: 3 },
+            PointI { x: 3, y: 3 },
+        ]
+    );
+    assert_eq!(finder.hierarchy().len(), 1);
+    assert!(!finder.hierarchy()[0].is_hole);
+}
+
+#[test]
 fn raster_boundary_scan_groups_boundary_pixels_without_component_labels() {
     let mut mask = FrameFixture::new(FixtureSize {
         width: 5,

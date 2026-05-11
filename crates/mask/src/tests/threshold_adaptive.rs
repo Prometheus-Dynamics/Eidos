@@ -227,6 +227,96 @@ fn adaptive_gaussian_threshold_radius_three_uses_binomial_window() {
 }
 
 #[test]
+fn adaptive_gaussian_radius_three_matches_full_frame_binomial_oracle() {
+    let values = [
+        3, 19, 31, 47, 59, 71, 83, 97, 109, 127, 139, 151, 163, 181, 193, 207, 211, 223, 229, 239,
+        241, 13, 29, 43, 61, 79, 89, 101, 113, 131, 149, 167, 173, 191, 199, 17, 37, 53, 67, 73,
+        103, 107, 137, 157, 179, 197, 227, 233, 251,
+    ];
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 7,
+        height: 7,
+    })
+    .pattern(FixturePattern::Zero)
+    .build()
+    .expect("frame");
+    frame
+        .planes_mut()
+        .pop()
+        .expect("plane")
+        .data()
+        .copy_from_slice(&values);
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 7,
+        height: 7,
+    })
+    .stride_padding(2)
+    .build_mask()
+    .expect("mask");
+
+    AdaptiveGaussianThreshold::new(AdaptiveThresholdConfig {
+        radius: 3,
+        offset: -4,
+    })
+    .apply(ThresholdArgs {
+        src: &frame,
+        dst: &mut mask,
+    })
+    .expect("adaptive Gaussian threshold");
+
+    let expected = adaptive_gaussian_radius3_oracle(&values, 7, 7, -4);
+    let plane = mask.as_frame().planes().pop().expect("mask plane");
+    for y in 0..7 {
+        let row = &plane.data()[y * 9..y * 9 + 7];
+        assert_eq!(row, &expected[y * 7..(y + 1) * 7], "row {y}");
+        assert_eq!(plane.data()[y * 9 + 7], 0xA5);
+        assert_eq!(plane.data()[y * 9 + 8], 0xA5);
+    }
+}
+
+#[test]
+fn adaptive_gaussian_equal_rows_still_matches_binomial_oracle() {
+    let row = [7, 23, 41, 67, 89, 113, 149, 173, 211];
+    let mut values = Vec::with_capacity(row.len() * 9);
+    for _ in 0..9 {
+        values.extend_from_slice(&row);
+    }
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 9,
+        height: 9,
+    })
+    .pattern(FixturePattern::Zero)
+    .build()
+    .expect("frame");
+    frame
+        .planes_mut()
+        .pop()
+        .expect("plane")
+        .data()
+        .copy_from_slice(&values);
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 9,
+        height: 9,
+    })
+    .build_mask()
+    .expect("mask");
+
+    AdaptiveGaussianThreshold::new(AdaptiveThresholdConfig {
+        radius: 3,
+        offset: 2,
+    })
+    .apply(ThresholdArgs {
+        src: &frame,
+        dst: &mut mask,
+    })
+    .expect("adaptive Gaussian threshold");
+
+    let expected = adaptive_gaussian_radius3_oracle(&values, 9, 9, 2);
+    let plane = mask.as_frame().planes().pop().expect("mask plane");
+    assert_eq!(plane.data(), expected.as_slice());
+}
+
+#[test]
 fn adaptive_gaussian_threshold_reads_bgr_luma_and_allocates_output() {
     let frame = FrameFixture::new(FixtureSize {
         width: 2,
@@ -256,6 +346,50 @@ fn adaptive_gaussian_threshold_reads_bgr_luma_and_allocates_output() {
     assert_eq!(mask.as_frame().descriptor().timestamp, 71);
     let plane = mask.as_frame().planes().pop().expect("mask plane");
     assert_eq!(&plane.data()[0..2], &[255, 255]);
+}
+
+fn adaptive_gaussian_radius3_oracle(
+    src: &[u8],
+    width: usize,
+    height: usize,
+    offset: i16,
+) -> Vec<u8> {
+    const KERNEL: [u32; 7] = [1, 6, 15, 20, 15, 6, 1];
+    let mut out = vec![0u8; width * height];
+    for y in 0..height {
+        for x in 0..width {
+            let y0 = y.saturating_sub(3);
+            let y1 = y.saturating_add(3).min(height - 1);
+            let x0 = x.saturating_sub(3);
+            let x1 = x.saturating_add(3).min(width - 1);
+            let mut weighted_sum = 0u32;
+            let mut weight_sum = 0u32;
+            for yy in y0..=y1 {
+                let wy = KERNEL[yy + 3 - y];
+                for xx in x0..=x1 {
+                    let weight = wy * KERNEL[xx + 3 - x];
+                    weighted_sum += u32::from(src[yy * width + xx]) * weight;
+                    weight_sum += weight;
+                }
+            }
+            out[y * width + x] =
+                rounded_mean_threshold_oracle(src[y * width + x], weighted_sum, weight_sum, offset);
+        }
+    }
+    out
+}
+
+fn rounded_mean_threshold_oracle(value: u8, window_sum: u32, count: u32, offset: i16) -> u8 {
+    let adjusted = i32::from(value) + i32::from(offset);
+    if adjusted < 0 {
+        return 0;
+    }
+    let rounded_mean = (u64::from(window_sum) + u64::from(count / 2)) / u64::from(count);
+    if u64::from(adjusted as u32) >= rounded_mean {
+        255
+    } else {
+        0
+    }
 }
 
 #[test]

@@ -1,8 +1,8 @@
 use super::helpers::fill_pixels;
 use super::*;
 use eidos_core::{
-    cv_path_declaration, CvEventKind, CvInstrumentedOp, CvMetricsLevel, CvPathKind, CvPathPolicy,
-    EidosError, FourCc, LumaFrame,
+    CvEventKind, CvInstrumentedOp, CvMetricsLevel, CvPathKind, CvPathPolicy, EidosError, FourCc,
+    LumaFrame, cv_path_declaration,
 };
 use eidos_test_fixtures::{FixtureFormat, FixturePattern, FixtureSize, FrameFixture};
 
@@ -178,8 +178,129 @@ fn bayer_demosaic_handles_repeated_rows_at_edges() {
         .expect("demosaic");
 
     let data = rgb.planes().pop().expect("rgb").data();
-    assert_eq!(&data[(1 * 4) * 3..(1 * 4 + 1) * 3], &[10, 17, 20]);
+    assert_eq!(&data[(1 * 4) * 3..(1 * 4 + 1) * 3], &[10, 10, 20]);
     assert_eq!(&data[(1 * 4 + 3) * 3..(1 * 4 + 4) * 3], &[30, 37, 40]);
+}
+
+#[test]
+fn bayer_bilinear_matches_full_frame_oracle_for_patterns_and_layouts() {
+    let source = [
+        3, 11, 29, 47, 59, 67, 83, 97, 109, 127, 131, 149, 163, 181, 191, 199, 211, 223, 229, 239,
+        241, 17, 37, 73, 101,
+    ];
+    let patterns = [
+        FixtureFormat::BayerRggb,
+        FixtureFormat::BayerBggr,
+        FixtureFormat::BayerGbrg,
+        FixtureFormat::BayerGrbg,
+    ];
+    let layouts = [
+        FixtureFormat::Rgb3,
+        FixtureFormat::Bgr3,
+        FixtureFormat::Rgba,
+        FixtureFormat::Bgra,
+    ];
+
+    for pattern in patterns {
+        for layout in layouts {
+            let mut bayer = FrameFixture::new(FixtureSize {
+                width: 5,
+                height: 5,
+            })
+            .format(pattern)
+            .pattern(FixturePattern::Zero)
+            .build()
+            .expect("bayer");
+            bayer
+                .planes_mut()
+                .pop()
+                .expect("plane")
+                .data()
+                .copy_from_slice(&source);
+            let mut rgb = FrameFixture::new(FixtureSize {
+                width: 5,
+                height: 5,
+            })
+            .format(layout)
+            .build()
+            .expect("rgb");
+
+            BayerDemosaicToRgb::new_with_algorithm(BayerDemosaicAlgorithm::Bilinear3x3)
+                .apply(ColorConvertArgs {
+                    src: &bayer,
+                    dst: &mut rgb,
+                })
+                .expect("demosaic");
+
+            let expected = bayer_bilinear_oracle(&source, 5, 5, pattern, layout);
+            assert_eq!(
+                rgb.planes().pop().expect("rgb").data(),
+                expected.as_slice(),
+                "pattern {pattern:?} layout {layout:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn bayer_bilinear_equal_row_fast_path_matches_oracle_for_patterns_and_layouts() {
+    let row = [5, 13, 37, 61, 89, 113];
+    let mut source = Vec::new();
+    for _ in 0..5 {
+        source.extend_from_slice(&row);
+    }
+    let patterns = [
+        FixtureFormat::BayerRggb,
+        FixtureFormat::BayerBggr,
+        FixtureFormat::BayerGbrg,
+        FixtureFormat::BayerGrbg,
+    ];
+    let layouts = [
+        FixtureFormat::Rgb3,
+        FixtureFormat::Bgr3,
+        FixtureFormat::Rgba,
+        FixtureFormat::Bgra,
+    ];
+
+    for pattern in patterns {
+        for layout in layouts {
+            let mut bayer = FrameFixture::new(FixtureSize {
+                width: 6,
+                height: 5,
+            })
+            .format(pattern)
+            .pattern(FixturePattern::Zero)
+            .build()
+            .expect("bayer");
+            bayer
+                .planes_mut()
+                .pop()
+                .expect("plane")
+                .data()
+                .copy_from_slice(&source);
+            let mut rgb = FrameFixture::new(FixtureSize {
+                width: 6,
+                height: 5,
+            })
+            .format(layout)
+            .build()
+            .expect("rgb");
+
+            BayerDemosaicToRgb::new_with_algorithm(BayerDemosaicAlgorithm::Bilinear3x3)
+                .apply(ColorConvertArgs {
+                    src: &bayer,
+                    dst: &mut rgb,
+                })
+                .expect("demosaic");
+
+            let expected = bayer_bilinear_oracle(&source, 6, 5, pattern, layout);
+            assert_eq!(
+                rgb.planes().pop().expect("rgb").data(),
+                expected.as_slice(),
+                "pattern {pattern:?} layout {layout:?}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -230,6 +351,145 @@ fn color_to_luma_supports_coefficients_and_roi() {
     assert_eq!(data[0], 0);
     assert_eq!(data[1], 182);
     assert_eq!(data[2], 18);
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BayerOracleColor {
+    Red,
+    Green,
+    Blue,
+}
+
+fn bayer_bilinear_oracle(
+    src: &[u8],
+    width: usize,
+    height: usize,
+    pattern: FixtureFormat,
+    layout: FixtureFormat,
+) -> Vec<u8> {
+    let bpp = match layout {
+        FixtureFormat::Rgb3 | FixtureFormat::Bgr3 => 3,
+        FixtureFormat::Rgba | FixtureFormat::Bgra => 4,
+        _ => panic!("unsupported oracle layout"),
+    };
+    let mut out = vec![0u8; width * height * bpp];
+    for y in 0..height {
+        for x in 0..width {
+            let rgb = bayer_bilinear_pixel(src, width, height, pattern, x, y);
+            let offset = (y * width + x) * bpp;
+            match layout {
+                FixtureFormat::Rgb3 => {
+                    out[offset..offset + 3].copy_from_slice(&[rgb.r, rgb.g, rgb.b])
+                }
+                FixtureFormat::Bgr3 => {
+                    out[offset..offset + 3].copy_from_slice(&[rgb.b, rgb.g, rgb.r])
+                }
+                FixtureFormat::Rgba => {
+                    out[offset..offset + 4].copy_from_slice(&[rgb.r, rgb.g, rgb.b, 255])
+                }
+                FixtureFormat::Bgra => {
+                    out[offset..offset + 4].copy_from_slice(&[rgb.b, rgb.g, rgb.r, 255])
+                }
+                _ => unreachable!(),
+            }
+        }
+    }
+    out
+}
+
+fn bayer_bilinear_pixel(
+    src: &[u8],
+    width: usize,
+    height: usize,
+    pattern: FixtureFormat,
+    x: usize,
+    y: usize,
+) -> Rgb8 {
+    let mut sums = [0u16; 3];
+    let mut counts = [0u16; 3];
+    let x0 = x.saturating_sub(1);
+    let y0 = y.saturating_sub(1);
+    let x1 = x.saturating_add(1).min(width - 1);
+    let y1 = y.saturating_add(1).min(height - 1);
+    for yy in y0..=y1 {
+        for xx in x0..=x1 {
+            let color_index = match bayer_oracle_color(pattern, xx, yy) {
+                BayerOracleColor::Red => 0,
+                BayerOracleColor::Green => 1,
+                BayerOracleColor::Blue => 2,
+            };
+            sums[color_index] += u16::from(src[yy * width + xx]);
+            counts[color_index] += 1;
+        }
+    }
+    let measured = src[y * width + x];
+    Rgb8 {
+        r: channel_or_measured(
+            BayerOracleColor::Red,
+            pattern,
+            x,
+            y,
+            sums[0],
+            counts[0],
+            measured,
+        ),
+        g: channel_or_measured(
+            BayerOracleColor::Green,
+            pattern,
+            x,
+            y,
+            sums[1],
+            counts[1],
+            measured,
+        ),
+        b: channel_or_measured(
+            BayerOracleColor::Blue,
+            pattern,
+            x,
+            y,
+            sums[2],
+            counts[2],
+            measured,
+        ),
+    }
+}
+
+fn bayer_oracle_color(pattern: FixtureFormat, x: usize, y: usize) -> BayerOracleColor {
+    match (pattern, y & 1, x & 1) {
+        (FixtureFormat::BayerRggb, 0, 0) | (FixtureFormat::BayerGrbg, 0, 1) => {
+            BayerOracleColor::Red
+        }
+        (FixtureFormat::BayerRggb, 1, 1) | (FixtureFormat::BayerGrbg, 1, 0) => {
+            BayerOracleColor::Blue
+        }
+        (FixtureFormat::BayerBggr, 1, 1) | (FixtureFormat::BayerGbrg, 1, 0) => {
+            BayerOracleColor::Red
+        }
+        (FixtureFormat::BayerBggr, 0, 0) | (FixtureFormat::BayerGbrg, 0, 1) => {
+            BayerOracleColor::Blue
+        }
+        _ => BayerOracleColor::Green,
+    }
+}
+
+fn rounded_average(sum: u16, count: u16) -> u8 {
+    ((sum + count / 2) / count) as u8
+}
+
+fn channel_or_measured(
+    channel: BayerOracleColor,
+    pattern: FixtureFormat,
+    x: usize,
+    y: usize,
+    sum: u16,
+    count: u16,
+    measured: u8,
+) -> u8 {
+    if bayer_oracle_color(pattern, x, y) == channel {
+        measured
+    } else {
+        rounded_average(sum, count)
+    }
 }
 
 #[test]
@@ -283,14 +543,18 @@ fn color_to_luma_metrics_report_conversion_roi_and_coefficients() {
     assert_eq!(metrics.counters.input_pixels_read, 2);
     assert_eq!(metrics.counters.output_pixels_written, 2);
     assert_eq!(metrics.counters.conversions, 1);
-    assert!(metrics
-        .events
-        .iter()
-        .any(|event| event.kind == CvEventKind::ConvertedFormat));
-    assert!(metrics
-        .events
-        .iter()
-        .any(|event| event.kind == CvEventKind::CoefficientPolicy && event.a == 2));
+    assert!(
+        metrics
+            .events
+            .iter()
+            .any(|event| event.kind == CvEventKind::ConvertedFormat)
+    );
+    assert!(
+        metrics
+            .events
+            .iter()
+            .any(|event| event.kind == CvEventKind::CoefficientPolicy && event.a == 2)
+    );
 }
 
 #[test]
