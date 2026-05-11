@@ -146,12 +146,6 @@ impl ContourFinder {
             } else {
                 self.labels.use_compact(pixels);
             }
-            if !self.config.external_only {
-                if self.boundary_marks.len() != pixels {
-                    self.boundary_marks.resize(pixels, 0);
-                }
-                self.boundary_marks.fill(0);
-            }
             self.label_to_contour.clear();
             self.label_to_contour.push(None);
             for contour in self.contours.items.drain(..) {
@@ -198,13 +192,7 @@ impl ContourFinder {
             break;
         }
 
-        let boundary_mark_bytes = if self.config.external_only {
-            0
-        } else {
-            self.boundary_marks.capacity()
-        };
         let scratch_bytes = self.labels.capacity_bytes()
-            + boundary_mark_bytes
             + self.queue.capacity() * size_of::<u32>()
             + self.marked_boundary_indices.capacity() * size_of::<u32>()
             + self.label_to_contour.capacity() * size_of::<Option<usize>>();
@@ -955,6 +943,7 @@ impl ContourFinder {
 
         let mut points = self.point_buffers.pop().unwrap_or_default();
         points.clear();
+        self.dedup_marked_boundary_indices();
         for index in self.marked_boundary_indices.drain(..) {
             let index = index as usize;
             let x = index % width;
@@ -963,7 +952,6 @@ impl ContourFinder {
                 x: (x as i32).saturating_add(self.config.roi_offset.x),
                 y: (y as i32).saturating_add(self.config.roi_offset.y),
             });
-            self.boundary_marks[index] = 0;
         }
         Ok(Some((parent, Contour { points })))
     }
@@ -1067,6 +1055,7 @@ impl ContourFinder {
 
         let mut points = self.point_buffers.pop().unwrap_or_default();
         points.clear();
+        self.dedup_marked_boundary_indices();
         for index in self.marked_boundary_indices.drain(..) {
             let index = index as usize;
             let x = index % width;
@@ -1075,7 +1064,6 @@ impl ContourFinder {
                 x: (x as i32).saturating_add(self.config.roi_offset.x),
                 y: (y as i32).saturating_add(self.config.roi_offset.y),
             });
-            self.boundary_marks[index] = 0;
         }
         Some((parent, Contour { points }))
     }
@@ -1126,9 +1114,12 @@ impl ContourFinder {
     }
 
     fn clear_marked_boundary(&mut self) {
-        for index in self.marked_boundary_indices.drain(..) {
-            self.boundary_marks[index as usize] = 0;
-        }
+        self.marked_boundary_indices.clear();
+    }
+
+    fn dedup_marked_boundary_indices(&mut self) {
+        self.marked_boundary_indices.sort_unstable();
+        self.marked_boundary_indices.dedup();
     }
 
     fn try_enqueue(&mut self, mask_rows: &[&[u8]], width: usize, x: usize, y: usize, label: u32) {
@@ -1258,10 +1249,7 @@ impl ContourFinder {
         if label == 0 || label == self.background_visited_label() {
             return;
         }
-        if self.boundary_marks[index] == 0 {
-            self.boundary_marks[index] = 1;
-            self.marked_boundary_indices.push(index as u32);
-        }
+        self.marked_boundary_indices.push(index as u32);
         if parent.is_none() || label < *parent_label {
             *parent_label = label;
             *parent = self
