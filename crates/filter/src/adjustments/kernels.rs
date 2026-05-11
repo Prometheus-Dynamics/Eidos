@@ -75,17 +75,6 @@ pub(super) fn blend_gaussian_3x3_clamp_in_place(
         })?;
     let stride = plane.stride();
     let data = plane.data();
-    if native_rows_are_equal(data, stride, width, height)? {
-        blend_gaussian_3x3_equal_rows_in_place(
-            data,
-            stride,
-            width,
-            height,
-            horizontal_sums,
-            blend_table,
-        )?;
-        return Ok(width);
-    }
     for y in 0..height {
         let y0 = y.saturating_sub(1);
         let y1 = y;
@@ -132,112 +121,6 @@ pub(super) fn blend_gaussian_3x3_clamp_in_place(
         }
     }
     Ok(width)
-}
-
-fn native_rows_are_equal(
-    data: &[u8],
-    stride: usize,
-    width: usize,
-    height: usize,
-) -> EidosResult<bool> {
-    if height <= 1 || width == 0 {
-        return Ok(true);
-    }
-    let first = data
-        .get(0..width)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "Gaussian source row is outside plane data",
-        })?;
-    for y in 1..height {
-        let start = y
-            .checked_mul(stride)
-            .ok_or(EidosError::InvalidFrameDescriptor {
-                reason: "Gaussian source row offset overflowed",
-            })?;
-        let end = start
-            .checked_add(width)
-            .ok_or(EidosError::InvalidFrameDescriptor {
-                reason: "Gaussian source row end overflowed",
-            })?;
-        let row = data
-            .get(start..end)
-            .ok_or(EidosError::InvalidFrameDescriptor {
-                reason: "Gaussian source row is outside plane data",
-            })?;
-        if row != first {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
-fn blend_gaussian_3x3_equal_rows_in_place(
-    data: &mut [u8],
-    stride: usize,
-    width: usize,
-    height: usize,
-    horizontal_sums: &mut Vec<u16>,
-    blend_table: &[u8],
-) -> EidosResult<()> {
-    horizontal_sums.resize(width, 0);
-    let row = data
-        .get(0..width)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "Gaussian source row is outside plane data",
-        })?;
-    horizontal_3tap_native_row_u16(row, width, horizontal_sums);
-    {
-        let first = data
-            .get_mut(0..width)
-            .ok_or(EidosError::InvalidFrameDescriptor {
-                reason: "Gaussian source row is outside plane data",
-            })?;
-        let mut x = 0usize;
-        while x + 4 <= width {
-            blend_gaussian_equal_row_pixel(first, horizontal_sums, blend_table, x);
-            blend_gaussian_equal_row_pixel(first, horizontal_sums, blend_table, x + 1);
-            blend_gaussian_equal_row_pixel(first, horizontal_sums, blend_table, x + 2);
-            blend_gaussian_equal_row_pixel(first, horizontal_sums, blend_table, x + 3);
-            x += 4;
-        }
-        while x < width {
-            blend_gaussian_equal_row_pixel(first, horizontal_sums, blend_table, x);
-            x += 1;
-        }
-    }
-    if height > 1 {
-        for y in 1..height {
-            let start = y
-                .checked_mul(stride)
-                .ok_or(EidosError::InvalidFrameDescriptor {
-                    reason: "Gaussian destination row offset overflowed",
-                })?;
-            let end = start
-                .checked_add(width)
-                .ok_or(EidosError::InvalidFrameDescriptor {
-                    reason: "Gaussian destination row end overflowed",
-                })?;
-            if end > data.len() {
-                return Err(EidosError::InvalidFrameDescriptor {
-                    reason: "Gaussian destination row is outside plane data",
-                });
-            }
-            data.copy_within(0..width, start);
-        }
-    }
-    Ok(())
-}
-
-#[inline(always)]
-fn blend_gaussian_equal_row_pixel(
-    row: &mut [u8],
-    horizontal_sums: &[u16],
-    blend_table: &[u8],
-    x: usize,
-) {
-    let original = row[x] as usize;
-    let blurred = ((u32::from(horizontal_sums[x]) + 2) / 4) as usize;
-    row[x] = blend_table[(original << 8) | blurred];
 }
 
 #[inline(always)]

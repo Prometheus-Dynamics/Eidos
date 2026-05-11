@@ -84,10 +84,6 @@ fn downscale_mask_rows_2x2(
         let row1 = row1.data();
         let dst = dst_row.data();
         if full_blocks {
-            if row0[..src_width] == row1[..src_width] {
-                downscale_mask_rows_2x2_equal_rows(row0, dst, dst_width);
-                return;
-            }
             for ((top, bottom), out) in row0
                 .chunks_exact(2)
                 .zip(row1.chunks_exact(2))
@@ -120,12 +116,6 @@ fn downscale_mask_rows_2x2(
         }
     });
     result
-}
-
-fn downscale_mask_rows_2x2_equal_rows(row: &[u8], dst: &mut [u8], dst_width: usize) {
-    for (pair, out) in row.chunks_exact(2).zip(dst.iter_mut()).take(dst_width) {
-        *out = ((u16::from(pair[0]) + u16::from(pair[1])) >> 1) as u8;
-    }
 }
 
 pub(super) fn neighborhood_mask(

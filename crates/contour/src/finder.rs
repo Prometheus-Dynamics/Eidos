@@ -115,7 +115,6 @@ impl ContourFinder {
         for contour in self.contours.items.drain(..) {
             self.point_buffers.push(contour.points);
         }
-        let equal_rows = mask_rows_are_equal(&mask_rows, width);
         if self.config.algorithm == ContourTraceAlgorithm::RasterBoundaryScan {
             self.trace_raster_boundary_scan(&mask_rows, width, height, pixels);
             self.metrics.select_path(kernel.path_kind);
@@ -140,18 +139,6 @@ impl ContourFinder {
             self.metrics.record_pixels(pixels as u64, 0);
             self.metrics
                 .record_scratch_high_water(self.external_component_scratch_bytes());
-            self.metrics.finish(timer);
-            return Ok(&self.contours);
-        }
-        if equal_rows {
-            self.trace_equal_row_component_boundaries(&mask_rows, width, height);
-            self.labels.clear();
-            self.queue.clear();
-            self.metrics.select_path(kernel.path_kind);
-            self.metrics.record_pixels(pixels as u64, 0);
-            self.metrics.record_scratch_high_water(
-                self.hierarchy.capacity() * size_of::<ContourHierarchyEntry>(),
-            );
             self.metrics.finish(timer);
             return Ok(&self.contours);
         }
@@ -225,38 +212,6 @@ impl ContourFinder {
         self.metrics.record_scratch_high_water(scratch_bytes);
         self.metrics.finish(timer);
         Ok(&self.contours)
-    }
-
-    fn trace_equal_row_component_boundaries(
-        &mut self,
-        mask_rows: &[&[u8]],
-        width: usize,
-        height: usize,
-    ) {
-        let Some(row) = mask_rows.first() else {
-            return;
-        };
-        let mut x = 0usize;
-        while x < width {
-            while x < width && row[x] == 0 {
-                x += 1;
-            }
-            if x == width {
-                break;
-            }
-            let left = x;
-            while x < width && row[x] != 0 {
-                x += 1;
-            }
-            let right = x - 1;
-            let mut points = self.point_buffers.pop().unwrap_or_default();
-            points.clear();
-            push_equal_row_boundary_run(&mut points, self.config.roi_offset, left, right, height);
-            if !points.is_empty() {
-                self.contours.items.push(Contour { points });
-                self.hierarchy.push(ContourHierarchyEntry::default());
-            }
-        }
     }
 
     fn trace_raster_boundary_scan(
@@ -1427,14 +1382,6 @@ fn is_boundary_at(mask_rows: &[&[u8]], width: usize, height: usize, x: usize, y:
     }
 }
 
-fn mask_rows_are_equal(mask_rows: &[&[u8]], width: usize) -> bool {
-    let Some(first) = mask_rows.first() else {
-        return true;
-    };
-    let first = &first[..width];
-    mask_rows.iter().skip(1).all(|row| &row[..width] == first)
-}
-
 #[inline]
 fn is_boundary_in_scanline_run(
     mask_rows: &[&[u8]],
@@ -1488,45 +1435,6 @@ fn push_boundary_run_endpoint(
         points.push(PointI {
             x: (x as i32).saturating_add(roi_offset.x),
             y: (y as i32).saturating_add(roi_offset.y),
-        });
-    }
-}
-
-fn push_equal_row_boundary_run(
-    points: &mut Vec<PointI>,
-    roi_offset: PointI,
-    left: usize,
-    right: usize,
-    height: usize,
-) {
-    if height == 0 {
-        return;
-    }
-    for x in left..=right {
-        points.push(PointI {
-            x: (x as i32).saturating_add(roi_offset.x),
-            y: roi_offset.y,
-        });
-    }
-    if height == 1 {
-        return;
-    }
-    for y in 1..height.saturating_sub(1) {
-        points.push(PointI {
-            x: (left as i32).saturating_add(roi_offset.x),
-            y: (y as i32).saturating_add(roi_offset.y),
-        });
-        if right != left {
-            points.push(PointI {
-                x: (right as i32).saturating_add(roi_offset.x),
-                y: (y as i32).saturating_add(roi_offset.y),
-            });
-        }
-    }
-    for x in left..=right {
-        points.push(PointI {
-            x: (x as i32).saturating_add(roi_offset.x),
-            y: ((height - 1) as i32).saturating_add(roi_offset.y),
         });
     }
 }

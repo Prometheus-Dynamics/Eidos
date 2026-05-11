@@ -588,7 +588,11 @@ fn local_stats_threshold_value(
         LocalThresholdMode::Sauvola => mean * (1.0 + k * (stddev / 128.0 - 1.0)),
         LocalThresholdMode::Niblack => mean + k * stddev,
     };
-    if value as f32 >= threshold { 255 } else { 0 }
+    if value as f32 >= threshold {
+        255
+    } else {
+        0
+    }
 }
 
 pub(super) fn adaptive_mean_threshold_rows(
@@ -1369,25 +1373,15 @@ fn adaptive_gaussian_radius3_strided_threshold_rows<const STRIDE: usize>(
                     return;
                 }
             };
-            if STRIDE == 1 && radius3_rows_equal(rows, width) {
-                for (sum, value) in column_sums
-                    .iter_mut()
-                    .zip(rows[3].iter().copied())
-                    .take(width)
-                {
-                    *sum = u32::from(value) * FULL_WEIGHT;
-                }
-            } else {
-                for x in 0..width {
-                    let sx = x * STRIDE;
-                    column_sums[x] = u32::from(rows[0][sx]) * K0
-                        + u32::from(rows[1][sx]) * K1
-                        + u32::from(rows[2][sx]) * K2
-                        + u32::from(rows[3][sx]) * K3
-                        + u32::from(rows[4][sx]) * K2
-                        + u32::from(rows[5][sx]) * K1
-                        + u32::from(rows[6][sx]) * K0;
-                }
+            for x in 0..width {
+                let sx = x * STRIDE;
+                column_sums[x] = u32::from(rows[0][sx]) * K0
+                    + u32::from(rows[1][sx]) * K1
+                    + u32::from(rows[2][sx]) * K2
+                    + u32::from(rows[3][sx]) * K3
+                    + u32::from(rows[4][sx]) * K2
+                    + u32::from(rows[5][sx]) * K1
+                    + u32::from(rows[6][sx]) * K0;
             }
             FULL_WEIGHT
         } else {
@@ -1612,20 +1606,14 @@ fn adaptive_gaussian_radius3_luma_ring_threshold_rows(
             let row4 = &luma_row_ring[slots[4] * width..(slots[4] + 1) * width];
             let row5 = &luma_row_ring[slots[5] * width..(slots[5] + 1) * width];
             let row6 = &luma_row_ring[slots[6] * width..(slots[6] + 1) * width];
-            if radius3_rows_equal([row0, row1, row2, row3, row4, row5, row6], width) {
-                for (sum, value) in column_sums.iter_mut().zip(row3.iter().copied()).take(width) {
-                    *sum = u32::from(value) * FULL_WEIGHT;
-                }
-            } else {
-                for x in 0..width {
-                    column_sums[x] = u32::from(row0[x]) * K0
-                        + u32::from(row1[x]) * K1
-                        + u32::from(row2[x]) * K2
-                        + u32::from(row3[x]) * K3
-                        + u32::from(row4[x]) * K2
-                        + u32::from(row5[x]) * K1
-                        + u32::from(row6[x]) * K0;
-                }
+            for x in 0..width {
+                column_sums[x] = u32::from(row0[x]) * K0
+                    + u32::from(row1[x]) * K1
+                    + u32::from(row2[x]) * K2
+                    + u32::from(row3[x]) * K3
+                    + u32::from(row4[x]) * K2
+                    + u32::from(row5[x]) * K1
+                    + u32::from(row6[x]) * K0;
             }
             FULL_WEIGHT
         } else {
@@ -1798,17 +1786,6 @@ fn radius3_horizontal_edge_window(column_sums: &[u32], width: usize, x: usize) -
 }
 
 #[inline]
-fn radius3_rows_equal(rows: [&[u8]; 7], width: usize) -> bool {
-    let base = &rows[3][..width];
-    &rows[0][..width] == base
-        && &rows[1][..width] == base
-        && &rows[2][..width] == base
-        && &rows[4][..width] == base
-        && &rows[5][..width] == base
-        && &rows[6][..width] == base
-}
-
-#[inline]
 fn radius3_threshold_value(value: u8, window_sum: u32, count: u32, offset: i16) -> u8 {
     rounded_mean_threshold_value(value, window_sum, count, offset)
 }
@@ -1821,7 +1798,11 @@ fn rounded_mean_threshold_value(value: u8, window_sum: u32, count: u32, offset: 
     }
     let rounded_numerator = u64::from(window_sum) + u64::from(count / 2);
     let upper = (adjusted as u64 + 1).saturating_mul(u64::from(count));
-    if rounded_numerator < upper { 255 } else { 0 }
+    if rounded_numerator < upper {
+        255
+    } else {
+        0
+    }
 }
 
 fn ensure_luma_ring_row(
@@ -2116,7 +2097,11 @@ fn gaussian_integer_kernel(radius: usize) -> Vec<u32> {
 }
 
 fn threshold_value(value: u8, level: u8) -> u8 {
-    if value >= level { 255 } else { 0 }
+    if value >= level {
+        255
+    } else {
+        0
+    }
 }
 
 pub(super) fn otsu_level(histogram: &[u32; 256]) -> u8 {

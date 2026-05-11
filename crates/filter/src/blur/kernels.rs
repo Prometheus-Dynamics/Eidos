@@ -563,10 +563,6 @@ fn bilateral_rows_3x3_clamp_cached_luma(
         if width == 0 {
             return;
         }
-        if a == b && b == c {
-            bilateral_3x3_fixed_repeated_row(a, dst_data, width, fixed_weights);
-            return;
-        }
         dst_data[0] = bilateral_3x3_fixed_clamp_edge(a, b, c, 0, width, fixed_weights);
         for x in 1..width.saturating_sub(1) {
             dst_data[x] = bilateral_3x3_fixed_interior(a, b, c, x, fixed_weights);
@@ -619,10 +615,6 @@ fn bilateral_rows_3x3_clamp_native(
         let c = row2.data();
         let dst_data = dst_row.data();
         if width == 0 {
-            return;
-        }
-        if a == b && b == c {
-            bilateral_3x3_fixed_repeated_row(a, dst_data, width, fixed_weights);
             return;
         }
         dst_data[0] = bilateral_3x3_fixed_clamp_edge(a, b, c, 0, width, fixed_weights);
@@ -697,56 +689,6 @@ fn ensure_bilateral_luma_ring_row(
     }
     luma_tags[slot] = y;
     Ok(slot)
-}
-
-#[inline(always)]
-fn bilateral_3x3_fixed_repeated_row(src: &[u8], dst: &mut [u8], width: usize, weights: &[u32]) {
-    let repeated_neighbor_weights = &weights[3 * 256..4 * 256];
-    let center_weight = weights[4 * 256];
-    if width == 1 {
-        dst[0] = src[0];
-        return;
-    }
-    dst[0] = bilateral_repeated_row_sample(
-        src[0],
-        src[0],
-        src[1],
-        repeated_neighbor_weights,
-        center_weight,
-    );
-    for x in 1..width - 1 {
-        dst[x] = bilateral_repeated_row_sample(
-            src[x - 1],
-            src[x],
-            src[x + 1],
-            repeated_neighbor_weights,
-            center_weight,
-        );
-    }
-    dst[width - 1] = bilateral_repeated_row_sample(
-        src[width - 2],
-        src[width - 1],
-        src[width - 1],
-        repeated_neighbor_weights,
-        center_weight,
-    );
-}
-
-#[inline(always)]
-fn bilateral_repeated_row_sample(
-    left: u8,
-    center: u8,
-    right: u8,
-    repeated_neighbor_weights: &[u32],
-    center_weight: u32,
-) -> u8 {
-    let left_weight = repeated_neighbor_weights[left.abs_diff(center) as usize];
-    let right_weight = repeated_neighbor_weights[right.abs_diff(center) as usize];
-    let weighted = u32::from(left) * left_weight
-        + u32::from(center) * center_weight
-        + u32::from(right) * right_weight;
-    let weight_sum = left_weight + center_weight + right_weight;
-    ((weighted + weight_sum / 2) / weight_sum) as u8
 }
 
 #[inline(always)]
@@ -1087,18 +1029,6 @@ fn gaussian_blur_rows_3x3_separable_clamp(
         let y0 = y.saturating_sub(1);
         let y1 = y;
         let y2 = (y + 1).min(height.saturating_sub(1));
-        if let (Ok(src0), Ok(src1), Ok(src2)) = (src.row(y0), src.row(y1), src.row(y2)) {
-            if gaussian_3tap_rows_equal(src0, src1, src2, width) {
-                let Ok(src_row) = src.row(y1) else {
-                    result = Err(EidosError::InvalidFrameDescriptor {
-                        reason: "Gaussian blur source row is outside frame data",
-                    });
-                    return;
-                };
-                gaussian_3tap_repeated_row(src_row, width, dst_row.data());
-                return;
-            }
-        }
         for yy in [y0, y1, y2] {
             if let Err(err) =
                 ensure_gaussian_3tap_row(src, width, yy, horizontal_sums, horizontal_tags)
@@ -1116,78 +1046,6 @@ fn gaussian_blur_rows_3x3_separable_clamp(
         }
     });
     result
-}
-
-fn gaussian_3tap_rows_equal(
-    row0: eidos_frame::LumaRow<'_>,
-    row1: eidos_frame::LumaRow<'_>,
-    row2: eidos_frame::LumaRow<'_>,
-    width: usize,
-) -> bool {
-    match (row0.kind(), row1.kind(), row2.kind()) {
-        (
-            LumaSourceKind::Native | LumaSourceKind::Nv12,
-            LumaSourceKind::Native | LumaSourceKind::Nv12,
-            LumaSourceKind::Native | LumaSourceKind::Nv12,
-        ) => {
-            row0.data()[..width] == row1.data()[..width]
-                && row1.data()[..width] == row2.data()[..width]
-        }
-        (LumaSourceKind::Yuyv, LumaSourceKind::Yuyv, LumaSourceKind::Yuyv) => {
-            let len = width.saturating_mul(2);
-            row0.data()[..len] == row1.data()[..len] && row1.data()[..len] == row2.data()[..len]
-        }
-        _ => false,
-    }
-}
-
-fn gaussian_3tap_repeated_row(row: eidos_frame::LumaRow<'_>, width: usize, dst: &mut [u8]) {
-    match row.kind() {
-        LumaSourceKind::Native | LumaSourceKind::Nv12 => {
-            gaussian_3tap_repeated_native_row(row.data(), width, dst);
-        }
-        LumaSourceKind::Yuyv => {
-            gaussian_3tap_repeated_strided_row::<2>(row.data(), width, dst);
-        }
-        LumaSourceKind::PackedColor(_) => {}
-    }
-}
-
-fn gaussian_3tap_repeated_native_row(data: &[u8], width: usize, dst: &mut [u8]) {
-    if width == 0 {
-        return;
-    }
-    dst[0] = ((3 * u32::from(data[0]) + u32::from(data[width.min(2) - 1]) + 2) >> 2) as u8;
-    for x in 1..width.saturating_sub(1) {
-        let sum = u32::from(data[x - 1]) + 2 * u32::from(data[x]) + u32::from(data[x + 1]);
-        dst[x] = ((sum + 2) >> 2) as u8;
-    }
-    if width > 1 {
-        let sum = u32::from(data[width - 2]) + 3 * u32::from(data[width - 1]);
-        dst[width - 1] = ((sum + 2) >> 2) as u8;
-    }
-}
-
-fn gaussian_3tap_repeated_strided_row<const STRIDE: usize>(
-    data: &[u8],
-    width: usize,
-    dst: &mut [u8],
-) {
-    if width == 0 {
-        return;
-    }
-    dst[0] =
-        ((3 * u32::from(data[0]) + u32::from(data[(width.min(2) - 1) * STRIDE]) + 2) >> 2) as u8;
-    for x in 1..width.saturating_sub(1) {
-        let sum = u32::from(data[(x - 1) * STRIDE])
-            + 2 * u32::from(data[x * STRIDE])
-            + u32::from(data[(x + 1) * STRIDE]);
-        dst[x] = ((sum + 2) >> 2) as u8;
-    }
-    if width > 1 {
-        let sum = u32::from(data[(width - 2) * STRIDE]) + 3 * u32::from(data[(width - 1) * STRIDE]);
-        dst[width - 1] = ((sum + 2) >> 2) as u8;
-    }
 }
 
 fn ensure_gaussian_3tap_row(
