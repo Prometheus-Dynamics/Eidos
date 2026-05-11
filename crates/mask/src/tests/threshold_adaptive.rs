@@ -86,26 +86,155 @@ fn sauvola_and_niblack_threshold_use_local_statistics() {
     })
     .expect("niblack");
 
-    assert!(
-        sauvola_mask
-            .as_frame()
-            .planes()
-            .pop()
-            .unwrap()
-            .data()
-            .iter()
-            .any(|value| *value == 255)
+    assert!(sauvola_mask
+        .as_frame()
+        .planes()
+        .pop()
+        .unwrap()
+        .data()
+        .iter()
+        .any(|value| *value == 255));
+    assert!(niblack_mask
+        .as_frame()
+        .planes()
+        .pop()
+        .unwrap()
+        .data()
+        .iter()
+        .any(|value| *value == 0));
+}
+
+#[test]
+fn sauvola_radius_three_matches_local_statistics_oracle() {
+    let values = [
+        3, 19, 31, 47, 59, 71, 83, 97, 109, 127, 139, 151, 163, 181, 193, 207, 211, 223, 229, 239,
+        241, 13, 29, 43, 61, 79, 89, 101, 113, 131, 149, 167, 173, 191, 199, 17, 37, 53, 67, 73,
+        103, 107, 137, 157, 179, 197, 227, 233, 251,
+    ];
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 7,
+        height: 7,
+    })
+    .pattern(FixturePattern::Zero)
+    .build()
+    .expect("frame");
+    frame
+        .planes_mut()
+        .pop()
+        .expect("plane")
+        .data()
+        .copy_from_slice(&values);
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 7,
+        height: 7,
+    })
+    .stride_padding(2)
+    .build_mask()
+    .expect("mask");
+
+    let mut threshold = SauvolaThreshold::new(LocalThresholdConfig {
+        radius: 3,
+        k_milli: 200,
+    });
+    threshold
+        .apply(ThresholdArgs {
+            src: &frame,
+            dst: &mut mask,
+        })
+        .expect("sauvola");
+
+    let expected = local_statistics_threshold_oracle(
+        &values,
+        7,
+        7,
+        3,
+        200,
+        LocalStatisticsOracleMode::Sauvola,
     );
+    let diagnostics = threshold.scratch_diagnostics();
+    assert_eq!(diagnostics.named_regions, 2);
     assert!(
-        niblack_mask
-            .as_frame()
-            .planes()
-            .pop()
-            .unwrap()
-            .data()
-            .iter()
-            .any(|value| *value == 0)
+        diagnostics.peak_capacity_bytes
+            <= 7 * (std::mem::size_of::<u16>() + std::mem::size_of::<u32>())
     );
+    let plane = mask.as_frame().planes().pop().expect("mask plane");
+    for y in 0..7 {
+        let row = &plane.data()[y * 9..y * 9 + 7];
+        assert_eq!(row, &expected[y * 7..(y + 1) * 7], "row {y}");
+        assert_eq!(plane.data()[y * 9 + 7], 0xA5);
+        assert_eq!(plane.data()[y * 9 + 8], 0xA5);
+    }
+}
+
+#[test]
+fn niblack_radius_three_matches_bgr_luma_local_statistics_oracle() {
+    const WIDTH: usize = 8;
+    const HEIGHT: usize = 5;
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: WIDTH as u32,
+        height: HEIGHT as u32,
+    })
+    .format(FixtureFormat::Bgr3)
+    .pattern(FixturePattern::Zero)
+    .build()
+    .expect("frame");
+    let mut luma = vec![0u8; WIDTH * HEIGHT];
+    frame
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            for x in 0..WIDTH {
+                let r = (x as u8)
+                    .wrapping_mul(31)
+                    .wrapping_add((y as u8).wrapping_mul(17))
+                    .wrapping_add(11);
+                let g = (x as u8)
+                    .wrapping_mul(19)
+                    .wrapping_add((y as u8).wrapping_mul(23))
+                    .wrapping_add(37);
+                let b = (x as u8)
+                    .wrapping_mul(13)
+                    .wrapping_add((y as u8).wrapping_mul(29))
+                    .wrapping_add(5);
+                let start = x * 3;
+                row.data()[start] = b;
+                row.data()[start + 1] = g;
+                row.data()[start + 2] = r;
+                luma[y * WIDTH + x] = test_luma(r, g, b);
+            }
+        });
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: WIDTH as u32,
+        height: HEIGHT as u32,
+    })
+    .stride_padding(1)
+    .build_mask()
+    .expect("mask");
+
+    NiblackThreshold::new(LocalThresholdConfig {
+        radius: 3,
+        k_milli: -200,
+    })
+    .apply(ThresholdArgs {
+        src: &frame,
+        dst: &mut mask,
+    })
+    .expect("niblack");
+
+    let expected = local_statistics_threshold_oracle(
+        &luma,
+        WIDTH,
+        HEIGHT,
+        3,
+        -200,
+        LocalStatisticsOracleMode::Niblack,
+    );
+    let plane = mask.as_frame().planes().pop().expect("mask plane");
+    for y in 0..HEIGHT {
+        let row = &plane.data()[y * (WIDTH + 1)..y * (WIDTH + 1) + WIDTH];
+        assert_eq!(row, &expected[y * WIDTH..(y + 1) * WIDTH], "row {y}");
+        assert_eq!(plane.data()[y * (WIDTH + 1) + WIDTH], 0xA5);
+    }
 }
 
 #[test]
@@ -346,6 +475,79 @@ fn adaptive_gaussian_threshold_reads_bgr_luma_and_allocates_output() {
     assert_eq!(mask.as_frame().descriptor().timestamp, 71);
     let plane = mask.as_frame().planes().pop().expect("mask plane");
     assert_eq!(&plane.data()[0..2], &[255, 255]);
+}
+
+#[derive(Clone, Copy)]
+enum LocalStatisticsOracleMode {
+    Sauvola,
+    Niblack,
+}
+
+fn local_statistics_threshold_oracle(
+    src: &[u8],
+    width: usize,
+    height: usize,
+    radius: usize,
+    k_milli: i16,
+    mode: LocalStatisticsOracleMode,
+) -> Vec<u8> {
+    let mut out = vec![0u8; width * height];
+    for y in 0..height {
+        for x in 0..width {
+            let y0 = y.saturating_sub(radius);
+            let y1 = y.saturating_add(radius).min(height - 1);
+            let x0 = x.saturating_sub(radius);
+            let x1 = x.saturating_add(radius).min(width - 1);
+            let mut sum = 0u32;
+            let mut squared_sum = 0u64;
+            let mut count = 0u32;
+            for yy in y0..=y1 {
+                for xx in x0..=x1 {
+                    let value = u32::from(src[yy * width + xx]);
+                    sum += value;
+                    squared_sum += u64::from(value * value);
+                    count += 1;
+                }
+            }
+            out[y * width + x] = local_statistics_threshold_value_oracle(
+                src[y * width + x],
+                sum,
+                squared_sum,
+                count,
+                k_milli,
+                mode,
+            );
+        }
+    }
+    out
+}
+
+fn local_statistics_threshold_value_oracle(
+    value: u8,
+    window_sum: u32,
+    window_squared_sum: u64,
+    count: u32,
+    k_milli: i16,
+    mode: LocalStatisticsOracleMode,
+) -> u8 {
+    let count = count.max(1) as f32;
+    let mean = window_sum as f32 / count;
+    let variance = (window_squared_sum as f32 / count - mean * mean).max(0.0);
+    let stddev = variance.sqrt();
+    let k = k_milli as f32 / 1000.0;
+    let threshold = match mode {
+        LocalStatisticsOracleMode::Sauvola => mean * (1.0 + k * (stddev / 128.0 - 1.0)),
+        LocalStatisticsOracleMode::Niblack => mean + k * stddev,
+    };
+    if value as f32 >= threshold {
+        255
+    } else {
+        0
+    }
+}
+
+fn test_luma(r: u8, g: u8, b: u8) -> u8 {
+    ((77u16 * u16::from(r) + 150u16 * u16::from(g) + 29u16 * u16::from(b)) >> 8) as u8
 }
 
 fn adaptive_gaussian_radius3_oracle(
