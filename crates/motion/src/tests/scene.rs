@@ -1,5 +1,5 @@
 use super::*;
-use eidos_core::EidosError;
+use eidos_core::{EidosError, FrameLease, Rgb8};
 use eidos_test_fixtures::{FixtureFormat, FixturePattern, FixtureSize, FrameFixture};
 
 #[test]
@@ -151,6 +151,79 @@ fn scene_change_score_reads_first_class_luma_sources() {
 }
 
 #[test]
+fn scene_change_report_matches_packed_luma_oracle_for_layout_pairs() {
+    let prev_pixels = [
+        Rgb8 { r: 10, g: 20, b: 30 },
+        Rgb8 { r: 90, g: 10, b: 40 },
+        Rgb8 { r: 30, g: 160, b: 80 },
+        Rgb8 { r: 220, g: 70, b: 15 },
+        Rgb8 { r: 80, g: 90, b: 100 },
+        Rgb8 { r: 5, g: 180, b: 220 },
+        Rgb8 { r: 140, g: 30, b: 210 },
+        Rgb8 { r: 240, g: 240, b: 10 },
+        Rgb8 { r: 12, g: 34, b: 56 },
+        Rgb8 { r: 200, g: 120, b: 30 },
+        Rgb8 { r: 60, g: 220, b: 90 },
+        Rgb8 { r: 180, g: 25, b: 75 },
+    ];
+    let current_pixels = [
+        Rgb8 { r: 60, g: 20, b: 30 },
+        Rgb8 { r: 70, g: 10, b: 40 },
+        Rgb8 { r: 30, g: 120, b: 80 },
+        Rgb8 { r: 230, g: 180, b: 15 },
+        Rgb8 { r: 20, g: 90, b: 100 },
+        Rgb8 { r: 5, g: 220, b: 220 },
+        Rgb8 { r: 180, g: 30, b: 210 },
+        Rgb8 { r: 200, g: 240, b: 10 },
+        Rgb8 { r: 12, g: 80, b: 56 },
+        Rgb8 { r: 200, g: 60, b: 30 },
+        Rgb8 { r: 90, g: 220, b: 90 },
+        Rgb8 { r: 130, g: 25, b: 75 },
+    ];
+    let cases = [
+        (FixtureFormat::Rgb3, FixtureFormat::Rgb3),
+        (FixtureFormat::Bgr3, FixtureFormat::Bgr3),
+        (FixtureFormat::Rgba, FixtureFormat::Bgra),
+        (FixtureFormat::Bgra, FixtureFormat::Rgba),
+    ];
+
+    for (prev_format, current_format) in cases {
+        let prev = packed_frame(prev_format, 4, 3, 3, &prev_pixels);
+        let current = packed_frame(current_format, 4, 3, 5, &current_pixels);
+        let expected = scene_change_oracle(&prev_pixels, &current_pixels, 24, 4, 3);
+
+        let report = report_scene_change(
+            &prev,
+            &current,
+            SceneChangeConfig {
+                threshold: 24,
+                mode: SceneChangeMode::FullReport,
+                ..SceneChangeConfig::default()
+            },
+        )
+        .expect("report");
+        assert_scene_score_eq(&report.score, &expected.score, prev_format, current_format);
+        assert_eq!(
+            report.histogram, expected.histogram,
+            "prev {prev_format:?} current {current_format:?}"
+        );
+
+        let sum_only = score_scene_change(
+            &prev,
+            &current,
+            SceneChangeConfig {
+                mode: SceneChangeMode::SumOnly,
+                ..SceneChangeConfig::default()
+            },
+        )
+        .expect("sum only");
+        assert_eq!(sum_only.changed_pixels, 0);
+        assert_eq!(sum_only.max_delta, 0);
+        assert!((sum_only.mean_abs_delta - expected.score.mean_abs_delta).abs() < 1e-6);
+    }
+}
+
+#[test]
 fn scene_change_score_rejects_mismatched_and_unsupported_sources() {
     let prev = FrameFixture::new(FixtureSize {
         width: 2,
@@ -184,4 +257,140 @@ fn scene_change_score_rejects_mismatched_and_unsupported_sources() {
     let err = score_scene_change(&compressed, &current, SceneChangeConfig::default())
         .expect_err("compressed source should fail");
     assert!(matches!(err, EidosError::FrameNotReadable { .. }));
+}
+
+fn packed_frame(
+    format: FixtureFormat,
+    width: u32,
+    height: u32,
+    stride_padding: usize,
+    pixels: &[Rgb8],
+) -> FrameLease {
+    let mut frame = FrameFixture::new(FixtureSize { width, height })
+        .format(format)
+        .stride_padding(stride_padding)
+        .pattern(FixturePattern::Zero)
+        .build()
+        .expect("packed frame");
+    write_packed_pixels(&mut frame, format, width as usize, pixels);
+    frame
+}
+
+fn write_packed_pixels(frame: &mut FrameLease, format: FixtureFormat, width: usize, pixels: &[Rgb8]) {
+    let bpp = packed_bpp(format);
+    let mut planes = frame.planes_mut();
+    let mut plane = planes.pop().expect("plane");
+    let stride = plane.stride();
+    for (index, rgb) in pixels.iter().enumerate() {
+        let y = index / width;
+        let x = index % width;
+        let offset = y * stride + x * bpp;
+        match format {
+            FixtureFormat::Rgb3 => {
+                plane.data()[offset..offset + 3].copy_from_slice(&[rgb.r, rgb.g, rgb.b]);
+            }
+            FixtureFormat::Bgr3 => {
+                plane.data()[offset..offset + 3].copy_from_slice(&[rgb.b, rgb.g, rgb.r]);
+            }
+            FixtureFormat::Rgba => {
+                plane.data()[offset..offset + 4].copy_from_slice(&[rgb.r, rgb.g, rgb.b, 0xE1]);
+            }
+            FixtureFormat::Bgra => {
+                plane.data()[offset..offset + 4].copy_from_slice(&[rgb.b, rgb.g, rgb.r, 0xE1]);
+            }
+            _ => panic!("unsupported packed test format"),
+        }
+    }
+}
+
+fn packed_bpp(format: FixtureFormat) -> usize {
+    match format {
+        FixtureFormat::Rgb3 | FixtureFormat::Bgr3 => 3,
+        FixtureFormat::Rgba | FixtureFormat::Bgra => 4,
+        _ => panic!("unsupported packed test format"),
+    }
+}
+
+fn scene_change_oracle(
+    prev: &[Rgb8],
+    current: &[Rgb8],
+    threshold: u8,
+    width: usize,
+    height: usize,
+) -> SceneChangeReport {
+    let mut changed_pixels = 0usize;
+    let mut high_delta_pixels = 0usize;
+    let mut histogram = [0usize; 16];
+    let mut delta_sum = 0u64;
+    let mut max_delta = 0u8;
+    for (prev, current) in prev.iter().zip(current) {
+        let delta = rec601_luma(*current).abs_diff(rec601_luma(*prev));
+        if delta > threshold {
+            changed_pixels += 1;
+        }
+        if delta >= 128 {
+            high_delta_pixels += 1;
+        }
+        histogram[(delta / 16) as usize] += 1;
+        delta_sum += u64::from(delta);
+        max_delta = max_delta.max(delta);
+    }
+    let total_pixels = width * height;
+    let mean_abs_delta = delta_sum as f32 / total_pixels as f32;
+    SceneChangeReport {
+        score: SceneChangeScore {
+            width,
+            height,
+            total_pixels,
+            changed_pixels,
+            changed_fraction: changed_pixels as f32 / total_pixels as f32,
+            mean_abs_delta,
+            normalized_score: mean_abs_delta / 255.0,
+            max_delta,
+            high_delta_pixels,
+        },
+        histogram,
+    }
+}
+
+fn rec601_luma(rgb: Rgb8) -> u8 {
+    ((77u16 * u16::from(rgb.r) + 150u16 * u16::from(rgb.g) + 29u16 * u16::from(rgb.b)) >> 8) as u8
+}
+
+fn assert_scene_score_eq(
+    actual: &SceneChangeScore,
+    expected: &SceneChangeScore,
+    prev_format: FixtureFormat,
+    current_format: FixtureFormat,
+) {
+    assert_eq!(actual.width, expected.width, "prev {prev_format:?} current {current_format:?}");
+    assert_eq!(actual.height, expected.height, "prev {prev_format:?} current {current_format:?}");
+    assert_eq!(
+        actual.total_pixels, expected.total_pixels,
+        "prev {prev_format:?} current {current_format:?}"
+    );
+    assert_eq!(
+        actual.changed_pixels, expected.changed_pixels,
+        "prev {prev_format:?} current {current_format:?}"
+    );
+    assert_eq!(
+        actual.max_delta, expected.max_delta,
+        "prev {prev_format:?} current {current_format:?}"
+    );
+    assert_eq!(
+        actual.high_delta_pixels, expected.high_delta_pixels,
+        "prev {prev_format:?} current {current_format:?}"
+    );
+    assert!(
+        (actual.changed_fraction - expected.changed_fraction).abs() < 1e-6,
+        "prev {prev_format:?} current {current_format:?}"
+    );
+    assert!(
+        (actual.mean_abs_delta - expected.mean_abs_delta).abs() < 1e-6,
+        "prev {prev_format:?} current {current_format:?}"
+    );
+    assert!(
+        (actual.normalized_score - expected.normalized_score).abs() < 1e-6,
+        "prev {prev_format:?} current {current_format:?}"
+    );
 }
