@@ -284,6 +284,27 @@ pub(super) fn demosaic_bayer_to_packed(
     let height = src.descriptor().height as usize;
     let src_rows = src.visible_rows(0)?;
     let mut dst_rows = dst.visible_rows_mut(0)?;
+    if pattern == BayerPattern::Rggb && algorithm == crate::BayerDemosaicAlgorithm::Bilinear3x3 {
+        match dst_channels {
+            PackedChannels::Rgb => {
+                return demosaic_rggb_bilinear_3ch_fast::<false>(
+                    &src_rows,
+                    &mut dst_rows,
+                    width,
+                    height,
+                );
+            }
+            PackedChannels::Bgr => {
+                return demosaic_rggb_bilinear_3ch_fast::<true>(
+                    &src_rows,
+                    &mut dst_rows,
+                    width,
+                    height,
+                );
+            }
+            PackedChannels::Rgba | PackedChannels::Bgra => {}
+        }
+    }
     let plan = BayerDemosaicPlan::new(pattern);
     let mut result = Ok(());
     dst_rows.for_each_row_mut(|y, mut dst_row| {
@@ -399,6 +420,130 @@ pub(super) fn demosaic_bayer_to_packed(
                 }
             }
         }
+    });
+    result
+}
+
+fn demosaic_rggb_bilinear_3ch_fast<const BGR: bool>(
+    src_rows: &eidos_core::VisibleRows<'_>,
+    dst_rows: &mut eidos_core::VisibleRowsMut<'_>,
+    width: usize,
+    height: usize,
+) -> EidosResult<()> {
+    let plan = BayerDemosaicPlan::new(BayerPattern::Rggb);
+    let mut result = Ok(());
+    dst_rows.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let border_row = y == 0 || y + 1 == height || width < 3;
+        let rows = match if border_row {
+            demosaic_row_triplet(src_rows, y, height)
+        } else {
+            demosaic_interior_row_triplet(src_rows, y)
+        } {
+            Ok(rows) => rows,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        let dst = dst_row.data();
+        if border_row {
+            for (x, pixel) in dst.chunks_exact_mut(3).take(width).enumerate() {
+                let rgb = demosaic_pixel_from_rows(rows, plan, width, x);
+                if BGR {
+                    pixel[0] = rgb.b;
+                    pixel[1] = rgb.g;
+                    pixel[2] = rgb.r;
+                } else {
+                    pixel[0] = rgb.r;
+                    pixel[1] = rgb.g;
+                    pixel[2] = rgb.b;
+                }
+            }
+            return;
+        }
+
+        let top = rows.rows[0].data;
+        let center = rows.rows[1].data;
+        let bottom = rows.rows[2].data;
+        let first = demosaic_pixel_from_rows(rows, plan, width, 0);
+        write_3ch_pixel_at::<BGR>(dst, 0, first);
+
+        let interior_end = width - 1;
+        let mut x = 1usize;
+        let mut offset = 3usize;
+        if y & 1 == 0 {
+            while x + 1 < interior_end {
+                let red_g = avg_bayer_sum2(center[x - 1] as u16 + center[x + 1] as u16);
+                let red_b = avg_bayer_sum2(top[x] as u16 + bottom[x] as u16);
+                write_3ch_components_at::<BGR>(dst, offset, red_g, center[x], red_b);
+
+                let rx = x + 1;
+                let green = avg_bayer_sum4(
+                    center[rx - 1] as u16
+                        + center[rx + 1] as u16
+                        + top[rx] as u16
+                        + bottom[rx] as u16,
+                );
+                let blue = avg_bayer_sum4(
+                    top[rx - 1] as u16
+                        + top[rx + 1] as u16
+                        + bottom[rx - 1] as u16
+                        + bottom[rx + 1] as u16,
+                );
+                write_3ch_components_at::<BGR>(dst, offset + 3, center[rx], green, blue);
+                x += 2;
+                offset += 6;
+            }
+            if x < interior_end {
+                let red = avg_bayer_sum2(center[x - 1] as u16 + center[x + 1] as u16);
+                let blue = avg_bayer_sum2(top[x] as u16 + bottom[x] as u16);
+                write_3ch_components_at::<BGR>(dst, offset, red, center[x], blue);
+            }
+        } else {
+            while x + 1 < interior_end {
+                let green = avg_bayer_sum4(
+                    center[x - 1] as u16
+                        + center[x + 1] as u16
+                        + top[x] as u16
+                        + bottom[x] as u16,
+                );
+                let red = avg_bayer_sum4(
+                    top[x - 1] as u16
+                        + top[x + 1] as u16
+                        + bottom[x - 1] as u16
+                        + bottom[x + 1] as u16,
+                );
+                write_3ch_components_at::<BGR>(dst, offset, red, green, center[x]);
+
+                let gx = x + 1;
+                let blue = avg_bayer_sum2(center[gx - 1] as u16 + center[gx + 1] as u16);
+                let red = avg_bayer_sum2(top[gx] as u16 + bottom[gx] as u16);
+                write_3ch_components_at::<BGR>(dst, offset + 3, red, center[gx], blue);
+                x += 2;
+                offset += 6;
+            }
+            if x < interior_end {
+                let green = avg_bayer_sum4(
+                    center[x - 1] as u16
+                        + center[x + 1] as u16
+                        + top[x] as u16
+                        + bottom[x] as u16,
+                );
+                let red = avg_bayer_sum4(
+                    top[x - 1] as u16
+                        + top[x + 1] as u16
+                        + bottom[x - 1] as u16
+                        + bottom[x + 1] as u16,
+                );
+                write_3ch_components_at::<BGR>(dst, offset, red, green, center[x]);
+            }
+        }
+
+        let last = demosaic_pixel_from_rows(rows, plan, width, width - 1);
+        write_3ch_pixel_at::<BGR>(dst, (width - 1) * 3, last);
     });
     result
 }
@@ -777,14 +922,19 @@ fn write_3ch_pixel<const BGR: bool>(dst: &mut [u8], x: usize, rgb: crate::Rgb8) 
 
 #[inline(always)]
 fn write_3ch_pixel_at<const BGR: bool>(dst: &mut [u8], offset: usize, rgb: crate::Rgb8) {
+    write_3ch_components_at::<BGR>(dst, offset, rgb.r, rgb.g, rgb.b);
+}
+
+#[inline(always)]
+fn write_3ch_components_at<const BGR: bool>(dst: &mut [u8], offset: usize, r: u8, g: u8, b: u8) {
     if BGR {
-        dst[offset] = rgb.b;
-        dst[offset + 1] = rgb.g;
-        dst[offset + 2] = rgb.r;
+        dst[offset] = b;
+        dst[offset + 1] = g;
+        dst[offset + 2] = r;
     } else {
-        dst[offset] = rgb.r;
-        dst[offset + 1] = rgb.g;
-        dst[offset + 2] = rgb.b;
+        dst[offset] = r;
+        dst[offset + 1] = g;
+        dst[offset + 2] = b;
     }
 }
 
