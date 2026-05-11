@@ -144,11 +144,7 @@ fn difference_packed_slices(
             {
                 let prev = packed_luma_fast(prev, prev_offsets);
                 let current = packed_luma_fast(current, current_offsets);
-                *dst = if current.abs_diff(prev) > config.threshold {
-                    255
-                } else {
-                    0
-                };
+                *dst = mask_if_gt(current.abs_diff(prev), config.threshold);
             }
         }
         DifferenceMode::CurrentBrighter => {
@@ -159,11 +155,7 @@ fn difference_packed_slices(
             {
                 let prev = packed_luma_fast(prev, prev_offsets);
                 let current = packed_luma_fast(current, current_offsets);
-                *dst = if current.saturating_sub(prev) > config.threshold {
-                    255
-                } else {
-                    0
-                };
+                *dst = mask_if_gt(current.saturating_sub(prev), config.threshold);
             }
         }
         DifferenceMode::CurrentDarker => {
@@ -174,11 +166,7 @@ fn difference_packed_slices(
             {
                 let prev = packed_luma_fast(prev, prev_offsets);
                 let current = packed_luma_fast(current, current_offsets);
-                *dst = if prev.saturating_sub(current) > config.threshold {
-                    255
-                } else {
-                    0
-                };
+                *dst = mask_if_gt(prev.saturating_sub(current), config.threshold);
             }
         }
     }
@@ -204,11 +192,7 @@ fn difference_packed_same_layout<
             {
                 let prev = packed_luma_rgb(prev[R], prev[G], prev[B]);
                 let current = packed_luma_rgb(current[R], current[G], current[B]);
-                *dst = if current.abs_diff(prev) > config.threshold {
-                    255
-                } else {
-                    0
-                };
+                *dst = mask_if_gt(current.abs_diff(prev), config.threshold);
             }
         }
         DifferenceMode::CurrentBrighter => {
@@ -219,11 +203,7 @@ fn difference_packed_same_layout<
             {
                 let prev = packed_luma_rgb(prev[R], prev[G], prev[B]);
                 let current = packed_luma_rgb(current[R], current[G], current[B]);
-                *dst = if current.saturating_sub(prev) > config.threshold {
-                    255
-                } else {
-                    0
-                };
+                *dst = mask_if_gt(current.saturating_sub(prev), config.threshold);
             }
         }
         DifferenceMode::CurrentDarker => {
@@ -234,11 +214,7 @@ fn difference_packed_same_layout<
             {
                 let prev = packed_luma_rgb(prev[R], prev[G], prev[B]);
                 let current = packed_luma_rgb(current[R], current[G], current[B]);
-                *dst = if prev.saturating_sub(current) > config.threshold {
-                    255
-                } else {
-                    0
-                };
+                *dst = mask_if_gt(prev.saturating_sub(current), config.threshold);
             }
         }
     }
