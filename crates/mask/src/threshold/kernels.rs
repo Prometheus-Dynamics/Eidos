@@ -1836,6 +1836,20 @@ fn ensure_luma_ring_row(
         return Ok(slot);
     }
     let row = src.row(y)?;
+    if y > 0 {
+        let prev_slot = (y - 1) % luma_row_tags.len();
+        if luma_row_tags[prev_slot] == y - 1 {
+            let prev_row = src.row(y - 1)?;
+            if prev_row.kind() == row.kind() && prev_row.data() == row.data() {
+                let src_start = prev_slot * width;
+                let src_end = src_start + width;
+                let dst_start = slot * width;
+                luma_row_ring.copy_within(src_start..src_end, dst_start);
+                luma_row_tags[slot] = y;
+                return Ok(slot);
+            }
+        }
+    }
     let out = &mut luma_row_ring[slot * width..(slot + 1) * width];
     match row.kind() {
         LumaSourceKind::Yuyv => {
