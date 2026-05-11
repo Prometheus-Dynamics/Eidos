@@ -289,14 +289,18 @@ pub(super) fn demosaic_bayer_to_packed(
         if result.is_err() {
             return;
         }
-        let rows = match demosaic_row_triplet(&src_rows, y, height) {
+        let border_row = y == 0 || y + 1 == height || width < 3;
+        let rows = match if border_row {
+            demosaic_row_triplet(&src_rows, y, height)
+        } else {
+            demosaic_interior_row_triplet(&src_rows, y)
+        } {
             Ok(rows) => rows,
             Err(err) => {
                 result = Err(err);
                 return;
             }
         };
-        let border_row = y == 0 || y + 1 == height || width < 3;
         match dst_channels {
             PackedChannels::Rgb => {
                 let dst = dst_row.data();
@@ -799,6 +803,45 @@ fn demosaic_row_triplet<'a>(
     Ok(BayerRows {
         rows: out,
         len,
+        center,
+    })
+}
+
+fn demosaic_interior_row_triplet<'a>(
+    rows: &'a eidos_core::VisibleRows<'_>,
+    y: usize,
+) -> EidosResult<BayerRows<'a>> {
+    let top = rows
+        .row(y - 1)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "Bayer demosaic source row is outside frame data",
+        })?
+        .data();
+    let center = rows
+        .row(y)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "Bayer demosaic source row is outside frame data",
+        })?
+        .data();
+    let bottom = rows
+        .row(y + 1)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "Bayer demosaic source row is outside frame data",
+        })?
+        .data();
+    Ok(BayerRows {
+        rows: [
+            BayerRow {
+                y: y - 1,
+                data: top,
+            },
+            BayerRow { y, data: center },
+            BayerRow {
+                y: y + 1,
+                data: bottom,
+            },
+        ],
+        len: 3,
         center,
     })
 }
