@@ -1,7 +1,7 @@
 use super::*;
 use eidos_core::{
     cv_path_declaration, CvEventKind, CvInstrumentedOp, CvMetricsLevel, CvPathKind, CvPathPolicy,
-    EidosError, FourCc,
+    EidosError, FourCc, FrameLease,
 };
 use eidos_test_fixtures::{FixtureFormat, FixturePattern, FixtureSize, FrameFixture};
 
@@ -21,6 +21,196 @@ fn edge_dst(width: u32, height: u32, stride_padding: usize) -> EdgeFrame {
             .build()
             .expect("dst"),
     )
+}
+
+fn luma_src(width: u32, height: u32, stride_padding: usize, pixels: &[u8]) -> FrameLease {
+    let mut frame = FrameFixture::new(FixtureSize { width, height })
+        .stride_padding(stride_padding)
+        .build()
+        .expect("src");
+    {
+        let mut planes = frame.planes_mut();
+        let mut plane = planes.pop().expect("plane");
+        let stride = plane.stride();
+        let width = width as usize;
+        for (index, value) in pixels.iter().enumerate() {
+            let y = index / width;
+            let x = index % width;
+            plane.data()[y * stride + x] = *value;
+        }
+    }
+    frame
+}
+
+fn visible_luma_bytes(frame: &FrameLease, width: usize, height: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(width * height);
+    let plane = frame.planes().pop().expect("plane");
+    let stride = plane.stride();
+    for y in 0..height {
+        let start = y * stride;
+        out.extend_from_slice(&plane.data()[start..start + width]);
+    }
+    out
+}
+
+fn box_blur_oracle(
+    src: &[u8],
+    width: usize,
+    height: usize,
+    radius: usize,
+    border_value: u8,
+) -> Vec<u8> {
+    let diameter = radius * 2 + 1;
+    let area = (diameter * diameter) as u32;
+    let mut out = vec![0; width * height];
+    for y in 0..height {
+        for x in 0..width {
+            let mut sum = 0u32;
+            for yy in y as isize - radius as isize..=y as isize + radius as isize {
+                for xx in x as isize - radius as isize..=x as isize + radius as isize {
+                    sum += u32::from(sample_constant(src, width, height, xx, yy, border_value));
+                }
+            }
+            out[y * width + x] = ((sum + area / 2) / area).min(255) as u8;
+        }
+    }
+    out
+}
+
+fn gaussian_3x3_clamp_oracle(src: &[u8], width: usize, height: usize) -> Vec<u8> {
+    let kernel = [1u32, 2, 1];
+    let mut out = vec![0; width * height];
+    for y in 0..height {
+        for x in 0..width {
+            let mut sum = 0u32;
+            for (ky, wy) in kernel.iter().enumerate() {
+                for (kx, wx) in kernel.iter().enumerate() {
+                    let yy = (y as isize + ky as isize - 1).clamp(0, height as isize - 1) as usize;
+                    let xx = (x as isize + kx as isize - 1).clamp(0, width as isize - 1) as usize;
+                    sum += u32::from(src[yy * width + xx]) * wy * wx;
+                }
+            }
+            out[y * width + x] = ((sum + 8) / 16) as u8;
+        }
+    }
+    out
+}
+
+fn median_blur_oracle(src: &[u8], width: usize, height: usize, radius: usize) -> Vec<u8> {
+    let mut out = vec![0; width * height];
+    let mut window = Vec::with_capacity((radius * 2 + 1) * (radius * 2 + 1));
+    for y in 0..height {
+        for x in 0..width {
+            window.clear();
+            for yy in y as isize - radius as isize..=y as isize + radius as isize {
+                for xx in x as isize - radius as isize..=x as isize + radius as isize {
+                    window.push(sample_clamp(src, width, height, xx, yy));
+                }
+            }
+            window.sort_unstable();
+            out[y * width + x] = window[window.len() / 2];
+        }
+    }
+    out
+}
+
+fn edge_kernel_oracle(src: &[u8], width: usize, height: usize, kernel: EdgeKernel) -> Vec<u8> {
+    let mut out = vec![0; width * height];
+    for y in 0..height {
+        for x in 0..width {
+            out[y * width + x] = match kernel {
+                EdgeKernel::Sobel => {
+                    let (gx, gy) = gradient_components_oracle(src, width, height, x, y, &SOBEL_X, &SOBEL_Y);
+                    gradient_magnitude_oracle(gx, gy, 4)
+                }
+                EdgeKernel::Scharr => {
+                    let (gx, gy) = gradient_components_oracle(src, width, height, x, y, &SCHARR_X, &SCHARR_Y);
+                    gradient_magnitude_oracle(gx, gy, 16)
+                }
+                EdgeKernel::Prewitt => {
+                    let (gx, gy) =
+                        gradient_components_oracle(src, width, height, x, y, &PREWITT_X, &PREWITT_Y);
+                    gradient_magnitude_oracle(gx, gy, 3)
+                }
+                EdgeKernel::Laplacian => {
+                    let center = sample_clamp(src, width, height, x as isize, y as isize) as i16;
+                    let up = sample_clamp(src, width, height, x as isize, y as isize - 1) as i16;
+                    let down = sample_clamp(src, width, height, x as isize, y as isize + 1) as i16;
+                    let left = sample_clamp(src, width, height, x as isize - 1, y as isize) as i16;
+                    let right = sample_clamp(src, width, height, x as isize + 1, y as isize) as i16;
+                    (4 * center - up - down - left - right)
+                        .unsigned_abs()
+                        .min(255) as u8
+                }
+                EdgeKernel::Roberts => {
+                    let center = sample_clamp(src, width, height, x as isize, y as isize) as i16;
+                    let right = sample_clamp(src, width, height, x as isize + 1, y as isize) as i16;
+                    let down = sample_clamp(src, width, height, x as isize, y as isize + 1) as i16;
+                    let diagonal =
+                        sample_clamp(src, width, height, x as isize + 1, y as isize + 1) as i16;
+                    let gx = center - diagonal;
+                    let gy = right - down;
+                    (gx.unsigned_abs() + gy.unsigned_abs()).min(255) as u8
+                }
+            };
+        }
+    }
+    out
+}
+
+fn gradient_components_oracle(
+    src: &[u8],
+    width: usize,
+    height: usize,
+    x: usize,
+    y: usize,
+    kernel_x: &[i16; 9],
+    kernel_y: &[i16; 9],
+) -> (i16, i16) {
+    let mut gx = 0i16;
+    let mut gy = 0i16;
+    let mut index = 0usize;
+    for yy in y as isize - 1..=y as isize + 1 {
+        for xx in x as isize - 1..=x as isize + 1 {
+            let value = sample_clamp(src, width, height, xx, yy) as i16;
+            gx += kernel_x[index] * value;
+            gy += kernel_y[index] * value;
+            index += 1;
+        }
+    }
+    (gx, gy)
+}
+
+fn gradient_magnitude_oracle(gx: i16, gy: i16, divisor: u16) -> u8 {
+    ((gx.unsigned_abs() + gy.unsigned_abs()) / divisor).min(255) as u8
+}
+
+const SOBEL_X: [i16; 9] = [-1, 0, 1, -2, 0, 2, -1, 0, 1];
+const SOBEL_Y: [i16; 9] = [-1, -2, -1, 0, 0, 0, 1, 2, 1];
+const PREWITT_X: [i16; 9] = [-1, 0, 1, -1, 0, 1, -1, 0, 1];
+const PREWITT_Y: [i16; 9] = [-1, -1, -1, 0, 0, 0, 1, 1, 1];
+const SCHARR_X: [i16; 9] = [-3, 0, 3, -10, 0, 10, -3, 0, 3];
+const SCHARR_Y: [i16; 9] = [-3, -10, -3, 0, 0, 0, 3, 10, 3];
+
+fn sample_constant(
+    src: &[u8],
+    width: usize,
+    height: usize,
+    x: isize,
+    y: isize,
+    border_value: u8,
+) -> u8 {
+    if x < 0 || y < 0 || x as usize >= width || y as usize >= height {
+        border_value
+    } else {
+        src[y as usize * width + x as usize]
+    }
+}
+
+fn sample_clamp(src: &[u8], width: usize, height: usize, x: isize, y: isize) -> u8 {
+    let x = x.clamp(0, width as isize - 1) as usize;
+    let y = y.clamp(0, height as isize - 1) as usize;
+    src[y * width + x]
 }
 
 #[test]
@@ -262,6 +452,63 @@ fn box_blur_reads_all_first_cut_luma_sources() {
         assert_eq!(&plane.data()[0..2], &[255, 255]);
         assert_eq!(&plane.data()[3..5], &[255, 255]);
     }
+}
+
+#[test]
+fn blur_filters_match_full_frame_luma_oracles() {
+    let source = [
+        3, 17, 29, 43, 61, 71, 83, 97, 109, 127, 139, 149, 163, 181, 193, 211, 223, 227, 239, 251,
+    ];
+    let src = luma_src(5, 4, 3, &source);
+
+    let mut box_dst = luma_dst(5, 4, 2);
+    BoxBlur::new(BlurConfig {
+        radius: 1,
+        border: BorderMode::Constant(7),
+    })
+    .apply(FrameToFrameArgs {
+        src: &src,
+        dst: &mut box_dst,
+    })
+    .expect("box blur");
+    assert_eq!(
+        visible_luma_bytes(box_dst.as_frame(), 5, 4),
+        box_blur_oracle(&source, 5, 4, 1, 7)
+    );
+
+    let mut gaussian_dst = luma_dst(5, 4, 1);
+    GaussianBlur::new(BlurConfig {
+        radius: 1,
+        border: BorderMode::Clamp,
+    })
+    .apply(FrameToFrameArgs {
+        src: &src,
+        dst: &mut gaussian_dst,
+    })
+    .expect("gaussian blur");
+    assert_eq!(
+        visible_luma_bytes(gaussian_dst.as_frame(), 5, 4),
+        gaussian_3x3_clamp_oracle(&source, 5, 4)
+    );
+
+    let median_source = [
+        40, 40, 80, 90, 100, 40, 250, 80, 5, 100, 60, 60, 70, 90, 120, 60, 10, 70, 90, 120,
+    ];
+    let median_src = luma_src(5, 4, 4, &median_source);
+    let mut median_dst = luma_dst(5, 4, 3);
+    MedianBlur::new(BlurConfig {
+        radius: 1,
+        border: BorderMode::Clamp,
+    })
+    .apply(FrameToFrameArgs {
+        src: &median_src,
+        dst: &mut median_dst,
+    })
+    .expect("median blur");
+    assert_eq!(
+        visible_luma_bytes(median_dst.as_frame(), 5, 4),
+        median_blur_oracle(&median_source, 5, 4, 1)
+    );
 }
 
 #[test]
@@ -833,6 +1080,37 @@ fn roberts_edge_config_writes_diagonal_gradient() {
     let plane = dst.as_frame().planes().pop().expect("dst plane");
     assert_eq!(&plane.data()[0..2], &[60, 80]);
     assert_eq!(&plane.data()[2..3], &[0xA5]);
+}
+
+#[test]
+fn named_edge_kernels_match_full_frame_oracles() {
+    let source = [
+        3, 17, 29, 43, 61, 71, 83, 97, 109, 127, 139, 149, 163, 181, 193, 211, 223, 227, 239, 251,
+    ];
+    let src = luma_src(5, 4, 2, &source);
+
+    for config in [
+        EdgeConfig::sobel(),
+        EdgeConfig::scharr(),
+        EdgeConfig::prewitt(),
+        EdgeConfig::laplacian(),
+        EdgeConfig::roberts(),
+    ] {
+        let mut dst = edge_dst(5, 4, 3);
+        EdgeLuma::new(config)
+            .apply(EdgeArgs {
+                src: &src,
+                dst: &mut dst,
+            })
+            .expect("edge luma");
+
+        assert_eq!(
+            visible_luma_bytes(dst.as_frame(), 5, 4),
+            edge_kernel_oracle(&source, 5, 4, config.kernel),
+            "kernel {:?}",
+            config.kernel
+        );
+    }
 }
 
 #[test]
