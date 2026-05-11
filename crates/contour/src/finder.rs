@@ -32,8 +32,8 @@ impl ContourFinder {
             config,
             labels: LabelPlane::default(),
             queue: Vec::new(),
-            boundary_marks: Vec::new(),
-            background_marks: Vec::new(),
+            boundary_marks: Default::default(),
+            background_marks: Default::default(),
             marked_boundary_indices: Vec::new(),
             label_to_contour: Vec::new(),
             point_buffers: Vec::new(),
@@ -221,15 +221,12 @@ impl ContourFinder {
         height: usize,
         pixels: usize,
     ) {
-        if self.boundary_marks.len() != pixels {
-            self.boundary_marks.resize(pixels, 0);
-        }
-        self.boundary_marks.fill(0);
+        self.boundary_marks.ensure_clear(pixels);
         self.queue.clear();
         for y in 0..height {
             for x in 0..width {
                 let index = y * width + x;
-                if self.boundary_marks[index] != 0
+                if self.boundary_marks.is_set(index)
                     || !is_boundary_at(mask_rows, width, height, x, y)
                 {
                     continue;
@@ -252,7 +249,7 @@ impl ContourFinder {
         start_y: usize,
     ) -> Contour {
         let start = start_y * width + start_x;
-        self.boundary_marks[start] = 1;
+        self.boundary_marks.set(start);
         self.queue.push(start as u32);
         let mut points = self.point_buffers.pop().unwrap_or_default();
         points.clear();
@@ -287,20 +284,20 @@ impl ContourFinder {
                     continue;
                 }
                 let index = yy * width + xx;
-                if self.boundary_marks[index] != 0
+                if self.boundary_marks.is_set(index)
                     || !is_boundary_at(mask_rows, width, height, xx, yy)
                 {
                     continue;
                 }
-                self.boundary_marks[index] = 1;
+                self.boundary_marks.set(index);
                 self.queue.push(index as u32);
             }
         }
     }
 
     fn raster_boundary_scratch_bytes(&self) -> usize {
-        self.boundary_marks.capacity()
-            + self.background_marks.capacity()
+        self.boundary_marks.capacity_bytes()
+            + self.background_marks.capacity_bytes()
             + self.queue.capacity() * size_of::<u32>()
             + self.hierarchy.capacity() * size_of::<ContourHierarchyEntry>()
     }
@@ -312,10 +309,7 @@ impl ContourFinder {
         height: usize,
         pixels: usize,
     ) {
-        if self.boundary_marks.len() != pixels {
-            self.boundary_marks.resize(pixels, 0);
-        }
-        self.boundary_marks.fill(0);
+        self.boundary_marks.ensure_clear(pixels);
         self.mark_frame_connected_background(mask_rows, width, height, pixels);
         for y in 0..height {
             let row = mask_rows[y];
@@ -329,7 +323,7 @@ impl ContourFinder {
                     break;
                 }
                 let index = row_base + x;
-                if self.boundary_marks[index] == 0
+                if !self.boundary_marks.is_set(index)
                     && self.is_suzuki_abe_external_start(row_base, row, x)
                 {
                     let contour = self.trace_moore_external_border(mask_rows, width, height, x, y);
@@ -352,10 +346,7 @@ impl ContourFinder {
         height: usize,
         pixels: usize,
     ) {
-        if self.background_marks.len() != pixels {
-            self.background_marks.resize(pixels, 0);
-        }
-        self.background_marks.fill(0);
+        self.background_marks.ensure_clear(pixels);
         self.queue.clear();
         if width == 0 || height == 0 {
             return;
@@ -399,16 +390,16 @@ impl ContourFinder {
         y: usize,
     ) {
         let index = y * width + x;
-        if self.background_marks[index] != 0 || mask_rows[y][x] != 0 {
+        if self.background_marks.is_set(index) || mask_rows[y][x] != 0 {
             return;
         }
-        self.background_marks[index] = 1;
+        self.background_marks.set(index);
         self.queue.push(index as u32);
     }
 
     #[inline]
     fn is_suzuki_abe_external_start(&self, row_base: usize, row: &[u8], x: usize) -> bool {
-        x == 0 || (row[x - 1] == 0 && self.background_marks[row_base + x - 1] != 0)
+        x == 0 || (row[x - 1] == 0 && self.background_marks.is_set(row_base + x - 1))
     }
 
     fn trace_moore_external_border(
@@ -437,8 +428,8 @@ impl ContourFinder {
 
         loop {
             let current_index = current.y as usize * width + current.x as usize;
-            if self.boundary_marks[current_index] == 0 {
-                self.boundary_marks[current_index] = 1;
+            if !self.boundary_marks.is_set(current_index) {
+                self.boundary_marks.set(current_index);
                 points.push(PointI {
                     x: (current.x as i32).saturating_add(self.config.roi_offset.x),
                     y: (current.y as i32).saturating_add(self.config.roi_offset.y),
@@ -473,10 +464,7 @@ impl ContourFinder {
         height: usize,
         pixels: usize,
     ) {
-        if self.boundary_marks.len() != pixels {
-            self.boundary_marks.resize(pixels, 0);
-        }
-        self.boundary_marks.fill(0);
+        self.boundary_marks.ensure_clear(pixels);
         self.queue.clear();
         for y in 0..height {
             let row = mask_rows[y];
@@ -484,8 +472,10 @@ impl ContourFinder {
             let mut x = 0usize;
             while x < width {
                 let index = y * width + x;
-                if mask_rows[y][x] == 0 || self.boundary_marks[index] != 0 {
-                    while x < width && (row[x] == 0 || self.boundary_marks[row_base + x] != 0) {
+                if mask_rows[y][x] == 0 || self.boundary_marks.is_set(index) {
+                    while x < width
+                        && (row[x] == 0 || self.boundary_marks.is_set(row_base + x))
+                    {
                         x += 1;
                     }
                     continue;
@@ -515,7 +505,7 @@ impl ContourFinder {
             );
         }
         let start = start_y * width + start_x;
-        self.boundary_marks[start] = 1;
+        self.boundary_marks.set(start);
         self.queue.push(start as u32);
 
         let mut points = self.point_buffers.pop().unwrap_or_default();
@@ -553,7 +543,7 @@ impl ContourFinder {
 
         while let Some(seed) = self.queue.pop() {
             let seed = seed as usize;
-            if self.boundary_marks[seed] != 0 {
+            if self.boundary_marks.is_set(seed) {
                 continue;
             }
             let y = seed / width;
@@ -567,7 +557,7 @@ impl ContourFinder {
             let mut left = x;
             while left > 0 {
                 let next = left - 1;
-                if row[next] == 0 || self.boundary_marks[row_base + next] != 0 {
+                if row[next] == 0 || self.boundary_marks.is_set(row_base + next) {
                     break;
                 }
                 left = next;
@@ -575,15 +565,15 @@ impl ContourFinder {
             let mut right = x;
             while right + 1 < width {
                 let next = right + 1;
-                if row[next] == 0 || self.boundary_marks[row_base + next] != 0 {
+                if row[next] == 0 || self.boundary_marks.is_set(row_base + next) {
                     break;
                 }
                 right = next;
             }
 
+            self.boundary_marks
+                .set_range(row_base + left, row_base + right + 1);
             for xx in left..=right {
-                let index = row_base + xx;
-                self.boundary_marks[index] = 1;
                 if is_boundary_in_scanline_run(mask_rows, width, height, row, left, right, xx, y) {
                     points.push(PointI {
                         x: (xx as i32).saturating_add(self.config.roi_offset.x),
@@ -616,13 +606,13 @@ impl ContourFinder {
         let mut x = left;
         while x <= right {
             let index = row_base + x;
-            if row[x] == 0 || self.boundary_marks[index] != 0 {
+            if row[x] == 0 || self.boundary_marks.is_set(index) {
                 x += 1;
                 continue;
             }
             self.queue.push(index as u32);
             x += 1;
-            while x <= right && row[x] != 0 && self.boundary_marks[row_base + x] == 0 {
+            while x <= right && row[x] != 0 && !self.boundary_marks.is_set(row_base + x) {
                 x += 1;
             }
         }
@@ -684,15 +674,15 @@ impl ContourFinder {
             return;
         }
         let index = y * width + x;
-        if self.boundary_marks[index] != 0 || mask_rows[y][x] == 0 {
+        if self.boundary_marks.is_set(index) || mask_rows[y][x] == 0 {
             return;
         }
-        self.boundary_marks[index] = 1;
+        self.boundary_marks.set(index);
         self.queue.push(index as u32);
     }
 
     fn external_component_scratch_bytes(&self) -> usize {
-        self.boundary_marks.capacity()
+        self.boundary_marks.capacity_bytes()
             + self.queue.capacity() * size_of::<u32>()
             + self.hierarchy.capacity() * size_of::<ContourHierarchyEntry>()
     }

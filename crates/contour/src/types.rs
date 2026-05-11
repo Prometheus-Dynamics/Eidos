@@ -38,8 +38,8 @@ pub struct ContourFinder {
     pub(crate) config: ContourFinderConfig,
     pub(crate) labels: LabelPlane,
     pub(crate) queue: Vec<u32>,
-    pub(crate) boundary_marks: Vec<u8>,
-    pub(crate) background_marks: Vec<u8>,
+    pub(crate) boundary_marks: MarkPlane,
+    pub(crate) background_marks: MarkPlane,
     pub(crate) marked_boundary_indices: Vec<u32>,
     pub(crate) label_to_contour: Vec<Option<usize>>,
     pub(crate) point_buffers: Vec<Vec<PointI>>,
@@ -52,6 +52,11 @@ pub(crate) enum LabelPlane {
     U8(Vec<u8>),
     U16(Vec<u16>),
     U32(Vec<u32>),
+}
+
+#[derive(Default)]
+pub(crate) struct MarkPlane {
+    words: Vec<u64>,
 }
 
 impl Default for LabelPlane {
@@ -180,6 +185,56 @@ impl LabelPlane {
             Self::U16(labels) => labels.capacity() * std::mem::size_of::<u16>(),
             Self::U32(labels) => labels.capacity() * std::mem::size_of::<u32>(),
         }
+    }
+}
+
+impl MarkPlane {
+    #[inline(always)]
+    pub(crate) fn ensure_clear(&mut self, bits: usize) {
+        let words = bits.saturating_add(63) / 64;
+        self.words.resize(words, 0);
+        self.words.fill(0);
+    }
+
+    #[inline(always)]
+    pub(crate) fn is_set(&self, index: usize) -> bool {
+        let word = index / 64;
+        let bit = index % 64;
+        (self.words[word] & (1u64 << bit)) != 0
+    }
+
+    #[inline(always)]
+    pub(crate) fn set(&mut self, index: usize) {
+        let word = index / 64;
+        let bit = index % 64;
+        self.words[word] |= 1u64 << bit;
+    }
+
+    #[inline]
+    pub(crate) fn set_range(&mut self, start: usize, end: usize) {
+        if start >= end {
+            return;
+        }
+        let first_word = start / 64;
+        let last_word = (end - 1) / 64;
+        let first_bit = start % 64;
+        let last_bit = (end - 1) % 64;
+        if first_word == last_word {
+            let low_mask = u64::MAX << first_bit;
+            let high_mask = u64::MAX >> (63 - last_bit);
+            self.words[first_word] |= low_mask & high_mask;
+            return;
+        }
+        self.words[first_word] |= u64::MAX << first_bit;
+        for word in &mut self.words[first_word + 1..last_word] {
+            *word = u64::MAX;
+        }
+        self.words[last_word] |= u64::MAX >> (63 - last_bit);
+    }
+
+    #[inline(always)]
+    pub(crate) fn capacity_bytes(&self) -> usize {
+        self.words.capacity() * std::mem::size_of::<u64>()
     }
 }
 
