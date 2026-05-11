@@ -572,11 +572,14 @@ fn bilateral_rows_3x3_clamp_cached_luma(
         let corner_weights = &fixed_weights[0..256];
         let side_weights = &fixed_weights[256..512];
         let center_weight = fixed_weights[2 * 256];
-        for x in 1..width.saturating_sub(1) {
-            dst_data[x] = if config.spatial_support == BilateralSpatialSupport::Disc {
-                bilateral_3x3_fixed_disc_interior(a, b, c, x, side_weights, center_weight)
-            } else {
-                bilateral_3x3_fixed_interior(
+        if config.spatial_support == BilateralSpatialSupport::Disc {
+            for x in 1..width.saturating_sub(1) {
+                dst_data[x] =
+                    bilateral_3x3_fixed_disc_interior(a, b, c, x, side_weights, center_weight);
+            }
+        } else {
+            for x in 1..width.saturating_sub(1) {
+                dst_data[x] = bilateral_3x3_fixed_interior(
                     a,
                     b,
                     c,
@@ -584,8 +587,8 @@ fn bilateral_rows_3x3_clamp_cached_luma(
                     corner_weights,
                     side_weights,
                     center_weight,
-                )
-            };
+                );
+            }
         }
         if width > 1 {
             let x = width - 1;
@@ -641,11 +644,14 @@ fn bilateral_rows_3x3_clamp_native(
         let corner_weights = &fixed_weights[0..256];
         let side_weights = &fixed_weights[256..512];
         let center_weight = fixed_weights[2 * 256];
-        for x in 1..width.saturating_sub(1) {
-            dst_data[x] = if config.spatial_support == BilateralSpatialSupport::Disc {
-                bilateral_3x3_fixed_disc_interior(a, b, c, x, side_weights, center_weight)
-            } else {
-                bilateral_3x3_fixed_interior(
+        if config.spatial_support == BilateralSpatialSupport::Disc {
+            for x in 1..width.saturating_sub(1) {
+                dst_data[x] =
+                    bilateral_3x3_fixed_disc_interior(a, b, c, x, side_weights, center_weight);
+            }
+        } else {
+            for x in 1..width.saturating_sub(1) {
+                dst_data[x] = bilateral_3x3_fixed_interior(
                     a,
                     b,
                     c,
@@ -653,8 +659,8 @@ fn bilateral_rows_3x3_clamp_native(
                     corner_weights,
                     side_weights,
                     center_weight,
-                )
-            };
+                );
+            }
         }
         if width > 1 {
             let x = width - 1;
