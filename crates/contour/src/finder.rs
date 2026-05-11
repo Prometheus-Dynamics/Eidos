@@ -129,52 +129,63 @@ impl ContourFinder {
             self.metrics.finish(timer);
             return Ok(&self.contours);
         }
-        let foreground_runs = count_foreground_runs(&mask_rows, width);
-        if foreground_runs < BACKGROUND_VISITED_LABEL_U16 as usize {
-            self.labels.use_compact(pixels);
-        } else {
-            self.labels.use_wide(pixels);
-        }
-        if !self.config.external_only {
-            if self.boundary_marks.len() != pixels {
-                self.boundary_marks.resize(pixels, false);
+        let mut use_wide_labels = false;
+        'trace_components: loop {
+            if use_wide_labels {
+                self.labels.use_wide(pixels);
+            } else {
+                self.labels.use_compact(pixels);
             }
-            self.boundary_marks.fill(false);
-        }
-        self.label_to_contour.clear();
-        self.label_to_contour.push(None);
-
-        let mut next_label = 1u32;
-        for y in 0..height {
-            let row = mask_rows[y];
-            let row_base = y * width;
-            let mut x = 0usize;
-            while x < width {
-                let index = y * width + x;
-                if mask_rows[y][x] == 0 || self.labels.get(index) != 0 {
-                    while x < width && (row[x] == 0 || self.labels.get(row_base + x) != 0) {
-                        x += 1;
-                    }
-                    continue;
+            if !self.config.external_only {
+                if self.boundary_marks.len() != pixels {
+                    self.boundary_marks.resize(pixels, false);
                 }
-                let contour =
-                    self.trace_component_boundary(&mask_rows, width, height, x, y, next_label)?;
-                if !contour.points.is_empty() {
-                    let contour_index = self.contours.items.len();
-                    self.contours.items.push(contour);
-                    self.hierarchy.push(ContourHierarchyEntry::default());
-                    if self.label_to_contour.len() <= next_label as usize {
-                        self.label_to_contour.resize(next_label as usize + 1, None);
-                    }
-                    self.label_to_contour[next_label as usize] = Some(contour_index);
-                }
-                next_label = next_label.saturating_add(1);
-                x += 1;
+                self.boundary_marks.fill(false);
             }
-        }
+            self.label_to_contour.clear();
+            self.label_to_contour.push(None);
+            for contour in self.contours.items.drain(..) {
+                self.point_buffers.push(contour.points);
+            }
+            self.hierarchy.clear();
 
-        if !self.config.external_only {
-            self.trace_hole_contours(&mask_rows, width, height)?;
+            let mut next_label = 1u32;
+            for y in 0..height {
+                let row = mask_rows[y];
+                let row_base = y * width;
+                let mut x = 0usize;
+                while x < width {
+                    let index = y * width + x;
+                    if mask_rows[y][x] == 0 || self.labels.get(index) != 0 {
+                        while x < width && (row[x] == 0 || self.labels.get(row_base + x) != 0) {
+                            x += 1;
+                        }
+                        continue;
+                    }
+                    if !use_wide_labels && next_label == BACKGROUND_VISITED_LABEL_U16 {
+                        use_wide_labels = true;
+                        continue 'trace_components;
+                    }
+                    let contour =
+                        self.trace_component_boundary(&mask_rows, width, height, x, y, next_label)?;
+                    if !contour.points.is_empty() {
+                        let contour_index = self.contours.items.len();
+                        self.contours.items.push(contour);
+                        self.hierarchy.push(ContourHierarchyEntry::default());
+                        if self.label_to_contour.len() <= next_label as usize {
+                            self.label_to_contour.resize(next_label as usize + 1, None);
+                        }
+                        self.label_to_contour[next_label as usize] = Some(contour_index);
+                    }
+                    next_label = next_label.saturating_add(1);
+                    x += 1;
+                }
+            }
+
+            if !self.config.external_only {
+                self.trace_hole_contours(&mask_rows, width, height)?;
+            }
+            break;
         }
 
         let boundary_mark_bytes = if self.config.external_only {
@@ -1187,22 +1198,6 @@ fn is_boundary_in_scanline_run(
         return true;
     }
     mask_rows[y - 1][x] == 0 || mask_rows[y + 1][x] == 0
-}
-
-fn count_foreground_runs(mask_rows: &[&[u8]], width: usize) -> usize {
-    let mut runs = 0usize;
-    for row in mask_rows {
-        let mut in_run = false;
-        for value in row.iter().take(width) {
-            if *value == 0 {
-                in_run = false;
-            } else if !in_run {
-                runs = runs.saturating_add(1);
-                in_run = true;
-            }
-        }
-    }
-    runs
 }
 
 #[inline]
