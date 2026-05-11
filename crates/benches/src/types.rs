@@ -48,6 +48,17 @@ pub enum BenchReusePolicy {
     ReuseOperation,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum BenchInputFixture {
+    Gradient,
+    Random,
+    Sparse,
+    Dense,
+    EqualRows,
+    Flat,
+    CameraFrame,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BenchPrimitiveFamily {
     Frame,
@@ -77,6 +88,7 @@ pub struct BenchScenario {
     pub roi_size: Option<BenchFrameSize>,
     pub stride_policy: &'static str,
     pub reuse_policy: BenchReusePolicy,
+    pub input_fixture: BenchInputFixture,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -149,11 +161,20 @@ impl BenchScenario {
             roi_size: None,
             stride_policy,
             reuse_policy,
+            input_fixture: BenchInputFixture::Gradient,
         }
     }
 
     pub fn with_output_format(mut self, output_format: &'static str) -> Self {
         self.output_format = output_format;
+        self
+    }
+
+    pub fn with_input_fixture(mut self, fixture: BenchInputFixture) -> Self {
+        self.input_fixture = fixture;
+        if fixture != BenchInputFixture::Gradient {
+            self.name = format!("{}/fixture:{}", self.name, fixture.label());
+        }
         self
     }
 
@@ -166,6 +187,43 @@ impl BenchScenario {
         match self.roi_size {
             Some(size) => format!("{}x{}", size.width, size.height),
             None => "full-frame".to_string(),
+        }
+    }
+}
+
+impl BenchInputFixture {
+    pub const BENCH_SUITE: &'static [Self] = &[
+        Self::Gradient,
+        Self::Random,
+        Self::Sparse,
+        Self::Dense,
+        Self::EqualRows,
+        Self::Flat,
+        Self::CameraFrame,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Gradient => "gradient",
+            Self::Random => "random",
+            Self::Sparse => "sparse",
+            Self::Dense => "dense",
+            Self::EqualRows => "equal_rows",
+            Self::Flat => "flat",
+            Self::CameraFrame => "camera_frame",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "gradient" | "grad" => Some(Self::Gradient),
+            "random" | "noise" | "deterministic_noise" => Some(Self::Random),
+            "sparse" => Some(Self::Sparse),
+            "dense" => Some(Self::Dense),
+            "equal" | "equal_rows" | "same_rows" => Some(Self::EqualRows),
+            "flat" | "solid" => Some(Self::Flat),
+            "camera" | "camera_frame" | "real" | "real_frame" => Some(Self::CameraFrame),
+            _ => None,
         }
     }
 }
@@ -226,11 +284,12 @@ impl BenchReport {
 
     pub fn to_stable_text(&self) -> String {
         format!(
-            "format=eidos-bench-report-v1\nharness={:?}\nscenario={}\ncrate={}\noperation={}\ninput_format={}\noutput_format={}\ndimensions={}x{}\nroi={}\ncpu_model={}\ncompiler_profile={}\niterations={}\nsetup_elapsed_ns={}\noperation_elapsed_ns={}\nelapsed_ns={}\nns_per_iter={}\nscratch_high_water_bytes={}\nmetrics_enabled={}\nmetrics_selected_path={}\nmetrics_input_format={}\nmetrics_output_format={}\nmetrics_roi={}\nnotes=descriptive baseline measurement only\n",
+            "format=eidos-bench-report-v1\nharness={:?}\nscenario={}\ncrate={}\noperation={}\ninput_fixture={}\ninput_format={}\noutput_format={}\ndimensions={}x{}\nroi={}\ncpu_model={}\ncompiler_profile={}\niterations={}\nsetup_elapsed_ns={}\noperation_elapsed_ns={}\nelapsed_ns={}\nns_per_iter={}\nscratch_high_water_bytes={}\nmetrics_enabled={}\nmetrics_selected_path={}\nmetrics_input_format={}\nmetrics_output_format={}\nmetrics_roi={}\nnotes=descriptive baseline measurement only\n",
             self.harness,
             self.scenario.name,
             self.scenario.crate_name,
             self.scenario.operation,
+            self.scenario.input_fixture.label(),
             self.scenario.format,
             self.scenario.output_format,
             self.scenario.size.width,

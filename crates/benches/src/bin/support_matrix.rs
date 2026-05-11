@@ -1,8 +1,8 @@
 use eidos_benches::{
-    BenchFrameSize, operation_support_summary, operation_support_summary_markdown,
-    run_support_rows_benchmarks, run_support_rows_benchmarks_with_progress,
-    support_benchmarks_markdown, support_matrix_markdown, support_matrix_rows,
-    support_metrics_coverage_markdown, support_metrics_crate_markdowns,
+    BenchFrameSize, BenchInputFixture, operation_support_summary,
+    operation_support_summary_markdown, run_support_rows_benchmarks,
+    run_support_rows_benchmarks_with_fixture, support_benchmarks_markdown, support_matrix_markdown,
+    support_matrix_rows, support_metrics_coverage_markdown, support_metrics_crate_markdowns,
     support_metrics_index_markdown,
 };
 use std::collections::BTreeSet;
@@ -56,11 +56,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .map(|value| parse_sizes(&value))
             .transpose()?
             .unwrap_or_else(default_metric_sizes);
+        let fixtures = arg_value(&args, "--fixtures")
+            .or_else(|| arg_value(&args, "--fixture"))
+            .map(|value| parse_fixtures(&value))
+            .transpose()?
+            .unwrap_or_else(default_metric_fixtures);
         let mut reports = Vec::new();
         for size in sizes {
-            reports.extend(run_support_rows_benchmarks_with_progress(
-                &rows, size, iterations, progress,
-            )?);
+            for fixture in fixtures.iter().copied() {
+                reports.extend(run_support_rows_benchmarks_with_fixture(
+                    &rows, size, iterations, progress, fixture,
+                )?);
+            }
         }
         write_metrics_dir(&path, &reports)?;
     }
@@ -108,6 +115,25 @@ fn arg_value(args: &[String], name: &str) -> Option<String> {
 
 fn default_metric_sizes() -> Vec<BenchFrameSize> {
     vec![BenchFrameSize::VGA, BenchFrameSize::HD, BenchFrameSize::FHD]
+}
+
+fn default_metric_fixtures() -> Vec<BenchInputFixture> {
+    BenchInputFixture::BENCH_SUITE.to_vec()
+}
+
+fn parse_fixtures(value: &str) -> Result<Vec<BenchInputFixture>, Box<dyn std::error::Error>> {
+    let mut fixtures = Vec::new();
+    for part in value.split(',').filter(|part| !part.trim().is_empty()) {
+        let fixture =
+            BenchInputFixture::parse(part).ok_or_else(|| format!("invalid fixture `{part}`"))?;
+        if !fixtures.contains(&fixture) {
+            fixtures.push(fixture);
+        }
+    }
+    if fixtures.is_empty() {
+        return Err("at least one --fixtures entry is required".into());
+    }
+    Ok(fixtures)
 }
 
 fn parse_sizes(value: &str) -> Result<Vec<BenchFrameSize>, Box<dyn std::error::Error>> {
