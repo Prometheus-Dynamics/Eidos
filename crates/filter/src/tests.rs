@@ -198,6 +198,50 @@ fn local_filter_oracle_value(window: &mut [u8], mode: LocalFilterMode) -> u8 {
     }
 }
 
+fn non_max_suppression_oracle(
+    magnitude: &[u8],
+    orientation: &[u8],
+    width: usize,
+    height: usize,
+    threshold: u8,
+) -> Vec<u8> {
+    let mut out = vec![0; width * height];
+    for y in 0..height {
+        for x in 0..width {
+            let index = y * width + x;
+            let value = magnitude[index];
+            if value < threshold {
+                continue;
+            }
+            let ((x0, y0), (x1, y1)) =
+                nms_neighbors_oracle(orientation[index], x, y, width, height);
+            let n0 = magnitude[y0 * width + x0];
+            let n1 = magnitude[y1 * width + x1];
+            out[index] = if value >= n0 && value >= n1 { value } else { 0 };
+        }
+    }
+    out
+}
+
+fn nms_neighbors_oracle(
+    orientation: u8,
+    x: usize,
+    y: usize,
+    width: usize,
+    height: usize,
+) -> ((usize, usize), (usize, usize)) {
+    let left = x.saturating_sub(1);
+    let right = (x + 1).min(width - 1);
+    let up = y.saturating_sub(1);
+    let down = (y + 1).min(height - 1);
+    match ((u16::from(orientation) + 16) / 32) % 4 {
+        0 => ((left, y), (right, y)),
+        1 => ((right, up), (left, down)),
+        2 => ((x, up), (x, down)),
+        _ => ((left, up), (right, down)),
+    }
+}
+
 fn edge_kernel_oracle(src: &[u8], width: usize, height: usize, kernel: EdgeKernel) -> Vec<u8> {
     let mut out = vec![0; width * height];
     for y in 0..height {
@@ -1349,6 +1393,50 @@ fn dog_log_and_non_max_suppression_write_edge_primitives() {
             .unwrap()
             .data(),
         &[0, 0, 50, 0, 0]
+    );
+}
+
+#[test]
+fn non_max_suppression_matches_orientation_sector_oracle() {
+    let magnitude_values = [
+        0, 10, 20, 10, 0, 5, 80, 40, 70, 5, 5, 30, 90, 30, 5, 0, 60, 40, 50, 0,
+    ];
+    let orientation_values = [
+        0, 0, 0, 0, 0, 64, 64, 64, 64, 64, 32, 32, 32, 32, 32, 96, 96, 96, 96, 96,
+    ];
+    let mut magnitude = edge_dst(5, 4, 2);
+    let mut orientation = luma_dst(5, 4, 2);
+    {
+        let mut rows = magnitude
+            .as_frame_mut()
+            .visible_rows_mut(0)
+            .expect("mag rows");
+        rows.for_each_row_mut(|y, mut row| {
+            row.data()[0..5].copy_from_slice(&magnitude_values[y * 5..y * 5 + 5]);
+        });
+    }
+    {
+        let mut rows = orientation
+            .as_frame_mut()
+            .visible_rows_mut(0)
+            .expect("orientation rows");
+        rows.for_each_row_mut(|y, mut row| {
+            row.data()[0..5].copy_from_slice(&orientation_values[y * 5..y * 5 + 5]);
+        });
+    }
+    let mut dst = edge_dst(5, 4, 3);
+
+    NonMaxSuppression::new(NonMaxSuppressionConfig { threshold: 20 })
+        .apply(EdgeToEdgeArgs {
+            magnitude: &magnitude,
+            orientation: &orientation,
+            dst: &mut dst,
+        })
+        .expect("nms");
+
+    assert_eq!(
+        visible_luma_bytes(dst.as_frame(), 5, 4),
+        non_max_suppression_oracle(&magnitude_values, &orientation_values, 5, 4, 20)
     );
 }
 
