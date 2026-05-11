@@ -274,6 +274,61 @@ impl Scratch {
         (sums, squared_sums)
     }
 
+    pub fn local_threshold_radius3_buffers_with_luma_ring(
+        &mut self,
+        columns: usize,
+        ring_rows: usize,
+    ) -> (&mut [u16], &mut [u32], &mut [u8], &mut [usize]) {
+        let before = self.capacity_bytes();
+
+        let sums = self
+            .named_u16
+            .entry("local-threshold-radius3-column-sums".to_owned())
+            .or_default();
+        let old_sums_capacity = sums.capacity();
+        sums.resize(columns, 0);
+        let new_sums_capacity = sums.capacity();
+
+        let squared_sums = self
+            .named_u32
+            .entry("local-threshold-radius3-column-squared-sums".to_owned())
+            .or_default();
+        let old_squared_sums_capacity = squared_sums.capacity();
+        squared_sums.resize(columns, 0);
+        let new_squared_sums_capacity = squared_sums.capacity();
+
+        let luma_ring = self
+            .named
+            .entry("local-threshold-radius3-luma-ring".to_owned())
+            .or_default();
+        let old_luma_capacity = luma_ring.capacity();
+        luma_ring.resize(columns.saturating_mul(ring_rows), 0);
+        let new_luma_capacity = luma_ring.capacity();
+
+        let luma_tags = self
+            .named_usize
+            .entry("local-threshold-radius3-luma-tags".to_owned())
+            .or_default();
+        let old_tags_capacity = luma_tags.capacity();
+        luma_tags.resize(ring_rows, usize::MAX);
+        let new_tags_capacity = luma_tags.capacity();
+
+        let old_bytes = old_sums_capacity * std::mem::size_of::<u16>()
+            + old_squared_sums_capacity * std::mem::size_of::<u32>()
+            + old_luma_capacity
+            + old_tags_capacity * std::mem::size_of::<usize>();
+        let new_bytes = new_sums_capacity * std::mem::size_of::<u16>()
+            + new_squared_sums_capacity * std::mem::size_of::<u32>()
+            + new_luma_capacity
+            + new_tags_capacity * std::mem::size_of::<usize>();
+        if new_bytes > old_bytes {
+            self.growth_events = self.growth_events.saturating_add(1);
+        }
+        self.peak_capacity_bytes = self.peak_capacity_bytes.max(before - old_bytes + new_bytes);
+
+        (sums, squared_sums, luma_ring, luma_tags)
+    }
+
     pub fn named_usizes(&mut self, name: impl Into<String>, len: usize) -> &mut [usize] {
         let base_capacity = self.capacity_bytes();
         let region = self.named_usize.entry(name.into()).or_default();

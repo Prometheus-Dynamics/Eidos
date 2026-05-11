@@ -316,20 +316,32 @@ fn local_stats_threshold_radius3_packed_rows(
     channels: PackedChannels,
 ) -> EidosResult<()> {
     const RADIUS: usize = 3;
+    const RING_ROWS: usize = 7;
     let height = src.len();
     let width = src.width();
-    let (column_sums, column_squared_sums) = scratch.local_threshold_radius3_buffers(width);
+    let (column_sums, column_squared_sums, luma_row_ring, luma_row_tags) =
+        scratch.local_threshold_radius3_buffers_with_luma_ring(width, RING_ROWS);
     column_sums.fill(0);
     column_squared_sums.fill(0);
+    luma_row_tags.fill(usize::MAX);
+    let bpp = channels.bytes_per_pixel();
+    let offsets = packed_rgb_offsets(channels);
     let mut summed_y_min = 0usize;
     let mut summed_y_max = 0usize;
     if height > 0 {
         summed_y_max = RADIUS.min(height.saturating_sub(1));
         for yy in summed_y_min..=summed_y_max {
-            let row = src.row(yy)?;
-            add_packed_local_stats_radius3_row(
-                row.data(),
-                channels,
+            let row = ensure_adaptive_mean_packed_luma_row(
+                src,
+                width,
+                yy,
+                bpp,
+                offsets,
+                luma_row_ring,
+                luma_row_tags,
+            )?;
+            add_strided_local_stats_radius3_row::<1>(
+                row,
                 width,
                 column_sums,
                 column_squared_sums,
@@ -344,15 +356,22 @@ fn local_stats_threshold_radius3_packed_rows(
         let y_min = y.saturating_sub(RADIUS);
         let y_max = y.saturating_add(RADIUS).min(height.saturating_sub(1));
         while summed_y_min < y_min {
-            let Ok(row) = src.row(summed_y_min) else {
+            let Ok(row) = ensure_adaptive_mean_packed_luma_row(
+                src,
+                width,
+                summed_y_min,
+                bpp,
+                offsets,
+                luma_row_ring,
+                luma_row_tags,
+            ) else {
                 result = Err(EidosError::InvalidFrameDescriptor {
                     reason: "local threshold source row is outside frame data",
                 });
                 return;
             };
-            subtract_packed_local_stats_radius3_row(
-                row.data(),
-                channels,
+            subtract_strided_local_stats_radius3_row::<1>(
+                row,
                 width,
                 column_sums,
                 column_squared_sums,
@@ -361,15 +380,22 @@ fn local_stats_threshold_radius3_packed_rows(
         }
         while summed_y_max < y_max {
             summed_y_max += 1;
-            let Ok(row) = src.row(summed_y_max) else {
+            let Ok(row) = ensure_adaptive_mean_packed_luma_row(
+                src,
+                width,
+                summed_y_max,
+                bpp,
+                offsets,
+                luma_row_ring,
+                luma_row_tags,
+            ) else {
                 result = Err(EidosError::InvalidFrameDescriptor {
                     reason: "local threshold source row is outside frame data",
                 });
                 return;
             };
-            add_packed_local_stats_radius3_row(
-                row.data(),
-                channels,
+            add_strided_local_stats_radius3_row::<1>(
+                row,
                 width,
                 column_sums,
                 column_squared_sums,
@@ -378,16 +404,23 @@ fn local_stats_threshold_radius3_packed_rows(
         if width == 0 {
             return;
         }
-        let Ok(src_row) = src.row(y) else {
+        let Ok(src_row) = ensure_adaptive_mean_packed_luma_row(
+            src,
+            width,
+            y,
+            bpp,
+            offsets,
+            luma_row_ring,
+            luma_row_tags,
+        ) else {
             result = Err(EidosError::InvalidFrameDescriptor {
                 reason: "local threshold source row is outside frame data",
             });
             return;
         };
         let vertical_count = y_max.saturating_sub(y_min).saturating_add(1) as u32;
-        local_stats_threshold_radius3_packed_row(
-            src_row.data(),
-            channels,
+        local_stats_threshold_radius3_strided_row::<1>(
+            src_row,
             column_sums,
             column_squared_sums,
             dst_row.data(),
@@ -795,216 +828,6 @@ fn subtract_strided_local_stats_radius3_row<const STRIDE: usize>(
 }
 
 #[inline]
-fn add_packed_local_stats_radius3_row(
-    data: &[u8],
-    channels: PackedChannels,
-    width: usize,
-    column_sums: &mut [u16],
-    column_squared_sums: &mut [u32],
-) {
-    match channels {
-        PackedChannels::Rgb => {
-            add_packed_local_stats_radius3_row_offsets::<3, 0, 1, 2>(
-                data,
-                width,
-                column_sums,
-                column_squared_sums,
-            );
-        }
-        PackedChannels::Bgr => {
-            add_packed_local_stats_radius3_row_offsets::<3, 2, 1, 0>(
-                data,
-                width,
-                column_sums,
-                column_squared_sums,
-            );
-        }
-        PackedChannels::Rgba => {
-            add_packed_local_stats_radius3_row_offsets::<4, 0, 1, 2>(
-                data,
-                width,
-                column_sums,
-                column_squared_sums,
-            );
-        }
-        PackedChannels::Bgra => {
-            add_packed_local_stats_radius3_row_offsets::<4, 2, 1, 0>(
-                data,
-                width,
-                column_sums,
-                column_squared_sums,
-            );
-        }
-    }
-}
-
-#[inline]
-fn subtract_packed_local_stats_radius3_row(
-    data: &[u8],
-    channels: PackedChannels,
-    width: usize,
-    column_sums: &mut [u16],
-    column_squared_sums: &mut [u32],
-) {
-    match channels {
-        PackedChannels::Rgb => {
-            subtract_packed_local_stats_radius3_row_offsets::<3, 0, 1, 2>(
-                data,
-                width,
-                column_sums,
-                column_squared_sums,
-            );
-        }
-        PackedChannels::Bgr => {
-            subtract_packed_local_stats_radius3_row_offsets::<3, 2, 1, 0>(
-                data,
-                width,
-                column_sums,
-                column_squared_sums,
-            );
-        }
-        PackedChannels::Rgba => {
-            subtract_packed_local_stats_radius3_row_offsets::<4, 0, 1, 2>(
-                data,
-                width,
-                column_sums,
-                column_squared_sums,
-            );
-        }
-        PackedChannels::Bgra => {
-            subtract_packed_local_stats_radius3_row_offsets::<4, 2, 1, 0>(
-                data,
-                width,
-                column_sums,
-                column_squared_sums,
-            );
-        }
-    }
-}
-
-#[inline]
-fn add_packed_local_stats_radius3_row_offsets<
-    const BPP: usize,
-    const R: usize,
-    const G: usize,
-    const B: usize,
->(
-    data: &[u8],
-    width: usize,
-    column_sums: &mut [u16],
-    column_squared_sums: &mut [u32],
-) {
-    for x in 0..width {
-        let value = u16::from(packed_luma_at::<BPP, R, G, B>(data, x));
-        column_sums[x] += value;
-        column_squared_sums[x] += u32::from(value) * u32::from(value);
-    }
-}
-
-#[inline]
-fn subtract_packed_local_stats_radius3_row_offsets<
-    const BPP: usize,
-    const R: usize,
-    const G: usize,
-    const B: usize,
->(
-    data: &[u8],
-    width: usize,
-    column_sums: &mut [u16],
-    column_squared_sums: &mut [u32],
-) {
-    for x in 0..width {
-        let value = u16::from(packed_luma_at::<BPP, R, G, B>(data, x));
-        column_sums[x] -= value;
-        column_squared_sums[x] -= u32::from(value) * u32::from(value);
-    }
-}
-
-#[inline]
-fn local_stats_threshold_radius3_packed_row(
-    src_data: &[u8],
-    channels: PackedChannels,
-    column_sums: &[u16],
-    column_squared_sums: &[u32],
-    dst_data: &mut [u8],
-    width: usize,
-    vertical_count: u32,
-    k_milli: i16,
-    mode: LocalThresholdMode,
-) {
-    match channels {
-        PackedChannels::Rgb => local_stats_threshold_radius3_packed_row_offsets::<3, 0, 1, 2>(
-            src_data,
-            column_sums,
-            column_squared_sums,
-            dst_data,
-            width,
-            vertical_count,
-            k_milli,
-            mode,
-        ),
-        PackedChannels::Bgr => local_stats_threshold_radius3_packed_row_offsets::<3, 2, 1, 0>(
-            src_data,
-            column_sums,
-            column_squared_sums,
-            dst_data,
-            width,
-            vertical_count,
-            k_milli,
-            mode,
-        ),
-        PackedChannels::Rgba => local_stats_threshold_radius3_packed_row_offsets::<4, 0, 1, 2>(
-            src_data,
-            column_sums,
-            column_squared_sums,
-            dst_data,
-            width,
-            vertical_count,
-            k_milli,
-            mode,
-        ),
-        PackedChannels::Bgra => local_stats_threshold_radius3_packed_row_offsets::<4, 2, 1, 0>(
-            src_data,
-            column_sums,
-            column_squared_sums,
-            dst_data,
-            width,
-            vertical_count,
-            k_milli,
-            mode,
-        ),
-    }
-}
-
-#[inline]
-fn local_stats_threshold_radius3_packed_row_offsets<
-    const BPP: usize,
-    const R: usize,
-    const G: usize,
-    const B: usize,
->(
-    src_data: &[u8],
-    column_sums: &[u16],
-    column_squared_sums: &[u32],
-    dst_data: &mut [u8],
-    width: usize,
-    vertical_count: u32,
-    k_milli: i16,
-    mode: LocalThresholdMode,
-) {
-    local_stats_threshold_radius3_row(
-        |x| packed_luma_at::<BPP, R, G, B>(src_data, x),
-        column_sums,
-        column_squared_sums,
-        dst_data,
-        width,
-        vertical_count,
-        k_milli,
-        mode,
-    );
-}
-
-#[inline]
 fn local_stats_threshold_radius3_strided_row<const STRIDE: usize>(
     src_data: &[u8],
     column_sums: &[u16],
@@ -1015,28 +838,38 @@ fn local_stats_threshold_radius3_strided_row<const STRIDE: usize>(
     k_milli: i16,
     mode: LocalThresholdMode,
 ) {
-    local_stats_threshold_radius3_row(
-        |x| src_data[x * STRIDE],
-        column_sums,
-        column_squared_sums,
-        dst_data,
-        width,
-        vertical_count,
-        k_milli,
-        mode,
-    );
+    let k = k_milli as f32 * 0.001;
+    match mode {
+        LocalThresholdMode::Sauvola => local_stats_threshold_radius3_row::<true>(
+            |x| src_data[x * STRIDE],
+            column_sums,
+            column_squared_sums,
+            dst_data,
+            width,
+            vertical_count,
+            k,
+        ),
+        LocalThresholdMode::Niblack => local_stats_threshold_radius3_row::<false>(
+            |x| src_data[x * STRIDE],
+            column_sums,
+            column_squared_sums,
+            dst_data,
+            width,
+            vertical_count,
+            k,
+        ),
+    }
 }
 
 #[inline]
-fn local_stats_threshold_radius3_row(
+fn local_stats_threshold_radius3_row<const SAUVOLA: bool>(
     mut value_at: impl FnMut(usize) -> u8,
     column_sums: &[u16],
     column_squared_sums: &[u32],
     dst_data: &mut [u8],
     width: usize,
     vertical_count: u32,
-    k_milli: i16,
-    mode: LocalThresholdMode,
+    k: f32,
 ) {
     const RADIUS: usize = 3;
     const FULL_WIDTH: u32 = 7;
@@ -1048,13 +881,12 @@ fn local_stats_threshold_radius3_row(
     for x in 0..left_end {
         let (window_sum, window_squared_sum, horizontal_count) =
             radius3_local_stats_edge_window(column_sums, column_squared_sums, width, x);
-        dst_data[x] = local_stats_threshold_value(
+        dst_data[x] = local_stats_threshold_value_const::<SAUVOLA>(
             value_at(x),
             window_sum,
             u64::from(window_squared_sum),
-            horizontal_count.saturating_mul(vertical_count).max(1),
-            k_milli,
-            mode,
+            horizontal_count.saturating_mul(vertical_count).max(1) as f32,
+            k,
         );
     }
 
@@ -1068,16 +900,15 @@ fn local_stats_threshold_radius3_row(
             .iter()
             .copied()
             .sum::<u32>();
-        let count = FULL_WIDTH.saturating_mul(vertical_count).max(1);
+        let count = FULL_WIDTH.saturating_mul(vertical_count).max(1) as f32;
         let interior_end = width - RADIUS;
         for x in RADIUS..interior_end {
-            dst_data[x] = local_stats_threshold_value(
+            dst_data[x] = local_stats_threshold_value_const::<SAUVOLA>(
                 value_at(x),
                 window_sum,
                 u64::from(window_squared_sum),
                 count,
-                k_milli,
-                mode,
+                k,
             );
             if x + 1 < interior_end {
                 window_sum = window_sum
@@ -1098,13 +929,12 @@ fn local_stats_threshold_radius3_row(
     for x in right_start..width {
         let (window_sum, window_squared_sum, horizontal_count) =
             radius3_local_stats_edge_window(column_sums, column_squared_sums, width, x);
-        dst_data[x] = local_stats_threshold_value(
+        dst_data[x] = local_stats_threshold_value_const::<SAUVOLA>(
             value_at(x),
             window_sum,
             u64::from(window_squared_sum),
-            horizontal_count.saturating_mul(vertical_count).max(1),
-            k_milli,
-            mode,
+            horizontal_count.saturating_mul(vertical_count).max(1) as f32,
+            k,
         );
     }
 }
@@ -1132,15 +962,6 @@ fn radius3_local_stats_edge_window(
 }
 
 #[inline]
-fn packed_luma_at<const BPP: usize, const R: usize, const G: usize, const B: usize>(
-    data: &[u8],
-    x: usize,
-) -> u8 {
-    let start = x * BPP;
-    packed_luma_rgb(data[start + R], data[start + G], data[start + B])
-}
-
-#[inline]
 fn local_stats_threshold_value(
     value: u8,
     window_sum: u32,
@@ -1149,14 +970,41 @@ fn local_stats_threshold_value(
     k_milli: i16,
     mode: LocalThresholdMode,
 ) -> u8 {
+    let k = k_milli as f32 * 0.001;
     let count = count.max(1) as f32;
+    match mode {
+        LocalThresholdMode::Sauvola => local_stats_threshold_value_const::<true>(
+            value,
+            window_sum,
+            window_squared_sum,
+            count,
+            k,
+        ),
+        LocalThresholdMode::Niblack => local_stats_threshold_value_const::<false>(
+            value,
+            window_sum,
+            window_squared_sum,
+            count,
+            k,
+        ),
+    }
+}
+
+#[inline]
+fn local_stats_threshold_value_const<const SAUVOLA: bool>(
+    value: u8,
+    window_sum: u32,
+    window_squared_sum: u64,
+    count: f32,
+    k: f32,
+) -> u8 {
     let mean = window_sum as f32 / count;
     let variance = (window_squared_sum as f32 / count - mean * mean).max(0.0);
     let stddev = variance.sqrt();
-    let k = k_milli as f32 / 1000.0;
-    let threshold = match mode {
-        LocalThresholdMode::Sauvola => mean * (1.0 + k * (stddev / 128.0 - 1.0)),
-        LocalThresholdMode::Niblack => mean + k * stddev,
+    let threshold = if SAUVOLA {
+        mean * (1.0 + k * (stddev / 128.0 - 1.0))
+    } else {
+        mean + k * stddev
     };
     if value as f32 >= threshold {
         255

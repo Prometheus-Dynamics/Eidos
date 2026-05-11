@@ -140,6 +140,32 @@ fn local_threshold_buffers_share_reusable_regions() {
 }
 
 #[test]
+fn local_threshold_radius3_luma_ring_tracks_columns_and_rows() {
+    let mut scratch = Scratch::new();
+    {
+        let (sums, squared_sums, ring, tags) =
+            scratch.local_threshold_radius3_buffers_with_luma_ring(8, 7);
+        assert_eq!(sums.len(), 8);
+        assert_eq!(squared_sums.len(), 8);
+        assert_eq!(ring.len(), 56);
+        assert_eq!(tags, &[usize::MAX; 7]);
+        sums[0] = 3;
+        squared_sums[0] = 9;
+        ring[0] = 11;
+        tags[0] = 4;
+    }
+
+    scratch.clear();
+
+    let (sums, squared_sums, ring, tags) =
+        scratch.local_threshold_radius3_buffers_with_luma_ring(4, 3);
+    assert_eq!(sums, &[0, 0, 0, 0]);
+    assert_eq!(squared_sums, &[0, 0, 0, 0]);
+    assert_eq!(ring, &[0; 12]);
+    assert_eq!(tags, &[usize::MAX; 3]);
+}
+
+#[test]
 fn named_bytes_and_stack_buffer_reuses_disjoint_regions() {
     let mut scratch = Scratch::new();
     {
