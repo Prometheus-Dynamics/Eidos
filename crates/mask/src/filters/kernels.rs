@@ -691,27 +691,36 @@ fn flood_mask_region_to_output(
         let mut right = left;
         let y = index / width;
 
-        while left > 0 {
-            let next = left - 1;
-            if output_marked(dst_data, dst_stride, next, y) {
-                left = next;
-            } else if mark_matching_mask_output(rows, dst_data, dst_stride, next, y, target_on)? {
-                filled = filled.saturating_add(1);
-                left = next;
-            } else {
-                break;
-            }
-        }
+        {
+            let src_row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "flood fill row is outside mask data",
+            })?;
+            let src_data = src_row.data();
+            let dst_row_start = y * dst_stride;
+            let dst_row = &mut dst_data[dst_row_start..dst_row_start + dst_stride];
 
-        while right + 1 < width {
-            let next = right + 1;
-            if output_marked(dst_data, dst_stride, next, y) {
-                right = next;
-            } else if mark_matching_mask_output(rows, dst_data, dst_stride, next, y, target_on)? {
-                filled = filled.saturating_add(1);
-                right = next;
-            } else {
-                break;
+            while left > 0 {
+                let next = left - 1;
+                if output_marked_row(dst_row, next) {
+                    left = next;
+                } else if mark_matching_mask_output_row(src_data, dst_row, next, target_on) {
+                    filled = filled.saturating_add(1);
+                    left = next;
+                } else {
+                    break;
+                }
+            }
+
+            while right + 1 < width {
+                let next = right + 1;
+                if output_marked_row(dst_row, next) {
+                    right = next;
+                } else if mark_matching_mask_output_row(src_data, dst_row, next, target_on) {
+                    filled = filled.saturating_add(1);
+                    right = next;
+                } else {
+                    break;
+                }
             }
         }
 
@@ -1643,17 +1652,23 @@ fn enqueue_mask_neighbor_runs(
 ) -> EidosResult<u32> {
     let mut filled = 0u32;
     let mut x = left;
+    let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "flood fill row is outside mask data",
+    })?;
+    let src_data = row.data();
+    let dst_row_start = y * dst_stride;
+    let dst_row = &mut dst_data[dst_row_start..dst_row_start + dst_stride];
     while x <= right {
-        if enqueue_matching_mask_output(rows, width, dst_data, dst_stride, queue, x, y, target_on)?
-        {
+        if mark_matching_mask_output_row(src_data, dst_row, x, target_on) {
+            queue.push((y * width + x) as u32);
             filled = filled.saturating_add(1);
             x += 1;
             while x <= right {
-                if output_marked(dst_data, dst_stride, x, y) {
+                if output_marked_row(dst_row, x) {
                     x += 1;
                     continue;
                 }
-                if !mark_matching_mask_output(rows, dst_data, dst_stride, x, y, target_on)? {
+                if !mark_matching_mask_output_row(src_data, dst_row, x, target_on) {
                     break;
                 }
                 filled = filled.saturating_add(1);
@@ -1712,6 +1727,11 @@ fn output_marked(dst_data: &[u8], dst_stride: usize, x: usize, y: usize) -> bool
 }
 
 #[inline(always)]
+fn output_marked_row(dst_row: &[u8], x: usize) -> bool {
+    dst_row[x] != 0
+}
+
+#[inline(always)]
 fn mark_matching_mask_output(
     rows: eidos_core::VisibleRows<'_>,
     dst_data: &mut [u8],
@@ -1729,6 +1749,23 @@ fn mark_matching_mask_output(
         return Ok(true);
     }
     Ok(false)
+}
+
+#[inline(always)]
+fn mark_matching_mask_output_row(
+    src_row: &[u8],
+    dst_row: &mut [u8],
+    x: usize,
+    target_on: bool,
+) -> bool {
+    if dst_row[x] != 0 {
+        return false;
+    }
+    if (src_row[x] != 0) == target_on {
+        dst_row[x] = 255;
+        return true;
+    }
+    false
 }
 
 #[inline(always)]
