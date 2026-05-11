@@ -773,31 +773,37 @@ fn flood_luma_region_to_output(
         let mut right = left;
         let y = index / width;
 
-        while left > 0 {
-            let next = left - 1;
-            if output_marked(dst_data, dst_stride, next, y) {
-                left = next;
-            } else if mark_matching_luma_output(
-                rows, dst_data, dst_stride, next, y, seed_value, tolerance,
-            )? {
-                filled = filled.saturating_add(1);
-                left = next;
-            } else {
-                break;
-            }
-        }
+        {
+            let src_row = rows.row(y)?;
+            let dst_row_start = y * dst_stride;
+            let dst_row = &mut dst_data[dst_row_start..dst_row_start + dst_stride];
 
-        while right + 1 < width {
-            let next = right + 1;
-            if output_marked(dst_data, dst_stride, next, y) {
-                right = next;
-            } else if mark_matching_luma_output(
-                rows, dst_data, dst_stride, next, y, seed_value, tolerance,
-            )? {
-                filled = filled.saturating_add(1);
-                right = next;
-            } else {
-                break;
+            while left > 0 {
+                let next = left - 1;
+                if output_marked_row(dst_row, next) {
+                    left = next;
+                } else if mark_matching_luma_output_row(
+                    src_row, dst_row, next, seed_value, tolerance,
+                ) {
+                    filled = filled.saturating_add(1);
+                    left = next;
+                } else {
+                    break;
+                }
+            }
+
+            while right + 1 < width {
+                let next = right + 1;
+                if output_marked_row(dst_row, next) {
+                    right = next;
+                } else if mark_matching_luma_output_row(
+                    src_row, dst_row, next, seed_value, tolerance,
+                ) {
+                    filled = filled.saturating_add(1);
+                    right = next;
+                } else {
+                    break;
+                }
             }
         }
 
@@ -1695,20 +1701,20 @@ fn enqueue_luma_neighbor_runs(
 ) -> EidosResult<u32> {
     let mut filled = 0u32;
     let mut x = left;
+    let row = rows.row(y)?;
+    let dst_row_start = y * dst_stride;
+    let dst_row = &mut dst_data[dst_row_start..dst_row_start + dst_stride];
     while x <= right {
-        if enqueue_matching_luma_output(
-            rows, width, dst_data, dst_stride, queue, x, y, seed_value, tolerance,
-        )? {
+        if mark_matching_luma_output_row(row, dst_row, x, seed_value, tolerance) {
+            queue.push((y * width + x) as u32);
             filled = filled.saturating_add(1);
             x += 1;
             while x <= right {
-                if output_marked(dst_data, dst_stride, x, y) {
+                if output_marked_row(dst_row, x) {
                     x += 1;
                     continue;
                 }
-                if !mark_matching_luma_output(
-                    rows, dst_data, dst_stride, x, y, seed_value, tolerance,
-                )? {
+                if !mark_matching_luma_output_row(row, dst_row, x, seed_value, tolerance) {
                     break;
                 }
                 filled = filled.saturating_add(1);
@@ -1719,11 +1725,6 @@ fn enqueue_luma_neighbor_runs(
         }
     }
     Ok(filled)
-}
-
-#[inline(always)]
-fn output_marked(dst_data: &[u8], dst_stride: usize, x: usize, y: usize) -> bool {
-    dst_data[y * dst_stride + x] != 0
 }
 
 #[inline(always)]
@@ -1787,6 +1788,24 @@ fn mark_matching_luma_output(
         return Ok(true);
     }
     Ok(false)
+}
+
+#[inline(always)]
+fn mark_matching_luma_output_row(
+    row: eidos_frame::LumaRow<'_>,
+    dst_row: &mut [u8],
+    x: usize,
+    seed_value: u8,
+    tolerance: u8,
+) -> bool {
+    if dst_row[x] != 0 {
+        return false;
+    }
+    if luma_row_value(row, x).abs_diff(seed_value) <= tolerance {
+        dst_row[x] = 255;
+        return true;
+    }
+    false
 }
 
 #[inline(always)]
