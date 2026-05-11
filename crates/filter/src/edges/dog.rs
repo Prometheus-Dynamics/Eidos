@@ -220,14 +220,8 @@ fn dog_combine_1_2_clamp_row(
     let l4 = &large_ring[(ly4 % 5) * width..(ly4 % 5 + 1) * width];
 
     for x in 0..width {
-        let small = (u32::from(s0[x]) + 2 * u32::from(s1[x]) + u32::from(s2[x]) + 8) / 16;
-        let large = (u32::from(l0[x])
-            + 4 * u32::from(l1[x])
-            + 6 * u32::from(l2[x])
-            + 4 * u32::from(l3[x])
-            + u32::from(l4[x])
-            + 128)
-            / 256;
+        let small = (s0[x] + 2 * s1[x] + s2[x] + 8) >> 4;
+        let large = (l0[x] + 4 * l1[x] + 6 * l2[x] + 4 * l3[x] + l4[x] + 128) >> 8;
         dst[x] = small.abs_diff(large) as u8;
     }
 }
