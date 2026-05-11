@@ -167,22 +167,20 @@ pub fn rgb8_to_lab(rgb: Rgb8) -> LabF32 {
 
 pub(super) fn rgb_to_encoded_lab_fixed(rgb: Rgb8, lab_f: &[i32; UNIT_LOOKUP_LEN]) -> Rgb8 {
     let xyz = rgb_to_xyz_unit_index_tables();
+    let encode = encoded_lab_channel_tables();
     let r = rgb.r as usize;
     let g = rgb.g as usize;
     let b = rgb.b as usize;
-    let fx = lab_f[fixed_unit_lookup_index(
-        xyz.x_r[r] + xyz.x_g[g] + xyz.x_b[b],
-    )];
-    let fy = lab_f[fixed_unit_lookup_index(
-        xyz.y_r[r] + xyz.y_g[g] + xyz.y_b[b],
-    )];
-    let fz = lab_f[fixed_unit_lookup_index(
-        xyz.z_r[r] + xyz.z_g[g] + xyz.z_b[b],
-    )];
+    let x_index = fixed_unit_lookup_index(xyz.x_r[r] + xyz.x_g[g] + xyz.x_b[b]);
+    let y_index = fixed_unit_lookup_index(xyz.y_r[r] + xyz.y_g[g] + xyz.y_b[b]);
+    let z_index = fixed_unit_lookup_index(xyz.z_r[r] + xyz.z_g[g] + xyz.z_b[b]);
+    let fx = lab_f[x_index];
+    let fy = lab_f[y_index];
+    let fz = lab_f[z_index];
     Rgb8 {
-        r: round_fixed_to_u8(i64::from(116 * fy - 16 * LAB_F_FIXED_SCALE) * 255, 100),
-        g: round_fixed_to_u8(i64::from(500 * (fx - fy) + 128 * LAB_F_FIXED_SCALE), 1),
-        b: round_fixed_to_u8(i64::from(200 * (fy - fz) + 128 * LAB_F_FIXED_SCALE), 1),
+        r: encode.l[y_index],
+        g: encode.a[lab_diff_index(fx - fy)],
+        b: encode.b[lab_diff_index(fy - fz)],
     }
 }
 
@@ -440,6 +438,45 @@ fn rgb_to_xyz_unit_index_tables() -> &'static RgbToXyzUnitIndexTables {
     })
 }
 
+struct EncodedLabChannelTables {
+    l: Box<[u8; UNIT_LOOKUP_LEN]>,
+    a: Box<[u8; LAB_DIFF_LOOKUP_LEN]>,
+    b: Box<[u8; LAB_DIFF_LOOKUP_LEN]>,
+}
+
+fn encoded_lab_channel_tables() -> &'static EncodedLabChannelTables {
+    static TABLES: OnceLock<EncodedLabChannelTables> = OnceLock::new();
+    TABLES.get_or_init(|| {
+        let lab_f = lab_f_fixed_table();
+        let mut l = Box::new([0; UNIT_LOOKUP_LEN]);
+        for (index, value) in l.iter_mut().enumerate() {
+            *value = round_fixed_to_u8(
+                i64::from(116 * lab_f[index] - 16 * LAB_F_FIXED_SCALE) * 255,
+                100,
+            );
+        }
+        let mut a = Box::new([0; LAB_DIFF_LOOKUP_LEN]);
+        let mut b = Box::new([0; LAB_DIFF_LOOKUP_LEN]);
+        for index in 0..LAB_DIFF_LOOKUP_LEN {
+            let diff = index as i32 - LAB_DIFF_LOOKUP_OFFSET;
+            a[index] = round_fixed_to_u8(
+                i64::from(500 * diff + 128 * LAB_F_FIXED_SCALE),
+                1,
+            );
+            b[index] = round_fixed_to_u8(
+                i64::from(200 * diff + 128 * LAB_F_FIXED_SCALE),
+                1,
+            );
+        }
+        EncodedLabChannelTables { l, a, b }
+    })
+}
+
+#[inline]
+fn lab_diff_index(diff: i32) -> usize {
+    (diff + LAB_DIFF_LOOKUP_OFFSET).clamp(0, (LAB_DIFF_LOOKUP_LEN - 1) as i32) as usize
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct LinearRgbUnitIndex {
     r: i32,
@@ -505,6 +542,8 @@ fn linear_to_srgb(value: f32) -> u8 {
 const UNIT_LOOKUP_LEN: usize = 8_192;
 const UNIT_LOOKUP_MAX_INDEX: f32 = (UNIT_LOOKUP_LEN - 1) as f32;
 const LAB_F_FIXED_SCALE: i32 = 32_768;
+const LAB_DIFF_LOOKUP_OFFSET: i32 = LAB_F_FIXED_SCALE;
+const LAB_DIFF_LOOKUP_LEN: usize = (LAB_F_FIXED_SCALE as usize) * 2 + 1;
 
 #[inline]
 fn linear_unit_index_contribution(value: f32) -> i32 {
