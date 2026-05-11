@@ -151,11 +151,7 @@ pub(super) fn neighborhood_mask(
                 } else {
                     config.threshold
                 };
-                if sum >= threshold {
-                    255
-                } else {
-                    0
-                }
+                if sum >= threshold { 255 } else { 0 }
             } else if current != 0 && sum <= config.threshold.max(1) {
                 0
             } else {
@@ -437,6 +433,14 @@ pub(super) fn seeded_flood_fill_output(
         })?
         .data()[seed_x]
         != 0;
+    if matches!(
+        mode,
+        FloodFillOutputMode::Mask | FloodFillOutputMode::Fill { value: 1..=u8::MAX }
+    ) {
+        return seeded_flood_fill_output_mask(
+            rows, dst, width, height, seed_x, seed_y, target_on, scratch,
+        );
+    }
     let pixels = width.saturating_mul(height);
     validate_u32_queue_capacity(pixels, "flood fill queue exceeds u32 pixel index capacity")?;
     let (visited, queue) =
@@ -472,6 +476,22 @@ pub(super) fn tolerance_luma_flood_fill(
         });
     }
     let seed_value = rows.row(seed_y)?.value(seed_x)?;
+    if matches!(
+        config.output,
+        FloodFillOutputMode::Mask | FloodFillOutputMode::Fill { value: 1..=u8::MAX }
+    ) {
+        return tolerance_luma_flood_fill_mask(
+            rows,
+            dst,
+            width,
+            height,
+            seed_x,
+            seed_y,
+            seed_value,
+            config.tolerance,
+            scratch,
+        );
+    }
     let pixels = width.saturating_mul(height);
     validate_u32_queue_capacity(
         pixels,
@@ -549,6 +569,67 @@ pub(super) fn tolerance_luma_flood_fill(
     Ok(queue.len() as u32)
 }
 
+fn seeded_flood_fill_output_mask(
+    rows: eidos_core::VisibleRows<'_>,
+    dst: &mut MaskFrame,
+    width: usize,
+    height: usize,
+    seed_x: usize,
+    seed_y: usize,
+    target_on: bool,
+    scratch: &mut Scratch,
+) -> EidosResult<u32> {
+    let pixels = width.saturating_mul(height);
+    validate_u32_queue_capacity(pixels, "flood fill queue exceeds u32 pixel index capacity")?;
+    zero_mask(dst)?;
+    let (_, queue) =
+        scratch.named_bytes_and_u32_stack_buffer("seeded-flood-fill-output-mask", 0);
+    let mut planes = dst.as_frame_mut().planes_mut();
+    let plane = planes.get_mut(0).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "flood fill output mask has no writable plane",
+    })?;
+    let dst_stride = plane.stride();
+    let dst_data = plane.data();
+    enqueue_matching_mask_output(
+        rows, width, dst_data, dst_stride, queue, seed_x, seed_y, target_on,
+    )?;
+    flood_mask_region_to_output(rows, width, height, dst_data, dst_stride, queue, target_on)?;
+    Ok(queue.len() as u32)
+}
+
+fn tolerance_luma_flood_fill_mask(
+    rows: eidos_frame::LumaRows<'_>,
+    dst: &mut MaskFrame,
+    width: usize,
+    height: usize,
+    seed_x: usize,
+    seed_y: usize,
+    seed_value: u8,
+    tolerance: u8,
+    scratch: &mut Scratch,
+) -> EidosResult<u32> {
+    let pixels = width.saturating_mul(height);
+    validate_u32_queue_capacity(
+        pixels,
+        "luma flood fill queue exceeds u32 pixel index capacity",
+    )?;
+    zero_mask(dst)?;
+    let (_, queue) = scratch.named_bytes_and_u32_stack_buffer("luma-flood-fill-mask", 0);
+    let mut planes = dst.as_frame_mut().planes_mut();
+    let plane = planes.get_mut(0).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "luma flood fill output mask has no writable plane",
+    })?;
+    let dst_stride = plane.stride();
+    let dst_data = plane.data();
+    enqueue_matching_luma_output(
+        rows, width, dst_data, dst_stride, queue, seed_x, seed_y, seed_value, tolerance,
+    )?;
+    flood_luma_region_to_output(
+        rows, width, height, dst_data, dst_stride, queue, seed_value, tolerance,
+    )?;
+    Ok(queue.len() as u32)
+}
+
 pub(super) fn flood_mask_region(
     rows: eidos_core::VisibleRows<'_>,
     width: usize,
@@ -574,6 +655,85 @@ pub(super) fn flood_mask_region(
         }
         if y + 1 < height {
             enqueue_matching_mask(rows, width, visited, queue, x, y + 1, target_on)?;
+        }
+    }
+    Ok(())
+}
+
+fn flood_mask_region_to_output(
+    rows: eidos_core::VisibleRows<'_>,
+    width: usize,
+    height: usize,
+    dst_data: &mut [u8],
+    dst_stride: usize,
+    queue: &mut Vec<u32>,
+    target_on: bool,
+) -> EidosResult<()> {
+    let mut head = 0usize;
+    while head < queue.len() {
+        let index = queue[head] as usize;
+        head += 1;
+        let x = index % width;
+        let y = index / width;
+        if x > 0 {
+            enqueue_matching_mask_output(
+                rows, width, dst_data, dst_stride, queue, x - 1, y, target_on,
+            )?;
+        }
+        if x + 1 < width {
+            enqueue_matching_mask_output(
+                rows, width, dst_data, dst_stride, queue, x + 1, y, target_on,
+            )?;
+        }
+        if y > 0 {
+            enqueue_matching_mask_output(
+                rows, width, dst_data, dst_stride, queue, x, y - 1, target_on,
+            )?;
+        }
+        if y + 1 < height {
+            enqueue_matching_mask_output(
+                rows, width, dst_data, dst_stride, queue, x, y + 1, target_on,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn flood_luma_region_to_output(
+    rows: eidos_frame::LumaRows<'_>,
+    width: usize,
+    height: usize,
+    dst_data: &mut [u8],
+    dst_stride: usize,
+    queue: &mut Vec<u32>,
+    seed_value: u8,
+    tolerance: u8,
+) -> EidosResult<()> {
+    let mut head = 0usize;
+    while head < queue.len() {
+        let index = queue[head] as usize;
+        head += 1;
+        let x = index % width;
+        let y = index / width;
+        if x > 0 {
+            enqueue_matching_luma_output(
+                rows, width, dst_data, dst_stride, queue, x - 1, y, seed_value, tolerance,
+            )?;
+        }
+        if x + 1 < width {
+            enqueue_matching_luma_output(
+                rows, width, dst_data, dst_stride, queue, x + 1, y, seed_value, tolerance,
+            )?;
+        }
+        if y > 0 {
+            enqueue_matching_luma_output(
+                rows, width, dst_data, dst_stride, queue, x, y - 1, seed_value, tolerance,
+            )?;
+        }
+        if y + 1 < height {
+            enqueue_matching_luma_output(
+                rows, width, dst_data, dst_stride, queue, x, y + 1, seed_value, tolerance,
+            )?;
         }
     }
     Ok(())
@@ -1076,11 +1236,7 @@ fn rounded_l2_distance_table() -> &'static [u8; 255 * 255] {
 
 #[inline]
 fn capped_distance_increment(distance: u32) -> u32 {
-    if distance < 255 {
-        distance + 1
-    } else {
-        255
-    }
+    if distance < 255 { distance + 1 } else { 255 }
 }
 
 pub(super) fn initialize_distance_buffer(
@@ -1095,11 +1251,7 @@ pub(super) fn initialize_distance_buffer(
             reason: "distance transform source row is outside mask data",
         })?;
         for x in 0..width {
-            distances[y * width + x] = if row.data()[x] == 0 {
-                0
-            } else {
-                foreground_value
-            };
+            distances[y * width + x] = if row.data()[x] == 0 { 0 } else { foreground_value };
         }
     }
     Ok(())
@@ -1295,6 +1447,53 @@ pub(super) fn enqueue_matching_luma(
     if row.value(x)?.abs_diff(seed_value) <= tolerance {
         visited[index] = 1;
         queue.push(index as u32);
+    }
+    Ok(())
+}
+
+fn enqueue_matching_mask_output(
+    rows: eidos_core::VisibleRows<'_>,
+    width: usize,
+    dst_data: &mut [u8],
+    dst_stride: usize,
+    queue: &mut Vec<u32>,
+    x: usize,
+    y: usize,
+    target_on: bool,
+) -> EidosResult<()> {
+    let dst_index = y * dst_stride + x;
+    if dst_data[dst_index] != 0 {
+        return Ok(());
+    }
+    let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "flood fill row is outside mask data",
+    })?;
+    if (row.data()[x] != 0) == target_on {
+        dst_data[dst_index] = 255;
+        queue.push((y * width + x) as u32);
+    }
+    Ok(())
+}
+
+fn enqueue_matching_luma_output(
+    rows: eidos_frame::LumaRows<'_>,
+    width: usize,
+    dst_data: &mut [u8],
+    dst_stride: usize,
+    queue: &mut Vec<u32>,
+    x: usize,
+    y: usize,
+    seed_value: u8,
+    tolerance: u8,
+) -> EidosResult<()> {
+    let dst_index = y * dst_stride + x;
+    if dst_data[dst_index] != 0 {
+        return Ok(());
+    }
+    let row = rows.row(y)?;
+    if row.value(x)?.abs_diff(seed_value) <= tolerance {
+        dst_data[dst_index] = 255;
+        queue.push((y * width + x) as u32);
     }
     Ok(())
 }
