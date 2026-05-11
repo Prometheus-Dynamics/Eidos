@@ -1144,6 +1144,12 @@ fn append_color_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
                 *output_format,
                 CvPathKind::Native,
             ));
+            rows.push(color_row(
+                "bayer_demosaic_bilinear_3x3_to_rgb",
+                *input_format,
+                *output_format,
+                CvPathKind::Native,
+            ));
         }
     }
 
@@ -1561,7 +1567,9 @@ fn color_operation_id(operation: &str) -> CvOperationId {
         "threshold_color" => CvOperationId::ColorMask,
         "adjust_color" => CvOperationId::ColorAdjust,
         "bayer_to_luma" => CvOperationId::ColorBayerToLuma,
-        "bayer_demosaic_to_rgb" => CvOperationId::ColorBayerDemosaicToRgb,
+        "bayer_demosaic_to_rgb" | "bayer_demosaic_bilinear_3x3_to_rgb" => {
+            CvOperationId::ColorBayerDemosaicToRgb
+        }
         "channel_swap" => CvOperationId::ColorChannelSwap,
         "in_place_channel_swap" => CvOperationId::ColorInPlaceChannelSwap,
         "alpha_premultiply" => CvOperationId::ColorAlphaPremultiply,
@@ -2699,8 +2707,13 @@ fn run_color_catalog_row(
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
         }
-        "bayer_demosaic_to_rgb" => {
-            let mut op = BayerDemosaicToRgb::new();
+        "bayer_demosaic_to_rgb" | "bayer_demosaic_bilinear_3x3_to_rgb" => {
+            let algorithm = if row.operation == "bayer_demosaic_bilinear_3x3_to_rgb" {
+                BayerDemosaicAlgorithm::Bilinear3x3
+            } else {
+                BayerDemosaicAlgorithm::GreenSmoothedBilinear3x3
+            };
+            let mut op = BayerDemosaicToRgb::new_with_algorithm(algorithm);
             for _ in 0..iterations {
                 op.apply(ColorConvertArgs {
                     src: &src,
@@ -4357,7 +4370,8 @@ fn operation_method(crate_name: &str, operation: &str) -> &'static str {
         ("color", "threshold_color") => "luma-range color mask threshold",
         ("color", "adjust_color") => "per-channel brightness/contrast adjustment",
         ("color", "bayer_to_luma") => "raw Bayer plane copy to luma",
-        ("color", "bayer_demosaic_to_rgb") => "3x3 bilinear Bayer demosaic",
+        ("color", "bayer_demosaic_to_rgb") => "green-smoothed 3x3 Bayer demosaic",
+        ("color", "bayer_demosaic_bilinear_3x3_to_rgb") => "standard 3x3 bilinear Bayer demosaic",
         ("color", "channel_swap") => "out-of-place RGB/BGR channel-order swap",
         ("color", "in_place_channel_swap") => "in-place RGB/BGR channel-order swap",
         ("color", "alpha_premultiply") => "straight-alpha RGB premultiply",

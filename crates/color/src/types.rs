@@ -123,12 +123,18 @@ pub struct LabF32 {
 #[derive(Default)]
 pub struct BayerToLuma;
 
-#[derive(Default)]
-pub struct BayerDemosaicToRgb;
+pub struct BayerDemosaicToRgb {
+    pub(crate) algorithm: BayerDemosaicAlgorithm,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BayerDemosaicAlgorithm {
+    /// Standard 3x3 bilinear Bayer demosaic: measured color is copied at each
+    /// site and missing colors are interpolated from axial/diagonal neighbors.
     Bilinear3x3,
+    /// Compatibility mode used by the original implementation. Green samples
+    /// at green sites are smoothed with diagonal green neighbors.
+    GreenSmoothedBilinear3x3,
 }
 
 #[derive(Default)]

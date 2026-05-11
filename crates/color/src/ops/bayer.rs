@@ -22,11 +22,17 @@ impl BayerToLuma {
 
 impl BayerDemosaicToRgb {
     pub fn new() -> Self {
-        Self
+        Self {
+            algorithm: BayerDemosaicAlgorithm::GreenSmoothedBilinear3x3,
+        }
+    }
+
+    pub fn new_with_algorithm(algorithm: BayerDemosaicAlgorithm) -> Self {
+        Self { algorithm }
     }
 
     pub fn algorithm(&self) -> BayerDemosaicAlgorithm {
-        BayerDemosaicAlgorithm::Bilinear3x3
+        self.algorithm
     }
 
     pub fn apply(&mut self, args: ColorConvertArgs<'_>) -> EidosResult<()> {
@@ -49,6 +55,12 @@ impl BayerDemosaicToRgb {
                 });
             }
         };
-        demosaic_bayer_to_packed(args.src, args.dst, pattern, dst_channels)
+        demosaic_bayer_to_packed(args.src, args.dst, pattern, dst_channels, self.algorithm)
+    }
+}
+
+impl Default for BayerDemosaicToRgb {
+    fn default() -> Self {
+        Self::new()
     }
 }
