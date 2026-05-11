@@ -1121,9 +1121,16 @@ fn adaptive_mean_radius3_threshold_luma_row_u16(
             .map(u32::from)
             .sum::<u32>();
         let count = FULL_WIDTH.saturating_mul(vertical_count).max(1);
+        let upper_table = rounded_threshold_upper_table(count, offset);
+        let half_count = count / 2;
         let interior_end = width - RADIUS;
         for x in RADIUS..interior_end {
-            dst_data[x] = mean_threshold_value(src_data[x * src_stride], window_sum, count, offset);
+            dst_data[x] = rounded_mean_threshold_value_with_table(
+                src_data[x * src_stride],
+                window_sum,
+                half_count,
+                &upper_table,
+            );
             if x + 1 < interior_end {
                 window_sum = window_sum
                     .saturating_sub(u32::from(column_sums[x - RADIUS]))
@@ -1177,9 +1184,16 @@ fn adaptive_mean_radius3_threshold_luma_row(
             .copied()
             .sum::<u32>();
         let count = FULL_WIDTH.saturating_mul(vertical_count).max(1);
+        let upper_table = rounded_threshold_upper_table(count, offset);
+        let half_count = count / 2;
         let interior_end = width - RADIUS;
         for x in RADIUS..interior_end {
-            dst_data[x] = mean_threshold_value(src_data[x * src_stride], window_sum, count, offset);
+            dst_data[x] = rounded_mean_threshold_value_with_table(
+                src_data[x * src_stride],
+                window_sum,
+                half_count,
+                &upper_table,
+            );
             if x + 1 < interior_end {
                 window_sum = window_sum
                     .saturating_sub(column_sums[x - RADIUS])
@@ -1424,6 +1438,8 @@ fn adaptive_gaussian_radius3_strided_threshold_rows<const STRIDE: usize>(
         }
         if width > 6 {
             let count = FULL_WEIGHT * vertical_weight;
+            let upper_table = rounded_threshold_upper_table(count.max(1), config.offset);
+            let half_count = count / 2;
             for x in 3..width - 3 {
                 let window_sum = column_sums[x - 3] * K0
                     + column_sums[x - 2] * K1
@@ -1432,8 +1448,12 @@ fn adaptive_gaussian_radius3_strided_threshold_rows<const STRIDE: usize>(
                     + column_sums[x + 1] * K2
                     + column_sums[x + 2] * K1
                     + column_sums[x + 3] * K0;
-                dst_data[x] =
-                    radius3_threshold_value(src_data[x * STRIDE], window_sum, count, config.offset);
+                dst_data[x] = rounded_mean_threshold_value_with_table(
+                    src_data[x * STRIDE],
+                    window_sum,
+                    half_count,
+                    &upper_table,
+                );
             }
         }
         for x in width.saturating_sub(3).max(left_edge)..width {
@@ -1658,9 +1678,16 @@ fn adaptive_gaussian_radius3_luma_ring_threshold_rows(
         }
         if width > 6 {
             let count = (FULL_WEIGHT * vertical_weight).max(1);
+            let upper_table = rounded_threshold_upper_table(count, config.offset);
+            let half_count = count / 2;
             for x in 3..width - 3 {
                 let window_sum = radius3_horizontal_full_window(column_sums, x);
-                dst_data[x] = radius3_threshold_value(src_row[x], window_sum, count, config.offset);
+                dst_data[x] = rounded_mean_threshold_value_with_table(
+                    src_row[x],
+                    window_sum,
+                    half_count,
+                    &upper_table,
+                );
             }
         }
         let right_start = if width > 6 { width - 3 } else { left_end };
@@ -1799,6 +1826,32 @@ fn rounded_mean_threshold_value(value: u8, window_sum: u32, count: u32, offset: 
     let rounded_numerator = u64::from(window_sum) + u64::from(count / 2);
     let upper = (adjusted as u64 + 1).saturating_mul(u64::from(count));
     if rounded_numerator < upper {
+        255
+    } else {
+        0
+    }
+}
+
+fn rounded_threshold_upper_table(count: u32, offset: i16) -> [u32; 256] {
+    let mut table = [0u32; 256];
+    for (value, upper) in table.iter_mut().enumerate() {
+        let adjusted = value as i32 + i32::from(offset);
+        if adjusted >= 0 {
+            *upper = (adjusted as u32 + 1).saturating_mul(count);
+        }
+    }
+    table
+}
+
+#[inline]
+fn rounded_mean_threshold_value_with_table(
+    value: u8,
+    window_sum: u32,
+    half_count: u32,
+    upper_table: &[u32; 256],
+) -> u8 {
+    let upper = upper_table[value as usize];
+    if upper != 0 && window_sum + half_count < upper {
         255
     } else {
         0
