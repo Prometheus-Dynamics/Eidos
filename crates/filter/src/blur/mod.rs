@@ -1,8 +1,8 @@
 use crate::validation::validate_luma_dst;
 use crate::{
-    BilateralConfig, BilateralFilter, BlurConfig, BorderMode, BoxBlur, EidosResult,
-    FrameToFrameArgs, GaussianBlur, LocalFilter, LocalFilterConfig, LocalFilterMode, MedianBlur,
-    SpeckleDenoise, SpeckleDenoiseConfig,
+    BilateralConfig, BilateralFilter, BilateralSpatialSupport, BlurConfig, BorderMode, BoxBlur,
+    EidosResult, FrameToFrameArgs, GaussianBlur, LocalFilter, LocalFilterConfig, LocalFilterMode,
+    MedianBlur, SpeckleDenoise, SpeckleDenoiseConfig,
 };
 use eidos_core::{
     CvDimensions, CvInstrumentedOp, CvMetricsLevel, CvOperationId, CvOperationMetrics,

@@ -2489,6 +2489,7 @@ fn run_filter_catalog_row(
                 spatial_sigma: 1.5,
                 range_sigma: 16.0,
                 border: BorderMode::Clamp,
+                spatial_support: BilateralSpatialSupport::Disc,
             });
             for _ in 0..iterations {
                 op.apply(FrameToFrameArgs {
@@ -4398,7 +4399,7 @@ fn operation_method(crate_name: &str, operation: &str) -> &'static str {
         ("filter", "contrast_stretch") => "linear low/high contrast stretch",
         ("filter", "min_max_normalize") => "linear min/max normalization",
         ("filter", "apply_lut") => "in-place lookup table transform",
-        ("filter", "filter_bilateral") => "3x3 bilateral filter, clamp border",
+        ("filter", "filter_bilateral") => "radius-1 disc bilateral filter, clamp border",
         ("filter", "filter_local") => "3x3 local median rank filter, clamp border",
         ("filter", "denoise_speckles") => "3x3 local median speckle denoise",
         ("filter", "difference_of_gaussians") => "separable binomial difference of Gaussians",

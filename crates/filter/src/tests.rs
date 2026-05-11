@@ -226,9 +226,14 @@ fn bilateral_clamp_oracle(
             let mut weights = 0.0f32;
             for yy in y as isize - radius..=y as isize + radius {
                 for xx in x as isize - radius..=x as isize + radius {
-                    let sample = sample_clamp(src, width, height, xx, yy);
                     let dx = xx - x as isize;
                     let dy = yy - y as isize;
+                    if config.spatial_support == BilateralSpatialSupport::Disc
+                        && dx * dx + dy * dy > radius * radius
+                    {
+                        continue;
+                    }
+                    let sample = sample_clamp(src, width, height, xx, yy);
                     let spatial = (-((dx * dx + dy * dy) as f32) / spatial_denom).exp();
                     let dr = f32::from(sample.abs_diff(center));
                     let range = (-(dr * dr) / range_denom).exp();
@@ -884,6 +889,7 @@ fn bilateral_and_speckle_denoise_reduce_impulses_without_padding_writes() {
         spatial_sigma: 1.0,
         range_sigma: 80.0,
         border: BorderMode::Clamp,
+        spatial_support: BilateralSpatialSupport::Square,
     })
     .apply(FrameToFrameArgs {
         src: &src,
@@ -925,6 +931,7 @@ fn bilateral_filter_radius_one_matches_clamp_gaussian_oracle() {
         spatial_sigma: 1.25,
         range_sigma: 32.0,
         border: BorderMode::Clamp,
+        spatial_support: BilateralSpatialSupport::Square,
     };
 
     BilateralFilter::new(config)
@@ -940,6 +947,38 @@ fn bilateral_filter_radius_one_matches_clamp_gaussian_oracle() {
         assert!(
             actual.abs_diff(expected) <= 1,
             "bilateral pixel {index}: actual {actual}, expected {expected}"
+        );
+    }
+}
+
+#[test]
+fn bilateral_filter_radius_one_disc_support_matches_clamp_oracle() {
+    let source = [
+        10, 30, 60, 90, 120, 20, 50, 200, 95, 130, 30, 45, 85, 110, 140, 25, 70, 100, 150, 180,
+    ];
+    let src = luma_src(5, 4, 2, &source);
+    let mut dst = luma_dst(5, 4, 3);
+    let config = BilateralConfig {
+        radius: 1,
+        spatial_sigma: 1.25,
+        range_sigma: 32.0,
+        border: BorderMode::Clamp,
+        spatial_support: BilateralSpatialSupport::Disc,
+    };
+
+    BilateralFilter::new(config)
+        .apply(FrameToFrameArgs {
+            src: &src,
+            dst: &mut dst,
+        })
+        .expect("bilateral");
+
+    let actual = visible_luma_bytes(dst.as_frame(), 5, 4);
+    let expected = bilateral_clamp_oracle(&source, 5, 4, config);
+    for (index, (&actual, &expected)) in actual.iter().zip(&expected).enumerate() {
+        assert!(
+            actual.abs_diff(expected) <= 1,
+            "disc bilateral pixel {index}: actual {actual}, expected {expected}"
         );
     }
 }
@@ -965,6 +1004,7 @@ fn bilateral_cached_derived_luma_matches_native_luma() {
         spatial_sigma: 1.5,
         range_sigma: 16.0,
         border: BorderMode::Clamp,
+        spatial_support: BilateralSpatialSupport::Square,
     })
     .apply(FrameToFrameArgs {
         src: &native_src,
@@ -1019,6 +1059,7 @@ fn bilateral_cached_derived_luma_matches_native_luma() {
             spatial_sigma: 1.5,
             range_sigma: 16.0,
             border: BorderMode::Clamp,
+            spatial_support: BilateralSpatialSupport::Square,
         });
 
         op.apply(FrameToFrameArgs {

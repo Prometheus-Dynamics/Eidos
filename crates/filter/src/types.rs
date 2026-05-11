@@ -164,6 +164,16 @@ pub struct BilateralConfig {
     pub spatial_sigma: f32,
     pub range_sigma: f32,
     pub border: BorderMode,
+    pub spatial_support: BilateralSpatialSupport,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BilateralSpatialSupport {
+    /// Square support samples every pixel in the `(2r + 1) x (2r + 1)` window.
+    Square,
+    /// Disc support samples offsets whose Euclidean distance is within `radius`.
+    /// This matches OpenCV's `bilateralFilter` spatial support for explicit `d`.
+    Disc,
 }
 
 pub struct BilateralFilter {

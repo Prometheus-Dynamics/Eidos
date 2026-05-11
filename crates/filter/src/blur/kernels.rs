@@ -384,6 +384,13 @@ pub(super) fn bilateral_rows(
             let mut weights = 0.0f32;
             for yy in y as i32 - radius..=y as i32 + radius {
                 for xx in x as i32 - radius..=x as i32 + radius {
+                    let dx_i = xx - x as i32;
+                    let dy_i = yy - y as i32;
+                    if config.spatial_support == BilateralSpatialSupport::Disc
+                        && dx_i * dx_i + dy_i * dy_i > radius * radius
+                    {
+                        continue;
+                    }
                     let sample = match sample_luma(config.border, src, width, height, xx, yy) {
                         Ok(value) => value,
                         Err(err) => {
@@ -391,10 +398,8 @@ pub(super) fn bilateral_rows(
                             return;
                         }
                     };
-                    let dx = (xx - x as i32) as f32;
-                    let dy = (yy - y as i32) as f32;
                     let spatial_index =
-                        ((dy as i32 + radius) as usize) * diameter + (dx as i32 + radius) as usize;
+                        ((dy_i + radius) as usize) * diameter + (dx_i + radius) as usize;
                     let dr = sample.abs_diff(center) as usize;
                     let weight = spatial_weights[spatial_index] * range_weights[dr];
                     weighted += sample as f32 * weight;
@@ -563,24 +568,28 @@ fn bilateral_rows_3x3_clamp_cached_luma(
         if width == 0 {
             return;
         }
-        dst_data[0] = bilateral_3x3_fixed_clamp_edge(a, b, c, 0, width, fixed_weights);
+        dst_data[0] = bilateral_3x3_fixed_clamp_edge(config, a, b, c, 0, width, fixed_weights);
         let corner_weights = &fixed_weights[0..256];
         let side_weights = &fixed_weights[256..512];
         let center_weight = fixed_weights[2 * 256];
         for x in 1..width.saturating_sub(1) {
-            dst_data[x] = bilateral_3x3_fixed_interior(
-                a,
-                b,
-                c,
-                x,
-                corner_weights,
-                side_weights,
-                center_weight,
-            );
+            dst_data[x] = if config.spatial_support == BilateralSpatialSupport::Disc {
+                bilateral_3x3_fixed_disc_interior(a, b, c, x, side_weights, center_weight)
+            } else {
+                bilateral_3x3_fixed_interior(
+                    a,
+                    b,
+                    c,
+                    x,
+                    corner_weights,
+                    side_weights,
+                    center_weight,
+                )
+            };
         }
         if width > 1 {
             let x = width - 1;
-            dst_data[x] = bilateral_3x3_fixed_clamp_edge(a, b, c, x, width, fixed_weights);
+            dst_data[x] = bilateral_3x3_fixed_clamp_edge(config, a, b, c, x, width, fixed_weights);
         }
     });
     result
@@ -628,24 +637,28 @@ fn bilateral_rows_3x3_clamp_native(
         if width == 0 {
             return;
         }
-        dst_data[0] = bilateral_3x3_fixed_clamp_edge(a, b, c, 0, width, fixed_weights);
+        dst_data[0] = bilateral_3x3_fixed_clamp_edge(config, a, b, c, 0, width, fixed_weights);
         let corner_weights = &fixed_weights[0..256];
         let side_weights = &fixed_weights[256..512];
         let center_weight = fixed_weights[2 * 256];
         for x in 1..width.saturating_sub(1) {
-            dst_data[x] = bilateral_3x3_fixed_interior(
-                a,
-                b,
-                c,
-                x,
-                corner_weights,
-                side_weights,
-                center_weight,
-            );
+            dst_data[x] = if config.spatial_support == BilateralSpatialSupport::Disc {
+                bilateral_3x3_fixed_disc_interior(a, b, c, x, side_weights, center_weight)
+            } else {
+                bilateral_3x3_fixed_interior(
+                    a,
+                    b,
+                    c,
+                    x,
+                    corner_weights,
+                    side_weights,
+                    center_weight,
+                )
+            };
         }
         if width > 1 {
             let x = width - 1;
-            dst_data[x] = bilateral_3x3_fixed_clamp_edge(a, b, c, x, width, fixed_weights);
+            dst_data[x] = bilateral_3x3_fixed_clamp_edge(config, a, b, c, x, width, fixed_weights);
         }
     });
     result
@@ -715,6 +728,7 @@ fn ensure_bilateral_luma_ring_row(
 
 #[inline(always)]
 fn bilateral_3x3_fixed_clamp_edge(
+    config: BilateralConfig,
     a: &[u8],
     b: &[u8],
     c: &[u8],
@@ -725,6 +739,13 @@ fn bilateral_3x3_fixed_clamp_edge(
     let x0 = x.saturating_sub(1);
     let x1 = x;
     let x2 = (x + 1).min(width.saturating_sub(1));
+    if config.spatial_support == BilateralSpatialSupport::Disc {
+        return bilateral_3x3_fixed_disc_samples(
+            [a[x1], b[x0], b[x1], b[x2], c[x1]],
+            b[x1],
+            weights,
+        );
+    }
     bilateral_3x3_fixed_samples(
         [
             a[x0], a[x1], a[x2], b[x0], b[x1], b[x2], c[x0], c[x1], c[x2],
@@ -732,6 +753,37 @@ fn bilateral_3x3_fixed_clamp_edge(
         b[x1],
         weights,
     )
+}
+
+#[inline(always)]
+fn bilateral_3x3_fixed_disc_interior(
+    a: &[u8],
+    b: &[u8],
+    c: &[u8],
+    x: usize,
+    side_weights: &[u32],
+    center_weight: u32,
+) -> u8 {
+    let center = b[x];
+    let mut weighted = u32::from(center) * center_weight;
+    let mut weight_sum = center_weight;
+    let sample = a[x];
+    let weight = side_weights[sample.abs_diff(center) as usize];
+    weighted += u32::from(sample) * weight;
+    weight_sum += weight;
+    let sample = b[x - 1];
+    let weight = side_weights[sample.abs_diff(center) as usize];
+    weighted += u32::from(sample) * weight;
+    weight_sum += weight;
+    let sample = b[x + 1];
+    let weight = side_weights[sample.abs_diff(center) as usize];
+    weighted += u32::from(sample) * weight;
+    weight_sum += weight;
+    let sample = c[x];
+    let weight = side_weights[sample.abs_diff(center) as usize];
+    weighted += u32::from(sample) * weight;
+    weight_sum += weight;
+    ((weighted + weight_sum / 2) / weight_sum) as u8
 }
 
 #[inline(always)]
@@ -799,6 +851,23 @@ fn bilateral_3x3_fixed_samples(samples: [u8; 9], center: u8, weights: &[u32]) ->
             &mut weighted,
             &mut weight_sum,
         );
+    }
+    ((weighted + weight_sum / 2) / weight_sum) as u8
+}
+
+#[inline(always)]
+fn bilateral_3x3_fixed_disc_samples(samples: [u8; 5], center: u8, weights: &[u32]) -> u8 {
+    let side_weights = &weights[256..512];
+    let center_weight = weights[2 * 256];
+    let mut weighted = u32::from(center) * center_weight;
+    let mut weight_sum = center_weight;
+    for (position, sample) in samples.into_iter().enumerate() {
+        if position == 2 {
+            continue;
+        }
+        let weight = side_weights[sample.abs_diff(center) as usize];
+        weighted += u32::from(sample) * weight;
+        weight_sum += weight;
     }
     ((weighted + weight_sum / 2) / weight_sum) as u8
 }
