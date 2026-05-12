@@ -38,7 +38,7 @@ shape first, then compare against OpenCV on matching fixtures.
 
 | Priority | Area | Status | Work | Done When |
 | --- | --- | --- | --- | --- |
-| P0 | Bench parity | In progress | Ensure OpenCV and Eidos compare the same fixtures and modes for every overlapped operation. | Reports include fixture, size, mode, OpenCV optimized/scalar-ish, Eidos time, scratch, and ratio. |
+| P0 | Bench parity | Done | Ensure OpenCV and Eidos compare the same fixtures and modes for every overlapped operation. | Reports include fixture, size, mode, OpenCV optimized/scalar-ish, Eidos time, scratch, and ratio. |
 | P0 | Contours | Done | Add OpenCV-style byte Suzuki CCOMP path with padded scratch and recycled labels. | `suzuki_abe_ccomp_border_following` has a byte path with wider-label fallback, correctness tests, and same-fixture benchmarks. |
 | P0 | Contours | In progress | Replace full per-pixel scan with transition/run scan. | Sparse, dense, and camera-frame contour fixtures stop paying full-frame label cost. |
 | P0 | Contours | Done | Rewrite border follower around padded linear offsets. | Hot loop has no bounds-check helper calls and preserves hierarchy tests. |
@@ -65,13 +65,19 @@ Progress:
   with one or more Eidos metrics directories and emits per-row Eidos time,
   scratch, OpenCV optimized/scalar-ish time, and ratios.
 - Verified: `metrics/opencv-fixture-parity-2026-05-12.md` was generated from
-  the OpenCV harness at 1920x1080, and
-  `metrics/opencv-eidos-parity-2026-05-12.md` joined it with the current Eidos
-  P1 metrics for 408 matched rows.
-- Remaining gap: the joined report only includes operations present in the
-  supplied Eidos metrics directories. To mark bench parity fully done, rerun the
-  Eidos support matrix for every overlapped OpenCV operation and feed all of
-  those metrics directories into the join script.
+  the OpenCV harness at 1920x1080.
+- Verified: `metrics/eidos-opencv-overlap-2026-05-12/` covers the 18
+  support-matrix operation pairs that overlap the OpenCV harness across all
+  seven fixtures at 1920x1080.
+- Verified: `metrics/eidos-opencv-contour-overlap-2026-05-12/` covers
+  `contour::connected_component_boundaries` across all seven fixtures at
+  1920x1080.
+- Verified: `metrics/opencv-eidos-overlap-2026-05-12.md` joins all 19 OpenCV
+  operation pairs with Eidos metrics for 1,484 matched rows. A pair coverage
+  check reported no missing operation pairs.
+- Remaining gap: this marks comparison coverage done, not performance parity.
+  The current report still exposes real scalar gaps, especially contours and
+  Bayer demosaic.
 
 ### Contours
 
