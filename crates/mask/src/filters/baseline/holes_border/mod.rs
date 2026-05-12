@@ -57,6 +57,19 @@ pub(crate) fn fill_mask_holes(mask: &mut MaskFrame, scratch: &mut Scratch) -> Ei
     let height = rows.len();
     let pixels = width.saturating_mul(height);
     validate_u32_queue_capacity(pixels, "hole fill queue exceeds u32 pixel index capacity")?;
+
+    if !mask_has_border_background(rows, width, height)? {
+        let mut rows_mut = mask.as_frame_mut().visible_rows_mut(0)?;
+        rows_mut.for_each_row_mut(|_, mut row| {
+            for value in row.data()[..width].iter_mut() {
+                if *value == 0 {
+                    *value = 255;
+                }
+            }
+        });
+        return Ok(());
+    }
+
     let visited_bytes = pixels.saturating_add(7) / 8;
     let (visited, queue) =
         scratch.named_bytes_and_u32_stack_buffer("hole-fill-visited", visited_bytes);
@@ -109,6 +122,43 @@ pub(crate) fn fill_mask_holes(mask: &mut MaskFrame, scratch: &mut Scratch) -> Ei
         }
     });
     Ok(())
+}
+
+pub(crate) fn mask_has_border_background(
+    rows: eidos_core::VisibleRows<'_>,
+    width: usize,
+    height: usize,
+) -> EidosResult<bool> {
+    if width == 0 || height == 0 {
+        return Ok(false);
+    }
+    let top = rows.row(0).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "hole fill top row is outside mask data",
+    })?;
+    if top.data()[..width].contains(&0) {
+        return Ok(true);
+    }
+    if height > 1 {
+        let bottom = rows
+            .row(height - 1)
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "hole fill bottom row is outside mask data",
+            })?;
+        if bottom.data()[..width].contains(&0) {
+            return Ok(true);
+        }
+    }
+    if height > 2 {
+        for y in 1..height - 1 {
+            let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "hole fill border row is outside mask data",
+            })?;
+            if row.data()[0] == 0 || row.data()[width - 1] == 0 {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 pub(crate) fn enqueue_background_runs_in_span(

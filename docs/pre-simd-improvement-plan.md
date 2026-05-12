@@ -244,6 +244,11 @@ Progress:
   about `0.74 ms` and `1.98 MiB` scratch to about `0.43 ms` and `253.12 KiB`.
   Random masks regressed from about `0.80 ms` to about `0.95 ms`, but scratch
   dropped from `1.98 MiB` to about `253.38 KiB`.
+- Done: masks with no border background now fill enclosed zero pixels without
+  allocating the visited bitset. Focused 1920x1080 verification in
+  `/tmp/eidos_fill_holes_noborder` moves dense, flat, and camera-frame
+  fixtures from about `253 KiB` scratch to `0 B`; mixed border-background
+  fixtures keep the exact run-stack traversal.
 
 Remaining gap:
 

@@ -1009,6 +1009,37 @@ fn hole_fill_fills_enclosed_zero_regions_without_touching_border_background() {
 }
 
 #[test]
+fn hole_fill_uses_zero_scratch_when_border_has_no_background() {
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 5,
+        height: 5,
+    })
+    .pattern(FixturePattern::Solid(255))
+    .stride_padding(1)
+    .build_mask()
+    .expect("mask");
+    mask.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            if y == 2 {
+                row.data()[2] = 0;
+            }
+        });
+
+    let mut fill = HoleFill::new();
+    fill.apply(MaskInPlaceArgs { mask: &mut mask })
+        .expect("hole fill");
+
+    assert_eq!(fill.scratch_diagnostics().peak_capacity_bytes, 0);
+    assert!(
+        visible_mask_bytes(&mask, 5, 5)
+            .iter()
+            .all(|&value| value == 255)
+    );
+}
+
+#[test]
 fn hole_fill_preserves_background_connected_to_border() {
     let mut mask = FrameFixture::new(FixtureSize {
         width: 4,
