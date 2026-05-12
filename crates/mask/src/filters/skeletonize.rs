@@ -44,7 +44,8 @@ impl Skeletonize {
     }
 
     fn apply_iterative_morphology(&mut self, args: MorphologyArgs<'_>) -> EidosResult<()> {
-        const BOUNDED_EROSION_START: usize = 32;
+        const DEFAULT_BOUNDED_EROSION_START: usize = 32;
+        const SPARSE_BOUNDED_EROSION_START: usize = 1;
 
         validate_mask_dst(args.src)?;
         validate_mask_dst(args.dst)?;
@@ -58,19 +59,30 @@ impl Skeletonize {
         ensure_reusable_mask_like(args.src, &mut self.next)?;
         zero_mask(self.next.as_mut().expect("next"))?;
         let mut current_bounds = mask_foreground_bounds(self.eroded.as_ref().expect("eroded"))?;
+        let frame_pixels = args
+            .src
+            .as_frame()
+            .descriptor()
+            .width
+            .saturating_mul(args.src.as_frame().descriptor().height);
+        let frame_pixels = usize::try_from(frame_pixels).unwrap_or(usize::MAX);
+        let bounded_erosion_start = current_bounds
+            .filter(|bounds| bounds.area().saturating_mul(2) < frame_pixels)
+            .map(|_| SPARSE_BOUNDED_EROSION_START)
+            .unwrap_or(DEFAULT_BOUNDED_EROSION_START);
         let mut next_dirty_bounds = None;
         let mut iteration = 0usize;
         while let Some(mut bounds) = current_bounds {
             let eroded = self.eroded.as_ref().expect("eroded");
             let next = self.next.as_mut().expect("next");
-            if iteration == BOUNDED_EROSION_START {
+            if iteration == bounded_erosion_start {
                 current_bounds = mask_foreground_bounds(eroded)?;
                 let Some(refreshed_bounds) = current_bounds else {
                     break;
                 };
                 bounds = refreshed_bounds;
             }
-            if iteration < BOUNDED_EROSION_START {
+            if iteration < bounded_erosion_start {
                 current_bounds =
                     skeleton_erode_rect3x3_full_has_any(eroded, next)?.then_some(bounds);
                 skeleton_accumulate_eroded_minus_dilated_full(args.dst, eroded, next)?;

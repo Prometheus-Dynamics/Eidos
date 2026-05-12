@@ -330,6 +330,11 @@ Progress:
   the same 8-connected propagation result.
 - Done: iterative morphology skeletonization has explicit algorithm naming and
   switches to bounded erosion/accumulation once the foreground has contracted.
+- Done: iterative morphology skeletonization now enters bounded
+  erosion/accumulation after the first full erosion when the initial foreground
+  bounding box covers less than half the frame. Full-frame/random masks keep
+  the previous warmup, avoiding the random regression from always starting
+  bounded immediately.
 - Done: iterative morphology skeletonization reuses its operation-owned eroded
   and next work masks across same-shape frames instead of reallocating/cloning
   work images on every apply.
@@ -349,6 +354,9 @@ Progress:
   1920x1080 random native hysteresis to about `12.1-12.4 ms` with only
   `16 KiB` scratch, down from about `2 MiB`; packed random paths are about
   `21-22 ms` with about `2 KiB` scratch, down from about `4 MiB`.
+- Verified: `metrics/pre-simd-iterative-skeleton-sparse-bounds-2026-05-12/`
+  moves 1920x1080 sparse iterative morphology skeletonization from about
+  `156 ms` to about `16 ms`, while random remains around `140-141 ms`.
 - Verified: `iterative_skeletonize_reuses_work_masks_between_frames` covers
   same-shape video-frame reuse for iterative morphology skeletonization. This
   reduces allocation churn, but does not solve the high iteration count.
@@ -366,8 +374,8 @@ Progress:
 Remaining gap:
 
 - This area is not done because skeletonize remains a major slow path:
-  iterative morphology is about `140-157 ms` sparse/random and about
-  `1.85-1.88 s` dense/camera; Zhang-Suen is about `11-12 ms`
+  iterative morphology is now about `16 ms` sparse, `140-141 ms` random, and
+  about `1.85-1.88 s` dense/camera; Zhang-Suen is about `11-12 ms`
   sparse/dense/camera but remains about `1.4-1.5 s` random. The next valid
   scalar work is tighter dirty-region tracking with good locality, packed
   row/bit state for the current mask, or a separately named alternative

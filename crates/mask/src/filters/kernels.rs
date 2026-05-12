@@ -2001,6 +2001,16 @@ impl MaskBounds {
     fn into_option(self) -> Option<Self> {
         (self.min_x != usize::MAX).then_some(self)
     }
+
+    pub(super) fn area(self) -> usize {
+        if self.min_x == usize::MAX {
+            return 0;
+        }
+        self.max_x
+            .saturating_sub(self.min_x)
+            .saturating_add(1)
+            .saturating_mul(self.max_y.saturating_sub(self.min_y).saturating_add(1))
+    }
 }
 
 pub(super) fn mask_foreground_bounds(mask: &MaskFrame) -> EidosResult<Option<MaskBounds>> {
