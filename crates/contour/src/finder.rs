@@ -610,11 +610,22 @@ impl ContourFinder {
             self.suzuki_labels_u8[row_base] = 0;
             self.suzuki_labels_u8[row_base + width + 1] = 0;
             let dst_base = row_base + 1;
+            let dst = &mut self.suzuki_labels_u8[dst_base..dst_base + width];
+            if row_all_zero(src, width) {
+                dst.fill(0);
+                self.suzuki_u8_row_states[y] = SUZUKI_ROW_EMPTY;
+                continue;
+            }
+            if row_all_nonzero(src, width) {
+                dst.fill(1);
+                self.suzuki_u8_row_states[y] = SUZUKI_ROW_FULL;
+                continue;
+            }
             let mut foreground_count = 0usize;
             for x in 0..width {
                 let value = u8::from(src[x] != 0);
                 foreground_count += value as usize;
-                self.suzuki_labels_u8[dst_base + x] = value;
+                dst[x] = value;
             }
             self.suzuki_u8_row_states[y] = if foreground_count == 0 {
                 SUZUKI_ROW_EMPTY
@@ -2543,6 +2554,16 @@ fn mask_likely_fits_suzuki_u8_budget(mask_rows: &[&[u8]], width: usize, height: 
         }
     }
     true
+}
+
+#[inline]
+fn row_all_zero(row: &[u8], width: usize) -> bool {
+    row[..width].iter().all(|&value| value == 0)
+}
+
+#[inline]
+fn row_all_nonzero(row: &[u8], width: usize) -> bool {
+    row[..width].iter().all(|&value| value != 0)
 }
 
 fn next_moore_border_point(

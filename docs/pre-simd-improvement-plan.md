@@ -80,6 +80,9 @@ Progress:
 - Done: same-fixture OpenCV contour comparison in the quick compare harness.
 - In progress: row-state scan skips for empty/full rows. This improved simple
   1080p fixtures but does not yet match OpenCV's transition scanner.
+- Done: byte preprocessing classifies empty/full rows and uses slice fills for
+  those rows. On 1920x1080 R8 fixtures this moved camera/dense to about
+  `0.54-0.57 ms` and sparse to about `0.71 ms`, with `1.98 MiB` scratch.
 
 ### Connected Components And Region Extraction
 
