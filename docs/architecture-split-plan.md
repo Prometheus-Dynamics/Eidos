@@ -128,9 +128,9 @@ Plain module splits are the default first move.
 | [x] | `contour` | find-contours split into API, boundary runs, Suzuki-Abe, and scanline components | keep algorithm identity explicit in filenames |
 | [x] | `geometry` | resize and warp split into API, kernel/fast-path, ROI/remap sampling pieces | keep interpolation and transform-mode files separate |
 | [x] | `motion` | background, difference, and scene paths split by algorithm/path | keep flow planning separate from pixel kernels |
-| [ ] | `draw` | raster/primitive/overlays/pixels are separated | split draw ops by primitive family only if acceleration work needs it |
-| [ ] | `aruco` | dictionary data dominates; detection/decode separate | split detection pipeline into sampling, threshold/mask prep, quad decode, pose |
-| [ ] | `detectors` | aruco and pipeline wrappers | keep operation orchestration here; kernels should live in lower crates |
+| [x] | `draw` | raster, primitive, overlay, and pixel paths split by primitive/render family | backend split only if acceleration work needs it |
+| [x] | `aruco` | dictionary data isolated; detections, geometry, pose, dictionary, and quad decode are separated | keep generated dictionaries as data modules |
+| [x] | `detectors` | aruco wrapper and pipeline composition are separated from lower-crate kernels | keep operation orchestration here; kernels live in lower crates |
 | [x] | `calibration` | algorithm files already separated | keep; split solver internals only around optimization kernels |
 | [x] | `temporal` | algorithm files already separated | keep; backend split unlikely until tracking/filter kernels grow |
 | [x] | `benches` | support matrix split into typed concern modules | keep catalog, runners, reports, comparisons, and fixture selection separated |
@@ -496,4 +496,12 @@ No step should mix architecture movement with algorithm or optimization changes.
 - [x] Split `contour` find-contours into API/kernel selection, boundary-run
   helpers, explicit Suzuki-Abe border tracing, and scanline component tracing
   files.
+- [x] Split `draw` primitive, raster, and overlay scalar shells into
+  API/segments/points/luma/arrow, basic/polygon, and frame-mask/heatmap-label
+  files.
+- [x] Reviewed `aruco`; generated dictionary data is already isolated, and
+  detection, geometry, dictionary, pose, and decoded detection data live in
+  separate modules.
+- [x] Reviewed `detectors`; crate is orchestration-only with aruco wrapper and
+  pipeline composition separated from lower-crate kernels.
 - [x] Verified the workspace after the shell split with `cargo check --workspace`.
