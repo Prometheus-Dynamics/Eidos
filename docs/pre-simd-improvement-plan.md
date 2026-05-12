@@ -42,13 +42,13 @@ shape first, then compare against OpenCV on matching fixtures.
 | P0 | Contours | Done | Add OpenCV-style byte Suzuki CCOMP path with padded scratch and recycled labels. | `suzuki_abe_ccomp_border_following` has a byte path with wider-label fallback, correctness tests, and same-fixture benchmarks. |
 | P0 | Contours | In progress | Replace full per-pixel scan with transition/run scan. | Sparse, dense, and camera-frame contour fixtures stop paying full-frame label cost. |
 | P0 | Contours | Done | Rewrite border follower around padded linear offsets. | Hot loop has no bounds-check helper calls and preserves hierarchy tests. |
-| P1 | Packed luma paths | Pending | Add reusable/native packed-row luma handling for threshold, absdiff, scene change, and local filters. | Packed formats avoid repeated full-frame luma materialization and improve together. |
+| P1 | Packed luma paths | Done | Add reusable/native packed-row luma handling for threshold, absdiff, scene change, and local filters. | Packed formats avoid repeated full-frame luma materialization and improve together. |
 | P1 | Gaussian family | Done | Use row rings and fuse blur+combine for DoG, unsharp, and high-boost where semantics match. | Scratch is bounded by rows, not full frames, and OpenCV ratios improve on real fixtures. |
 | P1 | Bayer demosaic | Pending | Add pattern-specialized row-pair scalar kernels with exact bilinear/green-smoothed mode names. | Bayer worst cases close substantially without changing demosaic algorithm. |
 | P1 | Adaptive threshold | Done | Use row-ring/integral strategy by radius and padded edge handling. | Mean/Gaussian modes are stable across random, gradient, flat, and camera fixtures. |
 | P1 | Bilateral 3x3 | Done | Flatten padded-row neighbor access and hoist invariant weights without large pair tables. | No large scratch regression; random and camera fixtures improve. |
 | P2 | Flood/regions/components | Done | Convert pixel queues to scanline/run queues where exact connectivity permits. | Queue pressure and scratch fall on sparse/large-region masks. |
-| P2 | Morphology/skeleton/hysteresis | Pending | Use compact state, active bounds, row rings, and padded borders. | Iterative ops avoid scanning unchanged full frames. |
+| P2 | Morphology/skeleton/hysteresis | In progress | Use compact state, active bounds, row rings, and padded borders. | Iterative ops avoid scanning unchanged full frames. |
 | P2 | Warp/remap | Done | Split identity, translation, affine nearest, and general remap scalar kernels. | Each named mode has direct OpenCV comparison and no benchmark ambiguity. |
 
 ## Area Notes
@@ -254,6 +254,10 @@ Progress:
 
 Progress:
 
+- Done: fixed threshold, absolute difference, scene-change, adaptive
+  threshold, bilateral, and 3x3 convolution paths now have format-native or
+  row-ring packed/YUYV handling where the operation only needs luma. These
+  paths avoid full-frame luma materialization.
 - Measured and rejected direct-index scalar rewrites for fixed packed RGB
   threshold, YUYV motion absolute-difference/scene-change, and packed RGB
   scene-change sum. On the 1920x1080 gradient fixture these regressed versus the
@@ -261,6 +265,51 @@ Progress:
   work should focus on reducing repeated luma math across operations or adding
   reusable row caches where multiple consumers share the same frame, not simply
   replacing chunk iterators with manual indexing.
+
+Remaining gap:
+
+- Cross-operation luma reuse is not solved yet. The valid future direction is a
+  caller-owned reusable luma-row cache for pipelines that run multiple luma
+  consumers over the same packed frame.
+
+### Morphology, Skeleton, And Hysteresis
+
+- Keep morphology operation names tied to the exact binary operation:
+  rectangular erosion/dilation/open/close/gradient/tophat/blackhat,
+  `SkeletonizeAlgorithm::IterativeMorphology`, and
+  `SkeletonizeAlgorithm::ZhangSuenThinning`.
+- Reuse operation-owned temporaries for compound morphology.
+- Keep hysteresis state compact and row-bounded where full connected
+  propagation is not required.
+- Use active bounds for iterative skeletonization, but do not claim a different
+  thinning algorithm as the same mode.
+
+Progress:
+
+- Done: motion `threshold_difference` uses a three-row state ring for local
+  hysteresis-style thresholding instead of a full-frame intermediate.
+- Done: mask `threshold_hysteresis` classifies directly into the output plane
+  and uses a reusable scratch queue only when weak pixels are promoted.
+- Done: iterative morphology skeletonization has explicit algorithm naming and
+  switches to bounded erosion/accumulation once the foreground has contracted.
+- Done: compound morphology now reuses operation-owned temporary masks for
+  open, close, gradient, tophat, blackhat, and custom-kernel compound modes.
+- Verified: `cargo test -p eidos-mask morphology --release`, including
+  `compound_morphology_reuses_temp_masks_between_frames`.
+- Verified: `metrics/pre-simd-morphology-reuse-2026-05-12/` covers
+  morphology, threshold hysteresis, iterative skeletonization, and
+  Zhang-Suen thinning at 1920x1080 on sparse, dense, random, and camera_frame
+  fixtures. Morphology is about `5.0-5.5 ms`; threshold hysteresis is about
+  `1.0 ms` sparse, `3.8-5.2 ms` dense/camera, and `14.9-15.1 ms` random.
+
+Remaining gap:
+
+- This area is not done because skeletonize remains a major slow path:
+  iterative morphology is about `140-157 ms` sparse/random and about
+  `1.85-1.88 s` dense/camera; Zhang-Suen is about `12 ms` sparse/dense/camera
+  but about `1.55-1.56 s` random. The next valid scalar work is active-frontier
+  Zhang-Suen marking or tighter dirty-region tracking, kept under the explicit
+  `ZhangSuenThinning` mode.
 
 ### Geometry And Sampling
 

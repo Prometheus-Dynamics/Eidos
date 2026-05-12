@@ -414,6 +414,76 @@ fn rectangular_morphology_modes_match_full_mask_oracles() {
     }
 }
 
+#[test]
+fn compound_morphology_reuses_temp_masks_between_frames() {
+    let first = mask_frame(
+        7,
+        5,
+        2,
+        &[
+            0, 0, 255, 0, 0, 0, 0, 0, 255, 255, 255, 0, 255, 0, 255, 255, 255, 255, 255, 0, 0, 0,
+            255, 255, 255, 0, 0, 0, 0, 0, 255, 0, 0, 0, 0,
+        ],
+    );
+    let second = mask_frame(
+        7,
+        5,
+        2,
+        &[
+            0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 0, 0, 0, 0, 255, 255, 255, 0, 0, 0, 0, 255, 255,
+            255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        ],
+    );
+    let mut dst = mask_frame(7, 5, 2, &[0; 35]);
+    let mut morphology = Morphology::new(MorphologyConfig {
+        op: MorphologyOp::BlackHat,
+        radius: 1,
+    });
+
+    morphology
+        .apply(MorphologyArgs {
+            src: &first,
+            dst: &mut dst,
+        })
+        .expect("first blackhat");
+    let temp_a_ptr = morphology
+        .temp_a
+        .as_ref()
+        .and_then(|mask| mask.as_frame().planes().pop())
+        .map(|plane| plane.data().as_ptr())
+        .expect("temp a");
+    let temp_b_ptr = morphology
+        .temp_b
+        .as_ref()
+        .and_then(|mask| mask.as_frame().planes().pop())
+        .map(|plane| plane.data().as_ptr())
+        .expect("temp b");
+
+    morphology
+        .apply(MorphologyArgs {
+            src: &second,
+            dst: &mut dst,
+        })
+        .expect("second blackhat");
+
+    assert_eq!(
+        morphology
+            .temp_a
+            .as_ref()
+            .and_then(|mask| mask.as_frame().planes().pop())
+            .map(|plane| plane.data().as_ptr()),
+        Some(temp_a_ptr)
+    );
+    assert_eq!(
+        morphology
+            .temp_b
+            .as_ref()
+            .and_then(|mask| mask.as_frame().planes().pop())
+            .map(|plane| plane.data().as_ptr()),
+        Some(temp_b_ptr)
+    );
+}
+
 fn mask_frame(width: u32, height: u32, stride_padding: usize, pixels: &[u8]) -> MaskFrame {
     let mut mask = FrameFixture::new(FixtureSize { width, height })
         .stride_padding(stride_padding)

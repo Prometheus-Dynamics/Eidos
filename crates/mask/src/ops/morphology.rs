@@ -4,7 +4,11 @@ use crate::ops::kernels::{
 };
 impl Morphology {
     pub fn new(config: MorphologyConfig) -> Self {
-        Self { config }
+        Self {
+            config,
+            temp_a: None,
+            temp_b: None,
+        }
     }
 
     pub fn config(&self) -> MorphologyConfig {
@@ -30,47 +34,47 @@ impl Morphology {
                 morphology_kernel_single(args.src, args.dst, &config.kernel, true)
             }
             MorphologyOp::Open => {
-                let mut tmp = allocate_temp_like(args.src)?;
-                morphology_kernel_single(args.src, &mut tmp, &config.kernel, false)?;
-                morphology_kernel_single(&tmp, args.dst, &config.kernel, true)
+                let tmp = reusable_temp_like(&mut self.temp_a, args.src)?;
+                morphology_kernel_single(args.src, tmp, &config.kernel, false)?;
+                morphology_kernel_single(tmp, args.dst, &config.kernel, true)
             }
             MorphologyOp::Close => {
-                let mut tmp = allocate_temp_like(args.src)?;
-                morphology_kernel_single(args.src, &mut tmp, &config.kernel, true)?;
-                morphology_kernel_single(&tmp, args.dst, &config.kernel, false)
+                let tmp = reusable_temp_like(&mut self.temp_a, args.src)?;
+                morphology_kernel_single(args.src, tmp, &config.kernel, true)?;
+                morphology_kernel_single(tmp, args.dst, &config.kernel, false)
             }
             MorphologyOp::Gradient => {
                 if matches!(config.kernel, MorphologyKernel::Rect { radius: 1 }) {
                     return morphology_gradient_rect3x3(args.src, args.dst);
                 }
-                let mut eroded = allocate_temp_like(args.src)?;
-                let mut dilated = allocate_temp_like(args.src)?;
-                morphology_kernel_single(args.src, &mut eroded, &config.kernel, false)?;
-                morphology_kernel_single(args.src, &mut dilated, &config.kernel, true)?;
+                let eroded = reusable_temp_like(&mut self.temp_a, args.src)?;
+                let dilated = reusable_temp_like(&mut self.temp_b, args.src)?;
+                morphology_kernel_single(args.src, eroded, &config.kernel, false)?;
+                morphology_kernel_single(args.src, dilated, &config.kernel, true)?;
                 MaskCombine::new(MaskCombineOp::Subtract).apply(MaskCombineArgs {
-                    lhs: &dilated,
-                    rhs: &eroded,
+                    lhs: dilated,
+                    rhs: eroded,
                     dst: args.dst,
                 })
             }
             MorphologyOp::TopHat => {
-                let mut eroded = allocate_temp_like(args.src)?;
-                let mut opened = allocate_temp_like(args.src)?;
-                morphology_kernel_single(args.src, &mut eroded, &config.kernel, false)?;
-                morphology_kernel_single(&eroded, &mut opened, &config.kernel, true)?;
+                let eroded = reusable_temp_like(&mut self.temp_a, args.src)?;
+                let opened = reusable_temp_like(&mut self.temp_b, args.src)?;
+                morphology_kernel_single(args.src, eroded, &config.kernel, false)?;
+                morphology_kernel_single(eroded, opened, &config.kernel, true)?;
                 MaskCombine::new(MaskCombineOp::Subtract).apply(MaskCombineArgs {
                     lhs: args.src,
-                    rhs: &opened,
+                    rhs: opened,
                     dst: args.dst,
                 })
             }
             MorphologyOp::BlackHat => {
-                let mut dilated = allocate_temp_like(args.src)?;
-                let mut closed = allocate_temp_like(args.src)?;
-                morphology_kernel_single(args.src, &mut dilated, &config.kernel, true)?;
-                morphology_kernel_single(&dilated, &mut closed, &config.kernel, false)?;
+                let dilated = reusable_temp_like(&mut self.temp_a, args.src)?;
+                let closed = reusable_temp_like(&mut self.temp_b, args.src)?;
+                morphology_kernel_single(args.src, dilated, &config.kernel, true)?;
+                morphology_kernel_single(dilated, closed, &config.kernel, false)?;
                 MaskCombine::new(MaskCombineOp::Subtract).apply(MaskCombineArgs {
-                    lhs: &closed,
+                    lhs: closed,
                     rhs: args.src,
                     dst: args.dst,
                 })
@@ -89,91 +93,71 @@ impl Morphology {
             MorphologyOp::Erode => morphology_single(args.src, args.dst, self.config.radius, false),
             MorphologyOp::Dilate => morphology_single(args.src, args.dst, self.config.radius, true),
             MorphologyOp::Open => {
-                let mut tmp = allocate_mask_like(eidos_frame::AllocateMaskLike {
-                    src: args.src.as_frame(),
-                    timestamp: args.src.as_frame().meta().timestamp,
-                    stride_alignment: None,
-                    plane_alignment: None,
-                })?;
-                morphology_single(args.src, &mut tmp, self.config.radius, false)?;
-                morphology_single(&tmp, args.dst, self.config.radius, true)
+                let tmp = reusable_temp_like(&mut self.temp_a, args.src)?;
+                morphology_single(args.src, tmp, self.config.radius, false)?;
+                morphology_single(tmp, args.dst, self.config.radius, true)
             }
             MorphologyOp::Close => {
-                let mut tmp = allocate_mask_like(eidos_frame::AllocateMaskLike {
-                    src: args.src.as_frame(),
-                    timestamp: args.src.as_frame().meta().timestamp,
-                    stride_alignment: None,
-                    plane_alignment: None,
-                })?;
-                morphology_single(args.src, &mut tmp, self.config.radius, true)?;
-                morphology_single(&tmp, args.dst, self.config.radius, false)
+                let tmp = reusable_temp_like(&mut self.temp_a, args.src)?;
+                morphology_single(args.src, tmp, self.config.radius, true)?;
+                morphology_single(tmp, args.dst, self.config.radius, false)
             }
             MorphologyOp::Gradient => {
                 if self.config.radius == 1 {
                     return morphology_gradient_rect3x3(args.src, args.dst);
                 }
-                let mut eroded = allocate_mask_like(eidos_frame::AllocateMaskLike {
-                    src: args.src.as_frame(),
-                    timestamp: args.src.as_frame().meta().timestamp,
-                    stride_alignment: None,
-                    plane_alignment: None,
-                })?;
-                let mut dilated = allocate_mask_like(eidos_frame::AllocateMaskLike {
-                    src: args.src.as_frame(),
-                    timestamp: args.src.as_frame().meta().timestamp,
-                    stride_alignment: None,
-                    plane_alignment: None,
-                })?;
-                morphology_single(args.src, &mut eroded, self.config.radius, false)?;
-                morphology_single(args.src, &mut dilated, self.config.radius, true)?;
+                let eroded = reusable_temp_like(&mut self.temp_a, args.src)?;
+                let dilated = reusable_temp_like(&mut self.temp_b, args.src)?;
+                morphology_single(args.src, eroded, self.config.radius, false)?;
+                morphology_single(args.src, dilated, self.config.radius, true)?;
                 MaskCombine::new(MaskCombineOp::Subtract).apply(MaskCombineArgs {
-                    lhs: &dilated,
-                    rhs: &eroded,
+                    lhs: dilated,
+                    rhs: eroded,
                     dst: args.dst,
                 })
             }
             MorphologyOp::TopHat => {
-                let mut opened = allocate_mask_like(eidos_frame::AllocateMaskLike {
-                    src: args.src.as_frame(),
-                    timestamp: args.src.as_frame().meta().timestamp,
-                    stride_alignment: None,
-                    plane_alignment: None,
-                })?;
-                Morphology::new(MorphologyConfig {
-                    op: MorphologyOp::Open,
-                    radius: self.config.radius,
-                })
-                .apply(MorphologyArgs {
-                    src: args.src,
-                    dst: &mut opened,
-                })?;
+                let eroded = reusable_temp_like(&mut self.temp_a, args.src)?;
+                let opened = reusable_temp_like(&mut self.temp_b, args.src)?;
+                morphology_single(args.src, eroded, self.config.radius, false)?;
+                morphology_single(eroded, opened, self.config.radius, true)?;
                 MaskCombine::new(MaskCombineOp::Subtract).apply(MaskCombineArgs {
                     lhs: args.src,
-                    rhs: &opened,
+                    rhs: opened,
                     dst: args.dst,
                 })
             }
             MorphologyOp::BlackHat => {
-                let mut closed = allocate_mask_like(eidos_frame::AllocateMaskLike {
-                    src: args.src.as_frame(),
-                    timestamp: args.src.as_frame().meta().timestamp,
-                    stride_alignment: None,
-                    plane_alignment: None,
-                })?;
-                Morphology::new(MorphologyConfig {
-                    op: MorphologyOp::Close,
-                    radius: self.config.radius,
-                })
-                .apply(MorphologyArgs {
-                    src: args.src,
-                    dst: &mut closed,
-                })?;
+                let dilated = reusable_temp_like(&mut self.temp_a, args.src)?;
+                let closed = reusable_temp_like(&mut self.temp_b, args.src)?;
+                morphology_single(args.src, dilated, self.config.radius, true)?;
+                morphology_single(dilated, closed, self.config.radius, false)?;
                 MaskCombine::new(MaskCombineOp::Subtract).apply(MaskCombineArgs {
-                    lhs: &closed,
+                    lhs: closed,
                     rhs: args.src,
                     dst: args.dst,
                 })
             }
         }
     }
+}
+
+fn reusable_temp_like<'a>(
+    slot: &'a mut Option<MaskFrame>,
+    src: &MaskFrame,
+) -> EidosResult<&'a mut MaskFrame> {
+    let needs_alloc = slot
+        .as_ref()
+        .map(|temp| {
+            let src_desc = src.as_frame().descriptor();
+            let temp_desc = temp.as_frame().descriptor();
+            src_desc.width != temp_desc.width
+                || src_desc.height != temp_desc.height
+                || src_desc.fourcc != temp_desc.fourcc
+        })
+        .unwrap_or(true);
+    if needs_alloc {
+        *slot = Some(allocate_temp_like(src)?);
+    }
+    Ok(slot.as_mut().expect("morphology temp allocated"))
 }

@@ -194,6 +194,8 @@ pub struct MorphologyArgs<'a> {
 
 pub struct Morphology {
     pub(crate) config: MorphologyConfig,
+    pub(crate) temp_a: Option<MaskFrame>,
+    pub(crate) temp_b: Option<MaskFrame>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
