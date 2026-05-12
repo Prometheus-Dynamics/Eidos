@@ -59,6 +59,7 @@ pub struct CandidateQuadFinderConfig {
     pub min_width: u32,
     pub min_height: u32,
     pub min_points: usize,
+    pub contour_algorithm: ContourTraceAlgorithm,
 }
 
 impl Default for CandidateQuadFinderConfig {
@@ -67,6 +68,7 @@ impl Default for CandidateQuadFinderConfig {
             min_width: 4,
             min_height: 4,
             min_points: 4,
+            contour_algorithm: ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing,
         }
     }
 }
@@ -216,7 +218,7 @@ impl CandidateQuadFinder {
             config,
             contours: ContourFinder::new(ContourFinderConfig {
                 external_only: true,
-                algorithm: ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing,
+                algorithm: config.contour_algorithm,
                 ..ContourFinderConfig::default()
             }),
             measurer: ContourMeasurer::new(),
@@ -333,6 +335,7 @@ mod tests {
             min_width: 4,
             min_height: 4,
             min_points: 4,
+            contour_algorithm: ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing,
         })
         .apply(CandidateQuadFinderArgs { mask: &mask })
         .expect("quads")
@@ -375,6 +378,7 @@ mod tests {
                 min_width: 4,
                 min_height: 4,
                 min_points: 4,
+                contour_algorithm: ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing,
             },
         })
         .apply_with_report(&frame)
