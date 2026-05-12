@@ -141,6 +141,16 @@ Progress:
 - Prefer same-layout packed operations for diff, scene score, threshold, and
   overlays.
 
+Progress:
+
+- Measured and rejected direct-index scalar rewrites for fixed packed RGB
+  threshold, YUYV motion absolute-difference/scene-change, and packed RGB
+  scene-change sum. On the 1920x1080 gradient fixture these regressed versus the
+  existing iterator/chunk kernels, so they were not kept. Future packed-luma
+  work should focus on reducing repeated luma math across operations or adding
+  reusable row caches where multiple consumers share the same frame, not simply
+  replacing chunk iterators with manual indexing.
+
 ### Geometry And Sampling
 
 - Keep identity, translation, nearest affine, bilinear affine, and general remap
