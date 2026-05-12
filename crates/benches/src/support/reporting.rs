@@ -1,0 +1,419 @@
+pub fn operation_support_summary(rows: &[SupportMatrixRow]) -> Vec<OperationSupportSummary> {
+    let mut summaries = operation_support_catalog();
+    for summary in &mut summaries {
+        let has_declared_paths = rows
+            .iter()
+            .any(|row| row.crate_name == summary.crate_name && row.operation == summary.operation);
+        if has_declared_paths {
+            for cell in &mut summary.cells {
+                cell.status =
+                    best_format_status(rows, summary.crate_name, summary.operation, cell.format);
+            }
+        }
+    }
+    summaries
+}
+
+pub fn operation_support_summary_markdown(summaries: &[OperationSupportSummary]) -> String {
+    let mut out = String::new();
+    out.push_str("# Eidos Operation Support Summary\n\n");
+    out.push_str("Legend: ✅ native/direct, 🟨 supported with derived-luma/conversion/materialization cost, ❌ unsupported, ➖ not frame-format applicable.\n\n");
+    out.push_str("| Crate | Operation |");
+    for format in SUPPORT_SUMMARY_FORMATS.iter().copied() {
+        out.push_str(&format!(" {} |", fourcc_label(format)));
+    }
+    out.push('\n');
+    out.push_str("| --- | --- |");
+    for _ in SUPPORT_SUMMARY_FORMATS {
+        out.push_str(" :---: |");
+    }
+    out.push('\n');
+    for summary in summaries {
+        out.push_str(&format!(
+            "| {} | {} |",
+            summary.crate_name, summary.operation
+        ));
+        for cell in &summary.cells {
+            out.push_str(&format!(" {} |", cell.status.symbol()));
+        }
+        out.push('\n');
+    }
+    out
+}
+
+pub fn support_matrix_markdown(rows: &[SupportMatrixRow]) -> String {
+    let mut out = String::new();
+    out.push_str("# Eidos Support Matrix\n\n");
+    out.push_str("| Crate | Operation | Method | Input | Output | Path | Reads/px | Writes/px | Scratch | Materializes | Bench |\n");
+    out.push_str("| --- | --- | --- | --- | --- | --- | ---: | ---: | --- | --- | --- |\n");
+    for row in rows {
+        out.push_str(&format!(
+            "| {} | {} | {} | {} | {} | {:?} | {} | {} | {} | {} | {} |\n",
+            row.crate_name,
+            row.operation,
+            operation_method(row.crate_name, row.operation),
+            fourcc_label(row.input_format),
+            fourcc_label(row.output_format),
+            row.path_kind,
+            row.input_reads_per_pixel,
+            row.output_writes_per_pixel,
+            yes_no(row.expects_scratch),
+            yes_no(row.materializes_intermediate),
+            yes_no(row.benchmarkable),
+        ));
+    }
+    out
+}
+
+pub fn run_support_matrix_benchmarks(
+    size: BenchFrameSize,
+    iterations: u64,
+) -> Result<Vec<SupportBenchmarkReport>, EidosError> {
+    run_support_rows_benchmarks(&support_matrix_rows(), size, iterations)
+}
+
+pub fn run_support_rows_benchmarks(
+    rows: &[SupportMatrixRow],
+    size: BenchFrameSize,
+    iterations: u64,
+) -> Result<Vec<SupportBenchmarkReport>, EidosError> {
+    run_support_rows_benchmarks_with_progress(rows, size, iterations, false)
+}
+
+pub fn run_support_rows_benchmarks_with_progress(
+    rows: &[SupportMatrixRow],
+    size: BenchFrameSize,
+    iterations: u64,
+    progress: bool,
+) -> Result<Vec<SupportBenchmarkReport>, EidosError> {
+    run_support_rows_benchmarks_with_fixture(
+        rows,
+        size,
+        iterations,
+        progress,
+        BenchInputFixture::Gradient,
+    )
+}
+
+pub fn run_support_rows_benchmarks_with_fixture(
+    rows: &[SupportMatrixRow],
+    size: BenchFrameSize,
+    iterations: u64,
+    progress: bool,
+    input_fixture: BenchInputFixture,
+) -> Result<Vec<SupportBenchmarkReport>, EidosError> {
+    let iterations = iterations.max(1);
+    let mut reports = Vec::new();
+    let benchmarkable = rows
+        .iter()
+        .filter(|row| row.benchmarkable)
+        .cloned()
+        .collect::<Vec<_>>();
+    for (index, row) in benchmarkable.iter().enumerate() {
+        if progress {
+            eprintln!(
+                "[{}/{}] {}::{} {} -> {} {:?} {}x{} fixture:{}",
+                index + 1,
+                benchmarkable.len(),
+                row.crate_name,
+                row.operation,
+                fourcc_label(row.input_format),
+                fourcc_label(row.output_format),
+                row.path_kind,
+                size.width,
+                size.height,
+                input_fixture.label()
+            );
+        }
+        let report = with_input_fixture(input_fixture, || run_support_row(row, size, iterations))?;
+        reports.push(SupportBenchmarkReport {
+            row: row.clone(),
+            report,
+            input_fixture,
+        });
+    }
+    Ok(reports)
+}
+
+pub fn support_benchmarks_markdown(reports: &[SupportBenchmarkReport]) -> String {
+    let mut out = String::new();
+    out.push_str("# Eidos Support Matrix Benchmarks\n\n");
+    out.push_str("| Crate | Operation | Method | Fixture | Input | Output | Path | Size | Iterations | Time/iter | Total op time | Metrics path | Scratch |\n");
+    out.push_str(
+        "| --- | --- | --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | --- | ---: |\n",
+    );
+    for report in reports {
+        out.push_str(&format!(
+            "| {} | {} | {} | {} | {} | {} | {:?} | {}x{} | {} | {} | {} | {} | {} |\n",
+            report.row.crate_name,
+            report.row.operation,
+            operation_method(report.row.crate_name, report.row.operation),
+            report.input_fixture.label(),
+            fourcc_label(report.row.input_format),
+            fourcc_label(report.row.output_format),
+            report.row.path_kind,
+            report.report.scenario.size.width,
+            report.report.scenario.size.height,
+            report.report.measurement.iterations,
+            time_label(report.report.measurement.ns_per_iter()),
+            time_label(report.report.measurement.operation_elapsed_ns),
+            report.report.selected_path_label(),
+            bytes_label(report.report.measurement.scratch_high_water_bytes),
+        ));
+    }
+    out
+}
+
+pub fn support_metrics_index_markdown(reports: &[SupportBenchmarkReport]) -> String {
+    let mut out = String::new();
+    out.push_str("# Eidos Metrics\n\n");
+    out.push_str("Generated from support-matrix smoke benchmarks. These numbers are descriptive baselines, not statistically rigorous Criterion results.\n\n");
+    out.push_str("See [coverage gaps](coverage.md) for catalog operations that still do not have support-matrix benchmark runners.\n\n");
+    out.push_str("| Crate | Bench Rows | Fixtures | Resolutions | Best Time/iter | Worst Time/iter | Peak Scratch | Peak Temp Alloc | Peak Output Alloc |\n");
+    out.push_str("| --- | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: |\n");
+    for crate_name in benchmarked_crates(reports) {
+        let crate_reports = reports_for_crate(reports, crate_name);
+        let resolutions = resolution_labels(&crate_reports);
+        let fixtures = fixture_labels(&crate_reports);
+        let best = crate_reports
+            .iter()
+            .map(|report| report.report.measurement.ns_per_iter())
+            .min()
+            .unwrap_or(0);
+        let worst = crate_reports
+            .iter()
+            .map(|report| report.report.measurement.ns_per_iter())
+            .max()
+            .unwrap_or(0);
+        let peak_scratch = crate_reports
+            .iter()
+            .map(|report| report.report.measurement.scratch_high_water_bytes)
+            .max()
+            .unwrap_or(0);
+        let peak_temp_alloc = crate_reports
+            .iter()
+            .map(|report| metrics_counters(report).temporary_bytes_allocated)
+            .max()
+            .unwrap_or(0);
+        let peak_output_alloc = crate_reports
+            .iter()
+            .map(|report| metrics_counters(report).output_bytes_allocated)
+            .max()
+            .unwrap_or(0);
+        out.push_str(&format!(
+            "| [{}]({}.md) | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+            crate_name,
+            crate_name,
+            crate_reports.len(),
+            fixtures,
+            resolutions,
+            time_label(best),
+            time_label(worst),
+            bytes_label(peak_scratch),
+            bytes_label(peak_temp_alloc),
+            bytes_label(peak_output_alloc),
+        ));
+    }
+    out
+}
+
+pub fn support_metrics_coverage_markdown() -> String {
+    let rows = support_matrix_rows();
+    let benchmarked = rows
+        .iter()
+        .filter(|row| row.benchmarkable)
+        .map(|row| (row.crate_name, row.operation))
+        .collect::<BTreeSet<_>>();
+    let summaries = operation_support_summary(&rows);
+    let mut out = String::new();
+    out.push_str("# Eidos Metrics Coverage Gaps\n\n");
+    out.push_str("This report lists catalog operations that have support metadata but do not yet have a support-matrix benchmark runner. Closing these rows is the main path to measuring the repo before architecture-specific acceleration work.\n\n");
+    out.push_str("| Crate | Operation | Native Formats | Costly Formats | Gap |\n");
+    out.push_str("| --- | --- | ---: | ---: | --- |\n");
+    for summary in summaries
+        .iter()
+        .filter(|summary| !benchmarked.contains(&(summary.crate_name, summary.operation)))
+    {
+        let native = summary
+            .cells
+            .iter()
+            .filter(|cell| cell.status == FormatSupportStatus::Native)
+            .count();
+        let costly = summary
+            .cells
+            .iter()
+            .filter(|cell| cell.status == FormatSupportStatus::Costly)
+            .count();
+        out.push_str(&format!(
+            "| {} | {} | {} | {} | runner missing |\n",
+            summary.crate_name, summary.operation, native, costly,
+        ));
+    }
+    let unbenchmarked_paths = rows
+        .iter()
+        .filter(|row| !row.benchmarkable)
+        .collect::<Vec<_>>();
+    if !unbenchmarked_paths.is_empty() {
+        out.push_str("\n## Declared Paths Without Benchmark Coverage\n\n");
+        out.push_str("These operation/format paths are declared as supported, but the current support-matrix runner cannot produce a benchmark row for them. Most of these are fixture-generation gaps rather than algorithm gaps.\n\n");
+        out.push_str("| Crate | Operation | Input | Output | Path | Gap |\n");
+        out.push_str("| --- | --- | --- | --- | --- | --- |\n");
+        for row in unbenchmarked_paths {
+            out.push_str(&format!(
+                "| {} | {} | {} | {} | {:?} | fixture/runner missing |\n",
+                row.crate_name,
+                row.operation,
+                fourcc_label(row.input_format),
+                fourcc_label(row.output_format),
+                row.path_kind,
+            ));
+        }
+    }
+    out
+}
+
+pub fn support_metrics_crate_markdowns(
+    reports: &[SupportBenchmarkReport],
+) -> Vec<(String, String)> {
+    benchmarked_crates(reports)
+        .into_iter()
+        .map(|crate_name| {
+            (
+                crate_name.to_string(),
+                support_metrics_crate_markdown(crate_name, reports),
+            )
+        })
+        .collect()
+}
+
+pub fn support_metrics_crate_markdown(
+    crate_name: &str,
+    reports: &[SupportBenchmarkReport],
+) -> String {
+    let crate_reports = reports_for_crate(reports, crate_name);
+    let mut out = String::new();
+    out.push_str(&format!("# Eidos {} Metrics\n\n", crate_name));
+    out.push_str("Rows are grouped by fixture, operation, format path, resolution, and output. `ns/px` and `MP/s` use the source frame pixel count so downscale-like operations remain comparable by input size.\n\n");
+    out.push_str("| Fixture | Operation | Method | Input | Output | Declared Path | Metrics Path | Size | Iterations | Time/iter | ns/px | MP/s | Total op time | Scratch | Scratch B/px | Temp Alloc | Output Alloc | Output Allocs | Conversions | Metrics Materializes | Declared Materializes |\n");
+    out.push_str("| --- | --- | --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |\n");
+    for report in crate_reports {
+        let pixels = u128::from(report.report.scenario.size.width)
+            .saturating_mul(u128::from(report.report.scenario.size.height))
+            .max(1);
+        let ns_per_px = report.report.measurement.ns_per_iter() / pixels;
+        let counters = metrics_counters(report);
+        out.push_str(&format!(
+            "| {} | {} | {} | {} | {} | {:?} | {} | {}x{} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+            report.input_fixture.label(),
+            report.row.operation,
+            operation_method(report.row.crate_name, report.row.operation),
+            fourcc_label(report.row.input_format),
+            fourcc_label(report.row.output_format),
+            report.row.path_kind,
+            report.report.selected_path_label(),
+            report.report.scenario.size.width,
+            report.report.scenario.size.height,
+            report.report.measurement.iterations,
+            time_label(report.report.measurement.ns_per_iter()),
+            ns_per_px,
+            megapixels_per_second(pixels, report.report.measurement.ns_per_iter()),
+            time_label(report.report.measurement.operation_elapsed_ns),
+            bytes_label(report.report.measurement.scratch_high_water_bytes),
+            bytes_per_pixel(report.report.measurement.scratch_high_water_bytes, pixels),
+            bytes_label(counters.temporary_bytes_allocated),
+            bytes_label(counters.output_bytes_allocated),
+            counters.output_allocations,
+            counters.conversions,
+            counters.materializations,
+            yes_no(report.row.materializes_intermediate),
+        ));
+    }
+    out
+}
+
+fn metrics_counters(report: &SupportBenchmarkReport) -> eidos_core::CvOperationCounters {
+    report
+        .report
+        .operation_metrics
+        .as_ref()
+        .map(|metrics| metrics.counters)
+        .unwrap_or_default()
+}
+
+fn time_label(ns: u128) -> String {
+    if ns >= 1_000_000 {
+        format!("{:.2} ms", ns as f64 / 1_000_000.0)
+    } else if ns >= 1_000 {
+        format!("{:.2} us", ns as f64 / 1_000.0)
+    } else {
+        format!("{ns} ns")
+    }
+}
+
+fn bytes_label(bytes: usize) -> String {
+    const KIB: f64 = 1024.0;
+    const MIB: f64 = 1024.0 * 1024.0;
+    if bytes >= 1024 * 1024 {
+        format!("{:.2} MiB", bytes as f64 / MIB)
+    } else if bytes >= 1024 {
+        format!("{:.2} KiB", bytes as f64 / KIB)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+fn bytes_per_pixel(bytes: usize, pixels: u128) -> String {
+    format!("{:.2}", bytes as f64 / pixels.max(1) as f64)
+}
+
+fn megapixels_per_second(pixels: u128, ns_per_iter: u128) -> String {
+    if ns_per_iter == 0 {
+        return "n/a".to_string();
+    }
+    format!("{:.2}", pixels as f64 * 1_000.0 / ns_per_iter as f64)
+}
+
+fn benchmarked_crates(reports: &[SupportBenchmarkReport]) -> Vec<&str> {
+    reports
+        .iter()
+        .map(|report| report.row.crate_name)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+fn reports_for_crate<'a>(
+    reports: &'a [SupportBenchmarkReport],
+    crate_name: &str,
+) -> Vec<&'a SupportBenchmarkReport> {
+    reports
+        .iter()
+        .filter(|report| report.row.crate_name == crate_name)
+        .collect()
+}
+
+fn resolution_labels(reports: &[&SupportBenchmarkReport]) -> String {
+    reports
+        .iter()
+        .map(|report| {
+            format!(
+                "{}x{}",
+                report.report.scenario.size.width, report.report.scenario.size.height
+            )
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn fixture_labels(reports: &[&SupportBenchmarkReport]) -> String {
+    reports
+        .iter()
+        .map(|report| report.input_fixture.label())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+

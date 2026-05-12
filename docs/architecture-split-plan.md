@@ -133,7 +133,7 @@ Plain module splits are the default first move.
 | [ ] | `detectors` | aruco and pipeline wrappers | keep operation orchestration here; kernels should live in lower crates |
 | [x] | `calibration` | algorithm files already separated | keep; split solver internals only around optimization kernels |
 | [x] | `temporal` | algorithm files already separated | keep; backend split unlikely until tracking/filter kernels grow |
-| [ ] | `benches` | `support.rs` is monolithic | split support matrix into catalog, runners, reports, comparisons, and fixture selection |
+| [x] | `benches` | support matrix split into typed concern modules | keep catalog, runners, reports, comparisons, and fixture selection separated |
 
 ## Detailed Target Layouts
 
@@ -467,4 +467,6 @@ No step should mix architecture movement with algorithm or optimization changes.
   `decode_quad.rs`, and `composition.rs`.
 - [x] Moved remaining motion and contour-analysis `kernels.rs` files into
   `kernels/scalar.rs` shell modules.
+- [x] Split `benches::support` into `types`, `matrix_core`, `reporting`,
+  `catalog`, `runners`, `fixtures`, and `formats` files.
 - [x] Verified the workspace after the shell split with `cargo check --workspace`.
