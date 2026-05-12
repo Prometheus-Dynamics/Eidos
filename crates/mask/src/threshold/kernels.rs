@@ -2438,7 +2438,9 @@ pub(super) fn hysteresis_threshold_rows(
             for x in 0..width {
                 let index = y * width + x;
                 if state[index] == STRONG {
-                    promote_weak_hysteresis_neighbors_contiguous(state, queue, width, height, x, y);
+                    promote_weak_hysteresis_neighbors_contiguous_scan(
+                        state, queue, width, height, x, y, index,
+                    );
                 }
             }
         }
@@ -2456,8 +2458,15 @@ pub(super) fn hysteresis_threshold_rows(
             let row_start = y * stride;
             for x in 0..width {
                 if state[row_start + x] == STRONG {
-                    promote_weak_hysteresis_neighbors_strided(
-                        state, queue, width, height, stride, x, y,
+                    promote_weak_hysteresis_neighbors_strided_scan(
+                        state,
+                        queue,
+                        width,
+                        height,
+                        stride,
+                        x,
+                        y,
+                        y * width + x,
                     );
                 }
             }
@@ -2612,6 +2621,64 @@ fn promote_weak_hysteresis_neighbors_contiguous(
     }
 }
 
+fn promote_weak_hysteresis_neighbors_contiguous_scan(
+    state: &mut [u8],
+    queue: &mut Vec<u32>,
+    width: usize,
+    height: usize,
+    x: usize,
+    y: usize,
+    scan_index: usize,
+) {
+    if x > 0 && y > 0 && x + 1 < width && y + 1 < height {
+        let center = y * width + x;
+        promote_hysteresis_neighbor_scan(
+            state,
+            queue,
+            center - width - 1,
+            center - width - 1,
+            scan_index,
+        );
+        promote_hysteresis_neighbor_scan(state, queue, center - width, center - width, scan_index);
+        promote_hysteresis_neighbor_scan(
+            state,
+            queue,
+            center - width + 1,
+            center - width + 1,
+            scan_index,
+        );
+        promote_hysteresis_neighbor_scan(state, queue, center - 1, center - 1, scan_index);
+        promote_hysteresis_neighbor_scan(state, queue, center + 1, center + 1, scan_index);
+        promote_hysteresis_neighbor_scan(
+            state,
+            queue,
+            center + width - 1,
+            center + width - 1,
+            scan_index,
+        );
+        promote_hysteresis_neighbor_scan(state, queue, center + width, center + width, scan_index);
+        promote_hysteresis_neighbor_scan(
+            state,
+            queue,
+            center + width + 1,
+            center + width + 1,
+            scan_index,
+        );
+        return;
+    }
+
+    let y_min = y.saturating_sub(1);
+    let y_max = y.saturating_add(1).min(height.saturating_sub(1));
+    let x_min = x.saturating_sub(1);
+    let x_max = x.saturating_add(1).min(width.saturating_sub(1));
+    for yy in y_min..=y_max {
+        for xx in x_min..=x_max {
+            let neighbor = yy * width + xx;
+            promote_hysteresis_neighbor_scan(state, queue, neighbor, neighbor, scan_index);
+        }
+    }
+}
+
 fn promote_weak_hysteresis_neighbors_strided(
     state: &mut [u8],
     queue: &mut Vec<u32>,
@@ -2648,6 +2715,79 @@ fn promote_weak_hysteresis_neighbors_strided(
     }
 }
 
+fn promote_weak_hysteresis_neighbors_strided_scan(
+    state: &mut [u8],
+    queue: &mut Vec<u32>,
+    width: usize,
+    height: usize,
+    stride: usize,
+    x: usize,
+    y: usize,
+    scan_index: usize,
+) {
+    if x > 0 && y > 0 && x + 1 < width && y + 1 < height {
+        let center = y * stride + x;
+        let queue_center = y * width + x;
+        promote_hysteresis_neighbor_scan(
+            state,
+            queue,
+            center - stride - 1,
+            queue_center - width - 1,
+            scan_index,
+        );
+        promote_hysteresis_neighbor_scan(
+            state,
+            queue,
+            center - stride,
+            queue_center - width,
+            scan_index,
+        );
+        promote_hysteresis_neighbor_scan(
+            state,
+            queue,
+            center - stride + 1,
+            queue_center - width + 1,
+            scan_index,
+        );
+        promote_hysteresis_neighbor_scan(state, queue, center - 1, queue_center - 1, scan_index);
+        promote_hysteresis_neighbor_scan(state, queue, center + 1, queue_center + 1, scan_index);
+        promote_hysteresis_neighbor_scan(
+            state,
+            queue,
+            center + stride - 1,
+            queue_center + width - 1,
+            scan_index,
+        );
+        promote_hysteresis_neighbor_scan(
+            state,
+            queue,
+            center + stride,
+            queue_center + width,
+            scan_index,
+        );
+        promote_hysteresis_neighbor_scan(
+            state,
+            queue,
+            center + stride + 1,
+            queue_center + width + 1,
+            scan_index,
+        );
+        return;
+    }
+
+    let y_min = y.saturating_sub(1);
+    let y_max = y.saturating_add(1).min(height.saturating_sub(1));
+    let x_min = x.saturating_sub(1);
+    let x_max = x.saturating_add(1).min(width.saturating_sub(1));
+    for yy in y_min..=y_max {
+        for xx in x_min..=x_max {
+            let state_index = yy * stride + xx;
+            let queue_index = yy * width + xx;
+            promote_hysteresis_neighbor_scan(state, queue, state_index, queue_index, scan_index);
+        }
+    }
+}
+
 #[inline]
 fn promote_hysteresis_neighbor(
     state: &mut [u8],
@@ -2661,6 +2801,25 @@ fn promote_hysteresis_neighbor(
     if state[state_index] == WEAK {
         state[state_index] = STRONG;
         queue.push(queue_index as u32);
+    }
+}
+
+#[inline]
+fn promote_hysteresis_neighbor_scan(
+    state: &mut [u8],
+    queue: &mut Vec<u32>,
+    state_index: usize,
+    queue_index: usize,
+    scan_index: usize,
+) {
+    const WEAK: u8 = 1;
+    const STRONG: u8 = 2;
+
+    if state[state_index] == WEAK {
+        state[state_index] = STRONG;
+        if queue_index <= scan_index {
+            queue.push(queue_index as u32);
+        }
     }
 }
 

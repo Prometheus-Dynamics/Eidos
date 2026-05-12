@@ -320,6 +320,9 @@ Progress:
   hysteresis-style thresholding instead of a full-frame intermediate.
 - Done: mask `threshold_hysteresis` classifies directly into the output plane
   and uses a reusable scratch queue only when weak pixels are promoted.
+- Done: `threshold_hysteresis` no longer queues promoted weak pixels that are
+  later in the initial raster scan, avoiding duplicate queue work while keeping
+  the same 8-connected propagation result.
 - Done: iterative morphology skeletonization has explicit algorithm naming and
   switches to bounded erosion/accumulation once the foreground has contracted.
 - Done: compound morphology now reuses operation-owned temporary masks for
@@ -331,6 +334,10 @@ Progress:
   Zhang-Suen thinning at 1920x1080 on sparse, dense, random, and camera_frame
   fixtures. Morphology is about `5.0-5.5 ms`; threshold hysteresis is about
   `1.0 ms` sparse, `3.8-5.2 ms` dense/camera, and `14.9-15.1 ms` random.
+- Verified: `metrics/pre-simd-hysteresis-scan-queue-2026-05-12/` moves
+  1920x1080 random native hysteresis to about `12.1-12.4 ms` with only
+  `16 KiB` scratch, down from about `2 MiB`; packed random paths are about
+  `21-22 ms` with about `2 KiB` scratch, down from about `4 MiB`.
 
 Remaining gap:
 
