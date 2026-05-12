@@ -2630,17 +2630,43 @@ fn mask_all_nonzero(mask_rows: &[&[u8]], width: usize, height: usize) -> bool {
     mask_rows
         .iter()
         .take(height)
-        .all(|row| row[..width].iter().all(|&value| value != 0))
+        .all(|row| !slice_has_zero_u8(&row[..width]))
 }
 
 #[inline]
 fn row_all_zero(row: &[u8], width: usize) -> bool {
-    row[..width].iter().all(|&value| value == 0)
+    !slice_has_nonzero_u8(&row[..width])
 }
 
 #[inline]
 fn row_all_nonzero(row: &[u8], width: usize) -> bool {
-    row[..width].iter().all(|&value| value != 0)
+    !slice_has_zero_u8(&row[..width])
+}
+
+#[inline]
+fn slice_has_nonzero_u8(values: &[u8]) -> bool {
+    let mut chunks = values.chunks_exact(size_of::<u64>());
+    for chunk in &mut chunks {
+        if u64::from_ne_bytes(chunk.try_into().unwrap()) != 0 {
+            return true;
+        }
+    }
+    chunks.remainder().iter().any(|&value| value != 0)
+}
+
+#[inline]
+fn slice_has_zero_u8(values: &[u8]) -> bool {
+    const LO_BITS: u64 = 0x0101_0101_0101_0101;
+    const HI_BITS: u64 = 0x8080_8080_8080_8080;
+
+    let mut chunks = values.chunks_exact(size_of::<u64>());
+    for chunk in &mut chunks {
+        let word = u64::from_ne_bytes(chunk.try_into().unwrap());
+        if ((word.wrapping_sub(LO_BITS)) & !word & HI_BITS) != 0 {
+            return true;
+        }
+    }
+    chunks.remainder().iter().any(|&value| value == 0)
 }
 
 fn next_moore_border_point(

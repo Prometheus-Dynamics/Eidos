@@ -91,6 +91,12 @@ Progress:
   through helper calls in the hot loop. On 1920x1080 R8 random masks this moved
   the focused run from about `6.62 ms` to about `6.32 ms`; simple sparse/dense
   fixtures remain in the same sub-millisecond range.
+- Done: row classification now uses scalar word-at-a-time zero/nonzero tests
+  before the Suzuki run scan. On 1920x1080 R8 fixtures this moved random to
+  about `6.03 ms`, all-foreground camera/dense to about `0.13 ms`, and sparse
+  to about `0.37 ms`. Matching OpenCV `findContours(RETR_CCOMP,
+  CHAIN_APPROX_NONE)` is about `4.01 ms` random, `0.23 ms` camera/dense, and
+  `0.18 ms` sparse on the same generated fixtures.
 
 ### Connected Components And Region Extraction
 
