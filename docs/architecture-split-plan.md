@@ -137,10 +137,10 @@ Plain module splits are the default first move.
 
 ## Current Layout Audit
 
-The split is now applied as directory modules for operation and algorithm
-families. Operation leaves use `.../<name>/mod.rs`; remaining loose `.rs` files
-are crate-level concern modules, generated data, tests, or public type/policy
-files.
+The split is now applied as directory modules for operation, algorithm, and
+crate-level concern families. Operation leaves and concern leaves use
+`.../<name>/mod.rs`; only crate entrypoints such as `lib.rs` and explicit
+binary entrypoints remain as loose `.rs` files.
 
 | Crate | Split Layout |
 | --- | --- |
@@ -151,9 +151,9 @@ files.
 | `geometry` | `resize/{api,nearest_kernel,roi}/mod.rs`, `warp/{api,fast_paths,remap_sampling}/mod.rs`, and `transform/{crop,flip,rotate}/mod.rs` |
 | `motion` | `difference/*/mod.rs`, `difference/baseline/*/mod.rs`, `background/*/mod.rs`, `background/baseline/*/mod.rs`, `scene/{api,scoring,row_sum,accumulate,packed_luma}/mod.rs`, `flow/planning/mod.rs`, `highlight/mod.rs`, and `summary/mod.rs` |
 | `draw` | `primitives/{api,segments,points,luma,target_arrow}/mod.rs`, `raster/{basic,polygon}/mod.rs`, and `overlays/{frame_mask,heatmap_label}/mod.rs` |
-| `aruco` | `detect/decode_quad/mod.rs`; dictionary data remains generated data modules |
+| `aruco` | `detect/decode_quad/mod.rs`; dictionary data remains generated data modules under directory leaves |
 | `detectors` | `pipeline/composition/mod.rs`; detector crate remains orchestration-oriented |
-| `benches` | `support/{types,matrix_core,reporting,catalog,runners,fixtures,formats}.rs` as concern modules; no CV operation kernels live here |
+| `benches` | `support/{types,matrix_core,reporting,catalog,runners,fixtures,formats}/mod.rs` as concern modules; no CV operation kernels live here |
 
 Current audit commands:
 
@@ -162,9 +162,12 @@ find crates -type d -name kernels -print
 find crates -path '*/src/*' -type f -name '*.rs' \
   | awk '/src\/(ops|filters|threshold|blur|edges|adjustments|find_contours|convolution|resize|warp|transform|difference|background|scene|flow|primitives|overlays|raster|pipeline|detect|analysis)\// && $0 !~ /\/tests\// && $0 !~ /\/dictionaries\// && $0 !~ /mod\.rs$/ {print}'
 rg -n '^include!\(' crates -g '*.rs'
+find crates examples -path '*/src/*' -type f -name '*.rs' \
+  ! -name 'lib.rs' ! -name 'main.rs' ! -name 'mod.rs'
 ```
 
-All commands should print no results after the split.
+All commands should print no results after the split, except the loose-file
+audit may list explicit binary entrypoints under `src/bin`.
 
 ## Split Order
 
@@ -256,5 +259,8 @@ No step should mix architecture movement with algorithm or optimization changes.
 - [x] Removed include-era unused imports and over-broad reexports left by the
   mechanical split; parent modules now expose shared operation context only at
   the owning crate/domain visibility.
+- [x] Normalized remaining loose concern, test, generated-data, support, and
+  type modules to directory leaves so `lib.rs` and explicit binary entrypoints
+  are the only old-style loose Rust files under `src`.
 - [x] Verified the workspace after the module split with
   `cargo check --workspace` and `cargo test --workspace`.
