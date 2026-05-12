@@ -262,13 +262,22 @@ Progress:
   regressed chessboard by about `13-65%` depending fixture. Keep the current
   `u32` working representation until a tiled or row-band strategy can preserve
   the compiler-friendly pass shape.
+- Measured and rejected: using a full-frame `u16` working image for capped L1
+  and chessboard reduced 1080p scratch from `7.91 MiB` to `3.96 MiB`, but
+  still regressed L1 to about `12.8-13.4 ms` on mixed fixtures. Chessboard was
+  closer, but not consistently enough to justify splitting the representation.
+- Done: L1 and chessboard now detect all-background/all-foreground masks before
+  allocating the full-frame work buffer. Constant foreground/background 1080p
+  fixtures now run in about `1.22-1.24 ms` with `0 B` scratch instead of
+  `5.8-6.9 ms` with `7.91 MiB`. Mixed fixtures keep the existing `u32`
+  two-pass path and therefore stay within the previous speed band.
 
 Remaining gap:
 
-- The current exact L1/chessboard implementation is fast but memory-heavy. A
-  viable scalar memory reduction likely needs banded two-pass processing or a
-  separate compact-label mode with proof that it does not disturb the capped
-  output semantics.
+- The current exact L1/chessboard implementation is fast but memory-heavy on
+  mixed masks. A viable scalar memory reduction likely needs banded two-pass
+  processing or a separate compact-label mode with proof that it does not
+  disturb the capped output semantics.
 
 ### Filters
 

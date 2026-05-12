@@ -1609,6 +1609,45 @@ fn distance_transform_supports_chessboard_and_l2_metrics_and_label_policy() {
 }
 
 #[test]
+fn distance_transform_uses_zero_scratch_for_constant_masks() {
+    for (pattern, expected) in [
+        (FixturePattern::Solid(0), 0),
+        (FixturePattern::Solid(255), 255),
+    ] {
+        for metric in [DistanceMetric::L1, DistanceMetric::Chessboard] {
+            let src = FrameFixture::new(FixtureSize {
+                width: 5,
+                height: 4,
+            })
+            .pattern(pattern)
+            .build_mask()
+            .expect("src");
+            let mut dst = FrameFixture::new(FixtureSize {
+                width: 5,
+                height: 4,
+            })
+            .stride_padding(2)
+            .build_mask()
+            .expect("dst");
+
+            let mut distance = DistanceTransform::new();
+            distance
+                .apply_metric(
+                    metric,
+                    DistanceTransformArgs {
+                        src: &src,
+                        dst: &mut dst,
+                    },
+                )
+                .expect("distance transform");
+
+            assert_eq!(distance.scratch_diagnostics().peak_capacity_bytes, 0);
+            assert_eq!(visible_mask_bytes(&dst, 5, 4), vec![expected; 20]);
+        }
+    }
+}
+
+#[test]
 fn distance_transform_metrics_match_full_mask_oracles() {
     let source = [
         0, 255, 255, 0, 255, 255, 255, 255, 0, 255, 255, 255, 0, 255, 255, 255, 255, 255, 255, 255,

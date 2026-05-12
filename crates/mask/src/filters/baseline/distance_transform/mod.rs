@@ -15,6 +15,9 @@ pub(crate) fn distance_transform_l1(
     let rows = src.as_frame().visible_rows(0)?;
     let width = rows.row_bytes();
     let height = rows.len();
+    if fill_constant_distance_output_if_trivial(rows, dst, width)? {
+        return Ok(());
+    }
     let distances = scratch.named_u32s("distance-transform-l1", width.saturating_mul(height));
 
     for y in 0..height {
@@ -78,6 +81,9 @@ pub(crate) fn distance_transform_chessboard(
     let rows = src.as_frame().visible_rows(0)?;
     let width = rows.row_bytes();
     let height = rows.len();
+    if fill_constant_distance_output_if_trivial(rows, dst, width)? {
+        return Ok(());
+    }
     let distances = scratch.named_u32s(
         "distance-transform-chessboard",
         width.saturating_mul(height),
@@ -461,6 +467,34 @@ pub(crate) fn rounded_l2_distance_table() -> &'static [u8; 255 * 255] {
 #[inline]
 pub(crate) fn capped_distance_increment(distance: u32) -> u32 {
     if distance < 255 { distance + 1 } else { 255 }
+}
+
+pub(crate) fn fill_constant_distance_output_if_trivial(
+    rows: eidos_core::VisibleRows<'_>,
+    dst: &mut MaskFrame,
+    width: usize,
+) -> EidosResult<bool> {
+    let mut has_background = false;
+    let mut has_foreground = false;
+    for y in 0..rows.len() {
+        let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "distance transform source row is outside mask data",
+        })?;
+        for &pixel in &row.data()[..width] {
+            has_background |= pixel == 0;
+            has_foreground |= pixel != 0;
+            if has_background && has_foreground {
+                return Ok(false);
+            }
+        }
+    }
+
+    let fill = if has_background { 0 } else { 255 };
+    let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
+    dst_rows.for_each_row_mut(|_, mut row| {
+        row.data()[..width].fill(fill);
+    });
+    Ok(true)
 }
 
 pub(crate) fn initialize_distance_buffer(
