@@ -412,6 +412,11 @@ Progress:
   slightly but regressed random masks to about `1.75-1.77 s` and raised scratch
   to about `2.54 MiB`. Do not revive that approach without a locality-aware
   frontier representation and stronger output-equivalence coverage.
+- Measured and rejected: a current-state Zhang-Suen 256-entry deletion LUT in
+  `metrics/pre-simd-zhang-suen-delete-lut-current-2026-05-12/` regressed every
+  fixture versus direct predicate evaluation. Sparse/dense/camera rose to about
+  `14.1-14.6 ms`, and random returned to about `1.56 s`. Do not use the LUT
+  form unless the surrounding row traversal changes enough to re-prove it.
 
 Remaining gap:
 
