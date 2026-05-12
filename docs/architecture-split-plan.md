@@ -117,7 +117,7 @@ Plain module splits are the default first move.
 | [x] | `eidos` | facade crate | keep as facade; no kernel/backend split |
 | [x] | `core` | shared metrics, errors, operation ids | keep flat; extract metrics/reporting only if it grows further |
 | [ ] | `frame` | allocation, output, pixels, sources, validation | keep by concern; possible future `formats/` and `planes/` modules |
-| [ ] | `sampling` | grid/patch/remap sampling in one file | split `sample_grid`, `extract_patch`, `sample_remap`; later backend at sampler-row level |
+| [x] | `sampling` | split by public types, luma/color sampling, remap, grid, border, and math | later backend at sampler-row level |
 | [x] | `scratch` | scratch ownership and diagnostics | keep by concern; no op backend split |
 | [x] | `test-fixtures` | fixture builders and patterns | keep by concern; add new fixture types here, not in bench runners |
 | [x] | `macros` | proc macro crate | no op/backend split |
@@ -469,4 +469,6 @@ No step should mix architecture movement with algorithm or optimization changes.
   `kernels/scalar.rs` shell modules.
 - [x] Split `benches::support` into `types`, `matrix_core`, `reporting`,
   `catalog`, `runners`, `fixtures`, and `formats` files.
+- [x] Split `sampling` out of monolithic `lib.rs` into type, policy,
+  coefficient, remap, luma, color, quad, grid, border, math, and test modules.
 - [x] Verified the workspace after the shell split with `cargo check --workspace`.

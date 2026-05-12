@@ -1,0 +1,512 @@
+use super::*;
+use eidos_frame::{LumaPolicy, luma_source, packed_color_source};
+use eidos_test_fixtures::{FixtureFormat, FixturePattern, FixtureSize, FrameFixture};
+
+fn luma_rows(pattern: FixturePattern) -> LumaRows<'static> {
+    let frame = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 3,
+    })
+    .format(FixtureFormat::R8)
+    .pattern(pattern)
+    .build()
+    .expect("frame");
+    let leaked = Box::leak(Box::new(frame));
+    luma_source(leaked, LumaPolicy::PreferNative)
+        .expect("luma")
+        .rows()
+        .expect("rows")
+}
+
+#[test]
+fn border_coord_handles_clamp_mirror_and_constant() {
+    assert_eq!(border_coord(BorderMode::Clamp, 4, 3, -2, 9), Some((0, 2)));
+    assert_eq!(border_coord(BorderMode::Mirror, 4, 3, -1, 3), Some((1, 1)));
+    assert_eq!(border_coord(BorderMode::Constant(7), 4, 3, -1, 0), None);
+    assert_eq!(border_coord(BorderMode::Clamp, 0, 3, 0, 0), None);
+    assert_eq!(border_coord(BorderMode::Repeat, 4, 3, -1, 4), Some((3, 1)));
+    assert_eq!(
+        border_coord(BorderMode::Reflect101, 4, 3, 4, -1),
+        Some((3, 0))
+    );
+    assert_eq!(border_coord(BorderMode::Transparent, 4, 3, -1, 0), None);
+    assert_eq!(border_coord(BorderMode::Skip, 4, 3, -1, 0), None);
+}
+
+#[test]
+fn mirror_coord_reflects_around_edges() {
+    let coords: Vec<_> = (-3..=7).map(|x| mirror_coord(x, 4)).collect();
+    assert_eq!(coords, vec![3, 2, 1, 0, 1, 2, 3, 2, 1, 0, 1]);
+    assert_eq!(mirror_coord(-10, 1), 0);
+}
+
+#[test]
+fn sample_luma_applies_border_policy() {
+    let rows = luma_rows(FixturePattern::HorizontalGradient);
+
+    assert_eq!(
+        sample_luma(BorderMode::Clamp, rows, 4, 3, -1, 1).unwrap(),
+        0
+    );
+    assert_eq!(
+        sample_luma(BorderMode::Mirror, rows, 4, 3, -1, 1).unwrap(),
+        1
+    );
+    assert_eq!(
+        sample_luma(BorderMode::Constant(99), rows, 4, 3, -1, 1).unwrap(),
+        99
+    );
+    assert_eq!(
+        sample_luma(BorderMode::Transparent, rows, 4, 3, -1, 1).unwrap(),
+        0
+    );
+    assert!(sample_luma(BorderMode::Skip, rows, 4, 3, -1, 1).is_err());
+}
+
+#[test]
+fn sample_luma_bilinear_interpolates_neighbor_pixels() {
+    let rows = luma_rows(FixturePattern::Checkerboard {
+        tile: 1,
+        low: 0,
+        high: 100,
+    });
+
+    assert_eq!(
+        sample_luma_bilinear(BorderMode::Clamp, rows, 4, 3, 0.5, 0.5).unwrap(),
+        50
+    );
+}
+
+#[test]
+fn extract_luma_patch_samples_axis_aligned_region() {
+    let rows = luma_rows(FixturePattern::HorizontalGradient);
+    let patch = extract_luma_patch(
+        BorderMode::Clamp,
+        rows,
+        SampleSize {
+            width: 4,
+            height: 3,
+        },
+        PatchOrigin { x: 1, y: 1 },
+        SampleSize {
+            width: 2,
+            height: 2,
+        },
+    )
+    .unwrap();
+
+    assert_eq!(patch.width, 2);
+    assert_eq!(patch.height, 2);
+    assert_eq!(patch.pixels, vec![1, 2, 1, 2]);
+    assert_eq!(patch.value(1, 1).unwrap(), 2);
+
+    let mut borrowed = [0u8; 4];
+    fill_luma_patch(
+        BorderMode::Clamp,
+        rows,
+        SampleSize {
+            width: 4,
+            height: 3,
+        },
+        PatchOrigin { x: 1, y: 1 },
+        SampleSize {
+            width: 2,
+            height: 2,
+        },
+        &mut borrowed,
+    )
+    .unwrap();
+    assert_eq!(borrowed, [1, 2, 1, 2]);
+}
+
+#[test]
+fn extract_quad_luma_patch_samples_cell_centers() {
+    let rows = luma_rows(FixturePattern::HorizontalGradient);
+    let quad = SampleQuad {
+        corners: [
+            SamplePoint { x: 0.0, y: 0.0 },
+            SamplePoint { x: 3.0, y: 0.0 },
+            SamplePoint { x: 3.0, y: 2.0 },
+            SamplePoint { x: 0.0, y: 2.0 },
+        ],
+    };
+
+    let patch = extract_quad_luma_patch(
+        BorderMode::Clamp,
+        rows,
+        SampleSize {
+            width: 4,
+            height: 3,
+        },
+        quad,
+        SampleSize {
+            width: 2,
+            height: 2,
+        },
+    )
+    .unwrap();
+
+    assert_eq!(patch.pixels, vec![1, 2, 1, 2]);
+}
+
+#[test]
+fn roi_area_grid_and_cell_sampling_cover_luma_primitives() {
+    let rows = luma_rows(FixturePattern::HorizontalGradient);
+    let source = SampleSize {
+        width: 4,
+        height: 3,
+    };
+
+    assert_eq!(
+        sample_luma_roi(
+            BorderMode::Clamp,
+            rows,
+            source,
+            FrameRoi {
+                x: 1,
+                y: 1,
+                width: 2,
+                height: 1,
+            },
+            1,
+            0,
+        )
+        .unwrap(),
+        2
+    );
+    assert_eq!(
+        sample_luma_area(BorderMode::Clamp, rows, source, 0.0, 0.0, 2.0, 1.0).unwrap(),
+        1
+    );
+    assert_eq!(
+        sample_cell_luma(
+            CellSamplerMode::Max,
+            BorderMode::Clamp,
+            rows,
+            source,
+            PatchOrigin { x: 0, y: 0 },
+            SampleSize {
+                width: 3,
+                height: 1,
+            },
+        )
+        .unwrap(),
+        2
+    );
+    assert_eq!(
+        sample_cell_luma(
+            CellSamplerMode::Majority { threshold: 1 },
+            BorderMode::Clamp,
+            rows,
+            source,
+            PatchOrigin { x: 0, y: 0 },
+            SampleSize {
+                width: 3,
+                height: 1,
+            },
+        )
+        .unwrap(),
+        255
+    );
+    assert_eq!(
+        sample_cell_luma(
+            CellSamplerMode::AdaptiveThreshold { offset: 0 },
+            BorderMode::Clamp,
+            rows,
+            source,
+            PatchOrigin { x: 0, y: 0 },
+            SampleSize {
+                width: 3,
+                height: 1,
+            },
+        )
+        .unwrap(),
+        255
+    );
+    let grid = sample_grid_cell_centers(GridSampler {
+        origin: SamplePoint { x: 10.0, y: 20.0 },
+        step_x: 2.0,
+        step_y: 4.0,
+        cells_x: 2,
+        cells_y: 1,
+    })
+    .unwrap();
+    assert_eq!(
+        grid,
+        vec![
+            SamplePoint { x: 11.0, y: 22.0 },
+            SamplePoint { x: 13.0, y: 22.0 }
+        ]
+    );
+}
+
+#[test]
+fn subpixel_luma_patch_and_dense_remap_have_owned_contracts() {
+    let rows = luma_rows(FixturePattern::HorizontalGradient);
+    let patch = extract_luma_patch_subpixel(
+        BorderMode::Clamp,
+        rows,
+        SampleSize {
+            width: 4,
+            height: 3,
+        },
+        SamplePoint { x: 0.5, y: 0.0 },
+        1.0,
+        1.0,
+        SampleSize {
+            width: 2,
+            height: 1,
+        },
+    )
+    .unwrap();
+    assert_eq!(patch.pixels, vec![1, 2]);
+    assert_eq!(PatchOutputPolicy::Owned, PatchOutputPolicy::Owned);
+    assert_eq!(PatchOutputPolicy::Borrowed, PatchOutputPolicy::Borrowed);
+
+    let remap = DenseRemapMap::new(
+        2,
+        1,
+        vec![
+            RemapPoint { x: 0.25, y: 0.0 },
+            RemapPoint { x: 1.75, y: 0.0 },
+        ],
+    )
+    .unwrap();
+    assert_eq!(remap.point(1, 0).unwrap(), RemapPoint { x: 1.75, y: 0.0 });
+    assert!(remap.point(2, 0).is_err());
+}
+
+#[test]
+fn dense_nearest_luma_remap_fills_borrowed_output() {
+    let rows = luma_rows(FixturePattern::HorizontalGradient);
+    let map = DenseRemapMap::new(
+        3,
+        1,
+        vec![
+            RemapPoint { x: 0.0, y: 0.0 },
+            RemapPoint { x: 2.0, y: 0.0 },
+            RemapPoint { x: 1.0, y: 0.0 },
+        ],
+    )
+    .unwrap();
+    let mut dst = [0u8; 3];
+
+    fill_luma_remap_nearest(
+        BorderMode::Clamp,
+        rows,
+        SampleSize {
+            width: 4,
+            height: 3,
+        },
+        &map,
+        &mut dst,
+    )
+    .unwrap();
+
+    assert_eq!(dst, [0, 2, 1]);
+}
+
+#[test]
+fn patch_extraction_rejects_empty_output_size() {
+    let rows = luma_rows(FixturePattern::HorizontalGradient);
+    let err = extract_luma_patch(
+        BorderMode::Clamp,
+        rows,
+        SampleSize {
+            width: 4,
+            height: 3,
+        },
+        PatchOrigin { x: 0, y: 0 },
+        SampleSize {
+            width: 0,
+            height: 2,
+        },
+    )
+    .expect_err("empty patch should fail");
+
+    assert!(matches!(err, EidosError::InvalidFrameDescriptor { .. }));
+}
+
+#[test]
+fn sample_packed_color_returns_shared_pixel_types() {
+    let frame = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 2,
+    })
+    .format(FixtureFormat::Rgba)
+    .pattern(FixturePattern::HorizontalGradient)
+    .build()
+    .expect("frame");
+    let rows = packed_color_source(&frame)
+        .expect("packed")
+        .rows()
+        .expect("rows");
+
+    assert_eq!(
+        sample_rgb8(BorderMode::Clamp, rows, 3, 2, 1, 0).unwrap(),
+        Rgb8 { r: 4, g: 5, b: 6 }
+    );
+    assert_eq!(
+        sample_rgba8(BorderMode::Clamp, rows, 3, 2, 1, 0).unwrap(),
+        Rgba8 {
+            r: 4,
+            g: 5,
+            b: 6,
+            a: 7
+        }
+    );
+    assert_eq!(
+        sample_pixel_value(BorderMode::Clamp, rows, 3, 2, 1, 0).unwrap(),
+        PixelValue::rgba(4, 5, 6, 7)
+    );
+    assert_eq!(
+        sample_pixel_value_bilinear(BorderMode::Clamp, rows, 3, 2, 0.5, 0.0).unwrap(),
+        PixelValue::rgba(2, 3, 4, 5)
+    );
+    let patch = extract_color_patch(
+        BorderMode::Clamp,
+        rows,
+        SampleSize {
+            width: 3,
+            height: 2,
+        },
+        PatchOrigin { x: 0, y: 0 },
+        SampleSize {
+            width: 2,
+            height: 1,
+        },
+    )
+    .unwrap();
+    assert_eq!(patch.value(1, 0).unwrap(), PixelValue::rgba(4, 5, 6, 7));
+    let subpixel = extract_color_patch_subpixel(
+        BorderMode::Clamp,
+        rows,
+        SampleSize {
+            width: 3,
+            height: 2,
+        },
+        SamplePoint { x: 0.5, y: 0.0 },
+        1.0,
+        1.0,
+        SampleSize {
+            width: 1,
+            height: 1,
+        },
+    )
+    .unwrap();
+    assert_eq!(subpixel.pixels, vec![PixelValue::rgba(2, 3, 4, 5)]);
+}
+
+#[test]
+fn packed_patch_extraction_covers_rgb_bgr_rgba_and_bgra_formats() {
+    for (format, expected) in [
+        (FixtureFormat::Rgb3, PixelValue::rgb(0, 1, 2)),
+        (FixtureFormat::Bgr3, PixelValue::rgb(2, 1, 0)),
+        (FixtureFormat::Rgba, PixelValue::rgba(0, 1, 2, 3)),
+        (FixtureFormat::Bgra, PixelValue::rgba(2, 1, 0, 3)),
+    ] {
+        let frame = FrameFixture::new(FixtureSize {
+            width: 2,
+            height: 2,
+        })
+        .format(format)
+        .pattern(FixturePattern::HorizontalGradient)
+        .build()
+        .expect("frame");
+        let rows = packed_color_source(&frame)
+            .expect("packed")
+            .rows()
+            .expect("rows");
+        let patch = extract_color_patch(
+            BorderMode::Clamp,
+            rows,
+            SampleSize {
+                width: 2,
+                height: 2,
+            },
+            PatchOrigin { x: 0, y: 0 },
+            SampleSize {
+                width: 1,
+                height: 1,
+            },
+        )
+        .unwrap();
+
+        assert_eq!(patch.pixels, vec![expected]);
+    }
+}
+
+#[test]
+fn quad_color_patch_samples_packed_color_cell_centers() {
+    let frame = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 2,
+    })
+    .format(FixtureFormat::Rgba)
+    .pattern(FixturePattern::HorizontalGradient)
+    .build()
+    .expect("frame");
+    let rows = packed_color_source(&frame)
+        .expect("packed")
+        .rows()
+        .expect("rows");
+    let quad = SampleQuad {
+        corners: [
+            SamplePoint { x: 0.0, y: 0.0 },
+            SamplePoint { x: 2.0, y: 0.0 },
+            SamplePoint { x: 2.0, y: 1.0 },
+            SamplePoint { x: 0.0, y: 1.0 },
+        ],
+    };
+
+    let patch = extract_quad_color_patch(
+        BorderMode::Clamp,
+        rows,
+        SampleSize {
+            width: 3,
+            height: 2,
+        },
+        quad,
+        SampleSize {
+            width: 2,
+            height: 1,
+        },
+    )
+    .unwrap();
+
+    assert_eq!(
+        patch.pixels,
+        vec![PixelValue::rgba(2, 3, 4, 5), PixelValue::rgba(6, 7, 8, 9)]
+    );
+}
+
+#[test]
+fn interpolation_tables_and_format_policy_are_explicit() {
+    let table = CoefficientTable::linear_256(4).unwrap();
+    assert_eq!(table.kernel, InterpolationKernel::Bilinear);
+    assert_eq!(table.phases[2].weights, [0, 128, 128, 0]);
+    assert_eq!(
+        InterpolationKernel::Bicubic { a_milli: -500 },
+        InterpolationKernel::Bicubic { a_milli: -500 }
+    );
+    assert_eq!(
+        InterpolationKernel::Lanczos { lobes: 3 },
+        InterpolationKernel::Lanczos { lobes: 3 }
+    );
+    assert_eq!(
+        SamplingFormatPolicy::for_fourcc(eidos_core::FourCc::R8).support,
+        SamplingFormatSupport::Luma8
+    );
+    assert_eq!(
+        SamplingFormatPolicy::for_fourcc(eidos_core::FourCc::BGR3).support,
+        SamplingFormatSupport::PackedColor8
+    );
+    assert_eq!(
+        SamplingFormatPolicy::for_fourcc(eidos_core::FourCc::NV12).support,
+        SamplingFormatSupport::SubsampledLumaOnly
+    );
+    assert_eq!(
+        SamplingFormatPolicy::for_fourcc(eidos_core::FourCc::R16).support,
+        SamplingFormatSupport::HighBitDepthCoordinatesOnly
+    );
+}
