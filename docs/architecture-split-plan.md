@@ -436,7 +436,7 @@ per-crate runner changes smaller and easier to review.
 ## Split Order
 
 1. [ ] Benchmark baseline: generate per-crate high-confidence baseline metrics.
-2. [ ] Split `benches::support` enough to make repeated comparisons safer.
+2. [x] Split `benches::support` enough to make repeated comparisons safer.
 3. [ ] Split `mask::threshold` and `mask::filters` by operation family.
 4. [ ] Split `filter::blur` and `filter::edges`.
 5. [ ] Split `color::ops::kernels` by operation family.
@@ -454,3 +454,15 @@ Each step gets:
 - commit
 
 No step should mix architecture movement with algorithm or optimization changes.
+
+## Progress Log
+
+- [x] Moved legacy single-file module locations into directory modules for
+  `benches::support`, `color::ops::kernels`, `mask::{threshold,filters,ops}::kernels`,
+  `filter::{blur,edges,adjustments}::kernels`, `contour::find_contours`,
+  `geometry::{resize,warp}`, `motion::{flow,scene}`, `draw::{primitives,overlays,raster}`,
+  `aruco::detect`, and `detectors::pipeline`.
+- [x] Moved large implementation bodies out of new `mod.rs` shells into named
+  implementation files such as `scalar.rs`, `matrix.rs`, `affine.rs`,
+  `decode_quad.rs`, and `composition.rs`.
+- [x] Verified the workspace after the shell split with `cargo check --workspace`.
