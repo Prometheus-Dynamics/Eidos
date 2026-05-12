@@ -335,6 +335,10 @@ Progress:
   bounding box covers less than half the frame. Full-frame/random masks keep
   the previous warmup, avoiding the random regression from always starting
   bounded immediately.
+- Done: full-frame iterative morphology skeletonization now switches from the
+  full-frame warmup to bounded erosion after 8 iterations instead of 32. This
+  keeps the same iterative morphology skeleton algorithm while reducing the
+  dense/camera worst cases.
 - Done: iterative morphology skeletonization reuses its operation-owned eroded
   and next work masks across same-shape frames instead of reallocating/cloning
   work images on every apply.
@@ -362,6 +366,10 @@ Progress:
 - Verified: `metrics/pre-simd-iterative-skeleton-sparse-bounds-2026-05-12/`
   moves 1920x1080 sparse iterative morphology skeletonization from about
   `156 ms` to about `16 ms`, while random remains around `140-141 ms`.
+- Verified: `metrics/pre-simd-iterative-skeleton-bounds8-2026-05-12/` moves
+  1920x1080 dense/camera iterative morphology skeletonization from about
+  `1.85-1.86 s` to about `1.79-1.80 s`. This is a worst-case speed win with a
+  small random regression to about `144-145 ms`.
 - Verified: `iterative_skeletonize_reuses_work_masks_between_frames` covers
   same-shape video-frame reuse for iterative morphology skeletonization. This
   reduces allocation churn, but does not solve the high iteration count.
@@ -384,8 +392,8 @@ Progress:
 Remaining gap:
 
 - This area is not done because skeletonize remains a major slow path:
-  iterative morphology is now about `16 ms` sparse, `140-141 ms` random, and
-  about `1.85-1.88 s` dense/camera; Zhang-Suen is about `11-12 ms`
+  iterative morphology is now about `16-17 ms` sparse, `144-145 ms` random, and
+  about `1.79-1.80 s` dense/camera; Zhang-Suen is about `11-12 ms`
   sparse/dense/camera but remains about `1.5-1.6 s` random. The next valid
   scalar work is tighter dirty-region tracking with good locality, packed
   row/bit state for the current mask, or a separately named alternative

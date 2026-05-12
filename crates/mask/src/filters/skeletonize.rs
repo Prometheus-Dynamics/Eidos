@@ -44,7 +44,7 @@ impl Skeletonize {
     }
 
     fn apply_iterative_morphology(&mut self, args: MorphologyArgs<'_>) -> EidosResult<()> {
-        const DEFAULT_BOUNDED_EROSION_START: usize = 32;
+        const DEFAULT_BOUNDED_EROSION_START: usize = 8;
         const SPARSE_BOUNDED_EROSION_START: usize = 1;
 
         validate_mask_dst(args.src)?;
