@@ -6,6 +6,7 @@ pub use eidos_geometry::PointI;
 
 pub type EidosResult<T> = Result<T, EidosError>;
 
+#[path = "detect/mod.rs"]
 mod decode;
 mod detections;
 mod dictionaries;

@@ -110,30 +110,30 @@ Confidence rule:
 Conclusion: swappable backends are viable, but only at coarse enough boundaries.
 Plain module splits are the default first move.
 
-## Crate Map
+## Crate Task List
 
-| Crate | Current State | Split Target |
-| --- | --- | --- |
-| `eidos` | facade crate | keep as facade; no kernel/backend split |
-| `core` | shared metrics, errors, operation ids | keep flat; extract metrics/reporting only if it grows further |
-| `frame` | allocation, output, pixels, sources, validation | keep by concern; possible future `formats/` and `planes/` modules |
-| `sampling` | grid/patch/remap sampling in one file | split `sample_grid`, `extract_patch`, `sample_remap`; later backend at sampler-row level |
-| `scratch` | scratch ownership and diagnostics | keep by concern; no op backend split |
-| `test-fixtures` | fixture builders and patterns | keep by concern; add new fixture types here, not in bench runners |
-| `macros` | proc macro crate | no op/backend split |
-| `io` | currently monolithic | split by codec/container/source/sink once IO work resumes; not a CV-kernel priority |
-| `color` | ops are separated but `ops/kernels.rs` is still broad | split by operation family: luma, bayer, colorspace, alpha, channel_swap, histogram, mask |
-| `mask` | threshold/filter/op kernels are still monolithic | split by operation, then algorithm/mode, then backend where proven |
-| `filter` | blur/edge kernel files still broad | split blur, edges, adjustments, convolution by algorithm family |
-| `contour` | `finder.rs` is monolithic; analysis is mostly split | split `find_contours` by algorithm: Suzuki-Abe, connected-component boundaries, raster boundary |
-| `geometry` | transform modules exist; `warp.rs` and `resize.rs` are standalone | split warp/resize by interpolation and transform mode |
-| `motion` | already grouped by background/difference; some kernels broad | split difference/background kernels by algorithm/path |
-| `draw` | raster/primitive/overlays/pixels are separated | split draw ops by primitive family only if acceleration work needs it |
-| `aruco` | dictionary data dominates; detection/decode separate | split detection pipeline into sampling, threshold/mask prep, quad decode, pose |
-| `detectors` | aruco and pipeline wrappers | keep operation orchestration here; kernels should live in lower crates |
-| `calibration` | algorithm files already separated | keep; split solver internals only around optimization kernels |
-| `temporal` | algorithm files already separated | keep; backend split unlikely until tracking/filter kernels grow |
-| `benches` | `support.rs` is monolithic | split support matrix into catalog, runners, reports, comparisons, and fixture selection |
+| Done | Crate | Current State | Split Target |
+| --- | --- | --- | --- |
+| [x] | `eidos` | facade crate | keep as facade; no kernel/backend split |
+| [x] | `core` | shared metrics, errors, operation ids | keep flat; extract metrics/reporting only if it grows further |
+| [ ] | `frame` | allocation, output, pixels, sources, validation | keep by concern; possible future `formats/` and `planes/` modules |
+| [ ] | `sampling` | grid/patch/remap sampling in one file | split `sample_grid`, `extract_patch`, `sample_remap`; later backend at sampler-row level |
+| [x] | `scratch` | scratch ownership and diagnostics | keep by concern; no op backend split |
+| [x] | `test-fixtures` | fixture builders and patterns | keep by concern; add new fixture types here, not in bench runners |
+| [x] | `macros` | proc macro crate | no op/backend split |
+| [ ] | `io` | currently monolithic | split by codec/container/source/sink once IO work resumes; not a CV-kernel priority |
+| [ ] | `color` | ops are separated but `ops/kernels.rs` is still broad | split by operation family: luma, bayer, colorspace, alpha, channel_swap, histogram, mask |
+| [ ] | `mask` | threshold/filter/op kernels are still monolithic | split by operation, then algorithm/mode, then backend where proven |
+| [ ] | `filter` | blur/edge kernel files still broad | split blur, edges, adjustments, convolution by algorithm family |
+| [ ] | `contour` | `finder.rs` is monolithic; analysis is mostly split | split `find_contours` by algorithm: Suzuki-Abe, connected-component boundaries, raster boundary |
+| [ ] | `geometry` | transform modules exist; `warp.rs` and `resize.rs` are standalone | split warp/resize by interpolation and transform mode |
+| [ ] | `motion` | already grouped by background/difference; some kernels broad | split difference/background kernels by algorithm/path |
+| [ ] | `draw` | raster/primitive/overlays/pixels are separated | split draw ops by primitive family only if acceleration work needs it |
+| [ ] | `aruco` | dictionary data dominates; detection/decode separate | split detection pipeline into sampling, threshold/mask prep, quad decode, pose |
+| [ ] | `detectors` | aruco and pipeline wrappers | keep operation orchestration here; kernels should live in lower crates |
+| [x] | `calibration` | algorithm files already separated | keep; split solver internals only around optimization kernels |
+| [x] | `temporal` | algorithm files already separated | keep; backend split unlikely until tracking/filter kernels grow |
+| [ ] | `benches` | `support.rs` is monolithic | split support matrix into catalog, runners, reports, comparisons, and fixture selection |
 
 ## Detailed Target Layouts
 
@@ -435,14 +435,14 @@ per-crate runner changes smaller and easier to review.
 
 ## Split Order
 
-1. Benchmark baseline: generate per-crate high-confidence baseline metrics.
-2. Split `benches::support` enough to make repeated comparisons safer.
-3. Split `mask::threshold` and `mask::filters` by operation family.
-4. Split `filter::blur` and `filter::edges`.
-5. Split `color::ops::kernels` by operation family.
-6. Split `contour::finder` by named algorithm/mode.
-7. Split `geometry::warp` and `motion` packed-luma paths.
-8. Split draw/aruco/detectors only where acceleration work needs clearer seams.
+1. [ ] Benchmark baseline: generate per-crate high-confidence baseline metrics.
+2. [ ] Split `benches::support` enough to make repeated comparisons safer.
+3. [ ] Split `mask::threshold` and `mask::filters` by operation family.
+4. [ ] Split `filter::blur` and `filter::edges`.
+5. [ ] Split `color::ops::kernels` by operation family.
+6. [ ] Split `contour::finder` by named algorithm/mode.
+7. [ ] Split `geometry::warp` and `motion` packed-luma paths.
+8. [ ] Split draw/aruco/detectors only where acceleration work needs clearer seams.
 
 Each step gets:
 

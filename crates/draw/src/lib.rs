@@ -16,6 +16,7 @@ pub type EidosResult<T> = Result<T, EidosError>;
 mod adapters;
 mod overlays;
 mod pixels;
+#[path = "primitives/mod.rs"]
 mod primitive;
 mod raster;
 mod types;

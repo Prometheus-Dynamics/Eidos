@@ -25,6 +25,8 @@ fn main() -> EidosResult<()> {
                 min_width: 4,
                 min_height: 4,
                 min_points: 4,
+                contour_algorithm:
+                    eidos::contour::ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing,
             },
         });
     let detections = detector.apply(&frame)?;
