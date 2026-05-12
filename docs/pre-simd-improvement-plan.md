@@ -192,6 +192,11 @@ Progress:
   `GreenSmoothedBilinear3x3` exactly and compares each mode to the matching
   OpenCV demosaic mode. Do not compare Eidos green-smoothed output to an OpenCV
   bilinear target as if they were the same algorithm.
+- Measured and rejected: dispatching GBRG/GRBG 3-channel outputs through the
+  existing green-start fast helper instead of the generic interior-row helper
+  did not improve the random/camera 1920x1080 fixtures in
+  `metrics/pre-simd-bayer-greenstart-fast3-2026-05-12/`. The useful next step
+  is actual row algebra reduction, not more dispatch reshuffling.
 
 ### Packed Formats
 
