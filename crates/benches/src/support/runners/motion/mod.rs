@@ -6,7 +6,10 @@ pub(crate) fn run_frame_difference_row(
 ) -> Result<BenchReport, EidosError> {
     let setup_start = Instant::now();
     let prev = build_frame(size, row.input_format)?;
-    let current = build_frame(size, row.input_format)?;
+    let current = match row.operation {
+        "absolute_difference" | "scene_change" => build_inverted_frame(size, row.input_format)?,
+        _ => build_frame(size, row.input_format)?,
+    };
     let mut dst = build_motion_mask(size, row.output_format)?;
     let mut op = FrameDifference::new(FrameDifferenceConfig::default())
         .with_metrics_level(CvMetricsLevel::Summary);
@@ -39,7 +42,10 @@ pub(crate) fn run_motion_catalog_row(
 ) -> Result<BenchReport, EidosError> {
     let setup_start = Instant::now();
     let prev = build_frame(size, row.input_format)?;
-    let current = build_frame(size, row.input_format)?;
+    let current = match row.operation {
+        "absolute_difference" | "scene_change" => build_inverted_frame(size, row.input_format)?,
+        _ => build_frame(size, row.input_format)?,
+    };
     let mut motion = build_motion_mask(size, FourCc::R8)?;
     let heatmap_format = if HEATMAP_NATIVE.contains(&row.output_format) {
         row.output_format
