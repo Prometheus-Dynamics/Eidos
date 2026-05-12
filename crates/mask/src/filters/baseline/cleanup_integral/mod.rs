@@ -105,28 +105,6 @@ pub(crate) fn apply_hole_mask(mask: &mut MaskFrame, holes: &MaskFrame) -> EidosR
     Ok(())
 }
 
-pub(crate) fn enqueue_background(
-    rows: eidos_core::VisibleRows<'_>,
-    width: usize,
-    visited: &mut [u8],
-    queue: &mut Vec<u32>,
-    x: usize,
-    y: usize,
-) -> EidosResult<()> {
-    let index = y * width + x;
-    if visited[index] != 0 {
-        return Ok(());
-    }
-    let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
-        reason: "hole fill row is outside mask data",
-    })?;
-    if row.data()[x] == 0 {
-        visited[index] = 1;
-        queue.push(index as u32);
-    }
-    Ok(())
-}
-
 pub(crate) fn validate_u32_queue_capacity(pixels: usize, reason: &'static str) -> EidosResult<()> {
     if pixels > u32::MAX as usize {
         return Err(EidosError::InvalidFrameDescriptor { reason });

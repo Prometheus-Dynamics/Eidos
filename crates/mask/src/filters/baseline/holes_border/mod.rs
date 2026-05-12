@@ -57,39 +57,45 @@ pub(crate) fn fill_mask_holes(mask: &mut MaskFrame, scratch: &mut Scratch) -> Ei
     let height = rows.len();
     let pixels = width.saturating_mul(height);
     validate_u32_queue_capacity(pixels, "hole fill queue exceeds u32 pixel index capacity")?;
-    let (visited, queue) = scratch.named_bytes_and_u32_stack_buffer("hole-fill-visited", pixels);
+    let visited_bytes = pixels.saturating_add(7) / 8;
+    let (visited, queue) =
+        scratch.named_bytes_and_u32_stack_buffer("hole-fill-visited", visited_bytes);
     visited.fill(0);
 
     for y in 0..height {
-        enqueue_background(rows, width, visited, queue, 0, y)?;
+        enqueue_background_run(rows, width, visited, queue, 0, y)?;
         if width > 1 {
-            enqueue_background(rows, width, visited, queue, width - 1, y)?;
+            enqueue_background_run(rows, width, visited, queue, width - 1, y)?;
         }
     }
     for x in 0..width {
-        enqueue_background(rows, width, visited, queue, x, 0)?;
+        enqueue_background_run(rows, width, visited, queue, x, 0)?;
         if height > 1 {
-            enqueue_background(rows, width, visited, queue, x, height - 1)?;
+            enqueue_background_run(rows, width, visited, queue, x, height - 1)?;
         }
     }
 
-    let mut head = 0usize;
-    while head < queue.len() {
-        let index = queue[head] as usize;
-        head += 1;
-        let x = index % width;
-        let y = index / width;
-        if x > 0 {
-            enqueue_background(rows, width, visited, queue, x - 1, y)?;
-        }
-        if x + 1 < width {
-            enqueue_background(rows, width, visited, queue, x + 1, y)?;
-        }
+    if queue.is_empty() {
+        let mut rows_mut = mask.as_frame_mut().visible_rows_mut(0)?;
+        rows_mut.for_each_row_mut(|_, mut row| {
+            for value in row.data()[..width].iter_mut() {
+                if *value == 0 {
+                    *value = 255;
+                }
+            }
+        });
+        return Ok(());
+    }
+
+    while let (Some(end_x), Some(start_x), Some(y)) = (queue.pop(), queue.pop(), queue.pop()) {
+        let y = y as usize;
+        let start_x = start_x as usize;
+        let end_x = end_x as usize;
         if y > 0 {
-            enqueue_background(rows, width, visited, queue, x, y - 1)?;
+            enqueue_background_runs_in_span(rows, width, visited, queue, y - 1, start_x, end_x)?;
         }
         if y + 1 < height {
-            enqueue_background(rows, width, visited, queue, x, y + 1)?;
+            enqueue_background_runs_in_span(rows, width, visited, queue, y + 1, start_x, end_x)?;
         }
     }
 
@@ -97,12 +103,109 @@ pub(crate) fn fill_mask_holes(mask: &mut MaskFrame, scratch: &mut Scratch) -> Ei
     rows_mut.for_each_row_mut(|y, mut row| {
         for x in 0..width {
             let index = y * width + x;
-            if row.data()[x] == 0 && visited[index] == 0 {
+            if row.data()[x] == 0 && !visited_bit(visited, index) {
                 row.data()[x] = 255;
             }
         }
     });
     Ok(())
+}
+
+pub(crate) fn enqueue_background_runs_in_span(
+    rows: eidos_core::VisibleRows<'_>,
+    width: usize,
+    visited: &mut [u8],
+    queue: &mut Vec<u32>,
+    y: usize,
+    start_x: usize,
+    end_x: usize,
+) -> EidosResult<()> {
+    let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "hole fill row is outside mask data",
+    })?;
+    let mut x = start_x;
+    while x <= end_x {
+        let index = y * width + x;
+        if !visited_bit(visited, index) && row.data()[x] == 0 {
+            enqueue_background_run(rows, width, visited, queue, x, y)?;
+        }
+        x += 1;
+    }
+    Ok(())
+}
+
+pub(crate) fn enqueue_background_run(
+    rows: eidos_core::VisibleRows<'_>,
+    width: usize,
+    visited: &mut [u8],
+    queue: &mut Vec<u32>,
+    x: usize,
+    y: usize,
+) -> EidosResult<()> {
+    let index = y * width + x;
+    if visited_bit(visited, index) {
+        return Ok(());
+    }
+    let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "hole fill row is outside mask data",
+    })?;
+    if row.data()[x] != 0 {
+        return Ok(());
+    }
+
+    let mut start_x = x;
+    while start_x > 0 {
+        let next = start_x - 1;
+        let next_index = y * width + next;
+        if visited_bit(visited, next_index) || row.data()[next] != 0 {
+            break;
+        }
+        start_x = next;
+    }
+
+    let mut end_x = x;
+    while end_x + 1 < width {
+        let next = end_x + 1;
+        let next_index = y * width + next;
+        if visited_bit(visited, next_index) || row.data()[next] != 0 {
+            break;
+        }
+        end_x = next;
+    }
+
+    let row_offset = y * width;
+    set_visited_range(visited, row_offset + start_x, row_offset + end_x);
+    queue.push(y as u32);
+    queue.push(start_x as u32);
+    queue.push(end_x as u32);
+    Ok(())
+}
+
+#[inline]
+pub(crate) fn visited_bit(visited: &[u8], index: usize) -> bool {
+    let byte = visited[index >> 3];
+    let mask = 1u8 << (index & 7);
+    byte & mask != 0
+}
+
+#[inline]
+pub(crate) fn set_visited_range(visited: &mut [u8], start: usize, end: usize) {
+    debug_assert!(start <= end);
+    let start_byte = start >> 3;
+    let end_byte = end >> 3;
+    let start_bit = start & 7;
+    let end_bit = end & 7;
+    if start_byte == end_byte {
+        let start_mask = u8::MAX << start_bit;
+        let end_mask = u8::MAX >> (7 - end_bit);
+        visited[start_byte] |= start_mask & end_mask;
+        return;
+    }
+    visited[start_byte] |= u8::MAX << start_bit;
+    if start_byte + 1 < end_byte {
+        visited[start_byte + 1..end_byte].fill(u8::MAX);
+    }
+    visited[end_byte] |= u8::MAX >> (7 - end_bit);
 }
 
 pub(crate) fn clear_border_components(

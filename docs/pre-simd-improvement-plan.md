@@ -216,6 +216,29 @@ Progress:
   extraction. The next valid scalar path is shared row-cache plumbing across
   chained operations, not input-pattern shortcuts.
 
+### Hole Fill
+
+Progress:
+
+- Done: `fill_holes` now uses a 4-connected scanline run stack for
+  border-connected background traversal instead of a per-pixel `u32` queue.
+  The algorithm remains background flood-fill hole filling; only the frontier
+  representation changed.
+- Done: the visited plane is now a bitset, with byte-range marking for long
+  runs. Focused 1920x1080 verification in `/tmp/eidos_fill_holes_bitset_range`
+  moved sparse R8 from about `32.79 ms` and `9.98 MiB` scratch to about
+  `4.30 ms` and `269.12 KiB` scratch. All-foreground-like fixtures moved from
+  about `0.74 ms` and `1.98 MiB` scratch to about `0.43 ms` and `253.12 KiB`.
+  Random masks regressed from about `0.80 ms` to about `0.95 ms`, but scratch
+  dropped from `1.98 MiB` to about `253.38 KiB`.
+
+Remaining gap:
+
+- The full-frame visited bitset is still above the `100 KiB` target at 1080p.
+  Getting below that requires tiled visitation, row-windowed visitation with
+  border-run replay, or a different explicit hole-fill representation; the
+  current bitset is the safer scalar memory cut without changing semantics.
+
 ### Filters
 
 - Use row rings for separable and small-kernel filters.
