@@ -124,7 +124,7 @@ Plain module splits are the default first move.
 | [x] | `io` | split into types, reports, bundles, PNM debug IO, and tests | keep codec/container/source/sink concerns separated |
 | [x] | `color` | scalar kernels split into packed conversion, alpha, luma, Bayer bilinear, and mask/stat families | keep future backend work under each operation family |
 | [x] | `mask` | threshold, filter, and ops kernels split by operation/algorithm family | add backend modules only where benchmarked neutral |
-| [ ] | `filter` | blur/edge kernel files still broad | split blur, edges, adjustments, convolution by algorithm family |
+| [x] | `filter` | blur, edge, adjustment, and convolution kernels split by algorithm family | keep backend additions under the named algorithm files |
 | [ ] | `contour` | `finder.rs` is monolithic; analysis is mostly split | split `find_contours` by algorithm: Suzuki-Abe, connected-component boundaries, raster boundary |
 | [ ] | `geometry` | transform modules exist; `warp.rs` and `resize.rs` are standalone | split warp/resize by interpolation and transform mode |
 | [ ] | `motion` | already grouped by background/difference; some kernels broad | split difference/background kernels by algorithm/path |
@@ -483,4 +483,8 @@ No step should mix architecture movement with algorithm or optimization changes.
   cleanup/integral, Zhang-Suen skeletonize, and gradient gate files; split ops
   kernels into allocation, grayscale arithmetic, combine, hit-or-miss,
   reconstruction, basic, and morphology files.
+- [x] Split `filter` blur kernels into box blur, bilateral, gaussian, local
+  filter, median/speckle, and utility files; split edge kernels into gaussian
+  buffer, LoG, NMS, gradient, and packed-gradient files; split adjustments and
+  convolution into algorithm-family modules.
 - [x] Verified the workspace after the shell split with `cargo check --workspace`.

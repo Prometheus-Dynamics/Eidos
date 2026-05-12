@@ -1,0 +1,206 @@
+pub(super) fn non_max_suppression_rows(
+    magnitude: &crate::EdgeFrame,
+    orientation: &crate::LumaFrame,
+    dst: &mut crate::EdgeFrame,
+    config: NonMaxSuppressionConfig,
+) -> EidosResult<()> {
+    let mag_rows = magnitude.as_frame().visible_rows(0)?;
+    let ori_rows = orientation.as_frame().visible_rows(0)?;
+    let width = mag_rows.row_bytes();
+    let height = mag_rows.len();
+    let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
+    if width >= 3 && height >= 3 {
+        return non_max_suppression_rows_interior(
+            mag_rows,
+            ori_rows,
+            &mut dst_rows,
+            width,
+            height,
+            config.threshold,
+        );
+    }
+    let mut result = Ok(());
+    dst_rows.for_each_row_mut(|y, mut row| {
+        if result.is_err() {
+            return;
+        }
+        let Some(mag_row) = mag_rows.row(y) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "NMS magnitude row is outside edge data",
+            });
+            return;
+        };
+        let Some(ori_row) = ori_rows.row(y) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "NMS orientation row is outside luma data",
+            });
+            return;
+        };
+        for x in 0..width {
+            let value = mag_row.data()[x];
+            if value < config.threshold {
+                row.data()[x] = 0;
+                continue;
+            }
+            let ((x0, y0), (x1, y1)) = nms_neighbors(ori_row.data()[x], x, y, width, height);
+            let n0 = mag_rows
+                .row(y0)
+                .map(|neighbor| neighbor.data()[x0])
+                .unwrap_or(0);
+            let n1 = mag_rows
+                .row(y1)
+                .map(|neighbor| neighbor.data()[x1])
+                .unwrap_or(0);
+            row.data()[x] = if value >= n0 && value >= n1 { value } else { 0 };
+        }
+    });
+    result
+}
+
+fn non_max_suppression_rows_interior(
+    mag_rows: eidos_core::VisibleRows<'_>,
+    ori_rows: eidos_core::VisibleRows<'_>,
+    dst_rows: &mut eidos_core::VisibleRowsMut<'_>,
+    width: usize,
+    height: usize,
+    threshold: u8,
+) -> EidosResult<()> {
+    let mut result = Ok(());
+    dst_rows.for_each_row_mut(|y, mut row| {
+        if result.is_err() {
+            return;
+        }
+        let Some(mag_row) = mag_rows.row(y) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "NMS magnitude row is outside edge data",
+            });
+            return;
+        };
+        let Some(ori_row) = ori_rows.row(y) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "NMS orientation row is outside luma data",
+            });
+            return;
+        };
+        let dst = row.data();
+        if y == 0 || y + 1 == height {
+            for x in 0..width {
+                dst[x] = non_max_suppression_pixel(
+                    mag_rows,
+                    ori_row.data(),
+                    width,
+                    height,
+                    threshold,
+                    x,
+                    y,
+                )
+                .unwrap_or_else(|err| {
+                    result = Err(err);
+                    0
+                });
+                if result.is_err() {
+                    return;
+                }
+            }
+            return;
+        }
+
+        let Some(prev_row) = mag_rows.row(y - 1) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "NMS previous magnitude row is outside edge data",
+            });
+            return;
+        };
+        let Some(next_row) = mag_rows.row(y + 1) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "NMS next magnitude row is outside edge data",
+            });
+            return;
+        };
+        let prev = prev_row.data();
+        let curr = mag_row.data();
+        let next = next_row.data();
+        let ori = ori_row.data();
+
+        dst[0] = non_max_suppression_pixel(mag_rows, ori, width, height, threshold, 0, y)
+            .unwrap_or_else(|err| {
+                result = Err(err);
+                0
+            });
+        if result.is_err() {
+            return;
+        }
+        for x in 1..width - 1 {
+            let value = curr[x];
+            if value < threshold {
+                dst[x] = 0;
+                continue;
+            }
+            let sector = ((ori[x] as u16 + 16) / 32) & 3;
+            let (n0, n1) = match sector {
+                0 => (curr[x - 1], curr[x + 1]),
+                1 => (prev[x + 1], next[x - 1]),
+                2 => (prev[x], next[x]),
+                _ => (prev[x - 1], next[x + 1]),
+            };
+            dst[x] = if value >= n0 && value >= n1 { value } else { 0 };
+        }
+        let x = width - 1;
+        dst[x] = non_max_suppression_pixel(mag_rows, ori, width, height, threshold, x, y)
+            .unwrap_or_else(|err| {
+                result = Err(err);
+                0
+            });
+    });
+    result
+}
+
+fn non_max_suppression_pixel(
+    mag_rows: eidos_core::VisibleRows<'_>,
+    orientation_row: &[u8],
+    width: usize,
+    height: usize,
+    threshold: u8,
+    x: usize,
+    y: usize,
+) -> EidosResult<u8> {
+    let value = mag_rows
+        .row(y)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "NMS magnitude row is outside edge data",
+        })?
+        .data()[x];
+    if value < threshold {
+        return Ok(0);
+    }
+    let ((x0, y0), (x1, y1)) = nms_neighbors(orientation_row[x], x, y, width, height);
+    let n0 = mag_rows
+        .row(y0)
+        .map(|neighbor| neighbor.data()[x0])
+        .unwrap_or(0);
+    let n1 = mag_rows
+        .row(y1)
+        .map(|neighbor| neighbor.data()[x1])
+        .unwrap_or(0);
+    Ok(if value >= n0 && value >= n1 { value } else { 0 })
+}
+
+fn nms_neighbors(
+    orientation: u8,
+    x: usize,
+    y: usize,
+    width: usize,
+    height: usize,
+) -> ((usize, usize), (usize, usize)) {
+    let sector = ((orientation as u16 + 16) / 32) % 4;
+    let left = x.saturating_sub(1);
+    let right = x.saturating_add(1).min(width.saturating_sub(1));
+    let up = y.saturating_sub(1);
+    let down = y.saturating_add(1).min(height.saturating_sub(1));
+    match sector {
+        0 => ((left, y), (right, y)),
+        1 => ((right, up), (left, down)),
+        2 => ((x, up), (x, down)),
+        _ => ((left, up), (right, down)),
+    }
+}

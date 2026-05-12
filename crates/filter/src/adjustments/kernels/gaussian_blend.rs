@@ -1,25 +1,3 @@
-use crate::EidosResult;
-use eidos_core::EidosError;
-use eidos_frame::{LumaPolicy, LumaRows, LumaSourceKind, luma_source, packed_luma};
-use eidos_sampling::sample_luma;
-
-pub(super) fn min_max_luma(frame: &crate::LumaFrame) -> EidosResult<(u8, u8)> {
-    let width = frame.as_frame().plane_shape(0)?.width;
-    let rows = frame.as_frame().visible_rows(0)?;
-    let mut min_value = u8::MAX;
-    let mut max_value = u8::MIN;
-    for y in 0..rows.len() {
-        let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "min/max source row is outside frame data",
-        })?;
-        for value in row.data().iter().take(width) {
-            min_value = min_value.min(*value);
-            max_value = max_value.max(*value);
-        }
-    }
-    Ok((min_value, max_value))
-}
-
 pub(super) fn gaussian_blur_into_scratch(
     frame: &crate::LumaFrame,
     radius: u32,
@@ -306,59 +284,4 @@ fn horizontal_3tap_packed_row(
         out[width - 1] = u32::from(packed_luma(&data[prev..prev + bpp], channels))
             + 3 * u32::from(packed_luma(&data[center..center + bpp], channels));
     }
-}
-
-pub(super) fn stretch_luma(frame: &mut crate::LumaFrame, low: u8, high: u8) -> EidosResult<()> {
-    let width = frame.as_frame().plane_shape(0)?.width;
-    let low = low as i32;
-    let range = (high as i32 - low).max(1);
-    let mut rows = frame.as_frame_mut().visible_rows_mut(0)?;
-    rows.for_each_row_mut(|_, mut row| {
-        for value in row.data().iter_mut().take(width) {
-            let scaled = ((*value as i32 - low) * 255 + range / 2) / range;
-            *value = scaled.clamp(0, 255) as u8;
-        }
-    });
-    Ok(())
-}
-
-pub(super) fn build_equalize_table(histogram: &[u32; 256], table: &mut [u8; 256]) {
-    let total: u32 = histogram.iter().sum();
-    if total == 0 {
-        table.fill(0);
-        return;
-    }
-    let cdf_min = histogram
-        .iter()
-        .copied()
-        .find(|count| *count != 0)
-        .unwrap_or(0);
-    if cdf_min == total {
-        for (i, value) in table.iter_mut().enumerate() {
-            *value = i as u8;
-        }
-        return;
-    }
-    let mut cdf = 0u32;
-    for (i, count) in histogram.iter().enumerate() {
-        cdf += *count;
-        let value = ((cdf.saturating_sub(cdf_min)) as f32 / (total - cdf_min) as f32) * 255.0;
-        table[i] = value.round().clamp(0.0, 255.0) as u8;
-    }
-}
-
-pub(super) fn gaussian_integer_kernel(radius: usize) -> Vec<u32> {
-    if radius == 0 {
-        return vec![1];
-    }
-    let order = radius.saturating_mul(2);
-    let mut weights = Vec::with_capacity(order.saturating_add(1));
-    let mut value = 1u32;
-    weights.push(value);
-    for k in 1..=order {
-        let numerator = order.saturating_sub(k).saturating_add(1) as u32;
-        value = value.saturating_mul(numerator) / k as u32;
-        weights.push(value.max(1));
-    }
-    weights
 }
