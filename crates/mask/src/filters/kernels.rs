@@ -2499,6 +2499,12 @@ pub(super) fn zhang_suen_thinning(
     let width = rows.row_bytes();
     let height = rows.len();
     let pixels = width.saturating_mul(height);
+    if let Some(dst_state) = dst.as_frame_mut().try_as_contiguous_visible_plane_mut(0)? {
+        current.clear();
+        current.shrink_to_fit();
+        return zhang_suen_thinning_contiguous(rows, width, height, dst_state, marks);
+    }
+
     if current.len() != pixels {
         current.resize(pixels, 0);
     }
@@ -2516,6 +2522,59 @@ pub(super) fn zhang_suen_thinning(
         }
     }
 
+    zhang_suen_thin_current(current, marks, width, height, active);
+
+    let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
+    dst_rows.for_each_row_mut(|y, mut row| {
+        for x in 0..width {
+            row.data()[x] = if current[y * width + x] != 0 { 255 } else { 0 };
+        }
+    });
+    Ok(())
+}
+
+fn zhang_suen_thinning_contiguous(
+    rows: eidos_core::VisibleRows<'_>,
+    width: usize,
+    height: usize,
+    current: &mut [u8],
+    marks: &mut Vec<usize>,
+) -> EidosResult<()> {
+    if current.len() < width.saturating_mul(height) {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "Zhang-Suen destination plane is smaller than visible mask",
+        });
+    }
+    let mut active = ScanBounds::empty();
+    for y in 0..height {
+        let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "Zhang-Suen source row is outside mask data",
+        })?;
+        let dst_row = &mut current[y * width..(y + 1) * width];
+        for x in 0..width {
+            let foreground = row.data()[x] != 0;
+            dst_row[x] = u8::from(foreground);
+            if foreground {
+                active.include(x, y);
+            }
+        }
+    }
+
+    zhang_suen_thin_current(current, marks, width, height, active);
+
+    for value in &mut current[..width.saturating_mul(height)] {
+        *value = if *value != 0 { 255 } else { 0 };
+    }
+    Ok(())
+}
+
+fn zhang_suen_thin_current(
+    current: &mut [u8],
+    marks: &mut Vec<usize>,
+    width: usize,
+    height: usize,
+    active: ScanBounds,
+) {
     if width >= 3 && height >= 3 && !active.is_empty() {
         let mut first_bounds = active.expanded(width, height);
         loop {
@@ -2535,14 +2594,6 @@ pub(super) fn zhang_suen_thinning(
             first_bounds = next_bounds;
         }
     }
-
-    let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
-    dst_rows.for_each_row_mut(|y, mut row| {
-        for x in 0..width {
-            row.data()[x] = if current[y * width + x] != 0 { 255 } else { 0 };
-        }
-    });
-    Ok(())
 }
 
 #[derive(Clone, Copy)]

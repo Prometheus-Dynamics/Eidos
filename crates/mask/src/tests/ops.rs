@@ -1923,6 +1923,17 @@ fn skeletonize_algorithm_modes_are_named_and_preserve_thin_crosses() {
     assert!(skeletonize.scratch_capacity_bytes() >= 25);
     let plane = dst.as_frame().planes().pop().expect("dst plane");
     assert_eq!(&plane.data()[5..7], &[0xA5, 0xA5]);
+
+    let mut contiguous_dst = mask_frame(5, 5, 0, &[0; 25]);
+    let mut contiguous_skeletonize = Skeletonize::with_config(SkeletonizeConfig::zhang_suen());
+    contiguous_skeletonize
+        .apply(MorphologyArgs {
+            src: &src,
+            dst: &mut contiguous_dst,
+        })
+        .expect("contiguous Zhang-Suen skeletonize");
+    assert_eq!(visible_mask_bytes(&contiguous_dst, 5, 5), source);
+    assert!(contiguous_skeletonize.scratch_capacity_bytes() < source.len());
 }
 
 #[test]
