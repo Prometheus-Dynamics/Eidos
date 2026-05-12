@@ -230,6 +230,18 @@ Progress:
   path. On 1920x1080 gradient/camera fixtures in
   `metrics/pre-simd-p1-current-2026-05-12/`, native R8 is about
   `1.69-1.75 ms` with `1.88 KiB` scratch.
+- Done: the support benchmark runner now records Gaussian scratch in bytes via
+  `scratch_capacity_bytes()` instead of reporting scratch pixels as bytes.
+  Focused verification in `/tmp/eidos_gaussian_scratch_fix` shows the common
+  1920x1080 radius-1 clamp path uses about `30.05 KiB` for native/NV12 and
+  about `18.80 KiB` for derived-luma formats.
+- Measured and rejected: a direct fused native 3x3 Gaussian path removed the
+  row-ring scratch but regressed native 1080p timings from roughly `1.15-1.20
+  ms` to roughly `4.84-4.95 ms`. Keep the row-ring path.
+- Measured and rejected: routing native/NV12 3x3 Gaussian through the `u16`
+  horizontal ring reduced scratch to about `11.30 KiB`, but slowed native
+  fixtures by roughly `6-14%`. Since the faster `u32` ring remains below the
+  100 KiB scratch target, keep it for now.
 - Done: DoG uses row rings and fused blur difference for the radius 1/2 clamp
   path. Current native R8 is about `3.12-3.19 ms` with `30.07 KiB` scratch;
   packed RGB/RGBA remains slower because derived luma is still paid per row.
