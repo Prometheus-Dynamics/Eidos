@@ -116,13 +116,13 @@ Plain module splits are the default first move.
 | --- | --- | --- | --- |
 | [x] | `eidos` | facade crate | keep as facade; no kernel/backend split |
 | [x] | `core` | shared metrics, errors, operation ids | keep flat; extract metrics/reporting only if it grows further |
-| [ ] | `frame` | allocation, output, pixels, sources, validation | keep by concern; possible future `formats/` and `planes/` modules |
+| [x] | `frame` | allocation, output, pixels, sources, validation, and tests are already separated | keep by concern; possible future `formats/` and `planes/` modules |
 | [x] | `sampling` | split by public types, luma/color sampling, remap, grid, border, and math | later backend at sampler-row level |
 | [x] | `scratch` | scratch ownership and diagnostics | keep by concern; no op backend split |
 | [x] | `test-fixtures` | fixture builders and patterns | keep by concern; add new fixture types here, not in bench runners |
 | [x] | `macros` | proc macro crate | no op/backend split |
 | [x] | `io` | split into types, reports, bundles, PNM debug IO, and tests | keep codec/container/source/sink concerns separated |
-| [ ] | `color` | ops are separated but `ops/kernels.rs` is still broad | split by operation family: luma, bayer, colorspace, alpha, channel_swap, histogram, mask |
+| [x] | `color` | scalar kernels split into packed conversion, alpha, luma, Bayer bilinear, and mask/stat families | keep future backend work under each operation family |
 | [ ] | `mask` | threshold/filter/op kernels are still monolithic | split by operation, then algorithm/mode, then backend where proven |
 | [ ] | `filter` | blur/edge kernel files still broad | split blur, edges, adjustments, convolution by algorithm family |
 | [ ] | `contour` | `finder.rs` is monolithic; analysis is mostly split | split `find_contours` by algorithm: Suzuki-Abe, connected-component boundaries, raster boundary |
@@ -473,4 +473,8 @@ No step should mix architecture movement with algorithm or optimization changes.
   coefficient, remap, luma, color, quad, grid, border, math, and test modules.
 - [x] Split `io` out of monolithic `lib.rs` into type/policy, report,
   raw/fixture bundle, PNM debug IO, and test modules.
+- [x] Reviewed `frame`; existing allocation, output, pixels, sources, types,
+  validation, and tests split matches the current concern-level target.
+- [x] Split `color` broad scalar kernels into packed conversion, alpha, luma,
+  Bayer bilinear demosaic, and mask/stat operation-family files.
 - [x] Verified the workspace after the shell split with `cargo check --workspace`.

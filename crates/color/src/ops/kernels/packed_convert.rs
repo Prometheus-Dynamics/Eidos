@@ -1,0 +1,107 @@
+use std::sync::OnceLock;
+pub(super) fn convert_packed_color(
+    args: ColorConvertArgs<'_>,
+    convert: fn(
+        eidos_frame::PackedChannels,
+        eidos_frame::PackedChannels,
+        usize,
+        eidos_core::VisibleRows<'_>,
+        &mut eidos_core::VisibleRowsMut<'_>,
+    ) -> EidosResult<()>,
+) -> EidosResult<()> {
+    validate_same_dimensions(args.src, args.dst)?;
+    validate_no_alias_if_required(args.src, args.dst)?;
+    let src = validate_readable(args.src)?;
+    let dst = validate_writable(args.dst)?;
+    let src_channels = match src.format_class() {
+        FrameFormatClass::PackedColor(channels) => channels,
+        _ => {
+            return Err(EidosError::UnsupportedFormat {
+                fourcc: args.src.descriptor().fourcc,
+            });
+        }
+    };
+    let dst_channels = match dst.format_class() {
+        FrameFormatClass::PackedColor(channels) => channels,
+        _ => {
+            return Err(EidosError::UnsupportedFormat {
+                fourcc: dst.frame().descriptor().fourcc,
+            });
+        }
+    };
+    let width = args.src.plane_shape(0)?.width;
+    let src_rows = args.src.visible_rows(0)?;
+    let mut dst_rows = dst.frame().visible_rows_mut(0)?;
+    convert(src_channels, dst_channels, width, src_rows, &mut dst_rows)
+}
+
+pub(super) fn convert_packed_color_roi<F>(
+    args: ColorConvertRoiArgs<'_>,
+    mut convert: F,
+) -> EidosResult<()>
+where
+    F: FnMut(Rgba8) -> Rgba8,
+{
+    validate_same_dimensions(args.src, args.dst)?;
+    validate_no_alias_if_required(args.src, args.dst)?;
+    validate_roi(args.src, args.roi)?;
+    let src = validate_readable(args.src)?;
+    let dst = validate_writable(args.dst)?;
+    let src_channels = match src.format_class() {
+        FrameFormatClass::PackedColor(channels) => channels,
+        _ => {
+            return Err(EidosError::UnsupportedFormat {
+                fourcc: args.src.descriptor().fourcc,
+            });
+        }
+    };
+    let dst_channels = match dst.format_class() {
+        FrameFormatClass::PackedColor(channels) => channels,
+        _ => {
+            return Err(EidosError::UnsupportedFormat {
+                fourcc: dst.frame().descriptor().fourcc,
+            });
+        }
+    };
+    let src_bpp = src_channels.bytes_per_pixel();
+    let dst_bpp = dst_channels.bytes_per_pixel();
+    let src_rows = args.src.visible_rows(0)?;
+    let mut dst_rows = args.dst.visible_rows_mut(0)?;
+    let mut result = Ok(());
+    dst_rows.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err()
+            || y < args.roi.y as usize
+            || y >= (args.roi.y + args.roi.height) as usize
+        {
+            return;
+        }
+        let Some(src_row) = src_rows.row(y) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "color ROI conversion source row is outside frame data",
+            });
+            return;
+        };
+        for x in args.roi.x as usize..(args.roi.x + args.roi.width) as usize {
+            let src_start = x * src_bpp;
+            let dst_start = x * dst_bpp;
+            let Some(src_pixel) = src_row.data().get(src_start..src_start + src_bpp) else {
+                result = Err(EidosError::InvalidFrameDescriptor {
+                    reason: "color ROI conversion source pixel is outside row data",
+                });
+                return;
+            };
+            let Some(dst_pixel) = dst_row.data().get_mut(dst_start..dst_start + dst_bpp) else {
+                result = Err(EidosError::InvalidFrameDescriptor {
+                    reason: "color ROI conversion destination pixel is outside row data",
+                });
+                return;
+            };
+            write_rgba8(
+                dst_pixel,
+                dst_channels,
+                convert(read_rgba8(src_pixel, src_channels)),
+            );
+        }
+    });
+    result
+}
