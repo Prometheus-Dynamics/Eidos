@@ -127,7 +127,7 @@ Plain module splits are the default first move.
 | [x] | `filter` | blur, edge, adjustment, and convolution kernels split by algorithm family | keep backend additions under the named algorithm files |
 | [ ] | `contour` | `finder.rs` is monolithic; analysis is mostly split | split `find_contours` by algorithm: Suzuki-Abe, connected-component boundaries, raster boundary |
 | [x] | `geometry` | resize and warp split into API, kernel/fast-path, ROI/remap sampling pieces | keep interpolation and transform-mode files separate |
-| [ ] | `motion` | already grouped by background/difference; some kernels broad | split difference/background kernels by algorithm/path |
+| [x] | `motion` | background, difference, and scene paths split by algorithm/path | keep flow planning separate from pixel kernels |
 | [ ] | `draw` | raster/primitive/overlays/pixels are separated | split draw ops by primitive family only if acceleration work needs it |
 | [ ] | `aruco` | dictionary data dominates; detection/decode separate | split detection pipeline into sampling, threshold/mask prep, quad decode, pose |
 | [ ] | `detectors` | aruco and pipeline wrappers | keep operation orchestration here; kernels should live in lower crates |
@@ -489,4 +489,8 @@ No step should mix architecture movement with algorithm or optimization changes.
   convolution into algorithm-family modules.
 - [x] Split `geometry` resize and warp shells into API, nearest-kernel,
   ROI, fast-path, and remap-sampling files.
+- [x] Split `motion` difference kernels into frame-difference, ROI/abs-diff,
+  hysteresis, and utility files; split background model/update/policy files;
+  split scene scoring into API, scoring, row-sum, accumulation, and packed-luma
+  files.
 - [x] Verified the workspace after the shell split with `cargo check --workspace`.
