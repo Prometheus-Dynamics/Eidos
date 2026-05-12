@@ -43,10 +43,10 @@ shape first, then compare against OpenCV on matching fixtures.
 | P0 | Contours | In progress | Replace full per-pixel scan with transition/run scan. | Sparse, dense, and camera-frame contour fixtures stop paying full-frame label cost. |
 | P0 | Contours | Done | Rewrite border follower around padded linear offsets. | Hot loop has no bounds-check helper calls and preserves hierarchy tests. |
 | P1 | Packed luma paths | Pending | Add reusable/native packed-row luma handling for threshold, absdiff, scene change, and local filters. | Packed formats avoid repeated full-frame luma materialization and improve together. |
-| P1 | Gaussian family | Pending | Use row rings and fuse blur+combine for DoG, unsharp, and high-boost where semantics match. | Scratch is bounded by rows, not full frames, and OpenCV ratios improve on real fixtures. |
+| P1 | Gaussian family | Done | Use row rings and fuse blur+combine for DoG, unsharp, and high-boost where semantics match. | Scratch is bounded by rows, not full frames, and OpenCV ratios improve on real fixtures. |
 | P1 | Bayer demosaic | Pending | Add pattern-specialized row-pair scalar kernels with exact bilinear/green-smoothed mode names. | Bayer worst cases close substantially without changing demosaic algorithm. |
-| P1 | Adaptive threshold | Pending | Use row-ring/integral strategy by radius and padded edge handling. | Mean/Gaussian modes are stable across random, gradient, flat, and camera fixtures. |
-| P1 | Bilateral 3x3 | Pending | Flatten padded-row neighbor access and hoist invariant weights without large pair tables. | No large scratch regression; random and camera fixtures improve. |
+| P1 | Adaptive threshold | Done | Use row-ring/integral strategy by radius and padded edge handling. | Mean/Gaussian modes are stable across random, gradient, flat, and camera fixtures. |
+| P1 | Bilateral 3x3 | Done | Flatten padded-row neighbor access and hoist invariant weights without large pair tables. | No large scratch regression; random and camera fixtures improve. |
 | P2 | Flood/regions/components | Pending | Convert pixel queues to scanline/run queues where exact connectivity permits. | Queue pressure and scratch fall on sparse/large-region masks. |
 | P2 | Morphology/skeleton/hysteresis | Pending | Use compact state, active bounds, row rings, and padded borders. | Iterative ops avoid scanning unchanged full frames. |
 | P2 | Warp/remap | Pending | Split identity, translation, affine nearest, and general remap scalar kernels. | Each named mode has direct OpenCV comparison and no benchmark ambiguity. |
@@ -119,6 +119,26 @@ Progress:
 - Fuse common `absdiff -> threshold`, `luma -> threshold`, and mask combine
   paths where operation naming remains explicit.
 
+Progress:
+
+- Done: adaptive mean threshold uses rolling column sums for native/NV12/YUYV
+  inputs and a packed luma row ring for packed RGB/RGBA inputs. The common
+  radius-3 path uses `u16` column sums for native/YUYV rows to cut scratch and
+  arithmetic width.
+- Done: adaptive Gaussian threshold uses a specialized radius-3 binomial path
+  with strided native rows or a derived-luma row ring instead of full-frame luma
+  materialization.
+- Verified on 1920x1080 random, gradient, flat, and camera fixtures in
+  `metrics/pre-simd-adaptive-fixtures-2026-05-12/`: adaptive mean R8 is about
+  `2.81-2.85 ms` with `3.75 KiB` scratch, YUYV is about `2.90-3.05 ms` with
+  `3.75 KiB` scratch, and packed RGBA is about `5.26-5.54 ms` with
+  `20.68 KiB` scratch. Adaptive Gaussian R8 is about `5.64-5.82 ms` with
+  `7.50 KiB` scratch, YUYV is about `4.00-4.15 ms` with `20.68 KiB` scratch,
+  and packed RGBA is about `5.30-5.43 ms` with `20.68 KiB` scratch.
+- Remaining gap: packed RGB/RGBA adaptive threshold still pays per-row luma
+  extraction. The next valid scalar path is shared row-cache plumbing across
+  chained operations, not input-pattern shortcuts.
+
 ### Filters
 
 - Use row rings for separable and small-kernel filters.
@@ -127,12 +147,51 @@ Progress:
 - Keep kernel names explicit: binomial, box, Gaussian approximation, Sobel,
   Scharr, Laplacian, etc.
 
+Progress:
+
+- Done: Gaussian blur uses row-bounded separable binomial scratch for the clamp
+  path. On 1920x1080 gradient/camera fixtures in
+  `metrics/pre-simd-p1-current-2026-05-12/`, native R8 is about
+  `1.69-1.75 ms` with `1.88 KiB` scratch.
+- Done: DoG uses row rings and fused blur difference for the radius 1/2 clamp
+  path. Current native R8 is about `3.12-3.19 ms` with `30.07 KiB` scratch;
+  packed RGB/RGBA remains slower because derived luma is still paid per row.
+- Done: unsharp mask and high-boost sharpen use the fused 3x3 Gaussian
+  blur+blend path for the common radius-1 clamp case. Current native R8 is
+  about `1.89-1.92 ms`; scratch is `75.25 KiB`, which is bounded scratch rather
+  than a full-frame blurred image.
+- Done: bilateral radius-1 clamp hoists fixed range/spatial weights and uses
+  native rows or a three-row derived-luma cache. Verified on 1920x1080 random
+  and camera fixtures in `metrics/pre-simd-bilateral-fixtures-2026-05-12/`:
+  native R8 is about `6.83-6.99 ms` with `4.00 KiB` scratch, YUYV is about
+  `6.35-6.40 ms` with `9.66 KiB` scratch, and packed RGBA is about
+  `7.69-7.73 ms` with `9.66 KiB` scratch.
+- Remaining gap: bilateral is still compute-heavy because each output pixel
+  performs several dependent weight lookups and a divide. The rejected 1 MiB
+  pair-table path should stay rejected; any next scalar improvement needs to
+  reduce per-sample loads/divides without growing scratch.
+
 ### Bayer And Color
 
 - Split Bayer by pattern and algorithm mode.
 - Use row-pair/row-triplet algebra for scalar demosaic kernels.
 - Use fixed-point color math only when rounding/clamping tests prove parity.
 - Bound LUT/static memory and report it separately from per-frame scratch.
+
+Progress:
+
+- Done: public demosaic modes are explicit:
+  `BayerDemosaicAlgorithm::Bilinear3x3` and
+  `BayerDemosaicAlgorithm::GreenSmoothedBilinear3x3`.
+- In progress: Bayer demosaic has pattern/layout-specialized scalar kernels
+  and zero per-frame scratch, but current green-smoothed 3x3 1920x1080 timings
+  are still about `4.66-5.70 ms` across Bayer patterns and RGB/BGR/RGBA/BGRA
+  outputs in `metrics/pre-simd-p1-current-2026-05-12/`.
+- Remaining gap: the next scalar work should be a focused row-pair/row-triplet
+  algebra pass that preserves either `Bilinear3x3` or
+  `GreenSmoothedBilinear3x3` exactly and compares each mode to the matching
+  OpenCV demosaic mode. Do not compare Eidos green-smoothed output to an OpenCV
+  bilinear target as if they were the same algorithm.
 
 ### Packed Formats
 
