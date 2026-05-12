@@ -105,7 +105,8 @@ void run_mode(const std::string& mode, bool optimized, int width, int height, in
             my[x] = static_cast<float>(y);
         }
     }
-    const cv::Mat affine = (cv::Mat_<double>(2, 3) << 1.0, 0.0, 0.0, 0.0, 1.0, 0.0);
+    const cv::Mat affine_identity = (cv::Mat_<double>(2, 3) << 1.0, 0.0, 0.0, 0.0, 1.0, 0.0);
+    const cv::Mat affine_translation = (cv::Mat_<double>(2, 3) << 1.0, 0.0, 1.0, 0.0, 1.0, 1.0);
 
     auto add = [&](const char* crate_name, const char* operation, auto&& f) {
         out.push_back({crate_name, operation, mode, time_ms(2, iterations, f)});
@@ -150,8 +151,11 @@ void run_mode(const std::string& mode, bool optimized, int width, int height, in
     add("geometry", "remap", [&] {
         cv::remap(gray, out8, map_x, map_y, cv::INTER_NEAREST, cv::BORDER_REPLICATE);
     });
-    add("geometry", "warp", [&] {
-        cv::warpAffine(gray, out8, affine, gray.size(), cv::INTER_NEAREST, cv::BORDER_REPLICATE);
+    add("geometry", "warp_affine_identity_copy", [&] {
+        cv::warpAffine(gray, out8, affine_identity, gray.size(), cv::INTER_NEAREST, cv::BORDER_REPLICATE);
+    });
+    add("geometry", "warp_affine_translation_nearest", [&] {
+        cv::warpAffine(gray, out8, affine_translation, gray.size(), cv::INTER_NEAREST, cv::BORDER_REPLICATE);
     });
     add("color", "rgb_to_lab", [&] { cv::cvtColor(bgr, lab, cv::COLOR_BGR2Lab); });
     add("color", "lab_to_rgb", [&] { cv::cvtColor(lab, out3, cv::COLOR_Lab2BGR); });

@@ -820,7 +820,18 @@ fn operation_support_catalog() -> Vec<OperationSupportSummary> {
         ("geometry", "flip", GEOMETRY_NATIVE, EMPTY_FORMATS),
         ("geometry", "crop", GEOMETRY_NATIVE, EMPTY_FORMATS),
         ("geometry", "remap", GEOMETRY_NATIVE, EMPTY_FORMATS),
-        ("geometry", "warp", GEOMETRY_NATIVE, EMPTY_FORMATS),
+        (
+            "geometry",
+            "warp_affine_identity_copy",
+            GEOMETRY_NATIVE,
+            EMPTY_FORMATS,
+        ),
+        (
+            "geometry",
+            "warp_affine_translation_nearest",
+            GEOMETRY_NATIVE,
+            EMPTY_FORMATS,
+        ),
         (
             "contour",
             "connected_component_boundaries",
@@ -1228,7 +1239,14 @@ fn swapped_color_format(format: FourCc) -> FourCc {
 }
 
 fn append_geometry_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
-    for operation in ["rotate", "flip", "crop", "remap", "warp"] {
+    for operation in [
+        "rotate",
+        "flip",
+        "crop",
+        "remap",
+        "warp_affine_identity_copy",
+        "warp_affine_translation_nearest",
+    ] {
         for input_format in GEOMETRY_NATIVE {
             rows.push(synthetic_row(
                 "geometry",
@@ -1632,7 +1650,9 @@ fn geometry_operation_id(operation: &str) -> CvOperationId {
         "flip" => CvOperationId::GeometryFrameFlipper,
         "crop" => CvOperationId::GeometryFrameCropper,
         "remap" => CvOperationId::GeometryRemapper,
-        "warp" => CvOperationId::GeometryFrameWarper,
+        "warp_affine_identity_copy" | "warp_affine_translation_nearest" => {
+            CvOperationId::GeometryFrameWarper
+        }
         _ => CvOperationId::Unknown,
     }
 }
@@ -1785,7 +1805,8 @@ fn is_benchmarkable(crate_name: &str, operation: &str, path: &CvPathDeclaration)
                 | ("geometry", "flip")
                 | ("geometry", "crop")
                 | ("geometry", "remap")
-                | ("geometry", "warp")
+                | ("geometry", "warp_affine_identity_copy")
+                | ("geometry", "warp_affine_translation_nearest")
                 | ("contour", "connected_component_boundaries")
                 | ("contour", "connected_component_external_boundaries")
                 | ("contour", "raster_boundary_scan")
@@ -3232,13 +3253,26 @@ fn run_geometry_catalog_row(
                 checksum = checksum.saturating_add(dst.descriptor().width as u64);
             }
         }
-        "warp" => {
+        "warp_affine_identity_copy" => {
             let mut op = FrameWarper::new();
             for _ in 0..iterations {
                 op.warp_affine(WarpAffineArgs {
                     src: &src,
                     dst: &mut dst,
                     dst_to_src: AffineTransform::IDENTITY,
+                    interpolation: Interpolation::Nearest,
+                    border: BorderMode::Clamp,
+                })?;
+                checksum = checksum.saturating_add(dst.descriptor().width as u64);
+            }
+        }
+        "warp_affine_translation_nearest" => {
+            let mut op = FrameWarper::new();
+            for _ in 0..iterations {
+                op.warp_affine(WarpAffineArgs {
+                    src: &src,
+                    dst: &mut dst,
+                    dst_to_src: AffineTransform::translation(1.0, 1.0),
                     interpolation: Interpolation::Nearest,
                     border: BorderMode::Clamp,
                 })?;
@@ -4452,7 +4486,12 @@ fn operation_method(crate_name: &str, operation: &str) -> &'static str {
         ("geometry", "flip") => "horizontal frame flip copy",
         ("geometry", "crop") => "identity rectangular crop copy",
         ("geometry", "remap") => "identity point-map nearest remap, clamp border",
-        ("geometry", "warp") => "identity affine nearest warp, clamp border",
+        ("geometry", "warp_affine_identity_copy") => {
+            "identity affine nearest warp copy fast path, clamp border"
+        }
+        ("geometry", "warp_affine_translation_nearest") => {
+            "translated affine nearest warp, clamp border"
+        }
         ("contour", "connected_component_boundaries") => {
             "scanline four-connected components, boundary pixels, background-component hole hierarchy"
         }
