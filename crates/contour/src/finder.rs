@@ -2189,21 +2189,21 @@ fn trace_suzuki_abe_border_u8(
     let mut points = point_buffers.pop().unwrap_or_default();
     points.clear();
 
-    let start_x = start_x as isize;
-    let start_y = start_y as isize;
-    let neighbor_x = neighbor_x as isize;
-    let neighbor_y = neighbor_y as isize;
-    let Some(first) = suzuki_nonzero_clockwise_u8(
+    let start_index = start_y * padded_width + start_x;
+    let direction_offsets = suzuki_u8_direction_offsets(padded_width);
+    let start_direction = suzuki_direction_index_unchecked(
+        start_x as isize,
+        start_y as isize,
+        neighbor_x as isize,
+        neighbor_y as isize,
+    );
+    let Some((first_index, first_direction)) = suzuki_nonzero_clockwise_u8_linear(
         labels,
-        padded_width,
-        start_x,
-        start_y,
-        neighbor_x,
-        neighbor_y,
-        0,
+        start_index,
+        start_direction,
+        &direction_offsets,
     ) else {
-        let index = suzuki_padded_index(padded_width, start_x, start_y);
-        labels[index] = nbd | SUZUKI_U8_RIGHT_FLAG;
+        labels[start_index] = nbd | SUZUKI_U8_RIGHT_FLAG;
         points.push(PointI {
             x: (start_x as i32 - 1).saturating_add(roi_offset.x),
             y: (start_y as i32 - 1).saturating_add(roi_offset.y),
@@ -2211,45 +2211,43 @@ fn trace_suzuki_abe_border_u8(
         return Contour { points };
     };
 
-    let mut previous = first;
-    let mut current = BorderPoint {
-        x: start_x,
-        y: start_y,
-    };
+    let mut previous_direction = first_direction;
+    let mut current_index = start_index;
+    let mut current_x = start_x;
+    let mut current_y = start_y;
     let max_steps = labels.len().saturating_mul(8).max(1);
     let mut steps = 0usize;
 
     loop {
-        let Some(next) = suzuki_nonzero_counter_clockwise_u8(
+        let Some((next_index, next_direction)) = suzuki_nonzero_counter_clockwise_u8_linear(
             labels,
-            padded_width,
-            current.x,
-            current.y,
-            previous.x,
-            previous.y,
-            1,
+            current_index,
+            previous_direction,
+            &direction_offsets,
         ) else {
             break;
         };
 
         points.push(PointI {
-            x: (current.x as i32 - 1).saturating_add(roi_offset.x),
-            y: (current.y as i32 - 1).saturating_add(roi_offset.y),
+            x: (current_x as i32 - 1).saturating_add(roi_offset.x),
+            y: (current_y as i32 - 1).saturating_add(roi_offset.y),
         });
 
-        let index = suzuki_padded_index(padded_width, current.x, current.y);
-        if suzuki_label_u8_padded(labels, padded_width, current.x + 1, current.y) == 0 {
-            labels[index] = nbd | SUZUKI_U8_RIGHT_FLAG;
-        } else if labels[index] == 1 {
-            labels[index] = nbd;
+        if suzuki_low_u8(labels[current_index + 1]) == 0 {
+            labels[current_index] = nbd | SUZUKI_U8_RIGHT_FLAG;
+        } else if labels[current_index] == 1 {
+            labels[current_index] = nbd;
         }
 
-        if next.x == start_x && next.y == start_y && current == first {
+        if next_index == start_index && current_index == first_index {
             break;
         }
 
-        previous = current;
-        current = next;
+        current_index = next_index;
+        let direction = SUZUKI_DIRECTIONS[next_direction];
+        current_x = (current_x as isize + direction.x) as usize;
+        current_y = (current_y as isize + direction.y) as usize;
+        previous_direction = (next_direction + 4) & 7;
         steps = steps.saturating_add(1);
         if steps > max_steps {
             break;
@@ -2421,24 +2419,24 @@ fn suzuki_parent_border_nbd(
     }
 }
 
-fn suzuki_nonzero_clockwise_u8(
+#[inline]
+fn suzuki_u8_direction_offsets(padded_width: usize) -> [isize; 8] {
+    let row = padded_width as isize;
+    [1, row + 1, row, row - 1, -1, -row - 1, -row, 1 - row]
+}
+
+#[inline]
+fn suzuki_nonzero_clockwise_u8_linear(
     labels: &[u8],
-    padded_width: usize,
-    center_x: isize,
-    center_y: isize,
-    from_x: isize,
-    from_y: isize,
-    offset: usize,
-) -> Option<BorderPoint> {
-    let start = suzuki_direction_index(center_x, center_y, from_x, from_y)?;
+    center_index: usize,
+    start: usize,
+    direction_offsets: &[isize; 8],
+) -> Option<(usize, usize)> {
     for step in 0..8 {
-        let direction = SUZUKI_DIRECTIONS[(start + 16 - offset - step) & 7];
-        let candidate = BorderPoint {
-            x: center_x + direction.x,
-            y: center_y + direction.y,
-        };
-        if suzuki_label_u8_padded(labels, padded_width, candidate.x, candidate.y) != 0 {
-            return Some(candidate);
+        let direction = (start + 16 - step) & 7;
+        let candidate_index = center_index.wrapping_add_signed(direction_offsets[direction]);
+        if suzuki_low_u8(labels[candidate_index]) != 0 {
+            return Some((candidate_index, direction));
         }
     }
     None
@@ -2492,24 +2490,18 @@ fn suzuki_nonzero_clockwise_i16(
     None
 }
 
-fn suzuki_nonzero_counter_clockwise_u8(
+#[inline]
+fn suzuki_nonzero_counter_clockwise_u8_linear(
     labels: &[u8],
-    padded_width: usize,
-    center_x: isize,
-    center_y: isize,
-    from_x: isize,
-    from_y: isize,
-    offset: usize,
-) -> Option<BorderPoint> {
-    let start = suzuki_direction_index(center_x, center_y, from_x, from_y)?;
-    for step in 0..8 {
-        let direction = SUZUKI_DIRECTIONS[(start + offset + step) & 7];
-        let candidate = BorderPoint {
-            x: center_x + direction.x,
-            y: center_y + direction.y,
-        };
-        if suzuki_label_u8_padded(labels, padded_width, candidate.x, candidate.y) != 0 {
-            return Some(candidate);
+    center_index: usize,
+    start: usize,
+    direction_offsets: &[isize; 8],
+) -> Option<(usize, usize)> {
+    for step in 1..=8 {
+        let direction = (start + step) & 7;
+        let candidate_index = center_index.wrapping_add_signed(direction_offsets[direction]);
+        if suzuki_low_u8(labels[candidate_index]) != 0 {
+            return Some((candidate_index, direction));
         }
     }
     None
@@ -2574,6 +2566,21 @@ fn suzuki_direction_index(center_x: isize, center_y: isize, x: isize, y: isize) 
 }
 
 #[inline]
+fn suzuki_direction_index_unchecked(center_x: isize, center_y: isize, x: isize, y: isize) -> usize {
+    match (x - center_x, y - center_y) {
+        (1, 0) => 0,
+        (1, 1) => 1,
+        (0, 1) => 2,
+        (-1, 1) => 3,
+        (-1, 0) => 4,
+        (-1, -1) => 5,
+        (0, -1) => 6,
+        (1, -1) => 7,
+        _ => 0,
+    }
+}
+
+#[inline]
 fn suzuki_index(width: usize, height: usize, x: isize, y: isize) -> Option<usize> {
     (x >= 0 && y >= 0 && (x as usize) < width && (y as usize) < height)
         .then_some(y as usize * width + x as usize)
@@ -2587,16 +2594,6 @@ fn suzuki_label(labels: &[i32], width: usize, height: usize, x: isize, y: isize)
 #[inline]
 fn suzuki_low_u8(value: u8) -> u8 {
     value & SUZUKI_U8_LOW_MASK
-}
-
-#[inline]
-fn suzuki_padded_index(padded_width: usize, x: isize, y: isize) -> usize {
-    y as usize * padded_width + x as usize
-}
-
-#[inline]
-fn suzuki_label_u8_padded(labels: &[u8], padded_width: usize, x: isize, y: isize) -> u8 {
-    suzuki_low_u8(labels[suzuki_padded_index(padded_width, x, y)])
 }
 
 #[inline]

@@ -41,7 +41,7 @@ shape first, then compare against OpenCV on matching fixtures.
 | P0 | Bench parity | In progress | Ensure OpenCV and Eidos compare the same fixtures and modes for every overlapped operation. | Reports include fixture, size, mode, OpenCV optimized/scalar-ish, Eidos time, scratch, and ratio. |
 | P0 | Contours | Done | Add OpenCV-style byte Suzuki CCOMP path with padded scratch and recycled labels. | `suzuki_abe_ccomp_border_following` has a byte path with wider-label fallback, correctness tests, and same-fixture benchmarks. |
 | P0 | Contours | In progress | Replace full per-pixel scan with transition/run scan. | Sparse, dense, and camera-frame contour fixtures stop paying full-frame label cost. |
-| P0 | Contours | In progress | Rewrite border follower around padded linear offsets. | Hot loop has no bounds-check helper calls and preserves hierarchy tests. |
+| P0 | Contours | Done | Rewrite border follower around padded linear offsets. | Hot loop has no bounds-check helper calls and preserves hierarchy tests. |
 | P1 | Packed luma paths | Pending | Add reusable/native packed-row luma handling for threshold, absdiff, scene change, and local filters. | Packed formats avoid repeated full-frame luma materialization and improve together. |
 | P1 | Gaussian family | Pending | Use row rings and fuse blur+combine for DoG, unsharp, and high-boost where semantics match. | Scratch is bounded by rows, not full frames, and OpenCV ratios improve on real fixtures. |
 | P1 | Bayer demosaic | Pending | Add pattern-specialized row-pair scalar kernels with exact bilinear/green-smoothed mode names. | Bayer worst cases close substantially without changing demosaic algorithm. |
@@ -86,6 +86,11 @@ Progress:
 - Done: exact all-foreground mask fast path emits the frame contour directly.
   On 1920x1080 R8 fixtures this moved all-foreground camera/dense cases to
   about `0.46 ms` with only contour output-buffer scratch.
+- Done: byte Suzuki border tracing now carries padded linear indices and
+  direction numbers instead of re-deriving neighbor direction and padded index
+  through helper calls in the hot loop. On 1920x1080 R8 random masks this moved
+  the focused run from about `6.62 ms` to about `6.32 ms`; simple sparse/dense
+  fixtures remain in the same sub-millisecond range.
 
 ### Connected Components And Region Extraction
 
