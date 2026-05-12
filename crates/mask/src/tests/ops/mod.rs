@@ -1925,6 +1925,40 @@ fn watershed_prep_keeps_only_distance_seeds() {
 }
 
 #[test]
+fn watershed_prep_uses_zero_scratch_for_constant_masks() {
+    for (fill, expected) in [(0, 0), (255, 255)] {
+        let mut src = FrameFixture::new(FixtureSize {
+            width: 5,
+            height: 5,
+        })
+        .build_mask()
+        .expect("src");
+        src.as_frame_mut()
+            .visible_rows_mut(0)
+            .expect("rows")
+            .for_each_row_mut(|_, mut row| row.data().fill(fill));
+        let mut dst = FrameFixture::new(FixtureSize {
+            width: 5,
+            height: 5,
+        })
+        .build_mask()
+        .expect("dst");
+
+        let mut prep = WatershedPrep::new(WatershedPrepConfig::exact_l2(2));
+        prep.apply(DistanceTransformArgs {
+            src: &src,
+            dst: &mut dst,
+        })
+        .expect("watershed prep");
+
+        assert_eq!(prep.scratch_diagnostics().peak_capacity_bytes, 0);
+        for value in visible_mask_bytes(&dst, 5, 5) {
+            assert_eq!(value, expected);
+        }
+    }
+}
+
+#[test]
 fn skeletonize_reduces_thick_component_to_centerline_without_touching_padding() {
     let mut src = FrameFixture::new(FixtureSize {
         width: 5,

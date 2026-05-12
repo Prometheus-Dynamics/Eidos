@@ -288,6 +288,9 @@ pub(crate) fn l2_distance_threshold_seeds(
     let rows = src.as_frame().visible_rows(0)?;
     let width = rows.row_bytes();
     let height = rows.len();
+    if fill_constant_l2_seed_output_if_trivial(rows, dst, width, min_seed_distance)? {
+        return Ok(());
+    }
     let pixels = width.saturating_mul(height);
     let work_len = width.max(height);
     let mut has_background = false;
@@ -493,6 +496,39 @@ pub(crate) fn fill_constant_distance_output_if_trivial(
     }
 
     let fill = if has_background { 0 } else { 255 };
+    let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
+    dst_rows.for_each_row_mut(|_, mut row| {
+        row.data()[..width].fill(fill);
+    });
+    Ok(true)
+}
+
+pub(crate) fn fill_constant_l2_seed_output_if_trivial(
+    rows: eidos_core::VisibleRows<'_>,
+    dst: &mut MaskFrame,
+    width: usize,
+    min_seed_distance: u8,
+) -> EidosResult<bool> {
+    let mut has_background = false;
+    let mut has_foreground = false;
+    for y in 0..rows.len() {
+        let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "watershed seed source row is outside mask data",
+        })?;
+        for &pixel in &row.data()[..width] {
+            has_background |= pixel == 0;
+            has_foreground |= pixel != 0;
+            if has_background && has_foreground {
+                return Ok(false);
+            }
+        }
+    }
+
+    let fill = if !has_background || min_seed_distance == 0 {
+        255
+    } else {
+        0
+    };
     let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
     dst_rows.for_each_row_mut(|_, mut row| {
         row.data()[..width].fill(fill);
