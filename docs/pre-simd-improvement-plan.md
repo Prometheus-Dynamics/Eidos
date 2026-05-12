@@ -377,6 +377,11 @@ Progress:
   1920x1080 dense/camera iterative morphology skeletonization from about
   `1.85-1.86 s` to about `1.79-1.80 s`. This is a worst-case speed win with a
   small random regression to about `144-145 ms`.
+- Measured and rejected: fusing full-frame erosion with skeleton accumulation
+  in `metrics/pre-simd-iterative-skeleton-fused-warmup-2026-05-12/` improved
+  sparse/random iterative skeletonization but regressed the dense/camera
+  worst cases relative to the 8-iteration warmup. Do not revive that form
+  unless it also preserves or improves dense/camera timings.
 - Verified: `iterative_skeletonize_reuses_work_masks_between_frames` covers
   same-shape video-frame reuse for iterative morphology skeletonization. This
   reduces allocation churn, but does not solve the high iteration count.
