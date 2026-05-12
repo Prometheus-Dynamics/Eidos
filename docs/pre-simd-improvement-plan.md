@@ -57,19 +57,20 @@ shape first, then compare against OpenCV on matching fixtures.
 
 Current gap source:
 
-- Eidos uses a separate `i16`/`i32` label plane; OpenCV mutates an 8-bit padded
-  working image with recycled 7-bit border labels and flags.
-- Eidos scans every pixel; OpenCV skips runs of unchanged values before testing
-  contour starts.
-- Eidos border following still uses safe helper-heavy neighbor lookup; OpenCV
-  uses pointer/offset stepping inside a padded image.
+- The normal CCOMP path now uses a padded `u8` Suzuki working image with
+  recycled 7-bit border labels and wider-label fallback for extreme component
+  pressure.
+- Sparse and random masks still pay for source row classification and mixed-row
+  materialization before the run scanner can skip work.
+- The byte border follower now uses padded linear indices; remaining contour
+  gap is mostly preprocessing and high-boundary random-mask work.
 
 Planned scalar work:
 
-- Add `u8` padded Suzuki CCOMP scratch path for normal mask inputs.
+- Keep the `u8` padded Suzuki CCOMP path as the normal mask path.
 - Keep `i16`/`i32` paths as fallback/reference for extreme label pressure.
-- Scan row transitions instead of every pixel.
-- Follow borders with linear indices and neighbor offsets.
+- Continue reducing source row classification and mixed-row materialization.
+- Keep border tracing on linear indices and neighbor offsets.
 - Preserve `RETR_CCOMP`/`CHAIN_APPROX_NONE` parity tests against OpenCV.
 
 Progress:
