@@ -417,6 +417,12 @@ Progress:
   fixture versus direct predicate evaluation. Sparse/dense/camera rose to about
   `14.1-14.6 ms`, and random returned to about `1.56 s`. Do not use the LUT
   form unless the surrounding row traversal changes enough to re-prove it.
+- Measured and rejected: changing `mask_foreground_bounds` to scan only the
+  first and last foreground pixel per row in
+  `metrics/pre-simd-skeleton-bounds-row-ends-2026-05-12/` slightly helped
+  random iterative skeletonization but regressed the dense/camera worst cases
+  to about `1.81-1.83 s`. Keep the simple full row scan unless bounds discovery
+  is replaced by a stronger representation.
 
 Remaining gap:
 
