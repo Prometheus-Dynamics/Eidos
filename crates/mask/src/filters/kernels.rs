@@ -2711,9 +2711,10 @@ fn zhang_suen_subiteration(
         }
     }
     let changed = !marks.is_empty();
-    for index in marks.drain(..) {
+    for &index in marks.iter() {
         current[index as usize] = 0;
     }
+    marks.clear();
     changed.then_some(changed_bounds)
 }
 

@@ -402,6 +402,11 @@ Progress:
   remaining Zhang-Suen mark scratch on contiguous outputs: random drops from
   `64 KiB` to `32 KiB`, sparse from `4 KiB` to `2 KiB`, and dense/camera stay
   at `0 B`, with timings roughly unchanged.
+- Verified: `metrics/pre-simd-zhang-suen-mark-clear-2026-05-12/` keeps the
+  same `u32` mark scratch and clears marks without draining the vector.
+  1920x1080 random Zhang-Suen moved from about `1.56-1.58 s` to about
+  `1.43 s`; sparse/dense/camera moved from about `11.3-11.6 ms` to about
+  `10.6-11.2 ms`.
 - Measured and rejected: the first active-candidate Zhang-Suen pass in
   `metrics/pre-simd-zhang-suen-candidates-2026-05-12/` improved sparse masks
   slightly but regressed random masks to about `1.75-1.77 s` and raised scratch
@@ -412,8 +417,8 @@ Remaining gap:
 
 - This area is not done because skeletonize remains a major slow path:
   iterative morphology is now about `16-17 ms` sparse, `144-145 ms` random, and
-  about `1.79-1.80 s` dense/camera; Zhang-Suen is about `11-12 ms`
-  sparse/dense/camera but remains about `1.5-1.6 s` random. The next valid
+  about `1.79-1.80 s` dense/camera; Zhang-Suen is about `10.6-11.2 ms`
+  sparse/dense/camera but remains about `1.43 s` random. The next valid
   scalar work is tighter dirty-region tracking with good locality, packed
   row/bit state for the current mask, or a separately named alternative
   thinning mode. Keep all Zhang-Suen changes under the explicit
