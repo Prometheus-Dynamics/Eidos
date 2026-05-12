@@ -40,7 +40,7 @@ shape first, then compare against OpenCV on matching fixtures.
 | --- | --- | --- | --- | --- |
 | P0 | Bench parity | Done | Ensure OpenCV and Eidos compare the same fixtures and modes for every overlapped operation. | Reports include fixture, size, mode, OpenCV optimized/scalar-ish, Eidos time, scratch, and ratio. |
 | P0 | Contours | Done | Add OpenCV-style byte Suzuki CCOMP path with padded scratch and recycled labels. | `suzuki_abe_ccomp_border_following` has a byte path with wider-label fallback, correctness tests, and same-fixture benchmarks. |
-| P0 | Contours | In progress | Replace full per-pixel scan with transition/run scan. | Sparse, dense, and camera-frame contour fixtures stop paying full-frame label cost. |
+| P0 | Contours | Done | Replace full per-pixel scan with transition/run scan. | Sparse, dense, and camera-frame contour fixtures stop paying full-frame label cost. |
 | P0 | Contours | Done | Rewrite border follower around padded linear offsets. | Hot loop has no bounds-check helper calls and preserves hierarchy tests. |
 | P1 | Packed luma paths | Done | Add reusable/native packed-row luma handling for threshold, absdiff, scene change, and local filters. | Packed formats avoid repeated full-frame luma materialization and improve together. |
 | P1 | Gaussian family | Done | Use row rings and fuse blur+combine for DoG, unsharp, and high-boost where semantics match. | Scratch is bounded by rows, not full frames, and OpenCV ratios improve on real fixtures. |
@@ -147,6 +147,18 @@ Progress:
   `1.46x` OpenCV optimized and `1.27x` OpenCV scalar-ish; sparse remains about
   `2.5x` slower than OpenCV optimized; gradient falls back to the wider-label
   path and is about `1.7x` slower with `4.56 MiB` scratch.
+- Done: the wider-label Suzuki fallback now uses the same run-edge scan shape
+  as the byte path instead of testing every pixel with coordinate-neighbor
+  helpers. Verified in `metrics/pre-simd-contour-i16-runscan-2026-05-12/` and
+  `metrics/opencv-eidos-contour-i16-runscan-2026-05-12.md`: random moved to
+  about `2.84 ms` (`0.72x` OpenCV optimized), gradient to about `2.93 ms`
+  (`0.83x` OpenCV optimized), and sparse to about `0.39 ms`.
+
+Remaining gap:
+
+- Sparse Suzuki CCOMP still trails OpenCV on the same fixture, and sparse plus
+  equal-row cases still use the padded byte scratch plane (`1.98 MiB`). The
+  remaining scalar work is memory-shape work, not algorithm relabeling.
 
 ### Connected Components And Region Extraction
 
