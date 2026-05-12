@@ -47,7 +47,7 @@ shape first, then compare against OpenCV on matching fixtures.
 | P1 | Bayer demosaic | Pending | Add pattern-specialized row-pair scalar kernels with exact bilinear/green-smoothed mode names. | Bayer worst cases close substantially without changing demosaic algorithm. |
 | P1 | Adaptive threshold | Done | Use row-ring/integral strategy by radius and padded edge handling. | Mean/Gaussian modes are stable across random, gradient, flat, and camera fixtures. |
 | P1 | Bilateral 3x3 | Done | Flatten padded-row neighbor access and hoist invariant weights without large pair tables. | No large scratch regression; random and camera fixtures improve. |
-| P2 | Flood/regions/components | Pending | Convert pixel queues to scanline/run queues where exact connectivity permits. | Queue pressure and scratch fall on sparse/large-region masks. |
+| P2 | Flood/regions/components | Done | Convert pixel queues to scanline/run queues where exact connectivity permits. | Queue pressure and scratch fall on sparse/large-region masks. |
 | P2 | Morphology/skeleton/hysteresis | Pending | Use compact state, active bounds, row rings, and padded borders. | Iterative ops avoid scanning unchanged full frames. |
 | P2 | Warp/remap | Done | Split identity, translation, affine nearest, and general remap scalar kernels. | Each named mode has direct OpenCV comparison and no benchmark ambiguity. |
 
@@ -136,6 +136,27 @@ Progress:
 - Use compact labels (`u8`/`u16`) with fallback to wider labels.
 - Track component metadata during run merge to avoid later rescans.
 - Reuse label and queue buffers across frames.
+
+Progress:
+
+- Done: `ConnectedComponents::new()` defaults to the run-length algorithm, with
+  the old flood-fill implementation retained as an explicit algorithm mode for
+  parity/reference coverage.
+- Done: run-length components track area and bounds during run merge, then
+  write the label image from runs without a second full component metadata scan.
+- Done: run-length scratch is now operation-owned and reused across frames:
+  runs, previous/current row runs, union-find parent labels, and root-to-final
+  label mapping all retain capacity between calls.
+- Verified: `cargo test -p eidos-mask components --release`, including
+  `run_length_connected_components_reuses_work_buffers`.
+- Verified: `metrics/pre-simd-components-reuse-2026-05-12/` covers
+  connected components plus seeded/luma flood-fill fixtures at 1920x1080.
+  Current connected-components timings are about `0.76-0.80 ms` sparse,
+  `1.57-1.65 ms` dense/camera, and `1.97-1.99 ms` random, with no temp/output
+  allocation reported by the benchmark harness.
+- Remaining gap: label storage is still full-frame `u32`, so worst-case memory
+  pressure remains high relative to compact label formats. A future compact
+  label-image mode should be explicit because it changes exported label storage.
 
 ### Mask And Local Thresholding
 

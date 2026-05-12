@@ -283,11 +283,24 @@ impl Component {
 pub struct ConnectedComponents {
     pub(crate) labels: Vec<u32>,
     pub(crate) queue: Vec<usize>,
+    pub(crate) runs: Vec<ComponentRun>,
+    pub(crate) previous_runs: Vec<ComponentRun>,
+    pub(crate) current_runs: Vec<ComponentRun>,
+    pub(crate) parent_labels: Vec<u32>,
+    pub(crate) final_labels: Vec<u32>,
     pub(crate) components: Components,
     pub(crate) width: usize,
     pub(crate) height: usize,
     pub(crate) connectivity: Connectivity,
     pub(crate) algorithm: ConnectedComponentsAlgorithm,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ComponentRun {
+    pub(crate) y: usize,
+    pub(crate) start_x: usize,
+    pub(crate) end_x: usize,
+    pub(crate) label: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -362,6 +362,62 @@ fn run_length_connected_components_matches_flood_fill_labels() {
 }
 
 #[test]
+fn run_length_connected_components_reuses_work_buffers() {
+    let mut noisy = FrameFixture::new(FixtureSize {
+        width: 16,
+        height: 8,
+    })
+    .build_mask()
+    .expect("noisy mask");
+    noisy
+        .as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            for x in 0..16 {
+                if (x + y) % 3 == 0 {
+                    row.data()[x] = 255;
+                }
+            }
+        });
+    let mut sparse = FrameFixture::new(FixtureSize {
+        width: 16,
+        height: 8,
+    })
+    .build_mask()
+    .expect("sparse mask");
+    sparse
+        .as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|_, mut row| {
+            row.data()[1..3].fill(255);
+        });
+
+    let mut components = ConnectedComponents::new();
+    components
+        .apply(ConnectedComponentsArgs { mask: &noisy })
+        .expect("noisy components");
+    let capacities = (
+        components.runs.capacity(),
+        components.previous_runs.capacity(),
+        components.current_runs.capacity(),
+        components.parent_labels.capacity(),
+        components.final_labels.capacity(),
+    );
+
+    components
+        .apply(ConnectedComponentsArgs { mask: &sparse })
+        .expect("sparse components");
+
+    assert_eq!(components.runs.capacity(), capacities.0);
+    assert_eq!(components.previous_runs.capacity(), capacities.1);
+    assert_eq!(components.current_runs.capacity(), capacities.2);
+    assert_eq!(components.parent_labels.capacity(), capacities.3);
+    assert_eq!(components.final_labels.capacity(), capacities.4);
+}
+
+#[test]
 fn run_length_connected_components_respects_eight_connectivity() {
     let mut mask = FrameFixture::new(FixtureSize {
         width: 3,

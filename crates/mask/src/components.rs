@@ -1,3 +1,4 @@
+use crate::types::ComponentRun;
 use crate::{
     Component, ComponentFeature, ComponentFeatures, ComponentFilterArgs, ComponentFilterConfig,
     ComponentMoments, ComponentNormalizedMoments, Components, ConnectedComponents,
@@ -6,21 +7,18 @@ use crate::{
 };
 use eidos_core::EidosError;
 use eidos_frame::{validate_mask_dst, validate_writable};
-use std::collections::{HashMap, HashSet};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct ComponentRun {
-    y: usize,
-    start_x: usize,
-    end_x: usize,
-    label: u32,
-}
+use std::collections::HashSet;
 
 impl ConnectedComponents {
     pub fn new() -> Self {
         Self {
             labels: Vec::new(),
             queue: Vec::new(),
+            runs: Vec::new(),
+            previous_runs: Vec::new(),
+            current_runs: Vec::new(),
+            parent_labels: Vec::new(),
+            final_labels: Vec::new(),
             components: Components::default(),
             width: 0,
             height: 0,
@@ -128,17 +126,18 @@ impl ConnectedComponents {
         self.width = width;
         self.height = height;
 
-        let mut runs = Vec::<ComponentRun>::new();
-        let mut prev_row = Vec::<ComponentRun>::new();
-        let mut current_row = Vec::<ComponentRun>::new();
-        let mut parents = vec![0u32];
+        self.runs.clear();
+        self.previous_runs.clear();
+        self.current_runs.clear();
+        self.parent_labels.clear();
+        self.parent_labels.push(0);
         let mut next_label = 1u32;
 
         for y in 0..height {
             let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
                 reason: "component RLE scan row is outside frame data",
             })?;
-            current_row.clear();
+            self.current_runs.clear();
             let mut x = 0usize;
             while x < width {
                 while x < width && row.data()[x] == 0 {
@@ -154,29 +153,30 @@ impl ConnectedComponents {
                 let end_x = x - 1;
                 let label = next_label;
                 next_label = next_label.saturating_add(1);
-                parents.push(label);
+                self.parent_labels.push(label);
                 let run = ComponentRun {
                     y,
                     start_x,
                     end_x,
                     label,
                 };
-                for previous in prev_row.iter().copied() {
+                for previous in self.previous_runs.iter().copied() {
                     if runs_touch(self.connectivity, run, previous) {
-                        union_labels(&mut parents, run.label, previous.label);
+                        union_labels(&mut self.parent_labels, run.label, previous.label);
                     }
                 }
-                current_row.push(run);
-                runs.push(run);
+                self.current_runs.push(run);
+                self.runs.push(run);
             }
-            std::mem::swap(&mut prev_row, &mut current_row);
+            std::mem::swap(&mut self.previous_runs, &mut self.current_runs);
         }
 
-        let mut final_labels = HashMap::<u32, u32>::new();
+        self.final_labels.clear();
+        self.final_labels.resize(next_label as usize, 0);
         let mut next_final_label = 1u32;
-        for run in runs {
-            let root = find_label(&mut parents, run.label);
-            let final_label = *final_labels.entry(root).or_insert_with(|| {
+        for run in self.runs.iter().copied() {
+            let root = find_label(&mut self.parent_labels, run.label) as usize;
+            let final_label = if self.final_labels[root] == 0 {
                 let label = next_final_label;
                 next_final_label = next_final_label.saturating_add(1);
                 self.components.items.push(Component {
@@ -187,8 +187,11 @@ impl ConnectedComponents {
                     max_x: run.end_x as u32,
                     max_y: run.y as u32,
                 });
+                self.final_labels[root] = label;
                 label
-            });
+            } else {
+                self.final_labels[root]
+            };
             let component = self
                 .components
                 .items
