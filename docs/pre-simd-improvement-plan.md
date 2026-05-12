@@ -1,0 +1,150 @@
+# Pre-SIMD Improvement Plan
+
+This plan captures the optimization work Eidos should do before adding SIMD,
+NEON, rayon, or other acceleration-specific paths. The goal is to make each
+operation use the right scalar representation, memory layout, and traversal
+shape first, then compare against OpenCV on matching fixtures.
+
+## Rules
+
+- Keep the named algorithm intact. If an operation changes the algorithm, add a
+  new explicit mode instead of hiding the change behind the old name.
+- Compare against OpenCV only on matching input fixtures, sizes, border modes,
+  interpolation modes, and output modes.
+- Do not add input-pattern shortcuts. Optimizations may specialize parameters
+  and formats, not recognize benchmark content.
+- Treat memory pressure as a first-class result. Track scratch bytes, temp
+  allocations, output allocations, and bytes per pixel.
+- Prefer reusable operation-owned scratch over per-frame allocation.
+- Move edge handling out of hot loops with padded scratch, row sentinels, or
+  explicit border rows when semantics allow it.
+- Keep scalar improvements separate from SIMD/parallel feature gates.
+
+## Shared Techniques
+
+| Technique | Main Benefit | Applies To |
+| --- | --- | --- |
+| Compact working state | Less memory traffic and lower CM5 pressure | contours, components, flood fill, hysteresis, skeletonize, distance transform |
+| Padded scratch or padded views | Removes hot-loop bounds checks | contours, filters, morphology, demosaic, warp/remap |
+| Transition/run scanning | Avoids per-pixel work on long uniform runs | contours, components, sparse masks, motion regions |
+| Row rings | Avoids full-frame intermediates | Gaussian, DoG, sharpen, adaptive threshold, median, morphology, Bayer |
+| Fused passes | Cuts frame reads/writes | DoG, unsharp, high-boost, scene change, absdiff+threshold, luma+mask ops |
+| Format-native kernels | Avoids hidden luma/RGB materialization | packed color, motion, mask, filter, draw |
+| Linear indices and neighbor offsets | Removes coordinate/helper overhead | contours, flood fill, morphology, edges, skeletonize |
+| Recycled small labels | Shrinks state tables and scratch | contours, connected components, region extraction |
+| Parameter-specialized scalar paths | Removes branchy config checks | common kernel sizes, nearest/bilinear modes, fixed thresholds |
+
+## Priority Board
+
+| Priority | Area | Work | Done When |
+| --- | --- | --- | --- |
+| P0 | Bench parity | Ensure OpenCV and Eidos compare the same fixtures and modes for every overlapped operation. | Reports include fixture, size, mode, OpenCV optimized/scalar-ish, Eidos time, scratch, and ratio. |
+| P0 | Contours | Add OpenCV-style byte Suzuki CCOMP path with padded scratch and recycled labels. | `suzuki_abe_ccomp_border_following` is within 1.5x OpenCV on random and no longer multi-ms behind on sparse/simple masks. |
+| P0 | Contours | Replace full per-pixel scan with transition/run scan. | Sparse, dense, and camera-frame contour fixtures stop paying full-frame label cost. |
+| P0 | Contours | Rewrite border follower around padded linear offsets. | Hot loop has no bounds-check helper calls and preserves hierarchy tests. |
+| P1 | Packed luma paths | Add reusable/native packed-row luma handling for threshold, absdiff, scene change, and local filters. | Packed formats avoid repeated full-frame luma materialization and improve together. |
+| P1 | Gaussian family | Use row rings and fuse blur+combine for DoG, unsharp, and high-boost where semantics match. | Scratch is bounded by rows, not full frames, and OpenCV ratios improve on real fixtures. |
+| P1 | Bayer demosaic | Add pattern-specialized row-pair scalar kernels with exact bilinear/green-smoothed mode names. | Bayer worst cases close substantially without changing demosaic algorithm. |
+| P1 | Adaptive threshold | Use row-ring/integral strategy by radius and padded edge handling. | Mean/Gaussian modes are stable across random, gradient, flat, and camera fixtures. |
+| P1 | Bilateral 3x3 | Flatten padded-row neighbor access and hoist invariant weights without large pair tables. | No large scratch regression; random and camera fixtures improve. |
+| P2 | Flood/regions/components | Convert pixel queues to scanline/run queues where exact connectivity permits. | Queue pressure and scratch fall on sparse/large-region masks. |
+| P2 | Morphology/skeleton/hysteresis | Use compact state, active bounds, row rings, and padded borders. | Iterative ops avoid scanning unchanged full frames. |
+| P2 | Warp/remap | Split identity, translation, affine nearest, and general remap scalar kernels. | Each named mode has direct OpenCV comparison and no benchmark ambiguity. |
+
+## Area Notes
+
+### Contours
+
+Current gap source:
+
+- Eidos uses a separate `i16`/`i32` label plane; OpenCV mutates an 8-bit padded
+  working image with recycled 7-bit border labels and flags.
+- Eidos scans every pixel; OpenCV skips runs of unchanged values before testing
+  contour starts.
+- Eidos border following still uses safe helper-heavy neighbor lookup; OpenCV
+  uses pointer/offset stepping inside a padded image.
+
+Planned scalar work:
+
+- Add `u8` padded Suzuki CCOMP scratch path for normal mask inputs.
+- Keep `i16`/`i32` paths as fallback/reference for extreme label pressure.
+- Scan row transitions instead of every pixel.
+- Follow borders with linear indices and neighbor offsets.
+- Preserve `RETR_CCOMP`/`CHAIN_APPROX_NONE` parity tests against OpenCV.
+
+### Connected Components And Region Extraction
+
+- Prefer run-length or scanline queues over pixel queues.
+- Use compact labels (`u8`/`u16`) with fallback to wider labels.
+- Track component metadata during run merge to avoid later rescans.
+- Reuse label and queue buffers across frames.
+
+### Mask And Local Thresholding
+
+- Keep binary mask operations byte-native.
+- Use padded rows or explicit edge rows for neighborhood kernels.
+- Choose integral image, sliding sums, or row rings by radius and mode.
+- Fuse common `absdiff -> threshold`, `luma -> threshold`, and mask combine
+  paths where operation naming remains explicit.
+
+### Filters
+
+- Use row rings for separable and small-kernel filters.
+- Split interior rows from edge rows.
+- Fuse blur and combine for DoG/unsharp/high-boost.
+- Keep kernel names explicit: binomial, box, Gaussian approximation, Sobel,
+  Scharr, Laplacian, etc.
+
+### Bayer And Color
+
+- Split Bayer by pattern and algorithm mode.
+- Use row-pair/row-triplet algebra for scalar demosaic kernels.
+- Use fixed-point color math only when rounding/clamping tests prove parity.
+- Bound LUT/static memory and report it separately from per-frame scratch.
+
+### Packed Formats
+
+- Add native packed-row kernels before converting whole frames.
+- Reuse luma row rings for operations that only need neighborhood luma.
+- Prefer same-layout packed operations for diff, scene score, threshold, and
+  overlays.
+
+### Geometry And Sampling
+
+- Keep identity, translation, nearest affine, bilinear affine, and general remap
+  as separate named scalar paths.
+- Precompute row increments and clamp spans.
+- Move border policy handling out of the inner loop when possible.
+
+## Benchmark Requirements
+
+Every optimization pass should produce metrics for:
+
+- `random`
+- `gradient`
+- `sparse`
+- `dense`
+- `equal_rows`
+- `flat`
+- `camera_frame`
+
+At minimum, reports must include:
+
+- time per iteration in readable units
+- ns/px and MP/s
+- scratch high-water bytes and bytes per pixel
+- temp/output allocation counts
+- selected path/method name
+- OpenCV ratio where an equivalent OpenCV operation exists
+
+## Near-Term Sequence
+
+1. Contour byte Suzuki path and run scanner.
+2. OpenCV comparison harness extended to fixture parity for the remaining
+   overlapped operations.
+3. Packed luma shared row-kernel pass.
+4. Gaussian-family row-ring and fused-combine pass.
+5. Bayer scalar row-pair pass.
+6. Adaptive threshold radius/mode split.
+7. Bilateral padded-neighbor pass.
+8. Region/flood/component scanline queue pass.
