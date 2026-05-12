@@ -4,395 +4,395 @@ Rows are grouped by fixture, operation, format path, resolution, and output. `ns
 
 | Fixture | Operation | Method | Input | Output | Declared Path | Metrics Path | Size | Iterations | Time/iter | ns/px | MP/s | Total op time | Scratch | Scratch B/px | Temp Alloc | Output Alloc | Output Allocs | Conversions | Metrics Materializes | Declared Materializes |
 | --- | --- | --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| gradient | resize_nearest | nearest-neighbor downscale resampling | R8 | R8 | Native | Native | 1920x1080 | 10 | 6.05 ms | 2 | 342.89 | 60.47 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | resize_nearest | nearest-neighbor downscale resampling | GREY | GREY | Native | Native | 1920x1080 | 10 | 6.06 ms | 2 | 342.18 | 60.60 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | resize_nearest | nearest-neighbor downscale resampling | RG24 | RG24 | Native | Native | 1920x1080 | 10 | 6.20 ms | 2 | 334.21 | 62.05 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | resize_nearest | nearest-neighbor downscale resampling | RGB3 | RGB3 | Native | Native | 1920x1080 | 10 | 6.46 ms | 3 | 321.00 | 64.60 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | resize_nearest | nearest-neighbor downscale resampling | BGR3 | BGR3 | Native | Native | 1920x1080 | 10 | 6.33 ms | 3 | 327.84 | 63.25 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | resize_nearest | nearest-neighbor downscale resampling | BG24 | BG24 | Native | Native | 1920x1080 | 10 | 6.29 ms | 3 | 329.64 | 62.90 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | resize_nearest | nearest-neighbor downscale resampling | RGBA | RGBA | Native | Native | 1920x1080 | 10 | 6.01 ms | 2 | 344.96 | 60.11 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | resize_nearest | nearest-neighbor downscale resampling | BGRA | BGRA | Native | Native | 1920x1080 | 10 | 6.08 ms | 2 | 341.27 | 60.76 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | rotate | 180-degree frame rotation copy | R8 | R8 | Native | n/a | 1920x1080 | 10 | 151.75 us | 0 | 13664.85 | 1.52 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | rotate | 180-degree frame rotation copy | GREY | GREY | Native | n/a | 1920x1080 | 10 | 144.62 us | 0 | 14338.07 | 1.45 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | rotate | 180-degree frame rotation copy | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 5.28 ms | 2 | 392.91 | 52.78 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | rotate | 180-degree frame rotation copy | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 5.33 ms | 2 | 389.26 | 53.27 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | rotate | 180-degree frame rotation copy | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 5.33 ms | 2 | 389.18 | 53.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | rotate | 180-degree frame rotation copy | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 5.36 ms | 2 | 386.74 | 53.62 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | rotate | 180-degree frame rotation copy | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.85 ms | 2 | 427.72 | 48.48 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | rotate | 180-degree frame rotation copy | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 6.04 ms | 2 | 343.41 | 60.38 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | flip | horizontal frame flip copy | R8 | R8 | Native | n/a | 1920x1080 | 10 | 165.69 us | 0 | 12514.64 | 1.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | flip | horizontal frame flip copy | GREY | GREY | Native | n/a | 1920x1080 | 10 | 151.10 us | 0 | 13723.09 | 1.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | flip | horizontal frame flip copy | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 4.59 ms | 2 | 451.85 | 45.89 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | flip | horizontal frame flip copy | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 4.63 ms | 2 | 447.42 | 46.35 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | flip | horizontal frame flip copy | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 4.84 ms | 2 | 428.27 | 48.42 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | flip | horizontal frame flip copy | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 4.85 ms | 2 | 427.21 | 48.54 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | flip | horizontal frame flip copy | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.44 ms | 2 | 467.32 | 44.37 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | flip | horizontal frame flip copy | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.55 ms | 2 | 455.29 | 45.54 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | crop | identity rectangular crop copy | R8 | R8 | Native | n/a | 1920x1080 | 10 | 60.05 us | 0 | 34534.10 | 600.46 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | crop | identity rectangular crop copy | GREY | GREY | Native | n/a | 1920x1080 | 10 | 65.77 us | 0 | 31526.13 | 657.75 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | crop | identity rectangular crop copy | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 156.75 us | 0 | 13228.79 | 1.57 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | crop | identity rectangular crop copy | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 139.03 us | 0 | 14914.77 | 1.39 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | crop | identity rectangular crop copy | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 203.35 us | 0 | 10196.95 | 2.03 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | crop | identity rectangular crop copy | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 182.94 us | 0 | 11334.62 | 1.83 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | crop | identity rectangular crop copy | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 197.93 us | 0 | 10476.27 | 1.98 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | crop | identity rectangular crop copy | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 252.83 us | 0 | 8201.66 | 2.53 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | remap | identity point-map nearest remap, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 10 | 1.46 ms | 0 | 1422.31 | 14.58 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | remap | identity point-map nearest remap, clamp border | GREY | GREY | Native | n/a | 1920x1080 | 10 | 1.40 ms | 0 | 1476.00 | 14.05 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | remap | identity point-map nearest remap, clamp border | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.80 ms | 0 | 1155.02 | 17.95 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | remap | identity point-map nearest remap, clamp border | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.64 ms | 0 | 1267.52 | 16.36 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | remap | identity point-map nearest remap, clamp border | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.72 ms | 0 | 1208.49 | 17.16 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | remap | identity point-map nearest remap, clamp border | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.57 ms | 0 | 1318.10 | 15.73 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | remap | identity point-map nearest remap, clamp border | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 1.87 ms | 0 | 1108.11 | 18.71 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | remap | identity point-map nearest remap, clamp border | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 1.65 ms | 0 | 1256.62 | 16.50 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 10 | 75.17 us | 0 | 27586.94 | 751.66 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | GREY | GREY | Native | n/a | 1920x1080 | 10 | 57.27 us | 0 | 36204.91 | 572.75 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 200.23 us | 0 | 10356.04 | 2.00 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 154.15 us | 0 | 13451.83 | 1.54 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 152.02 us | 0 | 13640.58 | 1.52 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 144.94 us | 0 | 14306.61 | 1.45 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 185.09 us | 0 | 11203.26 | 1.85 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 205.85 us | 0 | 10073.11 | 2.06 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | warp_affine_translation_nearest | translated affine nearest warp, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 10 | 517.93 us | 0 | 4003.60 | 5.18 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | warp_affine_translation_nearest | translated affine nearest warp, clamp border | GREY | GREY | Native | n/a | 1920x1080 | 10 | 490.74 us | 0 | 4225.46 | 4.91 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | warp_affine_translation_nearest | translated affine nearest warp, clamp border | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 662.22 us | 0 | 3131.30 | 6.62 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | warp_affine_translation_nearest | translated affine nearest warp, clamp border | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 630.06 us | 0 | 3291.14 | 6.30 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | warp_affine_translation_nearest | translated affine nearest warp, clamp border | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 626.12 us | 0 | 3311.83 | 6.26 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | warp_affine_translation_nearest | translated affine nearest warp, clamp border | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 661.02 us | 0 | 3136.95 | 6.61 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | warp_affine_translation_nearest | translated affine nearest warp, clamp border | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 726.41 us | 0 | 2854.59 | 7.26 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | warp_affine_translation_nearest | translated affine nearest warp, clamp border | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 732.05 us | 0 | 2832.57 | 7.32 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | resize_nearest | nearest-neighbor downscale resampling | R8 | R8 | Native | Native | 1920x1080 | 10 | 6.26 ms | 3 | 331.29 | 62.59 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | resize_nearest | nearest-neighbor downscale resampling | GREY | GREY | Native | Native | 1920x1080 | 10 | 6.21 ms | 2 | 334.01 | 62.08 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | resize_nearest | nearest-neighbor downscale resampling | RG24 | RG24 | Native | Native | 1920x1080 | 10 | 6.21 ms | 2 | 333.89 | 62.10 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | resize_nearest | nearest-neighbor downscale resampling | RGB3 | RGB3 | Native | Native | 1920x1080 | 10 | 6.62 ms | 3 | 313.29 | 66.19 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | resize_nearest | nearest-neighbor downscale resampling | BGR3 | BGR3 | Native | Native | 1920x1080 | 10 | 7.18 ms | 3 | 288.97 | 71.76 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | resize_nearest | nearest-neighbor downscale resampling | BG24 | BG24 | Native | Native | 1920x1080 | 10 | 7.30 ms | 3 | 284.05 | 73.00 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | resize_nearest | nearest-neighbor downscale resampling | RGBA | RGBA | Native | Native | 1920x1080 | 10 | 6.08 ms | 2 | 341.09 | 60.79 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | resize_nearest | nearest-neighbor downscale resampling | BGRA | BGRA | Native | Native | 1920x1080 | 10 | 6.21 ms | 2 | 333.75 | 62.13 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | rotate | 180-degree frame rotation copy | R8 | R8 | Native | n/a | 1920x1080 | 10 | 140.48 us | 0 | 14760.61 | 1.40 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | rotate | 180-degree frame rotation copy | GREY | GREY | Native | n/a | 1920x1080 | 10 | 139.40 us | 0 | 14875.50 | 1.39 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | rotate | 180-degree frame rotation copy | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 5.38 ms | 2 | 385.59 | 53.78 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | rotate | 180-degree frame rotation copy | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 4.86 ms | 2 | 426.40 | 48.63 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | rotate | 180-degree frame rotation copy | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 5.23 ms | 2 | 396.46 | 52.30 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | rotate | 180-degree frame rotation copy | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 5.35 ms | 2 | 387.45 | 53.52 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | rotate | 180-degree frame rotation copy | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 5.33 ms | 2 | 389.27 | 53.27 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | rotate | 180-degree frame rotation copy | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 5.29 ms | 2 | 391.80 | 52.92 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | flip | horizontal frame flip copy | R8 | R8 | Native | n/a | 1920x1080 | 10 | 173.30 us | 0 | 11965.45 | 1.73 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | flip | horizontal frame flip copy | GREY | GREY | Native | n/a | 1920x1080 | 10 | 146.80 us | 0 | 14125.63 | 1.47 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | flip | horizontal frame flip copy | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 4.91 ms | 2 | 421.94 | 49.14 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | flip | horizontal frame flip copy | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 4.93 ms | 2 | 420.23 | 49.34 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | flip | horizontal frame flip copy | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 4.63 ms | 2 | 448.04 | 46.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | flip | horizontal frame flip copy | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 4.67 ms | 2 | 444.24 | 46.68 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | flip | horizontal frame flip copy | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.47 ms | 2 | 463.87 | 44.70 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | flip | horizontal frame flip copy | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 5.00 ms | 2 | 415.03 | 49.96 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | crop | identity rectangular crop copy | R8 | R8 | Native | n/a | 1920x1080 | 10 | 66.17 us | 0 | 31339.83 | 661.66 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | crop | identity rectangular crop copy | GREY | GREY | Native | n/a | 1920x1080 | 10 | 52.79 us | 0 | 39280.17 | 527.91 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | crop | identity rectangular crop copy | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 246.42 us | 0 | 8414.76 | 2.46 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | crop | identity rectangular crop copy | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 161.80 us | 0 | 12816.14 | 1.62 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | crop | identity rectangular crop copy | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 154.53 us | 0 | 13418.49 | 1.55 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | crop | identity rectangular crop copy | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 156.63 us | 0 | 13238.93 | 1.57 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | crop | identity rectangular crop copy | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 386.05 us | 0 | 5371.39 | 3.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | crop | identity rectangular crop copy | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 225.59 us | 0 | 9191.73 | 2.26 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | remap | identity point-map nearest remap, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 10 | 1.41 ms | 0 | 1467.09 | 14.13 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | remap | identity point-map nearest remap, clamp border | GREY | GREY | Native | n/a | 1920x1080 | 10 | 1.44 ms | 0 | 1437.00 | 14.43 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | remap | identity point-map nearest remap, clamp border | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.97 ms | 0 | 1053.68 | 19.68 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | remap | identity point-map nearest remap, clamp border | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.78 ms | 0 | 1162.98 | 17.83 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | remap | identity point-map nearest remap, clamp border | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.76 ms | 0 | 1175.65 | 17.64 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | remap | identity point-map nearest remap, clamp border | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.88 ms | 0 | 1100.25 | 18.85 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | remap | identity point-map nearest remap, clamp border | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 1.82 ms | 0 | 1138.38 | 18.22 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | remap | identity point-map nearest remap, clamp border | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 1.78 ms | 0 | 1163.32 | 17.82 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 10 | 68.12 us | 0 | 30440.85 | 681.19 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | GREY | GREY | Native | n/a | 1920x1080 | 10 | 53.05 us | 0 | 39089.13 | 530.49 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 160.40 us | 0 | 12927.84 | 1.60 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 179.93 us | 0 | 11524.74 | 1.80 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 221.92 us | 0 | 9344.03 | 2.22 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 176.44 us | 0 | 11752.17 | 1.76 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 316.69 us | 0 | 6547.83 | 3.17 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 314.89 us | 0 | 6585.09 | 3.15 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | warp_affine_translation_nearest | translated affine nearest warp, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 10 | 495.48 us | 0 | 4185.00 | 4.95 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | warp_affine_translation_nearest | translated affine nearest warp, clamp border | GREY | GREY | Native | n/a | 1920x1080 | 10 | 499.40 us | 0 | 4152.19 | 4.99 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | warp_affine_translation_nearest | translated affine nearest warp, clamp border | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 599.77 us | 0 | 3457.32 | 6.00 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | warp_affine_translation_nearest | translated affine nearest warp, clamp border | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 579.34 us | 0 | 3579.23 | 5.79 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | warp_affine_translation_nearest | translated affine nearest warp, clamp border | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 670.73 us | 0 | 3091.58 | 6.71 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | warp_affine_translation_nearest | translated affine nearest warp, clamp border | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 583.12 us | 0 | 3556.03 | 5.83 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | warp_affine_translation_nearest | translated affine nearest warp, clamp border | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 718.90 us | 0 | 2884.41 | 7.19 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | warp_affine_translation_nearest | translated affine nearest warp, clamp border | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 760.34 us | 0 | 2727.19 | 7.60 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | resize_nearest | nearest-neighbor downscale resampling | R8 | R8 | Native | Native | 1920x1080 | 10 | 6.06 ms | 2 | 342.32 | 60.57 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | resize_nearest | nearest-neighbor downscale resampling | GREY | GREY | Native | Native | 1920x1080 | 10 | 6.07 ms | 2 | 341.72 | 60.68 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | resize_nearest | nearest-neighbor downscale resampling | RG24 | RG24 | Native | Native | 1920x1080 | 10 | 6.18 ms | 2 | 335.29 | 61.84 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | resize_nearest | nearest-neighbor downscale resampling | RGB3 | RGB3 | Native | Native | 1920x1080 | 10 | 6.18 ms | 2 | 335.28 | 61.85 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | resize_nearest | nearest-neighbor downscale resampling | BGR3 | BGR3 | Native | Native | 1920x1080 | 10 | 6.21 ms | 2 | 333.83 | 62.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | resize_nearest | nearest-neighbor downscale resampling | BG24 | BG24 | Native | Native | 1920x1080 | 10 | 6.28 ms | 3 | 330.24 | 62.79 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | resize_nearest | nearest-neighbor downscale resampling | RGBA | RGBA | Native | Native | 1920x1080 | 10 | 6.13 ms | 2 | 338.25 | 61.30 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | resize_nearest | nearest-neighbor downscale resampling | BGRA | BGRA | Native | Native | 1920x1080 | 10 | 6.07 ms | 2 | 341.55 | 60.71 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | rotate | 180-degree frame rotation copy | R8 | R8 | Native | n/a | 1920x1080 | 10 | 140.84 us | 0 | 14722.99 | 1.41 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | rotate | 180-degree frame rotation copy | GREY | GREY | Native | n/a | 1920x1080 | 10 | 139.57 us | 0 | 14856.85 | 1.40 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | rotate | 180-degree frame rotation copy | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 5.29 ms | 2 | 391.95 | 52.91 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | rotate | 180-degree frame rotation copy | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 5.27 ms | 2 | 393.60 | 52.68 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | rotate | 180-degree frame rotation copy | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 5.28 ms | 2 | 392.78 | 52.79 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | rotate | 180-degree frame rotation copy | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 5.34 ms | 2 | 388.56 | 53.37 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | rotate | 180-degree frame rotation copy | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 5.36 ms | 2 | 386.86 | 53.60 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | rotate | 180-degree frame rotation copy | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 5.35 ms | 2 | 387.40 | 53.53 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | flip | horizontal frame flip copy | R8 | R8 | Native | n/a | 1920x1080 | 10 | 158.16 us | 0 | 13110.61 | 1.58 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | flip | horizontal frame flip copy | GREY | GREY | Native | n/a | 1920x1080 | 10 | 146.27 us | 0 | 14176.43 | 1.46 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | flip | horizontal frame flip copy | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 4.90 ms | 2 | 423.14 | 49.00 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | flip | horizontal frame flip copy | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 4.86 ms | 2 | 427.02 | 48.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | flip | horizontal frame flip copy | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 4.85 ms | 2 | 427.91 | 48.46 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | flip | horizontal frame flip copy | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 4.46 ms | 2 | 464.70 | 44.62 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | flip | horizontal frame flip copy | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.88 ms | 2 | 424.77 | 48.82 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | flip | horizontal frame flip copy | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.41 ms | 2 | 470.01 | 44.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | crop | identity rectangular crop copy | R8 | R8 | Native | n/a | 1920x1080 | 10 | 54.79 us | 0 | 37846.32 | 547.91 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | crop | identity rectangular crop copy | GREY | GREY | Native | n/a | 1920x1080 | 10 | 56.79 us | 0 | 36512.18 | 567.93 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | crop | identity rectangular crop copy | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 201.60 us | 0 | 10285.82 | 2.02 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | crop | identity rectangular crop copy | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 152.21 us | 0 | 13623.73 | 1.52 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | crop | identity rectangular crop copy | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 202.80 us | 0 | 10224.90 | 2.03 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | crop | identity rectangular crop copy | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 158.09 us | 0 | 13116.58 | 1.58 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | crop | identity rectangular crop copy | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 252.23 us | 0 | 8221.04 | 2.52 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | crop | identity rectangular crop copy | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 225.16 us | 0 | 9209.41 | 2.25 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | remap | identity point-map nearest remap, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 10 | 1.40 ms | 0 | 1484.81 | 13.97 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | remap | identity point-map nearest remap, clamp border | GREY | GREY | Native | n/a | 1920x1080 | 10 | 1.44 ms | 0 | 1440.83 | 14.39 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | remap | identity point-map nearest remap, clamp border | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.61 ms | 0 | 1286.91 | 16.11 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | remap | identity point-map nearest remap, clamp border | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.83 ms | 0 | 1134.42 | 18.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | remap | identity point-map nearest remap, clamp border | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.60 ms | 0 | 1299.85 | 15.95 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | remap | identity point-map nearest remap, clamp border | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.71 ms | 0 | 1213.16 | 17.09 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | remap | identity point-map nearest remap, clamp border | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 1.74 ms | 0 | 1190.63 | 17.42 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | remap | identity point-map nearest remap, clamp border | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 1.79 ms | 0 | 1155.44 | 17.95 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 10 | 52.99 us | 0 | 39131.17 | 529.92 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | GREY | GREY | Native | n/a | 1920x1080 | 10 | 52.44 us | 0 | 39542.33 | 524.41 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 188.80 us | 0 | 10983.23 | 1.89 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 241.66 us | 0 | 8580.51 | 2.42 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 168.00 us | 0 | 12343.08 | 1.68 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 195.09 us | 0 | 10628.89 | 1.95 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 229.04 us | 0 | 9053.36 | 2.29 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 262.29 us | 0 | 7905.81 | 2.62 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | warp_affine_translation_nearest | translated affine nearest warp, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 10 | 515.37 us | 0 | 4023.56 | 5.15 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | warp_affine_translation_nearest | translated affine nearest warp, clamp border | GREY | GREY | Native | n/a | 1920x1080 | 10 | 497.82 us | 0 | 4165.33 | 4.98 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | warp_affine_translation_nearest | translated affine nearest warp, clamp border | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 578.25 us | 0 | 3586.02 | 5.78 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | warp_affine_translation_nearest | translated affine nearest warp, clamp border | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 599.74 us | 0 | 3457.49 | 6.00 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | warp_affine_translation_nearest | translated affine nearest warp, clamp border | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 671.37 us | 0 | 3088.61 | 6.71 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | warp_affine_translation_nearest | translated affine nearest warp, clamp border | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 574.05 us | 0 | 3612.21 | 5.74 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | warp_affine_translation_nearest | translated affine nearest warp, clamp border | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 760.21 us | 0 | 2727.66 | 7.60 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | warp_affine_translation_nearest | translated affine nearest warp, clamp border | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 884.58 us | 0 | 2344.17 | 8.85 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | resize_nearest | nearest-neighbor downscale resampling | R8 | R8 | Native | Native | 1920x1080 | 10 | 6.09 ms | 2 | 340.27 | 60.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | resize_nearest | nearest-neighbor downscale resampling | GREY | GREY | Native | Native | 1920x1080 | 10 | 6.10 ms | 2 | 339.78 | 61.03 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | resize_nearest | nearest-neighbor downscale resampling | RG24 | RG24 | Native | Native | 1920x1080 | 10 | 6.19 ms | 2 | 335.19 | 61.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | resize_nearest | nearest-neighbor downscale resampling | RGB3 | RGB3 | Native | Native | 1920x1080 | 10 | 6.23 ms | 3 | 332.92 | 62.29 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | resize_nearest | nearest-neighbor downscale resampling | BGR3 | BGR3 | Native | Native | 1920x1080 | 10 | 6.24 ms | 3 | 332.28 | 62.40 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | resize_nearest | nearest-neighbor downscale resampling | BG24 | BG24 | Native | Native | 1920x1080 | 10 | 6.18 ms | 2 | 335.69 | 61.77 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | resize_nearest | nearest-neighbor downscale resampling | RGBA | RGBA | Native | Native | 1920x1080 | 10 | 6.11 ms | 2 | 339.37 | 61.10 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | resize_nearest | nearest-neighbor downscale resampling | BGRA | BGRA | Native | Native | 1920x1080 | 10 | 6.13 ms | 2 | 338.51 | 61.26 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | rotate | 180-degree frame rotation copy | R8 | R8 | Native | n/a | 1920x1080 | 10 | 140.67 us | 0 | 14741.30 | 1.41 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | rotate | 180-degree frame rotation copy | GREY | GREY | Native | n/a | 1920x1080 | 10 | 140.99 us | 0 | 14707.74 | 1.41 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | rotate | 180-degree frame rotation copy | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 4.84 ms | 2 | 428.44 | 48.40 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | rotate | 180-degree frame rotation copy | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 5.34 ms | 2 | 387.95 | 53.45 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | rotate | 180-degree frame rotation copy | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 4.89 ms | 2 | 424.29 | 48.87 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | rotate | 180-degree frame rotation copy | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 5.30 ms | 2 | 390.90 | 53.05 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | rotate | 180-degree frame rotation copy | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 5.32 ms | 2 | 390.02 | 53.17 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | rotate | 180-degree frame rotation copy | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 5.26 ms | 2 | 393.86 | 52.65 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | flip | horizontal frame flip copy | R8 | R8 | Native | n/a | 1920x1080 | 10 | 202.22 us | 0 | 10254.08 | 2.02 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | flip | horizontal frame flip copy | GREY | GREY | Native | n/a | 1920x1080 | 10 | 150.18 us | 0 | 13807.52 | 1.50 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | flip | horizontal frame flip copy | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 4.97 ms | 2 | 417.41 | 49.68 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | flip | horizontal frame flip copy | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 4.94 ms | 2 | 419.70 | 49.41 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | flip | horizontal frame flip copy | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 4.91 ms | 2 | 422.51 | 49.08 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | flip | horizontal frame flip copy | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 4.90 ms | 2 | 422.96 | 49.03 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | flip | horizontal frame flip copy | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.89 ms | 2 | 424.43 | 48.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | flip | horizontal frame flip copy | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.93 ms | 2 | 420.41 | 49.32 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | crop | identity rectangular crop copy | R8 | R8 | Native | n/a | 1920x1080 | 10 | 55.85 us | 0 | 37128.69 | 558.50 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | crop | identity rectangular crop copy | GREY | GREY | Native | n/a | 1920x1080 | 10 | 52.97 us | 0 | 39144.47 | 529.74 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | crop | identity rectangular crop copy | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 175.78 us | 0 | 11796.30 | 1.76 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | crop | identity rectangular crop copy | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 138.24 us | 0 | 14999.78 | 1.38 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | crop | identity rectangular crop copy | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 217.02 us | 0 | 9555.06 | 2.17 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | crop | identity rectangular crop copy | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 164.93 us | 0 | 12572.30 | 1.65 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | crop | identity rectangular crop copy | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 290.89 us | 0 | 7128.49 | 2.91 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | crop | identity rectangular crop copy | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 204.01 us | 0 | 10164.01 | 2.04 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | remap | identity point-map nearest remap, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 10 | 1.45 ms | 0 | 1425.37 | 14.55 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | remap | identity point-map nearest remap, clamp border | GREY | GREY | Native | n/a | 1920x1080 | 10 | 1.41 ms | 0 | 1466.99 | 14.14 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | remap | identity point-map nearest remap, clamp border | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.68 ms | 0 | 1236.53 | 16.77 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | remap | identity point-map nearest remap, clamp border | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.72 ms | 0 | 1204.78 | 17.21 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | remap | identity point-map nearest remap, clamp border | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.74 ms | 0 | 1188.59 | 17.45 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | remap | identity point-map nearest remap, clamp border | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.75 ms | 0 | 1181.98 | 17.54 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | remap | identity point-map nearest remap, clamp border | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 1.99 ms | 0 | 1041.76 | 19.90 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | remap | identity point-map nearest remap, clamp border | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 1.87 ms | 0 | 1111.14 | 18.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 10 | 65.20 us | 0 | 31801.73 | 652.05 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | GREY | GREY | Native | n/a | 1920x1080 | 10 | 61.24 us | 0 | 33858.56 | 612.44 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 222.11 us | 0 | 9336.00 | 2.22 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 140.93 us | 0 | 14714.21 | 1.41 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 166.28 us | 0 | 12470.38 | 1.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 131.87 us | 0 | 15724.22 | 1.32 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 260.07 us | 0 | 7973.15 | 2.60 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 268.47 us | 0 | 7723.74 | 2.68 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | warp_affine_translation_nearest | translated affine nearest warp, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 10 | 492.67 us | 0 | 4208.89 | 4.93 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | warp_affine_translation_nearest | translated affine nearest warp, clamp border | GREY | GREY | Native | n/a | 1920x1080 | 10 | 491.58 us | 0 | 4218.20 | 4.92 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | warp_affine_translation_nearest | translated affine nearest warp, clamp border | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 658.85 us | 0 | 3147.28 | 6.59 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | warp_affine_translation_nearest | translated affine nearest warp, clamp border | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 663.66 us | 0 | 3124.50 | 6.64 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | warp_affine_translation_nearest | translated affine nearest warp, clamp border | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 596.31 us | 0 | 3477.36 | 5.96 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | warp_affine_translation_nearest | translated affine nearest warp, clamp border | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 600.94 us | 0 | 3450.58 | 6.01 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | warp_affine_translation_nearest | translated affine nearest warp, clamp border | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 698.64 us | 0 | 2968.05 | 6.99 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | warp_affine_translation_nearest | translated affine nearest warp, clamp border | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 751.45 us | 0 | 2759.47 | 7.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | resize_nearest | nearest-neighbor downscale resampling | R8 | R8 | Native | Native | 1920x1080 | 10 | 6.08 ms | 2 | 341.16 | 60.78 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | resize_nearest | nearest-neighbor downscale resampling | GREY | GREY | Native | Native | 1920x1080 | 10 | 6.32 ms | 3 | 328.20 | 63.18 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | resize_nearest | nearest-neighbor downscale resampling | RG24 | RG24 | Native | Native | 1920x1080 | 10 | 6.54 ms | 3 | 316.93 | 65.43 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | resize_nearest | nearest-neighbor downscale resampling | RGB3 | RGB3 | Native | Native | 1920x1080 | 10 | 6.16 ms | 2 | 336.85 | 61.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | resize_nearest | nearest-neighbor downscale resampling | BGR3 | BGR3 | Native | Native | 1920x1080 | 10 | 6.20 ms | 2 | 334.61 | 61.97 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | resize_nearest | nearest-neighbor downscale resampling | BG24 | BG24 | Native | Native | 1920x1080 | 10 | 6.18 ms | 2 | 335.34 | 61.84 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | resize_nearest | nearest-neighbor downscale resampling | RGBA | RGBA | Native | Native | 1920x1080 | 10 | 6.15 ms | 2 | 337.01 | 61.53 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | resize_nearest | nearest-neighbor downscale resampling | BGRA | BGRA | Native | Native | 1920x1080 | 10 | 6.71 ms | 3 | 308.85 | 67.14 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | rotate | 180-degree frame rotation copy | R8 | R8 | Native | n/a | 1920x1080 | 10 | 140.49 us | 0 | 14760.08 | 1.40 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | rotate | 180-degree frame rotation copy | GREY | GREY | Native | n/a | 1920x1080 | 10 | 139.81 us | 0 | 14831.13 | 1.40 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | rotate | 180-degree frame rotation copy | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 5.29 ms | 2 | 392.01 | 52.90 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | rotate | 180-degree frame rotation copy | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 5.29 ms | 2 | 392.08 | 52.89 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | rotate | 180-degree frame rotation copy | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 5.28 ms | 2 | 392.67 | 52.81 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | rotate | 180-degree frame rotation copy | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 5.32 ms | 2 | 389.85 | 53.19 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | rotate | 180-degree frame rotation copy | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 5.30 ms | 2 | 391.54 | 52.96 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | rotate | 180-degree frame rotation copy | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 5.30 ms | 2 | 391.34 | 52.99 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | flip | horizontal frame flip copy | R8 | R8 | Native | n/a | 1920x1080 | 10 | 149.69 us | 0 | 13853.09 | 1.50 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | flip | horizontal frame flip copy | GREY | GREY | Native | n/a | 1920x1080 | 10 | 147.94 us | 0 | 14016.30 | 1.48 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | flip | horizontal frame flip copy | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 4.99 ms | 2 | 415.63 | 49.89 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | flip | horizontal frame flip copy | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 4.93 ms | 2 | 420.55 | 49.31 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | flip | horizontal frame flip copy | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 4.86 ms | 2 | 426.47 | 48.62 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | flip | horizontal frame flip copy | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 4.89 ms | 2 | 423.82 | 48.93 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | flip | horizontal frame flip copy | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.94 ms | 2 | 419.82 | 49.39 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | flip | horizontal frame flip copy | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.77 ms | 2 | 435.03 | 47.67 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | crop | identity rectangular crop copy | R8 | R8 | Native | n/a | 1920x1080 | 10 | 62.47 us | 0 | 33191.94 | 624.74 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | crop | identity rectangular crop copy | GREY | GREY | Native | n/a | 1920x1080 | 10 | 52.89 us | 0 | 39202.93 | 528.95 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | crop | identity rectangular crop copy | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 181.80 us | 0 | 11406.19 | 1.82 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | crop | identity rectangular crop copy | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 155.67 us | 0 | 13320.31 | 1.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | crop | identity rectangular crop copy | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 168.85 us | 0 | 12280.80 | 1.69 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | crop | identity rectangular crop copy | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 132.26 us | 0 | 15678.33 | 1.32 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | crop | identity rectangular crop copy | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 244.78 us | 0 | 8471.35 | 2.45 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | crop | identity rectangular crop copy | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 274.84 us | 0 | 7544.67 | 2.75 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | remap | identity point-map nearest remap, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 10 | 1.40 ms | 0 | 1482.81 | 13.98 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | remap | identity point-map nearest remap, clamp border | GREY | GREY | Native | n/a | 1920x1080 | 10 | 1.39 ms | 0 | 1496.46 | 13.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | remap | identity point-map nearest remap, clamp border | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.77 ms | 0 | 1173.74 | 17.67 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | remap | identity point-map nearest remap, clamp border | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.60 ms | 0 | 1298.33 | 15.97 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | remap | identity point-map nearest remap, clamp border | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.70 ms | 0 | 1218.93 | 17.01 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | remap | identity point-map nearest remap, clamp border | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.60 ms | 0 | 1298.75 | 15.97 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | remap | identity point-map nearest remap, clamp border | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 1.77 ms | 0 | 1170.80 | 17.71 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | remap | identity point-map nearest remap, clamp border | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 1.67 ms | 0 | 1238.99 | 16.74 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 10 | 61.95 us | 0 | 33471.61 | 619.52 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | GREY | GREY | Native | n/a | 1920x1080 | 10 | 59.72 us | 0 | 34721.45 | 597.22 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 269.94 us | 0 | 7681.85 | 2.70 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 133.50 us | 0 | 15532.24 | 1.34 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 181.59 us | 0 | 11418.88 | 1.82 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 268.06 us | 0 | 7735.58 | 2.68 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 185.69 us | 0 | 11166.82 | 1.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 201.33 us | 0 | 10299.30 | 2.01 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | warp_affine_translation_nearest | translated affine nearest warp, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 10 | 508.31 us | 0 | 4079.44 | 5.08 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | warp_affine_translation_nearest | translated affine nearest warp, clamp border | GREY | GREY | Native | n/a | 1920x1080 | 10 | 489.34 us | 0 | 4237.54 | 4.89 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | warp_affine_translation_nearest | translated affine nearest warp, clamp border | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 638.76 us | 0 | 3246.30 | 6.39 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | warp_affine_translation_nearest | translated affine nearest warp, clamp border | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 670.11 us | 0 | 3094.44 | 6.70 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | warp_affine_translation_nearest | translated affine nearest warp, clamp border | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 593.00 us | 0 | 3496.82 | 5.93 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | warp_affine_translation_nearest | translated affine nearest warp, clamp border | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 566.46 us | 0 | 3660.63 | 5.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | warp_affine_translation_nearest | translated affine nearest warp, clamp border | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 699.23 us | 0 | 2965.54 | 6.99 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | warp_affine_translation_nearest | translated affine nearest warp, clamp border | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 655.01 us | 0 | 3165.76 | 6.55 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | resize_nearest | nearest-neighbor downscale resampling | R8 | R8 | Native | Native | 1920x1080 | 10 | 6.20 ms | 2 | 334.30 | 62.03 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | resize_nearest | nearest-neighbor downscale resampling | GREY | GREY | Native | Native | 1920x1080 | 10 | 6.11 ms | 2 | 339.25 | 61.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | resize_nearest | nearest-neighbor downscale resampling | RG24 | RG24 | Native | Native | 1920x1080 | 10 | 6.22 ms | 2 | 333.62 | 62.15 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | resize_nearest | nearest-neighbor downscale resampling | RGB3 | RGB3 | Native | Native | 1920x1080 | 10 | 7.12 ms | 3 | 291.08 | 71.24 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | resize_nearest | nearest-neighbor downscale resampling | BGR3 | BGR3 | Native | Native | 1920x1080 | 10 | 7.57 ms | 3 | 273.79 | 75.74 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | resize_nearest | nearest-neighbor downscale resampling | BG24 | BG24 | Native | Native | 1920x1080 | 10 | 7.55 ms | 3 | 274.50 | 75.54 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | resize_nearest | nearest-neighbor downscale resampling | RGBA | RGBA | Native | Native | 1920x1080 | 10 | 7.40 ms | 3 | 280.37 | 73.96 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | resize_nearest | nearest-neighbor downscale resampling | BGRA | BGRA | Native | Native | 1920x1080 | 10 | 7.43 ms | 3 | 279.21 | 74.27 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | rotate | 180-degree frame rotation copy | R8 | R8 | Native | n/a | 1920x1080 | 10 | 166.50 us | 0 | 12454.05 | 1.67 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | rotate | 180-degree frame rotation copy | GREY | GREY | Native | n/a | 1920x1080 | 10 | 153.37 us | 0 | 13520.25 | 1.53 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | rotate | 180-degree frame rotation copy | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 5.40 ms | 2 | 384.02 | 54.00 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | rotate | 180-degree frame rotation copy | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 4.85 ms | 2 | 427.49 | 48.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | rotate | 180-degree frame rotation copy | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 5.33 ms | 2 | 389.11 | 53.29 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | rotate | 180-degree frame rotation copy | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 4.86 ms | 2 | 426.36 | 48.63 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | rotate | 180-degree frame rotation copy | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.85 ms | 2 | 427.21 | 48.54 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | rotate | 180-degree frame rotation copy | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.88 ms | 2 | 425.34 | 48.75 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | flip | horizontal frame flip copy | R8 | R8 | Native | n/a | 1920x1080 | 10 | 166.31 us | 0 | 12468.36 | 1.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | flip | horizontal frame flip copy | GREY | GREY | Native | n/a | 1920x1080 | 10 | 174.34 us | 0 | 11893.86 | 1.74 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | flip | horizontal frame flip copy | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 4.51 ms | 2 | 459.67 | 45.11 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | flip | horizontal frame flip copy | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 4.89 ms | 2 | 423.94 | 48.91 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | flip | horizontal frame flip copy | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 4.95 ms | 2 | 418.76 | 49.52 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | flip | horizontal frame flip copy | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 4.47 ms | 2 | 464.11 | 44.68 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | flip | horizontal frame flip copy | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.87 ms | 2 | 425.81 | 48.70 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | flip | horizontal frame flip copy | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.86 ms | 2 | 426.77 | 48.59 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | crop | identity rectangular crop copy | R8 | R8 | Native | n/a | 1920x1080 | 10 | 63.73 us | 0 | 32537.27 | 637.31 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | crop | identity rectangular crop copy | GREY | GREY | Native | n/a | 1920x1080 | 10 | 63.47 us | 0 | 32673.13 | 634.66 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | crop | identity rectangular crop copy | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 230.66 us | 0 | 8989.97 | 2.31 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | crop | identity rectangular crop copy | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 187.16 us | 0 | 11079.53 | 1.87 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | crop | identity rectangular crop copy | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 151.49 us | 0 | 13688.21 | 1.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | crop | identity rectangular crop copy | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 230.07 us | 0 | 9012.79 | 2.30 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | crop | identity rectangular crop copy | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 220.78 us | 0 | 9391.98 | 2.21 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | crop | identity rectangular crop copy | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 251.86 us | 0 | 8233.28 | 2.52 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | remap | identity point-map nearest remap, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 10 | 1.44 ms | 0 | 1440.28 | 14.40 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | remap | identity point-map nearest remap, clamp border | GREY | GREY | Native | n/a | 1920x1080 | 10 | 1.47 ms | 0 | 1410.67 | 14.70 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | remap | identity point-map nearest remap, clamp border | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.57 ms | 0 | 1323.96 | 15.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | remap | identity point-map nearest remap, clamp border | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.62 ms | 0 | 1283.54 | 16.16 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | remap | identity point-map nearest remap, clamp border | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.59 ms | 0 | 1305.74 | 15.88 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | remap | identity point-map nearest remap, clamp border | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.62 ms | 0 | 1280.00 | 16.20 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | remap | identity point-map nearest remap, clamp border | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 1.80 ms | 0 | 1155.19 | 17.95 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | remap | identity point-map nearest remap, clamp border | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 1.85 ms | 0 | 1118.19 | 18.54 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 10 | 140.22 us | 0 | 14787.98 | 1.40 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | GREY | GREY | Native | n/a | 1920x1080 | 10 | 54.37 us | 0 | 38138.68 | 543.71 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 151.25 us | 0 | 13709.30 | 1.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 173.28 us | 0 | 11966.97 | 1.73 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 222.28 us | 0 | 9328.69 | 2.22 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 176.75 us | 0 | 11732.16 | 1.77 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 170.31 us | 0 | 12175.37 | 1.70 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 231.17 us | 0 | 8970.06 | 2.31 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | warp_affine_translation_nearest | translated affine nearest warp, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 10 | 524.67 us | 0 | 3952.21 | 5.25 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | warp_affine_translation_nearest | translated affine nearest warp, clamp border | GREY | GREY | Native | n/a | 1920x1080 | 10 | 494.07 us | 0 | 4196.97 | 4.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | warp_affine_translation_nearest | translated affine nearest warp, clamp border | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 612.31 us | 0 | 3386.51 | 6.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | warp_affine_translation_nearest | translated affine nearest warp, clamp border | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 675.74 us | 0 | 3068.65 | 6.76 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | warp_affine_translation_nearest | translated affine nearest warp, clamp border | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 694.14 us | 0 | 2987.28 | 6.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | warp_affine_translation_nearest | translated affine nearest warp, clamp border | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 569.94 us | 0 | 3638.25 | 5.70 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | warp_affine_translation_nearest | translated affine nearest warp, clamp border | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 764.56 us | 0 | 2712.16 | 7.65 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | warp_affine_translation_nearest | translated affine nearest warp, clamp border | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 727.41 us | 0 | 2850.66 | 7.27 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | resize_nearest | nearest-neighbor downscale resampling | R8 | R8 | Native | Native | 1920x1080 | 10 | 6.20 ms | 2 | 334.47 | 62.00 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | resize_nearest | nearest-neighbor downscale resampling | GREY | GREY | Native | Native | 1920x1080 | 10 | 6.11 ms | 2 | 339.57 | 61.07 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | resize_nearest | nearest-neighbor downscale resampling | RG24 | RG24 | Native | Native | 1920x1080 | 10 | 6.12 ms | 2 | 338.81 | 61.20 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | resize_nearest | nearest-neighbor downscale resampling | RGB3 | RGB3 | Native | Native | 1920x1080 | 10 | 6.24 ms | 3 | 332.53 | 62.36 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | resize_nearest | nearest-neighbor downscale resampling | BGR3 | BGR3 | Native | Native | 1920x1080 | 10 | 6.15 ms | 2 | 337.20 | 61.50 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | resize_nearest | nearest-neighbor downscale resampling | BG24 | BG24 | Native | Native | 1920x1080 | 10 | 6.12 ms | 2 | 339.08 | 61.15 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | resize_nearest | nearest-neighbor downscale resampling | RGBA | RGBA | Native | Native | 1920x1080 | 10 | 6.18 ms | 2 | 335.52 | 61.80 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | resize_nearest | nearest-neighbor downscale resampling | BGRA | BGRA | Native | Native | 1920x1080 | 10 | 6.13 ms | 2 | 338.04 | 61.34 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | rotate | 180-degree frame rotation copy | R8 | R8 | Native | n/a | 1920x1080 | 10 | 139.93 us | 0 | 14818.63 | 1.40 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | rotate | 180-degree frame rotation copy | GREY | GREY | Native | n/a | 1920x1080 | 10 | 138.99 us | 0 | 14918.63 | 1.39 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | rotate | 180-degree frame rotation copy | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 4.84 ms | 2 | 428.59 | 48.38 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | rotate | 180-degree frame rotation copy | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 5.01 ms | 2 | 413.96 | 50.09 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | rotate | 180-degree frame rotation copy | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 4.84 ms | 2 | 428.62 | 48.38 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | rotate | 180-degree frame rotation copy | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 4.85 ms | 2 | 427.83 | 48.47 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | rotate | 180-degree frame rotation copy | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.85 ms | 2 | 427.50 | 48.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | rotate | 180-degree frame rotation copy | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.89 ms | 2 | 424.47 | 48.85 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | flip | horizontal frame flip copy | R8 | R8 | Native | n/a | 1920x1080 | 10 | 154.85 us | 0 | 13390.94 | 1.55 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | flip | horizontal frame flip copy | GREY | GREY | Native | n/a | 1920x1080 | 10 | 146.71 us | 0 | 14134.39 | 1.47 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | flip | horizontal frame flip copy | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 4.88 ms | 2 | 424.58 | 48.84 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | flip | horizontal frame flip copy | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 4.42 ms | 2 | 468.91 | 44.22 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | flip | horizontal frame flip copy | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 4.46 ms | 2 | 465.28 | 44.57 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | flip | horizontal frame flip copy | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 4.95 ms | 2 | 418.65 | 49.53 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | flip | horizontal frame flip copy | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.91 ms | 2 | 422.38 | 49.09 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | flip | horizontal frame flip copy | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.75 ms | 2 | 436.83 | 47.47 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | crop | identity rectangular crop copy | R8 | R8 | Native | n/a | 1920x1080 | 10 | 66.13 us | 0 | 31355.00 | 661.33 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | crop | identity rectangular crop copy | GREY | GREY | Native | n/a | 1920x1080 | 10 | 55.60 us | 0 | 37292.95 | 556.04 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | crop | identity rectangular crop copy | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 139.32 us | 0 | 14883.83 | 1.39 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | crop | identity rectangular crop copy | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 193.89 us | 0 | 10694.89 | 1.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | crop | identity rectangular crop copy | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 161.66 us | 0 | 12827.00 | 1.62 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | crop | identity rectangular crop copy | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 174.09 us | 0 | 11911.08 | 1.74 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | crop | identity rectangular crop copy | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 225.80 us | 0 | 9183.35 | 2.26 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | crop | identity rectangular crop copy | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 259.89 us | 0 | 7978.85 | 2.60 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | remap | identity point-map nearest remap, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 10 | 1.44 ms | 0 | 1441.41 | 14.39 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | remap | identity point-map nearest remap, clamp border | GREY | GREY | Native | n/a | 1920x1080 | 10 | 1.39 ms | 0 | 1496.17 | 13.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | remap | identity point-map nearest remap, clamp border | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.63 ms | 0 | 1270.11 | 16.33 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | remap | identity point-map nearest remap, clamp border | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.67 ms | 0 | 1242.43 | 16.69 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | remap | identity point-map nearest remap, clamp border | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.65 ms | 0 | 1260.06 | 16.46 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | remap | identity point-map nearest remap, clamp border | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.59 ms | 0 | 1305.68 | 15.88 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | remap | identity point-map nearest remap, clamp border | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 1.79 ms | 0 | 1159.60 | 17.88 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | remap | identity point-map nearest remap, clamp border | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 1.71 ms | 0 | 1209.64 | 17.14 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 10 | 71.23 us | 0 | 29110.51 | 712.32 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | GREY | GREY | Native | n/a | 1920x1080 | 10 | 61.73 us | 0 | 33591.99 | 617.30 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 162.44 us | 0 | 12765.64 | 1.62 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 184.04 us | 0 | 11267.30 | 1.84 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 163.58 us | 0 | 12676.44 | 1.64 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 128.88 us | 0 | 16089.76 | 1.29 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 266.90 us | 0 | 7769.32 | 2.67 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 367.13 us | 0 | 5648.20 | 3.67 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | warp_affine_translation_nearest | translated affine nearest warp, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 10 | 500.25 us | 0 | 4145.14 | 5.00 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | warp_affine_translation_nearest | translated affine nearest warp, clamp border | GREY | GREY | Native | n/a | 1920x1080 | 10 | 499.84 us | 0 | 4148.51 | 5.00 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | warp_affine_translation_nearest | translated affine nearest warp, clamp border | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 580.11 us | 0 | 3574.52 | 5.80 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | warp_affine_translation_nearest | translated affine nearest warp, clamp border | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 606.17 us | 0 | 3420.80 | 6.06 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | warp_affine_translation_nearest | translated affine nearest warp, clamp border | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 572.06 us | 0 | 3624.77 | 5.72 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | warp_affine_translation_nearest | translated affine nearest warp, clamp border | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 602.15 us | 0 | 3443.65 | 6.02 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | warp_affine_translation_nearest | translated affine nearest warp, clamp border | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 681.96 us | 0 | 3040.63 | 6.82 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | warp_affine_translation_nearest | translated affine nearest warp, clamp border | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 676.42 us | 0 | 3065.53 | 6.76 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | resize_nearest | nearest-neighbor downscale resampling | R8 | R8 | Native | Native | 1920x1080 | 10 | 5.98 ms | 2 | 346.56 | 59.83 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | resize_nearest | nearest-neighbor downscale resampling | GREY | GREY | Native | Native | 1920x1080 | 10 | 5.99 ms | 2 | 346.24 | 59.89 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | resize_nearest | nearest-neighbor downscale resampling | RG24 | RG24 | Native | Native | 1920x1080 | 10 | 6.14 ms | 2 | 337.73 | 61.40 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | resize_nearest | nearest-neighbor downscale resampling | RGB3 | RGB3 | Native | Native | 1920x1080 | 10 | 6.12 ms | 2 | 338.69 | 61.22 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | resize_nearest | nearest-neighbor downscale resampling | BGR3 | BGR3 | Native | Native | 1920x1080 | 10 | 6.15 ms | 2 | 337.37 | 61.46 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | resize_nearest | nearest-neighbor downscale resampling | BG24 | BG24 | Native | Native | 1920x1080 | 10 | 6.21 ms | 2 | 333.94 | 62.09 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | resize_nearest | nearest-neighbor downscale resampling | RGBA | RGBA | Native | Native | 1920x1080 | 10 | 6.02 ms | 2 | 344.63 | 60.17 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | resize_nearest | nearest-neighbor downscale resampling | BGRA | BGRA | Native | Native | 1920x1080 | 10 | 6.09 ms | 2 | 340.60 | 60.88 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | rotate | 180-degree frame rotation copy | R8 | R8 | Native | n/a | 1920x1080 | 10 | 140.62 us | 0 | 14746.65 | 1.41 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | rotate | 180-degree frame rotation copy | GREY | GREY | Native | n/a | 1920x1080 | 10 | 139.98 us | 0 | 14813.44 | 1.40 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | rotate | 180-degree frame rotation copy | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 5.28 ms | 2 | 392.93 | 52.77 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | rotate | 180-degree frame rotation copy | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 5.28 ms | 2 | 392.45 | 52.84 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | rotate | 180-degree frame rotation copy | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 5.33 ms | 2 | 389.12 | 53.29 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | rotate | 180-degree frame rotation copy | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 5.32 ms | 2 | 389.75 | 53.20 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | rotate | 180-degree frame rotation copy | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 5.33 ms | 2 | 388.82 | 53.33 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | rotate | 180-degree frame rotation copy | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 5.32 ms | 2 | 389.76 | 53.20 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | flip | horizontal frame flip copy | R8 | R8 | Native | n/a | 1920x1080 | 10 | 154.80 us | 0 | 13395.18 | 1.55 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | flip | horizontal frame flip copy | GREY | GREY | Native | n/a | 1920x1080 | 10 | 151.57 us | 0 | 13680.72 | 1.52 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | flip | horizontal frame flip copy | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 4.89 ms | 2 | 423.79 | 48.93 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | flip | horizontal frame flip copy | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 4.89 ms | 2 | 424.15 | 48.89 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | flip | horizontal frame flip copy | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 4.92 ms | 2 | 421.30 | 49.22 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | flip | horizontal frame flip copy | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 4.61 ms | 2 | 449.50 | 46.13 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | flip | horizontal frame flip copy | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.88 ms | 2 | 425.35 | 48.75 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | flip | horizontal frame flip copy | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.88 ms | 2 | 424.50 | 48.85 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | crop | identity rectangular crop copy | R8 | R8 | Native | n/a | 1920x1080 | 10 | 60.70 us | 0 | 34159.76 | 607.04 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | crop | identity rectangular crop copy | GREY | GREY | Native | n/a | 1920x1080 | 10 | 55.09 us | 0 | 37640.23 | 550.91 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | crop | identity rectangular crop copy | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 180.16 us | 0 | 11509.90 | 1.80 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | crop | identity rectangular crop copy | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 170.00 us | 0 | 12197.79 | 1.70 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | crop | identity rectangular crop copy | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 155.34 us | 0 | 13348.44 | 1.55 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | crop | identity rectangular crop copy | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 221.80 us | 0 | 9348.92 | 2.22 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | crop | identity rectangular crop copy | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 203.24 us | 0 | 10202.77 | 2.03 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | crop | identity rectangular crop copy | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 175.73 us | 0 | 11800.19 | 1.76 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | remap | identity point-map nearest remap, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 10 | 1.45 ms | 0 | 1428.59 | 14.52 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | remap | identity point-map nearest remap, clamp border | GREY | GREY | Native | n/a | 1920x1080 | 10 | 1.42 ms | 0 | 1455.98 | 14.24 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | remap | identity point-map nearest remap, clamp border | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.54 ms | 0 | 1345.59 | 15.41 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | remap | identity point-map nearest remap, clamp border | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.61 ms | 0 | 1290.95 | 16.06 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | remap | identity point-map nearest remap, clamp border | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.55 ms | 0 | 1340.24 | 15.47 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | remap | identity point-map nearest remap, clamp border | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.62 ms | 0 | 1280.59 | 16.19 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | remap | identity point-map nearest remap, clamp border | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 1.69 ms | 0 | 1230.13 | 16.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | remap | identity point-map nearest remap, clamp border | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 1.78 ms | 0 | 1164.14 | 17.81 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 10 | 88.03 us | 0 | 23556.68 | 880.26 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | GREY | GREY | Native | n/a | 1920x1080 | 10 | 56.87 us | 0 | 36459.54 | 568.75 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 178.67 us | 0 | 11605.56 | 1.79 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 233.88 us | 0 | 8866.12 | 2.34 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 172.68 us | 0 | 12008.20 | 1.73 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 166.68 us | 0 | 12440.90 | 1.67 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 250.25 us | 0 | 8286.21 | 2.50 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 203.21 us | 0 | 10204.22 | 2.03 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | warp_affine_translation_nearest | translated affine nearest warp, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 10 | 493.03 us | 0 | 4205.83 | 4.93 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | warp_affine_translation_nearest | translated affine nearest warp, clamp border | GREY | GREY | Native | n/a | 1920x1080 | 10 | 491.05 us | 0 | 4222.75 | 4.91 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | warp_affine_translation_nearest | translated affine nearest warp, clamp border | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 599.36 us | 0 | 3459.68 | 5.99 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | warp_affine_translation_nearest | translated affine nearest warp, clamp border | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 654.36 us | 0 | 3168.89 | 6.54 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | warp_affine_translation_nearest | translated affine nearest warp, clamp border | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 573.08 us | 0 | 3618.35 | 5.73 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | warp_affine_translation_nearest | translated affine nearest warp, clamp border | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 624.14 us | 0 | 3322.34 | 6.24 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | warp_affine_translation_nearest | translated affine nearest warp, clamp border | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 695.24 us | 0 | 2982.57 | 6.95 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | warp_affine_translation_nearest | translated affine nearest warp, clamp border | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 646.33 us | 0 | 3208.29 | 6.46 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | resize_nearest | nearest-neighbor downscale resampling | R8 | R8 | Native | Native | 1920x1080 | 10 | 6.01 ms | 2 | 344.94 | 60.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | resize_nearest | nearest-neighbor downscale resampling | GREY | GREY | Native | Native | 1920x1080 | 10 | 6.02 ms | 2 | 344.20 | 60.24 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | resize_nearest | nearest-neighbor downscale resampling | RG24 | RG24 | Native | Native | 1920x1080 | 10 | 6.15 ms | 2 | 337.09 | 61.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | resize_nearest | nearest-neighbor downscale resampling | RGB3 | RGB3 | Native | Native | 1920x1080 | 10 | 6.13 ms | 2 | 338.39 | 61.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | resize_nearest | nearest-neighbor downscale resampling | BGR3 | BGR3 | Native | Native | 1920x1080 | 10 | 6.16 ms | 2 | 336.87 | 61.55 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | resize_nearest | nearest-neighbor downscale resampling | BG24 | BG24 | Native | Native | 1920x1080 | 10 | 6.23 ms | 3 | 333.02 | 62.27 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | resize_nearest | nearest-neighbor downscale resampling | RGBA | RGBA | Native | Native | 1920x1080 | 10 | 6.13 ms | 2 | 338.33 | 61.29 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | resize_nearest | nearest-neighbor downscale resampling | BGRA | BGRA | Native | Native | 1920x1080 | 10 | 6.05 ms | 2 | 342.99 | 60.46 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | rotate | 180-degree frame rotation copy | R8 | R8 | Native | n/a | 1920x1080 | 10 | 140.32 us | 0 | 14777.55 | 1.40 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | rotate | 180-degree frame rotation copy | GREY | GREY | Native | n/a | 1920x1080 | 10 | 145.48 us | 0 | 14253.70 | 1.45 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | rotate | 180-degree frame rotation copy | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 4.90 ms | 2 | 422.93 | 49.03 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | rotate | 180-degree frame rotation copy | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 5.02 ms | 2 | 412.73 | 50.24 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | rotate | 180-degree frame rotation copy | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 4.88 ms | 2 | 424.86 | 48.81 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | rotate | 180-degree frame rotation copy | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 5.22 ms | 2 | 397.45 | 52.17 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | rotate | 180-degree frame rotation copy | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.93 ms | 2 | 420.74 | 49.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | rotate | 180-degree frame rotation copy | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.84 ms | 2 | 428.76 | 48.36 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | flip | horizontal frame flip copy | R8 | R8 | Native | n/a | 1920x1080 | 10 | 167.90 us | 0 | 12350.50 | 1.68 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | flip | horizontal frame flip copy | GREY | GREY | Native | n/a | 1920x1080 | 10 | 148.69 us | 0 | 13945.32 | 1.49 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | flip | horizontal frame flip copy | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 4.84 ms | 2 | 428.09 | 48.44 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | flip | horizontal frame flip copy | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 4.58 ms | 2 | 453.17 | 45.76 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | flip | horizontal frame flip copy | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 4.42 ms | 2 | 468.93 | 44.22 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | flip | horizontal frame flip copy | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 4.59 ms | 2 | 451.45 | 45.93 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | flip | horizontal frame flip copy | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.45 ms | 2 | 466.03 | 44.50 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | flip | horizontal frame flip copy | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.53 ms | 2 | 458.08 | 45.27 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | crop | identity rectangular crop copy | R8 | R8 | Native | n/a | 1920x1080 | 10 | 55.23 us | 0 | 37545.49 | 552.30 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | crop | identity rectangular crop copy | GREY | GREY | Native | n/a | 1920x1080 | 10 | 70.47 us | 0 | 29423.20 | 704.75 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | crop | identity rectangular crop copy | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 158.50 us | 0 | 13082.32 | 1.59 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | crop | identity rectangular crop copy | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 192.70 us | 0 | 10760.54 | 1.93 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | crop | identity rectangular crop copy | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 175.21 us | 0 | 11835.14 | 1.75 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | crop | identity rectangular crop copy | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 273.49 us | 0 | 7581.88 | 2.73 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | crop | identity rectangular crop copy | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 245.65 us | 0 | 8441.28 | 2.46 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | crop | identity rectangular crop copy | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 254.85 us | 0 | 8136.55 | 2.55 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | remap | identity point-map nearest remap, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 10 | 1.48 ms | 0 | 1402.52 | 14.78 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | remap | identity point-map nearest remap, clamp border | GREY | GREY | Native | n/a | 1920x1080 | 10 | 1.39 ms | 0 | 1496.14 | 13.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | remap | identity point-map nearest remap, clamp border | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.67 ms | 0 | 1245.29 | 16.65 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | remap | identity point-map nearest remap, clamp border | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.73 ms | 0 | 1195.69 | 17.34 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | remap | identity point-map nearest remap, clamp border | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.69 ms | 0 | 1224.53 | 16.93 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | remap | identity point-map nearest remap, clamp border | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.73 ms | 0 | 1199.02 | 17.29 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | remap | identity point-map nearest remap, clamp border | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 1.77 ms | 0 | 1174.56 | 17.65 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | remap | identity point-map nearest remap, clamp border | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 1.76 ms | 0 | 1178.02 | 17.60 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 10 | 59.92 us | 0 | 34604.99 | 599.23 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | GREY | GREY | Native | n/a | 1920x1080 | 10 | 51.78 us | 0 | 40042.48 | 517.86 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 299.34 us | 0 | 6927.26 | 2.99 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 193.00 us | 0 | 10744.15 | 1.93 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 163.27 us | 0 | 12700.51 | 1.63 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 190.65 us | 0 | 10876.25 | 1.91 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 192.71 us | 0 | 10760.10 | 1.93 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 315.86 us | 0 | 6564.93 | 3.16 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | warp_affine_translation_nearest | translated affine nearest warp, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 10 | 491.24 us | 0 | 4221.12 | 4.91 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | warp_affine_translation_nearest | translated affine nearest warp, clamp border | GREY | GREY | Native | n/a | 1920x1080 | 10 | 511.94 us | 0 | 4050.49 | 5.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | warp_affine_translation_nearest | translated affine nearest warp, clamp border | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 602.77 us | 0 | 3440.13 | 6.03 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | warp_affine_translation_nearest | translated affine nearest warp, clamp border | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 577.58 us | 0 | 3590.17 | 5.78 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | warp_affine_translation_nearest | translated affine nearest warp, clamp border | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 667.92 us | 0 | 3104.54 | 6.68 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | warp_affine_translation_nearest | translated affine nearest warp, clamp border | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 588.46 us | 0 | 3523.80 | 5.88 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | warp_affine_translation_nearest | translated affine nearest warp, clamp border | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 664.53 us | 0 | 3120.40 | 6.65 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | warp_affine_translation_nearest | translated affine nearest warp, clamp border | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 643.79 us | 0 | 3220.91 | 6.44 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | resize_nearest | nearest-neighbor downscale resampling | R8 | R8 | Native | Native | 1920x1080 | 10 | 6.19 ms | 2 | 335.21 | 61.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | resize_nearest | nearest-neighbor downscale resampling | GREY | GREY | Native | Native | 1920x1080 | 10 | 6.10 ms | 2 | 340.09 | 60.97 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | resize_nearest | nearest-neighbor downscale resampling | RG24 | RG24 | Native | Native | 1920x1080 | 10 | 6.17 ms | 2 | 336.16 | 61.69 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | resize_nearest | nearest-neighbor downscale resampling | RGB3 | RGB3 | Native | Native | 1920x1080 | 10 | 6.29 ms | 3 | 329.60 | 62.91 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | resize_nearest | nearest-neighbor downscale resampling | BGR3 | BGR3 | Native | Native | 1920x1080 | 10 | 6.19 ms | 2 | 334.87 | 61.92 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | resize_nearest | nearest-neighbor downscale resampling | BG24 | BG24 | Native | Native | 1920x1080 | 10 | 6.35 ms | 3 | 326.48 | 63.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | resize_nearest | nearest-neighbor downscale resampling | RGBA | RGBA | Native | Native | 1920x1080 | 10 | 5.99 ms | 2 | 346.16 | 59.90 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | resize_nearest | nearest-neighbor downscale resampling | BGRA | BGRA | Native | Native | 1920x1080 | 10 | 6.16 ms | 2 | 336.83 | 61.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | rotate | 180-degree frame rotation copy | R8 | R8 | Native | n/a | 1920x1080 | 10 | 144.54 us | 0 | 14345.71 | 1.45 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | rotate | 180-degree frame rotation copy | GREY | GREY | Native | n/a | 1920x1080 | 10 | 137.13 us | 0 | 15120.98 | 1.37 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | rotate | 180-degree frame rotation copy | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 5.33 ms | 2 | 388.99 | 53.31 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | rotate | 180-degree frame rotation copy | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 5.20 ms | 2 | 398.75 | 52.00 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | rotate | 180-degree frame rotation copy | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 4.84 ms | 2 | 428.04 | 48.44 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | rotate | 180-degree frame rotation copy | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 5.09 ms | 2 | 407.05 | 50.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | rotate | 180-degree frame rotation copy | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 5.00 ms | 2 | 414.44 | 50.03 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | rotate | 180-degree frame rotation copy | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 5.30 ms | 2 | 391.13 | 53.02 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | flip | horizontal frame flip copy | R8 | R8 | Native | n/a | 1920x1080 | 10 | 172.72 us | 0 | 12005.84 | 1.73 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | flip | horizontal frame flip copy | GREY | GREY | Native | n/a | 1920x1080 | 10 | 154.65 us | 0 | 13407.99 | 1.55 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | flip | horizontal frame flip copy | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 4.59 ms | 2 | 452.22 | 45.85 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | flip | horizontal frame flip copy | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 4.46 ms | 2 | 465.45 | 44.55 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | flip | horizontal frame flip copy | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 4.43 ms | 2 | 468.53 | 44.26 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | flip | horizontal frame flip copy | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 4.89 ms | 2 | 423.72 | 48.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | flip | horizontal frame flip copy | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.86 ms | 2 | 426.78 | 48.59 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | flip | horizontal frame flip copy | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.97 ms | 2 | 417.50 | 49.67 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | crop | identity rectangular crop copy | R8 | R8 | Native | n/a | 1920x1080 | 10 | 75.69 us | 0 | 27397.04 | 756.87 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | crop | identity rectangular crop copy | GREY | GREY | Native | n/a | 1920x1080 | 10 | 53.15 us | 0 | 39013.38 | 531.52 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | crop | identity rectangular crop copy | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 155.47 us | 0 | 13337.62 | 1.55 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | crop | identity rectangular crop copy | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 145.93 us | 0 | 14210.04 | 1.46 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | crop | identity rectangular crop copy | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 194.09 us | 0 | 10683.98 | 1.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | crop | identity rectangular crop copy | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 136.62 us | 0 | 15177.53 | 1.37 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | crop | identity rectangular crop copy | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 290.86 us | 0 | 7129.23 | 2.91 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | crop | identity rectangular crop copy | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 186.73 us | 0 | 11104.98 | 1.87 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | remap | identity point-map nearest remap, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 10 | 1.41 ms | 0 | 1468.95 | 14.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | remap | identity point-map nearest remap, clamp border | GREY | GREY | Native | n/a | 1920x1080 | 10 | 1.45 ms | 0 | 1432.48 | 14.48 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | remap | identity point-map nearest remap, clamp border | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.59 ms | 0 | 1306.91 | 15.87 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | remap | identity point-map nearest remap, clamp border | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.73 ms | 0 | 1199.02 | 17.29 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | remap | identity point-map nearest remap, clamp border | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.62 ms | 0 | 1283.00 | 16.16 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | remap | identity point-map nearest remap, clamp border | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.70 ms | 0 | 1221.33 | 16.98 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | remap | identity point-map nearest remap, clamp border | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 1.80 ms | 0 | 1148.88 | 18.05 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | remap | identity point-map nearest remap, clamp border | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 1.82 ms | 0 | 1141.77 | 18.16 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 10 | 53.97 us | 0 | 38418.50 | 539.75 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | GREY | GREY | Native | n/a | 1920x1080 | 10 | 51.53 us | 0 | 40242.98 | 515.28 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 160.23 us | 0 | 12941.64 | 1.60 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 156.17 us | 0 | 13277.58 | 1.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 249.49 us | 0 | 8311.39 | 2.49 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 136.39 us | 0 | 15203.24 | 1.36 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 291.82 us | 0 | 7105.68 | 2.92 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 212.45 us | 0 | 9760.28 | 2.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | warp_affine_translation_nearest | translated affine nearest warp, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 10 | 495.73 us | 0 | 4182.91 | 4.96 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | warp_affine_translation_nearest | translated affine nearest warp, clamp border | GREY | GREY | Native | n/a | 1920x1080 | 10 | 487.38 us | 0 | 4254.58 | 4.87 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | warp_affine_translation_nearest | translated affine nearest warp, clamp border | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 630.09 us | 0 | 3290.95 | 6.30 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | warp_affine_translation_nearest | translated affine nearest warp, clamp border | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 607.85 us | 0 | 3411.36 | 6.08 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | warp_affine_translation_nearest | translated affine nearest warp, clamp border | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 665.88 us | 0 | 3114.07 | 6.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | warp_affine_translation_nearest | translated affine nearest warp, clamp border | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 665.44 us | 0 | 3116.15 | 6.65 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | warp_affine_translation_nearest | translated affine nearest warp, clamp border | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 655.73 us | 0 | 3162.26 | 6.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | warp_affine_translation_nearest | translated affine nearest warp, clamp border | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 750.77 us | 0 | 2761.96 | 7.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | resize_nearest | nearest-neighbor downscale resampling | R8 | R8 | Native | Native | 1920x1080 | 10 | 6.17 ms | 2 | 336.08 | 61.70 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | resize_nearest | nearest-neighbor downscale resampling | GREY | GREY | Native | Native | 1920x1080 | 10 | 5.99 ms | 2 | 346.21 | 59.89 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | resize_nearest | nearest-neighbor downscale resampling | RG24 | RG24 | Native | Native | 1920x1080 | 10 | 6.12 ms | 2 | 338.70 | 61.22 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | resize_nearest | nearest-neighbor downscale resampling | RGB3 | RGB3 | Native | Native | 1920x1080 | 10 | 6.08 ms | 2 | 340.99 | 60.81 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | resize_nearest | nearest-neighbor downscale resampling | BGR3 | BGR3 | Native | Native | 1920x1080 | 10 | 6.21 ms | 2 | 333.86 | 62.11 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | resize_nearest | nearest-neighbor downscale resampling | BG24 | BG24 | Native | Native | 1920x1080 | 10 | 6.17 ms | 2 | 335.98 | 61.72 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | resize_nearest | nearest-neighbor downscale resampling | RGBA | RGBA | Native | Native | 1920x1080 | 10 | 6.11 ms | 2 | 339.57 | 61.06 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | resize_nearest | nearest-neighbor downscale resampling | BGRA | BGRA | Native | Native | 1920x1080 | 10 | 6.09 ms | 2 | 340.75 | 60.85 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | rotate | 180-degree frame rotation copy | R8 | R8 | Native | n/a | 1920x1080 | 10 | 138.62 us | 0 | 14958.56 | 1.39 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | rotate | 180-degree frame rotation copy | GREY | GREY | Native | n/a | 1920x1080 | 10 | 138.91 us | 0 | 14927.33 | 1.39 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | rotate | 180-degree frame rotation copy | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 5.28 ms | 2 | 393.07 | 52.75 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | rotate | 180-degree frame rotation copy | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 5.31 ms | 2 | 390.46 | 53.11 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | rotate | 180-degree frame rotation copy | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 5.30 ms | 2 | 391.61 | 52.95 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | rotate | 180-degree frame rotation copy | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 5.27 ms | 2 | 393.60 | 52.68 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | rotate | 180-degree frame rotation copy | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 5.28 ms | 2 | 392.72 | 52.80 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | rotate | 180-degree frame rotation copy | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 5.45 ms | 2 | 380.29 | 54.53 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | flip | horizontal frame flip copy | R8 | R8 | Native | n/a | 1920x1080 | 10 | 153.16 us | 0 | 13538.96 | 1.53 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | flip | horizontal frame flip copy | GREY | GREY | Native | n/a | 1920x1080 | 10 | 167.59 us | 0 | 12373.27 | 1.68 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | flip | horizontal frame flip copy | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 4.97 ms | 2 | 417.30 | 49.69 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | flip | horizontal frame flip copy | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 4.97 ms | 2 | 417.63 | 49.65 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | flip | horizontal frame flip copy | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 4.85 ms | 2 | 427.84 | 48.47 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | flip | horizontal frame flip copy | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 4.85 ms | 2 | 427.97 | 48.45 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | flip | horizontal frame flip copy | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.86 ms | 2 | 426.84 | 48.58 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | flip | horizontal frame flip copy | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.85 ms | 2 | 427.49 | 48.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | crop | identity rectangular crop copy | R8 | R8 | Native | n/a | 1920x1080 | 10 | 58.52 us | 0 | 35431.62 | 585.25 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | crop | identity rectangular crop copy | GREY | GREY | Native | n/a | 1920x1080 | 10 | 57.39 us | 0 | 36129.21 | 573.95 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | crop | identity rectangular crop copy | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 180.46 us | 0 | 11490.83 | 1.80 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | crop | identity rectangular crop copy | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 152.63 us | 0 | 13586.15 | 1.53 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | crop | identity rectangular crop copy | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 213.03 us | 0 | 9733.89 | 2.13 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | crop | identity rectangular crop copy | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 153.84 us | 0 | 13478.68 | 1.54 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | crop | identity rectangular crop copy | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 182.39 us | 0 | 11368.80 | 1.82 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | crop | identity rectangular crop copy | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 206.40 us | 0 | 10046.66 | 2.06 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | remap | identity point-map nearest remap, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 10 | 1.44 ms | 0 | 1435.48 | 14.45 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | remap | identity point-map nearest remap, clamp border | GREY | GREY | Native | n/a | 1920x1080 | 10 | 1.41 ms | 0 | 1466.12 | 14.14 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | remap | identity point-map nearest remap, clamp border | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.57 ms | 0 | 1319.58 | 15.71 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | remap | identity point-map nearest remap, clamp border | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.69 ms | 0 | 1226.43 | 16.91 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | remap | identity point-map nearest remap, clamp border | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.61 ms | 0 | 1285.58 | 16.13 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | remap | identity point-map nearest remap, clamp border | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.70 ms | 0 | 1218.41 | 17.02 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | remap | identity point-map nearest remap, clamp border | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 1.78 ms | 0 | 1165.22 | 17.80 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | remap | identity point-map nearest remap, clamp border | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 1.90 ms | 0 | 1093.85 | 18.96 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 10 | 56.18 us | 0 | 36907.96 | 561.84 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | GREY | GREY | Native | n/a | 1920x1080 | 10 | 52.16 us | 0 | 39757.65 | 521.57 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 256.32 us | 0 | 8089.86 | 2.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 276.28 us | 0 | 7505.51 | 2.76 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 209.66 us | 0 | 9890.30 | 2.10 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 196.77 us | 0 | 10538.25 | 1.97 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 207.81 us | 0 | 9978.39 | 2.08 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 355.60 us | 0 | 5831.27 | 3.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | warp_affine_translation_nearest | translated affine nearest warp, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 10 | 482.33 us | 0 | 4299.11 | 4.82 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | warp_affine_translation_nearest | translated affine nearest warp, clamp border | GREY | GREY | Native | n/a | 1920x1080 | 10 | 486.49 us | 0 | 4262.38 | 4.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | warp_affine_translation_nearest | translated affine nearest warp, clamp border | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 626.55 us | 0 | 3309.56 | 6.27 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | warp_affine_translation_nearest | translated affine nearest warp, clamp border | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 632.19 us | 0 | 3280.03 | 6.32 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | warp_affine_translation_nearest | translated affine nearest warp, clamp border | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 578.12 us | 0 | 3586.80 | 5.78 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | warp_affine_translation_nearest | translated affine nearest warp, clamp border | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 736.26 us | 0 | 2816.41 | 7.36 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | warp_affine_translation_nearest | translated affine nearest warp, clamp border | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 730.65 us | 0 | 2838.03 | 7.31 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | warp_affine_translation_nearest | translated affine nearest warp, clamp border | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 732.64 us | 0 | 2830.31 | 7.33 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | resize_nearest | nearest-neighbor downscale resampling | R8 | R8 | Native | Native | 1920x1080 | 10 | 6.00 ms | 2 | 345.59 | 60.00 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | resize_nearest | nearest-neighbor downscale resampling | GREY | GREY | Native | Native | 1920x1080 | 10 | 6.09 ms | 2 | 340.73 | 60.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | resize_nearest | nearest-neighbor downscale resampling | RG24 | RG24 | Native | Native | 1920x1080 | 10 | 6.17 ms | 2 | 336.08 | 61.70 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | resize_nearest | nearest-neighbor downscale resampling | RGB3 | RGB3 | Native | Native | 1920x1080 | 10 | 6.22 ms | 2 | 333.57 | 62.16 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | resize_nearest | nearest-neighbor downscale resampling | BGR3 | BGR3 | Native | Native | 1920x1080 | 10 | 6.17 ms | 2 | 336.24 | 61.67 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | resize_nearest | nearest-neighbor downscale resampling | BG24 | BG24 | Native | Native | 1920x1080 | 10 | 6.21 ms | 2 | 333.67 | 62.14 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | resize_nearest | nearest-neighbor downscale resampling | RGBA | RGBA | Native | Native | 1920x1080 | 10 | 6.07 ms | 2 | 341.85 | 60.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | resize_nearest | nearest-neighbor downscale resampling | BGRA | BGRA | Native | Native | 1920x1080 | 10 | 6.09 ms | 2 | 340.29 | 60.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | rotate | 180-degree frame rotation copy | R8 | R8 | Native | n/a | 1920x1080 | 10 | 139.11 us | 0 | 14906.08 | 1.39 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | rotate | 180-degree frame rotation copy | GREY | GREY | Native | n/a | 1920x1080 | 10 | 137.90 us | 0 | 15037.20 | 1.38 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | rotate | 180-degree frame rotation copy | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 5.36 ms | 2 | 386.52 | 53.65 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | rotate | 180-degree frame rotation copy | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 5.36 ms | 2 | 387.02 | 53.58 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | rotate | 180-degree frame rotation copy | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 5.29 ms | 2 | 392.12 | 52.88 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | rotate | 180-degree frame rotation copy | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 5.31 ms | 2 | 390.17 | 53.15 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | rotate | 180-degree frame rotation copy | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 5.27 ms | 2 | 393.26 | 52.73 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | rotate | 180-degree frame rotation copy | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 5.31 ms | 2 | 390.53 | 53.10 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | flip | horizontal frame flip copy | R8 | R8 | Native | n/a | 1920x1080 | 10 | 150.40 us | 0 | 13786.87 | 1.50 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | flip | horizontal frame flip copy | GREY | GREY | Native | n/a | 1920x1080 | 10 | 147.45 us | 0 | 14062.79 | 1.47 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | flip | horizontal frame flip copy | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 4.91 ms | 2 | 422.75 | 49.05 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | flip | horizontal frame flip copy | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 4.96 ms | 2 | 417.66 | 49.65 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | flip | horizontal frame flip copy | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 4.85 ms | 2 | 427.71 | 48.48 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | flip | horizontal frame flip copy | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 4.92 ms | 2 | 421.06 | 49.25 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | flip | horizontal frame flip copy | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 5.03 ms | 2 | 411.99 | 50.33 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | flip | horizontal frame flip copy | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.90 ms | 2 | 423.41 | 48.97 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | crop | identity rectangular crop copy | R8 | R8 | Native | n/a | 1920x1080 | 10 | 55.85 us | 0 | 37126.03 | 558.54 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | crop | identity rectangular crop copy | GREY | GREY | Native | n/a | 1920x1080 | 10 | 54.08 us | 0 | 38341.07 | 540.84 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | crop | identity rectangular crop copy | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 180.68 us | 0 | 11476.83 | 1.81 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | crop | identity rectangular crop copy | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 146.90 us | 0 | 14116.11 | 1.47 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | crop | identity rectangular crop copy | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 228.48 us | 0 | 9075.51 | 2.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | crop | identity rectangular crop copy | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 198.24 us | 0 | 10460.15 | 1.98 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | crop | identity rectangular crop copy | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 223.99 us | 0 | 9257.43 | 2.24 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | crop | identity rectangular crop copy | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 287.61 us | 0 | 7209.79 | 2.88 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | remap | identity point-map nearest remap, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 10 | 1.44 ms | 0 | 1443.33 | 14.37 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | remap | identity point-map nearest remap, clamp border | GREY | GREY | Native | n/a | 1920x1080 | 10 | 1.38 ms | 0 | 1498.82 | 13.83 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | remap | identity point-map nearest remap, clamp border | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.64 ms | 0 | 1261.38 | 16.44 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | remap | identity point-map nearest remap, clamp border | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.83 ms | 0 | 1136.06 | 18.25 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | remap | identity point-map nearest remap, clamp border | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.57 ms | 0 | 1318.30 | 15.73 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | remap | identity point-map nearest remap, clamp border | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.74 ms | 0 | 1189.09 | 17.44 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | remap | identity point-map nearest remap, clamp border | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 1.73 ms | 0 | 1197.17 | 17.32 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | remap | identity point-map nearest remap, clamp border | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 1.76 ms | 0 | 1179.08 | 17.59 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 10 | 61.51 us | 0 | 33713.78 | 615.07 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | GREY | GREY | Native | n/a | 1920x1080 | 10 | 53.54 us | 0 | 38728.47 | 535.43 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 204.23 us | 0 | 10153.21 | 2.04 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 163.14 us | 0 | 12710.79 | 1.63 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 252.63 us | 0 | 8207.99 | 2.53 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 178.18 us | 0 | 11637.74 | 1.78 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 241.82 us | 0 | 8574.90 | 2.42 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 287.77 us | 0 | 7205.70 | 2.88 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | warp_affine_translation_nearest | translated affine nearest warp, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 10 | 493.90 us | 0 | 4198.40 | 4.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | warp_affine_translation_nearest | translated affine nearest warp, clamp border | GREY | GREY | Native | n/a | 1920x1080 | 10 | 488.68 us | 0 | 4243.25 | 4.89 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | warp_affine_translation_nearest | translated affine nearest warp, clamp border | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 589.31 us | 0 | 3518.67 | 5.89 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | warp_affine_translation_nearest | translated affine nearest warp, clamp border | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 671.50 us | 0 | 3088.00 | 6.72 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | warp_affine_translation_nearest | translated affine nearest warp, clamp border | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 566.41 us | 0 | 3660.95 | 5.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | warp_affine_translation_nearest | translated affine nearest warp, clamp border | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 582.90 us | 0 | 3557.36 | 5.83 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | warp_affine_translation_nearest | translated affine nearest warp, clamp border | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 720.99 us | 0 | 2876.07 | 7.21 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | warp_affine_translation_nearest | translated affine nearest warp, clamp border | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 721.82 us | 0 | 2872.75 | 7.22 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | resize_nearest | nearest-neighbor downscale resampling | R8 | R8 | Native | Native | 1920x1080 | 10 | 6.09 ms | 2 | 340.59 | 60.88 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | resize_nearest | nearest-neighbor downscale resampling | GREY | GREY | Native | Native | 1920x1080 | 10 | 6.10 ms | 2 | 339.70 | 61.04 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | resize_nearest | nearest-neighbor downscale resampling | RG24 | RG24 | Native | Native | 1920x1080 | 10 | 6.15 ms | 2 | 337.01 | 61.53 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | resize_nearest | nearest-neighbor downscale resampling | RGB3 | RGB3 | Native | Native | 1920x1080 | 10 | 6.15 ms | 2 | 337.09 | 61.52 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | resize_nearest | nearest-neighbor downscale resampling | BGR3 | BGR3 | Native | Native | 1920x1080 | 10 | 6.24 ms | 3 | 332.12 | 62.43 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | resize_nearest | nearest-neighbor downscale resampling | BG24 | BG24 | Native | Native | 1920x1080 | 10 | 6.16 ms | 2 | 336.79 | 61.57 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | resize_nearest | nearest-neighbor downscale resampling | RGBA | RGBA | Native | Native | 1920x1080 | 10 | 6.04 ms | 2 | 343.23 | 60.41 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | resize_nearest | nearest-neighbor downscale resampling | BGRA | BGRA | Native | Native | 1920x1080 | 10 | 6.05 ms | 2 | 342.96 | 60.46 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | rotate | 180-degree frame rotation copy | R8 | R8 | Native | n/a | 1920x1080 | 10 | 144.02 us | 0 | 14398.00 | 1.44 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | rotate | 180-degree frame rotation copy | GREY | GREY | Native | n/a | 1920x1080 | 10 | 142.68 us | 0 | 14533.73 | 1.43 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | rotate | 180-degree frame rotation copy | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 5.47 ms | 2 | 378.86 | 54.73 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | rotate | 180-degree frame rotation copy | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 5.36 ms | 2 | 386.77 | 53.61 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | rotate | 180-degree frame rotation copy | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 5.28 ms | 2 | 392.45 | 52.84 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | rotate | 180-degree frame rotation copy | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 5.35 ms | 2 | 387.68 | 53.49 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | rotate | 180-degree frame rotation copy | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 5.32 ms | 2 | 389.78 | 53.20 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | rotate | 180-degree frame rotation copy | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 5.30 ms | 2 | 391.48 | 52.97 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | flip | horizontal frame flip copy | R8 | R8 | Native | n/a | 1920x1080 | 10 | 160.18 us | 0 | 12945.19 | 1.60 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | flip | horizontal frame flip copy | GREY | GREY | Native | n/a | 1920x1080 | 10 | 161.87 us | 0 | 12809.96 | 1.62 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | flip | horizontal frame flip copy | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 4.89 ms | 2 | 423.78 | 48.93 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | flip | horizontal frame flip copy | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 4.99 ms | 2 | 415.32 | 49.93 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | flip | horizontal frame flip copy | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 4.90 ms | 2 | 423.08 | 49.01 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | flip | horizontal frame flip copy | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 4.92 ms | 2 | 421.76 | 49.17 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | flip | horizontal frame flip copy | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.95 ms | 2 | 419.03 | 49.49 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | flip | horizontal frame flip copy | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.86 ms | 2 | 426.63 | 48.60 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | crop | identity rectangular crop copy | R8 | R8 | Native | n/a | 1920x1080 | 10 | 61.24 us | 0 | 33858.56 | 612.44 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | crop | identity rectangular crop copy | GREY | GREY | Native | n/a | 1920x1080 | 10 | 54.50 us | 0 | 38049.10 | 544.99 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | crop | identity rectangular crop copy | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 146.82 us | 0 | 14123.13 | 1.47 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | crop | identity rectangular crop copy | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 133.64 us | 0 | 15516.31 | 1.34 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | crop | identity rectangular crop copy | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 150.03 us | 0 | 13821.51 | 1.50 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | crop | identity rectangular crop copy | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 163.79 us | 0 | 12659.80 | 1.64 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | crop | identity rectangular crop copy | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 224.68 us | 0 | 9229.13 | 2.25 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | crop | identity rectangular crop copy | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 207.49 us | 0 | 9993.73 | 2.07 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | remap | identity point-map nearest remap, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 10 | 1.64 ms | 0 | 1267.75 | 16.36 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | remap | identity point-map nearest remap, clamp border | GREY | GREY | Native | n/a | 1920x1080 | 10 | 1.45 ms | 0 | 1432.76 | 14.47 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | remap | identity point-map nearest remap, clamp border | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.54 ms | 0 | 1344.03 | 15.43 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | remap | identity point-map nearest remap, clamp border | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.68 ms | 0 | 1235.34 | 16.79 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | remap | identity point-map nearest remap, clamp border | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.61 ms | 0 | 1287.19 | 16.11 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | remap | identity point-map nearest remap, clamp border | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.63 ms | 0 | 1274.03 | 16.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | remap | identity point-map nearest remap, clamp border | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 1.76 ms | 0 | 1180.00 | 17.57 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | remap | identity point-map nearest remap, clamp border | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 1.79 ms | 0 | 1155.89 | 17.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 10 | 79.78 us | 0 | 25992.45 | 797.77 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | GREY | GREY | Native | n/a | 1920x1080 | 10 | 58.02 us | 0 | 35738.78 | 580.22 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 188.47 us | 0 | 11002.11 | 1.88 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 143.87 us | 0 | 14413.01 | 1.44 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 148.18 us | 0 | 13994.17 | 1.48 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 185.92 us | 0 | 11153.12 | 1.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 186.69 us | 0 | 11107.36 | 1.87 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 326.50 us | 0 | 6351.07 | 3.26 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | warp_affine_translation_nearest | translated affine nearest warp, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 10 | 493.97 us | 0 | 4197.83 | 4.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | warp_affine_translation_nearest | translated affine nearest warp, clamp border | GREY | GREY | Native | n/a | 1920x1080 | 10 | 487.42 us | 0 | 4254.26 | 4.87 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | warp_affine_translation_nearest | translated affine nearest warp, clamp border | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 617.98 us | 0 | 3355.47 | 6.18 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | warp_affine_translation_nearest | translated affine nearest warp, clamp border | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 571.38 us | 0 | 3629.11 | 5.71 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | warp_affine_translation_nearest | translated affine nearest warp, clamp border | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 618.78 us | 0 | 3351.13 | 6.19 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | warp_affine_translation_nearest | translated affine nearest warp, clamp border | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 584.13 us | 0 | 3549.92 | 5.84 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | warp_affine_translation_nearest | translated affine nearest warp, clamp border | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 635.10 us | 0 | 3264.99 | 6.35 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | warp_affine_translation_nearest | translated affine nearest warp, clamp border | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 703.90 us | 0 | 2945.87 | 7.04 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | resize_nearest | nearest-neighbor downscale resampling | R8 | R8 | Native | Native | 1920x1080 | 10 | 6.02 ms | 2 | 344.51 | 60.19 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | resize_nearest | nearest-neighbor downscale resampling | GREY | GREY | Native | Native | 1920x1080 | 10 | 6.11 ms | 2 | 339.21 | 61.13 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | resize_nearest | nearest-neighbor downscale resampling | RG24 | RG24 | Native | Native | 1920x1080 | 10 | 6.21 ms | 2 | 334.13 | 62.06 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | resize_nearest | nearest-neighbor downscale resampling | RGB3 | RGB3 | Native | Native | 1920x1080 | 10 | 6.05 ms | 2 | 342.89 | 60.47 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | resize_nearest | nearest-neighbor downscale resampling | BGR3 | BGR3 | Native | Native | 1920x1080 | 10 | 6.18 ms | 2 | 335.46 | 61.81 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | resize_nearest | nearest-neighbor downscale resampling | BG24 | BG24 | Native | Native | 1920x1080 | 10 | 6.23 ms | 3 | 332.85 | 62.30 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | resize_nearest | nearest-neighbor downscale resampling | RGBA | RGBA | Native | Native | 1920x1080 | 10 | 6.11 ms | 2 | 339.24 | 61.13 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | resize_nearest | nearest-neighbor downscale resampling | BGRA | BGRA | Native | Native | 1920x1080 | 10 | 6.03 ms | 2 | 344.14 | 60.25 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | rotate | 180-degree frame rotation copy | R8 | R8 | Native | n/a | 1920x1080 | 10 | 140.82 us | 0 | 14724.87 | 1.41 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | rotate | 180-degree frame rotation copy | GREY | GREY | Native | n/a | 1920x1080 | 10 | 139.56 us | 0 | 14857.81 | 1.40 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | rotate | 180-degree frame rotation copy | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 5.34 ms | 2 | 388.13 | 53.43 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | rotate | 180-degree frame rotation copy | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 5.33 ms | 2 | 389.04 | 53.30 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | rotate | 180-degree frame rotation copy | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 5.29 ms | 2 | 391.73 | 52.93 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | rotate | 180-degree frame rotation copy | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 4.91 ms | 2 | 422.60 | 49.07 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | rotate | 180-degree frame rotation copy | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 5.31 ms | 2 | 390.38 | 53.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | rotate | 180-degree frame rotation copy | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 5.33 ms | 2 | 389.04 | 53.30 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | flip | horizontal frame flip copy | R8 | R8 | Native | n/a | 1920x1080 | 10 | 189.65 us | 0 | 10933.59 | 1.90 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | flip | horizontal frame flip copy | GREY | GREY | Native | n/a | 1920x1080 | 10 | 147.63 us | 0 | 14046.31 | 1.48 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | flip | horizontal frame flip copy | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 4.99 ms | 2 | 415.38 | 49.92 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | flip | horizontal frame flip copy | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 4.85 ms | 2 | 427.84 | 48.47 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | flip | horizontal frame flip copy | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 4.90 ms | 2 | 423.49 | 48.96 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | flip | horizontal frame flip copy | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 4.84 ms | 2 | 428.58 | 48.38 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | flip | horizontal frame flip copy | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.90 ms | 2 | 422.76 | 49.05 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | flip | horizontal frame flip copy | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.91 ms | 2 | 422.68 | 49.06 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | crop | identity rectangular crop copy | R8 | R8 | Native | n/a | 1920x1080 | 10 | 77.99 us | 0 | 26587.34 | 779.92 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | crop | identity rectangular crop copy | GREY | GREY | Native | n/a | 1920x1080 | 10 | 52.62 us | 0 | 39410.81 | 526.16 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | crop | identity rectangular crop copy | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 176.26 us | 0 | 11764.11 | 1.76 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | crop | identity rectangular crop copy | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 230.49 us | 0 | 8996.45 | 2.30 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | crop | identity rectangular crop copy | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 182.17 us | 0 | 11382.90 | 1.82 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | crop | identity rectangular crop copy | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 189.66 us | 0 | 10933.48 | 1.90 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | crop | identity rectangular crop copy | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 255.82 us | 0 | 8105.60 | 2.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | crop | identity rectangular crop copy | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 255.95 us | 0 | 8101.71 | 2.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | remap | identity point-map nearest remap, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 10 | 1.45 ms | 0 | 1432.55 | 14.47 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | remap | identity point-map nearest remap, clamp border | GREY | GREY | Native | n/a | 1920x1080 | 10 | 1.39 ms | 0 | 1492.37 | 13.89 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | remap | identity point-map nearest remap, clamp border | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.68 ms | 0 | 1237.23 | 16.76 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | remap | identity point-map nearest remap, clamp border | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.57 ms | 0 | 1316.66 | 15.75 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | remap | identity point-map nearest remap, clamp border | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.75 ms | 0 | 1181.55 | 17.55 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | remap | identity point-map nearest remap, clamp border | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.56 ms | 0 | 1325.12 | 15.65 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | remap | identity point-map nearest remap, clamp border | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 1.81 ms | 0 | 1143.86 | 18.13 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | remap | identity point-map nearest remap, clamp border | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 1.70 ms | 0 | 1218.36 | 17.02 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 10 | 87.64 us | 0 | 23659.35 | 876.44 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | GREY | GREY | Native | n/a | 1920x1080 | 10 | 63.98 us | 0 | 32411.14 | 639.79 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 139.10 us | 0 | 14907.26 | 1.39 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 127.96 us | 0 | 16205.57 | 1.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 163.47 us | 0 | 12684.82 | 1.63 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 147.44 us | 0 | 14064.31 | 1.47 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 287.81 us | 0 | 7204.78 | 2.88 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | warp_affine_identity_copy | identity affine nearest warp copy fast path, clamp border | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 278.00 us | 0 | 7458.97 | 2.78 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | warp_affine_translation_nearest | translated affine nearest warp, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 10 | 499.14 us | 0 | 4154.38 | 4.99 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | warp_affine_translation_nearest | translated affine nearest warp, clamp border | GREY | GREY | Native | n/a | 1920x1080 | 10 | 514.93 us | 0 | 4026.99 | 5.15 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | warp_affine_translation_nearest | translated affine nearest warp, clamp border | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 590.12 us | 0 | 3513.85 | 5.90 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | warp_affine_translation_nearest | translated affine nearest warp, clamp border | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 641.86 us | 0 | 3230.59 | 6.42 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | warp_affine_translation_nearest | translated affine nearest warp, clamp border | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 660.51 us | 0 | 3139.38 | 6.61 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | warp_affine_translation_nearest | translated affine nearest warp, clamp border | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 604.34 us | 0 | 3431.21 | 6.04 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | warp_affine_translation_nearest | translated affine nearest warp, clamp border | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 683.42 us | 0 | 3034.17 | 6.83 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | warp_affine_translation_nearest | translated affine nearest warp, clamp border | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 655.98 us | 0 | 3161.09 | 6.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
