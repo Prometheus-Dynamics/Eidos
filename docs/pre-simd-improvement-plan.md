@@ -235,6 +235,11 @@ Progress:
   Focused verification in `/tmp/eidos_gaussian_scratch_fix` shows the common
   1920x1080 radius-1 clamp path uses about `30.05 KiB` for native/NV12 and
   about `18.80 KiB` for derived-luma formats.
+- Done: radius-1 clamp Gaussian no longer retains the unused vertical-sum
+  scratch row. Focused verification in
+  `/tmp/eidos_gaussian_clear_unused_vertical` shows native/NV12 scratch down
+  to about `22.55 KiB` and derived-luma scratch down to about `11.30 KiB`,
+  with the same row-ring algorithm and no per-frame allocation.
 - Measured and rejected: a direct fused native 3x3 Gaussian path removed the
   row-ring scratch but regressed native 1080p timings from roughly `1.15-1.20
   ms` to roughly `4.84-4.95 ms`. Keep the row-ring path.

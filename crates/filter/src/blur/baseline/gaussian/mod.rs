@@ -23,7 +23,7 @@ pub(crate) fn gaussian_blur_rows(
         kernel.clear();
         kernel.extend_from_slice(&[1, 2, 1]);
         if matches!(src.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12) {
-            vertical_sums.resize(src.width(), 0);
+            vertical_sums.clear();
             horizontal_sums.resize(src.width().saturating_mul(3), 0);
             return gaussian_blur_rows_3x3_separable_clamp_u32(
                 src,
@@ -32,7 +32,7 @@ pub(crate) fn gaussian_blur_rows(
                 horizontal_tags,
             );
         }
-        vertical_sums.resize(src.width(), 0);
+        vertical_sums.clear();
         horizontal_sums_u16.resize(src.width().saturating_mul(3), 0);
         return gaussian_blur_rows_3x3_separable_clamp_u16(
             src,

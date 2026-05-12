@@ -766,7 +766,7 @@ fn gaussian_blur_uses_weighted_local_window() {
     })
     .expect("gaussian blur");
 
-    assert_eq!(blur.scratch_capacity_pixels(), 3);
+    assert_eq!(blur.scratch_capacity_pixels(), 0);
     let plane = dst.as_frame().planes().pop().expect("dst plane");
     assert_eq!(&plane.data()[0..3], &[16, 21, 16]);
     assert_eq!(&plane.data()[3..4], &[0xA5]);
