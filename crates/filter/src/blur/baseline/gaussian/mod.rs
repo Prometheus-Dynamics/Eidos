@@ -238,6 +238,18 @@ pub(crate) fn horizontal_3tap_packed_row_u32(
     if width == 0 {
         return;
     }
+    match channels {
+        eidos_frame::PackedChannels::Rgb => {
+            return horizontal_3tap_packed_const_row_u32::<0, 1, 2, 3>(data, width, out);
+        }
+        eidos_frame::PackedChannels::Bgr => {
+            return horizontal_3tap_packed_const_row_u32::<2, 1, 0, 3>(data, width, out);
+        }
+        eidos_frame::PackedChannels::Bgra => {
+            return horizontal_3tap_packed_const_row_u32::<2, 1, 0, 4>(data, width, out);
+        }
+        eidos_frame::PackedChannels::Rgba => {}
+    }
     let bpp = channels.bytes_per_pixel();
     let offsets = packed_rgb_offsets(channels);
     let mut prev = packed_luma_fast(&data[..bpp], offsets);
@@ -250,6 +262,37 @@ pub(crate) fn horizontal_3tap_packed_row_u32(
     for x in 1..width.saturating_sub(1) {
         let next_start = (x + 1) * bpp;
         let next = packed_luma_fast(&data[next_start..next_start + bpp], offsets);
+        out[x] = u32::from(prev) + 2 * u32::from(center) + u32::from(next);
+        prev = center;
+        center = next;
+    }
+    if width > 1 {
+        out[width - 1] = u32::from(prev) + 3 * u32::from(center);
+    }
+}
+
+pub(crate) fn horizontal_3tap_packed_const_row_u32<
+    const R: usize,
+    const G: usize,
+    const B: usize,
+    const BPP: usize,
+>(
+    data: &[u8],
+    width: usize,
+    out: &mut [u32],
+) {
+    if width == 0 {
+        return;
+    }
+    let mut prev = packed_luma_at::<R, G, B, BPP>(data, 0);
+    let mut center = if width > 1 {
+        packed_luma_at::<R, G, B, BPP>(data, 1)
+    } else {
+        prev
+    };
+    out[0] = 3 * u32::from(prev) + u32::from(center);
+    for x in 1..width.saturating_sub(1) {
+        let next = packed_luma_at::<R, G, B, BPP>(data, x + 1);
         out[x] = u32::from(prev) + 2 * u32::from(center) + u32::from(next);
         prev = center;
         center = next;
@@ -384,6 +427,18 @@ pub(crate) fn horizontal_3tap_packed_row(
     if width == 0 {
         return;
     }
+    match channels {
+        eidos_frame::PackedChannels::Rgb => {
+            return horizontal_3tap_packed_const_row::<0, 1, 2, 3>(data, width, out);
+        }
+        eidos_frame::PackedChannels::Bgr => {
+            return horizontal_3tap_packed_const_row::<2, 1, 0, 3>(data, width, out);
+        }
+        eidos_frame::PackedChannels::Bgra => {
+            return horizontal_3tap_packed_const_row::<2, 1, 0, 4>(data, width, out);
+        }
+        eidos_frame::PackedChannels::Rgba => {}
+    }
     let bpp = channels.bytes_per_pixel();
     let offsets = packed_rgb_offsets(channels);
     let mut prev = packed_luma_fast(&data[..bpp], offsets);
@@ -403,6 +458,49 @@ pub(crate) fn horizontal_3tap_packed_row(
     if width > 1 {
         out[width - 1] = u16::from(prev) + 3 * u16::from(center);
     }
+}
+
+pub(crate) fn horizontal_3tap_packed_const_row<
+    const R: usize,
+    const G: usize,
+    const B: usize,
+    const BPP: usize,
+>(
+    data: &[u8],
+    width: usize,
+    out: &mut [u16],
+) {
+    if width == 0 {
+        return;
+    }
+    let mut prev = packed_luma_at::<R, G, B, BPP>(data, 0);
+    let mut center = if width > 1 {
+        packed_luma_at::<R, G, B, BPP>(data, 1)
+    } else {
+        prev
+    };
+    out[0] = 3 * u16::from(prev) + u16::from(center);
+    for x in 1..width.saturating_sub(1) {
+        let next = packed_luma_at::<R, G, B, BPP>(data, x + 1);
+        out[x] = u16::from(prev) + 2 * u16::from(center) + u16::from(next);
+        prev = center;
+        center = next;
+    }
+    if width > 1 {
+        out[width - 1] = u16::from(prev) + 3 * u16::from(center);
+    }
+}
+
+#[inline(always)]
+pub(crate) fn packed_luma_at<const R: usize, const G: usize, const B: usize, const BPP: usize>(
+    data: &[u8],
+    x: usize,
+) -> u8 {
+    let offset = x * BPP;
+    let r = data[offset + R] as usize;
+    let g = data[offset + G] as usize;
+    let b = data[offset + B] as usize;
+    ((LUMA_R[r] + LUMA_G[g] + LUMA_B[b]) >> 8) as u8
 }
 
 pub(crate) fn gaussian_horizontal_sum_row(
