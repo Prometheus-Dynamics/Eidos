@@ -1,4 +1,5 @@
 use super::*;
+use crate::blur::bilateral_backend::{Bilateral3x3Backend, ScalarBilateral3x3};
 pub(super) fn blur_rows(
     config: BlurConfig,
     src: LumaRows<'_>,
@@ -575,11 +576,11 @@ fn bilateral_rows_3x3_clamp_cached_luma(
         if config.spatial_support == BilateralSpatialSupport::Disc {
             for x in 1..width.saturating_sub(1) {
                 dst_data[x] =
-                    bilateral_3x3_fixed_disc_interior(a, b, c, x, side_weights, center_weight);
+                    ScalarBilateral3x3::disc_interior(a, b, c, x, side_weights, center_weight);
             }
         } else {
             for x in 1..width.saturating_sub(1) {
-                dst_data[x] = bilateral_3x3_fixed_interior(
+                dst_data[x] = ScalarBilateral3x3::square_interior(
                     a,
                     b,
                     c,
@@ -647,11 +648,11 @@ fn bilateral_rows_3x3_clamp_native(
         if config.spatial_support == BilateralSpatialSupport::Disc {
             for x in 1..width.saturating_sub(1) {
                 dst_data[x] =
-                    bilateral_3x3_fixed_disc_interior(a, b, c, x, side_weights, center_weight);
+                    ScalarBilateral3x3::disc_interior(a, b, c, x, side_weights, center_weight);
             }
         } else {
             for x in 1..width.saturating_sub(1) {
-                dst_data[x] = bilateral_3x3_fixed_interior(
+                dst_data[x] = ScalarBilateral3x3::square_interior(
                     a,
                     b,
                     c,
@@ -759,85 +760,6 @@ fn bilateral_3x3_fixed_clamp_edge(
         b[x1],
         weights,
     )
-}
-
-#[inline(always)]
-fn bilateral_3x3_fixed_disc_interior(
-    a: &[u8],
-    b: &[u8],
-    c: &[u8],
-    x: usize,
-    side_weights: &[u32],
-    center_weight: u32,
-) -> u8 {
-    let center = b[x];
-    let mut weighted = u32::from(center) * center_weight;
-    let mut weight_sum = center_weight;
-    let sample = a[x];
-    let weight = side_weights[sample.abs_diff(center) as usize];
-    weighted += u32::from(sample) * weight;
-    weight_sum += weight;
-    let sample = b[x - 1];
-    let weight = side_weights[sample.abs_diff(center) as usize];
-    weighted += u32::from(sample) * weight;
-    weight_sum += weight;
-    let sample = b[x + 1];
-    let weight = side_weights[sample.abs_diff(center) as usize];
-    weighted += u32::from(sample) * weight;
-    weight_sum += weight;
-    let sample = c[x];
-    let weight = side_weights[sample.abs_diff(center) as usize];
-    weighted += u32::from(sample) * weight;
-    weight_sum += weight;
-    ((weighted + weight_sum / 2) / weight_sum) as u8
-}
-
-#[inline(always)]
-fn bilateral_3x3_fixed_interior(
-    a: &[u8],
-    b: &[u8],
-    c: &[u8],
-    x: usize,
-    corner_weights: &[u32],
-    side_weights: &[u32],
-    center_weight: u32,
-) -> u8 {
-    let center = b[x];
-    let mut weighted = u32::from(center) * center_weight;
-    let mut weight_sum = center_weight;
-    let sample = a[x - 1];
-    let weight = corner_weights[sample.abs_diff(center) as usize];
-    weighted += u32::from(sample) * weight;
-    weight_sum += weight;
-    let sample = a[x];
-    let weight = side_weights[sample.abs_diff(center) as usize];
-    weighted += u32::from(sample) * weight;
-    weight_sum += weight;
-    let sample = a[x + 1];
-    let weight = corner_weights[sample.abs_diff(center) as usize];
-    weighted += u32::from(sample) * weight;
-    weight_sum += weight;
-    let sample = b[x - 1];
-    let weight = side_weights[sample.abs_diff(center) as usize];
-    weighted += u32::from(sample) * weight;
-    weight_sum += weight;
-    let sample = b[x + 1];
-    let weight = side_weights[sample.abs_diff(center) as usize];
-    weighted += u32::from(sample) * weight;
-    weight_sum += weight;
-    let sample = c[x - 1];
-    let weight = corner_weights[sample.abs_diff(center) as usize];
-    weighted += u32::from(sample) * weight;
-    weight_sum += weight;
-    let sample = c[x];
-    let weight = side_weights[sample.abs_diff(center) as usize];
-    weighted += u32::from(sample) * weight;
-    weight_sum += weight;
-    let sample = c[x + 1];
-    let weight = corner_weights[sample.abs_diff(center) as usize];
-    weighted += u32::from(sample) * weight;
-    weight_sum += weight;
-    ((weighted + weight_sum / 2) / weight_sum) as u8
 }
 
 #[inline(always)]

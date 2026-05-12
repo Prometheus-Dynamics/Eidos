@@ -15,6 +15,7 @@ use eidos_frame::{
 use eidos_sampling::{border_coord, sample_luma};
 
 mod bilateral;
+mod bilateral_backend;
 mod box_blur;
 mod gaussian;
 mod kernels;

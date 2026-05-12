@@ -35,6 +35,31 @@ the gaps below use optimized OpenCV.
   random/gradient use the wider Suzuki label plane plus hierarchy side tables.
   Lowering reported scratch without lowering peak active working memory would
   hide the CM5 risk.
+- Rejected: moving mask downscale factor-2 into a backend trait boundary. The
+  algorithm stayed identical, but the architecture split alone regressed the
+  focused 1920x1080 run by `1.14x` on average and up to `1.31x` on the worst
+  fixture/format row. Downscale's exact 2x2 hot path is too small for this
+  boundary; keep it flat or split by module without a backend trait until a
+  lower-overhead shape is proven.
+
+## Architecture Split Experiment
+
+Focused run:
+`metrics/arch-split-baseline-downscale-bilateral-2026-05-12` vs
+`metrics/arch-split-backend-downscale-bilateral-2026-05-12`, both at
+1920x1080 across gradient, random, sparse, dense, equal_rows, flat, and
+camera_frame fixtures.
+
+| Operation | Split Shape | Result | Decision |
+| --- | --- | ---: | --- |
+| Mask downscale factor 2 | static backend trait around exact 2x2 row kernel | avg `1.14x` slower, worst `1.31x` slower | rejected/reverted |
+| Bilateral radius 1 | static backend trait for 3x3 interior sample accumulator | avg `1.002x`, worst `1.05x`, best `0.96x` | accepted |
+
+Rule from this pass: backend boundaries must be coarse enough to avoid taxing a
+tiny scalar hot loop. Bilateral has enough arithmetic per backend call for the
+split to inline cleanly; downscale does not. For small kernels, prefer a plain
+module split or const-generic helper first, and only introduce an execution
+backend after a focused before/after proves the overhead is neutral.
 
 ## Contour Memory Plan
 
