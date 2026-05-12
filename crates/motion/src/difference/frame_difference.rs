@@ -1,5 +1,5 @@
 use super::*;
-use crate::difference::kernels::{difference_roi_rows, difference_rows};
+use crate::difference::baseline::{difference_roi_rows, difference_rows};
 use std::mem::size_of;
 impl FrameDifference {
     pub fn new(config: FrameDifferenceConfig) -> Self {

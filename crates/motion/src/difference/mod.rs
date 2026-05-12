@@ -15,8 +15,8 @@ use eidos_frame::{
 };
 
 mod absolute;
+mod baseline;
 mod frame_difference;
 mod heatmap;
-mod kernels;
 mod threshold;
 mod trail;

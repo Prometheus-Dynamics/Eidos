@@ -1,5 +1,5 @@
 use super::*;
-use crate::blur::kernels::gaussian_blur_rows;
+use crate::blur::baseline::gaussian_blur_rows;
 impl GaussianBlur {
     pub fn new(config: BlurConfig) -> Self {
         Self {

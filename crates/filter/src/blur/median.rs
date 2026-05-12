@@ -1,5 +1,5 @@
 use super::*;
-use crate::blur::kernels::median_blur_rows;
+use crate::blur::baseline::median_blur_rows;
 impl MedianBlur {
     pub fn new(config: BlurConfig) -> Self {
         Self {

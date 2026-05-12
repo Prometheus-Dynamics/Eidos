@@ -1,5 +1,5 @@
 use super::*;
-use crate::threshold::kernels::{otsu_level, threshold_luma_rows, triangle_level};
+use crate::threshold::baseline::{otsu_level, threshold_luma_rows, triangle_level};
 use crate::threshold::output::allocate_mask_from_spec;
 pub struct OtsuThreshold {
     histogram: [u32; 256],

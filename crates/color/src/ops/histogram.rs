@@ -1,5 +1,5 @@
 use super::*;
-use crate::ops::kernels::{collect_roi_pixels, validate_roi};
+use crate::ops::baseline::{collect_roi_pixels, validate_roi};
 impl ColorHistogram {
     pub fn new() -> Self {
         Self

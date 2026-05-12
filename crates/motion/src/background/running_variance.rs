@@ -1,4 +1,4 @@
-use super::kernels::*;
+use super::baseline::*;
 use super::*;
 
 impl RunningVarianceBackground {

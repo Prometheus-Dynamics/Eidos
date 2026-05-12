@@ -1,5 +1,5 @@
 use super::*;
-use crate::threshold::kernels::{threshold_luma_roi_rows, threshold_luma_rows};
+use crate::threshold::baseline::{threshold_luma_roi_rows, threshold_luma_rows};
 use crate::threshold::output::{allocate_mask_from_spec, mask_storage_bytes};
 impl ThresholdLuma {
     pub fn new(config: ThresholdConfig) -> Self {

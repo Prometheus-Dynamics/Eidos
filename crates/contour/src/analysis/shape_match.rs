@@ -1,5 +1,5 @@
+use super::baseline::*;
 use super::geometry::*;
-use super::kernels::*;
 use super::*;
 
 pub fn match_contour_shapes(

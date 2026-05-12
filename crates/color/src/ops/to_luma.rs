@@ -1,5 +1,5 @@
 use super::*;
-use crate::ops::kernels::{luma_roi, luma_rows_with_coefficients, validate_roi};
+use crate::ops::baseline::{luma_roi, luma_rows_with_coefficients, validate_roi};
 impl ColorToLuma {
     pub fn new() -> Self {
         Self {

@@ -1,5 +1,5 @@
 use super::*;
-use crate::edges::kernels::non_max_suppression_rows;
+use crate::edges::baseline::non_max_suppression_rows;
 impl NonMaxSuppression {
     pub fn new(config: NonMaxSuppressionConfig) -> Self {
         Self { config }

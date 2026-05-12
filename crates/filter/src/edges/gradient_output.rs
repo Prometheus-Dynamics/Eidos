@@ -1,5 +1,5 @@
 use super::*;
-use crate::edges::kernels::{gradient_output_rows, gradient_output_rows_clamp_direct};
+use crate::edges::baseline::{gradient_output_rows, gradient_output_rows_clamp_direct};
 impl GradientOutput {
     pub fn new(config: EdgeConfig) -> Self {
         Self {

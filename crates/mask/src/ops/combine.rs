@@ -1,5 +1,5 @@
 use super::*;
-use crate::ops::kernels::combine_rows;
+use crate::ops::baseline::combine_rows;
 impl MaskCombine {
     pub fn new(op: MaskCombineOp) -> Self {
         Self { op }

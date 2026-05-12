@@ -12,10 +12,10 @@ use eidos_frame::{
 };
 use eidos_sampling::sample_luma;
 
+mod baseline;
 mod dog;
 mod edge_luma;
 mod gradient_output;
-mod kernels;
 mod log;
 mod non_max;
 mod sobel;

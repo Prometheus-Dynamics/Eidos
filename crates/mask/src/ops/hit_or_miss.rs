@@ -1,5 +1,5 @@
 use super::*;
-use crate::ops::kernels::hit_or_miss_rows;
+use crate::ops::baseline::hit_or_miss_rows;
 impl HitOrMissKernel {
     pub fn new(
         width: usize,

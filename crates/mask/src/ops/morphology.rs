@@ -1,5 +1,5 @@
 use super::*;
-use crate::ops::kernels::{
+use crate::ops::baseline::{
     allocate_temp_like, morphology_gradient_rect3x3, morphology_kernel_single, morphology_single,
 };
 impl Morphology {

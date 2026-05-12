@@ -12,11 +12,11 @@ use eidos_frame::{
     validate_no_alias_if_required, validate_same_dimensions, validate_writable,
 };
 
+mod baseline;
 mod basic;
 mod combine;
 mod grayscale_arithmetic;
 mod hit_or_miss;
-mod kernels;
 mod morphology;
 mod reconstruction;
 

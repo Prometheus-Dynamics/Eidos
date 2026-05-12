@@ -1,5 +1,5 @@
 use super::*;
-use crate::blur::kernels::{bilateral_rows, validate_positive_sigma};
+use crate::blur::baseline::{bilateral_rows, validate_positive_sigma};
 impl BilateralFilter {
     pub fn new(config: BilateralConfig) -> Self {
         Self {

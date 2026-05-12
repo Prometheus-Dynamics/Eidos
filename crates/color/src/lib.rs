@@ -3,11 +3,11 @@ pub use eidos_core::Rgb8;
 
 pub type EidosResult<T> = Result<T, EidosError>;
 
-mod kernels;
 mod ops;
+mod rows;
 mod types;
 
-pub use kernels::{
+pub use rows::{
     hsv_to_rgb, lab_to_rgb8, rgb_to_hsl, rgb_to_hsv, rgb_to_ycbcr, rgb8_to_lab, rgb8_to_luma,
     ycbcr_to_rgb,
 };

@@ -1,5 +1,5 @@
 use super::*;
-use crate::ops::kernels::{convert_packed_color, convert_packed_color_roi};
+use crate::ops::baseline::{convert_packed_color, convert_packed_color_roi};
 impl RgbToHsvFrame {
     pub fn new() -> Self {
         Self

@@ -1,5 +1,5 @@
 use super::*;
-use crate::ops::kernels::grayscale_arithmetic_rows;
+use crate::ops::baseline::grayscale_arithmetic_rows;
 impl GrayscaleArithmetic {
     pub fn new(config: GrayscaleArithmeticConfig) -> Self {
         Self { config }

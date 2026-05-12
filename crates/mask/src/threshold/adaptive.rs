@@ -1,5 +1,5 @@
 use super::*;
-use crate::threshold::kernels::{
+use crate::threshold::baseline::{
     LocalThresholdMode, adaptive_gaussian_threshold_rows, adaptive_mean_threshold_rows,
     local_stats_threshold,
 };

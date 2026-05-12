@@ -1,5 +1,5 @@
 use super::*;
-use crate::edges::kernels::{gaussian_to_buffer, gaussian_to_buffer_luma_clamp};
+use crate::edges::baseline::{gaussian_to_buffer, gaussian_to_buffer_luma_clamp};
 impl DifferenceOfGaussians {
     pub fn new(config: DifferenceOfGaussiansConfig) -> Self {
         Self {

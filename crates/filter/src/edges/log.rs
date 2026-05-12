@@ -1,5 +1,5 @@
 use super::*;
-use crate::edges::kernels::{gaussian_to_buffer, laplacian_buffer_pixel, log_radius1_clamp_rows};
+use crate::edges::baseline::{gaussian_to_buffer, laplacian_buffer_pixel, log_radius1_clamp_rows};
 impl LaplacianOfGaussian {
     pub fn new(config: LaplacianOfGaussianConfig) -> Self {
         Self {

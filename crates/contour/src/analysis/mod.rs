@@ -8,10 +8,10 @@ use crate::{
     QuadRejectionReason, RectI, RotatedRect, ShapeMatchMetric, ShapeMatchResult, SimplifyConfig,
     SimplifyMode, SizeF, SpatialMoments, SubpixelRefinementPolicy,
 };
+mod baseline;
 mod filter;
 mod geometry;
 mod hierarchy;
-mod kernels;
 mod measure;
 mod policies;
 mod rank;

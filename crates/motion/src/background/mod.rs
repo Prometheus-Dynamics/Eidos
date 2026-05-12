@@ -12,7 +12,7 @@ use eidos_frame::{
 
 use crate::validation::validate_motion_dst;
 
-mod kernels;
+mod baseline;
 mod policies;
 mod running_average;
 mod running_variance;

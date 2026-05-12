@@ -1,5 +1,5 @@
 use super::*;
-use crate::ops::kernels::{mask_packed_roi, validate_roi};
+use crate::ops::baseline::{mask_packed_roi, validate_roi};
 impl ColorMask {
     pub fn new(config: ColorMaskConfig) -> Self {
         Self { config }

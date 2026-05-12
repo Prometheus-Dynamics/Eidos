@@ -122,9 +122,9 @@ Plain module splits are the default first move.
 | [x] | `test-fixtures` | fixture builders and patterns | keep by concern; add new fixture types here, not in bench runners |
 | [x] | `macros` | proc macro crate | no op/backend split |
 | [x] | `io` | split into types, reports, bundles, PNM debug IO, and tests | keep codec/container/source/sink concerns separated |
-| [x] | `color` | scalar kernels split into packed conversion, alpha, luma, Bayer bilinear, and mask/stat families | keep future backend work under each operation family |
-| [x] | `mask` | threshold, filter, and ops kernels split by operation/algorithm family | add backend modules only where benchmarked neutral |
-| [x] | `filter` | blur, edge, adjustment, and convolution kernels split by algorithm family | keep backend additions under the named algorithm files |
+| [x] | `color` | row helpers and baseline implementations split into packed conversion, alpha, luma, Bayer bilinear, and mask/stat families | keep future backend work under each operation family |
+| [x] | `mask` | threshold, filter, and ops baseline implementations split by operation/algorithm family | add backend modules only where benchmarked neutral |
+| [x] | `filter` | blur, edge, adjustment, and convolution baseline implementations split by algorithm family | keep backend additions under the named algorithm files |
 | [x] | `contour` | find-contours split into API, boundary runs, Suzuki-Abe, and scanline components | keep algorithm identity explicit in filenames |
 | [x] | `geometry` | resize and warp split into API, kernel/fast-path, ROI/remap sampling pieces | keep interpolation and transform-mode files separate |
 | [x] | `motion` | background, difference, and scene paths split by algorithm/path | keep flow planning separate from pixel kernels |
@@ -439,7 +439,7 @@ per-crate runner changes smaller and easier to review.
 2. [x] Split `benches::support` enough to make repeated comparisons safer.
 3. [x] Split `mask::threshold` and `mask::filters` by operation family.
 4. [x] Split `filter::blur` and `filter::edges`.
-5. [x] Split `color::ops::kernels` by operation family.
+5. [x] Split `color::ops::baseline` by operation family.
 6. [x] Split `contour::find_contours` by named algorithm/mode.
 7. [x] Split `geometry::warp` and `motion` packed-luma paths.
 8. [x] Split draw/aruco/detectors only where acceleration work needs clearer seams.
@@ -458,8 +458,8 @@ No step should mix architecture movement with algorithm or optimization changes.
 ## Progress Log
 
 - [x] Moved legacy single-file module locations into directory modules for
-  `benches::support`, `color::ops::kernels`, `mask::{threshold,filters,ops}::kernels`,
-  `filter::{blur,edges,adjustments}::kernels`, `contour::find_contours`,
+  `benches::support`, `color::ops::baseline`, `mask::{threshold,filters,ops}::baseline`,
+  `filter::{blur,edges,adjustments}::baseline`, `contour::find_contours`,
   `geometry::{resize,warp}`, `motion::{flow,scene}`, `draw::{primitives,overlays,raster}`,
   `aruco::detect`, and `detectors::pipeline`.
 - [x] Moved large implementation bodies out of new `mod.rs` shells into named
@@ -509,4 +509,7 @@ No step should mix architecture movement with algorithm or optimization changes.
   `planning.rs`.
 - [x] Renamed contour tests to `find_contours.rs` and removed stale baseline
   filename references from the architecture examples.
+- [x] Removed residual catch-all `kernels` module directories from color, mask,
+  filter, motion, and contour by moving current scalar implementations under
+  `baseline` modules and color shared row helpers under `rows`.
 - [x] Verified the workspace after the shell split with `cargo check --workspace`.

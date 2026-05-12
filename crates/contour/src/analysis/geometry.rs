@@ -1,4 +1,4 @@
-use super::kernels::*;
+use super::baseline::*;
 use super::*;
 
 pub fn analyze_contour(contour: &Contour) -> ContourAnalysis {

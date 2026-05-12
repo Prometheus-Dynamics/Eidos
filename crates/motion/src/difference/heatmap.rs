@@ -1,5 +1,5 @@
 use super::*;
-use crate::difference::kernels::validate_heatmap_r8;
+use crate::difference::baseline::validate_heatmap_r8;
 impl HeatMapFade {
     pub fn new(config: HeatMapFadeConfig) -> Self {
         Self { config }

@@ -1,5 +1,5 @@
 use super::*;
-use crate::ops::kernels::alpha_rows;
+use crate::ops::baseline::alpha_rows;
 impl AlphaPremultiply {
     pub fn new() -> Self {
         Self

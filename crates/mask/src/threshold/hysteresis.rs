@@ -1,5 +1,5 @@
 use super::*;
-use crate::threshold::kernels::hysteresis_threshold_rows;
+use crate::threshold::baseline::hysteresis_threshold_rows;
 use crate::threshold::output::apply_threshold_output;
 impl HysteresisThreshold {
     pub fn new(config: HysteresisThresholdConfig) -> Self {

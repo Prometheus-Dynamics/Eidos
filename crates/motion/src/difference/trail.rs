@@ -1,5 +1,5 @@
 use super::*;
-use crate::difference::kernels::validate_heatmap_r8;
+use crate::difference::baseline::validate_heatmap_r8;
 impl MotionTrail {
     pub fn new(config: MotionTrailConfig) -> Self {
         Self { config }

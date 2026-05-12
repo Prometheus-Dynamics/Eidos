@@ -1,5 +1,5 @@
 use super::*;
-use crate::edges::kernels::{
+use crate::edges::baseline::{
     laplacian_packed_luma_ring_clamp_rows, laplacian_rows, prewitt_packed_luma_ring_clamp_rows,
     prewitt_rows, roberts_rows, scharr_packed_luma_ring_clamp_rows, scharr_rows,
     sobel_packed_luma_ring_clamp_rows, sobel_rows,

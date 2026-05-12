@@ -1,5 +1,5 @@
 use super::*;
-use crate::difference::kernels::threshold_hysteresis_rows;
+use crate::difference::baseline::threshold_hysteresis_rows;
 impl ThresholdDifference {
     pub fn new(config: ThresholdDifferenceConfig) -> Self {
         Self {

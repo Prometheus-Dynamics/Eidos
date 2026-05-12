@@ -1,5 +1,5 @@
 use super::*;
-use crate::adjustments::kernels::stretch_luma;
+use crate::adjustments::baseline::stretch_luma;
 
 impl ContrastStretch {
     pub fn new(config: ContrastStretchConfig) -> Self {

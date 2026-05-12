@@ -1,6 +1,6 @@
 use super::*;
-use crate::difference::kernels::validate_heatmap_r8;
-use crate::difference::kernels::write_abs_diff_rows;
+use crate::difference::baseline::validate_heatmap_r8;
+use crate::difference::baseline::write_abs_diff_rows;
 impl AbsoluteDifference {
     pub fn new(luma_policy: eidos_frame::LumaPolicy) -> Self {
         Self { luma_policy }

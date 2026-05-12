@@ -1,5 +1,5 @@
 use super::*;
-use crate::adjustments::kernels::{min_max_luma, stretch_luma};
+use crate::adjustments::baseline::{min_max_luma, stretch_luma};
 
 impl MinMaxNormalize {
     pub fn new() -> Self {

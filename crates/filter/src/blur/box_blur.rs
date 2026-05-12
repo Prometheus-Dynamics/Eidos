@@ -1,5 +1,5 @@
 use super::*;
-use crate::blur::kernels::blur_rows;
+use crate::blur::baseline::blur_rows;
 use std::mem::size_of;
 impl BoxBlur {
     pub fn new(config: BlurConfig) -> Self {

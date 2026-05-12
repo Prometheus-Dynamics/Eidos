@@ -1,5 +1,5 @@
 use super::*;
-use crate::ops::kernels::{copy_single_plane_to_luma, demosaic_bayer_to_packed};
+use crate::ops::baseline::{copy_single_plane_to_luma, demosaic_bayer_to_packed};
 impl BayerToLuma {
     pub fn new() -> Self {
         Self

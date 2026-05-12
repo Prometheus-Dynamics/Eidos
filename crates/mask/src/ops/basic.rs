@@ -1,5 +1,5 @@
 use super::*;
-use crate::ops::kernels::{copy_mask_rows, fill_mask_rows, sparse_apply_mask_rows};
+use crate::ops::baseline::{copy_mask_rows, fill_mask_rows, sparse_apply_mask_rows};
 #[derive(Default)]
 pub struct InvertMask;
 

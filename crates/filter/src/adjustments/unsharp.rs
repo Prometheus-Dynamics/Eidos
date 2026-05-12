@@ -1,5 +1,5 @@
 use super::*;
-use crate::adjustments::kernels::{blend_gaussian_3x3_clamp_in_place, gaussian_blur_into_scratch};
+use crate::adjustments::baseline::{blend_gaussian_3x3_clamp_in_place, gaussian_blur_into_scratch};
 
 impl UnsharpMask {
     pub fn new(config: UnsharpMaskConfig) -> Self {

@@ -16,10 +16,10 @@ use eidos_frame::{
 use eidos_scratch::{Scratch, ScratchDiagnostics};
 
 mod adaptive;
+mod baseline;
 mod fixed;
 mod global;
 mod hysteresis;
-mod kernels;
 mod output;
 
 pub use global::OtsuThreshold;

@@ -1,5 +1,5 @@
 use super::*;
-use crate::blur::kernels::speckle_rows;
+use crate::blur::baseline::speckle_rows;
 impl SpeckleDenoise {
     pub fn new(config: SpeckleDenoiseConfig) -> Self {
         Self {

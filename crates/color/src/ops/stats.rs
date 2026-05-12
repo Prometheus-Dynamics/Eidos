@@ -1,5 +1,5 @@
 use super::*;
-use crate::ops::kernels::{
+use crate::ops::baseline::{
     collect_masked_pixels, collect_roi_pixels, stats_from_rgba, validate_roi,
 };
 impl ColorStats {

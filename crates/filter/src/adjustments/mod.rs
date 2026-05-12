@@ -7,11 +7,11 @@ use crate::{
 use eidos_core::EidosError;
 use eidos_frame::validate_writable;
 
+mod baseline;
 mod contrast;
 mod equalize;
 mod gamma;
 mod high_boost;
-mod kernels;
 mod lut;
 mod normalize;
 mod unsharp;

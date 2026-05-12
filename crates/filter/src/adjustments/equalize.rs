@@ -1,5 +1,5 @@
 use super::*;
-use crate::adjustments::kernels::build_equalize_table;
+use crate::adjustments::baseline::build_equalize_table;
 
 impl EqualizeHistogram {
     pub fn new() -> Self {

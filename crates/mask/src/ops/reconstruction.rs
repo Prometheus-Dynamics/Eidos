@@ -1,5 +1,5 @@
 use super::*;
-use crate::ops::kernels::reconstruct_mask_rows;
+use crate::ops::baseline::reconstruct_mask_rows;
 impl MorphologicalReconstruction {
     pub fn new(connectivity: crate::Connectivity) -> Self {
         Self { connectivity }

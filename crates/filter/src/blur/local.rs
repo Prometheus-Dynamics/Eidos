@@ -1,5 +1,5 @@
 use super::*;
-use crate::blur::kernels::local_filter_rows;
+use crate::blur::baseline::local_filter_rows;
 impl LocalFilter {
     pub fn new(config: LocalFilterConfig) -> Self {
         Self {
