@@ -45,10 +45,8 @@ pub(crate) fn demosaic_rggb_bilinear_fast<
 
         let interior_end = width - 1;
         let mut x = 1usize;
-        let mut pairs = dst[BPP..interior_end * BPP].chunks_exact_mut(BPP * 2);
         if y & 1 == 0 {
-            while x + 1 < interior_end {
-                let Some(pair) = pairs.next() else { break };
+            for pair in dst[BPP..interior_end * BPP].chunks_exact_mut(BPP * 2) {
                 let red_g = avg_bayer_sum2(center[x - 1] as u16 + center[x + 1] as u16);
                 let red_b = avg_bayer_sum2(top[x] as u16 + bottom[x] as u16);
                 let green = green_site_value::<GREEN_SMOOTHED>(top, center, bottom, x);
@@ -80,8 +78,7 @@ pub(crate) fn demosaic_rggb_bilinear_fast<
                 write_bilinear_fast_components_at::<BGR, BPP>(dst, x * BPP, red, green, blue);
             }
         } else {
-            while x + 1 < interior_end {
-                let Some(pair) = pairs.next() else { break };
+            for pair in dst[BPP..interior_end * BPP].chunks_exact_mut(BPP * 2) {
                 let green = avg_bayer_sum4(
                     center[x - 1] as u16 + center[x + 1] as u16 + top[x] as u16 + bottom[x] as u16,
                 );
@@ -177,10 +174,8 @@ pub(crate) fn demosaic_green_start_bilinear_fast<
         let even_row = y & 1 == 0;
         let interior_end = width - 1;
         let mut x = 1usize;
-        let mut pairs = dst[BPP..interior_end * BPP].chunks_exact_mut(BPP * 2);
         if RED_FIRST_ON_EVEN && even_row {
-            while x + 1 < interior_end {
-                let Some(pair) = pairs.next() else { break };
+            for pair in dst[BPP..interior_end * BPP].chunks_exact_mut(BPP * 2) {
                 let first = red_site_components_from_rows(top, center, bottom, x);
                 let second = green_red_horizontal_components_from_rows::<GREEN_SMOOTHED>(
                     top,
@@ -196,8 +191,7 @@ pub(crate) fn demosaic_green_start_bilinear_fast<
                 write_bilinear_fast_components_at::<BGR, BPP>(dst, x * BPP, r, g, b);
             }
         } else if !RED_FIRST_ON_EVEN && even_row {
-            while x + 1 < interior_end {
-                let Some(pair) = pairs.next() else { break };
+            for pair in dst[BPP..interior_end * BPP].chunks_exact_mut(BPP * 2) {
                 let first = blue_site_components_from_rows(top, center, bottom, x);
                 let second = green_blue_horizontal_components_from_rows::<GREEN_SMOOTHED>(
                     top,
@@ -213,8 +207,7 @@ pub(crate) fn demosaic_green_start_bilinear_fast<
                 write_bilinear_fast_components_at::<BGR, BPP>(dst, x * BPP, r, g, b);
             }
         } else if RED_FIRST_ON_EVEN {
-            while x + 1 < interior_end {
-                let Some(pair) = pairs.next() else { break };
+            for pair in dst[BPP..interior_end * BPP].chunks_exact_mut(BPP * 2) {
                 let first = green_blue_horizontal_components_from_rows::<GREEN_SMOOTHED>(
                     top, center, bottom, x,
                 );
@@ -229,8 +222,7 @@ pub(crate) fn demosaic_green_start_bilinear_fast<
                 write_bilinear_fast_components_at::<BGR, BPP>(dst, x * BPP, r, g, b);
             }
         } else {
-            while x + 1 < interior_end {
-                let Some(pair) = pairs.next() else { break };
+            for pair in dst[BPP..interior_end * BPP].chunks_exact_mut(BPP * 2) {
                 let first = green_red_horizontal_components_from_rows::<GREEN_SMOOTHED>(
                     top, center, bottom, x,
                 );
