@@ -1953,17 +1953,6 @@ pub(super) fn integral_sum(
         - integral[y1 * stride + x0]
 }
 
-pub(super) fn clone_mask(src: &MaskFrame) -> EidosResult<MaskFrame> {
-    let mut dst = allocate_mask_like(eidos_frame::AllocateMaskLike {
-        src: src.as_frame(),
-        timestamp: src.as_frame().meta().timestamp,
-        stride_alignment: None,
-        plane_alignment: None,
-    })?;
-    copy_mask(src, &mut dst)?;
-    Ok(dst)
-}
-
 pub(super) fn copy_mask(src: &MaskFrame, dst: &mut MaskFrame) -> EidosResult<()> {
     validate_same_dimensions(src.as_frame(), dst.as_frame())?;
     let src_rows = src.as_frame().visible_rows(0)?;

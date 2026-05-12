@@ -325,6 +325,9 @@ Progress:
   the same 8-connected propagation result.
 - Done: iterative morphology skeletonization has explicit algorithm naming and
   switches to bounded erosion/accumulation once the foreground has contracted.
+- Done: iterative morphology skeletonization reuses its operation-owned eroded
+  and next work masks across same-shape frames instead of reallocating/cloning
+  work images on every apply.
 - Done: compound morphology now reuses operation-owned temporary masks for
   open, close, gradient, tophat, blackhat, and custom-kernel compound modes.
 - Verified: `cargo test -p eidos-mask morphology --release`, including
@@ -338,6 +341,9 @@ Progress:
   1920x1080 random native hysteresis to about `12.1-12.4 ms` with only
   `16 KiB` scratch, down from about `2 MiB`; packed random paths are about
   `21-22 ms` with about `2 KiB` scratch, down from about `4 MiB`.
+- Verified: `iterative_skeletonize_reuses_work_masks_between_frames` covers
+  same-shape video-frame reuse for iterative morphology skeletonization. This
+  reduces allocation churn, but does not solve the high iteration count.
 
 Remaining gap:
 

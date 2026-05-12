@@ -1924,3 +1924,30 @@ fn skeletonize_algorithm_modes_are_named_and_preserve_thin_crosses() {
     let plane = dst.as_frame().planes().pop().expect("dst plane");
     assert_eq!(&plane.data()[5..7], &[0xA5, 0xA5]);
 }
+
+#[test]
+fn iterative_skeletonize_reuses_work_masks_between_frames() {
+    let source = [
+        0, 0, 0, 0, 0, 0, 255, 255, 255, 0, 0, 255, 255, 255, 0, 0, 255, 255, 255, 0, 0, 0, 0, 0, 0,
+    ];
+    let src = mask_frame(5, 5, 0, &source);
+    let mut dst = mask_frame(5, 5, 0, &[0; 25]);
+    let mut skeletonize = Skeletonize::new();
+
+    skeletonize
+        .apply(MorphologyArgs {
+            src: &src,
+            dst: &mut dst,
+        })
+        .expect("first skeletonize");
+    let first_capacity = skeletonize.scratch_capacity_bytes();
+
+    skeletonize
+        .apply(MorphologyArgs {
+            src: &src,
+            dst: &mut dst,
+        })
+        .expect("second skeletonize");
+
+    assert_eq!(skeletonize.scratch_capacity_bytes(), first_capacity);
+}

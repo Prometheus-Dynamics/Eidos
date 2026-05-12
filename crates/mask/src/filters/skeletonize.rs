@@ -52,14 +52,10 @@ impl Skeletonize {
         validate_no_alias_if_required(args.src.as_frame(), args.dst.as_frame())?;
         validate_writable(args.dst.as_frame_mut())?;
         zero_mask(args.dst)?;
-        self.eroded = Some(clone_mask(args.src)?);
+        ensure_reusable_mask_like(args.src, &mut self.eroded)?;
+        copy_mask(args.src, self.eroded.as_mut().expect("eroded"))?;
         self.opened = None;
-        self.next = Some(allocate_mask_like(eidos_frame::AllocateMaskLike {
-            src: args.src.as_frame(),
-            timestamp: args.src.as_frame().meta().timestamp,
-            stride_alignment: None,
-            plane_alignment: None,
-        })?);
+        ensure_reusable_mask_like(args.src, &mut self.next)?;
         zero_mask(self.next.as_mut().expect("next"))?;
         let mut current_bounds = mask_foreground_bounds(self.eroded.as_ref().expect("eroded"))?;
         let mut next_dirty_bounds = None;
@@ -109,6 +105,31 @@ fn mask_storage_bytes(mask: Option<&MaskFrame>) -> usize {
     mask.and_then(|mask| mask.as_frame().planes().pop())
         .map(|plane| plane.data().len())
         .unwrap_or(0)
+}
+
+fn ensure_reusable_mask_like(src: &MaskFrame, slot: &mut Option<MaskFrame>) -> EidosResult<()> {
+    let src_descriptor = src.as_frame().descriptor();
+    let reuse = slot
+        .as_ref()
+        .map(|mask| {
+            let descriptor = mask.as_frame().descriptor();
+            descriptor.width == src_descriptor.width
+                && descriptor.height == src_descriptor.height
+                && descriptor.fourcc == src_descriptor.fourcc
+        })
+        .unwrap_or(false);
+    if !reuse {
+        *slot = Some(allocate_mask_like(eidos_frame::AllocateMaskLike {
+            src: src.as_frame(),
+            timestamp: src.as_frame().meta().timestamp,
+            stride_alignment: None,
+            plane_alignment: None,
+        })?);
+    }
+    if let Some(mask) = slot.as_mut() {
+        mask.as_frame_mut().meta_mut().timestamp = src.as_frame().meta().timestamp;
+    }
+    Ok(())
 }
 
 impl Default for Skeletonize {
