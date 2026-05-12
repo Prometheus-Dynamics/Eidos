@@ -2320,6 +2320,18 @@ fn gradient_magnitude(gx: i16, gy: i16, divisor: u16) -> u8 {
 }
 
 fn gradient_orientation(gx: i16, gy: i16) -> u8 {
+    if gy == 0 {
+        return if gx == 0 {
+            0
+        } else if gx > 0 {
+            128
+        } else {
+            255
+        };
+    }
+    if gx == 0 {
+        return if gy > 0 { 191 } else { 64 };
+    }
     const LUT_RADIUS: i16 = 1020;
     if gx.unsigned_abs() <= LUT_RADIUS as u16 && gy.unsigned_abs() <= LUT_RADIUS as u16 {
         let width = usize::from(LUT_RADIUS as u16) * 2 + 1;
