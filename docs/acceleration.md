@@ -33,3 +33,36 @@ Every operation row should eventually answer:
 - [ ] Portable SIMD path
 - [ ] Architecture SIMD path
 - [ ] Benchmark/regression coverage
+
+## CPU Acceleration Toolbox
+
+These are CPU-side techniques only. GPU, DSP, and external accelerator paths stay out of scope until the CPU baseline is honest and reproducible.
+
+| Technique | CPU-specific? | Architecture-specific? | Notes |
+| --- | --- | --- | --- |
+| Algorithmic specialization | No | No | Same public algorithm, less avoidable work: separable kernels, row rings, prefix sums, integral images, histogram windows, and fused passes. |
+| Format-native kernels | No | No | Operate on the caller's layout directly when the operation semantics allow it; avoid hidden packed-to-RGB/luma materialization. |
+| In-place destination support | No | No | Valid only when read/write dependencies are safe or when traversal order preserves required source samples. |
+| Borrowed/zero-copy views | No | No | Use ROIs, planes, row slices, and shared lookup/precompute state instead of allocating converted frames. |
+| Scratch reuse | No | No | Keep operation-owned buffers sized for the high-water mark; no per-frame hot-path allocation. |
+| Cache/blocking/tiling | CPU-oriented | No | Improves locality and can reduce scratch size; tile boundaries must preserve exact kernel/border semantics. |
+| Branch and dispatch splitting | CPU-oriented | No | Separate common parameter sets, border rows, and cold edge cases from inner loops. |
+| Fixed-point arithmetic | CPU-oriented | No | Useful for color, filtering, geometry, and demosaic when it preserves defined rounding/clamping behavior. |
+| Lookup tables/precompute | CPU-oriented | No | Good for gamma/color maps, remap plans, kernels, and dictionary decisions; must account for static and reusable memory. |
+| Manual loop unrolling | CPU-oriented | No | Portable, but should be backed by benchmarks because it can hurt instruction cache and compiler scheduling. |
+| Rayon/manual threading | Yes | No | CPU parallel acceleration. Useful after single-thread memory traffic is under control. |
+| Portable SIMD | Yes | No | `std::simd`-style vectors where available; still acceleration work and must stay behind benchmarked paths. |
+| Architecture SIMD | Yes | Yes | NEON/SSE/AVX/etc. behind dispatch, feature gates, and per-target benchmarks. |
+| CPU intrinsic prefetch | Yes | Often | Last-resort memory-latency tuning after layout and traversal are fixed. |
+
+## Current Algorithm Benefit Map
+
+| Area | Pre-acceleration work | Later CPU acceleration fit |
+| --- | --- | --- |
+| Contours, Suzuki-Abe | Use real border-number raster following for OpenCV-comparable outer/hole hierarchy; reduce scratch from full component labels where possible after correctness. | SIMD has low value for pointer-like border walks; threading may help independent ROIs/tiles, but hierarchy merging is non-trivial. |
+| Bayer demosaic | Reduce repeated neighbor loads with row-pair algebra and exact bilinear rounding. | Strong SIMD/NEON candidate because channels are regular stencil math. |
+| Bilateral 3x3 | Hoist invariant spatial weights, reduce divides/loads, keep pair tables small or reusable only if they pay for real fixtures. | SIMD can help weighted sums, but range lookup and gathers limit ideal speedup. |
+| RGB/Lab and color transforms | Fixed-point/LUT partitioning with bounded static memory and exact output tests against OpenCV tolerances. | SIMD helps packed arithmetic and widening once rounding semantics are locked. |
+| Gaussian, DoG, sharpen | Fuse blur/combine where the named algorithm permits; use row rings and separable/binomial kernels exactly. | SIMD and threading both fit well after scratch reuse is clean. |
+| Packed luma-derived ops | Add native packed-row kernels or reusable luma row rings so threshold/diff/scene/median do not repeatedly extract temporary luma. | SIMD is likely required for parity with unpacked paths on packed formats. |
+| Warp/remap | Split identity/copy, translation, and general affine/remap paths without changing interpolation or border semantics. | SIMD helps interpolation math; threading helps large frames if memory bandwidth holds. |

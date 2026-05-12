@@ -222,6 +222,89 @@ fn suzuki_abe_external_border_following_ignores_hole_borders() {
 }
 
 #[test]
+fn suzuki_abe_ccomp_border_following_reports_hole_hierarchy() {
+    let donut = FrameFixture::new(FixtureSize {
+        width: 7,
+        height: 7,
+    })
+    .mask_with_hole(
+        RectI {
+            x: 1,
+            y: 1,
+            width: 5,
+            height: 5,
+        },
+        RectI {
+            x: 3,
+            y: 3,
+            width: 1,
+            height: 1,
+        },
+    )
+    .build_mask()
+    .expect("donut mask");
+    let mut finder = ContourFinder::new(ContourFinderConfig {
+        algorithm: ContourTraceAlgorithm::SuzukiAbeCcompBorderFollowing,
+        ..ContourFinderConfig::default()
+    });
+
+    let contours = finder
+        .apply(ContourFinderArgs { mask: &donut })
+        .expect("contours")
+        .clone();
+    let hierarchy = finder.hierarchy().to_vec();
+
+    assert_eq!(contours.items.len(), 2);
+    assert_eq!(hierarchy.len(), 2);
+    assert_eq!(finder.external_indices().collect::<Vec<_>>(), vec![0]);
+    assert_eq!(finder.hole_indices().collect::<Vec<_>>(), vec![1]);
+    assert_eq!(hierarchy[0].parent, None);
+    assert_eq!(hierarchy[0].first_child, Some(1));
+    assert_eq!(hierarchy[1].parent, Some(0));
+    assert!(hierarchy[1].is_hole);
+    assert!(contours.items[0].points.contains(&PointI { x: 1, y: 1 }));
+    assert!(contours.items[1].points.contains(&PointI { x: 3, y: 2 }));
+}
+
+#[test]
+fn suzuki_abe_ccomp_border_following_can_suppress_hole_outputs() {
+    let donut = FrameFixture::new(FixtureSize {
+        width: 7,
+        height: 7,
+    })
+    .mask_with_hole(
+        RectI {
+            x: 1,
+            y: 1,
+            width: 5,
+            height: 5,
+        },
+        RectI {
+            x: 3,
+            y: 3,
+            width: 1,
+            height: 1,
+        },
+    )
+    .build_mask()
+    .expect("donut mask");
+    let mut finder = ContourFinder::new(ContourFinderConfig {
+        external_only: true,
+        algorithm: ContourTraceAlgorithm::SuzukiAbeCcompBorderFollowing,
+        ..ContourFinderConfig::default()
+    });
+
+    let contours = finder
+        .apply(ContourFinderArgs { mask: &donut })
+        .expect("contours")
+        .clone();
+
+    assert_eq!(contours.items.len(), 1);
+    assert_eq!(finder.hierarchy().len(), 1);
+    assert!(!finder.hierarchy()[0].is_hole);
+}
+
+#[test]
 fn contour_finder_metrics_report_native_path_and_scratch() {
     let mut mask = FrameFixture::new(FixtureSize {
         width: 5,
@@ -522,13 +605,17 @@ fn contour_finder_reports_multi_component_hole_hierarchy() {
             height: 3,
         }
     );
-    assert!(external.iter().any(|&index| measurements.items[index].bounds
-        == RectI {
-            x: 6,
-            y: 1,
-            width: 1,
-            height: 3,
-        }));
+    assert!(
+        external
+            .iter()
+            .any(|&index| measurements.items[index].bounds
+                == RectI {
+                    x: 6,
+                    y: 1,
+                    width: 1,
+                    height: 3,
+                })
+    );
 }
 
 #[test]

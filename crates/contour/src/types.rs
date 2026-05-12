@@ -40,6 +40,10 @@ pub struct ContourFinder {
     pub(crate) queue: Vec<u32>,
     pub(crate) boundary_marks: MarkPlane,
     pub(crate) background_marks: MarkPlane,
+    pub(crate) suzuki_labels: Vec<i32>,
+    pub(crate) suzuki_nbd_to_contour: Vec<Option<usize>>,
+    pub(crate) suzuki_border_parent_nbd: Vec<i32>,
+    pub(crate) suzuki_border_is_hole: Vec<bool>,
     pub(crate) marked_boundary_indices: Vec<u32>,
     pub(crate) label_to_contour: Vec<Option<usize>>,
     pub(crate) point_buffers: Vec<Vec<PointI>>,
@@ -271,6 +275,12 @@ pub enum ContourTraceAlgorithm {
     /// components. It does not build hole hierarchy; use
     /// `ConnectedComponentBoundary` when hole contours are required.
     SuzukiAbeExternalBorderFollowing,
+    /// Suzuki-Abe border following with CCOMP-style outer/hole hierarchy.
+    ///
+    /// This follows the same border-number raster scan family used by
+    /// OpenCV's `findContours` implementation rather than flood-filling
+    /// foreground/background components.
+    SuzukiAbeCcompBorderFollowing,
     /// Scan and group boundary pixels directly. This is not Suzuki-Abe border
     /// following; it is an external boundary-pixel grouping path for lower
     /// memory pressure when hierarchy is not required.
