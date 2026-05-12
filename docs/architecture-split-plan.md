@@ -504,4 +504,7 @@ No step should mix architecture movement with algorithm or optimization changes.
   separate modules.
 - [x] Reviewed `detectors`; crate is orchestration-only with aruco wrapper and
   pipeline composition separated from lower-crate kernels.
+- [x] Removed remaining generic `scalar.rs` module filenames by renaming
+  contour analysis kernels to `geometry_metrics.rs` and motion flow to
+  `planning.rs`.
 - [x] Verified the workspace after the shell split with `cargo check --workspace`.
