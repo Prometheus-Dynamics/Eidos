@@ -1,0 +1,151 @@
+fn is_boundary_at(mask_rows: &[&[u8]], width: usize, height: usize, x: usize, y: usize) -> bool {
+    if x > 0 && y > 0 && x + 1 < width && y + 1 < height {
+        is_boundary_interior(mask_rows, x, y)
+    } else {
+        is_boundary(mask_rows, width, height, x, y)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_scanline_run_boundary_points(
+    points: &mut Vec<PointI>,
+    roi_offset: PointI,
+    mask_rows: &[&[u8]],
+    width: usize,
+    height: usize,
+    left: usize,
+    right: usize,
+    y: usize,
+) {
+    if y == 0 || y + 1 == height {
+        for x in left..=right {
+            points.push(PointI {
+                x: (x as i32).saturating_add(roi_offset.x),
+                y: (y as i32).saturating_add(roi_offset.y),
+            });
+        }
+        return;
+    }
+
+    if is_boundary(mask_rows, width, height, left, y) {
+        points.push(PointI {
+            x: (left as i32).saturating_add(roi_offset.x),
+            y: (y as i32).saturating_add(roi_offset.y),
+        });
+    }
+    if left == right {
+        return;
+    }
+
+    let top = mask_rows[y - 1];
+    let bottom = mask_rows[y + 1];
+    for x in left + 1..right {
+        if top[x] == 0 || bottom[x] == 0 {
+            points.push(PointI {
+                x: (x as i32).saturating_add(roi_offset.x),
+                y: (y as i32).saturating_add(roi_offset.y),
+            });
+        }
+    }
+
+    if is_boundary(mask_rows, width, height, right, y) {
+        points.push(PointI {
+            x: (right as i32).saturating_add(roi_offset.x),
+            y: (y as i32).saturating_add(roi_offset.y),
+        });
+    }
+}
+
+fn push_frame_boundary_points(
+    points: &mut Vec<PointI>,
+    roi_offset: PointI,
+    width: usize,
+    height: usize,
+) {
+    if width == 1 && height == 1 {
+        points.push(PointI {
+            x: roi_offset.x,
+            y: roi_offset.y,
+        });
+        return;
+    }
+    if height == 1 {
+        for x in 0..width {
+            points.push(PointI {
+                x: (x as i32).saturating_add(roi_offset.x),
+                y: roi_offset.y,
+            });
+        }
+        return;
+    }
+    if width == 1 {
+        for y in 0..height {
+            points.push(PointI {
+                x: roi_offset.x,
+                y: (y as i32).saturating_add(roi_offset.y),
+            });
+        }
+        return;
+    }
+
+    for x in 0..width {
+        points.push(PointI {
+            x: (x as i32).saturating_add(roi_offset.x),
+            y: roi_offset.y,
+        });
+    }
+    for y in 1..height {
+        points.push(PointI {
+            x: (width as i32 - 1).saturating_add(roi_offset.x),
+            y: (y as i32).saturating_add(roi_offset.y),
+        });
+    }
+    for x in (0..width - 1).rev() {
+        points.push(PointI {
+            x: (x as i32).saturating_add(roi_offset.x),
+            y: (height as i32 - 1).saturating_add(roi_offset.y),
+        });
+    }
+    for y in (1..height - 1).rev() {
+        points.push(PointI {
+            x: roi_offset.x,
+            y: (y as i32).saturating_add(roi_offset.y),
+        });
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct BorderPoint {
+    x: isize,
+    y: isize,
+}
+
+const MOORE_DIRECTIONS: [BorderPoint; 8] = [
+    BorderPoint { x: -1, y: 0 },
+    BorderPoint { x: -1, y: -1 },
+    BorderPoint { x: 0, y: -1 },
+    BorderPoint { x: 1, y: -1 },
+    BorderPoint { x: 1, y: 0 },
+    BorderPoint { x: 1, y: 1 },
+    BorderPoint { x: 0, y: 1 },
+    BorderPoint { x: -1, y: 1 },
+];
+
+const SUZUKI_DIRECTIONS: [BorderPoint; 8] = [
+    BorderPoint { x: 1, y: 0 },
+    BorderPoint { x: 1, y: 1 },
+    BorderPoint { x: 0, y: 1 },
+    BorderPoint { x: -1, y: 1 },
+    BorderPoint { x: -1, y: 0 },
+    BorderPoint { x: -1, y: -1 },
+    BorderPoint { x: 0, y: -1 },
+    BorderPoint { x: 1, y: -1 },
+];
+
+const SUZUKI_U8_RIGHT_FLAG: u8 = 0x80;
+const SUZUKI_U8_LOW_MASK: u8 = 0x7f;
+const SUZUKI_U8_MAX_LABEL: u8 = SUZUKI_U8_LOW_MASK;
+const SUZUKI_ROW_EMPTY: u8 = 0;
+const SUZUKI_ROW_MIXED: u8 = 1;
+const SUZUKI_ROW_FULL: u8 = 2;
+

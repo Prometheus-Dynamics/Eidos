@@ -125,7 +125,7 @@ Plain module splits are the default first move.
 | [x] | `color` | scalar kernels split into packed conversion, alpha, luma, Bayer bilinear, and mask/stat families | keep future backend work under each operation family |
 | [x] | `mask` | threshold, filter, and ops kernels split by operation/algorithm family | add backend modules only where benchmarked neutral |
 | [x] | `filter` | blur, edge, adjustment, and convolution kernels split by algorithm family | keep backend additions under the named algorithm files |
-| [ ] | `contour` | `finder.rs` is monolithic; analysis is mostly split | split `find_contours` by algorithm: Suzuki-Abe, connected-component boundaries, raster boundary |
+| [x] | `contour` | find-contours split into API, boundary runs, Suzuki-Abe, and scanline components | keep algorithm identity explicit in filenames |
 | [x] | `geometry` | resize and warp split into API, kernel/fast-path, ROI/remap sampling pieces | keep interpolation and transform-mode files separate |
 | [x] | `motion` | background, difference, and scene paths split by algorithm/path | keep flow planning separate from pixel kernels |
 | [ ] | `draw` | raster/primitive/overlays/pixels are separated | split draw ops by primitive family only if acceleration work needs it |
@@ -492,5 +492,8 @@ No step should mix architecture movement with algorithm or optimization changes.
 - [x] Split `motion` difference kernels into frame-difference, ROI/abs-diff,
   hysteresis, and utility files; split background model/update/policy files;
   split scene scoring into API, scoring, row-sum, accumulation, and packed-luma
+  files.
+- [x] Split `contour` find-contours into API/kernel selection, boundary-run
+  helpers, explicit Suzuki-Abe border tracing, and scanline component tracing
   files.
 - [x] Verified the workspace after the shell split with `cargo check --workspace`.
