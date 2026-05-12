@@ -135,303 +135,35 @@ Plain module splits are the default first move.
 | [x] | `temporal` | algorithm files already separated | keep; backend split unlikely until tracking/filter kernels grow |
 | [x] | `benches` | support matrix split into typed concern modules | keep catalog, runners, reports, comparisons, and fixture selection separated |
 
-## Detailed Target Layouts
+## Current Layout Audit
 
-### `color`
+The split is now applied as directory modules for operation and algorithm
+families. Operation leaves use `.../<name>/mod.rs`; remaining loose `.rs` files
+are crate-level concern modules, generated data, tests, or public type/policy
+files.
 
-```text
-crates/color/src/
-  ops/
-    to_luma/
-      mod.rs
-      luma.rs
-      packed.rs
-    bayer/
-      mod.rs
-      bilinear/
-        mod.rs
-        bayer_bilinear.rs
-        backends/
-          mod.rs
-    colorspace/
-      rgb_hsv.rs
-      rgb_ycbcr.rs
-      rgb_lab.rs
-      tables.rs
-    alpha/
-      premultiply.rs
-      unpremultiply.rs
-    channel_swap/
-      packed_convert.rs
-    histogram/
-      histogram.rs
-    mask/
-      threshold.rs
-      apply.rs
-      merge.rs
+| Crate | Split Layout |
+| --- | --- |
+| `color` | `ops/{adjust,alpha,bayer,channel_swap,colorspace,histogram,mask,mask_applicator,merge_masks,policies,stats,to_luma}/mod.rs`, scalar families under `ops/baseline/{alpha,bayer_bilinear,luma,mask_stats,packed_convert}/mod.rs`, shared row helpers under `rows/` |
+| `mask` | `threshold/{adaptive,fixed,global,hysteresis,output}/mod.rs`, scalar algorithms under `threshold/baseline/*/mod.rs`, `filters/*/mod.rs`, `filters/baseline/*/mod.rs`, `ops/*/mod.rs`, and `ops/baseline/*/mod.rs` |
+| `filter` | `blur/*/mod.rs`, `blur/baseline/*/mod.rs`, `edges/*/mod.rs`, `edges/baseline/*/mod.rs`, `adjustments/*/mod.rs`, `adjustments/baseline/*/mod.rs`, `convolution/*/mod.rs`, `clahe/mod.rs`, and `pyramid/mod.rs` |
+| `contour` | `find_contours/{api,boundary_runs,suzuki_abe,scanline_components}/mod.rs`, `analysis/*/mod.rs`, and `analysis/baseline/geometry_metrics/mod.rs` |
+| `geometry` | `resize/{api,nearest_kernel,roi}/mod.rs`, `warp/{api,fast_paths,remap_sampling}/mod.rs`, and `transform/{crop,flip,rotate}/mod.rs` |
+| `motion` | `difference/*/mod.rs`, `difference/baseline/*/mod.rs`, `background/*/mod.rs`, `background/baseline/*/mod.rs`, `scene/{api,scoring,row_sum,accumulate,packed_luma}/mod.rs`, `flow/planning/mod.rs`, `highlight/mod.rs`, and `summary/mod.rs` |
+| `draw` | `primitives/{api,segments,points,luma,target_arrow}/mod.rs`, `raster/{basic,polygon}/mod.rs`, and `overlays/{frame_mask,heatmap_label}/mod.rs` |
+| `aruco` | `detect/decode_quad/mod.rs`; dictionary data remains generated data modules |
+| `detectors` | `pipeline/composition/mod.rs`; detector crate remains orchestration-oriented |
+| `benches` | `support/{types,matrix_core,reporting,catalog,runners,fixtures,formats}.rs` as concern modules; no CV operation kernels live here |
+
+Current audit commands:
+
+```bash
+find crates -type d -name kernels -print
+find crates -path '*/src/*' -type f -name '*.rs' \
+  | awk '/src\/(ops|filters|threshold|blur|edges|adjustments|find_contours|convolution|resize|warp|transform|difference|background|scene|flow|primitives|overlays|raster|pipeline|detect|analysis)\// && $0 !~ /\/tests\// && $0 !~ /\/dictionaries\// && $0 !~ /mod\.rs$/ {print}'
 ```
 
-Primary benchmark groups: `convert_to_luma`, `bayer_to_luma`,
-`bayer_demosaic_to_rgb`, colorspace conversions, alpha, channel swap,
-histograms, masks.
-
-### `mask`
-
-```text
-crates/mask/src/
-  ops/
-    basic/
-    combine/
-    morphology/
-      binary/
-      reconstruction/
-      hit_or_miss/
-    connected_components/
-  threshold/
-    fixed/
-      fixed.rs
-      packed.rs
-    otsu/
-    triangle/
-    adaptive_mean/
-    adaptive_gaussian/
-    sauvola/
-    niblack/
-    hysteresis/
-  filters/
-    downscale/
-      downscale.rs
-    flood_fill/
-      seeded.rs
-      luma_tolerance.rs
-    holes/
-      fill.rs
-      clear_border.rs
-      small_noise.rs
-      small_holes.rs
-    distance_transform/
-      cityblock.rs
-      chessboard.rs
-      l2.rs
-    skeletonize/
-      zhang_suen/
-        skeletonize_zhang_suen.rs
-    watershed/
-    gradient_gate/
-```
-
-Primary benchmark groups: threshold family, morphology family, downscale,
-hole/border/flood operations, connected components, distance transform,
-skeletonize.
-
-### `filter`
-
-```text
-crates/filter/src/
-  blur/
-    box_filter/
-    gaussian/
-      binomial/
-      separable/
-    median/
-    bilateral/
-      bilateral.rs
-      backends/
-    local/
-    speckle/
-  edges/
-    edge_luma/
-    sobel/
-    prewitt/
-    scharr/
-    gradient/
-    non_max/
-    dog/
-    log/
-  adjustments/
-    contrast/
-    normalize/
-    lut/
-    gamma/
-    equalize/
-    unsharp/
-    high_boost/
-  convolution/
-    integer/
-    f32/
-  pyramid/
-  clahe/
-```
-
-Primary benchmark groups: Gaussian/median/bilateral/local blur, edge family,
-DoG/LoG, unsharp/high-boost, convolution, CLAHE.
-
-### `contour`
-
-```text
-crates/contour/src/
-  find_contours/
-    mod.rs
-    config.rs
-    output.rs
-    suzuki_abe/
-      ccomp/
-        suzuki_abe.rs
-        hierarchy.rs
-        scratch.rs
-      external/
-        suzuki_abe.rs
-        hierarchy.rs
-    connected_components/
-      boundaries.rs
-      external_boundaries.rs
-    raster_boundary/
-      scan.rs
-  analysis/
-    measure/
-    filter/
-    rank/
-    simplify/
-    hull/
-    shape_match/
-```
-
-Primary benchmark groups: `suzuki_abe_ccomp_border_following`,
-`suzuki_abe_external_border_following`,
-`connected_component_boundaries`,
-`connected_component_external_boundaries`, `raster_boundary_scan`, then analysis
-operations.
-
-### `geometry`
-
-```text
-crates/geometry/src/
-  resize/
-    nearest.rs
-  transform/
-    crop.rs
-    flip.rs
-    rotate.rs
-  warp/
-    affine/
-      identity_copy.rs
-      translation_nearest.rs
-      generic_nearest.rs
-      bilinear.rs
-    remap/
-      nearest.rs
-      bilinear.rs
-```
-
-Primary benchmark groups: resize, rotate, flip, crop, remap, warp identity,
-warp translation, generic warp.
-
-### `motion`
-
-```text
-crates/motion/src/
-  difference/
-    absolute/
-      roi_abs_diff.rs
-      packed_luma.rs
-    threshold/
-    frame_difference/
-    heatmap/
-    trail/
-  background/
-    running_average/
-    running_variance/
-  scene/
-    scoring.rs
-    packed_luma.rs
-  flow/
-    lucas_kanade/
-    block_matching/
-  regions/
-```
-
-Primary benchmark groups: absolute/frame/threshold difference, scene change,
-running average/variance background, sparse LK, dense block matching.
-
-### `draw`
-
-```text
-crates/draw/src/
-  raster/
-  primitives/
-    lines.rs
-    rects.rs
-    circles.rs
-    polygons.rs
-  overlays/
-    mask.rs
-    frame.rs
-    heat_map.rs
-  annotations/
-    contours.rs
-    detections.rs
-    component_labels.rs
-    flow.rs
-    pose_axes.rs
-```
-
-Primary benchmark groups: draw primitives, overlays, contours/detections,
-labels, flow, pose axes.
-
-### `aruco`
-
-```text
-crates/aruco/src/
-  dictionaries/
-  detect/
-    sample_bit_grid.rs
-    decode_quad.rs
-    candidate_geometry.rs
-  decode/
-  pose/
-```
-
-Primary benchmark groups: sample bit grid, decode quad, detect/decode quads,
-pose estimation.
-
-### `detectors`
-
-```text
-crates/detectors/src/
-  aruco/
-    mask_prep.rs
-    candidate_quads.rs
-    detect.rs
-  pipeline/
-```
-
-Keep this crate mostly orchestration. Heavy kernels should remain in `mask`,
-`contour`, `aruco`, `geometry`, or `filter`.
-
-### `benches`
-
-```text
-crates/benches/src/
-  support/
-    mod.rs
-    catalog.rs
-    matrix_core.rs
-    compare.rs
-    reporting.rs
-    runners/
-      mask.rs
-      filter.rs
-      color.rs
-      geometry.rs
-      motion.rs
-      contour.rs
-      draw.rs
-      aruco.rs
-      detectors.rs
-```
-
-This split should be benchmark-neutral but improves confidence by making
-per-crate runner changes smaller and easier to review.
+Both commands should print no results after the split.
 
 ## Split Order
 
