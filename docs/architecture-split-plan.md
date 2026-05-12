@@ -126,7 +126,7 @@ Plain module splits are the default first move.
 | [x] | `mask` | threshold, filter, and ops kernels split by operation/algorithm family | add backend modules only where benchmarked neutral |
 | [x] | `filter` | blur, edge, adjustment, and convolution kernels split by algorithm family | keep backend additions under the named algorithm files |
 | [ ] | `contour` | `finder.rs` is monolithic; analysis is mostly split | split `find_contours` by algorithm: Suzuki-Abe, connected-component boundaries, raster boundary |
-| [ ] | `geometry` | transform modules exist; `warp.rs` and `resize.rs` are standalone | split warp/resize by interpolation and transform mode |
+| [x] | `geometry` | resize and warp split into API, kernel/fast-path, ROI/remap sampling pieces | keep interpolation and transform-mode files separate |
 | [ ] | `motion` | already grouped by background/difference; some kernels broad | split difference/background kernels by algorithm/path |
 | [ ] | `draw` | raster/primitive/overlays/pixels are separated | split draw ops by primitive family only if acceleration work needs it |
 | [ ] | `aruco` | dictionary data dominates; detection/decode separate | split detection pipeline into sampling, threshold/mask prep, quad decode, pose |
@@ -487,4 +487,6 @@ No step should mix architecture movement with algorithm or optimization changes.
   filter, median/speckle, and utility files; split edge kernels into gaussian
   buffer, LoG, NMS, gradient, and packed-gradient files; split adjustments and
   convolution into algorithm-family modules.
+- [x] Split `geometry` resize and warp shells into API, nearest-kernel,
+  ROI, fast-path, and remap-sampling files.
 - [x] Verified the workspace after the shell split with `cargo check --workspace`.
