@@ -1,5 +1,5 @@
-use super::kernels::*;
 use super::*;
+use crate::filters::downscale_kernel::downscale_mask_rows;
 
 impl MaskDownscale {
     pub fn new(config: MaskDownscaleConfig) -> Self {

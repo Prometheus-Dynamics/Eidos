@@ -20,6 +20,7 @@ mod border_clear;
 mod cleanup;
 mod distance_transform;
 mod downscale;
+mod downscale_kernel;
 mod flood_fill;
 mod gradient_gate;
 mod hole_fill;
