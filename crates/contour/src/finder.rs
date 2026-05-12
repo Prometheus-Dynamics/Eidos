@@ -35,6 +35,7 @@ impl ContourFinder {
             boundary_marks: Default::default(),
             background_marks: Default::default(),
             suzuki_labels_u8: Vec::new(),
+            suzuki_u8_row_states: Vec::new(),
             suzuki_labels_i16: Vec::new(),
             suzuki_labels: Vec::new(),
             suzuki_nbd_to_contour: Vec::new(),
@@ -600,6 +601,7 @@ impl ContourFinder {
         let padded_height = height + 2;
         let padded_pixels = padded_width * padded_height;
         self.suzuki_labels_u8.resize(padded_pixels, 0);
+        self.suzuki_u8_row_states.resize(height, SUZUKI_ROW_EMPTY);
         self.suzuki_labels_u8[..padded_width].fill(0);
         self.suzuki_labels_u8[(padded_height - 1) * padded_width..].fill(0);
         for y in 0..height {
@@ -608,9 +610,19 @@ impl ContourFinder {
             self.suzuki_labels_u8[row_base] = 0;
             self.suzuki_labels_u8[row_base + width + 1] = 0;
             let dst_base = row_base + 1;
+            let mut foreground_count = 0usize;
             for x in 0..width {
-                self.suzuki_labels_u8[dst_base + x] = u8::from(src[x] != 0);
+                let value = u8::from(src[x] != 0);
+                foreground_count += value as usize;
+                self.suzuki_labels_u8[dst_base + x] = value;
             }
+            self.suzuki_u8_row_states[y] = if foreground_count == 0 {
+                SUZUKI_ROW_EMPTY
+            } else if foreground_count == width {
+                SUZUKI_ROW_FULL
+            } else {
+                SUZUKI_ROW_MIXED
+            };
         }
 
         self.suzuki_nbd_to_contour.clear();
@@ -622,6 +634,16 @@ impl ContourFinder {
 
         let mut nbd = 1i32;
         for y in 1..=height {
+            match self.suzuki_u8_row_states[y - 1] {
+                SUZUKI_ROW_EMPTY => continue,
+                SUZUKI_ROW_FULL => {
+                    if self.trace_suzuki_abe_full_u8_row(padded_width, width, y, &mut nbd) {
+                        return true;
+                    }
+                    continue;
+                }
+                _ => {}
+            }
             let row_base = y * padded_width;
             let mut lnbd = 1i32;
             let mut x = 1usize;
@@ -688,6 +710,56 @@ impl ContourFinder {
                     );
                 }
             }
+        }
+        false
+    }
+
+    fn trace_suzuki_abe_full_u8_row(
+        &mut self,
+        padded_width: usize,
+        width: usize,
+        y: usize,
+        nbd: &mut i32,
+    ) -> bool {
+        let row_base = y * padded_width;
+        if self.suzuki_labels_u8[row_base + 1] == 1
+            && suzuki_low_u8(self.suzuki_labels_u8[row_base]) == 0
+        {
+            if *nbd == SUZUKI_U8_MAX_LABEL as i32 {
+                self.contours.items.clear();
+                self.hierarchy.clear();
+                return true;
+            }
+            *nbd += 1;
+            self.trace_suzuki_abe_ccomp_border_u8(padded_width, 1, y, 0, y, *nbd as u8, false, 1);
+        }
+
+        let run_end = width;
+        let right = suzuki_low_u8(self.suzuki_labels_u8[row_base + run_end + 1]);
+        let end_raw = self.suzuki_labels_u8[row_base + run_end];
+        let end_value = suzuki_low_u8(end_raw);
+        if end_value >= 1 && right == 0 && (end_raw & SUZUKI_U8_RIGHT_FLAG) == 0 {
+            if *nbd == SUZUKI_U8_MAX_LABEL as i32 {
+                self.contours.items.clear();
+                self.hierarchy.clear();
+                return true;
+            }
+            *nbd += 1;
+            let lnbd = if end_value > 1 {
+                i32::from(end_value)
+            } else {
+                1
+            };
+            self.trace_suzuki_abe_ccomp_border_u8(
+                padded_width,
+                run_end,
+                y,
+                run_end + 1,
+                y,
+                *nbd as u8,
+                true,
+                lnbd,
+            );
         }
         false
     }
@@ -914,6 +986,7 @@ impl ContourFinder {
 
     fn suzuki_abe_ccomp_scratch_bytes(&self) -> usize {
         self.suzuki_labels_u8.capacity() * size_of::<u8>()
+            + self.suzuki_u8_row_states.capacity() * size_of::<u8>()
             + self.suzuki_labels_i16.capacity() * size_of::<i16>()
             + self.suzuki_labels.capacity() * size_of::<i32>()
             + self.suzuki_nbd_to_contour.capacity() * size_of::<Option<usize>>()
@@ -2013,6 +2086,9 @@ const SUZUKI_DIRECTIONS: [BorderPoint; 8] = [
 const SUZUKI_U8_RIGHT_FLAG: u8 = 0x80;
 const SUZUKI_U8_LOW_MASK: u8 = 0x7f;
 const SUZUKI_U8_MAX_LABEL: u8 = SUZUKI_U8_LOW_MASK;
+const SUZUKI_ROW_EMPTY: u8 = 0;
+const SUZUKI_ROW_MIXED: u8 = 1;
+const SUZUKI_ROW_FULL: u8 = 2;
 
 #[allow(clippy::too_many_arguments)]
 fn trace_suzuki_abe_border_u8(

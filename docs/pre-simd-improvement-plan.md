@@ -36,20 +36,20 @@ shape first, then compare against OpenCV on matching fixtures.
 
 ## Priority Board
 
-| Priority | Area | Work | Done When |
-| --- | --- | --- | --- |
-| P0 | Bench parity | Ensure OpenCV and Eidos compare the same fixtures and modes for every overlapped operation. | Reports include fixture, size, mode, OpenCV optimized/scalar-ish, Eidos time, scratch, and ratio. |
-| P0 | Contours | Add OpenCV-style byte Suzuki CCOMP path with padded scratch and recycled labels. | `suzuki_abe_ccomp_border_following` is within 1.5x OpenCV on random and no longer multi-ms behind on sparse/simple masks. |
-| P0 | Contours | Replace full per-pixel scan with transition/run scan. | Sparse, dense, and camera-frame contour fixtures stop paying full-frame label cost. |
-| P0 | Contours | Rewrite border follower around padded linear offsets. | Hot loop has no bounds-check helper calls and preserves hierarchy tests. |
-| P1 | Packed luma paths | Add reusable/native packed-row luma handling for threshold, absdiff, scene change, and local filters. | Packed formats avoid repeated full-frame luma materialization and improve together. |
-| P1 | Gaussian family | Use row rings and fuse blur+combine for DoG, unsharp, and high-boost where semantics match. | Scratch is bounded by rows, not full frames, and OpenCV ratios improve on real fixtures. |
-| P1 | Bayer demosaic | Add pattern-specialized row-pair scalar kernels with exact bilinear/green-smoothed mode names. | Bayer worst cases close substantially without changing demosaic algorithm. |
-| P1 | Adaptive threshold | Use row-ring/integral strategy by radius and padded edge handling. | Mean/Gaussian modes are stable across random, gradient, flat, and camera fixtures. |
-| P1 | Bilateral 3x3 | Flatten padded-row neighbor access and hoist invariant weights without large pair tables. | No large scratch regression; random and camera fixtures improve. |
-| P2 | Flood/regions/components | Convert pixel queues to scanline/run queues where exact connectivity permits. | Queue pressure and scratch fall on sparse/large-region masks. |
-| P2 | Morphology/skeleton/hysteresis | Use compact state, active bounds, row rings, and padded borders. | Iterative ops avoid scanning unchanged full frames. |
-| P2 | Warp/remap | Split identity, translation, affine nearest, and general remap scalar kernels. | Each named mode has direct OpenCV comparison and no benchmark ambiguity. |
+| Priority | Area | Status | Work | Done When |
+| --- | --- | --- | --- | --- |
+| P0 | Bench parity | In progress | Ensure OpenCV and Eidos compare the same fixtures and modes for every overlapped operation. | Reports include fixture, size, mode, OpenCV optimized/scalar-ish, Eidos time, scratch, and ratio. |
+| P0 | Contours | Done | Add OpenCV-style byte Suzuki CCOMP path with padded scratch and recycled labels. | `suzuki_abe_ccomp_border_following` has a byte path with wider-label fallback, correctness tests, and same-fixture benchmarks. |
+| P0 | Contours | In progress | Replace full per-pixel scan with transition/run scan. | Sparse, dense, and camera-frame contour fixtures stop paying full-frame label cost. |
+| P0 | Contours | In progress | Rewrite border follower around padded linear offsets. | Hot loop has no bounds-check helper calls and preserves hierarchy tests. |
+| P1 | Packed luma paths | Pending | Add reusable/native packed-row luma handling for threshold, absdiff, scene change, and local filters. | Packed formats avoid repeated full-frame luma materialization and improve together. |
+| P1 | Gaussian family | Pending | Use row rings and fuse blur+combine for DoG, unsharp, and high-boost where semantics match. | Scratch is bounded by rows, not full frames, and OpenCV ratios improve on real fixtures. |
+| P1 | Bayer demosaic | Pending | Add pattern-specialized row-pair scalar kernels with exact bilinear/green-smoothed mode names. | Bayer worst cases close substantially without changing demosaic algorithm. |
+| P1 | Adaptive threshold | Pending | Use row-ring/integral strategy by radius and padded edge handling. | Mean/Gaussian modes are stable across random, gradient, flat, and camera fixtures. |
+| P1 | Bilateral 3x3 | Pending | Flatten padded-row neighbor access and hoist invariant weights without large pair tables. | No large scratch regression; random and camera fixtures improve. |
+| P2 | Flood/regions/components | Pending | Convert pixel queues to scanline/run queues where exact connectivity permits. | Queue pressure and scratch fall on sparse/large-region masks. |
+| P2 | Morphology/skeleton/hysteresis | Pending | Use compact state, active bounds, row rings, and padded borders. | Iterative ops avoid scanning unchanged full frames. |
+| P2 | Warp/remap | Pending | Split identity, translation, affine nearest, and general remap scalar kernels. | Each named mode has direct OpenCV comparison and no benchmark ambiguity. |
 
 ## Area Notes
 
@@ -71,6 +71,15 @@ Planned scalar work:
 - Scan row transitions instead of every pixel.
 - Follow borders with linear indices and neighbor offsets.
 - Preserve `RETR_CCOMP`/`CHAIN_APPROX_NONE` parity tests against OpenCV.
+
+Progress:
+
+- Done: byte-backed padded Suzuki CCOMP path with `i16`/`i32` fallback.
+- Done: byte-label fallback stress coverage for more than 127 isolated
+  components.
+- Done: same-fixture OpenCV contour comparison in the quick compare harness.
+- In progress: row-state scan skips for empty/full rows. This improved simple
+  1080p fixtures but does not yet match OpenCV's transition scanner.
 
 ### Connected Components And Region Extraction
 
