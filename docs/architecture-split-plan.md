@@ -145,7 +145,7 @@ binary entrypoints remain as loose `.rs` files.
 | Crate | Split Layout |
 | --- | --- |
 | `color` | `ops/{adjust,alpha,bayer,channel_swap,colorspace,histogram,mask,mask_applicator,merge_masks,policies,stats,to_luma}/mod.rs`, scalar families under `ops/baseline/{alpha,luma,mask_stats,packed_convert}/mod.rs`, Bayer bilinear under `ops/baseline/bayer_bilinear/{dispatch,fast_paths,row_writers,component_math,plan,fallback_pixels}/mod.rs`, shared row helpers under `rows/` |
-| `mask` | `threshold/{adaptive,fixed,global,hysteresis,output}/mod.rs`, scalar algorithms under `threshold/baseline/*/mod.rs`, `filters/*/mod.rs`, `filters/baseline/*/mod.rs`, `ops/*/mod.rs`, and `ops/baseline/*/mod.rs` |
+| `mask` | `threshold/{adaptive,fixed,global,hysteresis,output}/mod.rs`, scalar algorithms under `threshold/baseline/*/mod.rs`, local-stat thresholding under `threshold/baseline/local_stats/{api,radius3,generic_rows,row_helpers}/mod.rs`, `filters/*/mod.rs`, `filters/baseline/*/mod.rs`, `ops/*/mod.rs`, and `ops/baseline/*/mod.rs` |
 | `filter` | `blur/*/mod.rs`, `blur/baseline/*/mod.rs`, `edges/*/mod.rs`, `edges/baseline/*/mod.rs`, directional gradient under `edges/baseline/gradient/{api,clamp_magnitude,clamp_output,direct_output,clamp_kind}/mod.rs`, `adjustments/*/mod.rs`, `adjustments/baseline/*/mod.rs`, `convolution/*/mod.rs`, `clahe/mod.rs`, and `pyramid/mod.rs` |
 | `contour` | `find_contours/api/{lifecycle,apply,connected_components,raster_boundary,suzuki_abe_paths,external_components,hole_tracing,instrumentation,path_metadata}/mod.rs`, `find_contours/{boundary_runs,suzuki_abe,scanline_components}/mod.rs`, `analysis/*/mod.rs`, and `analysis/baseline/geometry_metrics/mod.rs` |
 | `geometry` | `resize/{api,nearest_kernel,roi}/mod.rs`, `warp/{api,fast_paths,remap_sampling}/mod.rs`, and `transform/{crop,flip,rotate}/mod.rs` |
@@ -227,6 +227,8 @@ No step should mix architecture movement with algorithm or optimization changes.
   cleanup/integral, Zhang-Suen skeletonize, and gradient gate files; split ops
   kernels into allocation, grayscale arithmetic, combine, hit-or-miss,
   reconstruction, basic, and morphology files.
+- [x] Split the remaining local-stat threshold root into API dispatch,
+  radius-3 specialized rows, generic row paths, and shared row/value helpers.
 - [x] Split `filter` blur kernels into box blur, bilateral, gaussian, local
   filter, median/speckle, and utility files; split edge kernels into gaussian
   buffer, LoG, NMS, gradient, and packed-gradient files; split adjustments and
