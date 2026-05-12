@@ -435,14 +435,14 @@ per-crate runner changes smaller and easier to review.
 
 ## Split Order
 
-1. [ ] Benchmark baseline: generate per-crate high-confidence baseline metrics.
+1. [x] Benchmark baseline: generate per-crate high-confidence baseline metrics.
 2. [x] Split `benches::support` enough to make repeated comparisons safer.
-3. [ ] Split `mask::threshold` and `mask::filters` by operation family.
-4. [ ] Split `filter::blur` and `filter::edges`.
-5. [ ] Split `color::ops::kernels` by operation family.
-6. [ ] Split `contour::finder` by named algorithm/mode.
-7. [ ] Split `geometry::warp` and `motion` packed-luma paths.
-8. [ ] Split draw/aruco/detectors only where acceleration work needs clearer seams.
+3. [x] Split `mask::threshold` and `mask::filters` by operation family.
+4. [x] Split `filter::blur` and `filter::edges`.
+5. [x] Split `color::ops::kernels` by operation family.
+6. [x] Split `contour::find_contours` by named algorithm/mode.
+7. [x] Split `geometry::warp` and `motion` packed-luma paths.
+8. [x] Split draw/aruco/detectors only where acceleration work needs clearer seams.
 
 Each step gets:
 
