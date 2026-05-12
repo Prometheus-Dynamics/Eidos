@@ -328,6 +328,10 @@ Progress:
 - Done: `threshold_hysteresis` no longer queues promoted weak pixels that are
   later in the initial raster scan, avoiding duplicate queue work while keeping
   the same 8-connected propagation result.
+- Done: packed-input `threshold_hysteresis` classifies RGB/BGR luma by
+  comparing the weighted luma sum directly against `low << 8` and `high << 8`.
+  This preserves the existing encoded-luma threshold semantics while removing
+  avoidable per-pixel luma narrowing in packed rows.
 - Done: iterative morphology skeletonization has explicit algorithm naming and
   switches to bounded erosion/accumulation once the foreground has contracted.
 - Done: iterative morphology skeletonization now enters bounded
@@ -363,6 +367,9 @@ Progress:
   1920x1080 random native hysteresis to about `12.1-12.4 ms` with only
   `16 KiB` scratch, down from about `2 MiB`; packed random paths are about
   `21-22 ms` with about `2 KiB` scratch, down from about `4 MiB`.
+- Verified: `metrics/pre-simd-hysteresis-packed-sum-2026-05-12/` nudges
+  packed random hysteresis from roughly `21.1-22.0 ms` into roughly
+  `20.5-21.5 ms` with the same `2 KiB` scratch.
 - Verified: `metrics/pre-simd-iterative-skeleton-sparse-bounds-2026-05-12/`
   moves 1920x1080 sparse iterative morphology skeletonization from about
   `156 ms` to about `16 ms`, while random remains around `140-141 ms`.

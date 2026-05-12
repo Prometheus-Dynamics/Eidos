@@ -2567,10 +2567,28 @@ fn classify_hysteresis_packed_row_offsets<
     high: u8,
     state: &mut [u8],
 ) {
+    let low_sum = u16::from(low) << 8;
+    let high_sum = u16::from(high) << 8;
     for x in 0..state.len() {
         let start = x * BPP;
-        let value = packed_luma_rgb(data[start + R], data[start + G], data[start + B]);
-        state[x] = classify_hysteresis_value(value, low, high);
+        let sum = LUMA_R[data[start + R] as usize]
+            + LUMA_G[data[start + G] as usize]
+            + LUMA_B[data[start + B] as usize];
+        state[x] = classify_hysteresis_luma_sum(sum, low_sum, high_sum);
+    }
+}
+
+#[inline]
+fn classify_hysteresis_luma_sum(value: u16, low: u16, high: u16) -> u8 {
+    const WEAK: u8 = 1;
+    const STRONG: u8 = 2;
+
+    if value >= high {
+        STRONG
+    } else if value >= low {
+        WEAK
+    } else {
+        0
     }
 }
 
