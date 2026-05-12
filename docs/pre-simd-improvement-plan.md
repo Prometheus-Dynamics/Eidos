@@ -328,6 +328,9 @@ Progress:
 - Done: iterative morphology skeletonization reuses its operation-owned eroded
   and next work masks across same-shape frames instead of reallocating/cloning
   work images on every apply.
+- Done: Zhang-Suen thinning reuses its operation-owned current-state buffer on
+  same-shape frames without zero-filling it before the source raster fully
+  overwrites it.
 - Done: compound morphology now reuses operation-owned temporary masks for
   open, close, gradient, tophat, blackhat, and custom-kernel compound modes.
 - Verified: `cargo test -p eidos-mask morphology --release`, including
@@ -344,15 +347,27 @@ Progress:
 - Verified: `iterative_skeletonize_reuses_work_masks_between_frames` covers
   same-shape video-frame reuse for iterative morphology skeletonization. This
   reduces allocation churn, but does not solve the high iteration count.
+- Verified: `metrics/pre-simd-zhang-suen-reuse-fill-2026-05-12/` keeps
+  Zhang-Suen scratch at about `1.98-2.04 MiB` and avoids the rejected
+  active-candidate scratch regression. In this run, 1920x1080 random
+  Zhang-Suen is about `1.44 s`, while sparse/dense/camera fixtures are about
+  `11.1-11.4 ms`.
+- Measured and rejected: the first active-candidate Zhang-Suen pass in
+  `metrics/pre-simd-zhang-suen-candidates-2026-05-12/` improved sparse masks
+  slightly but regressed random masks to about `1.75-1.77 s` and raised scratch
+  to about `2.54 MiB`. Do not revive that approach without a locality-aware
+  frontier representation and stronger output-equivalence coverage.
 
 Remaining gap:
 
 - This area is not done because skeletonize remains a major slow path:
   iterative morphology is about `140-157 ms` sparse/random and about
-  `1.85-1.88 s` dense/camera; Zhang-Suen is about `12 ms` sparse/dense/camera
-  but about `1.55-1.56 s` random. The next valid scalar work is active-frontier
-  Zhang-Suen marking or tighter dirty-region tracking, kept under the explicit
-  `ZhangSuenThinning` mode.
+  `1.85-1.88 s` dense/camera; Zhang-Suen is about `11-12 ms`
+  sparse/dense/camera but remains about `1.4-1.5 s` random. The next valid
+  scalar work is tighter dirty-region tracking with good locality, packed
+  row/bit state for the current mask, or a separately named alternative
+  thinning mode. Keep all Zhang-Suen changes under the explicit
+  `ZhangSuenThinning` mode and prove output equivalence.
 
 ### Geometry And Sampling
 

@@ -2489,8 +2489,9 @@ pub(super) fn zhang_suen_thinning(
     let width = rows.row_bytes();
     let height = rows.len();
     let pixels = width.saturating_mul(height);
-    current.clear();
-    current.resize(pixels, 0);
+    if current.len() != pixels {
+        current.resize(pixels, 0);
+    }
     let mut active = ScanBounds::empty();
     for y in 0..height {
         let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
