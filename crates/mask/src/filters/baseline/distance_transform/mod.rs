@@ -111,6 +111,9 @@ pub(crate) fn distance_transform_l2(
     let rows = src.as_frame().visible_rows(0)?;
     let width = rows.row_bytes();
     let height = rows.len();
+    if fill_constant_distance_output_if_trivial(rows, dst, width)? {
+        return Ok(());
+    }
     let pixels = width.saturating_mul(height);
     let work_len = width.max(height);
     let mut has_background = false;

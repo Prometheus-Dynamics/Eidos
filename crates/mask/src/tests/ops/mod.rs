@@ -1614,7 +1614,11 @@ fn distance_transform_uses_zero_scratch_for_constant_masks() {
         (FixturePattern::Solid(0), 0),
         (FixturePattern::Solid(255), 255),
     ] {
-        for metric in [DistanceMetric::L1, DistanceMetric::Chessboard] {
+        for metric in [
+            DistanceMetric::L1,
+            DistanceMetric::Chessboard,
+            DistanceMetric::L2,
+        ] {
             let src = FrameFixture::new(FixtureSize {
                 width: 5,
                 height: 4,
