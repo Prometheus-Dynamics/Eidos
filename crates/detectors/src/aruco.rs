@@ -5,7 +5,7 @@ use eidos_aruco::{
 };
 use eidos_contour::{
     ContourFinder, ContourFinderArgs, ContourFinderConfig, ContourMeasurer, PointF, PointI, RectI,
-    quad_candidate,
+    ContourTraceAlgorithm, quad_candidate,
 };
 use eidos_core::{ColorSpace, EidosError, FourCc, FrameLease, MaskFrame, MediaFormat};
 use eidos_mask::{AdaptiveMeanThreshold, AdaptiveThresholdConfig, ThresholdArgs};
@@ -216,6 +216,7 @@ impl CandidateQuadFinder {
             config,
             contours: ContourFinder::new(ContourFinderConfig {
                 external_only: true,
+                algorithm: ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing,
                 ..ContourFinderConfig::default()
             }),
             measurer: ContourMeasurer::new(),
