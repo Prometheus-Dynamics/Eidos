@@ -176,65 +176,135 @@ pub(crate) fn demosaic_green_start_bilinear_fast<
         let mut x = 1usize;
         if RED_FIRST_ON_EVEN && even_row {
             for pair in dst[BPP..interior_end * BPP].chunks_exact_mut(BPP * 2) {
-                let first = red_site_components_from_rows(top, center, bottom, x);
-                let second = green_red_horizontal_components_from_rows::<GREEN_SMOOTHED>(
-                    top,
-                    center,
-                    bottom,
-                    x + 1,
+                let red = center[x];
+                let green = avg_bayer_sum4(
+                    center[x - 1] as u16 + center[x + 1] as u16 + top[x] as u16 + bottom[x] as u16,
                 );
-                write_bilinear_fast_pair::<BGR, BPP>(pair, first, second);
+                let blue = avg_bayer_sum4(
+                    top[x - 1] as u16
+                        + top[x + 1] as u16
+                        + bottom[x - 1] as u16
+                        + bottom[x + 1] as u16,
+                );
+                let gx = x + 1;
+                let green_red = avg_bayer_sum2(center[gx - 1] as u16 + center[gx + 1] as u16);
+                let green_blue = avg_bayer_sum2(top[gx] as u16 + bottom[gx] as u16);
+                let green_value = green_site_value::<GREEN_SMOOTHED>(top, center, bottom, gx);
+                write_bilinear_fast_pair::<BGR, BPP>(
+                    pair,
+                    (red, green, blue),
+                    (green_red, green_value, green_blue),
+                );
                 x += 2;
             }
             if x < interior_end {
-                let (r, g, b) = red_site_components_from_rows(top, center, bottom, x);
-                write_bilinear_fast_components_at::<BGR, BPP>(dst, x * BPP, r, g, b);
+                let green = avg_bayer_sum4(
+                    center[x - 1] as u16 + center[x + 1] as u16 + top[x] as u16 + bottom[x] as u16,
+                );
+                let blue = avg_bayer_sum4(
+                    top[x - 1] as u16
+                        + top[x + 1] as u16
+                        + bottom[x - 1] as u16
+                        + bottom[x + 1] as u16,
+                );
+                write_bilinear_fast_components_at::<BGR, BPP>(dst, x * BPP, center[x], green, blue);
             }
         } else if !RED_FIRST_ON_EVEN && even_row {
             for pair in dst[BPP..interior_end * BPP].chunks_exact_mut(BPP * 2) {
-                let first = blue_site_components_from_rows(top, center, bottom, x);
-                let second = green_blue_horizontal_components_from_rows::<GREEN_SMOOTHED>(
-                    top,
-                    center,
-                    bottom,
-                    x + 1,
+                let red = avg_bayer_sum4(
+                    top[x - 1] as u16
+                        + top[x + 1] as u16
+                        + bottom[x - 1] as u16
+                        + bottom[x + 1] as u16,
                 );
-                write_bilinear_fast_pair::<BGR, BPP>(pair, first, second);
+                let green = avg_bayer_sum4(
+                    center[x - 1] as u16 + center[x + 1] as u16 + top[x] as u16 + bottom[x] as u16,
+                );
+                let blue = center[x];
+                let gx = x + 1;
+                let green_red = avg_bayer_sum2(top[gx] as u16 + bottom[gx] as u16);
+                let green_blue = avg_bayer_sum2(center[gx - 1] as u16 + center[gx + 1] as u16);
+                let green_value = green_site_value::<GREEN_SMOOTHED>(top, center, bottom, gx);
+                write_bilinear_fast_pair::<BGR, BPP>(
+                    pair,
+                    (red, green, blue),
+                    (green_red, green_value, green_blue),
+                );
                 x += 2;
             }
             if x < interior_end {
-                let (r, g, b) = blue_site_components_from_rows(top, center, bottom, x);
-                write_bilinear_fast_components_at::<BGR, BPP>(dst, x * BPP, r, g, b);
+                let red = avg_bayer_sum4(
+                    top[x - 1] as u16
+                        + top[x + 1] as u16
+                        + bottom[x - 1] as u16
+                        + bottom[x + 1] as u16,
+                );
+                let green = avg_bayer_sum4(
+                    center[x - 1] as u16 + center[x + 1] as u16 + top[x] as u16 + bottom[x] as u16,
+                );
+                write_bilinear_fast_components_at::<BGR, BPP>(dst, x * BPP, red, green, center[x]);
             }
         } else if RED_FIRST_ON_EVEN {
             for pair in dst[BPP..interior_end * BPP].chunks_exact_mut(BPP * 2) {
-                let first = green_blue_horizontal_components_from_rows::<GREEN_SMOOTHED>(
-                    top, center, bottom, x,
+                let green_red = avg_bayer_sum2(top[x] as u16 + bottom[x] as u16);
+                let green_blue = avg_bayer_sum2(center[x - 1] as u16 + center[x + 1] as u16);
+                let green_value = green_site_value::<GREEN_SMOOTHED>(top, center, bottom, x);
+                let bx = x + 1;
+                let red = avg_bayer_sum4(
+                    top[bx - 1] as u16
+                        + top[bx + 1] as u16
+                        + bottom[bx - 1] as u16
+                        + bottom[bx + 1] as u16,
                 );
-                let second = blue_site_components_from_rows(top, center, bottom, x + 1);
-                write_bilinear_fast_pair::<BGR, BPP>(pair, first, second);
+                let blue_green = avg_bayer_sum4(
+                    center[bx - 1] as u16
+                        + center[bx + 1] as u16
+                        + top[bx] as u16
+                        + bottom[bx] as u16,
+                );
+                write_bilinear_fast_pair::<BGR, BPP>(
+                    pair,
+                    (green_red, green_value, green_blue),
+                    (red, blue_green, center[bx]),
+                );
                 x += 2;
             }
             if x < interior_end {
-                let (r, g, b) = green_blue_horizontal_components_from_rows::<GREEN_SMOOTHED>(
-                    top, center, bottom, x,
-                );
-                write_bilinear_fast_components_at::<BGR, BPP>(dst, x * BPP, r, g, b);
+                let red = avg_bayer_sum2(top[x] as u16 + bottom[x] as u16);
+                let blue = avg_bayer_sum2(center[x - 1] as u16 + center[x + 1] as u16);
+                let green = green_site_value::<GREEN_SMOOTHED>(top, center, bottom, x);
+                write_bilinear_fast_components_at::<BGR, BPP>(dst, x * BPP, red, green, blue);
             }
         } else {
             for pair in dst[BPP..interior_end * BPP].chunks_exact_mut(BPP * 2) {
-                let first = green_red_horizontal_components_from_rows::<GREEN_SMOOTHED>(
-                    top, center, bottom, x,
+                let green_red = avg_bayer_sum2(center[x - 1] as u16 + center[x + 1] as u16);
+                let green_blue = avg_bayer_sum2(top[x] as u16 + bottom[x] as u16);
+                let green_value = green_site_value::<GREEN_SMOOTHED>(top, center, bottom, x);
+                let rx = x + 1;
+                let red_green = avg_bayer_sum4(
+                    center[rx - 1] as u16
+                        + center[rx + 1] as u16
+                        + top[rx] as u16
+                        + bottom[rx] as u16,
                 );
-                let second = red_site_components_from_rows(top, center, bottom, x + 1);
-                write_bilinear_fast_pair::<BGR, BPP>(pair, first, second);
+                let blue = avg_bayer_sum4(
+                    top[rx - 1] as u16
+                        + top[rx + 1] as u16
+                        + bottom[rx - 1] as u16
+                        + bottom[rx + 1] as u16,
+                );
+                write_bilinear_fast_pair::<BGR, BPP>(
+                    pair,
+                    (green_red, green_value, green_blue),
+                    (center[rx], red_green, blue),
+                );
                 x += 2;
             }
             if x < interior_end {
-                let (r, g, b) = green_red_horizontal_components_from_rows::<GREEN_SMOOTHED>(
-                    top, center, bottom, x,
-                );
-                write_bilinear_fast_components_at::<BGR, BPP>(dst, x * BPP, r, g, b);
+                let red = avg_bayer_sum2(center[x - 1] as u16 + center[x + 1] as u16);
+                let blue = avg_bayer_sum2(top[x] as u16 + bottom[x] as u16);
+                let green = green_site_value::<GREEN_SMOOTHED>(top, center, bottom, x);
+                write_bilinear_fast_components_at::<BGR, BPP>(dst, x * BPP, red, green, blue);
             }
         }
 
