@@ -2066,6 +2066,29 @@ fn unsharp_mask_matches_full_frame_gaussian_blend_oracle() {
 }
 
 #[test]
+fn common_unsharp_mask_uses_static_blend_table() {
+    let source = [
+        20, 24, 35, 40, 50, 22, 120, 60, 42, 55, 25, 64, 200, 70, 58, 30, 45, 66, 80, 95,
+    ];
+    let mut frame = luma_frame(5, 4, 2, &source);
+    let mut unsharp = UnsharpMask::new(UnsharpMaskConfig {
+        radius: 1,
+        amount: 0.75,
+        border: BorderMode::Clamp,
+    });
+
+    unsharp
+        .apply(LumaInPlaceArgs { frame: &mut frame })
+        .expect("unsharp");
+
+    assert_eq!(
+        visible_luma_bytes(frame.as_frame(), 5, 4),
+        unsharp_oracle(&source, 5, 4, 1, 0.75)
+    );
+    assert!(unsharp.scratch_capacity_bytes() < 256 * 256);
+}
+
+#[test]
 fn high_boost_sharpen_boosts_local_contrast_in_place() {
     let mut frame = LumaFrame::from_frame_unchecked(
         FrameFixture::new(FixtureSize {
@@ -2122,4 +2145,27 @@ fn high_boost_sharpen_matches_full_frame_gaussian_blend_oracle() {
     );
     let plane = frame.as_frame().planes().pop().expect("high boost plane");
     assert_eq!(&plane.data()[5..7], &[0xA5, 0xA5]);
+}
+
+#[test]
+fn common_high_boost_uses_static_blend_table() {
+    let source = [
+        20, 24, 35, 40, 50, 22, 120, 60, 42, 55, 25, 64, 200, 70, 58, 30, 45, 66, 80, 95,
+    ];
+    let mut frame = luma_frame(5, 4, 2, &source);
+    let mut sharpen = HighBoostSharpen::new(HighBoostConfig {
+        radius: 1,
+        boost: 1.5,
+        border: BorderMode::Clamp,
+    });
+
+    sharpen
+        .apply(LumaInPlaceArgs { frame: &mut frame })
+        .expect("high boost");
+
+    assert_eq!(
+        visible_luma_bytes(frame.as_frame(), 5, 4),
+        high_boost_oracle(&source, 5, 4, 1, 1.5)
+    );
+    assert!(sharpen.scratch_capacity_bytes() < 256 * 256);
 }

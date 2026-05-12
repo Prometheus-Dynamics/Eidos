@@ -1,5 +1,6 @@
 use super::*;
 use crate::adjustments::baseline::{blend_gaussian_3x3_clamp_in_place, gaussian_blur_into_scratch};
+use std::sync::OnceLock;
 
 impl UnsharpMask {
     pub fn new(config: UnsharpMaskConfig) -> Self {
@@ -33,8 +34,19 @@ impl UnsharpMask {
         validate_luma_dst(args.frame)?;
         validate_writable(args.frame.as_frame_mut())?;
         let amount = self.config.amount.max(0.0);
+        if self.config.radius == 1
+            && self.config.border == crate::BorderMode::Clamp
+            && amount == 0.75
+        {
+            blend_gaussian_3x3_clamp_in_place(
+                args.frame,
+                &mut self.horizontal_sums,
+                unsharp_075_table(),
+            )?;
+            return Ok(());
+        }
         if self.blend_table_amount != Some(amount) {
-            build_unsharp_table(amount, &mut self.blend_table);
+            build_unsharp_vec_table(amount, &mut self.blend_table);
             self.blend_table_amount = Some(amount);
         }
         if self.config.radius == 1 && self.config.border == crate::BorderMode::Clamp {
@@ -64,10 +76,30 @@ impl UnsharpMask {
     }
 }
 
-fn build_unsharp_table(amount: f32, table: &mut Vec<u8>) {
+fn unsharp_075_table() -> &'static [u8; 256 * 256] {
+    static TABLE: OnceLock<[u8; 256 * 256]> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        let mut table = [0; 256 * 256];
+        build_unsharp_array_table(0.75, &mut table);
+        table
+    })
+}
+
+fn build_unsharp_vec_table(amount: f32, table: &mut Vec<u8>) {
     if table.len() != 256 * 256 {
         table.resize(256 * 256, 0);
     }
+    for original in 0..=255usize {
+        for blurred in 0..=255usize {
+            table[(original << 8) | blurred] = (original as f32
+                + (original as f32 - blurred as f32) * amount)
+                .round()
+                .clamp(0.0, 255.0) as u8;
+        }
+    }
+}
+
+fn build_unsharp_array_table(amount: f32, table: &mut [u8; 256 * 256]) {
     for original in 0..=255usize {
         for blurred in 0..=255usize {
             table[(original << 8) | blurred] = (original as f32
