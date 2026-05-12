@@ -1,0 +1,441 @@
+pub(super) fn hysteresis_threshold_rows(
+    config: HysteresisThresholdConfig,
+    src: eidos_frame::LumaRows<'_>,
+    dst: &mut MaskFrame,
+    scratch: &mut Scratch,
+) -> EidosResult<()> {
+    const STRONG: u8 = 2;
+
+    let height = src.len();
+    let width = src.width();
+    let pixels = width.saturating_mul(height);
+    if pixels > u32::MAX as usize {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "hysteresis queue exceeds u32 pixel index capacity",
+        });
+    }
+    let low = config.low.min(config.high);
+    let high = config.low.max(config.high);
+    let (_, queue) = scratch.named_bytes_and_u32_stack_buffer("hysteresis-state", 0);
+    let mut planes = dst.as_frame_mut().planes_mut();
+    let plane = planes
+        .get_mut(0)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "hysteresis threshold output has no writable plane",
+        })?;
+    let stride = plane.stride();
+    let state = plane.data();
+
+    for y in 0..height {
+        let row = src.row(y)?;
+        let row_start = y * stride;
+        classify_hysteresis_row(row, low, high, &mut state[row_start..row_start + width])?;
+    }
+
+    if stride == width {
+        for y in 0..height {
+            for x in 0..width {
+                let index = y * width + x;
+                if state[index] == STRONG {
+                    promote_weak_hysteresis_neighbors_contiguous_scan(
+                        state, queue, width, height, x, y, index,
+                    );
+                }
+            }
+        }
+
+        let mut head = 0usize;
+        while head < queue.len() {
+            let index = queue[head] as usize;
+            head += 1;
+            let x = index % width;
+            let y = index / width;
+            promote_weak_hysteresis_neighbors_contiguous(state, queue, width, height, x, y);
+        }
+    } else {
+        for y in 0..height {
+            let row_start = y * stride;
+            for x in 0..width {
+                if state[row_start + x] == STRONG {
+                    promote_weak_hysteresis_neighbors_strided_scan(
+                        state,
+                        queue,
+                        width,
+                        height,
+                        stride,
+                        x,
+                        y,
+                        y * width + x,
+                    );
+                }
+            }
+        }
+
+        let mut head = 0usize;
+        while head < queue.len() {
+            let index = queue[head] as usize;
+            head += 1;
+            let x = index % width;
+            let y = index / width;
+            promote_weak_hysteresis_neighbors_strided(state, queue, width, height, stride, x, y);
+        }
+    }
+
+    for y in 0..height {
+        let row_start = y * stride;
+        let row = &mut state[row_start..row_start + width];
+        for value in row {
+            *value = if *value == STRONG { 255 } else { 0 };
+        }
+    }
+    Ok(())
+}
+
+fn classify_hysteresis_row(
+    row: eidos_frame::LumaRow<'_>,
+    low: u8,
+    high: u8,
+    state: &mut [u8],
+) -> EidosResult<()> {
+    match row.kind() {
+        LumaSourceKind::Native | LumaSourceKind::Nv12 => {
+            classify_hysteresis_native_row(row.data(), low, high, state);
+        }
+        LumaSourceKind::Yuyv => {
+            classify_hysteresis_strided_row::<2>(row.data(), low, high, state);
+        }
+        LumaSourceKind::PackedColor(channels) => {
+            classify_hysteresis_packed_row(row.data(), channels, low, high, state);
+        }
+    }
+    Ok(())
+}
+
+#[inline]
+fn classify_hysteresis_native_row(data: &[u8], low: u8, high: u8, state: &mut [u8]) {
+    for x in 0..state.len() {
+        state[x] = classify_hysteresis_value(data[x], low, high);
+    }
+}
+
+#[inline]
+fn classify_hysteresis_strided_row<const STRIDE: usize>(
+    data: &[u8],
+    low: u8,
+    high: u8,
+    state: &mut [u8],
+) {
+    for x in 0..state.len() {
+        state[x] = classify_hysteresis_value(data[x * STRIDE], low, high);
+    }
+}
+
+#[inline]
+fn classify_hysteresis_packed_row(
+    data: &[u8],
+    channels: PackedChannels,
+    low: u8,
+    high: u8,
+    state: &mut [u8],
+) {
+    match channels {
+        PackedChannels::Rgb => {
+            classify_hysteresis_packed_row_offsets::<3, 0, 1, 2>(data, low, high, state)
+        }
+        PackedChannels::Bgr => {
+            classify_hysteresis_packed_row_offsets::<3, 2, 1, 0>(data, low, high, state)
+        }
+        PackedChannels::Rgba => {
+            classify_hysteresis_packed_row_offsets::<4, 0, 1, 2>(data, low, high, state)
+        }
+        PackedChannels::Bgra => {
+            classify_hysteresis_packed_row_offsets::<4, 2, 1, 0>(data, low, high, state)
+        }
+    }
+}
+
+#[inline]
+fn classify_hysteresis_packed_row_offsets<
+    const BPP: usize,
+    const R: usize,
+    const G: usize,
+    const B: usize,
+>(
+    data: &[u8],
+    low: u8,
+    high: u8,
+    state: &mut [u8],
+) {
+    let low_sum = u16::from(low) << 8;
+    let high_sum = u16::from(high) << 8;
+    for x in 0..state.len() {
+        let start = x * BPP;
+        let sum = LUMA_R[data[start + R] as usize]
+            + LUMA_G[data[start + G] as usize]
+            + LUMA_B[data[start + B] as usize];
+        state[x] = classify_hysteresis_luma_sum(sum, low_sum, high_sum);
+    }
+}
+
+#[inline]
+fn classify_hysteresis_luma_sum(value: u16, low: u16, high: u16) -> u8 {
+    const WEAK: u8 = 1;
+    const STRONG: u8 = 2;
+
+    if value >= high {
+        STRONG
+    } else if value >= low {
+        WEAK
+    } else {
+        0
+    }
+}
+
+#[inline]
+fn classify_hysteresis_value(value: u8, low: u8, high: u8) -> u8 {
+    const WEAK: u8 = 1;
+    const STRONG: u8 = 2;
+
+    if value >= high {
+        STRONG
+    } else if value >= low {
+        WEAK
+    } else {
+        0
+    }
+}
+
+fn promote_weak_hysteresis_neighbors_contiguous(
+    state: &mut [u8],
+    queue: &mut Vec<u32>,
+    width: usize,
+    height: usize,
+    x: usize,
+    y: usize,
+) {
+    if x > 0 && y > 0 && x + 1 < width && y + 1 < height {
+        let center = y * width + x;
+        promote_hysteresis_neighbor(state, queue, center - width - 1, center - width - 1);
+        promote_hysteresis_neighbor(state, queue, center - width, center - width);
+        promote_hysteresis_neighbor(state, queue, center - width + 1, center - width + 1);
+        promote_hysteresis_neighbor(state, queue, center - 1, center - 1);
+        promote_hysteresis_neighbor(state, queue, center + 1, center + 1);
+        promote_hysteresis_neighbor(state, queue, center + width - 1, center + width - 1);
+        promote_hysteresis_neighbor(state, queue, center + width, center + width);
+        promote_hysteresis_neighbor(state, queue, center + width + 1, center + width + 1);
+        return;
+    }
+
+    let y_min = y.saturating_sub(1);
+    let y_max = y.saturating_add(1).min(height.saturating_sub(1));
+    let x_min = x.saturating_sub(1);
+    let x_max = x.saturating_add(1).min(width.saturating_sub(1));
+    for yy in y_min..=y_max {
+        for xx in x_min..=x_max {
+            let neighbor = yy * width + xx;
+            promote_hysteresis_neighbor(state, queue, neighbor, neighbor);
+        }
+    }
+}
+
+fn promote_weak_hysteresis_neighbors_contiguous_scan(
+    state: &mut [u8],
+    queue: &mut Vec<u32>,
+    width: usize,
+    height: usize,
+    x: usize,
+    y: usize,
+    scan_index: usize,
+) {
+    if x > 0 && y > 0 && x + 1 < width && y + 1 < height {
+        let center = y * width + x;
+        promote_hysteresis_neighbor_scan(
+            state,
+            queue,
+            center - width - 1,
+            center - width - 1,
+            scan_index,
+        );
+        promote_hysteresis_neighbor_scan(state, queue, center - width, center - width, scan_index);
+        promote_hysteresis_neighbor_scan(
+            state,
+            queue,
+            center - width + 1,
+            center - width + 1,
+            scan_index,
+        );
+        promote_hysteresis_neighbor_scan(state, queue, center - 1, center - 1, scan_index);
+        promote_hysteresis_neighbor_scan(state, queue, center + 1, center + 1, scan_index);
+        promote_hysteresis_neighbor_scan(
+            state,
+            queue,
+            center + width - 1,
+            center + width - 1,
+            scan_index,
+        );
+        promote_hysteresis_neighbor_scan(state, queue, center + width, center + width, scan_index);
+        promote_hysteresis_neighbor_scan(
+            state,
+            queue,
+            center + width + 1,
+            center + width + 1,
+            scan_index,
+        );
+        return;
+    }
+
+    let y_min = y.saturating_sub(1);
+    let y_max = y.saturating_add(1).min(height.saturating_sub(1));
+    let x_min = x.saturating_sub(1);
+    let x_max = x.saturating_add(1).min(width.saturating_sub(1));
+    for yy in y_min..=y_max {
+        for xx in x_min..=x_max {
+            let neighbor = yy * width + xx;
+            promote_hysteresis_neighbor_scan(state, queue, neighbor, neighbor, scan_index);
+        }
+    }
+}
+
+fn promote_weak_hysteresis_neighbors_strided(
+    state: &mut [u8],
+    queue: &mut Vec<u32>,
+    width: usize,
+    height: usize,
+    stride: usize,
+    x: usize,
+    y: usize,
+) {
+    if x > 0 && y > 0 && x + 1 < width && y + 1 < height {
+        let center = y * stride + x;
+        let queue_center = y * width + x;
+        promote_hysteresis_neighbor(state, queue, center - stride - 1, queue_center - width - 1);
+        promote_hysteresis_neighbor(state, queue, center - stride, queue_center - width);
+        promote_hysteresis_neighbor(state, queue, center - stride + 1, queue_center - width + 1);
+        promote_hysteresis_neighbor(state, queue, center - 1, queue_center - 1);
+        promote_hysteresis_neighbor(state, queue, center + 1, queue_center + 1);
+        promote_hysteresis_neighbor(state, queue, center + stride - 1, queue_center + width - 1);
+        promote_hysteresis_neighbor(state, queue, center + stride, queue_center + width);
+        promote_hysteresis_neighbor(state, queue, center + stride + 1, queue_center + width + 1);
+        return;
+    }
+
+    let y_min = y.saturating_sub(1);
+    let y_max = y.saturating_add(1).min(height.saturating_sub(1));
+    let x_min = x.saturating_sub(1);
+    let x_max = x.saturating_add(1).min(width.saturating_sub(1));
+    for yy in y_min..=y_max {
+        for xx in x_min..=x_max {
+            let state_index = yy * stride + xx;
+            let queue_index = yy * width + xx;
+            promote_hysteresis_neighbor(state, queue, state_index, queue_index);
+        }
+    }
+}
+
+fn promote_weak_hysteresis_neighbors_strided_scan(
+    state: &mut [u8],
+    queue: &mut Vec<u32>,
+    width: usize,
+    height: usize,
+    stride: usize,
+    x: usize,
+    y: usize,
+    scan_index: usize,
+) {
+    if x > 0 && y > 0 && x + 1 < width && y + 1 < height {
+        let center = y * stride + x;
+        let queue_center = y * width + x;
+        promote_hysteresis_neighbor_scan(
+            state,
+            queue,
+            center - stride - 1,
+            queue_center - width - 1,
+            scan_index,
+        );
+        promote_hysteresis_neighbor_scan(
+            state,
+            queue,
+            center - stride,
+            queue_center - width,
+            scan_index,
+        );
+        promote_hysteresis_neighbor_scan(
+            state,
+            queue,
+            center - stride + 1,
+            queue_center - width + 1,
+            scan_index,
+        );
+        promote_hysteresis_neighbor_scan(state, queue, center - 1, queue_center - 1, scan_index);
+        promote_hysteresis_neighbor_scan(state, queue, center + 1, queue_center + 1, scan_index);
+        promote_hysteresis_neighbor_scan(
+            state,
+            queue,
+            center + stride - 1,
+            queue_center + width - 1,
+            scan_index,
+        );
+        promote_hysteresis_neighbor_scan(
+            state,
+            queue,
+            center + stride,
+            queue_center + width,
+            scan_index,
+        );
+        promote_hysteresis_neighbor_scan(
+            state,
+            queue,
+            center + stride + 1,
+            queue_center + width + 1,
+            scan_index,
+        );
+        return;
+    }
+
+    let y_min = y.saturating_sub(1);
+    let y_max = y.saturating_add(1).min(height.saturating_sub(1));
+    let x_min = x.saturating_sub(1);
+    let x_max = x.saturating_add(1).min(width.saturating_sub(1));
+    for yy in y_min..=y_max {
+        for xx in x_min..=x_max {
+            let state_index = yy * stride + xx;
+            let queue_index = yy * width + xx;
+            promote_hysteresis_neighbor_scan(state, queue, state_index, queue_index, scan_index);
+        }
+    }
+}
+
+#[inline]
+fn promote_hysteresis_neighbor(
+    state: &mut [u8],
+    queue: &mut Vec<u32>,
+    state_index: usize,
+    queue_index: usize,
+) {
+    const WEAK: u8 = 1;
+    const STRONG: u8 = 2;
+
+    if state[state_index] == WEAK {
+        state[state_index] = STRONG;
+        queue.push(queue_index as u32);
+    }
+}
+
+#[inline]
+fn promote_hysteresis_neighbor_scan(
+    state: &mut [u8],
+    queue: &mut Vec<u32>,
+    state_index: usize,
+    queue_index: usize,
+    scan_index: usize,
+) {
+    const WEAK: u8 = 1;
+    const STRONG: u8 = 2;
+
+    if state[state_index] == WEAK {
+        state[state_index] = STRONG;
+        if queue_index <= scan_index {
+            queue.push(queue_index as u32);
+        }
+    }
+}

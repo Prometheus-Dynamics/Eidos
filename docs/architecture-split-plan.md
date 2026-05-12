@@ -123,7 +123,7 @@ Plain module splits are the default first move.
 | [x] | `macros` | proc macro crate | no op/backend split |
 | [x] | `io` | split into types, reports, bundles, PNM debug IO, and tests | keep codec/container/source/sink concerns separated |
 | [x] | `color` | scalar kernels split into packed conversion, alpha, luma, Bayer bilinear, and mask/stat families | keep future backend work under each operation family |
-| [ ] | `mask` | threshold/filter/op kernels are still monolithic | split by operation, then algorithm/mode, then backend where proven |
+| [x] | `mask` | threshold, filter, and ops kernels split by operation/algorithm family | add backend modules only where benchmarked neutral |
 | [ ] | `filter` | blur/edge kernel files still broad | split blur, edges, adjustments, convolution by algorithm family |
 | [ ] | `contour` | `finder.rs` is monolithic; analysis is mostly split | split `find_contours` by algorithm: Suzuki-Abe, connected-component boundaries, raster boundary |
 | [ ] | `geometry` | transform modules exist; `warp.rs` and `resize.rs` are standalone | split warp/resize by interpolation and transform mode |
@@ -477,4 +477,10 @@ No step should mix architecture movement with algorithm or optimization changes.
   validation, and tests split matches the current concern-level target.
 - [x] Split `color` broad scalar kernels into packed conversion, alpha, luma,
   Bayer bilinear demosaic, and mask/stat operation-family files.
+- [x] Split `mask` threshold kernels into fixed, local stats, adaptive mean,
+  adaptive gaussian, hysteresis, utilities, and global-level files; split
+  filter kernels into holes/border, flood fill, distance transform,
+  cleanup/integral, Zhang-Suen skeletonize, and gradient gate files; split ops
+  kernels into allocation, grayscale arithmetic, combine, hit-or-miss,
+  reconstruction, basic, and morphology files.
 - [x] Verified the workspace after the shell split with `cargo check --workspace`.
