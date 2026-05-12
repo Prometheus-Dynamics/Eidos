@@ -1,4 +1,5 @@
-pub(super) fn laplacian_buffer_pixel(
+pub(crate) use super::*;
+pub(crate) fn laplacian_buffer_pixel(
     buffer: &[u8],
     width: usize,
     height: usize,
@@ -15,7 +16,7 @@ pub(super) fn laplacian_buffer_pixel(
         .min(255) as u8
 }
 
-pub(super) fn log_radius1_clamp_rows(
+pub(crate) fn log_radius1_clamp_rows(
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     blurred_ring: &mut Vec<u8>,
@@ -82,7 +83,7 @@ pub(super) fn log_radius1_clamp_rows(
     result
 }
 
-fn ensure_log_horizontal_radius1(
+pub(crate) fn ensure_log_horizontal_radius1(
     src: LumaRows<'_>,
     width: usize,
     height: usize,
@@ -99,7 +100,12 @@ fn ensure_log_horizontal_radius1(
     Ok(())
 }
 
-fn fill_log_horizontal_radius1(src: LumaRows<'_>, width: usize, y: usize, out: &mut [u32]) {
+pub(crate) fn fill_log_horizontal_radius1(
+    src: LumaRows<'_>,
+    width: usize,
+    y: usize,
+    out: &mut [u32],
+) {
     let Ok(row) = src.row(y) else {
         return;
     };
@@ -124,7 +130,12 @@ fn fill_log_horizontal_radius1(src: LumaRows<'_>, width: usize, y: usize, out: &
     }
 }
 
-fn fill_log_horizontal_radius1_strided(data: &[u8], width: usize, stride: usize, out: &mut [u32]) {
+pub(crate) fn fill_log_horizontal_radius1_strided(
+    data: &[u8],
+    width: usize,
+    stride: usize,
+    out: &mut [u32],
+) {
     for (x, sum) in out.iter_mut().enumerate().take(width) {
         let left = x.saturating_sub(1);
         let right = x.saturating_add(1).min(width.saturating_sub(1));
@@ -134,7 +145,7 @@ fn fill_log_horizontal_radius1_strided(data: &[u8], width: usize, stride: usize,
     }
 }
 
-fn fill_log_horizontal_radius1_packed_rgb(
+pub(crate) fn fill_log_horizontal_radius1_packed_rgb(
     data: &[u8],
     width: usize,
     stride: usize,
@@ -150,7 +161,7 @@ fn fill_log_horizontal_radius1_packed_rgb(
     }
 }
 
-fn fill_log_horizontal_radius1_packed_bgr(
+pub(crate) fn fill_log_horizontal_radius1_packed_bgr(
     data: &[u8],
     width: usize,
     stride: usize,
@@ -166,7 +177,7 @@ fn fill_log_horizontal_radius1_packed_bgr(
     }
 }
 
-fn fill_log_blurred_radius1(
+pub(crate) fn fill_log_blurred_radius1(
     horizontal_ring: &[u32],
     blurred_ring: &mut [u8],
     width: usize,
@@ -187,7 +198,7 @@ fn fill_log_blurred_radius1(
     Ok(())
 }
 
-fn log_ring_row<T>(ring: &[T], width: usize, y: usize) -> EidosResult<&[T]> {
+pub(crate) fn log_ring_row<T>(ring: &[T], width: usize, y: usize) -> EidosResult<&[T]> {
     let slot = y % 3;
     let start = slot
         .checked_mul(width)
@@ -205,7 +216,7 @@ fn log_ring_row<T>(ring: &[T], width: usize, y: usize) -> EidosResult<&[T]> {
         })
 }
 
-fn log_ring_row_mut<T>(ring: &mut [T], width: usize, y: usize) -> EidosResult<&mut [T]> {
+pub(crate) fn log_ring_row_mut<T>(ring: &mut [T], width: usize, y: usize) -> EidosResult<&mut [T]> {
     let slot = y % 3;
     let start = slot
         .checked_mul(width)

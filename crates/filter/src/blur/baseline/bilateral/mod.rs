@@ -1,4 +1,6 @@
-pub(super) fn bilateral_rows(
+pub(crate) use super::*;
+use crate::blur::bilateral_backend::{Bilateral3x3Backend, ScalarBilateral3x3};
+pub(crate) fn bilateral_rows(
     config: BilateralConfig,
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
@@ -86,7 +88,7 @@ pub(super) fn bilateral_rows(
     result
 }
 
-fn bilateral_rows_3x3_clamp(
+pub(crate) fn bilateral_rows_3x3_clamp(
     config: BilateralConfig,
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
@@ -189,7 +191,7 @@ fn bilateral_rows_3x3_clamp(
     result
 }
 
-fn bilateral_rows_3x3_clamp_cached_luma(
+pub(crate) fn bilateral_rows_3x3_clamp_cached_luma(
     config: BilateralConfig,
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
@@ -270,7 +272,7 @@ fn bilateral_rows_3x3_clamp_cached_luma(
     result
 }
 
-fn bilateral_rows_3x3_clamp_native(
+pub(crate) fn bilateral_rows_3x3_clamp_native(
     config: BilateralConfig,
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
@@ -342,7 +344,10 @@ fn bilateral_rows_3x3_clamp_native(
     result
 }
 
-fn prepare_bilateral_fixed_weights(config: BilateralConfig, fixed_weights: &mut Vec<u32>) {
+pub(crate) fn prepare_bilateral_fixed_weights(
+    config: BilateralConfig,
+    fixed_weights: &mut Vec<u32>,
+) {
     const WEIGHT_SCALE: f32 = 1_048_576.0;
     const REPEATED_CENTER_WEIGHT: usize = 4 * 256;
     if fixed_weights.len() == REPEATED_CENTER_WEIGHT + 1 {
@@ -370,7 +375,7 @@ fn prepare_bilateral_fixed_weights(config: BilateralConfig, fixed_weights: &mut 
         fixed_weights[2 * 256] + 2 * fixed_weights[256] + 2 * fixed_weights[0];
 }
 
-fn ensure_bilateral_luma_ring_row(
+pub(crate) fn ensure_bilateral_luma_ring_row(
     src: LumaRows<'_>,
     width: usize,
     y: usize,
@@ -405,7 +410,7 @@ fn ensure_bilateral_luma_ring_row(
 }
 
 #[inline(always)]
-fn bilateral_3x3_fixed_clamp_edge(
+pub(crate) fn bilateral_3x3_fixed_clamp_edge(
     config: BilateralConfig,
     a: &[u8],
     b: &[u8],
@@ -434,7 +439,7 @@ fn bilateral_3x3_fixed_clamp_edge(
 }
 
 #[inline(always)]
-fn bilateral_3x3_fixed_samples(samples: [u8; 9], center: u8, weights: &[u32]) -> u8 {
+pub(crate) fn bilateral_3x3_fixed_samples(samples: [u8; 9], center: u8, weights: &[u32]) -> u8 {
     let center_weight = weights[2 * 256];
     let mut weighted = u32::from(center) * center_weight;
     let mut weight_sum = center_weight;
@@ -455,7 +460,11 @@ fn bilateral_3x3_fixed_samples(samples: [u8; 9], center: u8, weights: &[u32]) ->
 }
 
 #[inline(always)]
-fn bilateral_3x3_fixed_disc_samples(samples: [u8; 5], center: u8, weights: &[u32]) -> u8 {
+pub(crate) fn bilateral_3x3_fixed_disc_samples(
+    samples: [u8; 5],
+    center: u8,
+    weights: &[u32],
+) -> u8 {
     let side_weights = &weights[256..512];
     let center_weight = weights[2 * 256];
     let mut weighted = u32::from(center) * center_weight;
@@ -472,7 +481,7 @@ fn bilateral_3x3_fixed_disc_samples(samples: [u8; 5], center: u8, weights: &[u32
 }
 
 #[inline(always)]
-fn accumulate_bilateral_sample(
+pub(crate) fn accumulate_bilateral_sample(
     sample: u8,
     center: u8,
     position: usize,
@@ -486,7 +495,7 @@ fn accumulate_bilateral_sample(
 }
 
 #[inline(always)]
-fn bilateral_weight_index(position: usize, diff: usize) -> usize {
+pub(crate) fn bilateral_weight_index(position: usize, diff: usize) -> usize {
     const POSITION_TO_WEIGHT_CLASS: [usize; 9] = [0, 1, 0, 1, 2, 1, 0, 1, 0];
     POSITION_TO_WEIGHT_CLASS[position] * 256 + diff
 }

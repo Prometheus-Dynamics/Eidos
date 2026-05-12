@@ -1,4 +1,8 @@
-fn sum_scene_rows(prev: LumaRows<'_>, current: LumaRows<'_>) -> EidosResult<SceneChangeScore> {
+pub(crate) use super::*;
+pub(crate) fn sum_scene_rows(
+    prev: LumaRows<'_>,
+    current: LumaRows<'_>,
+) -> EidosResult<SceneChangeScore> {
     let width = prev.width();
     let height = prev.len();
     let total_pixels = width.saturating_mul(height);
@@ -28,7 +32,7 @@ fn sum_scene_rows(prev: LumaRows<'_>, current: LumaRows<'_>) -> EidosResult<Scen
     })
 }
 
-fn score_scene_rows(
+pub(crate) fn score_scene_rows(
     prev: LumaRows<'_>,
     current: LumaRows<'_>,
     config: SceneChangeConfig,
@@ -78,7 +82,7 @@ fn score_scene_rows(
     })
 }
 
-fn report_scene_rows(
+pub(crate) fn report_scene_rows(
     prev: LumaRows<'_>,
     current: LumaRows<'_>,
     config: SceneChangeConfig,

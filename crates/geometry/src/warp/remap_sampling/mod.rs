@@ -1,4 +1,5 @@
-fn validate_warp_frames(
+pub(crate) use super::*;
+pub(crate) fn validate_warp_frames(
     src: &eidos_core::FrameLease,
     dst: &mut eidos_core::FrameLease,
 ) -> EidosResult<()> {
@@ -14,7 +15,7 @@ fn validate_warp_frames(
     }
 }
 
-fn remap_rows<F>(
+pub(crate) fn remap_rows<F>(
     src: &eidos_core::FrameLease,
     dst: &mut eidos_core::FrameLease,
     interpolation: Interpolation,
@@ -71,7 +72,7 @@ where
     result
 }
 
-fn sample_nearest(
+pub(crate) fn sample_nearest(
     rows: eidos_core::VisibleRows<'_>,
     width: usize,
     height: usize,
@@ -93,7 +94,7 @@ fn sample_nearest(
     )
 }
 
-fn sample_linear(
+pub(crate) fn sample_linear(
     rows: eidos_core::VisibleRows<'_>,
     width: usize,
     height: usize,
@@ -131,7 +132,7 @@ fn sample_linear(
     Ok(out)
 }
 
-fn sample_integer(
+pub(crate) fn sample_integer(
     rows: eidos_core::VisibleRows<'_>,
     width: usize,
     height: usize,
@@ -162,7 +163,7 @@ fn sample_integer(
     Ok(out)
 }
 
-fn constant_or_invalid(border: BorderMode) -> EidosResult<[u8; 4]> {
+pub(crate) fn constant_or_invalid(border: BorderMode) -> EidosResult<[u8; 4]> {
     match border {
         BorderMode::Constant(value) => Ok([value; 4]),
         BorderMode::Transparent => Ok([0; 4]),

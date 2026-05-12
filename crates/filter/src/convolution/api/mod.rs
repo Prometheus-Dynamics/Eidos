@@ -1,15 +1,16 @@
-use crate::{
+pub(crate) use super::*;
+pub(crate) use crate::{
     ConvolutionConfig, ConvolveLuma, ConvolveLumaF32, EidosResult, F32KernelConfig, F32KernelPlan,
     FrameToFrameArgs, KernelNormalization,
 };
-use eidos_core::EidosError;
-use eidos_frame::{
+pub(crate) use eidos_core::EidosError;
+pub(crate) use eidos_frame::{
     LumaPolicy, LumaRow, LumaRows, LumaSourceKind, PackedChannels, luma_source,
     validate_no_alias_if_required, validate_same_dimensions, validate_writable,
 };
 
-use crate::validation::validate_luma_dst;
-use eidos_sampling::sample_luma;
+pub(crate) use crate::validation::validate_luma_dst;
+pub(crate) use eidos_sampling::sample_luma;
 
 impl ConvolveLuma {
     pub fn new(config: ConvolutionConfig) -> Self {
@@ -109,7 +110,7 @@ impl ConvolveLumaF32 {
     }
 }
 
-fn validate_kernel(config: ConvolutionConfig) -> EidosResult<()> {
+pub(crate) fn validate_kernel(config: ConvolutionConfig) -> EidosResult<()> {
     if config.width == 0
         || config.height == 0
         || config.kernel.len() != config.width * config.height
@@ -138,7 +139,7 @@ fn validate_kernel(config: ConvolutionConfig) -> EidosResult<()> {
     Ok(())
 }
 
-fn validate_f32_kernel(config: &F32KernelConfig) -> EidosResult<()> {
+pub(crate) fn validate_f32_kernel(config: &F32KernelConfig) -> EidosResult<()> {
     if config.width == 0
         || config.height == 0
         || config.anchor_x >= config.width

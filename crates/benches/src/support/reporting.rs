@@ -1,3 +1,4 @@
+use super::*;
 pub fn operation_support_summary(rows: &[SupportMatrixRow]) -> Vec<OperationSupportSummary> {
     let mut summaries = operation_support_catalog();
     for summary in &mut summaries {
@@ -331,7 +332,7 @@ pub fn support_metrics_crate_markdown(
     out
 }
 
-fn metrics_counters(report: &SupportBenchmarkReport) -> eidos_core::CvOperationCounters {
+pub(crate) fn metrics_counters(report: &SupportBenchmarkReport) -> eidos_core::CvOperationCounters {
     report
         .report
         .operation_metrics
@@ -340,7 +341,7 @@ fn metrics_counters(report: &SupportBenchmarkReport) -> eidos_core::CvOperationC
         .unwrap_or_default()
 }
 
-fn time_label(ns: u128) -> String {
+pub(crate) fn time_label(ns: u128) -> String {
     if ns >= 1_000_000 {
         format!("{:.2} ms", ns as f64 / 1_000_000.0)
     } else if ns >= 1_000 {
@@ -350,7 +351,7 @@ fn time_label(ns: u128) -> String {
     }
 }
 
-fn bytes_label(bytes: usize) -> String {
+pub(crate) fn bytes_label(bytes: usize) -> String {
     const KIB: f64 = 1024.0;
     const MIB: f64 = 1024.0 * 1024.0;
     if bytes >= 1024 * 1024 {
@@ -362,18 +363,18 @@ fn bytes_label(bytes: usize) -> String {
     }
 }
 
-fn bytes_per_pixel(bytes: usize, pixels: u128) -> String {
+pub(crate) fn bytes_per_pixel(bytes: usize, pixels: u128) -> String {
     format!("{:.2}", bytes as f64 / pixels.max(1) as f64)
 }
 
-fn megapixels_per_second(pixels: u128, ns_per_iter: u128) -> String {
+pub(crate) fn megapixels_per_second(pixels: u128, ns_per_iter: u128) -> String {
     if ns_per_iter == 0 {
         return "n/a".to_string();
     }
     format!("{:.2}", pixels as f64 * 1_000.0 / ns_per_iter as f64)
 }
 
-fn benchmarked_crates(reports: &[SupportBenchmarkReport]) -> Vec<&str> {
+pub(crate) fn benchmarked_crates(reports: &[SupportBenchmarkReport]) -> Vec<&str> {
     reports
         .iter()
         .map(|report| report.row.crate_name)
@@ -382,7 +383,7 @@ fn benchmarked_crates(reports: &[SupportBenchmarkReport]) -> Vec<&str> {
         .collect()
 }
 
-fn reports_for_crate<'a>(
+pub(crate) fn reports_for_crate<'a>(
     reports: &'a [SupportBenchmarkReport],
     crate_name: &str,
 ) -> Vec<&'a SupportBenchmarkReport> {
@@ -392,7 +393,7 @@ fn reports_for_crate<'a>(
         .collect()
 }
 
-fn resolution_labels(reports: &[&SupportBenchmarkReport]) -> String {
+pub(crate) fn resolution_labels(reports: &[&SupportBenchmarkReport]) -> String {
     reports
         .iter()
         .map(|report| {
@@ -407,7 +408,7 @@ fn resolution_labels(reports: &[&SupportBenchmarkReport]) -> String {
         .join(", ")
 }
 
-fn fixture_labels(reports: &[&SupportBenchmarkReport]) -> String {
+pub(crate) fn fixture_labels(reports: &[&SupportBenchmarkReport]) -> String {
     reports
         .iter()
         .map(|report| report.input_fixture.label())
@@ -416,4 +417,3 @@ fn fixture_labels(reports: &[&SupportBenchmarkReport]) -> String {
         .collect::<Vec<_>>()
         .join(", ")
 }
-

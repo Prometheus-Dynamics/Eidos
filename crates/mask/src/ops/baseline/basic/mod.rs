@@ -1,4 +1,5 @@
-pub(super) fn copy_mask_rows(
+pub(crate) use super::*;
+pub(crate) fn copy_mask_rows(
     src: &MaskFrame,
     dst: &mut MaskFrame,
     roi: Option<eidos_frame::FrameRoi>,
@@ -31,7 +32,7 @@ pub(super) fn copy_mask_rows(
     result
 }
 
-pub(super) fn fill_mask_rows(
+pub(crate) fn fill_mask_rows(
     mask: &mut MaskFrame,
     value: u8,
     roi: Option<eidos_frame::FrameRoi>,
@@ -56,7 +57,7 @@ pub(super) fn fill_mask_rows(
     Ok(())
 }
 
-pub(super) fn sparse_apply_mask_rows(
+pub(crate) fn sparse_apply_mask_rows(
     src: &MaskFrame,
     dst: &mut MaskFrame,
     value: u8,
@@ -87,7 +88,10 @@ pub(super) fn sparse_apply_mask_rows(
     result.map(|()| changed)
 }
 
-fn validate_roi(bounds: eidos_frame::FrameRoi, roi: eidos_frame::FrameRoi) -> EidosResult<()> {
+pub(crate) fn validate_roi(
+    bounds: eidos_frame::FrameRoi,
+    roi: eidos_frame::FrameRoi,
+) -> EidosResult<()> {
     if roi.width == 0 || roi.height == 0 {
         return Err(EidosError::InvalidFrameDescriptor {
             reason: "mask ROI must have non-zero dimensions",

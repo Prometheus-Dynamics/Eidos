@@ -1,4 +1,5 @@
-pub(super) fn gate_mask_by_gradient(
+pub(crate) use super::*;
+pub(crate) fn gate_mask_by_gradient(
     mask: &mut MaskFrame,
     gradient: &MaskFrame,
     min_gradient: u8,

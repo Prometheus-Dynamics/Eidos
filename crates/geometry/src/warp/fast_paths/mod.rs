@@ -1,4 +1,5 @@
-fn copy_first_plane(
+pub(crate) use super::*;
+pub(crate) fn copy_first_plane(
     src: &eidos_core::FrameLease,
     dst: &mut eidos_core::FrameLease,
 ) -> EidosResult<()> {
@@ -39,7 +40,7 @@ fn copy_first_plane(
     result
 }
 
-fn is_identity_remap(map: &[PointF], width: usize) -> bool {
+pub(crate) fn is_identity_remap(map: &[PointF], width: usize) -> bool {
     if width == 0 {
         return map.is_empty();
     }
@@ -51,7 +52,7 @@ fn is_identity_remap(map: &[PointF], width: usize) -> bool {
     })
 }
 
-fn integer_translation(transform: crate::AffineTransform) -> Option<(i32, i32)> {
+pub(crate) fn integer_translation(transform: crate::AffineTransform) -> Option<(i32, i32)> {
     if transform.m[0][0] != 1.0
         || transform.m[0][1] != 0.0
         || transform.m[1][0] != 0.0
@@ -75,7 +76,7 @@ fn integer_translation(transform: crate::AffineTransform) -> Option<(i32, i32)> 
     Some((tx as i32, ty as i32))
 }
 
-fn translate_nearest_clamp_first_plane(
+pub(crate) fn translate_nearest_clamp_first_plane(
     src: &eidos_core::FrameLease,
     dst: &mut eidos_core::FrameLease,
     tx: i32,
@@ -123,7 +124,7 @@ fn translate_nearest_clamp_first_plane(
     result
 }
 
-fn copy_translated_clamp_row(
+pub(crate) fn copy_translated_clamp_row(
     src: &[u8],
     dst: &mut [u8],
     src_width: usize,
@@ -162,7 +163,7 @@ fn copy_translated_clamp_row(
     }
 }
 
-fn clamp_shifted_index(index: usize, delta: i32, len: usize) -> usize {
+pub(crate) fn clamp_shifted_index(index: usize, delta: i32, len: usize) -> usize {
     let shifted = index as i64 + delta as i64;
     shifted.clamp(0, len.saturating_sub(1) as i64) as usize
 }

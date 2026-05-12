@@ -1,4 +1,5 @@
-pub(super) fn adaptive_mean_threshold_rows(
+pub(crate) use super::*;
+pub(crate) fn adaptive_mean_threshold_rows(
     config: AdaptiveThresholdConfig,
     src: eidos_frame::LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
@@ -131,7 +132,7 @@ pub(super) fn adaptive_mean_threshold_rows(
     result
 }
 
-fn adaptive_mean_threshold_packed_rows(
+pub(crate) fn adaptive_mean_threshold_packed_rows(
     config: AdaptiveThresholdConfig,
     src: eidos_frame::LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
@@ -270,7 +271,7 @@ fn adaptive_mean_threshold_packed_rows(
     result
 }
 
-fn ensure_adaptive_mean_packed_luma_row<'a>(
+pub(crate) fn ensure_adaptive_mean_packed_luma_row<'a>(
     src: eidos_frame::LumaRows<'_>,
     width: usize,
     y: usize,
@@ -289,19 +290,19 @@ fn ensure_adaptive_mean_packed_luma_row<'a>(
     Ok(out)
 }
 
-fn add_luma_row(data: &[u8], column_sums: &mut [u32]) {
+pub(crate) fn add_luma_row(data: &[u8], column_sums: &mut [u32]) {
     for (sum, value) in column_sums.iter_mut().zip(data.iter().copied()) {
         *sum = sum.saturating_add(u32::from(value));
     }
 }
 
-fn subtract_luma_row(data: &[u8], column_sums: &mut [u32]) {
+pub(crate) fn subtract_luma_row(data: &[u8], column_sums: &mut [u32]) {
     for (sum, value) in column_sums.iter_mut().zip(data.iter().copied()) {
         *sum = sum.saturating_sub(u32::from(value));
     }
 }
 
-fn adaptive_mean_threshold_strided_rows<const STRIDE: usize>(
+pub(crate) fn adaptive_mean_threshold_strided_rows<const STRIDE: usize>(
     config: AdaptiveThresholdConfig,
     src: eidos_frame::LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
@@ -406,7 +407,7 @@ fn adaptive_mean_threshold_strided_rows<const STRIDE: usize>(
     result
 }
 
-fn adaptive_mean_radius3_strided_rows_u16<const STRIDE: usize>(
+pub(crate) fn adaptive_mean_radius3_strided_rows_u16<const STRIDE: usize>(
     config: AdaptiveThresholdConfig,
     src: eidos_frame::LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
@@ -474,14 +475,18 @@ fn adaptive_mean_radius3_strided_rows_u16<const STRIDE: usize>(
 }
 
 #[inline]
-fn add_strided_row_u16<const STRIDE: usize>(data: &[u8], width: usize, column_sums: &mut [u16]) {
+pub(crate) fn add_strided_row_u16<const STRIDE: usize>(
+    data: &[u8],
+    width: usize,
+    column_sums: &mut [u16],
+) {
     for (x, sum) in column_sums.iter_mut().enumerate().take(width) {
         *sum += u16::from(data[x * STRIDE]);
     }
 }
 
 #[inline]
-fn subtract_strided_row_u16<const STRIDE: usize>(
+pub(crate) fn subtract_strided_row_u16<const STRIDE: usize>(
     data: &[u8],
     width: usize,
     column_sums: &mut [u16],
@@ -491,7 +496,7 @@ fn subtract_strided_row_u16<const STRIDE: usize>(
     }
 }
 
-fn adaptive_mean_radius3_threshold_luma_row_u16(
+pub(crate) fn adaptive_mean_radius3_threshold_luma_row_u16(
     src_data: &[u8],
     src_stride: usize,
     column_sums: &[u16],
@@ -555,7 +560,7 @@ fn adaptive_mean_radius3_threshold_luma_row_u16(
     }
 }
 
-fn adaptive_mean_radius3_threshold_luma_row(
+pub(crate) fn adaptive_mean_radius3_threshold_luma_row(
     src_data: &[u8],
     src_stride: usize,
     column_sums: &[u32],
@@ -618,7 +623,11 @@ fn adaptive_mean_radius3_threshold_luma_row(
     }
 }
 
-fn radius3_box_edge_window_u16(column_sums: &[u16], width: usize, x: usize) -> (u32, u32) {
+pub(crate) fn radius3_box_edge_window_u16(
+    column_sums: &[u16],
+    width: usize,
+    x: usize,
+) -> (u32, u32) {
     let x_min = x.saturating_sub(3);
     let x_max = x.saturating_add(3).min(width.saturating_sub(1));
     let mut sum = 0u32;
@@ -628,7 +637,7 @@ fn radius3_box_edge_window_u16(column_sums: &[u16], width: usize, x: usize) -> (
     (sum, x_max.saturating_sub(x_min).saturating_add(1) as u32)
 }
 
-fn radius3_box_edge_window(column_sums: &[u32], width: usize, x: usize) -> (u32, u32) {
+pub(crate) fn radius3_box_edge_window(column_sums: &[u32], width: usize, x: usize) -> (u32, u32) {
     let x_min = x.saturating_sub(3);
     let x_max = x.saturating_add(3).min(width.saturating_sub(1));
     let mut sum = 0u32;
@@ -639,6 +648,6 @@ fn radius3_box_edge_window(column_sums: &[u32], width: usize, x: usize) -> (u32,
 }
 
 #[inline]
-fn mean_threshold_value(value: u8, window_sum: u32, count: u32, offset: i16) -> u8 {
+pub(crate) fn mean_threshold_value(value: u8, window_sum: u32, count: u32, offset: i16) -> u8 {
     rounded_mean_threshold_value(value, window_sum, count, offset)
 }

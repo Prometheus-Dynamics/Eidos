@@ -1,3 +1,4 @@
+use super::*;
 pub fn write_debug_bundle<P: AsRef<Path>>(
     args: WriteDebugBundle<'_, P>,
 ) -> EidosResult<DebugBundleManifest> {
@@ -252,7 +253,7 @@ pub fn write_raw_plane_sidecar(
     Ok(())
 }
 
-fn load_fixture_bundle_from_manifest(
+pub(super) fn load_fixture_bundle_from_manifest(
     directory: &Path,
     manifest: &FixtureBundleManifest,
 ) -> EidosResult<FrameLease> {
@@ -342,7 +343,7 @@ fn load_fixture_bundle_from_manifest(
     Ok(frame)
 }
 
-fn parse_fourcc(value: &str) -> EidosResult<FourCc> {
+pub(super) fn parse_fourcc(value: &str) -> EidosResult<FourCc> {
     let normalized = match value {
         "R8" => "R8  ",
         other => other,

@@ -1,4 +1,5 @@
-fn clamp_three_rows<'a>(
+pub(crate) use super::*;
+pub(crate) fn clamp_three_rows<'a>(
     src: LumaRows<'a>,
     y: usize,
     height: usize,
@@ -8,7 +9,7 @@ fn clamp_three_rows<'a>(
     Ok([src.row(y0)?, src.row(y)?, src.row(y2)?])
 }
 
-fn convolve_3x3_pixel_clamp_edge(
+pub(crate) fn convolve_3x3_pixel_clamp_edge(
     rows: [LumaRow<'_>; 3],
     x: usize,
     width: usize,
@@ -37,7 +38,7 @@ fn convolve_3x3_pixel_clamp_edge(
     )
 }
 
-fn convolve_3x3_pixel_interior(
+pub(crate) fn convolve_3x3_pixel_interior(
     rows: [LumaRow<'_>; 3],
     x: usize,
     kernel: &[i16],
@@ -62,7 +63,12 @@ fn convolve_3x3_pixel_interior(
     )
 }
 
-fn convolve_3x3_samples(samples: [u8; 9], kernel: &[i16], divisor: i32, offset: i32) -> u8 {
+pub(crate) fn convolve_3x3_samples(
+    samples: [u8; 9],
+    kernel: &[i16],
+    divisor: i32,
+    offset: i32,
+) -> u8 {
     let mut sum = 0i32;
     for (sample, weight) in samples.into_iter().zip(kernel.iter().copied()) {
         sum += i32::from(sample) * i32::from(weight);
@@ -70,7 +76,7 @@ fn convolve_3x3_samples(samples: [u8; 9], kernel: &[i16], divisor: i32, offset: 
     ((sum / divisor) + offset).clamp(0, 255) as u8
 }
 
-fn convolve_3x3_luma_slices_edge(
+pub(crate) fn convolve_3x3_luma_slices_edge(
     a: &[u8],
     b: &[u8],
     c: &[u8],
@@ -86,7 +92,7 @@ fn convolve_3x3_luma_slices_edge(
     convolve_3x3_luma_slices_samples(a, b, c, x0, x1, x2, kernel, divisor, offset)
 }
 
-fn convolve_3x3_luma_slices_interior(
+pub(crate) fn convolve_3x3_luma_slices_interior(
     a: &[u8],
     b: &[u8],
     c: &[u8],
@@ -98,7 +104,7 @@ fn convolve_3x3_luma_slices_interior(
     convolve_3x3_luma_slices_samples(a, b, c, x - 1, x, x + 1, kernel, divisor, offset)
 }
 
-fn convolve_3x3_luma_slices_samples(
+pub(crate) fn convolve_3x3_luma_slices_samples(
     a: &[u8],
     b: &[u8],
     c: &[u8],
@@ -121,7 +127,7 @@ fn convolve_3x3_luma_slices_samples(
     ((sum / divisor) + offset).clamp(0, 255) as u8
 }
 
-fn convolve_f32_3x3_pixel_clamp_edge(
+pub(crate) fn convolve_f32_3x3_pixel_clamp_edge(
     rows: [LumaRow<'_>; 3],
     x: usize,
     width: usize,
@@ -146,7 +152,7 @@ fn convolve_f32_3x3_pixel_clamp_edge(
     )
 }
 
-fn convolve_f32_3x3_pixel_interior(
+pub(crate) fn convolve_f32_3x3_pixel_interior(
     rows: [LumaRow<'_>; 3],
     x: usize,
     config: &F32KernelConfig,
@@ -167,7 +173,7 @@ fn convolve_f32_3x3_pixel_interior(
     )
 }
 
-fn convolve_f32_3x3_samples(samples: [u8; 9], config: &F32KernelConfig) -> u8 {
+pub(crate) fn convolve_f32_3x3_samples(samples: [u8; 9], config: &F32KernelConfig) -> u8 {
     let mut sum = 0.0f32;
     for (sample, weight) in samples.into_iter().zip(config.kernel.iter().copied()) {
         sum += f32::from(sample) * weight;
@@ -177,7 +183,7 @@ fn convolve_f32_3x3_samples(samples: [u8; 9], config: &F32KernelConfig) -> u8 {
         .clamp(0.0, 255.0) as u8
 }
 
-fn convolve_f32_3x3_luma_slices_edge(
+pub(crate) fn convolve_f32_3x3_luma_slices_edge(
     a: &[u8],
     b: &[u8],
     c: &[u8],
@@ -191,7 +197,7 @@ fn convolve_f32_3x3_luma_slices_edge(
     convolve_f32_3x3_luma_slices_samples(a, b, c, x0, x1, x2, config)
 }
 
-fn convolve_f32_3x3_luma_slices_interior(
+pub(crate) fn convolve_f32_3x3_luma_slices_interior(
     a: &[u8],
     b: &[u8],
     c: &[u8],
@@ -201,7 +207,7 @@ fn convolve_f32_3x3_luma_slices_interior(
     convolve_f32_3x3_luma_slices_samples(a, b, c, x - 1, x, x + 1, config)
 }
 
-fn convolve_f32_3x3_luma_slices_samples(
+pub(crate) fn convolve_f32_3x3_luma_slices_samples(
     a: &[u8],
     b: &[u8],
     c: &[u8],
@@ -224,7 +230,7 @@ fn convolve_f32_3x3_luma_slices_samples(
         .clamp(0.0, 255.0) as u8
 }
 
-fn cross_sharpen_pixel_clamp_edge(
+pub(crate) fn cross_sharpen_pixel_clamp_edge(
     rows: [LumaRow<'_>; 3],
     x: usize,
     width: usize,
@@ -237,12 +243,12 @@ fn cross_sharpen_pixel_clamp_edge(
     cross_sharpen_samples(top, left, center, right, bottom, offset)
 }
 
-fn cross_sharpen_pixel_interior(rows: [LumaRow<'_>; 3], x: usize, offset: i32) -> u8 {
+pub(crate) fn cross_sharpen_pixel_interior(rows: [LumaRow<'_>; 3], x: usize, offset: i32) -> u8 {
     let [top, left, center, right, bottom] = cross_sharpen_samples_clamp(rows, x - 1, x, x + 1);
     cross_sharpen_samples(top, left, center, right, bottom, offset)
 }
 
-fn cross_sharpen_samples_clamp(
+pub(crate) fn cross_sharpen_samples_clamp(
     rows: [LumaRow<'_>; 3],
     left: usize,
     center_x: usize,
@@ -267,7 +273,7 @@ fn cross_sharpen_samples_clamp(
     }
 }
 
-fn cross_sharpen_samples_strided(
+pub(crate) fn cross_sharpen_samples_strided(
     rows: [LumaRow<'_>; 3],
     left: usize,
     center_x: usize,
@@ -286,7 +292,7 @@ fn cross_sharpen_samples_strided(
     ]
 }
 
-fn cross_sharpen_samples_packed_rgb(
+pub(crate) fn cross_sharpen_samples_packed_rgb(
     rows: [LumaRow<'_>; 3],
     left: usize,
     center_x: usize,
@@ -305,7 +311,7 @@ fn cross_sharpen_samples_packed_rgb(
     ]
 }
 
-fn cross_sharpen_samples_packed_bgr(
+pub(crate) fn cross_sharpen_samples_packed_bgr(
     rows: [LumaRow<'_>; 3],
     left: usize,
     center_x: usize,
@@ -324,15 +330,22 @@ fn cross_sharpen_samples_packed_bgr(
     ]
 }
 
-fn packed_rgb_luma(data: &[u8], start: usize) -> u8 {
+pub(crate) fn packed_rgb_luma(data: &[u8], start: usize) -> u8 {
     rgb_luma(data[start], data[start + 1], data[start + 2])
 }
 
-fn packed_bgr_luma(data: &[u8], start: usize) -> u8 {
+pub(crate) fn packed_bgr_luma(data: &[u8], start: usize) -> u8 {
     rgb_luma(data[start + 2], data[start + 1], data[start])
 }
 
-fn cross_sharpen_samples(top: u8, left: u8, center: u8, right: u8, bottom: u8, offset: i32) -> u8 {
+pub(crate) fn cross_sharpen_samples(
+    top: u8,
+    left: u8,
+    center: u8,
+    right: u8,
+    bottom: u8,
+    offset: i32,
+) -> u8 {
     (i32::from(center) * 5
         - i32::from(top)
         - i32::from(left)
@@ -343,7 +356,7 @@ fn cross_sharpen_samples(top: u8, left: u8, center: u8, right: u8, bottom: u8, o
 }
 
 #[inline(always)]
-fn cross_sharpen_luma_slices(
+pub(crate) fn cross_sharpen_luma_slices(
     a: &[u8],
     b: &[u8],
     c: &[u8],
@@ -362,7 +375,13 @@ fn cross_sharpen_luma_slices(
 }
 
 #[inline]
-fn write_cross_sharpen_luma_row(a: &[u8], b: &[u8], c: &[u8], dst: &mut [u8], offset: i32) {
+pub(crate) fn write_cross_sharpen_luma_row(
+    a: &[u8],
+    b: &[u8],
+    c: &[u8],
+    dst: &mut [u8],
+    offset: i32,
+) {
     let width = dst.len();
     if width == 0 {
         return;

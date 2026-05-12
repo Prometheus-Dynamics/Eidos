@@ -1,3 +1,4 @@
+pub(crate) use super::*;
 impl HeatMapDrawer {
     pub fn new(style: HeatMapStyle, config: DrawConfig) -> Self {
         Self { style, config }
@@ -131,7 +132,7 @@ impl LabelMapDrawer {
     }
 }
 
-fn heatmap_color(value: u8, style: HeatMapStyle) -> Rgba8 {
+pub(crate) fn heatmap_color(value: u8, style: HeatMapStyle) -> Rgba8 {
     let min = style.min_value;
     let max = style.max_value.max(min.saturating_add(1));
     let normalized = value.saturating_sub(min) as u16 * 255 / max.saturating_sub(min) as u16;
@@ -152,7 +153,7 @@ fn heatmap_color(value: u8, style: HeatMapStyle) -> Rgba8 {
     }
 }
 
-fn label_color(label: u32, style: LabelMapStyle) -> Option<Rgba8> {
+pub(crate) fn label_color(label: u32, style: LabelMapStyle) -> Option<Rgba8> {
     if label == 0 {
         return style.background;
     }

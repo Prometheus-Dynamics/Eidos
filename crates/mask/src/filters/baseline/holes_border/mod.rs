@@ -1,6 +1,7 @@
-use crate::types::{BorderClearState, BorderRun};
+pub(crate) use super::*;
+pub(crate) use crate::types::{BorderClearState, BorderRun};
 
-pub(super) fn neighborhood_mask(
+pub(crate) fn neighborhood_mask(
     mask: &mut MaskFrame,
     config: NeighborhoodConfig,
     majority: bool,
@@ -48,7 +49,7 @@ pub(super) fn neighborhood_mask(
     Ok(())
 }
 
-pub(super) fn fill_mask_holes(mask: &mut MaskFrame, scratch: &mut Scratch) -> EidosResult<()> {
+pub(crate) fn fill_mask_holes(mask: &mut MaskFrame, scratch: &mut Scratch) -> EidosResult<()> {
     validate_mask_dst(mask)?;
     validate_writable(mask.as_frame_mut())?;
     let rows = mask.as_frame().visible_rows(0)?;
@@ -104,7 +105,7 @@ pub(super) fn fill_mask_holes(mask: &mut MaskFrame, scratch: &mut Scratch) -> Ei
     Ok(())
 }
 
-pub(super) fn clear_border_components(
+pub(crate) fn clear_border_components(
     mask: &mut MaskFrame,
     scratch: &mut Scratch,
     state: &mut BorderClearState,
@@ -196,18 +197,18 @@ pub(super) fn clear_border_components(
     Ok(())
 }
 
-fn border_runs_touch(current: BorderRun, previous: BorderRun) -> bool {
+pub(crate) fn border_runs_touch(current: BorderRun, previous: BorderRun) -> bool {
     current.start_x <= previous.end_x && previous.start_x <= current.end_x
 }
 
-fn find_border_label(parents: &mut [usize], label: usize) -> usize {
+pub(crate) fn find_border_label(parents: &mut [usize], label: usize) -> usize {
     if parents[label] != label {
         parents[label] = find_border_label(parents, parents[label]);
     }
     parents[label]
 }
 
-fn union_border_labels(parents: &mut [usize], left: usize, right: usize) {
+pub(crate) fn union_border_labels(parents: &mut [usize], left: usize, right: usize) {
     let left_root = find_border_label(parents, left);
     let right_root = find_border_label(parents, right);
     if left_root == right_root {

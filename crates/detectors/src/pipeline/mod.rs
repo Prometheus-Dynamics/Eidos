@@ -1,1 +1,2 @@
-include!("composition/mod.rs");
+mod composition;
+pub use composition::*;

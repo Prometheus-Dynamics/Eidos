@@ -1,4 +1,8 @@
-fn write_debug_preview(frame: &FrameLease, directory: &Path) -> EidosResult<Option<String>> {
+use super::*;
+pub(super) fn write_debug_preview(
+    frame: &FrameLease,
+    directory: &Path,
+) -> EidosResult<Option<String>> {
     match frame.descriptor().fourcc {
         FourCc::R8 | FourCc::GREY => {
             let filename = "preview.pgm";
@@ -219,7 +223,7 @@ pub fn load_ppm<P: AsRef<Path>>(args: LoadDebugImage<P>) -> EidosResult<FrameLea
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PackedDebugChannels {
+pub(crate) enum PackedDebugChannels {
     Rgb,
     Bgr,
     Rgba,
@@ -235,7 +239,10 @@ impl PackedDebugChannels {
     }
 }
 
-fn ppm_debug_write_report(fourcc: FourCc, channels: PackedDebugChannels) -> DebugImageWriteReport {
+pub(super) fn ppm_debug_write_report(
+    fourcc: FourCc,
+    channels: PackedDebugChannels,
+) -> DebugImageWriteReport {
     let mut operations = Vec::new();
     if matches!(
         channels,
@@ -263,17 +270,17 @@ fn ppm_debug_write_report(fourcc: FourCc, channels: PackedDebugChannels) -> Debu
     }
 }
 
-fn trim_fourcc(fourcc: FourCc) -> String {
+pub(super) fn trim_fourcc(fourcc: FourCc) -> String {
     fourcc.to_string().trim_end().to_owned()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PnmHeader {
+pub(crate) struct PnmHeader {
     width: u32,
     height: u32,
 }
 
-fn parse_pnm<'a>(
+pub(super) fn parse_pnm<'a>(
     bytes: &'a [u8],
     expected_magic: &[u8],
     channels: usize,
@@ -312,7 +319,11 @@ fn parse_pnm<'a>(
     Ok((PnmHeader { width, height }, pixels))
 }
 
-fn parse_pnm_u32(bytes: &[u8], cursor: &mut usize, missing: &'static str) -> EidosResult<u32> {
+pub(super) fn parse_pnm_u32(
+    bytes: &[u8],
+    cursor: &mut usize,
+    missing: &'static str,
+) -> EidosResult<u32> {
     let token = next_pnm_token(bytes, cursor)
         .ok_or(EidosError::InvalidFrameDescriptor { reason: missing })?;
     let value = std::str::from_utf8(token)
@@ -324,7 +335,7 @@ fn parse_pnm_u32(bytes: &[u8], cursor: &mut usize, missing: &'static str) -> Eid
     Ok(value)
 }
 
-fn next_pnm_token<'a>(bytes: &'a [u8], cursor: &mut usize) -> Option<&'a [u8]> {
+pub(super) fn next_pnm_token<'a>(bytes: &'a [u8], cursor: &mut usize) -> Option<&'a [u8]> {
     loop {
         while bytes
             .get(*cursor)
@@ -349,7 +360,7 @@ fn next_pnm_token<'a>(bytes: &'a [u8], cursor: &mut usize) -> Option<&'a [u8]> {
     (start != *cursor).then_some(&bytes[start..*cursor])
 }
 
-fn consume_pnm_raster_delimiter(bytes: &[u8], cursor: &mut usize) -> EidosResult<()> {
+pub(super) fn consume_pnm_raster_delimiter(bytes: &[u8], cursor: &mut usize) -> EidosResult<()> {
     match bytes.get(*cursor) {
         Some(value) if value.is_ascii_whitespace() => {
             *cursor += 1;
@@ -361,7 +372,7 @@ fn consume_pnm_raster_delimiter(bytes: &[u8], cursor: &mut usize) -> EidosResult
     }
 }
 
-fn build_single_plane_frame(
+pub(super) fn build_single_plane_frame(
     fourcc: FourCc,
     resolution: Resolution,
     color: ColorSpace,
@@ -385,4 +396,3 @@ fn build_single_plane_frame(
     frame.validate_plane_layouts()?;
     Ok(frame)
 }
-

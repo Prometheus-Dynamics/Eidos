@@ -1,5 +1,10 @@
-include!("api/mod.rs");
-include!("scoring/mod.rs");
-include!("row_sum/mod.rs");
-include!("accumulate/mod.rs");
-include!("packed_luma/mod.rs");
+mod api;
+pub use api::*;
+mod scoring;
+pub use scoring::*;
+mod row_sum;
+pub(crate) use row_sum::*;
+mod accumulate;
+pub(crate) use accumulate::*;
+mod packed_luma;
+pub(crate) use packed_luma::*;

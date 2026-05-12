@@ -1,3 +1,4 @@
+use super::*;
 pub fn support_matrix_rows() -> Vec<SupportMatrixRow> {
     let mut rows = Vec::new();
     append_paths(
@@ -69,4 +70,3 @@ pub fn support_matrix_rows() -> Vec<SupportMatrixRow> {
     append_temporal_catalog_paths(&mut rows);
     rows
 }
-

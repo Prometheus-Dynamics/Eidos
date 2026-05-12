@@ -1,4 +1,5 @@
-pub(super) fn grayscale_arithmetic_rows(
+pub(crate) use super::*;
+pub(crate) fn grayscale_arithmetic_rows(
     config: GrayscaleArithmeticConfig,
     lhs: eidos_frame::LumaRows<'_>,
     rhs: eidos_frame::LumaRows<'_>,
@@ -67,7 +68,7 @@ pub(super) fn grayscale_arithmetic_rows(
     result
 }
 
-fn grayscale_arithmetic_fast_row(
+pub(crate) fn grayscale_arithmetic_fast_row(
     config: GrayscaleArithmeticConfig,
     lhs_row: eidos_frame::LumaRow<'_>,
     rhs_row: eidos_frame::LumaRow<'_>,
@@ -114,7 +115,7 @@ fn grayscale_arithmetic_fast_row(
     None
 }
 
-fn grayscale_arithmetic_packed_slices(
+pub(crate) fn grayscale_arithmetic_packed_slices(
     config: GrayscaleArithmeticConfig,
     lhs: &[u8],
     lhs_channels: PackedChannels,
@@ -158,7 +159,7 @@ fn grayscale_arithmetic_packed_slices(
 }
 
 #[inline]
-fn packed_rgb_offsets(channels: PackedChannels) -> (usize, usize, usize) {
+pub(crate) fn packed_rgb_offsets(channels: PackedChannels) -> (usize, usize, usize) {
     match channels {
         PackedChannels::Rgb | PackedChannels::Rgba => (0, 1, 2),
         PackedChannels::Bgr | PackedChannels::Bgra => (2, 1, 0),
@@ -166,14 +167,14 @@ fn packed_rgb_offsets(channels: PackedChannels) -> (usize, usize, usize) {
 }
 
 #[inline]
-fn packed_luma_fast(pixel: &[u8], offsets: (usize, usize, usize)) -> u8 {
+pub(crate) fn packed_luma_fast(pixel: &[u8], offsets: (usize, usize, usize)) -> u8 {
     let r = pixel[offsets.0] as u16;
     let g = pixel[offsets.1] as u16;
     let b = pixel[offsets.2] as u16;
     ((77u16 * r + 150u16 * g + 29u16 * b) >> 8) as u8
 }
 
-fn grayscale_arithmetic_slices(
+pub(crate) fn grayscale_arithmetic_slices(
     config: GrayscaleArithmeticConfig,
     lhs: impl Iterator<Item = u8>,
     rhs: impl Iterator<Item = u8>,
@@ -194,7 +195,7 @@ fn grayscale_arithmetic_slices(
     }
 }
 
-fn grayscale_arithmetic_value(op: GrayscaleArithmeticOp, lhs: u8, rhs: u8) -> u8 {
+pub(crate) fn grayscale_arithmetic_value(op: GrayscaleArithmeticOp, lhs: u8, rhs: u8) -> u8 {
     match op {
         GrayscaleArithmeticOp::AbsDiff => lhs.abs_diff(rhs),
         GrayscaleArithmeticOp::SaturatingAdd => lhs.saturating_add(rhs),

@@ -1,4 +1,5 @@
-pub(super) fn threshold_hysteresis_rows(
+pub(crate) use super::*;
+pub(crate) fn threshold_hysteresis_rows(
     config: ThresholdDifferenceConfig,
     prev: LumaRows<'_>,
     current: LumaRows<'_>,
@@ -90,7 +91,7 @@ pub(super) fn threshold_hysteresis_rows(
     result
 }
 
-fn ensure_threshold_state_row(
+pub(crate) fn ensure_threshold_state_row(
     low: u8,
     high: u8,
     prev: LumaRows<'_>,
@@ -117,7 +118,7 @@ fn ensure_threshold_state_row(
     Ok(slot)
 }
 
-fn fill_threshold_state_row(
+pub(crate) fn fill_threshold_state_row(
     low: u8,
     high: u8,
     prev_row: LumaRow<'_>,
@@ -190,7 +191,7 @@ fn fill_threshold_state_row(
     }
 }
 
-fn fill_threshold_state_slices(
+pub(crate) fn fill_threshold_state_slices(
     low: u8,
     high: u8,
     prev: impl Iterator<Item = u8>,
@@ -203,7 +204,7 @@ fn fill_threshold_state_slices(
 }
 
 #[inline]
-fn threshold_state(delta: u8, low: u8, high: u8) -> u8 {
+pub(crate) fn threshold_state(delta: u8, low: u8, high: u8) -> u8 {
     if delta >= high {
         2
     } else if delta >= low {
@@ -213,7 +214,13 @@ fn threshold_state(delta: u8, low: u8, high: u8) -> u8 {
     }
 }
 
-fn touches_strong_rows(prev: &[u8], current: &[u8], next: &[u8], width: usize, x: usize) -> bool {
+pub(crate) fn touches_strong_rows(
+    prev: &[u8],
+    current: &[u8],
+    next: &[u8],
+    width: usize,
+    x: usize,
+) -> bool {
     let x0 = x.saturating_sub(1);
     let x1 = x.saturating_add(1).min(width.saturating_sub(1));
     prev[x0..=x1].contains(&2) || current[x0..=x1].contains(&2) || next[x0..=x1].contains(&2)

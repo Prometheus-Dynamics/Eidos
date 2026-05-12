@@ -1,11 +1,12 @@
-fn point_f_to_i(point: PointF) -> PointI {
+pub(crate) use super::*;
+pub(crate) fn point_f_to_i(point: PointF) -> PointI {
     PointI {
         x: point.x.round() as i32,
         y: point.y.round() as i32,
     }
 }
 
-fn frustum_edges(corners: &[PointI; 8]) -> impl Iterator<Item = (PointI, PointI)> + '_ {
+pub(crate) fn frustum_edges(corners: &[PointI; 8]) -> impl Iterator<Item = (PointI, PointI)> + '_ {
     const EDGES: [(usize, usize); 12] = [
         (0, 1),
         (1, 2),
@@ -25,7 +26,7 @@ fn frustum_edges(corners: &[PointI; 8]) -> impl Iterator<Item = (PointI, PointI)
         .map(|(start, end)| (corners[start], corners[end]))
 }
 
-fn primitive_segments(primitive: &DrawPrimitive) -> Vec<(PointI, PointI, Rgba8)> {
+pub(crate) fn primitive_segments(primitive: &DrawPrimitive) -> Vec<(PointI, PointI, Rgba8)> {
     match primitive {
         DrawPrimitive::Line { start, end, color }
         | DrawPrimitive::Arrow {

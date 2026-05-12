@@ -1,4 +1,5 @@
-fn update_average_adapt_always_row(
+pub(crate) use super::*;
+pub(crate) fn update_average_adapt_always_row(
     source_row: eidos_frame::LumaRow<'_>,
     model: &mut [f32],
     dst: &mut [u8],
@@ -46,7 +47,7 @@ fn update_average_adapt_always_row(
 }
 
 #[inline(always)]
-fn update_average_pixel(
+pub(crate) fn update_average_pixel(
     current: f32,
     background: &mut f32,
     dst: &mut u8,
@@ -58,7 +59,7 @@ fn update_average_pixel(
     *dst = if diff.abs() > threshold { 255 } else { 0 };
 }
 
-fn update_variance_adapt_always_row(
+pub(crate) fn update_variance_adapt_always_row(
     source_row: eidos_frame::LumaRow<'_>,
     mean: &mut [f32],
     variance: &mut [f32],
@@ -133,7 +134,7 @@ fn update_variance_adapt_always_row(
 }
 
 #[inline(always)]
-fn update_variance_pixel(
+pub(crate) fn update_variance_pixel(
     current: f32,
     mean: &mut f32,
     variance: &mut f32,
@@ -154,7 +155,7 @@ fn update_variance_pixel(
 }
 
 #[inline(always)]
-fn packed_luma_offsets(channels: PackedChannels) -> (usize, usize, usize) {
+pub(crate) fn packed_luma_offsets(channels: PackedChannels) -> (usize, usize, usize) {
     match channels {
         PackedChannels::Rgb | PackedChannels::Rgba => (0, 1, 2),
         PackedChannels::Bgr | PackedChannels::Bgra => (2, 1, 0),
@@ -162,7 +163,7 @@ fn packed_luma_offsets(channels: PackedChannels) -> (usize, usize, usize) {
 }
 
 #[inline(always)]
-fn packed_luma_with_offsets(pixel: &[u8], offsets: (usize, usize, usize)) -> u8 {
+pub(crate) fn packed_luma_with_offsets(pixel: &[u8], offsets: (usize, usize, usize)) -> u8 {
     let (r, g, b) = offsets;
     ((77u16 * u16::from(pixel[r]) + 150u16 * u16::from(pixel[g]) + 29u16 * u16::from(pixel[b]))
         >> 8) as u8

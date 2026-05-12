@@ -1,6 +1,9 @@
-use crate::{EidosResult, SceneChangeConfig, SceneChangeMode, SceneChangeReport, SceneChangeScore};
-use eidos_core::{EidosError, FrameLease};
-use eidos_frame::{
+pub(crate) use super::*;
+pub(crate) use crate::{
+    EidosResult, SceneChangeConfig, SceneChangeMode, SceneChangeReport, SceneChangeScore,
+};
+pub(crate) use eidos_core::{EidosError, FrameLease};
+pub(crate) use eidos_frame::{
     LumaRow, LumaRows, LumaSourceKind, PackedChannels, luma_source, validate_same_dimensions,
 };
 

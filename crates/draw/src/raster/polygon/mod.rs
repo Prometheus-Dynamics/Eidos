@@ -1,4 +1,5 @@
-fn fill_polygon(
+pub(crate) use super::*;
+pub(crate) fn fill_polygon(
     rows: &mut eidos_core::VisibleRowsMut<'_>,
     channels: PackedChannels,
     width: i32,

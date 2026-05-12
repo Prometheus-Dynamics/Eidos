@@ -1,4 +1,5 @@
-pub(super) fn distance_transform_l1(
+pub(crate) use super::*;
+pub(crate) fn distance_transform_l1(
     src: &MaskFrame,
     dst: &mut MaskFrame,
     scratch: &mut Scratch,
@@ -62,7 +63,7 @@ pub(super) fn distance_transform_l1(
     Ok(())
 }
 
-pub(super) fn distance_transform_chessboard(
+pub(crate) fn distance_transform_chessboard(
     src: &MaskFrame,
     dst: &mut MaskFrame,
     scratch: &mut Scratch,
@@ -88,7 +89,7 @@ pub(super) fn distance_transform_chessboard(
     write_distance_buffer(dst, width, distances)
 }
 
-pub(super) fn distance_transform_l2(
+pub(crate) fn distance_transform_l2(
     src: &MaskFrame,
     dst: &mut MaskFrame,
     scratch: &mut Scratch,
@@ -161,7 +162,7 @@ pub(super) fn distance_transform_l2(
 
 // The first EDT dimension sees only binary costs, so nearest-seed distance is
 // equivalent to the capped 1D lower-envelope result without building envelopes.
-fn horizontal_binary_distance_row_u8(src: &[u8], width: usize, out: &mut [u8]) -> bool {
+pub(crate) fn horizontal_binary_distance_row_u8(src: &[u8], width: usize, out: &mut [u8]) -> bool {
     let src = &src[..width];
     if src.iter().all(|&pixel| pixel != 0) {
         out.fill(255);
@@ -196,7 +197,7 @@ fn horizontal_binary_distance_row_u8(src: &[u8], width: usize, out: &mut [u8]) -
     has_background
 }
 
-fn chessboard_forward_pass(distances: &mut [u32], width: usize, height: usize) {
+pub(crate) fn chessboard_forward_pass(distances: &mut [u32], width: usize, height: usize) {
     if width == 0 || height == 0 {
         return;
     }
@@ -228,7 +229,7 @@ fn chessboard_forward_pass(distances: &mut [u32], width: usize, height: usize) {
     }
 }
 
-fn chessboard_backward_pass(distances: &mut [u32], width: usize, height: usize) {
+pub(crate) fn chessboard_backward_pass(distances: &mut [u32], width: usize, height: usize) {
     if width == 0 || height == 0 {
         return;
     }
@@ -261,7 +262,7 @@ fn chessboard_backward_pass(distances: &mut [u32], width: usize, height: usize) 
     }
 }
 
-pub(super) fn l2_distance_threshold_seeds(
+pub(crate) fn l2_distance_threshold_seeds(
     src: &MaskFrame,
     dst: &mut MaskFrame,
     min_seed_distance: u8,
@@ -357,7 +358,7 @@ pub(super) fn l2_distance_threshold_seeds(
     Ok(())
 }
 
-fn squared_distance_transform_1d_capped_u16(
+pub(crate) fn squared_distance_transform_1d_capped_u16(
     input: &[u32],
     output: &mut [u16],
     envelope: &mut [usize],
@@ -417,7 +418,7 @@ fn squared_distance_transform_1d_capped_u16(
     }
 }
 
-fn distance_start(input: &[u32], q: usize, source: usize) -> i64 {
+pub(crate) fn distance_start(input: &[u32], q: usize, source: usize) -> i64 {
     let q_i = q as i64;
     let source_i = source as i64;
     let q_value = input[q] as i64 + q_i * q_i;
@@ -427,7 +428,7 @@ fn distance_start(input: &[u32], q: usize, source: usize) -> i64 {
     div_floor_i64(numerator, denominator) + 1
 }
 
-fn div_floor_i64(numerator: i64, denominator: i64) -> i64 {
+pub(crate) fn div_floor_i64(numerator: i64, denominator: i64) -> i64 {
     let quotient = numerator / denominator;
     let remainder = numerator % denominator;
     if remainder != 0 && ((remainder < 0) != (denominator < 0)) {
@@ -437,7 +438,7 @@ fn div_floor_i64(numerator: i64, denominator: i64) -> i64 {
     }
 }
 
-fn rounded_l2_distance_u8(squared_distance: u16) -> u8 {
+pub(crate) fn rounded_l2_distance_u8(squared_distance: u16) -> u8 {
     const MAX_U8_DISTANCE_SQUARED: u32 = 255 * 255;
     let squared_distance = squared_distance as u32;
     if squared_distance >= MAX_U8_DISTANCE_SQUARED {
@@ -446,7 +447,7 @@ fn rounded_l2_distance_u8(squared_distance: u16) -> u8 {
     rounded_l2_distance_table()[squared_distance as usize]
 }
 
-fn rounded_l2_distance_table() -> &'static [u8; 255 * 255] {
+pub(crate) fn rounded_l2_distance_table() -> &'static [u8; 255 * 255] {
     static TABLE: std::sync::OnceLock<[u8; 255 * 255]> = std::sync::OnceLock::new();
     TABLE.get_or_init(|| {
         let mut table = [0; 255 * 255];
@@ -458,11 +459,11 @@ fn rounded_l2_distance_table() -> &'static [u8; 255 * 255] {
 }
 
 #[inline]
-fn capped_distance_increment(distance: u32) -> u32 {
+pub(crate) fn capped_distance_increment(distance: u32) -> u32 {
     if distance < 255 { distance + 1 } else { 255 }
 }
 
-pub(super) fn initialize_distance_buffer(
+pub(crate) fn initialize_distance_buffer(
     rows: eidos_core::VisibleRows<'_>,
     width: usize,
     height: usize,
@@ -484,7 +485,7 @@ pub(super) fn initialize_distance_buffer(
     Ok(())
 }
 
-pub(super) fn write_distance_buffer(
+pub(crate) fn write_distance_buffer(
     dst: &mut MaskFrame,
     width: usize,
     distances: &[u32],

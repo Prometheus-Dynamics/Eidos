@@ -1,9 +1,10 @@
-use crate::EidosResult;
-use eidos_core::EidosError;
-use eidos_frame::{LumaPolicy, LumaRows, LumaSourceKind, luma_source, packed_luma};
-use eidos_sampling::sample_luma;
+pub(crate) use super::*;
+pub(crate) use crate::EidosResult;
+pub(crate) use eidos_core::EidosError;
+pub(crate) use eidos_frame::{LumaPolicy, LumaRows, LumaSourceKind, luma_source, packed_luma};
+pub(crate) use eidos_sampling::sample_luma;
 
-pub(super) fn min_max_luma(frame: &crate::LumaFrame) -> EidosResult<(u8, u8)> {
+pub(crate) fn min_max_luma(frame: &crate::LumaFrame) -> EidosResult<(u8, u8)> {
     let width = frame.as_frame().plane_shape(0)?.width;
     let rows = frame.as_frame().visible_rows(0)?;
     let mut min_value = u8::MAX;

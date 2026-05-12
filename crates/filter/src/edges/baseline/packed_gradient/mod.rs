@@ -1,4 +1,5 @@
-fn laplacian_rows_clamp(
+pub(crate) use super::*;
+pub(crate) fn laplacian_rows_clamp(
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
 ) -> EidosResult<()> {
@@ -40,7 +41,7 @@ fn laplacian_rows_clamp(
     result
 }
 
-pub(super) fn laplacian_packed_luma_ring_clamp_rows(
+pub(crate) fn laplacian_packed_luma_ring_clamp_rows(
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     luma_ring: &mut Vec<u8>,
@@ -102,7 +103,7 @@ pub(super) fn laplacian_packed_luma_ring_clamp_rows(
     result
 }
 
-pub(super) fn sobel_packed_luma_ring_clamp_rows(
+pub(crate) fn sobel_packed_luma_ring_clamp_rows(
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     luma_ring: &mut Vec<u8>,
@@ -110,7 +111,7 @@ pub(super) fn sobel_packed_luma_ring_clamp_rows(
     gradient_packed_luma_ring_clamp_rows(src, dst, luma_ring, SobelLikeKernel::Sobel)
 }
 
-pub(super) fn prewitt_packed_luma_ring_clamp_rows(
+pub(crate) fn prewitt_packed_luma_ring_clamp_rows(
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     luma_ring: &mut Vec<u8>,
@@ -118,7 +119,7 @@ pub(super) fn prewitt_packed_luma_ring_clamp_rows(
     gradient_packed_luma_ring_clamp_rows(src, dst, luma_ring, SobelLikeKernel::Prewitt)
 }
 
-pub(super) fn scharr_packed_luma_ring_clamp_rows(
+pub(crate) fn scharr_packed_luma_ring_clamp_rows(
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     luma_ring: &mut Vec<u8>,
@@ -126,7 +127,7 @@ pub(super) fn scharr_packed_luma_ring_clamp_rows(
     gradient_packed_luma_ring_clamp_rows(src, dst, luma_ring, SobelLikeKernel::Scharr)
 }
 
-fn gradient_packed_luma_ring_clamp_rows(
+pub(crate) fn gradient_packed_luma_ring_clamp_rows(
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     luma_ring: &mut Vec<u8>,
@@ -173,7 +174,7 @@ fn gradient_packed_luma_ring_clamp_rows(
     result
 }
 
-fn write_gradient_magnitude_luma_row(
+pub(crate) fn write_gradient_magnitude_luma_row(
     a: &[u8],
     b: &[u8],
     c: &[u8],
@@ -195,7 +196,7 @@ fn write_gradient_magnitude_luma_row(
 }
 
 #[inline(always)]
-fn gradient_magnitude_luma_slices(
+pub(crate) fn gradient_magnitude_luma_slices(
     a: &[u8],
     b: &[u8],
     c: &[u8],
@@ -211,7 +212,7 @@ fn gradient_magnitude_luma_slices(
     }
 }
 
-fn laplacian_rows_clamp_strided(
+pub(crate) fn laplacian_rows_clamp_strided(
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     stride: usize,
@@ -260,7 +261,7 @@ fn laplacian_rows_clamp_strided(
     result
 }
 
-fn gradient_components_clamp(
+pub(crate) fn gradient_components_clamp(
     rows: [LumaRow<'_>; 3],
     x: usize,
     width: usize,
@@ -292,7 +293,7 @@ fn gradient_components_clamp(
     (gx, gy)
 }
 
-fn sobel_components_clamp(
+pub(crate) fn sobel_components_clamp(
     rows: [LumaRow<'_>; 3],
     left: usize,
     center_x: usize,
@@ -302,7 +303,7 @@ fn sobel_components_clamp(
     sobel_components_from_samples(samples)
 }
 
-fn prewitt_components_clamp(
+pub(crate) fn prewitt_components_clamp(
     rows: [LumaRow<'_>; 3],
     left: usize,
     center_x: usize,
@@ -315,7 +316,7 @@ fn prewitt_components_clamp(
     )
 }
 
-fn scharr_components_clamp(
+pub(crate) fn scharr_components_clamp(
     rows: [LumaRow<'_>; 3],
     left: usize,
     center_x: usize,
@@ -328,7 +329,7 @@ fn scharr_components_clamp(
     )
 }
 
-fn gradient_samples_clamp(
+pub(crate) fn gradient_samples_clamp(
     rows: [LumaRow<'_>; 3],
     left: usize,
     center_x: usize,
@@ -353,7 +354,7 @@ fn gradient_samples_clamp(
     }
 }
 
-fn gradient_samples_strided(
+pub(crate) fn gradient_samples_strided(
     rows: [LumaRow<'_>; 3],
     left: usize,
     center_x: usize,
@@ -376,7 +377,7 @@ fn gradient_samples_strided(
     ]
 }
 
-fn gradient_samples_packed_rgb(
+pub(crate) fn gradient_samples_packed_rgb(
     rows: [LumaRow<'_>; 3],
     left: usize,
     center_x: usize,
@@ -399,7 +400,7 @@ fn gradient_samples_packed_rgb(
     ]
 }
 
-fn gradient_samples_packed_bgr(
+pub(crate) fn gradient_samples_packed_bgr(
     rows: [LumaRow<'_>; 3],
     left: usize,
     center_x: usize,
@@ -422,15 +423,15 @@ fn gradient_samples_packed_bgr(
     ]
 }
 
-fn packed_rgb_luma_i16(data: &[u8], start: usize) -> i16 {
+pub(crate) fn packed_rgb_luma_i16(data: &[u8], start: usize) -> i16 {
     i16::from(rgb_luma(data[start], data[start + 1], data[start + 2]))
 }
 
-fn packed_bgr_luma_i16(data: &[u8], start: usize) -> i16 {
+pub(crate) fn packed_bgr_luma_i16(data: &[u8], start: usize) -> i16 {
     i16::from(rgb_luma(data[start + 2], data[start + 1], data[start]))
 }
 
-fn sobel_components_from_samples(samples: [i16; 9]) -> (i16, i16) {
+pub(crate) fn sobel_components_from_samples(samples: [i16; 9]) -> (i16, i16) {
     let [tl, tc, tr, ml, _, mr, bl, bc, br] = samples;
     (
         (tr + 2 * mr + br) - (tl + 2 * ml + bl),
@@ -438,13 +439,17 @@ fn sobel_components_from_samples(samples: [i16; 9]) -> (i16, i16) {
     )
 }
 
-fn clamp_triplet(src: LumaRows<'_>, y: usize, height: usize) -> EidosResult<[LumaRow<'_>; 3]> {
+pub(crate) fn clamp_triplet(
+    src: LumaRows<'_>,
+    y: usize,
+    height: usize,
+) -> EidosResult<[LumaRow<'_>; 3]> {
     let up = y.saturating_sub(1);
     let down = y.saturating_add(1).min(height.saturating_sub(1));
     Ok([src.row(up)?, src.row(y)?, src.row(down)?])
 }
 
-fn fast_luma(row: LumaRow<'_>, x: usize) -> u8 {
+pub(crate) fn fast_luma(row: LumaRow<'_>, x: usize) -> u8 {
     match row.kind() {
         LumaSourceKind::Native | LumaSourceKind::Nv12 => row.data()[x],
         LumaSourceKind::Yuyv => row.data()[x * 2],
@@ -467,11 +472,11 @@ fn fast_luma(row: LumaRow<'_>, x: usize) -> u8 {
     }
 }
 
-fn rgb_luma(r: u8, g: u8, b: u8) -> u8 {
+pub(crate) fn rgb_luma(r: u8, g: u8, b: u8) -> u8 {
     ((77u16 * r as u16 + 150u16 * g as u16 + 29u16 * b as u16) >> 8) as u8
 }
 
-fn ensure_packed_luma_ring_row(
+pub(crate) fn ensure_packed_luma_ring_row(
     src: LumaRows<'_>,
     width: usize,
     y: usize,
@@ -512,7 +517,7 @@ fn ensure_packed_luma_ring_row(
 }
 
 #[inline(always)]
-fn laplacian_luma_slices(
+pub(crate) fn laplacian_luma_slices(
     a: &[u8],
     b: &[u8],
     c: &[u8],
@@ -529,18 +534,18 @@ fn laplacian_luma_slices(
     .min(255) as u8
 }
 
-fn rows_have_strided_width(rows: [&[u8]; 3], width: usize, stride: usize) -> bool {
+pub(crate) fn rows_have_strided_width(rows: [&[u8]; 3], width: usize, stride: usize) -> bool {
     let required = width.saturating_sub(1).saturating_mul(stride) + usize::from(width > 0);
     rows.into_iter().all(|row| row.len() >= required)
 }
 
 #[inline(always)]
-fn sample_strided(row: &[u8], x: usize, stride: usize) -> i16 {
+pub(crate) fn sample_strided(row: &[u8], x: usize, stride: usize) -> i16 {
     i16::from(row[x * stride])
 }
 
 #[inline(always)]
-fn sobel_strided(
+pub(crate) fn sobel_strided(
     a: &[u8],
     b: &[u8],
     c: &[u8],
@@ -554,7 +559,7 @@ fn sobel_strided(
 }
 
 #[inline(always)]
-fn sobel_components_strided(
+pub(crate) fn sobel_components_strided(
     a: &[u8],
     b: &[u8],
     c: &[u8],
@@ -577,7 +582,7 @@ fn sobel_components_strided(
 }
 
 #[inline(always)]
-fn prewitt_strided(
+pub(crate) fn prewitt_strided(
     a: &[u8],
     b: &[u8],
     c: &[u8],
@@ -591,7 +596,7 @@ fn prewitt_strided(
 }
 
 #[inline(always)]
-fn prewitt_components_strided(
+pub(crate) fn prewitt_components_strided(
     a: &[u8],
     b: &[u8],
     c: &[u8],
@@ -614,7 +619,7 @@ fn prewitt_components_strided(
 }
 
 #[inline(always)]
-fn scharr_strided(
+pub(crate) fn scharr_strided(
     a: &[u8],
     b: &[u8],
     c: &[u8],
@@ -628,7 +633,7 @@ fn scharr_strided(
 }
 
 #[inline(always)]
-fn scharr_components_strided(
+pub(crate) fn scharr_components_strided(
     a: &[u8],
     b: &[u8],
     c: &[u8],
@@ -651,14 +656,14 @@ fn scharr_components_strided(
 }
 
 #[derive(Clone, Copy)]
-enum SobelLikeKernel {
+pub(crate) enum SobelLikeKernel {
     Sobel,
     Prewitt,
     Scharr,
 }
 
 #[inline(always)]
-fn write_gradient_output_strided_pixel(
+pub(crate) fn write_gradient_output_strided_pixel(
     a: &[u8],
     b: &[u8],
     c: &[u8],
@@ -691,7 +696,7 @@ fn write_gradient_output_strided_pixel(
 }
 
 #[inline(always)]
-fn laplacian_strided(
+pub(crate) fn laplacian_strided(
     a: &[u8],
     b: &[u8],
     c: &[u8],
@@ -710,11 +715,11 @@ fn laplacian_strided(
         .min(255) as u8
 }
 
-fn gradient_magnitude(gx: i16, gy: i16, divisor: u16) -> u8 {
+pub(crate) fn gradient_magnitude(gx: i16, gy: i16, divisor: u16) -> u8 {
     ((gx.unsigned_abs() + gy.unsigned_abs()) / divisor).min(255) as u8
 }
 
-fn gradient_orientation(gx: i16, gy: i16) -> u8 {
+pub(crate) fn gradient_orientation(gx: i16, gy: i16) -> u8 {
     if gy == 0 {
         return if gx == 0 {
             0
@@ -737,7 +742,7 @@ fn gradient_orientation(gx: i16, gy: i16) -> u8 {
     gradient_orientation_atan2(gx, gy)
 }
 
-fn gradient_orientation_lut() -> &'static [u8] {
+pub(crate) fn gradient_orientation_lut() -> &'static [u8] {
     const LUT_RADIUS: i16 = 1020;
     static LUT: OnceLock<Box<[u8]>> = OnceLock::new();
     LUT.get_or_init(|| {
@@ -773,7 +778,7 @@ fn gradient_orientation_lut() -> &'static [u8] {
     })
 }
 
-fn gradient_orientation_atan2(gx: i16, gy: i16) -> u8 {
+pub(crate) fn gradient_orientation_atan2(gx: i16, gy: i16) -> u8 {
     if gx == 0 && gy == 0 {
         return 0;
     }
@@ -781,7 +786,7 @@ fn gradient_orientation_atan2(gx: i16, gy: i16) -> u8 {
     ((angle + std::f32::consts::PI) * (255.0 / (std::f32::consts::PI * 2.0))).round() as u8
 }
 
-fn laplacian_pixel(
+pub(crate) fn laplacian_pixel(
     border: BorderMode,
     src: LumaRows<'_>,
     width: usize,
@@ -799,7 +804,7 @@ fn laplacian_pixel(
         .min(255) as u8)
 }
 
-fn roberts_pixel(
+pub(crate) fn roberts_pixel(
     border: BorderMode,
     src: LumaRows<'_>,
     width: usize,

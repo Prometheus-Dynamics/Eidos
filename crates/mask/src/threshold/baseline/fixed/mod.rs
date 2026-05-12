@@ -1,4 +1,5 @@
-pub(super) fn threshold_luma_rows(
+pub(crate) use super::*;
+pub(crate) fn threshold_luma_rows(
     level: u8,
     src: eidos_frame::LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
@@ -31,7 +32,7 @@ pub(super) fn threshold_luma_rows(
     result
 }
 
-fn threshold_luma_fast_row(
+pub(crate) fn threshold_luma_fast_row(
     level: u8,
     src_row: eidos_frame::LumaRow<'_>,
     dst_row: &mut eidos_core::VisibleRowMut<'_>,
@@ -67,14 +68,19 @@ fn threshold_luma_fast_row(
     }
 }
 
-fn threshold_luma_slices(level: u8, src: impl Iterator<Item = u8>, dst: &mut [u8]) {
+pub(crate) fn threshold_luma_slices(level: u8, src: impl Iterator<Item = u8>, dst: &mut [u8]) {
     for (src, dst) in src.zip(dst.iter_mut()) {
         *dst = threshold_value(src, level);
     }
 }
 
 #[inline]
-fn threshold_packed_rgb_row<const BPP: usize, const R: usize, const G: usize, const B: usize>(
+pub(crate) fn threshold_packed_rgb_row<
+    const BPP: usize,
+    const R: usize,
+    const G: usize,
+    const B: usize,
+>(
     level: u8,
     src: &[u8],
     dst: &mut [u8],
@@ -87,7 +93,7 @@ fn threshold_packed_rgb_row<const BPP: usize, const R: usize, const G: usize, co
 }
 
 #[inline]
-fn packed_rgb_offsets(channels: PackedChannels) -> (usize, usize, usize) {
+pub(crate) fn packed_rgb_offsets(channels: PackedChannels) -> (usize, usize, usize) {
     match channels {
         PackedChannels::Rgb | PackedChannels::Rgba => (0, 1, 2),
         PackedChannels::Bgr | PackedChannels::Bgra => (2, 1, 0),
@@ -95,20 +101,20 @@ fn packed_rgb_offsets(channels: PackedChannels) -> (usize, usize, usize) {
 }
 
 #[inline]
-fn packed_luma_fast(pixel: &[u8], offsets: (usize, usize, usize)) -> u8 {
+pub(crate) fn packed_luma_fast(pixel: &[u8], offsets: (usize, usize, usize)) -> u8 {
     packed_luma_rgb(pixel[offsets.0], pixel[offsets.1], pixel[offsets.2])
 }
 
 #[inline]
-fn packed_luma_rgb(r: u8, g: u8, b: u8) -> u8 {
+pub(crate) fn packed_luma_rgb(r: u8, g: u8, b: u8) -> u8 {
     ((LUMA_R[r as usize] + LUMA_G[g as usize] + LUMA_B[b as usize]) >> 8) as u8
 }
 
-const LUMA_R: [u16; 256] = weighted_luma_table(77);
-const LUMA_G: [u16; 256] = weighted_luma_table(150);
-const LUMA_B: [u16; 256] = weighted_luma_table(29);
+pub(crate) const LUMA_R: [u16; 256] = weighted_luma_table(77);
+pub(crate) const LUMA_G: [u16; 256] = weighted_luma_table(150);
+pub(crate) const LUMA_B: [u16; 256] = weighted_luma_table(29);
 
-const fn weighted_luma_table(weight: u16) -> [u16; 256] {
+pub(crate) const fn weighted_luma_table(weight: u16) -> [u16; 256] {
     let mut table = [0u16; 256];
     let mut index = 0usize;
     while index < 256 {
@@ -118,7 +124,7 @@ const fn weighted_luma_table(weight: u16) -> [u16; 256] {
     table
 }
 
-pub(super) fn threshold_luma_roi_rows(
+pub(crate) fn threshold_luma_roi_rows(
     level: u8,
     src: eidos_frame::RoiLumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
@@ -149,4 +155,3 @@ pub(super) fn threshold_luma_roi_rows(
     });
     result
 }
-

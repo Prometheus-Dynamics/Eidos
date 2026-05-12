@@ -1,4 +1,6 @@
 #![allow(clippy::too_many_arguments)]
 
-include!("basic/mod.rs");
-include!("polygon/mod.rs");
+mod basic;
+pub(crate) use basic::*;
+mod polygon;
+pub(crate) use polygon::*;

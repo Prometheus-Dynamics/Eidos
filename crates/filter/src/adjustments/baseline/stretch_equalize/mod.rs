@@ -1,4 +1,5 @@
-pub(super) fn stretch_luma(frame: &mut crate::LumaFrame, low: u8, high: u8) -> EidosResult<()> {
+pub(crate) use super::*;
+pub(crate) fn stretch_luma(frame: &mut crate::LumaFrame, low: u8, high: u8) -> EidosResult<()> {
     let width = frame.as_frame().plane_shape(0)?.width;
     let low = low as i32;
     let range = (high as i32 - low).max(1);
@@ -12,7 +13,7 @@ pub(super) fn stretch_luma(frame: &mut crate::LumaFrame, low: u8, high: u8) -> E
     Ok(())
 }
 
-pub(super) fn build_equalize_table(histogram: &[u32; 256], table: &mut [u8; 256]) {
+pub(crate) fn build_equalize_table(histogram: &[u32; 256], table: &mut [u8; 256]) {
     let total: u32 = histogram.iter().sum();
     if total == 0 {
         table.fill(0);

@@ -1,4 +1,5 @@
-fn next_moore_border_point(
+pub(crate) use super::*;
+pub(crate) fn next_moore_border_point(
     mask_rows: &[&[u8]],
     width: usize,
     height: usize,
@@ -26,14 +27,14 @@ fn next_moore_border_point(
 }
 
 #[inline]
-fn moore_direction_index(direction: BorderPoint) -> Option<usize> {
+pub(crate) fn moore_direction_index(direction: BorderPoint) -> Option<usize> {
     MOORE_DIRECTIONS
         .iter()
         .position(|candidate| *candidate == direction)
 }
 
 #[inline]
-fn is_foreground_point(
+pub(crate) fn is_foreground_point(
     mask_rows: &[&[u8]],
     width: usize,
     height: usize,
@@ -47,7 +48,7 @@ fn is_foreground_point(
 }
 
 #[inline]
-fn is_boundary_interior(mask_rows: &[&[u8]], x: usize, y: usize) -> bool {
+pub(crate) fn is_boundary_interior(mask_rows: &[&[u8]], x: usize, y: usize) -> bool {
     let row = mask_rows[y];
     row[x] != 0
         && (row[x - 1] == 0
@@ -57,7 +58,13 @@ fn is_boundary_interior(mask_rows: &[&[u8]], x: usize, y: usize) -> bool {
 }
 
 #[inline]
-fn is_boundary(mask_rows: &[&[u8]], width: usize, height: usize, x: usize, y: usize) -> bool {
+pub(crate) fn is_boundary(
+    mask_rows: &[&[u8]],
+    width: usize,
+    height: usize,
+    x: usize,
+    y: usize,
+) -> bool {
     mask_rows[y][x] != 0
         && (x == 0
             || y == 0
@@ -70,7 +77,7 @@ fn is_boundary(mask_rows: &[&[u8]], width: usize, height: usize, x: usize, y: us
 }
 
 #[allow(clippy::too_many_arguments)]
-fn trace_component_boundary_scanline_u8(
+pub(crate) fn trace_component_boundary_scanline_u8(
     labels: &mut [u8],
     queue: &mut Vec<u32>,
     point_buffers: &mut Vec<Vec<PointI>>,
@@ -142,7 +149,7 @@ fn trace_component_boundary_scanline_u8(
     Contour { points }
 }
 
-fn enqueue_scanline_neighbor_runs_u8(
+pub(crate) fn enqueue_scanline_neighbor_runs_u8(
     labels: &[u8],
     queue: &mut Vec<u32>,
     mask_rows: &[&[u8]],
@@ -170,7 +177,7 @@ fn enqueue_scanline_neighbor_runs_u8(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn trace_hole_contours_u8(
+pub(crate) fn trace_hole_contours_u8(
     labels: &mut [u8],
     queue: &mut Vec<u32>,
     marked_boundary_indices: &mut Vec<u32>,
@@ -227,7 +234,7 @@ fn trace_hole_contours_u8(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn trace_background_component_scanline_u8(
+pub(crate) fn trace_background_component_scanline_u8(
     labels: &mut [u8],
     queue: &mut Vec<u32>,
     marked_boundary_indices: &mut Vec<u32>,
@@ -364,7 +371,7 @@ fn trace_background_component_scanline_u8(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn trace_isolated_background_pixel_hole_u8(
+pub(crate) fn trace_isolated_background_pixel_hole_u8(
     labels: &mut [u8],
     label_to_contour: &[Option<usize>],
     point_buffers: &mut Vec<Vec<PointI>>,
@@ -433,7 +440,7 @@ fn trace_isolated_background_pixel_hole_u8(
     Some((parent, Contour { points }))
 }
 
-fn enqueue_background_scanline_neighbor_runs_u8(
+pub(crate) fn enqueue_background_scanline_neighbor_runs_u8(
     labels: &[u8],
     queue: &mut Vec<u32>,
     mask_rows: &[&[u8]],
@@ -461,7 +468,7 @@ fn enqueue_background_scanline_neighbor_runs_u8(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn mark_labeled_scanline_run_neighbors_u8(
+pub(crate) fn mark_labeled_scanline_run_neighbors_u8(
     labels: &[u8],
     label_to_contour: &[Option<usize>],
     marked_boundary_indices: &mut Vec<u32>,
@@ -522,7 +529,7 @@ fn mark_labeled_scanline_run_neighbors_u8(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn mark_labeled_neighbor_row_u8(
+pub(crate) fn mark_labeled_neighbor_row_u8(
     labels: &[u8],
     label_to_contour: &[Option<usize>],
     marked_boundary_indices: &mut Vec<u32>,
@@ -549,7 +556,7 @@ fn mark_labeled_neighbor_row_u8(
     }
 }
 
-fn mark_labeled_neighbor_index_u8(
+pub(crate) fn mark_labeled_neighbor_index_u8(
     labels: &[u8],
     label_to_contour: &[Option<usize>],
     marked_boundary_indices: &mut Vec<u32>,
@@ -570,7 +577,7 @@ fn mark_labeled_neighbor_index_u8(
     }
 }
 
-fn sort_dedup_boundary_indices(indices: &mut Vec<u32>) {
+pub(crate) fn sort_dedup_boundary_indices(indices: &mut Vec<u32>) {
     let len = indices.len();
     if len <= 1 {
         return;

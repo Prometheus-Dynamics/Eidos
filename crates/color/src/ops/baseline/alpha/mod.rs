@@ -1,4 +1,5 @@
-pub(super) fn alpha_rows(frame: &mut eidos_core::FrameLease, premultiply: bool) -> EidosResult<()> {
+pub(crate) use super::*;
+pub(crate) fn alpha_rows(frame: &mut eidos_core::FrameLease, premultiply: bool) -> EidosResult<()> {
     let writable = validate_writable(frame)?;
     let channels = match writable.format_class() {
         FrameFormatClass::PackedColor(PackedChannels::Rgba | PackedChannels::Bgra) => {
@@ -34,7 +35,7 @@ pub(super) fn alpha_rows(frame: &mut eidos_core::FrameLease, premultiply: bool) 
     Ok(())
 }
 
-fn alpha_premultiply_table() -> &'static Box<[u8; 256 * 256]> {
+pub(crate) fn alpha_premultiply_table() -> &'static Box<[u8; 256 * 256]> {
     static TABLE: OnceLock<Box<[u8; 256 * 256]>> = OnceLock::new();
     TABLE.get_or_init(|| {
         let mut table = Box::new([0; 256 * 256]);
@@ -47,7 +48,7 @@ fn alpha_premultiply_table() -> &'static Box<[u8; 256 * 256]> {
     })
 }
 
-fn alpha_unpremultiply_table() -> &'static Box<[u8; 256 * 256]> {
+pub(crate) fn alpha_unpremultiply_table() -> &'static Box<[u8; 256 * 256]> {
     static TABLE: OnceLock<Box<[u8; 256 * 256]>> = OnceLock::new();
     TABLE.get_or_init(|| {
         let mut table = Box::new([0; 256 * 256]);
@@ -64,7 +65,7 @@ fn alpha_unpremultiply_table() -> &'static Box<[u8; 256 * 256]> {
     })
 }
 
-fn alpha_offsets(channels: PackedChannels) -> (usize, usize, usize, usize) {
+pub(crate) fn alpha_offsets(channels: PackedChannels) -> (usize, usize, usize, usize) {
     match channels {
         PackedChannels::Rgba => (0, 1, 2, 3),
         PackedChannels::Bgra => (2, 1, 0, 3),

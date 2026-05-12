@@ -1,3 +1,4 @@
+use super::*;
 pub fn extract_quad_luma_patch(
     border: BorderMode,
     src: LumaRows<'_>,

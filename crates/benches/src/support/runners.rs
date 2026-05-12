@@ -1,4 +1,5 @@
-fn run_support_row(
+use super::*;
+pub(crate) fn run_support_row(
     row: &SupportMatrixRow,
     size: BenchFrameSize,
     iterations: u64,
@@ -43,7 +44,7 @@ fn run_support_row(
     }
 }
 
-fn run_threshold_row(
+pub(crate) fn run_threshold_row(
     row: &SupportMatrixRow,
     size: BenchFrameSize,
     iterations: u64,
@@ -78,7 +79,7 @@ fn run_threshold_row(
     )
 }
 
-fn run_mask_catalog_row(
+pub(crate) fn run_mask_catalog_row(
     row: &SupportMatrixRow,
     size: BenchFrameSize,
     iterations: u64,
@@ -489,7 +490,7 @@ fn run_mask_catalog_row(
     )
 }
 
-fn run_box_blur_row(
+pub(crate) fn run_box_blur_row(
     row: &SupportMatrixRow,
     size: BenchFrameSize,
     iterations: u64,
@@ -523,7 +524,7 @@ fn run_box_blur_row(
     )
 }
 
-fn run_filter_catalog_row(
+pub(crate) fn run_filter_catalog_row(
     row: &SupportMatrixRow,
     size: BenchFrameSize,
     iterations: u64,
@@ -859,7 +860,7 @@ fn run_filter_catalog_row(
     )
 }
 
-fn run_color_to_luma_row(
+pub(crate) fn run_color_to_luma_row(
     row: &SupportMatrixRow,
     size: BenchFrameSize,
     iterations: u64,
@@ -889,7 +890,7 @@ fn run_color_to_luma_row(
     )
 }
 
-fn run_color_catalog_row(
+pub(crate) fn run_color_catalog_row(
     row: &SupportMatrixRow,
     size: BenchFrameSize,
     iterations: u64,
@@ -1138,7 +1139,7 @@ fn run_color_catalog_row(
     )
 }
 
-fn run_frame_difference_row(
+pub(crate) fn run_frame_difference_row(
     row: &SupportMatrixRow,
     size: BenchFrameSize,
     iterations: u64,
@@ -1171,7 +1172,7 @@ fn run_frame_difference_row(
     )
 }
 
-fn run_motion_catalog_row(
+pub(crate) fn run_motion_catalog_row(
     row: &SupportMatrixRow,
     size: BenchFrameSize,
     iterations: u64,
@@ -1339,7 +1340,7 @@ fn run_motion_catalog_row(
     )
 }
 
-fn run_nearest_resize_row(
+pub(crate) fn run_nearest_resize_row(
     row: &SupportMatrixRow,
     size: BenchFrameSize,
     iterations: u64,
@@ -1374,7 +1375,7 @@ fn run_nearest_resize_row(
     )
 }
 
-fn run_geometry_catalog_row(
+pub(crate) fn run_geometry_catalog_row(
     row: &SupportMatrixRow,
     size: BenchFrameSize,
     iterations: u64,
@@ -1480,7 +1481,7 @@ fn run_geometry_catalog_row(
     finish_report_with_scratch(row, size, iterations, setup_elapsed_ns, start, checksum, 0)
 }
 
-fn run_connected_component_boundaries_row(
+pub(crate) fn run_connected_component_boundaries_row(
     row: &SupportMatrixRow,
     size: BenchFrameSize,
     iterations: u64,
@@ -1520,7 +1521,7 @@ fn run_connected_component_boundaries_row(
     )
 }
 
-fn run_draw_catalog_row(
+pub(crate) fn run_draw_catalog_row(
     row: &SupportMatrixRow,
     size: BenchFrameSize,
     iterations: u64,
@@ -1693,7 +1694,7 @@ fn run_draw_catalog_row(
     finish_report_with_scratch(row, size, iterations, setup_elapsed_ns, start, checksum, 0)
 }
 
-fn run_contour_analysis_catalog_row(
+pub(crate) fn run_contour_analysis_catalog_row(
     row: &SupportMatrixRow,
     size: BenchFrameSize,
     iterations: u64,
@@ -1820,7 +1821,7 @@ fn run_contour_analysis_catalog_row(
     finish_report_with_scratch(row, size, iterations, setup_elapsed_ns, start, checksum, 0)
 }
 
-fn run_sampling_catalog_row(
+pub(crate) fn run_sampling_catalog_row(
     row: &SupportMatrixRow,
     size: BenchFrameSize,
     iterations: u64,
@@ -1905,7 +1906,7 @@ fn run_sampling_catalog_row(
     finish_report_with_scratch(row, size, iterations, setup_elapsed_ns, start, checksum, 0)
 }
 
-fn run_aruco_catalog_row(
+pub(crate) fn run_aruco_catalog_row(
     row: &SupportMatrixRow,
     size: BenchFrameSize,
     iterations: u64,
@@ -1985,7 +1986,7 @@ fn run_aruco_catalog_row(
     finish_report_with_scratch(row, size, iterations, setup_elapsed_ns, start, checksum, 0)
 }
 
-fn run_detector_catalog_row(
+pub(crate) fn run_detector_catalog_row(
     row: &SupportMatrixRow,
     size: BenchFrameSize,
     iterations: u64,
@@ -2035,7 +2036,7 @@ fn run_detector_catalog_row(
     finish_report_with_scratch(row, size, iterations, setup_elapsed_ns, start, checksum, 0)
 }
 
-fn run_calibration_catalog_row(
+pub(crate) fn run_calibration_catalog_row(
     row: &SupportMatrixRow,
     size: BenchFrameSize,
     iterations: u64,
@@ -2112,7 +2113,7 @@ fn run_calibration_catalog_row(
     finish_report_with_scratch(row, size, iterations, setup_elapsed_ns, start, checksum, 0)
 }
 
-fn run_temporal_catalog_row(
+pub(crate) fn run_temporal_catalog_row(
     row: &SupportMatrixRow,
     size: BenchFrameSize,
     iterations: u64,
@@ -2187,7 +2188,7 @@ fn run_temporal_catalog_row(
     finish_report_with_scratch(row, size, iterations, setup_elapsed_ns, start, checksum, 0)
 }
 
-fn finish_report(
+pub(crate) fn finish_report(
     row: &SupportMatrixRow,
     size: BenchFrameSize,
     iterations: u64,
@@ -2223,7 +2224,7 @@ fn finish_report(
     })
 }
 
-fn finish_report_with_scratch(
+pub(crate) fn finish_report_with_scratch(
     row: &SupportMatrixRow,
     size: BenchFrameSize,
     iterations: u64,
@@ -2258,4 +2259,3 @@ fn finish_report_with_scratch(
         operation_metrics: None,
     })
 }
-

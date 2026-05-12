@@ -1,4 +1,5 @@
-pub(super) fn validate_positive_sigma(value: f32, name: &'static str) -> EidosResult<()> {
+pub(crate) use super::*;
+pub(crate) fn validate_positive_sigma(value: f32, name: &'static str) -> EidosResult<()> {
     if value.is_finite() && value > 0.0 {
         Ok(())
     } else {
@@ -6,7 +7,7 @@ pub(super) fn validate_positive_sigma(value: f32, name: &'static str) -> EidosRe
     }
 }
 
-pub(super) fn gaussian_blur_rows(
+pub(crate) fn gaussian_blur_rows(
     config: BlurConfig,
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
@@ -112,7 +113,7 @@ pub(super) fn gaussian_blur_rows(
     result
 }
 
-fn gaussian_blur_rows_3x3_separable_clamp_u32(
+pub(crate) fn gaussian_blur_rows_3x3_separable_clamp_u32(
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     horizontal_sums: &mut [u32],
@@ -147,7 +148,7 @@ fn gaussian_blur_rows_3x3_separable_clamp_u32(
     result
 }
 
-fn ensure_gaussian_3tap_row_u32(
+pub(crate) fn ensure_gaussian_3tap_row_u32(
     src: LumaRows<'_>,
     width: usize,
     y: usize,
@@ -175,7 +176,7 @@ fn ensure_gaussian_3tap_row_u32(
     Ok(())
 }
 
-fn gaussian_3tap_ring_row_u32(
+pub(crate) fn gaussian_3tap_ring_row_u32(
     horizontal_sums: &[u32],
     width: usize,
     y: usize,
@@ -185,7 +186,7 @@ fn gaussian_3tap_ring_row_u32(
     &horizontal_sums[slot * width..(slot + 1) * width]
 }
 
-fn horizontal_3tap_native_row_u32(data: &[u8], width: usize, out: &mut [u32]) {
+pub(crate) fn horizontal_3tap_native_row_u32(data: &[u8], width: usize, out: &mut [u32]) {
     if width == 0 {
         return;
     }
@@ -198,7 +199,7 @@ fn horizontal_3tap_native_row_u32(data: &[u8], width: usize, out: &mut [u32]) {
     }
 }
 
-fn horizontal_3tap_strided_row_u32<const STRIDE: usize>(
+pub(crate) fn horizontal_3tap_strided_row_u32<const STRIDE: usize>(
     data: &[u8],
     width: usize,
     out: &mut [u32],
@@ -218,7 +219,7 @@ fn horizontal_3tap_strided_row_u32<const STRIDE: usize>(
     }
 }
 
-fn horizontal_3tap_packed_row_u32(
+pub(crate) fn horizontal_3tap_packed_row_u32(
     data: &[u8],
     width: usize,
     channels: eidos_frame::PackedChannels,
@@ -248,7 +249,7 @@ fn horizontal_3tap_packed_row_u32(
     }
 }
 
-fn gaussian_blur_rows_3x3_separable_clamp_u16(
+pub(crate) fn gaussian_blur_rows_3x3_separable_clamp_u16(
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     horizontal_sums: &mut [u16],
@@ -283,7 +284,7 @@ fn gaussian_blur_rows_3x3_separable_clamp_u16(
     result
 }
 
-fn ensure_gaussian_3tap_row_u16(
+pub(crate) fn ensure_gaussian_3tap_row_u16(
     src: LumaRows<'_>,
     width: usize,
     y: usize,
@@ -311,7 +312,7 @@ fn ensure_gaussian_3tap_row_u16(
     Ok(())
 }
 
-fn gaussian_3tap_ring_row_u16(
+pub(crate) fn gaussian_3tap_ring_row_u16(
     horizontal_sums: &[u16],
     width: usize,
     y: usize,
@@ -321,7 +322,7 @@ fn gaussian_3tap_ring_row_u16(
     &horizontal_sums[slot * width..(slot + 1) * width]
 }
 
-fn horizontal_3tap_native_row(data: &[u8], width: usize, out: &mut [u16]) {
+pub(crate) fn horizontal_3tap_native_row(data: &[u8], width: usize, out: &mut [u16]) {
     if width == 0 {
         return;
     }
@@ -334,7 +335,11 @@ fn horizontal_3tap_native_row(data: &[u8], width: usize, out: &mut [u16]) {
     }
 }
 
-fn horizontal_3tap_strided_row<const STRIDE: usize>(data: &[u8], width: usize, out: &mut [u16]) {
+pub(crate) fn horizontal_3tap_strided_row<const STRIDE: usize>(
+    data: &[u8],
+    width: usize,
+    out: &mut [u16],
+) {
     if width == 0 {
         return;
     }
@@ -350,7 +355,7 @@ fn horizontal_3tap_strided_row<const STRIDE: usize>(data: &[u8], width: usize, o
     }
 }
 
-fn horizontal_3tap_packed_row(
+pub(crate) fn horizontal_3tap_packed_row(
     data: &[u8],
     width: usize,
     channels: eidos_frame::PackedChannels,
@@ -380,7 +385,7 @@ fn horizontal_3tap_packed_row(
     }
 }
 
-fn gaussian_horizontal_sum_row(
+pub(crate) fn gaussian_horizontal_sum_row(
     border: BorderMode,
     src: LumaRows<'_>,
     width: usize,
@@ -425,7 +430,7 @@ fn gaussian_horizontal_sum_row(
     Ok(())
 }
 
-fn gaussian_horizontal_row_for_y<'a>(
+pub(crate) fn gaussian_horizontal_row_for_y<'a>(
     border: BorderMode,
     horizontal_sums: &'a [u32],
     width: usize,

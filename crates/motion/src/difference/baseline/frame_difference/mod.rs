@@ -1,7 +1,7 @@
-use super::*;
-use eidos_frame::{LumaSourceKind, PackedChannels};
+pub(crate) use super::*;
+pub(crate) use eidos_frame::{LumaSourceKind, PackedChannels};
 
-pub(super) fn difference_rows(
+pub(crate) fn difference_rows(
     config: FrameDifferenceConfig,
     prev: LumaRows<'_>,
     current: LumaRows<'_>,
@@ -57,7 +57,7 @@ pub(super) fn difference_rows(
     Ok(())
 }
 
-fn difference_fast_row(
+pub(crate) fn difference_fast_row(
     config: FrameDifferenceConfig,
     prev_row: LumaRow<'_>,
     current_row: LumaRow<'_>,
@@ -103,7 +103,7 @@ fn difference_fast_row(
     None
 }
 
-fn difference_packed_slices(
+pub(crate) fn difference_packed_slices(
     config: FrameDifferenceConfig,
     prev: &[u8],
     prev_channels: PackedChannels,
@@ -172,7 +172,7 @@ fn difference_packed_slices(
     }
 }
 
-fn difference_packed_same_layout<
+pub(crate) fn difference_packed_same_layout<
     const BPP: usize,
     const R: usize,
     const G: usize,
@@ -221,7 +221,7 @@ fn difference_packed_same_layout<
 }
 
 #[inline]
-fn packed_rgb_offsets(channels: PackedChannels) -> (usize, usize, usize) {
+pub(crate) fn packed_rgb_offsets(channels: PackedChannels) -> (usize, usize, usize) {
     match channels {
         PackedChannels::Rgb | PackedChannels::Rgba => (0, 1, 2),
         PackedChannels::Bgr | PackedChannels::Bgra => (2, 1, 0),
@@ -229,25 +229,25 @@ fn packed_rgb_offsets(channels: PackedChannels) -> (usize, usize, usize) {
 }
 
 #[inline]
-fn packed_luma_fast(pixel: &[u8], offsets: (usize, usize, usize)) -> u8 {
+pub(crate) fn packed_luma_fast(pixel: &[u8], offsets: (usize, usize, usize)) -> u8 {
     packed_luma_rgb(pixel[offsets.0], pixel[offsets.1], pixel[offsets.2])
 }
 
 #[inline]
-fn packed_luma_rgb(r: u8, g: u8, b: u8) -> u8 {
+pub(crate) fn packed_luma_rgb(r: u8, g: u8, b: u8) -> u8 {
     ((LUMA_R[r as usize] + LUMA_G[g as usize] + LUMA_B[b as usize]) >> 8) as u8
 }
 
 #[inline(always)]
-fn mask_if_gt(value: u8, threshold: u8) -> u8 {
+pub(crate) fn mask_if_gt(value: u8, threshold: u8) -> u8 {
     0u8.wrapping_sub((value > threshold) as u8)
 }
 
-const LUMA_R: [u16; 256] = weighted_luma_table(77);
-const LUMA_G: [u16; 256] = weighted_luma_table(150);
-const LUMA_B: [u16; 256] = weighted_luma_table(29);
+pub(crate) const LUMA_R: [u16; 256] = weighted_luma_table(77);
+pub(crate) const LUMA_G: [u16; 256] = weighted_luma_table(150);
+pub(crate) const LUMA_B: [u16; 256] = weighted_luma_table(29);
 
-const fn weighted_luma_table(weight: u16) -> [u16; 256] {
+pub(crate) const fn weighted_luma_table(weight: u16) -> [u16; 256] {
     let mut table = [0u16; 256];
     let mut index = 0usize;
     while index < 256 {

@@ -1,3 +1,4 @@
+use super::*;
 pub fn sample_rgb8(
     border: BorderMode,
     src: PackedColorRows<'_>,
@@ -122,7 +123,7 @@ pub fn extract_color_patch_subpixel(
     })
 }
 
-fn sample_packed_pixel(
+pub(super) fn sample_packed_pixel(
     border: BorderMode,
     src: PackedColorRows<'_>,
     width: usize,

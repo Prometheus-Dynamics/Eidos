@@ -2,7 +2,7 @@ use super::*;
 use eidos_test_fixtures::{FixtureSize, FrameFixture};
 
 #[test]
-fn metadata_report_includes_descriptor_fields() {
+pub(super) fn metadata_report_includes_descriptor_fields() {
     let frame = FrameFixture::new(FixtureSize {
         width: 2,
         height: 3,
@@ -20,7 +20,7 @@ fn metadata_report_includes_descriptor_fields() {
 }
 
 #[test]
-fn frame_metadata_report_keeps_json_ready_shape() {
+pub(super) fn frame_metadata_report_keeps_json_ready_shape() {
     let frame = FrameFixture::new(FixtureSize {
         width: 2,
         height: 3,
@@ -50,7 +50,7 @@ fn frame_metadata_report_keeps_json_ready_shape() {
 }
 
 #[test]
-fn writes_pretty_json_metadata_report() {
+pub(super) fn writes_pretty_json_metadata_report() {
     let frame = FrameFixture::new(FixtureSize {
         width: 2,
         height: 1,
@@ -72,7 +72,7 @@ fn writes_pretty_json_metadata_report() {
 }
 
 #[test]
-fn markdown_and_text_reports_are_explicit_debug_outputs() {
+pub(super) fn markdown_and_text_reports_are_explicit_debug_outputs() {
     let frame = FrameFixture::new(FixtureSize {
         width: 2,
         height: 1,
@@ -100,7 +100,7 @@ fn markdown_and_text_reports_are_explicit_debug_outputs() {
 }
 
 #[test]
-fn operation_diagnostic_reports_use_core_operation_context() {
+pub(super) fn operation_diagnostic_reports_use_core_operation_context() {
     let context = OperationContext::new("eidos-filter", "kernel").with_stage("validate");
     let report = operation_diagnostic_report(context, "ok", ["checked R8 support"]);
     let path = std::env::temp_dir().join(format!(
@@ -120,7 +120,7 @@ fn operation_diagnostic_reports_use_core_operation_context() {
 }
 
 #[test]
-fn operation_metrics_reports_render_markdown_and_compact_json() {
+pub(super) fn operation_metrics_reports_render_markdown_and_compact_json() {
     let metrics = CvOperationMetrics {
         operation_id: CvOperationId::MaskThresholdLuma,
         selected_path: CvPathKind::Native,
@@ -173,7 +173,7 @@ fn operation_metrics_reports_render_markdown_and_compact_json() {
 }
 
 #[test]
-fn operation_diagnostics_bundle_combines_frame_and_metrics() {
+pub(super) fn operation_diagnostics_bundle_combines_frame_and_metrics() {
     let frame = FrameFixture::new(FixtureSize {
         width: 2,
         height: 1,
@@ -214,7 +214,7 @@ fn operation_diagnostics_bundle_combines_frame_and_metrics() {
 }
 
 #[test]
-fn raw_plane_dump_can_preserve_or_strip_padding() {
+pub(super) fn raw_plane_dump_can_preserve_or_strip_padding() {
     let frame = FrameFixture::new(FixtureSize {
         width: 2,
         height: 2,
@@ -253,7 +253,7 @@ fn raw_plane_dump_can_preserve_or_strip_padding() {
 }
 
 #[test]
-fn raw_planes_can_stream_and_emit_sidecar_metadata() {
+pub(super) fn raw_planes_can_stream_and_emit_sidecar_metadata() {
     let frame = FrameFixture::new(FixtureSize {
         width: 2,
         height: 2,
@@ -290,7 +290,7 @@ fn raw_planes_can_stream_and_emit_sidecar_metadata() {
 }
 
 #[test]
-fn debug_bundle_writes_metadata_planes_and_luma_preview() {
+pub(super) fn debug_bundle_writes_metadata_planes_and_luma_preview() {
     let frame = FrameFixture::new(FixtureSize {
         width: 2,
         height: 1,
@@ -328,7 +328,7 @@ fn debug_bundle_writes_metadata_planes_and_luma_preview() {
 }
 
 #[test]
-fn debug_bundle_can_include_padding_and_rgb_preview() {
+pub(super) fn debug_bundle_can_include_padding_and_rgb_preview() {
     let mut frame = FrameFixture::new(FixtureSize {
         width: 1,
         height: 1,
@@ -370,7 +370,7 @@ fn debug_bundle_can_include_padding_and_rgb_preview() {
 }
 
 #[test]
-fn raw_frame_load_reconstructs_visible_rows_with_padding() {
+pub(super) fn raw_frame_load_reconstructs_visible_rows_with_padding() {
     let path = std::env::temp_dir().join(format!("eidos-raw-visible-{}.raw", std::process::id()));
     fs::write(&path, [1, 2, 3, 4]).expect("raw");
     let spec = RawFrameSpec {
@@ -398,7 +398,7 @@ fn raw_frame_load_reconstructs_visible_rows_with_padding() {
 }
 
 #[test]
-fn raw_frame_load_accepts_full_stride_bytes() {
+pub(super) fn raw_frame_load_accepts_full_stride_bytes() {
     let path = std::env::temp_dir().join(format!("eidos-raw-padded-{}.raw", std::process::id()));
     fs::write(&path, [1, 2, 9, 3, 4, 8]).expect("raw");
     let spec = RawFrameSpec {
@@ -421,7 +421,7 @@ fn raw_frame_load_accepts_full_stride_bytes() {
 }
 
 #[test]
-fn raw_frame_load_rejects_mismatched_length() {
+pub(super) fn raw_frame_load_rejects_mismatched_length() {
     let path = std::env::temp_dir().join(format!("eidos-raw-short-{}.raw", std::process::id()));
     fs::write(&path, [1, 2, 3]).expect("raw");
     let spec = RawFrameSpec {
@@ -445,7 +445,7 @@ fn raw_frame_load_rejects_mismatched_length() {
 }
 
 #[test]
-fn raw_frame_spec_sidecar_round_trips_json() {
+pub(super) fn raw_frame_spec_sidecar_round_trips_json() {
     let path = std::env::temp_dir().join(format!("eidos-raw-spec-{}.json", std::process::id()));
     let spec = RawFrameSpec {
         fourcc: "R8".to_owned(),
@@ -465,7 +465,7 @@ fn raw_frame_spec_sidecar_round_trips_json() {
 }
 
 #[test]
-fn raw_frame_load_uses_metadata_sidecar() {
+pub(super) fn raw_frame_load_uses_metadata_sidecar() {
     let base = std::env::temp_dir().join(format!("eidos-raw-sidecar-{}", std::process::id()));
     fs::create_dir_all(&base).expect("dir");
     let raw_path = base.join("plane-0.raw");
@@ -496,7 +496,7 @@ fn raw_frame_load_uses_metadata_sidecar() {
 }
 
 #[test]
-fn raw_frame_sidecar_load_rejects_invalid_json() {
+pub(super) fn raw_frame_sidecar_load_rejects_invalid_json() {
     let base = std::env::temp_dir().join(format!("eidos-raw-bad-sidecar-{}", std::process::id()));
     fs::create_dir_all(&base).expect("dir");
     let raw_path = base.join("plane-0.raw");
@@ -517,7 +517,7 @@ fn raw_frame_sidecar_load_rejects_invalid_json() {
 }
 
 #[test]
-fn fixture_bundle_saves_manifest_and_round_trips_padding() {
+pub(super) fn fixture_bundle_saves_manifest_and_round_trips_padding() {
     let mut frame = FrameFixture::new(FixtureSize {
         width: 2,
         height: 2,
@@ -566,7 +566,7 @@ fn fixture_bundle_saves_manifest_and_round_trips_padding() {
 }
 
 #[test]
-fn fixture_bundle_can_load_visible_bytes_and_reconstruct_padding() {
+pub(super) fn fixture_bundle_can_load_visible_bytes_and_reconstruct_padding() {
     let base = std::env::temp_dir().join(format!("eidos-fixture-visible-{}", std::process::id()));
     fs::create_dir_all(base.join("planes")).expect("dir");
     fs::write(base.join("planes").join("plane-0.raw"), [1, 2, 3, 4]).expect("raw");
@@ -600,7 +600,7 @@ fn fixture_bundle_can_load_visible_bytes_and_reconstruct_padding() {
 }
 
 #[test]
-fn fixture_bundle_rejects_unsupported_schema() {
+pub(super) fn fixture_bundle_rejects_unsupported_schema() {
     let base = std::env::temp_dir().join(format!("eidos-fixture-bad-{}", std::process::id()));
     fs::create_dir_all(&base).expect("dir");
     write_fixture_bundle_manifest(
@@ -634,7 +634,7 @@ fn fixture_bundle_rejects_unsupported_schema() {
 }
 
 #[test]
-fn pgm_writer_outputs_visible_luma_without_padding() {
+pub(super) fn pgm_writer_outputs_visible_luma_without_padding() {
     let frame = FrameFixture::new(FixtureSize {
         width: 2,
         height: 1,
@@ -657,7 +657,7 @@ fn pgm_writer_outputs_visible_luma_without_padding() {
 }
 
 #[test]
-fn pgm_roi_writer_crops_luma_debug_output() {
+pub(super) fn pgm_roi_writer_crops_luma_debug_output() {
     let mut frame = FrameFixture::new(FixtureSize {
         width: 3,
         height: 2,
@@ -693,7 +693,7 @@ fn pgm_roi_writer_crops_luma_debug_output() {
 }
 
 #[test]
-fn ppm_writer_outputs_rgb_from_bgr_source() {
+pub(super) fn ppm_writer_outputs_rgb_from_bgr_source() {
     let mut frame = FrameFixture::new(FixtureSize {
         width: 1,
         height: 1,
@@ -719,7 +719,7 @@ fn ppm_writer_outputs_rgb_from_bgr_source() {
 }
 
 #[test]
-fn ppm_roi_writer_crops_and_reorders_debug_output() {
+pub(super) fn ppm_roi_writer_crops_and_reorders_debug_output() {
     let mut frame = FrameFixture::new(FixtureSize {
         width: 2,
         height: 1,
@@ -754,7 +754,7 @@ fn ppm_roi_writer_crops_and_reorders_debug_output() {
 }
 
 #[test]
-fn ppm_writer_reports_no_conversion_for_rgb_source() {
+pub(super) fn ppm_writer_reports_no_conversion_for_rgb_source() {
     let mut frame = FrameFixture::new(FixtureSize {
         width: 1,
         height: 1,
@@ -791,7 +791,7 @@ fn ppm_writer_reports_no_conversion_for_rgb_source() {
 }
 
 #[test]
-fn ppm_writer_reports_bgra_reorder_and_alpha_drop() {
+pub(super) fn ppm_writer_reports_bgra_reorder_and_alpha_drop() {
     let mut frame = FrameFixture::new(FixtureSize {
         width: 1,
         height: 1,
@@ -838,7 +838,7 @@ fn ppm_writer_reports_bgra_reorder_and_alpha_drop() {
 }
 
 #[test]
-fn ppm_writer_rejects_unsupported_format() {
+pub(super) fn ppm_writer_rejects_unsupported_format() {
     let frame = FrameFixture::new(FixtureSize {
         width: 1,
         height: 1,
@@ -856,7 +856,7 @@ fn ppm_writer_rejects_unsupported_format() {
 }
 
 #[test]
-fn pgm_loader_reads_binary_luma_fixture() {
+pub(super) fn pgm_loader_reads_binary_luma_fixture() {
     let path = std::env::temp_dir().join(format!("eidos-load-pgm-{}.pgm", std::process::id()));
     fs::write(&path, b"P5\n# fixture comment\n2 2\n255\n\x01\x02\x03\x04").expect("pgm");
 
@@ -877,7 +877,7 @@ fn pgm_loader_reads_binary_luma_fixture() {
 }
 
 #[test]
-fn ppm_loader_reads_binary_rgb_fixture() {
+pub(super) fn ppm_loader_reads_binary_rgb_fixture() {
     let path = std::env::temp_dir().join(format!("eidos-load-ppm-{}.ppm", std::process::id()));
     fs::write(&path, b"P6\n2 1\n255\n\x01\x02\x03\x04\x05\x06").expect("ppm");
 
@@ -894,7 +894,7 @@ fn ppm_loader_reads_binary_rgb_fixture() {
 }
 
 #[test]
-fn pnm_loader_rejects_non_8bit_fixture() {
+pub(super) fn pnm_loader_rejects_non_8bit_fixture() {
     let path =
         std::env::temp_dir().join(format!("eidos-load-pgm-16bit-{}.pgm", std::process::id()));
     fs::write(&path, b"P5\n1 1\n1023\n\x00\x00").expect("pgm");
@@ -909,7 +909,7 @@ fn pnm_loader_rejects_non_8bit_fixture() {
 }
 
 #[test]
-fn pnm_loader_rejects_mismatched_raster_length() {
+pub(super) fn pnm_loader_rejects_mismatched_raster_length() {
     let path =
         std::env::temp_dir().join(format!("eidos-load-ppm-short-{}.ppm", std::process::id()));
     fs::write(&path, b"P6\n2 1\n255\n\x01\x02\x03").expect("ppm");

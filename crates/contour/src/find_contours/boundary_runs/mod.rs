@@ -1,4 +1,11 @@
-fn is_boundary_at(mask_rows: &[&[u8]], width: usize, height: usize, x: usize, y: usize) -> bool {
+pub(crate) use super::*;
+pub(crate) fn is_boundary_at(
+    mask_rows: &[&[u8]],
+    width: usize,
+    height: usize,
+    x: usize,
+    y: usize,
+) -> bool {
     if x > 0 && y > 0 && x + 1 < width && y + 1 < height {
         is_boundary_interior(mask_rows, x, y)
     } else {
@@ -7,7 +14,7 @@ fn is_boundary_at(mask_rows: &[&[u8]], width: usize, height: usize, x: usize, y:
 }
 
 #[allow(clippy::too_many_arguments)]
-fn push_scanline_run_boundary_points(
+pub(crate) fn push_scanline_run_boundary_points(
     points: &mut Vec<PointI>,
     roi_offset: PointI,
     mask_rows: &[&[u8]],
@@ -56,7 +63,7 @@ fn push_scanline_run_boundary_points(
     }
 }
 
-fn push_frame_boundary_points(
+pub(crate) fn push_frame_boundary_points(
     points: &mut Vec<PointI>,
     roi_offset: PointI,
     width: usize,
@@ -115,12 +122,12 @@ fn push_frame_boundary_points(
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct BorderPoint {
-    x: isize,
-    y: isize,
+pub(crate) struct BorderPoint {
+    pub(crate) x: isize,
+    pub(crate) y: isize,
 }
 
-const MOORE_DIRECTIONS: [BorderPoint; 8] = [
+pub(crate) const MOORE_DIRECTIONS: [BorderPoint; 8] = [
     BorderPoint { x: -1, y: 0 },
     BorderPoint { x: -1, y: -1 },
     BorderPoint { x: 0, y: -1 },
@@ -131,7 +138,7 @@ const MOORE_DIRECTIONS: [BorderPoint; 8] = [
     BorderPoint { x: -1, y: 1 },
 ];
 
-const SUZUKI_DIRECTIONS: [BorderPoint; 8] = [
+pub(crate) const SUZUKI_DIRECTIONS: [BorderPoint; 8] = [
     BorderPoint { x: 1, y: 0 },
     BorderPoint { x: 1, y: 1 },
     BorderPoint { x: 0, y: 1 },
@@ -142,10 +149,9 @@ const SUZUKI_DIRECTIONS: [BorderPoint; 8] = [
     BorderPoint { x: 1, y: -1 },
 ];
 
-const SUZUKI_U8_RIGHT_FLAG: u8 = 0x80;
-const SUZUKI_U8_LOW_MASK: u8 = 0x7f;
-const SUZUKI_U8_MAX_LABEL: u8 = SUZUKI_U8_LOW_MASK;
-const SUZUKI_ROW_EMPTY: u8 = 0;
-const SUZUKI_ROW_MIXED: u8 = 1;
-const SUZUKI_ROW_FULL: u8 = 2;
-
+pub(crate) const SUZUKI_U8_RIGHT_FLAG: u8 = 0x80;
+pub(crate) const SUZUKI_U8_LOW_MASK: u8 = 0x7f;
+pub(crate) const SUZUKI_U8_MAX_LABEL: u8 = SUZUKI_U8_LOW_MASK;
+pub(crate) const SUZUKI_ROW_EMPTY: u8 = 0;
+pub(crate) const SUZUKI_ROW_MIXED: u8 = 1;
+pub(crate) const SUZUKI_ROW_FULL: u8 = 2;

@@ -1,12 +1,13 @@
-struct RasterTarget<'rows, 'frame> {
-    rows: &'rows mut VisibleRowsMut<'frame>,
-    channels: PackedChannels,
-    width: i32,
-    height: i32,
-    config: DrawConfig,
+pub(crate) use super::*;
+pub(crate) struct RasterTarget<'rows, 'frame> {
+    pub(crate) rows: &'rows mut VisibleRowsMut<'frame>,
+    pub(crate) channels: PackedChannels,
+    pub(crate) width: i32,
+    pub(crate) height: i32,
+    pub(crate) config: DrawConfig,
 }
 
-fn draw_arrow(
+pub(crate) fn draw_arrow(
     target: &mut RasterTarget<'_, '_>,
     start: PointI,
     end: PointI,

@@ -1,4 +1,5 @@
-fn resize_roi_nearest(
+pub(crate) use super::*;
+pub(crate) fn resize_roi_nearest(
     src_rows: eidos_core::VisibleRows<'_>,
     dst_rows: &mut eidos_core::VisibleRowsMut<'_>,
     roi: crate::RectI,
@@ -31,7 +32,7 @@ fn resize_roi_nearest(
     result
 }
 
-fn resize_roi_linear(
+pub(crate) fn resize_roi_linear(
     src_rows: eidos_core::VisibleRows<'_>,
     dst_rows: &mut eidos_core::VisibleRowsMut<'_>,
     roi: crate::RectI,

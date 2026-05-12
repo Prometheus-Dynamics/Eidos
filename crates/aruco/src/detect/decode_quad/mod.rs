@@ -1,10 +1,13 @@
-use crate::dictionary::{hamming_bytes, packed_marker_bytes};
-use crate::{
+pub(crate) use super::*;
+pub(crate) use crate::dictionary::{hamming_bytes, packed_marker_bytes};
+pub(crate) use crate::{
     ArucoDetection2d, ArucoDetections, ArucoDictionary, ArucoQuad, ArucoQuads, EidosResult,
 };
-use eidos_core::{EidosError, FrameLease};
-use eidos_frame::{LumaPolicy, luma_source};
-use eidos_sampling::{BorderMode, SamplePoint, SampleQuad, sample_luma, sample_quad_point};
+pub(crate) use eidos_core::{EidosError, FrameLease};
+pub(crate) use eidos_frame::{LumaPolicy, luma_source};
+pub(crate) use eidos_sampling::{
+    BorderMode, SamplePoint, SampleQuad, sample_luma, sample_quad_point,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BitGrid {
@@ -96,7 +99,7 @@ impl BitGridSampler {
     }
 }
 
-fn sample_quad_from_aruco(quad: &ArucoQuad) -> SampleQuad {
+pub(crate) fn sample_quad_from_aruco(quad: &ArucoQuad) -> SampleQuad {
     SampleQuad {
         corners: quad.corners.map(|point| SamplePoint {
             x: point.x as f32,

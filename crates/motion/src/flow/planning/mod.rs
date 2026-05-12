@@ -1,10 +1,11 @@
-use crate::{
+pub(crate) use super::*;
+pub(crate) use crate::{
     DenseBlockMatchingConfig, DenseBlockMatchingPlan, DenseBlockMatchingStep, EidosResult,
     FlowMagnitudeOrientation, FlowVector, MotionPoint, PyramidalFlowBoundary,
     SparseLucasKanadeArgs, SparseLucasKanadeConfig, SparseLucasKanadePlan, SparseLucasKanadeStep,
 };
-use eidos_core::EidosError;
-use eidos_frame::{luma_source, validate_same_dimensions};
+pub(crate) use eidos_core::EidosError;
+pub(crate) use eidos_frame::{luma_source, validate_same_dimensions};
 
 pub fn plan_sparse_lucas_kanade(
     args: SparseLucasKanadeArgs<'_>,
@@ -81,7 +82,9 @@ pub fn pyramidal_flow_boundary() -> PyramidalFlowBoundary {
     PyramidalFlowBoundary::ComposeSparseAndDensePlans
 }
 
-fn validate_sparse_lucas_kanade_config(config: SparseLucasKanadeConfig) -> EidosResult<()> {
+pub(crate) fn validate_sparse_lucas_kanade_config(
+    config: SparseLucasKanadeConfig,
+) -> EidosResult<()> {
     if config.window_radius == 0 {
         return Err(EidosError::InvalidFrameDescriptor {
             reason: "sparse Lucas-Kanade window radius must be greater than zero",
@@ -110,7 +113,9 @@ fn validate_sparse_lucas_kanade_config(config: SparseLucasKanadeConfig) -> Eidos
     Ok(())
 }
 
-fn validate_dense_block_matching_config(config: DenseBlockMatchingConfig) -> EidosResult<()> {
+pub(crate) fn validate_dense_block_matching_config(
+    config: DenseBlockMatchingConfig,
+) -> EidosResult<()> {
     if config.block_radius == 0 {
         return Err(EidosError::InvalidFrameDescriptor {
             reason: "dense block-matching block radius must be greater than zero",
@@ -129,7 +134,11 @@ fn validate_dense_block_matching_config(config: DenseBlockMatchingConfig) -> Eid
     Ok(())
 }
 
-fn validate_flow_points(points: &[MotionPoint], width: usize, height: usize) -> EidosResult<()> {
+pub(crate) fn validate_flow_points(
+    points: &[MotionPoint],
+    width: usize,
+    height: usize,
+) -> EidosResult<()> {
     let max_x = width as f32;
     let max_y = height as f32;
     for point in points {

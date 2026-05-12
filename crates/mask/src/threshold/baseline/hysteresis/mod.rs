@@ -1,4 +1,5 @@
-pub(super) fn hysteresis_threshold_rows(
+pub(crate) use super::*;
+pub(crate) fn hysteresis_threshold_rows(
     config: HysteresisThresholdConfig,
     src: eidos_frame::LumaRows<'_>,
     dst: &mut MaskFrame,
@@ -91,7 +92,7 @@ pub(super) fn hysteresis_threshold_rows(
     Ok(())
 }
 
-fn classify_hysteresis_row(
+pub(crate) fn classify_hysteresis_row(
     row: eidos_frame::LumaRow<'_>,
     low: u8,
     high: u8,
@@ -112,14 +113,14 @@ fn classify_hysteresis_row(
 }
 
 #[inline]
-fn classify_hysteresis_native_row(data: &[u8], low: u8, high: u8, state: &mut [u8]) {
+pub(crate) fn classify_hysteresis_native_row(data: &[u8], low: u8, high: u8, state: &mut [u8]) {
     for x in 0..state.len() {
         state[x] = classify_hysteresis_value(data[x], low, high);
     }
 }
 
 #[inline]
-fn classify_hysteresis_strided_row<const STRIDE: usize>(
+pub(crate) fn classify_hysteresis_strided_row<const STRIDE: usize>(
     data: &[u8],
     low: u8,
     high: u8,
@@ -131,7 +132,7 @@ fn classify_hysteresis_strided_row<const STRIDE: usize>(
 }
 
 #[inline]
-fn classify_hysteresis_packed_row(
+pub(crate) fn classify_hysteresis_packed_row(
     data: &[u8],
     channels: PackedChannels,
     low: u8,
@@ -155,7 +156,7 @@ fn classify_hysteresis_packed_row(
 }
 
 #[inline]
-fn classify_hysteresis_packed_row_offsets<
+pub(crate) fn classify_hysteresis_packed_row_offsets<
     const BPP: usize,
     const R: usize,
     const G: usize,
@@ -178,7 +179,7 @@ fn classify_hysteresis_packed_row_offsets<
 }
 
 #[inline]
-fn classify_hysteresis_luma_sum(value: u16, low: u16, high: u16) -> u8 {
+pub(crate) fn classify_hysteresis_luma_sum(value: u16, low: u16, high: u16) -> u8 {
     const WEAK: u8 = 1;
     const STRONG: u8 = 2;
 
@@ -192,7 +193,7 @@ fn classify_hysteresis_luma_sum(value: u16, low: u16, high: u16) -> u8 {
 }
 
 #[inline]
-fn classify_hysteresis_value(value: u8, low: u8, high: u8) -> u8 {
+pub(crate) fn classify_hysteresis_value(value: u8, low: u8, high: u8) -> u8 {
     const WEAK: u8 = 1;
     const STRONG: u8 = 2;
 
@@ -205,7 +206,7 @@ fn classify_hysteresis_value(value: u8, low: u8, high: u8) -> u8 {
     }
 }
 
-fn promote_weak_hysteresis_neighbors_contiguous(
+pub(crate) fn promote_weak_hysteresis_neighbors_contiguous(
     state: &mut [u8],
     queue: &mut Vec<u32>,
     width: usize,
@@ -238,7 +239,7 @@ fn promote_weak_hysteresis_neighbors_contiguous(
     }
 }
 
-fn promote_weak_hysteresis_neighbors_contiguous_scan(
+pub(crate) fn promote_weak_hysteresis_neighbors_contiguous_scan(
     state: &mut [u8],
     queue: &mut Vec<u32>,
     width: usize,
@@ -296,7 +297,7 @@ fn promote_weak_hysteresis_neighbors_contiguous_scan(
     }
 }
 
-fn promote_weak_hysteresis_neighbors_strided(
+pub(crate) fn promote_weak_hysteresis_neighbors_strided(
     state: &mut [u8],
     queue: &mut Vec<u32>,
     width: usize,
@@ -332,7 +333,7 @@ fn promote_weak_hysteresis_neighbors_strided(
     }
 }
 
-fn promote_weak_hysteresis_neighbors_strided_scan(
+pub(crate) fn promote_weak_hysteresis_neighbors_strided_scan(
     state: &mut [u8],
     queue: &mut Vec<u32>,
     width: usize,
@@ -406,7 +407,7 @@ fn promote_weak_hysteresis_neighbors_strided_scan(
 }
 
 #[inline]
-fn promote_hysteresis_neighbor(
+pub(crate) fn promote_hysteresis_neighbor(
     state: &mut [u8],
     queue: &mut Vec<u32>,
     state_index: usize,
@@ -422,7 +423,7 @@ fn promote_hysteresis_neighbor(
 }
 
 #[inline]
-fn promote_hysteresis_neighbor_scan(
+pub(crate) fn promote_hysteresis_neighbor_scan(
     state: &mut [u8],
     queue: &mut Vec<u32>,
     state_index: usize,

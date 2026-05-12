@@ -1,4 +1,5 @@
-pub(super) fn laplacian_rows(
+pub(crate) use super::*;
+pub(crate) fn laplacian_rows(
     border: BorderMode,
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
@@ -26,7 +27,7 @@ pub(super) fn laplacian_rows(
     result
 }
 
-pub(super) fn scharr_rows(
+pub(crate) fn scharr_rows(
     border: BorderMode,
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
@@ -34,7 +35,7 @@ pub(super) fn scharr_rows(
     gradient_rows(border, src, dst, SCHARR_PLAN)
 }
 
-pub(super) fn prewitt_rows(
+pub(crate) fn prewitt_rows(
     border: BorderMode,
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
@@ -42,7 +43,7 @@ pub(super) fn prewitt_rows(
     gradient_rows(border, src, dst, PREWITT_PLAN)
 }
 
-pub(super) fn roberts_rows(
+pub(crate) fn roberts_rows(
     border: BorderMode,
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
@@ -67,7 +68,7 @@ pub(super) fn roberts_rows(
     result
 }
 
-fn gradient_rows(
+pub(crate) fn gradient_rows(
     border: BorderMode,
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
@@ -96,7 +97,7 @@ fn gradient_rows(
     result
 }
 
-pub(super) fn gradient_output_rows(
+pub(crate) fn gradient_output_rows(
     config: EdgeConfig,
     src: LumaRows<'_>,
     magnitude: &mut eidos_core::VisibleRowsMut<'_>,
@@ -147,13 +148,13 @@ pub(super) fn gradient_output_rows(
 }
 
 #[derive(Clone, Copy)]
-struct GradientKernelPlan {
-    x: &'static [i16; 9],
-    y: &'static [i16; 9],
-    divisor: u16,
+pub(crate) struct GradientKernelPlan {
+    pub(crate) x: &'static [i16; 9],
+    pub(crate) y: &'static [i16; 9],
+    pub(crate) divisor: u16,
 }
 
-fn gradient_kernel(kernel: EdgeKernel) -> Option<GradientKernelPlan> {
+pub(crate) fn gradient_kernel(kernel: EdgeKernel) -> Option<GradientKernelPlan> {
     match kernel {
         EdgeKernel::Sobel => Some(SOBEL_PLAN),
         EdgeKernel::Scharr => Some(SCHARR_PLAN),
@@ -162,7 +163,7 @@ fn gradient_kernel(kernel: EdgeKernel) -> Option<GradientKernelPlan> {
     }
 }
 
-fn sobel_pixel(
+pub(crate) fn sobel_pixel(
     border: BorderMode,
     src: LumaRows<'_>,
     width: usize,
@@ -174,29 +175,29 @@ fn sobel_pixel(
     Ok(gradient_magnitude(gx, gy, 4))
 }
 
-const SOBEL_X: [i16; 9] = [-1, 0, 1, -2, 0, 2, -1, 0, 1];
-const SOBEL_Y: [i16; 9] = [-1, -2, -1, 0, 0, 0, 1, 2, 1];
-const PREWITT_X: [i16; 9] = [-1, 0, 1, -1, 0, 1, -1, 0, 1];
-const PREWITT_Y: [i16; 9] = [-1, -1, -1, 0, 0, 0, 1, 1, 1];
-const SCHARR_X: [i16; 9] = [-3, 0, 3, -10, 0, 10, -3, 0, 3];
-const SCHARR_Y: [i16; 9] = [-3, -10, -3, 0, 0, 0, 3, 10, 3];
-const SOBEL_PLAN: GradientKernelPlan = GradientKernelPlan {
+pub(crate) const SOBEL_X: [i16; 9] = [-1, 0, 1, -2, 0, 2, -1, 0, 1];
+pub(crate) const SOBEL_Y: [i16; 9] = [-1, -2, -1, 0, 0, 0, 1, 2, 1];
+pub(crate) const PREWITT_X: [i16; 9] = [-1, 0, 1, -1, 0, 1, -1, 0, 1];
+pub(crate) const PREWITT_Y: [i16; 9] = [-1, -1, -1, 0, 0, 0, 1, 1, 1];
+pub(crate) const SCHARR_X: [i16; 9] = [-3, 0, 3, -10, 0, 10, -3, 0, 3];
+pub(crate) const SCHARR_Y: [i16; 9] = [-3, -10, -3, 0, 0, 0, 3, 10, 3];
+pub(crate) const SOBEL_PLAN: GradientKernelPlan = GradientKernelPlan {
     x: &SOBEL_X,
     y: &SOBEL_Y,
     divisor: 4,
 };
-const PREWITT_PLAN: GradientKernelPlan = GradientKernelPlan {
+pub(crate) const PREWITT_PLAN: GradientKernelPlan = GradientKernelPlan {
     x: &PREWITT_X,
     y: &PREWITT_Y,
     divisor: 3,
 };
-const SCHARR_PLAN: GradientKernelPlan = GradientKernelPlan {
+pub(crate) const SCHARR_PLAN: GradientKernelPlan = GradientKernelPlan {
     x: &SCHARR_X,
     y: &SCHARR_Y,
     divisor: 16,
 };
 
-fn gradient_pixel(
+pub(crate) fn gradient_pixel(
     border: BorderMode,
     src: LumaRows<'_>,
     width: usize,
@@ -209,7 +210,7 @@ fn gradient_pixel(
     Ok(gradient_magnitude(gx, gy, plan.divisor))
 }
 
-fn gradient_components(
+pub(crate) fn gradient_components(
     border: BorderMode,
     src: LumaRows<'_>,
     width: usize,
@@ -232,7 +233,7 @@ fn gradient_components(
     Ok((gx, gy))
 }
 
-fn gradient_rows_clamp(
+pub(crate) fn gradient_rows_clamp(
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     plan: GradientKernelPlan,
@@ -295,7 +296,7 @@ fn gradient_rows_clamp(
     result
 }
 
-fn gradient_rows_clamp_strided(
+pub(crate) fn gradient_rows_clamp_strided(
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     plan: GradientKernelPlan,
@@ -385,7 +386,7 @@ fn gradient_rows_clamp_strided(
     result
 }
 
-fn gradient_output_rows_clamp(
+pub(crate) fn gradient_output_rows_clamp(
     src: LumaRows<'_>,
     magnitude: &mut eidos_core::VisibleRowsMut<'_>,
     orientation: Option<&mut eidos_core::VisibleRowsMut<'_>>,
@@ -492,7 +493,7 @@ fn gradient_output_rows_clamp(
     Ok(())
 }
 
-fn gradient_output_rows_clamp_strided(
+pub(crate) fn gradient_output_rows_clamp_strided(
     src: LumaRows<'_>,
     magnitude: &mut eidos_core::VisibleRowsMut<'_>,
     orientation: Option<&mut eidos_core::VisibleRowsMut<'_>>,
@@ -681,7 +682,7 @@ fn gradient_output_rows_clamp_strided(
     Ok(())
 }
 
-pub(super) fn gradient_output_rows_clamp_direct(
+pub(crate) fn gradient_output_rows_clamp_direct(
     config: EdgeConfig,
     src: LumaRows<'_>,
     magnitude: &mut crate::EdgeFrame,
@@ -781,7 +782,7 @@ pub(super) fn gradient_output_rows_clamp_direct(
     }
 }
 
-fn gradient_output_direct_strided_rows(
+pub(crate) fn gradient_output_direct_strided_rows(
     src: LumaRows<'_>,
     width: usize,
     height: usize,
@@ -819,7 +820,7 @@ fn gradient_output_direct_strided_rows(
     Ok(())
 }
 
-fn visible_output_row_mut(
+pub(crate) fn visible_output_row_mut(
     data: &mut [u8],
     stride: usize,
     width: usize,
@@ -841,7 +842,7 @@ fn visible_output_row_mut(
         })
 }
 
-fn write_gradient_output_direct_row(
+pub(crate) fn write_gradient_output_direct_row(
     a: &[u8],
     b: &[u8],
     c: &[u8],
@@ -898,7 +899,7 @@ fn write_gradient_output_direct_row(
 }
 
 #[inline(always)]
-fn write_gradient_output_direct_pixel(
+pub(crate) fn write_gradient_output_direct_pixel(
     a: &[u8],
     b: &[u8],
     c: &[u8],
@@ -928,14 +929,14 @@ fn write_gradient_output_direct_pixel(
 }
 
 #[derive(Clone, Copy)]
-enum GradientClampKind {
+pub(crate) enum GradientClampKind {
     Sobel,
     Prewitt,
     Scharr,
     Generic,
 }
 
-fn gradient_clamp_kind(plan: GradientKernelPlan) -> GradientClampKind {
+pub(crate) fn gradient_clamp_kind(plan: GradientKernelPlan) -> GradientClampKind {
     if plan.x == &SOBEL_X && plan.y == &SOBEL_Y {
         GradientClampKind::Sobel
     } else if plan.x == &PREWITT_X && plan.y == &PREWITT_Y {

@@ -1,6 +1,6 @@
-use super::*;
+pub(crate) use super::*;
 
-pub(super) fn update_model_rows(
+pub(crate) fn update_model_rows(
     config: RunningAverageBackgroundConfig,
     source_rows: LumaRows<'_>,
     model: &mut [f32],
@@ -50,7 +50,7 @@ pub(super) fn update_model_rows(
     result
 }
 
-pub(super) fn update_variance_rows(
+pub(crate) fn update_variance_rows(
     config: RunningVarianceBackgroundConfig,
     source_rows: LumaRows<'_>,
     mean: &mut [f32],

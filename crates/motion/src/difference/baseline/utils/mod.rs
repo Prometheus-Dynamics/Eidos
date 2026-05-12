@@ -1,11 +1,12 @@
-pub(super) fn validate_heatmap_r8(heatmap: &eidos_core::HeatMapFrame) -> EidosResult<()> {
+pub(crate) use super::*;
+pub(crate) fn validate_heatmap_r8(heatmap: &eidos_core::HeatMapFrame) -> EidosResult<()> {
     match heatmap.as_frame().descriptor().fourcc {
         FourCc::R8 | FourCc::GREY => Ok(()),
         fourcc => Err(EidosError::UnsupportedFormat { fourcc }),
     }
 }
 
-fn difference_native_slices(
+pub(crate) fn difference_native_slices(
     config: FrameDifferenceConfig,
     prev: &[u8],
     current: &[u8],
@@ -30,7 +31,7 @@ fn difference_native_slices(
     }
 }
 
-fn difference_yuyv_slices(
+pub(crate) fn difference_yuyv_slices(
     config: FrameDifferenceConfig,
     prev: &[u8],
     current: &[u8],
@@ -67,7 +68,7 @@ fn difference_yuyv_slices(
     }
 }
 
-fn difference_pixel(
+pub(crate) fn difference_pixel(
     config: FrameDifferenceConfig,
     prev_row: LumaRow<'_>,
     current_row: LumaRow<'_>,
@@ -87,7 +88,7 @@ fn difference_pixel(
     Ok(if changed { 255 } else { 0 })
 }
 
-fn cleanup_motion_rows(
+pub(crate) fn cleanup_motion_rows(
     config: MotionCleanupConfig,
     width: usize,
     height: usize,

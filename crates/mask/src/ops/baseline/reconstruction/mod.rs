@@ -1,4 +1,5 @@
-pub(super) fn reconstruct_mask_rows(
+pub(crate) use super::*;
+pub(crate) fn reconstruct_mask_rows(
     marker: &MaskFrame,
     mask: &MaskFrame,
     dst: &mut MaskFrame,
@@ -61,7 +62,9 @@ pub(super) fn reconstruct_mask_rows(
     Ok(())
 }
 
-fn reconstruction_neighbors(connectivity: crate::Connectivity) -> &'static [(isize, isize)] {
+pub(crate) fn reconstruction_neighbors(
+    connectivity: crate::Connectivity,
+) -> &'static [(isize, isize)] {
     match connectivity {
         crate::Connectivity::Four => &[(0, -1), (-1, 0), (1, 0), (0, 1)],
         crate::Connectivity::Eight => &[

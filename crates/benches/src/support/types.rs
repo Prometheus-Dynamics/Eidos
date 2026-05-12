@@ -1,23 +1,23 @@
-use crate::{
+pub(crate) use crate::{
     BenchFrameSize, BenchInputFixture, BenchMeasurement, BenchReport, BenchReusePolicy,
     FixtureFormat, current_input_fixture, detect_hardware_info, deterministic_frame_fixture,
     selected_harness, with_input_fixture,
 };
-use eidos_color::*;
-use eidos_contour::{ContourFinder, ContourFinderArgs, ContourTraceAlgorithm};
-use eidos_core::{
+pub(crate) use eidos_color::*;
+pub(crate) use eidos_contour::{ContourFinder, ContourFinderArgs, ContourTraceAlgorithm};
+pub(crate) use eidos_core::{
     CvInstrumentedOp, CvMetricsLevel, CvOperationId, CvOperationMetrics, CvPathDeclaration,
     CvPathKind, EidosError, FourCc, HeatMapFrame, LumaFrame, MaskFrame, MotionMask,
 };
-use eidos_filter::*;
-use eidos_frame::{LumaPolicy, luma_source};
-use eidos_geometry::*;
-use eidos_mask::*;
-use eidos_motion::*;
-use std::collections::BTreeSet;
-use std::hint::black_box;
-use std::mem::size_of;
-use std::time::Instant;
+pub(crate) use eidos_filter::*;
+pub(crate) use eidos_frame::{LumaPolicy, luma_source};
+pub(crate) use eidos_geometry::*;
+pub(crate) use eidos_mask::*;
+pub(crate) use eidos_motion::*;
+pub(crate) use std::collections::BTreeSet;
+pub(crate) use std::hint::black_box;
+pub(crate) use std::mem::size_of;
+pub(crate) use std::time::Instant;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SupportMatrixRow {
@@ -61,4 +61,3 @@ pub enum FormatSupportStatus {
     Costly,
     NotApplicable,
 }
-

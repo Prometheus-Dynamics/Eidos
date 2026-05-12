@@ -1,12 +1,13 @@
-struct NearestResizeKernel {
-    format: FourCc,
-    path_kind: CvPathKind,
-    bytes_per_pixel: u8,
+pub(crate) use super::*;
+pub(crate) struct NearestResizeKernel {
+    pub(crate) format: FourCc,
+    pub(crate) path_kind: CvPathKind,
+    pub(crate) bytes_per_pixel: u8,
 }
 
 macro_rules! nearest_resize_kernels {
     ($(($format:expr, $bpp:expr)),+ $(,)?) => {
-        const NEAREST_RESIZE_KERNELS: &[NearestResizeKernel] = &[
+        pub(crate) const NEAREST_RESIZE_KERNELS: &[NearestResizeKernel] = &[
             $(
                 NearestResizeKernel {
                     format: $format,
@@ -16,7 +17,7 @@ macro_rules! nearest_resize_kernels {
             )+
         ];
 
-        const NEAREST_RESIZE_PATHS: &[CvPathDeclaration] = &[
+        pub(crate) const NEAREST_RESIZE_PATHS: &[CvPathDeclaration] = &[
             $(
                 resize_path($format, $bpp),
             )+
@@ -35,7 +36,7 @@ nearest_resize_kernels! {
     (FourCc::BGRA, 4),
 }
 
-fn nearest_resize_kernel(
+pub(crate) fn nearest_resize_kernel(
     input_format: FourCc,
     output_format: FourCc,
 ) -> EidosResult<&'static NearestResizeKernel> {
@@ -52,7 +53,7 @@ fn nearest_resize_kernel(
         })
 }
 
-const fn resize_path(fourcc: FourCc, bytes_per_pixel: u8) -> CvPathDeclaration {
+pub(crate) const fn resize_path(fourcc: FourCc, bytes_per_pixel: u8) -> CvPathDeclaration {
     CvPathDeclaration::new(
         CvOperationId::GeometryNearestResize,
         CvPathKind::Native,

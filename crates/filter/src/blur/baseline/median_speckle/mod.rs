@@ -1,4 +1,5 @@
-pub(super) fn median_blur_rows(
+pub(crate) use super::*;
+pub(crate) fn median_blur_rows(
     config: BlurConfig,
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
@@ -40,7 +41,7 @@ pub(super) fn median_blur_rows(
     result
 }
 
-fn local_filter_rows_3x3_clamp(
+pub(crate) fn local_filter_rows_3x3_clamp(
     mode: LocalFilterMode,
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
@@ -97,7 +98,7 @@ fn local_filter_rows_3x3_clamp(
     result
 }
 
-fn median_filter_rows_3x3_clamp(
+pub(crate) fn median_filter_rows_3x3_clamp(
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     scratch: &mut Vec<u8>,
@@ -153,7 +154,7 @@ fn median_filter_rows_3x3_clamp(
     result
 }
 
-fn median_filter_packed_rows_3x3_cached(
+pub(crate) fn median_filter_packed_rows_3x3_cached(
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     scratch: &mut Vec<u8>,
@@ -184,7 +185,7 @@ fn median_filter_packed_rows_3x3_cached(
     result
 }
 
-fn ensure_packed_luma_cache_row(
+pub(crate) fn ensure_packed_luma_cache_row(
     src: LumaRows<'_>,
     width: usize,
     y: usize,
@@ -220,12 +221,12 @@ fn ensure_packed_luma_cache_row(
     Ok(())
 }
 
-fn packed_luma_cache_row(scratch: &[u8], width: usize, y: usize) -> &[u8] {
+pub(crate) fn packed_luma_cache_row(scratch: &[u8], width: usize, y: usize) -> &[u8] {
     let slot = y % 3;
     &scratch[slot * width..(slot + 1) * width]
 }
 
-fn median_filter_contiguous_u8_rows_3x3(
+pub(crate) fn median_filter_contiguous_u8_rows_3x3(
     row0: &[u8],
     row1: &[u8],
     row2: &[u8],
@@ -275,7 +276,7 @@ fn median_filter_contiguous_u8_rows_3x3(
     }
 }
 
-fn median_filter_packed_rows_3x3(
+pub(crate) fn median_filter_packed_rows_3x3(
     row0: &[u8],
     row1: &[u8],
     row2: &[u8],
@@ -303,7 +304,7 @@ fn median_filter_packed_rows_3x3(
     }
 }
 
-fn speckle_rows_3x3_clamp(
+pub(crate) fn speckle_rows_3x3_clamp(
     config: SpeckleDenoiseConfig,
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
@@ -353,7 +354,7 @@ fn speckle_rows_3x3_clamp(
     result
 }
 
-fn speckle_packed_rows_3x3_cached(
+pub(crate) fn speckle_packed_rows_3x3_cached(
     config: SpeckleDenoiseConfig,
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
@@ -385,7 +386,7 @@ fn speckle_packed_rows_3x3_cached(
     result
 }
 
-fn speckle_contiguous_u8_rows_3x3(
+pub(crate) fn speckle_contiguous_u8_rows_3x3(
     row0: &[u8],
     row1: &[u8],
     row2: &[u8],
@@ -446,7 +447,7 @@ fn speckle_contiguous_u8_rows_3x3(
 }
 
 #[inline]
-fn speckle_value(window: [u8; 9], threshold: u8) -> u8 {
+pub(crate) fn speckle_value(window: [u8; 9], threshold: u8) -> u8 {
     let center = window[4];
     let median = median9(window);
     if center.abs_diff(median) >= threshold {
@@ -456,7 +457,7 @@ fn speckle_value(window: [u8; 9], threshold: u8) -> u8 {
     }
 }
 
-fn luma_3x3(
+pub(crate) fn luma_3x3(
     row0: eidos_frame::LumaRow<'_>,
     row1: eidos_frame::LumaRow<'_>,
     row2: eidos_frame::LumaRow<'_>,
@@ -509,7 +510,7 @@ fn luma_3x3(
 }
 
 #[inline]
-fn packed_rgb_offsets(channels: eidos_frame::PackedChannels) -> (usize, usize, usize) {
+pub(crate) fn packed_rgb_offsets(channels: eidos_frame::PackedChannels) -> (usize, usize, usize) {
     match channels {
         eidos_frame::PackedChannels::Rgb | eidos_frame::PackedChannels::Rgba => (0, 1, 2),
         eidos_frame::PackedChannels::Bgr | eidos_frame::PackedChannels::Bgra => (2, 1, 0),
@@ -517,18 +518,18 @@ fn packed_rgb_offsets(channels: eidos_frame::PackedChannels) -> (usize, usize, u
 }
 
 #[inline]
-fn packed_luma_fast(pixel: &[u8], offsets: (usize, usize, usize)) -> u8 {
+pub(crate) fn packed_luma_fast(pixel: &[u8], offsets: (usize, usize, usize)) -> u8 {
     let r = pixel[offsets.0] as usize;
     let g = pixel[offsets.1] as usize;
     let b = pixel[offsets.2] as usize;
     ((LUMA_R[r] + LUMA_G[g] + LUMA_B[b]) >> 8) as u8
 }
 
-const LUMA_R: [u16; 256] = weighted_luma_table(77);
-const LUMA_G: [u16; 256] = weighted_luma_table(150);
-const LUMA_B: [u16; 256] = weighted_luma_table(29);
+pub(crate) const LUMA_R: [u16; 256] = weighted_luma_table(77);
+pub(crate) const LUMA_G: [u16; 256] = weighted_luma_table(150);
+pub(crate) const LUMA_B: [u16; 256] = weighted_luma_table(29);
 
-const fn weighted_luma_table(weight: u16) -> [u16; 256] {
+pub(crate) const fn weighted_luma_table(weight: u16) -> [u16; 256] {
     let mut table = [0u16; 256];
     let mut index = 0usize;
     while index < 256 {
@@ -538,7 +539,7 @@ const fn weighted_luma_table(weight: u16) -> [u16; 256] {
     table
 }
 
-fn local_filter_value_3x3(mode: LocalFilterMode, window: [u8; 9]) -> u8 {
+pub(crate) fn local_filter_value_3x3(mode: LocalFilterMode, window: [u8; 9]) -> u8 {
     match mode {
         LocalFilterMode::Min => window.into_iter().min().unwrap_or(0),
         LocalFilterMode::Max => window.into_iter().max().unwrap_or(0),
@@ -561,7 +562,7 @@ fn local_filter_value_3x3(mode: LocalFilterMode, window: [u8; 9]) -> u8 {
     }
 }
 
-fn median9(mut values: [u8; 9]) -> u8 {
+pub(crate) fn median9(mut values: [u8; 9]) -> u8 {
     macro_rules! sort_pair {
         ($a:expr, $b:expr) => {
             if values[$a] > values[$b] {

@@ -161,9 +161,10 @@ Current audit commands:
 find crates -type d -name kernels -print
 find crates -path '*/src/*' -type f -name '*.rs' \
   | awk '/src\/(ops|filters|threshold|blur|edges|adjustments|find_contours|convolution|resize|warp|transform|difference|background|scene|flow|primitives|overlays|raster|pipeline|detect|analysis)\// && $0 !~ /\/tests\// && $0 !~ /\/dictionaries\// && $0 !~ /mod\.rs$/ {print}'
+rg -n '^include!\(' crates -g '*.rs'
 ```
 
-Both commands should print no results after the split.
+All commands should print no results after the split.
 
 ## Split Order
 
@@ -249,4 +250,8 @@ No step should mix architecture movement with algorithm or optimization changes.
   including baseline algorithm leaves and explicit contour/convolution
   submodules. No operation-family split now depends on loose old-style sibling
   implementation files.
-- [x] Verified the workspace after the shell split with `cargo check --workspace`.
+- [x] Replaced residual `include!()` flattening with normal Rust modules and
+  explicit reexports/import visibility so the split is real module structure,
+  not text inclusion.
+- [x] Verified the workspace after the module split with
+  `cargo check --workspace` and `cargo test --workspace`.

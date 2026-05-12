@@ -1,3 +1,4 @@
+use super::*;
 pub fn describe_for_debug(frame: &FrameLease) -> EidosResult<String> {
     describe_for_debug_with_role(frame, RasterRole::Frame)
 }
@@ -329,54 +330,54 @@ pub fn write_operation_diagnostic_markdown(
     Ok(())
 }
 
-fn optional_fourcc_label(fourcc: Option<FourCc>) -> String {
+pub(super) fn optional_fourcc_label(fourcc: Option<FourCc>) -> String {
     fourcc
         .map(|fourcc| fourcc.to_string().trim_end().to_owned())
         .unwrap_or_else(|| "n/a".to_owned())
 }
 
-fn optional_dimensions_label(dimensions: Option<CvDimensions>) -> String {
+pub(super) fn optional_dimensions_label(dimensions: Option<CvDimensions>) -> String {
     dimensions
         .map(|dimensions| format!("{}x{}", dimensions.width, dimensions.height))
         .unwrap_or_else(|| "full-frame".to_owned())
 }
 
 #[cfg(feature = "labels")]
-fn operation_id_label(id: CvOperationId) -> &'static str {
+pub(super) fn operation_id_label(id: CvOperationId) -> &'static str {
     id.label()
 }
 
 #[cfg(not(feature = "labels"))]
-fn operation_id_label(id: CvOperationId) -> String {
+pub(super) fn operation_id_label(id: CvOperationId) -> String {
     format!("{id:?}")
 }
 
 #[cfg(feature = "labels")]
-fn path_kind_label(kind: CvPathKind) -> &'static str {
+pub(super) fn path_kind_label(kind: CvPathKind) -> &'static str {
     kind.label()
 }
 
 #[cfg(not(feature = "labels"))]
-fn path_kind_label(kind: CvPathKind) -> String {
+pub(super) fn path_kind_label(kind: CvPathKind) -> String {
     format!("{kind:?}")
 }
 
 #[cfg(feature = "labels")]
-fn event_kind_label(kind: CvEventKind) -> &'static str {
+pub(super) fn event_kind_label(kind: CvEventKind) -> &'static str {
     kind.label()
 }
 
 #[cfg(not(feature = "labels"))]
-fn event_kind_label(kind: CvEventKind) -> String {
+pub(super) fn event_kind_label(kind: CvEventKind) -> String {
     format!("{kind:?}")
 }
 
 #[cfg(feature = "labels")]
-fn output_storage_label(storage: CvOutputStorage) -> &'static str {
+pub(super) fn output_storage_label(storage: CvOutputStorage) -> &'static str {
     storage.label()
 }
 
 #[cfg(not(feature = "labels"))]
-fn output_storage_label(storage: CvOutputStorage) -> String {
+pub(super) fn output_storage_label(storage: CvOutputStorage) -> String {
     format!("{storage:?}")
 }

@@ -1,4 +1,5 @@
-fn combine_value(op: MaskCombineOp, lhs: u8, rhs: u8) -> u8 {
+pub(crate) use super::*;
+pub(crate) fn combine_value(op: MaskCombineOp, lhs: u8, rhs: u8) -> u8 {
     let lhs_on = lhs != 0;
     let rhs_on = rhs != 0;
     let on = match op {
@@ -48,7 +49,7 @@ pub(crate) fn morphology_single(
     result
 }
 
-fn morphology_rect3x3_single(
+pub(crate) fn morphology_rect3x3_single(
     src_rows: eidos_core::VisibleRows<'_>,
     dst_rows: &mut eidos_core::VisibleRowsMut<'_>,
     dilate: bool,
@@ -150,7 +151,7 @@ fn morphology_rect3x3_single(
     result
 }
 
-pub(super) fn morphology_gradient_rect3x3(src: &MaskFrame, dst: &mut MaskFrame) -> EidosResult<()> {
+pub(crate) fn morphology_gradient_rect3x3(src: &MaskFrame, dst: &mut MaskFrame) -> EidosResult<()> {
     let src_rows = src.as_frame().visible_rows(0)?;
     let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
     if src_rows.len() != dst_rows.len() || src_rows.row_bytes() != dst_rows.row_bytes() {
@@ -239,7 +240,7 @@ pub(super) fn morphology_gradient_rect3x3(src: &MaskFrame, dst: &mut MaskFrame) 
     result
 }
 
-fn morphology_gradient_generic(
+pub(crate) fn morphology_gradient_generic(
     src_rows: eidos_core::VisibleRows<'_>,
     dst_rows: &mut eidos_core::VisibleRowsMut<'_>,
 ) -> EidosResult<()> {
@@ -271,7 +272,7 @@ fn morphology_gradient_generic(
     result
 }
 
-pub(super) fn morphology_kernel_single(
+pub(crate) fn morphology_kernel_single(
     src: &MaskFrame,
     dst: &mut MaskFrame,
     kernel: &MorphologyKernel,
@@ -305,7 +306,7 @@ pub(super) fn morphology_kernel_single(
     result
 }
 
-fn morphology_kernel_value(
+pub(crate) fn morphology_kernel_value(
     rows: eidos_core::VisibleRows<'_>,
     width: usize,
     height: usize,
@@ -343,7 +344,7 @@ fn morphology_kernel_value(
     }
 }
 
-fn offset_point(
+pub(crate) fn offset_point(
     x: usize,
     y: usize,
     dx: isize,
@@ -356,7 +357,7 @@ fn offset_point(
     (xx < width && yy < height).then_some((xx, yy))
 }
 
-fn kernel_offsets(kernel: &MorphologyKernel) -> EidosResult<Vec<(isize, isize)>> {
+pub(crate) fn kernel_offsets(kernel: &MorphologyKernel) -> EidosResult<Vec<(isize, isize)>> {
     let mut offsets = Vec::new();
     match kernel {
         MorphologyKernel::Rect { radius } => {
@@ -426,7 +427,7 @@ fn kernel_offsets(kernel: &MorphologyKernel) -> EidosResult<Vec<(isize, isize)>>
     Ok(offsets)
 }
 
-fn morphology_value(
+pub(crate) fn morphology_value(
     rows: eidos_core::VisibleRows<'_>,
     width: usize,
     height: usize,

@@ -1,4 +1,5 @@
-pub(super) fn validate_roi(frame: &eidos_core::FrameLease, roi: FrameRoi) -> EidosResult<()> {
+pub(crate) use super::*;
+pub(crate) fn validate_roi(frame: &eidos_core::FrameLease, roi: FrameRoi) -> EidosResult<()> {
     if roi.width == 0
         || roi.height == 0
         || roi.x.saturating_add(roi.width) > frame.descriptor().width
@@ -11,7 +12,7 @@ pub(super) fn validate_roi(frame: &eidos_core::FrameLease, roi: FrameRoi) -> Eid
     Ok(())
 }
 
-pub(super) fn mask_packed_roi(
+pub(crate) fn mask_packed_roi(
     config: &ColorMaskConfig,
     channels: PackedChannels,
     src: &eidos_core::FrameLease,
@@ -50,7 +51,7 @@ pub(super) fn mask_packed_roi(
     result
 }
 
-pub(super) fn collect_roi_pixels(
+pub(crate) fn collect_roi_pixels(
     src: &eidos_core::FrameLease,
     channels: PackedChannels,
     roi: FrameRoi,
@@ -76,7 +77,7 @@ pub(super) fn collect_roi_pixels(
     Ok(pixels)
 }
 
-pub(super) fn collect_masked_pixels(
+pub(crate) fn collect_masked_pixels(
     src: &eidos_core::FrameLease,
     channels: PackedChannels,
     mask: &eidos_core::MaskFrame,
@@ -111,7 +112,7 @@ pub(super) fn collect_masked_pixels(
     Ok(pixels)
 }
 
-pub(super) fn stats_from_rgba(
+pub(crate) fn stats_from_rgba(
     channel_count: usize,
     pixels: &[Rgba8],
 ) -> EidosResult<ColorStatsResult> {

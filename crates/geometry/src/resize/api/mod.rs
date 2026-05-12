@@ -1,10 +1,11 @@
-use crate::helpers::{copy_pixel, validate_compatible_format};
-use crate::{EidosResult, Interpolation, NearestResizer, ResizeArgs, ResizeRoiArgs};
-use eidos_core::{
+pub(crate) use super::*;
+pub(crate) use crate::helpers::{copy_pixel, validate_compatible_format};
+pub(crate) use crate::{EidosResult, Interpolation, NearestResizer, ResizeArgs, ResizeRoiArgs};
+pub(crate) use eidos_core::{
     CvDimensions, CvInstrumentedOp, CvMetricsLevel, CvOperationId, CvOperationMetrics,
     CvPathDeclaration, CvPathKind, CvPathPolicy, EidosError, FourCc,
 };
-use eidos_frame::{validate_no_alias_if_required, validate_readable, validate_writable};
+pub(crate) use eidos_frame::{validate_no_alias_if_required, validate_readable, validate_writable};
 
 impl NearestResizer {
     pub fn new() -> Self {
@@ -246,4 +247,3 @@ impl CvInstrumentedOp for NearestResizer {
         self.metrics.reset();
     }
 }
-

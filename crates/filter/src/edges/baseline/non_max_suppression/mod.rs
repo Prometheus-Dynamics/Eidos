@@ -1,4 +1,5 @@
-pub(super) fn non_max_suppression_rows(
+pub(crate) use super::*;
+pub(crate) fn non_max_suppression_rows(
     magnitude: &crate::EdgeFrame,
     orientation: &crate::LumaFrame,
     dst: &mut crate::EdgeFrame,
@@ -57,7 +58,7 @@ pub(super) fn non_max_suppression_rows(
     result
 }
 
-fn non_max_suppression_rows_interior(
+pub(crate) fn non_max_suppression_rows_interior(
     mag_rows: eidos_core::VisibleRows<'_>,
     ori_rows: eidos_core::VisibleRows<'_>,
     dst_rows: &mut eidos_core::VisibleRowsMut<'_>,
@@ -155,7 +156,7 @@ fn non_max_suppression_rows_interior(
     result
 }
 
-fn non_max_suppression_pixel(
+pub(crate) fn non_max_suppression_pixel(
     mag_rows: eidos_core::VisibleRows<'_>,
     orientation_row: &[u8],
     width: usize,
@@ -185,7 +186,7 @@ fn non_max_suppression_pixel(
     Ok(if value >= n0 && value >= n1 { value } else { 0 })
 }
 
-fn nms_neighbors(
+pub(crate) fn nms_neighbors(
     orientation: u8,
     x: usize,
     y: usize,

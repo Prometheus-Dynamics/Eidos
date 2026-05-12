@@ -1,4 +1,5 @@
-pub(super) fn seeded_flood_fill(
+pub(crate) use super::*;
+pub(crate) fn seeded_flood_fill(
     mask: &mut MaskFrame,
     seed_x: u32,
     seed_y: u32,
@@ -93,7 +94,7 @@ pub(super) fn seeded_flood_fill(
     Ok(filled)
 }
 
-pub(super) fn seeded_flood_fill_output(
+pub(crate) fn seeded_flood_fill_output(
     src: &MaskFrame,
     dst: &mut MaskFrame,
     seed_x: u32,
@@ -142,7 +143,7 @@ pub(super) fn seeded_flood_fill_output(
     Ok(queue.len() as u32)
 }
 
-pub(super) fn tolerance_luma_flood_fill(
+pub(crate) fn tolerance_luma_flood_fill(
     src: &eidos_core::FrameLease,
     dst: &mut MaskFrame,
     seed_x: u32,
@@ -259,7 +260,7 @@ pub(super) fn tolerance_luma_flood_fill(
     Ok(queue.len() as u32)
 }
 
-fn seeded_flood_fill_output_mask(
+pub(crate) fn seeded_flood_fill_output_mask(
     rows: eidos_core::VisibleRows<'_>,
     dst: &mut MaskFrame,
     width: usize,
@@ -293,7 +294,7 @@ fn seeded_flood_fill_output_mask(
     Ok(filled)
 }
 
-fn tolerance_luma_flood_fill_mask(
+pub(crate) fn tolerance_luma_flood_fill_mask(
     rows: eidos_frame::LumaRows<'_>,
     dst: &mut MaskFrame,
     width: usize,
@@ -331,7 +332,7 @@ fn tolerance_luma_flood_fill_mask(
     Ok(filled)
 }
 
-pub(super) fn flood_mask_region(
+pub(crate) fn flood_mask_region(
     rows: eidos_core::VisibleRows<'_>,
     width: usize,
     height: usize,
@@ -361,7 +362,7 @@ pub(super) fn flood_mask_region(
     Ok(())
 }
 
-fn flood_mask_region_to_output(
+pub(crate) fn flood_mask_region_to_output(
     rows: eidos_core::VisibleRows<'_>,
     width: usize,
     height: usize,
@@ -442,7 +443,7 @@ fn flood_mask_region_to_output(
     Ok(filled)
 }
 
-fn flood_luma_region_to_output(
+pub(crate) fn flood_luma_region_to_output(
     rows: eidos_frame::LumaRows<'_>,
     width: usize,
     height: usize,
@@ -527,7 +528,7 @@ fn flood_luma_region_to_output(
     Ok(filled)
 }
 
-pub(super) fn write_flood_output_from_mask(
+pub(crate) fn write_flood_output_from_mask(
     src: eidos_core::VisibleRows<'_>,
     dst: &mut MaskFrame,
     width: usize,
@@ -560,7 +561,7 @@ pub(super) fn write_flood_output_from_mask(
     Ok(())
 }
 
-pub(super) fn write_flood_output_from_luma(
+pub(crate) fn write_flood_output_from_luma(
     src: eidos_frame::LumaRows<'_>,
     dst: &mut MaskFrame,
     width: usize,

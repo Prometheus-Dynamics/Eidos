@@ -1,13 +1,14 @@
-use crate::helpers::{first_plane_bytes_per_pixel, validate_compatible_format};
-use crate::{
+pub(crate) use super::*;
+pub(crate) use crate::helpers::{first_plane_bytes_per_pixel, validate_compatible_format};
+pub(crate) use crate::{
     EidosResult, FrameWarper, Interpolation, PointF, RemapArgs, Remapper, WarpAffineArgs,
     WarpPerspectiveArgs,
 };
-use eidos_core::EidosError;
-use eidos_frame::{
+pub(crate) use eidos_core::EidosError;
+pub(crate) use eidos_frame::{
     FrameFormatClass, validate_no_alias_if_required, validate_readable, validate_writable,
 };
-use eidos_sampling::{BorderMode, border_coord};
+pub(crate) use eidos_sampling::{BorderMode, border_coord};
 
 impl Remapper {
     pub fn new() -> Self {

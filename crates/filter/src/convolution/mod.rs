@@ -1,6 +1,12 @@
-include!("api/mod.rs");
-include!("i16_rows/mod.rs");
-include!("f32_rows/mod.rs");
-include!("samples/mod.rs");
-include!("detect/mod.rs");
-include!("utils/mod.rs");
+mod api;
+pub(crate) use api::*;
+mod i16_rows;
+pub(crate) use i16_rows::*;
+mod f32_rows;
+pub(crate) use f32_rows::*;
+mod samples;
+pub(crate) use samples::*;
+mod detect;
+pub(crate) use detect::*;
+mod utils;
+pub(crate) use utils::*;

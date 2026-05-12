@@ -2,7 +2,7 @@ use super::*;
 use eidos_frame::{LumaPolicy, luma_source, packed_color_source};
 use eidos_test_fixtures::{FixtureFormat, FixturePattern, FixtureSize, FrameFixture};
 
-fn luma_rows(pattern: FixturePattern) -> LumaRows<'static> {
+pub(super) fn luma_rows(pattern: FixturePattern) -> LumaRows<'static> {
     let frame = FrameFixture::new(FixtureSize {
         width: 4,
         height: 3,
@@ -19,7 +19,7 @@ fn luma_rows(pattern: FixturePattern) -> LumaRows<'static> {
 }
 
 #[test]
-fn border_coord_handles_clamp_mirror_and_constant() {
+pub(super) fn border_coord_handles_clamp_mirror_and_constant() {
     assert_eq!(border_coord(BorderMode::Clamp, 4, 3, -2, 9), Some((0, 2)));
     assert_eq!(border_coord(BorderMode::Mirror, 4, 3, -1, 3), Some((1, 1)));
     assert_eq!(border_coord(BorderMode::Constant(7), 4, 3, -1, 0), None);
@@ -34,14 +34,14 @@ fn border_coord_handles_clamp_mirror_and_constant() {
 }
 
 #[test]
-fn mirror_coord_reflects_around_edges() {
+pub(super) fn mirror_coord_reflects_around_edges() {
     let coords: Vec<_> = (-3..=7).map(|x| mirror_coord(x, 4)).collect();
     assert_eq!(coords, vec![3, 2, 1, 0, 1, 2, 3, 2, 1, 0, 1]);
     assert_eq!(mirror_coord(-10, 1), 0);
 }
 
 #[test]
-fn sample_luma_applies_border_policy() {
+pub(super) fn sample_luma_applies_border_policy() {
     let rows = luma_rows(FixturePattern::HorizontalGradient);
 
     assert_eq!(
@@ -64,7 +64,7 @@ fn sample_luma_applies_border_policy() {
 }
 
 #[test]
-fn sample_luma_bilinear_interpolates_neighbor_pixels() {
+pub(super) fn sample_luma_bilinear_interpolates_neighbor_pixels() {
     let rows = luma_rows(FixturePattern::Checkerboard {
         tile: 1,
         low: 0,
@@ -78,7 +78,7 @@ fn sample_luma_bilinear_interpolates_neighbor_pixels() {
 }
 
 #[test]
-fn extract_luma_patch_samples_axis_aligned_region() {
+pub(super) fn extract_luma_patch_samples_axis_aligned_region() {
     let rows = luma_rows(FixturePattern::HorizontalGradient);
     let patch = extract_luma_patch(
         BorderMode::Clamp,
@@ -120,7 +120,7 @@ fn extract_luma_patch_samples_axis_aligned_region() {
 }
 
 #[test]
-fn extract_quad_luma_patch_samples_cell_centers() {
+pub(super) fn extract_quad_luma_patch_samples_cell_centers() {
     let rows = luma_rows(FixturePattern::HorizontalGradient);
     let quad = SampleQuad {
         corners: [
@@ -150,7 +150,7 @@ fn extract_quad_luma_patch_samples_cell_centers() {
 }
 
 #[test]
-fn roi_area_grid_and_cell_sampling_cover_luma_primitives() {
+pub(super) fn roi_area_grid_and_cell_sampling_cover_luma_primitives() {
     let rows = luma_rows(FixturePattern::HorizontalGradient);
     let source = SampleSize {
         width: 4,
@@ -241,7 +241,7 @@ fn roi_area_grid_and_cell_sampling_cover_luma_primitives() {
 }
 
 #[test]
-fn subpixel_luma_patch_and_dense_remap_have_owned_contracts() {
+pub(super) fn subpixel_luma_patch_and_dense_remap_have_owned_contracts() {
     let rows = luma_rows(FixturePattern::HorizontalGradient);
     let patch = extract_luma_patch_subpixel(
         BorderMode::Clamp,
@@ -277,7 +277,7 @@ fn subpixel_luma_patch_and_dense_remap_have_owned_contracts() {
 }
 
 #[test]
-fn dense_nearest_luma_remap_fills_borrowed_output() {
+pub(super) fn dense_nearest_luma_remap_fills_borrowed_output() {
     let rows = luma_rows(FixturePattern::HorizontalGradient);
     let map = DenseRemapMap::new(
         3,
@@ -307,7 +307,7 @@ fn dense_nearest_luma_remap_fills_borrowed_output() {
 }
 
 #[test]
-fn patch_extraction_rejects_empty_output_size() {
+pub(super) fn patch_extraction_rejects_empty_output_size() {
     let rows = luma_rows(FixturePattern::HorizontalGradient);
     let err = extract_luma_patch(
         BorderMode::Clamp,
@@ -328,7 +328,7 @@ fn patch_extraction_rejects_empty_output_size() {
 }
 
 #[test]
-fn sample_packed_color_returns_shared_pixel_types() {
+pub(super) fn sample_packed_color_returns_shared_pixel_types() {
     let frame = FrameFixture::new(FixtureSize {
         width: 3,
         height: 2,
@@ -398,7 +398,7 @@ fn sample_packed_color_returns_shared_pixel_types() {
 }
 
 #[test]
-fn packed_patch_extraction_covers_rgb_bgr_rgba_and_bgra_formats() {
+pub(super) fn packed_patch_extraction_covers_rgb_bgr_rgba_and_bgra_formats() {
     for (format, expected) in [
         (FixtureFormat::Rgb3, PixelValue::rgb(0, 1, 2)),
         (FixtureFormat::Bgr3, PixelValue::rgb(2, 1, 0)),
@@ -437,7 +437,7 @@ fn packed_patch_extraction_covers_rgb_bgr_rgba_and_bgra_formats() {
 }
 
 #[test]
-fn quad_color_patch_samples_packed_color_cell_centers() {
+pub(super) fn quad_color_patch_samples_packed_color_cell_centers() {
     let frame = FrameFixture::new(FixtureSize {
         width: 3,
         height: 2,
@@ -481,7 +481,7 @@ fn quad_color_patch_samples_packed_color_cell_centers() {
 }
 
 #[test]
-fn interpolation_tables_and_format_policy_are_explicit() {
+pub(super) fn interpolation_tables_and_format_policy_are_explicit() {
     let table = CoefficientTable::linear_256(4).unwrap();
     assert_eq!(table.kernel, InterpolationKernel::Bilinear);
     assert_eq!(table.phases[2].weights, [0, 128, 128, 0]);

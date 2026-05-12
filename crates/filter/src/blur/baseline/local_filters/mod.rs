@@ -1,4 +1,5 @@
-pub(super) fn local_filter_rows(
+pub(crate) use super::*;
+pub(crate) fn local_filter_rows(
     config: LocalFilterConfig,
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
@@ -37,7 +38,7 @@ pub(super) fn local_filter_rows(
     result
 }
 
-pub(super) fn speckle_rows(
+pub(crate) fn speckle_rows(
     config: SpeckleDenoiseConfig,
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
@@ -92,7 +93,7 @@ pub(super) fn speckle_rows(
     result
 }
 
-fn local_filter_value(mode: LocalFilterMode, window: &mut [u8]) -> u8 {
+pub(crate) fn local_filter_value(mode: LocalFilterMode, window: &mut [u8]) -> u8 {
     match mode {
         LocalFilterMode::Min => *window.iter().min().unwrap_or(&0),
         LocalFilterMode::Max => *window.iter().max().unwrap_or(&0),

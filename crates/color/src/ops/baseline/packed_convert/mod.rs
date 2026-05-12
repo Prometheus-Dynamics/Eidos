@@ -1,5 +1,6 @@
-use std::sync::OnceLock;
-pub(super) fn convert_packed_color(
+pub(crate) use super::*;
+pub(crate) use std::sync::OnceLock;
+pub(crate) fn convert_packed_color(
     args: ColorConvertArgs<'_>,
     convert: fn(
         eidos_frame::PackedChannels,
@@ -35,7 +36,7 @@ pub(super) fn convert_packed_color(
     convert(src_channels, dst_channels, width, src_rows, &mut dst_rows)
 }
 
-pub(super) fn convert_packed_color_roi<F>(
+pub(crate) fn convert_packed_color_roi<F>(
     args: ColorConvertRoiArgs<'_>,
     mut convert: F,
 ) -> EidosResult<()>

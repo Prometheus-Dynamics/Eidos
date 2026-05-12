@@ -1,6 +1,7 @@
-use std::time::{Duration, Instant};
+pub(crate) use super::*;
+pub(crate) use std::time::{Duration, Instant};
 
-use crate::EidosResult;
+pub(crate) use crate::EidosResult;
 
 pub trait CandidateSource<Input> {
     type Candidate;

@@ -1,12 +1,13 @@
-use crate::pixels::write_luma_pixel;
-use crate::raster::{
+pub(crate) use super::*;
+pub(crate) use crate::pixels::write_luma_pixel;
+pub(crate) use crate::raster::{
     draw_circle, draw_ellipse, draw_line, draw_point, draw_polygon, draw_polyline, draw_rect,
 };
-use crate::{
+pub(crate) use crate::{
     DrawArgs, DrawConfig, DrawPrimitive, EidosResult, PointF, PointI, PrimitiveDrawer, RectI, Rgba8,
 };
-use eidos_core::{EidosError, VisibleRowsMut};
-use eidos_frame::{FrameFormatClass, PackedChannels, validate_writable};
+pub(crate) use eidos_core::{EidosError, VisibleRowsMut};
+pub(crate) use eidos_frame::{FrameFormatClass, PackedChannels, validate_writable};
 
 impl PrimitiveDrawer {
     pub fn new(config: DrawConfig) -> Self {

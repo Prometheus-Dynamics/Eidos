@@ -1,4 +1,5 @@
-pub(super) fn should_update(policy: BackgroundUpdatePolicy, changed: bool) -> bool {
+pub(crate) use super::*;
+pub(crate) fn should_update(policy: BackgroundUpdatePolicy, changed: bool) -> bool {
     match policy {
         BackgroundUpdatePolicy::AdaptAlways => true,
         BackgroundUpdatePolicy::Freeze => false,
@@ -6,7 +7,7 @@ pub(super) fn should_update(policy: BackgroundUpdatePolicy, changed: bool) -> bo
     }
 }
 
-pub(super) fn is_shadow(policy: BackgroundShadowPolicy, current: f32, background: f32) -> bool {
+pub(crate) fn is_shadow(policy: BackgroundShadowPolicy, current: f32, background: f32) -> bool {
     match policy {
         BackgroundShadowPolicy::Disabled => false,
         BackgroundShadowPolicy::ConservativeDarker => {
@@ -15,7 +16,7 @@ pub(super) fn is_shadow(policy: BackgroundShadowPolicy, current: f32, background
     }
 }
 
-pub(super) fn validate_alpha(alpha: f32, name: &'static str) -> EidosResult<()> {
+pub(crate) fn validate_alpha(alpha: f32, name: &'static str) -> EidosResult<()> {
     if alpha.is_finite() && (0.0..=1.0).contains(&alpha) {
         Ok(())
     } else {
@@ -23,7 +24,7 @@ pub(super) fn validate_alpha(alpha: f32, name: &'static str) -> EidosResult<()> 
     }
 }
 
-pub(super) fn validate_sigma_threshold(sigma_threshold: f32) -> EidosResult<()> {
+pub(crate) fn validate_sigma_threshold(sigma_threshold: f32) -> EidosResult<()> {
     if sigma_threshold.is_finite() && sigma_threshold >= 0.0 {
         Ok(())
     } else {
@@ -33,7 +34,7 @@ pub(super) fn validate_sigma_threshold(sigma_threshold: f32) -> EidosResult<()> 
     }
 }
 
-pub(super) fn validate_initial_variance(initial_variance: f32) -> EidosResult<()> {
+pub(crate) fn validate_initial_variance(initial_variance: f32) -> EidosResult<()> {
     if initial_variance.is_finite() && initial_variance >= 0.0 {
         Ok(())
     } else {

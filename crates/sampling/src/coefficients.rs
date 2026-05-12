@@ -1,3 +1,4 @@
+use super::*;
 impl CoefficientTable {
     pub fn linear_256(phases: usize) -> EidosResult<Self> {
         if phases == 0 {

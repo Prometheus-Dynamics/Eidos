@@ -1,4 +1,5 @@
-pub(super) fn hit_or_miss_rows(
+pub(crate) use super::*;
+pub(crate) fn hit_or_miss_rows(
     src: &MaskFrame,
     dst: &mut MaskFrame,
     kernel: &HitOrMissKernel,
@@ -48,7 +49,7 @@ pub(super) fn hit_or_miss_rows(
     result
 }
 
-fn hit_or_miss_3x3_rows(
+pub(crate) fn hit_or_miss_3x3_rows(
     rows: eidos_core::VisibleRows<'_>,
     dst_rows: &mut eidos_core::VisibleRowsMut<'_>,
     kernel: &HitOrMissKernel,
@@ -130,7 +131,7 @@ fn hit_or_miss_3x3_rows(
 }
 
 #[inline]
-fn hit_or_miss_sample_matches(expected: HitOrMissValue, sample_on: bool) -> bool {
+pub(crate) fn hit_or_miss_sample_matches(expected: HitOrMissValue, sample_on: bool) -> bool {
     match expected {
         HitOrMissValue::Any => true,
         HitOrMissValue::Foreground => sample_on,
@@ -139,13 +140,13 @@ fn hit_or_miss_sample_matches(expected: HitOrMissValue, sample_on: bool) -> bool
 }
 
 #[derive(Clone, Copy)]
-struct HitOrMissOffset {
+pub(crate) struct HitOrMissOffset {
     dx: isize,
     dy: isize,
     expected: HitOrMissValue,
 }
 
-fn hit_or_miss_offsets(kernel: &HitOrMissKernel) -> Vec<HitOrMissOffset> {
+pub(crate) fn hit_or_miss_offsets(kernel: &HitOrMissKernel) -> Vec<HitOrMissOffset> {
     let mut offsets = Vec::new();
     for ky in 0..kernel.height {
         for kx in 0..kernel.width {
@@ -163,7 +164,7 @@ fn hit_or_miss_offsets(kernel: &HitOrMissKernel) -> Vec<HitOrMissOffset> {
     offsets
 }
 
-fn hit_or_miss_offset_value(
+pub(crate) fn hit_or_miss_offset_value(
     rows: eidos_core::VisibleRows<'_>,
     x: usize,
     y: usize,
@@ -185,7 +186,7 @@ fn hit_or_miss_offset_value(
     Ok(255)
 }
 
-pub(super) fn validate_hit_or_miss_kernel(kernel: &HitOrMissKernel) -> EidosResult<()> {
+pub(crate) fn validate_hit_or_miss_kernel(kernel: &HitOrMissKernel) -> EidosResult<()> {
     if kernel.width == 0
         || kernel.height == 0
         || kernel.anchor_x >= kernel.width
@@ -199,7 +200,7 @@ pub(super) fn validate_hit_or_miss_kernel(kernel: &HitOrMissKernel) -> EidosResu
     Ok(())
 }
 
-fn hit_or_miss_value(
+pub(crate) fn hit_or_miss_value(
     rows: eidos_core::VisibleRows<'_>,
     width: usize,
     height: usize,

@@ -1,5 +1,5 @@
-use crate::blur::bilateral_backend::{Bilateral3x3Backend, ScalarBilateral3x3};
-pub(super) fn blur_rows(
+pub(crate) use super::*;
+pub(crate) fn blur_rows(
     config: BlurConfig,
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
@@ -70,7 +70,7 @@ pub(super) fn blur_rows(
     result
 }
 
-fn blur_rows_3x3_clamp(
+pub(crate) fn blur_rows_3x3_clamp(
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     vertical_sums: &mut Vec<u32>,
@@ -149,11 +149,15 @@ fn blur_rows_3x3_clamp(
     result
 }
 
-fn clamp_row(y: i32, height: usize) -> usize {
+pub(crate) fn clamp_row(y: i32, height: usize) -> usize {
     y.clamp(0, height.saturating_sub(1) as i32) as usize
 }
 
-fn scratch_row(horizontal_sums: &[u32], width: usize, slot: usize) -> EidosResult<&[u32]> {
+pub(crate) fn scratch_row(
+    horizontal_sums: &[u32],
+    width: usize,
+    slot: usize,
+) -> EidosResult<&[u32]> {
     let start = slot
         .checked_mul(width)
         .ok_or(EidosError::InvalidFrameDescriptor {
@@ -171,7 +175,7 @@ fn scratch_row(horizontal_sums: &[u32], width: usize, slot: usize) -> EidosResul
         })
 }
 
-fn scratch_row_mut(
+pub(crate) fn scratch_row_mut(
     horizontal_sums: &mut [u32],
     width: usize,
     slot: usize,
@@ -193,7 +197,7 @@ fn scratch_row_mut(
         })
 }
 
-fn horizontal_sum_row_into(
+pub(crate) fn horizontal_sum_row_into(
     border: BorderMode,
     src: LumaRows<'_>,
     width: usize,
@@ -229,7 +233,7 @@ fn horizontal_sum_row_into(
     }
 }
 
-fn add_horizontal_sum_row(
+pub(crate) fn add_horizontal_sum_row(
     border: BorderMode,
     src: LumaRows<'_>,
     width: usize,
@@ -252,7 +256,7 @@ fn add_horizontal_sum_row(
     Ok(())
 }
 
-fn subtract_horizontal_sum_row(
+pub(crate) fn subtract_horizontal_sum_row(
     width: usize,
     y: i32,
     radius: i32,
@@ -267,7 +271,7 @@ fn subtract_horizontal_sum_row(
     Ok(())
 }
 
-fn horizontal_ring_row<'a>(
+pub(crate) fn horizontal_ring_row<'a>(
     horizontal_sums: &'a [u32],
     width: usize,
     y: i32,
@@ -292,7 +296,7 @@ fn horizontal_ring_row<'a>(
         })
 }
 
-fn horizontal_ring_row_mut<'a>(
+pub(crate) fn horizontal_ring_row_mut<'a>(
     horizontal_sums: &'a mut [u32],
     width: usize,
     y: i32,
@@ -317,7 +321,7 @@ fn horizontal_ring_row_mut<'a>(
         })
 }
 
-fn horizontal_ring_slot(y: i32, radius: i32, ring_rows: usize) -> EidosResult<usize> {
+pub(crate) fn horizontal_ring_slot(y: i32, radius: i32, ring_rows: usize) -> EidosResult<usize> {
     if ring_rows == 0 {
         return Err(EidosError::InvalidFrameDescriptor {
             reason: "box blur scratch row ring is empty",

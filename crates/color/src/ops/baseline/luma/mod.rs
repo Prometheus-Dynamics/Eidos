@@ -1,4 +1,5 @@
-pub(super) fn luma_rows_with_coefficients(
+pub(crate) use super::*;
+pub(crate) fn luma_rows_with_coefficients(
     channels: PackedChannels,
     width: usize,
     src: eidos_core::VisibleRows<'_>,
@@ -32,7 +33,7 @@ pub(super) fn luma_rows_with_coefficients(
     result
 }
 
-pub(super) fn luma_roi(
+pub(crate) fn luma_roi(
     channels: PackedChannels,
     src: &eidos_core::FrameLease,
     dst: &mut eidos_core::LumaFrame,
@@ -67,7 +68,7 @@ pub(super) fn luma_roi(
     result
 }
 
-pub(super) fn copy_single_plane_to_luma(
+pub(crate) fn copy_single_plane_to_luma(
     src: &eidos_core::FrameLease,
     dst: &mut eidos_core::LumaFrame,
 ) -> EidosResult<()> {

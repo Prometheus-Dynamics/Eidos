@@ -1,4 +1,5 @@
-fn sum_scene_slices(
+pub(crate) use super::*;
+pub(crate) fn sum_scene_slices(
     prev: impl Iterator<Item = u8>,
     current: impl Iterator<Item = u8>,
 ) -> EidosResult<u64> {
@@ -9,7 +10,11 @@ fn sum_scene_slices(
     Ok(sum)
 }
 
-fn sum_scene_packed_same_layout(prev: &[u8], current: &[u8], channels: PackedChannels) -> u64 {
+pub(crate) fn sum_scene_packed_same_layout(
+    prev: &[u8],
+    current: &[u8],
+    channels: PackedChannels,
+) -> u64 {
     match channels {
         PackedChannels::Rgb => {
             return sum_scene_packed_same_layout_offsets::<3, 0, 1, 2>(prev, current);
@@ -26,7 +31,7 @@ fn sum_scene_packed_same_layout(prev: &[u8], current: &[u8], channels: PackedCha
     }
 }
 
-fn sum_scene_packed_same_layout_offsets<
+pub(crate) fn sum_scene_packed_same_layout_offsets<
     const BPP: usize,
     const R: usize,
     const G: usize,
@@ -44,7 +49,7 @@ fn sum_scene_packed_same_layout_offsets<
     sum
 }
 
-fn accumulate_scene_score_row(
+pub(crate) fn accumulate_scene_score_row(
     prev_row: LumaRow<'_>,
     current_row: LumaRow<'_>,
     threshold: u8,
@@ -139,7 +144,7 @@ fn accumulate_scene_score_row(
     }
 }
 
-fn accumulate_scene_score_slices(
+pub(crate) fn accumulate_scene_score_slices(
     prev: impl Iterator<Item = u8>,
     current: impl Iterator<Item = u8>,
     threshold: u8,
@@ -161,7 +166,7 @@ fn accumulate_scene_score_slices(
     Ok(())
 }
 
-fn accumulate_scene_score_packed_same_layout(
+pub(crate) fn accumulate_scene_score_packed_same_layout(
     prev: &[u8],
     current: &[u8],
     channels: PackedChannels,
@@ -211,7 +216,7 @@ fn accumulate_scene_score_packed_same_layout(
     }
 }
 
-fn accumulate_scene_score_packed_same_layout_offsets<
+pub(crate) fn accumulate_scene_score_packed_same_layout_offsets<
     const BPP: usize,
     const R: usize,
     const G: usize,
@@ -240,7 +245,7 @@ fn accumulate_scene_score_packed_same_layout_offsets<
 }
 
 #[inline]
-fn accumulate_score_delta(
+pub(crate) fn accumulate_score_delta(
     delta: u8,
     threshold: u8,
     changed_pixels: &mut usize,
@@ -258,7 +263,7 @@ fn accumulate_score_delta(
     *max_delta = (*max_delta).max(delta);
 }
 
-fn accumulate_scene_slices(
+pub(crate) fn accumulate_scene_slices(
     prev: impl Iterator<Item = u8>,
     current: impl Iterator<Item = u8>,
     threshold: u8,
@@ -282,7 +287,7 @@ fn accumulate_scene_slices(
     Ok(())
 }
 
-fn accumulate_scene_packed_same_layout(
+pub(crate) fn accumulate_scene_packed_same_layout(
     prev: &[u8],
     current: &[u8],
     channels: PackedChannels,
@@ -337,7 +342,7 @@ fn accumulate_scene_packed_same_layout(
     }
 }
 
-fn accumulate_scene_packed_same_layout_offsets<
+pub(crate) fn accumulate_scene_packed_same_layout_offsets<
     const BPP: usize,
     const R: usize,
     const G: usize,
@@ -367,7 +372,7 @@ fn accumulate_scene_packed_same_layout_offsets<
     }
 }
 
-fn accumulate_delta(
+pub(crate) fn accumulate_delta(
     delta: u8,
     threshold: u8,
     changed_pixels: &mut usize,

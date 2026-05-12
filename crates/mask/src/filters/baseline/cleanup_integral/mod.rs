@@ -1,4 +1,5 @@
-pub(super) fn remove_small_noise(
+pub(crate) use super::*;
+pub(crate) fn remove_small_noise(
     mask: &mut MaskFrame,
     config: AreaCleanupConfig,
     components: &mut ConnectedComponents,
@@ -16,7 +17,7 @@ pub(super) fn remove_small_noise(
     components.remove_labels(remove, crate::ComponentFilterArgs { mask })
 }
 
-fn reusable_background_mask<'a>(
+pub(crate) fn reusable_background_mask<'a>(
     src: &MaskFrame,
     background: &'a mut Option<MaskFrame>,
 ) -> EidosResult<&'a mut MaskFrame> {
@@ -48,7 +49,7 @@ fn reusable_background_mask<'a>(
     Ok(background)
 }
 
-pub(super) fn remove_small_holes(
+pub(crate) fn remove_small_holes(
     mask: &mut MaskFrame,
     config: AreaCleanupConfig,
     scratch: &mut Scratch,
@@ -74,7 +75,7 @@ pub(super) fn remove_small_holes(
     Ok(())
 }
 
-pub(super) fn invert_binary_mask(mask: &mut MaskFrame) -> EidosResult<()> {
+pub(crate) fn invert_binary_mask(mask: &mut MaskFrame) -> EidosResult<()> {
     validate_mask_dst(mask)?;
     validate_writable(mask.as_frame_mut())?;
     let width = mask.as_frame().plane_shape(0)?.width;
@@ -87,7 +88,7 @@ pub(super) fn invert_binary_mask(mask: &mut MaskFrame) -> EidosResult<()> {
     Ok(())
 }
 
-pub(super) fn apply_hole_mask(mask: &mut MaskFrame, holes: &MaskFrame) -> EidosResult<()> {
+pub(crate) fn apply_hole_mask(mask: &mut MaskFrame, holes: &MaskFrame) -> EidosResult<()> {
     validate_same_dimensions(mask.as_frame(), holes.as_frame())?;
     let width = mask.as_frame().plane_shape(0)?.width;
     let hole_rows = holes.as_frame().visible_rows(0)?;
@@ -104,7 +105,7 @@ pub(super) fn apply_hole_mask(mask: &mut MaskFrame, holes: &MaskFrame) -> EidosR
     Ok(())
 }
 
-pub(super) fn enqueue_background(
+pub(crate) fn enqueue_background(
     rows: eidos_core::VisibleRows<'_>,
     width: usize,
     visited: &mut [u8],
@@ -126,14 +127,14 @@ pub(super) fn enqueue_background(
     Ok(())
 }
 
-fn validate_u32_queue_capacity(pixels: usize, reason: &'static str) -> EidosResult<()> {
+pub(crate) fn validate_u32_queue_capacity(pixels: usize, reason: &'static str) -> EidosResult<()> {
     if pixels > u32::MAX as usize {
         return Err(EidosError::InvalidFrameDescriptor { reason });
     }
     Ok(())
 }
 
-pub(super) fn enqueue_matching_mask(
+pub(crate) fn enqueue_matching_mask(
     rows: eidos_core::VisibleRows<'_>,
     width: usize,
     visited: &mut [u8],
@@ -156,7 +157,7 @@ pub(super) fn enqueue_matching_mask(
     Ok(())
 }
 
-fn mark_matching_mask_in_place(
+pub(crate) fn mark_matching_mask_in_place(
     data: &mut [u8],
     stride: usize,
     x: usize,
@@ -172,7 +173,7 @@ fn mark_matching_mask_in_place(
     false
 }
 
-fn enqueue_mask_neighbor_runs_in_place(
+pub(crate) fn enqueue_mask_neighbor_runs_in_place(
     data: &mut [u8],
     width: usize,
     stride: usize,
@@ -203,7 +204,7 @@ fn enqueue_mask_neighbor_runs_in_place(
     filled
 }
 
-pub(super) fn enqueue_matching_luma(
+pub(crate) fn enqueue_matching_luma(
     rows: eidos_frame::LumaRows<'_>,
     width: usize,
     visited: &mut [u8],
@@ -225,7 +226,7 @@ pub(super) fn enqueue_matching_luma(
     Ok(())
 }
 
-fn enqueue_matching_mask_output(
+pub(crate) fn enqueue_matching_mask_output(
     rows: eidos_core::VisibleRows<'_>,
     width: usize,
     dst_data: &mut [u8],
@@ -242,7 +243,7 @@ fn enqueue_matching_mask_output(
     Ok(false)
 }
 
-fn enqueue_matching_luma_output(
+pub(crate) fn enqueue_matching_luma_output(
     rows: eidos_frame::LumaRows<'_>,
     width: usize,
     dst_data: &mut [u8],
@@ -260,7 +261,7 @@ fn enqueue_matching_luma_output(
     Ok(false)
 }
 
-fn enqueue_mask_neighbor_runs(
+pub(crate) fn enqueue_mask_neighbor_runs(
     rows: eidos_core::VisibleRows<'_>,
     width: usize,
     dst_data: &mut [u8],
@@ -302,7 +303,7 @@ fn enqueue_mask_neighbor_runs(
     Ok(filled)
 }
 
-fn enqueue_luma_neighbor_runs(
+pub(crate) fn enqueue_luma_neighbor_runs(
     rows: eidos_frame::LumaRows<'_>,
     width: usize,
     dst_data: &mut [u8],
@@ -343,12 +344,12 @@ fn enqueue_luma_neighbor_runs(
 }
 
 #[inline(always)]
-fn output_marked_row(dst_row: &[u8], x: usize) -> bool {
+pub(crate) fn output_marked_row(dst_row: &[u8], x: usize) -> bool {
     dst_row[x] != 0
 }
 
 #[inline(always)]
-fn mark_matching_mask_output(
+pub(crate) fn mark_matching_mask_output(
     rows: eidos_core::VisibleRows<'_>,
     dst_data: &mut [u8],
     dst_stride: usize,
@@ -368,7 +369,7 @@ fn mark_matching_mask_output(
 }
 
 #[inline(always)]
-fn mark_matching_mask_output_row(
+pub(crate) fn mark_matching_mask_output_row(
     src_row: &[u8],
     dst_row: &mut [u8],
     x: usize,
@@ -385,7 +386,7 @@ fn mark_matching_mask_output_row(
 }
 
 #[inline(always)]
-fn mark_matching_luma_output(
+pub(crate) fn mark_matching_luma_output(
     rows: eidos_frame::LumaRows<'_>,
     dst_data: &mut [u8],
     dst_stride: usize,
@@ -406,7 +407,7 @@ fn mark_matching_luma_output(
 }
 
 #[inline(always)]
-fn mark_matching_luma_output_row(
+pub(crate) fn mark_matching_luma_output_row(
     row: eidos_frame::LumaRow<'_>,
     dst_row: &mut [u8],
     x: usize,
@@ -424,7 +425,7 @@ fn mark_matching_luma_output_row(
 }
 
 #[inline(always)]
-fn mask_pixel_matches(
+pub(crate) fn mask_pixel_matches(
     rows: eidos_core::VisibleRows<'_>,
     x: usize,
     y: usize,
@@ -437,7 +438,7 @@ fn mask_pixel_matches(
 }
 
 #[inline(always)]
-fn luma_pixel_matches(
+pub(crate) fn luma_pixel_matches(
     rows: eidos_frame::LumaRows<'_>,
     x: usize,
     y: usize,
@@ -449,7 +450,7 @@ fn luma_pixel_matches(
 }
 
 #[inline(always)]
-fn luma_row_value(row: eidos_frame::LumaRow<'_>, x: usize) -> u8 {
+pub(crate) fn luma_row_value(row: eidos_frame::LumaRow<'_>, x: usize) -> u8 {
     let data = row.data();
     match row.kind() {
         eidos_frame::LumaSourceKind::Native | eidos_frame::LumaSourceKind::Nv12 => data[x],
@@ -459,7 +460,7 @@ fn luma_row_value(row: eidos_frame::LumaRow<'_>, x: usize) -> u8 {
 }
 
 #[inline(always)]
-fn packed_luma_at(data: &[u8], x: usize, channels: eidos_frame::PackedChannels) -> u8 {
+pub(crate) fn packed_luma_at(data: &[u8], x: usize, channels: eidos_frame::PackedChannels) -> u8 {
     let start = x * channels.bytes_per_pixel();
     match channels {
         eidos_frame::PackedChannels::Rgb | eidos_frame::PackedChannels::Rgba => {
@@ -472,11 +473,11 @@ fn packed_luma_at(data: &[u8], x: usize, channels: eidos_frame::PackedChannels) 
 }
 
 #[inline(always)]
-fn luma_rgb(r: u8, g: u8, b: u8) -> u8 {
+pub(crate) fn luma_rgb(r: u8, g: u8, b: u8) -> u8 {
     ((77u16 * u16::from(r) + 150u16 * u16::from(g) + 29u16 * u16::from(b)) >> 8) as u8
 }
 
-pub(super) fn build_integral(
+pub(crate) fn build_integral(
     rows: eidos_core::VisibleRows<'_>,
     width: usize,
     height: usize,
@@ -498,7 +499,7 @@ pub(super) fn build_integral(
     Ok(())
 }
 
-pub(super) fn integral_sum(
+pub(crate) fn integral_sum(
     integral: &[u32],
     stride: usize,
     x0: usize,
@@ -511,7 +512,7 @@ pub(super) fn integral_sum(
         - integral[y1 * stride + x0]
 }
 
-pub(super) fn copy_mask(src: &MaskFrame, dst: &mut MaskFrame) -> EidosResult<()> {
+pub(crate) fn copy_mask(src: &MaskFrame, dst: &mut MaskFrame) -> EidosResult<()> {
     validate_same_dimensions(src.as_frame(), dst.as_frame())?;
     let src_rows = src.as_frame().visible_rows(0)?;
     let width = src_rows.row_bytes();
@@ -524,10 +525,9 @@ pub(super) fn copy_mask(src: &MaskFrame, dst: &mut MaskFrame) -> EidosResult<()>
     Ok(())
 }
 
-pub(super) fn zero_mask(mask: &mut MaskFrame) -> EidosResult<()> {
+pub(crate) fn zero_mask(mask: &mut MaskFrame) -> EidosResult<()> {
     let width = mask.as_frame().plane_shape(0)?.width;
     let mut rows = mask.as_frame_mut().visible_rows_mut(0)?;
     rows.for_each_row_mut(|_, mut row| row.data()[..width].fill(0));
     Ok(())
 }
-

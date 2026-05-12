@@ -1,3 +1,4 @@
+use super::*;
 impl SamplingFormatPolicy {
     pub fn for_fourcc(fourcc: FourCc) -> Self {
         let support = match FrameFormatClass::from_fourcc(fourcc) {

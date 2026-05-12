@@ -1,6 +1,7 @@
-use eidos_sampling::border_coord;
-use std::sync::OnceLock;
-pub(super) fn sobel_rows(
+pub(crate) use super::*;
+pub(crate) use eidos_sampling::border_coord;
+pub(crate) use std::sync::OnceLock;
+pub(crate) fn sobel_rows(
     border: BorderMode,
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
@@ -28,7 +29,7 @@ pub(super) fn sobel_rows(
     result
 }
 
-pub(super) fn gaussian_to_buffer(
+pub(crate) fn gaussian_to_buffer(
     radius: u32,
     border: BorderMode,
     rows: LumaRows<'_>,
@@ -90,7 +91,7 @@ pub(super) fn gaussian_to_buffer(
     Ok(())
 }
 
-pub(super) fn gaussian_to_buffer_luma_clamp(
+pub(crate) fn gaussian_to_buffer_luma_clamp(
     radius: u32,
     src: &[u8],
     width: usize,
@@ -138,7 +139,7 @@ pub(super) fn gaussian_to_buffer_luma_clamp(
     }
 }
 
-fn gaussian_horizontal_sum_row(
+pub(crate) fn gaussian_horizontal_sum_row(
     border: BorderMode,
     rows: LumaRows<'_>,
     width: usize,
@@ -160,7 +161,7 @@ fn gaussian_horizontal_sum_row(
     Ok(())
 }
 
-fn gaussian_horizontal_row_for_y<'a>(
+pub(crate) fn gaussian_horizontal_row_for_y<'a>(
     border: BorderMode,
     horizontal_sums: &'a [u32],
     width: usize,
@@ -211,7 +212,7 @@ fn gaussian_horizontal_row_for_y<'a>(
         })
 }
 
-fn gaussian_integer_kernel(radius: usize) -> Vec<u32> {
+pub(crate) fn gaussian_integer_kernel(radius: usize) -> Vec<u32> {
     if radius == 0 {
         return vec![1];
     }

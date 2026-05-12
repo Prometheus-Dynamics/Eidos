@@ -1,4 +1,5 @@
-fn primitive_points(primitive: &DrawPrimitive) -> Vec<(PointI, Rgba8)> {
+pub(crate) use super::*;
+pub(crate) fn primitive_points(primitive: &DrawPrimitive) -> Vec<(PointI, Rgba8)> {
     match primitive {
         DrawPrimitive::Point { point, color } => vec![(*point, *color)],
         DrawPrimitive::Points { points, color } => {
@@ -52,7 +53,7 @@ fn primitive_points(primitive: &DrawPrimitive) -> Vec<(PointI, Rgba8)> {
     }
 }
 
-fn polyline_segments(
+pub(crate) fn polyline_segments(
     points: &[PointI],
     closed: bool,
     color: Rgba8,
@@ -74,7 +75,7 @@ fn polyline_segments(
     segments
 }
 
-fn circle_points(center: PointI, radius: u32, color: Rgba8) -> Vec<(PointI, Rgba8)> {
+pub(crate) fn circle_points(center: PointI, radius: u32, color: Rgba8) -> Vec<(PointI, Rgba8)> {
     let radius = radius as i32;
     let mut points = Vec::new();
     for y in center.y - radius..=center.y + radius {

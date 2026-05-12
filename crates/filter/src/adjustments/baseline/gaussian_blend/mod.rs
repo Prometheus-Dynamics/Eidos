@@ -1,4 +1,5 @@
-pub(super) fn gaussian_blur_into_scratch(
+pub(crate) use super::*;
+pub(crate) fn gaussian_blur_into_scratch(
     frame: &crate::LumaFrame,
     radius: u32,
     border: crate::BorderMode,
@@ -35,7 +36,7 @@ pub(super) fn gaussian_blur_into_scratch(
     Ok(width)
 }
 
-pub(super) fn blend_gaussian_3x3_clamp_in_place(
+pub(crate) fn blend_gaussian_3x3_clamp_in_place(
     frame: &mut crate::LumaFrame,
     horizontal_sums: &mut Vec<u16>,
     blend_table: &[u8],
@@ -102,7 +103,7 @@ pub(super) fn blend_gaussian_3x3_clamp_in_place(
 }
 
 #[inline(always)]
-fn blend_gaussian_3x3_pixel(
+pub(crate) fn blend_gaussian_3x3_pixel(
     row: &mut [u8],
     row0: &[u16],
     row1: &[u16],
@@ -116,7 +117,7 @@ fn blend_gaussian_3x3_pixel(
     row[x] = blend_table[(original << 8) | blurred];
 }
 
-fn ensure_native_horizontal_3tap_plane_row_u16(
+pub(crate) fn ensure_native_horizontal_3tap_plane_row_u16(
     data: &mut [u8],
     stride: usize,
     width: usize,
@@ -149,12 +150,12 @@ fn ensure_native_horizontal_3tap_plane_row_u16(
     Ok(())
 }
 
-fn horizontal_ring_row_u16(horizontal_sums: &[u16], width: usize, y: usize) -> &[u16] {
+pub(crate) fn horizontal_ring_row_u16(horizontal_sums: &[u16], width: usize, y: usize) -> &[u16] {
     let slot = y % 3;
     &horizontal_sums[slot * width..(slot + 1) * width]
 }
 
-fn horizontal_3tap_native_row_u16(data: &[u8], width: usize, out: &mut [u16]) {
+pub(crate) fn horizontal_3tap_native_row_u16(data: &[u8], width: usize, out: &mut [u16]) {
     if width == 0 {
         return;
     }
@@ -167,7 +168,7 @@ fn horizontal_3tap_native_row_u16(data: &[u8], width: usize, out: &mut [u16]) {
     }
 }
 
-fn gaussian_blur_3x3_separable_clamp(
+pub(crate) fn gaussian_blur_3x3_separable_clamp(
     rows: LumaRows<'_>,
     blurred: &mut [u8],
     horizontal_sums: &mut [u32],
@@ -193,7 +194,7 @@ fn gaussian_blur_3x3_separable_clamp(
     Ok(())
 }
 
-fn ensure_horizontal_3tap_row(
+pub(crate) fn ensure_horizontal_3tap_row(
     rows: LumaRows<'_>,
     width: usize,
     y: usize,
@@ -221,12 +222,12 @@ fn ensure_horizontal_3tap_row(
     Ok(())
 }
 
-fn horizontal_ring_row(horizontal_sums: &[u32], width: usize, y: usize) -> &[u32] {
+pub(crate) fn horizontal_ring_row(horizontal_sums: &[u32], width: usize, y: usize) -> &[u32] {
     let slot = y % 3;
     &horizontal_sums[slot * width..(slot + 1) * width]
 }
 
-fn horizontal_3tap_native_row(data: &[u8], width: usize, out: &mut [u32]) {
+pub(crate) fn horizontal_3tap_native_row(data: &[u8], width: usize, out: &mut [u32]) {
     if width == 0 {
         return;
     }
@@ -239,7 +240,11 @@ fn horizontal_3tap_native_row(data: &[u8], width: usize, out: &mut [u32]) {
     }
 }
 
-fn horizontal_3tap_strided_row<const STRIDE: usize>(data: &[u8], width: usize, out: &mut [u32]) {
+pub(crate) fn horizontal_3tap_strided_row<const STRIDE: usize>(
+    data: &[u8],
+    width: usize,
+    out: &mut [u32],
+) {
     if width == 0 {
         return;
     }
@@ -255,7 +260,7 @@ fn horizontal_3tap_strided_row<const STRIDE: usize>(data: &[u8], width: usize, o
     }
 }
 
-fn horizontal_3tap_packed_row(
+pub(crate) fn horizontal_3tap_packed_row(
     data: &[u8],
     width: usize,
     channels: eidos_frame::PackedChannels,

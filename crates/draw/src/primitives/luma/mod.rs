@@ -1,4 +1,5 @@
-fn draw_luma_line(
+pub(crate) use super::*;
+pub(crate) fn draw_luma_line(
     rows: &mut VisibleRowsMut<'_>,
     width: i32,
     height: i32,
@@ -33,7 +34,7 @@ fn draw_luma_line(
     }
 }
 
-fn draw_luma_point(
+pub(crate) fn draw_luma_point(
     rows: &mut VisibleRowsMut<'_>,
     width: i32,
     height: i32,

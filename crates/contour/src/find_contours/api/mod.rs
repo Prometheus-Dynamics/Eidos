@@ -1,19 +1,20 @@
-use crate::types::LabelPlane;
-use crate::{
+pub(crate) use super::*;
+pub(crate) use crate::types::LabelPlane;
+pub(crate) use crate::{
     Contour, ContourConnectivity, ContourFinder, ContourFinderArgs, ContourFinderConfig,
     ContourHierarchyEntry, ContourTraceAlgorithm, Contours, EidosResult, PointI,
 };
-use eidos_core::{
+pub(crate) use eidos_core::{
     CvDimensions, CvInstrumentedOp, CvMetricsLevel, CvOperationId, CvOperationMetrics,
     CvPathDeclaration, CvPathKind, CvPathPolicy, EidosError, FourCc,
 };
-use eidos_frame::validate_mask_dst;
-use smallvec::SmallVec;
-use std::mem::size_of;
+pub(crate) use eidos_frame::validate_mask_dst;
+pub(crate) use smallvec::SmallVec;
+pub(crate) use std::mem::size_of;
 
-const BACKGROUND_VISITED_LABEL_U16: u32 = u16::MAX as u32;
-const BACKGROUND_VISITED_LABEL_U32: u32 = u32::MAX;
-const BACKGROUND_VISITED_LABEL_U8: u32 = u8::MAX as u32;
+pub(crate) const BACKGROUND_VISITED_LABEL_U16: u32 = u16::MAX as u32;
+pub(crate) const BACKGROUND_VISITED_LABEL_U32: u32 = u32::MAX;
+pub(crate) const BACKGROUND_VISITED_LABEL_U8: u32 = u8::MAX as u32;
 
 impl ContourFinder {
     #[inline]
@@ -2017,7 +2018,7 @@ impl CvInstrumentedOp for ContourFinder {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct ContourFinderKernel {
+pub(crate) struct ContourFinderKernel {
     format: FourCc,
     path_kind: CvPathKind,
     input_reads_per_pixel: u8,
@@ -2048,14 +2049,14 @@ contour_finder_kernels! {
     (FourCc::GREY, 1),
 }
 
-fn contour_finder_kernel(format: FourCc) -> EidosResult<&'static ContourFinderKernel> {
+pub(crate) fn contour_finder_kernel(format: FourCc) -> EidosResult<&'static ContourFinderKernel> {
     CONTOUR_FINDER_KERNELS
         .iter()
         .find(|kernel| kernel.format == format)
         .ok_or(EidosError::UnsupportedFormat { fourcc: format })
 }
 
-const fn contour_path(fourcc: FourCc, input_reads_per_pixel: u8) -> CvPathDeclaration {
+pub(crate) const fn contour_path(fourcc: FourCc, input_reads_per_pixel: u8) -> CvPathDeclaration {
     CvPathDeclaration::new(
         CvOperationId::ContourFinder,
         CvPathKind::Native,
@@ -2066,4 +2067,3 @@ const fn contour_path(fourcc: FourCc, input_reads_per_pixel: u8) -> CvPathDeclar
     )
     .with_scratch(true)
 }
-

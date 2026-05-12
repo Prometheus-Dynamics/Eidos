@@ -1,4 +1,5 @@
-pub(super) fn combine_rows(
+pub(crate) use super::*;
+pub(crate) fn combine_rows(
     op: MaskCombineOp,
     lhs: eidos_core::VisibleRows<'_>,
     rhs: eidos_core::VisibleRows<'_>,

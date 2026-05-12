@@ -1,4 +1,5 @@
-pub(super) fn difference_roi_rows(
+pub(crate) use super::*;
+pub(crate) fn difference_roi_rows(
     config: FrameDifferenceConfig,
     prev: LumaRows<'_>,
     current: LumaRows<'_>,
@@ -44,7 +45,7 @@ pub(super) fn difference_roi_rows(
     result
 }
 
-pub(super) fn write_abs_diff_rows(
+pub(crate) fn write_abs_diff_rows(
     prev: LumaRows<'_>,
     current: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
@@ -84,7 +85,7 @@ pub(super) fn write_abs_diff_rows(
     result
 }
 
-fn write_abs_diff_fast_row(
+pub(crate) fn write_abs_diff_fast_row(
     prev_row: LumaRow<'_>,
     current_row: LumaRow<'_>,
     dst_row: &mut eidos_core::VisibleRowMut<'_>,
@@ -149,7 +150,7 @@ fn write_abs_diff_fast_row(
     }
 }
 
-fn write_abs_diff_packed_same_layout(
+pub(crate) fn write_abs_diff_packed_same_layout(
     prev: &[u8],
     current: &[u8],
     channels: PackedChannels,

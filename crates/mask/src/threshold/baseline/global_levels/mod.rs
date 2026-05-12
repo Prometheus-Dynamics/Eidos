@@ -1,4 +1,5 @@
-pub(super) fn otsu_level(histogram: &[u32; 256]) -> u8 {
+pub(crate) use super::*;
+pub(crate) fn otsu_level(histogram: &[u32; 256]) -> u8 {
     let total: u64 = histogram.iter().map(|&count| count as u64).sum();
     if total == 0 {
         return 0;
@@ -36,7 +37,7 @@ pub(super) fn otsu_level(histogram: &[u32; 256]) -> u8 {
     best_level.saturating_add(1)
 }
 
-pub(super) fn triangle_level(histogram: &[u32; 256]) -> u8 {
+pub(crate) fn triangle_level(histogram: &[u32; 256]) -> u8 {
     let Some(min) = histogram.iter().position(|count| *count != 0) else {
         return 0;
     };

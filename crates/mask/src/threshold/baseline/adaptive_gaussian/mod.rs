@@ -1,4 +1,5 @@
-pub(super) fn adaptive_gaussian_threshold_rows(
+pub(crate) use super::*;
+pub(crate) fn adaptive_gaussian_threshold_rows(
     config: AdaptiveThresholdConfig,
     src: eidos_frame::LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
@@ -97,7 +98,7 @@ pub(super) fn adaptive_gaussian_threshold_rows(
     result
 }
 
-fn adaptive_gaussian_radius3_strided_threshold_rows<const STRIDE: usize>(
+pub(crate) fn adaptive_gaussian_radius3_strided_threshold_rows<const STRIDE: usize>(
     config: AdaptiveThresholdConfig,
     src: eidos_frame::LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
@@ -223,7 +224,7 @@ fn adaptive_gaussian_radius3_strided_threshold_rows<const STRIDE: usize>(
     result
 }
 
-fn adaptive_gaussian_radius3_source_threshold_rows(
+pub(crate) fn adaptive_gaussian_radius3_source_threshold_rows(
     config: AdaptiveThresholdConfig,
     src: eidos_frame::LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
@@ -337,7 +338,7 @@ fn adaptive_gaussian_radius3_source_threshold_rows(
     result
 }
 
-fn adaptive_gaussian_radius3_luma_ring_threshold_rows(
+pub(crate) fn adaptive_gaussian_radius3_luma_ring_threshold_rows(
     config: AdaptiveThresholdConfig,
     src: eidos_frame::LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
@@ -457,7 +458,7 @@ fn adaptive_gaussian_radius3_luma_ring_threshold_rows(
     result
 }
 
-fn adaptive_gaussian_radius3_threshold_rows(
+pub(crate) fn adaptive_gaussian_radius3_threshold_rows(
     config: AdaptiveThresholdConfig,
     values: &[u8],
     width: usize,
@@ -545,7 +546,7 @@ fn adaptive_gaussian_radius3_threshold_rows(
 }
 
 #[inline]
-fn radius3_horizontal_full_window(column_sums: &[u32], x: usize) -> u32 {
+pub(crate) fn radius3_horizontal_full_window(column_sums: &[u32], x: usize) -> u32 {
     column_sums[x - 3]
         + column_sums[x - 2] * 6
         + column_sums[x - 1] * 15
@@ -555,7 +556,11 @@ fn radius3_horizontal_full_window(column_sums: &[u32], x: usize) -> u32 {
         + column_sums[x + 3]
 }
 
-fn radius3_horizontal_edge_window(column_sums: &[u32], width: usize, x: usize) -> (u32, u32) {
+pub(crate) fn radius3_horizontal_edge_window(
+    column_sums: &[u32],
+    width: usize,
+    x: usize,
+) -> (u32, u32) {
     let x_min = x.saturating_sub(3);
     let x_max = x.saturating_add(3).min(width.saturating_sub(1));
     let mut sum = 0u32;
@@ -569,12 +574,17 @@ fn radius3_horizontal_edge_window(column_sums: &[u32], width: usize, x: usize) -
 }
 
 #[inline]
-fn radius3_threshold_value(value: u8, window_sum: u32, count: u32, offset: i16) -> u8 {
+pub(crate) fn radius3_threshold_value(value: u8, window_sum: u32, count: u32, offset: i16) -> u8 {
     rounded_mean_threshold_value(value, window_sum, count, offset)
 }
 
 #[inline]
-fn rounded_mean_threshold_value(value: u8, window_sum: u32, count: u32, offset: i16) -> u8 {
+pub(crate) fn rounded_mean_threshold_value(
+    value: u8,
+    window_sum: u32,
+    count: u32,
+    offset: i16,
+) -> u8 {
     let adjusted = i32::from(value) + i32::from(offset);
     if adjusted < 0 {
         return 0;
@@ -584,7 +594,7 @@ fn rounded_mean_threshold_value(value: u8, window_sum: u32, count: u32, offset: 
     if rounded_numerator < upper { 255 } else { 0 }
 }
 
-fn rounded_threshold_upper_table(count: u32, offset: i16) -> [u32; 256] {
+pub(crate) fn rounded_threshold_upper_table(count: u32, offset: i16) -> [u32; 256] {
     let mut table = [0u32; 256];
     for (value, upper) in table.iter_mut().enumerate() {
         let adjusted = value as i32 + i32::from(offset);
@@ -596,7 +606,7 @@ fn rounded_threshold_upper_table(count: u32, offset: i16) -> [u32; 256] {
 }
 
 #[inline]
-fn rounded_mean_threshold_value_with_table(
+pub(crate) fn rounded_mean_threshold_value_with_table(
     value: u8,
     window_sum: u32,
     half_count: u32,
@@ -610,7 +620,7 @@ fn rounded_mean_threshold_value_with_table(
     }
 }
 
-fn ensure_luma_ring_row(
+pub(crate) fn ensure_luma_ring_row(
     src: eidos_frame::LumaRows<'_>,
     width: usize,
     y: usize,
@@ -643,7 +653,7 @@ fn ensure_luma_ring_row(
 }
 
 #[inline]
-fn fill_packed_luma_row(
+pub(crate) fn fill_packed_luma_row(
     data: &[u8],
     width: usize,
     bpp: usize,
@@ -662,7 +672,7 @@ fn fill_packed_luma_row(
 }
 
 #[inline]
-fn fill_packed_luma_row_for_channels(
+pub(crate) fn fill_packed_luma_row_for_channels(
     data: &[u8],
     width: usize,
     channels: PackedChannels,
@@ -685,7 +695,7 @@ fn fill_packed_luma_row_for_channels(
 }
 
 #[inline]
-fn fill_packed_luma_row_offsets<
+pub(crate) fn fill_packed_luma_row_offsets<
     const BPP: usize,
     const R: usize,
     const G: usize,
@@ -702,13 +712,13 @@ fn fill_packed_luma_row_offsets<
 }
 
 #[inline]
-fn radius3_weight(index: usize) -> u32 {
+pub(crate) fn radius3_weight(index: usize) -> u32 {
     const WEIGHTS: [u32; 7] = [1, 6, 15, 20, 15, 6, 1];
     WEIGHTS[index]
 }
 
 #[inline]
-fn radius3_luma_value(row: eidos_frame::LumaRow<'_>, x: usize) -> u8 {
+pub(crate) fn radius3_luma_value(row: eidos_frame::LumaRow<'_>, x: usize) -> u8 {
     match row.kind() {
         LumaSourceKind::Native | LumaSourceKind::Nv12 => row.data()[x],
         LumaSourceKind::Yuyv => row.data()[x * 2],
@@ -723,7 +733,7 @@ fn radius3_luma_value(row: eidos_frame::LumaRow<'_>, x: usize) -> u8 {
     }
 }
 
-fn materialize_luma(
+pub(crate) fn materialize_luma(
     src: eidos_frame::LumaRows<'_>,
     width: usize,
     height: usize,

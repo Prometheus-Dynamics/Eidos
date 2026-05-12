@@ -1,6 +1,11 @@
-use super::*;
-include!("gaussian_buffer/mod.rs");
-include!("log/mod.rs");
-include!("non_max_suppression/mod.rs");
-include!("gradient/mod.rs");
-include!("packed_gradient/mod.rs");
+pub(crate) use super::*;
+mod gaussian_buffer;
+pub(crate) use gaussian_buffer::*;
+mod log;
+pub(crate) use log::*;
+mod non_max_suppression;
+pub(crate) use non_max_suppression::*;
+mod gradient;
+pub(crate) use gradient::*;
+mod packed_gradient;
+pub(crate) use packed_gradient::*;

@@ -1,4 +1,5 @@
-fn fixture_format_for_fourcc(fourcc: FourCc) -> Option<FixtureFormat> {
+use super::*;
+pub(crate) fn fixture_format_for_fourcc(fourcc: FourCc) -> Option<FixtureFormat> {
     match fourcc {
         FourCc::R8 => Some(FixtureFormat::R8),
         FourCc::GREY => Some(FixtureFormat::Grey),
@@ -18,7 +19,7 @@ fn fixture_format_for_fourcc(fourcc: FourCc) -> Option<FixtureFormat> {
     }
 }
 
-fn format_label(fourcc: FourCc) -> &'static str {
+pub(crate) fn format_label(fourcc: FourCc) -> &'static str {
     match fourcc {
         FourCc::R8 => "r8",
         FourCc::GREY => "grey",
@@ -38,15 +39,15 @@ fn format_label(fourcc: FourCc) -> &'static str {
     }
 }
 
-fn fourcc_label(fourcc: FourCc) -> String {
+pub(crate) fn fourcc_label(fourcc: FourCc) -> String {
     fourcc.to_string().trim_end().to_owned()
 }
 
-fn yes_no(value: bool) -> &'static str {
+pub(crate) fn yes_no(value: bool) -> &'static str {
     if value { "yes" } else { "no" }
 }
 
-fn operation_method(crate_name: &str, operation: &str) -> &'static str {
+pub(crate) fn operation_method(crate_name: &str, operation: &str) -> &'static str {
     match (crate_name, operation) {
         ("mask", "threshold") => "fixed >= scalar threshold over luma source",
         ("mask", "threshold_otsu") => "Otsu between-class variance histogram threshold",

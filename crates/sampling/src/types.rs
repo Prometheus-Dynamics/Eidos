@@ -1,3 +1,4 @@
+use super::*;
 use eidos_core::{EidosError, EidosResult, FourCc, PixelValue, Rgb8, Rgba8};
 use eidos_frame::{
     FrameFormatClass, FrameRoi, LumaRows, PackedColorRows, read_pixel_value, read_rgb8, read_rgba8,

@@ -1,4 +1,5 @@
-fn clamp_window_rows<'a>(
+pub(crate) use super::*;
+pub(crate) fn clamp_window_rows<'a>(
     src: LumaRows<'a>,
     y: usize,
     height: usize,
@@ -18,7 +19,7 @@ fn clamp_window_rows<'a>(
     Ok(rows)
 }
 
-fn clamp_kernel_x(x: usize, kx: usize, anchor_x: usize, width: usize) -> usize {
+pub(crate) fn clamp_kernel_x(x: usize, kx: usize, anchor_x: usize, width: usize) -> usize {
     if kx <= anchor_x {
         x.saturating_sub(anchor_x - kx)
     } else {
@@ -26,7 +27,7 @@ fn clamp_kernel_x(x: usize, kx: usize, anchor_x: usize, width: usize) -> usize {
     }
 }
 
-fn prepare_luma_ring(
+pub(crate) fn prepare_luma_ring(
     width: usize,
     rows: usize,
     luma_ring: &mut Vec<u8>,
@@ -37,7 +38,7 @@ fn prepare_luma_ring(
     luma_tags.resize(rows, usize::MAX);
 }
 
-fn ensure_luma_ring_row(
+pub(crate) fn ensure_luma_ring_row(
     src: LumaRows<'_>,
     width: usize,
     y: usize,
@@ -99,7 +100,7 @@ fn ensure_luma_ring_row(
     Ok(slot)
 }
 
-fn fast_luma(row: LumaRow<'_>, x: usize) -> u8 {
+pub(crate) fn fast_luma(row: LumaRow<'_>, x: usize) -> u8 {
     match row.kind() {
         LumaSourceKind::Native | LumaSourceKind::Nv12 => row.data()[x],
         LumaSourceKind::Yuyv => row.data()[x * 2],
@@ -122,6 +123,6 @@ fn fast_luma(row: LumaRow<'_>, x: usize) -> u8 {
     }
 }
 
-fn rgb_luma(r: u8, g: u8, b: u8) -> u8 {
+pub(crate) fn rgb_luma(r: u8, g: u8, b: u8) -> u8 {
     ((77u16 * r as u16 + 150u16 * g as u16 + 29u16 * b as u16) >> 8) as u8
 }

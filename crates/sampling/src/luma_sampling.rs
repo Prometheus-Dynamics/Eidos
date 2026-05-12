@@ -1,3 +1,4 @@
+use super::*;
 pub fn sample_luma(
     border: BorderMode,
     src: LumaRows<'_>,
@@ -175,7 +176,7 @@ pub fn fill_luma_remap_nearest(
     Ok(())
 }
 
-fn dense_remap_row_is_identity(points: &[RemapPoint], y: usize) -> bool {
+pub(super) fn dense_remap_row_is_identity(points: &[RemapPoint], y: usize) -> bool {
     points
         .iter()
         .enumerate()

@@ -1,11 +1,12 @@
-use crate::pixels::{read_pixel, write_pixel};
-use crate::{
+pub(crate) use super::*;
+pub(crate) use crate::pixels::{read_pixel, write_pixel};
+pub(crate) use crate::{
     BlendMode, DrawConfig, EidosResult, FrameOverlay, FrameOverlayArgs, HeatMapColorMap,
     HeatMapDrawArgs, HeatMapDrawer, HeatMapStyle, LabelMapDrawArgs, LabelMapDrawer, LabelMapStyle,
     MaskOverlay, MaskOverlayArgs, Rgba8,
 };
-use eidos_core::{EidosError, FourCc};
-use eidos_frame::{FrameFormatClass, packed_color_source, validate_writable};
+pub(crate) use eidos_core::{EidosError, FourCc};
+pub(crate) use eidos_frame::{FrameFormatClass, packed_color_source, validate_writable};
 
 impl MaskOverlay {
     pub fn new(color: Rgba8, config: DrawConfig) -> Self {

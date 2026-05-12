@@ -1,3 +1,4 @@
+use super::*;
 pub fn sample_grid_cell_centers(grid: GridSampler) -> EidosResult<Vec<SamplePoint>> {
     if grid.cells_x == 0
         || grid.cells_y == 0
@@ -20,7 +21,7 @@ pub fn sample_grid_cell_centers(grid: GridSampler) -> EidosResult<Vec<SamplePoin
     Ok(points)
 }
 
-fn validate_patch_size(size: SampleSize) -> EidosResult<()> {
+pub(super) fn validate_patch_size(size: SampleSize) -> EidosResult<()> {
     if size.width == 0 || size.height == 0 {
         return Err(EidosError::InvalidFrameDescriptor {
             reason: "patch width and height must be non-zero",
@@ -34,6 +35,6 @@ fn validate_patch_size(size: SampleSize) -> EidosResult<()> {
     Ok(())
 }
 
-fn lerp(a: f32, b: f32, t: f32) -> f32 {
+pub(super) fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a.mul_add(1.0 - t, b * t)
 }

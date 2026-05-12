@@ -1,4 +1,5 @@
-fn gaussian_integer_kernel(radius: usize) -> Vec<u32> {
+pub(crate) use super::*;
+pub(crate) fn gaussian_integer_kernel(radius: usize) -> Vec<u32> {
     if radius == 0 {
         return vec![1];
     }
@@ -14,7 +15,7 @@ fn gaussian_integer_kernel(radius: usize) -> Vec<u32> {
     weights
 }
 
-fn horizontal_box_sums(
+pub(crate) fn horizontal_box_sums(
     border: BorderMode,
     src: LumaRows<'_>,
     width: usize,
@@ -45,7 +46,7 @@ fn horizontal_box_sums(
     Ok(())
 }
 
-fn horizontal_box_sums_clamp(
+pub(crate) fn horizontal_box_sums_clamp(
     src: LumaRows<'_>,
     width: usize,
     y: usize,
@@ -75,7 +76,7 @@ fn horizontal_box_sums_clamp(
     Ok(())
 }
 
-fn horizontal_box_sums_3_clamp(
+pub(crate) fn horizontal_box_sums_3_clamp(
     src: LumaRows<'_>,
     width: usize,
     y: usize,
@@ -103,7 +104,7 @@ fn horizontal_box_sums_3_clamp(
     }
 }
 
-fn horizontal_box_sums_3_stride(
+pub(crate) fn horizontal_box_sums_3_stride(
     data: &[u8],
     width: usize,
     stride: usize,
@@ -121,7 +122,7 @@ fn horizontal_box_sums_3_stride(
     Ok(())
 }
 
-fn horizontal_box_sums_3_rgb(
+pub(crate) fn horizontal_box_sums_3_rgb(
     data: &[u8],
     width: usize,
     kind: LumaSourceKind,
@@ -143,7 +144,7 @@ fn horizontal_box_sums_3_rgb(
     Ok(())
 }
 
-fn horizontal_box_sums_3_bgr(
+pub(crate) fn horizontal_box_sums_3_bgr(
     data: &[u8],
     width: usize,
     kind: LumaSourceKind,
@@ -165,14 +166,14 @@ fn horizontal_box_sums_3_bgr(
     Ok(())
 }
 
-fn packed_stride(kind: LumaSourceKind) -> usize {
+pub(crate) fn packed_stride(kind: LumaSourceKind) -> usize {
     match kind {
         LumaSourceKind::PackedColor(channels) => channels.bytes_per_pixel(),
         LumaSourceKind::Native | LumaSourceKind::Nv12 | LumaSourceKind::Yuyv => 1,
     }
 }
 
-fn luma_row_required_bytes(kind: LumaSourceKind, width: usize) -> usize {
+pub(crate) fn luma_row_required_bytes(kind: LumaSourceKind, width: usize) -> usize {
     match kind {
         LumaSourceKind::Native | LumaSourceKind::Nv12 => width,
         LumaSourceKind::Yuyv => width.saturating_mul(2),
@@ -180,7 +181,7 @@ fn luma_row_required_bytes(kind: LumaSourceKind, width: usize) -> usize {
     }
 }
 
-fn fast_luma(row: eidos_frame::LumaRow<'_>, x: usize) -> u8 {
+pub(crate) fn fast_luma(row: eidos_frame::LumaRow<'_>, x: usize) -> u8 {
     let data = row.data();
     match row.kind() {
         LumaSourceKind::Native | LumaSourceKind::Nv12 => data[x],
@@ -199,6 +200,6 @@ fn fast_luma(row: eidos_frame::LumaRow<'_>, x: usize) -> u8 {
     }
 }
 
-fn rgb_luma(r: u8, g: u8, b: u8) -> u8 {
+pub(crate) fn rgb_luma(r: u8, g: u8, b: u8) -> u8 {
     ((77u16 * r as u16 + 150u16 * g as u16 + 29u16 * b as u16) >> 8) as u8
 }

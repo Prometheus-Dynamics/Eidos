@@ -1,4 +1,5 @@
-const SUPPORT_SUMMARY_FORMATS: &[FourCc] = &[
+use super::*;
+pub(crate) const SUPPORT_SUMMARY_FORMATS: &[FourCc] = &[
     FourCc::R8,
     FourCc::GREY,
     FourCc::NV12,
@@ -15,10 +16,10 @@ const SUPPORT_SUMMARY_FORMATS: &[FourCc] = &[
     FourCc::GRBG,
 ];
 
-const EMPTY_FORMATS: &[FourCc] = &[];
-const MASK_NATIVE: &[FourCc] = &[FourCc::R8, FourCc::GREY];
-const LUMA_NATIVE: &[FourCc] = &[FourCc::R8, FourCc::GREY, FourCc::NV12];
-const LUMA_DERIVED: &[FourCc] = &[
+pub(crate) const EMPTY_FORMATS: &[FourCc] = &[];
+pub(crate) const MASK_NATIVE: &[FourCc] = &[FourCc::R8, FourCc::GREY];
+pub(crate) const LUMA_NATIVE: &[FourCc] = &[FourCc::R8, FourCc::GREY, FourCc::NV12];
+pub(crate) const LUMA_DERIVED: &[FourCc] = &[
     FourCc::YUYV,
     FourCc::RG24,
     FourCc::RGB3,
@@ -27,7 +28,7 @@ const LUMA_DERIVED: &[FourCc] = &[
     FourCc::RGBA,
     FourCc::BGRA,
 ];
-const PACKED_NATIVE: &[FourCc] = &[
+pub(crate) const PACKED_NATIVE: &[FourCc] = &[
     FourCc::RG24,
     FourCc::RGB3,
     FourCc::BGR3,
@@ -35,17 +36,18 @@ const PACKED_NATIVE: &[FourCc] = &[
     FourCc::RGBA,
     FourCc::BGRA,
 ];
-const PACKED_COLOR_DEPTH_CHANGE_PATHS: &[(FourCc, FourCc)] = &[
+pub(crate) const PACKED_COLOR_DEPTH_CHANGE_PATHS: &[(FourCc, FourCc)] = &[
     (FourCc::RG24, FourCc::RGBA),
     (FourCc::RGBA, FourCc::RG24),
     (FourCc::BGR3, FourCc::BGRA),
     (FourCc::BGRA, FourCc::BGR3),
 ];
-const ALPHA_NATIVE: &[FourCc] = &[FourCc::RGBA, FourCc::BGRA];
-const BAYER_NATIVE: &[FourCc] = &[FourCc::RGGB, FourCc::BGGR, FourCc::GBRG, FourCc::GRBG];
-const COLOR_PLANAR_COSTLY: &[FourCc] = &[FourCc::NV12, FourCc::YUYV];
-const HEATMAP_NATIVE: &[FourCc] = &[FourCc::R8, FourCc::GREY];
-const GEOMETRY_NATIVE: &[FourCc] = &[
+pub(crate) const ALPHA_NATIVE: &[FourCc] = &[FourCc::RGBA, FourCc::BGRA];
+pub(crate) const BAYER_NATIVE: &[FourCc] =
+    &[FourCc::RGGB, FourCc::BGGR, FourCc::GBRG, FourCc::GRBG];
+pub(crate) const COLOR_PLANAR_COSTLY: &[FourCc] = &[FourCc::NV12, FourCc::YUYV];
+pub(crate) const HEATMAP_NATIVE: &[FourCc] = &[FourCc::R8, FourCc::GREY];
+pub(crate) const GEOMETRY_NATIVE: &[FourCc] = &[
     FourCc::R8,
     FourCc::GREY,
     FourCc::RG24,
@@ -55,7 +57,7 @@ const GEOMETRY_NATIVE: &[FourCc] = &[
     FourCc::RGBA,
     FourCc::BGRA,
 ];
-const DRAW_NATIVE: &[FourCc] = &[
+pub(crate) const DRAW_NATIVE: &[FourCc] = &[
     FourCc::RG24,
     FourCc::RGB3,
     FourCc::BGR3,
@@ -65,7 +67,7 @@ const DRAW_NATIVE: &[FourCc] = &[
 ];
 
 impl FormatSupportStatus {
-    fn symbol(self) -> &'static str {
+    pub(crate) fn symbol(self) -> &'static str {
         match self {
             Self::Unsupported => "❌",
             Self::Native => "✅",
@@ -75,7 +77,7 @@ impl FormatSupportStatus {
     }
 }
 
-fn summary(
+pub(crate) fn summary(
     crate_name: &'static str,
     operation: &'static str,
     native: &[FourCc],
@@ -95,7 +97,7 @@ fn summary(
     }
 }
 
-fn not_applicable_summary(
+pub(crate) fn not_applicable_summary(
     crate_name: &'static str,
     operation: &'static str,
 ) -> OperationSupportSummary {
@@ -113,7 +115,11 @@ fn not_applicable_summary(
     }
 }
 
-fn format_status(format: FourCc, native: &[FourCc], costly: &[FourCc]) -> FormatSupportStatus {
+pub(crate) fn format_status(
+    format: FourCc,
+    native: &[FourCc],
+    costly: &[FourCc],
+) -> FormatSupportStatus {
     if native.contains(&format) {
         FormatSupportStatus::Native
     } else if costly.contains(&format) {
@@ -123,7 +129,7 @@ fn format_status(format: FourCc, native: &[FourCc], costly: &[FourCc]) -> Format
     }
 }
 
-fn operation_support_catalog() -> Vec<OperationSupportSummary> {
+pub(crate) fn operation_support_catalog() -> Vec<OperationSupportSummary> {
     let mut summaries = Vec::new();
     for (crate_name, operation, native, costly) in [
         ("mask", "threshold", LUMA_NATIVE, LUMA_DERIVED),
@@ -381,7 +387,7 @@ fn operation_support_catalog() -> Vec<OperationSupportSummary> {
     summaries
 }
 
-fn best_format_status(
+pub(crate) fn best_format_status(
     rows: &[SupportMatrixRow],
     crate_name: &'static str,
     operation: &'static str,
@@ -402,7 +408,7 @@ fn best_format_status(
     status
 }
 
-fn append_paths(
+pub(crate) fn append_paths(
     rows: &mut Vec<SupportMatrixRow>,
     crate_name: &'static str,
     operation: &'static str,
@@ -425,7 +431,7 @@ fn append_paths(
     }
 }
 
-fn append_mask_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
+pub(crate) fn append_mask_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
     for (operation, native, costly) in [
         ("threshold_otsu", LUMA_NATIVE, LUMA_DERIVED),
         ("threshold_adaptive_mean", LUMA_NATIVE, LUMA_DERIVED),
@@ -494,7 +500,7 @@ fn append_mask_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
     }
 }
 
-fn append_filter_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
+pub(crate) fn append_filter_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
     for (operation, native, costly) in [
         ("blur_gaussian", LUMA_NATIVE, LUMA_DERIVED),
         ("blur_median", LUMA_NATIVE, LUMA_DERIVED),
@@ -545,7 +551,7 @@ fn append_filter_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
     }
 }
 
-fn append_color_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
+pub(crate) fn append_color_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
     for input_format in PACKED_NATIVE {
         for output_format in MASK_NATIVE {
             rows.push(color_row(
@@ -667,7 +673,7 @@ fn append_color_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
     }
 }
 
-fn color_row(
+pub(crate) fn color_row(
     operation: &'static str,
     input_format: FourCc,
     output_format: FourCc,
@@ -685,7 +691,7 @@ fn color_row(
     row
 }
 
-fn swapped_color_format(format: FourCc) -> FourCc {
+pub(crate) fn swapped_color_format(format: FourCc) -> FourCc {
     match format {
         FourCc::RGBA => FourCc::BGRA,
         FourCc::BGRA => FourCc::RGBA,
@@ -695,7 +701,7 @@ fn swapped_color_format(format: FourCc) -> FourCc {
     }
 }
 
-fn append_geometry_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
+pub(crate) fn append_geometry_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
     for operation in [
         "rotate",
         "flip",
@@ -717,7 +723,7 @@ fn append_geometry_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
     }
 }
 
-fn append_motion_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
+pub(crate) fn append_motion_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
     for (operation, native, costly) in [
         ("absolute_difference", LUMA_NATIVE, LUMA_DERIVED),
         ("threshold_difference", LUMA_NATIVE, LUMA_DERIVED),
@@ -767,7 +773,7 @@ fn append_motion_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
     }
 }
 
-fn append_draw_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
+pub(crate) fn append_draw_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
     for operation in [
         "draw_primitives",
         "draw_contours",
@@ -806,7 +812,7 @@ fn append_draw_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
     }
 }
 
-fn append_aruco_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
+pub(crate) fn append_aruco_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
     for operation in ["sample_bit_grid", "detect_and_decode_quads"] {
         for input_format in LUMA_NATIVE {
             rows.push(synthetic_row(
@@ -841,7 +847,7 @@ fn append_aruco_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
     }
 }
 
-fn append_detector_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
+pub(crate) fn append_detector_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
     for input_format in LUMA_NATIVE {
         rows.push(synthetic_row(
             "detectors",
@@ -902,7 +908,7 @@ fn append_detector_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
     ));
 }
 
-fn append_contour_analysis_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
+pub(crate) fn append_contour_analysis_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
     for operation in [
         "measure_contours",
         "filter_contours",
@@ -927,7 +933,7 @@ fn append_contour_analysis_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
     }
 }
 
-fn append_sampling_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
+pub(crate) fn append_sampling_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
     for operation in ["sample_grid", "extract_patch", "sample_remap"] {
         rows.push(synthetic_row(
             "sampling",
@@ -940,7 +946,7 @@ fn append_sampling_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
     }
 }
 
-fn append_calibration_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
+pub(crate) fn append_calibration_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
     for operation in [
         "solve_fixed_intrinsics",
         "solve_camera_calibration",
@@ -959,7 +965,7 @@ fn append_calibration_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
     }
 }
 
-fn append_temporal_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
+pub(crate) fn append_temporal_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
     for operation in [
         "smooth_detections",
         "smooth_observations",
@@ -979,7 +985,7 @@ fn append_temporal_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
     }
 }
 
-fn synthetic_row(
+pub(crate) fn synthetic_row(
     crate_name: &'static str,
     operation: &'static str,
     operation_id: CvOperationId,
@@ -1006,7 +1012,7 @@ fn synthetic_row(
     }
 }
 
-fn mask_operation_id(operation: &str) -> CvOperationId {
+pub(crate) fn mask_operation_id(operation: &str) -> CvOperationId {
     match operation {
         "threshold_otsu" => CvOperationId::MaskOtsuThreshold,
         "threshold_adaptive_mean" => CvOperationId::MaskAdaptiveMeanThreshold,
@@ -1044,7 +1050,7 @@ fn mask_operation_id(operation: &str) -> CvOperationId {
     }
 }
 
-fn filter_operation_id(operation: &str) -> CvOperationId {
+pub(crate) fn filter_operation_id(operation: &str) -> CvOperationId {
     match operation {
         "blur_gaussian" => CvOperationId::FilterGaussianBlur,
         "blur_median" => CvOperationId::FilterMedianBlur,
@@ -1073,7 +1079,7 @@ fn filter_operation_id(operation: &str) -> CvOperationId {
     }
 }
 
-fn color_operation_id(operation: &str) -> CvOperationId {
+pub(crate) fn color_operation_id(operation: &str) -> CvOperationId {
     match operation {
         "threshold_color" => CvOperationId::ColorMask,
         "adjust_color" => CvOperationId::ColorAdjust,
@@ -1101,7 +1107,7 @@ fn color_operation_id(operation: &str) -> CvOperationId {
     }
 }
 
-fn geometry_operation_id(operation: &str) -> CvOperationId {
+pub(crate) fn geometry_operation_id(operation: &str) -> CvOperationId {
     match operation {
         "rotate" => CvOperationId::GeometryFrameRotator,
         "flip" => CvOperationId::GeometryFrameFlipper,
@@ -1114,7 +1120,7 @@ fn geometry_operation_id(operation: &str) -> CvOperationId {
     }
 }
 
-fn motion_operation_id(operation: &str) -> CvOperationId {
+pub(crate) fn motion_operation_id(operation: &str) -> CvOperationId {
     match operation {
         "absolute_difference" => CvOperationId::MotionAbsoluteDifference,
         "threshold_difference" => CvOperationId::MotionThresholdDifference,
@@ -1131,11 +1137,11 @@ fn motion_operation_id(operation: &str) -> CvOperationId {
     }
 }
 
-fn draw_operation_id(_operation: &str) -> CvOperationId {
+pub(crate) fn draw_operation_id(_operation: &str) -> CvOperationId {
     CvOperationId::Unknown
 }
 
-fn aruco_operation_id(operation: &str) -> CvOperationId {
+pub(crate) fn aruco_operation_id(operation: &str) -> CvOperationId {
     match operation {
         "sample_bit_grid" => CvOperationId::ArucoBitGridSampler,
         "detect_and_decode_quads" => CvOperationId::ArucoQuadDetectionDecoder,
@@ -1145,7 +1151,7 @@ fn aruco_operation_id(operation: &str) -> CvOperationId {
     }
 }
 
-fn contour_operation_id(operation: &str) -> CvOperationId {
+pub(crate) fn contour_operation_id(operation: &str) -> CvOperationId {
     match operation {
         "measure_contours" => CvOperationId::ContourMeasurer,
         "filter_contours" => CvOperationId::ContourFilter,
@@ -1162,7 +1168,11 @@ fn contour_operation_id(operation: &str) -> CvOperationId {
     }
 }
 
-fn is_benchmarkable(crate_name: &str, operation: &str, path: &CvPathDeclaration) -> bool {
+pub(crate) fn is_benchmarkable(
+    crate_name: &str,
+    operation: &str,
+    path: &CvPathDeclaration,
+) -> bool {
     fixture_format_for_fourcc(path.input_format).is_some()
         && fixture_format_for_fourcc(path.output_format).is_some()
         && matches!(
@@ -1271,4 +1281,3 @@ fn is_benchmarkable(crate_name: &str, operation: &str, path: &CvPathDeclaration)
                 | ("contour", "suzuki_abe_ccomp_border_following")
         )
 }
-

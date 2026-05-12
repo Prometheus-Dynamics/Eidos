@@ -1,8 +1,9 @@
+pub(crate) use super::*;
 
-use crate::pixels::write_pixel;
-use crate::{DrawConfig, EidosResult, PointI, RectI, Rgba8};
-use eidos_core::EidosError;
-use eidos_frame::PackedChannels;
+pub(crate) use crate::pixels::write_pixel;
+pub(crate) use crate::{DrawConfig, EidosResult, PointI, RectI, Rgba8};
+pub(crate) use eidos_core::EidosError;
+pub(crate) use eidos_frame::PackedChannels;
 
 pub(crate) fn draw_rect(
     rows: &mut eidos_core::VisibleRowsMut<'_>,

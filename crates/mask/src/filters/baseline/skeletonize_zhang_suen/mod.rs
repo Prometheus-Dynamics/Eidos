@@ -1,5 +1,6 @@
+pub(crate) use super::*;
 #[derive(Clone, Copy)]
-pub(super) struct MaskBounds {
+pub(crate) struct MaskBounds {
     min_x: usize,
     min_y: usize,
     max_x: usize,
@@ -27,7 +28,7 @@ impl MaskBounds {
         (self.min_x != usize::MAX).then_some(self)
     }
 
-    pub(super) fn area(self) -> usize {
+    pub(crate) fn area(self) -> usize {
         if self.min_x == usize::MAX {
             return 0;
         }
@@ -38,7 +39,7 @@ impl MaskBounds {
     }
 }
 
-pub(super) fn mask_foreground_bounds(mask: &MaskFrame) -> EidosResult<Option<MaskBounds>> {
+pub(crate) fn mask_foreground_bounds(mask: &MaskFrame) -> EidosResult<Option<MaskBounds>> {
     let width = mask.as_frame().plane_shape(0)?.width;
     let rows = mask.as_frame().visible_rows(0)?;
     let mut bounds = MaskBounds::empty();
@@ -55,7 +56,7 @@ pub(super) fn mask_foreground_bounds(mask: &MaskFrame) -> EidosResult<Option<Mas
     Ok(bounds.into_option())
 }
 
-pub(super) fn skeleton_erode_rect3x3_full_has_any(
+pub(crate) fn skeleton_erode_rect3x3_full_has_any(
     src: &MaskFrame,
     dst: &mut MaskFrame,
 ) -> EidosResult<bool> {
@@ -131,7 +132,7 @@ pub(super) fn skeleton_erode_rect3x3_full_has_any(
     result.map(|()| any)
 }
 
-pub(super) fn skeleton_erode_rect3x3_bounded(
+pub(crate) fn skeleton_erode_rect3x3_bounded(
     src: &MaskFrame,
     dst: &mut MaskFrame,
     bounds: MaskBounds,
@@ -210,7 +211,7 @@ pub(super) fn skeleton_erode_rect3x3_bounded(
     result.map(|()| next_bounds.into_option())
 }
 
-fn clear_mask_bounds(mask: &mut MaskFrame, bounds: MaskBounds) -> EidosResult<()> {
+pub(crate) fn clear_mask_bounds(mask: &mut MaskFrame, bounds: MaskBounds) -> EidosResult<()> {
     let width = mask.as_frame().plane_shape(0)?.width;
     let mut rows = mask.as_frame_mut().visible_rows_mut(0)?;
     let height = rows.len();
@@ -232,7 +233,7 @@ fn clear_mask_bounds(mask: &mut MaskFrame, bounds: MaskBounds) -> EidosResult<()
     Ok(())
 }
 
-pub(super) fn skeleton_accumulate_eroded_minus_dilated_full(
+pub(crate) fn skeleton_accumulate_eroded_minus_dilated_full(
     dst: &mut MaskFrame,
     eroded: &MaskFrame,
     dilate_src: &MaskFrame,
@@ -333,7 +334,7 @@ pub(super) fn skeleton_accumulate_eroded_minus_dilated_full(
     result
 }
 
-fn skeleton_accumulate_eroded_minus_dilated_generic(
+pub(crate) fn skeleton_accumulate_eroded_minus_dilated_generic(
     dst_rows: &mut eidos_core::VisibleRowsMut<'_>,
     eroded_rows: eidos_core::VisibleRows<'_>,
     dilate_rows: eidos_core::VisibleRows<'_>,
@@ -367,7 +368,7 @@ fn skeleton_accumulate_eroded_minus_dilated_generic(
     result
 }
 
-pub(super) fn skeleton_accumulate_eroded_minus_dilated_bounded(
+pub(crate) fn skeleton_accumulate_eroded_minus_dilated_bounded(
     dst: &mut MaskFrame,
     eroded: &MaskFrame,
     dilate_src: &MaskFrame,
@@ -492,7 +493,7 @@ pub(super) fn skeleton_accumulate_eroded_minus_dilated_bounded(
     result
 }
 
-fn skeleton_dilate3x3_value(
+pub(crate) fn skeleton_dilate3x3_value(
     rows: eidos_core::VisibleRows<'_>,
     width: usize,
     height: usize,
@@ -514,7 +515,7 @@ fn skeleton_dilate3x3_value(
     Ok(false)
 }
 
-pub(super) fn zhang_suen_thinning(
+pub(crate) fn zhang_suen_thinning(
     src: &MaskFrame,
     dst: &mut MaskFrame,
     current: &mut Vec<u8>,
@@ -563,7 +564,7 @@ pub(super) fn zhang_suen_thinning(
     Ok(())
 }
 
-fn zhang_suen_thinning_contiguous(
+pub(crate) fn zhang_suen_thinning_contiguous(
     rows: eidos_core::VisibleRows<'_>,
     width: usize,
     height: usize,
@@ -598,7 +599,7 @@ fn zhang_suen_thinning_contiguous(
     Ok(())
 }
 
-fn zhang_suen_thin_current(
+pub(crate) fn zhang_suen_thin_current(
     current: &mut [u8],
     marks: &mut Vec<u32>,
     width: usize,
@@ -627,7 +628,7 @@ fn zhang_suen_thin_current(
 }
 
 #[derive(Clone, Copy)]
-struct ScanBounds {
+pub(crate) struct ScanBounds {
     min_x: usize,
     min_y: usize,
     max_x: usize,
@@ -683,7 +684,7 @@ impl ScanBounds {
     }
 }
 
-fn zhang_suen_subiteration(
+pub(crate) fn zhang_suen_subiteration(
     current: &mut [u8],
     marks: &mut Vec<u32>,
     width: usize,

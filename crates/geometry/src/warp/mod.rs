@@ -1,3 +1,6 @@
-include!("api/mod.rs");
-include!("fast_paths/mod.rs");
-include!("remap_sampling/mod.rs");
+mod api;
+pub(crate) use api::*;
+mod fast_paths;
+pub(crate) use fast_paths::*;
+mod remap_sampling;
+pub(crate) use remap_sampling::*;

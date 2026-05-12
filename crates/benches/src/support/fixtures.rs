@@ -1,30 +1,46 @@
-fn build_frame(size: BenchFrameSize, fourcc: FourCc) -> Result<eidos_core::FrameLease, EidosError> {
+use super::*;
+pub(crate) fn build_frame(
+    size: BenchFrameSize,
+    fourcc: FourCc,
+) -> Result<eidos_core::FrameLease, EidosError> {
     let format =
         fixture_format_for_fourcc(fourcc).ok_or(EidosError::UnsupportedFormat { fourcc })?;
     deterministic_frame_fixture(size, format, 0).build()
 }
 
-fn build_luma_frame(size: BenchFrameSize, fourcc: FourCc) -> Result<LumaFrame, EidosError> {
+pub(crate) fn build_luma_frame(
+    size: BenchFrameSize,
+    fourcc: FourCc,
+) -> Result<LumaFrame, EidosError> {
     LumaFrame::try_from_frame(build_frame(size, fourcc)?)
 }
 
-fn build_edge_frame(size: BenchFrameSize) -> Result<EdgeFrame, EidosError> {
+pub(crate) fn build_edge_frame(size: BenchFrameSize) -> Result<EdgeFrame, EidosError> {
     EdgeFrame::try_from_frame(build_frame(size, FourCc::R8)?)
 }
 
-fn build_mask_frame(size: BenchFrameSize, fourcc: FourCc) -> Result<MaskFrame, EidosError> {
+pub(crate) fn build_mask_frame(
+    size: BenchFrameSize,
+    fourcc: FourCc,
+) -> Result<MaskFrame, EidosError> {
     MaskFrame::try_from_frame(build_frame(size, fourcc)?)
 }
 
-fn build_motion_mask(size: BenchFrameSize, fourcc: FourCc) -> Result<MotionMask, EidosError> {
+pub(crate) fn build_motion_mask(
+    size: BenchFrameSize,
+    fourcc: FourCc,
+) -> Result<MotionMask, EidosError> {
     MotionMask::try_from_frame(build_frame(size, fourcc)?)
 }
 
-fn build_heatmap_frame(size: BenchFrameSize, fourcc: FourCc) -> Result<HeatMapFrame, EidosError> {
+pub(crate) fn build_heatmap_frame(
+    size: BenchFrameSize,
+    fourcc: FourCc,
+) -> Result<HeatMapFrame, EidosError> {
     HeatMapFrame::try_from_frame(build_frame(size, fourcc)?)
 }
 
-fn synthetic_contours(size: BenchFrameSize) -> eidos_contour::Contours {
+pub(crate) fn synthetic_contours(size: BenchFrameSize) -> eidos_contour::Contours {
     let width = size.width.max(8) as i32;
     let height = size.height.max(8) as i32;
     let mut items = Vec::with_capacity(64);
@@ -50,7 +66,7 @@ fn synthetic_contours(size: BenchFrameSize) -> eidos_contour::Contours {
     eidos_contour::Contours { items }
 }
 
-fn synthetic_draw_primitives(size: BenchFrameSize) -> Vec<eidos_draw::DrawPrimitive> {
+pub(crate) fn synthetic_draw_primitives(size: BenchFrameSize) -> Vec<eidos_draw::DrawPrimitive> {
     let w = size.width.max(2) as i32 - 1;
     let h = size.height.max(2) as i32 - 1;
     let color = eidos_core::Rgba8 {
@@ -78,7 +94,7 @@ fn synthetic_draw_primitives(size: BenchFrameSize) -> Vec<eidos_draw::DrawPrimit
     ]
 }
 
-fn synthetic_aruco_quad(size: BenchFrameSize) -> eidos_aruco::ArucoQuad {
+pub(crate) fn synthetic_aruco_quad(size: BenchFrameSize) -> eidos_aruco::ArucoQuad {
     let w = size.width.max(8) as i32;
     let h = size.height.max(8) as i32;
     eidos_aruco::ArucoQuad {
@@ -100,7 +116,7 @@ fn synthetic_aruco_quad(size: BenchFrameSize) -> eidos_aruco::ArucoQuad {
     }
 }
 
-fn synthetic_aruco_detections() -> eidos_aruco::ArucoDetections {
+pub(crate) fn synthetic_aruco_detections() -> eidos_aruco::ArucoDetections {
     eidos_aruco::ArucoDetections {
         items: vec![eidos_aruco::ArucoDetection2d {
             id: 1,
@@ -118,7 +134,7 @@ fn synthetic_aruco_detections() -> eidos_aruco::ArucoDetections {
     }
 }
 
-fn synthetic_components() -> Components {
+pub(crate) fn synthetic_components() -> Components {
     Components {
         items: vec![Component {
             label: 1,
@@ -131,7 +147,7 @@ fn synthetic_components() -> Components {
     }
 }
 
-fn synthetic_flow_observations() -> Vec<SparseFlowObservation> {
+pub(crate) fn synthetic_flow_observations() -> Vec<SparseFlowObservation> {
     vec![SparseFlowObservation {
         flow: FlowVector {
             start: MotionPoint { x: 8.0, y: 8.0 },
@@ -144,7 +160,7 @@ fn synthetic_flow_observations() -> Vec<SparseFlowObservation> {
     }]
 }
 
-fn synthetic_calibration(size: BenchFrameSize) -> eidos_calibration::CameraCalibration {
+pub(crate) fn synthetic_calibration(size: BenchFrameSize) -> eidos_calibration::CameraCalibration {
     eidos_calibration::CameraCalibration {
         intrinsics: eidos_calibration::CameraIntrinsics::new(
             size.width.max(1) as f64,
@@ -158,7 +174,7 @@ fn synthetic_calibration(size: BenchFrameSize) -> eidos_calibration::CameraCalib
     }
 }
 
-fn synthetic_device_pose() -> eidos_calibration::DevicePose {
+pub(crate) fn synthetic_device_pose() -> eidos_calibration::DevicePose {
     eidos_calibration::DevicePose {
         translation: eidos_calibration::Translation3 {
             x: 0.0,
@@ -173,7 +189,7 @@ fn synthetic_device_pose() -> eidos_calibration::DevicePose {
     }
 }
 
-fn synthetic_calibration_points() -> (
+pub(crate) fn synthetic_calibration_points() -> (
     Vec<eidos_calibration::Point3>,
     Vec<eidos_calibration::PixelCoordinate>,
 ) {
@@ -209,7 +225,7 @@ fn synthetic_calibration_points() -> (
     )
 }
 
-fn synthetic_planar_pairs() -> Vec<eidos_calibration::CalibrationPointPair> {
+pub(crate) fn synthetic_planar_pairs() -> Vec<eidos_calibration::CalibrationPointPair> {
     (0..4)
         .map(|i| eidos_calibration::CalibrationPointPair {
             object: eidos_calibration::Point2 {
@@ -224,11 +240,11 @@ fn synthetic_planar_pairs() -> Vec<eidos_calibration::CalibrationPointPair> {
         .collect()
 }
 
-fn synthetic_calibration_view() -> eidos_calibration::CalibrationView {
+pub(crate) fn synthetic_calibration_view() -> eidos_calibration::CalibrationView {
     eidos_calibration::CalibrationView::new(synthetic_planar_pairs())
 }
 
-fn synthetic_observations() -> Vec<eidos_temporal::StructuredObservation> {
+pub(crate) fn synthetic_observations() -> Vec<eidos_temporal::StructuredObservation> {
     vec![
         eidos_temporal::StructuredObservation::new(
             1,
@@ -243,7 +259,7 @@ fn synthetic_observations() -> Vec<eidos_temporal::StructuredObservation> {
     ]
 }
 
-fn synthetic_pose_observations() -> Vec<eidos_temporal::PoseObservation> {
+pub(crate) fn synthetic_pose_observations() -> Vec<eidos_temporal::PoseObservation> {
     vec![eidos_temporal::PoseObservation {
         id: 1,
         position: [0.0, 0.0, 1.0],
@@ -252,10 +268,9 @@ fn synthetic_pose_observations() -> Vec<eidos_temporal::PoseObservation> {
     }]
 }
 
-fn missing_runner<T>(crate_name: &str, operation: &str) -> Result<T, EidosError> {
+pub(crate) fn missing_runner<T>(crate_name: &str, operation: &str) -> Result<T, EidosError> {
     Err(EidosError::OperationFailed {
         context: "eidos-benches::support_matrix".to_owned(),
         reason: format!("{crate_name} operation `{operation}` has no benchmark runner"),
     })
 }
-

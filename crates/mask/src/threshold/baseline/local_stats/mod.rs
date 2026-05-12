@@ -1,10 +1,11 @@
+pub(crate) use super::*;
 #[derive(Clone, Copy)]
-pub(super) enum LocalThresholdMode {
+pub(crate) enum LocalThresholdMode {
     Sauvola,
     Niblack,
 }
 
-pub(super) fn local_stats_threshold(
+pub(crate) fn local_stats_threshold(
     args: ThresholdArgs<'_>,
     config: LocalThresholdConfig,
     mode: LocalThresholdMode,
@@ -26,7 +27,7 @@ pub(super) fn local_stats_threshold(
     local_stats_threshold_rows(config, mode, source_rows, &mut dst_rows, scratch)
 }
 
-pub(super) fn local_stats_threshold_rows(
+pub(crate) fn local_stats_threshold_rows(
     config: LocalThresholdConfig,
     mode: LocalThresholdMode,
     src: eidos_frame::LumaRows<'_>,
@@ -154,7 +155,7 @@ pub(super) fn local_stats_threshold_rows(
     result
 }
 
-fn local_stats_threshold_radius3_packed_rows(
+pub(crate) fn local_stats_threshold_radius3_packed_rows(
     config: LocalThresholdConfig,
     mode: LocalThresholdMode,
     src: eidos_frame::LumaRows<'_>,
@@ -270,7 +271,7 @@ fn local_stats_threshold_radius3_packed_rows(
     result
 }
 
-fn local_stats_threshold_radius3_strided_rows<const STRIDE: usize>(
+pub(crate) fn local_stats_threshold_radius3_strided_rows<const STRIDE: usize>(
     config: LocalThresholdConfig,
     mode: LocalThresholdMode,
     src: eidos_frame::LumaRows<'_>,
@@ -358,7 +359,7 @@ fn local_stats_threshold_radius3_strided_rows<const STRIDE: usize>(
     result
 }
 
-fn local_stats_threshold_packed_rows(
+pub(crate) fn local_stats_threshold_packed_rows(
     config: LocalThresholdConfig,
     mode: LocalThresholdMode,
     src: eidos_frame::LumaRows<'_>,
@@ -481,7 +482,7 @@ fn local_stats_threshold_packed_rows(
     result
 }
 
-fn local_stats_threshold_strided_rows<const STRIDE: usize>(
+pub(crate) fn local_stats_threshold_strided_rows<const STRIDE: usize>(
     config: LocalThresholdConfig,
     mode: LocalThresholdMode,
     src: eidos_frame::LumaRows<'_>,
@@ -601,7 +602,7 @@ fn local_stats_threshold_strided_rows<const STRIDE: usize>(
 }
 
 #[inline]
-fn add_packed_local_stats_row(
+pub(crate) fn add_packed_local_stats_row(
     data: &[u8],
     channels: PackedChannels,
     width: usize,
@@ -619,7 +620,7 @@ fn add_packed_local_stats_row(
 }
 
 #[inline]
-fn subtract_packed_local_stats_row(
+pub(crate) fn subtract_packed_local_stats_row(
     data: &[u8],
     channels: PackedChannels,
     width: usize,
@@ -637,7 +638,7 @@ fn subtract_packed_local_stats_row(
 }
 
 #[inline]
-fn add_strided_local_stats_radius3_row<const STRIDE: usize>(
+pub(crate) fn add_strided_local_stats_radius3_row<const STRIDE: usize>(
     data: &[u8],
     width: usize,
     column_sums: &mut [u16],
@@ -651,7 +652,7 @@ fn add_strided_local_stats_radius3_row<const STRIDE: usize>(
 }
 
 #[inline]
-fn subtract_strided_local_stats_radius3_row<const STRIDE: usize>(
+pub(crate) fn subtract_strided_local_stats_radius3_row<const STRIDE: usize>(
     data: &[u8],
     width: usize,
     column_sums: &mut [u16],
@@ -665,7 +666,7 @@ fn subtract_strided_local_stats_radius3_row<const STRIDE: usize>(
 }
 
 #[inline]
-fn local_stats_threshold_radius3_strided_row<const STRIDE: usize>(
+pub(crate) fn local_stats_threshold_radius3_strided_row<const STRIDE: usize>(
     src_data: &[u8],
     column_sums: &[u16],
     column_squared_sums: &[u32],
@@ -699,7 +700,7 @@ fn local_stats_threshold_radius3_strided_row<const STRIDE: usize>(
 }
 
 #[inline]
-fn local_stats_threshold_radius3_row<const SAUVOLA: bool>(
+pub(crate) fn local_stats_threshold_radius3_row<const SAUVOLA: bool>(
     mut value_at: impl FnMut(usize) -> u8,
     column_sums: &[u16],
     column_squared_sums: &[u32],
@@ -777,7 +778,7 @@ fn local_stats_threshold_radius3_row<const SAUVOLA: bool>(
 }
 
 #[inline]
-fn radius3_local_stats_edge_window(
+pub(crate) fn radius3_local_stats_edge_window(
     column_sums: &[u16],
     column_squared_sums: &[u32],
     width: usize,
@@ -799,7 +800,7 @@ fn radius3_local_stats_edge_window(
 }
 
 #[inline]
-fn local_stats_threshold_value(
+pub(crate) fn local_stats_threshold_value(
     value: u8,
     window_sum: u32,
     window_squared_sum: u64,
@@ -828,7 +829,7 @@ fn local_stats_threshold_value(
 }
 
 #[inline]
-fn local_stats_threshold_value_const<const SAUVOLA: bool>(
+pub(crate) fn local_stats_threshold_value_const<const SAUVOLA: bool>(
     value: u8,
     window_sum: u32,
     window_squared_sum: u64,

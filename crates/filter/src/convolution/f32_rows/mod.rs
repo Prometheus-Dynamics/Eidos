@@ -1,4 +1,5 @@
-fn convolve_f32_rows_clamp(
+pub(crate) use super::*;
+pub(crate) fn convolve_f32_rows_clamp(
     config: &F32KernelConfig,
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
@@ -61,7 +62,7 @@ fn convolve_f32_rows_clamp(
     result
 }
 
-fn convolve_cross_sharpen_rows_3x3_clamp_luma_ring(
+pub(crate) fn convolve_cross_sharpen_rows_3x3_clamp_luma_ring(
     config: ConvolutionConfig,
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
@@ -73,7 +74,7 @@ fn convolve_cross_sharpen_rows_3x3_clamp_luma_ring(
     convolve_cross_sharpen_luma_ring(src, dst, width, height, config.offset, luma_ring, luma_tags)
 }
 
-fn convolve_f32_cross_sharpen_rows_3x3_clamp_luma_ring(
+pub(crate) fn convolve_f32_cross_sharpen_rows_3x3_clamp_luma_ring(
     config: &F32KernelConfig,
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
@@ -93,7 +94,7 @@ fn convolve_f32_cross_sharpen_rows_3x3_clamp_luma_ring(
     )
 }
 
-fn convolve_cross_sharpen_luma_ring(
+pub(crate) fn convolve_cross_sharpen_luma_ring(
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     width: usize,
@@ -141,7 +142,7 @@ fn convolve_cross_sharpen_luma_ring(
     result
 }
 
-fn convolve_rows_3x3_clamp_luma_ring(
+pub(crate) fn convolve_rows_3x3_clamp_luma_ring(
     config: ConvolutionConfig,
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
@@ -223,7 +224,7 @@ fn convolve_rows_3x3_clamp_luma_ring(
     result
 }
 
-fn convolve_f32_rows_3x3_clamp_luma_ring(
+pub(crate) fn convolve_f32_rows_3x3_clamp_luma_ring(
     config: &F32KernelConfig,
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
@@ -286,7 +287,7 @@ fn convolve_f32_rows_3x3_clamp_luma_ring(
     result
 }
 
-fn convolve_f32_cross_sharpen_rows_3x3_clamp(
+pub(crate) fn convolve_f32_cross_sharpen_rows_3x3_clamp(
     config: &F32KernelConfig,
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
@@ -328,7 +329,7 @@ fn convolve_f32_cross_sharpen_rows_3x3_clamp(
     result
 }
 
-fn convolve_f32_cross_sharpen_rows_3x3_clamp_native(
+pub(crate) fn convolve_f32_cross_sharpen_rows_3x3_clamp_native(
     config: &F32KernelConfig,
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
@@ -357,7 +358,7 @@ fn convolve_f32_cross_sharpen_rows_3x3_clamp_native(
     result
 }
 
-fn convolve_f32_rows_3x3_clamp(
+pub(crate) fn convolve_f32_rows_3x3_clamp(
     config: &F32KernelConfig,
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
@@ -397,7 +398,7 @@ fn convolve_f32_rows_3x3_clamp(
     result
 }
 
-fn convolve_f32_rows_3x3_clamp_native(
+pub(crate) fn convolve_f32_rows_3x3_clamp_native(
     config: &F32KernelConfig,
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,

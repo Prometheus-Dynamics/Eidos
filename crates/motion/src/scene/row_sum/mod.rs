@@ -1,4 +1,5 @@
-fn accumulate_scene_row(
+pub(crate) use super::*;
+pub(crate) fn accumulate_scene_row(
     prev_row: LumaRow<'_>,
     current_row: LumaRow<'_>,
     threshold: u8,
@@ -94,7 +95,7 @@ fn accumulate_scene_row(
     }
 }
 
-fn sum_scene_row(prev_row: LumaRow<'_>, current_row: LumaRow<'_>) -> EidosResult<u64> {
+pub(crate) fn sum_scene_row(prev_row: LumaRow<'_>, current_row: LumaRow<'_>) -> EidosResult<u64> {
     match (prev_row.kind(), current_row.kind()) {
         (
             LumaSourceKind::Native | LumaSourceKind::Nv12,
@@ -145,7 +146,7 @@ fn sum_scene_row(prev_row: LumaRow<'_>, current_row: LumaRow<'_>) -> EidosResult
     }
 }
 
-fn sum_abs_diff_slices(prev: &[u8], current: &[u8]) -> u64 {
+pub(crate) fn sum_abs_diff_slices(prev: &[u8], current: &[u8]) -> u64 {
     const BLOCK_LEN: usize = 32 * 1024;
     let len = prev.len().min(current.len());
     let prev = &prev[..len];
@@ -178,7 +179,7 @@ fn sum_abs_diff_slices(prev: &[u8], current: &[u8]) -> u64 {
 }
 
 #[inline]
-fn sum_abs_diff_block_u32(prev: &[u8], current: &[u8]) -> u64 {
+pub(crate) fn sum_abs_diff_block_u32(prev: &[u8], current: &[u8]) -> u64 {
     let mut sum0 = 0u32;
     let mut sum1 = 0u32;
     let mut sum2 = 0u32;

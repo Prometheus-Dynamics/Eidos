@@ -1,6 +1,11 @@
-use super::*;
-include!("packed_convert/mod.rs");
-include!("alpha/mod.rs");
-include!("luma/mod.rs");
-include!("bayer_bilinear/mod.rs");
-include!("mask_stats/mod.rs");
+pub(crate) use super::*;
+mod packed_convert;
+pub(crate) use packed_convert::*;
+mod alpha;
+pub(crate) use alpha::*;
+mod luma;
+pub(crate) use luma::*;
+mod bayer_bilinear;
+pub(crate) use bayer_bilinear::*;
+mod mask_stats;
+pub(crate) use mask_stats::*;

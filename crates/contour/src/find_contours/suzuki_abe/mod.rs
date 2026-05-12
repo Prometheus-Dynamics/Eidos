@@ -1,4 +1,5 @@
-fn trace_suzuki_abe_border_u8(
+pub(crate) use super::*;
+pub(crate) fn trace_suzuki_abe_border_u8(
     labels: &mut [u8],
     point_buffers: &mut Vec<Vec<PointI>>,
     roi_offset: PointI,
@@ -81,7 +82,7 @@ fn trace_suzuki_abe_border_u8(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn trace_suzuki_abe_border(
+pub(crate) fn trace_suzuki_abe_border(
     labels: &mut [i32],
     point_buffers: &mut Vec<Vec<PointI>>,
     roi_offset: PointI,
@@ -153,7 +154,7 @@ fn trace_suzuki_abe_border(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn trace_suzuki_abe_border_i16(
+pub(crate) fn trace_suzuki_abe_border_i16(
     labels: &mut [i16],
     point_buffers: &mut Vec<Vec<PointI>>,
     roi_offset: PointI,
@@ -224,7 +225,7 @@ fn trace_suzuki_abe_border_i16(
     Contour { points }
 }
 
-fn suzuki_parent_border_nbd(
+pub(crate) fn suzuki_parent_border_nbd(
     lnbd: i32,
     is_hole: bool,
     parent_by_nbd: &[i32],
@@ -243,13 +244,13 @@ fn suzuki_parent_border_nbd(
 }
 
 #[inline]
-fn suzuki_u8_direction_offsets(padded_width: usize) -> [isize; 8] {
+pub(crate) fn suzuki_u8_direction_offsets(padded_width: usize) -> [isize; 8] {
     let row = padded_width as isize;
     [1, row + 1, row, row - 1, -1, -row - 1, -row, 1 - row]
 }
 
 #[inline]
-fn suzuki_nonzero_clockwise_u8_linear(
+pub(crate) fn suzuki_nonzero_clockwise_u8_linear(
     labels: &[u8],
     center_index: usize,
     start: usize,
@@ -265,7 +266,7 @@ fn suzuki_nonzero_clockwise_u8_linear(
     None
 }
 
-fn suzuki_nonzero_clockwise(
+pub(crate) fn suzuki_nonzero_clockwise(
     labels: &[i32],
     width: usize,
     height: usize,
@@ -289,7 +290,7 @@ fn suzuki_nonzero_clockwise(
     None
 }
 
-fn suzuki_nonzero_clockwise_i16(
+pub(crate) fn suzuki_nonzero_clockwise_i16(
     labels: &[i16],
     width: usize,
     height: usize,
@@ -314,7 +315,7 @@ fn suzuki_nonzero_clockwise_i16(
 }
 
 #[inline]
-fn suzuki_nonzero_counter_clockwise_u8_linear(
+pub(crate) fn suzuki_nonzero_counter_clockwise_u8_linear(
     labels: &[u8],
     center_index: usize,
     start: usize,
@@ -330,7 +331,7 @@ fn suzuki_nonzero_counter_clockwise_u8_linear(
     None
 }
 
-fn suzuki_nonzero_counter_clockwise(
+pub(crate) fn suzuki_nonzero_counter_clockwise(
     labels: &[i32],
     width: usize,
     height: usize,
@@ -354,7 +355,7 @@ fn suzuki_nonzero_counter_clockwise(
     None
 }
 
-fn suzuki_nonzero_counter_clockwise_i16(
+pub(crate) fn suzuki_nonzero_counter_clockwise_i16(
     labels: &[i16],
     width: usize,
     height: usize,
@@ -378,7 +379,12 @@ fn suzuki_nonzero_counter_clockwise_i16(
     None
 }
 
-fn suzuki_direction_index(center_x: isize, center_y: isize, x: isize, y: isize) -> Option<usize> {
+pub(crate) fn suzuki_direction_index(
+    center_x: isize,
+    center_y: isize,
+    x: isize,
+    y: isize,
+) -> Option<usize> {
     let direction = BorderPoint {
         x: x - center_x,
         y: y - center_y,
@@ -389,7 +395,12 @@ fn suzuki_direction_index(center_x: isize, center_y: isize, x: isize, y: isize) 
 }
 
 #[inline]
-fn suzuki_direction_index_unchecked(center_x: isize, center_y: isize, x: isize, y: isize) -> usize {
+pub(crate) fn suzuki_direction_index_unchecked(
+    center_x: isize,
+    center_y: isize,
+    x: isize,
+    y: isize,
+) -> usize {
     match (x - center_x, y - center_y) {
         (1, 0) => 0,
         (1, 1) => 1,
@@ -404,27 +415,37 @@ fn suzuki_direction_index_unchecked(center_x: isize, center_y: isize, x: isize, 
 }
 
 #[inline]
-fn suzuki_index(width: usize, height: usize, x: isize, y: isize) -> Option<usize> {
+pub(crate) fn suzuki_index(width: usize, height: usize, x: isize, y: isize) -> Option<usize> {
     (x >= 0 && y >= 0 && (x as usize) < width && (y as usize) < height)
         .then_some(y as usize * width + x as usize)
 }
 
 #[inline]
-fn suzuki_label(labels: &[i32], width: usize, height: usize, x: isize, y: isize) -> i32 {
+pub(crate) fn suzuki_label(labels: &[i32], width: usize, height: usize, x: isize, y: isize) -> i32 {
     suzuki_index(width, height, x, y).map_or(0, |index| labels[index])
 }
 
 #[inline]
-fn suzuki_low_u8(value: u8) -> u8 {
+pub(crate) fn suzuki_low_u8(value: u8) -> u8 {
     value & SUZUKI_U8_LOW_MASK
 }
 
 #[inline]
-fn suzuki_label_i16(labels: &[i16], width: usize, height: usize, x: isize, y: isize) -> i16 {
+pub(crate) fn suzuki_label_i16(
+    labels: &[i16],
+    width: usize,
+    height: usize,
+    x: isize,
+    y: isize,
+) -> i16 {
     suzuki_index(width, height, x, y).map_or(0, |index| labels[index])
 }
 
-fn mask_likely_fits_suzuki_u8_budget(mask_rows: &[&[u8]], width: usize, height: usize) -> bool {
+pub(crate) fn mask_likely_fits_suzuki_u8_budget(
+    mask_rows: &[&[u8]],
+    width: usize,
+    height: usize,
+) -> bool {
     let sample_rows = height.min(8);
     let mut transitions = 0usize;
     for row in mask_rows.iter().take(sample_rows) {
@@ -449,7 +470,7 @@ fn mask_likely_fits_suzuki_u8_budget(mask_rows: &[&[u8]], width: usize, height: 
     true
 }
 
-fn mask_all_nonzero(mask_rows: &[&[u8]], width: usize, height: usize) -> bool {
+pub(crate) fn mask_all_nonzero(mask_rows: &[&[u8]], width: usize, height: usize) -> bool {
     mask_rows
         .iter()
         .take(height)
@@ -457,17 +478,17 @@ fn mask_all_nonzero(mask_rows: &[&[u8]], width: usize, height: usize) -> bool {
 }
 
 #[inline]
-fn row_all_zero(row: &[u8], width: usize) -> bool {
+pub(crate) fn row_all_zero(row: &[u8], width: usize) -> bool {
     !slice_has_nonzero_u8(&row[..width])
 }
 
 #[inline]
-fn row_all_nonzero(row: &[u8], width: usize) -> bool {
+pub(crate) fn row_all_nonzero(row: &[u8], width: usize) -> bool {
     !slice_has_zero_u8(&row[..width])
 }
 
 #[inline]
-fn slice_has_nonzero_u8(values: &[u8]) -> bool {
+pub(crate) fn slice_has_nonzero_u8(values: &[u8]) -> bool {
     let mut chunks = values.chunks_exact(size_of::<u64>());
     for chunk in &mut chunks {
         if u64::from_ne_bytes(chunk.try_into().unwrap()) != 0 {
@@ -478,7 +499,7 @@ fn slice_has_nonzero_u8(values: &[u8]) -> bool {
 }
 
 #[inline]
-fn slice_has_zero_u8(values: &[u8]) -> bool {
+pub(crate) fn slice_has_zero_u8(values: &[u8]) -> bool {
     const LO_BITS: u64 = 0x0101_0101_0101_0101;
     const HI_BITS: u64 = 0x8080_8080_8080_8080;
 
