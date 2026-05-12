@@ -1,7 +1,7 @@
 use super::*;
 use eidos_core::{
-    cv_path_declaration, CvEventKind, CvInstrumentedOp, CvMetricsLevel, CvPathKind, CvPathPolicy,
-    EidosError, FourCc, FrameLease,
+    CvEventKind, CvInstrumentedOp, CvMetricsLevel, CvPathKind, CvPathPolicy, EidosError, FourCc,
+    FrameLease, cv_path_declaration,
 };
 use eidos_test_fixtures::{FixtureFormat, FixturePattern, FixtureSize, FrameFixture};
 
@@ -154,13 +154,7 @@ fn dog_clamp_oracle(
         .collect()
 }
 
-fn unsharp_oracle(
-    src: &[u8],
-    width: usize,
-    height: usize,
-    radius: usize,
-    amount: f32,
-) -> Vec<u8> {
+fn unsharp_oracle(src: &[u8], width: usize, height: usize, radius: usize, amount: f32) -> Vec<u8> {
     let blurred = gaussian_clamp_oracle(src, width, height, radius);
     src.iter()
         .zip(blurred)
@@ -555,10 +549,12 @@ fn box_blur_metrics_report_native_path_destination_writes_and_scratch() {
     assert_eq!(metrics.counters.output_pixels_written, 25);
     assert!(metrics.counters.scratch_high_water_bytes >= 40);
     assert_eq!(metrics.events[0].kind, CvEventKind::SelectedNativePath);
-    assert!(metrics
-        .events
-        .iter()
-        .any(|event| event.kind == CvEventKind::ReusedScratch));
+    assert!(
+        metrics
+            .events
+            .iter()
+            .any(|event| event.kind == CvEventKind::ReusedScratch)
+    );
 }
 
 #[test]

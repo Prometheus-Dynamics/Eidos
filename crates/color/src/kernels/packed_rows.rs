@@ -235,9 +235,13 @@ pub(crate) fn rgb_to_lab_rows(
 ) -> EidosResult<()> {
     let (lab_f, xyz, encode) = rgb_to_encoded_lab_fixed_tables();
     if src_channels == dst_channels {
-        return transform_packed_rgb_rows_same_layout_indexed(src_channels, width, src, dst, |rgb| {
-            rgb_to_encoded_lab_fixed_with_tables(rgb, lab_f, xyz, encode)
-        });
+        return transform_packed_rgb_rows_same_layout_indexed(
+            src_channels,
+            width,
+            src,
+            dst,
+            |rgb| rgb_to_encoded_lab_fixed_with_tables(rgb, lab_f, xyz, encode),
+        );
     }
     transform_packed_rgb_rows(src_channels, dst_channels, width, src, dst, |rgb| {
         rgb_to_encoded_lab_fixed_with_tables(rgb, lab_f, xyz, encode)
@@ -254,9 +258,13 @@ pub(crate) fn lab_to_rgb_rows(
     let lab = encoded_lab_tables();
     let srgb = linear_to_srgb_unit_table();
     if src_channels == dst_channels {
-        return transform_packed_rgb_rows_same_layout_indexed(src_channels, width, src, dst, |rgb| {
-            encoded_lab_to_rgb8_with_tables(rgb.r, rgb.g, rgb.b, lab, srgb)
-        });
+        return transform_packed_rgb_rows_same_layout_indexed(
+            src_channels,
+            width,
+            src,
+            dst,
+            |rgb| encoded_lab_to_rgb8_with_tables(rgb.r, rgb.g, rgb.b, lab, srgb),
+        );
     }
     transform_packed_rgb_rows(src_channels, dst_channels, width, src, dst, |rgb| {
         encoded_lab_to_rgb8_with_tables(rgb.r, rgb.g, rgb.b, lab, srgb)

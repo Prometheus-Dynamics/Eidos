@@ -141,7 +141,10 @@ fn downsample_luma_level(
     let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
     let dst_width = dst_rows.row_bytes();
     if border == crate::BorderMode::Clamp
-        && matches!(src_rows.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12)
+        && matches!(
+            src_rows.kind(),
+            LumaSourceKind::Native | LumaSourceKind::Nv12
+        )
     {
         return downsample_luma_level_clamp_native(src_rows, &mut dst_rows, dst_width);
     }

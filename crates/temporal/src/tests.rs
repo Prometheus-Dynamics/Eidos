@@ -408,7 +408,10 @@ fn track_stabilizer_resets_same_id_track_when_observation_shape_changes() {
     assert_eq!(tracks[0].lifecycle, TrackLifecycle::Tentative);
     assert_eq!(tracks[0].age_frames, 1);
     assert_eq!(tracks[0].hit_frames, 1);
-    assert_eq!(tracks[0].observation.points, vec![ObservationPoint { x: 5.0, y: 5.0 }]);
+    assert_eq!(
+        tracks[0].observation.points,
+        vec![ObservationPoint { x: 5.0, y: 5.0 }]
+    );
     assert_eq!(tracks[0].first_seen_frame, Some(12));
     assert_eq!(tracks[0].last_seen_frame, Some(12));
 }

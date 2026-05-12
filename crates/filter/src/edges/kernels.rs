@@ -629,8 +629,14 @@ fn non_max_suppression_pixel(
         return Ok(0);
     }
     let ((x0, y0), (x1, y1)) = nms_neighbors(orientation_row[x], x, y, width, height);
-    let n0 = mag_rows.row(y0).map(|neighbor| neighbor.data()[x0]).unwrap_or(0);
-    let n1 = mag_rows.row(y1).map(|neighbor| neighbor.data()[x1]).unwrap_or(0);
+    let n0 = mag_rows
+        .row(y0)
+        .map(|neighbor| neighbor.data()[x0])
+        .unwrap_or(0);
+    let n1 = mag_rows
+        .row(y1)
+        .map(|neighbor| neighbor.data()[x1])
+        .unwrap_or(0);
     Ok(if value >= n0 && value >= n1 { value } else { 0 })
 }
 
@@ -2354,10 +2360,8 @@ fn gradient_orientation_lut() -> &'static [u8] {
         for ay in 1..=LUT_RADIUS {
             for ax in 1..=LUT_RADIUS {
                 let theta = (ay as f32).atan2(ax as f32);
-                let positive_positive =
-                    ((theta + std::f32::consts::PI) * scale).round() as u8;
-                let positive_negative =
-                    ((std::f32::consts::PI - theta) * scale).round() as u8;
+                let positive_positive = ((theta + std::f32::consts::PI) * scale).round() as u8;
+                let positive_negative = ((std::f32::consts::PI - theta) * scale).round() as u8;
                 let negative_positive =
                     ((std::f32::consts::PI * 2.0 - theta) * scale).round() as u8;
                 let negative_negative = (theta * scale).round() as u8;

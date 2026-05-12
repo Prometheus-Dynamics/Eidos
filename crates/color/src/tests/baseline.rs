@@ -1,8 +1,8 @@
 use super::helpers::fill_pixels;
 use super::*;
 use eidos_core::{
-    cv_path_declaration, CvEventKind, CvInstrumentedOp, CvMetricsLevel, CvPathKind, CvPathPolicy,
-    EidosError, FourCc, LumaFrame,
+    CvEventKind, CvInstrumentedOp, CvMetricsLevel, CvPathKind, CvPathPolicy, EidosError, FourCc,
+    LumaFrame, cv_path_declaration,
 };
 use eidos_test_fixtures::{FixtureFormat, FixturePattern, FixtureSize, FrameFixture};
 
@@ -543,14 +543,18 @@ fn color_to_luma_metrics_report_conversion_roi_and_coefficients() {
     assert_eq!(metrics.counters.input_pixels_read, 2);
     assert_eq!(metrics.counters.output_pixels_written, 2);
     assert_eq!(metrics.counters.conversions, 1);
-    assert!(metrics
-        .events
-        .iter()
-        .any(|event| event.kind == CvEventKind::ConvertedFormat));
-    assert!(metrics
-        .events
-        .iter()
-        .any(|event| event.kind == CvEventKind::CoefficientPolicy && event.a == 2));
+    assert!(
+        metrics
+            .events
+            .iter()
+            .any(|event| event.kind == CvEventKind::ConvertedFormat)
+    );
+    assert!(
+        metrics
+            .events
+            .iter()
+            .any(|event| event.kind == CvEventKind::CoefficientPolicy && event.a == 2)
+    );
 }
 
 #[test]

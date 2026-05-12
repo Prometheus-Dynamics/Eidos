@@ -918,8 +918,7 @@ fn remap_nearest_preserves_packed_bgra_groups_and_constant_border() {
     assert_eq!(
         visible_plane_bytes(&dst, 12, 2),
         vec![
-            60, 50, 40, 2, 90, 80, 70, 3, 7, 7, 7, 7, 30, 20, 10, 1, 120, 110, 100, 4, 7,
-            7, 7, 7,
+            60, 50, 40, 2, 90, 80, 70, 3, 7, 7, 7, 7, 30, 20, 10, 1, 120, 110, 100, 4, 7, 7, 7, 7,
         ]
     );
     let plane = dst.planes().pop().expect("plane");

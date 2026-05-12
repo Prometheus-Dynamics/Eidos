@@ -4,8 +4,8 @@ use eidos_aruco::{
     QuadDetectionDecoder, dictionary,
 };
 use eidos_contour::{
-    ContourFinder, ContourFinderArgs, ContourFinderConfig, ContourMeasurer, PointF, PointI, RectI,
-    ContourTraceAlgorithm, quad_candidate,
+    ContourFinder, ContourFinderArgs, ContourFinderConfig, ContourMeasurer, ContourTraceAlgorithm,
+    PointF, PointI, RectI, quad_candidate,
 };
 use eidos_core::{ColorSpace, EidosError, FourCc, FrameLease, MaskFrame, MediaFormat};
 use eidos_mask::{AdaptiveMeanThreshold, AdaptiveThresholdConfig, ThresholdArgs};
@@ -230,7 +230,11 @@ impl CandidateQuadFinder {
         let contours = self.contours.apply(ContourFinderArgs { mask: args.mask })?;
         let measurements = self.measurer.apply(contours);
         self.quads.items.clear();
-        for (contour, measurement) in contours.items.iter().zip(measurements.items.iter().copied()) {
+        for (contour, measurement) in contours
+            .items
+            .iter()
+            .zip(measurements.items.iter().copied())
+        {
             if measurement.point_count < self.config.min_points
                 || measurement.bounds.width < self.config.min_width
                 || measurement.bounds.height < self.config.min_height

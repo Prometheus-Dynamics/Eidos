@@ -1,0 +1,69 @@
+# Eidos detectors Metrics
+
+Rows are grouped by fixture, operation, format path, resolution, and output. `ns/px` and `MP/s` use the source frame pixel count so downscale-like operations remain comparable by input size.
+
+| Fixture | Operation | Method | Input | Output | Declared Path | Metrics Path | Size | Iterations | Time/iter | ns/px | MP/s | Total op time | Scratch | Scratch B/px | Temp Alloc | Output Alloc | Output Allocs | Conversions | Metrics Materializes | Declared Materializes |
+| --- | --- | --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| gradient | aruco_mask_prep | adaptive-threshold ArUco mask preparation | R8 | R8 | Native | n/a | 1920x1080 | 20 | 3.40 ms | 1 | 610.34 | 67.95 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | aruco_mask_prep | adaptive-threshold ArUco mask preparation | GREY | R8 | Native | n/a | 1920x1080 | 20 | 2.92 ms | 1 | 710.98 | 58.33 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | aruco_mask_prep | adaptive-threshold ArUco mask preparation | NV12 | R8 | Native | n/a | 1920x1080 | 20 | 2.79 ms | 1 | 742.43 | 55.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | aruco_mask_prep | adaptive-threshold ArUco mask preparation | YUYV | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 2.89 ms | 1 | 716.42 | 57.89 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | aruco_mask_prep | adaptive-threshold ArUco mask preparation | RG24 | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 4.71 ms | 2 | 439.97 | 94.26 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | aruco_mask_prep | adaptive-threshold ArUco mask preparation | RGB3 | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 4.86 ms | 2 | 426.53 | 97.23 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | aruco_mask_prep | adaptive-threshold ArUco mask preparation | BGR3 | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 4.71 ms | 2 | 439.89 | 94.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | aruco_mask_prep | adaptive-threshold ArUco mask preparation | BG24 | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 4.85 ms | 2 | 427.23 | 97.07 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | aruco_mask_prep | adaptive-threshold ArUco mask preparation | RGBA | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 4.80 ms | 2 | 432.34 | 95.92 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | aruco_mask_prep | adaptive-threshold ArUco mask preparation | BGRA | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 4.79 ms | 2 | 432.81 | 95.82 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | find_candidate_quads | contour quad candidate detector | R8 | R8 | Native | n/a | 1920x1080 | 20 | 10.08 ms | 4 | 205.69 | 201.63 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | find_candidate_quads | contour quad candidate detector | GREY | GREY | Native | n/a | 1920x1080 | 20 | 9.97 ms | 4 | 207.90 | 199.48 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | detect_aruco | ArUco marker detection pipeline | RG24 | RG24 | Native | n/a | 1920x1080 | 20 | 17.33 ms | 8 | 119.64 | 346.63 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | detect_aruco | ArUco marker detection pipeline | RGB3 | RGB3 | Native | n/a | 1920x1080 | 20 | 17.37 ms | 8 | 119.35 | 347.48 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | detect_aruco | ArUco marker detection pipeline | BGR3 | BGR3 | Native | n/a | 1920x1080 | 20 | 17.00 ms | 8 | 121.95 | 340.06 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | detect_aruco | ArUco marker detection pipeline | BG24 | BG24 | Native | n/a | 1920x1080 | 20 | 16.91 ms | 8 | 122.59 | 338.29 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | detect_aruco | ArUco marker detection pipeline | RGBA | RGBA | Native | n/a | 1920x1080 | 20 | 18.42 ms | 8 | 112.58 | 368.37 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | detect_aruco | ArUco marker detection pipeline | BGRA | BGRA | Native | n/a | 1920x1080 | 20 | 18.13 ms | 8 | 114.40 | 362.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | detect_aruco | ArUco marker detection pipeline | NV12 | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 15.25 ms | 7 | 135.96 | 305.03 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | detect_aruco | ArUco marker detection pipeline | YUYV | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 14.42 ms | 6 | 143.77 | 288.46 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | run_pipeline | configured detector pipeline dispatch | R8 | R8 | Native | n/a | 1920x1080 | 20 | 13.82 ms | 6 | 150.07 | 276.34 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | aruco_mask_prep | adaptive-threshold ArUco mask preparation | R8 | R8 | Native | n/a | 1920x1080 | 20 | 2.81 ms | 1 | 736.78 | 56.29 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | aruco_mask_prep | adaptive-threshold ArUco mask preparation | GREY | R8 | Native | n/a | 1920x1080 | 20 | 2.82 ms | 1 | 735.17 | 56.41 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | aruco_mask_prep | adaptive-threshold ArUco mask preparation | NV12 | R8 | Native | n/a | 1920x1080 | 20 | 2.81 ms | 1 | 738.84 | 56.13 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | aruco_mask_prep | adaptive-threshold ArUco mask preparation | YUYV | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 2.95 ms | 1 | 703.84 | 58.92 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | aruco_mask_prep | adaptive-threshold ArUco mask preparation | RG24 | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 4.79 ms | 2 | 432.63 | 95.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | aruco_mask_prep | adaptive-threshold ArUco mask preparation | RGB3 | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 4.76 ms | 2 | 435.84 | 95.15 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | aruco_mask_prep | adaptive-threshold ArUco mask preparation | BGR3 | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 4.74 ms | 2 | 437.88 | 94.71 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | aruco_mask_prep | adaptive-threshold ArUco mask preparation | BG24 | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 4.75 ms | 2 | 436.67 | 94.97 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | aruco_mask_prep | adaptive-threshold ArUco mask preparation | RGBA | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 4.80 ms | 2 | 431.63 | 96.08 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | aruco_mask_prep | adaptive-threshold ArUco mask preparation | BGRA | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 4.82 ms | 2 | 430.17 | 96.41 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | find_candidate_quads | contour quad candidate detector | R8 | R8 | Native | n/a | 1920x1080 | 20 | 9.97 ms | 4 | 207.95 | 199.43 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | find_candidate_quads | contour quad candidate detector | GREY | GREY | Native | n/a | 1920x1080 | 20 | 10.12 ms | 4 | 204.94 | 202.36 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | detect_aruco | ArUco marker detection pipeline | RG24 | RG24 | Native | n/a | 1920x1080 | 20 | 81.83 ms | 39 | 25.34 | 1636.62 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | detect_aruco | ArUco marker detection pipeline | RGB3 | RGB3 | Native | n/a | 1920x1080 | 20 | 82.13 ms | 39 | 25.25 | 1642.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | detect_aruco | ArUco marker detection pipeline | BGR3 | BGR3 | Native | n/a | 1920x1080 | 20 | 84.88 ms | 40 | 24.43 | 1697.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | detect_aruco | ArUco marker detection pipeline | BG24 | BG24 | Native | n/a | 1920x1080 | 20 | 82.21 ms | 39 | 25.22 | 1644.26 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | detect_aruco | ArUco marker detection pipeline | RGBA | RGBA | Native | n/a | 1920x1080 | 20 | 83.37 ms | 40 | 24.87 | 1667.49 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | detect_aruco | ArUco marker detection pipeline | BGRA | BGRA | Native | n/a | 1920x1080 | 20 | 81.73 ms | 39 | 25.37 | 1634.53 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | detect_aruco | ArUco marker detection pipeline | NV12 | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 84.59 ms | 40 | 24.51 | 1691.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | detect_aruco | ArUco marker detection pipeline | YUYV | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 83.33 ms | 40 | 24.89 | 1666.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | run_pipeline | configured detector pipeline dispatch | R8 | R8 | Native | n/a | 1920x1080 | 20 | 84.14 ms | 40 | 24.65 | 1682.71 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | aruco_mask_prep | adaptive-threshold ArUco mask preparation | R8 | R8 | Native | n/a | 1920x1080 | 20 | 2.83 ms | 1 | 733.38 | 56.55 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | aruco_mask_prep | adaptive-threshold ArUco mask preparation | GREY | R8 | Native | n/a | 1920x1080 | 20 | 2.92 ms | 1 | 711.12 | 58.32 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | aruco_mask_prep | adaptive-threshold ArUco mask preparation | NV12 | R8 | Native | n/a | 1920x1080 | 20 | 2.83 ms | 1 | 733.63 | 56.53 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | aruco_mask_prep | adaptive-threshold ArUco mask preparation | YUYV | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 2.91 ms | 1 | 713.28 | 58.14 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | aruco_mask_prep | adaptive-threshold ArUco mask preparation | RG24 | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 4.81 ms | 2 | 430.73 | 96.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | aruco_mask_prep | adaptive-threshold ArUco mask preparation | RGB3 | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 4.81 ms | 2 | 430.77 | 96.27 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | aruco_mask_prep | adaptive-threshold ArUco mask preparation | BGR3 | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 4.80 ms | 2 | 431.94 | 96.01 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | aruco_mask_prep | adaptive-threshold ArUco mask preparation | BG24 | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 4.76 ms | 2 | 435.93 | 95.14 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | aruco_mask_prep | adaptive-threshold ArUco mask preparation | RGBA | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 4.83 ms | 2 | 429.46 | 96.57 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | aruco_mask_prep | adaptive-threshold ArUco mask preparation | BGRA | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 4.75 ms | 2 | 436.72 | 94.96 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | find_candidate_quads | contour quad candidate detector | R8 | R8 | Native | n/a | 1920x1080 | 20 | 9.99 ms | 4 | 207.66 | 199.71 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | find_candidate_quads | contour quad candidate detector | GREY | GREY | Native | n/a | 1920x1080 | 20 | 8.57 ms | 4 | 242.09 | 171.31 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | detect_aruco | ArUco marker detection pipeline | RG24 | RG24 | Native | n/a | 1920x1080 | 20 | 13.22 ms | 6 | 156.89 | 264.34 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | detect_aruco | ArUco marker detection pipeline | RGB3 | RGB3 | Native | n/a | 1920x1080 | 20 | 13.37 ms | 6 | 155.14 | 267.32 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | detect_aruco | ArUco marker detection pipeline | BGR3 | BGR3 | Native | n/a | 1920x1080 | 20 | 13.37 ms | 6 | 155.13 | 267.33 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | detect_aruco | ArUco marker detection pipeline | BG24 | BG24 | Native | n/a | 1920x1080 | 20 | 13.17 ms | 6 | 157.47 | 263.36 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | detect_aruco | ArUco marker detection pipeline | RGBA | RGBA | Native | n/a | 1920x1080 | 20 | 13.19 ms | 6 | 157.15 | 263.90 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | detect_aruco | ArUco marker detection pipeline | BGRA | BGRA | Native | n/a | 1920x1080 | 20 | 13.13 ms | 6 | 157.87 | 262.69 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | detect_aruco | ArUco marker detection pipeline | NV12 | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 11.57 ms | 5 | 179.15 | 231.50 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | detect_aruco | ArUco marker detection pipeline | YUYV | R8 | DerivedLuma | n/a | 1920x1080 | 20 | 11.51 ms | 5 | 180.15 | 230.21 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | run_pipeline | configured detector pipeline dispatch | R8 | R8 | Native | n/a | 1920x1080 | 20 | 11.30 ms | 5 | 183.57 | 225.92 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |

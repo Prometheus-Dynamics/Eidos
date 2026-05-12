@@ -712,14 +712,20 @@ fn difference_yuyv_slices(
         DifferenceMode::CurrentBrighter => {
             let mut offset = 0usize;
             for dst in dst.iter_mut() {
-                *dst = mask_if_gt(current[offset].saturating_sub(prev[offset]), config.threshold);
+                *dst = mask_if_gt(
+                    current[offset].saturating_sub(prev[offset]),
+                    config.threshold,
+                );
                 offset += 2;
             }
         }
         DifferenceMode::CurrentDarker => {
             let mut offset = 0usize;
             for dst in dst.iter_mut() {
-                *dst = mask_if_gt(prev[offset].saturating_sub(current[offset]), config.threshold);
+                *dst = mask_if_gt(
+                    prev[offset].saturating_sub(current[offset]),
+                    config.threshold,
+                );
                 offset += 2;
             }
         }

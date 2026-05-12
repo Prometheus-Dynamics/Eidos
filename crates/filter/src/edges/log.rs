@@ -18,13 +18,11 @@ impl LaplacianOfGaussian {
     }
 
     pub fn scratch_capacity_bytes(&self) -> usize {
-        self.blurred
-            .capacity()
-            .saturating_add(
-                self.gaussian_sums
-                    .capacity()
-                    .saturating_mul(std::mem::size_of::<u32>()),
-            )
+        self.blurred.capacity().saturating_add(
+            self.gaussian_sums
+                .capacity()
+                .saturating_mul(std::mem::size_of::<u32>()),
+        )
     }
 
     pub fn apply(&mut self, args: EdgeArgs<'_>) -> EidosResult<()> {

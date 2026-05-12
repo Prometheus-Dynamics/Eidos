@@ -1,0 +1,66 @@
+# Eidos motion Metrics
+
+Rows are grouped by fixture, operation, format path, resolution, and output. `ns/px` and `MP/s` use the source frame pixel count so downscale-like operations remain comparable by input size.
+
+| Fixture | Operation | Method | Input | Output | Declared Path | Metrics Path | Size | Iterations | Time/iter | ns/px | MP/s | Total op time | Scratch | Scratch B/px | Temp Alloc | Output Alloc | Output Allocs | Conversions | Metrics Materializes | Declared Materializes |
+| --- | --- | --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| gradient | difference | absolute luma difference with fixed threshold | R8 | R8 | Native | Native | 1920x1080 | 30 | 167.21 us | 0 | 12401.17 | 5.02 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | difference | absolute luma difference with fixed threshold | R8 | GREY | Native | Native | 1920x1080 | 30 | 147.16 us | 0 | 14090.40 | 4.41 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | difference | absolute luma difference with fixed threshold | GREY | R8 | Native | Native | 1920x1080 | 30 | 146.72 us | 0 | 14132.85 | 4.40 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | difference | absolute luma difference with fixed threshold | GREY | GREY | Native | Native | 1920x1080 | 30 | 147.44 us | 0 | 14063.93 | 4.42 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | difference | absolute luma difference with fixed threshold | NV12 | R8 | Native | Native | 1920x1080 | 30 | 146.52 us | 0 | 14152.14 | 4.40 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | difference | absolute luma difference with fixed threshold | NV12 | GREY | Native | Native | 1920x1080 | 30 | 146.95 us | 0 | 14110.73 | 4.41 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | difference | absolute luma difference with fixed threshold | YUYV | R8 | DerivedLuma | DerivedLuma | 1920x1080 | 30 | 1.40 ms | 0 | 1478.34 | 42.08 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | difference | absolute luma difference with fixed threshold | YUYV | GREY | DerivedLuma | DerivedLuma | 1920x1080 | 30 | 1.35 ms | 0 | 1533.57 | 40.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | difference | absolute luma difference with fixed threshold | RG24 | R8 | DerivedLuma | DerivedLuma | 1920x1080 | 30 | 4.01 ms | 1 | 516.81 | 120.37 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | difference | absolute luma difference with fixed threshold | RG24 | GREY | DerivedLuma | DerivedLuma | 1920x1080 | 30 | 3.98 ms | 1 | 521.47 | 119.29 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | difference | absolute luma difference with fixed threshold | RGB3 | R8 | DerivedLuma | DerivedLuma | 1920x1080 | 30 | 4.14 ms | 1 | 501.02 | 124.16 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | difference | absolute luma difference with fixed threshold | RGB3 | GREY | DerivedLuma | DerivedLuma | 1920x1080 | 30 | 3.99 ms | 1 | 520.09 | 119.61 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | difference | absolute luma difference with fixed threshold | BGR3 | R8 | DerivedLuma | DerivedLuma | 1920x1080 | 30 | 3.77 ms | 1 | 549.53 | 113.20 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | difference | absolute luma difference with fixed threshold | BGR3 | GREY | DerivedLuma | DerivedLuma | 1920x1080 | 30 | 3.67 ms | 1 | 565.19 | 110.06 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | difference | absolute luma difference with fixed threshold | BG24 | R8 | DerivedLuma | DerivedLuma | 1920x1080 | 30 | 3.70 ms | 1 | 559.83 | 111.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | difference | absolute luma difference with fixed threshold | BG24 | GREY | DerivedLuma | DerivedLuma | 1920x1080 | 30 | 3.64 ms | 1 | 569.87 | 109.16 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | difference | absolute luma difference with fixed threshold | RGBA | R8 | DerivedLuma | DerivedLuma | 1920x1080 | 30 | 3.97 ms | 1 | 521.79 | 119.22 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | difference | absolute luma difference with fixed threshold | RGBA | GREY | DerivedLuma | DerivedLuma | 1920x1080 | 30 | 4.04 ms | 1 | 513.59 | 121.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | difference | absolute luma difference with fixed threshold | BGRA | R8 | DerivedLuma | DerivedLuma | 1920x1080 | 30 | 3.56 ms | 1 | 582.49 | 106.80 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | difference | absolute luma difference with fixed threshold | BGRA | GREY | DerivedLuma | DerivedLuma | 1920x1080 | 30 | 3.55 ms | 1 | 584.57 | 106.42 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | difference | absolute luma difference with fixed threshold | R8 | R8 | Native | Native | 1920x1080 | 30 | 148.89 us | 0 | 13926.87 | 4.47 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | difference | absolute luma difference with fixed threshold | R8 | GREY | Native | Native | 1920x1080 | 30 | 146.93 us | 0 | 14113.32 | 4.41 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | difference | absolute luma difference with fixed threshold | GREY | R8 | Native | Native | 1920x1080 | 30 | 144.62 us | 0 | 14338.17 | 4.34 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | difference | absolute luma difference with fixed threshold | GREY | GREY | Native | Native | 1920x1080 | 30 | 146.90 us | 0 | 14115.44 | 4.41 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | difference | absolute luma difference with fixed threshold | NV12 | R8 | Native | Native | 1920x1080 | 30 | 157.62 us | 0 | 13156.11 | 4.73 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | difference | absolute luma difference with fixed threshold | NV12 | GREY | Native | Native | 1920x1080 | 30 | 145.76 us | 0 | 14225.73 | 4.37 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | difference | absolute luma difference with fixed threshold | YUYV | R8 | DerivedLuma | DerivedLuma | 1920x1080 | 30 | 1.34 ms | 0 | 1548.09 | 40.18 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | difference | absolute luma difference with fixed threshold | YUYV | GREY | DerivedLuma | DerivedLuma | 1920x1080 | 30 | 1.33 ms | 0 | 1554.44 | 40.02 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | difference | absolute luma difference with fixed threshold | RG24 | R8 | DerivedLuma | DerivedLuma | 1920x1080 | 30 | 3.98 ms | 1 | 521.00 | 119.40 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | difference | absolute luma difference with fixed threshold | RG24 | GREY | DerivedLuma | DerivedLuma | 1920x1080 | 30 | 4.07 ms | 1 | 510.06 | 121.96 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | difference | absolute luma difference with fixed threshold | RGB3 | R8 | DerivedLuma | DerivedLuma | 1920x1080 | 30 | 4.00 ms | 1 | 517.95 | 120.10 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | difference | absolute luma difference with fixed threshold | RGB3 | GREY | DerivedLuma | DerivedLuma | 1920x1080 | 30 | 3.97 ms | 1 | 521.86 | 119.20 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | difference | absolute luma difference with fixed threshold | BGR3 | R8 | DerivedLuma | DerivedLuma | 1920x1080 | 30 | 3.65 ms | 1 | 567.66 | 109.59 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | difference | absolute luma difference with fixed threshold | BGR3 | GREY | DerivedLuma | DerivedLuma | 1920x1080 | 30 | 3.63 ms | 1 | 570.48 | 109.04 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | difference | absolute luma difference with fixed threshold | BG24 | R8 | DerivedLuma | DerivedLuma | 1920x1080 | 30 | 3.62 ms | 1 | 572.26 | 108.71 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | difference | absolute luma difference with fixed threshold | BG24 | GREY | DerivedLuma | DerivedLuma | 1920x1080 | 30 | 3.64 ms | 1 | 570.25 | 109.09 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | difference | absolute luma difference with fixed threshold | RGBA | R8 | DerivedLuma | DerivedLuma | 1920x1080 | 30 | 4.01 ms | 1 | 517.61 | 120.18 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | difference | absolute luma difference with fixed threshold | RGBA | GREY | DerivedLuma | DerivedLuma | 1920x1080 | 30 | 3.98 ms | 1 | 521.37 | 119.32 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | difference | absolute luma difference with fixed threshold | BGRA | R8 | DerivedLuma | DerivedLuma | 1920x1080 | 30 | 3.54 ms | 1 | 586.41 | 106.08 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | difference | absolute luma difference with fixed threshold | BGRA | GREY | DerivedLuma | DerivedLuma | 1920x1080 | 30 | 3.56 ms | 1 | 581.75 | 106.93 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | difference | absolute luma difference with fixed threshold | R8 | R8 | Native | Native | 1920x1080 | 30 | 152.49 us | 0 | 13598.18 | 4.57 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | difference | absolute luma difference with fixed threshold | R8 | GREY | Native | Native | 1920x1080 | 30 | 151.56 us | 0 | 13681.62 | 4.55 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | difference | absolute luma difference with fixed threshold | GREY | R8 | Native | Native | 1920x1080 | 30 | 151.63 us | 0 | 13675.30 | 4.55 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | difference | absolute luma difference with fixed threshold | GREY | GREY | Native | Native | 1920x1080 | 30 | 152.16 us | 0 | 13627.49 | 4.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | difference | absolute luma difference with fixed threshold | NV12 | R8 | Native | Native | 1920x1080 | 30 | 154.93 us | 0 | 13384.45 | 4.65 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | difference | absolute luma difference with fixed threshold | NV12 | GREY | Native | Native | 1920x1080 | 30 | 147.92 us | 0 | 14018.29 | 4.44 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | difference | absolute luma difference with fixed threshold | YUYV | R8 | DerivedLuma | DerivedLuma | 1920x1080 | 30 | 1.34 ms | 0 | 1550.38 | 40.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | difference | absolute luma difference with fixed threshold | YUYV | GREY | DerivedLuma | DerivedLuma | 1920x1080 | 30 | 1.35 ms | 0 | 1534.94 | 40.53 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | difference | absolute luma difference with fixed threshold | RG24 | R8 | DerivedLuma | DerivedLuma | 1920x1080 | 30 | 4.02 ms | 1 | 515.94 | 120.57 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | difference | absolute luma difference with fixed threshold | RG24 | GREY | DerivedLuma | DerivedLuma | 1920x1080 | 30 | 4.01 ms | 1 | 517.11 | 120.30 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | difference | absolute luma difference with fixed threshold | RGB3 | R8 | DerivedLuma | DerivedLuma | 1920x1080 | 30 | 3.98 ms | 1 | 520.45 | 119.53 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | difference | absolute luma difference with fixed threshold | RGB3 | GREY | DerivedLuma | DerivedLuma | 1920x1080 | 30 | 4.04 ms | 1 | 512.94 | 121.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | difference | absolute luma difference with fixed threshold | BGR3 | R8 | DerivedLuma | DerivedLuma | 1920x1080 | 30 | 3.70 ms | 1 | 559.84 | 111.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | difference | absolute luma difference with fixed threshold | BGR3 | GREY | DerivedLuma | DerivedLuma | 1920x1080 | 30 | 3.73 ms | 1 | 555.73 | 111.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | difference | absolute luma difference with fixed threshold | BG24 | R8 | DerivedLuma | DerivedLuma | 1920x1080 | 30 | 3.68 ms | 1 | 562.96 | 110.50 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | difference | absolute luma difference with fixed threshold | BG24 | GREY | DerivedLuma | DerivedLuma | 1920x1080 | 30 | 3.71 ms | 1 | 559.57 | 111.17 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | difference | absolute luma difference with fixed threshold | RGBA | R8 | DerivedLuma | DerivedLuma | 1920x1080 | 30 | 4.01 ms | 1 | 517.16 | 120.29 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | difference | absolute luma difference with fixed threshold | RGBA | GREY | DerivedLuma | DerivedLuma | 1920x1080 | 30 | 4.03 ms | 1 | 514.46 | 120.92 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | difference | absolute luma difference with fixed threshold | BGRA | R8 | DerivedLuma | DerivedLuma | 1920x1080 | 30 | 3.66 ms | 1 | 566.75 | 109.76 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | difference | absolute luma difference with fixed threshold | BGRA | GREY | DerivedLuma | DerivedLuma | 1920x1080 | 30 | 3.65 ms | 1 | 568.04 | 109.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |

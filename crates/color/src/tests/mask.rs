@@ -217,14 +217,46 @@ fn rgb_ranges_mask_matches_full_frame_bgra_oracle_with_padding() {
     .build()
     .expect("frame");
     let pixels = [
-        Rgb8 { r: 220, g: 20, b: 20 },
-        Rgb8 { r: 20, g: 190, b: 20 },
-        Rgb8 { r: 20, g: 20, b: 220 },
-        Rgb8 { r: 90, g: 90, b: 90 },
-        Rgb8 { r: 250, g: 60, b: 40 },
-        Rgb8 { r: 40, g: 40, b: 40 },
-        Rgb8 { r: 30, g: 30, b: 240 },
-        Rgb8 { r: 180, g: 120, b: 20 },
+        Rgb8 {
+            r: 220,
+            g: 20,
+            b: 20,
+        },
+        Rgb8 {
+            r: 20,
+            g: 190,
+            b: 20,
+        },
+        Rgb8 {
+            r: 20,
+            g: 20,
+            b: 220,
+        },
+        Rgb8 {
+            r: 90,
+            g: 90,
+            b: 90,
+        },
+        Rgb8 {
+            r: 250,
+            g: 60,
+            b: 40,
+        },
+        Rgb8 {
+            r: 40,
+            g: 40,
+            b: 40,
+        },
+        Rgb8 {
+            r: 30,
+            g: 30,
+            b: 240,
+        },
+        Rgb8 {
+            r: 180,
+            g: 120,
+            b: 20,
+        },
     ];
     write_packed_pixels(&mut frame, &pixels);
     let mut dst = mask(4, 2, 3);

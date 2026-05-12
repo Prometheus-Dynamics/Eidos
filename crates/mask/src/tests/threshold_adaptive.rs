@@ -86,22 +86,26 @@ fn sauvola_and_niblack_threshold_use_local_statistics() {
     })
     .expect("niblack");
 
-    assert!(sauvola_mask
-        .as_frame()
-        .planes()
-        .pop()
-        .unwrap()
-        .data()
-        .iter()
-        .any(|value| *value == 255));
-    assert!(niblack_mask
-        .as_frame()
-        .planes()
-        .pop()
-        .unwrap()
-        .data()
-        .iter()
-        .any(|value| *value == 0));
+    assert!(
+        sauvola_mask
+            .as_frame()
+            .planes()
+            .pop()
+            .unwrap()
+            .data()
+            .iter()
+            .any(|value| *value == 255)
+    );
+    assert!(
+        niblack_mask
+            .as_frame()
+            .planes()
+            .pop()
+            .unwrap()
+            .data()
+            .iter()
+            .any(|value| *value == 0)
+    );
 }
 
 #[test]
@@ -539,11 +543,7 @@ fn local_statistics_threshold_value_oracle(
         LocalStatisticsOracleMode::Sauvola => mean * (1.0 + k * (stddev / 128.0 - 1.0)),
         LocalStatisticsOracleMode::Niblack => mean + k * stddev,
     };
-    if value as f32 >= threshold {
-        255
-    } else {
-        0
-    }
+    if value as f32 >= threshold { 255 } else { 0 }
 }
 
 fn test_luma(r: u8, g: u8, b: u8) -> u8 {

@@ -892,14 +892,15 @@ fn morphology_open_removes_isolated_pixel() {
     })
     .expect("open");
 
-    assert!(dst
-        .as_frame()
-        .planes()
-        .pop()
-        .expect("dst plane")
-        .data()
-        .iter()
-        .all(|value| *value == 0));
+    assert!(
+        dst.as_frame()
+            .planes()
+            .pop()
+            .expect("dst plane")
+            .data()
+            .iter()
+            .all(|value| *value == 0)
+    );
 }
 
 #[test]
@@ -1031,8 +1032,8 @@ fn border_clear_uses_four_connected_border_policy() {
 #[test]
 fn hole_fill_matches_full_mask_four_connected_oracle() {
     let source = [
-        0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 255, 255,
-        255, 255, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 255, 255, 255,
+        255, 0, 0, 0, 0, 0, 0,
     ];
     let mut mask = mask_frame(6, 5, 2, &source);
 
@@ -1051,8 +1052,8 @@ fn hole_fill_matches_full_mask_four_connected_oracle() {
 #[test]
 fn border_clear_matches_full_mask_four_connected_oracle() {
     let source = [
-        255, 255, 0, 0, 0, 255, 0, 255, 0, 255, 255, 0, 0, 255, 0, 0, 255, 0, 0, 0, 255, 255,
-        255, 0, 255, 0, 0, 0, 0, 0,
+        255, 255, 0, 0, 0, 255, 0, 255, 0, 255, 255, 0, 0, 255, 0, 0, 255, 0, 0, 0, 255, 255, 255,
+        0, 255, 0, 0, 0, 0, 0,
     ];
     let mut mask = mask_frame(6, 5, 2, &source);
 
@@ -1246,8 +1247,8 @@ fn seeded_flood_fill_can_fill_background_region() {
 #[test]
 fn seeded_flood_fill_matches_full_mask_four_connected_oracle() {
     let source = [
-        255, 255, 0, 0, 255, 0, 0, 255, 0, 255, 255, 0, 255, 0, 0, 0, 255, 0, 255, 255, 0, 255,
-        0, 0, 0, 255, 255, 255, 0, 255,
+        255, 255, 0, 0, 255, 0, 0, 255, 0, 255, 255, 0, 255, 0, 0, 0, 255, 0, 255, 255, 0, 255, 0,
+        0, 0, 255, 255, 255, 0, 255,
     ];
     let mut mask = mask_frame(6, 5, 2, &source);
     let (expected, expected_count) = seeded_flood_fill_oracle(&source, 6, 5, 4, 0, 0);
@@ -1715,8 +1716,8 @@ fn cleanup_removes_small_noise_and_small_holes() {
 #[test]
 fn cleanup_area_thresholds_match_full_mask_component_oracles() {
     let noise_source = [
-        255, 0, 0, 255, 255, 255, 0, 255, 0, 255, 255, 255, 0, 255, 0, 0, 0, 255, 255, 0, 0,
-        255, 255, 0, 0, 0, 0, 0, 0, 255,
+        255, 0, 0, 255, 255, 255, 0, 255, 0, 255, 255, 255, 0, 255, 0, 0, 0, 255, 255, 0, 0, 255,
+        255, 0, 0, 0, 0, 0, 0, 255,
     ];
     let mut noise = mask_frame(6, 5, 2, &noise_source);
 
@@ -1730,8 +1731,8 @@ fn cleanup_area_thresholds_match_full_mask_component_oracles() {
     );
 
     let holes_source = [
-        0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 0, 0, 255, 0, 255, 255, 0, 0, 255, 255, 0,
-        255, 0, 0, 255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 0, 0, 255, 0, 255, 255, 0, 0, 255, 255, 0, 255, 0,
+        0, 255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0,
     ];
     let mut holes = mask_frame(6, 6, 2, &holes_source);
 
@@ -1831,14 +1832,16 @@ fn skeletonize_algorithm_modes_are_named_and_preserve_thin_crosses() {
     );
 
     let source = [
-        0, 0, 255, 0, 0, 0, 0, 255, 0, 0, 255, 255, 255, 255, 255, 0, 0, 255, 0, 0, 0, 0, 255,
-        0, 0,
+        0, 0, 255, 0, 0, 0, 0, 255, 0, 0, 255, 255, 255, 255, 255, 0, 0, 255, 0, 0, 0, 0, 255, 0, 0,
     ];
     let src = mask_frame(5, 5, 1, &source);
     let mut dst = mask_frame(5, 5, 2, &[0; 25]);
     let mut skeletonize = Skeletonize::with_config(SkeletonizeConfig::zhang_suen());
 
-    assert_eq!(skeletonize.algorithm(), SkeletonizeAlgorithm::ZhangSuenThinning);
+    assert_eq!(
+        skeletonize.algorithm(),
+        SkeletonizeAlgorithm::ZhangSuenThinning
+    );
     skeletonize
         .apply(MorphologyArgs {
             src: &src,

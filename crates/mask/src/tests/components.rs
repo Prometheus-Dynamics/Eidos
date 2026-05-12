@@ -1,7 +1,7 @@
 use super::*;
 use eidos_core::MaskFrame;
-use std::collections::VecDeque;
 use eidos_test_fixtures::{FixtureSize, FrameFixture};
+use std::collections::VecDeque;
 
 #[test]
 fn connected_components_empty_mask_ignores_padding() {
@@ -184,8 +184,8 @@ fn connected_components_exposes_four_and_eight_connectivity_policy() {
 #[test]
 fn connected_components_match_independent_label_oracle_for_connectivity_modes() {
     let pixels = [
-        255, 0, 0, 0, 255, 255, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 0, 0, 0, 255, 0,
-        255, 0, 0, 255, 0, 255, 0, 0, 0, 255, 0, 0,
+        255, 0, 0, 0, 255, 255, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 0, 0, 0, 255, 0, 255,
+        0, 0, 255, 0, 255, 0, 0, 0, 255, 0, 0,
     ];
     let mask = mask_frame(7, 5, 3, &pixels);
 
@@ -198,15 +198,25 @@ fn connected_components_match_independent_label_oracle_for_connectivity_modes() 
             .apply(ConnectedComponentsArgs { mask: &mask })
             .expect("components")
             .clone();
-        assert_eq!(found.items, expected_components, "connectivity {connectivity:?}");
-        assert_eq!(components.labels(), expected_labels, "connectivity {connectivity:?}");
+        assert_eq!(
+            found.items, expected_components,
+            "connectivity {connectivity:?}"
+        );
+        assert_eq!(
+            components.labels(),
+            expected_labels,
+            "connectivity {connectivity:?}"
+        );
 
         let mut rle = ConnectedComponents::with_connectivity(connectivity);
         let rle_found = rle
             .apply_run_length(ConnectedComponentsArgs { mask: &mask })
             .expect("run length")
             .clone();
-        assert_eq!(rle_found.items, expected_components, "run length {connectivity:?}");
+        assert_eq!(
+            rle_found.items, expected_components,
+            "run length {connectivity:?}"
+        );
         assert_eq!(rle.labels(), expected_labels, "run length {connectivity:?}");
     }
 }

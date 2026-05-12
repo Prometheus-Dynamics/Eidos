@@ -165,8 +165,7 @@ pub fn rgb8_to_lab(rgb: Rgb8) -> LabF32 {
     }
 }
 
-pub(super) fn rgb_to_encoded_lab_fixed_tables(
-) -> (
+pub(super) fn rgb_to_encoded_lab_fixed_tables() -> (
     &'static Box<[i32; UNIT_LOOKUP_LEN]>,
     &'static RgbToXyzUnitIndexTables,
     &'static EncodedLabChannelTables,
@@ -475,14 +474,8 @@ fn encoded_lab_channel_tables() -> &'static EncodedLabChannelTables {
         let mut b = Box::new([0; LAB_DIFF_LOOKUP_LEN]);
         for index in 0..LAB_DIFF_LOOKUP_LEN {
             let diff = index as i32 - LAB_DIFF_LOOKUP_OFFSET;
-            a[index] = round_fixed_to_u8(
-                i64::from(500 * diff + 128 * LAB_F_FIXED_SCALE),
-                1,
-            );
-            b[index] = round_fixed_to_u8(
-                i64::from(200 * diff + 128 * LAB_F_FIXED_SCALE),
-                1,
-            );
+            a[index] = round_fixed_to_u8(i64::from(500 * diff + 128 * LAB_F_FIXED_SCALE), 1);
+            b[index] = round_fixed_to_u8(i64::from(200 * diff + 128 * LAB_F_FIXED_SCALE), 1);
         }
         EncodedLabChannelTables { l, a, b }
     })

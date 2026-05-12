@@ -118,10 +118,12 @@ fn convexity_defects_report_concave_depth() {
 
     let defects = convexity_defects(&contour);
 
-    assert!(defects
-        .items
-        .iter()
-        .any(|defect| { defect.farthest == PointI { x: 2, y: 1 } && defect.depth > 1.0 }));
+    assert!(
+        defects
+            .items
+            .iter()
+            .any(|defect| { defect.farthest == PointI { x: 2, y: 1 } && defect.depth > 1.0 })
+    );
 }
 
 #[test]

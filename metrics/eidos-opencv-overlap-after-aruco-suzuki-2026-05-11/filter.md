@@ -1,0 +1,126 @@
+# Eidos filter Metrics
+
+Rows are grouped by fixture, operation, format path, resolution, and output. `ns/px` and `MP/s` use the source frame pixel count so downscale-like operations remain comparable by input size.
+
+| Fixture | Operation | Method | Input | Output | Declared Path | Metrics Path | Size | Iterations | Time/iter | ns/px | MP/s | Total op time | Scratch | Scratch B/px | Temp Alloc | Output Alloc | Output Allocs | Conversions | Metrics Materializes | Declared Materializes |
+| --- | --- | --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| random | blur_gaussian | separable binomial Gaussian blur, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 10 | 1.69 ms | 0 | 1227.10 | 16.90 ms | 1.88 KiB | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | blur_gaussian | separable binomial Gaussian blur, clamp border | GREY | R8 | Native | n/a | 1920x1080 | 10 | 1.78 ms | 0 | 1167.67 | 17.76 ms | 1.88 KiB | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | blur_gaussian | separable binomial Gaussian blur, clamp border | NV12 | R8 | Native | n/a | 1920x1080 | 10 | 1.79 ms | 0 | 1158.64 | 17.90 ms | 1.88 KiB | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | blur_gaussian | separable binomial Gaussian blur, clamp border | YUYV | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 435.02 us | 0 | 4766.64 | 4.35 ms | 1.88 KiB | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | blur_gaussian | separable binomial Gaussian blur, clamp border | RG24 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 3.06 ms | 1 | 677.57 | 30.60 ms | 1.88 KiB | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | blur_gaussian | separable binomial Gaussian blur, clamp border | RGB3 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 2.88 ms | 1 | 719.08 | 28.84 ms | 1.88 KiB | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | blur_gaussian | separable binomial Gaussian blur, clamp border | BGR3 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 2.93 ms | 1 | 708.79 | 29.26 ms | 1.88 KiB | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | blur_gaussian | separable binomial Gaussian blur, clamp border | BG24 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 2.89 ms | 1 | 717.43 | 28.90 ms | 1.88 KiB | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | blur_gaussian | separable binomial Gaussian blur, clamp border | RGBA | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 2.98 ms | 1 | 695.24 | 29.83 ms | 1.88 KiB | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | blur_gaussian | separable binomial Gaussian blur, clamp border | BGRA | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 3.02 ms | 1 | 685.98 | 30.23 ms | 1.88 KiB | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | blur_median | 3x3 windowed median blur, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 10 | 593.81 us | 0 | 3492.01 | 5.94 ms | 9 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | blur_median | 3x3 windowed median blur, clamp border | GREY | R8 | Native | n/a | 1920x1080 | 10 | 589.35 us | 0 | 3518.48 | 5.89 ms | 9 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | blur_median | 3x3 windowed median blur, clamp border | NV12 | R8 | Native | n/a | 1920x1080 | 10 | 595.72 us | 0 | 3480.81 | 5.96 ms | 9 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | blur_median | 3x3 windowed median blur, clamp border | YUYV | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 701.74 us | 0 | 2954.96 | 7.02 ms | 11.25 KiB | 0.01 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | blur_median | 3x3 windowed median blur, clamp border | RG24 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 2.02 ms | 0 | 1028.96 | 20.15 ms | 11.25 KiB | 0.01 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | blur_median | 3x3 windowed median blur, clamp border | RGB3 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 1.99 ms | 0 | 1040.37 | 19.93 ms | 11.25 KiB | 0.01 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | blur_median | 3x3 windowed median blur, clamp border | BGR3 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 1.98 ms | 0 | 1047.99 | 19.79 ms | 11.25 KiB | 0.01 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | blur_median | 3x3 windowed median blur, clamp border | BG24 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 1.99 ms | 0 | 1043.40 | 19.87 ms | 11.25 KiB | 0.01 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | blur_median | 3x3 windowed median blur, clamp border | RGBA | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 1.99 ms | 0 | 1040.56 | 19.93 ms | 11.25 KiB | 0.01 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | blur_median | 3x3 windowed median blur, clamp border | BGRA | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 1.98 ms | 0 | 1044.92 | 19.84 ms | 11.25 KiB | 0.01 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | filter_bilateral | radius-1 disc bilateral filter, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 10 | 6.86 ms | 3 | 302.16 | 68.63 ms | 4.00 KiB | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | filter_bilateral | radius-1 disc bilateral filter, clamp border | GREY | R8 | Native | n/a | 1920x1080 | 10 | 6.87 ms | 3 | 302.03 | 68.65 ms | 4.00 KiB | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | filter_bilateral | radius-1 disc bilateral filter, clamp border | NV12 | R8 | Native | n/a | 1920x1080 | 10 | 6.82 ms | 3 | 304.23 | 68.16 ms | 4.00 KiB | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | filter_bilateral | radius-1 disc bilateral filter, clamp border | YUYV | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 6.41 ms | 3 | 323.49 | 64.10 ms | 9.66 KiB | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | filter_bilateral | radius-1 disc bilateral filter, clamp border | RG24 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 7.67 ms | 3 | 270.43 | 76.68 ms | 9.66 KiB | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | filter_bilateral | radius-1 disc bilateral filter, clamp border | RGB3 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 7.70 ms | 3 | 269.33 | 76.99 ms | 9.66 KiB | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | filter_bilateral | radius-1 disc bilateral filter, clamp border | BGR3 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 7.69 ms | 3 | 269.60 | 76.91 ms | 9.66 KiB | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | filter_bilateral | radius-1 disc bilateral filter, clamp border | BG24 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 7.65 ms | 3 | 270.93 | 76.54 ms | 9.66 KiB | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | filter_bilateral | radius-1 disc bilateral filter, clamp border | RGBA | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 7.64 ms | 3 | 271.37 | 76.41 ms | 9.66 KiB | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | filter_bilateral | radius-1 disc bilateral filter, clamp border | BGRA | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 7.65 ms | 3 | 271.04 | 76.51 ms | 9.66 KiB | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | difference_of_gaussians | separable binomial difference of Gaussians | R8 | R8 | Native | n/a | 1920x1080 | 10 | 3.18 ms | 1 | 653.09 | 31.75 ms | 30.07 KiB | 0.01 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | difference_of_gaussians | separable binomial difference of Gaussians | GREY | R8 | Native | n/a | 1920x1080 | 10 | 3.16 ms | 1 | 657.12 | 31.56 ms | 30.07 KiB | 0.01 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | difference_of_gaussians | separable binomial difference of Gaussians | NV12 | R8 | Native | n/a | 1920x1080 | 10 | 3.15 ms | 1 | 657.99 | 31.51 ms | 30.07 KiB | 0.01 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | difference_of_gaussians | separable binomial difference of Gaussians | YUYV | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 3.32 ms | 1 | 624.10 | 33.23 ms | 39.48 KiB | 0.02 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | difference_of_gaussians | separable binomial difference of Gaussians | RG24 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 4.57 ms | 2 | 453.97 | 45.68 ms | 39.48 KiB | 0.02 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | difference_of_gaussians | separable binomial difference of Gaussians | RGB3 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 4.60 ms | 2 | 450.45 | 46.03 ms | 39.48 KiB | 0.02 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | difference_of_gaussians | separable binomial difference of Gaussians | BGR3 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 4.58 ms | 2 | 452.64 | 45.81 ms | 39.48 KiB | 0.02 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | difference_of_gaussians | separable binomial difference of Gaussians | BG24 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 4.58 ms | 2 | 452.59 | 45.82 ms | 39.48 KiB | 0.02 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | difference_of_gaussians | separable binomial difference of Gaussians | RGBA | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 4.58 ms | 2 | 453.14 | 45.76 ms | 39.48 KiB | 0.02 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | difference_of_gaussians | separable binomial difference of Gaussians | BGRA | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 4.58 ms | 2 | 452.95 | 45.78 ms | 39.48 KiB | 0.02 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | unsharp_mask | separable Gaussian unsharp mask | R8 | R8 | Native | n/a | 1920x1080 | 10 | 1.95 ms | 0 | 1064.72 | 19.48 ms | 75.25 KiB | 0.04 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | unsharp_mask | separable Gaussian unsharp mask | GREY | R8 | Native | n/a | 1920x1080 | 10 | 1.92 ms | 0 | 1079.51 | 19.21 ms | 75.25 KiB | 0.04 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | unsharp_mask | separable Gaussian unsharp mask | NV12 | R8 | Native | n/a | 1920x1080 | 10 | 1.91 ms | 0 | 1082.98 | 19.15 ms | 75.25 KiB | 0.04 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | unsharp_mask | separable Gaussian unsharp mask | YUYV | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 1.92 ms | 0 | 1079.25 | 19.21 ms | 75.25 KiB | 0.04 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | unsharp_mask | separable Gaussian unsharp mask | RG24 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 1.97 ms | 0 | 1053.76 | 19.68 ms | 75.25 KiB | 0.04 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | unsharp_mask | separable Gaussian unsharp mask | RGB3 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 1.96 ms | 0 | 1055.42 | 19.65 ms | 75.25 KiB | 0.04 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | unsharp_mask | separable Gaussian unsharp mask | BGR3 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 2.06 ms | 0 | 1005.69 | 20.62 ms | 75.25 KiB | 0.04 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | unsharp_mask | separable Gaussian unsharp mask | BG24 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 1.96 ms | 0 | 1056.99 | 19.62 ms | 75.25 KiB | 0.04 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | unsharp_mask | separable Gaussian unsharp mask | RGBA | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 1.95 ms | 0 | 1063.90 | 19.49 ms | 75.25 KiB | 0.04 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | unsharp_mask | separable Gaussian unsharp mask | BGRA | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 1.99 ms | 0 | 1040.51 | 19.93 ms | 75.25 KiB | 0.04 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | high_boost_sharpen | separable Gaussian high-boost sharpening | R8 | R8 | Native | n/a | 1920x1080 | 10 | 1.95 ms | 0 | 1064.36 | 19.48 ms | 75.25 KiB | 0.04 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | high_boost_sharpen | separable Gaussian high-boost sharpening | GREY | R8 | Native | n/a | 1920x1080 | 10 | 2.07 ms | 0 | 1001.76 | 20.70 ms | 75.25 KiB | 0.04 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | high_boost_sharpen | separable Gaussian high-boost sharpening | NV12 | R8 | Native | n/a | 1920x1080 | 10 | 1.93 ms | 0 | 1072.54 | 19.33 ms | 75.25 KiB | 0.04 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | high_boost_sharpen | separable Gaussian high-boost sharpening | YUYV | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 1.94 ms | 0 | 1069.66 | 19.39 ms | 75.25 KiB | 0.04 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | high_boost_sharpen | separable Gaussian high-boost sharpening | RG24 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 2.10 ms | 1 | 985.68 | 21.04 ms | 75.25 KiB | 0.04 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | high_boost_sharpen | separable Gaussian high-boost sharpening | RGB3 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 2.00 ms | 0 | 1037.55 | 19.99 ms | 75.25 KiB | 0.04 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | high_boost_sharpen | separable Gaussian high-boost sharpening | BGR3 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 1.96 ms | 0 | 1060.47 | 19.55 ms | 75.25 KiB | 0.04 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | high_boost_sharpen | separable Gaussian high-boost sharpening | BG24 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 1.92 ms | 0 | 1078.14 | 19.23 ms | 75.25 KiB | 0.04 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | high_boost_sharpen | separable Gaussian high-boost sharpening | RGBA | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 1.94 ms | 0 | 1071.62 | 19.35 ms | 75.25 KiB | 0.04 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | high_boost_sharpen | separable Gaussian high-boost sharpening | BGRA | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 1.93 ms | 0 | 1075.07 | 19.29 ms | 75.25 KiB | 0.04 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | blur_gaussian | separable binomial Gaussian blur, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 10 | 1.68 ms | 0 | 1230.82 | 16.85 ms | 1.88 KiB | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | blur_gaussian | separable binomial Gaussian blur, clamp border | GREY | R8 | Native | n/a | 1920x1080 | 10 | 1.69 ms | 0 | 1227.54 | 16.89 ms | 1.88 KiB | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | blur_gaussian | separable binomial Gaussian blur, clamp border | NV12 | R8 | Native | n/a | 1920x1080 | 10 | 1.69 ms | 0 | 1228.09 | 16.88 ms | 1.88 KiB | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | blur_gaussian | separable binomial Gaussian blur, clamp border | YUYV | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 379.61 us | 0 | 5462.42 | 3.80 ms | 1.88 KiB | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | blur_gaussian | separable binomial Gaussian blur, clamp border | RG24 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 2.88 ms | 1 | 719.06 | 28.84 ms | 1.88 KiB | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | blur_gaussian | separable binomial Gaussian blur, clamp border | RGB3 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 2.88 ms | 1 | 719.77 | 28.81 ms | 1.88 KiB | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | blur_gaussian | separable binomial Gaussian blur, clamp border | BGR3 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 2.92 ms | 1 | 709.33 | 29.23 ms | 1.88 KiB | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | blur_gaussian | separable binomial Gaussian blur, clamp border | BG24 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 2.94 ms | 1 | 705.81 | 29.38 ms | 1.88 KiB | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | blur_gaussian | separable binomial Gaussian blur, clamp border | RGBA | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 2.94 ms | 1 | 704.18 | 29.45 ms | 1.88 KiB | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | blur_gaussian | separable binomial Gaussian blur, clamp border | BGRA | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 2.94 ms | 1 | 705.41 | 29.40 ms | 1.88 KiB | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | blur_median | 3x3 windowed median blur, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 10 | 562.68 us | 0 | 3685.20 | 5.63 ms | 9 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | blur_median | 3x3 windowed median blur, clamp border | GREY | R8 | Native | n/a | 1920x1080 | 10 | 568.22 us | 0 | 3649.30 | 5.68 ms | 9 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | blur_median | 3x3 windowed median blur, clamp border | NV12 | R8 | Native | n/a | 1920x1080 | 10 | 555.32 us | 0 | 3734.04 | 5.55 ms | 9 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | blur_median | 3x3 windowed median blur, clamp border | YUYV | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 637.71 us | 0 | 3251.63 | 6.38 ms | 11.25 KiB | 0.01 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | blur_median | 3x3 windowed median blur, clamp border | RG24 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 1.95 ms | 0 | 1062.65 | 19.51 ms | 11.25 KiB | 0.01 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | blur_median | 3x3 windowed median blur, clamp border | RGB3 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 1.96 ms | 0 | 1055.31 | 19.65 ms | 11.25 KiB | 0.01 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | blur_median | 3x3 windowed median blur, clamp border | BGR3 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 1.97 ms | 0 | 1053.17 | 19.69 ms | 11.25 KiB | 0.01 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | blur_median | 3x3 windowed median blur, clamp border | BG24 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 1.96 ms | 0 | 1056.84 | 19.62 ms | 11.25 KiB | 0.01 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | blur_median | 3x3 windowed median blur, clamp border | RGBA | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 1.94 ms | 0 | 1067.42 | 19.43 ms | 11.25 KiB | 0.01 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | blur_median | 3x3 windowed median blur, clamp border | BGRA | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 1.95 ms | 0 | 1063.84 | 19.49 ms | 11.25 KiB | 0.01 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | filter_bilateral | radius-1 disc bilateral filter, clamp border | R8 | R8 | Native | n/a | 1920x1080 | 10 | 6.79 ms | 3 | 305.40 | 67.90 ms | 4.00 KiB | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | filter_bilateral | radius-1 disc bilateral filter, clamp border | GREY | R8 | Native | n/a | 1920x1080 | 10 | 6.93 ms | 3 | 299.40 | 69.26 ms | 4.00 KiB | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | filter_bilateral | radius-1 disc bilateral filter, clamp border | NV12 | R8 | Native | n/a | 1920x1080 | 10 | 6.85 ms | 3 | 302.78 | 68.49 ms | 4.00 KiB | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | filter_bilateral | radius-1 disc bilateral filter, clamp border | YUYV | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 6.38 ms | 3 | 325.14 | 63.78 ms | 9.66 KiB | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | filter_bilateral | radius-1 disc bilateral filter, clamp border | RG24 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 7.70 ms | 3 | 269.15 | 77.04 ms | 9.66 KiB | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | filter_bilateral | radius-1 disc bilateral filter, clamp border | RGB3 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 7.73 ms | 3 | 268.41 | 77.26 ms | 9.66 KiB | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | filter_bilateral | radius-1 disc bilateral filter, clamp border | BGR3 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 7.67 ms | 3 | 270.32 | 76.71 ms | 9.66 KiB | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | filter_bilateral | radius-1 disc bilateral filter, clamp border | BG24 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 7.68 ms | 3 | 269.84 | 76.85 ms | 9.66 KiB | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | filter_bilateral | radius-1 disc bilateral filter, clamp border | RGBA | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 7.67 ms | 3 | 270.50 | 76.66 ms | 9.66 KiB | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | filter_bilateral | radius-1 disc bilateral filter, clamp border | BGRA | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 7.67 ms | 3 | 270.22 | 76.74 ms | 9.66 KiB | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | difference_of_gaussians | separable binomial difference of Gaussians | R8 | R8 | Native | n/a | 1920x1080 | 10 | 3.21 ms | 1 | 645.27 | 32.14 ms | 30.07 KiB | 0.01 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | difference_of_gaussians | separable binomial difference of Gaussians | GREY | R8 | Native | n/a | 1920x1080 | 10 | 3.17 ms | 1 | 654.32 | 31.69 ms | 30.07 KiB | 0.01 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | difference_of_gaussians | separable binomial difference of Gaussians | NV12 | R8 | Native | n/a | 1920x1080 | 10 | 3.17 ms | 1 | 653.88 | 31.71 ms | 30.07 KiB | 0.01 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | difference_of_gaussians | separable binomial difference of Gaussians | YUYV | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 3.27 ms | 1 | 633.51 | 32.73 ms | 39.48 KiB | 0.02 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | difference_of_gaussians | separable binomial difference of Gaussians | RG24 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 4.55 ms | 2 | 456.12 | 45.46 ms | 39.48 KiB | 0.02 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | difference_of_gaussians | separable binomial difference of Gaussians | RGB3 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 4.61 ms | 2 | 449.59 | 46.12 ms | 39.48 KiB | 0.02 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | difference_of_gaussians | separable binomial difference of Gaussians | BGR3 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 4.73 ms | 2 | 438.55 | 47.28 ms | 39.48 KiB | 0.02 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | difference_of_gaussians | separable binomial difference of Gaussians | BG24 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 4.70 ms | 2 | 441.28 | 46.99 ms | 39.48 KiB | 0.02 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | difference_of_gaussians | separable binomial difference of Gaussians | RGBA | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 4.63 ms | 2 | 447.77 | 46.31 ms | 39.48 KiB | 0.02 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | difference_of_gaussians | separable binomial difference of Gaussians | BGRA | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 4.62 ms | 2 | 448.97 | 46.19 ms | 39.48 KiB | 0.02 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | unsharp_mask | separable Gaussian unsharp mask | R8 | R8 | Native | n/a | 1920x1080 | 10 | 1.95 ms | 0 | 1065.03 | 19.47 ms | 75.25 KiB | 0.04 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | unsharp_mask | separable Gaussian unsharp mask | GREY | R8 | Native | n/a | 1920x1080 | 10 | 1.96 ms | 0 | 1060.41 | 19.55 ms | 75.25 KiB | 0.04 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | unsharp_mask | separable Gaussian unsharp mask | NV12 | R8 | Native | n/a | 1920x1080 | 10 | 2.00 ms | 0 | 1035.38 | 20.03 ms | 75.25 KiB | 0.04 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | unsharp_mask | separable Gaussian unsharp mask | YUYV | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 1.94 ms | 0 | 1071.51 | 19.35 ms | 75.25 KiB | 0.04 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | unsharp_mask | separable Gaussian unsharp mask | RG24 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 1.98 ms | 0 | 1048.43 | 19.78 ms | 75.25 KiB | 0.04 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | unsharp_mask | separable Gaussian unsharp mask | RGB3 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 2.04 ms | 0 | 1015.72 | 20.42 ms | 75.25 KiB | 0.04 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | unsharp_mask | separable Gaussian unsharp mask | BGR3 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 1.96 ms | 0 | 1057.52 | 19.61 ms | 75.25 KiB | 0.04 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | unsharp_mask | separable Gaussian unsharp mask | BG24 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 1.98 ms | 0 | 1045.01 | 19.84 ms | 75.25 KiB | 0.04 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | unsharp_mask | separable Gaussian unsharp mask | RGBA | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 1.97 ms | 0 | 1054.27 | 19.67 ms | 75.25 KiB | 0.04 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | unsharp_mask | separable Gaussian unsharp mask | BGRA | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 1.97 ms | 0 | 1051.36 | 19.72 ms | 75.25 KiB | 0.04 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | high_boost_sharpen | separable Gaussian high-boost sharpening | R8 | R8 | Native | n/a | 1920x1080 | 10 | 1.95 ms | 0 | 1062.76 | 19.51 ms | 75.25 KiB | 0.04 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | high_boost_sharpen | separable Gaussian high-boost sharpening | GREY | R8 | Native | n/a | 1920x1080 | 10 | 1.92 ms | 0 | 1079.07 | 19.22 ms | 75.25 KiB | 0.04 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | high_boost_sharpen | separable Gaussian high-boost sharpening | NV12 | R8 | Native | n/a | 1920x1080 | 10 | 1.93 ms | 0 | 1073.27 | 19.32 ms | 75.25 KiB | 0.04 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | high_boost_sharpen | separable Gaussian high-boost sharpening | YUYV | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 1.97 ms | 0 | 1050.24 | 19.74 ms | 75.25 KiB | 0.04 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | high_boost_sharpen | separable Gaussian high-boost sharpening | RG24 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 2.01 ms | 0 | 1034.05 | 20.05 ms | 75.25 KiB | 0.04 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | high_boost_sharpen | separable Gaussian high-boost sharpening | RGB3 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 1.94 ms | 0 | 1068.83 | 19.40 ms | 75.25 KiB | 0.04 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | high_boost_sharpen | separable Gaussian high-boost sharpening | BGR3 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 1.94 ms | 0 | 1068.17 | 19.41 ms | 75.25 KiB | 0.04 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | high_boost_sharpen | separable Gaussian high-boost sharpening | BG24 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 1.93 ms | 0 | 1072.20 | 19.34 ms | 75.25 KiB | 0.04 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | high_boost_sharpen | separable Gaussian high-boost sharpening | RGBA | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 1.95 ms | 0 | 1061.79 | 19.53 ms | 75.25 KiB | 0.04 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | high_boost_sharpen | separable Gaussian high-boost sharpening | BGRA | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 1.95 ms | 0 | 1063.26 | 19.50 ms | 75.25 KiB | 0.04 | 0 B | 0 B | 0 | 0 | 0 | no |

@@ -1,7 +1,7 @@
 use crate::{EidosResult, SceneChangeConfig, SceneChangeMode, SceneChangeReport, SceneChangeScore};
 use eidos_core::{EidosError, FrameLease};
 use eidos_frame::{
-    luma_source, validate_same_dimensions, LumaRow, LumaRows, LumaSourceKind, PackedChannels,
+    LumaRow, LumaRows, LumaSourceKind, PackedChannels, luma_source, validate_same_dimensions,
 };
 
 pub fn score_scene_change(
@@ -406,16 +406,16 @@ fn sum_scene_slices(
 fn sum_scene_packed_same_layout(prev: &[u8], current: &[u8], channels: PackedChannels) -> u64 {
     match channels {
         PackedChannels::Rgb => {
-            return sum_scene_packed_same_layout_offsets::<3, 0, 1, 2>(prev, current)
+            return sum_scene_packed_same_layout_offsets::<3, 0, 1, 2>(prev, current);
         }
         PackedChannels::Bgr => {
-            return sum_scene_packed_same_layout_offsets::<3, 2, 1, 0>(prev, current)
+            return sum_scene_packed_same_layout_offsets::<3, 2, 1, 0>(prev, current);
         }
         PackedChannels::Rgba => {
-            return sum_scene_packed_same_layout_offsets::<4, 0, 1, 2>(prev, current)
+            return sum_scene_packed_same_layout_offsets::<4, 0, 1, 2>(prev, current);
         }
         PackedChannels::Bgra => {
-            return sum_scene_packed_same_layout_offsets::<4, 2, 1, 0>(prev, current)
+            return sum_scene_packed_same_layout_offsets::<4, 2, 1, 0>(prev, current);
         }
     }
 }

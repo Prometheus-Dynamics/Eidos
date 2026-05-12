@@ -340,32 +340,128 @@ fn frame_difference_reads_packed_bgr_luma_without_gray_copy() {
 #[test]
 fn frame_difference_modes_match_packed_luma_oracle_for_layout_pairs() {
     let prev_pixels = [
-        Rgb8 { r: 10, g: 20, b: 30 },
-        Rgb8 { r: 90, g: 10, b: 40 },
-        Rgb8 { r: 30, g: 160, b: 80 },
-        Rgb8 { r: 220, g: 70, b: 15 },
-        Rgb8 { r: 80, g: 90, b: 100 },
-        Rgb8 { r: 5, g: 180, b: 220 },
-        Rgb8 { r: 140, g: 30, b: 210 },
-        Rgb8 { r: 240, g: 240, b: 10 },
-        Rgb8 { r: 12, g: 34, b: 56 },
-        Rgb8 { r: 200, g: 120, b: 30 },
-        Rgb8 { r: 60, g: 220, b: 90 },
-        Rgb8 { r: 180, g: 25, b: 75 },
+        Rgb8 {
+            r: 10,
+            g: 20,
+            b: 30,
+        },
+        Rgb8 {
+            r: 90,
+            g: 10,
+            b: 40,
+        },
+        Rgb8 {
+            r: 30,
+            g: 160,
+            b: 80,
+        },
+        Rgb8 {
+            r: 220,
+            g: 70,
+            b: 15,
+        },
+        Rgb8 {
+            r: 80,
+            g: 90,
+            b: 100,
+        },
+        Rgb8 {
+            r: 5,
+            g: 180,
+            b: 220,
+        },
+        Rgb8 {
+            r: 140,
+            g: 30,
+            b: 210,
+        },
+        Rgb8 {
+            r: 240,
+            g: 240,
+            b: 10,
+        },
+        Rgb8 {
+            r: 12,
+            g: 34,
+            b: 56,
+        },
+        Rgb8 {
+            r: 200,
+            g: 120,
+            b: 30,
+        },
+        Rgb8 {
+            r: 60,
+            g: 220,
+            b: 90,
+        },
+        Rgb8 {
+            r: 180,
+            g: 25,
+            b: 75,
+        },
     ];
     let current_pixels = [
-        Rgb8 { r: 60, g: 20, b: 30 },
-        Rgb8 { r: 70, g: 10, b: 40 },
-        Rgb8 { r: 30, g: 120, b: 80 },
-        Rgb8 { r: 230, g: 180, b: 15 },
-        Rgb8 { r: 20, g: 90, b: 100 },
-        Rgb8 { r: 5, g: 220, b: 220 },
-        Rgb8 { r: 180, g: 30, b: 210 },
-        Rgb8 { r: 200, g: 240, b: 10 },
-        Rgb8 { r: 12, g: 80, b: 56 },
-        Rgb8 { r: 200, g: 60, b: 30 },
-        Rgb8 { r: 90, g: 220, b: 90 },
-        Rgb8 { r: 130, g: 25, b: 75 },
+        Rgb8 {
+            r: 60,
+            g: 20,
+            b: 30,
+        },
+        Rgb8 {
+            r: 70,
+            g: 10,
+            b: 40,
+        },
+        Rgb8 {
+            r: 30,
+            g: 120,
+            b: 80,
+        },
+        Rgb8 {
+            r: 230,
+            g: 180,
+            b: 15,
+        },
+        Rgb8 {
+            r: 20,
+            g: 90,
+            b: 100,
+        },
+        Rgb8 {
+            r: 5,
+            g: 220,
+            b: 220,
+        },
+        Rgb8 {
+            r: 180,
+            g: 30,
+            b: 210,
+        },
+        Rgb8 {
+            r: 200,
+            g: 240,
+            b: 10,
+        },
+        Rgb8 {
+            r: 12,
+            g: 80,
+            b: 56,
+        },
+        Rgb8 {
+            r: 200,
+            g: 60,
+            b: 30,
+        },
+        Rgb8 {
+            r: 90,
+            g: 220,
+            b: 90,
+        },
+        Rgb8 {
+            r: 130,
+            g: 25,
+            b: 75,
+        },
     ];
     let cases = [
         (FixtureFormat::Rgb3, FixtureFormat::Rgb3),
@@ -470,7 +566,12 @@ fn packed_frame(
     frame
 }
 
-fn write_packed_pixels(frame: &mut FrameLease, format: FixtureFormat, width: usize, pixels: &[Rgb8]) {
+fn write_packed_pixels(
+    frame: &mut FrameLease,
+    format: FixtureFormat,
+    width: usize,
+    pixels: &[Rgb8],
+) {
     let bpp = packed_bpp(format);
     let mut planes = frame.planes_mut();
     let mut plane = planes.pop().expect("plane");

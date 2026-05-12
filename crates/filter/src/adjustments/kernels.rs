@@ -1,6 +1,6 @@
 use crate::EidosResult;
 use eidos_core::EidosError;
-use eidos_frame::{luma_source, packed_luma, LumaPolicy, LumaRows, LumaSourceKind};
+use eidos_frame::{LumaPolicy, LumaRows, LumaSourceKind, luma_source, packed_luma};
 use eidos_sampling::sample_luma;
 
 pub(super) fn min_max_luma(frame: &crate::LumaFrame) -> EidosResult<(u8, u8)> {

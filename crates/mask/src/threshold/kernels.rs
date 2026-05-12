@@ -340,12 +340,7 @@ fn local_stats_threshold_radius3_packed_rows(
                 luma_row_ring,
                 luma_row_tags,
             )?;
-            add_strided_local_stats_radius3_row::<1>(
-                row,
-                width,
-                column_sums,
-                column_squared_sums,
-            );
+            add_strided_local_stats_radius3_row::<1>(row, width, column_sums, column_squared_sums);
         }
     }
     let mut result = Ok(());
@@ -394,12 +389,7 @@ fn local_stats_threshold_radius3_packed_rows(
                 });
                 return;
             };
-            add_strided_local_stats_radius3_row::<1>(
-                row,
-                width,
-                column_sums,
-                column_squared_sums,
-            );
+            add_strided_local_stats_radius3_row::<1>(row, width, column_sums, column_squared_sums);
         }
         if width == 0 {
             return;
@@ -1006,11 +996,7 @@ fn local_stats_threshold_value_const<const SAUVOLA: bool>(
     } else {
         mean + k * stddev
     };
-    if value as f32 >= threshold {
-        255
-    } else {
-        0
-    }
+    if value as f32 >= threshold { 255 } else { 0 }
 }
 
 pub(super) fn adaptive_mean_threshold_rows(
@@ -2241,11 +2227,7 @@ fn rounded_mean_threshold_value(value: u8, window_sum: u32, count: u32, offset: 
     }
     let rounded_numerator = u64::from(window_sum) + u64::from(count / 2);
     let upper = (adjusted as u64 + 1).saturating_mul(u64::from(count));
-    if rounded_numerator < upper {
-        255
-    } else {
-        0
-    }
+    if rounded_numerator < upper { 255 } else { 0 }
 }
 
 fn rounded_threshold_upper_table(count: u32, offset: i16) -> [u32; 256] {
@@ -2293,12 +2275,9 @@ fn ensure_luma_ring_row(
                 *dst = pixel[0];
             }
         }
-        LumaSourceKind::PackedColor(channels) => fill_packed_luma_row_for_channels(
-            row.data(),
-            width,
-            channels,
-            out,
-        ),
+        LumaSourceKind::PackedColor(channels) => {
+            fill_packed_luma_row_for_channels(row.data(), width, channels, out)
+        }
         LumaSourceKind::Native | LumaSourceKind::Nv12 => {
             return Err(EidosError::InvalidFrameDescriptor {
                 reason: "adaptive Gaussian luma row ring requires a derived-luma source row",
@@ -2702,11 +2681,7 @@ fn gaussian_integer_kernel(radius: usize) -> Vec<u32> {
 }
 
 fn threshold_value(value: u8, level: u8) -> u8 {
-    if value >= level {
-        255
-    } else {
-        0
-    }
+    if value >= level { 255 } else { 0 }
 }
 
 pub(super) fn otsu_level(histogram: &[u32; 256]) -> u8 {
