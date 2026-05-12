@@ -2493,12 +2493,17 @@ pub(super) fn zhang_suen_thinning(
     src: &MaskFrame,
     dst: &mut MaskFrame,
     current: &mut Vec<u8>,
-    marks: &mut Vec<usize>,
+    marks: &mut Vec<u32>,
 ) -> EidosResult<()> {
     let rows = src.as_frame().visible_rows(0)?;
     let width = rows.row_bytes();
     let height = rows.len();
     let pixels = width.saturating_mul(height);
+    if pixels > u32::MAX as usize {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "Zhang-Suen mark indices exceed u32 pixel index capacity",
+        });
+    }
     if let Some(dst_state) = dst.as_frame_mut().try_as_contiguous_visible_plane_mut(0)? {
         current.clear();
         current.shrink_to_fit();
@@ -2538,7 +2543,7 @@ fn zhang_suen_thinning_contiguous(
     width: usize,
     height: usize,
     current: &mut [u8],
-    marks: &mut Vec<usize>,
+    marks: &mut Vec<u32>,
 ) -> EidosResult<()> {
     if current.len() < width.saturating_mul(height) {
         return Err(EidosError::InvalidFrameDescriptor {
@@ -2570,7 +2575,7 @@ fn zhang_suen_thinning_contiguous(
 
 fn zhang_suen_thin_current(
     current: &mut [u8],
-    marks: &mut Vec<usize>,
+    marks: &mut Vec<u32>,
     width: usize,
     height: usize,
     active: ScanBounds,
@@ -2655,7 +2660,7 @@ impl ScanBounds {
 
 fn zhang_suen_subiteration(
     current: &mut [u8],
-    marks: &mut Vec<usize>,
+    marks: &mut Vec<u32>,
     width: usize,
     bounds: ScanBounds,
     second: bool,
@@ -2700,14 +2705,14 @@ fn zhang_suen_subiteration(
                 p2 * p4 * p6 == 0 && p4 * p6 * p8 == 0
             };
             if should_delete {
-                marks.push(index);
+                marks.push(index as u32);
                 changed_bounds.include(x, y);
             }
         }
     }
     let changed = !marks.is_empty();
     for index in marks.drain(..) {
-        current[index] = 0;
+        current[index as usize] = 0;
     }
     changed.then_some(changed_bounds)
 }

@@ -32,7 +32,7 @@ impl Skeletonize {
             .saturating_add(
                 self.zhang_suen_marks
                     .capacity()
-                    .saturating_mul(std::mem::size_of::<usize>()),
+                    .saturating_mul(std::mem::size_of::<u32>()),
             )
     }
 

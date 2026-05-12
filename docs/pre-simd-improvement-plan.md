@@ -354,6 +354,9 @@ Progress:
   full-buffer fallback for padded/non-contiguous outputs. This keeps the
   explicit `ZhangSuenThinning` algorithm and reduces CM5 pressure on common
   contiguous frames.
+- Done: Zhang-Suen deletion marks are stored as `u32` pixel indices with an
+  explicit frame-size guard, halving mark-list memory without changing the
+  Zhang-Suen thinning predicates.
 - Done: compound morphology now reuses operation-owned temporary masks for
   open, close, gradient, tophat, blackhat, and custom-kernel compound modes.
 - Verified: `cargo test -p eidos-mask morphology --release`, including
@@ -395,6 +398,10 @@ Progress:
   `0-64 KiB`. This is a memory-pressure win, not a speed win: random
   Zhang-Suen regressed from about `1.44 s` to about `1.57 s`, while
   sparse/dense/camera stayed around `11.4-11.6 ms`.
+- Verified: `metrics/pre-simd-zhang-suen-u32-marks-2026-05-12/` halves
+  remaining Zhang-Suen mark scratch on contiguous outputs: random drops from
+  `64 KiB` to `32 KiB`, sparse from `4 KiB` to `2 KiB`, and dense/camera stay
+  at `0 B`, with timings roughly unchanged.
 - Measured and rejected: the first active-candidate Zhang-Suen pass in
   `metrics/pre-simd-zhang-suen-candidates-2026-05-12/` improved sparse masks
   slightly but regressed random masks to about `1.75-1.77 s` and raised scratch
