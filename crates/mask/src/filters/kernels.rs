@@ -378,31 +378,57 @@ pub(super) fn seeded_flood_fill(
     queue.push((seed_y * width + seed_x) as u32);
     data[seed_y * stride + seed_x] = fill_value;
 
+    let mut filled = 1u32;
     let mut head = 0usize;
     while head < queue.len() {
         let index = queue[head] as usize;
         head += 1;
-        let x = index % width;
+        let mut left = index % width;
+        let mut right = left;
         let y = index / width;
-        if x > 0 && mark_matching_mask_in_place(data, stride, x - 1, y, target_on, fill_value) {
-            queue.push((y * width + x - 1) as u32);
-        }
-        if x + 1 < width
-            && mark_matching_mask_in_place(data, stride, x + 1, y, target_on, fill_value)
+
+        while left > 0
+            && mark_matching_mask_in_place(data, stride, left - 1, y, target_on, fill_value)
         {
-            queue.push((y * width + x + 1) as u32);
+            left -= 1;
+            filled = filled.saturating_add(1);
         }
-        if y > 0 && mark_matching_mask_in_place(data, stride, x, y - 1, target_on, fill_value) {
-            queue.push(((y - 1) * width + x) as u32);
-        }
-        if y + 1 < height
-            && mark_matching_mask_in_place(data, stride, x, y + 1, target_on, fill_value)
+        while right + 1 < width
+            && mark_matching_mask_in_place(data, stride, right + 1, y, target_on, fill_value)
         {
-            queue.push(((y + 1) * width + x) as u32);
+            right += 1;
+            filled = filled.saturating_add(1);
+        }
+
+        if y > 0 {
+            filled = filled.saturating_add(enqueue_mask_neighbor_runs_in_place(
+                data,
+                width,
+                stride,
+                queue,
+                y - 1,
+                left,
+                right,
+                target_on,
+                fill_value,
+            ));
+        }
+        if y + 1 < height {
+            filled = filled.saturating_add(enqueue_mask_neighbor_runs_in_place(
+                data,
+                width,
+                stride,
+                queue,
+                y + 1,
+                left,
+                right,
+                target_on,
+                fill_value,
+            ));
         }
     }
 
-    Ok(queue.len() as u32)
+    Ok(filled)
 }
 
 pub(super) fn seeded_flood_fill_output(
@@ -1586,6 +1612,37 @@ fn mark_matching_mask_in_place(
         return true;
     }
     false
+}
+
+fn enqueue_mask_neighbor_runs_in_place(
+    data: &mut [u8],
+    width: usize,
+    stride: usize,
+    queue: &mut Vec<u32>,
+    y: usize,
+    left: usize,
+    right: usize,
+    target_on: bool,
+    fill_value: u8,
+) -> u32 {
+    let mut filled = 0u32;
+    let mut x = left;
+    while x <= right {
+        if mark_matching_mask_in_place(data, stride, x, y, target_on, fill_value) {
+            queue.push((y * width + x) as u32);
+            filled = filled.saturating_add(1);
+            x += 1;
+            while x <= right
+                && mark_matching_mask_in_place(data, stride, x, y, target_on, fill_value)
+            {
+                filled = filled.saturating_add(1);
+                x += 1;
+            }
+        } else {
+            x += 1;
+        }
+    }
+    filled
 }
 
 pub(super) fn enqueue_matching_luma(
