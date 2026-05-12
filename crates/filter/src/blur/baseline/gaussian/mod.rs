@@ -191,8 +191,18 @@ pub(crate) fn horizontal_3tap_native_row_u32(data: &[u8], width: usize, out: &mu
         return;
     }
     out[0] = 3 * u32::from(data[0]) + u32::from(data[width.min(2) - 1]);
-    for x in 1..width.saturating_sub(1) {
+    let interior_end = width.saturating_sub(1);
+    let mut x = 1usize;
+    while x + 3 < interior_end {
         out[x] = u32::from(data[x - 1]) + 2 * u32::from(data[x]) + u32::from(data[x + 1]);
+        out[x + 1] = u32::from(data[x]) + 2 * u32::from(data[x + 1]) + u32::from(data[x + 2]);
+        out[x + 2] = u32::from(data[x + 1]) + 2 * u32::from(data[x + 2]) + u32::from(data[x + 3]);
+        out[x + 3] = u32::from(data[x + 2]) + 2 * u32::from(data[x + 3]) + u32::from(data[x + 4]);
+        x += 4;
+    }
+    while x < interior_end {
+        out[x] = u32::from(data[x - 1]) + 2 * u32::from(data[x]) + u32::from(data[x + 1]);
+        x += 1;
     }
     if width > 1 {
         out[width - 1] = u32::from(data[width - 2]) + 3 * u32::from(data[width - 1]);
@@ -327,8 +337,18 @@ pub(crate) fn horizontal_3tap_native_row(data: &[u8], width: usize, out: &mut [u
         return;
     }
     out[0] = 3 * u16::from(data[0]) + u16::from(data[width.min(2) - 1]);
-    for x in 1..width.saturating_sub(1) {
+    let interior_end = width.saturating_sub(1);
+    let mut x = 1usize;
+    while x + 3 < interior_end {
         out[x] = u16::from(data[x - 1]) + 2 * u16::from(data[x]) + u16::from(data[x + 1]);
+        out[x + 1] = u16::from(data[x]) + 2 * u16::from(data[x + 1]) + u16::from(data[x + 2]);
+        out[x + 2] = u16::from(data[x + 1]) + 2 * u16::from(data[x + 2]) + u16::from(data[x + 3]);
+        out[x + 3] = u16::from(data[x + 2]) + 2 * u16::from(data[x + 3]) + u16::from(data[x + 4]);
+        x += 4;
+    }
+    while x < interior_end {
+        out[x] = u16::from(data[x - 1]) + 2 * u16::from(data[x]) + u16::from(data[x + 1]);
+        x += 1;
     }
     if width > 1 {
         out[width - 1] = u16::from(data[width - 2]) + 3 * u16::from(data[width - 1]);

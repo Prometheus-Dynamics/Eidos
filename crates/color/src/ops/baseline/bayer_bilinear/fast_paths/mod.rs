@@ -1,4 +1,5 @@
 use super::*;
+#[inline(always)]
 pub(crate) fn demosaic_rggb_bilinear_fast<
     const BGR: bool,
     const BPP: usize,
@@ -44,9 +45,10 @@ pub(crate) fn demosaic_rggb_bilinear_fast<
 
         let interior_end = width - 1;
         let mut x = 1usize;
-        let mut offset = BPP;
+        let mut pairs = dst[BPP..interior_end * BPP].chunks_exact_mut(BPP * 2);
         if y & 1 == 0 {
             while x + 1 < interior_end {
+                let Some(pair) = pairs.next() else { break };
                 let red_g = avg_bayer_sum2(center[x - 1] as u16 + center[x + 1] as u16);
                 let red_b = avg_bayer_sum2(top[x] as u16 + bottom[x] as u16);
                 let green = green_site_value::<GREEN_SMOOTHED>(top, center, bottom, x);
@@ -64,23 +66,22 @@ pub(crate) fn demosaic_rggb_bilinear_fast<
                         + bottom[rx - 1] as u16
                         + bottom[rx + 1] as u16,
                 );
-                write_bilinear_fast_pair_at::<BGR, BPP>(
-                    dst,
-                    offset,
+                write_bilinear_fast_pair::<BGR, BPP>(
+                    pair,
                     (red_g, green, red_b),
                     (red, green_red, blue),
                 );
                 x += 2;
-                offset += BPP * 2;
             }
             if x < interior_end {
                 let red = avg_bayer_sum2(center[x - 1] as u16 + center[x + 1] as u16);
                 let blue = avg_bayer_sum2(top[x] as u16 + bottom[x] as u16);
                 let green = green_site_value::<GREEN_SMOOTHED>(top, center, bottom, x);
-                write_bilinear_fast_components_at::<BGR, BPP>(dst, offset, red, green, blue);
+                write_bilinear_fast_components_at::<BGR, BPP>(dst, x * BPP, red, green, blue);
             }
         } else {
             while x + 1 < interior_end {
+                let Some(pair) = pairs.next() else { break };
                 let green = avg_bayer_sum4(
                     center[x - 1] as u16 + center[x + 1] as u16 + top[x] as u16 + bottom[x] as u16,
                 );
@@ -94,14 +95,12 @@ pub(crate) fn demosaic_rggb_bilinear_fast<
                 let blue = avg_bayer_sum2(center[gx - 1] as u16 + center[gx + 1] as u16);
                 let red_green = avg_bayer_sum2(top[gx] as u16 + bottom[gx] as u16);
                 let green_green = green_site_value::<GREEN_SMOOTHED>(top, center, bottom, gx);
-                write_bilinear_fast_pair_at::<BGR, BPP>(
-                    dst,
-                    offset,
+                write_bilinear_fast_pair::<BGR, BPP>(
+                    pair,
                     (red, green, center[x]),
                     (red_green, green_green, blue),
                 );
                 x += 2;
-                offset += BPP * 2;
             }
             if x < interior_end {
                 let green = avg_bayer_sum4(
@@ -113,7 +112,7 @@ pub(crate) fn demosaic_rggb_bilinear_fast<
                         + bottom[x - 1] as u16
                         + bottom[x + 1] as u16,
                 );
-                write_bilinear_fast_components_at::<BGR, BPP>(dst, offset, red, green, center[x]);
+                write_bilinear_fast_components_at::<BGR, BPP>(dst, x * BPP, red, green, center[x]);
             }
         }
 
@@ -129,6 +128,7 @@ pub(crate) fn demosaic_rggb_bilinear_fast<
     result
 }
 
+#[inline(always)]
 pub(crate) fn demosaic_green_start_bilinear_fast<
     const BGR: bool,
     const BPP: usize,
@@ -171,57 +171,78 @@ pub(crate) fn demosaic_green_start_bilinear_fast<
         let first = demosaic_pixel_from_rows(rows, plan, y, width, 0);
         write_bilinear_fast_components_at::<BGR, BPP>(dst, 0, first.r, first.g, first.b);
 
+        let top = rows.rows[0].data;
+        let center = rows.rows[1].data;
+        let bottom = rows.rows[2].data;
         let even_row = y & 1 == 0;
         let interior_end = width - 1;
         let mut x = 1usize;
-        let mut offset = BPP;
+        let mut pairs = dst[BPP..interior_end * BPP].chunks_exact_mut(BPP * 2);
         if RED_FIRST_ON_EVEN && even_row {
             while x + 1 < interior_end {
-                let first = red_site_components(rows, x);
-                let second = green_red_horizontal_components::<GREEN_SMOOTHED>(rows, x + 1);
-                write_bilinear_fast_pair_at::<BGR, BPP>(dst, offset, first, second);
+                let Some(pair) = pairs.next() else { break };
+                let first = red_site_components_from_rows(top, center, bottom, x);
+                let second = green_red_horizontal_components_from_rows::<GREEN_SMOOTHED>(
+                    top,
+                    center,
+                    bottom,
+                    x + 1,
+                );
+                write_bilinear_fast_pair::<BGR, BPP>(pair, first, second);
                 x += 2;
-                offset += BPP * 2;
             }
             if x < interior_end {
-                let (r, g, b) = red_site_components(rows, x);
-                write_bilinear_fast_components_at::<BGR, BPP>(dst, offset, r, g, b);
+                let (r, g, b) = red_site_components_from_rows(top, center, bottom, x);
+                write_bilinear_fast_components_at::<BGR, BPP>(dst, x * BPP, r, g, b);
             }
         } else if !RED_FIRST_ON_EVEN && even_row {
             while x + 1 < interior_end {
-                let first = blue_site_components(rows, x);
-                let second = green_blue_horizontal_components::<GREEN_SMOOTHED>(rows, x + 1);
-                write_bilinear_fast_pair_at::<BGR, BPP>(dst, offset, first, second);
+                let Some(pair) = pairs.next() else { break };
+                let first = blue_site_components_from_rows(top, center, bottom, x);
+                let second = green_blue_horizontal_components_from_rows::<GREEN_SMOOTHED>(
+                    top,
+                    center,
+                    bottom,
+                    x + 1,
+                );
+                write_bilinear_fast_pair::<BGR, BPP>(pair, first, second);
                 x += 2;
-                offset += BPP * 2;
             }
             if x < interior_end {
-                let (r, g, b) = blue_site_components(rows, x);
-                write_bilinear_fast_components_at::<BGR, BPP>(dst, offset, r, g, b);
+                let (r, g, b) = blue_site_components_from_rows(top, center, bottom, x);
+                write_bilinear_fast_components_at::<BGR, BPP>(dst, x * BPP, r, g, b);
             }
         } else if RED_FIRST_ON_EVEN {
             while x + 1 < interior_end {
-                let first = green_blue_horizontal_components::<GREEN_SMOOTHED>(rows, x);
-                let second = blue_site_components(rows, x + 1);
-                write_bilinear_fast_pair_at::<BGR, BPP>(dst, offset, first, second);
+                let Some(pair) = pairs.next() else { break };
+                let first = green_blue_horizontal_components_from_rows::<GREEN_SMOOTHED>(
+                    top, center, bottom, x,
+                );
+                let second = blue_site_components_from_rows(top, center, bottom, x + 1);
+                write_bilinear_fast_pair::<BGR, BPP>(pair, first, second);
                 x += 2;
-                offset += BPP * 2;
             }
             if x < interior_end {
-                let (r, g, b) = green_blue_horizontal_components::<GREEN_SMOOTHED>(rows, x);
-                write_bilinear_fast_components_at::<BGR, BPP>(dst, offset, r, g, b);
+                let (r, g, b) = green_blue_horizontal_components_from_rows::<GREEN_SMOOTHED>(
+                    top, center, bottom, x,
+                );
+                write_bilinear_fast_components_at::<BGR, BPP>(dst, x * BPP, r, g, b);
             }
         } else {
             while x + 1 < interior_end {
-                let first = green_red_horizontal_components::<GREEN_SMOOTHED>(rows, x);
-                let second = red_site_components(rows, x + 1);
-                write_bilinear_fast_pair_at::<BGR, BPP>(dst, offset, first, second);
+                let Some(pair) = pairs.next() else { break };
+                let first = green_red_horizontal_components_from_rows::<GREEN_SMOOTHED>(
+                    top, center, bottom, x,
+                );
+                let second = red_site_components_from_rows(top, center, bottom, x + 1);
+                write_bilinear_fast_pair::<BGR, BPP>(pair, first, second);
                 x += 2;
-                offset += BPP * 2;
             }
             if x < interior_end {
-                let (r, g, b) = green_red_horizontal_components::<GREEN_SMOOTHED>(rows, x);
-                write_bilinear_fast_components_at::<BGR, BPP>(dst, offset, r, g, b);
+                let (r, g, b) = green_red_horizontal_components_from_rows::<GREEN_SMOOTHED>(
+                    top, center, bottom, x,
+                );
+                write_bilinear_fast_components_at::<BGR, BPP>(dst, x * BPP, r, g, b);
             }
         }
 

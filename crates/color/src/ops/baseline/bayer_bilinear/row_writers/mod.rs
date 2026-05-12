@@ -1,15 +1,16 @@
 use super::*;
-pub(crate) fn write_bilinear_fast_pair_at<const BGR: bool, const BPP: usize>(
-    dst: &mut [u8],
-    offset: usize,
+
+#[inline(always)]
+pub(crate) fn write_bilinear_fast_pair<const BGR: bool, const BPP: usize>(
+    pair: &mut [u8],
     first: (u8, u8, u8),
     second: (u8, u8, u8),
 ) {
-    let pair = &mut dst[offset..offset + BPP * 2];
     write_bilinear_fast_components_at::<BGR, BPP>(pair, 0, first.0, first.1, first.2);
     write_bilinear_fast_components_at::<BGR, BPP>(pair, BPP, second.0, second.1, second.2);
 }
 
+#[inline(always)]
 pub(crate) fn demosaic_interior_row_to_3ch<const BGR: bool, const GREEN_SMOOTHED: bool>(
     rows: BayerRows<'_>,
     plan: BayerDemosaicPlan,
@@ -83,6 +84,7 @@ pub(crate) fn demosaic_interior_row_to_3ch<const BGR: bool, const GREEN_SMOOTHED
     write_3ch_pixel::<BGR>(dst, width - 1, rgb);
 }
 
+#[inline(always)]
 pub(crate) fn demosaic_interior_row_to_4ch<const BGR: bool, const GREEN_SMOOTHED: bool>(
     rows: BayerRows<'_>,
     plan: BayerDemosaicPlan,
@@ -163,6 +165,7 @@ pub(crate) fn demosaic_interior_row_to_4ch<const BGR: bool, const GREEN_SMOOTHED
     let rgb = demosaic_pixel_from_rows(rows, plan, y, width, width - 1);
     write_4ch_pixel::<BGR>(dst, width - 1, rgb);
 }
+#[inline(always)]
 pub(crate) fn write_red_pixel_at<const BGR: bool>(
     rows: BayerRows<'_>,
     x: usize,
@@ -186,6 +189,7 @@ pub(crate) fn write_red_pixel_at<const BGR: bool>(
         },
     );
 }
+#[inline(always)]
 pub(crate) fn write_red_pixel_4ch_at<const BGR: bool>(
     rows: BayerRows<'_>,
     x: usize,

@@ -151,7 +151,7 @@ pub(crate) fn sum_abs_diff_slices(prev: &[u8], current: &[u8]) -> u64 {
     let len = prev.len().min(current.len());
     let prev = &prev[..len];
     let current = &current[..len];
-    let block_len = BLOCK_LEN - (BLOCK_LEN % 8);
+    let block_len = BLOCK_LEN - (BLOCK_LEN % 16);
     let mut sum = 0u64;
     let mut block_start = 0usize;
 
@@ -164,7 +164,7 @@ pub(crate) fn sum_abs_diff_slices(prev: &[u8], current: &[u8]) -> u64 {
     }
 
     let remainder_len = len - block_start;
-    let vector_len = remainder_len - (remainder_len % 8);
+    let vector_len = remainder_len - (remainder_len % 16);
     if vector_len > 0 {
         sum += sum_abs_diff_block_u32(
             &prev[block_start..block_start + vector_len],
@@ -178,7 +178,7 @@ pub(crate) fn sum_abs_diff_slices(prev: &[u8], current: &[u8]) -> u64 {
     sum
 }
 
-#[inline]
+#[inline(always)]
 pub(crate) fn sum_abs_diff_block_u32(prev: &[u8], current: &[u8]) -> u64 {
     let mut sum0 = 0u32;
     let mut sum1 = 0u32;
@@ -188,8 +188,16 @@ pub(crate) fn sum_abs_diff_block_u32(prev: &[u8], current: &[u8]) -> u64 {
     let mut sum5 = 0u32;
     let mut sum6 = 0u32;
     let mut sum7 = 0u32;
+    let mut sum8 = 0u32;
+    let mut sum9 = 0u32;
+    let mut sum10 = 0u32;
+    let mut sum11 = 0u32;
+    let mut sum12 = 0u32;
+    let mut sum13 = 0u32;
+    let mut sum14 = 0u32;
+    let mut sum15 = 0u32;
 
-    for (prev, current) in prev.chunks_exact(8).zip(current.chunks_exact(8)) {
+    for (prev, current) in prev.chunks_exact(16).zip(current.chunks_exact(16)) {
         sum0 += u32::from(current[0].abs_diff(prev[0]));
         sum1 += u32::from(current[1].abs_diff(prev[1]));
         sum2 += u32::from(current[2].abs_diff(prev[2]));
@@ -198,6 +206,14 @@ pub(crate) fn sum_abs_diff_block_u32(prev: &[u8], current: &[u8]) -> u64 {
         sum5 += u32::from(current[5].abs_diff(prev[5]));
         sum6 += u32::from(current[6].abs_diff(prev[6]));
         sum7 += u32::from(current[7].abs_diff(prev[7]));
+        sum8 += u32::from(current[8].abs_diff(prev[8]));
+        sum9 += u32::from(current[9].abs_diff(prev[9]));
+        sum10 += u32::from(current[10].abs_diff(prev[10]));
+        sum11 += u32::from(current[11].abs_diff(prev[11]));
+        sum12 += u32::from(current[12].abs_diff(prev[12]));
+        sum13 += u32::from(current[13].abs_diff(prev[13]));
+        sum14 += u32::from(current[14].abs_diff(prev[14]));
+        sum15 += u32::from(current[15].abs_diff(prev[15]));
     }
 
     u64::from(sum0)
@@ -208,4 +224,12 @@ pub(crate) fn sum_abs_diff_block_u32(prev: &[u8], current: &[u8]) -> u64 {
         + u64::from(sum5)
         + u64::from(sum6)
         + u64::from(sum7)
+        + u64::from(sum8)
+        + u64::from(sum9)
+        + u64::from(sum10)
+        + u64::from(sum11)
+        + u64::from(sum12)
+        + u64::from(sum13)
+        + u64::from(sum14)
+        + u64::from(sum15)
 }

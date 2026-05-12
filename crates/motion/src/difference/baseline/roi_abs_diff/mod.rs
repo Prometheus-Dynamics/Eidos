@@ -99,9 +99,7 @@ pub(crate) fn write_abs_diff_fast_row(
         ) => {
             let prev = prev_row.data().get(..width)?;
             let current = current_row.data().get(..width)?;
-            for ((prev, current), dst) in prev.iter().zip(current).zip(dst.iter_mut()) {
-                *dst = current.abs_diff(*prev);
-            }
+            write_abs_diff_native_row(prev, current, dst);
             Some(())
         }
         (LumaSourceKind::Yuyv, LumaSourceKind::Yuyv) => {
@@ -147,6 +145,15 @@ pub(crate) fn write_abs_diff_fast_row(
             Some(())
         }
         _ => None,
+    }
+}
+
+#[inline(always)]
+pub(crate) fn write_abs_diff_native_row(prev: &[u8], current: &[u8], dst: &mut [u8]) {
+    debug_assert!(prev.len() >= dst.len());
+    debug_assert!(current.len() >= dst.len());
+    for ((prev, current), dst) in prev.iter().zip(current.iter()).zip(dst.iter_mut()) {
+        *dst = current.abs_diff(*prev);
     }
 }
 

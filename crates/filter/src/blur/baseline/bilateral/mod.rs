@@ -349,8 +349,9 @@ pub(crate) fn prepare_bilateral_fixed_weights(
     fixed_weights: &mut Vec<u32>,
 ) {
     const WEIGHT_SCALE: f32 = 1_048_576.0;
-    const REPEATED_CENTER_WEIGHT: usize = 4 * 256;
-    if fixed_weights.len() == REPEATED_CENTER_WEIGHT + 1 {
+    const WEIGHT_CLASSES: usize = 3;
+    const WEIGHT_COUNT: usize = WEIGHT_CLASSES * 256;
+    if fixed_weights.len() == WEIGHT_COUNT {
         return;
     }
     let spatial_denom = 2.0 * config.spatial_sigma * config.spatial_sigma;
@@ -360,7 +361,7 @@ pub(crate) fn prepare_bilateral_fixed_weights(
         (-(1.0f32) / spatial_denom).exp(),
         1.0,
     ];
-    fixed_weights.resize(REPEATED_CENTER_WEIGHT + 1, 0);
+    fixed_weights.resize(WEIGHT_COUNT, 0);
     for (position, spatial_weight) in spatial.into_iter().enumerate() {
         for dr in 0..=255usize {
             let diff = dr as f32;
@@ -368,11 +369,6 @@ pub(crate) fn prepare_bilateral_fixed_weights(
             fixed_weights[position * 256 + dr] = (weight * WEIGHT_SCALE).round().max(1.0) as u32;
         }
     }
-    for dr in 0..=255usize {
-        fixed_weights[3 * 256 + dr] = fixed_weights[256 + dr] + 2 * fixed_weights[dr];
-    }
-    fixed_weights[REPEATED_CENTER_WEIGHT] =
-        fixed_weights[2 * 256] + 2 * fixed_weights[256] + 2 * fixed_weights[0];
 }
 
 pub(crate) fn ensure_bilateral_luma_ring_row(

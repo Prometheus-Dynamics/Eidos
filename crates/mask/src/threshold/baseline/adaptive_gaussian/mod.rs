@@ -112,12 +112,99 @@ pub(crate) fn adaptive_gaussian_radius3_strided_threshold_rows<const STRIDE: usi
 
     let height = src.len();
     let width = src.width();
-    column_sums.resize(width, 0);
+    column_sums.resize(width.saturating_mul(7).max(width), 0);
+    let full_count = FULL_WEIGHT * FULL_WEIGHT;
+    let full_upper_table = rounded_threshold_upper_table(full_count, config.offset);
+    let full_half_count = full_count / 2;
+    let mut horizontal_tags = [usize::MAX; 7];
     let mut result = Ok(());
     dst.for_each_row_mut(|y, mut dst_row| {
         if result.is_err() {
             return;
         }
+        if y >= 3 && y + 3 < height {
+            let row_indices = [y - 3, y - 2, y - 1, y, y + 1, y + 2, y + 3];
+            let rows = match (
+                src.row(row_indices[0]),
+                src.row(row_indices[1]),
+                src.row(row_indices[2]),
+                src.row(row_indices[3]),
+                src.row(row_indices[4]),
+                src.row(row_indices[5]),
+                src.row(row_indices[6]),
+            ) {
+                (Ok(r0), Ok(r1), Ok(r2), Ok(r3), Ok(r4), Ok(r5), Ok(r6)) => [
+                    r0.data(),
+                    r1.data(),
+                    r2.data(),
+                    r3.data(),
+                    r4.data(),
+                    r5.data(),
+                    r6.data(),
+                ],
+                _ => {
+                    result = Err(EidosError::InvalidFrameDescriptor {
+                        reason: "adaptive Gaussian threshold source row is outside frame data",
+                    });
+                    return;
+                }
+            };
+            if width > 6 {
+                for (yy, row) in row_indices.into_iter().zip(rows) {
+                    let slot = yy % horizontal_tags.len();
+                    if horizontal_tags[slot] != yy {
+                        let out = &mut column_sums[slot * width..(slot + 1) * width];
+                        radius3_horizontal_full_strided_row::<STRIDE>(row, width, out);
+                        horizontal_tags[slot] = yy;
+                    }
+                }
+            }
+
+            let src_data = rows[3];
+            let dst_data = dst_row.data();
+            let left_edge = width.min(3);
+            for x in 0..left_edge {
+                let (window_sum, horizontal_weight) =
+                    radius3_strided_edge_window_from_rows::<STRIDE>(&rows, width, x);
+                let count = (horizontal_weight * FULL_WEIGHT).max(1);
+                dst_data[x] =
+                    radius3_threshold_value(src_data[x * STRIDE], window_sum, count, config.offset);
+            }
+            if width > 6 {
+                let row0 = radius3_horizontal_ring_row(column_sums, width, row_indices[0]);
+                let row1 = radius3_horizontal_ring_row(column_sums, width, row_indices[1]);
+                let row2 = radius3_horizontal_ring_row(column_sums, width, row_indices[2]);
+                let row3 = radius3_horizontal_ring_row(column_sums, width, row_indices[3]);
+                let row4 = radius3_horizontal_ring_row(column_sums, width, row_indices[4]);
+                let row5 = radius3_horizontal_ring_row(column_sums, width, row_indices[5]);
+                let row6 = radius3_horizontal_ring_row(column_sums, width, row_indices[6]);
+                for x in 3..width - 3 {
+                    let window_sum = row0[x] * K0
+                        + row1[x] * K1
+                        + row2[x] * K2
+                        + row3[x] * K3
+                        + row4[x] * K2
+                        + row5[x] * K1
+                        + row6[x] * K0;
+                    dst_data[x] = rounded_mean_threshold_value_with_table(
+                        src_data[x * STRIDE],
+                        window_sum,
+                        full_half_count,
+                        &full_upper_table,
+                    );
+                }
+            }
+            for x in width.saturating_sub(3).max(left_edge)..width {
+                let (window_sum, horizontal_weight) =
+                    radius3_strided_edge_window_from_rows::<STRIDE>(&rows, width, x);
+                let count = (horizontal_weight * FULL_WEIGHT).max(1);
+                dst_data[x] =
+                    radius3_threshold_value(src_data[x * STRIDE], window_sum, count, config.offset);
+            }
+            return;
+        }
+
+        let column_sums = &mut column_sums[..width];
         let vertical_weight = if y >= 3 && y + 3 < height {
             let rows = match (
                 src.row(y - 3),
@@ -195,16 +282,15 @@ pub(crate) fn adaptive_gaussian_radius3_strided_threshold_rows<const STRIDE: usi
         }
         if width > 6 {
             let count = FULL_WEIGHT * vertical_weight;
-            let upper_table = rounded_threshold_upper_table(count.max(1), config.offset);
-            let half_count = count / 2;
+            let row_upper_table;
+            let (upper_table, half_count) = if vertical_weight == FULL_WEIGHT {
+                (&full_upper_table, full_half_count)
+            } else {
+                row_upper_table = rounded_threshold_upper_table(count.max(1), config.offset);
+                (&row_upper_table, count / 2)
+            };
             for x in 3..width - 3 {
-                let window_sum = column_sums[x - 3] * K0
-                    + column_sums[x - 2] * K1
-                    + column_sums[x - 1] * K2
-                    + column_sums[x] * K3
-                    + column_sums[x + 1] * K2
-                    + column_sums[x + 2] * K1
-                    + column_sums[x + 3] * K0;
+                let window_sum = radius3_horizontal_full_window(column_sums, x);
                 dst_data[x] = rounded_mean_threshold_value_with_table(
                     src_data[x * STRIDE],
                     window_sum,
@@ -239,6 +325,9 @@ pub(crate) fn adaptive_gaussian_radius3_source_threshold_rows(
     let height = src.len();
     let width = src.width();
     column_sums.resize(width, 0);
+    let full_count = FULL_WEIGHT * FULL_WEIGHT;
+    let full_upper_table = rounded_threshold_upper_table(full_count, config.offset);
+    let full_half_count = full_count / 2;
     let mut result = Ok(());
     dst.for_each_row_mut(|y, mut dst_row| {
         if result.is_err() {
@@ -302,32 +391,42 @@ pub(crate) fn adaptive_gaussian_radius3_source_threshold_rows(
             return;
         };
         let dst_data = dst_row.data();
-        for (x, dst) in dst_data.iter_mut().enumerate().take(width) {
-            let (window_sum, horizontal_weight) = if x >= 3 && x + 3 < width {
-                (
-                    column_sums[x - 3] * K0
-                        + column_sums[x - 2] * K1
-                        + column_sums[x - 1] * K2
-                        + column_sums[x] * K3
-                        + column_sums[x + 1] * K2
-                        + column_sums[x + 2] * K1
-                        + column_sums[x + 3] * K0,
-                    FULL_WEIGHT,
-                )
-            } else {
-                let x_min = x.saturating_sub(3);
-                let x_max = x.saturating_add(3).min(width.saturating_sub(1));
-                let mut sum = 0u32;
-                let mut weight_sum = 0u32;
-                for xx in x_min..=x_max {
-                    let weight = radius3_weight(xx + 3 - x);
-                    weight_sum += weight;
-                    sum += column_sums[xx] * weight;
-                }
-                (sum, weight_sum)
-            };
+        let left_edge = width.min(3);
+        for (x, dst) in dst_data.iter_mut().enumerate().take(left_edge) {
+            let (window_sum, horizontal_weight) =
+                radius3_horizontal_edge_window(column_sums, width, x);
             let count = (horizontal_weight * vertical_weight).max(1);
             *dst = radius3_threshold_value(
+                radius3_luma_value(src_row, x),
+                window_sum,
+                count,
+                config.offset,
+            );
+        }
+        if width > 6 {
+            let count = (FULL_WEIGHT * vertical_weight).max(1);
+            let row_upper_table;
+            let (upper_table, half_count) = if vertical_weight == FULL_WEIGHT {
+                (&full_upper_table, full_half_count)
+            } else {
+                row_upper_table = rounded_threshold_upper_table(count, config.offset);
+                (&row_upper_table, count / 2)
+            };
+            for x in 3..width - 3 {
+                let window_sum = radius3_horizontal_full_window(column_sums, x);
+                dst_data[x] = rounded_mean_threshold_value_with_table(
+                    radius3_luma_value(src_row, x),
+                    window_sum,
+                    half_count,
+                    &upper_table,
+                );
+            }
+        }
+        for x in width.saturating_sub(3).max(left_edge)..width {
+            let (window_sum, horizontal_weight) =
+                radius3_horizontal_edge_window(column_sums, width, x);
+            let count = (horizontal_weight * vertical_weight).max(1);
+            dst_data[x] = radius3_threshold_value(
                 radius3_luma_value(src_row, x),
                 window_sum,
                 count,
@@ -358,6 +457,9 @@ pub(crate) fn adaptive_gaussian_radius3_luma_ring_threshold_rows(
     luma_row_ring.resize(width.saturating_mul(7), 0);
     luma_row_tags.clear();
     luma_row_tags.resize(7, usize::MAX);
+    let full_count = FULL_WEIGHT * FULL_WEIGHT;
+    let full_upper_table = rounded_threshold_upper_table(full_count, config.offset);
+    let full_half_count = full_count / 2;
 
     let mut result = Ok(());
     dst.for_each_row_mut(|y, mut dst_row| {
@@ -435,8 +537,13 @@ pub(crate) fn adaptive_gaussian_radius3_luma_ring_threshold_rows(
         }
         if width > 6 {
             let count = (FULL_WEIGHT * vertical_weight).max(1);
-            let upper_table = rounded_threshold_upper_table(count, config.offset);
-            let half_count = count / 2;
+            let row_upper_table;
+            let (upper_table, half_count) = if vertical_weight == FULL_WEIGHT {
+                (&full_upper_table, full_half_count)
+            } else {
+                row_upper_table = rounded_threshold_upper_table(count, config.offset);
+                (&row_upper_table, count / 2)
+            };
             for x in 3..width - 3 {
                 let window_sum = radius3_horizontal_full_window(column_sums, x);
                 dst_data[x] = rounded_mean_threshold_value_with_table(
@@ -473,6 +580,9 @@ pub(crate) fn adaptive_gaussian_radius3_threshold_rows(
     const FULL_WEIGHT: u32 = K0 + K1 + K2 + K3 + K2 + K1 + K0;
 
     column_sums.resize(width, 0);
+    let full_count = FULL_WEIGHT * FULL_WEIGHT;
+    let full_upper_table = rounded_threshold_upper_table(full_count, config.offset);
+    let full_half_count = full_count / 2;
     let result = Ok(());
     dst.for_each_row_mut(|y, mut dst_row| {
         if result.is_err() {
@@ -514,38 +624,96 @@ pub(crate) fn adaptive_gaussian_radius3_threshold_rows(
 
         let src_row = &values[y * width..(y + 1) * width];
         let dst_data = dst_row.data();
-        for (x, dst) in dst_data.iter_mut().enumerate().take(width) {
-            let (window_sum, horizontal_weight) = if x >= 3 && x + 3 < width {
-                (
-                    column_sums[x - 3] * K0
-                        + column_sums[x - 2] * K1
-                        + column_sums[x - 1] * K2
-                        + column_sums[x] * K3
-                        + column_sums[x + 1] * K2
-                        + column_sums[x + 2] * K1
-                        + column_sums[x + 3] * K0,
-                    FULL_WEIGHT,
-                )
-            } else {
-                let x_min = x.saturating_sub(3);
-                let x_max = x.saturating_add(3).min(width.saturating_sub(1));
-                let mut sum = 0u32;
-                let mut weight_sum = 0u32;
-                for xx in x_min..=x_max {
-                    let weight = radius3_weight(xx + 3 - x);
-                    weight_sum += weight;
-                    sum += column_sums[xx] * weight;
-                }
-                (sum, weight_sum)
-            };
+        let left_edge = width.min(3);
+        for (x, dst) in dst_data.iter_mut().enumerate().take(left_edge) {
+            let (window_sum, horizontal_weight) =
+                radius3_horizontal_edge_window(column_sums, width, x);
             let count = (horizontal_weight * vertical_weight).max(1);
             *dst = radius3_threshold_value(src_row[x], window_sum, count, config.offset);
+        }
+        if width > 6 {
+            let count = (FULL_WEIGHT * vertical_weight).max(1);
+            let row_upper_table;
+            let (upper_table, half_count) = if vertical_weight == FULL_WEIGHT {
+                (&full_upper_table, full_half_count)
+            } else {
+                row_upper_table = rounded_threshold_upper_table(count, config.offset);
+                (&row_upper_table, count / 2)
+            };
+            for x in 3..width - 3 {
+                let window_sum = radius3_horizontal_full_window(column_sums, x);
+                dst_data[x] = rounded_mean_threshold_value_with_table(
+                    src_row[x],
+                    window_sum,
+                    half_count,
+                    &upper_table,
+                );
+            }
+        }
+        for x in width.saturating_sub(3).max(left_edge)..width {
+            let (window_sum, horizontal_weight) =
+                radius3_horizontal_edge_window(column_sums, width, x);
+            let count = (horizontal_weight * vertical_weight).max(1);
+            dst_data[x] = radius3_threshold_value(src_row[x], window_sum, count, config.offset);
         }
     });
     result
 }
 
-#[inline]
+#[inline(always)]
+pub(crate) fn radius3_horizontal_full_strided_row<const STRIDE: usize>(
+    data: &[u8],
+    width: usize,
+    out: &mut [u32],
+) {
+    for x in 3..width.saturating_sub(3) {
+        let sx = x * STRIDE;
+        out[x] = u32::from(data[(x - 3) * STRIDE])
+            + u32::from(data[(x - 2) * STRIDE]) * 6
+            + u32::from(data[(x - 1) * STRIDE]) * 15
+            + u32::from(data[sx]) * 20
+            + u32::from(data[(x + 1) * STRIDE]) * 15
+            + u32::from(data[(x + 2) * STRIDE]) * 6
+            + u32::from(data[(x + 3) * STRIDE]);
+    }
+}
+
+#[inline(always)]
+pub(crate) fn radius3_horizontal_ring_row(
+    horizontal_sums: &[u32],
+    width: usize,
+    y: usize,
+) -> &[u32] {
+    let slot = y % 7;
+    &horizontal_sums[slot * width..(slot + 1) * width]
+}
+
+#[inline(always)]
+pub(crate) fn radius3_strided_edge_window_from_rows<const STRIDE: usize>(
+    rows: &[&[u8]; 7],
+    width: usize,
+    x: usize,
+) -> (u32, u32) {
+    let x_min = x.saturating_sub(3);
+    let x_max = x.saturating_add(3).min(width.saturating_sub(1));
+    let mut sum = 0u32;
+    let mut horizontal_weight = 0u32;
+    for xx in x_min..=x_max {
+        let wx = radius3_weight(xx + 3 - x);
+        horizontal_weight += wx;
+        let sx = xx * STRIDE;
+        sum += u32::from(rows[0][sx]) * wx
+            + u32::from(rows[1][sx]) * (6 * wx)
+            + u32::from(rows[2][sx]) * (15 * wx)
+            + u32::from(rows[3][sx]) * (20 * wx)
+            + u32::from(rows[4][sx]) * (15 * wx)
+            + u32::from(rows[5][sx]) * (6 * wx)
+            + u32::from(rows[6][sx]) * wx;
+    }
+    (sum, horizontal_weight)
+}
+
+#[inline(always)]
 pub(crate) fn radius3_horizontal_full_window(column_sums: &[u32], x: usize) -> u32 {
     column_sums[x - 3]
         + column_sums[x - 2] * 6
@@ -556,6 +724,7 @@ pub(crate) fn radius3_horizontal_full_window(column_sums: &[u32], x: usize) -> u
         + column_sums[x + 3]
 }
 
+#[inline(always)]
 pub(crate) fn radius3_horizontal_edge_window(
     column_sums: &[u32],
     width: usize,
@@ -573,12 +742,12 @@ pub(crate) fn radius3_horizontal_edge_window(
     (sum, weight_sum)
 }
 
-#[inline]
+#[inline(always)]
 pub(crate) fn radius3_threshold_value(value: u8, window_sum: u32, count: u32, offset: i16) -> u8 {
     rounded_mean_threshold_value(value, window_sum, count, offset)
 }
 
-#[inline]
+#[inline(always)]
 pub(crate) fn rounded_mean_threshold_value(
     value: u8,
     window_sum: u32,
@@ -605,7 +774,7 @@ pub(crate) fn rounded_threshold_upper_table(count: u32, offset: i16) -> [u32; 25
     table
 }
 
-#[inline]
+#[inline(always)]
 pub(crate) fn rounded_mean_threshold_value_with_table(
     value: u8,
     window_sum: u32,

@@ -1,43 +1,48 @@
 use super::*;
-pub(crate) fn red_site_components(rows: BayerRows<'_>, x: usize) -> (u8, u8, u8) {
-    let top = rows.rows[0].data;
-    let center = rows.rows[1].data;
-    let bottom = rows.rows[2].data;
-    let horizontal_sum = center[x - 1] as u16 + center[x + 1] as u16;
-    let vertical_sum = top[x] as u16 + bottom[x] as u16;
-    let diagonal_sum =
-        top[x - 1] as u16 + top[x + 1] as u16 + bottom[x - 1] as u16 + bottom[x + 1] as u16;
-    (
-        center[x],
-        avg_bayer_sum4(horizontal_sum + vertical_sum),
-        avg_bayer_sum4(diagonal_sum),
-    )
-}
 
 #[inline(always)]
-pub(crate) fn blue_site_components(rows: BayerRows<'_>, x: usize) -> (u8, u8, u8) {
-    let top = rows.rows[0].data;
-    let center = rows.rows[1].data;
-    let bottom = rows.rows[2].data;
-    let horizontal_sum = center[x - 1] as u16 + center[x + 1] as u16;
-    let vertical_sum = top[x] as u16 + bottom[x] as u16;
-    let diagonal_sum =
-        top[x - 1] as u16 + top[x + 1] as u16 + bottom[x - 1] as u16 + bottom[x + 1] as u16;
-    (
-        avg_bayer_sum4(diagonal_sum),
-        avg_bayer_sum4(horizontal_sum + vertical_sum),
-        center[x],
-    )
-}
-
-#[inline(always)]
-pub(crate) fn green_red_horizontal_components<const GREEN_SMOOTHED: bool>(
-    rows: BayerRows<'_>,
+pub(crate) fn red_site_components_from_rows(
+    top: &[u8],
+    center: &[u8],
+    bottom: &[u8],
     x: usize,
 ) -> (u8, u8, u8) {
-    let top = rows.rows[0].data;
-    let center = rows.rows[1].data;
-    let bottom = rows.rows[2].data;
+    let horizontal_sum = center[x - 1] as u16 + center[x + 1] as u16;
+    let vertical_sum = top[x] as u16 + bottom[x] as u16;
+    let diagonal_sum =
+        top[x - 1] as u16 + top[x + 1] as u16 + bottom[x - 1] as u16 + bottom[x + 1] as u16;
+    (
+        center[x],
+        avg_bayer_sum4(horizontal_sum + vertical_sum),
+        avg_bayer_sum4(diagonal_sum),
+    )
+}
+
+#[inline(always)]
+pub(crate) fn blue_site_components_from_rows(
+    top: &[u8],
+    center: &[u8],
+    bottom: &[u8],
+    x: usize,
+) -> (u8, u8, u8) {
+    let horizontal_sum = center[x - 1] as u16 + center[x + 1] as u16;
+    let vertical_sum = top[x] as u16 + bottom[x] as u16;
+    let diagonal_sum =
+        top[x - 1] as u16 + top[x + 1] as u16 + bottom[x - 1] as u16 + bottom[x + 1] as u16;
+    (
+        avg_bayer_sum4(diagonal_sum),
+        avg_bayer_sum4(horizontal_sum + vertical_sum),
+        center[x],
+    )
+}
+
+#[inline(always)]
+pub(crate) fn green_red_horizontal_components_from_rows<const GREEN_SMOOTHED: bool>(
+    top: &[u8],
+    center: &[u8],
+    bottom: &[u8],
+    x: usize,
+) -> (u8, u8, u8) {
     let horizontal_sum = center[x - 1] as u16 + center[x + 1] as u16;
     let vertical_sum = top[x] as u16 + bottom[x] as u16;
     (
@@ -48,13 +53,12 @@ pub(crate) fn green_red_horizontal_components<const GREEN_SMOOTHED: bool>(
 }
 
 #[inline(always)]
-pub(crate) fn green_blue_horizontal_components<const GREEN_SMOOTHED: bool>(
-    rows: BayerRows<'_>,
+pub(crate) fn green_blue_horizontal_components_from_rows<const GREEN_SMOOTHED: bool>(
+    top: &[u8],
+    center: &[u8],
+    bottom: &[u8],
     x: usize,
 ) -> (u8, u8, u8) {
-    let top = rows.rows[0].data;
-    let center = rows.rows[1].data;
-    let bottom = rows.rows[2].data;
     let horizontal_sum = center[x - 1] as u16 + center[x + 1] as u16;
     let vertical_sum = top[x] as u16 + bottom[x] as u16;
     (
