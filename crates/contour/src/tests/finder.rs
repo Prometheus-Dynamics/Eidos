@@ -363,6 +363,65 @@ fn suzuki_abe_ccomp_border_following_handles_all_foreground_frame() {
 }
 
 #[test]
+fn suzuki_abe_ccomp_border_following_reuses_scratch_with_stale_empty_rows() {
+    let noisy = FrameFixture::new(FixtureSize {
+        width: 9,
+        height: 7,
+    })
+    .pattern(FixturePattern::Checkerboard {
+        tile: 1,
+        low: 255,
+        high: 0,
+    })
+    .build_mask()
+    .expect("noisy mask");
+    let mut sparse = FrameFixture::new(FixtureSize {
+        width: 9,
+        height: 7,
+    })
+    .build_mask()
+    .expect("sparse mask");
+    sparse
+        .as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            if (3..=4).contains(&y) {
+                row.data()[4..=5].fill(255);
+            }
+        });
+    let mut finder = ContourFinder::new(ContourFinderConfig {
+        algorithm: ContourTraceAlgorithm::SuzukiAbeCcompBorderFollowing,
+        ..ContourFinderConfig::default()
+    });
+
+    assert!(
+        finder
+            .apply(ContourFinderArgs { mask: &noisy })
+            .expect("noisy contours")
+            .items
+            .len()
+            > 1
+    );
+    let contours = finder
+        .apply(ContourFinderArgs { mask: &sparse })
+        .expect("sparse contours")
+        .clone();
+
+    assert_eq!(contours.items.len(), 1);
+    let measurements = ContourMeasurer::new().apply(&contours).clone();
+    assert_eq!(
+        measurements.items[0].bounds,
+        RectI {
+            x: 4,
+            y: 3,
+            width: 2,
+            height: 2,
+        }
+    );
+}
+
+#[test]
 fn contour_finder_metrics_report_native_path_and_scratch() {
     let mut mask = FrameFixture::new(FixtureSize {
         width: 5,

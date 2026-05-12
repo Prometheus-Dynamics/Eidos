@@ -616,7 +616,6 @@ impl ContourFinder {
             let dst_base = row_base + 1;
             let dst = &mut self.suzuki_labels_u8[dst_base..dst_base + width];
             if row_all_zero(src, width) {
-                dst.fill(0);
                 self.suzuki_u8_row_states[y] = SUZUKI_ROW_EMPTY;
                 continue;
             }
@@ -638,6 +637,18 @@ impl ContourFinder {
             } else {
                 SUZUKI_ROW_MIXED
             };
+        }
+        for y in 0..height {
+            if self.suzuki_u8_row_states[y] != SUZUKI_ROW_EMPTY {
+                continue;
+            }
+            let previous_nonempty = y > 0 && self.suzuki_u8_row_states[y - 1] != SUZUKI_ROW_EMPTY;
+            let next_nonempty =
+                y + 1 < height && self.suzuki_u8_row_states[y + 1] != SUZUKI_ROW_EMPTY;
+            if previous_nonempty || next_nonempty {
+                let row_base = (y + 1) * padded_width + 1;
+                self.suzuki_labels_u8[row_base..row_base + width].fill(0);
+            }
         }
 
         self.suzuki_nbd_to_contour.clear();

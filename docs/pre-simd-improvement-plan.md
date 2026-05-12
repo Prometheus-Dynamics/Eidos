@@ -97,6 +97,11 @@ Progress:
   to about `0.37 ms`. Matching OpenCV `findContours(RETR_CCOMP,
   CHAIN_APPROX_NONE)` is about `4.01 ms` random, `0.23 ms` camera/dense, and
   `0.18 ms` sparse on the same generated fixtures.
+- Done: sparse preprocessing now clears only empty rows adjacent to non-empty
+  rows, leaving far empty scratch rows untouched because the Suzuki follower
+  cannot read them. A stale-scratch reuse test covers a noisy frame followed by
+  a sparse frame. On 1920x1080 R8 sparse this moved the focused run to about
+  `0.36 ms`.
 
 ### Connected Components And Region Extraction
 
