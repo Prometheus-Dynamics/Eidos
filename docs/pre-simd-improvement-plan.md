@@ -49,7 +49,7 @@ shape first, then compare against OpenCV on matching fixtures.
 | P1 | Bilateral 3x3 | Done | Flatten padded-row neighbor access and hoist invariant weights without large pair tables. | No large scratch regression; random and camera fixtures improve. |
 | P2 | Flood/regions/components | Pending | Convert pixel queues to scanline/run queues where exact connectivity permits. | Queue pressure and scratch fall on sparse/large-region masks. |
 | P2 | Morphology/skeleton/hysteresis | Pending | Use compact state, active bounds, row rings, and padded borders. | Iterative ops avoid scanning unchanged full frames. |
-| P2 | Warp/remap | Pending | Split identity, translation, affine nearest, and general remap scalar kernels. | Each named mode has direct OpenCV comparison and no benchmark ambiguity. |
+| P2 | Warp/remap | Done | Split identity, translation, affine nearest, and general remap scalar kernels. | Each named mode has direct OpenCV comparison and no benchmark ambiguity. |
 
 ## Area Notes
 
@@ -247,6 +247,23 @@ Progress:
   as separate named scalar paths.
 - Precompute row increments and clamp spans.
 - Move border policy handling out of the inner loop when possible.
+
+Progress:
+
+- Done: identity nearest affine and identity nearest remap use direct row copies
+  instead of the general sampler.
+- Done: integer `AffineTransform::translation(dx, dy)` with nearest
+  interpolation and clamp border now uses a direct shifted-row copy path. This
+  preserves the named nearest/clamp affine semantics and handles different
+  source/destination sizes by clamping edge pixels.
+- Verified: `cargo test -p eidos-geometry warp_affine --release`.
+- Verified: `metrics/pre-simd-warp-translation-fast-2026-05-12/` moved
+  1920x1080 `warp_affine_translation_nearest` from about `39-41 ms` to about
+  `0.50-0.81 ms` across gradient, random, and camera_frame fixtures with
+  `0 B` scratch. The same OpenCV fixture target is about `2.0 ms`.
+- Remaining gap: general non-integer affine and bilinear/perspective paths
+  still use the scalar sampler. They should remain separate from this exact
+  integer-translation mode.
 
 ## Benchmark Requirements
 

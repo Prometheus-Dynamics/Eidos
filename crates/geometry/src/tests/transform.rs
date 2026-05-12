@@ -959,6 +959,43 @@ fn warp_affine_translates_destination_to_source_coordinates() {
 }
 
 #[test]
+fn warp_affine_integer_translation_clamps_with_direct_row_copy() {
+    let mut src = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 2,
+    })
+    .build()
+    .expect("src");
+    src.visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            let values = if y == 0 { [1, 2, 3] } else { [4, 5, 6] };
+            row.data()[0..3].copy_from_slice(&values);
+        });
+    let mut dst = FrameFixture::new(FixtureSize {
+        width: 5,
+        height: 3,
+    })
+    .build()
+    .expect("dst");
+
+    FrameWarper::new()
+        .warp_affine(WarpAffineArgs {
+            src: &src,
+            dst: &mut dst,
+            dst_to_src: AffineTransform::translation(1.0, -1.0),
+            interpolation: Interpolation::Nearest,
+            border: BorderMode::Clamp,
+        })
+        .expect("warp");
+
+    let plane = dst.planes().pop().expect("plane");
+    assert_eq!(&plane.data()[0..5], &[2, 3, 3, 3, 3]);
+    assert_eq!(&plane.data()[5..10], &[2, 3, 3, 3, 3]);
+    assert_eq!(&plane.data()[10..15], &[5, 6, 6, 6, 6]);
+}
+
+#[test]
 fn warp_perspective_supports_constant_border_for_unmappable_points() {
     let src = FrameFixture::new(FixtureSize {
         width: 1,
