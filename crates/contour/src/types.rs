@@ -40,6 +40,7 @@ pub struct ContourFinder {
     pub(crate) queue: Vec<u32>,
     pub(crate) boundary_marks: MarkPlane,
     pub(crate) background_marks: MarkPlane,
+    pub(crate) suzuki_labels_u8: Vec<u8>,
     pub(crate) suzuki_labels_i16: Vec<i16>,
     pub(crate) suzuki_labels: Vec<i32>,
     pub(crate) suzuki_nbd_to_contour: Vec<Option<usize>>,

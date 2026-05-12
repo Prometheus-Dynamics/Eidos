@@ -305,6 +305,39 @@ fn suzuki_abe_ccomp_border_following_can_suppress_hole_outputs() {
 }
 
 #[test]
+fn suzuki_abe_ccomp_border_following_falls_back_after_byte_label_budget() {
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 48,
+        height: 48,
+    })
+    .build_mask()
+    .expect("mask");
+    mask.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            if y % 3 == 1 {
+                for x in (1..48).step_by(3) {
+                    row.data()[x] = 255;
+                }
+            }
+        });
+    let mut finder = ContourFinder::new(ContourFinderConfig {
+        algorithm: ContourTraceAlgorithm::SuzukiAbeCcompBorderFollowing,
+        ..ContourFinderConfig::default()
+    });
+
+    let contours = finder
+        .apply(ContourFinderArgs { mask: &mask })
+        .expect("contours")
+        .clone();
+
+    assert!(contours.items.len() > 127);
+    assert_eq!(finder.hierarchy().len(), contours.items.len());
+    assert!(finder.hierarchy().iter().all(|entry| !entry.is_hole));
+}
+
+#[test]
 fn contour_finder_metrics_report_native_path_and_scratch() {
     let mut mask = FrameFixture::new(FixtureSize {
         width: 5,
