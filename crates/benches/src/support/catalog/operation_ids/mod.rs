@@ -1,0 +1,156 @@
+use super::*;
+pub(crate) fn mask_operation_id(operation: &str) -> CvOperationId {
+    match operation {
+        "threshold_otsu" => CvOperationId::MaskOtsuThreshold,
+        "threshold_adaptive_mean" => CvOperationId::MaskAdaptiveMeanThreshold,
+        "threshold_adaptive_gaussian" => CvOperationId::MaskAdaptiveGaussianThreshold,
+        "threshold_hysteresis" => CvOperationId::MaskHysteresisThreshold,
+        "threshold_triangle" => CvOperationId::MaskTriangleThreshold,
+        "threshold_sauvola" => CvOperationId::MaskSauvolaThreshold,
+        "threshold_niblack" => CvOperationId::MaskNiblackThreshold,
+        "invert" => CvOperationId::MaskInvert,
+        "apply_luma_arithmetic" => CvOperationId::MaskGrayscaleArithmetic,
+        "combine" => CvOperationId::MaskCombine,
+        "morphology" => CvOperationId::MaskMorphology,
+        "hit_or_miss" => CvOperationId::MaskHitOrMiss,
+        "reconstruct_morphology" => CvOperationId::MaskMorphologicalReconstruction,
+        "connected_components" => CvOperationId::MaskConnectedComponents,
+        "downscale" => CvOperationId::MaskDownscale,
+        "fill_holes" => CvOperationId::MaskHoleFill,
+        "clear_border" => CvOperationId::MaskBorderClear,
+        "flood_fill_seeded" => CvOperationId::MaskSeededFloodFill,
+        "flood_fill_luma_tolerance" => CvOperationId::MaskToleranceLumaFloodFill,
+        "distance_transform" | "distance_transform_chessboard" | "distance_transform_l2" => {
+            CvOperationId::MaskDistanceTransform
+        }
+        "remove_small_noise" => CvOperationId::MaskRemoveSmallNoise,
+        "remove_small_holes" => CvOperationId::MaskRemoveSmallHoles,
+        "prepare_watershed" => CvOperationId::MaskWatershedPrep,
+        "filter_majority" => CvOperationId::MaskMajorityFilter,
+        "prune_sparse" => CvOperationId::MaskSparsePruner,
+        "skeletonize" | "skeletonize_zhang_suen" => CvOperationId::MaskSkeletonize,
+        "gate_by_gradient" => CvOperationId::MaskGradientGate,
+        "copy" => CvOperationId::MaskCopy,
+        "fill" => CvOperationId::MaskFill,
+        "apply_sparse" => CvOperationId::MaskSparseApply,
+        _ => CvOperationId::Unknown,
+    }
+}
+
+pub(crate) fn filter_operation_id(operation: &str) -> CvOperationId {
+    match operation {
+        "blur_gaussian" => CvOperationId::FilterGaussianBlur,
+        "blur_median" => CvOperationId::FilterMedianBlur,
+        "convolve_luma" => CvOperationId::FilterConvolveLuma,
+        "edge_luma" => CvOperationId::FilterEdgeLuma,
+        "sobel_edges" => CvOperationId::FilterSobelEdges,
+        "prewitt_edges" | "scharr_edges" => CvOperationId::FilterEdgeLuma,
+        "compute_gradient" => CvOperationId::FilterGradientOutput,
+        "convolve_luma_f32" => CvOperationId::FilterConvolveLumaF32,
+        "contrast_stretch" => CvOperationId::FilterContrastStretch,
+        "min_max_normalize" => CvOperationId::FilterMinMaxNormalize,
+        "apply_lut" => CvOperationId::FilterApplyLut,
+        "filter_bilateral" => CvOperationId::FilterBilateral,
+        "filter_local" => CvOperationId::FilterLocal,
+        "denoise_speckles" => CvOperationId::FilterSpeckleDenoise,
+        "difference_of_gaussians" => CvOperationId::FilterDifferenceOfGaussians,
+        "laplacian_of_gaussian" => CvOperationId::FilterLaplacianOfGaussian,
+        "non_max_suppression" => CvOperationId::FilterNonMaxSuppression,
+        "build_pyramid" => CvOperationId::FilterImagePyramid,
+        "gamma_correction" => CvOperationId::FilterGammaCorrection,
+        "equalize_histogram" => CvOperationId::FilterEqualizeHistogram,
+        "unsharp_mask" => CvOperationId::FilterUnsharpMask,
+        "high_boost_sharpen" => CvOperationId::FilterHighBoostSharpen,
+        "clahe" => CvOperationId::FilterClahe,
+        _ => CvOperationId::Unknown,
+    }
+}
+
+pub(crate) fn color_operation_id(operation: &str) -> CvOperationId {
+    match operation {
+        "threshold_color" => CvOperationId::ColorMask,
+        "adjust_color" => CvOperationId::ColorAdjust,
+        "bayer_to_luma" => CvOperationId::ColorBayerToLuma,
+        "bayer_demosaic_to_rgb" | "bayer_demosaic_bilinear_3x3_to_rgb" => {
+            CvOperationId::ColorBayerDemosaicToRgb
+        }
+        "channel_swap" => CvOperationId::ColorChannelSwap,
+        "in_place_channel_swap" => CvOperationId::ColorInPlaceChannelSwap,
+        "alpha_premultiply" => CvOperationId::ColorAlphaPremultiply,
+        "alpha_unpremultiply" => CvOperationId::ColorAlphaUnpremultiply,
+        "rgb_to_hsv" => CvOperationId::ColorRgbToHsv,
+        "hsv_to_rgb" => CvOperationId::ColorHsvToRgb,
+        "rgb_to_ycbcr" => CvOperationId::ColorRgbToYcbcr,
+        "ycbcr_to_rgb" => CvOperationId::ColorYcbcrToRgb,
+        "rgb_to_lab" => CvOperationId::ColorRgbToLab,
+        "lab_to_rgb" => CvOperationId::ColorLabToRgb,
+        "histogram_color" => CvOperationId::ColorHistogram,
+        "joint_histogram" => CvOperationId::ColorJointHistogram,
+        "measure_color_stats" => CvOperationId::ColorStats,
+        "measure_color_percentiles" => CvOperationId::ColorPercentileStats,
+        "apply_mask" => CvOperationId::ColorMaskApplicator,
+        "merge_masks" => CvOperationId::ColorMergeMasks,
+        _ => CvOperationId::Unknown,
+    }
+}
+
+pub(crate) fn geometry_operation_id(operation: &str) -> CvOperationId {
+    match operation {
+        "rotate" => CvOperationId::GeometryFrameRotator,
+        "flip" => CvOperationId::GeometryFrameFlipper,
+        "crop" => CvOperationId::GeometryFrameCropper,
+        "remap" => CvOperationId::GeometryRemapper,
+        "warp_affine_identity_copy" | "warp_affine_translation_nearest" => {
+            CvOperationId::GeometryFrameWarper
+        }
+        _ => CvOperationId::Unknown,
+    }
+}
+
+pub(crate) fn motion_operation_id(operation: &str) -> CvOperationId {
+    match operation {
+        "absolute_difference" => CvOperationId::MotionAbsoluteDifference,
+        "threshold_difference" => CvOperationId::MotionThresholdDifference,
+        "trail_motion" => CvOperationId::MotionTrail,
+        "heat_map_fade" => CvOperationId::MotionHeatMapFade,
+        "highlight_motion" => CvOperationId::MotionHighlighter,
+        "running_average_background" => CvOperationId::MotionRunningAverageBackground,
+        "running_variance_background" => CvOperationId::MotionRunningVarianceBackground,
+        "sparse_lucas_kanade" => CvOperationId::MotionSparseLucasKanade,
+        "dense_block_matching" => CvOperationId::MotionDenseBlockMatching,
+        "extract_regions" => CvOperationId::MotionRegionTracks,
+        "scene_change" => CvOperationId::MotionFrameDifference,
+        _ => CvOperationId::Unknown,
+    }
+}
+
+pub(crate) fn draw_operation_id(_operation: &str) -> CvOperationId {
+    CvOperationId::Unknown
+}
+
+pub(crate) fn aruco_operation_id(operation: &str) -> CvOperationId {
+    match operation {
+        "sample_bit_grid" => CvOperationId::ArucoBitGridSampler,
+        "detect_and_decode_quads" => CvOperationId::ArucoQuadDetectionDecoder,
+        "decode_quad" => CvOperationId::ArucoQuadDecoder,
+        "estimate_tag_pose" => CvOperationId::ArucoTagPoseEstimator,
+        _ => CvOperationId::Unknown,
+    }
+}
+
+pub(crate) fn contour_operation_id(operation: &str) -> CvOperationId {
+    match operation {
+        "measure_contours" => CvOperationId::ContourMeasurer,
+        "filter_contours" => CvOperationId::ContourFilter,
+        "select_largest_contour" => CvOperationId::ContourLargest,
+        "rank_contours" => CvOperationId::ContourRanker,
+        "analyze_contours" => CvOperationId::ContourAnalysis,
+        "convex_hull" => CvOperationId::ContourConvexHull,
+        "convexity_defects" => CvOperationId::ContourConvexityDefects,
+        "enclosing_circle" => CvOperationId::ContourEnclosingCircle,
+        "simplify_contours" => CvOperationId::ContourSimplifier,
+        "extract_quads" => CvOperationId::ContourQuadExtraction,
+        "shape_matching" => CvOperationId::ContourAnalysis,
+        _ => CvOperationId::Unknown,
+    }
+}

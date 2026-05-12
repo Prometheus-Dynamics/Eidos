@@ -1,0 +1,279 @@
+use super::*;
+pub(crate) fn run_color_to_luma_row(
+    row: &SupportMatrixRow,
+    size: BenchFrameSize,
+    iterations: u64,
+) -> Result<BenchReport, EidosError> {
+    let setup_start = Instant::now();
+    let src = build_frame(size, row.input_format)?;
+    let mut dst = build_luma_frame(size, row.output_format)?;
+    let mut op = ColorToLuma::new().with_metrics_level(CvMetricsLevel::Summary);
+    let setup_elapsed_ns = setup_start.elapsed().as_nanos();
+    let start = Instant::now();
+    let mut checksum = 0u64;
+    for _ in 0..iterations {
+        op.apply(ColorToLumaArgs {
+            src: &src,
+            dst: &mut dst,
+        })?;
+        checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+    }
+    finish_report(
+        row,
+        size,
+        iterations,
+        setup_elapsed_ns,
+        start,
+        checksum,
+        op.metrics(),
+    )
+}
+
+pub(crate) fn run_color_catalog_row(
+    row: &SupportMatrixRow,
+    size: BenchFrameSize,
+    iterations: u64,
+) -> Result<BenchReport, EidosError> {
+    let setup_start = Instant::now();
+    let src = build_frame(size, row.input_format)?;
+    let mut dst = build_frame(size, row.output_format)?;
+    let mut frame = build_frame(size, row.input_format)?;
+    let mask_format = if MASK_NATIVE.contains(&row.input_format) {
+        row.input_format
+    } else {
+        FourCc::R8
+    };
+    let mask_output_format = if MASK_NATIVE.contains(&row.output_format) {
+        row.output_format
+    } else {
+        FourCc::R8
+    };
+    let mask = build_mask_frame(size, mask_format)?;
+    let mask_b = build_mask_frame(size, mask_format)?;
+    let mut mask_dst = build_mask_frame(size, mask_output_format)?;
+    let mut luma_dst = if MASK_NATIVE.contains(&row.output_format) {
+        Some(build_luma_frame(size, row.output_format)?)
+    } else {
+        None
+    };
+    let setup_elapsed_ns = setup_start.elapsed().as_nanos();
+    let start = Instant::now();
+    let mut checksum = 0u64;
+    let mut scratch_high_water_bytes = 0usize;
+
+    match row.operation {
+        "threshold_color" => {
+            let mut op = ColorMask::new(ColorMaskConfig::LumaRange { min: 64, max: 192 });
+            for _ in 0..iterations {
+                op.apply(ColorMaskArgs {
+                    src: &src,
+                    dst: &mut mask_dst,
+                })?;
+                checksum = checksum.saturating_add(mask_dst.as_frame().descriptor().width as u64);
+            }
+        }
+        "adjust_color" => {
+            let mut op = ColorAdjust::new(ColorAdjustConfig {
+                brightness: 8.0,
+                contrast: 1.05,
+                saturation: 1.0,
+                hue_degrees: 0.0,
+            });
+            for _ in 0..iterations {
+                op.apply(ColorAdjustArgs { frame: &mut frame })?;
+                checksum = checksum.saturating_add(frame.descriptor().width as u64);
+            }
+        }
+        "bayer_to_luma" => {
+            let mut op = BayerToLuma::new();
+            let dst = luma_dst.as_mut().ok_or(EidosError::UnsupportedFormat {
+                fourcc: row.output_format,
+            })?;
+            for _ in 0..iterations {
+                op.apply(ColorToLumaArgs {
+                    src: &src,
+                    dst: &mut *dst,
+                })?;
+                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+            }
+        }
+        "bayer_demosaic_to_rgb" | "bayer_demosaic_bilinear_3x3_to_rgb" => {
+            let algorithm = if row.operation == "bayer_demosaic_bilinear_3x3_to_rgb" {
+                BayerDemosaicAlgorithm::Bilinear3x3
+            } else {
+                BayerDemosaicAlgorithm::GreenSmoothedBilinear3x3
+            };
+            let mut op = BayerDemosaicToRgb::new_with_algorithm(algorithm);
+            for _ in 0..iterations {
+                op.apply(ColorConvertArgs {
+                    src: &src,
+                    dst: &mut dst,
+                })?;
+                checksum = checksum.saturating_add(dst.descriptor().width as u64);
+            }
+        }
+        "channel_swap" => {
+            let mut op = ChannelSwap::new();
+            for _ in 0..iterations {
+                op.apply(ColorConvertArgs {
+                    src: &src,
+                    dst: &mut dst,
+                })?;
+                checksum = checksum.saturating_add(dst.descriptor().width as u64);
+            }
+        }
+        "in_place_channel_swap" => {
+            let mut op = InPlaceChannelSwap::new();
+            for _ in 0..iterations {
+                op.apply(ColorAdjustArgs { frame: &mut frame })?;
+                checksum = checksum.saturating_add(frame.descriptor().width as u64);
+            }
+        }
+        "alpha_premultiply" => {
+            let mut op = AlphaPremultiply::new();
+            for _ in 0..iterations {
+                op.apply(ColorAdjustArgs { frame: &mut frame })?;
+                checksum = checksum.saturating_add(frame.descriptor().width as u64);
+            }
+        }
+        "alpha_unpremultiply" => {
+            let mut op = AlphaUnpremultiply::new();
+            for _ in 0..iterations {
+                op.apply(ColorAdjustArgs { frame: &mut frame })?;
+                checksum = checksum.saturating_add(frame.descriptor().width as u64);
+            }
+        }
+        "rgb_to_hsv" => {
+            let mut op = RgbToHsvFrame::new();
+            for _ in 0..iterations {
+                op.apply(ColorConvertArgs {
+                    src: &src,
+                    dst: &mut dst,
+                })?;
+                checksum = checksum.saturating_add(dst.descriptor().width as u64);
+            }
+        }
+        "hsv_to_rgb" => {
+            let mut op = HsvToRgbFrame::new();
+            for _ in 0..iterations {
+                op.apply(ColorConvertArgs {
+                    src: &src,
+                    dst: &mut dst,
+                })?;
+                checksum = checksum.saturating_add(dst.descriptor().width as u64);
+            }
+        }
+        "rgb_to_ycbcr" => {
+            let mut op = RgbToYcbcrFrame::new();
+            for _ in 0..iterations {
+                op.apply(ColorConvertArgs {
+                    src: &src,
+                    dst: &mut dst,
+                })?;
+                checksum = checksum.saturating_add(dst.descriptor().width as u64);
+            }
+        }
+        "ycbcr_to_rgb" => {
+            let mut op = YcbcrToRgbFrame::new();
+            for _ in 0..iterations {
+                op.apply(ColorConvertArgs {
+                    src: &src,
+                    dst: &mut dst,
+                })?;
+                checksum = checksum.saturating_add(dst.descriptor().width as u64);
+            }
+        }
+        "rgb_to_lab" => {
+            let mut op = RgbToLabFrame::new();
+            for _ in 0..iterations {
+                op.apply(ColorConvertArgs {
+                    src: &src,
+                    dst: &mut dst,
+                })?;
+                checksum = checksum.saturating_add(dst.descriptor().width as u64);
+            }
+        }
+        "lab_to_rgb" => {
+            let mut op = LabToRgbFrame::new();
+            for _ in 0..iterations {
+                op.apply(ColorConvertArgs {
+                    src: &src,
+                    dst: &mut dst,
+                })?;
+                checksum = checksum.saturating_add(dst.descriptor().width as u64);
+            }
+        }
+        "histogram_color" => {
+            let mut op = ColorHistogram::new();
+            for _ in 0..iterations {
+                let result = op.calculate(ColorHistogramArgs { src: &src })?;
+                checksum = checksum.saturating_add(result.channels[0][0] as u64);
+            }
+        }
+        "joint_histogram" => {
+            let mut op = JointHistogram::new();
+            for _ in 0..iterations {
+                let result = op.calculate(JointHistogramArgs { src: &src })?;
+                checksum = checksum.saturating_add(result.bins.len() as u64);
+            }
+            scratch_high_water_bytes = 256usize
+                .saturating_mul(256)
+                .saturating_mul(size_of::<u32>());
+        }
+        "measure_color_stats" => {
+            let mut op = ColorStats::new();
+            for _ in 0..iterations {
+                let result = op.calculate(ColorStatsArgs { src: &src })?;
+                checksum = checksum.saturating_add(result.count);
+            }
+        }
+        "measure_color_percentiles" => {
+            let mut op = ColorPercentileStats::new();
+            for _ in 0..iterations {
+                let result = op.calculate(ColorStatsArgs { src: &src })?;
+                checksum = checksum.saturating_add(result.p50[0] as u64);
+            }
+        }
+        "apply_mask" => {
+            let mut op = MaskApplicator::new();
+            for _ in 0..iterations {
+                op.apply(ApplyMaskArgs {
+                    frame: &mut frame,
+                    mask: &mask,
+                })?;
+                checksum = checksum.saturating_add(frame.descriptor().width as u64);
+            }
+        }
+        "merge_masks" => {
+            let masks = [&mask, &mask_b];
+            let mut op = MergeMasks::new();
+            for _ in 0..iterations {
+                op.apply(MergeMasksArgs {
+                    masks: &masks,
+                    dst: &mut mask_dst,
+                })?;
+                checksum = checksum.saturating_add(mask_dst.as_frame().descriptor().width as u64);
+            }
+            scratch_high_water_bytes = masks.len().saturating_mul(size_of::<usize>());
+        }
+        _ => {
+            return Err(EidosError::OperationFailed {
+                context: "eidos-benches::support_matrix".to_owned(),
+                reason: format!(
+                    "color operation `{}` has no benchmark runner",
+                    row.operation
+                ),
+            });
+        }
+    }
+
+    finish_report_with_scratch(
+        row,
+        size,
+        iterations,
+        setup_elapsed_ns,
+        start,
+        checksum,
+        scratch_high_water_bytes,
+    )
+}

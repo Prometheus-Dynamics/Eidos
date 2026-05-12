@@ -1,0 +1,446 @@
+use super::*;
+pub(crate) fn run_threshold_row(
+    row: &SupportMatrixRow,
+    size: BenchFrameSize,
+    iterations: u64,
+) -> Result<BenchReport, EidosError> {
+    let setup_start = Instant::now();
+    let src = build_frame(size, row.input_format)?;
+    let mut dst = build_mask_frame(size, row.output_format)?;
+    let mut op = ThresholdLuma::new(ThresholdConfig { level: 128 })
+        .with_metrics_level(CvMetricsLevel::Summary);
+    let setup_elapsed_ns = setup_start.elapsed().as_nanos();
+    let start = Instant::now();
+    let mut checksum = 0u64;
+    for _ in 0..iterations {
+        let mask = op.apply_with_output(ThresholdOutputArgs {
+            src: &src,
+            output: eidos_mask::MaskOutput::Borrowed(&mut dst),
+        })?;
+        let width = match mask {
+            eidos_mask::MaskOutputResult::Borrowed(mask) => mask.as_frame().descriptor().width,
+            eidos_mask::MaskOutputResult::Allocated(mask) => mask.as_frame().descriptor().width,
+        };
+        checksum = checksum.saturating_add(width as u64);
+    }
+    finish_report(
+        row,
+        size,
+        iterations,
+        setup_elapsed_ns,
+        start,
+        checksum,
+        op.metrics(),
+    )
+}
+
+pub(crate) fn run_mask_catalog_row(
+    row: &SupportMatrixRow,
+    size: BenchFrameSize,
+    iterations: u64,
+) -> Result<BenchReport, EidosError> {
+    let setup_start = Instant::now();
+    let src = build_frame(size, row.input_format)?;
+    let src_b = build_frame(size, row.input_format)?;
+    let mask_input_format = if MASK_NATIVE.contains(&row.input_format) {
+        row.input_format
+    } else {
+        row.output_format
+    };
+    let mask = build_mask_frame(size, mask_input_format)?;
+    let mask_b = build_mask_frame(size, mask_input_format)?;
+    let mut dst = build_mask_frame(size, row.output_format)?;
+    let downscale_size = BenchFrameSize {
+        width: size.width.saturating_div(2).max(1),
+        height: size.height.saturating_div(2).max(1),
+    };
+    let mut downscale_dst = build_mask_frame(downscale_size, row.output_format)?;
+    let setup_elapsed_ns = setup_start.elapsed().as_nanos();
+    let start = Instant::now();
+    let mut checksum = 0u64;
+    let mut scratch_high_water_bytes = 0usize;
+
+    match row.operation {
+        "threshold_otsu" => {
+            let mut op = OtsuThreshold::new();
+            for _ in 0..iterations {
+                checksum = checksum.saturating_add(op.apply(OtsuThresholdArgs {
+                    src: &src,
+                    dst: &mut dst,
+                })? as u64);
+            }
+        }
+        "threshold_triangle" => {
+            let mut op = TriangleThreshold::new();
+            for _ in 0..iterations {
+                checksum = checksum.saturating_add(op.apply(OtsuThresholdArgs {
+                    src: &src,
+                    dst: &mut dst,
+                })? as u64);
+            }
+        }
+        "threshold_adaptive_mean" => {
+            let mut op = AdaptiveMeanThreshold::new(AdaptiveThresholdConfig {
+                radius: 3,
+                offset: 5,
+            });
+            for _ in 0..iterations {
+                op.apply(ThresholdArgs {
+                    src: &src,
+                    dst: &mut dst,
+                })?;
+                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+            }
+            scratch_high_water_bytes = op.scratch_diagnostics().peak_capacity_bytes;
+        }
+        "threshold_adaptive_gaussian" => {
+            let mut op = AdaptiveGaussianThreshold::new(AdaptiveThresholdConfig {
+                radius: 3,
+                offset: 5,
+            });
+            for _ in 0..iterations {
+                op.apply(ThresholdArgs {
+                    src: &src,
+                    dst: &mut dst,
+                })?;
+                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+            }
+            scratch_high_water_bytes = op.scratch_diagnostics().peak_capacity_bytes;
+        }
+        "threshold_hysteresis" => {
+            let mut op = HysteresisThreshold::new(HysteresisThresholdConfig { low: 64, high: 128 });
+            for _ in 0..iterations {
+                op.apply(ThresholdArgs {
+                    src: &src,
+                    dst: &mut dst,
+                })?;
+                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+            }
+            scratch_high_water_bytes = op.scratch_diagnostics().peak_capacity_bytes;
+        }
+        "threshold_sauvola" => {
+            let mut op = SauvolaThreshold::new(LocalThresholdConfig {
+                radius: 3,
+                k_milli: 200,
+            });
+            for _ in 0..iterations {
+                op.apply(ThresholdArgs {
+                    src: &src,
+                    dst: &mut dst,
+                })?;
+                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+            }
+            scratch_high_water_bytes = op.scratch_diagnostics().peak_capacity_bytes;
+        }
+        "threshold_niblack" => {
+            let mut op = NiblackThreshold::new(LocalThresholdConfig {
+                radius: 3,
+                k_milli: -200,
+            });
+            for _ in 0..iterations {
+                op.apply(ThresholdArgs {
+                    src: &src,
+                    dst: &mut dst,
+                })?;
+                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+            }
+            scratch_high_water_bytes = op.scratch_diagnostics().peak_capacity_bytes;
+        }
+        "invert" => {
+            let mut op = InvertMask::new();
+            for _ in 0..iterations {
+                op.apply(InvertMaskArgs { mask: &mut dst })?;
+                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+            }
+        }
+        "apply_luma_arithmetic" => {
+            let mut op = GrayscaleArithmetic::new(GrayscaleArithmeticConfig {
+                op: GrayscaleArithmeticOp::AbsDiff,
+                threshold: Some(32),
+            });
+            for _ in 0..iterations {
+                op.apply(GrayscaleArithmeticArgs {
+                    lhs: &src,
+                    rhs: &src_b,
+                    dst: &mut dst,
+                })?;
+                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+            }
+        }
+        "combine" => {
+            let mut op = MaskCombine::new(MaskCombineOp::Or);
+            for _ in 0..iterations {
+                op.apply(MaskCombineArgs {
+                    lhs: &mask,
+                    rhs: &mask_b,
+                    dst: &mut dst,
+                })?;
+                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+            }
+        }
+        "morphology" => {
+            let mut op = Morphology::new(MorphologyConfig {
+                op: MorphologyOp::Open,
+                radius: 1,
+            });
+            for _ in 0..iterations {
+                op.apply(MorphologyArgs {
+                    src: &mask,
+                    dst: &mut dst,
+                })?;
+                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+            }
+        }
+        "hit_or_miss" => {
+            let kernel = HitOrMissKernel::new(
+                3,
+                3,
+                1,
+                1,
+                vec![
+                    HitOrMissValue::Any,
+                    HitOrMissValue::Foreground,
+                    HitOrMissValue::Any,
+                    HitOrMissValue::Background,
+                    HitOrMissValue::Foreground,
+                    HitOrMissValue::Background,
+                    HitOrMissValue::Any,
+                    HitOrMissValue::Foreground,
+                    HitOrMissValue::Any,
+                ],
+            );
+            let mut op = HitOrMiss::new(kernel);
+            for _ in 0..iterations {
+                op.apply(HitOrMissArgs {
+                    src: &mask,
+                    dst: &mut dst,
+                })?;
+                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+            }
+        }
+        "reconstruct_morphology" => {
+            let mut op = MorphologicalReconstruction::new(Connectivity::Four);
+            for _ in 0..iterations {
+                op.apply(MorphologicalReconstructionArgs {
+                    marker: &mask,
+                    mask: &mask_b,
+                    dst: &mut dst,
+                })?;
+                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+            }
+        }
+        "connected_components" => {
+            let mut op = ConnectedComponents::new();
+            for _ in 0..iterations {
+                let components = op.apply(ConnectedComponentsArgs { mask: &mask })?;
+                checksum = checksum.saturating_add(components.items.len() as u64);
+            }
+        }
+        "downscale" => {
+            let mut op = MaskDownscale::new(MaskDownscaleConfig { factor: 2 });
+            for _ in 0..iterations {
+                op.apply(MaskDownscaleArgs {
+                    src: &mask,
+                    dst: &mut downscale_dst,
+                })?;
+                checksum =
+                    checksum.saturating_add(downscale_dst.as_frame().descriptor().width as u64);
+            }
+        }
+        "fill_holes" => {
+            let mut op = HoleFill::new();
+            for _ in 0..iterations {
+                op.apply(MaskInPlaceArgs { mask: &mut dst })?;
+                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+            }
+            scratch_high_water_bytes = op.scratch_diagnostics().peak_capacity_bytes;
+        }
+        "clear_border" => {
+            let mut op = BorderClear::new();
+            for _ in 0..iterations {
+                op.apply(MaskInPlaceArgs { mask: &mut dst })?;
+                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+            }
+            scratch_high_water_bytes = op.scratch_diagnostics().peak_capacity_bytes;
+        }
+        "flood_fill_seeded" => {
+            let mut op = SeededFloodFill::new(SeededFloodFillConfig { fill: 255 });
+            for _ in 0..iterations {
+                checksum = checksum.saturating_add(op.apply_output(
+                    FloodFillOutputMode::Mask,
+                    FloodFillOutputArgs {
+                        src: &mask,
+                        dst: &mut dst,
+                        seed_x: size.width / 2,
+                        seed_y: size.height / 2,
+                    },
+                )? as u64);
+            }
+            scratch_high_water_bytes = op.scratch_diagnostics().peak_capacity_bytes;
+        }
+        "flood_fill_luma_tolerance" => {
+            let mut op = ToleranceLumaFloodFill::new(LumaFloodFillConfig {
+                tolerance: 8,
+                output: FloodFillOutputMode::Mask,
+            });
+            for _ in 0..iterations {
+                checksum = checksum.saturating_add(op.apply(LumaFloodFillArgs {
+                    src: &src,
+                    dst: &mut dst,
+                    seed_x: size.width / 2,
+                    seed_y: size.height / 2,
+                })? as u64);
+            }
+            scratch_high_water_bytes = op.scratch_diagnostics().peak_capacity_bytes;
+        }
+        "distance_transform" | "distance_transform_chessboard" | "distance_transform_l2" => {
+            let mut op = DistanceTransform::new();
+            let metric = match row.operation {
+                "distance_transform" => DistanceMetric::L1,
+                "distance_transform_chessboard" => DistanceMetric::Chessboard,
+                "distance_transform_l2" => DistanceMetric::L2,
+                _ => unreachable!("distance transform operation filter matched unknown metric"),
+            };
+            for _ in 0..iterations {
+                op.apply_metric(
+                    metric,
+                    DistanceTransformArgs {
+                        src: &mask,
+                        dst: &mut dst,
+                    },
+                )?;
+                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+            }
+            scratch_high_water_bytes = op.scratch_diagnostics().peak_capacity_bytes;
+        }
+        "remove_small_noise" => {
+            let mut op = RemoveSmallNoise::new(AreaCleanupConfig { max_area: 16 });
+            for _ in 0..iterations {
+                op.apply(MaskInPlaceArgs { mask: &mut dst })?;
+                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+            }
+        }
+        "remove_small_holes" => {
+            let mut op = RemoveSmallHoles::new(AreaCleanupConfig { max_area: 16 });
+            for _ in 0..iterations {
+                op.apply(MaskInPlaceArgs { mask: &mut dst })?;
+                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+            }
+            scratch_high_water_bytes = op.scratch_diagnostics().peak_capacity_bytes;
+        }
+        "prepare_watershed" => {
+            let mut op = WatershedPrep::new(WatershedPrepConfig::exact_l2(3));
+            for _ in 0..iterations {
+                op.apply(DistanceTransformArgs {
+                    src: &mask,
+                    dst: &mut dst,
+                })?;
+                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+            }
+            scratch_high_water_bytes = op.scratch_diagnostics().peak_capacity_bytes;
+        }
+        "filter_majority" => {
+            let mut op = MajorityFilter::new(NeighborhoodConfig {
+                radius: 1,
+                threshold: 5,
+            });
+            for _ in 0..iterations {
+                op.apply(MaskInPlaceArgs { mask: &mut dst })?;
+                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+            }
+        }
+        "prune_sparse" => {
+            let mut op = SparsePruner::new(NeighborhoodConfig {
+                radius: 1,
+                threshold: 2,
+            });
+            for _ in 0..iterations {
+                op.apply(MaskInPlaceArgs { mask: &mut dst })?;
+                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+            }
+        }
+        "skeletonize" => {
+            let mut op = Skeletonize::with_config(SkeletonizeConfig::iterative_morphology());
+            for _ in 0..iterations {
+                op.apply(MorphologyArgs {
+                    src: &mask,
+                    dst: &mut dst,
+                })?;
+                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+            }
+            scratch_high_water_bytes = op.scratch_capacity_bytes();
+        }
+        "skeletonize_zhang_suen" => {
+            let mut op = Skeletonize::with_config(SkeletonizeConfig::zhang_suen());
+            for _ in 0..iterations {
+                op.apply(MorphologyArgs {
+                    src: &mask,
+                    dst: &mut dst,
+                })?;
+                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+            }
+            scratch_high_water_bytes = op.scratch_capacity_bytes();
+        }
+        "gate_by_gradient" => {
+            let mut op = GradientGate::new(GradientGateConfig {
+                radius: 1,
+                min_gradient: 8,
+            });
+            for _ in 0..iterations {
+                op.apply(GradientGateArgs {
+                    mask: &mut dst,
+                    gray: &src,
+                })?;
+                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+            }
+        }
+        "copy" => {
+            let mut op = MaskCopy::new();
+            for _ in 0..iterations {
+                op.apply(MaskCopyArgs {
+                    src: &mask,
+                    dst: &mut dst,
+                    roi: None,
+                })?;
+                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+            }
+        }
+        "fill" => {
+            let mut op = MaskFill::new();
+            for _ in 0..iterations {
+                op.apply(MaskFillArgs {
+                    mask: &mut dst,
+                    value: 255,
+                    roi: None,
+                })?;
+                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+            }
+        }
+        "apply_sparse" => {
+            let mut op = MaskSparseApply::new();
+            for _ in 0..iterations {
+                checksum = checksum.saturating_add(op.apply(MaskSparseApplyArgs {
+                    src: &mask,
+                    dst: &mut dst,
+                    value: 255,
+                })? as u64);
+            }
+        }
+        _ => {
+            return Err(EidosError::OperationFailed {
+                context: "eidos-benches::support_matrix".to_owned(),
+                reason: format!("mask operation `{}` has no benchmark runner", row.operation),
+            });
+        }
+    }
+
+    finish_report_with_scratch(
+        row,
+        size,
+        iterations,
+        setup_elapsed_ns,
+        start,
+        checksum,
+        scratch_high_water_bytes,
+    )
+}

@@ -133,7 +133,7 @@ Plain module splits are the default first move.
 | [x] | `detectors` | aruco wrapper and pipeline composition are separated from lower-crate kernels | keep operation orchestration here; kernels live in lower crates |
 | [x] | `calibration` | algorithm files already separated | keep; split solver internals only around optimization kernels |
 | [x] | `temporal` | algorithm files already separated | keep; backend split unlikely until tracking/filter kernels grow |
-| [x] | `benches` | support matrix split into typed concern modules | keep catalog, runners, reports, comparisons, and fixture selection separated |
+| [x] | `benches` | support matrix split into typed concern modules; catalog and runner modules are split by concern/crate | keep catalog, runners, reports, comparisons, and fixture selection separated |
 
 ## Current Layout Audit
 
@@ -153,7 +153,7 @@ binary entrypoints remain as loose `.rs` files.
 | `draw` | `primitives/{api,segments,points,luma,target_arrow}/mod.rs`, `raster/{basic,polygon}/mod.rs`, and `overlays/{frame_mask,heatmap_label}/mod.rs` |
 | `aruco` | `detect/decode_quad/mod.rs`; dictionary data remains generated data modules under directory leaves |
 | `detectors` | `pipeline/composition/mod.rs`; detector crate remains orchestration-oriented |
-| `benches` | `support/{types,matrix_core,reporting,catalog,runners,fixtures,formats}/mod.rs` as concern modules; no CV operation kernels live here |
+| `benches` | `support/{types,matrix_core,reporting,fixtures,formats}/mod.rs`, `support/catalog/{formats,summaries,rows,operation_ids,benchmarkable}/mod.rs`, and `support/runners/{dispatch,mask,filter,color,motion,geometry,contour,draw,aruco,detectors,sampling,calibration,temporal,report}/mod.rs`; no CV operation kernels live here |
 
 Current audit commands:
 
@@ -205,6 +205,10 @@ No step should mix architecture movement with algorithm or optimization changes.
   named operation modules.
 - [x] Split `benches::support` into `types`, `matrix_core`, `reporting`,
   `catalog`, `runners`, `fixtures`, and `formats` files.
+- [x] Split remaining bench support monoliths so `catalog` owns format tables,
+  summaries, row generation, operation ids, and benchmarkability checks as
+  separate modules, while `runners` owns one runner module per crate plus
+  dispatch and report helpers.
 - [x] Split `sampling` out of monolithic `lib.rs` into type, policy,
   coefficient, remap, luma, color, quad, grid, border, math, and test modules.
 - [x] Split `io` out of monolithic `lib.rs` into type/policy, report,

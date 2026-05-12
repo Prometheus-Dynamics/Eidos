@@ -1,0 +1,342 @@
+use super::*;
+impl FormatSupportStatus {
+    pub(crate) fn symbol(self) -> &'static str {
+        match self {
+            Self::Unsupported => "❌",
+            Self::Native => "✅",
+            Self::Costly => "🟨",
+            Self::NotApplicable => "➖",
+        }
+    }
+}
+
+pub(crate) fn summary(
+    crate_name: &'static str,
+    operation: &'static str,
+    native: &[FourCc],
+    costly: &[FourCc],
+) -> OperationSupportSummary {
+    OperationSupportSummary {
+        crate_name,
+        operation,
+        cells: SUPPORT_SUMMARY_FORMATS
+            .iter()
+            .copied()
+            .map(|format| FormatSupportCell {
+                format,
+                status: format_status(format, native, costly),
+            })
+            .collect(),
+    }
+}
+
+pub(crate) fn not_applicable_summary(
+    crate_name: &'static str,
+    operation: &'static str,
+) -> OperationSupportSummary {
+    OperationSupportSummary {
+        crate_name,
+        operation,
+        cells: SUPPORT_SUMMARY_FORMATS
+            .iter()
+            .copied()
+            .map(|format| FormatSupportCell {
+                format,
+                status: FormatSupportStatus::NotApplicable,
+            })
+            .collect(),
+    }
+}
+
+pub(crate) fn format_status(
+    format: FourCc,
+    native: &[FourCc],
+    costly: &[FourCc],
+) -> FormatSupportStatus {
+    if native.contains(&format) {
+        FormatSupportStatus::Native
+    } else if costly.contains(&format) {
+        FormatSupportStatus::Costly
+    } else {
+        FormatSupportStatus::Unsupported
+    }
+}
+
+pub(crate) fn operation_support_catalog() -> Vec<OperationSupportSummary> {
+    let mut summaries = Vec::new();
+    for (crate_name, operation, native, costly) in [
+        ("mask", "threshold", LUMA_NATIVE, LUMA_DERIVED),
+        ("mask", "threshold_otsu", LUMA_NATIVE, LUMA_DERIVED),
+        ("mask", "threshold_adaptive_mean", LUMA_NATIVE, LUMA_DERIVED),
+        (
+            "mask",
+            "threshold_adaptive_gaussian",
+            LUMA_NATIVE,
+            LUMA_DERIVED,
+        ),
+        ("mask", "threshold_hysteresis", LUMA_NATIVE, LUMA_DERIVED),
+        ("mask", "threshold_triangle", LUMA_NATIVE, LUMA_DERIVED),
+        ("mask", "threshold_sauvola", LUMA_NATIVE, LUMA_DERIVED),
+        ("mask", "threshold_niblack", LUMA_NATIVE, LUMA_DERIVED),
+        ("mask", "invert", MASK_NATIVE, EMPTY_FORMATS),
+        ("mask", "apply_luma_arithmetic", LUMA_NATIVE, LUMA_DERIVED),
+        ("mask", "combine", MASK_NATIVE, EMPTY_FORMATS),
+        ("mask", "morphology", MASK_NATIVE, EMPTY_FORMATS),
+        ("mask", "hit_or_miss", MASK_NATIVE, EMPTY_FORMATS),
+        ("mask", "reconstruct_morphology", MASK_NATIVE, EMPTY_FORMATS),
+        ("mask", "connected_components", MASK_NATIVE, EMPTY_FORMATS),
+        ("mask", "downscale", MASK_NATIVE, EMPTY_FORMATS),
+        ("mask", "fill_holes", MASK_NATIVE, EMPTY_FORMATS),
+        ("mask", "clear_border", MASK_NATIVE, EMPTY_FORMATS),
+        ("mask", "flood_fill_seeded", MASK_NATIVE, EMPTY_FORMATS),
+        (
+            "mask",
+            "flood_fill_luma_tolerance",
+            LUMA_NATIVE,
+            LUMA_DERIVED,
+        ),
+        ("mask", "distance_transform", MASK_NATIVE, EMPTY_FORMATS),
+        (
+            "mask",
+            "distance_transform_chessboard",
+            MASK_NATIVE,
+            EMPTY_FORMATS,
+        ),
+        ("mask", "distance_transform_l2", MASK_NATIVE, EMPTY_FORMATS),
+        ("mask", "remove_small_noise", MASK_NATIVE, EMPTY_FORMATS),
+        ("mask", "remove_small_holes", MASK_NATIVE, EMPTY_FORMATS),
+        ("mask", "prepare_watershed", MASK_NATIVE, EMPTY_FORMATS),
+        ("mask", "filter_majority", MASK_NATIVE, EMPTY_FORMATS),
+        ("mask", "prune_sparse", MASK_NATIVE, EMPTY_FORMATS),
+        ("mask", "skeletonize", MASK_NATIVE, EMPTY_FORMATS),
+        ("mask", "skeletonize_zhang_suen", MASK_NATIVE, EMPTY_FORMATS),
+        ("mask", "gate_by_gradient", MASK_NATIVE, EMPTY_FORMATS),
+        ("mask", "copy", MASK_NATIVE, EMPTY_FORMATS),
+        ("mask", "fill", MASK_NATIVE, EMPTY_FORMATS),
+        ("mask", "apply_sparse", MASK_NATIVE, EMPTY_FORMATS),
+        ("filter", "blur_box", LUMA_NATIVE, LUMA_DERIVED),
+        ("filter", "blur_gaussian", LUMA_NATIVE, LUMA_DERIVED),
+        ("filter", "blur_median", LUMA_NATIVE, LUMA_DERIVED),
+        ("filter", "convolve_luma", LUMA_NATIVE, LUMA_DERIVED),
+        ("filter", "edge_luma", LUMA_NATIVE, LUMA_DERIVED),
+        ("filter", "sobel_edges", LUMA_NATIVE, LUMA_DERIVED),
+        ("filter", "compute_gradient", LUMA_NATIVE, LUMA_DERIVED),
+        ("filter", "convolve_luma_f32", LUMA_NATIVE, LUMA_DERIVED),
+        ("filter", "contrast_stretch", LUMA_NATIVE, EMPTY_FORMATS),
+        ("filter", "min_max_normalize", LUMA_NATIVE, EMPTY_FORMATS),
+        ("filter", "apply_lut", LUMA_NATIVE, EMPTY_FORMATS),
+        ("filter", "filter_bilateral", LUMA_NATIVE, LUMA_DERIVED),
+        ("filter", "filter_local", LUMA_NATIVE, LUMA_DERIVED),
+        ("filter", "denoise_speckles", LUMA_NATIVE, LUMA_DERIVED),
+        (
+            "filter",
+            "difference_of_gaussians",
+            LUMA_NATIVE,
+            LUMA_DERIVED,
+        ),
+        ("filter", "laplacian_of_gaussian", LUMA_NATIVE, LUMA_DERIVED),
+        ("filter", "non_max_suppression", LUMA_NATIVE, EMPTY_FORMATS),
+        ("filter", "build_pyramid", LUMA_NATIVE, LUMA_DERIVED),
+        ("filter", "gamma_correction", LUMA_NATIVE, EMPTY_FORMATS),
+        ("filter", "equalize_histogram", LUMA_NATIVE, EMPTY_FORMATS),
+        ("filter", "unsharp_mask", LUMA_NATIVE, LUMA_DERIVED),
+        ("filter", "high_boost_sharpen", LUMA_NATIVE, LUMA_DERIVED),
+        ("filter", "clahe", LUMA_NATIVE, EMPTY_FORMATS),
+        (
+            "color",
+            "threshold_color",
+            PACKED_NATIVE,
+            COLOR_PLANAR_COSTLY,
+        ),
+        ("color", "adjust_color", PACKED_NATIVE, EMPTY_FORMATS),
+        ("color", "convert_to_luma", EMPTY_FORMATS, PACKED_NATIVE),
+        ("color", "bayer_to_luma", BAYER_NATIVE, EMPTY_FORMATS),
+        (
+            "color",
+            "bayer_demosaic_to_rgb",
+            BAYER_NATIVE,
+            EMPTY_FORMATS,
+        ),
+        ("color", "channel_swap", PACKED_NATIVE, EMPTY_FORMATS),
+        (
+            "color",
+            "in_place_channel_swap",
+            PACKED_NATIVE,
+            EMPTY_FORMATS,
+        ),
+        ("color", "alpha_premultiply", ALPHA_NATIVE, EMPTY_FORMATS),
+        ("color", "alpha_unpremultiply", ALPHA_NATIVE, EMPTY_FORMATS),
+        ("color", "rgb_to_hsv", PACKED_NATIVE, EMPTY_FORMATS),
+        ("color", "hsv_to_rgb", PACKED_NATIVE, EMPTY_FORMATS),
+        ("color", "rgb_to_ycbcr", PACKED_NATIVE, EMPTY_FORMATS),
+        ("color", "ycbcr_to_rgb", PACKED_NATIVE, EMPTY_FORMATS),
+        ("color", "rgb_to_lab", PACKED_NATIVE, EMPTY_FORMATS),
+        ("color", "lab_to_rgb", PACKED_NATIVE, EMPTY_FORMATS),
+        ("color", "histogram_color", PACKED_NATIVE, EMPTY_FORMATS),
+        ("color", "joint_histogram", PACKED_NATIVE, EMPTY_FORMATS),
+        ("color", "measure_color_stats", PACKED_NATIVE, EMPTY_FORMATS),
+        (
+            "color",
+            "measure_color_percentiles",
+            PACKED_NATIVE,
+            EMPTY_FORMATS,
+        ),
+        ("color", "apply_mask", PACKED_NATIVE, EMPTY_FORMATS),
+        ("color", "merge_masks", MASK_NATIVE, EMPTY_FORMATS),
+        ("motion", "difference", LUMA_NATIVE, LUMA_DERIVED),
+        ("motion", "absolute_difference", LUMA_NATIVE, LUMA_DERIVED),
+        ("motion", "threshold_difference", LUMA_NATIVE, LUMA_DERIVED),
+        ("motion", "trail_motion", MASK_NATIVE, EMPTY_FORMATS),
+        ("motion", "heat_map_fade", HEATMAP_NATIVE, EMPTY_FORMATS),
+        ("motion", "highlight_motion", PACKED_NATIVE, EMPTY_FORMATS),
+        (
+            "motion",
+            "running_average_background",
+            LUMA_NATIVE,
+            LUMA_DERIVED,
+        ),
+        (
+            "motion",
+            "running_variance_background",
+            LUMA_NATIVE,
+            LUMA_DERIVED,
+        ),
+        ("motion", "sparse_lucas_kanade", LUMA_NATIVE, LUMA_DERIVED),
+        ("motion", "dense_block_matching", LUMA_NATIVE, LUMA_DERIVED),
+        ("motion", "extract_regions", MASK_NATIVE, EMPTY_FORMATS),
+        ("motion", "scene_change", LUMA_NATIVE, LUMA_DERIVED),
+        ("geometry", "resize_nearest", GEOMETRY_NATIVE, EMPTY_FORMATS),
+        ("geometry", "rotate", GEOMETRY_NATIVE, EMPTY_FORMATS),
+        ("geometry", "flip", GEOMETRY_NATIVE, EMPTY_FORMATS),
+        ("geometry", "crop", GEOMETRY_NATIVE, EMPTY_FORMATS),
+        ("geometry", "remap", GEOMETRY_NATIVE, EMPTY_FORMATS),
+        (
+            "geometry",
+            "warp_affine_identity_copy",
+            GEOMETRY_NATIVE,
+            EMPTY_FORMATS,
+        ),
+        (
+            "geometry",
+            "warp_affine_translation_nearest",
+            GEOMETRY_NATIVE,
+            EMPTY_FORMATS,
+        ),
+        (
+            "contour",
+            "connected_component_boundaries",
+            MASK_NATIVE,
+            EMPTY_FORMATS,
+        ),
+        (
+            "contour",
+            "connected_component_external_boundaries",
+            MASK_NATIVE,
+            EMPTY_FORMATS,
+        ),
+        (
+            "contour",
+            "raster_boundary_scan",
+            MASK_NATIVE,
+            EMPTY_FORMATS,
+        ),
+        (
+            "contour",
+            "suzuki_abe_external_border_following",
+            MASK_NATIVE,
+            EMPTY_FORMATS,
+        ),
+        (
+            "contour",
+            "suzuki_abe_ccomp_border_following",
+            MASK_NATIVE,
+            EMPTY_FORMATS,
+        ),
+        ("draw", "draw_primitives", DRAW_NATIVE, EMPTY_FORMATS),
+        ("draw", "overlay_mask", PACKED_NATIVE, EMPTY_FORMATS),
+        ("draw", "draw_contours", DRAW_NATIVE, EMPTY_FORMATS),
+        ("draw", "draw_detections", DRAW_NATIVE, EMPTY_FORMATS),
+        ("draw", "draw_component_labels", DRAW_NATIVE, EMPTY_FORMATS),
+        ("draw", "draw_pose_axes", DRAW_NATIVE, EMPTY_FORMATS),
+        ("draw", "draw_flow_vectors", DRAW_NATIVE, EMPTY_FORMATS),
+        ("draw", "draw_heat_map", PACKED_NATIVE, EMPTY_FORMATS),
+        ("draw", "draw_label_map", PACKED_NATIVE, EMPTY_FORMATS),
+        ("draw", "overlay_frame", PACKED_NATIVE, EMPTY_FORMATS),
+        ("aruco", "sample_bit_grid", LUMA_NATIVE, LUMA_DERIVED),
+        (
+            "aruco",
+            "detect_and_decode_quads",
+            LUMA_NATIVE,
+            LUMA_DERIVED,
+        ),
+        ("detectors", "aruco_mask_prep", LUMA_NATIVE, LUMA_DERIVED),
+        (
+            "detectors",
+            "find_candidate_quads",
+            MASK_NATIVE,
+            EMPTY_FORMATS,
+        ),
+        (
+            "detectors",
+            "detect_aruco",
+            PACKED_NATIVE,
+            COLOR_PLANAR_COSTLY,
+        ),
+    ] {
+        summaries.push(summary(crate_name, operation, native, costly));
+    }
+    for (crate_name, operation) in [
+        ("contour", "measure_contours"),
+        ("contour", "filter_contours"),
+        ("contour", "select_largest_contour"),
+        ("contour", "rank_contours"),
+        ("contour", "analyze_contours"),
+        ("contour", "convex_hull"),
+        ("contour", "convexity_defects"),
+        ("contour", "enclosing_circle"),
+        ("contour", "simplify_contours"),
+        ("contour", "extract_quads"),
+        ("contour", "shape_matching"),
+        ("sampling", "sample_grid"),
+        ("sampling", "extract_patch"),
+        ("sampling", "sample_remap"),
+        ("calibration", "solve_fixed_intrinsics"),
+        ("calibration", "solve_camera_calibration"),
+        ("calibration", "undistort_map"),
+        ("calibration", "estimate_pose"),
+        ("calibration", "solve_stereo"),
+        ("temporal", "smooth_detections"),
+        ("temporal", "smooth_observations"),
+        ("temporal", "smooth_pose_observations"),
+        ("temporal", "stabilize_tracks"),
+        ("temporal", "fuse_observations"),
+        ("temporal", "predict"),
+        ("aruco", "decode_quad"),
+        ("aruco", "estimate_tag_pose"),
+        ("detectors", "run_pipeline"),
+    ] {
+        summaries.push(not_applicable_summary(crate_name, operation));
+    }
+    summaries
+}
+
+pub(crate) fn best_format_status(
+    rows: &[SupportMatrixRow],
+    crate_name: &'static str,
+    operation: &'static str,
+    format: FourCc,
+) -> FormatSupportStatus {
+    let mut status = FormatSupportStatus::Unsupported;
+    for row in rows.iter().filter(|row| {
+        row.crate_name == crate_name && row.operation == operation && row.input_format == format
+    }) {
+        match row.path_kind {
+            CvPathKind::Native => return FormatSupportStatus::Native,
+            CvPathKind::DerivedLuma
+            | CvPathKind::Converted
+            | CvPathKind::MaterializedIntermediate => status = FormatSupportStatus::Costly,
+            CvPathKind::Unsupported => {}
+        }
+    }
+    status
+}
