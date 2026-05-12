@@ -1965,6 +1965,43 @@ fn skeletonize_reduces_thick_component_to_centerline_without_touching_padding() 
 }
 
 #[test]
+fn iterative_skeletonize_full_rectangle_matches_final_erosion_skeleton() {
+    let src = FrameFixture::new(FixtureSize {
+        width: 6,
+        height: 4,
+    })
+    .pattern(FixturePattern::Solid(255))
+    .build_mask()
+    .expect("src");
+    let mut dst = FrameFixture::new(FixtureSize {
+        width: 6,
+        height: 4,
+    })
+    .stride_padding(1)
+    .build_mask()
+    .expect("dst");
+    let mut skeletonize = Skeletonize::new();
+
+    skeletonize
+        .apply(MorphologyArgs {
+            src: &src,
+            dst: &mut dst,
+        })
+        .expect("skeletonize");
+
+    assert_eq!(skeletonize.scratch_capacity_bytes(), 0);
+    assert_eq!(
+        visible_mask_bytes(&dst, 6, 4),
+        vec![
+            0, 0, 0, 0, 0, 0, //
+            0, 255, 255, 255, 255, 0, //
+            0, 255, 255, 255, 255, 0, //
+            0, 0, 0, 0, 0, 0,
+        ]
+    );
+}
+
+#[test]
 fn skeletonize_algorithm_modes_are_named_and_preserve_thin_crosses() {
     assert_eq!(
         SkeletonizeAlgorithm::IterativeMorphology.name(),

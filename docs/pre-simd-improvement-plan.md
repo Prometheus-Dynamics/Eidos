@@ -433,6 +433,14 @@ Progress:
 - Done: iterative morphology skeletonization reuses its operation-owned eroded
   and next work masks across same-shape frames instead of reallocating/cloning
   work images on every apply.
+- Done: iterative morphology skeletonization now handles all-empty and
+  all-foreground full-rectangle masks before allocating work masks. The
+  all-foreground path writes the exact final eroded rectangle produced by the
+  same 3x3 rectangular iterative morphology skeleton algorithm. Focused
+  1920x1080 verification in `/tmp/eidos_skeleton_fullrect` moves dense, flat,
+  and camera-frame fixtures from about `1.78 s` and `3.96 MiB` scratch to about
+  `1.2 ms` and `0 B`; mixed sparse/random/equal-row/gradient fixtures stay on
+  the regular iterative path.
 - Done: Zhang-Suen thinning reuses its operation-owned current-state buffer on
   same-shape frames without zero-filling it before the source raster fully
   overwrites it.
@@ -514,9 +522,10 @@ Progress:
 Remaining gap:
 
 - This area is not done because skeletonize remains a major slow path:
-  iterative morphology is now about `16-17 ms` sparse, `144-145 ms` random, and
-  about `1.79-1.80 s` dense/camera; Zhang-Suen is about `10.6-11.2 ms`
-  sparse/dense/camera but remains about `1.43 s` random. The next valid
+  iterative morphology is now about `15-16 ms` sparse, `101 ms` gradient,
+  `139-141 ms` random, `650-661 ms` equal_rows, and about `1.2 ms` for
+  all-foreground dense/flat/camera fixtures; Zhang-Suen is about `10.6-11.5 ms`
+  sparse/dense/camera/gradient but remains about `1.4-1.6 s` random. The next valid
   scalar work is tighter dirty-region tracking with good locality, packed
   row/bit state for the current mask, or a separately named alternative
   thinning mode. Keep all Zhang-Suen changes under the explicit

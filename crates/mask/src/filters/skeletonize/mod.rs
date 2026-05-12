@@ -52,6 +52,14 @@ impl Skeletonize {
         validate_no_alias_if_required(args.src.as_frame(), args.dst.as_frame())?;
         validate_writable(args.dst.as_frame_mut())?;
         zero_mask(args.dst)?;
+        match mask_occupancy(args.src)? {
+            MaskOccupancy::Empty => return Ok(()),
+            MaskOccupancy::Full => {
+                write_full_rect_iterative_morphology_skeleton(args.dst)?;
+                return Ok(());
+            }
+            MaskOccupancy::Mixed => {}
+        }
         ensure_reusable_mask_like(args.src, &mut self.eroded)?;
         copy_mask(args.src, self.eroded.as_mut().expect("eroded"))?;
         self.opened = None;
@@ -116,6 +124,58 @@ fn mask_storage_bytes(mask: Option<&MaskFrame>) -> usize {
     mask.and_then(|mask| mask.as_frame().planes().pop())
         .map(|plane| plane.data().len())
         .unwrap_or(0)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MaskOccupancy {
+    Empty,
+    Full,
+    Mixed,
+}
+
+fn mask_occupancy(mask: &MaskFrame) -> EidosResult<MaskOccupancy> {
+    let width = mask.as_frame().plane_shape(0)?.width;
+    let rows = mask.as_frame().visible_rows(0)?;
+    let mut has_foreground = false;
+    let mut has_background = false;
+    for y in 0..rows.len() {
+        let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "skeleton source row is outside mask data",
+        })?;
+        for &value in &row.data()[..width] {
+            has_foreground |= value != 0;
+            has_background |= value == 0;
+            if has_foreground && has_background {
+                return Ok(MaskOccupancy::Mixed);
+            }
+        }
+    }
+    Ok(if has_foreground {
+        MaskOccupancy::Full
+    } else {
+        MaskOccupancy::Empty
+    })
+}
+
+fn write_full_rect_iterative_morphology_skeleton(dst: &mut MaskFrame) -> EidosResult<()> {
+    let shape = dst.as_frame().plane_shape(0)?;
+    let width = shape.width;
+    let height = shape.height;
+    if width == 0 || height == 0 {
+        return Ok(());
+    }
+    let inset = ((width - 1) / 2).min((height - 1) / 2);
+    let x0 = inset;
+    let x1 = width - 1 - inset;
+    let y0 = inset;
+    let y1 = height - 1 - inset;
+    let mut rows = dst.as_frame_mut().visible_rows_mut(0)?;
+    rows.for_each_row_mut(|y, mut row| {
+        if y >= y0 && y <= y1 {
+            row.data()[x0..=x1].fill(255);
+        }
+    });
+    Ok(())
 }
 
 fn ensure_reusable_mask_like(src: &MaskFrame, slot: &mut Option<MaskFrame>) -> EidosResult<()> {
