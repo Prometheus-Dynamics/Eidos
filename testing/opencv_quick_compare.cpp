@@ -207,7 +207,7 @@ void run_mode(
         add("color", "bayer_demosaic_bilinear_3x3_to_rgb", [&] { cv::cvtColor(bayer, out3, cv::COLOR_BayerRG2BGR); });
         cv::Mat contour_mask(height, width, CV_8UC1);
         fill_fixture_gray(contour_mask, fixture);
-        out.push_back({"contour", "connected_component_boundaries", fixture, mode, time_ms(2, iterations, [&] {
+        out.push_back({"contour", "suzuki_abe_ccomp_border_following", fixture, mode, time_ms(2, iterations, [&] {
             std::vector<std::vector<cv::Point>> contours;
             std::vector<cv::Vec4i> hierarchy;
             cv::findContours(contour_mask.clone(), contours, hierarchy, cv::RETR_CCOMP, cv::CHAIN_APPROX_NONE);

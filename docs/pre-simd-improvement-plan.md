@@ -69,15 +69,24 @@ Progress:
 - Verified: `metrics/eidos-opencv-overlap-2026-05-12/` covers the 18
   support-matrix operation pairs that overlap the OpenCV harness across all
   seven fixtures at 1920x1080.
-- Verified: `metrics/eidos-opencv-contour-overlap-2026-05-12/` covers
+- Verified: `metrics/eidos-opencv-contour-overlap-2026-05-12/` covered
   `contour::connected_component_boundaries` across all seven fixtures at
-  1920x1080.
+  1920x1080, but that comparison was not like-for-like with OpenCV
+  `findContours`.
+- Done: `testing/opencv_quick_compare.cpp` now reports
+  `findContours(RETR_CCOMP, CHAIN_APPROX_NONE)` as
+  `suzuki_abe_ccomp_border_following`, matching the Eidos Suzuki-Abe CCOMP
+  operation instead of the separate scanline connected-component boundary
+  operation.
+- Verified: `metrics/pre-simd-contour-suzuki-parity-2026-05-12/` and
+  `metrics/opencv-eidos-contour-suzuki-label-2026-05-12.md` compare the
+  corrected contour operation across all seven 1920x1080 fixtures.
 - Verified: `metrics/opencv-eidos-overlap-2026-05-12.md` joins all 19 OpenCV
   operation pairs with Eidos metrics for 1,484 matched rows. A pair coverage
   check reported no missing operation pairs.
 - Remaining gap: this marks comparison coverage done, not performance parity.
-  The current report still exposes real scalar gaps, especially contours and
-  Bayer demosaic.
+  The current report still exposes real scalar gaps, especially sparse/gradient
+  Suzuki contour preprocessing and Bayer demosaic.
 
 ### Contours
 
@@ -104,7 +113,10 @@ Progress:
 - Done: byte-backed padded Suzuki CCOMP path with `i16`/`i32` fallback.
 - Done: byte-label fallback stress coverage for more than 127 isolated
   components.
-- Done: same-fixture OpenCV contour comparison in the quick compare harness.
+- Done: same-fixture OpenCV contour comparison in the quick compare harness
+  now labels OpenCV `findContours(RETR_CCOMP, CHAIN_APPROX_NONE)` as
+  `suzuki_abe_ccomp_border_following`, matching Eidos' named Suzuki-Abe CCOMP
+  operation.
 - In progress: row-state scan skips for empty/full rows. This improved simple
   1080p fixtures but does not yet match OpenCV's transition scanner.
 - Done: byte preprocessing classifies empty/full rows and uses slice fills for
@@ -129,6 +141,12 @@ Progress:
   cannot read them. A stale-scratch reuse test covers a noisy frame followed by
   a sparse frame. On 1920x1080 R8 sparse this moved the focused run to about
   `0.36 ms`.
+- Verified: `metrics/opencv-eidos-contour-suzuki-label-2026-05-12.md` shows
+  the corrected Suzuki CCOMP comparison is faster than OpenCV on dense,
+  camera-frame, flat, and most all-foreground-like cases; random is about
+  `1.46x` OpenCV optimized and `1.27x` OpenCV scalar-ish; sparse remains about
+  `2.5x` slower than OpenCV optimized; gradient falls back to the wider-label
+  path and is about `1.7x` slower with `4.56 MiB` scratch.
 
 ### Connected Components And Region Extraction
 
