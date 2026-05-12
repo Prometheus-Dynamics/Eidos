@@ -83,6 +83,9 @@ Progress:
 - Done: byte preprocessing classifies empty/full rows and uses slice fills for
   those rows. On 1920x1080 R8 fixtures this moved camera/dense to about
   `0.54-0.57 ms` and sparse to about `0.71 ms`, with `1.98 MiB` scratch.
+- Done: exact all-foreground mask fast path emits the frame contour directly.
+  On 1920x1080 R8 fixtures this moved all-foreground camera/dense cases to
+  about `0.46 ms` with only contour output-buffer scratch.
 
 ### Connected Components And Region Extraction
 

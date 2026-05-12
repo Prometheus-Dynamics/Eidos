@@ -338,6 +338,31 @@ fn suzuki_abe_ccomp_border_following_falls_back_after_byte_label_budget() {
 }
 
 #[test]
+fn suzuki_abe_ccomp_border_following_handles_all_foreground_frame() {
+    let mask = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 3,
+    })
+    .pattern(FixturePattern::Solid(255))
+    .build_mask()
+    .expect("mask");
+    let mut finder = ContourFinder::new(ContourFinderConfig {
+        algorithm: ContourTraceAlgorithm::SuzukiAbeCcompBorderFollowing,
+        ..ContourFinderConfig::default()
+    });
+
+    let contours = finder
+        .apply(ContourFinderArgs { mask: &mask })
+        .expect("contours")
+        .clone();
+
+    assert_eq!(contours.items.len(), 1);
+    assert_eq!(contours.items[0].points.len(), 8);
+    assert_eq!(finder.hierarchy().len(), 1);
+    assert!(!finder.hierarchy()[0].is_hole);
+}
+
+#[test]
 fn contour_finder_metrics_report_native_path_and_scratch() {
     let mut mask = FrameFixture::new(FixtureSize {
         width: 5,

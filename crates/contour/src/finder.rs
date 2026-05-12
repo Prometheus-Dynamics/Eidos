@@ -594,6 +594,10 @@ impl ContourFinder {
         width: usize,
         height: usize,
     ) -> bool {
+        if mask_all_nonzero(mask_rows, width, height) {
+            self.trace_all_foreground_frame_contour(width, height);
+            return false;
+        }
         if !mask_likely_fits_suzuki_u8_budget(mask_rows, width, height) {
             return true;
         }
@@ -723,6 +727,17 @@ impl ContourFinder {
             }
         }
         false
+    }
+
+    fn trace_all_foreground_frame_contour(&mut self, width: usize, height: usize) {
+        let mut points = self.point_buffers.pop().unwrap_or_default();
+        points.clear();
+        if width == 0 || height == 0 {
+            return;
+        }
+        push_frame_boundary_points(&mut points, self.config.roi_offset, width, height);
+        self.contours.items.push(Contour { points });
+        self.hierarchy.push(ContourHierarchyEntry::default());
     }
 
     fn trace_suzuki_abe_full_u8_row(
@@ -2066,6 +2081,64 @@ fn push_scanline_run_boundary_points(
     }
 }
 
+fn push_frame_boundary_points(
+    points: &mut Vec<PointI>,
+    roi_offset: PointI,
+    width: usize,
+    height: usize,
+) {
+    if width == 1 && height == 1 {
+        points.push(PointI {
+            x: roi_offset.x,
+            y: roi_offset.y,
+        });
+        return;
+    }
+    if height == 1 {
+        for x in 0..width {
+            points.push(PointI {
+                x: (x as i32).saturating_add(roi_offset.x),
+                y: roi_offset.y,
+            });
+        }
+        return;
+    }
+    if width == 1 {
+        for y in 0..height {
+            points.push(PointI {
+                x: roi_offset.x,
+                y: (y as i32).saturating_add(roi_offset.y),
+            });
+        }
+        return;
+    }
+
+    for x in 0..width {
+        points.push(PointI {
+            x: (x as i32).saturating_add(roi_offset.x),
+            y: roi_offset.y,
+        });
+    }
+    for y in 1..height {
+        points.push(PointI {
+            x: (width as i32 - 1).saturating_add(roi_offset.x),
+            y: (y as i32).saturating_add(roi_offset.y),
+        });
+    }
+    for x in (0..width - 1).rev() {
+        points.push(PointI {
+            x: (x as i32).saturating_add(roi_offset.x),
+            y: (height as i32 - 1).saturating_add(roi_offset.y),
+        });
+    }
+    for y in (1..height - 1).rev() {
+        points.push(PointI {
+            x: roi_offset.x,
+            y: (y as i32).saturating_add(roi_offset.y),
+        });
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct BorderPoint {
     x: isize,
@@ -2554,6 +2627,13 @@ fn mask_likely_fits_suzuki_u8_budget(mask_rows: &[&[u8]], width: usize, height: 
         }
     }
     true
+}
+
+fn mask_all_nonzero(mask_rows: &[&[u8]], width: usize, height: usize) -> bool {
+    mask_rows
+        .iter()
+        .take(height)
+        .all(|row| row[..width].iter().all(|&value| value != 0))
 }
 
 #[inline]
