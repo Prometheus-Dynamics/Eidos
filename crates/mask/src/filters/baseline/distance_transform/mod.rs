@@ -303,31 +303,46 @@ pub(crate) fn l2_distance_threshold_seeds(
         .saturating_add(1)
         .min(u16::MAX as u32) as u16;
 
-    for y in 0..height {
-        let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "distance transform source row is outside mask data",
-        })?;
-        for x in 0..width {
-            row_input[x] = if row.data()[x] == 0 {
-                has_background = true;
-                0
-            } else {
-                INF
-            };
+    if squared_cutoff <= u8::MAX as u16 {
+        let capped_cutoff = squared_cutoff as u8;
+        for y in 0..height {
+            let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "distance transform source row is outside mask data",
+            })?;
+            has_background |= horizontal_binary_squared_distance_row_capped_u8(
+                row.data(),
+                width,
+                &mut horizontal[y * width..(y + 1) * width],
+                capped_cutoff,
+            );
         }
-        squared_distance_transform_1d_capped_u16(
-            &row_input[..width],
-            &mut row_output[..width],
-            &mut envelope[..width],
-            &mut starts[..width.saturating_add(1)],
-            squared_cutoff,
-        );
-        for (dst, value) in horizontal[y * width..(y + 1) * width]
-            .iter_mut()
-            .zip(row_output.iter().copied())
-            .take(width)
-        {
-            *dst = value.min(u8::MAX as u16) as u8;
+    } else {
+        for y in 0..height {
+            let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "distance transform source row is outside mask data",
+            })?;
+            for x in 0..width {
+                row_input[x] = if row.data()[x] == 0 {
+                    has_background = true;
+                    0
+                } else {
+                    INF
+                };
+            }
+            squared_distance_transform_1d_capped_u16(
+                &row_input[..width],
+                &mut row_output[..width],
+                &mut envelope[..width],
+                &mut starts[..width.saturating_add(1)],
+                squared_cutoff,
+            );
+            for (dst, value) in horizontal[y * width..(y + 1) * width]
+                .iter_mut()
+                .zip(row_output.iter().copied())
+                .take(width)
+            {
+                *dst = value.min(u8::MAX as u16) as u8;
+            }
         }
     }
 
@@ -428,6 +443,53 @@ pub(crate) fn squared_distance_transform_1d_capped_u16(
         let distance = input[source].saturating_add(delta.saturating_mul(delta));
         *dst = distance.min(cap_u32) as u16;
     }
+}
+
+pub(crate) fn horizontal_binary_squared_distance_row_capped_u8(
+    src: &[u8],
+    width: usize,
+    out: &mut [u8],
+    cap: u8,
+) -> bool {
+    let src = &src[..width];
+    if src.iter().all(|&pixel| pixel != 0) {
+        out[..width].fill(cap);
+        return false;
+    }
+    if src.iter().all(|&pixel| pixel == 0) {
+        out[..width].fill(0);
+        return true;
+    }
+
+    let mut has_background = false;
+    let mut distance = u16::from(cap);
+    for x in 0..width {
+        if src[x] == 0 {
+            distance = 0;
+            has_background = true;
+        } else if distance < u16::from(cap) {
+            distance += 1;
+        }
+        out[x] = capped_square_u8(distance, cap);
+    }
+
+    distance = u16::from(cap);
+    for x in (0..width).rev() {
+        if src[x] == 0 {
+            distance = 0;
+        } else if distance < u16::from(cap) {
+            distance += 1;
+        }
+        out[x] = out[x].min(capped_square_u8(distance, cap));
+    }
+    has_background
+}
+
+#[inline(always)]
+pub(crate) fn capped_square_u8(distance: u16, cap: u8) -> u8 {
+    distance
+        .saturating_mul(distance)
+        .min(u16::from(cap)) as u8
 }
 
 pub(crate) fn distance_start(input: &[u32], q: usize, source: usize) -> i64 {

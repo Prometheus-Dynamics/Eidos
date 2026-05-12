@@ -1959,6 +1959,36 @@ fn watershed_prep_uses_zero_scratch_for_constant_masks() {
 }
 
 #[test]
+fn watershed_prep_matches_l2_threshold_oracle_for_mixed_masks() {
+    let width = 7usize;
+    let height = 5usize;
+    let source = [
+        255, 255, 0, 255, 255, 255, 0, 255, 255, 255, 255, 0, 255, 255, 0, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 0, 255, 255, 255, 255, 0, 255, 255, 255, 0, 255,
+    ];
+    let src = mask_frame(width as u32, height as u32, 1, &source);
+    let mut dst = FrameFixture::new(FixtureSize {
+        width: width as u32,
+        height: height as u32,
+    })
+        .build_mask()
+        .expect("dst");
+
+    WatershedPrep::new(WatershedPrepConfig::exact_l2(3))
+        .apply(DistanceTransformArgs {
+            src: &src,
+            dst: &mut dst,
+        })
+        .expect("watershed prep");
+
+    let expected = distance_transform_oracle(&source, width, height, DistanceMetric::L2)
+        .into_iter()
+        .map(|distance| if distance >= 3 { 255 } else { 0 })
+        .collect::<Vec<_>>();
+    assert_eq!(visible_mask_bytes(&dst, width, height), expected);
+}
+
+#[test]
 fn skeletonize_reduces_thick_component_to_centerline_without_touching_padding() {
     let mut src = FrameFixture::new(FixtureSize {
         width: 5,
