@@ -125,7 +125,7 @@ Plain module splits are the default first move.
 | [x] | `color` | row helpers and baseline implementations split into packed conversion, alpha, luma, Bayer bilinear, and mask/stat families | keep future backend work under each operation family |
 | [x] | `mask` | threshold, filter, and ops baseline implementations split by operation/algorithm family | add backend modules only where benchmarked neutral |
 | [x] | `filter` | blur, edge, adjustment, and convolution baseline implementations split by algorithm family | keep backend additions under the named algorithm files |
-| [x] | `contour` | find-contours split into API, boundary runs, Suzuki-Abe, and scanline components | keep algorithm identity explicit in filenames |
+| [x] | `contour` | find-contours split into lifecycle/apply/path metadata plus boundary runs, Suzuki-Abe, external, hole, and scanline components | keep algorithm identity explicit in filenames |
 | [x] | `geometry` | resize and warp split into API, kernel/fast-path, ROI/remap sampling pieces | keep interpolation and transform-mode files separate |
 | [x] | `motion` | background, difference, and scene paths split by algorithm/path | keep flow planning separate from pixel kernels |
 | [x] | `draw` | raster, primitive, overlay, and pixel paths split by primitive/render family | backend split only if acceleration work needs it |
@@ -147,7 +147,7 @@ binary entrypoints remain as loose `.rs` files.
 | `color` | `ops/{adjust,alpha,bayer,channel_swap,colorspace,histogram,mask,mask_applicator,merge_masks,policies,stats,to_luma}/mod.rs`, scalar families under `ops/baseline/{alpha,bayer_bilinear,luma,mask_stats,packed_convert}/mod.rs`, shared row helpers under `rows/` |
 | `mask` | `threshold/{adaptive,fixed,global,hysteresis,output}/mod.rs`, scalar algorithms under `threshold/baseline/*/mod.rs`, `filters/*/mod.rs`, `filters/baseline/*/mod.rs`, `ops/*/mod.rs`, and `ops/baseline/*/mod.rs` |
 | `filter` | `blur/*/mod.rs`, `blur/baseline/*/mod.rs`, `edges/*/mod.rs`, `edges/baseline/*/mod.rs`, `adjustments/*/mod.rs`, `adjustments/baseline/*/mod.rs`, `convolution/*/mod.rs`, `clahe/mod.rs`, and `pyramid/mod.rs` |
-| `contour` | `find_contours/{api,boundary_runs,suzuki_abe,scanline_components}/mod.rs`, `analysis/*/mod.rs`, and `analysis/baseline/geometry_metrics/mod.rs` |
+| `contour` | `find_contours/api/{lifecycle,apply,connected_components,raster_boundary,suzuki_abe_paths,external_components,hole_tracing,instrumentation,path_metadata}/mod.rs`, `find_contours/{boundary_runs,suzuki_abe,scanline_components}/mod.rs`, `analysis/*/mod.rs`, and `analysis/baseline/geometry_metrics/mod.rs` |
 | `geometry` | `resize/{api,nearest_kernel,roi}/mod.rs`, `warp/{api,fast_paths,remap_sampling}/mod.rs`, and `transform/{crop,flip,rotate}/mod.rs` |
 | `motion` | `difference/*/mod.rs`, `difference/baseline/*/mod.rs`, `background/*/mod.rs`, `background/baseline/*/mod.rs`, `scene/{api,scoring,row_sum,accumulate,packed_luma}/mod.rs`, `flow/planning/mod.rs`, `highlight/mod.rs`, and `summary/mod.rs` |
 | `draw` | `primitives/{api,segments,points,luma,target_arrow}/mod.rs`, `raster/{basic,polygon}/mod.rs`, and `overlays/{frame_mask,heatmap_label}/mod.rs` |
@@ -236,6 +236,10 @@ No step should mix architecture movement with algorithm or optimization changes.
 - [x] Split `contour` find-contours into API/kernel selection, boundary-run
   helpers, explicit Suzuki-Abe border tracing, and scanline component tracing
   files.
+- [x] Split the remaining `contour::find_contours::api` monolith into
+  lifecycle/accessor, apply dispatch, connected-component, raster-boundary,
+  Suzuki-Abe, external-component, hole-tracing, instrumentation, and path
+  metadata modules.
 - [x] Split `draw` primitive, raster, and overlay scalar shells into
   API/segments/points/luma/arrow, basic/polygon, and frame-mask/heatmap-label
   files.
