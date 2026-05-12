@@ -4,1389 +4,1389 @@ Rows are grouped by fixture, operation, format path, resolution, and output. `ns
 
 | Fixture | Operation | Method | Input | Output | Declared Path | Metrics Path | Size | Iterations | Time/iter | ns/px | MP/s | Total op time | Scratch | Scratch B/px | Temp Alloc | Output Alloc | Output Allocs | Conversions | Metrics Materializes | Declared Materializes |
 | --- | --- | --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| gradient | convert_to_luma | BT.601 integer weighted luma conversion | RG24 | R8 | Converted | Converted | 1920x1080 | 10 | 906.88 us | 0 | 2286.53 | 9.07 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| gradient | convert_to_luma | BT.601 integer weighted luma conversion | RG24 | GREY | Converted | Converted | 1920x1080 | 10 | 889.25 us | 0 | 2331.87 | 8.89 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| gradient | convert_to_luma | BT.601 integer weighted luma conversion | RGB3 | R8 | Converted | Converted | 1920x1080 | 10 | 887.93 us | 0 | 2335.32 | 8.88 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| gradient | convert_to_luma | BT.601 integer weighted luma conversion | RGB3 | GREY | Converted | Converted | 1920x1080 | 10 | 914.59 us | 0 | 2267.26 | 9.15 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| gradient | convert_to_luma | BT.601 integer weighted luma conversion | BGR3 | R8 | Converted | Converted | 1920x1080 | 10 | 861.36 us | 0 | 2407.35 | 8.61 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| gradient | convert_to_luma | BT.601 integer weighted luma conversion | BGR3 | GREY | Converted | Converted | 1920x1080 | 10 | 822.66 us | 0 | 2520.61 | 8.23 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| gradient | convert_to_luma | BT.601 integer weighted luma conversion | BG24 | R8 | Converted | Converted | 1920x1080 | 10 | 825.34 us | 0 | 2512.43 | 8.25 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| gradient | convert_to_luma | BT.601 integer weighted luma conversion | BG24 | GREY | Converted | Converted | 1920x1080 | 10 | 843.97 us | 0 | 2456.95 | 8.44 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| gradient | convert_to_luma | BT.601 integer weighted luma conversion | RGBA | R8 | Converted | Converted | 1920x1080 | 10 | 877.57 us | 0 | 2362.90 | 8.78 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| gradient | convert_to_luma | BT.601 integer weighted luma conversion | RGBA | GREY | Converted | Converted | 1920x1080 | 10 | 859.62 us | 0 | 2412.21 | 8.60 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| gradient | convert_to_luma | BT.601 integer weighted luma conversion | BGRA | R8 | Converted | Converted | 1920x1080 | 10 | 855.54 us | 0 | 2423.74 | 8.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| gradient | convert_to_luma | BT.601 integer weighted luma conversion | BGRA | GREY | Converted | Converted | 1920x1080 | 10 | 871.50 us | 0 | 2379.36 | 8.71 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| gradient | threshold_color | luma-range color mask threshold | RG24 | R8 | Native | n/a | 1920x1080 | 10 | 3.64 ms | 1 | 570.37 | 36.36 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | threshold_color | luma-range color mask threshold | RG24 | GREY | Native | n/a | 1920x1080 | 10 | 3.44 ms | 1 | 602.18 | 34.43 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | threshold_color | luma-range color mask threshold | RGB3 | R8 | Native | n/a | 1920x1080 | 10 | 3.50 ms | 1 | 592.96 | 34.97 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | threshold_color | luma-range color mask threshold | RGB3 | GREY | Native | n/a | 1920x1080 | 10 | 3.51 ms | 1 | 591.43 | 35.06 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | threshold_color | luma-range color mask threshold | BGR3 | R8 | Native | n/a | 1920x1080 | 10 | 3.48 ms | 1 | 596.71 | 34.75 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | threshold_color | luma-range color mask threshold | BGR3 | GREY | Native | n/a | 1920x1080 | 10 | 3.46 ms | 1 | 599.71 | 34.58 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | threshold_color | luma-range color mask threshold | BG24 | R8 | Native | n/a | 1920x1080 | 10 | 3.44 ms | 1 | 602.29 | 34.43 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | threshold_color | luma-range color mask threshold | BG24 | GREY | Native | n/a | 1920x1080 | 10 | 3.52 ms | 1 | 589.66 | 35.17 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | threshold_color | luma-range color mask threshold | RGBA | R8 | Native | n/a | 1920x1080 | 10 | 3.46 ms | 1 | 598.65 | 34.64 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | threshold_color | luma-range color mask threshold | RGBA | GREY | Native | n/a | 1920x1080 | 10 | 3.53 ms | 1 | 587.03 | 35.32 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | threshold_color | luma-range color mask threshold | BGRA | R8 | Native | n/a | 1920x1080 | 10 | 3.47 ms | 1 | 596.95 | 34.74 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | threshold_color | luma-range color mask threshold | BGRA | GREY | Native | n/a | 1920x1080 | 10 | 3.49 ms | 1 | 594.86 | 34.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | threshold_color | luma-range color mask threshold | NV12 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 77.98 us | 0 | 26591.77 | 779.79 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | threshold_color | luma-range color mask threshold | NV12 | GREY | DerivedLuma | n/a | 1920x1080 | 10 | 78.30 us | 0 | 26481.74 | 783.03 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | threshold_color | luma-range color mask threshold | YUYV | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 2.05 ms | 0 | 1012.09 | 20.49 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | threshold_color | luma-range color mask threshold | YUYV | GREY | DerivedLuma | n/a | 1920x1080 | 10 | 2.06 ms | 0 | 1004.28 | 20.65 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | adjust_color | per-channel brightness/contrast adjustment | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 2.45 ms | 1 | 844.96 | 24.54 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | adjust_color | per-channel brightness/contrast adjustment | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 2.37 ms | 1 | 873.50 | 23.74 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | adjust_color | per-channel brightness/contrast adjustment | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 2.42 ms | 1 | 855.70 | 24.23 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | adjust_color | per-channel brightness/contrast adjustment | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 2.42 ms | 1 | 855.29 | 24.24 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | adjust_color | per-channel brightness/contrast adjustment | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.43 ms | 1 | 854.20 | 24.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | adjust_color | per-channel brightness/contrast adjustment | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.44 ms | 1 | 849.74 | 24.40 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | in_place_channel_swap | in-place RGB/BGR channel-order swap | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 750.72 us | 0 | 2762.13 | 7.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | in_place_channel_swap | in-place RGB/BGR channel-order swap | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 741.28 us | 0 | 2797.32 | 7.41 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | in_place_channel_swap | in-place RGB/BGR channel-order swap | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 707.24 us | 0 | 2931.96 | 7.07 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | in_place_channel_swap | in-place RGB/BGR channel-order swap | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 715.76 us | 0 | 2897.05 | 7.16 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | in_place_channel_swap | in-place RGB/BGR channel-order swap | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 753.30 us | 0 | 2752.68 | 7.53 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | in_place_channel_swap | in-place RGB/BGR channel-order swap | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 719.69 us | 0 | 2881.23 | 7.20 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | histogram_color | streamed per-channel 8-bit color histogram | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.92 ms | 0 | 1081.96 | 19.17 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | histogram_color | streamed per-channel 8-bit color histogram | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.91 ms | 0 | 1086.19 | 19.09 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | histogram_color | streamed per-channel 8-bit color histogram | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.86 ms | 0 | 1114.11 | 18.61 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | histogram_color | streamed per-channel 8-bit color histogram | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.86 ms | 0 | 1117.48 | 18.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | histogram_color | streamed per-channel 8-bit color histogram | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.68 ms | 1 | 774.78 | 26.76 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | histogram_color | streamed per-channel 8-bit color histogram | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.73 ms | 1 | 760.53 | 27.27 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | joint_histogram | streamed 2D joint channel histogram | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.23 ms | 0 | 1679.86 | 12.34 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | joint_histogram | streamed 2D joint channel histogram | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.24 ms | 0 | 1677.34 | 12.36 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | joint_histogram | streamed 2D joint channel histogram | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.24 ms | 0 | 1665.96 | 12.45 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | joint_histogram | streamed 2D joint channel histogram | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.29 ms | 0 | 1603.13 | 12.93 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | joint_histogram | streamed 2D joint channel histogram | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 1.29 ms | 0 | 1603.68 | 12.93 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | joint_histogram | streamed 2D joint channel histogram | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 1.27 ms | 0 | 1626.79 | 12.75 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | measure_color_stats | streamed per-channel mean/stddev/min/max | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 5.26 ms | 2 | 394.08 | 52.62 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | measure_color_stats | streamed per-channel mean/stddev/min/max | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 5.24 ms | 2 | 395.66 | 52.41 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | measure_color_stats | streamed per-channel mean/stddev/min/max | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 5.21 ms | 2 | 397.96 | 52.11 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | measure_color_stats | streamed per-channel mean/stddev/min/max | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 5.31 ms | 2 | 390.49 | 53.10 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | measure_color_stats | streamed per-channel mean/stddev/min/max | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 7.39 ms | 3 | 280.58 | 73.90 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | measure_color_stats | streamed per-channel mean/stddev/min/max | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 7.25 ms | 3 | 285.90 | 72.53 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | measure_color_percentiles | streamed exact 8-bit histogram percentiles | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 2.23 ms | 1 | 927.96 | 22.35 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | measure_color_percentiles | streamed exact 8-bit histogram percentiles | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 2.23 ms | 1 | 929.18 | 22.32 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | measure_color_percentiles | streamed exact 8-bit histogram percentiles | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 2.24 ms | 1 | 927.45 | 22.36 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | measure_color_percentiles | streamed exact 8-bit histogram percentiles | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 2.24 ms | 1 | 926.31 | 22.39 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | measure_color_percentiles | streamed exact 8-bit histogram percentiles | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.70 ms | 1 | 768.57 | 26.98 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | measure_color_percentiles | streamed exact 8-bit histogram percentiles | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.69 ms | 1 | 770.02 | 26.93 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | apply_mask | mask-gated RGB zeroing | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 711.60 us | 0 | 2914.00 | 7.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | apply_mask | mask-gated RGB zeroing | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 709.88 us | 0 | 2921.05 | 7.10 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | apply_mask | mask-gated RGB zeroing | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 708.70 us | 0 | 2925.94 | 7.09 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | apply_mask | mask-gated RGB zeroing | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 737.75 us | 0 | 2810.72 | 7.38 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | apply_mask | mask-gated RGB zeroing | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 729.15 us | 0 | 2843.84 | 7.29 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | apply_mask | mask-gated RGB zeroing | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 711.53 us | 0 | 2914.27 | 7.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | channel_swap | out-of-place RGB/BGR channel-order swap | RG24 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.35 ms | 0 | 1537.88 | 13.48 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | channel_swap | out-of-place RGB/BGR channel-order swap | RGB3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.34 ms | 0 | 1544.78 | 13.42 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | channel_swap | out-of-place RGB/BGR channel-order swap | BGR3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.34 ms | 0 | 1552.87 | 13.35 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | channel_swap | out-of-place RGB/BGR channel-order swap | BG24 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.36 ms | 0 | 1526.12 | 13.59 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | channel_swap | out-of-place RGB/BGR channel-order swap | RGBA | BGRA | Native | n/a | 1920x1080 | 10 | 1.44 ms | 0 | 1444.37 | 14.36 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | channel_swap | out-of-place RGB/BGR channel-order swap | BGRA | RGBA | Native | n/a | 1920x1080 | 10 | 1.42 ms | 0 | 1460.42 | 14.20 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | alpha_premultiply | straight-alpha RGB premultiply | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 3.05 ms | 1 | 678.77 | 30.55 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | alpha_premultiply | straight-alpha RGB premultiply | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 3.04 ms | 1 | 681.04 | 30.45 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | alpha_unpremultiply | straight-alpha RGB unpremultiply | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 3.21 ms | 1 | 646.07 | 32.10 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | alpha_unpremultiply | straight-alpha RGB unpremultiply | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 3.24 ms | 1 | 639.08 | 32.45 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 7.48 ms | 3 | 277.24 | 74.79 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 7.33 ms | 3 | 282.81 | 73.32 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 7.27 ms | 3 | 285.12 | 72.73 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 7.34 ms | 3 | 282.43 | 73.42 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 7.28 ms | 3 | 284.85 | 72.80 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 7.29 ms | 3 | 284.31 | 72.93 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 7.55 ms | 3 | 274.78 | 75.46 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 7.44 ms | 3 | 278.64 | 74.42 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 7.67 ms | 3 | 270.49 | 76.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 7.71 ms | 3 | 269.10 | 77.06 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 6.63 ms | 3 | 312.58 | 66.34 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 6.62 ms | 3 | 313.15 | 66.22 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 6.90 ms | 3 | 300.40 | 69.03 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 6.69 ms | 3 | 309.87 | 66.92 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 5.44 ms | 2 | 381.27 | 54.39 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 5.64 ms | 2 | 367.51 | 56.42 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 6.69 ms | 3 | 310.09 | 66.87 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 5.85 ms | 2 | 354.65 | 58.47 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 6.38 ms | 3 | 324.89 | 63.82 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 5.81 ms | 2 | 357.09 | 58.07 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 5.42 ms | 2 | 382.86 | 54.16 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 5.48 ms | 2 | 378.54 | 54.78 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 2.49 ms | 1 | 834.11 | 24.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 2.48 ms | 1 | 836.93 | 24.78 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.80 ms | 2 | 431.79 | 48.02 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.82 ms | 2 | 430.14 | 48.21 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 5.78 ms | 2 | 358.62 | 57.82 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 2.18 ms | 1 | 952.90 | 21.76 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 5.69 ms | 2 | 364.67 | 56.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 2.48 ms | 1 | 835.77 | 24.81 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 4.59 ms | 2 | 451.37 | 45.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 4.64 ms | 2 | 446.46 | 46.44 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 4.59 ms | 2 | 451.49 | 45.93 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 4.58 ms | 2 | 452.78 | 45.80 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.48 ms | 2 | 462.64 | 44.82 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.74 ms | 2 | 437.71 | 47.37 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 4.62 ms | 2 | 448.74 | 46.21 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 4.59 ms | 2 | 452.00 | 45.88 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 4.58 ms | 2 | 452.84 | 45.79 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 4.93 ms | 2 | 420.83 | 49.27 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 7.13 ms | 3 | 290.73 | 71.32 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 7.13 ms | 3 | 290.80 | 71.31 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 7.05 ms | 3 | 294.04 | 70.52 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 7.06 ms | 3 | 293.81 | 70.58 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 7.05 ms | 3 | 294.15 | 70.50 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 6.69 ms | 3 | 310.18 | 66.85 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 8.00 ms | 3 | 259.28 | 79.97 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 7.88 ms | 3 | 263.02 | 78.84 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 8.13 ms | 3 | 255.12 | 81.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 7.74 ms | 3 | 267.93 | 77.39 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 6.57 ms | 3 | 315.54 | 65.72 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 6.50 ms | 3 | 318.83 | 65.04 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 6.74 ms | 3 | 307.84 | 67.36 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 6.74 ms | 3 | 307.73 | 67.38 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 6.84 ms | 3 | 303.29 | 68.37 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 6.56 ms | 3 | 315.98 | 65.62 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 7.20 ms | 3 | 287.83 | 72.04 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 6.98 ms | 3 | 297.12 | 69.79 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 7.44 ms | 3 | 278.78 | 74.38 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 6.91 ms | 3 | 299.95 | 69.13 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_to_luma | raw Bayer plane copy to luma | RGGB | R8 | Native | n/a | 1920x1080 | 10 | 62.63 us | 0 | 33107.15 | 626.34 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_to_luma | raw Bayer plane copy to luma | RGGB | GREY | Native | n/a | 1920x1080 | 10 | 61.77 us | 0 | 33566.98 | 617.76 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | RG24 | Native | n/a | 1920x1080 | 10 | 3.87 ms | 1 | 536.02 | 38.69 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | RG24 | Native | n/a | 1920x1080 | 10 | 3.45 ms | 1 | 601.42 | 34.48 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | RGB3 | Native | n/a | 1920x1080 | 10 | 4.00 ms | 1 | 517.91 | 40.04 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | RGB3 | Native | n/a | 1920x1080 | 10 | 3.43 ms | 1 | 604.26 | 34.32 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | BGR3 | Native | n/a | 1920x1080 | 10 | 3.96 ms | 1 | 524.25 | 39.55 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | BGR3 | Native | n/a | 1920x1080 | 10 | 3.39 ms | 1 | 611.93 | 33.89 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | BG24 | Native | n/a | 1920x1080 | 10 | 3.86 ms | 1 | 537.12 | 38.61 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | BG24 | Native | n/a | 1920x1080 | 10 | 3.41 ms | 1 | 608.17 | 34.10 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | RGBA | Native | n/a | 1920x1080 | 10 | 3.96 ms | 1 | 524.11 | 39.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | RGBA | Native | n/a | 1920x1080 | 10 | 3.63 ms | 1 | 571.85 | 36.26 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | BGRA | Native | n/a | 1920x1080 | 10 | 3.99 ms | 1 | 519.92 | 39.88 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | BGRA | Native | n/a | 1920x1080 | 10 | 3.62 ms | 1 | 572.55 | 36.22 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_to_luma | raw Bayer plane copy to luma | BGGR | R8 | Native | n/a | 1920x1080 | 10 | 65.79 us | 0 | 31517.99 | 657.92 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_to_luma | raw Bayer plane copy to luma | BGGR | GREY | Native | n/a | 1920x1080 | 10 | 56.95 us | 0 | 36414.08 | 569.46 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | RG24 | Native | n/a | 1920x1080 | 10 | 3.99 ms | 1 | 519.53 | 39.91 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | RG24 | Native | n/a | 1920x1080 | 10 | 3.53 ms | 1 | 588.09 | 35.26 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | RGB3 | Native | n/a | 1920x1080 | 10 | 3.89 ms | 1 | 533.45 | 38.87 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | RGB3 | Native | n/a | 1920x1080 | 10 | 3.47 ms | 1 | 598.05 | 34.67 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | BGR3 | Native | n/a | 1920x1080 | 10 | 3.84 ms | 1 | 539.33 | 38.45 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | BGR3 | Native | n/a | 1920x1080 | 10 | 3.42 ms | 1 | 606.66 | 34.18 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | BG24 | Native | n/a | 1920x1080 | 10 | 3.96 ms | 1 | 523.95 | 39.58 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | BG24 | Native | n/a | 1920x1080 | 10 | 3.46 ms | 1 | 599.93 | 34.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | RGBA | Native | n/a | 1920x1080 | 10 | 3.96 ms | 1 | 523.17 | 39.64 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | RGBA | Native | n/a | 1920x1080 | 10 | 3.62 ms | 1 | 573.03 | 36.19 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | BGRA | Native | n/a | 1920x1080 | 10 | 4.04 ms | 1 | 513.87 | 40.35 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | BGRA | Native | n/a | 1920x1080 | 10 | 3.62 ms | 1 | 572.41 | 36.23 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_to_luma | raw Bayer plane copy to luma | GBRG | R8 | Native | n/a | 1920x1080 | 10 | 56.18 us | 0 | 36908.62 | 561.83 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_to_luma | raw Bayer plane copy to luma | GBRG | GREY | Native | n/a | 1920x1080 | 10 | 54.65 us | 0 | 37941.89 | 546.53 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | RG24 | Native | n/a | 1920x1080 | 10 | 4.07 ms | 1 | 509.81 | 40.67 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | RG24 | Native | n/a | 1920x1080 | 10 | 3.69 ms | 1 | 561.43 | 36.93 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | RGB3 | Native | n/a | 1920x1080 | 10 | 4.13 ms | 1 | 502.56 | 41.26 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | RGB3 | Native | n/a | 1920x1080 | 10 | 3.73 ms | 1 | 555.48 | 37.33 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | BGR3 | Native | n/a | 1920x1080 | 10 | 4.03 ms | 1 | 514.83 | 40.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | BGR3 | Native | n/a | 1920x1080 | 10 | 3.53 ms | 1 | 587.14 | 35.32 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | BG24 | Native | n/a | 1920x1080 | 10 | 3.98 ms | 1 | 521.26 | 39.78 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | BG24 | Native | n/a | 1920x1080 | 10 | 3.58 ms | 1 | 579.80 | 35.76 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | RGBA | Native | n/a | 1920x1080 | 10 | 4.06 ms | 1 | 511.18 | 40.57 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | RGBA | Native | n/a | 1920x1080 | 10 | 3.76 ms | 1 | 551.01 | 37.63 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | BGRA | Native | n/a | 1920x1080 | 10 | 4.27 ms | 2 | 485.07 | 42.75 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | BGRA | Native | n/a | 1920x1080 | 10 | 3.84 ms | 1 | 540.52 | 38.36 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_to_luma | raw Bayer plane copy to luma | GRBG | R8 | Native | n/a | 1920x1080 | 10 | 84.26 us | 0 | 24608.67 | 842.63 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_to_luma | raw Bayer plane copy to luma | GRBG | GREY | Native | n/a | 1920x1080 | 10 | 55.91 us | 0 | 37085.52 | 559.15 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | RG24 | Native | n/a | 1920x1080 | 10 | 4.40 ms | 2 | 471.07 | 44.02 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | RG24 | Native | n/a | 1920x1080 | 10 | 3.72 ms | 1 | 556.90 | 37.23 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | RGB3 | Native | n/a | 1920x1080 | 10 | 4.46 ms | 2 | 464.74 | 44.62 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | RGB3 | Native | n/a | 1920x1080 | 10 | 3.73 ms | 1 | 556.43 | 37.27 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | BGR3 | Native | n/a | 1920x1080 | 10 | 4.30 ms | 2 | 482.39 | 42.99 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | BGR3 | Native | n/a | 1920x1080 | 10 | 3.62 ms | 1 | 573.46 | 36.16 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | BG24 | Native | n/a | 1920x1080 | 10 | 4.35 ms | 2 | 476.28 | 43.54 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | BG24 | Native | n/a | 1920x1080 | 10 | 3.63 ms | 1 | 571.64 | 36.27 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | RGBA | Native | n/a | 1920x1080 | 10 | 4.35 ms | 2 | 476.93 | 43.48 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | RGBA | Native | n/a | 1920x1080 | 10 | 3.99 ms | 1 | 519.35 | 39.93 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | BGRA | Native | n/a | 1920x1080 | 10 | 4.39 ms | 2 | 472.49 | 43.89 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | BGRA | Native | n/a | 1920x1080 | 10 | 3.90 ms | 1 | 532.24 | 38.96 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | merge_masks | row-wise OR merge of masks | R8 | R8 | Native | n/a | 1920x1080 | 10 | 4.85 ms | 2 | 427.89 | 48.46 ms | 16 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | merge_masks | row-wise OR merge of masks | GREY | GREY | Native | n/a | 1920x1080 | 10 | 4.92 ms | 2 | 421.53 | 49.19 ms | 16 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | convert_to_luma | BT.601 integer weighted luma conversion | RG24 | R8 | Converted | Converted | 1920x1080 | 10 | 932.63 us | 0 | 2223.38 | 9.33 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| random | convert_to_luma | BT.601 integer weighted luma conversion | RG24 | GREY | Converted | Converted | 1920x1080 | 10 | 868.11 us | 0 | 2388.64 | 8.68 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| random | convert_to_luma | BT.601 integer weighted luma conversion | RGB3 | R8 | Converted | Converted | 1920x1080 | 10 | 956.55 us | 0 | 2167.79 | 9.57 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| random | convert_to_luma | BT.601 integer weighted luma conversion | RGB3 | GREY | Converted | Converted | 1920x1080 | 10 | 879.35 us | 0 | 2358.10 | 8.79 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| random | convert_to_luma | BT.601 integer weighted luma conversion | BGR3 | R8 | Converted | Converted | 1920x1080 | 10 | 814.62 us | 0 | 2545.47 | 8.15 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| random | convert_to_luma | BT.601 integer weighted luma conversion | BGR3 | GREY | Converted | Converted | 1920x1080 | 10 | 839.21 us | 0 | 2470.89 | 8.39 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| random | convert_to_luma | BT.601 integer weighted luma conversion | BG24 | R8 | Converted | Converted | 1920x1080 | 10 | 812.49 us | 0 | 2552.15 | 8.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| random | convert_to_luma | BT.601 integer weighted luma conversion | BG24 | GREY | Converted | Converted | 1920x1080 | 10 | 842.73 us | 0 | 2460.59 | 8.43 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| random | convert_to_luma | BT.601 integer weighted luma conversion | RGBA | R8 | Converted | Converted | 1920x1080 | 10 | 863.39 us | 0 | 2401.71 | 8.63 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| random | convert_to_luma | BT.601 integer weighted luma conversion | RGBA | GREY | Converted | Converted | 1920x1080 | 10 | 883.19 us | 0 | 2347.86 | 8.83 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| random | convert_to_luma | BT.601 integer weighted luma conversion | BGRA | R8 | Converted | Converted | 1920x1080 | 10 | 856.32 us | 0 | 2421.52 | 8.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| random | convert_to_luma | BT.601 integer weighted luma conversion | BGRA | GREY | Converted | Converted | 1920x1080 | 10 | 819.20 us | 0 | 2531.25 | 8.19 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| random | threshold_color | luma-range color mask threshold | RG24 | R8 | Native | n/a | 1920x1080 | 10 | 3.60 ms | 1 | 575.97 | 36.00 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | threshold_color | luma-range color mask threshold | RG24 | GREY | Native | n/a | 1920x1080 | 10 | 3.63 ms | 1 | 570.98 | 36.32 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | threshold_color | luma-range color mask threshold | RGB3 | R8 | Native | n/a | 1920x1080 | 10 | 3.58 ms | 1 | 579.59 | 35.78 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | threshold_color | luma-range color mask threshold | RGB3 | GREY | Native | n/a | 1920x1080 | 10 | 3.55 ms | 1 | 583.31 | 35.55 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | threshold_color | luma-range color mask threshold | BGR3 | R8 | Native | n/a | 1920x1080 | 10 | 3.49 ms | 1 | 593.50 | 34.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | threshold_color | luma-range color mask threshold | BGR3 | GREY | Native | n/a | 1920x1080 | 10 | 3.55 ms | 1 | 584.39 | 35.48 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | threshold_color | luma-range color mask threshold | BG24 | R8 | Native | n/a | 1920x1080 | 10 | 3.52 ms | 1 | 588.68 | 35.22 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | threshold_color | luma-range color mask threshold | BG24 | GREY | Native | n/a | 1920x1080 | 10 | 3.59 ms | 1 | 577.01 | 35.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | threshold_color | luma-range color mask threshold | RGBA | R8 | Native | n/a | 1920x1080 | 10 | 3.57 ms | 1 | 581.64 | 35.65 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | threshold_color | luma-range color mask threshold | RGBA | GREY | Native | n/a | 1920x1080 | 10 | 3.53 ms | 1 | 587.27 | 35.31 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | threshold_color | luma-range color mask threshold | BGRA | R8 | Native | n/a | 1920x1080 | 10 | 3.51 ms | 1 | 590.03 | 35.14 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | threshold_color | luma-range color mask threshold | BGRA | GREY | Native | n/a | 1920x1080 | 10 | 3.49 ms | 1 | 593.31 | 34.95 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | threshold_color | luma-range color mask threshold | NV12 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 74.27 us | 0 | 27919.00 | 742.72 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | threshold_color | luma-range color mask threshold | NV12 | GREY | DerivedLuma | n/a | 1920x1080 | 10 | 84.70 us | 0 | 24482.28 | 846.98 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | threshold_color | luma-range color mask threshold | YUYV | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 2.05 ms | 0 | 1009.41 | 20.54 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | threshold_color | luma-range color mask threshold | YUYV | GREY | DerivedLuma | n/a | 1920x1080 | 10 | 2.06 ms | 0 | 1007.15 | 20.59 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | adjust_color | per-channel brightness/contrast adjustment | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 2.47 ms | 1 | 839.90 | 24.69 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | adjust_color | per-channel brightness/contrast adjustment | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 2.63 ms | 1 | 789.78 | 26.26 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | adjust_color | per-channel brightness/contrast adjustment | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 2.49 ms | 1 | 831.50 | 24.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | adjust_color | per-channel brightness/contrast adjustment | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 2.59 ms | 1 | 800.07 | 25.92 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | adjust_color | per-channel brightness/contrast adjustment | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.51 ms | 1 | 825.04 | 25.13 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | adjust_color | per-channel brightness/contrast adjustment | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.43 ms | 1 | 854.96 | 24.25 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | in_place_channel_swap | in-place RGB/BGR channel-order swap | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 764.89 us | 0 | 2710.99 | 7.65 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | in_place_channel_swap | in-place RGB/BGR channel-order swap | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 759.27 us | 0 | 2731.03 | 7.59 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | in_place_channel_swap | in-place RGB/BGR channel-order swap | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 711.07 us | 0 | 2916.19 | 7.11 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | in_place_channel_swap | in-place RGB/BGR channel-order swap | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 738.69 us | 0 | 2807.13 | 7.39 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | in_place_channel_swap | in-place RGB/BGR channel-order swap | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 712.88 us | 0 | 2908.78 | 7.13 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | in_place_channel_swap | in-place RGB/BGR channel-order swap | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 784.63 us | 0 | 2642.78 | 7.85 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | histogram_color | streamed per-channel 8-bit color histogram | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.88 ms | 0 | 1100.71 | 18.84 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | histogram_color | streamed per-channel 8-bit color histogram | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.93 ms | 0 | 1074.72 | 19.29 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | histogram_color | streamed per-channel 8-bit color histogram | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.87 ms | 0 | 1109.98 | 18.68 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | histogram_color | streamed per-channel 8-bit color histogram | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.90 ms | 0 | 1089.36 | 19.04 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | histogram_color | streamed per-channel 8-bit color histogram | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.72 ms | 1 | 762.77 | 27.19 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | histogram_color | streamed per-channel 8-bit color histogram | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.72 ms | 1 | 761.89 | 27.22 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | joint_histogram | streamed 2D joint channel histogram | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.59 ms | 0 | 1302.68 | 15.92 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | joint_histogram | streamed 2D joint channel histogram | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.53 ms | 0 | 1351.88 | 15.34 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | joint_histogram | streamed 2D joint channel histogram | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.56 ms | 0 | 1330.96 | 15.58 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | joint_histogram | streamed 2D joint channel histogram | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.53 ms | 0 | 1359.59 | 15.25 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | joint_histogram | streamed 2D joint channel histogram | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 1.59 ms | 0 | 1302.57 | 15.92 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | joint_histogram | streamed 2D joint channel histogram | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 1.58 ms | 0 | 1310.35 | 15.82 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | measure_color_stats | streamed per-channel mean/stddev/min/max | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 5.33 ms | 2 | 389.17 | 53.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | measure_color_stats | streamed per-channel mean/stddev/min/max | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 5.27 ms | 2 | 393.71 | 52.67 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | measure_color_stats | streamed per-channel mean/stddev/min/max | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 5.21 ms | 2 | 397.86 | 52.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | measure_color_stats | streamed per-channel mean/stddev/min/max | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 5.27 ms | 2 | 393.76 | 52.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | measure_color_stats | streamed per-channel mean/stddev/min/max | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 7.26 ms | 3 | 285.64 | 72.59 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | measure_color_stats | streamed per-channel mean/stddev/min/max | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 7.24 ms | 3 | 286.38 | 72.41 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | measure_color_percentiles | streamed exact 8-bit histogram percentiles | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 2.25 ms | 1 | 923.49 | 22.45 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | measure_color_percentiles | streamed exact 8-bit histogram percentiles | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 2.33 ms | 1 | 891.64 | 23.26 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | measure_color_percentiles | streamed exact 8-bit histogram percentiles | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 2.25 ms | 1 | 922.28 | 22.48 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | measure_color_percentiles | streamed exact 8-bit histogram percentiles | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 2.25 ms | 1 | 920.62 | 22.52 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | measure_color_percentiles | streamed exact 8-bit histogram percentiles | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.73 ms | 1 | 759.80 | 27.29 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | measure_color_percentiles | streamed exact 8-bit histogram percentiles | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.72 ms | 1 | 761.57 | 27.23 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | apply_mask | mask-gated RGB zeroing | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 708.92 us | 0 | 2925.00 | 7.09 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | apply_mask | mask-gated RGB zeroing | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 739.32 us | 0 | 2804.73 | 7.39 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | apply_mask | mask-gated RGB zeroing | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 707.88 us | 0 | 2929.32 | 7.08 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | apply_mask | mask-gated RGB zeroing | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 709.25 us | 0 | 2923.66 | 7.09 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | apply_mask | mask-gated RGB zeroing | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 714.92 us | 0 | 2900.47 | 7.15 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | apply_mask | mask-gated RGB zeroing | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 732.43 us | 0 | 2831.12 | 7.32 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | channel_swap | out-of-place RGB/BGR channel-order swap | RG24 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.34 ms | 0 | 1552.40 | 13.36 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | channel_swap | out-of-place RGB/BGR channel-order swap | RGB3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.37 ms | 0 | 1515.82 | 13.68 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | channel_swap | out-of-place RGB/BGR channel-order swap | BGR3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.35 ms | 0 | 1533.29 | 13.52 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | channel_swap | out-of-place RGB/BGR channel-order swap | BG24 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.33 ms | 0 | 1555.29 | 13.33 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | channel_swap | out-of-place RGB/BGR channel-order swap | RGBA | BGRA | Native | n/a | 1920x1080 | 10 | 1.42 ms | 0 | 1456.21 | 14.24 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | channel_swap | out-of-place RGB/BGR channel-order swap | BGRA | RGBA | Native | n/a | 1920x1080 | 10 | 1.45 ms | 0 | 1427.70 | 14.52 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | alpha_premultiply | straight-alpha RGB premultiply | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 3.02 ms | 1 | 686.62 | 30.20 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | alpha_premultiply | straight-alpha RGB premultiply | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 3.04 ms | 1 | 682.25 | 30.39 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | alpha_unpremultiply | straight-alpha RGB unpremultiply | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 3.01 ms | 1 | 689.27 | 30.08 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | alpha_unpremultiply | straight-alpha RGB unpremultiply | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 3.02 ms | 1 | 686.89 | 30.19 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 15.27 ms | 7 | 135.76 | 152.74 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 15.22 ms | 7 | 136.20 | 152.24 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 15.10 ms | 7 | 137.32 | 151.00 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 15.15 ms | 7 | 136.86 | 151.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 14.28 ms | 6 | 145.22 | 142.79 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 14.91 ms | 7 | 139.08 | 149.10 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 14.38 ms | 6 | 144.22 | 143.78 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 15.89 ms | 7 | 130.48 | 158.92 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 15.29 ms | 7 | 135.64 | 152.87 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 16.47 ms | 7 | 125.91 | 164.69 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 14.44 ms | 6 | 143.59 | 144.41 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 14.42 ms | 6 | 143.82 | 144.18 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 15.11 ms | 7 | 137.26 | 151.07 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 15.18 ms | 7 | 136.58 | 151.83 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 14.52 ms | 7 | 142.84 | 145.17 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 14.58 ms | 7 | 142.19 | 145.83 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 14.42 ms | 6 | 143.82 | 144.18 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 15.11 ms | 7 | 137.20 | 151.13 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 14.48 ms | 6 | 143.21 | 144.80 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 15.10 ms | 7 | 137.34 | 150.98 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 5.37 ms | 2 | 385.83 | 53.74 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 5.33 ms | 2 | 389.14 | 53.29 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 2.59 ms | 1 | 800.41 | 25.91 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 2.51 ms | 1 | 827.21 | 25.07 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.89 ms | 2 | 423.71 | 48.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.83 ms | 2 | 429.25 | 48.31 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 5.68 ms | 2 | 364.95 | 56.82 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 2.17 ms | 1 | 955.90 | 21.69 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 5.82 ms | 2 | 356.24 | 58.21 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 2.52 ms | 1 | 822.54 | 25.21 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 12.21 ms | 5 | 169.76 | 122.15 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 12.23 ms | 5 | 169.54 | 122.31 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 12.38 ms | 5 | 167.47 | 123.82 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 12.26 ms | 5 | 169.17 | 122.57 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 12.48 ms | 6 | 166.21 | 124.76 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 12.36 ms | 5 | 167.81 | 123.57 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 12.51 ms | 6 | 165.82 | 125.05 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 12.12 ms | 5 | 171.03 | 121.24 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 12.39 ms | 5 | 167.29 | 123.95 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 12.17 ms | 5 | 170.45 | 121.65 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 7.45 ms | 3 | 278.30 | 74.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 7.45 ms | 3 | 278.40 | 74.48 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 9.06 ms | 4 | 228.90 | 90.59 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 7.60 ms | 3 | 272.93 | 75.98 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 7.73 ms | 3 | 268.18 | 77.32 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 7.48 ms | 3 | 277.37 | 74.76 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 8.58 ms | 4 | 241.71 | 85.79 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 8.78 ms | 4 | 236.29 | 87.76 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 8.72 ms | 4 | 237.92 | 87.16 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 8.72 ms | 4 | 237.87 | 87.17 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 22.66 ms | 10 | 91.50 | 226.62 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 22.90 ms | 11 | 90.55 | 229.00 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 22.56 ms | 10 | 91.93 | 225.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 22.40 ms | 10 | 92.57 | 223.99 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 22.57 ms | 10 | 91.89 | 225.67 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 22.73 ms | 10 | 91.22 | 227.33 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 24.36 ms | 11 | 85.14 | 243.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 24.07 ms | 11 | 86.16 | 240.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 24.81 ms | 11 | 83.56 | 248.14 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 24.08 ms | 11 | 86.10 | 240.83 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_to_luma | raw Bayer plane copy to luma | RGGB | R8 | Native | n/a | 1920x1080 | 10 | 52.14 us | 0 | 39767.56 | 521.44 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_to_luma | raw Bayer plane copy to luma | RGGB | GREY | Native | n/a | 1920x1080 | 10 | 60.99 us | 0 | 34000.69 | 609.88 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | RG24 | Native | n/a | 1920x1080 | 10 | 3.94 ms | 1 | 526.29 | 39.40 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | RG24 | Native | n/a | 1920x1080 | 10 | 3.42 ms | 1 | 605.55 | 34.24 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | RGB3 | Native | n/a | 1920x1080 | 10 | 3.86 ms | 1 | 536.89 | 38.62 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | RGB3 | Native | n/a | 1920x1080 | 10 | 3.41 ms | 1 | 607.68 | 34.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | BGR3 | Native | n/a | 1920x1080 | 10 | 3.94 ms | 1 | 526.85 | 39.36 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | BGR3 | Native | n/a | 1920x1080 | 10 | 3.39 ms | 1 | 611.04 | 33.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | BG24 | Native | n/a | 1920x1080 | 10 | 3.87 ms | 1 | 535.72 | 38.71 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | BG24 | Native | n/a | 1920x1080 | 10 | 3.41 ms | 1 | 608.10 | 34.10 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | RGBA | Native | n/a | 1920x1080 | 10 | 3.98 ms | 1 | 521.54 | 39.76 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | RGBA | Native | n/a | 1920x1080 | 10 | 3.70 ms | 1 | 560.08 | 37.02 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | BGRA | Native | n/a | 1920x1080 | 10 | 4.11 ms | 1 | 504.24 | 41.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | BGRA | Native | n/a | 1920x1080 | 10 | 3.62 ms | 1 | 573.26 | 36.17 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_to_luma | raw Bayer plane copy to luma | BGGR | R8 | Native | n/a | 1920x1080 | 10 | 55.18 us | 0 | 37577.47 | 551.83 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_to_luma | raw Bayer plane copy to luma | BGGR | GREY | Native | n/a | 1920x1080 | 10 | 55.71 us | 0 | 37219.99 | 557.13 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | RG24 | Native | n/a | 1920x1080 | 10 | 3.87 ms | 1 | 536.33 | 38.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | RG24 | Native | n/a | 1920x1080 | 10 | 3.41 ms | 1 | 607.24 | 34.15 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | RGB3 | Native | n/a | 1920x1080 | 10 | 3.99 ms | 1 | 519.16 | 39.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | RGB3 | Native | n/a | 1920x1080 | 10 | 3.43 ms | 1 | 603.81 | 34.34 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | BGR3 | Native | n/a | 1920x1080 | 10 | 3.85 ms | 1 | 538.06 | 38.54 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | BGR3 | Native | n/a | 1920x1080 | 10 | 3.41 ms | 1 | 607.81 | 34.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | BG24 | Native | n/a | 1920x1080 | 10 | 3.86 ms | 1 | 537.31 | 38.59 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | BG24 | Native | n/a | 1920x1080 | 10 | 3.44 ms | 1 | 603.60 | 34.35 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | RGBA | Native | n/a | 1920x1080 | 10 | 4.02 ms | 1 | 516.33 | 40.16 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | RGBA | Native | n/a | 1920x1080 | 10 | 3.63 ms | 1 | 571.77 | 36.27 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | BGRA | Native | n/a | 1920x1080 | 10 | 4.02 ms | 1 | 516.30 | 40.16 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | BGRA | Native | n/a | 1920x1080 | 10 | 3.68 ms | 1 | 563.81 | 36.78 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_to_luma | raw Bayer plane copy to luma | GBRG | R8 | Native | n/a | 1920x1080 | 10 | 66.73 us | 0 | 31075.41 | 667.28 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_to_luma | raw Bayer plane copy to luma | GBRG | GREY | Native | n/a | 1920x1080 | 10 | 56.88 us | 0 | 36456.98 | 568.79 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | RG24 | Native | n/a | 1920x1080 | 10 | 4.10 ms | 1 | 505.72 | 41.00 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | RG24 | Native | n/a | 1920x1080 | 10 | 3.62 ms | 1 | 572.93 | 36.19 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | RGB3 | Native | n/a | 1920x1080 | 10 | 4.06 ms | 1 | 511.20 | 40.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | RGB3 | Native | n/a | 1920x1080 | 10 | 3.63 ms | 1 | 571.62 | 36.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | BGR3 | Native | n/a | 1920x1080 | 10 | 3.99 ms | 1 | 519.44 | 39.92 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | BGR3 | Native | n/a | 1920x1080 | 10 | 3.53 ms | 1 | 588.24 | 35.25 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | BG24 | Native | n/a | 1920x1080 | 10 | 3.98 ms | 1 | 520.85 | 39.81 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | BG24 | Native | n/a | 1920x1080 | 10 | 3.64 ms | 1 | 570.39 | 36.35 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | RGBA | Native | n/a | 1920x1080 | 10 | 4.06 ms | 1 | 510.68 | 40.60 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | RGBA | Native | n/a | 1920x1080 | 10 | 3.73 ms | 1 | 556.44 | 37.27 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | BGRA | Native | n/a | 1920x1080 | 10 | 4.18 ms | 2 | 496.66 | 41.75 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | BGRA | Native | n/a | 1920x1080 | 10 | 3.84 ms | 1 | 540.34 | 38.38 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_to_luma | raw Bayer plane copy to luma | GRBG | R8 | Native | n/a | 1920x1080 | 10 | 53.31 us | 0 | 38897.75 | 533.10 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_to_luma | raw Bayer plane copy to luma | GRBG | GREY | Native | n/a | 1920x1080 | 10 | 52.16 us | 0 | 39754.60 | 521.61 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | RG24 | Native | n/a | 1920x1080 | 10 | 4.38 ms | 2 | 473.39 | 43.80 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | RG24 | Native | n/a | 1920x1080 | 10 | 3.73 ms | 1 | 555.32 | 37.34 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | RGB3 | Native | n/a | 1920x1080 | 10 | 4.42 ms | 2 | 469.37 | 44.18 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | RGB3 | Native | n/a | 1920x1080 | 10 | 3.79 ms | 1 | 547.57 | 37.87 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | BGR3 | Native | n/a | 1920x1080 | 10 | 4.29 ms | 2 | 482.96 | 42.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | BGR3 | Native | n/a | 1920x1080 | 10 | 3.70 ms | 1 | 559.80 | 37.04 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | BG24 | Native | n/a | 1920x1080 | 10 | 4.30 ms | 2 | 481.78 | 43.04 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | BG24 | Native | n/a | 1920x1080 | 10 | 3.64 ms | 1 | 568.98 | 36.44 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | RGBA | Native | n/a | 1920x1080 | 10 | 4.40 ms | 2 | 471.25 | 44.00 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | RGBA | Native | n/a | 1920x1080 | 10 | 4.08 ms | 1 | 507.99 | 40.82 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | BGRA | Native | n/a | 1920x1080 | 10 | 4.34 ms | 2 | 477.88 | 43.39 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | BGRA | Native | n/a | 1920x1080 | 10 | 3.85 ms | 1 | 538.97 | 38.47 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | merge_masks | row-wise OR merge of masks | R8 | R8 | Native | n/a | 1920x1080 | 10 | 4.90 ms | 2 | 423.05 | 49.02 ms | 16 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | merge_masks | row-wise OR merge of masks | GREY | GREY | Native | n/a | 1920x1080 | 10 | 4.89 ms | 2 | 423.82 | 48.93 ms | 16 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | convert_to_luma | BT.601 integer weighted luma conversion | RG24 | R8 | Converted | Converted | 1920x1080 | 10 | 912.34 us | 0 | 2272.84 | 9.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| sparse | convert_to_luma | BT.601 integer weighted luma conversion | RG24 | GREY | Converted | Converted | 1920x1080 | 10 | 890.60 us | 0 | 2328.33 | 8.91 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| sparse | convert_to_luma | BT.601 integer weighted luma conversion | RGB3 | R8 | Converted | Converted | 1920x1080 | 10 | 887.05 us | 0 | 2337.65 | 8.87 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| sparse | convert_to_luma | BT.601 integer weighted luma conversion | RGB3 | GREY | Converted | Converted | 1920x1080 | 10 | 915.22 us | 0 | 2265.68 | 9.15 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| sparse | convert_to_luma | BT.601 integer weighted luma conversion | BGR3 | R8 | Converted | Converted | 1920x1080 | 10 | 843.85 us | 0 | 2457.30 | 8.44 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| sparse | convert_to_luma | BT.601 integer weighted luma conversion | BGR3 | GREY | Converted | Converted | 1920x1080 | 10 | 820.82 us | 0 | 2526.26 | 8.21 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| sparse | convert_to_luma | BT.601 integer weighted luma conversion | BG24 | R8 | Converted | Converted | 1920x1080 | 10 | 836.19 us | 0 | 2479.82 | 8.36 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| sparse | convert_to_luma | BT.601 integer weighted luma conversion | BG24 | GREY | Converted | Converted | 1920x1080 | 10 | 849.58 us | 0 | 2440.74 | 8.50 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| sparse | convert_to_luma | BT.601 integer weighted luma conversion | RGBA | R8 | Converted | Converted | 1920x1080 | 10 | 887.97 us | 0 | 2335.21 | 8.88 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| sparse | convert_to_luma | BT.601 integer weighted luma conversion | RGBA | GREY | Converted | Converted | 1920x1080 | 10 | 866.99 us | 0 | 2391.74 | 8.67 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| sparse | convert_to_luma | BT.601 integer weighted luma conversion | BGRA | R8 | Converted | Converted | 1920x1080 | 10 | 853.93 us | 0 | 2428.30 | 8.54 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| sparse | convert_to_luma | BT.601 integer weighted luma conversion | BGRA | GREY | Converted | Converted | 1920x1080 | 10 | 843.47 us | 0 | 2458.42 | 8.43 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| sparse | threshold_color | luma-range color mask threshold | RG24 | R8 | Native | n/a | 1920x1080 | 10 | 3.45 ms | 1 | 601.65 | 34.47 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | threshold_color | luma-range color mask threshold | RG24 | GREY | Native | n/a | 1920x1080 | 10 | 3.46 ms | 1 | 599.08 | 34.61 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | threshold_color | luma-range color mask threshold | RGB3 | R8 | Native | n/a | 1920x1080 | 10 | 3.55 ms | 1 | 583.45 | 35.54 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | threshold_color | luma-range color mask threshold | RGB3 | GREY | Native | n/a | 1920x1080 | 10 | 3.50 ms | 1 | 591.97 | 35.03 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | threshold_color | luma-range color mask threshold | BGR3 | R8 | Native | n/a | 1920x1080 | 10 | 3.43 ms | 1 | 604.05 | 34.33 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | threshold_color | luma-range color mask threshold | BGR3 | GREY | Native | n/a | 1920x1080 | 10 | 3.45 ms | 1 | 601.13 | 34.50 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | threshold_color | luma-range color mask threshold | BG24 | R8 | Native | n/a | 1920x1080 | 10 | 3.58 ms | 1 | 579.07 | 35.81 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | threshold_color | luma-range color mask threshold | BG24 | GREY | Native | n/a | 1920x1080 | 10 | 3.52 ms | 1 | 588.66 | 35.23 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | threshold_color | luma-range color mask threshold | RGBA | R8 | Native | n/a | 1920x1080 | 10 | 3.62 ms | 1 | 572.51 | 36.22 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | threshold_color | luma-range color mask threshold | RGBA | GREY | Native | n/a | 1920x1080 | 10 | 3.53 ms | 1 | 587.86 | 35.27 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | threshold_color | luma-range color mask threshold | BGRA | R8 | Native | n/a | 1920x1080 | 10 | 3.50 ms | 1 | 592.40 | 35.00 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | threshold_color | luma-range color mask threshold | BGRA | GREY | Native | n/a | 1920x1080 | 10 | 3.47 ms | 1 | 598.08 | 34.67 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | threshold_color | luma-range color mask threshold | NV12 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 76.78 us | 0 | 27005.98 | 767.83 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | threshold_color | luma-range color mask threshold | NV12 | GREY | DerivedLuma | n/a | 1920x1080 | 10 | 73.89 us | 0 | 28063.34 | 738.90 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | threshold_color | luma-range color mask threshold | YUYV | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 2.13 ms | 1 | 973.03 | 21.31 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | threshold_color | luma-range color mask threshold | YUYV | GREY | DerivedLuma | n/a | 1920x1080 | 10 | 2.08 ms | 1 | 997.69 | 20.78 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | adjust_color | per-channel brightness/contrast adjustment | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 2.39 ms | 1 | 867.08 | 23.91 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | adjust_color | per-channel brightness/contrast adjustment | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 2.47 ms | 1 | 841.21 | 24.65 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | adjust_color | per-channel brightness/contrast adjustment | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 2.42 ms | 1 | 857.84 | 24.17 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | adjust_color | per-channel brightness/contrast adjustment | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 2.48 ms | 1 | 836.53 | 24.79 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | adjust_color | per-channel brightness/contrast adjustment | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.54 ms | 1 | 817.05 | 25.38 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | adjust_color | per-channel brightness/contrast adjustment | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.40 ms | 1 | 865.46 | 23.96 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | in_place_channel_swap | in-place RGB/BGR channel-order swap | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 712.03 us | 0 | 2912.25 | 7.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | in_place_channel_swap | in-place RGB/BGR channel-order swap | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 736.05 us | 0 | 2817.20 | 7.36 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | in_place_channel_swap | in-place RGB/BGR channel-order swap | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 714.21 us | 0 | 2903.35 | 7.14 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | in_place_channel_swap | in-place RGB/BGR channel-order swap | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 724.91 us | 0 | 2860.48 | 7.25 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | in_place_channel_swap | in-place RGB/BGR channel-order swap | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 751.06 us | 0 | 2760.89 | 7.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | in_place_channel_swap | in-place RGB/BGR channel-order swap | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 745.12 us | 0 | 2782.93 | 7.45 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | histogram_color | streamed per-channel 8-bit color histogram | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.86 ms | 0 | 1112.87 | 18.63 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | histogram_color | streamed per-channel 8-bit color histogram | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.82 ms | 0 | 1136.65 | 18.24 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | histogram_color | streamed per-channel 8-bit color histogram | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.83 ms | 0 | 1135.01 | 18.27 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | histogram_color | streamed per-channel 8-bit color histogram | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.83 ms | 0 | 1131.72 | 18.32 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | histogram_color | streamed per-channel 8-bit color histogram | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.37 ms | 1 | 874.36 | 23.72 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | histogram_color | streamed per-channel 8-bit color histogram | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.36 ms | 1 | 877.23 | 23.64 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | joint_histogram | streamed 2D joint channel histogram | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.15 ms | 0 | 1806.49 | 11.48 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | joint_histogram | streamed 2D joint channel histogram | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.14 ms | 0 | 1815.77 | 11.42 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | joint_histogram | streamed 2D joint channel histogram | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.18 ms | 0 | 1763.59 | 11.76 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | joint_histogram | streamed 2D joint channel histogram | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.19 ms | 0 | 1749.46 | 11.85 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | joint_histogram | streamed 2D joint channel histogram | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 1.14 ms | 0 | 1816.28 | 11.42 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | joint_histogram | streamed 2D joint channel histogram | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 1.15 ms | 0 | 1808.71 | 11.46 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | measure_color_stats | streamed per-channel mean/stddev/min/max | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 5.23 ms | 2 | 396.22 | 52.33 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | measure_color_stats | streamed per-channel mean/stddev/min/max | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 5.34 ms | 2 | 388.17 | 53.42 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | measure_color_stats | streamed per-channel mean/stddev/min/max | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 5.33 ms | 2 | 389.22 | 53.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | measure_color_stats | streamed per-channel mean/stddev/min/max | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 5.35 ms | 2 | 387.94 | 53.45 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | measure_color_stats | streamed per-channel mean/stddev/min/max | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 7.33 ms | 3 | 282.84 | 73.31 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | measure_color_stats | streamed per-channel mean/stddev/min/max | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 7.42 ms | 3 | 279.63 | 74.16 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | measure_color_percentiles | streamed exact 8-bit histogram percentiles | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 2.31 ms | 1 | 898.62 | 23.08 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | measure_color_percentiles | streamed exact 8-bit histogram percentiles | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 2.33 ms | 1 | 891.84 | 23.25 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | measure_color_percentiles | streamed exact 8-bit histogram percentiles | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 2.24 ms | 1 | 926.55 | 22.38 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | measure_color_percentiles | streamed exact 8-bit histogram percentiles | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 2.30 ms | 1 | 900.56 | 23.03 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | measure_color_percentiles | streamed exact 8-bit histogram percentiles | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.71 ms | 1 | 765.76 | 27.08 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | measure_color_percentiles | streamed exact 8-bit histogram percentiles | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.70 ms | 1 | 767.80 | 27.01 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | apply_mask | mask-gated RGB zeroing | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 2.21 ms | 1 | 938.50 | 22.09 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | apply_mask | mask-gated RGB zeroing | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 2.21 ms | 1 | 936.44 | 22.14 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | apply_mask | mask-gated RGB zeroing | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 2.22 ms | 1 | 932.99 | 22.23 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | apply_mask | mask-gated RGB zeroing | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 2.25 ms | 1 | 922.04 | 22.49 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | apply_mask | mask-gated RGB zeroing | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.22 ms | 1 | 933.19 | 22.22 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | apply_mask | mask-gated RGB zeroing | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.24 ms | 1 | 923.91 | 22.44 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | channel_swap | out-of-place RGB/BGR channel-order swap | RG24 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.33 ms | 0 | 1553.84 | 13.34 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | channel_swap | out-of-place RGB/BGR channel-order swap | RGB3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.34 ms | 0 | 1549.65 | 13.38 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | channel_swap | out-of-place RGB/BGR channel-order swap | BGR3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.34 ms | 0 | 1549.97 | 13.38 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | channel_swap | out-of-place RGB/BGR channel-order swap | BG24 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.34 ms | 0 | 1552.94 | 13.35 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | channel_swap | out-of-place RGB/BGR channel-order swap | RGBA | BGRA | Native | n/a | 1920x1080 | 10 | 1.42 ms | 0 | 1458.32 | 14.22 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | channel_swap | out-of-place RGB/BGR channel-order swap | BGRA | RGBA | Native | n/a | 1920x1080 | 10 | 1.42 ms | 0 | 1458.31 | 14.22 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | alpha_premultiply | straight-alpha RGB premultiply | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.93 ms | 1 | 708.47 | 29.27 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | alpha_premultiply | straight-alpha RGB premultiply | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.89 ms | 1 | 718.30 | 28.87 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | alpha_unpremultiply | straight-alpha RGB unpremultiply | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.95 ms | 1 | 703.09 | 29.49 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | alpha_unpremultiply | straight-alpha RGB unpremultiply | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.88 ms | 1 | 719.90 | 28.80 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 5.43 ms | 2 | 382.04 | 54.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 5.51 ms | 2 | 376.33 | 55.10 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 5.81 ms | 2 | 356.88 | 58.10 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 5.77 ms | 2 | 359.30 | 57.71 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 5.80 ms | 2 | 357.61 | 57.99 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 5.77 ms | 2 | 359.17 | 57.73 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 5.82 ms | 2 | 356.39 | 58.18 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 5.57 ms | 2 | 372.15 | 55.72 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 6.33 ms | 3 | 327.65 | 63.29 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 5.79 ms | 2 | 358.34 | 57.87 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 4.06 ms | 1 | 511.01 | 40.58 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 4.10 ms | 1 | 505.82 | 40.99 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 4.09 ms | 1 | 506.64 | 40.93 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 4.03 ms | 1 | 514.51 | 40.30 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.01 ms | 1 | 517.16 | 40.10 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.11 ms | 1 | 504.16 | 41.13 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 4.09 ms | 1 | 506.74 | 40.92 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 3.79 ms | 1 | 547.75 | 37.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 4.17 ms | 2 | 497.52 | 41.68 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 4.28 ms | 2 | 484.38 | 42.81 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 5.37 ms | 2 | 386.08 | 53.71 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 5.53 ms | 2 | 374.64 | 55.35 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 2.54 ms | 1 | 816.14 | 25.41 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 2.48 ms | 1 | 837.07 | 24.77 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.90 ms | 2 | 422.87 | 49.04 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.97 ms | 2 | 417.50 | 49.67 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 5.73 ms | 2 | 361.70 | 57.33 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 2.21 ms | 1 | 939.68 | 22.07 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 5.77 ms | 2 | 359.27 | 57.72 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 2.54 ms | 1 | 815.61 | 25.42 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 4.32 ms | 2 | 479.82 | 43.22 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 4.31 ms | 2 | 480.59 | 43.15 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 4.42 ms | 2 | 468.96 | 44.22 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 4.30 ms | 2 | 482.68 | 42.96 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.32 ms | 2 | 479.66 | 43.23 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.36 ms | 2 | 475.45 | 43.61 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 4.21 ms | 2 | 492.44 | 42.11 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 4.48 ms | 2 | 463.12 | 44.77 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 4.23 ms | 2 | 489.64 | 42.35 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 4.73 ms | 2 | 438.77 | 47.26 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 6.23 ms | 3 | 332.58 | 62.35 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 6.21 ms | 2 | 334.13 | 62.06 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 6.17 ms | 2 | 336.19 | 61.68 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 6.06 ms | 2 | 342.25 | 60.59 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 6.38 ms | 3 | 325.11 | 63.78 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 6.36 ms | 3 | 326.26 | 63.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 7.03 ms | 3 | 294.82 | 70.33 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 7.16 ms | 3 | 289.62 | 71.60 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 7.14 ms | 3 | 290.62 | 71.35 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 7.10 ms | 3 | 292.16 | 70.97 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 4.87 ms | 2 | 425.69 | 48.71 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 4.89 ms | 2 | 423.84 | 48.92 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 4.73 ms | 2 | 438.71 | 47.27 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 4.76 ms | 2 | 436.00 | 47.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.67 ms | 2 | 443.73 | 46.73 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.68 ms | 2 | 442.88 | 46.82 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 5.09 ms | 2 | 407.16 | 50.93 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 5.34 ms | 2 | 388.12 | 53.43 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 5.16 ms | 2 | 402.15 | 51.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 5.38 ms | 2 | 385.54 | 53.78 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_to_luma | raw Bayer plane copy to luma | RGGB | R8 | Native | n/a | 1920x1080 | 10 | 55.86 us | 0 | 37121.37 | 558.61 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_to_luma | raw Bayer plane copy to luma | RGGB | GREY | Native | n/a | 1920x1080 | 10 | 64.73 us | 0 | 32033.62 | 647.33 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | RG24 | Native | n/a | 1920x1080 | 10 | 3.87 ms | 1 | 535.28 | 38.74 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | RG24 | Native | n/a | 1920x1080 | 10 | 3.47 ms | 1 | 596.88 | 34.74 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | RGB3 | Native | n/a | 1920x1080 | 10 | 3.86 ms | 1 | 537.83 | 38.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | RGB3 | Native | n/a | 1920x1080 | 10 | 3.42 ms | 1 | 606.19 | 34.21 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | BGR3 | Native | n/a | 1920x1080 | 10 | 3.95 ms | 1 | 525.59 | 39.45 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | BGR3 | Native | n/a | 1920x1080 | 10 | 3.46 ms | 1 | 599.40 | 34.59 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | BG24 | Native | n/a | 1920x1080 | 10 | 3.87 ms | 1 | 535.81 | 38.70 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | BG24 | Native | n/a | 1920x1080 | 10 | 3.52 ms | 1 | 588.76 | 35.22 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | RGBA | Native | n/a | 1920x1080 | 10 | 3.97 ms | 1 | 521.84 | 39.74 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | RGBA | Native | n/a | 1920x1080 | 10 | 3.61 ms | 1 | 574.89 | 36.07 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | BGRA | Native | n/a | 1920x1080 | 10 | 3.96 ms | 1 | 524.05 | 39.57 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | BGRA | Native | n/a | 1920x1080 | 10 | 3.67 ms | 1 | 565.40 | 36.68 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_to_luma | raw Bayer plane copy to luma | BGGR | R8 | Native | n/a | 1920x1080 | 10 | 51.95 us | 0 | 39913.77 | 519.53 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_to_luma | raw Bayer plane copy to luma | BGGR | GREY | Native | n/a | 1920x1080 | 10 | 57.08 us | 0 | 36329.87 | 570.78 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | RG24 | Native | n/a | 1920x1080 | 10 | 4.03 ms | 1 | 514.82 | 40.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | RG24 | Native | n/a | 1920x1080 | 10 | 3.49 ms | 1 | 593.35 | 34.95 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | RGB3 | Native | n/a | 1920x1080 | 10 | 3.93 ms | 1 | 527.89 | 39.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | RGB3 | Native | n/a | 1920x1080 | 10 | 3.41 ms | 1 | 607.52 | 34.13 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | BGR3 | Native | n/a | 1920x1080 | 10 | 3.86 ms | 1 | 536.76 | 38.63 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | BGR3 | Native | n/a | 1920x1080 | 10 | 3.42 ms | 1 | 606.28 | 34.20 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | BG24 | Native | n/a | 1920x1080 | 10 | 3.86 ms | 1 | 537.27 | 38.60 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | BG24 | Native | n/a | 1920x1080 | 10 | 3.49 ms | 1 | 594.04 | 34.91 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | RGBA | Native | n/a | 1920x1080 | 10 | 4.10 ms | 1 | 506.00 | 40.98 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | RGBA | Native | n/a | 1920x1080 | 10 | 3.64 ms | 1 | 570.15 | 36.37 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | BGRA | Native | n/a | 1920x1080 | 10 | 3.97 ms | 1 | 521.76 | 39.74 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | BGRA | Native | n/a | 1920x1080 | 10 | 3.72 ms | 1 | 557.58 | 37.19 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_to_luma | raw Bayer plane copy to luma | GBRG | R8 | Native | n/a | 1920x1080 | 10 | 52.66 us | 0 | 39379.38 | 526.58 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_to_luma | raw Bayer plane copy to luma | GBRG | GREY | Native | n/a | 1920x1080 | 10 | 60.11 us | 0 | 34496.18 | 601.12 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | RG24 | Native | n/a | 1920x1080 | 10 | 4.07 ms | 1 | 509.04 | 40.74 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | RG24 | Native | n/a | 1920x1080 | 10 | 3.63 ms | 1 | 570.58 | 36.34 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | RGB3 | Native | n/a | 1920x1080 | 10 | 4.05 ms | 1 | 512.44 | 40.47 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | RGB3 | Native | n/a | 1920x1080 | 10 | 3.63 ms | 1 | 570.90 | 36.32 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | BGR3 | Native | n/a | 1920x1080 | 10 | 3.97 ms | 1 | 522.63 | 39.68 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | BGR3 | Native | n/a | 1920x1080 | 10 | 3.53 ms | 1 | 587.13 | 35.32 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | BG24 | Native | n/a | 1920x1080 | 10 | 3.95 ms | 1 | 524.51 | 39.53 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | BG24 | Native | n/a | 1920x1080 | 10 | 3.53 ms | 1 | 587.78 | 35.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | RGBA | Native | n/a | 1920x1080 | 10 | 4.10 ms | 1 | 506.07 | 40.97 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | RGBA | Native | n/a | 1920x1080 | 10 | 3.73 ms | 1 | 555.82 | 37.31 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | BGRA | Native | n/a | 1920x1080 | 10 | 4.19 ms | 2 | 495.35 | 41.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | BGRA | Native | n/a | 1920x1080 | 10 | 3.84 ms | 1 | 539.55 | 38.43 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_to_luma | raw Bayer plane copy to luma | GRBG | R8 | Native | n/a | 1920x1080 | 10 | 71.56 us | 0 | 28976.27 | 715.62 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_to_luma | raw Bayer plane copy to luma | GRBG | GREY | Native | n/a | 1920x1080 | 10 | 60.55 us | 0 | 34247.21 | 605.49 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | RG24 | Native | n/a | 1920x1080 | 10 | 4.39 ms | 2 | 472.07 | 43.93 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | RG24 | Native | n/a | 1920x1080 | 10 | 3.74 ms | 1 | 554.00 | 37.43 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | RGB3 | Native | n/a | 1920x1080 | 10 | 4.42 ms | 2 | 469.11 | 44.20 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | RGB3 | Native | n/a | 1920x1080 | 10 | 3.82 ms | 1 | 543.35 | 38.16 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | BGR3 | Native | n/a | 1920x1080 | 10 | 4.45 ms | 2 | 466.49 | 44.45 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | BGR3 | Native | n/a | 1920x1080 | 10 | 3.70 ms | 1 | 560.16 | 37.02 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | BG24 | Native | n/a | 1920x1080 | 10 | 4.31 ms | 2 | 481.40 | 43.07 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | BG24 | Native | n/a | 1920x1080 | 10 | 3.65 ms | 1 | 567.45 | 36.54 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | RGBA | Native | n/a | 1920x1080 | 10 | 4.29 ms | 2 | 483.06 | 42.93 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | RGBA | Native | n/a | 1920x1080 | 10 | 4.00 ms | 1 | 518.64 | 39.98 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | BGRA | Native | n/a | 1920x1080 | 10 | 4.28 ms | 2 | 484.92 | 42.76 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | BGRA | Native | n/a | 1920x1080 | 10 | 3.84 ms | 1 | 540.59 | 38.36 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | merge_masks | row-wise OR merge of masks | R8 | R8 | Native | n/a | 1920x1080 | 10 | 4.86 ms | 2 | 426.71 | 48.59 ms | 16 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | merge_masks | row-wise OR merge of masks | GREY | GREY | Native | n/a | 1920x1080 | 10 | 5.02 ms | 2 | 412.75 | 50.24 ms | 16 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | convert_to_luma | BT.601 integer weighted luma conversion | RG24 | R8 | Converted | Converted | 1920x1080 | 10 | 892.26 us | 0 | 2323.98 | 8.92 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| dense | convert_to_luma | BT.601 integer weighted luma conversion | RG24 | GREY | Converted | Converted | 1920x1080 | 10 | 884.18 us | 0 | 2345.23 | 8.84 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| dense | convert_to_luma | BT.601 integer weighted luma conversion | RGB3 | R8 | Converted | Converted | 1920x1080 | 10 | 914.94 us | 0 | 2266.37 | 9.15 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| dense | convert_to_luma | BT.601 integer weighted luma conversion | RGB3 | GREY | Converted | Converted | 1920x1080 | 10 | 913.14 us | 0 | 2270.84 | 9.13 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| dense | convert_to_luma | BT.601 integer weighted luma conversion | BGR3 | R8 | Converted | Converted | 1920x1080 | 10 | 816.69 us | 0 | 2539.03 | 8.17 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| dense | convert_to_luma | BT.601 integer weighted luma conversion | BGR3 | GREY | Converted | Converted | 1920x1080 | 10 | 855.80 us | 0 | 2422.99 | 8.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| dense | convert_to_luma | BT.601 integer weighted luma conversion | BG24 | R8 | Converted | Converted | 1920x1080 | 10 | 846.45 us | 0 | 2449.75 | 8.46 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| dense | convert_to_luma | BT.601 integer weighted luma conversion | BG24 | GREY | Converted | Converted | 1920x1080 | 10 | 826.69 us | 0 | 2508.31 | 8.27 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| dense | convert_to_luma | BT.601 integer weighted luma conversion | RGBA | R8 | Converted | Converted | 1920x1080 | 10 | 891.67 us | 0 | 2325.53 | 8.92 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| dense | convert_to_luma | BT.601 integer weighted luma conversion | RGBA | GREY | Converted | Converted | 1920x1080 | 10 | 896.54 us | 0 | 2312.89 | 8.97 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| dense | convert_to_luma | BT.601 integer weighted luma conversion | BGRA | R8 | Converted | Converted | 1920x1080 | 10 | 844.49 us | 0 | 2455.45 | 8.44 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| dense | convert_to_luma | BT.601 integer weighted luma conversion | BGRA | GREY | Converted | Converted | 1920x1080 | 10 | 872.67 us | 0 | 2376.15 | 8.73 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| dense | threshold_color | luma-range color mask threshold | RG24 | R8 | Native | n/a | 1920x1080 | 10 | 3.55 ms | 1 | 583.52 | 35.54 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | threshold_color | luma-range color mask threshold | RG24 | GREY | Native | n/a | 1920x1080 | 10 | 3.49 ms | 1 | 593.99 | 34.91 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | threshold_color | luma-range color mask threshold | RGB3 | R8 | Native | n/a | 1920x1080 | 10 | 3.52 ms | 1 | 588.58 | 35.23 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | threshold_color | luma-range color mask threshold | RGB3 | GREY | Native | n/a | 1920x1080 | 10 | 3.47 ms | 1 | 597.15 | 34.73 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | threshold_color | luma-range color mask threshold | BGR3 | R8 | Native | n/a | 1920x1080 | 10 | 3.52 ms | 1 | 588.91 | 35.21 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | threshold_color | luma-range color mask threshold | BGR3 | GREY | Native | n/a | 1920x1080 | 10 | 3.44 ms | 1 | 603.07 | 34.38 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | threshold_color | luma-range color mask threshold | BG24 | R8 | Native | n/a | 1920x1080 | 10 | 3.48 ms | 1 | 595.87 | 34.80 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | threshold_color | luma-range color mask threshold | BG24 | GREY | Native | n/a | 1920x1080 | 10 | 3.49 ms | 1 | 593.52 | 34.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | threshold_color | luma-range color mask threshold | RGBA | R8 | Native | n/a | 1920x1080 | 10 | 3.52 ms | 1 | 588.90 | 35.21 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | threshold_color | luma-range color mask threshold | RGBA | GREY | Native | n/a | 1920x1080 | 10 | 3.45 ms | 1 | 600.33 | 34.54 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | threshold_color | luma-range color mask threshold | BGRA | R8 | Native | n/a | 1920x1080 | 10 | 3.48 ms | 1 | 596.64 | 34.75 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | threshold_color | luma-range color mask threshold | BGRA | GREY | Native | n/a | 1920x1080 | 10 | 3.52 ms | 1 | 589.63 | 35.17 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | threshold_color | luma-range color mask threshold | NV12 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 75.12 us | 0 | 27603.10 | 751.22 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | threshold_color | luma-range color mask threshold | NV12 | GREY | DerivedLuma | n/a | 1920x1080 | 10 | 78.31 us | 0 | 26480.39 | 783.07 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | threshold_color | luma-range color mask threshold | YUYV | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 2.06 ms | 0 | 1004.82 | 20.64 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | threshold_color | luma-range color mask threshold | YUYV | GREY | DerivedLuma | n/a | 1920x1080 | 10 | 2.05 ms | 0 | 1013.96 | 20.45 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | adjust_color | per-channel brightness/contrast adjustment | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 2.38 ms | 1 | 870.24 | 23.83 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | adjust_color | per-channel brightness/contrast adjustment | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 2.45 ms | 1 | 847.46 | 24.47 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | adjust_color | per-channel brightness/contrast adjustment | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 2.43 ms | 1 | 853.95 | 24.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | adjust_color | per-channel brightness/contrast adjustment | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 2.42 ms | 1 | 856.52 | 24.21 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | adjust_color | per-channel brightness/contrast adjustment | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.45 ms | 1 | 845.41 | 24.53 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | adjust_color | per-channel brightness/contrast adjustment | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.47 ms | 1 | 839.61 | 24.70 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | in_place_channel_swap | in-place RGB/BGR channel-order swap | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 730.13 us | 0 | 2840.04 | 7.30 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | in_place_channel_swap | in-place RGB/BGR channel-order swap | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 712.86 us | 0 | 2908.85 | 7.13 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | in_place_channel_swap | in-place RGB/BGR channel-order swap | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 711.48 us | 0 | 2914.50 | 7.11 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | in_place_channel_swap | in-place RGB/BGR channel-order swap | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 713.25 us | 0 | 2907.26 | 7.13 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | in_place_channel_swap | in-place RGB/BGR channel-order swap | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 754.35 us | 0 | 2748.86 | 7.54 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | in_place_channel_swap | in-place RGB/BGR channel-order swap | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 742.13 us | 0 | 2794.13 | 7.42 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | histogram_color | streamed per-channel 8-bit color histogram | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 2.51 ms | 1 | 827.54 | 25.06 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | histogram_color | streamed per-channel 8-bit color histogram | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 2.51 ms | 1 | 827.04 | 25.07 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | histogram_color | streamed per-channel 8-bit color histogram | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 2.50 ms | 1 | 829.54 | 25.00 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | histogram_color | streamed per-channel 8-bit color histogram | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 2.50 ms | 1 | 828.18 | 25.04 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | histogram_color | streamed per-channel 8-bit color histogram | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 3.08 ms | 1 | 673.26 | 30.80 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | histogram_color | streamed per-channel 8-bit color histogram | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 3.10 ms | 1 | 669.14 | 30.99 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | joint_histogram | streamed 2D joint channel histogram | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.79 ms | 0 | 1155.45 | 17.95 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | joint_histogram | streamed 2D joint channel histogram | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.83 ms | 0 | 1131.46 | 18.33 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | joint_histogram | streamed 2D joint channel histogram | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.76 ms | 0 | 1175.17 | 17.65 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | joint_histogram | streamed 2D joint channel histogram | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.78 ms | 0 | 1162.07 | 17.84 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | joint_histogram | streamed 2D joint channel histogram | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 1.92 ms | 0 | 1078.61 | 19.22 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | joint_histogram | streamed 2D joint channel histogram | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 1.94 ms | 0 | 1070.39 | 19.37 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | measure_color_stats | streamed per-channel mean/stddev/min/max | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 5.20 ms | 2 | 398.40 | 52.05 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | measure_color_stats | streamed per-channel mean/stddev/min/max | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 5.52 ms | 2 | 375.74 | 55.19 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | measure_color_stats | streamed per-channel mean/stddev/min/max | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 5.23 ms | 2 | 396.73 | 52.27 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | measure_color_stats | streamed per-channel mean/stddev/min/max | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 5.31 ms | 2 | 390.42 | 53.11 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | measure_color_stats | streamed per-channel mean/stddev/min/max | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 7.26 ms | 3 | 285.50 | 72.63 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | measure_color_stats | streamed per-channel mean/stddev/min/max | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 7.30 ms | 3 | 283.88 | 73.04 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | measure_color_percentiles | streamed exact 8-bit histogram percentiles | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 2.81 ms | 1 | 737.46 | 28.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | measure_color_percentiles | streamed exact 8-bit histogram percentiles | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 2.77 ms | 1 | 748.54 | 27.70 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | measure_color_percentiles | streamed exact 8-bit histogram percentiles | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 2.75 ms | 1 | 754.59 | 27.48 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | measure_color_percentiles | streamed exact 8-bit histogram percentiles | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 2.80 ms | 1 | 741.73 | 27.96 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | measure_color_percentiles | streamed exact 8-bit histogram percentiles | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 3.17 ms | 1 | 653.40 | 31.74 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | measure_color_percentiles | streamed exact 8-bit histogram percentiles | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 3.27 ms | 1 | 634.46 | 32.68 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | apply_mask | mask-gated RGB zeroing | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 664.42 us | 0 | 3120.93 | 6.64 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | apply_mask | mask-gated RGB zeroing | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 664.62 us | 0 | 3119.97 | 6.65 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | apply_mask | mask-gated RGB zeroing | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 664.79 us | 0 | 3119.16 | 6.65 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | apply_mask | mask-gated RGB zeroing | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 665.50 us | 0 | 3115.87 | 6.65 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | apply_mask | mask-gated RGB zeroing | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 684.43 us | 0 | 3029.66 | 6.84 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | apply_mask | mask-gated RGB zeroing | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 664.25 us | 0 | 3121.70 | 6.64 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | channel_swap | out-of-place RGB/BGR channel-order swap | RG24 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.33 ms | 0 | 1553.76 | 13.35 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | channel_swap | out-of-place RGB/BGR channel-order swap | RGB3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.33 ms | 0 | 1557.35 | 13.31 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | channel_swap | out-of-place RGB/BGR channel-order swap | BGR3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.35 ms | 0 | 1538.32 | 13.48 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | channel_swap | out-of-place RGB/BGR channel-order swap | BG24 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.40 ms | 0 | 1484.86 | 13.96 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | channel_swap | out-of-place RGB/BGR channel-order swap | RGBA | BGRA | Native | n/a | 1920x1080 | 10 | 1.43 ms | 0 | 1452.83 | 14.27 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | channel_swap | out-of-place RGB/BGR channel-order swap | BGRA | RGBA | Native | n/a | 1920x1080 | 10 | 1.49 ms | 0 | 1391.30 | 14.90 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | alpha_premultiply | straight-alpha RGB premultiply | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.87 ms | 1 | 722.34 | 28.71 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | alpha_premultiply | straight-alpha RGB premultiply | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.90 ms | 1 | 715.77 | 28.97 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | alpha_unpremultiply | straight-alpha RGB unpremultiply | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.94 ms | 1 | 704.26 | 29.44 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | alpha_unpremultiply | straight-alpha RGB unpremultiply | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.88 ms | 1 | 719.15 | 28.83 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 6.31 ms | 3 | 328.60 | 63.10 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 6.13 ms | 2 | 338.28 | 61.30 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 6.58 ms | 3 | 315.25 | 65.78 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 6.46 ms | 3 | 320.86 | 64.63 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 6.21 ms | 2 | 333.87 | 62.11 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 6.34 ms | 3 | 327.02 | 63.41 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 6.52 ms | 3 | 318.21 | 65.16 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 6.29 ms | 3 | 329.56 | 62.92 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 6.64 ms | 3 | 312.12 | 66.43 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 6.59 ms | 3 | 314.48 | 65.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 3.91 ms | 1 | 530.20 | 39.11 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 3.97 ms | 1 | 522.11 | 39.72 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 3.80 ms | 1 | 545.07 | 38.04 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 3.87 ms | 1 | 535.22 | 38.74 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.02 ms | 1 | 516.30 | 40.16 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.06 ms | 1 | 510.69 | 40.60 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 3.87 ms | 1 | 536.00 | 38.69 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 3.70 ms | 1 | 559.93 | 37.03 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 3.79 ms | 1 | 546.45 | 37.95 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 3.66 ms | 1 | 566.60 | 36.60 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 5.32 ms | 2 | 389.65 | 53.22 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 5.39 ms | 2 | 384.38 | 53.95 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 2.59 ms | 1 | 799.73 | 25.93 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 2.49 ms | 1 | 833.73 | 24.87 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 5.00 ms | 2 | 415.11 | 49.95 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 5.03 ms | 2 | 412.22 | 50.30 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 5.71 ms | 2 | 363.21 | 57.09 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 2.19 ms | 1 | 944.95 | 21.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 5.80 ms | 2 | 357.80 | 57.95 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 2.46 ms | 1 | 842.68 | 24.61 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 4.39 ms | 2 | 472.26 | 43.91 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 4.44 ms | 2 | 467.19 | 44.38 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 4.33 ms | 2 | 478.96 | 43.29 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 4.39 ms | 2 | 472.58 | 43.88 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.32 ms | 2 | 480.13 | 43.19 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.33 ms | 2 | 479.22 | 43.27 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 4.46 ms | 2 | 464.72 | 44.62 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 4.48 ms | 2 | 462.97 | 44.79 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 4.37 ms | 2 | 474.78 | 43.67 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 4.56 ms | 2 | 454.40 | 45.63 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 6.85 ms | 3 | 302.69 | 68.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 6.73 ms | 3 | 308.10 | 67.30 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 6.74 ms | 3 | 307.60 | 67.41 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 6.75 ms | 3 | 307.24 | 67.49 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 6.98 ms | 3 | 297.07 | 69.80 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 6.63 ms | 3 | 312.86 | 66.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 7.76 ms | 3 | 267.22 | 77.60 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 7.72 ms | 3 | 268.74 | 77.16 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 7.57 ms | 3 | 273.80 | 75.73 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 7.70 ms | 3 | 269.37 | 76.98 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 4.67 ms | 2 | 443.82 | 46.72 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 4.66 ms | 2 | 444.76 | 46.62 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 4.74 ms | 2 | 437.32 | 47.42 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 4.65 ms | 2 | 446.27 | 46.46 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.72 ms | 2 | 439.30 | 47.20 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.68 ms | 2 | 443.44 | 46.76 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 5.14 ms | 2 | 403.19 | 51.43 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 5.34 ms | 2 | 388.36 | 53.39 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 5.20 ms | 2 | 398.50 | 52.03 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 5.36 ms | 2 | 386.56 | 53.64 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_to_luma | raw Bayer plane copy to luma | RGGB | R8 | Native | n/a | 1920x1080 | 10 | 52.01 us | 0 | 39870.02 | 520.10 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_to_luma | raw Bayer plane copy to luma | RGGB | GREY | Native | n/a | 1920x1080 | 10 | 55.03 us | 0 | 37683.32 | 550.28 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | RG24 | Native | n/a | 1920x1080 | 10 | 3.90 ms | 1 | 531.01 | 39.05 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | RG24 | Native | n/a | 1920x1080 | 10 | 3.42 ms | 1 | 605.99 | 34.22 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | RGB3 | Native | n/a | 1920x1080 | 10 | 3.86 ms | 1 | 537.33 | 38.59 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | RGB3 | Native | n/a | 1920x1080 | 10 | 3.42 ms | 1 | 605.87 | 34.23 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | BGR3 | Native | n/a | 1920x1080 | 10 | 3.86 ms | 1 | 537.79 | 38.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | BGR3 | Native | n/a | 1920x1080 | 10 | 3.40 ms | 1 | 610.73 | 33.95 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | BG24 | Native | n/a | 1920x1080 | 10 | 3.87 ms | 1 | 536.48 | 38.65 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | BG24 | Native | n/a | 1920x1080 | 10 | 3.46 ms | 1 | 599.60 | 34.58 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | RGBA | Native | n/a | 1920x1080 | 10 | 3.97 ms | 1 | 522.58 | 39.68 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | RGBA | Native | n/a | 1920x1080 | 10 | 3.67 ms | 1 | 565.77 | 36.65 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | BGRA | Native | n/a | 1920x1080 | 10 | 4.00 ms | 1 | 518.83 | 39.97 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | BGRA | Native | n/a | 1920x1080 | 10 | 3.65 ms | 1 | 568.85 | 36.45 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_to_luma | raw Bayer plane copy to luma | BGGR | R8 | Native | n/a | 1920x1080 | 10 | 57.95 us | 0 | 35779.48 | 579.56 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_to_luma | raw Bayer plane copy to luma | BGGR | GREY | Native | n/a | 1920x1080 | 10 | 64.16 us | 0 | 32318.19 | 641.63 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | RG24 | Native | n/a | 1920x1080 | 10 | 3.86 ms | 1 | 537.66 | 38.57 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | RG24 | Native | n/a | 1920x1080 | 10 | 3.52 ms | 1 | 589.41 | 35.18 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | RGB3 | Native | n/a | 1920x1080 | 10 | 3.99 ms | 1 | 519.52 | 39.91 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | RGB3 | Native | n/a | 1920x1080 | 10 | 3.45 ms | 1 | 600.53 | 34.53 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | BGR3 | Native | n/a | 1920x1080 | 10 | 4.01 ms | 1 | 517.71 | 40.05 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | BGR3 | Native | n/a | 1920x1080 | 10 | 3.68 ms | 1 | 562.90 | 36.84 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | BG24 | Native | n/a | 1920x1080 | 10 | 3.97 ms | 1 | 522.55 | 39.68 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | BG24 | Native | n/a | 1920x1080 | 10 | 3.40 ms | 1 | 610.66 | 33.96 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | RGBA | Native | n/a | 1920x1080 | 10 | 4.09 ms | 1 | 507.24 | 40.88 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | RGBA | Native | n/a | 1920x1080 | 10 | 3.68 ms | 1 | 562.76 | 36.85 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | BGRA | Native | n/a | 1920x1080 | 10 | 4.21 ms | 2 | 493.01 | 42.06 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | BGRA | Native | n/a | 1920x1080 | 10 | 3.67 ms | 1 | 564.43 | 36.74 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_to_luma | raw Bayer plane copy to luma | GBRG | R8 | Native | n/a | 1920x1080 | 10 | 57.11 us | 0 | 36311.42 | 571.07 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_to_luma | raw Bayer plane copy to luma | GBRG | GREY | Native | n/a | 1920x1080 | 10 | 52.87 us | 0 | 39221.47 | 528.70 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | RG24 | Native | n/a | 1920x1080 | 10 | 4.11 ms | 1 | 504.24 | 41.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | RG24 | Native | n/a | 1920x1080 | 10 | 3.72 ms | 1 | 557.96 | 37.16 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | RGB3 | Native | n/a | 1920x1080 | 10 | 4.17 ms | 2 | 497.44 | 41.69 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | RGB3 | Native | n/a | 1920x1080 | 10 | 3.61 ms | 1 | 574.04 | 36.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | BGR3 | Native | n/a | 1920x1080 | 10 | 4.03 ms | 1 | 514.81 | 40.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | BGR3 | Native | n/a | 1920x1080 | 10 | 3.66 ms | 1 | 566.21 | 36.62 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | BG24 | Native | n/a | 1920x1080 | 10 | 4.20 ms | 2 | 493.79 | 41.99 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | BG24 | Native | n/a | 1920x1080 | 10 | 3.63 ms | 1 | 571.42 | 36.29 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | RGBA | Native | n/a | 1920x1080 | 10 | 4.07 ms | 1 | 509.03 | 40.74 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | RGBA | Native | n/a | 1920x1080 | 10 | 3.76 ms | 1 | 551.04 | 37.63 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | BGRA | Native | n/a | 1920x1080 | 10 | 4.19 ms | 2 | 494.45 | 41.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | BGRA | Native | n/a | 1920x1080 | 10 | 3.84 ms | 1 | 539.57 | 38.43 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_to_luma | raw Bayer plane copy to luma | GRBG | R8 | Native | n/a | 1920x1080 | 10 | 54.51 us | 0 | 38042.12 | 545.09 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_to_luma | raw Bayer plane copy to luma | GRBG | GREY | Native | n/a | 1920x1080 | 10 | 54.42 us | 0 | 38105.04 | 544.19 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | RG24 | Native | n/a | 1920x1080 | 10 | 4.42 ms | 2 | 468.69 | 44.24 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | RG24 | Native | n/a | 1920x1080 | 10 | 3.73 ms | 1 | 555.45 | 37.33 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | RGB3 | Native | n/a | 1920x1080 | 10 | 4.46 ms | 2 | 464.93 | 44.60 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | RGB3 | Native | n/a | 1920x1080 | 10 | 3.72 ms | 1 | 557.66 | 37.18 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | BGR3 | Native | n/a | 1920x1080 | 10 | 4.34 ms | 2 | 477.59 | 43.42 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | BGR3 | Native | n/a | 1920x1080 | 10 | 3.62 ms | 1 | 573.31 | 36.17 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | BG24 | Native | n/a | 1920x1080 | 10 | 4.30 ms | 2 | 481.93 | 43.03 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | BG24 | Native | n/a | 1920x1080 | 10 | 3.67 ms | 1 | 565.68 | 36.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | RGBA | Native | n/a | 1920x1080 | 10 | 4.44 ms | 2 | 466.88 | 44.41 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | RGBA | Native | n/a | 1920x1080 | 10 | 4.08 ms | 1 | 508.02 | 40.82 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | BGRA | Native | n/a | 1920x1080 | 10 | 4.30 ms | 2 | 482.30 | 42.99 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | BGRA | Native | n/a | 1920x1080 | 10 | 3.84 ms | 1 | 540.55 | 38.36 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | merge_masks | row-wise OR merge of masks | R8 | R8 | Native | n/a | 1920x1080 | 10 | 4.85 ms | 2 | 427.39 | 48.52 ms | 16 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | merge_masks | row-wise OR merge of masks | GREY | GREY | Native | n/a | 1920x1080 | 10 | 4.86 ms | 2 | 427.01 | 48.56 ms | 16 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | convert_to_luma | BT.601 integer weighted luma conversion | RG24 | R8 | Converted | Converted | 1920x1080 | 10 | 900.19 us | 0 | 2303.52 | 9.00 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| equal_rows | convert_to_luma | BT.601 integer weighted luma conversion | RG24 | GREY | Converted | Converted | 1920x1080 | 10 | 899.11 us | 0 | 2306.29 | 8.99 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| equal_rows | convert_to_luma | BT.601 integer weighted luma conversion | RGB3 | R8 | Converted | Converted | 1920x1080 | 10 | 916.47 us | 0 | 2262.60 | 9.16 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| equal_rows | convert_to_luma | BT.601 integer weighted luma conversion | RGB3 | GREY | Converted | Converted | 1920x1080 | 10 | 922.96 us | 0 | 2246.69 | 9.23 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| equal_rows | convert_to_luma | BT.601 integer weighted luma conversion | BGR3 | R8 | Converted | Converted | 1920x1080 | 10 | 855.41 us | 0 | 2424.11 | 8.55 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| equal_rows | convert_to_luma | BT.601 integer weighted luma conversion | BGR3 | GREY | Converted | Converted | 1920x1080 | 10 | 834.04 us | 0 | 2486.20 | 8.34 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| equal_rows | convert_to_luma | BT.601 integer weighted luma conversion | BG24 | R8 | Converted | Converted | 1920x1080 | 10 | 838.18 us | 0 | 2473.94 | 8.38 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| equal_rows | convert_to_luma | BT.601 integer weighted luma conversion | BG24 | GREY | Converted | Converted | 1920x1080 | 10 | 843.46 us | 0 | 2458.45 | 8.43 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| equal_rows | convert_to_luma | BT.601 integer weighted luma conversion | RGBA | R8 | Converted | Converted | 1920x1080 | 10 | 881.36 us | 0 | 2352.73 | 8.81 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| equal_rows | convert_to_luma | BT.601 integer weighted luma conversion | RGBA | GREY | Converted | Converted | 1920x1080 | 10 | 858.70 us | 0 | 2414.83 | 8.59 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| equal_rows | convert_to_luma | BT.601 integer weighted luma conversion | BGRA | R8 | Converted | Converted | 1920x1080 | 10 | 822.14 us | 0 | 2522.20 | 8.22 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| equal_rows | convert_to_luma | BT.601 integer weighted luma conversion | BGRA | GREY | Converted | Converted | 1920x1080 | 10 | 823.51 us | 0 | 2518.01 | 8.24 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| equal_rows | threshold_color | luma-range color mask threshold | RG24 | R8 | Native | n/a | 1920x1080 | 10 | 3.48 ms | 1 | 596.16 | 34.78 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | threshold_color | luma-range color mask threshold | RG24 | GREY | Native | n/a | 1920x1080 | 10 | 3.44 ms | 1 | 602.96 | 34.39 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | threshold_color | luma-range color mask threshold | RGB3 | R8 | Native | n/a | 1920x1080 | 10 | 3.46 ms | 1 | 599.88 | 34.57 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | threshold_color | luma-range color mask threshold | RGB3 | GREY | Native | n/a | 1920x1080 | 10 | 3.68 ms | 1 | 563.00 | 36.83 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | threshold_color | luma-range color mask threshold | BGR3 | R8 | Native | n/a | 1920x1080 | 10 | 3.49 ms | 1 | 594.58 | 34.87 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | threshold_color | luma-range color mask threshold | BGR3 | GREY | Native | n/a | 1920x1080 | 10 | 3.49 ms | 1 | 594.23 | 34.90 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | threshold_color | luma-range color mask threshold | BG24 | R8 | Native | n/a | 1920x1080 | 10 | 3.49 ms | 1 | 593.82 | 34.92 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | threshold_color | luma-range color mask threshold | BG24 | GREY | Native | n/a | 1920x1080 | 10 | 3.54 ms | 1 | 586.09 | 35.38 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | threshold_color | luma-range color mask threshold | RGBA | R8 | Native | n/a | 1920x1080 | 10 | 3.46 ms | 1 | 598.52 | 34.65 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | threshold_color | luma-range color mask threshold | RGBA | GREY | Native | n/a | 1920x1080 | 10 | 3.48 ms | 1 | 595.78 | 34.80 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | threshold_color | luma-range color mask threshold | BGRA | R8 | Native | n/a | 1920x1080 | 10 | 3.56 ms | 1 | 582.86 | 35.58 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | threshold_color | luma-range color mask threshold | BGRA | GREY | Native | n/a | 1920x1080 | 10 | 3.44 ms | 1 | 602.01 | 34.44 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | threshold_color | luma-range color mask threshold | NV12 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 81.14 us | 0 | 25555.20 | 811.42 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | threshold_color | luma-range color mask threshold | NV12 | GREY | DerivedLuma | n/a | 1920x1080 | 10 | 80.47 us | 0 | 25770.21 | 804.65 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | threshold_color | luma-range color mask threshold | YUYV | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 2.06 ms | 0 | 1008.63 | 20.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | threshold_color | luma-range color mask threshold | YUYV | GREY | DerivedLuma | n/a | 1920x1080 | 10 | 2.07 ms | 0 | 1003.10 | 20.67 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | adjust_color | per-channel brightness/contrast adjustment | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 2.42 ms | 1 | 857.50 | 24.18 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | adjust_color | per-channel brightness/contrast adjustment | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 2.38 ms | 1 | 872.13 | 23.78 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | adjust_color | per-channel brightness/contrast adjustment | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 2.44 ms | 1 | 848.54 | 24.44 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | adjust_color | per-channel brightness/contrast adjustment | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 2.42 ms | 1 | 856.66 | 24.21 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | adjust_color | per-channel brightness/contrast adjustment | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.42 ms | 1 | 855.30 | 24.24 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | adjust_color | per-channel brightness/contrast adjustment | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.42 ms | 1 | 856.49 | 24.21 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | in_place_channel_swap | in-place RGB/BGR channel-order swap | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 716.66 us | 0 | 2893.43 | 7.17 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | in_place_channel_swap | in-place RGB/BGR channel-order swap | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 736.80 us | 0 | 2814.34 | 7.37 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | in_place_channel_swap | in-place RGB/BGR channel-order swap | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 704.58 us | 0 | 2943.03 | 7.05 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | in_place_channel_swap | in-place RGB/BGR channel-order swap | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 716.18 us | 0 | 2895.35 | 7.16 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | in_place_channel_swap | in-place RGB/BGR channel-order swap | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 721.76 us | 0 | 2872.97 | 7.22 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | in_place_channel_swap | in-place RGB/BGR channel-order swap | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 725.25 us | 0 | 2859.14 | 7.25 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | histogram_color | streamed per-channel 8-bit color histogram | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.87 ms | 0 | 1111.05 | 18.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | histogram_color | streamed per-channel 8-bit color histogram | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.81 ms | 0 | 1143.98 | 18.13 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | histogram_color | streamed per-channel 8-bit color histogram | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.88 ms | 0 | 1104.15 | 18.78 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | histogram_color | streamed per-channel 8-bit color histogram | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.84 ms | 0 | 1124.22 | 18.44 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | histogram_color | streamed per-channel 8-bit color histogram | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.42 ms | 1 | 858.09 | 24.17 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | histogram_color | streamed per-channel 8-bit color histogram | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.37 ms | 1 | 874.38 | 23.72 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | joint_histogram | streamed 2D joint channel histogram | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.24 ms | 0 | 1677.29 | 12.36 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | joint_histogram | streamed 2D joint channel histogram | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.17 ms | 0 | 1767.82 | 11.73 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | joint_histogram | streamed 2D joint channel histogram | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.13 ms | 0 | 1840.12 | 11.27 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | joint_histogram | streamed 2D joint channel histogram | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.15 ms | 0 | 1798.90 | 11.53 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | joint_histogram | streamed 2D joint channel histogram | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 1.16 ms | 0 | 1780.41 | 11.65 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | joint_histogram | streamed 2D joint channel histogram | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 1.13 ms | 0 | 1829.68 | 11.33 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | measure_color_stats | streamed per-channel mean/stddev/min/max | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 5.23 ms | 2 | 396.22 | 52.33 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | measure_color_stats | streamed per-channel mean/stddev/min/max | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 5.26 ms | 2 | 393.86 | 52.65 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | measure_color_stats | streamed per-channel mean/stddev/min/max | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 5.29 ms | 2 | 392.28 | 52.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | measure_color_stats | streamed per-channel mean/stddev/min/max | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 5.31 ms | 2 | 390.38 | 53.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | measure_color_stats | streamed per-channel mean/stddev/min/max | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 7.26 ms | 3 | 285.71 | 72.58 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | measure_color_stats | streamed per-channel mean/stddev/min/max | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 7.25 ms | 3 | 286.00 | 72.50 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | measure_color_percentiles | streamed exact 8-bit histogram percentiles | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 2.26 ms | 1 | 918.08 | 22.59 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | measure_color_percentiles | streamed exact 8-bit histogram percentiles | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 2.24 ms | 1 | 924.65 | 22.43 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | measure_color_percentiles | streamed exact 8-bit histogram percentiles | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 2.34 ms | 1 | 885.65 | 23.41 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | measure_color_percentiles | streamed exact 8-bit histogram percentiles | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 2.22 ms | 1 | 934.77 | 22.18 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | measure_color_percentiles | streamed exact 8-bit histogram percentiles | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.68 ms | 1 | 774.67 | 26.77 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | measure_color_percentiles | streamed exact 8-bit histogram percentiles | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.69 ms | 1 | 771.58 | 26.87 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | apply_mask | mask-gated RGB zeroing | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 696.86 us | 0 | 2975.62 | 6.97 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | apply_mask | mask-gated RGB zeroing | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 701.26 us | 0 | 2956.95 | 7.01 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | apply_mask | mask-gated RGB zeroing | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 680.75 us | 0 | 3046.06 | 6.81 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | apply_mask | mask-gated RGB zeroing | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 676.93 us | 0 | 3063.23 | 6.77 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | apply_mask | mask-gated RGB zeroing | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 686.37 us | 0 | 3021.10 | 6.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | apply_mask | mask-gated RGB zeroing | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 676.02 us | 0 | 3067.37 | 6.76 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | channel_swap | out-of-place RGB/BGR channel-order swap | RG24 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.34 ms | 0 | 1549.46 | 13.38 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | channel_swap | out-of-place RGB/BGR channel-order swap | RGB3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.34 ms | 0 | 1547.30 | 13.40 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | channel_swap | out-of-place RGB/BGR channel-order swap | BGR3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.39 ms | 0 | 1495.97 | 13.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | channel_swap | out-of-place RGB/BGR channel-order swap | BG24 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.33 ms | 0 | 1555.22 | 13.33 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | channel_swap | out-of-place RGB/BGR channel-order swap | RGBA | BGRA | Native | n/a | 1920x1080 | 10 | 1.44 ms | 0 | 1438.47 | 14.42 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | channel_swap | out-of-place RGB/BGR channel-order swap | BGRA | RGBA | Native | n/a | 1920x1080 | 10 | 1.42 ms | 0 | 1456.99 | 14.23 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | alpha_premultiply | straight-alpha RGB premultiply | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.91 ms | 1 | 711.57 | 29.14 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | alpha_premultiply | straight-alpha RGB premultiply | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.89 ms | 1 | 717.39 | 28.90 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | alpha_unpremultiply | straight-alpha RGB unpremultiply | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.88 ms | 1 | 720.55 | 28.78 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | alpha_unpremultiply | straight-alpha RGB unpremultiply | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.98 ms | 1 | 694.74 | 29.85 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 6.01 ms | 2 | 344.81 | 60.14 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 5.90 ms | 2 | 351.47 | 59.00 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 6.36 ms | 3 | 326.02 | 63.60 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 6.39 ms | 3 | 324.54 | 63.89 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 6.28 ms | 3 | 329.99 | 62.84 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 6.53 ms | 3 | 317.38 | 65.33 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 6.26 ms | 3 | 331.27 | 62.60 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 6.36 ms | 3 | 326.21 | 63.57 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 6.36 ms | 3 | 326.11 | 63.59 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 6.59 ms | 3 | 314.58 | 65.92 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 4.22 ms | 2 | 491.71 | 42.17 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 4.26 ms | 2 | 487.01 | 42.58 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 4.26 ms | 2 | 486.53 | 42.62 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 4.37 ms | 2 | 474.15 | 43.73 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.46 ms | 2 | 464.67 | 44.63 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.51 ms | 2 | 459.62 | 45.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 4.33 ms | 2 | 479.34 | 43.26 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 4.44 ms | 2 | 466.80 | 44.42 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 4.24 ms | 2 | 488.57 | 42.44 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 4.17 ms | 2 | 497.68 | 41.67 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 5.28 ms | 2 | 392.68 | 52.81 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 5.41 ms | 2 | 383.12 | 54.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 2.50 ms | 1 | 829.85 | 24.99 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 2.50 ms | 1 | 830.62 | 24.96 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.85 ms | 2 | 427.92 | 48.46 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.99 ms | 2 | 415.25 | 49.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 5.79 ms | 2 | 357.83 | 57.95 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 2.13 ms | 1 | 972.23 | 21.33 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 5.81 ms | 2 | 356.64 | 58.14 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 2.51 ms | 1 | 824.82 | 25.14 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 4.28 ms | 2 | 484.22 | 42.82 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 4.27 ms | 2 | 485.19 | 42.74 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 4.32 ms | 2 | 479.65 | 43.23 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 4.33 ms | 2 | 479.10 | 43.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.30 ms | 2 | 482.64 | 42.96 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.32 ms | 2 | 479.96 | 43.20 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 4.35 ms | 2 | 476.21 | 43.54 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 4.45 ms | 2 | 465.97 | 44.50 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 4.35 ms | 2 | 477.00 | 43.47 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 4.49 ms | 2 | 461.33 | 44.95 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 6.88 ms | 3 | 301.60 | 68.75 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 6.97 ms | 3 | 297.51 | 69.70 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 6.75 ms | 3 | 307.30 | 67.48 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 6.76 ms | 3 | 306.55 | 67.64 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 7.00 ms | 3 | 296.37 | 69.97 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 6.67 ms | 3 | 310.99 | 66.68 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 7.80 ms | 3 | 265.96 | 77.97 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 7.76 ms | 3 | 267.32 | 77.57 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 7.54 ms | 3 | 274.85 | 75.44 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 7.68 ms | 3 | 270.09 | 76.78 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 4.89 ms | 2 | 424.03 | 48.90 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 4.89 ms | 2 | 424.47 | 48.85 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 4.87 ms | 2 | 425.63 | 48.72 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 4.78 ms | 2 | 433.74 | 47.81 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.79 ms | 2 | 432.74 | 47.92 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.95 ms | 2 | 418.82 | 49.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 5.18 ms | 2 | 400.39 | 51.79 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 5.43 ms | 2 | 382.00 | 54.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 5.31 ms | 2 | 390.85 | 53.05 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 5.44 ms | 2 | 381.09 | 54.41 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_to_luma | raw Bayer plane copy to luma | RGGB | R8 | Native | n/a | 1920x1080 | 10 | 52.53 us | 0 | 39477.59 | 525.27 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_to_luma | raw Bayer plane copy to luma | RGGB | GREY | Native | n/a | 1920x1080 | 10 | 54.90 us | 0 | 37773.24 | 548.97 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | RG24 | Native | n/a | 1920x1080 | 10 | 3.96 ms | 1 | 523.91 | 39.58 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | RG24 | Native | n/a | 1920x1080 | 10 | 3.50 ms | 1 | 592.49 | 35.00 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | RGB3 | Native | n/a | 1920x1080 | 10 | 3.85 ms | 1 | 538.39 | 38.52 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | RGB3 | Native | n/a | 1920x1080 | 10 | 3.41 ms | 1 | 608.76 | 34.06 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | BGR3 | Native | n/a | 1920x1080 | 10 | 3.91 ms | 1 | 530.83 | 39.06 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | BGR3 | Native | n/a | 1920x1080 | 10 | 3.44 ms | 1 | 602.44 | 34.42 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | BG24 | Native | n/a | 1920x1080 | 10 | 3.87 ms | 1 | 536.47 | 38.65 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | BG24 | Native | n/a | 1920x1080 | 10 | 3.46 ms | 1 | 600.05 | 34.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | RGBA | Native | n/a | 1920x1080 | 10 | 3.96 ms | 1 | 523.93 | 39.58 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | RGBA | Native | n/a | 1920x1080 | 10 | 3.63 ms | 1 | 570.67 | 36.34 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | BGRA | Native | n/a | 1920x1080 | 10 | 4.04 ms | 1 | 513.04 | 40.42 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | BGRA | Native | n/a | 1920x1080 | 10 | 3.69 ms | 1 | 561.87 | 36.91 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_to_luma | raw Bayer plane copy to luma | BGGR | R8 | Native | n/a | 1920x1080 | 10 | 58.05 us | 0 | 35722.16 | 580.49 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_to_luma | raw Bayer plane copy to luma | BGGR | GREY | Native | n/a | 1920x1080 | 10 | 51.66 us | 0 | 40143.26 | 516.56 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | RG24 | Native | n/a | 1920x1080 | 10 | 3.96 ms | 1 | 523.39 | 39.62 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | RG24 | Native | n/a | 1920x1080 | 10 | 3.46 ms | 1 | 598.66 | 34.64 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | RGB3 | Native | n/a | 1920x1080 | 10 | 3.92 ms | 1 | 528.52 | 39.23 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | RGB3 | Native | n/a | 1920x1080 | 10 | 3.44 ms | 1 | 602.40 | 34.42 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | BGR3 | Native | n/a | 1920x1080 | 10 | 3.86 ms | 1 | 536.65 | 38.64 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | BGR3 | Native | n/a | 1920x1080 | 10 | 3.41 ms | 1 | 608.66 | 34.07 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | BG24 | Native | n/a | 1920x1080 | 10 | 3.89 ms | 1 | 532.49 | 38.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | BG24 | Native | n/a | 1920x1080 | 10 | 3.48 ms | 1 | 596.21 | 34.78 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | RGBA | Native | n/a | 1920x1080 | 10 | 3.97 ms | 1 | 521.84 | 39.74 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | RGBA | Native | n/a | 1920x1080 | 10 | 3.63 ms | 1 | 571.09 | 36.31 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | BGRA | Native | n/a | 1920x1080 | 10 | 4.13 ms | 1 | 501.59 | 41.34 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | BGRA | Native | n/a | 1920x1080 | 10 | 3.77 ms | 1 | 550.15 | 37.69 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_to_luma | raw Bayer plane copy to luma | GBRG | R8 | Native | n/a | 1920x1080 | 10 | 57.40 us | 0 | 36124.18 | 574.03 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_to_luma | raw Bayer plane copy to luma | GBRG | GREY | Native | n/a | 1920x1080 | 10 | 51.79 us | 0 | 40037.84 | 517.92 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | RG24 | Native | n/a | 1920x1080 | 10 | 4.09 ms | 1 | 506.89 | 40.91 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | RG24 | Native | n/a | 1920x1080 | 10 | 3.63 ms | 1 | 571.83 | 36.26 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | RGB3 | Native | n/a | 1920x1080 | 10 | 4.08 ms | 1 | 508.01 | 40.82 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | RGB3 | Native | n/a | 1920x1080 | 10 | 3.62 ms | 1 | 573.53 | 36.15 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | BGR3 | Native | n/a | 1920x1080 | 10 | 4.00 ms | 1 | 518.18 | 40.02 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | BGR3 | Native | n/a | 1920x1080 | 10 | 3.55 ms | 1 | 584.62 | 35.47 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | BG24 | Native | n/a | 1920x1080 | 10 | 4.06 ms | 1 | 510.36 | 40.63 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | BG24 | Native | n/a | 1920x1080 | 10 | 3.52 ms | 1 | 588.42 | 35.24 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | RGBA | Native | n/a | 1920x1080 | 10 | 4.07 ms | 1 | 510.09 | 40.65 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | RGBA | Native | n/a | 1920x1080 | 10 | 3.76 ms | 1 | 552.08 | 37.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | BGRA | Native | n/a | 1920x1080 | 10 | 4.24 ms | 2 | 489.37 | 42.37 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | BGRA | Native | n/a | 1920x1080 | 10 | 3.84 ms | 1 | 540.16 | 38.39 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_to_luma | raw Bayer plane copy to luma | GRBG | R8 | Native | n/a | 1920x1080 | 10 | 57.71 us | 0 | 35933.25 | 577.08 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_to_luma | raw Bayer plane copy to luma | GRBG | GREY | Native | n/a | 1920x1080 | 10 | 51.84 us | 0 | 40000.00 | 518.41 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | RG24 | Native | n/a | 1920x1080 | 10 | 4.50 ms | 2 | 461.07 | 44.97 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | RG24 | Native | n/a | 1920x1080 | 10 | 3.73 ms | 1 | 556.59 | 37.26 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | RGB3 | Native | n/a | 1920x1080 | 10 | 4.43 ms | 2 | 467.68 | 44.34 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | RGB3 | Native | n/a | 1920x1080 | 10 | 3.86 ms | 1 | 536.76 | 38.63 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | BGR3 | Native | n/a | 1920x1080 | 10 | 4.32 ms | 2 | 480.13 | 43.19 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | BGR3 | Native | n/a | 1920x1080 | 10 | 3.62 ms | 1 | 573.25 | 36.17 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | BG24 | Native | n/a | 1920x1080 | 10 | 4.37 ms | 2 | 474.63 | 43.69 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | BG24 | Native | n/a | 1920x1080 | 10 | 3.62 ms | 1 | 572.14 | 36.24 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | RGBA | Native | n/a | 1920x1080 | 10 | 4.33 ms | 2 | 479.24 | 43.27 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | RGBA | Native | n/a | 1920x1080 | 10 | 4.03 ms | 1 | 514.09 | 40.34 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | BGRA | Native | n/a | 1920x1080 | 10 | 4.31 ms | 2 | 481.65 | 43.05 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | BGRA | Native | n/a | 1920x1080 | 10 | 3.85 ms | 1 | 538.26 | 38.52 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | merge_masks | row-wise OR merge of masks | R8 | R8 | Native | n/a | 1920x1080 | 10 | 4.95 ms | 2 | 419.22 | 49.46 ms | 16 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | merge_masks | row-wise OR merge of masks | GREY | GREY | Native | n/a | 1920x1080 | 10 | 4.92 ms | 2 | 421.60 | 49.18 ms | 16 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | convert_to_luma | BT.601 integer weighted luma conversion | RG24 | R8 | Converted | Converted | 1920x1080 | 10 | 910.32 us | 0 | 2277.87 | 9.10 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| flat | convert_to_luma | BT.601 integer weighted luma conversion | RG24 | GREY | Converted | Converted | 1920x1080 | 10 | 891.23 us | 0 | 2326.67 | 8.91 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| flat | convert_to_luma | BT.601 integer weighted luma conversion | RGB3 | R8 | Converted | Converted | 1920x1080 | 10 | 932.27 us | 0 | 2224.25 | 9.32 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| flat | convert_to_luma | BT.601 integer weighted luma conversion | RGB3 | GREY | Converted | Converted | 1920x1080 | 10 | 959.75 us | 0 | 2160.57 | 9.60 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| flat | convert_to_luma | BT.601 integer weighted luma conversion | BGR3 | R8 | Converted | Converted | 1920x1080 | 10 | 854.53 us | 0 | 2426.60 | 8.55 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| flat | convert_to_luma | BT.601 integer weighted luma conversion | BGR3 | GREY | Converted | Converted | 1920x1080 | 10 | 858.51 us | 0 | 2415.34 | 8.59 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| flat | convert_to_luma | BT.601 integer weighted luma conversion | BG24 | R8 | Converted | Converted | 1920x1080 | 10 | 842.76 us | 0 | 2460.50 | 8.43 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| flat | convert_to_luma | BT.601 integer weighted luma conversion | BG24 | GREY | Converted | Converted | 1920x1080 | 10 | 823.96 us | 0 | 2516.64 | 8.24 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| flat | convert_to_luma | BT.601 integer weighted luma conversion | RGBA | R8 | Converted | Converted | 1920x1080 | 10 | 866.05 us | 0 | 2394.31 | 8.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| flat | convert_to_luma | BT.601 integer weighted luma conversion | RGBA | GREY | Converted | Converted | 1920x1080 | 10 | 861.20 us | 0 | 2407.80 | 8.61 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| flat | convert_to_luma | BT.601 integer weighted luma conversion | BGRA | R8 | Converted | Converted | 1920x1080 | 10 | 820.08 us | 0 | 2528.54 | 8.20 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| flat | convert_to_luma | BT.601 integer weighted luma conversion | BGRA | GREY | Converted | Converted | 1920x1080 | 10 | 835.33 us | 0 | 2482.38 | 8.35 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| flat | threshold_color | luma-range color mask threshold | RG24 | R8 | Native | n/a | 1920x1080 | 10 | 3.48 ms | 1 | 595.16 | 34.84 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | threshold_color | luma-range color mask threshold | RG24 | GREY | Native | n/a | 1920x1080 | 10 | 3.45 ms | 1 | 600.98 | 34.50 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | threshold_color | luma-range color mask threshold | RGB3 | R8 | Native | n/a | 1920x1080 | 10 | 3.52 ms | 1 | 588.77 | 35.22 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | threshold_color | luma-range color mask threshold | RGB3 | GREY | Native | n/a | 1920x1080 | 10 | 3.57 ms | 1 | 581.40 | 35.67 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | threshold_color | luma-range color mask threshold | BGR3 | R8 | Native | n/a | 1920x1080 | 10 | 3.50 ms | 1 | 593.26 | 34.95 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | threshold_color | luma-range color mask threshold | BGR3 | GREY | Native | n/a | 1920x1080 | 10 | 3.45 ms | 1 | 601.37 | 34.48 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | threshold_color | luma-range color mask threshold | BG24 | R8 | Native | n/a | 1920x1080 | 10 | 3.46 ms | 1 | 600.01 | 34.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | threshold_color | luma-range color mask threshold | BG24 | GREY | Native | n/a | 1920x1080 | 10 | 3.50 ms | 1 | 592.92 | 34.97 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | threshold_color | luma-range color mask threshold | RGBA | R8 | Native | n/a | 1920x1080 | 10 | 3.50 ms | 1 | 592.28 | 35.01 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | threshold_color | luma-range color mask threshold | RGBA | GREY | Native | n/a | 1920x1080 | 10 | 3.47 ms | 1 | 597.46 | 34.71 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | threshold_color | luma-range color mask threshold | BGRA | R8 | Native | n/a | 1920x1080 | 10 | 3.45 ms | 1 | 601.76 | 34.46 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | threshold_color | luma-range color mask threshold | BGRA | GREY | Native | n/a | 1920x1080 | 10 | 3.45 ms | 1 | 600.80 | 34.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | threshold_color | luma-range color mask threshold | NV12 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 76.89 us | 0 | 26967.69 | 768.92 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | threshold_color | luma-range color mask threshold | NV12 | GREY | DerivedLuma | n/a | 1920x1080 | 10 | 75.51 us | 0 | 27460.17 | 755.13 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | threshold_color | luma-range color mask threshold | YUYV | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 2.08 ms | 1 | 996.55 | 20.81 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | threshold_color | luma-range color mask threshold | YUYV | GREY | DerivedLuma | n/a | 1920x1080 | 10 | 2.06 ms | 0 | 1004.38 | 20.65 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | adjust_color | per-channel brightness/contrast adjustment | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 2.80 ms | 1 | 740.11 | 28.02 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | adjust_color | per-channel brightness/contrast adjustment | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 2.45 ms | 1 | 846.34 | 24.50 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | adjust_color | per-channel brightness/contrast adjustment | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 2.43 ms | 1 | 853.12 | 24.31 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | adjust_color | per-channel brightness/contrast adjustment | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 2.43 ms | 1 | 853.13 | 24.31 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | adjust_color | per-channel brightness/contrast adjustment | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.46 ms | 1 | 843.03 | 24.60 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | adjust_color | per-channel brightness/contrast adjustment | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.45 ms | 1 | 845.09 | 24.54 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | in_place_channel_swap | in-place RGB/BGR channel-order swap | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 726.17 us | 0 | 2855.52 | 7.26 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | in_place_channel_swap | in-place RGB/BGR channel-order swap | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 732.18 us | 0 | 2832.09 | 7.32 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | in_place_channel_swap | in-place RGB/BGR channel-order swap | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 717.34 us | 0 | 2890.70 | 7.17 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | in_place_channel_swap | in-place RGB/BGR channel-order swap | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 728.59 us | 0 | 2846.04 | 7.29 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | in_place_channel_swap | in-place RGB/BGR channel-order swap | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 724.55 us | 0 | 2861.92 | 7.25 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | in_place_channel_swap | in-place RGB/BGR channel-order swap | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 775.10 us | 0 | 2675.26 | 7.75 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | histogram_color | streamed per-channel 8-bit color histogram | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.80 ms | 0 | 1149.76 | 18.04 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | histogram_color | streamed per-channel 8-bit color histogram | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.83 ms | 0 | 1135.44 | 18.26 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | histogram_color | streamed per-channel 8-bit color histogram | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.86 ms | 0 | 1114.33 | 18.61 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | histogram_color | streamed per-channel 8-bit color histogram | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.81 ms | 0 | 1148.24 | 18.06 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | histogram_color | streamed per-channel 8-bit color histogram | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.37 ms | 1 | 875.27 | 23.69 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | histogram_color | streamed per-channel 8-bit color histogram | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.41 ms | 1 | 859.06 | 24.14 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | joint_histogram | streamed 2D joint channel histogram | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.13 ms | 0 | 1831.21 | 11.32 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | joint_histogram | streamed 2D joint channel histogram | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.17 ms | 0 | 1774.20 | 11.69 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | joint_histogram | streamed 2D joint channel histogram | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.13 ms | 0 | 1830.59 | 11.33 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | joint_histogram | streamed 2D joint channel histogram | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.15 ms | 0 | 1805.61 | 11.48 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | joint_histogram | streamed 2D joint channel histogram | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 1.14 ms | 0 | 1823.15 | 11.37 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | joint_histogram | streamed 2D joint channel histogram | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 1.13 ms | 0 | 1832.57 | 11.32 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | measure_color_stats | streamed per-channel mean/stddev/min/max | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 5.21 ms | 2 | 397.96 | 52.11 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | measure_color_stats | streamed per-channel mean/stddev/min/max | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 5.30 ms | 2 | 391.30 | 52.99 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | measure_color_stats | streamed per-channel mean/stddev/min/max | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 5.29 ms | 2 | 391.75 | 52.93 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | measure_color_stats | streamed per-channel mean/stddev/min/max | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 5.18 ms | 2 | 400.20 | 51.81 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | measure_color_stats | streamed per-channel mean/stddev/min/max | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 7.32 ms | 3 | 283.45 | 73.16 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | measure_color_stats | streamed per-channel mean/stddev/min/max | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 7.41 ms | 3 | 279.65 | 74.15 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | measure_color_percentiles | streamed exact 8-bit histogram percentiles | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 2.26 ms | 1 | 915.65 | 22.65 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | measure_color_percentiles | streamed exact 8-bit histogram percentiles | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 2.23 ms | 1 | 931.64 | 22.26 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | measure_color_percentiles | streamed exact 8-bit histogram percentiles | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 2.24 ms | 1 | 926.21 | 22.39 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | measure_color_percentiles | streamed exact 8-bit histogram percentiles | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 2.24 ms | 1 | 924.30 | 22.43 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | measure_color_percentiles | streamed exact 8-bit histogram percentiles | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.72 ms | 1 | 763.67 | 27.15 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | measure_color_percentiles | streamed exact 8-bit histogram percentiles | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.69 ms | 1 | 771.43 | 26.88 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | apply_mask | mask-gated RGB zeroing | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 673.48 us | 0 | 3078.96 | 6.73 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | apply_mask | mask-gated RGB zeroing | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 671.44 us | 0 | 3088.28 | 6.71 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | apply_mask | mask-gated RGB zeroing | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 672.86 us | 0 | 3081.77 | 6.73 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | apply_mask | mask-gated RGB zeroing | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 670.45 us | 0 | 3092.83 | 6.70 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | apply_mask | mask-gated RGB zeroing | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 669.68 us | 0 | 3096.39 | 6.70 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | apply_mask | mask-gated RGB zeroing | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 667.73 us | 0 | 3105.43 | 6.68 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | channel_swap | out-of-place RGB/BGR channel-order swap | RG24 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.36 ms | 0 | 1530.26 | 13.55 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | channel_swap | out-of-place RGB/BGR channel-order swap | RGB3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.34 ms | 0 | 1548.77 | 13.39 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | channel_swap | out-of-place RGB/BGR channel-order swap | BGR3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.33 ms | 0 | 1558.07 | 13.31 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | channel_swap | out-of-place RGB/BGR channel-order swap | BG24 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.34 ms | 0 | 1550.00 | 13.38 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | channel_swap | out-of-place RGB/BGR channel-order swap | RGBA | BGRA | Native | n/a | 1920x1080 | 10 | 1.46 ms | 0 | 1423.91 | 14.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | channel_swap | out-of-place RGB/BGR channel-order swap | BGRA | RGBA | Native | n/a | 1920x1080 | 10 | 1.44 ms | 0 | 1438.37 | 14.42 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | alpha_premultiply | straight-alpha RGB premultiply | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.90 ms | 1 | 714.52 | 29.02 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | alpha_premultiply | straight-alpha RGB premultiply | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.87 ms | 1 | 723.50 | 28.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | alpha_unpremultiply | straight-alpha RGB unpremultiply | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.98 ms | 1 | 695.88 | 29.80 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | alpha_unpremultiply | straight-alpha RGB unpremultiply | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.88 ms | 1 | 719.85 | 28.81 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 5.85 ms | 2 | 354.51 | 58.49 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 5.86 ms | 2 | 353.90 | 58.59 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 6.32 ms | 3 | 328.20 | 63.18 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 6.38 ms | 3 | 324.90 | 63.82 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 6.40 ms | 3 | 323.78 | 64.04 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 6.40 ms | 3 | 324.00 | 64.00 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 6.26 ms | 3 | 331.12 | 62.62 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 6.29 ms | 3 | 329.75 | 62.88 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 6.31 ms | 3 | 328.73 | 63.08 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 6.60 ms | 3 | 314.21 | 66.00 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 4.03 ms | 1 | 514.74 | 40.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 4.02 ms | 1 | 515.38 | 40.23 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 4.17 ms | 2 | 496.80 | 41.74 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 4.01 ms | 1 | 517.50 | 40.07 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.46 ms | 2 | 464.68 | 44.62 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.59 ms | 2 | 452.14 | 45.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 4.09 ms | 1 | 507.57 | 40.85 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 4.05 ms | 1 | 512.43 | 40.47 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 4.02 ms | 1 | 515.46 | 40.23 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 3.81 ms | 1 | 543.69 | 38.14 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 5.29 ms | 2 | 392.24 | 52.87 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 5.39 ms | 2 | 385.06 | 53.85 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 2.53 ms | 1 | 819.87 | 25.29 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 2.48 ms | 1 | 835.50 | 24.82 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.89 ms | 2 | 423.95 | 48.91 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.87 ms | 2 | 425.50 | 48.73 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 5.77 ms | 2 | 359.64 | 57.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 2.19 ms | 1 | 947.56 | 21.88 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 5.68 ms | 2 | 365.33 | 56.76 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 2.60 ms | 1 | 798.77 | 25.96 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 4.27 ms | 2 | 485.67 | 42.70 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 4.23 ms | 2 | 490.04 | 42.31 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 4.26 ms | 2 | 486.36 | 42.64 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 4.21 ms | 2 | 492.12 | 42.14 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.19 ms | 2 | 494.38 | 41.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.32 ms | 2 | 479.50 | 43.25 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 4.24 ms | 2 | 488.84 | 42.42 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 4.55 ms | 2 | 455.68 | 45.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 4.27 ms | 2 | 485.39 | 42.72 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 4.60 ms | 2 | 450.90 | 45.99 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 6.85 ms | 3 | 302.90 | 68.46 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 6.78 ms | 3 | 306.05 | 67.75 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 6.86 ms | 3 | 302.37 | 68.58 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 6.75 ms | 3 | 307.08 | 67.53 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 7.01 ms | 3 | 295.76 | 70.11 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 6.52 ms | 3 | 318.25 | 65.16 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 7.72 ms | 3 | 268.55 | 77.21 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 7.61 ms | 3 | 272.44 | 76.11 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 7.68 ms | 3 | 270.12 | 76.76 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 7.63 ms | 3 | 271.80 | 76.29 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 5.02 ms | 2 | 412.80 | 50.23 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 5.00 ms | 2 | 414.44 | 50.03 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 4.93 ms | 2 | 420.93 | 49.26 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 5.03 ms | 2 | 412.55 | 50.26 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.92 ms | 2 | 421.18 | 49.23 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 5.11 ms | 2 | 405.94 | 51.08 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 5.26 ms | 2 | 394.56 | 52.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 5.40 ms | 2 | 383.88 | 54.02 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 5.38 ms | 2 | 385.54 | 53.78 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 5.40 ms | 2 | 384.22 | 53.97 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_to_luma | raw Bayer plane copy to luma | RGGB | R8 | Native | n/a | 1920x1080 | 10 | 54.72 us | 0 | 37893.35 | 547.23 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_to_luma | raw Bayer plane copy to luma | RGGB | GREY | Native | n/a | 1920x1080 | 10 | 51.40 us | 0 | 40343.98 | 513.99 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | RG24 | Native | n/a | 1920x1080 | 10 | 3.87 ms | 1 | 535.63 | 38.71 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | RG24 | Native | n/a | 1920x1080 | 10 | 3.42 ms | 1 | 606.96 | 34.16 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | RGB3 | Native | n/a | 1920x1080 | 10 | 3.89 ms | 1 | 533.32 | 38.88 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | RGB3 | Native | n/a | 1920x1080 | 10 | 3.46 ms | 1 | 599.50 | 34.59 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | BGR3 | Native | n/a | 1920x1080 | 10 | 3.86 ms | 1 | 536.78 | 38.63 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | BGR3 | Native | n/a | 1920x1080 | 10 | 3.41 ms | 1 | 607.33 | 34.14 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | BG24 | Native | n/a | 1920x1080 | 10 | 3.89 ms | 1 | 533.00 | 38.90 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | BG24 | Native | n/a | 1920x1080 | 10 | 3.41 ms | 1 | 608.57 | 34.07 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | RGBA | Native | n/a | 1920x1080 | 10 | 3.98 ms | 1 | 520.57 | 39.83 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | RGBA | Native | n/a | 1920x1080 | 10 | 3.63 ms | 1 | 571.43 | 36.29 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | BGRA | Native | n/a | 1920x1080 | 10 | 3.97 ms | 1 | 522.53 | 39.68 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | BGRA | Native | n/a | 1920x1080 | 10 | 3.77 ms | 1 | 550.62 | 37.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_to_luma | raw Bayer plane copy to luma | BGGR | R8 | Native | n/a | 1920x1080 | 10 | 52.16 us | 0 | 39750.79 | 521.66 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_to_luma | raw Bayer plane copy to luma | BGGR | GREY | Native | n/a | 1920x1080 | 10 | 52.87 us | 0 | 39224.44 | 528.66 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | RG24 | Native | n/a | 1920x1080 | 10 | 3.89 ms | 1 | 532.63 | 38.93 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | RG24 | Native | n/a | 1920x1080 | 10 | 3.50 ms | 1 | 593.29 | 34.95 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | RGB3 | Native | n/a | 1920x1080 | 10 | 3.86 ms | 1 | 537.14 | 38.60 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | RGB3 | Native | n/a | 1920x1080 | 10 | 3.49 ms | 1 | 594.31 | 34.89 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | BGR3 | Native | n/a | 1920x1080 | 10 | 3.86 ms | 1 | 537.86 | 38.55 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | BGR3 | Native | n/a | 1920x1080 | 10 | 3.41 ms | 1 | 608.90 | 34.05 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | BG24 | Native | n/a | 1920x1080 | 10 | 3.86 ms | 1 | 537.00 | 38.61 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | BG24 | Native | n/a | 1920x1080 | 10 | 3.45 ms | 1 | 600.89 | 34.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | RGBA | Native | n/a | 1920x1080 | 10 | 4.14 ms | 1 | 500.46 | 41.43 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | RGBA | Native | n/a | 1920x1080 | 10 | 3.76 ms | 1 | 551.47 | 37.60 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | BGRA | Native | n/a | 1920x1080 | 10 | 4.01 ms | 1 | 517.64 | 40.06 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | BGRA | Native | n/a | 1920x1080 | 10 | 3.65 ms | 1 | 568.54 | 36.47 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_to_luma | raw Bayer plane copy to luma | GBRG | R8 | Native | n/a | 1920x1080 | 10 | 59.53 us | 0 | 34831.69 | 595.33 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_to_luma | raw Bayer plane copy to luma | GBRG | GREY | Native | n/a | 1920x1080 | 10 | 60.96 us | 0 | 34014.07 | 609.64 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | RG24 | Native | n/a | 1920x1080 | 10 | 4.12 ms | 1 | 503.10 | 41.22 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | RG24 | Native | n/a | 1920x1080 | 10 | 3.63 ms | 1 | 570.83 | 36.33 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | RGB3 | Native | n/a | 1920x1080 | 10 | 4.07 ms | 1 | 509.95 | 40.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | RGB3 | Native | n/a | 1920x1080 | 10 | 3.65 ms | 1 | 568.46 | 36.48 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | BGR3 | Native | n/a | 1920x1080 | 10 | 4.04 ms | 1 | 512.94 | 40.43 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | BGR3 | Native | n/a | 1920x1080 | 10 | 3.53 ms | 1 | 587.58 | 35.29 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | BG24 | Native | n/a | 1920x1080 | 10 | 3.97 ms | 1 | 521.85 | 39.74 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | BG24 | Native | n/a | 1920x1080 | 10 | 3.58 ms | 1 | 578.80 | 35.83 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | RGBA | Native | n/a | 1920x1080 | 10 | 4.10 ms | 1 | 505.73 | 41.00 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | RGBA | Native | n/a | 1920x1080 | 10 | 3.73 ms | 1 | 556.63 | 37.25 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | BGRA | Native | n/a | 1920x1080 | 10 | 4.20 ms | 2 | 493.21 | 42.04 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | BGRA | Native | n/a | 1920x1080 | 10 | 3.91 ms | 1 | 530.29 | 39.10 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_to_luma | raw Bayer plane copy to luma | GRBG | R8 | Native | n/a | 1920x1080 | 10 | 111.54 us | 0 | 18590.81 | 1.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_to_luma | raw Bayer plane copy to luma | GRBG | GREY | Native | n/a | 1920x1080 | 10 | 59.24 us | 0 | 35001.01 | 592.45 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | RG24 | Native | n/a | 1920x1080 | 10 | 4.39 ms | 2 | 472.42 | 43.89 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | RG24 | Native | n/a | 1920x1080 | 10 | 3.73 ms | 1 | 555.88 | 37.30 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | RGB3 | Native | n/a | 1920x1080 | 10 | 4.47 ms | 2 | 463.82 | 44.71 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | RGB3 | Native | n/a | 1920x1080 | 10 | 3.85 ms | 1 | 538.15 | 38.53 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | BGR3 | Native | n/a | 1920x1080 | 10 | 4.32 ms | 2 | 479.86 | 43.21 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | BGR3 | Native | n/a | 1920x1080 | 10 | 3.67 ms | 1 | 564.83 | 36.71 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | BG24 | Native | n/a | 1920x1080 | 10 | 4.34 ms | 2 | 478.16 | 43.37 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | BG24 | Native | n/a | 1920x1080 | 10 | 3.62 ms | 1 | 573.41 | 36.16 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | RGBA | Native | n/a | 1920x1080 | 10 | 4.30 ms | 2 | 482.17 | 43.01 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | RGBA | Native | n/a | 1920x1080 | 10 | 3.95 ms | 1 | 524.52 | 39.53 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | BGRA | Native | n/a | 1920x1080 | 10 | 4.31 ms | 2 | 481.58 | 43.06 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | BGRA | Native | n/a | 1920x1080 | 10 | 3.84 ms | 1 | 539.60 | 38.43 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | merge_masks | row-wise OR merge of masks | R8 | R8 | Native | n/a | 1920x1080 | 10 | 4.95 ms | 2 | 418.86 | 49.51 ms | 16 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | merge_masks | row-wise OR merge of masks | GREY | GREY | Native | n/a | 1920x1080 | 10 | 4.86 ms | 2 | 426.38 | 48.63 ms | 16 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | convert_to_luma | BT.601 integer weighted luma conversion | RG24 | R8 | Converted | Converted | 1920x1080 | 10 | 884.38 us | 0 | 2344.70 | 8.84 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| camera_frame | convert_to_luma | BT.601 integer weighted luma conversion | RG24 | GREY | Converted | Converted | 1920x1080 | 10 | 890.77 us | 0 | 2327.86 | 8.91 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| camera_frame | convert_to_luma | BT.601 integer weighted luma conversion | RGB3 | R8 | Converted | Converted | 1920x1080 | 10 | 879.76 us | 0 | 2356.99 | 8.80 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| camera_frame | convert_to_luma | BT.601 integer weighted luma conversion | RGB3 | GREY | Converted | Converted | 1920x1080 | 10 | 900.17 us | 0 | 2303.57 | 9.00 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| camera_frame | convert_to_luma | BT.601 integer weighted luma conversion | BGR3 | R8 | Converted | Converted | 1920x1080 | 10 | 836.42 us | 0 | 2479.14 | 8.36 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| camera_frame | convert_to_luma | BT.601 integer weighted luma conversion | BGR3 | GREY | Converted | Converted | 1920x1080 | 10 | 815.13 us | 0 | 2543.89 | 8.15 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| camera_frame | convert_to_luma | BT.601 integer weighted luma conversion | BG24 | R8 | Converted | Converted | 1920x1080 | 10 | 837.71 us | 0 | 2475.32 | 8.38 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| camera_frame | convert_to_luma | BT.601 integer weighted luma conversion | BG24 | GREY | Converted | Converted | 1920x1080 | 10 | 824.57 us | 0 | 2514.76 | 8.25 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| camera_frame | convert_to_luma | BT.601 integer weighted luma conversion | RGBA | R8 | Converted | Converted | 1920x1080 | 10 | 897.29 us | 0 | 2310.95 | 8.97 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| camera_frame | convert_to_luma | BT.601 integer weighted luma conversion | RGBA | GREY | Converted | Converted | 1920x1080 | 10 | 901.02 us | 0 | 2301.40 | 9.01 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| camera_frame | convert_to_luma | BT.601 integer weighted luma conversion | BGRA | R8 | Converted | Converted | 1920x1080 | 10 | 857.49 us | 0 | 2418.21 | 8.57 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| camera_frame | convert_to_luma | BT.601 integer weighted luma conversion | BGRA | GREY | Converted | Converted | 1920x1080 | 10 | 829.75 us | 0 | 2499.07 | 8.30 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
-| camera_frame | threshold_color | luma-range color mask threshold | RG24 | R8 | Native | n/a | 1920x1080 | 10 | 3.44 ms | 1 | 602.02 | 34.44 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | threshold_color | luma-range color mask threshold | RG24 | GREY | Native | n/a | 1920x1080 | 10 | 3.45 ms | 1 | 600.50 | 34.53 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | threshold_color | luma-range color mask threshold | RGB3 | R8 | Native | n/a | 1920x1080 | 10 | 3.56 ms | 1 | 582.61 | 35.59 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | threshold_color | luma-range color mask threshold | RGB3 | GREY | Native | n/a | 1920x1080 | 10 | 3.57 ms | 1 | 580.22 | 35.74 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | threshold_color | luma-range color mask threshold | BGR3 | R8 | Native | n/a | 1920x1080 | 10 | 3.57 ms | 1 | 580.30 | 35.73 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | threshold_color | luma-range color mask threshold | BGR3 | GREY | Native | n/a | 1920x1080 | 10 | 3.45 ms | 1 | 600.94 | 34.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | threshold_color | luma-range color mask threshold | BG24 | R8 | Native | n/a | 1920x1080 | 10 | 3.44 ms | 1 | 601.96 | 34.45 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | threshold_color | luma-range color mask threshold | BG24 | GREY | Native | n/a | 1920x1080 | 10 | 3.45 ms | 1 | 601.08 | 34.50 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | threshold_color | luma-range color mask threshold | RGBA | R8 | Native | n/a | 1920x1080 | 10 | 3.48 ms | 1 | 596.56 | 34.76 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | threshold_color | luma-range color mask threshold | RGBA | GREY | Native | n/a | 1920x1080 | 10 | 3.48 ms | 1 | 595.10 | 34.84 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | threshold_color | luma-range color mask threshold | BGRA | R8 | Native | n/a | 1920x1080 | 10 | 3.49 ms | 1 | 594.14 | 34.90 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | threshold_color | luma-range color mask threshold | BGRA | GREY | Native | n/a | 1920x1080 | 10 | 3.46 ms | 1 | 599.82 | 34.57 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | threshold_color | luma-range color mask threshold | NV12 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 77.42 us | 0 | 26783.08 | 774.22 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | threshold_color | luma-range color mask threshold | NV12 | GREY | DerivedLuma | n/a | 1920x1080 | 10 | 78.58 us | 0 | 26390.07 | 785.75 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | threshold_color | luma-range color mask threshold | YUYV | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 2.05 ms | 0 | 1010.03 | 20.53 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | threshold_color | luma-range color mask threshold | YUYV | GREY | DerivedLuma | n/a | 1920x1080 | 10 | 2.06 ms | 0 | 1008.86 | 20.55 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | adjust_color | per-channel brightness/contrast adjustment | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 2.41 ms | 1 | 861.18 | 24.08 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | adjust_color | per-channel brightness/contrast adjustment | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 2.41 ms | 1 | 860.11 | 24.11 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | adjust_color | per-channel brightness/contrast adjustment | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 2.47 ms | 1 | 838.08 | 24.74 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | adjust_color | per-channel brightness/contrast adjustment | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 2.48 ms | 1 | 835.30 | 24.82 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | adjust_color | per-channel brightness/contrast adjustment | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.46 ms | 1 | 843.46 | 24.58 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | adjust_color | per-channel brightness/contrast adjustment | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.41 ms | 1 | 861.71 | 24.06 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | in_place_channel_swap | in-place RGB/BGR channel-order swap | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 725.74 us | 0 | 2857.24 | 7.26 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | in_place_channel_swap | in-place RGB/BGR channel-order swap | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 716.85 us | 0 | 2892.64 | 7.17 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | in_place_channel_swap | in-place RGB/BGR channel-order swap | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 746.13 us | 0 | 2779.13 | 7.46 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | in_place_channel_swap | in-place RGB/BGR channel-order swap | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 732.14 us | 0 | 2832.23 | 7.32 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | in_place_channel_swap | in-place RGB/BGR channel-order swap | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 746.48 us | 0 | 2777.85 | 7.46 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | in_place_channel_swap | in-place RGB/BGR channel-order swap | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 714.90 us | 0 | 2900.56 | 7.15 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | histogram_color | streamed per-channel 8-bit color histogram | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.89 ms | 0 | 1095.34 | 18.93 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | histogram_color | streamed per-channel 8-bit color histogram | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 2.01 ms | 0 | 1031.34 | 20.11 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | histogram_color | streamed per-channel 8-bit color histogram | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.91 ms | 0 | 1083.85 | 19.13 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | histogram_color | streamed per-channel 8-bit color histogram | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.90 ms | 0 | 1088.53 | 19.05 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | histogram_color | streamed per-channel 8-bit color histogram | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.56 ms | 1 | 810.10 | 25.60 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | histogram_color | streamed per-channel 8-bit color histogram | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.47 ms | 1 | 840.82 | 24.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | joint_histogram | streamed 2D joint channel histogram | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.25 ms | 0 | 1659.89 | 12.49 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | joint_histogram | streamed 2D joint channel histogram | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.24 ms | 0 | 1678.08 | 12.36 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | joint_histogram | streamed 2D joint channel histogram | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.23 ms | 0 | 1681.85 | 12.33 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | joint_histogram | streamed 2D joint channel histogram | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.29 ms | 0 | 1613.49 | 12.85 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | joint_histogram | streamed 2D joint channel histogram | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 1.22 ms | 0 | 1697.28 | 12.22 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | joint_histogram | streamed 2D joint channel histogram | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 1.28 ms | 0 | 1622.93 | 12.78 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | measure_color_stats | streamed per-channel mean/stddev/min/max | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 5.43 ms | 2 | 382.00 | 54.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | measure_color_stats | streamed per-channel mean/stddev/min/max | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 5.38 ms | 2 | 385.17 | 53.84 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | measure_color_stats | streamed per-channel mean/stddev/min/max | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 5.29 ms | 2 | 392.13 | 52.88 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | measure_color_stats | streamed per-channel mean/stddev/min/max | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 5.19 ms | 2 | 399.21 | 51.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | measure_color_stats | streamed per-channel mean/stddev/min/max | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 7.37 ms | 3 | 281.29 | 73.72 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | measure_color_stats | streamed per-channel mean/stddev/min/max | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 7.31 ms | 3 | 283.55 | 73.13 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | measure_color_percentiles | streamed exact 8-bit histogram percentiles | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 2.45 ms | 1 | 847.54 | 24.47 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | measure_color_percentiles | streamed exact 8-bit histogram percentiles | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 2.38 ms | 1 | 871.33 | 23.80 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | measure_color_percentiles | streamed exact 8-bit histogram percentiles | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 2.42 ms | 1 | 855.75 | 24.23 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | measure_color_percentiles | streamed exact 8-bit histogram percentiles | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 2.30 ms | 1 | 902.74 | 22.97 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | measure_color_percentiles | streamed exact 8-bit histogram percentiles | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.86 ms | 1 | 724.51 | 28.62 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | measure_color_percentiles | streamed exact 8-bit histogram percentiles | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.82 ms | 1 | 735.93 | 28.18 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | apply_mask | mask-gated RGB zeroing | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 687.97 us | 0 | 3014.08 | 6.88 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | apply_mask | mask-gated RGB zeroing | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 666.40 us | 0 | 3111.63 | 6.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | apply_mask | mask-gated RGB zeroing | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 666.15 us | 0 | 3112.81 | 6.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | apply_mask | mask-gated RGB zeroing | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 688.34 us | 0 | 3012.46 | 6.88 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | apply_mask | mask-gated RGB zeroing | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 687.55 us | 0 | 3015.93 | 6.88 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | apply_mask | mask-gated RGB zeroing | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 664.55 us | 0 | 3120.32 | 6.65 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | channel_swap | out-of-place RGB/BGR channel-order swap | RG24 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.34 ms | 0 | 1550.32 | 13.38 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | channel_swap | out-of-place RGB/BGR channel-order swap | RGB3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.34 ms | 0 | 1552.72 | 13.35 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | channel_swap | out-of-place RGB/BGR channel-order swap | BGR3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.39 ms | 0 | 1495.98 | 13.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | channel_swap | out-of-place RGB/BGR channel-order swap | BG24 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.34 ms | 0 | 1552.45 | 13.36 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | channel_swap | out-of-place RGB/BGR channel-order swap | RGBA | BGRA | Native | n/a | 1920x1080 | 10 | 1.42 ms | 0 | 1456.64 | 14.24 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | channel_swap | out-of-place RGB/BGR channel-order swap | BGRA | RGBA | Native | n/a | 1920x1080 | 10 | 1.45 ms | 0 | 1434.67 | 14.45 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | alpha_premultiply | straight-alpha RGB premultiply | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.93 ms | 1 | 708.89 | 29.25 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | alpha_premultiply | straight-alpha RGB premultiply | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.97 ms | 1 | 698.35 | 29.69 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | alpha_unpremultiply | straight-alpha RGB unpremultiply | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.93 ms | 1 | 708.79 | 29.26 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | alpha_unpremultiply | straight-alpha RGB unpremultiply | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.88 ms | 1 | 718.77 | 28.85 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 6.17 ms | 2 | 335.81 | 61.75 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 6.26 ms | 3 | 331.07 | 62.63 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 6.52 ms | 3 | 318.05 | 65.20 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 6.62 ms | 3 | 313.14 | 66.22 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 6.53 ms | 3 | 317.46 | 65.32 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 6.59 ms | 3 | 314.51 | 65.93 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 6.59 ms | 3 | 314.87 | 65.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 6.53 ms | 3 | 317.67 | 65.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 6.63 ms | 3 | 312.87 | 66.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 6.86 ms | 3 | 302.41 | 68.57 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 4.66 ms | 2 | 444.95 | 46.60 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 4.58 ms | 2 | 452.57 | 45.82 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 4.87 ms | 2 | 425.36 | 48.75 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 4.97 ms | 2 | 417.52 | 49.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.58 ms | 2 | 452.27 | 45.85 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.60 ms | 2 | 451.05 | 45.97 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 4.95 ms | 2 | 419.05 | 49.48 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 4.55 ms | 2 | 455.53 | 45.52 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 4.60 ms | 2 | 450.87 | 45.99 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 4.98 ms | 2 | 416.44 | 49.79 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 5.40 ms | 2 | 384.25 | 53.97 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 5.27 ms | 2 | 393.62 | 52.68 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 2.49 ms | 1 | 832.68 | 24.90 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 2.48 ms | 1 | 835.13 | 24.83 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.94 ms | 2 | 419.52 | 49.43 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 5.05 ms | 2 | 410.82 | 50.47 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 5.89 ms | 2 | 351.84 | 58.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 2.19 ms | 1 | 946.67 | 21.90 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 5.90 ms | 2 | 351.26 | 59.03 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 2.49 ms | 1 | 832.31 | 24.91 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 4.20 ms | 2 | 493.59 | 42.01 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 4.20 ms | 2 | 493.26 | 42.04 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 4.24 ms | 2 | 489.60 | 42.35 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 4.23 ms | 2 | 490.58 | 42.27 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.19 ms | 2 | 494.71 | 41.92 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.37 ms | 2 | 474.60 | 43.69 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 4.40 ms | 2 | 471.18 | 44.01 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 4.39 ms | 2 | 472.87 | 43.85 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 4.30 ms | 2 | 481.70 | 43.05 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 4.69 ms | 2 | 441.81 | 46.93 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 6.88 ms | 3 | 301.27 | 68.83 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 6.79 ms | 3 | 305.30 | 67.92 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 6.82 ms | 3 | 303.96 | 68.22 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 6.78 ms | 3 | 305.81 | 67.81 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 6.96 ms | 3 | 297.95 | 69.60 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 6.55 ms | 3 | 316.53 | 65.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 7.95 ms | 3 | 260.84 | 79.50 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 7.91 ms | 3 | 262.17 | 79.09 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 7.78 ms | 3 | 266.62 | 77.77 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 7.79 ms | 3 | 266.21 | 77.89 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 4.96 ms | 2 | 418.18 | 49.59 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 4.80 ms | 2 | 432.18 | 47.98 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 4.80 ms | 2 | 431.64 | 48.04 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 4.77 ms | 2 | 434.47 | 47.73 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.85 ms | 2 | 427.48 | 48.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.78 ms | 2 | 433.93 | 47.79 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 5.19 ms | 2 | 399.22 | 51.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 5.37 ms | 2 | 386.01 | 53.72 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 5.44 ms | 2 | 381.41 | 54.37 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 5.61 ms | 2 | 369.49 | 56.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_to_luma | raw Bayer plane copy to luma | RGGB | R8 | Native | n/a | 1920x1080 | 10 | 53.03 us | 0 | 39103.13 | 530.30 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_to_luma | raw Bayer plane copy to luma | RGGB | GREY | Native | n/a | 1920x1080 | 10 | 63.96 us | 0 | 32419.25 | 639.63 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | RG24 | Native | n/a | 1920x1080 | 10 | 3.92 ms | 1 | 528.91 | 39.21 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | RG24 | Native | n/a | 1920x1080 | 10 | 3.40 ms | 1 | 609.41 | 34.03 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | RGB3 | Native | n/a | 1920x1080 | 10 | 3.85 ms | 1 | 538.34 | 38.52 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | RGB3 | Native | n/a | 1920x1080 | 10 | 3.50 ms | 1 | 593.13 | 34.96 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | BGR3 | Native | n/a | 1920x1080 | 10 | 4.00 ms | 1 | 518.66 | 39.98 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | BGR3 | Native | n/a | 1920x1080 | 10 | 3.41 ms | 1 | 608.51 | 34.08 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | BG24 | Native | n/a | 1920x1080 | 10 | 3.88 ms | 1 | 534.32 | 38.81 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | BG24 | Native | n/a | 1920x1080 | 10 | 3.44 ms | 1 | 603.13 | 34.38 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | RGBA | Native | n/a | 1920x1080 | 10 | 4.02 ms | 1 | 515.41 | 40.23 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | RGBA | Native | n/a | 1920x1080 | 10 | 3.71 ms | 1 | 558.84 | 37.11 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | BGRA | Native | n/a | 1920x1080 | 10 | 4.05 ms | 1 | 511.83 | 40.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | BGRA | Native | n/a | 1920x1080 | 10 | 3.68 ms | 1 | 563.39 | 36.81 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_to_luma | raw Bayer plane copy to luma | BGGR | R8 | Native | n/a | 1920x1080 | 10 | 52.72 us | 0 | 39329.34 | 527.25 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_to_luma | raw Bayer plane copy to luma | BGGR | GREY | Native | n/a | 1920x1080 | 10 | 54.84 us | 0 | 37813.88 | 548.38 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | RG24 | Native | n/a | 1920x1080 | 10 | 3.86 ms | 1 | 537.35 | 38.59 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | RG24 | Native | n/a | 1920x1080 | 10 | 3.41 ms | 1 | 608.62 | 34.07 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | RGB3 | Native | n/a | 1920x1080 | 10 | 4.02 ms | 1 | 515.28 | 40.24 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | RGB3 | Native | n/a | 1920x1080 | 10 | 3.39 ms | 1 | 611.00 | 33.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | BGR3 | Native | n/a | 1920x1080 | 10 | 3.86 ms | 1 | 537.25 | 38.60 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | BGR3 | Native | n/a | 1920x1080 | 10 | 3.41 ms | 1 | 608.44 | 34.08 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | BG24 | Native | n/a | 1920x1080 | 10 | 3.87 ms | 1 | 536.01 | 38.69 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | BG24 | Native | n/a | 1920x1080 | 10 | 3.46 ms | 1 | 599.75 | 34.57 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | RGBA | Native | n/a | 1920x1080 | 10 | 4.00 ms | 1 | 518.23 | 40.01 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | RGBA | Native | n/a | 1920x1080 | 10 | 3.77 ms | 1 | 549.48 | 37.74 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | BGRA | Native | n/a | 1920x1080 | 10 | 3.96 ms | 1 | 524.04 | 39.57 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | BGRA | Native | n/a | 1920x1080 | 10 | 3.63 ms | 1 | 571.48 | 36.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_to_luma | raw Bayer plane copy to luma | GBRG | R8 | Native | n/a | 1920x1080 | 10 | 54.88 us | 0 | 37787.70 | 548.76 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_to_luma | raw Bayer plane copy to luma | GBRG | GREY | Native | n/a | 1920x1080 | 10 | 61.32 us | 0 | 33815.50 | 613.22 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | RG24 | Native | n/a | 1920x1080 | 10 | 4.06 ms | 1 | 510.66 | 40.61 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | RG24 | Native | n/a | 1920x1080 | 10 | 3.64 ms | 1 | 570.01 | 36.38 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | RGB3 | Native | n/a | 1920x1080 | 10 | 4.06 ms | 1 | 511.09 | 40.57 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | RGB3 | Native | n/a | 1920x1080 | 10 | 3.64 ms | 1 | 569.18 | 36.43 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | BGR3 | Native | n/a | 1920x1080 | 10 | 4.00 ms | 1 | 518.87 | 39.96 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | BGR3 | Native | n/a | 1920x1080 | 10 | 3.53 ms | 1 | 587.46 | 35.30 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | BG24 | Native | n/a | 1920x1080 | 10 | 3.98 ms | 1 | 521.03 | 39.80 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | BG24 | Native | n/a | 1920x1080 | 10 | 3.60 ms | 1 | 575.29 | 36.04 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | RGBA | Native | n/a | 1920x1080 | 10 | 4.06 ms | 1 | 510.72 | 40.60 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | RGBA | Native | n/a | 1920x1080 | 10 | 3.75 ms | 1 | 552.97 | 37.50 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | BGRA | Native | n/a | 1920x1080 | 10 | 4.19 ms | 2 | 494.46 | 41.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | BGRA | Native | n/a | 1920x1080 | 10 | 3.86 ms | 1 | 536.83 | 38.63 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_to_luma | raw Bayer plane copy to luma | GRBG | R8 | Native | n/a | 1920x1080 | 10 | 54.56 us | 0 | 38005.87 | 545.61 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_to_luma | raw Bayer plane copy to luma | GRBG | GREY | Native | n/a | 1920x1080 | 10 | 60.96 us | 0 | 34016.86 | 609.59 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | RG24 | Native | n/a | 1920x1080 | 10 | 4.55 ms | 2 | 455.75 | 45.50 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | RG24 | Native | n/a | 1920x1080 | 10 | 3.76 ms | 1 | 551.83 | 37.58 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | RGB3 | Native | n/a | 1920x1080 | 10 | 4.45 ms | 2 | 465.53 | 44.54 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | RGB3 | Native | n/a | 1920x1080 | 10 | 3.74 ms | 1 | 554.81 | 37.38 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | BGR3 | Native | n/a | 1920x1080 | 10 | 4.30 ms | 2 | 481.74 | 43.04 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | BGR3 | Native | n/a | 1920x1080 | 10 | 3.66 ms | 1 | 566.39 | 36.61 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | BG24 | Native | n/a | 1920x1080 | 10 | 4.45 ms | 2 | 465.65 | 44.53 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | BG24 | Native | n/a | 1920x1080 | 10 | 3.62 ms | 1 | 573.55 | 36.15 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | RGBA | Native | n/a | 1920x1080 | 10 | 4.29 ms | 2 | 483.92 | 42.85 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | RGBA | Native | n/a | 1920x1080 | 10 | 3.94 ms | 1 | 526.28 | 39.40 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | BGRA | Native | n/a | 1920x1080 | 10 | 4.33 ms | 2 | 478.61 | 43.33 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | BGRA | Native | n/a | 1920x1080 | 10 | 3.89 ms | 1 | 532.98 | 38.91 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | merge_masks | row-wise OR merge of masks | R8 | R8 | Native | n/a | 1920x1080 | 10 | 5.02 ms | 2 | 412.68 | 50.25 ms | 16 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | merge_masks | row-wise OR merge of masks | GREY | GREY | Native | n/a | 1920x1080 | 10 | 5.07 ms | 2 | 409.29 | 50.66 ms | 16 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | convert_to_luma | BT.601 integer weighted luma conversion | RG24 | R8 | Converted | Converted | 1920x1080 | 10 | 951.41 us | 0 | 2179.50 | 9.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| gradient | convert_to_luma | BT.601 integer weighted luma conversion | RG24 | GREY | Converted | Converted | 1920x1080 | 10 | 936.23 us | 0 | 2214.84 | 9.36 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| gradient | convert_to_luma | BT.601 integer weighted luma conversion | RGB3 | R8 | Converted | Converted | 1920x1080 | 10 | 895.04 us | 0 | 2316.77 | 8.95 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| gradient | convert_to_luma | BT.601 integer weighted luma conversion | RGB3 | GREY | Converted | Converted | 1920x1080 | 10 | 882.90 us | 0 | 2348.61 | 8.83 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| gradient | convert_to_luma | BT.601 integer weighted luma conversion | BGR3 | R8 | Converted | Converted | 1920x1080 | 10 | 792.23 us | 0 | 2617.42 | 7.92 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| gradient | convert_to_luma | BT.601 integer weighted luma conversion | BGR3 | GREY | Converted | Converted | 1920x1080 | 10 | 800.75 us | 0 | 2589.58 | 8.01 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| gradient | convert_to_luma | BT.601 integer weighted luma conversion | BG24 | R8 | Converted | Converted | 1920x1080 | 10 | 792.01 us | 0 | 2618.14 | 7.92 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| gradient | convert_to_luma | BT.601 integer weighted luma conversion | BG24 | GREY | Converted | Converted | 1920x1080 | 10 | 792.88 us | 0 | 2615.27 | 7.93 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| gradient | convert_to_luma | BT.601 integer weighted luma conversion | RGBA | R8 | Converted | Converted | 1920x1080 | 10 | 878.38 us | 0 | 2360.70 | 8.78 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| gradient | convert_to_luma | BT.601 integer weighted luma conversion | RGBA | GREY | Converted | Converted | 1920x1080 | 10 | 865.71 us | 0 | 2395.26 | 8.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| gradient | convert_to_luma | BT.601 integer weighted luma conversion | BGRA | R8 | Converted | Converted | 1920x1080 | 10 | 822.47 us | 0 | 2521.19 | 8.22 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| gradient | convert_to_luma | BT.601 integer weighted luma conversion | BGRA | GREY | Converted | Converted | 1920x1080 | 10 | 818.79 us | 0 | 2532.50 | 8.19 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| gradient | threshold_color | luma-range color mask threshold | RG24 | R8 | Native | n/a | 1920x1080 | 10 | 3.56 ms | 1 | 583.10 | 35.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | threshold_color | luma-range color mask threshold | RG24 | GREY | Native | n/a | 1920x1080 | 10 | 3.46 ms | 1 | 598.78 | 34.63 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | threshold_color | luma-range color mask threshold | RGB3 | R8 | Native | n/a | 1920x1080 | 10 | 3.57 ms | 1 | 580.40 | 35.73 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | threshold_color | luma-range color mask threshold | RGB3 | GREY | Native | n/a | 1920x1080 | 10 | 3.62 ms | 1 | 572.73 | 36.21 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | threshold_color | luma-range color mask threshold | BGR3 | R8 | Native | n/a | 1920x1080 | 10 | 3.62 ms | 1 | 572.30 | 36.23 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | threshold_color | luma-range color mask threshold | BGR3 | GREY | Native | n/a | 1920x1080 | 10 | 3.46 ms | 1 | 599.55 | 34.59 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | threshold_color | luma-range color mask threshold | BG24 | R8 | Native | n/a | 1920x1080 | 10 | 3.43 ms | 1 | 604.33 | 34.31 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | threshold_color | luma-range color mask threshold | BG24 | GREY | Native | n/a | 1920x1080 | 10 | 3.46 ms | 1 | 599.26 | 34.60 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | threshold_color | luma-range color mask threshold | RGBA | R8 | Native | n/a | 1920x1080 | 10 | 3.53 ms | 1 | 586.67 | 35.35 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | threshold_color | luma-range color mask threshold | RGBA | GREY | Native | n/a | 1920x1080 | 10 | 3.45 ms | 1 | 600.80 | 34.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | threshold_color | luma-range color mask threshold | BGRA | R8 | Native | n/a | 1920x1080 | 10 | 3.53 ms | 1 | 586.72 | 35.34 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | threshold_color | luma-range color mask threshold | BGRA | GREY | Native | n/a | 1920x1080 | 10 | 3.50 ms | 1 | 592.94 | 34.97 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | threshold_color | luma-range color mask threshold | NV12 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 80.56 us | 0 | 25739.18 | 805.62 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | threshold_color | luma-range color mask threshold | NV12 | GREY | DerivedLuma | n/a | 1920x1080 | 10 | 79.73 us | 0 | 26007.45 | 797.31 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | threshold_color | luma-range color mask threshold | YUYV | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 2.08 ms | 1 | 997.48 | 20.79 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | threshold_color | luma-range color mask threshold | YUYV | GREY | DerivedLuma | n/a | 1920x1080 | 10 | 2.16 ms | 1 | 960.68 | 21.58 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | adjust_color | per-channel brightness/contrast adjustment | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 2.49 ms | 1 | 831.83 | 24.93 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | adjust_color | per-channel brightness/contrast adjustment | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 2.40 ms | 1 | 862.56 | 24.04 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | adjust_color | per-channel brightness/contrast adjustment | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 2.45 ms | 1 | 845.05 | 24.54 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | adjust_color | per-channel brightness/contrast adjustment | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 2.50 ms | 1 | 829.80 | 24.99 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | adjust_color | per-channel brightness/contrast adjustment | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.46 ms | 1 | 844.59 | 24.55 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | adjust_color | per-channel brightness/contrast adjustment | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.44 ms | 1 | 850.29 | 24.39 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | in_place_channel_swap | in-place RGB/BGR channel-order swap | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 711.78 us | 0 | 2913.24 | 7.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | in_place_channel_swap | in-place RGB/BGR channel-order swap | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 712.43 us | 0 | 2910.58 | 7.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | in_place_channel_swap | in-place RGB/BGR channel-order swap | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 710.82 us | 0 | 2917.19 | 7.11 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | in_place_channel_swap | in-place RGB/BGR channel-order swap | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 733.96 us | 0 | 2825.21 | 7.34 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | in_place_channel_swap | in-place RGB/BGR channel-order swap | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 719.78 us | 0 | 2880.88 | 7.20 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | in_place_channel_swap | in-place RGB/BGR channel-order swap | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 720.15 us | 0 | 2879.41 | 7.20 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | histogram_color | streamed per-channel 8-bit color histogram | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.94 ms | 0 | 1067.88 | 19.42 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | histogram_color | streamed per-channel 8-bit color histogram | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.94 ms | 0 | 1070.57 | 19.37 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | histogram_color | streamed per-channel 8-bit color histogram | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.94 ms | 0 | 1067.07 | 19.43 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | histogram_color | streamed per-channel 8-bit color histogram | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 2.00 ms | 0 | 1035.02 | 20.03 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | histogram_color | streamed per-channel 8-bit color histogram | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.68 ms | 1 | 773.41 | 26.81 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | histogram_color | streamed per-channel 8-bit color histogram | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.71 ms | 1 | 764.55 | 27.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | joint_histogram | streamed 2D joint channel histogram | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.21 ms | 0 | 1719.44 | 12.06 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | joint_histogram | streamed 2D joint channel histogram | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.20 ms | 0 | 1721.57 | 12.04 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | joint_histogram | streamed 2D joint channel histogram | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.20 ms | 0 | 1723.85 | 12.03 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | joint_histogram | streamed 2D joint channel histogram | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.23 ms | 0 | 1682.31 | 12.33 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | joint_histogram | streamed 2D joint channel histogram | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 1.25 ms | 0 | 1662.29 | 12.47 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | joint_histogram | streamed 2D joint channel histogram | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 1.28 ms | 0 | 1620.14 | 12.80 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | measure_color_stats | streamed per-channel mean/stddev/min/max | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 5.17 ms | 2 | 401.44 | 51.65 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | measure_color_stats | streamed per-channel mean/stddev/min/max | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 5.24 ms | 2 | 395.48 | 52.43 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | measure_color_stats | streamed per-channel mean/stddev/min/max | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 5.20 ms | 2 | 399.09 | 51.96 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | measure_color_stats | streamed per-channel mean/stddev/min/max | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 5.20 ms | 2 | 398.45 | 52.04 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | measure_color_stats | streamed per-channel mean/stddev/min/max | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 7.25 ms | 3 | 286.07 | 72.48 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | measure_color_stats | streamed per-channel mean/stddev/min/max | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 7.31 ms | 3 | 283.51 | 73.14 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | measure_color_percentiles | streamed exact 8-bit histogram percentiles | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 2.28 ms | 1 | 910.01 | 22.79 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | measure_color_percentiles | streamed exact 8-bit histogram percentiles | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 2.23 ms | 1 | 931.76 | 22.25 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | measure_color_percentiles | streamed exact 8-bit histogram percentiles | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 2.28 ms | 1 | 909.69 | 22.79 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | measure_color_percentiles | streamed exact 8-bit histogram percentiles | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 2.23 ms | 1 | 929.54 | 22.31 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | measure_color_percentiles | streamed exact 8-bit histogram percentiles | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.69 ms | 1 | 770.81 | 26.90 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | measure_color_percentiles | streamed exact 8-bit histogram percentiles | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.68 ms | 1 | 772.30 | 26.85 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | apply_mask | mask-gated RGB zeroing | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 728.35 us | 0 | 2846.99 | 7.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | apply_mask | mask-gated RGB zeroing | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 710.24 us | 0 | 2919.59 | 7.10 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | apply_mask | mask-gated RGB zeroing | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 712.63 us | 0 | 2909.77 | 7.13 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | apply_mask | mask-gated RGB zeroing | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 709.79 us | 0 | 2921.42 | 7.10 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | apply_mask | mask-gated RGB zeroing | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 710.46 us | 0 | 2918.68 | 7.10 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | apply_mask | mask-gated RGB zeroing | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 711.16 us | 0 | 2915.82 | 7.11 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | channel_swap | out-of-place RGB/BGR channel-order swap | RG24 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.33 ms | 0 | 1554.48 | 13.34 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | channel_swap | out-of-place RGB/BGR channel-order swap | RGB3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.36 ms | 0 | 1525.03 | 13.60 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | channel_swap | out-of-place RGB/BGR channel-order swap | BGR3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.36 ms | 0 | 1525.43 | 13.59 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | channel_swap | out-of-place RGB/BGR channel-order swap | BG24 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.35 ms | 0 | 1541.26 | 13.45 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | channel_swap | out-of-place RGB/BGR channel-order swap | RGBA | BGRA | Native | n/a | 1920x1080 | 10 | 1.46 ms | 0 | 1419.78 | 14.61 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | channel_swap | out-of-place RGB/BGR channel-order swap | BGRA | RGBA | Native | n/a | 1920x1080 | 10 | 1.44 ms | 0 | 1442.93 | 14.37 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | alpha_premultiply | straight-alpha RGB premultiply | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 3.05 ms | 1 | 680.08 | 30.49 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | alpha_premultiply | straight-alpha RGB premultiply | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 3.05 ms | 1 | 680.97 | 30.45 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | alpha_unpremultiply | straight-alpha RGB unpremultiply | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 3.16 ms | 1 | 655.27 | 31.65 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | alpha_unpremultiply | straight-alpha RGB unpremultiply | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 3.17 ms | 1 | 654.64 | 31.68 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 7.85 ms | 3 | 264.15 | 78.50 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 7.39 ms | 3 | 280.59 | 73.90 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 7.28 ms | 3 | 285.02 | 72.75 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 7.40 ms | 3 | 280.30 | 73.98 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 7.76 ms | 3 | 267.16 | 77.62 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 7.40 ms | 3 | 280.29 | 73.98 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 7.48 ms | 3 | 277.06 | 74.84 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 7.74 ms | 3 | 267.90 | 77.40 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 7.61 ms | 3 | 272.40 | 76.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 7.85 ms | 3 | 264.30 | 78.46 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 7.29 ms | 3 | 284.35 | 72.93 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 7.25 ms | 3 | 285.97 | 72.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 6.66 ms | 3 | 311.47 | 66.57 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 6.79 ms | 3 | 305.27 | 67.93 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 5.87 ms | 2 | 353.20 | 58.71 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 5.78 ms | 2 | 358.66 | 57.82 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 6.58 ms | 3 | 314.98 | 65.83 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 5.70 ms | 2 | 364.05 | 56.96 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 6.46 ms | 3 | 320.86 | 64.63 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 5.86 ms | 2 | 353.74 | 58.62 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 5.72 ms | 2 | 362.51 | 57.20 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 5.63 ms | 2 | 368.63 | 56.25 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 2.47 ms | 1 | 839.18 | 24.71 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 2.47 ms | 1 | 838.52 | 24.73 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.82 ms | 2 | 430.02 | 48.22 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.98 ms | 2 | 416.65 | 49.77 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 5.83 ms | 2 | 355.38 | 58.35 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 2.20 ms | 1 | 944.54 | 21.95 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 4.90 ms | 2 | 423.40 | 48.98 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 2.48 ms | 1 | 834.67 | 24.84 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 4.49 ms | 2 | 461.87 | 44.90 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 4.50 ms | 2 | 461.04 | 44.98 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 4.46 ms | 2 | 464.49 | 44.64 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 4.62 ms | 2 | 449.13 | 46.17 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.62 ms | 2 | 448.97 | 46.19 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.90 ms | 2 | 422.80 | 49.04 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 4.83 ms | 2 | 429.07 | 48.33 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 4.77 ms | 2 | 434.54 | 47.72 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 4.75 ms | 2 | 436.71 | 47.48 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 4.86 ms | 2 | 427.04 | 48.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 7.07 ms | 3 | 293.45 | 70.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 7.11 ms | 3 | 291.83 | 71.05 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 7.06 ms | 3 | 293.55 | 70.64 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 7.04 ms | 3 | 294.75 | 70.35 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 7.02 ms | 3 | 295.58 | 70.15 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 6.76 ms | 3 | 306.96 | 67.55 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 8.12 ms | 3 | 255.47 | 81.17 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 7.79 ms | 3 | 266.05 | 77.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 7.88 ms | 3 | 263.16 | 78.79 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 7.70 ms | 3 | 269.40 | 76.97 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 6.63 ms | 3 | 312.70 | 66.31 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 6.42 ms | 3 | 322.91 | 64.22 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 6.71 ms | 3 | 309.15 | 67.07 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 6.58 ms | 3 | 314.94 | 65.84 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 6.66 ms | 3 | 311.12 | 66.65 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 6.49 ms | 3 | 319.65 | 64.87 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 7.26 ms | 3 | 285.62 | 72.60 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 7.15 ms | 3 | 289.91 | 71.53 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 7.47 ms | 3 | 277.42 | 74.75 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 6.95 ms | 3 | 298.20 | 69.54 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_to_luma | raw Bayer plane copy to luma | RGGB | R8 | Native | n/a | 1920x1080 | 10 | 53.23 us | 0 | 38956.21 | 532.30 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_to_luma | raw Bayer plane copy to luma | RGGB | GREY | Native | n/a | 1920x1080 | 10 | 54.30 us | 0 | 38184.33 | 543.06 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | RG24 | Native | n/a | 1920x1080 | 10 | 3.91 ms | 1 | 530.98 | 39.05 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | RG24 | Native | n/a | 1920x1080 | 10 | 3.52 ms | 1 | 589.00 | 35.21 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | RGB3 | Native | n/a | 1920x1080 | 10 | 3.90 ms | 1 | 531.28 | 39.03 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | RGB3 | Native | n/a | 1920x1080 | 10 | 3.56 ms | 1 | 582.33 | 35.61 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | BGR3 | Native | n/a | 1920x1080 | 10 | 3.90 ms | 1 | 531.41 | 39.02 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | BGR3 | Native | n/a | 1920x1080 | 10 | 3.53 ms | 1 | 588.23 | 35.25 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | BG24 | Native | n/a | 1920x1080 | 10 | 3.91 ms | 1 | 529.95 | 39.13 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | BG24 | Native | n/a | 1920x1080 | 10 | 3.52 ms | 1 | 589.71 | 35.16 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | RGBA | Native | n/a | 1920x1080 | 10 | 4.16 ms | 2 | 498.94 | 41.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | RGBA | Native | n/a | 1920x1080 | 10 | 3.85 ms | 1 | 538.78 | 38.49 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | BGRA | Native | n/a | 1920x1080 | 10 | 4.19 ms | 2 | 495.42 | 41.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | BGRA | Native | n/a | 1920x1080 | 10 | 3.84 ms | 1 | 539.78 | 38.42 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_to_luma | raw Bayer plane copy to luma | BGGR | R8 | Native | n/a | 1920x1080 | 10 | 60.26 us | 0 | 34410.89 | 602.61 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_to_luma | raw Bayer plane copy to luma | BGGR | GREY | Native | n/a | 1920x1080 | 10 | 51.63 us | 0 | 40158.81 | 516.36 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | RG24 | Native | n/a | 1920x1080 | 10 | 3.89 ms | 1 | 533.60 | 38.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | RG24 | Native | n/a | 1920x1080 | 10 | 3.52 ms | 1 | 589.75 | 35.16 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | RGB3 | Native | n/a | 1920x1080 | 10 | 3.89 ms | 1 | 533.41 | 38.87 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | RGB3 | Native | n/a | 1920x1080 | 10 | 3.52 ms | 1 | 588.69 | 35.22 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | BGR3 | Native | n/a | 1920x1080 | 10 | 3.89 ms | 1 | 532.77 | 38.92 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | BGR3 | Native | n/a | 1920x1080 | 10 | 3.54 ms | 1 | 586.17 | 35.38 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | BG24 | Native | n/a | 1920x1080 | 10 | 3.89 ms | 1 | 532.65 | 38.93 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | BG24 | Native | n/a | 1920x1080 | 10 | 3.57 ms | 1 | 581.01 | 35.69 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | RGBA | Native | n/a | 1920x1080 | 10 | 4.19 ms | 2 | 495.45 | 41.85 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | RGBA | Native | n/a | 1920x1080 | 10 | 3.86 ms | 1 | 537.61 | 38.57 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | BGRA | Native | n/a | 1920x1080 | 10 | 4.10 ms | 1 | 506.00 | 40.98 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | BGRA | Native | n/a | 1920x1080 | 10 | 3.90 ms | 1 | 532.18 | 38.96 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_to_luma | raw Bayer plane copy to luma | GBRG | R8 | Native | n/a | 1920x1080 | 10 | 57.39 us | 0 | 36133.62 | 573.88 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_to_luma | raw Bayer plane copy to luma | GBRG | GREY | Native | n/a | 1920x1080 | 10 | 54.39 us | 0 | 38124.66 | 543.91 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | RG24 | Native | n/a | 1920x1080 | 10 | 6.22 ms | 3 | 333.17 | 62.24 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | RG24 | Native | n/a | 1920x1080 | 10 | 4.99 ms | 2 | 415.80 | 49.87 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | RGB3 | Native | n/a | 1920x1080 | 10 | 6.07 ms | 2 | 341.63 | 60.70 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | RGB3 | Native | n/a | 1920x1080 | 10 | 4.94 ms | 2 | 419.72 | 49.40 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | BGR3 | Native | n/a | 1920x1080 | 10 | 6.15 ms | 2 | 337.29 | 61.48 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | BGR3 | Native | n/a | 1920x1080 | 10 | 5.00 ms | 2 | 414.43 | 50.03 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | BG24 | Native | n/a | 1920x1080 | 10 | 6.14 ms | 2 | 337.45 | 61.45 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | BG24 | Native | n/a | 1920x1080 | 10 | 4.94 ms | 2 | 419.62 | 49.42 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | RGBA | Native | n/a | 1920x1080 | 10 | 5.97 ms | 2 | 347.47 | 59.68 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | RGBA | Native | n/a | 1920x1080 | 10 | 5.05 ms | 2 | 410.41 | 50.52 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | BGRA | Native | n/a | 1920x1080 | 10 | 5.95 ms | 2 | 348.34 | 59.53 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | BGRA | Native | n/a | 1920x1080 | 10 | 5.08 ms | 2 | 408.38 | 50.78 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_to_luma | raw Bayer plane copy to luma | GRBG | R8 | Native | n/a | 1920x1080 | 10 | 52.57 us | 0 | 39444.55 | 525.71 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_to_luma | raw Bayer plane copy to luma | GRBG | GREY | Native | n/a | 1920x1080 | 10 | 56.52 us | 0 | 36689.20 | 565.19 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | RG24 | Native | n/a | 1920x1080 | 10 | 5.60 ms | 2 | 370.18 | 56.02 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | RG24 | Native | n/a | 1920x1080 | 10 | 5.04 ms | 2 | 411.59 | 50.38 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | RGB3 | Native | n/a | 1920x1080 | 10 | 5.60 ms | 2 | 370.12 | 56.03 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | RGB3 | Native | n/a | 1920x1080 | 10 | 4.93 ms | 2 | 420.58 | 49.30 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | BGR3 | Native | n/a | 1920x1080 | 10 | 5.61 ms | 2 | 369.68 | 56.09 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | BGR3 | Native | n/a | 1920x1080 | 10 | 4.96 ms | 2 | 417.92 | 49.62 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | BG24 | Native | n/a | 1920x1080 | 10 | 5.64 ms | 2 | 367.85 | 56.37 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | BG24 | Native | n/a | 1920x1080 | 10 | 4.93 ms | 2 | 420.78 | 49.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | RGBA | Native | n/a | 1920x1080 | 10 | 5.82 ms | 2 | 356.36 | 58.19 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | RGBA | Native | n/a | 1920x1080 | 10 | 5.08 ms | 2 | 408.40 | 50.77 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | BGRA | Native | n/a | 1920x1080 | 10 | 5.93 ms | 2 | 349.92 | 59.26 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | BGRA | Native | n/a | 1920x1080 | 10 | 5.07 ms | 2 | 409.29 | 50.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | merge_masks | row-wise OR merge of masks | R8 | R8 | Native | n/a | 1920x1080 | 10 | 4.89 ms | 2 | 424.41 | 48.86 ms | 16 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | merge_masks | row-wise OR merge of masks | GREY | GREY | Native | n/a | 1920x1080 | 10 | 4.92 ms | 2 | 421.43 | 49.20 ms | 16 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | convert_to_luma | BT.601 integer weighted luma conversion | RG24 | R8 | Converted | Converted | 1920x1080 | 10 | 881.67 us | 0 | 2351.91 | 8.82 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| random | convert_to_luma | BT.601 integer weighted luma conversion | RG24 | GREY | Converted | Converted | 1920x1080 | 10 | 909.23 us | 0 | 2280.60 | 9.09 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| random | convert_to_luma | BT.601 integer weighted luma conversion | RGB3 | R8 | Converted | Converted | 1920x1080 | 10 | 914.35 us | 0 | 2267.84 | 9.14 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| random | convert_to_luma | BT.601 integer weighted luma conversion | RGB3 | GREY | Converted | Converted | 1920x1080 | 10 | 891.23 us | 0 | 2326.66 | 8.91 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| random | convert_to_luma | BT.601 integer weighted luma conversion | BGR3 | R8 | Converted | Converted | 1920x1080 | 10 | 809.31 us | 0 | 2562.18 | 8.09 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| random | convert_to_luma | BT.601 integer weighted luma conversion | BGR3 | GREY | Converted | Converted | 1920x1080 | 10 | 831.21 us | 0 | 2494.68 | 8.31 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| random | convert_to_luma | BT.601 integer weighted luma conversion | BG24 | R8 | Converted | Converted | 1920x1080 | 10 | 843.06 us | 0 | 2459.60 | 8.43 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| random | convert_to_luma | BT.601 integer weighted luma conversion | BG24 | GREY | Converted | Converted | 1920x1080 | 10 | 808.23 us | 0 | 2565.62 | 8.08 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| random | convert_to_luma | BT.601 integer weighted luma conversion | RGBA | R8 | Converted | Converted | 1920x1080 | 10 | 891.99 us | 0 | 2324.70 | 8.92 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| random | convert_to_luma | BT.601 integer weighted luma conversion | RGBA | GREY | Converted | Converted | 1920x1080 | 10 | 857.91 us | 0 | 2417.02 | 8.58 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| random | convert_to_luma | BT.601 integer weighted luma conversion | BGRA | R8 | Converted | Converted | 1920x1080 | 10 | 833.36 us | 0 | 2488.24 | 8.33 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| random | convert_to_luma | BT.601 integer weighted luma conversion | BGRA | GREY | Converted | Converted | 1920x1080 | 10 | 852.04 us | 0 | 2433.69 | 8.52 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| random | threshold_color | luma-range color mask threshold | RG24 | R8 | Native | n/a | 1920x1080 | 10 | 3.47 ms | 1 | 597.79 | 34.69 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | threshold_color | luma-range color mask threshold | RG24 | GREY | Native | n/a | 1920x1080 | 10 | 3.45 ms | 1 | 600.25 | 34.55 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | threshold_color | luma-range color mask threshold | RGB3 | R8 | Native | n/a | 1920x1080 | 10 | 3.45 ms | 1 | 600.85 | 34.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | threshold_color | luma-range color mask threshold | RGB3 | GREY | Native | n/a | 1920x1080 | 10 | 3.57 ms | 1 | 580.38 | 35.73 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | threshold_color | luma-range color mask threshold | BGR3 | R8 | Native | n/a | 1920x1080 | 10 | 3.55 ms | 1 | 583.48 | 35.54 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | threshold_color | luma-range color mask threshold | BGR3 | GREY | Native | n/a | 1920x1080 | 10 | 3.48 ms | 1 | 595.40 | 34.83 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | threshold_color | luma-range color mask threshold | BG24 | R8 | Native | n/a | 1920x1080 | 10 | 3.44 ms | 1 | 602.78 | 34.40 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | threshold_color | luma-range color mask threshold | BG24 | GREY | Native | n/a | 1920x1080 | 10 | 3.44 ms | 1 | 602.14 | 34.44 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | threshold_color | luma-range color mask threshold | RGBA | R8 | Native | n/a | 1920x1080 | 10 | 3.46 ms | 1 | 599.42 | 34.59 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | threshold_color | luma-range color mask threshold | RGBA | GREY | Native | n/a | 1920x1080 | 10 | 3.47 ms | 1 | 596.83 | 34.74 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | threshold_color | luma-range color mask threshold | BGRA | R8 | Native | n/a | 1920x1080 | 10 | 3.48 ms | 1 | 595.39 | 34.83 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | threshold_color | luma-range color mask threshold | BGRA | GREY | Native | n/a | 1920x1080 | 10 | 3.51 ms | 1 | 590.47 | 35.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | threshold_color | luma-range color mask threshold | NV12 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 74.63 us | 0 | 27785.82 | 746.28 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | threshold_color | luma-range color mask threshold | NV12 | GREY | DerivedLuma | n/a | 1920x1080 | 10 | 77.37 us | 0 | 26801.43 | 773.69 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | threshold_color | luma-range color mask threshold | YUYV | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 2.05 ms | 0 | 1010.27 | 20.53 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | threshold_color | luma-range color mask threshold | YUYV | GREY | DerivedLuma | n/a | 1920x1080 | 10 | 2.05 ms | 0 | 1013.74 | 20.46 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | adjust_color | per-channel brightness/contrast adjustment | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 2.38 ms | 1 | 872.28 | 23.77 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | adjust_color | per-channel brightness/contrast adjustment | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 2.45 ms | 1 | 846.98 | 24.48 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | adjust_color | per-channel brightness/contrast adjustment | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 2.50 ms | 1 | 828.01 | 25.04 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | adjust_color | per-channel brightness/contrast adjustment | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 2.44 ms | 1 | 849.98 | 24.40 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | adjust_color | per-channel brightness/contrast adjustment | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.41 ms | 1 | 859.70 | 24.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | adjust_color | per-channel brightness/contrast adjustment | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.39 ms | 1 | 867.03 | 23.92 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | in_place_channel_swap | in-place RGB/BGR channel-order swap | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 728.70 us | 0 | 2845.60 | 7.29 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | in_place_channel_swap | in-place RGB/BGR channel-order swap | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 710.03 us | 0 | 2920.45 | 7.10 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | in_place_channel_swap | in-place RGB/BGR channel-order swap | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 713.26 us | 0 | 2907.20 | 7.13 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | in_place_channel_swap | in-place RGB/BGR channel-order swap | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 710.87 us | 0 | 2916.98 | 7.11 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | in_place_channel_swap | in-place RGB/BGR channel-order swap | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 723.92 us | 0 | 2864.39 | 7.24 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | in_place_channel_swap | in-place RGB/BGR channel-order swap | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 732.67 us | 0 | 2830.19 | 7.33 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | histogram_color | streamed per-channel 8-bit color histogram | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.99 ms | 0 | 1040.92 | 19.92 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | histogram_color | streamed per-channel 8-bit color histogram | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 2.02 ms | 0 | 1025.78 | 20.21 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | histogram_color | streamed per-channel 8-bit color histogram | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.97 ms | 0 | 1051.23 | 19.73 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | histogram_color | streamed per-channel 8-bit color histogram | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.97 ms | 0 | 1050.71 | 19.74 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | histogram_color | streamed per-channel 8-bit color histogram | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.67 ms | 1 | 776.99 | 26.69 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | histogram_color | streamed per-channel 8-bit color histogram | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.68 ms | 1 | 775.05 | 26.75 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | joint_histogram | streamed 2D joint channel histogram | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.75 ms | 0 | 1186.32 | 17.48 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | joint_histogram | streamed 2D joint channel histogram | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.74 ms | 0 | 1194.30 | 17.36 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | joint_histogram | streamed 2D joint channel histogram | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.73 ms | 0 | 1196.12 | 17.34 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | joint_histogram | streamed 2D joint channel histogram | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.73 ms | 0 | 1196.30 | 17.33 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | joint_histogram | streamed 2D joint channel histogram | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 1.75 ms | 0 | 1186.37 | 17.48 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | joint_histogram | streamed 2D joint channel histogram | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 1.79 ms | 0 | 1158.45 | 17.90 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | measure_color_stats | streamed per-channel mean/stddev/min/max | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 5.19 ms | 2 | 399.28 | 51.93 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | measure_color_stats | streamed per-channel mean/stddev/min/max | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 5.26 ms | 2 | 394.31 | 52.59 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | measure_color_stats | streamed per-channel mean/stddev/min/max | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 5.29 ms | 2 | 391.89 | 52.91 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | measure_color_stats | streamed per-channel mean/stddev/min/max | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 5.23 ms | 2 | 396.82 | 52.26 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | measure_color_stats | streamed per-channel mean/stddev/min/max | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 7.30 ms | 3 | 283.87 | 73.05 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | measure_color_stats | streamed per-channel mean/stddev/min/max | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 7.29 ms | 3 | 284.37 | 72.92 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | measure_color_percentiles | streamed exact 8-bit histogram percentiles | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 2.24 ms | 1 | 924.89 | 22.42 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | measure_color_percentiles | streamed exact 8-bit histogram percentiles | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 2.31 ms | 1 | 897.61 | 23.10 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | measure_color_percentiles | streamed exact 8-bit histogram percentiles | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 2.26 ms | 1 | 918.65 | 22.57 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | measure_color_percentiles | streamed exact 8-bit histogram percentiles | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 2.26 ms | 1 | 917.43 | 22.60 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | measure_color_percentiles | streamed exact 8-bit histogram percentiles | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.75 ms | 1 | 754.21 | 27.49 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | measure_color_percentiles | streamed exact 8-bit histogram percentiles | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.70 ms | 1 | 767.81 | 27.01 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | apply_mask | mask-gated RGB zeroing | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 713.58 us | 0 | 2905.92 | 7.14 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | apply_mask | mask-gated RGB zeroing | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 731.43 us | 0 | 2834.99 | 7.31 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | apply_mask | mask-gated RGB zeroing | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 733.23 us | 0 | 2828.03 | 7.33 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | apply_mask | mask-gated RGB zeroing | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 712.30 us | 0 | 2911.11 | 7.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | apply_mask | mask-gated RGB zeroing | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 714.34 us | 0 | 2902.83 | 7.14 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | apply_mask | mask-gated RGB zeroing | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 749.95 us | 0 | 2765.00 | 7.50 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | channel_swap | out-of-place RGB/BGR channel-order swap | RG24 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.33 ms | 0 | 1555.08 | 13.33 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | channel_swap | out-of-place RGB/BGR channel-order swap | RGB3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.33 ms | 0 | 1555.45 | 13.33 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | channel_swap | out-of-place RGB/BGR channel-order swap | BGR3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.34 ms | 0 | 1550.54 | 13.37 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | channel_swap | out-of-place RGB/BGR channel-order swap | BG24 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.35 ms | 0 | 1541.57 | 13.45 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | channel_swap | out-of-place RGB/BGR channel-order swap | RGBA | BGRA | Native | n/a | 1920x1080 | 10 | 1.42 ms | 0 | 1457.15 | 14.23 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | channel_swap | out-of-place RGB/BGR channel-order swap | BGRA | RGBA | Native | n/a | 1920x1080 | 10 | 1.47 ms | 0 | 1411.71 | 14.69 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | alpha_premultiply | straight-alpha RGB premultiply | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 3.04 ms | 1 | 681.25 | 30.44 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | alpha_premultiply | straight-alpha RGB premultiply | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 3.10 ms | 1 | 669.37 | 30.98 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | alpha_unpremultiply | straight-alpha RGB unpremultiply | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 3.02 ms | 1 | 685.80 | 30.24 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | alpha_unpremultiply | straight-alpha RGB unpremultiply | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 3.03 ms | 1 | 683.73 | 30.33 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 15.89 ms | 7 | 130.48 | 158.92 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 15.52 ms | 7 | 133.63 | 155.17 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 15.24 ms | 7 | 136.07 | 152.39 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 15.40 ms | 7 | 134.63 | 154.02 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 14.51 ms | 6 | 142.89 | 145.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 15.27 ms | 7 | 135.82 | 152.67 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 15.14 ms | 7 | 136.95 | 151.41 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 16.03 ms | 7 | 129.38 | 160.27 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 15.27 ms | 7 | 135.78 | 152.71 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 16.64 ms | 8 | 124.63 | 166.39 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 14.70 ms | 7 | 141.04 | 147.02 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 14.47 ms | 6 | 143.29 | 144.71 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 14.71 ms | 7 | 140.97 | 147.09 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 14.55 ms | 7 | 142.47 | 145.55 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 14.30 ms | 6 | 145.01 | 143.00 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 14.46 ms | 6 | 143.39 | 144.61 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 14.38 ms | 6 | 144.23 | 143.77 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 14.11 ms | 6 | 147.01 | 141.05 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 14.42 ms | 6 | 143.85 | 144.15 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 15.02 ms | 7 | 138.09 | 150.17 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 5.75 ms | 2 | 360.42 | 57.53 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 5.67 ms | 2 | 365.91 | 56.67 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 2.53 ms | 1 | 819.45 | 25.30 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 2.58 ms | 1 | 804.97 | 25.76 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.90 ms | 2 | 423.12 | 49.01 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.86 ms | 2 | 426.47 | 48.62 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 5.72 ms | 2 | 362.67 | 57.18 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 2.17 ms | 1 | 956.00 | 21.69 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 4.91 ms | 2 | 422.33 | 49.10 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 2.54 ms | 1 | 816.87 | 25.38 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 12.37 ms | 5 | 167.59 | 123.73 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 12.27 ms | 5 | 169.02 | 122.69 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 12.43 ms | 5 | 166.85 | 124.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 12.68 ms | 6 | 163.47 | 126.85 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 12.43 ms | 5 | 166.83 | 124.29 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 12.48 ms | 6 | 166.10 | 124.84 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 12.13 ms | 5 | 170.92 | 121.32 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 12.52 ms | 6 | 165.59 | 125.23 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 12.23 ms | 5 | 169.56 | 122.29 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 12.46 ms | 6 | 166.44 | 124.58 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 7.46 ms | 3 | 277.97 | 74.60 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 7.50 ms | 3 | 276.40 | 75.02 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 7.38 ms | 3 | 281.02 | 73.79 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 7.32 ms | 3 | 283.17 | 73.23 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 7.62 ms | 3 | 272.30 | 76.15 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 7.37 ms | 3 | 281.36 | 73.70 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 8.43 ms | 4 | 245.96 | 84.31 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 8.58 ms | 4 | 241.70 | 85.79 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 8.37 ms | 4 | 247.78 | 83.69 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 8.63 ms | 4 | 240.35 | 86.27 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 23.15 ms | 11 | 89.56 | 231.53 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 23.06 ms | 11 | 89.92 | 230.62 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 22.48 ms | 10 | 92.24 | 224.79 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 22.36 ms | 10 | 92.73 | 223.61 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 22.59 ms | 10 | 91.81 | 225.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 22.33 ms | 10 | 92.84 | 223.34 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 24.38 ms | 11 | 85.04 | 243.83 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 26.11 ms | 12 | 79.43 | 261.07 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 24.48 ms | 11 | 84.69 | 244.84 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 24.20 ms | 11 | 85.69 | 241.99 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_to_luma | raw Bayer plane copy to luma | RGGB | R8 | Native | n/a | 1920x1080 | 10 | 65.20 us | 0 | 31802.71 | 652.03 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_to_luma | raw Bayer plane copy to luma | RGGB | GREY | Native | n/a | 1920x1080 | 10 | 99.48 us | 0 | 20844.60 | 994.79 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | RG24 | Native | n/a | 1920x1080 | 10 | 3.93 ms | 1 | 527.60 | 39.30 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | RG24 | Native | n/a | 1920x1080 | 10 | 3.51 ms | 1 | 590.63 | 35.11 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | RGB3 | Native | n/a | 1920x1080 | 10 | 3.86 ms | 1 | 537.21 | 38.60 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | RGB3 | Native | n/a | 1920x1080 | 10 | 3.62 ms | 1 | 572.47 | 36.22 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | BGR3 | Native | n/a | 1920x1080 | 10 | 3.93 ms | 1 | 527.07 | 39.34 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | BGR3 | Native | n/a | 1920x1080 | 10 | 3.59 ms | 1 | 577.13 | 35.93 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | BG24 | Native | n/a | 1920x1080 | 10 | 3.87 ms | 1 | 535.20 | 38.74 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | BG24 | Native | n/a | 1920x1080 | 10 | 3.52 ms | 1 | 589.77 | 35.16 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | RGBA | Native | n/a | 1920x1080 | 10 | 4.17 ms | 2 | 497.78 | 41.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | RGBA | Native | n/a | 1920x1080 | 10 | 3.97 ms | 1 | 522.49 | 39.69 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | BGRA | Native | n/a | 1920x1080 | 10 | 4.19 ms | 2 | 494.91 | 41.90 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | BGRA | Native | n/a | 1920x1080 | 10 | 3.98 ms | 1 | 520.50 | 39.84 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_to_luma | raw Bayer plane copy to luma | BGGR | R8 | Native | n/a | 1920x1080 | 10 | 80.97 us | 0 | 25608.22 | 809.74 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_to_luma | raw Bayer plane copy to luma | BGGR | GREY | Native | n/a | 1920x1080 | 10 | 51.77 us | 0 | 40057.95 | 517.66 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | RG24 | Native | n/a | 1920x1080 | 10 | 4.02 ms | 1 | 515.25 | 40.24 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | RG24 | Native | n/a | 1920x1080 | 10 | 3.56 ms | 1 | 581.83 | 35.64 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | RGB3 | Native | n/a | 1920x1080 | 10 | 3.91 ms | 1 | 529.71 | 39.15 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | RGB3 | Native | n/a | 1920x1080 | 10 | 3.63 ms | 1 | 571.88 | 36.26 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | BGR3 | Native | n/a | 1920x1080 | 10 | 3.87 ms | 1 | 535.89 | 38.69 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | BGR3 | Native | n/a | 1920x1080 | 10 | 3.68 ms | 1 | 563.45 | 36.80 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | BG24 | Native | n/a | 1920x1080 | 10 | 4.01 ms | 1 | 517.66 | 40.06 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | BG24 | Native | n/a | 1920x1080 | 10 | 3.66 ms | 1 | 566.55 | 36.60 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | RGBA | Native | n/a | 1920x1080 | 10 | 4.19 ms | 2 | 495.38 | 41.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | RGBA | Native | n/a | 1920x1080 | 10 | 3.86 ms | 1 | 536.65 | 38.64 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | BGRA | Native | n/a | 1920x1080 | 10 | 4.08 ms | 1 | 508.00 | 40.82 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | BGRA | Native | n/a | 1920x1080 | 10 | 3.99 ms | 1 | 519.90 | 39.88 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_to_luma | raw Bayer plane copy to luma | GBRG | R8 | Native | n/a | 1920x1080 | 10 | 52.81 us | 0 | 39268.26 | 528.07 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_to_luma | raw Bayer plane copy to luma | GBRG | GREY | Native | n/a | 1920x1080 | 10 | 53.47 us | 0 | 38782.08 | 534.69 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | RG24 | Native | n/a | 1920x1080 | 10 | 6.12 ms | 2 | 338.57 | 61.25 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | RG24 | Native | n/a | 1920x1080 | 10 | 4.95 ms | 2 | 419.09 | 49.48 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | RGB3 | Native | n/a | 1920x1080 | 10 | 6.18 ms | 2 | 335.53 | 61.80 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | RGB3 | Native | n/a | 1920x1080 | 10 | 4.95 ms | 2 | 419.25 | 49.46 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | BGR3 | Native | n/a | 1920x1080 | 10 | 6.36 ms | 3 | 325.80 | 63.65 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | BGR3 | Native | n/a | 1920x1080 | 10 | 4.95 ms | 2 | 418.78 | 49.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | BG24 | Native | n/a | 1920x1080 | 10 | 6.18 ms | 2 | 335.53 | 61.80 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | BG24 | Native | n/a | 1920x1080 | 10 | 4.98 ms | 2 | 416.47 | 49.79 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | RGBA | Native | n/a | 1920x1080 | 10 | 5.97 ms | 2 | 347.51 | 59.67 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | RGBA | Native | n/a | 1920x1080 | 10 | 5.16 ms | 2 | 401.75 | 51.61 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | BGRA | Native | n/a | 1920x1080 | 10 | 5.97 ms | 2 | 347.38 | 59.69 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | BGRA | Native | n/a | 1920x1080 | 10 | 5.15 ms | 2 | 402.91 | 51.47 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_to_luma | raw Bayer plane copy to luma | GRBG | R8 | Native | n/a | 1920x1080 | 10 | 74.70 us | 0 | 27759.41 | 746.99 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_to_luma | raw Bayer plane copy to luma | GRBG | GREY | Native | n/a | 1920x1080 | 10 | 63.58 us | 0 | 32616.59 | 635.76 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | RG24 | Native | n/a | 1920x1080 | 10 | 5.68 ms | 2 | 365.30 | 56.76 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | RG24 | Native | n/a | 1920x1080 | 10 | 4.95 ms | 2 | 418.83 | 49.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | RGB3 | Native | n/a | 1920x1080 | 10 | 5.60 ms | 2 | 370.35 | 55.99 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | RGB3 | Native | n/a | 1920x1080 | 10 | 5.00 ms | 2 | 414.97 | 49.97 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | BGR3 | Native | n/a | 1920x1080 | 10 | 5.59 ms | 2 | 370.71 | 55.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | BGR3 | Native | n/a | 1920x1080 | 10 | 4.99 ms | 2 | 415.88 | 49.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | BG24 | Native | n/a | 1920x1080 | 10 | 5.60 ms | 2 | 370.62 | 55.95 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | BG24 | Native | n/a | 1920x1080 | 10 | 4.93 ms | 2 | 420.63 | 49.30 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | RGBA | Native | n/a | 1920x1080 | 10 | 5.55 ms | 2 | 373.60 | 55.50 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | RGBA | Native | n/a | 1920x1080 | 10 | 5.04 ms | 2 | 411.46 | 50.40 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | BGRA | Native | n/a | 1920x1080 | 10 | 5.71 ms | 2 | 363.24 | 57.09 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | BGRA | Native | n/a | 1920x1080 | 10 | 5.09 ms | 2 | 407.30 | 50.91 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | merge_masks | row-wise OR merge of masks | R8 | R8 | Native | n/a | 1920x1080 | 10 | 4.90 ms | 2 | 423.29 | 48.99 ms | 16 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | merge_masks | row-wise OR merge of masks | GREY | GREY | Native | n/a | 1920x1080 | 10 | 4.86 ms | 2 | 426.87 | 48.58 ms | 16 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | convert_to_luma | BT.601 integer weighted luma conversion | RG24 | R8 | Converted | Converted | 1920x1080 | 10 | 890.34 us | 0 | 2329.01 | 8.90 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| sparse | convert_to_luma | BT.601 integer weighted luma conversion | RG24 | GREY | Converted | Converted | 1920x1080 | 10 | 885.69 us | 0 | 2341.21 | 8.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| sparse | convert_to_luma | BT.601 integer weighted luma conversion | RGB3 | R8 | Converted | Converted | 1920x1080 | 10 | 885.55 us | 0 | 2341.59 | 8.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| sparse | convert_to_luma | BT.601 integer weighted luma conversion | RGB3 | GREY | Converted | Converted | 1920x1080 | 10 | 921.11 us | 0 | 2251.20 | 9.21 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| sparse | convert_to_luma | BT.601 integer weighted luma conversion | BGR3 | R8 | Converted | Converted | 1920x1080 | 10 | 823.46 us | 0 | 2518.15 | 8.23 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| sparse | convert_to_luma | BT.601 integer weighted luma conversion | BGR3 | GREY | Converted | Converted | 1920x1080 | 10 | 839.47 us | 0 | 2470.14 | 8.39 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| sparse | convert_to_luma | BT.601 integer weighted luma conversion | BG24 | R8 | Converted | Converted | 1920x1080 | 10 | 791.68 us | 0 | 2619.22 | 7.92 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| sparse | convert_to_luma | BT.601 integer weighted luma conversion | BG24 | GREY | Converted | Converted | 1920x1080 | 10 | 828.58 us | 0 | 2502.59 | 8.29 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| sparse | convert_to_luma | BT.601 integer weighted luma conversion | RGBA | R8 | Converted | Converted | 1920x1080 | 10 | 889.58 us | 0 | 2330.99 | 8.90 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| sparse | convert_to_luma | BT.601 integer weighted luma conversion | RGBA | GREY | Converted | Converted | 1920x1080 | 10 | 860.99 us | 0 | 2408.38 | 8.61 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| sparse | convert_to_luma | BT.601 integer weighted luma conversion | BGRA | R8 | Converted | Converted | 1920x1080 | 10 | 855.26 us | 0 | 2424.52 | 8.55 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| sparse | convert_to_luma | BT.601 integer weighted luma conversion | BGRA | GREY | Converted | Converted | 1920x1080 | 10 | 817.97 us | 0 | 2535.05 | 8.18 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| sparse | threshold_color | luma-range color mask threshold | RG24 | R8 | Native | n/a | 1920x1080 | 10 | 3.50 ms | 1 | 591.85 | 35.04 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | threshold_color | luma-range color mask threshold | RG24 | GREY | Native | n/a | 1920x1080 | 10 | 3.64 ms | 1 | 569.31 | 36.42 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | threshold_color | luma-range color mask threshold | RGB3 | R8 | Native | n/a | 1920x1080 | 10 | 3.48 ms | 1 | 596.25 | 34.78 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | threshold_color | luma-range color mask threshold | RGB3 | GREY | Native | n/a | 1920x1080 | 10 | 3.45 ms | 1 | 600.97 | 34.50 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | threshold_color | luma-range color mask threshold | BGR3 | R8 | Native | n/a | 1920x1080 | 10 | 3.58 ms | 1 | 579.96 | 35.75 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | threshold_color | luma-range color mask threshold | BGR3 | GREY | Native | n/a | 1920x1080 | 10 | 3.48 ms | 1 | 595.09 | 34.85 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | threshold_color | luma-range color mask threshold | BG24 | R8 | Native | n/a | 1920x1080 | 10 | 3.46 ms | 1 | 599.78 | 34.57 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | threshold_color | luma-range color mask threshold | BG24 | GREY | Native | n/a | 1920x1080 | 10 | 3.47 ms | 1 | 597.50 | 34.70 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | threshold_color | luma-range color mask threshold | RGBA | R8 | Native | n/a | 1920x1080 | 10 | 3.48 ms | 1 | 596.63 | 34.76 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | threshold_color | luma-range color mask threshold | RGBA | GREY | Native | n/a | 1920x1080 | 10 | 3.46 ms | 1 | 598.65 | 34.64 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | threshold_color | luma-range color mask threshold | BGRA | R8 | Native | n/a | 1920x1080 | 10 | 3.48 ms | 1 | 595.02 | 34.85 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | threshold_color | luma-range color mask threshold | BGRA | GREY | Native | n/a | 1920x1080 | 10 | 3.54 ms | 1 | 586.15 | 35.38 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | threshold_color | luma-range color mask threshold | NV12 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 78.70 us | 0 | 26349.16 | 786.97 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | threshold_color | luma-range color mask threshold | NV12 | GREY | DerivedLuma | n/a | 1920x1080 | 10 | 77.28 us | 0 | 26831.95 | 772.81 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | threshold_color | luma-range color mask threshold | YUYV | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 2.08 ms | 1 | 998.42 | 20.77 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | threshold_color | luma-range color mask threshold | YUYV | GREY | DerivedLuma | n/a | 1920x1080 | 10 | 2.11 ms | 1 | 983.56 | 21.08 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | adjust_color | per-channel brightness/contrast adjustment | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 2.43 ms | 1 | 854.72 | 24.26 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | adjust_color | per-channel brightness/contrast adjustment | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 2.37 ms | 1 | 873.65 | 23.73 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | adjust_color | per-channel brightness/contrast adjustment | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 2.44 ms | 1 | 849.82 | 24.40 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | adjust_color | per-channel brightness/contrast adjustment | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 2.42 ms | 1 | 857.86 | 24.17 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | adjust_color | per-channel brightness/contrast adjustment | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.40 ms | 1 | 864.03 | 24.00 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | adjust_color | per-channel brightness/contrast adjustment | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.40 ms | 1 | 864.64 | 23.98 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | in_place_channel_swap | in-place RGB/BGR channel-order swap | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 722.88 us | 0 | 2868.53 | 7.23 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | in_place_channel_swap | in-place RGB/BGR channel-order swap | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 728.50 us | 0 | 2846.39 | 7.29 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | in_place_channel_swap | in-place RGB/BGR channel-order swap | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 715.65 us | 0 | 2897.51 | 7.16 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | in_place_channel_swap | in-place RGB/BGR channel-order swap | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 735.57 us | 0 | 2819.06 | 7.36 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | in_place_channel_swap | in-place RGB/BGR channel-order swap | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 726.91 us | 0 | 2852.61 | 7.27 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | in_place_channel_swap | in-place RGB/BGR channel-order swap | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 720.91 us | 0 | 2876.36 | 7.21 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | histogram_color | streamed per-channel 8-bit color histogram | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.86 ms | 0 | 1115.13 | 18.60 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | histogram_color | streamed per-channel 8-bit color histogram | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.80 ms | 0 | 1149.68 | 18.04 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | histogram_color | streamed per-channel 8-bit color histogram | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.81 ms | 0 | 1143.77 | 18.13 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | histogram_color | streamed per-channel 8-bit color histogram | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.81 ms | 0 | 1142.95 | 18.14 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | histogram_color | streamed per-channel 8-bit color histogram | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.44 ms | 1 | 850.64 | 24.38 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | histogram_color | streamed per-channel 8-bit color histogram | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.41 ms | 1 | 861.63 | 24.07 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | joint_histogram | streamed 2D joint channel histogram | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.16 ms | 0 | 1795.27 | 11.55 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | joint_histogram | streamed 2D joint channel histogram | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.14 ms | 0 | 1812.83 | 11.44 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | joint_histogram | streamed 2D joint channel histogram | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.20 ms | 0 | 1727.35 | 12.00 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | joint_histogram | streamed 2D joint channel histogram | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.15 ms | 0 | 1808.31 | 11.47 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | joint_histogram | streamed 2D joint channel histogram | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 1.19 ms | 0 | 1744.71 | 11.89 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | joint_histogram | streamed 2D joint channel histogram | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 1.17 ms | 0 | 1764.97 | 11.75 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | measure_color_stats | streamed per-channel mean/stddev/min/max | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 5.27 ms | 2 | 393.63 | 52.68 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | measure_color_stats | streamed per-channel mean/stddev/min/max | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 5.21 ms | 2 | 397.70 | 52.14 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | measure_color_stats | streamed per-channel mean/stddev/min/max | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 5.31 ms | 2 | 390.30 | 53.13 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | measure_color_stats | streamed per-channel mean/stddev/min/max | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 5.23 ms | 2 | 396.22 | 52.33 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | measure_color_stats | streamed per-channel mean/stddev/min/max | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 7.35 ms | 3 | 282.24 | 73.47 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | measure_color_stats | streamed per-channel mean/stddev/min/max | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 7.35 ms | 3 | 282.21 | 73.48 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | measure_color_percentiles | streamed exact 8-bit histogram percentiles | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 2.25 ms | 1 | 922.37 | 22.48 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | measure_color_percentiles | streamed exact 8-bit histogram percentiles | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 2.24 ms | 1 | 926.72 | 22.38 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | measure_color_percentiles | streamed exact 8-bit histogram percentiles | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 2.24 ms | 1 | 923.99 | 22.44 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | measure_color_percentiles | streamed exact 8-bit histogram percentiles | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 2.26 ms | 1 | 918.20 | 22.58 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | measure_color_percentiles | streamed exact 8-bit histogram percentiles | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.79 ms | 1 | 744.40 | 27.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | measure_color_percentiles | streamed exact 8-bit histogram percentiles | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.78 ms | 1 | 744.76 | 27.84 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | apply_mask | mask-gated RGB zeroing | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 2.29 ms | 1 | 907.21 | 22.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | apply_mask | mask-gated RGB zeroing | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 2.22 ms | 1 | 932.89 | 22.23 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | apply_mask | mask-gated RGB zeroing | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 2.32 ms | 1 | 892.76 | 23.23 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | apply_mask | mask-gated RGB zeroing | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 2.24 ms | 1 | 924.17 | 22.44 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | apply_mask | mask-gated RGB zeroing | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.26 ms | 1 | 915.80 | 22.64 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | apply_mask | mask-gated RGB zeroing | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.26 ms | 1 | 916.12 | 22.63 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | channel_swap | out-of-place RGB/BGR channel-order swap | RG24 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.33 ms | 0 | 1557.09 | 13.32 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | channel_swap | out-of-place RGB/BGR channel-order swap | RGB3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.35 ms | 0 | 1539.05 | 13.47 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | channel_swap | out-of-place RGB/BGR channel-order swap | BGR3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.33 ms | 0 | 1557.02 | 13.32 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | channel_swap | out-of-place RGB/BGR channel-order swap | BG24 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.37 ms | 0 | 1511.80 | 13.72 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | channel_swap | out-of-place RGB/BGR channel-order swap | RGBA | BGRA | Native | n/a | 1920x1080 | 10 | 1.51 ms | 0 | 1376.66 | 15.06 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | channel_swap | out-of-place RGB/BGR channel-order swap | BGRA | RGBA | Native | n/a | 1920x1080 | 10 | 1.46 ms | 0 | 1416.22 | 14.64 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | alpha_premultiply | straight-alpha RGB premultiply | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.93 ms | 1 | 708.05 | 29.29 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | alpha_premultiply | straight-alpha RGB premultiply | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.99 ms | 1 | 693.10 | 29.92 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | alpha_unpremultiply | straight-alpha RGB unpremultiply | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.99 ms | 1 | 692.98 | 29.92 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | alpha_unpremultiply | straight-alpha RGB unpremultiply | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.86 ms | 1 | 724.13 | 28.64 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 5.43 ms | 2 | 382.03 | 54.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 5.55 ms | 2 | 373.90 | 55.46 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 5.64 ms | 2 | 367.47 | 56.43 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 5.38 ms | 2 | 385.64 | 53.77 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 5.79 ms | 2 | 358.21 | 57.89 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 5.80 ms | 2 | 357.24 | 58.04 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 6.00 ms | 2 | 345.35 | 60.04 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 5.56 ms | 2 | 373.08 | 55.58 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 5.81 ms | 2 | 357.16 | 58.06 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 5.74 ms | 2 | 361.14 | 57.42 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 4.22 ms | 2 | 491.13 | 42.22 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 4.02 ms | 1 | 515.71 | 40.21 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 4.25 ms | 2 | 488.23 | 42.47 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 4.23 ms | 2 | 490.16 | 42.30 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.17 ms | 2 | 497.42 | 41.69 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.11 ms | 1 | 504.85 | 41.07 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 4.02 ms | 1 | 515.26 | 40.24 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 3.98 ms | 1 | 521.15 | 39.79 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 4.10 ms | 1 | 505.22 | 41.04 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 4.01 ms | 1 | 516.50 | 40.15 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 5.65 ms | 2 | 367.26 | 56.46 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 5.77 ms | 2 | 359.14 | 57.74 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 2.52 ms | 1 | 823.49 | 25.18 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 2.58 ms | 1 | 804.35 | 25.78 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.92 ms | 2 | 421.28 | 49.22 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.97 ms | 2 | 416.88 | 49.74 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 5.86 ms | 2 | 353.84 | 58.60 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 2.18 ms | 1 | 952.33 | 21.77 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 4.83 ms | 2 | 428.99 | 48.34 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 2.53 ms | 1 | 819.55 | 25.30 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 4.10 ms | 1 | 505.46 | 41.02 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 4.07 ms | 1 | 509.13 | 40.73 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 4.08 ms | 1 | 508.67 | 40.76 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 4.08 ms | 1 | 508.10 | 40.81 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.32 ms | 2 | 479.45 | 43.25 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.43 ms | 2 | 467.73 | 44.33 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 4.59 ms | 2 | 451.86 | 45.89 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 4.56 ms | 2 | 455.12 | 45.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 4.62 ms | 2 | 449.07 | 46.18 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 4.56 ms | 2 | 454.33 | 45.64 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 6.19 ms | 2 | 334.73 | 61.95 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 6.11 ms | 2 | 339.32 | 61.11 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 6.05 ms | 2 | 342.86 | 60.48 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 6.21 ms | 2 | 334.18 | 62.05 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 7.23 ms | 3 | 286.78 | 72.31 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 6.28 ms | 3 | 329.99 | 62.84 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 7.41 ms | 3 | 279.94 | 74.07 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 7.32 ms | 3 | 283.23 | 73.21 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 7.13 ms | 3 | 290.80 | 71.31 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 7.43 ms | 3 | 278.94 | 74.34 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 4.72 ms | 2 | 439.75 | 47.15 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 4.77 ms | 2 | 434.73 | 47.70 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 4.68 ms | 2 | 442.91 | 46.82 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 4.62 ms | 2 | 449.13 | 46.17 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.77 ms | 2 | 434.65 | 47.71 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.65 ms | 2 | 446.16 | 46.48 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 5.13 ms | 2 | 404.00 | 51.33 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 5.33 ms | 2 | 389.40 | 53.25 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 5.12 ms | 2 | 404.64 | 51.25 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 5.43 ms | 2 | 381.82 | 54.31 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_to_luma | raw Bayer plane copy to luma | RGGB | R8 | Native | n/a | 1920x1080 | 10 | 52.86 us | 0 | 39228.15 | 528.61 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_to_luma | raw Bayer plane copy to luma | RGGB | GREY | Native | n/a | 1920x1080 | 10 | 53.73 us | 0 | 38589.37 | 537.36 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | RG24 | Native | n/a | 1920x1080 | 10 | 3.90 ms | 1 | 532.14 | 38.97 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | RG24 | Native | n/a | 1920x1080 | 10 | 3.67 ms | 1 | 565.47 | 36.67 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | RGB3 | Native | n/a | 1920x1080 | 10 | 3.88 ms | 1 | 534.09 | 38.82 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | RGB3 | Native | n/a | 1920x1080 | 10 | 3.57 ms | 1 | 581.41 | 35.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | BGR3 | Native | n/a | 1920x1080 | 10 | 3.89 ms | 1 | 533.63 | 38.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | BGR3 | Native | n/a | 1920x1080 | 10 | 3.57 ms | 1 | 581.30 | 35.67 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | BG24 | Native | n/a | 1920x1080 | 10 | 3.88 ms | 1 | 534.89 | 38.77 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | BG24 | Native | n/a | 1920x1080 | 10 | 3.51 ms | 1 | 590.38 | 35.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | RGBA | Native | n/a | 1920x1080 | 10 | 4.09 ms | 1 | 507.15 | 40.89 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | RGBA | Native | n/a | 1920x1080 | 10 | 3.86 ms | 1 | 536.90 | 38.62 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | BGRA | Native | n/a | 1920x1080 | 10 | 4.18 ms | 2 | 495.91 | 41.81 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | BGRA | Native | n/a | 1920x1080 | 10 | 3.86 ms | 1 | 536.71 | 38.64 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_to_luma | raw Bayer plane copy to luma | BGGR | R8 | Native | n/a | 1920x1080 | 10 | 52.60 us | 0 | 39425.05 | 525.97 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_to_luma | raw Bayer plane copy to luma | BGGR | GREY | Native | n/a | 1920x1080 | 10 | 61.70 us | 0 | 33607.23 | 617.02 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | RG24 | Native | n/a | 1920x1080 | 10 | 3.92 ms | 1 | 529.02 | 39.20 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | RG24 | Native | n/a | 1920x1080 | 10 | 3.52 ms | 1 | 589.32 | 35.19 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | RGB3 | Native | n/a | 1920x1080 | 10 | 3.87 ms | 1 | 535.44 | 38.73 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | RGB3 | Native | n/a | 1920x1080 | 10 | 3.51 ms | 1 | 590.62 | 35.11 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | BGR3 | Native | n/a | 1920x1080 | 10 | 3.90 ms | 1 | 531.97 | 38.98 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | BGR3 | Native | n/a | 1920x1080 | 10 | 3.51 ms | 1 | 590.06 | 35.14 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | BG24 | Native | n/a | 1920x1080 | 10 | 3.87 ms | 1 | 535.24 | 38.74 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | BG24 | Native | n/a | 1920x1080 | 10 | 3.53 ms | 1 | 587.41 | 35.30 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | RGBA | Native | n/a | 1920x1080 | 10 | 4.20 ms | 2 | 493.76 | 42.00 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | RGBA | Native | n/a | 1920x1080 | 10 | 3.84 ms | 1 | 539.74 | 38.42 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | BGRA | Native | n/a | 1920x1080 | 10 | 4.09 ms | 1 | 507.22 | 40.88 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | BGRA | Native | n/a | 1920x1080 | 10 | 3.87 ms | 1 | 535.60 | 38.72 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_to_luma | raw Bayer plane copy to luma | GBRG | R8 | Native | n/a | 1920x1080 | 10 | 52.70 us | 0 | 39343.52 | 527.06 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_to_luma | raw Bayer plane copy to luma | GBRG | GREY | Native | n/a | 1920x1080 | 10 | 60.24 us | 0 | 34419.45 | 602.46 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | RG24 | Native | n/a | 1920x1080 | 10 | 6.09 ms | 2 | 340.35 | 60.93 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | RG24 | Native | n/a | 1920x1080 | 10 | 4.95 ms | 2 | 419.33 | 49.45 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | RGB3 | Native | n/a | 1920x1080 | 10 | 6.06 ms | 2 | 342.36 | 60.57 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | RGB3 | Native | n/a | 1920x1080 | 10 | 5.05 ms | 2 | 410.98 | 50.46 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | BGR3 | Native | n/a | 1920x1080 | 10 | 6.23 ms | 3 | 333.09 | 62.25 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | BGR3 | Native | n/a | 1920x1080 | 10 | 5.09 ms | 2 | 407.31 | 50.91 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | BG24 | Native | n/a | 1920x1080 | 10 | 6.18 ms | 2 | 335.75 | 61.76 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | BG24 | Native | n/a | 1920x1080 | 10 | 4.99 ms | 2 | 415.85 | 49.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | RGBA | Native | n/a | 1920x1080 | 10 | 6.09 ms | 2 | 340.35 | 60.93 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | RGBA | Native | n/a | 1920x1080 | 10 | 5.08 ms | 2 | 408.26 | 50.79 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | BGRA | Native | n/a | 1920x1080 | 10 | 6.10 ms | 2 | 339.76 | 61.03 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | BGRA | Native | n/a | 1920x1080 | 10 | 5.06 ms | 2 | 410.08 | 50.57 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_to_luma | raw Bayer plane copy to luma | GRBG | R8 | Native | n/a | 1920x1080 | 10 | 57.75 us | 0 | 35904.63 | 577.54 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_to_luma | raw Bayer plane copy to luma | GRBG | GREY | Native | n/a | 1920x1080 | 10 | 53.31 us | 0 | 38896.29 | 533.12 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | RG24 | Native | n/a | 1920x1080 | 10 | 5.81 ms | 2 | 357.04 | 58.08 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | RG24 | Native | n/a | 1920x1080 | 10 | 5.06 ms | 2 | 409.89 | 50.59 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | RGB3 | Native | n/a | 1920x1080 | 10 | 5.60 ms | 2 | 370.40 | 55.98 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | RGB3 | Native | n/a | 1920x1080 | 10 | 5.00 ms | 2 | 414.98 | 49.97 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | BGR3 | Native | n/a | 1920x1080 | 10 | 5.66 ms | 2 | 366.06 | 56.65 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | BGR3 | Native | n/a | 1920x1080 | 10 | 4.94 ms | 2 | 419.69 | 49.41 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | BG24 | Native | n/a | 1920x1080 | 10 | 5.68 ms | 2 | 365.16 | 56.79 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | BG24 | Native | n/a | 1920x1080 | 10 | 4.97 ms | 2 | 417.52 | 49.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | RGBA | Native | n/a | 1920x1080 | 10 | 5.51 ms | 2 | 376.48 | 55.08 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | RGBA | Native | n/a | 1920x1080 | 10 | 5.07 ms | 2 | 408.90 | 50.71 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | BGRA | Native | n/a | 1920x1080 | 10 | 5.63 ms | 2 | 368.19 | 56.32 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | BGRA | Native | n/a | 1920x1080 | 10 | 5.05 ms | 2 | 410.58 | 50.50 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | merge_masks | row-wise OR merge of masks | R8 | R8 | Native | n/a | 1920x1080 | 10 | 4.85 ms | 2 | 427.49 | 48.51 ms | 16 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | merge_masks | row-wise OR merge of masks | GREY | GREY | Native | n/a | 1920x1080 | 10 | 4.87 ms | 2 | 426.13 | 48.66 ms | 16 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | convert_to_luma | BT.601 integer weighted luma conversion | RG24 | R8 | Converted | Converted | 1920x1080 | 10 | 922.91 us | 0 | 2246.80 | 9.23 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| dense | convert_to_luma | BT.601 integer weighted luma conversion | RG24 | GREY | Converted | Converted | 1920x1080 | 10 | 891.75 us | 0 | 2325.31 | 8.92 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| dense | convert_to_luma | BT.601 integer weighted luma conversion | RGB3 | R8 | Converted | Converted | 1920x1080 | 10 | 895.79 us | 0 | 2314.84 | 8.96 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| dense | convert_to_luma | BT.601 integer weighted luma conversion | RGB3 | GREY | Converted | Converted | 1920x1080 | 10 | 918.83 us | 0 | 2256.80 | 9.19 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| dense | convert_to_luma | BT.601 integer weighted luma conversion | BGR3 | R8 | Converted | Converted | 1920x1080 | 10 | 798.24 us | 0 | 2597.73 | 7.98 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| dense | convert_to_luma | BT.601 integer weighted luma conversion | BGR3 | GREY | Converted | Converted | 1920x1080 | 10 | 793.67 us | 0 | 2612.68 | 7.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| dense | convert_to_luma | BT.601 integer weighted luma conversion | BG24 | R8 | Converted | Converted | 1920x1080 | 10 | 809.61 us | 0 | 2561.23 | 8.10 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| dense | convert_to_luma | BT.601 integer weighted luma conversion | BG24 | GREY | Converted | Converted | 1920x1080 | 10 | 821.06 us | 0 | 2525.52 | 8.21 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| dense | convert_to_luma | BT.601 integer weighted luma conversion | RGBA | R8 | Converted | Converted | 1920x1080 | 10 | 855.77 us | 0 | 2423.07 | 8.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| dense | convert_to_luma | BT.601 integer weighted luma conversion | RGBA | GREY | Converted | Converted | 1920x1080 | 10 | 884.01 us | 0 | 2345.68 | 8.84 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| dense | convert_to_luma | BT.601 integer weighted luma conversion | BGRA | R8 | Converted | Converted | 1920x1080 | 10 | 829.35 us | 0 | 2500.28 | 8.29 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| dense | convert_to_luma | BT.601 integer weighted luma conversion | BGRA | GREY | Converted | Converted | 1920x1080 | 10 | 818.54 us | 0 | 2533.30 | 8.19 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| dense | threshold_color | luma-range color mask threshold | RG24 | R8 | Native | n/a | 1920x1080 | 10 | 3.45 ms | 1 | 600.98 | 34.50 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | threshold_color | luma-range color mask threshold | RG24 | GREY | Native | n/a | 1920x1080 | 10 | 3.55 ms | 1 | 584.30 | 35.49 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | threshold_color | luma-range color mask threshold | RGB3 | R8 | Native | n/a | 1920x1080 | 10 | 3.53 ms | 1 | 587.22 | 35.31 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | threshold_color | luma-range color mask threshold | RGB3 | GREY | Native | n/a | 1920x1080 | 10 | 3.46 ms | 1 | 599.98 | 34.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | threshold_color | luma-range color mask threshold | BGR3 | R8 | Native | n/a | 1920x1080 | 10 | 3.50 ms | 1 | 593.04 | 34.97 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | threshold_color | luma-range color mask threshold | BGR3 | GREY | Native | n/a | 1920x1080 | 10 | 3.45 ms | 1 | 601.42 | 34.48 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | threshold_color | luma-range color mask threshold | BG24 | R8 | Native | n/a | 1920x1080 | 10 | 3.44 ms | 1 | 602.57 | 34.41 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | threshold_color | luma-range color mask threshold | BG24 | GREY | Native | n/a | 1920x1080 | 10 | 3.45 ms | 1 | 600.68 | 34.52 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | threshold_color | luma-range color mask threshold | RGBA | R8 | Native | n/a | 1920x1080 | 10 | 3.45 ms | 1 | 600.34 | 34.54 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | threshold_color | luma-range color mask threshold | RGBA | GREY | Native | n/a | 1920x1080 | 10 | 3.54 ms | 1 | 586.46 | 35.36 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | threshold_color | luma-range color mask threshold | BGRA | R8 | Native | n/a | 1920x1080 | 10 | 3.48 ms | 1 | 596.06 | 34.79 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | threshold_color | luma-range color mask threshold | BGRA | GREY | Native | n/a | 1920x1080 | 10 | 3.47 ms | 1 | 597.51 | 34.70 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | threshold_color | luma-range color mask threshold | NV12 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 80.75 us | 0 | 25678.30 | 807.53 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | threshold_color | luma-range color mask threshold | NV12 | GREY | DerivedLuma | n/a | 1920x1080 | 10 | 79.91 us | 0 | 25950.17 | 799.07 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | threshold_color | luma-range color mask threshold | YUYV | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 2.09 ms | 1 | 991.56 | 20.91 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | threshold_color | luma-range color mask threshold | YUYV | GREY | DerivedLuma | n/a | 1920x1080 | 10 | 2.08 ms | 1 | 996.57 | 20.81 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | adjust_color | per-channel brightness/contrast adjustment | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 2.49 ms | 1 | 833.53 | 24.88 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | adjust_color | per-channel brightness/contrast adjustment | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 2.36 ms | 1 | 877.94 | 23.62 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | adjust_color | per-channel brightness/contrast adjustment | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 2.50 ms | 1 | 830.89 | 24.96 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | adjust_color | per-channel brightness/contrast adjustment | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 2.42 ms | 1 | 857.26 | 24.19 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | adjust_color | per-channel brightness/contrast adjustment | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.44 ms | 1 | 850.11 | 24.39 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | adjust_color | per-channel brightness/contrast adjustment | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.47 ms | 1 | 838.78 | 24.72 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | in_place_channel_swap | in-place RGB/BGR channel-order swap | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 707.59 us | 0 | 2930.51 | 7.08 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | in_place_channel_swap | in-place RGB/BGR channel-order swap | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 742.90 us | 0 | 2791.23 | 7.43 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | in_place_channel_swap | in-place RGB/BGR channel-order swap | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 742.08 us | 0 | 2794.32 | 7.42 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | in_place_channel_swap | in-place RGB/BGR channel-order swap | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 711.69 us | 0 | 2913.61 | 7.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | in_place_channel_swap | in-place RGB/BGR channel-order swap | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 770.54 us | 0 | 2691.09 | 7.71 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | in_place_channel_swap | in-place RGB/BGR channel-order swap | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 723.59 us | 0 | 2865.71 | 7.24 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | histogram_color | streamed per-channel 8-bit color histogram | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 2.71 ms | 1 | 764.68 | 27.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | histogram_color | streamed per-channel 8-bit color histogram | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 2.63 ms | 1 | 788.07 | 26.31 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | histogram_color | streamed per-channel 8-bit color histogram | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 2.61 ms | 1 | 794.76 | 26.09 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | histogram_color | streamed per-channel 8-bit color histogram | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 2.60 ms | 1 | 796.96 | 26.02 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | histogram_color | streamed per-channel 8-bit color histogram | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 3.11 ms | 1 | 666.50 | 31.11 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | histogram_color | streamed per-channel 8-bit color histogram | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 3.10 ms | 1 | 669.28 | 30.98 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | joint_histogram | streamed 2D joint channel histogram | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.74 ms | 0 | 1192.21 | 17.39 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | joint_histogram | streamed 2D joint channel histogram | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.74 ms | 0 | 1191.10 | 17.41 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | joint_histogram | streamed 2D joint channel histogram | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.76 ms | 0 | 1178.52 | 17.59 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | joint_histogram | streamed 2D joint channel histogram | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.77 ms | 0 | 1170.90 | 17.71 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | joint_histogram | streamed 2D joint channel histogram | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 1.92 ms | 0 | 1080.14 | 19.20 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | joint_histogram | streamed 2D joint channel histogram | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.01 ms | 0 | 1034.21 | 20.05 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | measure_color_stats | streamed per-channel mean/stddev/min/max | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 5.23 ms | 2 | 396.27 | 52.33 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | measure_color_stats | streamed per-channel mean/stddev/min/max | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 5.26 ms | 2 | 394.38 | 52.58 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | measure_color_stats | streamed per-channel mean/stddev/min/max | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 5.30 ms | 2 | 391.42 | 52.98 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | measure_color_stats | streamed per-channel mean/stddev/min/max | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 5.28 ms | 2 | 393.04 | 52.76 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | measure_color_stats | streamed per-channel mean/stddev/min/max | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 7.25 ms | 3 | 286.17 | 72.46 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | measure_color_stats | streamed per-channel mean/stddev/min/max | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 7.28 ms | 3 | 284.84 | 72.80 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | measure_color_percentiles | streamed exact 8-bit histogram percentiles | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 2.76 ms | 1 | 750.23 | 27.64 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | measure_color_percentiles | streamed exact 8-bit histogram percentiles | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 2.74 ms | 1 | 756.33 | 27.42 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | measure_color_percentiles | streamed exact 8-bit histogram percentiles | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 2.71 ms | 1 | 764.75 | 27.11 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | measure_color_percentiles | streamed exact 8-bit histogram percentiles | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 2.77 ms | 1 | 749.75 | 27.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | measure_color_percentiles | streamed exact 8-bit histogram percentiles | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 3.27 ms | 1 | 634.93 | 32.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | measure_color_percentiles | streamed exact 8-bit histogram percentiles | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 3.20 ms | 1 | 648.58 | 31.97 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | apply_mask | mask-gated RGB zeroing | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 664.95 us | 0 | 3118.43 | 6.65 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | apply_mask | mask-gated RGB zeroing | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 666.39 us | 0 | 3111.68 | 6.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | apply_mask | mask-gated RGB zeroing | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 672.72 us | 0 | 3082.40 | 6.73 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | apply_mask | mask-gated RGB zeroing | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 687.83 us | 0 | 3014.70 | 6.88 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | apply_mask | mask-gated RGB zeroing | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 683.36 us | 0 | 3034.43 | 6.83 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | apply_mask | mask-gated RGB zeroing | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 665.60 us | 0 | 3115.39 | 6.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | channel_swap | out-of-place RGB/BGR channel-order swap | RG24 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.33 ms | 0 | 1554.49 | 13.34 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | channel_swap | out-of-place RGB/BGR channel-order swap | RGB3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.36 ms | 0 | 1522.80 | 13.62 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | channel_swap | out-of-place RGB/BGR channel-order swap | BGR3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.37 ms | 0 | 1514.85 | 13.69 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | channel_swap | out-of-place RGB/BGR channel-order swap | BG24 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.33 ms | 0 | 1557.41 | 13.31 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | channel_swap | out-of-place RGB/BGR channel-order swap | RGBA | BGRA | Native | n/a | 1920x1080 | 10 | 1.42 ms | 0 | 1460.29 | 14.20 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | channel_swap | out-of-place RGB/BGR channel-order swap | BGRA | RGBA | Native | n/a | 1920x1080 | 10 | 1.42 ms | 0 | 1464.39 | 14.16 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | alpha_premultiply | straight-alpha RGB premultiply | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.87 ms | 1 | 722.51 | 28.70 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | alpha_premultiply | straight-alpha RGB premultiply | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.95 ms | 1 | 703.67 | 29.47 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | alpha_unpremultiply | straight-alpha RGB unpremultiply | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.90 ms | 1 | 714.72 | 29.01 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | alpha_unpremultiply | straight-alpha RGB unpremultiply | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.90 ms | 1 | 714.36 | 29.03 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 6.19 ms | 2 | 335.22 | 61.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 6.19 ms | 2 | 334.99 | 61.90 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 6.49 ms | 3 | 319.63 | 64.88 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 6.48 ms | 3 | 320.16 | 64.77 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 6.23 ms | 3 | 332.94 | 62.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 6.34 ms | 3 | 327.01 | 63.41 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 6.61 ms | 3 | 313.69 | 66.10 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 6.16 ms | 2 | 336.73 | 61.58 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 6.70 ms | 3 | 309.62 | 66.97 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 6.51 ms | 3 | 318.71 | 65.06 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 3.82 ms | 1 | 543.21 | 38.17 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 3.86 ms | 1 | 537.84 | 38.55 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 4.00 ms | 1 | 518.96 | 39.96 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 3.96 ms | 1 | 523.82 | 39.59 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.07 ms | 1 | 510.06 | 40.65 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.12 ms | 1 | 502.80 | 41.24 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 4.09 ms | 1 | 506.59 | 40.93 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 3.78 ms | 1 | 548.55 | 37.80 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 4.09 ms | 1 | 507.46 | 40.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 3.72 ms | 1 | 557.96 | 37.16 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 5.71 ms | 2 | 363.33 | 57.07 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 5.77 ms | 2 | 359.51 | 57.68 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 2.57 ms | 1 | 807.99 | 25.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 2.49 ms | 1 | 831.55 | 24.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.96 ms | 2 | 418.10 | 49.60 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.85 ms | 2 | 427.48 | 48.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 5.72 ms | 2 | 362.43 | 57.21 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 2.15 ms | 1 | 963.05 | 21.53 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 4.88 ms | 2 | 424.96 | 48.79 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 2.52 ms | 1 | 822.42 | 25.21 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 4.25 ms | 2 | 487.64 | 42.52 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 4.28 ms | 2 | 484.88 | 42.77 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 4.30 ms | 2 | 481.69 | 43.05 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 4.34 ms | 2 | 478.27 | 43.36 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.35 ms | 2 | 476.87 | 43.48 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.49 ms | 2 | 462.23 | 44.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 4.46 ms | 2 | 464.74 | 44.62 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 4.44 ms | 2 | 467.01 | 44.40 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 4.55 ms | 2 | 456.13 | 45.46 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 4.49 ms | 2 | 461.83 | 44.90 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 6.83 ms | 3 | 303.79 | 68.26 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 6.70 ms | 3 | 309.35 | 67.03 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 6.75 ms | 3 | 307.10 | 67.52 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 6.84 ms | 3 | 303.14 | 68.40 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 6.99 ms | 3 | 296.67 | 69.89 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 6.59 ms | 3 | 314.45 | 65.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 7.66 ms | 3 | 270.55 | 76.64 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 7.79 ms | 3 | 266.05 | 77.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 7.81 ms | 3 | 265.43 | 78.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 7.65 ms | 3 | 271.14 | 76.48 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 4.73 ms | 2 | 438.31 | 47.31 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 4.69 ms | 2 | 442.37 | 46.88 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 4.71 ms | 2 | 440.26 | 47.10 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 4.62 ms | 2 | 448.56 | 46.23 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.63 ms | 2 | 448.01 | 46.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.69 ms | 2 | 442.36 | 46.88 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 5.11 ms | 2 | 405.52 | 51.13 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 5.34 ms | 2 | 388.06 | 53.43 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 5.11 ms | 2 | 405.73 | 51.11 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 5.33 ms | 2 | 388.84 | 53.33 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_to_luma | raw Bayer plane copy to luma | RGGB | R8 | Native | n/a | 1920x1080 | 10 | 51.04 us | 0 | 40624.57 | 510.44 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_to_luma | raw Bayer plane copy to luma | RGGB | GREY | Native | n/a | 1920x1080 | 10 | 61.37 us | 0 | 33786.29 | 613.75 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | RG24 | Native | n/a | 1920x1080 | 10 | 3.87 ms | 1 | 536.28 | 38.67 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | RG24 | Native | n/a | 1920x1080 | 10 | 3.51 ms | 1 | 590.16 | 35.14 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | RGB3 | Native | n/a | 1920x1080 | 10 | 3.87 ms | 1 | 535.81 | 38.70 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | RGB3 | Native | n/a | 1920x1080 | 10 | 3.53 ms | 1 | 587.19 | 35.31 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | BGR3 | Native | n/a | 1920x1080 | 10 | 3.89 ms | 1 | 532.62 | 38.93 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | BGR3 | Native | n/a | 1920x1080 | 10 | 3.51 ms | 1 | 591.21 | 35.07 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | BG24 | Native | n/a | 1920x1080 | 10 | 3.90 ms | 1 | 531.73 | 39.00 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | BG24 | Native | n/a | 1920x1080 | 10 | 3.61 ms | 1 | 574.39 | 36.10 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | RGBA | Native | n/a | 1920x1080 | 10 | 4.08 ms | 1 | 508.25 | 40.80 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | RGBA | Native | n/a | 1920x1080 | 10 | 3.89 ms | 1 | 532.40 | 38.95 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | BGRA | Native | n/a | 1920x1080 | 10 | 4.23 ms | 2 | 490.78 | 42.25 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | BGRA | Native | n/a | 1920x1080 | 10 | 3.86 ms | 1 | 536.87 | 38.62 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_to_luma | raw Bayer plane copy to luma | BGGR | R8 | Native | n/a | 1920x1080 | 10 | 59.18 us | 0 | 35040.64 | 591.78 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_to_luma | raw Bayer plane copy to luma | BGGR | GREY | Native | n/a | 1920x1080 | 10 | 55.39 us | 0 | 37434.33 | 553.94 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | RG24 | Native | n/a | 1920x1080 | 10 | 3.88 ms | 1 | 534.09 | 38.83 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | RG24 | Native | n/a | 1920x1080 | 10 | 3.51 ms | 1 | 590.46 | 35.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | RGB3 | Native | n/a | 1920x1080 | 10 | 4.01 ms | 1 | 516.51 | 40.15 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | RGB3 | Native | n/a | 1920x1080 | 10 | 3.56 ms | 1 | 582.57 | 35.59 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | BGR3 | Native | n/a | 1920x1080 | 10 | 3.96 ms | 1 | 523.63 | 39.60 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | BGR3 | Native | n/a | 1920x1080 | 10 | 3.60 ms | 1 | 575.67 | 36.02 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | BG24 | Native | n/a | 1920x1080 | 10 | 3.92 ms | 1 | 529.33 | 39.17 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | BG24 | Native | n/a | 1920x1080 | 10 | 3.61 ms | 1 | 575.14 | 36.05 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | RGBA | Native | n/a | 1920x1080 | 10 | 4.18 ms | 2 | 495.98 | 41.81 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | RGBA | Native | n/a | 1920x1080 | 10 | 3.83 ms | 1 | 541.58 | 38.29 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | BGRA | Native | n/a | 1920x1080 | 10 | 4.07 ms | 1 | 509.24 | 40.72 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | BGRA | Native | n/a | 1920x1080 | 10 | 4.22 ms | 2 | 491.48 | 42.19 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_to_luma | raw Bayer plane copy to luma | GBRG | R8 | Native | n/a | 1920x1080 | 10 | 105.45 us | 0 | 19663.92 | 1.05 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_to_luma | raw Bayer plane copy to luma | GBRG | GREY | Native | n/a | 1920x1080 | 10 | 57.99 us | 0 | 35756.04 | 579.94 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | RG24 | Native | n/a | 1920x1080 | 10 | 6.32 ms | 3 | 328.16 | 63.19 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | RG24 | Native | n/a | 1920x1080 | 10 | 4.98 ms | 2 | 416.31 | 49.81 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | RGB3 | Native | n/a | 1920x1080 | 10 | 6.05 ms | 2 | 342.95 | 60.46 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | RGB3 | Native | n/a | 1920x1080 | 10 | 4.95 ms | 2 | 418.93 | 49.50 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | BGR3 | Native | n/a | 1920x1080 | 10 | 6.27 ms | 3 | 330.93 | 62.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | BGR3 | Native | n/a | 1920x1080 | 10 | 5.05 ms | 2 | 410.35 | 50.53 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | BG24 | Native | n/a | 1920x1080 | 10 | 6.17 ms | 2 | 335.98 | 61.72 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | BG24 | Native | n/a | 1920x1080 | 10 | 5.01 ms | 2 | 414.13 | 50.07 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | RGBA | Native | n/a | 1920x1080 | 10 | 6.08 ms | 2 | 341.26 | 60.76 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | RGBA | Native | n/a | 1920x1080 | 10 | 5.06 ms | 2 | 409.45 | 50.64 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | BGRA | Native | n/a | 1920x1080 | 10 | 6.02 ms | 2 | 344.31 | 60.22 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | BGRA | Native | n/a | 1920x1080 | 10 | 5.11 ms | 2 | 405.90 | 51.09 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_to_luma | raw Bayer plane copy to luma | GRBG | R8 | Native | n/a | 1920x1080 | 10 | 66.15 us | 0 | 31348.83 | 661.47 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_to_luma | raw Bayer plane copy to luma | GRBG | GREY | Native | n/a | 1920x1080 | 10 | 51.95 us | 0 | 39919.15 | 519.46 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | RG24 | Native | n/a | 1920x1080 | 10 | 5.68 ms | 2 | 365.29 | 56.77 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | RG24 | Native | n/a | 1920x1080 | 10 | 4.94 ms | 2 | 419.71 | 49.41 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | RGB3 | Native | n/a | 1920x1080 | 10 | 5.76 ms | 2 | 359.69 | 57.65 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | RGB3 | Native | n/a | 1920x1080 | 10 | 5.00 ms | 2 | 414.56 | 50.02 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | BGR3 | Native | n/a | 1920x1080 | 10 | 5.59 ms | 2 | 370.99 | 55.89 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | BGR3 | Native | n/a | 1920x1080 | 10 | 4.98 ms | 2 | 416.26 | 49.82 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | BG24 | Native | n/a | 1920x1080 | 10 | 5.59 ms | 2 | 371.04 | 55.89 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | BG24 | Native | n/a | 1920x1080 | 10 | 5.00 ms | 2 | 414.50 | 50.03 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | RGBA | Native | n/a | 1920x1080 | 10 | 5.51 ms | 2 | 376.20 | 55.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | RGBA | Native | n/a | 1920x1080 | 10 | 5.05 ms | 2 | 410.97 | 50.46 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | BGRA | Native | n/a | 1920x1080 | 10 | 5.74 ms | 2 | 361.12 | 57.42 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | BGRA | Native | n/a | 1920x1080 | 10 | 5.03 ms | 2 | 412.30 | 50.29 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | merge_masks | row-wise OR merge of masks | R8 | R8 | Native | n/a | 1920x1080 | 10 | 4.83 ms | 2 | 429.12 | 48.32 ms | 16 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | merge_masks | row-wise OR merge of masks | GREY | GREY | Native | n/a | 1920x1080 | 10 | 4.86 ms | 2 | 426.37 | 48.63 ms | 16 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | convert_to_luma | BT.601 integer weighted luma conversion | RG24 | R8 | Converted | Converted | 1920x1080 | 10 | 894.40 us | 0 | 2318.43 | 8.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| equal_rows | convert_to_luma | BT.601 integer weighted luma conversion | RG24 | GREY | Converted | Converted | 1920x1080 | 10 | 890.42 us | 0 | 2328.78 | 8.90 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| equal_rows | convert_to_luma | BT.601 integer weighted luma conversion | RGB3 | R8 | Converted | Converted | 1920x1080 | 10 | 885.18 us | 0 | 2342.58 | 8.85 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| equal_rows | convert_to_luma | BT.601 integer weighted luma conversion | RGB3 | GREY | Converted | Converted | 1920x1080 | 10 | 889.25 us | 0 | 2331.84 | 8.89 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| equal_rows | convert_to_luma | BT.601 integer weighted luma conversion | BGR3 | R8 | Converted | Converted | 1920x1080 | 10 | 800.30 us | 0 | 2591.04 | 8.00 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| equal_rows | convert_to_luma | BT.601 integer weighted luma conversion | BGR3 | GREY | Converted | Converted | 1920x1080 | 10 | 823.17 us | 0 | 2519.04 | 8.23 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| equal_rows | convert_to_luma | BT.601 integer weighted luma conversion | BG24 | R8 | Converted | Converted | 1920x1080 | 10 | 796.04 us | 0 | 2604.88 | 7.96 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| equal_rows | convert_to_luma | BT.601 integer weighted luma conversion | BG24 | GREY | Converted | Converted | 1920x1080 | 10 | 795.62 us | 0 | 2606.25 | 7.96 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| equal_rows | convert_to_luma | BT.601 integer weighted luma conversion | RGBA | R8 | Converted | Converted | 1920x1080 | 10 | 873.91 us | 0 | 2372.78 | 8.74 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| equal_rows | convert_to_luma | BT.601 integer weighted luma conversion | RGBA | GREY | Converted | Converted | 1920x1080 | 10 | 881.20 us | 0 | 2353.14 | 8.81 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| equal_rows | convert_to_luma | BT.601 integer weighted luma conversion | BGRA | R8 | Converted | Converted | 1920x1080 | 10 | 826.14 us | 0 | 2509.99 | 8.26 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| equal_rows | convert_to_luma | BT.601 integer weighted luma conversion | BGRA | GREY | Converted | Converted | 1920x1080 | 10 | 833.45 us | 0 | 2487.97 | 8.33 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| equal_rows | threshold_color | luma-range color mask threshold | RG24 | R8 | Native | n/a | 1920x1080 | 10 | 3.45 ms | 1 | 600.66 | 34.52 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | threshold_color | luma-range color mask threshold | RG24 | GREY | Native | n/a | 1920x1080 | 10 | 3.55 ms | 1 | 583.81 | 35.52 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | threshold_color | luma-range color mask threshold | RGB3 | R8 | Native | n/a | 1920x1080 | 10 | 3.58 ms | 1 | 578.85 | 35.82 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | threshold_color | luma-range color mask threshold | RGB3 | GREY | Native | n/a | 1920x1080 | 10 | 3.44 ms | 1 | 602.64 | 34.41 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | threshold_color | luma-range color mask threshold | BGR3 | R8 | Native | n/a | 1920x1080 | 10 | 3.46 ms | 1 | 599.62 | 34.58 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | threshold_color | luma-range color mask threshold | BGR3 | GREY | Native | n/a | 1920x1080 | 10 | 3.47 ms | 1 | 598.43 | 34.65 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | threshold_color | luma-range color mask threshold | BG24 | R8 | Native | n/a | 1920x1080 | 10 | 3.50 ms | 1 | 592.18 | 35.02 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | threshold_color | luma-range color mask threshold | BG24 | GREY | Native | n/a | 1920x1080 | 10 | 3.45 ms | 1 | 600.87 | 34.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | threshold_color | luma-range color mask threshold | RGBA | R8 | Native | n/a | 1920x1080 | 10 | 3.46 ms | 1 | 599.76 | 34.57 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | threshold_color | luma-range color mask threshold | RGBA | GREY | Native | n/a | 1920x1080 | 10 | 3.51 ms | 1 | 590.50 | 35.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | threshold_color | luma-range color mask threshold | BGRA | R8 | Native | n/a | 1920x1080 | 10 | 3.59 ms | 1 | 578.36 | 35.85 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | threshold_color | luma-range color mask threshold | BGRA | GREY | Native | n/a | 1920x1080 | 10 | 3.56 ms | 1 | 583.01 | 35.57 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | threshold_color | luma-range color mask threshold | NV12 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 79.99 us | 0 | 25923.56 | 799.89 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | threshold_color | luma-range color mask threshold | NV12 | GREY | DerivedLuma | n/a | 1920x1080 | 10 | 74.44 us | 0 | 27857.11 | 744.37 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | threshold_color | luma-range color mask threshold | YUYV | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 2.09 ms | 1 | 991.09 | 20.92 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | threshold_color | luma-range color mask threshold | YUYV | GREY | DerivedLuma | n/a | 1920x1080 | 10 | 2.05 ms | 0 | 1009.34 | 20.54 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | adjust_color | per-channel brightness/contrast adjustment | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 2.45 ms | 1 | 846.65 | 24.49 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | adjust_color | per-channel brightness/contrast adjustment | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 2.39 ms | 1 | 868.42 | 23.88 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | adjust_color | per-channel brightness/contrast adjustment | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 2.43 ms | 1 | 854.96 | 24.25 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | adjust_color | per-channel brightness/contrast adjustment | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 2.48 ms | 1 | 834.97 | 24.83 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | adjust_color | per-channel brightness/contrast adjustment | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.58 ms | 1 | 804.47 | 25.78 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | adjust_color | per-channel brightness/contrast adjustment | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.46 ms | 1 | 842.20 | 24.62 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | in_place_channel_swap | in-place RGB/BGR channel-order swap | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 713.07 us | 0 | 2907.99 | 7.13 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | in_place_channel_swap | in-place RGB/BGR channel-order swap | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 712.38 us | 0 | 2910.79 | 7.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | in_place_channel_swap | in-place RGB/BGR channel-order swap | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 709.63 us | 0 | 2922.10 | 7.10 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | in_place_channel_swap | in-place RGB/BGR channel-order swap | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 716.93 us | 0 | 2892.33 | 7.17 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | in_place_channel_swap | in-place RGB/BGR channel-order swap | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 722.66 us | 0 | 2869.41 | 7.23 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | in_place_channel_swap | in-place RGB/BGR channel-order swap | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 728.26 us | 0 | 2847.35 | 7.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | histogram_color | streamed per-channel 8-bit color histogram | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.79 ms | 0 | 1156.17 | 17.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | histogram_color | streamed per-channel 8-bit color histogram | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.80 ms | 0 | 1155.09 | 17.95 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | histogram_color | streamed per-channel 8-bit color histogram | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.80 ms | 0 | 1152.28 | 18.00 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | histogram_color | streamed per-channel 8-bit color histogram | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.80 ms | 0 | 1150.92 | 18.02 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | histogram_color | streamed per-channel 8-bit color histogram | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.37 ms | 1 | 873.65 | 23.73 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | histogram_color | streamed per-channel 8-bit color histogram | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.38 ms | 1 | 871.85 | 23.78 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | joint_histogram | streamed 2D joint channel histogram | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.16 ms | 0 | 1791.83 | 11.57 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | joint_histogram | streamed 2D joint channel histogram | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.13 ms | 0 | 1835.71 | 11.30 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | joint_histogram | streamed 2D joint channel histogram | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.17 ms | 0 | 1769.56 | 11.72 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | joint_histogram | streamed 2D joint channel histogram | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.15 ms | 0 | 1806.04 | 11.48 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | joint_histogram | streamed 2D joint channel histogram | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 1.15 ms | 0 | 1797.78 | 11.53 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | joint_histogram | streamed 2D joint channel histogram | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 1.16 ms | 0 | 1787.01 | 11.60 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | measure_color_stats | streamed per-channel mean/stddev/min/max | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 5.19 ms | 2 | 399.44 | 51.91 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | measure_color_stats | streamed per-channel mean/stddev/min/max | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 5.22 ms | 2 | 397.21 | 52.20 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | measure_color_stats | streamed per-channel mean/stddev/min/max | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 5.20 ms | 2 | 398.64 | 52.02 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | measure_color_stats | streamed per-channel mean/stddev/min/max | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 5.21 ms | 2 | 398.13 | 52.08 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | measure_color_stats | streamed per-channel mean/stddev/min/max | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 7.31 ms | 3 | 283.81 | 73.06 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | measure_color_stats | streamed per-channel mean/stddev/min/max | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 7.32 ms | 3 | 283.37 | 73.18 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | measure_color_percentiles | streamed exact 8-bit histogram percentiles | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 2.28 ms | 1 | 907.98 | 22.84 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | measure_color_percentiles | streamed exact 8-bit histogram percentiles | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 2.23 ms | 1 | 930.79 | 22.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | measure_color_percentiles | streamed exact 8-bit histogram percentiles | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 2.24 ms | 1 | 925.85 | 22.40 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | measure_color_percentiles | streamed exact 8-bit histogram percentiles | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 2.23 ms | 1 | 928.73 | 22.33 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | measure_color_percentiles | streamed exact 8-bit histogram percentiles | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.68 ms | 1 | 772.56 | 26.84 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | measure_color_percentiles | streamed exact 8-bit histogram percentiles | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.71 ms | 1 | 765.62 | 27.08 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | apply_mask | mask-gated RGB zeroing | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 691.31 us | 0 | 2999.54 | 6.91 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | apply_mask | mask-gated RGB zeroing | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 688.75 us | 0 | 3010.68 | 6.89 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | apply_mask | mask-gated RGB zeroing | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 677.05 us | 0 | 3062.69 | 6.77 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | apply_mask | mask-gated RGB zeroing | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 674.09 us | 0 | 3076.14 | 6.74 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | apply_mask | mask-gated RGB zeroing | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 701.94 us | 0 | 2954.09 | 7.02 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | apply_mask | mask-gated RGB zeroing | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 681.01 us | 0 | 3044.88 | 6.81 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | channel_swap | out-of-place RGB/BGR channel-order swap | RG24 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.35 ms | 0 | 1539.05 | 13.47 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | channel_swap | out-of-place RGB/BGR channel-order swap | RGB3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.34 ms | 0 | 1549.03 | 13.39 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | channel_swap | out-of-place RGB/BGR channel-order swap | BGR3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.37 ms | 0 | 1509.07 | 13.74 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | channel_swap | out-of-place RGB/BGR channel-order swap | BG24 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.35 ms | 0 | 1539.06 | 13.47 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | channel_swap | out-of-place RGB/BGR channel-order swap | RGBA | BGRA | Native | n/a | 1920x1080 | 10 | 1.47 ms | 0 | 1413.79 | 14.67 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | channel_swap | out-of-place RGB/BGR channel-order swap | BGRA | RGBA | Native | n/a | 1920x1080 | 10 | 1.47 ms | 0 | 1410.99 | 14.70 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | alpha_premultiply | straight-alpha RGB premultiply | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.96 ms | 1 | 699.65 | 29.64 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | alpha_premultiply | straight-alpha RGB premultiply | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.91 ms | 1 | 711.42 | 29.15 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | alpha_unpremultiply | straight-alpha RGB unpremultiply | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.92 ms | 1 | 710.69 | 29.18 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | alpha_unpremultiply | straight-alpha RGB unpremultiply | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.89 ms | 1 | 717.52 | 28.90 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 5.86 ms | 2 | 353.75 | 58.62 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 5.99 ms | 2 | 346.42 | 59.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 6.30 ms | 3 | 329.04 | 63.02 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 6.24 ms | 3 | 332.48 | 62.37 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 6.43 ms | 3 | 322.27 | 64.34 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 6.49 ms | 3 | 319.30 | 64.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 6.47 ms | 3 | 320.51 | 64.70 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 6.18 ms | 2 | 335.71 | 61.77 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 6.59 ms | 3 | 314.50 | 65.93 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 6.53 ms | 3 | 317.68 | 65.27 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 4.31 ms | 2 | 480.61 | 43.15 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 4.26 ms | 2 | 487.00 | 42.58 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 4.33 ms | 2 | 478.68 | 43.32 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 4.27 ms | 2 | 485.25 | 42.73 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.35 ms | 2 | 476.73 | 43.50 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.32 ms | 2 | 479.72 | 43.23 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 4.31 ms | 2 | 481.58 | 43.06 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 4.30 ms | 2 | 482.10 | 43.01 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 4.41 ms | 2 | 469.92 | 44.13 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 4.39 ms | 2 | 472.70 | 43.87 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 5.63 ms | 2 | 368.42 | 56.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 5.66 ms | 2 | 366.21 | 56.62 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 2.53 ms | 1 | 819.13 | 25.31 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 2.50 ms | 1 | 830.72 | 24.96 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.84 ms | 2 | 428.21 | 48.42 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 5.03 ms | 2 | 412.62 | 50.25 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 5.72 ms | 2 | 362.82 | 57.15 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 2.13 ms | 1 | 973.47 | 21.30 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 4.83 ms | 2 | 429.60 | 48.27 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 2.50 ms | 1 | 829.89 | 24.99 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 4.16 ms | 2 | 498.66 | 41.58 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 4.16 ms | 2 | 498.11 | 41.63 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 4.16 ms | 2 | 497.97 | 41.64 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 4.15 ms | 2 | 499.41 | 41.52 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.33 ms | 2 | 478.60 | 43.33 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.44 ms | 2 | 467.20 | 44.38 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 4.47 ms | 2 | 464.33 | 44.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 4.46 ms | 2 | 464.45 | 44.65 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 4.49 ms | 2 | 461.92 | 44.89 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 4.41 ms | 2 | 470.20 | 44.10 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 6.71 ms | 3 | 309.19 | 67.07 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 6.73 ms | 3 | 308.14 | 67.29 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 6.81 ms | 3 | 304.47 | 68.10 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 6.73 ms | 3 | 308.26 | 67.27 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 6.98 ms | 3 | 297.20 | 69.77 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 6.54 ms | 3 | 316.84 | 65.45 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 7.54 ms | 3 | 275.07 | 75.38 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 7.75 ms | 3 | 267.54 | 77.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 7.77 ms | 3 | 266.75 | 77.74 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 7.79 ms | 3 | 266.29 | 77.87 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 4.89 ms | 2 | 423.95 | 48.91 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 4.80 ms | 2 | 431.72 | 48.03 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 4.80 ms | 2 | 431.77 | 48.03 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 4.89 ms | 2 | 424.22 | 48.88 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.76 ms | 2 | 435.67 | 47.60 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.86 ms | 2 | 426.31 | 48.64 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 5.36 ms | 2 | 387.02 | 53.58 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 5.35 ms | 2 | 387.27 | 53.54 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 5.22 ms | 2 | 396.87 | 52.25 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 5.41 ms | 2 | 383.22 | 54.11 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_to_luma | raw Bayer plane copy to luma | RGGB | R8 | Native | n/a | 1920x1080 | 10 | 56.62 us | 0 | 36621.81 | 566.23 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_to_luma | raw Bayer plane copy to luma | RGGB | GREY | Native | n/a | 1920x1080 | 10 | 59.92 us | 0 | 34603.25 | 599.26 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | RG24 | Native | n/a | 1920x1080 | 10 | 4.00 ms | 1 | 518.11 | 40.02 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | RG24 | Native | n/a | 1920x1080 | 10 | 3.51 ms | 1 | 590.77 | 35.10 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | RGB3 | Native | n/a | 1920x1080 | 10 | 3.88 ms | 1 | 533.79 | 38.85 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | RGB3 | Native | n/a | 1920x1080 | 10 | 3.58 ms | 1 | 578.88 | 35.82 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | BGR3 | Native | n/a | 1920x1080 | 10 | 3.88 ms | 1 | 535.01 | 38.76 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | BGR3 | Native | n/a | 1920x1080 | 10 | 3.59 ms | 1 | 576.89 | 35.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | BG24 | Native | n/a | 1920x1080 | 10 | 3.97 ms | 1 | 522.53 | 39.68 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | BG24 | Native | n/a | 1920x1080 | 10 | 3.50 ms | 1 | 591.76 | 35.04 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | RGBA | Native | n/a | 1920x1080 | 10 | 4.09 ms | 1 | 506.40 | 40.95 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | RGBA | Native | n/a | 1920x1080 | 10 | 3.84 ms | 1 | 539.44 | 38.44 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | BGRA | Native | n/a | 1920x1080 | 10 | 4.18 ms | 2 | 495.98 | 41.81 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | BGRA | Native | n/a | 1920x1080 | 10 | 3.86 ms | 1 | 537.42 | 38.58 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_to_luma | raw Bayer plane copy to luma | BGGR | R8 | Native | n/a | 1920x1080 | 10 | 52.93 us | 0 | 39177.75 | 529.29 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_to_luma | raw Bayer plane copy to luma | BGGR | GREY | Native | n/a | 1920x1080 | 10 | 56.28 us | 0 | 36843.04 | 562.83 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | RG24 | Native | n/a | 1920x1080 | 10 | 3.93 ms | 1 | 527.76 | 39.29 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | RG24 | Native | n/a | 1920x1080 | 10 | 3.62 ms | 1 | 572.82 | 36.20 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | RGB3 | Native | n/a | 1920x1080 | 10 | 3.89 ms | 1 | 533.00 | 38.90 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | RGB3 | Native | n/a | 1920x1080 | 10 | 3.56 ms | 1 | 581.87 | 35.64 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | BGR3 | Native | n/a | 1920x1080 | 10 | 3.90 ms | 1 | 531.17 | 39.04 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | BGR3 | Native | n/a | 1920x1080 | 10 | 3.52 ms | 1 | 588.96 | 35.21 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | BG24 | Native | n/a | 1920x1080 | 10 | 3.96 ms | 1 | 524.07 | 39.57 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | BG24 | Native | n/a | 1920x1080 | 10 | 3.61 ms | 1 | 575.12 | 36.05 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | RGBA | Native | n/a | 1920x1080 | 10 | 4.29 ms | 2 | 483.68 | 42.87 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | RGBA | Native | n/a | 1920x1080 | 10 | 3.83 ms | 1 | 541.76 | 38.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | BGRA | Native | n/a | 1920x1080 | 10 | 4.14 ms | 1 | 501.23 | 41.37 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | BGRA | Native | n/a | 1920x1080 | 10 | 3.83 ms | 1 | 540.75 | 38.35 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_to_luma | raw Bayer plane copy to luma | GBRG | R8 | Native | n/a | 1920x1080 | 10 | 56.15 us | 0 | 36929.65 | 561.51 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_to_luma | raw Bayer plane copy to luma | GBRG | GREY | Native | n/a | 1920x1080 | 10 | 54.11 us | 0 | 38322.65 | 541.10 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | RG24 | Native | n/a | 1920x1080 | 10 | 6.18 ms | 2 | 335.44 | 61.82 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | RG24 | Native | n/a | 1920x1080 | 10 | 5.11 ms | 2 | 405.63 | 51.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | RGB3 | Native | n/a | 1920x1080 | 10 | 6.09 ms | 2 | 340.64 | 60.87 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | RGB3 | Native | n/a | 1920x1080 | 10 | 4.95 ms | 2 | 419.14 | 49.47 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | BGR3 | Native | n/a | 1920x1080 | 10 | 6.25 ms | 3 | 331.83 | 62.49 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | BGR3 | Native | n/a | 1920x1080 | 10 | 4.99 ms | 2 | 415.84 | 49.87 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | BG24 | Native | n/a | 1920x1080 | 10 | 6.20 ms | 2 | 334.68 | 61.96 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | BG24 | Native | n/a | 1920x1080 | 10 | 4.97 ms | 2 | 417.14 | 49.71 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | RGBA | Native | n/a | 1920x1080 | 10 | 6.01 ms | 2 | 345.01 | 60.10 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | RGBA | Native | n/a | 1920x1080 | 10 | 5.06 ms | 2 | 410.18 | 50.55 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | BGRA | Native | n/a | 1920x1080 | 10 | 5.92 ms | 2 | 350.12 | 59.22 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | BGRA | Native | n/a | 1920x1080 | 10 | 5.07 ms | 2 | 408.73 | 50.73 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_to_luma | raw Bayer plane copy to luma | GRBG | R8 | Native | n/a | 1920x1080 | 10 | 54.50 us | 0 | 38049.80 | 544.98 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_to_luma | raw Bayer plane copy to luma | GRBG | GREY | Native | n/a | 1920x1080 | 10 | 51.76 us | 0 | 40065.69 | 517.56 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | RG24 | Native | n/a | 1920x1080 | 10 | 5.77 ms | 2 | 359.23 | 57.72 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | RG24 | Native | n/a | 1920x1080 | 10 | 4.93 ms | 2 | 420.46 | 49.32 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | RGB3 | Native | n/a | 1920x1080 | 10 | 5.63 ms | 2 | 368.14 | 56.33 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | RGB3 | Native | n/a | 1920x1080 | 10 | 4.96 ms | 2 | 417.91 | 49.62 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | BGR3 | Native | n/a | 1920x1080 | 10 | 5.65 ms | 2 | 366.77 | 56.54 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | BGR3 | Native | n/a | 1920x1080 | 10 | 5.03 ms | 2 | 412.25 | 50.30 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | BG24 | Native | n/a | 1920x1080 | 10 | 5.58 ms | 2 | 371.29 | 55.85 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | BG24 | Native | n/a | 1920x1080 | 10 | 4.94 ms | 2 | 419.66 | 49.41 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | RGBA | Native | n/a | 1920x1080 | 10 | 5.54 ms | 2 | 374.48 | 55.37 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | RGBA | Native | n/a | 1920x1080 | 10 | 5.08 ms | 2 | 408.55 | 50.76 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | BGRA | Native | n/a | 1920x1080 | 10 | 5.66 ms | 2 | 366.48 | 56.58 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | BGRA | Native | n/a | 1920x1080 | 10 | 5.10 ms | 2 | 406.92 | 50.96 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | merge_masks | row-wise OR merge of masks | R8 | R8 | Native | n/a | 1920x1080 | 10 | 4.94 ms | 2 | 419.97 | 49.37 ms | 16 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | merge_masks | row-wise OR merge of masks | GREY | GREY | Native | n/a | 1920x1080 | 10 | 5.03 ms | 2 | 412.51 | 50.27 ms | 16 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | convert_to_luma | BT.601 integer weighted luma conversion | RG24 | R8 | Converted | Converted | 1920x1080 | 10 | 908.88 us | 0 | 2281.48 | 9.09 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| flat | convert_to_luma | BT.601 integer weighted luma conversion | RG24 | GREY | Converted | Converted | 1920x1080 | 10 | 889.71 us | 0 | 2330.66 | 8.90 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| flat | convert_to_luma | BT.601 integer weighted luma conversion | RGB3 | R8 | Converted | Converted | 1920x1080 | 10 | 903.72 us | 0 | 2294.53 | 9.04 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| flat | convert_to_luma | BT.601 integer weighted luma conversion | RGB3 | GREY | Converted | Converted | 1920x1080 | 10 | 903.86 us | 0 | 2294.17 | 9.04 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| flat | convert_to_luma | BT.601 integer weighted luma conversion | BGR3 | R8 | Converted | Converted | 1920x1080 | 10 | 798.97 us | 0 | 2595.35 | 7.99 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| flat | convert_to_luma | BT.601 integer weighted luma conversion | BGR3 | GREY | Converted | Converted | 1920x1080 | 10 | 794.10 us | 0 | 2611.27 | 7.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| flat | convert_to_luma | BT.601 integer weighted luma conversion | BG24 | R8 | Converted | Converted | 1920x1080 | 10 | 797.35 us | 0 | 2600.61 | 7.97 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| flat | convert_to_luma | BT.601 integer weighted luma conversion | BG24 | GREY | Converted | Converted | 1920x1080 | 10 | 807.38 us | 0 | 2568.30 | 8.07 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| flat | convert_to_luma | BT.601 integer weighted luma conversion | RGBA | R8 | Converted | Converted | 1920x1080 | 10 | 899.34 us | 0 | 2305.69 | 8.99 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| flat | convert_to_luma | BT.601 integer weighted luma conversion | RGBA | GREY | Converted | Converted | 1920x1080 | 10 | 861.97 us | 0 | 2405.64 | 8.62 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| flat | convert_to_luma | BT.601 integer weighted luma conversion | BGRA | R8 | Converted | Converted | 1920x1080 | 10 | 825.09 us | 0 | 2513.17 | 8.25 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| flat | convert_to_luma | BT.601 integer weighted luma conversion | BGRA | GREY | Converted | Converted | 1920x1080 | 10 | 848.96 us | 0 | 2442.51 | 8.49 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| flat | threshold_color | luma-range color mask threshold | RG24 | R8 | Native | n/a | 1920x1080 | 10 | 3.48 ms | 1 | 596.50 | 34.76 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | threshold_color | luma-range color mask threshold | RG24 | GREY | Native | n/a | 1920x1080 | 10 | 3.47 ms | 1 | 597.54 | 34.70 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | threshold_color | luma-range color mask threshold | RGB3 | R8 | Native | n/a | 1920x1080 | 10 | 3.52 ms | 1 | 589.57 | 35.17 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | threshold_color | luma-range color mask threshold | RGB3 | GREY | Native | n/a | 1920x1080 | 10 | 3.53 ms | 1 | 586.74 | 35.34 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | threshold_color | luma-range color mask threshold | BGR3 | R8 | Native | n/a | 1920x1080 | 10 | 3.46 ms | 1 | 599.74 | 34.57 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | threshold_color | luma-range color mask threshold | BGR3 | GREY | Native | n/a | 1920x1080 | 10 | 3.53 ms | 1 | 588.03 | 35.26 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | threshold_color | luma-range color mask threshold | BG24 | R8 | Native | n/a | 1920x1080 | 10 | 3.52 ms | 1 | 589.10 | 35.20 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | threshold_color | luma-range color mask threshold | BG24 | GREY | Native | n/a | 1920x1080 | 10 | 3.50 ms | 1 | 593.11 | 34.96 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | threshold_color | luma-range color mask threshold | RGBA | R8 | Native | n/a | 1920x1080 | 10 | 3.58 ms | 1 | 579.07 | 35.81 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | threshold_color | luma-range color mask threshold | RGBA | GREY | Native | n/a | 1920x1080 | 10 | 3.50 ms | 1 | 591.69 | 35.05 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | threshold_color | luma-range color mask threshold | BGRA | R8 | Native | n/a | 1920x1080 | 10 | 3.50 ms | 1 | 592.42 | 35.00 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | threshold_color | luma-range color mask threshold | BGRA | GREY | Native | n/a | 1920x1080 | 10 | 3.48 ms | 1 | 596.63 | 34.75 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | threshold_color | luma-range color mask threshold | NV12 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 87.34 us | 0 | 23740.61 | 873.44 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | threshold_color | luma-range color mask threshold | NV12 | GREY | DerivedLuma | n/a | 1920x1080 | 10 | 99.24 us | 0 | 20894.38 | 992.42 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | threshold_color | luma-range color mask threshold | YUYV | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 2.05 ms | 0 | 1010.14 | 20.53 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | threshold_color | luma-range color mask threshold | YUYV | GREY | DerivedLuma | n/a | 1920x1080 | 10 | 2.11 ms | 1 | 984.47 | 21.06 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | adjust_color | per-channel brightness/contrast adjustment | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 2.37 ms | 1 | 876.62 | 23.65 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | adjust_color | per-channel brightness/contrast adjustment | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 2.37 ms | 1 | 873.31 | 23.74 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | adjust_color | per-channel brightness/contrast adjustment | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 2.47 ms | 1 | 838.26 | 24.74 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | adjust_color | per-channel brightness/contrast adjustment | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 2.43 ms | 1 | 853.17 | 24.30 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | adjust_color | per-channel brightness/contrast adjustment | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.43 ms | 1 | 852.48 | 24.32 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | adjust_color | per-channel brightness/contrast adjustment | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.39 ms | 1 | 867.87 | 23.89 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | in_place_channel_swap | in-place RGB/BGR channel-order swap | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 708.31 us | 0 | 2927.55 | 7.08 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | in_place_channel_swap | in-place RGB/BGR channel-order swap | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 719.68 us | 0 | 2881.26 | 7.20 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | in_place_channel_swap | in-place RGB/BGR channel-order swap | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 713.79 us | 0 | 2905.06 | 7.14 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | in_place_channel_swap | in-place RGB/BGR channel-order swap | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 722.04 us | 0 | 2871.86 | 7.22 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | in_place_channel_swap | in-place RGB/BGR channel-order swap | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 727.07 us | 0 | 2851.98 | 7.27 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | in_place_channel_swap | in-place RGB/BGR channel-order swap | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 734.91 us | 0 | 2821.57 | 7.35 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | histogram_color | streamed per-channel 8-bit color histogram | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.80 ms | 0 | 1152.94 | 17.99 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | histogram_color | streamed per-channel 8-bit color histogram | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.79 ms | 0 | 1156.12 | 17.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | histogram_color | streamed per-channel 8-bit color histogram | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.80 ms | 0 | 1148.97 | 18.05 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | histogram_color | streamed per-channel 8-bit color histogram | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.84 ms | 0 | 1126.68 | 18.40 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | histogram_color | streamed per-channel 8-bit color histogram | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.40 ms | 1 | 864.46 | 23.99 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | histogram_color | streamed per-channel 8-bit color histogram | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.39 ms | 1 | 866.31 | 23.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | joint_histogram | streamed 2D joint channel histogram | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.17 ms | 0 | 1773.95 | 11.69 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | joint_histogram | streamed 2D joint channel histogram | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.13 ms | 0 | 1832.99 | 11.31 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | joint_histogram | streamed 2D joint channel histogram | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.16 ms | 0 | 1781.91 | 11.64 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | joint_histogram | streamed 2D joint channel histogram | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.15 ms | 0 | 1801.03 | 11.51 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | joint_histogram | streamed 2D joint channel histogram | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 1.13 ms | 0 | 1836.93 | 11.29 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | joint_histogram | streamed 2D joint channel histogram | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 1.15 ms | 0 | 1800.36 | 11.52 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | measure_color_stats | streamed per-channel mean/stddev/min/max | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 5.24 ms | 2 | 395.83 | 52.39 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | measure_color_stats | streamed per-channel mean/stddev/min/max | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 5.19 ms | 2 | 399.69 | 51.88 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | measure_color_stats | streamed per-channel mean/stddev/min/max | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 5.20 ms | 2 | 399.06 | 51.96 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | measure_color_stats | streamed per-channel mean/stddev/min/max | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 5.21 ms | 2 | 398.05 | 52.09 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | measure_color_stats | streamed per-channel mean/stddev/min/max | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 7.40 ms | 3 | 280.27 | 73.98 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | measure_color_stats | streamed per-channel mean/stddev/min/max | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 7.38 ms | 3 | 281.11 | 73.76 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | measure_color_percentiles | streamed exact 8-bit histogram percentiles | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 2.28 ms | 1 | 908.70 | 22.82 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | measure_color_percentiles | streamed exact 8-bit histogram percentiles | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 2.37 ms | 1 | 873.64 | 23.74 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | measure_color_percentiles | streamed exact 8-bit histogram percentiles | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 2.24 ms | 1 | 925.07 | 22.42 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | measure_color_percentiles | streamed exact 8-bit histogram percentiles | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 2.24 ms | 1 | 925.60 | 22.40 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | measure_color_percentiles | streamed exact 8-bit histogram percentiles | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.68 ms | 1 | 774.64 | 26.77 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | measure_color_percentiles | streamed exact 8-bit histogram percentiles | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.69 ms | 1 | 770.35 | 26.92 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | apply_mask | mask-gated RGB zeroing | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 695.27 us | 0 | 2982.43 | 6.95 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | apply_mask | mask-gated RGB zeroing | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 721.55 us | 0 | 2873.82 | 7.22 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | apply_mask | mask-gated RGB zeroing | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 695.46 us | 0 | 2981.65 | 6.95 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | apply_mask | mask-gated RGB zeroing | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 717.58 us | 0 | 2889.72 | 7.18 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | apply_mask | mask-gated RGB zeroing | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 675.94 us | 0 | 3067.73 | 6.76 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | apply_mask | mask-gated RGB zeroing | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 669.59 us | 0 | 3096.83 | 6.70 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | channel_swap | out-of-place RGB/BGR channel-order swap | RG24 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.34 ms | 0 | 1547.52 | 13.40 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | channel_swap | out-of-place RGB/BGR channel-order swap | RGB3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.34 ms | 0 | 1552.18 | 13.36 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | channel_swap | out-of-place RGB/BGR channel-order swap | BGR3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.34 ms | 0 | 1548.46 | 13.39 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | channel_swap | out-of-place RGB/BGR channel-order swap | BG24 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.34 ms | 0 | 1548.35 | 13.39 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | channel_swap | out-of-place RGB/BGR channel-order swap | RGBA | BGRA | Native | n/a | 1920x1080 | 10 | 1.43 ms | 0 | 1454.20 | 14.26 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | channel_swap | out-of-place RGB/BGR channel-order swap | BGRA | RGBA | Native | n/a | 1920x1080 | 10 | 1.52 ms | 0 | 1362.79 | 15.22 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | alpha_premultiply | straight-alpha RGB premultiply | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.90 ms | 1 | 714.18 | 29.03 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | alpha_premultiply | straight-alpha RGB premultiply | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 3.05 ms | 1 | 680.11 | 30.49 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | alpha_unpremultiply | straight-alpha RGB unpremultiply | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.98 ms | 1 | 695.41 | 29.82 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | alpha_unpremultiply | straight-alpha RGB unpremultiply | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.86 ms | 1 | 724.16 | 28.63 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 5.99 ms | 2 | 346.18 | 59.90 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 5.91 ms | 2 | 350.88 | 59.10 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 6.38 ms | 3 | 325.02 | 63.80 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 6.41 ms | 3 | 323.58 | 64.08 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 6.53 ms | 3 | 317.32 | 65.35 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 6.52 ms | 3 | 317.88 | 65.23 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 6.56 ms | 3 | 316.30 | 65.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 6.42 ms | 3 | 323.17 | 64.17 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 6.49 ms | 3 | 319.42 | 64.92 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 6.70 ms | 3 | 309.59 | 66.98 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 4.19 ms | 2 | 495.36 | 41.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 4.12 ms | 1 | 502.76 | 41.24 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 4.14 ms | 1 | 501.18 | 41.37 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 4.21 ms | 2 | 492.26 | 42.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.12 ms | 1 | 503.18 | 41.21 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.19 ms | 2 | 495.11 | 41.88 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 4.11 ms | 1 | 503.92 | 41.15 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 3.96 ms | 1 | 523.91 | 39.58 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 4.13 ms | 1 | 502.68 | 41.25 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 3.92 ms | 1 | 529.42 | 39.17 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 5.87 ms | 2 | 353.23 | 58.70 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 5.97 ms | 2 | 347.58 | 59.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 2.52 ms | 1 | 823.24 | 25.19 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 2.53 ms | 1 | 821.14 | 25.25 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.89 ms | 2 | 424.22 | 48.88 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.90 ms | 2 | 423.00 | 49.02 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 5.75 ms | 2 | 360.71 | 57.49 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 2.22 ms | 1 | 932.95 | 22.23 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 4.83 ms | 2 | 428.99 | 48.34 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 2.49 ms | 1 | 831.45 | 24.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 4.11 ms | 1 | 504.33 | 41.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 4.16 ms | 2 | 498.87 | 41.57 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 4.09 ms | 1 | 507.44 | 40.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 4.08 ms | 1 | 507.74 | 40.84 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.33 ms | 2 | 478.77 | 43.31 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.47 ms | 2 | 464.23 | 44.67 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 4.54 ms | 2 | 457.11 | 45.36 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 4.53 ms | 2 | 457.71 | 45.30 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 4.47 ms | 2 | 463.45 | 44.74 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 4.51 ms | 2 | 459.85 | 45.09 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 6.79 ms | 3 | 305.39 | 67.90 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 6.74 ms | 3 | 307.43 | 67.45 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 6.77 ms | 3 | 306.21 | 67.72 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 6.72 ms | 3 | 308.43 | 67.23 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 7.16 ms | 3 | 289.43 | 71.65 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 6.55 ms | 3 | 316.48 | 65.52 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 7.70 ms | 3 | 269.14 | 77.05 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 7.65 ms | 3 | 270.97 | 76.53 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 7.70 ms | 3 | 269.20 | 77.03 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 7.81 ms | 3 | 265.47 | 78.11 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 5.06 ms | 2 | 409.85 | 50.59 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 4.94 ms | 2 | 419.39 | 49.44 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 4.96 ms | 2 | 417.65 | 49.65 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 4.94 ms | 2 | 419.36 | 49.45 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.89 ms | 2 | 424.35 | 48.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 5.09 ms | 2 | 407.41 | 50.90 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 5.35 ms | 2 | 387.88 | 53.46 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 5.50 ms | 2 | 377.25 | 54.97 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 5.25 ms | 2 | 395.13 | 52.48 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 5.43 ms | 2 | 381.92 | 54.29 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_to_luma | raw Bayer plane copy to luma | RGGB | R8 | Native | n/a | 1920x1080 | 10 | 54.92 us | 0 | 37756.74 | 549.21 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_to_luma | raw Bayer plane copy to luma | RGGB | GREY | Native | n/a | 1920x1080 | 10 | 54.13 us | 0 | 38310.61 | 541.27 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | RG24 | Native | n/a | 1920x1080 | 10 | 3.91 ms | 1 | 530.55 | 39.08 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | RG24 | Native | n/a | 1920x1080 | 10 | 3.52 ms | 1 | 589.40 | 35.18 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | RGB3 | Native | n/a | 1920x1080 | 10 | 3.95 ms | 1 | 525.32 | 39.47 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | RGB3 | Native | n/a | 1920x1080 | 10 | 3.52 ms | 1 | 589.50 | 35.18 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | BGR3 | Native | n/a | 1920x1080 | 10 | 3.89 ms | 1 | 533.22 | 38.89 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | BGR3 | Native | n/a | 1920x1080 | 10 | 3.52 ms | 1 | 589.21 | 35.19 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | BG24 | Native | n/a | 1920x1080 | 10 | 3.89 ms | 1 | 533.59 | 38.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | BG24 | Native | n/a | 1920x1080 | 10 | 3.52 ms | 1 | 588.32 | 35.25 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | RGBA | Native | n/a | 1920x1080 | 10 | 4.08 ms | 1 | 507.82 | 40.83 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | RGBA | Native | n/a | 1920x1080 | 10 | 3.88 ms | 1 | 533.76 | 38.85 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | BGRA | Native | n/a | 1920x1080 | 10 | 4.31 ms | 2 | 480.86 | 43.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | BGRA | Native | n/a | 1920x1080 | 10 | 3.89 ms | 1 | 533.55 | 38.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_to_luma | raw Bayer plane copy to luma | BGGR | R8 | Native | n/a | 1920x1080 | 10 | 86.95 us | 0 | 23847.64 | 869.52 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_to_luma | raw Bayer plane copy to luma | BGGR | GREY | Native | n/a | 1920x1080 | 10 | 63.32 us | 0 | 32748.46 | 633.20 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | RG24 | Native | n/a | 1920x1080 | 10 | 3.94 ms | 1 | 526.74 | 39.37 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | RG24 | Native | n/a | 1920x1080 | 10 | 3.55 ms | 1 | 584.74 | 35.46 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | RGB3 | Native | n/a | 1920x1080 | 10 | 3.98 ms | 1 | 520.67 | 39.83 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | RGB3 | Native | n/a | 1920x1080 | 10 | 3.57 ms | 1 | 580.63 | 35.71 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | BGR3 | Native | n/a | 1920x1080 | 10 | 3.88 ms | 1 | 533.81 | 38.85 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | BGR3 | Native | n/a | 1920x1080 | 10 | 3.54 ms | 1 | 585.18 | 35.44 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | BG24 | Native | n/a | 1920x1080 | 10 | 3.91 ms | 1 | 530.93 | 39.06 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | BG24 | Native | n/a | 1920x1080 | 10 | 3.57 ms | 1 | 581.60 | 35.65 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | RGBA | Native | n/a | 1920x1080 | 10 | 4.18 ms | 2 | 496.37 | 41.78 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | RGBA | Native | n/a | 1920x1080 | 10 | 3.85 ms | 1 | 538.36 | 38.52 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | BGRA | Native | n/a | 1920x1080 | 10 | 4.15 ms | 2 | 499.73 | 41.49 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | BGRA | Native | n/a | 1920x1080 | 10 | 3.97 ms | 1 | 521.87 | 39.73 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_to_luma | raw Bayer plane copy to luma | GBRG | R8 | Native | n/a | 1920x1080 | 10 | 56.94 us | 0 | 36420.48 | 569.36 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_to_luma | raw Bayer plane copy to luma | GBRG | GREY | Native | n/a | 1920x1080 | 10 | 52.56 us | 0 | 39453.56 | 525.59 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | RG24 | Native | n/a | 1920x1080 | 10 | 6.12 ms | 2 | 338.83 | 61.20 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | RG24 | Native | n/a | 1920x1080 | 10 | 4.94 ms | 2 | 420.16 | 49.35 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | RGB3 | Native | n/a | 1920x1080 | 10 | 6.05 ms | 2 | 342.49 | 60.54 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | RGB3 | Native | n/a | 1920x1080 | 10 | 4.95 ms | 2 | 418.66 | 49.53 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | BGR3 | Native | n/a | 1920x1080 | 10 | 6.20 ms | 2 | 334.66 | 61.96 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | BGR3 | Native | n/a | 1920x1080 | 10 | 5.00 ms | 2 | 414.95 | 49.97 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | BG24 | Native | n/a | 1920x1080 | 10 | 6.15 ms | 2 | 337.21 | 61.49 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | BG24 | Native | n/a | 1920x1080 | 10 | 4.99 ms | 2 | 415.97 | 49.85 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | RGBA | Native | n/a | 1920x1080 | 10 | 6.07 ms | 2 | 341.57 | 60.71 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | RGBA | Native | n/a | 1920x1080 | 10 | 5.19 ms | 2 | 399.34 | 51.93 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | BGRA | Native | n/a | 1920x1080 | 10 | 5.91 ms | 2 | 350.98 | 59.08 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | BGRA | Native | n/a | 1920x1080 | 10 | 5.17 ms | 2 | 400.87 | 51.73 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_to_luma | raw Bayer plane copy to luma | GRBG | R8 | Native | n/a | 1920x1080 | 10 | 63.27 us | 0 | 32772.27 | 632.74 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_to_luma | raw Bayer plane copy to luma | GRBG | GREY | Native | n/a | 1920x1080 | 10 | 59.92 us | 0 | 34605.56 | 599.22 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | RG24 | Native | n/a | 1920x1080 | 10 | 5.67 ms | 2 | 366.00 | 56.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | RG24 | Native | n/a | 1920x1080 | 10 | 4.95 ms | 2 | 419.16 | 49.47 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | RGB3 | Native | n/a | 1920x1080 | 10 | 5.60 ms | 2 | 370.12 | 56.03 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | RGB3 | Native | n/a | 1920x1080 | 10 | 4.93 ms | 2 | 420.30 | 49.34 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | BGR3 | Native | n/a | 1920x1080 | 10 | 5.60 ms | 2 | 370.60 | 55.95 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | BGR3 | Native | n/a | 1920x1080 | 10 | 5.01 ms | 2 | 414.04 | 50.08 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | BG24 | Native | n/a | 1920x1080 | 10 | 5.75 ms | 2 | 360.34 | 57.55 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | BG24 | Native | n/a | 1920x1080 | 10 | 5.01 ms | 2 | 413.61 | 50.13 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | RGBA | Native | n/a | 1920x1080 | 10 | 5.47 ms | 2 | 378.80 | 54.74 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | RGBA | Native | n/a | 1920x1080 | 10 | 5.07 ms | 2 | 409.01 | 50.70 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | BGRA | Native | n/a | 1920x1080 | 10 | 5.60 ms | 2 | 370.40 | 55.98 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | BGRA | Native | n/a | 1920x1080 | 10 | 5.07 ms | 2 | 408.62 | 50.75 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | merge_masks | row-wise OR merge of masks | R8 | R8 | Native | n/a | 1920x1080 | 10 | 5.01 ms | 2 | 413.67 | 50.13 ms | 16 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | merge_masks | row-wise OR merge of masks | GREY | GREY | Native | n/a | 1920x1080 | 10 | 4.94 ms | 2 | 419.87 | 49.39 ms | 16 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | convert_to_luma | BT.601 integer weighted luma conversion | RG24 | R8 | Converted | Converted | 1920x1080 | 10 | 878.43 us | 0 | 2360.56 | 8.78 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| camera_frame | convert_to_luma | BT.601 integer weighted luma conversion | RG24 | GREY | Converted | Converted | 1920x1080 | 10 | 905.40 us | 0 | 2290.27 | 9.05 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| camera_frame | convert_to_luma | BT.601 integer weighted luma conversion | RGB3 | R8 | Converted | Converted | 1920x1080 | 10 | 913.49 us | 0 | 2269.98 | 9.13 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| camera_frame | convert_to_luma | BT.601 integer weighted luma conversion | RGB3 | GREY | Converted | Converted | 1920x1080 | 10 | 883.45 us | 0 | 2347.16 | 8.83 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| camera_frame | convert_to_luma | BT.601 integer weighted luma conversion | BGR3 | R8 | Converted | Converted | 1920x1080 | 10 | 788.28 us | 0 | 2630.54 | 7.88 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| camera_frame | convert_to_luma | BT.601 integer weighted luma conversion | BGR3 | GREY | Converted | Converted | 1920x1080 | 10 | 814.24 us | 0 | 2546.66 | 8.14 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| camera_frame | convert_to_luma | BT.601 integer weighted luma conversion | BG24 | R8 | Converted | Converted | 1920x1080 | 10 | 815.85 us | 0 | 2541.65 | 8.16 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| camera_frame | convert_to_luma | BT.601 integer weighted luma conversion | BG24 | GREY | Converted | Converted | 1920x1080 | 10 | 788.68 us | 0 | 2629.19 | 7.89 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| camera_frame | convert_to_luma | BT.601 integer weighted luma conversion | RGBA | R8 | Converted | Converted | 1920x1080 | 10 | 860.53 us | 0 | 2409.69 | 8.61 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| camera_frame | convert_to_luma | BT.601 integer weighted luma conversion | RGBA | GREY | Converted | Converted | 1920x1080 | 10 | 881.88 us | 0 | 2351.34 | 8.82 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| camera_frame | convert_to_luma | BT.601 integer weighted luma conversion | BGRA | R8 | Converted | Converted | 1920x1080 | 10 | 816.02 us | 0 | 2541.13 | 8.16 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| camera_frame | convert_to_luma | BT.601 integer weighted luma conversion | BGRA | GREY | Converted | Converted | 1920x1080 | 10 | 825.72 us | 0 | 2511.26 | 8.26 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 1 | 0 | no |
+| camera_frame | threshold_color | luma-range color mask threshold | RG24 | R8 | Native | n/a | 1920x1080 | 10 | 3.48 ms | 1 | 596.41 | 34.77 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | threshold_color | luma-range color mask threshold | RG24 | GREY | Native | n/a | 1920x1080 | 10 | 3.44 ms | 1 | 602.42 | 34.42 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | threshold_color | luma-range color mask threshold | RGB3 | R8 | Native | n/a | 1920x1080 | 10 | 3.57 ms | 1 | 581.45 | 35.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | threshold_color | luma-range color mask threshold | RGB3 | GREY | Native | n/a | 1920x1080 | 10 | 3.46 ms | 1 | 599.81 | 34.57 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | threshold_color | luma-range color mask threshold | BGR3 | R8 | Native | n/a | 1920x1080 | 10 | 3.50 ms | 1 | 592.99 | 34.97 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | threshold_color | luma-range color mask threshold | BGR3 | GREY | Native | n/a | 1920x1080 | 10 | 3.49 ms | 1 | 594.10 | 34.90 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | threshold_color | luma-range color mask threshold | BG24 | R8 | Native | n/a | 1920x1080 | 10 | 3.45 ms | 1 | 600.87 | 34.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | threshold_color | luma-range color mask threshold | BG24 | GREY | Native | n/a | 1920x1080 | 10 | 3.45 ms | 1 | 601.42 | 34.48 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | threshold_color | luma-range color mask threshold | RGBA | R8 | Native | n/a | 1920x1080 | 10 | 3.45 ms | 1 | 601.35 | 34.48 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | threshold_color | luma-range color mask threshold | RGBA | GREY | Native | n/a | 1920x1080 | 10 | 3.46 ms | 1 | 598.93 | 34.62 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | threshold_color | luma-range color mask threshold | BGRA | R8 | Native | n/a | 1920x1080 | 10 | 3.45 ms | 1 | 601.26 | 34.49 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | threshold_color | luma-range color mask threshold | BGRA | GREY | Native | n/a | 1920x1080 | 10 | 3.70 ms | 1 | 559.75 | 37.05 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | threshold_color | luma-range color mask threshold | NV12 | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 79.86 us | 0 | 25965.44 | 798.60 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | threshold_color | luma-range color mask threshold | NV12 | GREY | DerivedLuma | n/a | 1920x1080 | 10 | 74.59 us | 0 | 27799.60 | 745.91 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | threshold_color | luma-range color mask threshold | YUYV | R8 | DerivedLuma | n/a | 1920x1080 | 10 | 2.14 ms | 1 | 967.13 | 21.44 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | threshold_color | luma-range color mask threshold | YUYV | GREY | DerivedLuma | n/a | 1920x1080 | 10 | 2.08 ms | 1 | 996.93 | 20.80 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | adjust_color | per-channel brightness/contrast adjustment | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 2.37 ms | 1 | 873.72 | 23.73 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | adjust_color | per-channel brightness/contrast adjustment | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 2.38 ms | 1 | 872.02 | 23.78 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | adjust_color | per-channel brightness/contrast adjustment | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 2.43 ms | 1 | 852.23 | 24.33 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | adjust_color | per-channel brightness/contrast adjustment | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 2.42 ms | 1 | 857.76 | 24.17 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | adjust_color | per-channel brightness/contrast adjustment | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.42 ms | 1 | 857.22 | 24.19 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | adjust_color | per-channel brightness/contrast adjustment | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.39 ms | 1 | 868.39 | 23.88 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | in_place_channel_swap | in-place RGB/BGR channel-order swap | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 714.41 us | 0 | 2902.53 | 7.14 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | in_place_channel_swap | in-place RGB/BGR channel-order swap | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 720.29 us | 0 | 2878.82 | 7.20 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | in_place_channel_swap | in-place RGB/BGR channel-order swap | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 717.47 us | 0 | 2890.17 | 7.17 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | in_place_channel_swap | in-place RGB/BGR channel-order swap | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 715.81 us | 0 | 2896.86 | 7.16 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | in_place_channel_swap | in-place RGB/BGR channel-order swap | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 722.75 us | 0 | 2869.05 | 7.23 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | in_place_channel_swap | in-place RGB/BGR channel-order swap | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 719.75 us | 0 | 2881.02 | 7.20 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | histogram_color | streamed per-channel 8-bit color histogram | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.91 ms | 0 | 1087.36 | 19.07 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | histogram_color | streamed per-channel 8-bit color histogram | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.92 ms | 0 | 1082.69 | 19.15 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | histogram_color | streamed per-channel 8-bit color histogram | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.98 ms | 0 | 1046.83 | 19.81 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | histogram_color | streamed per-channel 8-bit color histogram | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.91 ms | 0 | 1085.23 | 19.11 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | histogram_color | streamed per-channel 8-bit color histogram | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.51 ms | 1 | 825.28 | 25.13 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | histogram_color | streamed per-channel 8-bit color histogram | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.51 ms | 1 | 825.04 | 25.13 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | joint_histogram | streamed 2D joint channel histogram | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.26 ms | 0 | 1647.73 | 12.58 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | joint_histogram | streamed 2D joint channel histogram | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.23 ms | 0 | 1683.32 | 12.32 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | joint_histogram | streamed 2D joint channel histogram | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.23 ms | 0 | 1683.56 | 12.32 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | joint_histogram | streamed 2D joint channel histogram | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.23 ms | 0 | 1682.34 | 12.33 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | joint_histogram | streamed 2D joint channel histogram | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 1.25 ms | 0 | 1656.73 | 12.52 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | joint_histogram | streamed 2D joint channel histogram | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 1.22 ms | 0 | 1693.01 | 12.25 ms | 256.00 KiB | 0.13 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | measure_color_stats | streamed per-channel mean/stddev/min/max | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 5.23 ms | 2 | 396.37 | 52.31 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | measure_color_stats | streamed per-channel mean/stddev/min/max | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 5.38 ms | 2 | 385.41 | 53.80 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | measure_color_stats | streamed per-channel mean/stddev/min/max | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 5.40 ms | 2 | 384.28 | 53.96 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | measure_color_stats | streamed per-channel mean/stddev/min/max | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 5.25 ms | 2 | 395.28 | 52.46 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | measure_color_stats | streamed per-channel mean/stddev/min/max | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 7.25 ms | 3 | 285.86 | 72.54 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | measure_color_stats | streamed per-channel mean/stddev/min/max | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 7.32 ms | 3 | 283.38 | 73.17 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | measure_color_percentiles | streamed exact 8-bit histogram percentiles | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 2.35 ms | 1 | 884.16 | 23.45 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | measure_color_percentiles | streamed exact 8-bit histogram percentiles | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 2.37 ms | 1 | 876.32 | 23.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | measure_color_percentiles | streamed exact 8-bit histogram percentiles | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 2.35 ms | 1 | 881.92 | 23.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | measure_color_percentiles | streamed exact 8-bit histogram percentiles | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 2.32 ms | 1 | 894.27 | 23.19 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | measure_color_percentiles | streamed exact 8-bit histogram percentiles | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.74 ms | 1 | 756.78 | 27.40 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | measure_color_percentiles | streamed exact 8-bit histogram percentiles | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.74 ms | 1 | 755.61 | 27.44 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | apply_mask | mask-gated RGB zeroing | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 691.23 us | 0 | 2999.89 | 6.91 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | apply_mask | mask-gated RGB zeroing | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 671.91 us | 0 | 3086.15 | 6.72 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | apply_mask | mask-gated RGB zeroing | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 686.20 us | 0 | 3021.86 | 6.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | apply_mask | mask-gated RGB zeroing | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 664.62 us | 0 | 3119.97 | 6.65 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | apply_mask | mask-gated RGB zeroing | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 665.90 us | 0 | 3114.00 | 6.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | apply_mask | mask-gated RGB zeroing | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 682.16 us | 0 | 3039.76 | 6.82 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | channel_swap | out-of-place RGB/BGR channel-order swap | RG24 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.36 ms | 0 | 1525.34 | 13.59 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | channel_swap | out-of-place RGB/BGR channel-order swap | RGB3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.34 ms | 0 | 1546.94 | 13.40 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | channel_swap | out-of-place RGB/BGR channel-order swap | BGR3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.33 ms | 0 | 1553.53 | 13.35 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | channel_swap | out-of-place RGB/BGR channel-order swap | BG24 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.34 ms | 0 | 1552.96 | 13.35 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | channel_swap | out-of-place RGB/BGR channel-order swap | RGBA | BGRA | Native | n/a | 1920x1080 | 10 | 1.43 ms | 0 | 1449.24 | 14.31 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | channel_swap | out-of-place RGB/BGR channel-order swap | BGRA | RGBA | Native | n/a | 1920x1080 | 10 | 1.43 ms | 0 | 1454.46 | 14.26 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | alpha_premultiply | straight-alpha RGB premultiply | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.98 ms | 1 | 696.25 | 29.78 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | alpha_premultiply | straight-alpha RGB premultiply | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 2.94 ms | 1 | 705.70 | 29.38 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | alpha_unpremultiply | straight-alpha RGB unpremultiply | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 2.90 ms | 1 | 713.82 | 29.05 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | alpha_unpremultiply | straight-alpha RGB unpremultiply | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 3.08 ms | 1 | 672.50 | 30.83 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 6.23 ms | 3 | 332.69 | 62.33 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 6.25 ms | 3 | 331.57 | 62.54 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 6.66 ms | 3 | 311.44 | 66.58 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 6.54 ms | 3 | 317.01 | 65.41 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 6.49 ms | 3 | 319.44 | 64.91 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 6.53 ms | 3 | 317.53 | 65.30 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 6.55 ms | 3 | 316.56 | 65.50 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | rgb_to_hsv | RGB->HSV cylindrical encoded transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 6.54 ms | 3 | 316.96 | 65.42 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 6.62 ms | 3 | 313.12 | 66.22 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | rgb_to_hsv | RGB->HSV cylindrical encoded transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 6.83 ms | 3 | 303.61 | 68.30 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 4.96 ms | 2 | 417.76 | 49.64 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 4.88 ms | 2 | 424.98 | 48.79 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 4.63 ms | 2 | 448.16 | 46.27 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 4.54 ms | 2 | 456.72 | 45.40 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.51 ms | 2 | 459.79 | 45.10 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.52 ms | 2 | 458.31 | 45.24 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 4.54 ms | 2 | 457.13 | 45.36 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 4.60 ms | 2 | 451.02 | 45.98 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 4.49 ms | 2 | 462.17 | 44.87 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | hsv_to_rgb | HSV->RGB cylindrical fixed-point encoded transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 4.55 ms | 2 | 455.70 | 45.50 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 5.72 ms | 2 | 362.71 | 57.17 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 5.75 ms | 2 | 360.65 | 57.50 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 2.57 ms | 1 | 807.81 | 25.67 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 2.49 ms | 1 | 833.41 | 24.88 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.96 ms | 2 | 417.87 | 49.62 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.84 ms | 2 | 428.49 | 48.39 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 5.96 ms | 2 | 348.15 | 59.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 2.13 ms | 1 | 972.50 | 21.32 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 4.99 ms | 2 | 415.20 | 49.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | rgb_to_ycbcr | BT.601 fixed-point integer RGB->YCbCr | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 2.51 ms | 1 | 826.69 | 25.08 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 4.18 ms | 2 | 496.22 | 41.79 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 4.26 ms | 2 | 487.26 | 42.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 4.24 ms | 2 | 488.60 | 42.44 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 4.13 ms | 1 | 502.55 | 41.26 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.34 ms | 2 | 477.59 | 43.42 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.51 ms | 2 | 459.55 | 45.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 4.47 ms | 2 | 463.73 | 44.72 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 4.56 ms | 2 | 454.26 | 45.65 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 4.51 ms | 2 | 459.69 | 45.11 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | ycbcr_to_rgb | BT.601 fixed-point integer YCbCr->RGB | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 4.46 ms | 2 | 465.44 | 44.55 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 6.73 ms | 3 | 307.97 | 67.33 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 6.74 ms | 3 | 307.64 | 67.40 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 6.79 ms | 3 | 305.45 | 67.89 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 6.85 ms | 3 | 302.93 | 68.45 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 7.11 ms | 3 | 291.80 | 71.06 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 6.63 ms | 3 | 312.92 | 66.27 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 7.58 ms | 3 | 273.49 | 75.82 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | rgb_to_lab | CIE Lab D65 encoded sRGB transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 7.69 ms | 3 | 269.79 | 76.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 9.05 ms | 4 | 229.11 | 90.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | rgb_to_lab | CIE Lab D65 encoded sRGB transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 7.77 ms | 3 | 266.99 | 77.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 4.92 ms | 2 | 421.19 | 49.23 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 4.86 ms | 2 | 427.05 | 48.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 4.79 ms | 2 | 433.15 | 47.87 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 4.75 ms | 2 | 436.95 | 47.46 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 4.78 ms | 2 | 433.45 | 47.84 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 4.78 ms | 2 | 434.18 | 47.76 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RG24 | RGBA | Native | n/a | 1920x1080 | 10 | 5.25 ms | 2 | 395.17 | 52.47 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | RGBA | RG24 | Native | n/a | 1920x1080 | 10 | 5.45 ms | 2 | 380.36 | 54.52 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGR3 | BGRA | Native | n/a | 1920x1080 | 10 | 5.27 ms | 2 | 393.37 | 52.71 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | lab_to_rgb | CIE Lab D65 encoded sRGB inverse transform | BGRA | BGR3 | Native | n/a | 1920x1080 | 10 | 5.47 ms | 2 | 379.05 | 54.70 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_to_luma | raw Bayer plane copy to luma | RGGB | R8 | Native | n/a | 1920x1080 | 10 | 54.58 us | 0 | 37989.85 | 545.84 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_to_luma | raw Bayer plane copy to luma | RGGB | GREY | Native | n/a | 1920x1080 | 10 | 68.66 us | 0 | 30202.75 | 686.56 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | RG24 | Native | n/a | 1920x1080 | 10 | 3.87 ms | 1 | 535.83 | 38.70 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | RG24 | Native | n/a | 1920x1080 | 10 | 3.55 ms | 1 | 583.98 | 35.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | RGB3 | Native | n/a | 1920x1080 | 10 | 3.87 ms | 1 | 536.30 | 38.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | RGB3 | Native | n/a | 1920x1080 | 10 | 3.53 ms | 1 | 587.61 | 35.29 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | BGR3 | Native | n/a | 1920x1080 | 10 | 3.89 ms | 1 | 533.33 | 38.88 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | BGR3 | Native | n/a | 1920x1080 | 10 | 3.60 ms | 1 | 576.25 | 35.98 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | BG24 | Native | n/a | 1920x1080 | 10 | 3.88 ms | 1 | 534.17 | 38.82 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | BG24 | Native | n/a | 1920x1080 | 10 | 3.56 ms | 1 | 582.10 | 35.62 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | RGBA | Native | n/a | 1920x1080 | 10 | 4.13 ms | 1 | 501.69 | 41.33 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | RGBA | Native | n/a | 1920x1080 | 10 | 3.87 ms | 1 | 535.93 | 38.69 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | RGGB | BGRA | Native | n/a | 1920x1080 | 10 | 4.27 ms | 2 | 485.47 | 42.71 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | RGGB | BGRA | Native | n/a | 1920x1080 | 10 | 3.88 ms | 1 | 533.94 | 38.84 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_to_luma | raw Bayer plane copy to luma | BGGR | R8 | Native | n/a | 1920x1080 | 10 | 57.92 us | 0 | 35798.01 | 579.26 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_to_luma | raw Bayer plane copy to luma | BGGR | GREY | Native | n/a | 1920x1080 | 10 | 55.42 us | 0 | 37412.72 | 554.26 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | RG24 | Native | n/a | 1920x1080 | 10 | 3.89 ms | 1 | 533.55 | 38.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | RG24 | Native | n/a | 1920x1080 | 10 | 3.67 ms | 1 | 565.14 | 36.69 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | RGB3 | Native | n/a | 1920x1080 | 10 | 3.90 ms | 1 | 531.10 | 39.04 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | RGB3 | Native | n/a | 1920x1080 | 10 | 3.51 ms | 1 | 591.30 | 35.07 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | BGR3 | Native | n/a | 1920x1080 | 10 | 3.87 ms | 1 | 535.49 | 38.72 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | BGR3 | Native | n/a | 1920x1080 | 10 | 3.61 ms | 1 | 573.96 | 36.13 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | BG24 | Native | n/a | 1920x1080 | 10 | 4.07 ms | 1 | 509.89 | 40.67 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | BG24 | Native | n/a | 1920x1080 | 10 | 3.52 ms | 1 | 589.14 | 35.20 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | RGBA | Native | n/a | 1920x1080 | 10 | 4.20 ms | 2 | 493.85 | 41.99 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | RGBA | Native | n/a | 1920x1080 | 10 | 3.87 ms | 1 | 535.76 | 38.70 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | BGGR | BGRA | Native | n/a | 1920x1080 | 10 | 4.08 ms | 1 | 508.06 | 40.81 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | BGGR | BGRA | Native | n/a | 1920x1080 | 10 | 3.86 ms | 1 | 537.75 | 38.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_to_luma | raw Bayer plane copy to luma | GBRG | R8 | Native | n/a | 1920x1080 | 10 | 58.49 us | 0 | 35452.82 | 584.90 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_to_luma | raw Bayer plane copy to luma | GBRG | GREY | Native | n/a | 1920x1080 | 10 | 50.82 us | 0 | 40802.03 | 508.22 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | RG24 | Native | n/a | 1920x1080 | 10 | 6.07 ms | 2 | 341.43 | 60.73 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | RG24 | Native | n/a | 1920x1080 | 10 | 5.04 ms | 2 | 411.54 | 50.39 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | RGB3 | Native | n/a | 1920x1080 | 10 | 6.09 ms | 2 | 340.33 | 60.93 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | RGB3 | Native | n/a | 1920x1080 | 10 | 5.03 ms | 2 | 411.89 | 50.34 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | BGR3 | Native | n/a | 1920x1080 | 10 | 6.20 ms | 2 | 334.23 | 62.04 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | BGR3 | Native | n/a | 1920x1080 | 10 | 5.02 ms | 2 | 412.93 | 50.22 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | BG24 | Native | n/a | 1920x1080 | 10 | 6.25 ms | 3 | 331.52 | 62.55 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | BG24 | Native | n/a | 1920x1080 | 10 | 5.02 ms | 2 | 412.73 | 50.24 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | RGBA | Native | n/a | 1920x1080 | 10 | 5.93 ms | 2 | 349.61 | 59.31 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | RGBA | Native | n/a | 1920x1080 | 10 | 5.05 ms | 2 | 410.37 | 50.53 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GBRG | BGRA | Native | n/a | 1920x1080 | 10 | 5.92 ms | 2 | 350.47 | 59.17 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GBRG | BGRA | Native | n/a | 1920x1080 | 10 | 5.05 ms | 2 | 410.69 | 50.49 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_to_luma | raw Bayer plane copy to luma | GRBG | R8 | Native | n/a | 1920x1080 | 10 | 54.65 us | 0 | 37943.97 | 546.50 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_to_luma | raw Bayer plane copy to luma | GRBG | GREY | Native | n/a | 1920x1080 | 10 | 58.30 us | 0 | 35568.36 | 583.00 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | RG24 | Native | n/a | 1920x1080 | 10 | 5.58 ms | 2 | 371.28 | 55.85 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | RG24 | Native | n/a | 1920x1080 | 10 | 4.95 ms | 2 | 419.14 | 49.47 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | RGB3 | Native | n/a | 1920x1080 | 10 | 5.62 ms | 2 | 369.18 | 56.17 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | RGB3 | Native | n/a | 1920x1080 | 10 | 4.93 ms | 2 | 420.23 | 49.34 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | BGR3 | Native | n/a | 1920x1080 | 10 | 5.59 ms | 2 | 371.17 | 55.87 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | BGR3 | Native | n/a | 1920x1080 | 10 | 4.99 ms | 2 | 415.95 | 49.85 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | BG24 | Native | n/a | 1920x1080 | 10 | 5.70 ms | 2 | 363.49 | 57.05 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | BG24 | Native | n/a | 1920x1080 | 10 | 5.03 ms | 2 | 412.18 | 50.31 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | RGBA | Native | n/a | 1920x1080 | 10 | 5.59 ms | 2 | 370.64 | 55.95 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | RGBA | Native | n/a | 1920x1080 | 10 | 5.08 ms | 2 | 408.17 | 50.80 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_demosaic_to_rgb | green-smoothed 3x3 Bayer demosaic | GRBG | BGRA | Native | n/a | 1920x1080 | 10 | 5.69 ms | 2 | 364.12 | 56.95 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | bayer_demosaic_bilinear_3x3_to_rgb | standard 3x3 bilinear Bayer demosaic | GRBG | BGRA | Native | n/a | 1920x1080 | 10 | 5.14 ms | 2 | 403.41 | 51.40 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | merge_masks | row-wise OR merge of masks | R8 | R8 | Native | n/a | 1920x1080 | 10 | 4.84 ms | 2 | 428.45 | 48.40 ms | 16 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | merge_masks | row-wise OR merge of masks | GREY | GREY | Native | n/a | 1920x1080 | 10 | 4.86 ms | 2 | 426.37 | 48.63 ms | 16 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
