@@ -34,6 +34,7 @@ impl ContourFinder {
             queue: Vec::new(),
             boundary_marks: Default::default(),
             background_marks: Default::default(),
+            suzuki_labels_i16: Vec::new(),
             suzuki_labels: Vec::new(),
             suzuki_nbd_to_contour: Vec::new(),
             suzuki_border_parent_nbd: Vec::new(),
@@ -451,6 +452,9 @@ impl ContourFinder {
         height: usize,
         pixels: usize,
     ) {
+        if !self.trace_suzuki_abe_ccomp_borders_i16(mask_rows, width, height, pixels) {
+            return;
+        }
         self.suzuki_labels.resize(pixels, 0);
         for y in 0..height {
             let row = mask_rows[y];
@@ -579,8 +583,155 @@ impl ContourFinder {
         }
     }
 
+    fn trace_suzuki_abe_ccomp_borders_i16(
+        &mut self,
+        mask_rows: &[&[u8]],
+        width: usize,
+        height: usize,
+        pixels: usize,
+    ) -> bool {
+        self.suzuki_labels_i16.resize(pixels, 0);
+        for y in 0..height {
+            let row = mask_rows[y];
+            let row_base = y * width;
+            for x in 0..width {
+                self.suzuki_labels_i16[row_base + x] = i16::from(row[x] != 0);
+            }
+        }
+
+        self.suzuki_nbd_to_contour.clear();
+        self.suzuki_border_parent_nbd.clear();
+        self.suzuki_border_is_hole.clear();
+        self.suzuki_nbd_to_contour.resize(2, None);
+        self.suzuki_border_parent_nbd.resize(2, 1);
+        self.suzuki_border_is_hole.resize(2, false);
+
+        let mut nbd = 1i32;
+        for y in 0..height {
+            let mut lnbd = 1i32;
+            for x in 0..width {
+                let index = y * width + x;
+                let value = i32::from(self.suzuki_labels_i16[index]);
+                if value == 0 {
+                    continue;
+                }
+
+                let mut start_neighbor = None;
+                let mut is_hole = false;
+                if value == 1
+                    && suzuki_label_i16(
+                        &self.suzuki_labels_i16,
+                        width,
+                        height,
+                        x as isize - 1,
+                        y as isize,
+                    ) == 0
+                {
+                    if nbd == i16::MAX as i32 {
+                        self.contours.items.clear();
+                        self.hierarchy.clear();
+                        return true;
+                    }
+                    nbd += 1;
+                    start_neighbor = Some((x as isize - 1, y as isize));
+                } else if value >= 1
+                    && suzuki_label_i16(
+                        &self.suzuki_labels_i16,
+                        width,
+                        height,
+                        x as isize + 1,
+                        y as isize,
+                    ) == 0
+                {
+                    if nbd == i16::MAX as i32 {
+                        self.contours.items.clear();
+                        self.hierarchy.clear();
+                        return true;
+                    }
+                    nbd += 1;
+                    start_neighbor = Some((x as isize + 1, y as isize));
+                    is_hole = true;
+                    if value > 1 {
+                        lnbd = value;
+                    }
+                }
+
+                if let Some((neighbor_x, neighbor_y)) = start_neighbor {
+                    let parent_nbd = suzuki_parent_border_nbd(
+                        lnbd,
+                        is_hole,
+                        &self.suzuki_border_parent_nbd,
+                        &self.suzuki_border_is_hole,
+                    );
+                    let parent = if parent_nbd > 1 {
+                        self.suzuki_nbd_to_contour
+                            .get(parent_nbd as usize)
+                            .and_then(|contour| *contour)
+                    } else {
+                        None
+                    };
+
+                    let contour = trace_suzuki_abe_border_i16(
+                        &mut self.suzuki_labels_i16,
+                        &mut self.point_buffers,
+                        self.config.roi_offset,
+                        width,
+                        height,
+                        x as isize,
+                        y as isize,
+                        neighbor_x,
+                        neighbor_y,
+                        nbd as i16,
+                    );
+
+                    let contour_index = if !self.config.external_only || !is_hole {
+                        if contour.points.is_empty() {
+                            None
+                        } else {
+                            let contour_index = self.contours.items.len();
+                            self.contours.items.push(contour);
+                            let next_sibling = parent
+                                .and_then(|parent_index| self.hierarchy.get(parent_index))
+                                .and_then(|entry| entry.first_child);
+                            self.hierarchy.push(ContourHierarchyEntry {
+                                parent,
+                                first_child: None,
+                                next_sibling,
+                                is_hole,
+                            });
+                            if let Some(parent_index) = parent {
+                                self.hierarchy[parent_index].first_child = Some(contour_index);
+                            }
+                            Some(contour_index)
+                        }
+                    } else {
+                        self.point_buffers.push(contour.points);
+                        None
+                    };
+
+                    let nbd_index = nbd as usize;
+                    if self.suzuki_nbd_to_contour.len() <= nbd_index {
+                        self.suzuki_nbd_to_contour.resize(nbd_index + 1, None);
+                        self.suzuki_border_parent_nbd.resize(nbd_index + 1, 1);
+                        self.suzuki_border_is_hole.resize(nbd_index + 1, false);
+                    }
+                    self.suzuki_nbd_to_contour[nbd_index] = contour_index;
+                    self.suzuki_border_parent_nbd[nbd_index] = parent_nbd;
+                    self.suzuki_border_is_hole[nbd_index] = is_hole;
+                }
+
+                let updated = i32::from(self.suzuki_labels_i16[index]);
+                if updated != 0 && updated != 1 {
+                    lnbd = updated.abs();
+                }
+            }
+        }
+        false
+    }
+
     fn suzuki_abe_ccomp_scratch_bytes(&self) -> usize {
-        self.suzuki_labels.capacity() * size_of::<i32>()
+        self.suzuki_labels_i16.capacity() * size_of::<i16>()
+            + self.suzuki_labels.capacity() * size_of::<i32>()
             + self.suzuki_nbd_to_contour.capacity() * size_of::<Option<usize>>()
             + self.suzuki_border_parent_nbd.capacity() * size_of::<i32>()
             + self.suzuki_border_is_hole.capacity() * size_of::<bool>()
@@ -1747,6 +1898,78 @@ fn trace_suzuki_abe_border(
     Contour { points }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn trace_suzuki_abe_border_i16(
+    labels: &mut [i16],
+    point_buffers: &mut Vec<Vec<PointI>>,
+    roi_offset: PointI,
+    width: usize,
+    height: usize,
+    start_x: isize,
+    start_y: isize,
+    neighbor_x: isize,
+    neighbor_y: isize,
+    nbd: i16,
+) -> Contour {
+    let mut points = point_buffers.pop().unwrap_or_default();
+    points.clear();
+
+    let Some(first) = suzuki_nonzero_clockwise_i16(
+        labels, width, height, start_x, start_y, neighbor_x, neighbor_y, 0,
+    ) else {
+        if let Some(index) = suzuki_index(width, height, start_x, start_y) {
+            labels[index] = -nbd;
+            points.push(PointI {
+                x: (start_x as i32).saturating_add(roi_offset.x),
+                y: (start_y as i32).saturating_add(roi_offset.y),
+            });
+        }
+        return Contour { points };
+    };
+
+    let mut previous = first;
+    let mut current = BorderPoint {
+        x: start_x,
+        y: start_y,
+    };
+    let max_steps = width.saturating_mul(height).saturating_mul(8).max(1);
+    let mut steps = 0usize;
+
+    loop {
+        let Some(next) = suzuki_nonzero_counter_clockwise_i16(
+            labels, width, height, current.x, current.y, previous.x, previous.y, 1,
+        ) else {
+            break;
+        };
+
+        points.push(PointI {
+            x: (current.x as i32).saturating_add(roi_offset.x),
+            y: (current.y as i32).saturating_add(roi_offset.y),
+        });
+
+        if let Some(index) = suzuki_index(width, height, current.x, current.y) {
+            if suzuki_label_i16(labels, width, height, current.x + 1, current.y) == 0 {
+                labels[index] = -nbd;
+            } else if labels[index] == 1 {
+                labels[index] = nbd;
+            }
+        }
+
+        if next.x == start_x && next.y == start_y && current == first {
+            break;
+        }
+
+        previous = current;
+        current = next;
+        steps = steps.saturating_add(1);
+        if steps > max_steps {
+            break;
+        }
+    }
+
+    Contour { points }
+}
+
 fn suzuki_parent_border_nbd(
     lnbd: i32,
     is_hole: bool,
@@ -1789,6 +2012,30 @@ fn suzuki_nonzero_clockwise(
     None
 }
 
+fn suzuki_nonzero_clockwise_i16(
+    labels: &[i16],
+    width: usize,
+    height: usize,
+    center_x: isize,
+    center_y: isize,
+    from_x: isize,
+    from_y: isize,
+    offset: usize,
+) -> Option<BorderPoint> {
+    let start = suzuki_direction_index(center_x, center_y, from_x, from_y)?;
+    for step in 0..8 {
+        let direction = SUZUKI_DIRECTIONS[(start + 16 - offset - step) & 7];
+        let candidate = BorderPoint {
+            x: center_x + direction.x,
+            y: center_y + direction.y,
+        };
+        if suzuki_label_i16(labels, width, height, candidate.x, candidate.y) != 0 {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
 fn suzuki_nonzero_counter_clockwise(
     labels: &[i32],
     width: usize,
@@ -1813,6 +2060,30 @@ fn suzuki_nonzero_counter_clockwise(
     None
 }
 
+fn suzuki_nonzero_counter_clockwise_i16(
+    labels: &[i16],
+    width: usize,
+    height: usize,
+    center_x: isize,
+    center_y: isize,
+    from_x: isize,
+    from_y: isize,
+    offset: usize,
+) -> Option<BorderPoint> {
+    let start = suzuki_direction_index(center_x, center_y, from_x, from_y)?;
+    for step in 0..8 {
+        let direction = SUZUKI_DIRECTIONS[(start + offset + step) & 7];
+        let candidate = BorderPoint {
+            x: center_x + direction.x,
+            y: center_y + direction.y,
+        };
+        if suzuki_label_i16(labels, width, height, candidate.x, candidate.y) != 0 {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
 fn suzuki_direction_index(center_x: isize, center_y: isize, x: isize, y: isize) -> Option<usize> {
     let direction = BorderPoint {
         x: x - center_x,
@@ -1831,6 +2102,11 @@ fn suzuki_index(width: usize, height: usize, x: isize, y: isize) -> Option<usize
 
 #[inline]
 fn suzuki_label(labels: &[i32], width: usize, height: usize, x: isize, y: isize) -> i32 {
+    suzuki_index(width, height, x, y).map_or(0, |index| labels[index])
+}
+
+#[inline]
+fn suzuki_label_i16(labels: &[i16], width: usize, height: usize, x: isize, y: isize) -> i16 {
     suzuki_index(width, height, x, y).map_or(0, |index| labels[index])
 }
 

@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <iomanip>
 #include <iostream>
+#include <cmath>
 #include <numeric>
 #include <string>
 #include <vector>
@@ -17,6 +18,7 @@ using Clock = std::chrono::steady_clock;
 struct Result {
     std::string crate_name;
     std::string operation;
+    std::string fixture;
     std::string mode;
     double ms;
 };
@@ -58,6 +60,67 @@ void fill_mask(cv::Mat& mat) {
             cv::rectangle(mat, cv::Rect(x, y, 48, 36), cv::Scalar(255), cv::FILLED);
         }
     }
+}
+
+std::uint32_t noise_u32(std::uint32_t seed, int x, int y) {
+    std::uint32_t value = seed ^ static_cast<std::uint32_t>(x) * 0x45d9f3bu
+        ^ static_cast<std::uint32_t>(y) * 0x119de1f3u;
+    value ^= value >> 16;
+    value *= 0x7feb352du;
+    value ^= value >> 15;
+    value *= 0x846ca68bu;
+    return value ^ (value >> 16);
+}
+
+void fill_mask_fixture(cv::Mat& mat, const std::string& fixture) {
+    if (fixture == "random") {
+        for (int y = 0; y < mat.rows; ++y) {
+            auto* row = mat.ptr<std::uint8_t>(y);
+            for (int x = 0; x < mat.cols; ++x) {
+                row[x] = static_cast<std::uint8_t>(noise_u32(0xE1D02026u, x, y) & 0xffu);
+            }
+        }
+        return;
+    }
+    if (fixture == "sparse") {
+        mat.setTo(0);
+        const int x0 = mat.cols / 4;
+        const int y0 = mat.rows / 4;
+        const int w = std::max(mat.cols / 6, 1);
+        const int h = std::max(mat.rows / 6, 1);
+        cv::rectangle(mat, cv::Rect(x0, y0, w, h), cv::Scalar(255), cv::FILLED);
+        return;
+    }
+    if (fixture == "dense") {
+        for (int y = 0; y < mat.rows; ++y) {
+            auto* row = mat.ptr<std::uint8_t>(y);
+            for (int x = 0; x < mat.cols; ++x) {
+                row[x] = (((x / 8) + (y / 8)) % 2 == 0) ? 16 : 240;
+            }
+        }
+        return;
+    }
+    if (fixture == "camera_frame") {
+        const float cx = static_cast<float>(mat.cols) * 0.42f;
+        const float cy = static_cast<float>(mat.rows) * 0.38f;
+        const float radius = static_cast<float>(std::max(std::min(mat.cols, mat.rows), 1)) * 0.45f;
+        for (int y = 0; y < mat.rows; ++y) {
+            auto* row = mat.ptr<std::uint8_t>(y);
+            for (int x = 0; x < mat.cols; ++x) {
+                const float dx = static_cast<float>(x) - cx;
+                const float dy = static_cast<float>(y) - cy;
+                const float distance = std::sqrt(dx * dx + dy * dy);
+                if (distance >= std::max(radius, 0.001f)) {
+                    row[x] = 24;
+                } else {
+                    const float t = 1.0f - distance / std::max(radius, 0.001f);
+                    row[x] = static_cast<std::uint8_t>(24 + static_cast<int>(200.0f * t));
+                }
+            }
+        }
+        return;
+    }
+    fill_mask(mat);
 }
 
 template <typename F>
@@ -109,7 +172,7 @@ void run_mode(const std::string& mode, bool optimized, int width, int height, in
     const cv::Mat affine_translation = (cv::Mat_<double>(2, 3) << 1.0, 0.0, 1.0, 0.0, 1.0, 1.0);
 
     auto add = [&](const char* crate_name, const char* operation, auto&& f) {
-        out.push_back({crate_name, operation, mode, time_ms(2, iterations, f)});
+        out.push_back({crate_name, operation, "gradient", mode, time_ms(2, iterations, f)});
     };
 
     add("mask", "threshold", [&] { cv::threshold(gray, out8, 128, 255, cv::THRESH_BINARY); });
@@ -160,11 +223,15 @@ void run_mode(const std::string& mode, bool optimized, int width, int height, in
     add("color", "rgb_to_lab", [&] { cv::cvtColor(bgr, lab, cv::COLOR_BGR2Lab); });
     add("color", "lab_to_rgb", [&] { cv::cvtColor(lab, out3, cv::COLOR_Lab2BGR); });
     add("color", "bayer_demosaic_to_rgb", [&] { cv::cvtColor(bayer, out3, cv::COLOR_BayerRG2BGR); });
-    add("contour", "connected_component_boundaries", [&] {
-        std::vector<std::vector<cv::Point>> contours;
-        std::vector<cv::Vec4i> hierarchy;
-        cv::findContours(mask.clone(), contours, hierarchy, cv::RETR_CCOMP, cv::CHAIN_APPROX_NONE);
-    });
+    for (const std::string fixture : {"random", "camera_frame", "sparse", "dense"}) {
+        cv::Mat contour_mask(height, width, CV_8UC1);
+        fill_mask_fixture(contour_mask, fixture);
+        out.push_back({"contour", "connected_component_boundaries", fixture, mode, time_ms(2, iterations, [&] {
+            std::vector<std::vector<cv::Point>> contours;
+            std::vector<cv::Vec4i> hierarchy;
+            cv::findContours(contour_mask.clone(), contours, hierarchy, cv::RETR_CCOMP, cv::CHAIN_APPROX_NONE);
+        })});
+    }
 }
 
 } // namespace
@@ -182,11 +249,11 @@ int main(int argc, char** argv) {
     std::cout << "- Size: " << width << "x" << height << "\n";
     std::cout << "- Iterations: " << iterations << "\n";
     std::cout << "- Threads: 1\n\n";
-    std::cout << "| Crate | Operation | Mode | Time/iter |\n";
-    std::cout << "| --- | --- | --- | ---: |\n";
+    std::cout << "| Crate | Operation | Fixture | Mode | Time/iter |\n";
+    std::cout << "| --- | --- | --- | --- | ---: |\n";
     std::cout << std::fixed << std::setprecision(3);
     for (const auto& result : results) {
         std::cout << "| " << result.crate_name << " | " << result.operation << " | "
-                  << result.mode << " | " << result.ms << " ms |\n";
+                  << result.fixture << " | " << result.mode << " | " << result.ms << " ms |\n";
     }
 }
