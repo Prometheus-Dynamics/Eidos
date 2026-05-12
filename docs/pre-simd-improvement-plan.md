@@ -53,6 +53,26 @@ shape first, then compare against OpenCV on matching fixtures.
 
 ## Area Notes
 
+### Benchmark And OpenCV Parity
+
+Progress:
+
+- Done: `testing/opencv_quick_compare.cpp` now runs OpenCV optimized and
+  scalar-ish single-thread modes across the same benchmark fixture labels used
+  by Eidos: random, gradient, sparse, dense, equal_rows, flat, and camera_frame.
+  It reports time, ns/px, and MP/s for each overlapped operation.
+- Done: `testing/compare_opencv_eidos.py` joins OpenCV quick-compare markdown
+  with one or more Eidos metrics directories and emits per-row Eidos time,
+  scratch, OpenCV optimized/scalar-ish time, and ratios.
+- Verified: `metrics/opencv-fixture-parity-2026-05-12.md` was generated from
+  the OpenCV harness at 1920x1080, and
+  `metrics/opencv-eidos-parity-2026-05-12.md` joined it with the current Eidos
+  P1 metrics for 408 matched rows.
+- Remaining gap: the joined report only includes operations present in the
+  supplied Eidos metrics directories. To mark bench parity fully done, rerun the
+  Eidos support matrix for every overlapped OpenCV operation and feed all of
+  those metrics directories into the join script.
+
 ### Contours
 
 Current gap source:
