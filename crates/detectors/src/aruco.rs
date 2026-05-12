@@ -140,15 +140,13 @@ impl ArucoDetector {
         });
 
         let timer = StageTimer::start(DetectorStage::CandidateSource);
-        let quads = self
-            .quad_finder
-            .apply(CandidateQuadFinderArgs { mask })?
-            .clone();
+        let quads = self.quad_finder.apply(CandidateQuadFinderArgs { mask })?;
+        let quad_count = quads.items.len();
         report.push_timing(timer.finish());
         report.push_diagnostic(StageDiagnostic {
             stage: DetectorStage::CandidateSource,
             input_count: 1,
-            output_count: quads.items.len(),
+            output_count: quad_count,
             reject_count: 0,
         });
 
@@ -163,9 +161,9 @@ impl ArucoDetector {
         report.push_timing(timer.finish());
         report.push_diagnostic(StageDiagnostic {
             stage: DetectorStage::Decode,
-            input_count: quads.items.len(),
+            input_count: quad_count,
             output_count: detections.items.len(),
-            reject_count: quads.items.len().saturating_sub(detections.items.len()),
+            reject_count: quad_count.saturating_sub(detections.items.len()),
         });
         report.push_diagnostic(StageDiagnostic {
             stage: DetectorStage::Output,
@@ -226,13 +224,10 @@ impl CandidateQuadFinder {
     }
 
     pub fn apply(&mut self, args: CandidateQuadFinderArgs<'_>) -> EidosResult<&ArucoQuads> {
-        let contours = self
-            .contours
-            .apply(ContourFinderArgs { mask: args.mask })?
-            .clone();
-        let measurements = self.measurer.apply(&contours).clone();
+        let contours = self.contours.apply(ContourFinderArgs { mask: args.mask })?;
+        let measurements = self.measurer.apply(contours);
         self.quads.items.clear();
-        for (contour, measurement) in contours.items.iter().zip(measurements.items) {
+        for (contour, measurement) in contours.items.iter().zip(measurements.items.iter().copied()) {
             if measurement.point_count < self.config.min_points
                 || measurement.bounds.width < self.config.min_width
                 || measurement.bounds.height < self.config.min_height
