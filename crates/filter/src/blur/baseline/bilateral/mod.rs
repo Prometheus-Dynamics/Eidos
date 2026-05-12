@@ -204,7 +204,11 @@ pub(crate) fn bilateral_rows_3x3_clamp_cached_luma(
     luma_ring.resize(width.saturating_mul(3), 0);
     luma_tags.clear();
     luma_tags.resize(3, usize::MAX);
-    prepare_bilateral_fixed_weights(config, fixed_weights);
+    if config.spatial_support == BilateralSpatialSupport::Disc {
+        prepare_bilateral_disc_fixed_weights(config, fixed_weights);
+    } else {
+        prepare_bilateral_fixed_weights(config, fixed_weights);
+    }
 
     let mut result = Ok(());
     dst.for_each_row_mut(|y, mut dst_row| {
@@ -242,16 +246,32 @@ pub(crate) fn bilateral_rows_3x3_clamp_cached_luma(
         if width == 0 {
             return;
         }
-        dst_data[0] = bilateral_3x3_fixed_clamp_edge(config, a, b, c, 0, width, fixed_weights);
-        let corner_weights = &fixed_weights[0..256];
-        let side_weights = &fixed_weights[256..512];
-        let center_weight = fixed_weights[2 * 256];
         if config.spatial_support == BilateralSpatialSupport::Disc {
+            let side_weights = &fixed_weights[0..256];
+            let center_weight = fixed_weights[256];
+            dst_data[0] =
+                bilateral_3x3_fixed_disc_clamp_edge(a, b, c, 0, width, side_weights, center_weight);
             for x in 1..width.saturating_sub(1) {
                 dst_data[x] =
                     ScalarBilateral3x3::disc_interior(a, b, c, x, side_weights, center_weight);
             }
+            if width > 1 {
+                let x = width - 1;
+                dst_data[x] = bilateral_3x3_fixed_disc_clamp_edge(
+                    a,
+                    b,
+                    c,
+                    x,
+                    width,
+                    side_weights,
+                    center_weight,
+                );
+            }
         } else {
+            dst_data[0] = bilateral_3x3_fixed_clamp_edge(config, a, b, c, 0, width, fixed_weights);
+            let corner_weights = &fixed_weights[0..256];
+            let side_weights = &fixed_weights[256..512];
+            let center_weight = fixed_weights[2 * 256];
             for x in 1..width.saturating_sub(1) {
                 dst_data[x] = ScalarBilateral3x3::square_interior(
                     a,
@@ -263,10 +283,11 @@ pub(crate) fn bilateral_rows_3x3_clamp_cached_luma(
                     center_weight,
                 );
             }
-        }
-        if width > 1 {
-            let x = width - 1;
-            dst_data[x] = bilateral_3x3_fixed_clamp_edge(config, a, b, c, x, width, fixed_weights);
+            if width > 1 {
+                let x = width - 1;
+                dst_data[x] =
+                    bilateral_3x3_fixed_clamp_edge(config, a, b, c, x, width, fixed_weights);
+            }
         }
     });
     result
@@ -342,6 +363,27 @@ pub(crate) fn bilateral_rows_3x3_clamp_native(
         }
     });
     result
+}
+
+pub(crate) fn prepare_bilateral_disc_fixed_weights(
+    config: BilateralConfig,
+    fixed_weights: &mut Vec<u32>,
+) {
+    const WEIGHT_SCALE: f32 = 1_048_576.0;
+    const WEIGHT_COUNT: usize = 257;
+    if fixed_weights.len() == WEIGHT_COUNT {
+        return;
+    }
+    let spatial_denom = 2.0 * config.spatial_sigma * config.spatial_sigma;
+    let range_denom = 2.0 * config.range_sigma * config.range_sigma;
+    let side_spatial = (-(1.0f32) / spatial_denom).exp();
+    fixed_weights.resize(WEIGHT_COUNT, 0);
+    for dr in 0..=255usize {
+        let diff = dr as f32;
+        let weight = side_spatial * (-(diff * diff) / range_denom).exp();
+        fixed_weights[dr] = (weight * WEIGHT_SCALE).round().max(1.0) as u32;
+    }
+    fixed_weights[256] = WEIGHT_SCALE as u32;
 }
 
 pub(crate) fn prepare_bilateral_fixed_weights(
@@ -432,6 +474,41 @@ pub(crate) fn bilateral_3x3_fixed_clamp_edge(
         b[x1],
         weights,
     )
+}
+
+#[inline(always)]
+pub(crate) fn bilateral_3x3_fixed_disc_clamp_edge(
+    a: &[u8],
+    b: &[u8],
+    c: &[u8],
+    x: usize,
+    width: usize,
+    side_weights: &[u32],
+    center_weight: u32,
+) -> u8 {
+    let x0 = x.saturating_sub(1);
+    let x1 = x;
+    let x2 = (x + 1).min(width.saturating_sub(1));
+    let center = b[x1];
+    let mut weighted = u32::from(center) * center_weight;
+    let mut weight_sum = center_weight;
+    let sample = a[x1];
+    let weight = side_weights[sample.abs_diff(center) as usize];
+    weighted += u32::from(sample) * weight;
+    weight_sum += weight;
+    let sample = b[x0];
+    let weight = side_weights[sample.abs_diff(center) as usize];
+    weighted += u32::from(sample) * weight;
+    weight_sum += weight;
+    let sample = b[x2];
+    let weight = side_weights[sample.abs_diff(center) as usize];
+    weighted += u32::from(sample) * weight;
+    weight_sum += weight;
+    let sample = c[x1];
+    let weight = side_weights[sample.abs_diff(center) as usize];
+    weighted += u32::from(sample) * weight;
+    weight_sum += weight;
+    ((weighted + weight_sum / 2) / weight_sum) as u8
 }
 
 #[inline(always)]
