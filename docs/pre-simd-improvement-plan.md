@@ -160,6 +160,19 @@ Remaining gap:
   equal-row cases still use the padded byte scratch plane (`1.98 MiB`). The
   remaining scalar work is memory-shape work, not algorithm relabeling.
 
+External-mode progress:
+
+- Done: `suzuki_abe_external_border_following` now marks frame-connected
+  background with a horizontal run stack instead of a per-pixel `u32` frontier,
+  preserving the same 4-connected external-background semantics.
+- Done: all-foreground masks use the direct frame-contour path for external
+  Suzuki-Abe mode. Focused 1920x1080 verification in
+  `/tmp/eidos_external_bg_runstack_fast2` moved dense/camera/flat cases from
+  about `0.73-0.77 ms` and `506 KiB` scratch to about `0.12 ms` and `224 B`.
+  Sparse moved from about `15.4-15.9 ms` and `4.49 MiB` scratch to about
+  `4.0 ms` and `522 KiB`. Random stayed roughly flat, and gradient improved
+  slightly.
+
 ### Connected Components And Region Extraction
 
 - Prefer run-length or scanline queues over pixel queues.

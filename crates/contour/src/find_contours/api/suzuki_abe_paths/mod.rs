@@ -8,6 +8,10 @@ impl ContourFinder {
         height: usize,
         pixels: usize,
     ) {
+        if mask_all_nonzero(mask_rows, width, height) {
+            self.trace_all_foreground_frame_contour(width, height);
+            return;
+        }
         self.boundary_marks.ensure_clear(pixels);
         self.mark_frame_connected_background(mask_rows, width, height, pixels);
         for y in 0..height {
@@ -716,22 +720,50 @@ impl ContourFinder {
                 self.try_enqueue_external_background(mask_rows, width, width - 1, y);
             }
         }
-        while let Some(index) = self.queue.pop() {
-            let index = index as usize;
-            let x = index % width;
-            let y = index / width;
-            if x > 0 {
-                self.try_enqueue_external_background(mask_rows, width, x - 1, y);
-            }
-            if x + 1 < width {
-                self.try_enqueue_external_background(mask_rows, width, x + 1, y);
-            }
+        while let (Some(end_x), Some(start_x), Some(y)) =
+            (self.queue.pop(), self.queue.pop(), self.queue.pop())
+        {
+            let y = y as usize;
+            let start_x = start_x as usize;
+            let end_x = end_x as usize;
             if y > 0 {
-                self.try_enqueue_external_background(mask_rows, width, x, y - 1);
+                self.try_enqueue_external_background_runs_in_span(
+                    mask_rows,
+                    width,
+                    y - 1,
+                    start_x,
+                    end_x,
+                );
             }
             if y + 1 < height {
-                self.try_enqueue_external_background(mask_rows, width, x, y + 1);
+                self.try_enqueue_external_background_runs_in_span(
+                    mask_rows,
+                    width,
+                    y + 1,
+                    start_x,
+                    end_x,
+                );
             }
+        }
+    }
+
+    pub(crate) fn try_enqueue_external_background_runs_in_span(
+        &mut self,
+        mask_rows: &[&[u8]],
+        width: usize,
+        y: usize,
+        start_x: usize,
+        end_x: usize,
+    ) {
+        let row = mask_rows[y];
+        let row_base = y * width;
+        let mut x = start_x;
+        while x <= end_x {
+            let index = row_base + x;
+            if !self.background_marks.is_set(index) && row[x] == 0 {
+                self.try_enqueue_external_background(mask_rows, width, x, y);
+            }
+            x += 1;
         }
     }
 
@@ -746,8 +778,31 @@ impl ContourFinder {
         if self.background_marks.is_set(index) || mask_rows[y][x] != 0 {
             return;
         }
-        self.background_marks.set(index);
-        self.queue.push(index as u32);
+        let row = mask_rows[y];
+        let row_base = y * width;
+        let mut start_x = x;
+        while start_x > 0 {
+            let next = start_x - 1;
+            let next_index = row_base + next;
+            if self.background_marks.is_set(next_index) || row[next] != 0 {
+                break;
+            }
+            start_x = next;
+        }
+        let mut end_x = x;
+        while end_x + 1 < width {
+            let next = end_x + 1;
+            let next_index = row_base + next;
+            if self.background_marks.is_set(next_index) || row[next] != 0 {
+                break;
+            }
+            end_x = next;
+        }
+        self.background_marks
+            .set_range(row_base + start_x, row_base + end_x + 1);
+        self.queue.push(y as u32);
+        self.queue.push(start_x as u32);
+        self.queue.push(end_x as u32);
     }
 
     #[inline]
