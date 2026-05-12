@@ -417,7 +417,7 @@ pub(crate) fn suzuki_direction_index_unchecked(
 #[inline]
 pub(crate) fn suzuki_index(width: usize, height: usize, x: isize, y: isize) -> Option<usize> {
     (x >= 0 && y >= 0 && (x as usize) < width && (y as usize) < height)
-        .then_some(y as usize * width + x as usize)
+        .then(|| y as usize * width + x as usize)
 }
 
 #[inline]
@@ -468,6 +468,49 @@ pub(crate) fn mask_likely_fits_suzuki_u8_budget(
         }
     }
     true
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct MaskForegroundBounds {
+    pub(crate) left: usize,
+    pub(crate) top: usize,
+    pub(crate) right: usize,
+    pub(crate) bottom: usize,
+}
+
+pub(crate) fn mask_foreground_bounds(
+    mask_rows: &[&[u8]],
+    width: usize,
+    height: usize,
+) -> Option<MaskForegroundBounds> {
+    let mut left = width;
+    let mut top = height;
+    let mut right = 0usize;
+    let mut bottom = 0usize;
+    for (y, row) in mask_rows.iter().take(height).enumerate() {
+        let row = &row[..width];
+        if !slice_has_nonzero_u8(row) {
+            continue;
+        }
+        let Some(row_left) = row.iter().position(|&value| value != 0) else {
+            continue;
+        };
+        let row_right = row
+            .iter()
+            .rposition(|&value| value != 0)
+            .expect("row has a foreground pixel")
+            + 1;
+        left = left.min(row_left);
+        right = right.max(row_right);
+        top = top.min(y);
+        bottom = y + 1;
+    }
+    (top < bottom).then_some(MaskForegroundBounds {
+        left,
+        top,
+        right,
+        bottom,
+    })
 }
 
 pub(crate) fn mask_all_nonzero(mask_rows: &[&[u8]], width: usize, height: usize) -> bool {

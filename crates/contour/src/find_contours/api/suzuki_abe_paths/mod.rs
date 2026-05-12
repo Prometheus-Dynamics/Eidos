@@ -45,6 +45,45 @@ impl ContourFinder {
         height: usize,
         pixels: usize,
     ) {
+        if mask_all_nonzero(mask_rows, width, height) {
+            self.trace_all_foreground_frame_contour(width, height);
+            return;
+        }
+        let Some(bounds) = mask_foreground_bounds(mask_rows, width, height) else {
+            return;
+        };
+        if bounds.left != 0 || bounds.top != 0 || bounds.right != width || bounds.bottom != height {
+            let cropped_width = bounds.right - bounds.left;
+            let cropped_height = bounds.bottom - bounds.top;
+            let mut cropped_rows = SmallVec::<[&[u8]; 2048]>::new();
+            for row in mask_rows.iter().take(bounds.bottom).skip(bounds.top) {
+                cropped_rows.push(&row[bounds.left..bounds.right]);
+            }
+            let previous_offset = self.config.roi_offset;
+            self.config.roi_offset = PointI {
+                x: previous_offset.x.saturating_add(bounds.left as i32),
+                y: previous_offset.y.saturating_add(bounds.top as i32),
+            };
+            self.trace_suzuki_abe_ccomp_borders_roi(
+                &cropped_rows,
+                cropped_width,
+                cropped_height,
+                cropped_width * cropped_height,
+            );
+            self.config.roi_offset = previous_offset;
+            return;
+        }
+
+        self.trace_suzuki_abe_ccomp_borders_roi(mask_rows, width, height, pixels);
+    }
+
+    pub(crate) fn trace_suzuki_abe_ccomp_borders_roi(
+        &mut self,
+        mask_rows: &[&[u8]],
+        width: usize,
+        height: usize,
+        pixels: usize,
+    ) {
         if !self.trace_suzuki_abe_ccomp_borders_u8(mask_rows, width, height) {
             return;
         }
@@ -185,10 +224,6 @@ impl ContourFinder {
         width: usize,
         height: usize,
     ) -> bool {
-        if mask_all_nonzero(mask_rows, width, height) {
-            self.trace_all_foreground_frame_contour(width, height);
-            return false;
-        }
         if !mask_likely_fits_suzuki_u8_budget(mask_rows, width, height) {
             return true;
         }

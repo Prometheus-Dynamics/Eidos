@@ -305,6 +305,56 @@ fn suzuki_abe_ccomp_border_following_can_suppress_hole_outputs() {
 }
 
 #[test]
+fn suzuki_abe_ccomp_border_following_preserves_cropped_roi_coordinates() {
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 11,
+        height: 9,
+    })
+    .build_mask()
+    .expect("mask");
+    mask.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            if (3..=6).contains(&y) {
+                row.data()[4..=8].fill(255);
+            }
+            if y == 4 {
+                row.data()[6] = 0;
+            }
+        });
+    let mut finder = ContourFinder::new(ContourFinderConfig {
+        algorithm: ContourTraceAlgorithm::SuzukiAbeCcompBorderFollowing,
+        ..ContourFinderConfig::default()
+    });
+
+    let contours = finder
+        .apply(ContourFinderArgs { mask: &mask })
+        .expect("contours")
+        .clone();
+    let measurements = ContourMeasurer::new().apply(&contours).clone();
+
+    assert_eq!(contours.items.len(), 2);
+    assert_eq!(
+        measurements.items[0].bounds,
+        RectI {
+            x: 4,
+            y: 3,
+            width: 5,
+            height: 4,
+        }
+    );
+    assert_eq!(finder.hole_indices().count(), 1);
+    assert!(
+        contours
+            .items
+            .iter()
+            .flat_map(|contour| contour.points.iter())
+            .all(|point| point.x >= 4 && point.y >= 3)
+    );
+}
+
+#[test]
 fn suzuki_abe_ccomp_border_following_falls_back_after_byte_label_budget() {
     let mut mask = FrameFixture::new(FixtureSize {
         width: 48,
