@@ -1,8 +1,8 @@
 use super::*;
-include!("allocation.rs");
-include!("grayscale_arithmetic.rs");
-include!("combine.rs");
-include!("hit_or_miss.rs");
-include!("reconstruction.rs");
-include!("basic.rs");
-include!("morphology.rs");
+include!("allocation/mod.rs");
+include!("grayscale_arithmetic/mod.rs");
+include!("combine/mod.rs");
+include!("hit_or_miss/mod.rs");
+include!("reconstruction/mod.rs");
+include!("basic/mod.rs");
+include!("morphology/mod.rs");

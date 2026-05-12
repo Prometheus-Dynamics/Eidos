@@ -1,3 +1,3 @@
-include!("api.rs");
-include!("nearest_kernel.rs");
-include!("roi.rs");
+include!("api/mod.rs");
+include!("nearest_kernel/mod.rs");
+include!("roi/mod.rs");

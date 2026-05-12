@@ -1,5 +1,5 @@
-include!("api.rs");
-include!("segments.rs");
-include!("points.rs");
-include!("luma.rs");
-include!("target_arrow.rs");
+include!("api/mod.rs");
+include!("segments/mod.rs");
+include!("points/mod.rs");
+include!("luma/mod.rs");
+include!("target_arrow/mod.rs");

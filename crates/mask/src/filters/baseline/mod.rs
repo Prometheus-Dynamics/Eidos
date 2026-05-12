@@ -1,7 +1,7 @@
 use super::*;
-include!("holes_border.rs");
-include!("flood_fill.rs");
-include!("distance_transform.rs");
-include!("cleanup_integral.rs");
-include!("skeletonize_zhang_suen.rs");
-include!("gradient_gate.rs");
+include!("holes_border/mod.rs");
+include!("flood_fill/mod.rs");
+include!("distance_transform/mod.rs");
+include!("cleanup_integral/mod.rs");
+include!("skeletonize_zhang_suen/mod.rs");
+include!("gradient_gate/mod.rs");

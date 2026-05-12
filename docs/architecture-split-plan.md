@@ -512,4 +512,9 @@ No step should mix architecture movement with algorithm or optimization changes.
 - [x] Removed residual catch-all `kernels` module directories from color, mask,
   filter, motion, and contour by moving current scalar implementations under
   `baseline` modules and color shared row helpers under `rows`.
+- [x] Normalized operation and algorithm leaves to directory modules across
+  color, mask, filter, contour, geometry, motion, draw, aruco, and detectors,
+  including baseline algorithm leaves and explicit contour/convolution
+  submodules. No operation-family split now depends on loose old-style sibling
+  implementation files.
 - [x] Verified the workspace after the shell split with `cargo check --workspace`.

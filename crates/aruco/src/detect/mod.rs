@@ -1,1 +1,1 @@
-include!("decode_quad.rs");
+include!("decode_quad/mod.rs");

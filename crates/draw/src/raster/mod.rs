@@ -1,4 +1,4 @@
 #![allow(clippy::too_many_arguments)]
 
-include!("basic.rs");
-include!("polygon.rs");
+include!("basic/mod.rs");
+include!("polygon/mod.rs");

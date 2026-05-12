@@ -1,8 +1,8 @@
 use super::*;
-include!("fixed.rs");
-include!("local_stats.rs");
-include!("adaptive_mean.rs");
-include!("adaptive_gaussian.rs");
-include!("hysteresis.rs");
-include!("utils.rs");
-include!("global_levels.rs");
+include!("fixed/mod.rs");
+include!("local_stats/mod.rs");
+include!("adaptive_mean/mod.rs");
+include!("adaptive_gaussian/mod.rs");
+include!("hysteresis/mod.rs");
+include!("utils/mod.rs");
+include!("global_levels/mod.rs");

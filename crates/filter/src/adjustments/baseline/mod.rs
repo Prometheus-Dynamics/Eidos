@@ -1,4 +1,4 @@
-include!("min_max.rs");
-include!("gaussian_blend.rs");
-include!("stretch_equalize.rs");
-include!("utils.rs");
+include!("min_max/mod.rs");
+include!("gaussian_blend/mod.rs");
+include!("stretch_equalize/mod.rs");
+include!("utils/mod.rs");

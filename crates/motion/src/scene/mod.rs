@@ -1,5 +1,5 @@
-include!("api.rs");
-include!("scoring.rs");
-include!("row_sum.rs");
-include!("accumulate.rs");
-include!("packed_luma.rs");
+include!("api/mod.rs");
+include!("scoring/mod.rs");
+include!("row_sum/mod.rs");
+include!("accumulate/mod.rs");
+include!("packed_luma/mod.rs");
