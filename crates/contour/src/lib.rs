@@ -4,8 +4,7 @@ pub use eidos_geometry::{PointF, PointI, Quad, RectI, RotatedRect, SizeF};
 pub type EidosResult<T> = Result<T, EidosError>;
 
 mod analysis;
-#[path = "find_contours/mod.rs"]
-mod finder;
+mod find_contours;
 mod types;
 
 pub use analysis::{

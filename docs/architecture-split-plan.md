@@ -28,12 +28,12 @@ src/
       output.rs
       algorithm_or_mode/
         mod.rs
-        scalar.rs
+        baseline.rs
         scratch.rs
         tests.rs
         backends/
           mod.rs
-          scalar.rs
+          baseline.rs
           simd.rs
           neon.rs
 ```
@@ -144,13 +144,13 @@ crates/color/src/
   ops/
     to_luma/
       mod.rs
-      scalar.rs
+      luma.rs
       packed.rs
     bayer/
       mod.rs
       bilinear/
         mod.rs
-        scalar.rs
+        bayer_bilinear.rs
         backends/
           mod.rs
     colorspace/
@@ -162,9 +162,9 @@ crates/color/src/
       premultiply.rs
       unpremultiply.rs
     channel_swap/
-      scalar.rs
+      packed_convert.rs
     histogram/
-      scalar.rs
+      histogram.rs
     mask/
       threshold.rs
       apply.rs
@@ -189,7 +189,7 @@ crates/mask/src/
     connected_components/
   threshold/
     fixed/
-      scalar.rs
+      fixed.rs
       packed.rs
     otsu/
     triangle/
@@ -200,7 +200,7 @@ crates/mask/src/
     hysteresis/
   filters/
     downscale/
-      scalar.rs
+      downscale.rs
     flood_fill/
       seeded.rs
       luma_tolerance.rs
@@ -215,7 +215,7 @@ crates/mask/src/
       l2.rs
     skeletonize/
       zhang_suen/
-        scalar.rs
+        skeletonize_zhang_suen.rs
     watershed/
     gradient_gate/
 ```
@@ -235,7 +235,7 @@ crates/filter/src/
       separable/
     median/
     bilateral/
-      scalar.rs
+      bilateral.rs
       backends/
     local/
     speckle/
@@ -276,11 +276,11 @@ crates/contour/src/
     output.rs
     suzuki_abe/
       ccomp/
-        scalar.rs
+        suzuki_abe.rs
         hierarchy.rs
         scratch.rs
       external/
-        scalar.rs
+        suzuki_abe.rs
         hierarchy.rs
     connected_components/
       boundaries.rs
@@ -332,7 +332,7 @@ warp translation, generic warp.
 crates/motion/src/
   difference/
     absolute/
-      scalar.rs
+      roi_abs_diff.rs
       packed_luma.rs
     threshold/
     frame_difference/
@@ -342,7 +342,7 @@ crates/motion/src/
     running_average/
     running_variance/
   scene/
-    scalar.rs
+    scoring.rs
     packed_luma.rs
   flow/
     lucas_kanade/
@@ -415,7 +415,7 @@ crates/benches/src/
   support/
     mod.rs
     catalog.rs
-    matrix.rs
+    matrix_core.rs
     compare.rs
     reporting.rs
     runners/
@@ -463,10 +463,10 @@ No step should mix architecture movement with algorithm or optimization changes.
   `geometry::{resize,warp}`, `motion::{flow,scene}`, `draw::{primitives,overlays,raster}`,
   `aruco::detect`, and `detectors::pipeline`.
 - [x] Moved large implementation bodies out of new `mod.rs` shells into named
-  implementation files such as `scalar.rs`, `matrix.rs`, `affine.rs`,
-  `decode_quad.rs`, and `composition.rs`.
-- [x] Moved remaining motion and contour-analysis `kernels.rs` files into
-  `kernels/scalar.rs` shell modules.
+  implementation files such as `bayer_bilinear.rs`, `matrix_core.rs`,
+  `api.rs`, `decode_quad.rs`, and `composition.rs`.
+- [x] Moved remaining motion and contour-analysis broad kernel files into
+  named operation modules.
 - [x] Split `benches::support` into `types`, `matrix_core`, `reporting`,
   `catalog`, `runners`, `fixtures`, and `formats` files.
 - [x] Split `sampling` out of monolithic `lib.rs` into type, policy,
@@ -504,7 +504,9 @@ No step should mix architecture movement with algorithm or optimization changes.
   separate modules.
 - [x] Reviewed `detectors`; crate is orchestration-only with aruco wrapper and
   pipeline composition separated from lower-crate kernels.
-- [x] Removed remaining generic `scalar.rs` module filenames by renaming
+- [x] Removed remaining generic baseline module filenames by renaming
   contour analysis kernels to `geometry_metrics.rs` and motion flow to
   `planning.rs`.
+- [x] Renamed contour tests to `find_contours.rs` and removed stale baseline
+  filename references from the architecture examples.
 - [x] Verified the workspace after the shell split with `cargo check --workspace`.
