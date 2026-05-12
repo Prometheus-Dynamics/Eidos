@@ -465,4 +465,6 @@ No step should mix architecture movement with algorithm or optimization changes.
 - [x] Moved large implementation bodies out of new `mod.rs` shells into named
   implementation files such as `scalar.rs`, `matrix.rs`, `affine.rs`,
   `decode_quad.rs`, and `composition.rs`.
+- [x] Moved remaining motion and contour-analysis `kernels.rs` files into
+  `kernels/scalar.rs` shell modules.
 - [x] Verified the workspace after the shell split with `cargo check --workspace`.
