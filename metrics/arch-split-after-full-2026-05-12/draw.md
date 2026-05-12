@@ -4,423 +4,423 @@ Rows are grouped by fixture, operation, format path, resolution, and output. `ns
 
 | Fixture | Operation | Method | Input | Output | Declared Path | Metrics Path | Size | Iterations | Time/iter | ns/px | MP/s | Total op time | Scratch | Scratch B/px | Temp Alloc | Output Alloc | Output Allocs | Conversions | Metrics Materializes | Declared Materializes |
 | --- | --- | --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| gradient | draw_primitives | Bresenham lines, filled rectangles, and circles | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.70 ms | 0 | 1219.76 | 17.00 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | draw_primitives | Bresenham lines, filled rectangles, and circles | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.64 ms | 0 | 1265.03 | 16.39 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | draw_primitives | Bresenham lines, filled rectangles, and circles | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.64 ms | 0 | 1261.20 | 16.44 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | draw_primitives | Bresenham lines, filled rectangles, and circles | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.64 ms | 0 | 1263.96 | 16.41 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | draw_primitives | Bresenham lines, filled rectangles, and circles | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 1.65 ms | 0 | 1259.78 | 16.46 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | draw_primitives | Bresenham lines, filled rectangles, and circles | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 1.64 ms | 0 | 1260.86 | 16.45 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | draw_contours | polyline contour rasterization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 11.67 ms | 5 | 177.63 | 116.73 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | draw_contours | polyline contour rasterization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 11.79 ms | 5 | 175.83 | 117.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | draw_contours | polyline contour rasterization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 11.88 ms | 5 | 174.53 | 118.81 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | draw_contours | polyline contour rasterization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 11.73 ms | 5 | 176.75 | 117.32 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | draw_contours | polyline contour rasterization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 11.76 ms | 5 | 176.36 | 117.58 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | draw_contours | polyline contour rasterization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 11.79 ms | 5 | 175.83 | 117.93 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | draw_detections | detection bounding-box overlay | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 78.82 us | 0 | 26307.71 | 788.21 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | draw_detections | detection bounding-box overlay | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 81.89 us | 0 | 25323.01 | 818.86 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | draw_detections | detection bounding-box overlay | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 81.54 us | 0 | 25431.40 | 815.37 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | draw_detections | detection bounding-box overlay | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 79.07 us | 0 | 26224.86 | 790.70 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | draw_detections | detection bounding-box overlay | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 81.55 us | 0 | 25428.28 | 815.47 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | draw_detections | detection bounding-box overlay | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 79.46 us | 0 | 26097.46 | 794.56 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | draw_component_labels | component label colorization overlay | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 77.33 us | 0 | 26816.68 | 773.25 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | draw_component_labels | component label colorization overlay | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 80.35 us | 0 | 25807.42 | 803.49 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | draw_component_labels | component label colorization overlay | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 76.99 us | 0 | 26933.37 | 769.90 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | draw_component_labels | component label colorization overlay | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 77.28 us | 0 | 26832.99 | 772.78 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | draw_component_labels | component label colorization overlay | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 80.58 us | 0 | 25733.43 | 805.80 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | draw_component_labels | component label colorization overlay | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 77.38 us | 0 | 26798.31 | 773.78 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | draw_pose_axes | projected pose-axis line rasterization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 727.78 us | 0 | 2849.21 | 7.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | draw_pose_axes | projected pose-axis line rasterization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 747.98 us | 0 | 2772.26 | 7.48 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | draw_pose_axes | projected pose-axis line rasterization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 745.02 us | 0 | 2783.28 | 7.45 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | draw_pose_axes | projected pose-axis line rasterization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 753.80 us | 0 | 2750.85 | 7.54 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | draw_pose_axes | projected pose-axis line rasterization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 727.97 us | 0 | 2848.47 | 7.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | draw_pose_axes | projected pose-axis line rasterization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 750.99 us | 0 | 2761.16 | 7.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | draw_flow_vectors | sparse optical-flow vector rasterization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 12.53 us | 0 | 165504.03 | 125.29 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | draw_flow_vectors | sparse optical-flow vector rasterization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 12.74 us | 0 | 162814.07 | 127.36 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | draw_flow_vectors | sparse optical-flow vector rasterization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 13.27 us | 0 | 156309.36 | 132.66 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | draw_flow_vectors | sparse optical-flow vector rasterization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 12.86 us | 0 | 161256.71 | 128.59 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | draw_flow_vectors | sparse optical-flow vector rasterization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 12.44 us | 0 | 166688.10 | 124.40 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | draw_flow_vectors | sparse optical-flow vector rasterization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 13.39 us | 0 | 154884.97 | 133.88 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | overlay_mask | alpha mask overlay over packed color frame | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 8.50 ms | 4 | 244.09 | 84.95 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | overlay_mask | alpha mask overlay over packed color frame | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 8.45 ms | 4 | 245.38 | 84.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | overlay_mask | alpha mask overlay over packed color frame | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 8.51 ms | 4 | 243.76 | 85.07 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | overlay_mask | alpha mask overlay over packed color frame | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 8.52 ms | 4 | 243.51 | 85.15 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | overlay_mask | alpha mask overlay over packed color frame | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 9.32 ms | 4 | 222.58 | 93.16 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | overlay_mask | alpha mask overlay over packed color frame | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 8.50 ms | 4 | 243.83 | 85.04 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | draw_heat_map | heat-map lookup colorization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 11.52 ms | 5 | 179.95 | 115.23 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | draw_heat_map | heat-map lookup colorization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 11.60 ms | 5 | 178.78 | 115.99 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | draw_heat_map | heat-map lookup colorization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 11.53 ms | 5 | 179.85 | 115.30 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | draw_heat_map | heat-map lookup colorization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 11.72 ms | 5 | 176.96 | 117.18 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | draw_heat_map | heat-map lookup colorization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 11.75 ms | 5 | 176.43 | 117.53 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | draw_heat_map | heat-map lookup colorization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 11.58 ms | 5 | 179.09 | 115.79 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | draw_label_map | label-map palette colorization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 11.61 ms | 5 | 178.59 | 116.11 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | draw_label_map | label-map palette colorization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 11.65 ms | 5 | 178.00 | 116.49 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | draw_label_map | label-map palette colorization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 11.15 ms | 5 | 186.00 | 111.49 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | draw_label_map | label-map palette colorization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 11.03 ms | 5 | 187.98 | 110.31 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | draw_label_map | label-map palette colorization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 11.53 ms | 5 | 179.92 | 115.25 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | draw_label_map | label-map palette colorization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 11.23 ms | 5 | 184.57 | 112.35 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | overlay_frame | alpha blend packed color frame overlay | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 130.04 us | 0 | 15945.25 | 1.30 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | overlay_frame | alpha blend packed color frame overlay | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 161.34 us | 0 | 12852.68 | 1.61 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | overlay_frame | alpha blend packed color frame overlay | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 185.15 us | 0 | 11199.57 | 1.85 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | overlay_frame | alpha blend packed color frame overlay | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 150.88 us | 0 | 13743.74 | 1.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | overlay_frame | alpha blend packed color frame overlay | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 324.07 us | 0 | 6398.68 | 3.24 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| gradient | overlay_frame | alpha blend packed color frame overlay | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 252.13 us | 0 | 8224.46 | 2.52 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | draw_primitives | Bresenham lines, filled rectangles, and circles | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.71 ms | 0 | 1211.45 | 17.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | draw_primitives | Bresenham lines, filled rectangles, and circles | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.64 ms | 0 | 1267.07 | 16.37 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | draw_primitives | Bresenham lines, filled rectangles, and circles | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.70 ms | 0 | 1223.20 | 16.95 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | draw_primitives | Bresenham lines, filled rectangles, and circles | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.64 ms | 0 | 1265.09 | 16.39 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | draw_primitives | Bresenham lines, filled rectangles, and circles | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 1.64 ms | 0 | 1264.00 | 16.41 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | draw_primitives | Bresenham lines, filled rectangles, and circles | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 1.69 ms | 0 | 1224.44 | 16.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | draw_contours | polyline contour rasterization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 11.71 ms | 5 | 177.13 | 117.07 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | draw_contours | polyline contour rasterization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 11.76 ms | 5 | 176.33 | 117.60 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | draw_contours | polyline contour rasterization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 11.67 ms | 5 | 177.69 | 116.70 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | draw_contours | polyline contour rasterization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 11.72 ms | 5 | 176.89 | 117.23 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | draw_contours | polyline contour rasterization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 11.66 ms | 5 | 177.91 | 116.55 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | draw_contours | polyline contour rasterization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 11.87 ms | 5 | 174.63 | 118.74 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | draw_detections | detection bounding-box overlay | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 78.73 us | 0 | 26338.12 | 787.30 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | draw_detections | detection bounding-box overlay | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 79.57 us | 0 | 26059.09 | 795.73 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | draw_detections | detection bounding-box overlay | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 79.26 us | 0 | 26161.01 | 792.63 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | draw_detections | detection bounding-box overlay | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 79.57 us | 0 | 26059.75 | 795.71 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | draw_detections | detection bounding-box overlay | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 79.58 us | 0 | 26056.14 | 795.82 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | draw_detections | detection bounding-box overlay | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 79.58 us | 0 | 26056.80 | 795.80 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | draw_component_labels | component label colorization overlay | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 77.54 us | 0 | 26740.95 | 775.44 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | draw_component_labels | component label colorization overlay | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 77.08 us | 0 | 26901.22 | 770.82 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | draw_component_labels | component label colorization overlay | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 80.34 us | 0 | 25809.02 | 803.44 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | draw_component_labels | component label colorization overlay | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 77.12 us | 0 | 26886.22 | 771.25 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | draw_component_labels | component label colorization overlay | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 79.81 us | 0 | 25982.68 | 798.07 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | draw_component_labels | component label colorization overlay | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 77.42 us | 0 | 26782.39 | 774.24 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | draw_pose_axes | projected pose-axis line rasterization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 752.85 us | 0 | 2754.34 | 7.53 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | draw_pose_axes | projected pose-axis line rasterization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 726.29 us | 0 | 2855.05 | 7.26 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | draw_pose_axes | projected pose-axis line rasterization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 740.43 us | 0 | 2800.53 | 7.40 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | draw_pose_axes | projected pose-axis line rasterization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 725.16 us | 0 | 2859.52 | 7.25 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | draw_pose_axes | projected pose-axis line rasterization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 727.65 us | 0 | 2849.71 | 7.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | draw_pose_axes | projected pose-axis line rasterization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 753.11 us | 0 | 2753.40 | 7.53 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | draw_flow_vectors | sparse optical-flow vector rasterization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 12.66 us | 0 | 163765.60 | 126.62 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | draw_flow_vectors | sparse optical-flow vector rasterization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 13.02 us | 0 | 159274.91 | 130.19 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | draw_flow_vectors | sparse optical-flow vector rasterization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 12.50 us | 0 | 165834.93 | 125.04 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | draw_flow_vectors | sparse optical-flow vector rasterization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 12.75 us | 0 | 162622.54 | 127.51 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | draw_flow_vectors | sparse optical-flow vector rasterization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 12.79 us | 0 | 162164.70 | 127.87 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | draw_flow_vectors | sparse optical-flow vector rasterization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 13.38 us | 0 | 154919.69 | 133.85 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | overlay_mask | alpha mask overlay over packed color frame | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 9.24 ms | 4 | 224.43 | 92.39 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | overlay_mask | alpha mask overlay over packed color frame | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 9.39 ms | 4 | 220.89 | 93.87 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | overlay_mask | alpha mask overlay over packed color frame | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 8.44 ms | 4 | 245.66 | 84.41 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | overlay_mask | alpha mask overlay over packed color frame | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 8.53 ms | 4 | 242.99 | 85.34 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | overlay_mask | alpha mask overlay over packed color frame | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 8.67 ms | 4 | 239.06 | 86.74 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | overlay_mask | alpha mask overlay over packed color frame | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 8.54 ms | 4 | 242.78 | 85.41 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | draw_heat_map | heat-map lookup colorization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 11.87 ms | 5 | 174.64 | 118.74 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | draw_heat_map | heat-map lookup colorization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 11.74 ms | 5 | 176.70 | 117.35 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | draw_heat_map | heat-map lookup colorization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 11.57 ms | 5 | 179.25 | 115.68 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | draw_heat_map | heat-map lookup colorization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 11.71 ms | 5 | 177.15 | 117.05 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | draw_heat_map | heat-map lookup colorization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 11.69 ms | 5 | 177.41 | 116.88 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | draw_heat_map | heat-map lookup colorization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 11.64 ms | 5 | 178.09 | 116.43 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | draw_label_map | label-map palette colorization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 11.19 ms | 5 | 185.36 | 111.87 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | draw_label_map | label-map palette colorization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 11.06 ms | 5 | 187.40 | 110.65 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | draw_label_map | label-map palette colorization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 11.13 ms | 5 | 186.34 | 111.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | draw_label_map | label-map palette colorization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 11.12 ms | 5 | 186.49 | 111.19 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | draw_label_map | label-map palette colorization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 11.24 ms | 5 | 184.56 | 112.35 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | draw_label_map | label-map palette colorization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 11.12 ms | 5 | 186.48 | 111.20 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | overlay_frame | alpha blend packed color frame overlay | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 140.18 us | 0 | 14791.99 | 1.40 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | overlay_frame | alpha blend packed color frame overlay | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 163.38 us | 0 | 12691.73 | 1.63 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | overlay_frame | alpha blend packed color frame overlay | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 124.50 us | 0 | 16654.89 | 1.25 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | overlay_frame | alpha blend packed color frame overlay | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 202.82 us | 0 | 10223.79 | 2.03 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | overlay_frame | alpha blend packed color frame overlay | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 212.46 us | 0 | 9759.77 | 2.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| random | overlay_frame | alpha blend packed color frame overlay | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 185.34 us | 0 | 11188.03 | 1.85 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | draw_primitives | Bresenham lines, filled rectangles, and circles | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.67 ms | 0 | 1239.05 | 16.74 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | draw_primitives | Bresenham lines, filled rectangles, and circles | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.64 ms | 0 | 1263.34 | 16.41 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | draw_primitives | Bresenham lines, filled rectangles, and circles | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.68 ms | 0 | 1235.27 | 16.79 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | draw_primitives | Bresenham lines, filled rectangles, and circles | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.66 ms | 0 | 1251.54 | 16.57 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | draw_primitives | Bresenham lines, filled rectangles, and circles | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 1.65 ms | 0 | 1260.15 | 16.46 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | draw_primitives | Bresenham lines, filled rectangles, and circles | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 1.64 ms | 0 | 1261.62 | 16.44 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | draw_contours | polyline contour rasterization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 11.75 ms | 5 | 176.54 | 117.46 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | draw_contours | polyline contour rasterization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 11.72 ms | 5 | 176.87 | 117.24 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | draw_contours | polyline contour rasterization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 11.81 ms | 5 | 175.61 | 118.08 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | draw_contours | polyline contour rasterization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 11.86 ms | 5 | 174.91 | 118.55 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | draw_contours | polyline contour rasterization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 11.70 ms | 5 | 177.17 | 117.04 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | draw_contours | polyline contour rasterization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 12.04 ms | 5 | 172.21 | 120.41 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | draw_detections | detection bounding-box overlay | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 82.71 us | 0 | 25070.43 | 827.11 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | draw_detections | detection bounding-box overlay | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 78.36 us | 0 | 26463.83 | 783.56 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | draw_detections | detection bounding-box overlay | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 79.59 us | 0 | 26054.18 | 795.88 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | draw_detections | detection bounding-box overlay | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 79.38 us | 0 | 26123.77 | 793.76 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | draw_detections | detection bounding-box overlay | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 81.80 us | 0 | 25350.87 | 817.96 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | draw_detections | detection bounding-box overlay | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 79.31 us | 0 | 26145.83 | 793.09 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | draw_component_labels | component label colorization overlay | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 78.11 us | 0 | 26548.88 | 781.05 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | draw_component_labels | component label colorization overlay | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 77.61 us | 0 | 26719.58 | 776.06 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | draw_component_labels | component label colorization overlay | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 79.55 us | 0 | 26065.97 | 795.52 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | draw_component_labels | component label colorization overlay | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 80.44 us | 0 | 25778.22 | 804.40 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | draw_component_labels | component label colorization overlay | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 77.61 us | 0 | 26719.58 | 776.06 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | draw_component_labels | component label colorization overlay | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 78.06 us | 0 | 26564.52 | 780.59 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | draw_pose_axes | projected pose-axis line rasterization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 728.14 us | 0 | 2847.82 | 7.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | draw_pose_axes | projected pose-axis line rasterization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 758.98 us | 0 | 2732.10 | 7.59 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | draw_pose_axes | projected pose-axis line rasterization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 727.65 us | 0 | 2849.71 | 7.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | draw_pose_axes | projected pose-axis line rasterization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 750.79 us | 0 | 2761.91 | 7.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | draw_pose_axes | projected pose-axis line rasterization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 729.07 us | 0 | 2844.16 | 7.29 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | draw_pose_axes | projected pose-axis line rasterization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 728.91 us | 0 | 2844.80 | 7.29 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | draw_flow_vectors | sparse optical-flow vector rasterization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 12.76 us | 0 | 162507.84 | 127.60 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | draw_flow_vectors | sparse optical-flow vector rasterization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 12.90 us | 0 | 160756.65 | 128.99 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | draw_flow_vectors | sparse optical-flow vector rasterization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 13.00 us | 0 | 159495.42 | 130.01 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | draw_flow_vectors | sparse optical-flow vector rasterization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 13.05 us | 0 | 158908.73 | 130.49 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | draw_flow_vectors | sparse optical-flow vector rasterization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 13.34 us | 0 | 155395.68 | 133.44 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | draw_flow_vectors | sparse optical-flow vector rasterization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 12.78 us | 0 | 162317.03 | 127.75 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | overlay_mask | alpha mask overlay over packed color frame | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 921.08 us | 0 | 2251.27 | 9.21 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | overlay_mask | alpha mask overlay over packed color frame | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 900.89 us | 0 | 2301.72 | 9.01 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | overlay_mask | alpha mask overlay over packed color frame | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 888.73 us | 0 | 2333.21 | 8.89 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | overlay_mask | alpha mask overlay over packed color frame | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 914.30 us | 0 | 2267.96 | 9.14 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | overlay_mask | alpha mask overlay over packed color frame | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 919.52 us | 0 | 2255.08 | 9.20 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | overlay_mask | alpha mask overlay over packed color frame | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 886.53 us | 0 | 2338.99 | 8.87 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | draw_heat_map | heat-map lookup colorization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 11.72 ms | 5 | 176.97 | 117.17 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | draw_heat_map | heat-map lookup colorization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 11.65 ms | 5 | 177.95 | 116.53 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | draw_heat_map | heat-map lookup colorization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 11.87 ms | 5 | 174.76 | 118.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | draw_heat_map | heat-map lookup colorization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 11.66 ms | 5 | 177.79 | 116.63 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | draw_heat_map | heat-map lookup colorization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 11.65 ms | 5 | 177.95 | 116.53 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | draw_heat_map | heat-map lookup colorization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 11.64 ms | 5 | 178.15 | 116.40 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | draw_label_map | label-map palette colorization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 11.08 ms | 5 | 187.23 | 110.75 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | draw_label_map | label-map palette colorization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 11.21 ms | 5 | 185.05 | 112.06 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | draw_label_map | label-map palette colorization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 11.13 ms | 5 | 186.25 | 111.33 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | draw_label_map | label-map palette colorization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 11.10 ms | 5 | 186.74 | 111.04 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | draw_label_map | label-map palette colorization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 11.17 ms | 5 | 185.62 | 111.71 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | draw_label_map | label-map palette colorization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 11.23 ms | 5 | 184.71 | 112.26 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | overlay_frame | alpha blend packed color frame overlay | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 138.91 us | 0 | 14927.65 | 1.39 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | overlay_frame | alpha blend packed color frame overlay | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 187.27 us | 0 | 11072.96 | 1.87 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | overlay_frame | alpha blend packed color frame overlay | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 163.98 us | 0 | 12645.44 | 1.64 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | overlay_frame | alpha blend packed color frame overlay | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 146.96 us | 0 | 14109.67 | 1.47 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | overlay_frame | alpha blend packed color frame overlay | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 239.03 us | 0 | 8675.24 | 2.39 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| sparse | overlay_frame | alpha blend packed color frame overlay | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 204.40 us | 0 | 10145.06 | 2.04 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | draw_primitives | Bresenham lines, filled rectangles, and circles | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.68 ms | 0 | 1234.35 | 16.80 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | draw_primitives | Bresenham lines, filled rectangles, and circles | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.65 ms | 0 | 1260.11 | 16.46 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | draw_primitives | Bresenham lines, filled rectangles, and circles | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.65 ms | 0 | 1255.15 | 16.52 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | draw_primitives | Bresenham lines, filled rectangles, and circles | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.66 ms | 0 | 1252.70 | 16.55 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | draw_primitives | Bresenham lines, filled rectangles, and circles | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 1.69 ms | 0 | 1229.70 | 16.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | draw_primitives | Bresenham lines, filled rectangles, and circles | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 1.65 ms | 0 | 1259.45 | 16.46 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | draw_contours | polyline contour rasterization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 11.79 ms | 5 | 175.85 | 117.92 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | draw_contours | polyline contour rasterization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 11.73 ms | 5 | 176.73 | 117.33 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | draw_contours | polyline contour rasterization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 11.77 ms | 5 | 176.21 | 117.68 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | draw_contours | polyline contour rasterization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 11.85 ms | 5 | 174.92 | 118.55 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | draw_contours | polyline contour rasterization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 11.83 ms | 5 | 175.34 | 118.26 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | draw_contours | polyline contour rasterization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 12.05 ms | 5 | 172.02 | 120.55 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | draw_detections | detection bounding-box overlay | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 83.16 us | 0 | 24935.66 | 831.58 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | draw_detections | detection bounding-box overlay | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 79.74 us | 0 | 26003.86 | 797.42 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | draw_detections | detection bounding-box overlay | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 82.49 us | 0 | 25137.29 | 824.91 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | draw_detections | detection bounding-box overlay | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 79.86 us | 0 | 25964.79 | 798.62 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | draw_detections | detection bounding-box overlay | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 80.13 us | 0 | 25877.95 | 801.30 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | draw_detections | detection bounding-box overlay | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 81.87 us | 0 | 25328.58 | 818.68 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | draw_component_labels | component label colorization overlay | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 79.33 us | 0 | 26139.24 | 793.29 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | draw_component_labels | component label colorization overlay | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 80.16 us | 0 | 25869.88 | 801.55 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | draw_component_labels | component label colorization overlay | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 78.19 us | 0 | 26521.03 | 781.87 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | draw_component_labels | component label colorization overlay | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 79.62 us | 0 | 26044.36 | 796.18 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | draw_component_labels | component label colorization overlay | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 77.27 us | 0 | 26836.81 | 772.67 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | draw_component_labels | component label colorization overlay | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 77.87 us | 0 | 26630.02 | 778.67 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | draw_pose_axes | projected pose-axis line rasterization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 728.69 us | 0 | 2845.65 | 7.29 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | draw_pose_axes | projected pose-axis line rasterization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 754.44 us | 0 | 2748.51 | 7.54 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | draw_pose_axes | projected pose-axis line rasterization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 728.37 us | 0 | 2846.90 | 7.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | draw_pose_axes | projected pose-axis line rasterization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 756.46 us | 0 | 2741.21 | 7.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | draw_pose_axes | projected pose-axis line rasterization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 754.36 us | 0 | 2748.83 | 7.54 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | draw_pose_axes | projected pose-axis line rasterization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 759.75 us | 0 | 2729.33 | 7.60 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | draw_flow_vectors | sparse optical-flow vector rasterization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 13.07 us | 0 | 158629.13 | 130.72 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | draw_flow_vectors | sparse optical-flow vector rasterization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 13.72 us | 0 | 151081.97 | 137.25 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | draw_flow_vectors | sparse optical-flow vector rasterization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 13.15 us | 0 | 157736.19 | 131.46 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | draw_flow_vectors | sparse optical-flow vector rasterization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 13.35 us | 0 | 155337.48 | 133.49 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | draw_flow_vectors | sparse optical-flow vector rasterization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 13.16 us | 0 | 157508.55 | 131.65 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | draw_flow_vectors | sparse optical-flow vector rasterization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 13.16 us | 0 | 157544.45 | 131.62 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | overlay_mask | alpha mask overlay over packed color frame | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 8.62 ms | 4 | 240.46 | 86.23 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | overlay_mask | alpha mask overlay over packed color frame | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 8.60 ms | 4 | 241.11 | 86.00 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | overlay_mask | alpha mask overlay over packed color frame | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 8.75 ms | 4 | 237.03 | 87.48 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | draw_primitives | Bresenham lines, filled rectangles, and circles | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.65 ms | 0 | 1253.27 | 16.55 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | draw_primitives | Bresenham lines, filled rectangles, and circles | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.67 ms | 0 | 1244.79 | 16.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | draw_primitives | Bresenham lines, filled rectangles, and circles | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.70 ms | 0 | 1218.84 | 17.01 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | draw_primitives | Bresenham lines, filled rectangles, and circles | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.66 ms | 0 | 1248.94 | 16.60 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | draw_primitives | Bresenham lines, filled rectangles, and circles | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 1.65 ms | 0 | 1253.25 | 16.55 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | draw_primitives | Bresenham lines, filled rectangles, and circles | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 1.64 ms | 0 | 1265.29 | 16.39 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | draw_contours | polyline contour rasterization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 11.84 ms | 5 | 175.12 | 118.41 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | draw_contours | polyline contour rasterization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 11.94 ms | 5 | 173.64 | 119.42 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | draw_contours | polyline contour rasterization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 11.97 ms | 5 | 173.25 | 119.69 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | draw_contours | polyline contour rasterization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 11.61 ms | 5 | 178.65 | 116.07 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | draw_contours | polyline contour rasterization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 11.85 ms | 5 | 174.97 | 118.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | draw_contours | polyline contour rasterization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 12.01 ms | 5 | 172.63 | 120.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | draw_detections | detection bounding-box overlay | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 79.23 us | 0 | 26172.57 | 792.28 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | draw_detections | detection bounding-box overlay | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 79.47 us | 0 | 26091.22 | 794.75 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | draw_detections | detection bounding-box overlay | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 80.35 us | 0 | 25807.74 | 803.48 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | draw_detections | detection bounding-box overlay | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 79.33 us | 0 | 26139.57 | 793.28 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | draw_detections | detection bounding-box overlay | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 79.49 us | 0 | 26084.99 | 794.94 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | draw_detections | detection bounding-box overlay | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 79.78 us | 0 | 25989.85 | 797.85 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | draw_component_labels | component label colorization overlay | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 77.77 us | 0 | 26661.87 | 777.74 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | draw_component_labels | component label colorization overlay | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 97.92 us | 0 | 21175.61 | 979.24 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | draw_component_labels | component label colorization overlay | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 78.07 us | 0 | 26560.10 | 780.72 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | draw_component_labels | component label colorization overlay | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 78.08 us | 0 | 26559.08 | 780.75 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | draw_component_labels | component label colorization overlay | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 80.84 us | 0 | 25649.08 | 808.45 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | draw_component_labels | component label colorization overlay | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 80.42 us | 0 | 25786.23 | 804.15 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | draw_pose_axes | projected pose-axis line rasterization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 762.60 us | 0 | 2719.11 | 7.63 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | draw_pose_axes | projected pose-axis line rasterization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 750.47 us | 0 | 2763.08 | 7.50 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | draw_pose_axes | projected pose-axis line rasterization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 718.80 us | 0 | 2884.80 | 7.19 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | draw_pose_axes | projected pose-axis line rasterization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 753.18 us | 0 | 2753.13 | 7.53 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | draw_pose_axes | projected pose-axis line rasterization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 727.53 us | 0 | 2850.18 | 7.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | draw_pose_axes | projected pose-axis line rasterization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 773.46 us | 0 | 2680.95 | 7.73 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | draw_flow_vectors | sparse optical-flow vector rasterization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 12.44 us | 0 | 166701.50 | 124.39 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | draw_flow_vectors | sparse optical-flow vector rasterization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 15.08 us | 0 | 137515.75 | 150.79 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | draw_flow_vectors | sparse optical-flow vector rasterization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 13.10 us | 0 | 158277.99 | 131.01 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | draw_flow_vectors | sparse optical-flow vector rasterization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 12.71 us | 0 | 163159.97 | 127.09 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | draw_flow_vectors | sparse optical-flow vector rasterization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 12.87 us | 0 | 161068.82 | 128.74 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | draw_flow_vectors | sparse optical-flow vector rasterization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 12.57 us | 0 | 165003.58 | 125.67 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | overlay_mask | alpha mask overlay over packed color frame | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 8.49 ms | 4 | 244.20 | 84.91 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | overlay_mask | alpha mask overlay over packed color frame | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 8.54 ms | 4 | 242.87 | 85.38 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | overlay_mask | alpha mask overlay over packed color frame | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 8.59 ms | 4 | 241.51 | 85.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | overlay_mask | alpha mask overlay over packed color frame | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 8.53 ms | 4 | 242.98 | 85.34 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | overlay_mask | alpha mask overlay over packed color frame | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 8.48 ms | 4 | 244.57 | 84.78 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | overlay_mask | alpha mask overlay over packed color frame | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 8.60 ms | 4 | 241.22 | 85.96 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | draw_heat_map | heat-map lookup colorization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 11.74 ms | 5 | 176.60 | 117.42 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | draw_heat_map | heat-map lookup colorization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 11.71 ms | 5 | 177.06 | 117.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | draw_heat_map | heat-map lookup colorization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 13.18 ms | 6 | 157.27 | 131.85 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | draw_heat_map | heat-map lookup colorization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 12.03 ms | 5 | 172.31 | 120.34 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | draw_heat_map | heat-map lookup colorization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 12.06 ms | 5 | 172.00 | 120.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | draw_heat_map | heat-map lookup colorization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 11.97 ms | 5 | 173.25 | 119.69 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | draw_label_map | label-map palette colorization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 11.21 ms | 5 | 184.91 | 112.14 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | draw_label_map | label-map palette colorization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 11.39 ms | 5 | 182.04 | 113.91 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | draw_label_map | label-map palette colorization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 11.27 ms | 5 | 183.92 | 112.75 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | draw_label_map | label-map palette colorization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 11.45 ms | 5 | 181.07 | 114.52 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | draw_label_map | label-map palette colorization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 11.22 ms | 5 | 184.76 | 112.23 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | draw_label_map | label-map palette colorization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 11.25 ms | 5 | 184.35 | 112.48 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | overlay_frame | alpha blend packed color frame overlay | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 155.07 us | 0 | 13372.20 | 1.55 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | overlay_frame | alpha blend packed color frame overlay | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 142.55 us | 0 | 14546.58 | 1.43 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | overlay_frame | alpha blend packed color frame overlay | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 221.10 us | 0 | 9378.60 | 2.21 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | overlay_frame | alpha blend packed color frame overlay | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 135.74 us | 0 | 15275.93 | 1.36 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | overlay_frame | alpha blend packed color frame overlay | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 184.93 us | 0 | 11212.83 | 1.85 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| gradient | overlay_frame | alpha blend packed color frame overlay | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 286.54 us | 0 | 7236.71 | 2.87 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | draw_primitives | Bresenham lines, filled rectangles, and circles | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.63 ms | 0 | 1270.21 | 16.32 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | draw_primitives | Bresenham lines, filled rectangles, and circles | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.65 ms | 0 | 1254.81 | 16.53 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | draw_primitives | Bresenham lines, filled rectangles, and circles | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.68 ms | 0 | 1231.71 | 16.84 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | draw_primitives | Bresenham lines, filled rectangles, and circles | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.63 ms | 0 | 1268.84 | 16.34 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | draw_primitives | Bresenham lines, filled rectangles, and circles | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 1.64 ms | 0 | 1263.66 | 16.41 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | draw_primitives | Bresenham lines, filled rectangles, and circles | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 1.65 ms | 0 | 1258.84 | 16.47 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | draw_contours | polyline contour rasterization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 11.66 ms | 5 | 177.90 | 116.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | draw_contours | polyline contour rasterization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 11.60 ms | 5 | 178.83 | 115.95 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | draw_contours | polyline contour rasterization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 11.61 ms | 5 | 178.56 | 116.13 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | draw_contours | polyline contour rasterization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 11.66 ms | 5 | 177.85 | 116.59 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | draw_contours | polyline contour rasterization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 11.77 ms | 5 | 176.23 | 117.67 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | draw_contours | polyline contour rasterization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 11.70 ms | 5 | 177.27 | 116.97 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | draw_detections | detection bounding-box overlay | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 78.82 us | 0 | 26307.38 | 788.22 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | draw_detections | detection bounding-box overlay | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 82.19 us | 0 | 25229.96 | 821.88 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | draw_detections | detection bounding-box overlay | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 79.30 us | 0 | 26149.13 | 792.99 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | draw_detections | detection bounding-box overlay | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 82.08 us | 0 | 25261.62 | 820.85 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | draw_detections | detection bounding-box overlay | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 78.54 us | 0 | 26402.17 | 785.39 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | draw_detections | detection bounding-box overlay | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 78.81 us | 0 | 26312.05 | 788.08 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | draw_component_labels | component label colorization overlay | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 77.50 us | 0 | 26754.75 | 775.04 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | draw_component_labels | component label colorization overlay | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 80.67 us | 0 | 25703.45 | 806.74 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | draw_component_labels | component label colorization overlay | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 80.34 us | 0 | 25810.95 | 803.38 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | draw_component_labels | component label colorization overlay | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 77.35 us | 0 | 26808.71 | 773.48 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | draw_component_labels | component label colorization overlay | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 80.77 us | 0 | 25671.63 | 807.74 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | draw_component_labels | component label colorization overlay | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 77.50 us | 0 | 26756.13 | 775.00 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | draw_pose_axes | projected pose-axis line rasterization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 750.41 us | 0 | 2763.30 | 7.50 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | draw_pose_axes | projected pose-axis line rasterization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 723.95 us | 0 | 2864.29 | 7.24 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | draw_pose_axes | projected pose-axis line rasterization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 723.97 us | 0 | 2864.20 | 7.24 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | draw_pose_axes | projected pose-axis line rasterization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 724.12 us | 0 | 2863.61 | 7.24 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | draw_pose_axes | projected pose-axis line rasterization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 752.13 us | 0 | 2756.96 | 7.52 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | draw_pose_axes | projected pose-axis line rasterization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 730.48 us | 0 | 2838.69 | 7.30 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | draw_flow_vectors | sparse optical-flow vector rasterization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 12.89 us | 0 | 160918.83 | 128.86 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | draw_flow_vectors | sparse optical-flow vector rasterization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 12.77 us | 0 | 162342.44 | 127.73 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | draw_flow_vectors | sparse optical-flow vector rasterization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 13.25 us | 0 | 156545.37 | 132.46 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | draw_flow_vectors | sparse optical-flow vector rasterization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 12.52 us | 0 | 165570.11 | 125.24 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | draw_flow_vectors | sparse optical-flow vector rasterization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 13.27 us | 0 | 156226.93 | 132.73 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | draw_flow_vectors | sparse optical-flow vector rasterization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 12.70 us | 0 | 163288.45 | 126.99 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | overlay_mask | alpha mask overlay over packed color frame | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 9.56 ms | 4 | 216.85 | 95.62 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | overlay_mask | alpha mask overlay over packed color frame | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 9.37 ms | 4 | 221.34 | 93.69 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | overlay_mask | alpha mask overlay over packed color frame | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 8.76 ms | 4 | 236.84 | 87.55 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | overlay_mask | alpha mask overlay over packed color frame | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 8.61 ms | 4 | 240.91 | 86.08 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | overlay_mask | alpha mask overlay over packed color frame | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 9.77 ms | 4 | 212.20 | 97.72 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | overlay_mask | alpha mask overlay over packed color frame | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 8.58 ms | 4 | 241.72 | 85.79 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | draw_heat_map | heat-map lookup colorization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 11.61 ms | 5 | 178.55 | 116.13 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | draw_heat_map | heat-map lookup colorization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 11.73 ms | 5 | 176.81 | 117.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | draw_heat_map | heat-map lookup colorization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 11.67 ms | 5 | 177.74 | 116.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | draw_heat_map | heat-map lookup colorization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 11.58 ms | 5 | 178.99 | 115.85 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | draw_heat_map | heat-map lookup colorization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 11.74 ms | 5 | 176.67 | 117.37 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | draw_heat_map | heat-map lookup colorization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 11.94 ms | 5 | 173.62 | 119.43 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | draw_label_map | label-map palette colorization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 11.35 ms | 5 | 182.68 | 113.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | draw_label_map | label-map palette colorization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 11.20 ms | 5 | 185.19 | 111.97 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | draw_label_map | label-map palette colorization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 11.37 ms | 5 | 182.44 | 113.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | draw_label_map | label-map palette colorization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 11.20 ms | 5 | 185.09 | 112.03 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | draw_label_map | label-map palette colorization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 11.18 ms | 5 | 185.45 | 111.81 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | draw_label_map | label-map palette colorization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 11.55 ms | 5 | 179.55 | 115.49 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | overlay_frame | alpha blend packed color frame overlay | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 127.71 us | 0 | 16236.66 | 1.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | overlay_frame | alpha blend packed color frame overlay | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 169.48 us | 0 | 12235.14 | 1.69 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | overlay_frame | alpha blend packed color frame overlay | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 129.35 us | 0 | 16031.30 | 1.29 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | overlay_frame | alpha blend packed color frame overlay | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 166.18 us | 0 | 12478.11 | 1.66 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | overlay_frame | alpha blend packed color frame overlay | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 200.26 us | 0 | 10354.69 | 2.00 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| random | overlay_frame | alpha blend packed color frame overlay | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 243.24 us | 0 | 8524.98 | 2.43 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | draw_primitives | Bresenham lines, filled rectangles, and circles | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.64 ms | 0 | 1263.84 | 16.41 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | draw_primitives | Bresenham lines, filled rectangles, and circles | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.64 ms | 0 | 1264.40 | 16.40 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | draw_primitives | Bresenham lines, filled rectangles, and circles | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.65 ms | 0 | 1253.33 | 16.54 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | draw_primitives | Bresenham lines, filled rectangles, and circles | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.64 ms | 0 | 1263.81 | 16.41 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | draw_primitives | Bresenham lines, filled rectangles, and circles | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 1.64 ms | 0 | 1261.83 | 16.43 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | draw_primitives | Bresenham lines, filled rectangles, and circles | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 1.69 ms | 0 | 1225.11 | 16.93 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | draw_contours | polyline contour rasterization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 11.63 ms | 5 | 178.34 | 116.27 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | draw_contours | polyline contour rasterization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 11.59 ms | 5 | 178.97 | 115.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | draw_contours | polyline contour rasterization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 11.65 ms | 5 | 177.99 | 116.50 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | draw_contours | polyline contour rasterization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 11.62 ms | 5 | 178.42 | 116.22 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | draw_contours | polyline contour rasterization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 11.85 ms | 5 | 174.94 | 118.53 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | draw_contours | polyline contour rasterization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 11.80 ms | 5 | 175.67 | 118.04 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | draw_detections | detection bounding-box overlay | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 78.95 us | 0 | 26263.39 | 789.54 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | draw_detections | detection bounding-box overlay | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 81.82 us | 0 | 25342.51 | 818.23 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | draw_detections | detection bounding-box overlay | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 83.20 us | 0 | 24923.68 | 831.98 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | draw_detections | detection bounding-box overlay | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 79.79 us | 0 | 25989.20 | 797.87 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | draw_detections | detection bounding-box overlay | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 80.31 us | 0 | 25821.23 | 803.06 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | draw_detections | detection bounding-box overlay | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 80.03 us | 0 | 25911.25 | 800.27 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | draw_component_labels | component label colorization overlay | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 80.57 us | 0 | 25736.31 | 805.71 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | draw_component_labels | component label colorization overlay | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 77.68 us | 0 | 26695.50 | 776.76 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | draw_component_labels | component label colorization overlay | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 77.40 us | 0 | 26790.01 | 774.02 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | draw_component_labels | component label colorization overlay | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 80.55 us | 0 | 25743.02 | 805.50 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | draw_component_labels | component label colorization overlay | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 77.76 us | 0 | 26667.01 | 777.59 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | draw_component_labels | component label colorization overlay | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 78.21 us | 0 | 26513.57 | 782.09 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | draw_pose_axes | projected pose-axis line rasterization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 745.01 us | 0 | 2783.33 | 7.45 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | draw_pose_axes | projected pose-axis line rasterization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 728.79 us | 0 | 2845.26 | 7.29 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | draw_pose_axes | projected pose-axis line rasterization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 728.06 us | 0 | 2848.12 | 7.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | draw_pose_axes | projected pose-axis line rasterization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 732.81 us | 0 | 2829.66 | 7.33 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | draw_pose_axes | projected pose-axis line rasterization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 738.93 us | 0 | 2806.21 | 7.39 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | draw_pose_axes | projected pose-axis line rasterization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 729.78 us | 0 | 2841.42 | 7.30 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | draw_flow_vectors | sparse optical-flow vector rasterization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 13.20 us | 0 | 157114.71 | 131.98 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | draw_flow_vectors | sparse optical-flow vector rasterization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 13.54 us | 0 | 153157.54 | 135.39 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | draw_flow_vectors | sparse optical-flow vector rasterization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 12.54 us | 0 | 165292.95 | 125.45 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | draw_flow_vectors | sparse optical-flow vector rasterization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 12.68 us | 0 | 163558.92 | 126.78 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | draw_flow_vectors | sparse optical-flow vector rasterization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 12.93 us | 0 | 160383.63 | 129.29 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | draw_flow_vectors | sparse optical-flow vector rasterization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 12.65 us | 0 | 163907.99 | 126.51 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | overlay_mask | alpha mask overlay over packed color frame | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 936.92 us | 0 | 2213.20 | 9.37 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | overlay_mask | alpha mask overlay over packed color frame | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 916.34 us | 0 | 2262.92 | 9.16 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | overlay_mask | alpha mask overlay over packed color frame | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 900.33 us | 0 | 2303.16 | 9.00 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | overlay_mask | alpha mask overlay over packed color frame | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 895.38 us | 0 | 2315.89 | 8.95 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | overlay_mask | alpha mask overlay over packed color frame | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 945.63 us | 0 | 2192.82 | 9.46 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | overlay_mask | alpha mask overlay over packed color frame | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 917.01 us | 0 | 2261.25 | 9.17 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | draw_heat_map | heat-map lookup colorization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 11.59 ms | 5 | 178.90 | 115.91 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | draw_heat_map | heat-map lookup colorization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 11.59 ms | 5 | 178.94 | 115.88 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | draw_heat_map | heat-map lookup colorization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 11.82 ms | 5 | 175.40 | 118.22 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | draw_heat_map | heat-map lookup colorization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 11.71 ms | 5 | 177.10 | 117.09 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | draw_heat_map | heat-map lookup colorization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 12.19 ms | 5 | 170.17 | 121.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | draw_heat_map | heat-map lookup colorization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 11.87 ms | 5 | 174.66 | 118.72 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | draw_label_map | label-map palette colorization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 11.16 ms | 5 | 185.86 | 111.57 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | draw_label_map | label-map palette colorization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 11.21 ms | 5 | 184.93 | 112.13 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | draw_label_map | label-map palette colorization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 11.14 ms | 5 | 186.11 | 111.42 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | draw_label_map | label-map palette colorization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 11.26 ms | 5 | 184.09 | 112.64 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | draw_label_map | label-map palette colorization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 11.14 ms | 5 | 186.21 | 111.36 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | draw_label_map | label-map palette colorization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 11.07 ms | 5 | 187.25 | 110.74 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | overlay_frame | alpha blend packed color frame overlay | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 132.35 us | 0 | 15667.55 | 1.32 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | overlay_frame | alpha blend packed color frame overlay | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 143.24 us | 0 | 14476.00 | 1.43 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | overlay_frame | alpha blend packed color frame overlay | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 130.89 us | 0 | 15842.07 | 1.31 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | overlay_frame | alpha blend packed color frame overlay | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 140.75 us | 0 | 14732.50 | 1.41 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | overlay_frame | alpha blend packed color frame overlay | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 207.00 us | 0 | 10017.44 | 2.07 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| sparse | overlay_frame | alpha blend packed color frame overlay | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 202.59 us | 0 | 10235.25 | 2.03 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | draw_primitives | Bresenham lines, filled rectangles, and circles | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.70 ms | 0 | 1218.98 | 17.01 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | draw_primitives | Bresenham lines, filled rectangles, and circles | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.70 ms | 0 | 1218.91 | 17.01 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | draw_primitives | Bresenham lines, filled rectangles, and circles | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.65 ms | 0 | 1259.62 | 16.46 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | draw_primitives | Bresenham lines, filled rectangles, and circles | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.68 ms | 0 | 1230.77 | 16.85 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | draw_primitives | Bresenham lines, filled rectangles, and circles | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 1.66 ms | 0 | 1250.22 | 16.59 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | draw_primitives | Bresenham lines, filled rectangles, and circles | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 1.71 ms | 0 | 1215.80 | 17.06 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | draw_contours | polyline contour rasterization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 11.61 ms | 5 | 178.64 | 116.07 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | draw_contours | polyline contour rasterization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 11.63 ms | 5 | 178.25 | 116.33 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | draw_contours | polyline contour rasterization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 11.69 ms | 5 | 177.35 | 116.92 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | draw_contours | polyline contour rasterization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 11.86 ms | 5 | 174.91 | 118.55 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | draw_contours | polyline contour rasterization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 11.70 ms | 5 | 177.22 | 117.01 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | draw_contours | polyline contour rasterization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 11.76 ms | 5 | 176.38 | 117.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | draw_detections | detection bounding-box overlay | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 78.65 us | 0 | 26365.58 | 786.48 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | draw_detections | detection bounding-box overlay | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 79.42 us | 0 | 26108.96 | 794.21 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | draw_detections | detection bounding-box overlay | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 79.56 us | 0 | 26064.33 | 795.57 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | draw_detections | detection bounding-box overlay | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 79.73 us | 0 | 26006.47 | 797.34 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | draw_detections | detection bounding-box overlay | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 80.86 us | 0 | 25644.64 | 808.59 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | draw_detections | detection bounding-box overlay | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 83.22 us | 0 | 24916.19 | 832.23 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | draw_component_labels | component label colorization overlay | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 77.22 us | 0 | 26852.10 | 772.23 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | draw_component_labels | component label colorization overlay | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 77.79 us | 0 | 26656.04 | 777.91 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | draw_component_labels | component label colorization overlay | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 79.14 us | 0 | 26200.34 | 791.44 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | draw_component_labels | component label colorization overlay | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 77.76 us | 0 | 26667.01 | 777.59 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | draw_component_labels | component label colorization overlay | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 76.64 us | 0 | 27056.72 | 766.39 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | draw_component_labels | component label colorization overlay | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 77.98 us | 0 | 26590.75 | 779.82 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | draw_pose_axes | projected pose-axis line rasterization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 728.72 us | 0 | 2845.54 | 7.29 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | draw_pose_axes | projected pose-axis line rasterization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 756.10 us | 0 | 2742.49 | 7.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | draw_pose_axes | projected pose-axis line rasterization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 751.08 us | 0 | 2760.83 | 7.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | draw_pose_axes | projected pose-axis line rasterization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 768.46 us | 0 | 2698.40 | 7.68 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | draw_pose_axes | projected pose-axis line rasterization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 751.73 us | 0 | 2758.46 | 7.52 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | draw_pose_axes | projected pose-axis line rasterization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 735.83 us | 0 | 2818.06 | 7.36 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | draw_flow_vectors | sparse optical-flow vector rasterization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 13.31 us | 0 | 155839.47 | 133.06 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | draw_flow_vectors | sparse optical-flow vector rasterization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 12.72 us | 0 | 163006.05 | 127.21 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | draw_flow_vectors | sparse optical-flow vector rasterization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 12.85 us | 0 | 161419.90 | 128.46 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | draw_flow_vectors | sparse optical-flow vector rasterization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 14.03 us | 0 | 147850.27 | 140.25 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | draw_flow_vectors | sparse optical-flow vector rasterization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 12.70 us | 0 | 163301.31 | 126.98 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | draw_flow_vectors | sparse optical-flow vector rasterization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 12.94 us | 0 | 160234.91 | 129.41 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | overlay_mask | alpha mask overlay over packed color frame | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 8.60 ms | 4 | 241.09 | 86.01 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | overlay_mask | alpha mask overlay over packed color frame | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 8.70 ms | 4 | 238.32 | 87.01 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | overlay_mask | alpha mask overlay over packed color frame | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 8.64 ms | 4 | 240.03 | 86.39 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
 | dense | overlay_mask | alpha mask overlay over packed color frame | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 8.65 ms | 4 | 239.68 | 86.52 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | overlay_mask | alpha mask overlay over packed color frame | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 8.48 ms | 4 | 244.48 | 84.82 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | overlay_mask | alpha mask overlay over packed color frame | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 8.48 ms | 4 | 244.54 | 84.80 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | draw_heat_map | heat-map lookup colorization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 11.68 ms | 5 | 177.59 | 116.76 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | draw_heat_map | heat-map lookup colorization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 11.61 ms | 5 | 178.63 | 116.08 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | draw_heat_map | heat-map lookup colorization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 11.60 ms | 5 | 178.73 | 116.02 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | draw_heat_map | heat-map lookup colorization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 11.60 ms | 5 | 178.73 | 116.02 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | draw_heat_map | heat-map lookup colorization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 11.77 ms | 5 | 176.19 | 117.69 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | draw_heat_map | heat-map lookup colorization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 11.62 ms | 5 | 178.40 | 116.23 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | draw_label_map | label-map palette colorization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 11.59 ms | 5 | 178.89 | 115.91 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | draw_label_map | label-map palette colorization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 11.57 ms | 5 | 179.21 | 115.71 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | draw_label_map | label-map palette colorization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 11.03 ms | 5 | 187.98 | 110.31 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | draw_label_map | label-map palette colorization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 11.11 ms | 5 | 186.63 | 111.11 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | draw_label_map | label-map palette colorization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 11.56 ms | 5 | 179.44 | 115.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | draw_label_map | label-map palette colorization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 11.06 ms | 5 | 187.51 | 110.59 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | overlay_frame | alpha blend packed color frame overlay | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 131.34 us | 0 | 15788.27 | 1.31 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | overlay_frame | alpha blend packed color frame overlay | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 150.75 us | 0 | 13755.68 | 1.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | overlay_frame | alpha blend packed color frame overlay | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 179.44 us | 0 | 11555.82 | 1.79 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | overlay_frame | alpha blend packed color frame overlay | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 158.19 us | 0 | 13108.62 | 1.58 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | overlay_frame | alpha blend packed color frame overlay | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 183.16 us | 0 | 11321.31 | 1.83 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| dense | overlay_frame | alpha blend packed color frame overlay | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 219.57 us | 0 | 9444.00 | 2.20 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | draw_primitives | Bresenham lines, filled rectangles, and circles | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.66 ms | 0 | 1248.10 | 16.61 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | draw_primitives | Bresenham lines, filled rectangles, and circles | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.65 ms | 0 | 1257.55 | 16.49 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | draw_primitives | Bresenham lines, filled rectangles, and circles | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.67 ms | 0 | 1244.00 | 16.67 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | draw_primitives | Bresenham lines, filled rectangles, and circles | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.64 ms | 0 | 1265.05 | 16.39 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | draw_primitives | Bresenham lines, filled rectangles, and circles | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 1.69 ms | 0 | 1225.78 | 16.92 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | draw_primitives | Bresenham lines, filled rectangles, and circles | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 1.65 ms | 0 | 1256.02 | 16.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | draw_contours | polyline contour rasterization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 11.75 ms | 5 | 176.52 | 117.47 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | draw_contours | polyline contour rasterization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 11.74 ms | 5 | 176.62 | 117.40 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | draw_contours | polyline contour rasterization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 11.68 ms | 5 | 177.46 | 116.85 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | draw_contours | polyline contour rasterization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 11.76 ms | 5 | 176.33 | 117.60 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | draw_contours | polyline contour rasterization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 11.68 ms | 5 | 177.47 | 116.84 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | draw_contours | polyline contour rasterization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 11.83 ms | 5 | 175.35 | 118.26 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | draw_detections | detection bounding-box overlay | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 79.19 us | 0 | 26185.46 | 791.89 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | draw_detections | detection bounding-box overlay | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 79.92 us | 0 | 25945.30 | 799.22 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | draw_detections | detection bounding-box overlay | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 82.17 us | 0 | 25236.72 | 821.66 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | draw_detections | detection bounding-box overlay | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 79.46 us | 0 | 26096.48 | 794.59 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | draw_detections | detection bounding-box overlay | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 79.94 us | 0 | 25938.81 | 799.42 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | draw_detections | detection bounding-box overlay | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 79.71 us | 0 | 26014.30 | 797.10 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | draw_component_labels | component label colorization overlay | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 77.80 us | 0 | 26653.64 | 777.98 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | draw_component_labels | component label colorization overlay | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 78.34 us | 0 | 26470.25 | 783.37 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | draw_component_labels | component label colorization overlay | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 77.77 us | 0 | 26662.89 | 777.71 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | draw_component_labels | component label colorization overlay | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 77.78 us | 0 | 26661.52 | 777.75 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | draw_component_labels | component label colorization overlay | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 80.69 us | 0 | 25696.76 | 806.95 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | draw_component_labels | component label colorization overlay | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 78.29 us | 0 | 26485.13 | 782.93 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | draw_pose_axes | projected pose-axis line rasterization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 730.75 us | 0 | 2837.64 | 7.31 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | draw_pose_axes | projected pose-axis line rasterization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 760.26 us | 0 | 2727.50 | 7.60 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | draw_pose_axes | projected pose-axis line rasterization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 728.89 us | 0 | 2844.85 | 7.29 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | draw_pose_axes | projected pose-axis line rasterization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 732.25 us | 0 | 2831.81 | 7.32 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | draw_pose_axes | projected pose-axis line rasterization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 730.63 us | 0 | 2838.11 | 7.31 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | draw_pose_axes | projected pose-axis line rasterization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 728.81 us | 0 | 2845.20 | 7.29 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | draw_flow_vectors | sparse optical-flow vector rasterization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 13.01 us | 0 | 159336.10 | 130.14 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | draw_flow_vectors | sparse optical-flow vector rasterization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 12.59 us | 0 | 164754.49 | 125.86 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | draw_flow_vectors | sparse optical-flow vector rasterization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 12.84 us | 0 | 161533.07 | 128.37 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | draw_flow_vectors | sparse optical-flow vector rasterization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 12.95 us | 0 | 160086.47 | 129.53 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | draw_flow_vectors | sparse optical-flow vector rasterization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 12.75 us | 0 | 162609.79 | 127.52 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | draw_flow_vectors | sparse optical-flow vector rasterization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 12.54 us | 0 | 165345.67 | 125.41 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | overlay_mask | alpha mask overlay over packed color frame | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 8.85 ms | 4 | 234.43 | 88.45 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | overlay_mask | alpha mask overlay over packed color frame | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 8.84 ms | 4 | 234.51 | 88.42 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | overlay_mask | alpha mask overlay over packed color frame | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 8.45 ms | 4 | 245.27 | 84.54 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | overlay_mask | alpha mask overlay over packed color frame | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 8.47 ms | 4 | 244.88 | 84.68 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | overlay_mask | alpha mask overlay over packed color frame | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 8.43 ms | 4 | 245.93 | 84.32 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | overlay_mask | alpha mask overlay over packed color frame | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 8.97 ms | 4 | 231.11 | 89.72 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | draw_heat_map | heat-map lookup colorization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 11.67 ms | 5 | 177.65 | 116.72 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | draw_heat_map | heat-map lookup colorization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 11.68 ms | 5 | 177.57 | 116.78 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | draw_heat_map | heat-map lookup colorization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 11.56 ms | 5 | 179.44 | 115.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | draw_heat_map | heat-map lookup colorization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 11.81 ms | 5 | 175.53 | 118.13 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | draw_heat_map | heat-map lookup colorization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 11.90 ms | 5 | 174.22 | 119.02 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | draw_heat_map | heat-map lookup colorization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 11.75 ms | 5 | 176.47 | 117.50 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | draw_label_map | label-map palette colorization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 11.23 ms | 5 | 184.59 | 112.34 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | draw_label_map | label-map palette colorization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 11.27 ms | 5 | 184.00 | 112.70 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | draw_label_map | label-map palette colorization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 11.50 ms | 5 | 180.27 | 115.03 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | draw_label_map | label-map palette colorization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 11.08 ms | 5 | 187.12 | 110.82 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | draw_label_map | label-map palette colorization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 11.18 ms | 5 | 185.39 | 111.85 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | draw_label_map | label-map palette colorization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 11.24 ms | 5 | 184.55 | 112.36 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | overlay_frame | alpha blend packed color frame overlay | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 162.15 us | 0 | 12788.32 | 1.62 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | overlay_frame | alpha blend packed color frame overlay | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 266.74 us | 0 | 7773.83 | 2.67 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | overlay_frame | alpha blend packed color frame overlay | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 153.81 us | 0 | 13481.39 | 1.54 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | overlay_frame | alpha blend packed color frame overlay | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 129.21 us | 0 | 16047.80 | 1.29 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | overlay_frame | alpha blend packed color frame overlay | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 189.36 us | 0 | 10950.80 | 1.89 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| equal_rows | overlay_frame | alpha blend packed color frame overlay | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 200.22 us | 0 | 10356.50 | 2.00 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | draw_primitives | Bresenham lines, filled rectangles, and circles | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.65 ms | 0 | 1257.32 | 16.49 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | draw_primitives | Bresenham lines, filled rectangles, and circles | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.64 ms | 0 | 1267.75 | 16.36 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | draw_primitives | Bresenham lines, filled rectangles, and circles | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.70 ms | 0 | 1218.39 | 17.02 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | draw_primitives | Bresenham lines, filled rectangles, and circles | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.65 ms | 0 | 1255.22 | 16.52 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | draw_primitives | Bresenham lines, filled rectangles, and circles | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 1.67 ms | 0 | 1238.33 | 16.75 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | draw_primitives | Bresenham lines, filled rectangles, and circles | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 1.65 ms | 0 | 1257.97 | 16.48 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | draw_contours | polyline contour rasterization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 12.05 ms | 5 | 172.07 | 120.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | draw_contours | polyline contour rasterization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 11.89 ms | 5 | 174.38 | 118.91 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | draw_contours | polyline contour rasterization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 11.99 ms | 5 | 173.02 | 119.85 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | draw_contours | polyline contour rasterization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 11.82 ms | 5 | 175.45 | 118.19 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | draw_contours | polyline contour rasterization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 11.68 ms | 5 | 177.51 | 116.82 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | draw_contours | polyline contour rasterization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 11.71 ms | 5 | 177.11 | 117.08 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | draw_detections | detection bounding-box overlay | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 82.72 us | 0 | 25068.61 | 827.17 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | draw_detections | detection bounding-box overlay | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 82.52 us | 0 | 25128.15 | 825.21 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | draw_detections | detection bounding-box overlay | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 82.83 us | 0 | 25035.01 | 828.28 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | draw_detections | detection bounding-box overlay | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 79.23 us | 0 | 26171.24 | 792.32 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | draw_detections | detection bounding-box overlay | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 82.32 us | 0 | 25189.81 | 823.19 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | draw_detections | detection bounding-box overlay | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 83.50 us | 0 | 24835.02 | 834.95 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | draw_component_labels | component label colorization overlay | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 77.65 us | 0 | 26704.79 | 776.49 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | draw_component_labels | component label colorization overlay | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 78.60 us | 0 | 26382.02 | 785.99 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | draw_component_labels | component label colorization overlay | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 81.22 us | 0 | 25529.71 | 812.23 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | draw_component_labels | component label colorization overlay | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 78.41 us | 0 | 26446.96 | 784.06 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | draw_component_labels | component label colorization overlay | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 77.89 us | 0 | 26621.13 | 778.93 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | draw_component_labels | component label colorization overlay | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 81.20 us | 0 | 25536.00 | 812.03 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | draw_pose_axes | projected pose-axis line rasterization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 731.01 us | 0 | 2836.62 | 7.31 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | draw_pose_axes | projected pose-axis line rasterization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 730.18 us | 0 | 2839.84 | 7.30 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | draw_pose_axes | projected pose-axis line rasterization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 733.75 us | 0 | 2826.03 | 7.34 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | draw_pose_axes | projected pose-axis line rasterization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 765.13 us | 0 | 2710.12 | 7.65 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | draw_pose_axes | projected pose-axis line rasterization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 744.43 us | 0 | 2785.47 | 7.44 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | draw_pose_axes | projected pose-axis line rasterization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 728.49 us | 0 | 2846.45 | 7.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | draw_flow_vectors | sparse optical-flow vector rasterization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 12.58 us | 0 | 164859.28 | 125.78 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | draw_flow_vectors | sparse optical-flow vector rasterization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 12.66 us | 0 | 163778.53 | 126.61 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | draw_flow_vectors | sparse optical-flow vector rasterization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 12.81 us | 0 | 161848.27 | 128.12 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | draw_flow_vectors | sparse optical-flow vector rasterization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 13.14 us | 0 | 157748.19 | 131.45 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | draw_flow_vectors | sparse optical-flow vector rasterization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 13.16 us | 0 | 157592.34 | 131.58 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | draw_flow_vectors | sparse optical-flow vector rasterization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 13.49 us | 0 | 153668.30 | 134.94 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | overlay_mask | alpha mask overlay over packed color frame | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 9.00 ms | 4 | 230.40 | 90.00 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | overlay_mask | alpha mask overlay over packed color frame | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 9.02 ms | 4 | 229.81 | 90.23 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | overlay_mask | alpha mask overlay over packed color frame | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 8.53 ms | 4 | 243.20 | 85.26 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | overlay_mask | alpha mask overlay over packed color frame | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 8.55 ms | 4 | 242.47 | 85.52 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | overlay_mask | alpha mask overlay over packed color frame | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 8.98 ms | 4 | 230.84 | 89.83 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | overlay_mask | alpha mask overlay over packed color frame | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 8.53 ms | 4 | 243.05 | 85.31 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | draw_heat_map | heat-map lookup colorization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 11.76 ms | 5 | 176.40 | 117.55 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | draw_heat_map | heat-map lookup colorization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 11.52 ms | 5 | 179.98 | 115.21 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | draw_heat_map | heat-map lookup colorization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 11.52 ms | 5 | 180.03 | 115.18 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | draw_heat_map | heat-map lookup colorization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 11.62 ms | 5 | 178.42 | 116.22 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | draw_heat_map | heat-map lookup colorization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 11.73 ms | 5 | 176.78 | 117.30 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | draw_heat_map | heat-map lookup colorization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 11.58 ms | 5 | 179.08 | 115.79 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | draw_label_map | label-map palette colorization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 11.49 ms | 5 | 180.51 | 114.87 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | draw_label_map | label-map palette colorization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 11.49 ms | 5 | 180.40 | 114.95 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | draw_label_map | label-map palette colorization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 11.17 ms | 5 | 185.64 | 111.70 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | draw_label_map | label-map palette colorization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 11.14 ms | 5 | 186.10 | 111.42 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | draw_label_map | label-map palette colorization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 11.19 ms | 5 | 185.33 | 111.89 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | draw_label_map | label-map palette colorization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 11.08 ms | 5 | 187.22 | 110.76 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | overlay_frame | alpha blend packed color frame overlay | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 154.22 us | 0 | 13445.73 | 1.54 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | overlay_frame | alpha blend packed color frame overlay | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 170.11 us | 0 | 12189.47 | 1.70 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | overlay_frame | alpha blend packed color frame overlay | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 182.26 us | 0 | 11377.22 | 1.82 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | overlay_frame | alpha blend packed color frame overlay | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 176.73 us | 0 | 11733.02 | 1.77 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | overlay_frame | alpha blend packed color frame overlay | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 220.12 us | 0 | 9420.27 | 2.20 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| flat | overlay_frame | alpha blend packed color frame overlay | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 221.78 us | 0 | 9349.60 | 2.22 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | draw_primitives | Bresenham lines, filled rectangles, and circles | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.65 ms | 0 | 1260.46 | 16.45 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | draw_primitives | Bresenham lines, filled rectangles, and circles | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.66 ms | 0 | 1249.11 | 16.60 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | draw_primitives | Bresenham lines, filled rectangles, and circles | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.64 ms | 0 | 1261.82 | 16.43 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | draw_primitives | Bresenham lines, filled rectangles, and circles | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.64 ms | 0 | 1261.35 | 16.44 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | draw_primitives | Bresenham lines, filled rectangles, and circles | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 1.69 ms | 0 | 1224.47 | 16.93 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | draw_primitives | Bresenham lines, filled rectangles, and circles | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 1.67 ms | 0 | 1244.05 | 16.67 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | draw_contours | polyline contour rasterization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 11.97 ms | 5 | 173.28 | 119.67 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | draw_contours | polyline contour rasterization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 11.72 ms | 5 | 176.92 | 117.21 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | draw_contours | polyline contour rasterization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 11.80 ms | 5 | 175.71 | 118.01 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | draw_contours | polyline contour rasterization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 11.77 ms | 5 | 176.16 | 117.71 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | draw_contours | polyline contour rasterization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 11.75 ms | 5 | 176.43 | 117.53 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | draw_contours | polyline contour rasterization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 11.74 ms | 5 | 176.57 | 117.43 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | draw_detections | detection bounding-box overlay | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 78.97 us | 0 | 26259.74 | 789.65 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | draw_detections | detection bounding-box overlay | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 81.57 us | 0 | 25421.11 | 815.70 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | draw_detections | detection bounding-box overlay | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 79.24 us | 0 | 26169.59 | 792.37 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | draw_detections | detection bounding-box overlay | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 81.22 us | 0 | 25529.71 | 812.23 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | draw_detections | detection bounding-box overlay | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 82.20 us | 0 | 25227.50 | 821.96 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | draw_detections | detection bounding-box overlay | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 81.93 us | 0 | 25310.03 | 819.28 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | draw_component_labels | component label colorization overlay | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 77.09 us | 0 | 26899.83 | 770.86 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | draw_component_labels | component label colorization overlay | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 77.57 us | 0 | 26733.36 | 775.66 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | draw_component_labels | component label colorization overlay | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 77.58 us | 0 | 26728.88 | 775.79 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | draw_component_labels | component label colorization overlay | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 81.21 us | 0 | 25534.43 | 812.08 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | draw_component_labels | component label colorization overlay | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 78.98 us | 0 | 26256.08 | 789.76 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | draw_component_labels | component label colorization overlay | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 79.49 us | 0 | 26086.63 | 794.89 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | draw_pose_axes | projected pose-axis line rasterization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 725.64 us | 0 | 2857.63 | 7.26 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | draw_pose_axes | projected pose-axis line rasterization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 756.04 us | 0 | 2742.71 | 7.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | draw_pose_axes | projected pose-axis line rasterization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 728.46 us | 0 | 2846.55 | 7.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | draw_pose_axes | projected pose-axis line rasterization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 728.05 us | 0 | 2848.14 | 7.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | draw_pose_axes | projected pose-axis line rasterization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 727.81 us | 0 | 2849.11 | 7.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | draw_pose_axes | projected pose-axis line rasterization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 745.93 us | 0 | 2779.89 | 7.46 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | draw_flow_vectors | sparse optical-flow vector rasterization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 12.51 us | 0 | 165702.41 | 125.14 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | draw_flow_vectors | sparse optical-flow vector rasterization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 13.05 us | 0 | 158847.86 | 130.54 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | draw_flow_vectors | sparse optical-flow vector rasterization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 12.48 us | 0 | 166167.16 | 124.79 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | draw_flow_vectors | sparse optical-flow vector rasterization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 12.47 us | 0 | 166220.44 | 124.75 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | draw_flow_vectors | sparse optical-flow vector rasterization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 12.53 us | 0 | 165438.01 | 125.34 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | draw_flow_vectors | sparse optical-flow vector rasterization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 12.75 us | 0 | 162660.81 | 127.48 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | overlay_mask | alpha mask overlay over packed color frame | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 8.98 ms | 4 | 230.79 | 89.85 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | overlay_mask | alpha mask overlay over packed color frame | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 8.94 ms | 4 | 232.00 | 89.38 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | overlay_mask | alpha mask overlay over packed color frame | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 8.55 ms | 4 | 242.61 | 85.47 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | overlay_mask | alpha mask overlay over packed color frame | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 8.42 ms | 4 | 246.31 | 84.19 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | overlay_mask | alpha mask overlay over packed color frame | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 8.45 ms | 4 | 245.49 | 84.47 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | overlay_mask | alpha mask overlay over packed color frame | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 8.46 ms | 4 | 245.00 | 84.64 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | draw_heat_map | heat-map lookup colorization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 11.66 ms | 5 | 177.78 | 116.64 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | draw_heat_map | heat-map lookup colorization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 11.59 ms | 5 | 178.95 | 115.88 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | draw_heat_map | heat-map lookup colorization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 11.50 ms | 5 | 180.36 | 114.97 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | draw_heat_map | heat-map lookup colorization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 11.50 ms | 5 | 180.28 | 115.02 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | draw_heat_map | heat-map lookup colorization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 11.59 ms | 5 | 178.88 | 115.92 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | draw_heat_map | heat-map lookup colorization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 11.61 ms | 5 | 178.68 | 116.05 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | draw_label_map | label-map palette colorization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 11.63 ms | 5 | 178.34 | 116.27 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | draw_label_map | label-map palette colorization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 11.51 ms | 5 | 180.12 | 115.12 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | draw_label_map | label-map palette colorization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 11.25 ms | 5 | 184.26 | 112.54 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | draw_label_map | label-map palette colorization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 11.15 ms | 5 | 186.05 | 111.46 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | draw_label_map | label-map palette colorization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 11.32 ms | 5 | 183.20 | 113.19 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | draw_label_map | label-map palette colorization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 11.29 ms | 5 | 183.69 | 112.88 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | overlay_frame | alpha blend packed color frame overlay | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 158.39 us | 0 | 13091.82 | 1.58 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | overlay_frame | alpha blend packed color frame overlay | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 160.75 us | 0 | 12899.13 | 1.61 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | overlay_frame | alpha blend packed color frame overlay | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 153.19 us | 0 | 13535.78 | 1.53 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | overlay_frame | alpha blend packed color frame overlay | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 223.52 us | 0 | 9276.94 | 2.24 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | overlay_frame | alpha blend packed color frame overlay | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 205.08 us | 0 | 10111.37 | 2.05 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
-| camera_frame | overlay_frame | alpha blend packed color frame overlay | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 234.78 us | 0 | 8832.10 | 2.35 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | overlay_mask | alpha mask overlay over packed color frame | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 8.41 ms | 4 | 246.59 | 84.09 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | overlay_mask | alpha mask overlay over packed color frame | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 8.64 ms | 4 | 240.13 | 86.35 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | draw_heat_map | heat-map lookup colorization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 11.84 ms | 5 | 175.18 | 118.37 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | draw_heat_map | heat-map lookup colorization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 11.70 ms | 5 | 177.16 | 117.05 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | draw_heat_map | heat-map lookup colorization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 11.97 ms | 5 | 173.28 | 119.67 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | draw_heat_map | heat-map lookup colorization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 11.79 ms | 5 | 175.95 | 117.85 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | draw_heat_map | heat-map lookup colorization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 11.94 ms | 5 | 173.73 | 119.36 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | draw_heat_map | heat-map lookup colorization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 12.06 ms | 5 | 171.92 | 120.62 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | draw_label_map | label-map palette colorization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 11.19 ms | 5 | 185.32 | 111.90 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | draw_label_map | label-map palette colorization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 11.20 ms | 5 | 185.16 | 111.99 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | draw_label_map | label-map palette colorization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 11.52 ms | 5 | 180.04 | 115.17 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | draw_label_map | label-map palette colorization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 11.10 ms | 5 | 186.82 | 110.99 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | draw_label_map | label-map palette colorization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 11.27 ms | 5 | 183.98 | 112.71 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | draw_label_map | label-map palette colorization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 11.30 ms | 5 | 183.49 | 113.01 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | overlay_frame | alpha blend packed color frame overlay | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 190.61 us | 0 | 10878.76 | 1.91 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | overlay_frame | alpha blend packed color frame overlay | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 203.86 us | 0 | 10171.84 | 2.04 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | overlay_frame | alpha blend packed color frame overlay | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 194.12 us | 0 | 10682.05 | 1.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | overlay_frame | alpha blend packed color frame overlay | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 167.27 us | 0 | 12396.50 | 1.67 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | overlay_frame | alpha blend packed color frame overlay | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 199.88 us | 0 | 10374.22 | 2.00 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| dense | overlay_frame | alpha blend packed color frame overlay | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 199.24 us | 0 | 10407.55 | 1.99 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | draw_primitives | Bresenham lines, filled rectangles, and circles | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.69 ms | 0 | 1224.05 | 16.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | draw_primitives | Bresenham lines, filled rectangles, and circles | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.64 ms | 0 | 1261.89 | 16.43 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | draw_primitives | Bresenham lines, filled rectangles, and circles | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.65 ms | 0 | 1253.55 | 16.54 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | draw_primitives | Bresenham lines, filled rectangles, and circles | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.66 ms | 0 | 1251.26 | 16.57 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | draw_primitives | Bresenham lines, filled rectangles, and circles | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 1.69 ms | 0 | 1229.93 | 16.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | draw_primitives | Bresenham lines, filled rectangles, and circles | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 1.64 ms | 0 | 1264.61 | 16.40 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | draw_contours | polyline contour rasterization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 11.64 ms | 5 | 178.19 | 116.37 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | draw_contours | polyline contour rasterization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 11.78 ms | 5 | 176.04 | 117.79 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | draw_contours | polyline contour rasterization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 11.64 ms | 5 | 178.11 | 116.43 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | draw_contours | polyline contour rasterization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 11.63 ms | 5 | 178.31 | 116.29 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | draw_contours | polyline contour rasterization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 11.89 ms | 5 | 174.45 | 118.86 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | draw_contours | polyline contour rasterization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 11.80 ms | 5 | 175.72 | 118.01 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | draw_detections | detection bounding-box overlay | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 78.88 us | 0 | 26289.37 | 788.76 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | draw_detections | detection bounding-box overlay | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 79.30 us | 0 | 26147.48 | 793.04 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | draw_detections | detection bounding-box overlay | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 79.33 us | 0 | 26140.56 | 793.25 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | draw_detections | detection bounding-box overlay | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 79.53 us | 0 | 26073.84 | 795.28 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | draw_detections | detection bounding-box overlay | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 79.26 us | 0 | 26162.33 | 792.59 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | draw_detections | detection bounding-box overlay | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 82.17 us | 0 | 25234.57 | 821.73 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | draw_component_labels | component label colorization overlay | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 77.63 us | 0 | 26711.32 | 776.30 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | draw_component_labels | component label colorization overlay | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 79.15 us | 0 | 26199.02 | 791.48 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | draw_component_labels | component label colorization overlay | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 79.93 us | 0 | 25942.05 | 799.32 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | draw_component_labels | component label colorization overlay | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 77.48 us | 0 | 26762.34 | 774.82 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | draw_component_labels | component label colorization overlay | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 77.76 us | 0 | 26667.01 | 777.59 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | draw_component_labels | component label colorization overlay | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 79.10 us | 0 | 26215.58 | 790.98 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | draw_pose_axes | projected pose-axis line rasterization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 732.04 us | 0 | 2832.62 | 7.32 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | draw_pose_axes | projected pose-axis line rasterization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 747.20 us | 0 | 2775.16 | 7.47 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | draw_pose_axes | projected pose-axis line rasterization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 726.92 us | 0 | 2852.56 | 7.27 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | draw_pose_axes | projected pose-axis line rasterization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 726.69 us | 0 | 2853.47 | 7.27 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | draw_pose_axes | projected pose-axis line rasterization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 728.34 us | 0 | 2847.01 | 7.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | draw_pose_axes | projected pose-axis line rasterization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 730.14 us | 0 | 2840.00 | 7.30 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | draw_flow_vectors | sparse optical-flow vector rasterization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 12.69 us | 0 | 163468.66 | 126.85 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | draw_flow_vectors | sparse optical-flow vector rasterization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 12.95 us | 0 | 160098.83 | 129.52 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | draw_flow_vectors | sparse optical-flow vector rasterization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 12.46 us | 0 | 166367.14 | 124.64 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | draw_flow_vectors | sparse optical-flow vector rasterization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 13.29 us | 0 | 156050.57 | 132.88 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | draw_flow_vectors | sparse optical-flow vector rasterization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 12.66 us | 0 | 163791.47 | 126.60 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | draw_flow_vectors | sparse optical-flow vector rasterization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 12.50 us | 0 | 165861.46 | 125.02 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | overlay_mask | alpha mask overlay over packed color frame | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 9.82 ms | 4 | 211.19 | 98.19 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | overlay_mask | alpha mask overlay over packed color frame | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 9.77 ms | 4 | 212.28 | 97.68 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | overlay_mask | alpha mask overlay over packed color frame | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 8.62 ms | 4 | 240.45 | 86.24 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | overlay_mask | alpha mask overlay over packed color frame | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 8.39 ms | 4 | 247.08 | 83.92 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | overlay_mask | alpha mask overlay over packed color frame | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 9.29 ms | 4 | 223.25 | 92.88 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | overlay_mask | alpha mask overlay over packed color frame | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 8.55 ms | 4 | 242.63 | 85.46 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | draw_heat_map | heat-map lookup colorization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 11.70 ms | 5 | 177.25 | 116.99 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | draw_heat_map | heat-map lookup colorization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 11.75 ms | 5 | 176.43 | 117.53 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | draw_heat_map | heat-map lookup colorization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 11.71 ms | 5 | 177.13 | 117.07 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | draw_heat_map | heat-map lookup colorization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 11.76 ms | 5 | 176.32 | 117.61 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | draw_heat_map | heat-map lookup colorization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 11.79 ms | 5 | 175.83 | 117.93 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | draw_heat_map | heat-map lookup colorization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 11.83 ms | 5 | 175.31 | 118.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | draw_label_map | label-map palette colorization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 12.43 ms | 5 | 166.86 | 124.27 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | draw_label_map | label-map palette colorization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 12.25 ms | 5 | 169.30 | 122.48 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | draw_label_map | label-map palette colorization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 11.28 ms | 5 | 183.77 | 112.83 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | draw_label_map | label-map palette colorization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 11.05 ms | 5 | 187.73 | 110.45 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | draw_label_map | label-map palette colorization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 11.06 ms | 5 | 187.44 | 110.63 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | draw_label_map | label-map palette colorization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 11.66 ms | 5 | 177.86 | 116.59 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | overlay_frame | alpha blend packed color frame overlay | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 171.62 us | 0 | 12082.30 | 1.72 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | overlay_frame | alpha blend packed color frame overlay | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 231.33 us | 0 | 8963.82 | 2.31 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | overlay_frame | alpha blend packed color frame overlay | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 183.72 us | 0 | 11287.05 | 1.84 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | overlay_frame | alpha blend packed color frame overlay | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 187.71 us | 0 | 11047.06 | 1.88 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | overlay_frame | alpha blend packed color frame overlay | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 205.34 us | 0 | 10098.13 | 2.05 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| equal_rows | overlay_frame | alpha blend packed color frame overlay | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 228.03 us | 0 | 9093.54 | 2.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | draw_primitives | Bresenham lines, filled rectangles, and circles | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.65 ms | 0 | 1254.90 | 16.52 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | draw_primitives | Bresenham lines, filled rectangles, and circles | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.64 ms | 0 | 1264.18 | 16.40 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | draw_primitives | Bresenham lines, filled rectangles, and circles | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.69 ms | 0 | 1223.91 | 16.94 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | draw_primitives | Bresenham lines, filled rectangles, and circles | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.64 ms | 0 | 1266.64 | 16.37 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | draw_primitives | Bresenham lines, filled rectangles, and circles | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 1.69 ms | 0 | 1225.70 | 16.92 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | draw_primitives | Bresenham lines, filled rectangles, and circles | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 1.71 ms | 0 | 1214.62 | 17.07 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | draw_contours | polyline contour rasterization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 11.80 ms | 5 | 175.70 | 118.02 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | draw_contours | polyline contour rasterization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 11.86 ms | 5 | 174.89 | 118.56 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | draw_contours | polyline contour rasterization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 11.63 ms | 5 | 178.32 | 116.29 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | draw_contours | polyline contour rasterization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 11.81 ms | 5 | 175.56 | 118.11 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | draw_contours | polyline contour rasterization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 11.64 ms | 5 | 178.09 | 116.43 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | draw_contours | polyline contour rasterization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 11.81 ms | 5 | 175.58 | 118.10 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | draw_detections | detection bounding-box overlay | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 80.08 us | 0 | 25893.46 | 800.82 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | draw_detections | detection bounding-box overlay | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 79.27 us | 0 | 26158.04 | 792.72 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | draw_detections | detection bounding-box overlay | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 79.72 us | 0 | 26011.69 | 797.18 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | draw_detections | detection bounding-box overlay | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 79.52 us | 0 | 26077.44 | 795.17 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | draw_detections | detection bounding-box overlay | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 81.61 us | 0 | 25407.41 | 816.14 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | draw_detections | detection bounding-box overlay | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 79.02 us | 0 | 26240.79 | 790.22 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | draw_component_labels | component label colorization overlay | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 78.39 us | 0 | 26451.68 | 783.92 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | draw_component_labels | component label colorization overlay | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 77.88 us | 0 | 26624.89 | 778.82 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | draw_component_labels | component label colorization overlay | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 78.21 us | 0 | 26512.56 | 782.12 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | draw_component_labels | component label colorization overlay | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 77.96 us | 0 | 26598.94 | 779.58 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | draw_component_labels | component label colorization overlay | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 77.41 us | 0 | 26785.85 | 774.14 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | draw_component_labels | component label colorization overlay | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 80.08 us | 0 | 25893.46 | 800.82 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | draw_pose_axes | projected pose-axis line rasterization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 728.41 us | 0 | 2846.74 | 7.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | draw_pose_axes | projected pose-axis line rasterization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 738.83 us | 0 | 2806.60 | 7.39 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | draw_pose_axes | projected pose-axis line rasterization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 751.45 us | 0 | 2759.46 | 7.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | draw_pose_axes | projected pose-axis line rasterization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 756.73 us | 0 | 2740.22 | 7.57 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | draw_pose_axes | projected pose-axis line rasterization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 727.78 us | 0 | 2849.22 | 7.28 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | draw_pose_axes | projected pose-axis line rasterization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 750.02 us | 0 | 2764.71 | 7.50 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | draw_flow_vectors | sparse optical-flow vector rasterization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 13.08 us | 0 | 158507.87 | 130.82 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | draw_flow_vectors | sparse optical-flow vector rasterization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 12.67 us | 0 | 163610.54 | 126.74 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | draw_flow_vectors | sparse optical-flow vector rasterization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 12.87 us | 0 | 161093.85 | 128.72 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | draw_flow_vectors | sparse optical-flow vector rasterization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 12.94 us | 0 | 160210.15 | 129.43 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | draw_flow_vectors | sparse optical-flow vector rasterization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 12.55 us | 0 | 165161.29 | 125.55 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | draw_flow_vectors | sparse optical-flow vector rasterization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 12.78 us | 0 | 162215.44 | 127.83 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | overlay_mask | alpha mask overlay over packed color frame | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 9.29 ms | 4 | 223.21 | 92.90 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | overlay_mask | alpha mask overlay over packed color frame | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 9.35 ms | 4 | 221.87 | 93.46 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | overlay_mask | alpha mask overlay over packed color frame | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 8.47 ms | 4 | 244.77 | 84.72 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | overlay_mask | alpha mask overlay over packed color frame | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 8.45 ms | 4 | 245.33 | 84.52 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | overlay_mask | alpha mask overlay over packed color frame | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 9.81 ms | 4 | 211.43 | 98.08 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | overlay_mask | alpha mask overlay over packed color frame | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 8.51 ms | 4 | 243.73 | 85.08 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | draw_heat_map | heat-map lookup colorization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 11.79 ms | 5 | 175.91 | 117.88 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | draw_heat_map | heat-map lookup colorization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 11.75 ms | 5 | 176.46 | 117.51 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | draw_heat_map | heat-map lookup colorization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 11.71 ms | 5 | 177.06 | 117.11 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | draw_heat_map | heat-map lookup colorization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 11.72 ms | 5 | 176.89 | 117.22 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | draw_heat_map | heat-map lookup colorization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 11.86 ms | 5 | 174.88 | 118.57 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | draw_heat_map | heat-map lookup colorization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 11.95 ms | 5 | 173.55 | 119.48 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | draw_label_map | label-map palette colorization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 11.69 ms | 5 | 177.41 | 116.88 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | draw_label_map | label-map palette colorization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 11.04 ms | 5 | 187.85 | 110.38 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | draw_label_map | label-map palette colorization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 11.10 ms | 5 | 186.86 | 110.97 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | draw_label_map | label-map palette colorization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 11.18 ms | 5 | 185.49 | 111.79 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | draw_label_map | label-map palette colorization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 12.02 ms | 5 | 172.44 | 120.25 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | draw_label_map | label-map palette colorization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 11.29 ms | 5 | 183.71 | 112.87 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | overlay_frame | alpha blend packed color frame overlay | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 164.58 us | 0 | 12599.34 | 1.65 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | overlay_frame | alpha blend packed color frame overlay | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 209.91 us | 0 | 9878.52 | 2.10 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | overlay_frame | alpha blend packed color frame overlay | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 175.13 us | 0 | 11840.21 | 1.75 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | overlay_frame | alpha blend packed color frame overlay | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 161.39 us | 0 | 12848.22 | 1.61 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | overlay_frame | alpha blend packed color frame overlay | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 207.74 us | 0 | 9981.85 | 2.08 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| flat | overlay_frame | alpha blend packed color frame overlay | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 225.75 us | 0 | 9185.22 | 2.26 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | draw_primitives | Bresenham lines, filled rectangles, and circles | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 1.64 ms | 0 | 1266.87 | 16.37 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | draw_primitives | Bresenham lines, filled rectangles, and circles | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 1.70 ms | 0 | 1221.85 | 16.97 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | draw_primitives | Bresenham lines, filled rectangles, and circles | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 1.63 ms | 0 | 1269.30 | 16.34 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | draw_primitives | Bresenham lines, filled rectangles, and circles | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 1.64 ms | 0 | 1263.95 | 16.41 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | draw_primitives | Bresenham lines, filled rectangles, and circles | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 1.64 ms | 0 | 1261.81 | 16.43 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | draw_primitives | Bresenham lines, filled rectangles, and circles | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 1.64 ms | 0 | 1264.33 | 16.40 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | draw_contours | polyline contour rasterization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 11.60 ms | 5 | 178.78 | 115.99 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | draw_contours | polyline contour rasterization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 11.70 ms | 5 | 177.21 | 117.02 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | draw_contours | polyline contour rasterization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 11.74 ms | 5 | 176.56 | 117.44 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | draw_contours | polyline contour rasterization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 11.74 ms | 5 | 176.69 | 117.36 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | draw_contours | polyline contour rasterization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 11.86 ms | 5 | 174.88 | 118.57 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | draw_contours | polyline contour rasterization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 11.87 ms | 5 | 174.69 | 118.70 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | draw_detections | detection bounding-box overlay | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 79.31 us | 0 | 26145.18 | 793.11 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | draw_detections | detection bounding-box overlay | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 82.03 us | 0 | 25277.32 | 820.34 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | draw_detections | detection bounding-box overlay | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 79.98 us | 0 | 25925.83 | 799.82 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | draw_detections | detection bounding-box overlay | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 79.19 us | 0 | 26184.79 | 791.91 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | draw_detections | detection bounding-box overlay | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 79.19 us | 0 | 26186.78 | 791.85 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | draw_detections | detection bounding-box overlay | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 81.57 us | 0 | 25420.18 | 815.73 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | draw_component_labels | component label colorization overlay | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 77.41 us | 0 | 26786.20 | 774.13 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | draw_component_labels | component label colorization overlay | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 79.28 us | 0 | 26157.05 | 792.75 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | draw_component_labels | component label colorization overlay | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 76.91 us | 0 | 26961.73 | 769.09 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | draw_component_labels | component label colorization overlay | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 79.22 us | 0 | 26174.55 | 792.22 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | draw_component_labels | component label colorization overlay | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 77.83 us | 0 | 26642.68 | 778.30 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | draw_component_labels | component label colorization overlay | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 77.26 us | 0 | 26839.59 | 772.59 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | draw_pose_axes | projected pose-axis line rasterization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 732.61 us | 0 | 2830.43 | 7.33 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | draw_pose_axes | projected pose-axis line rasterization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 746.15 us | 0 | 2779.07 | 7.46 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | draw_pose_axes | projected pose-axis line rasterization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 731.57 us | 0 | 2834.44 | 7.32 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | draw_pose_axes | projected pose-axis line rasterization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 727.26 us | 0 | 2851.26 | 7.27 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | draw_pose_axes | projected pose-axis line rasterization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 737.25 us | 0 | 2812.60 | 7.37 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | draw_pose_axes | projected pose-axis line rasterization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 728.88 us | 0 | 2844.92 | 7.29 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | draw_flow_vectors | sparse optical-flow vector rasterization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 12.65 us | 0 | 163907.99 | 126.51 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | draw_flow_vectors | sparse optical-flow vector rasterization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 12.86 us | 0 | 161294.34 | 128.56 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | draw_flow_vectors | sparse optical-flow vector rasterization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 12.29 us | 0 | 168695.09 | 122.92 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | draw_flow_vectors | sparse optical-flow vector rasterization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 12.38 us | 0 | 167455.38 | 123.83 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | draw_flow_vectors | sparse optical-flow vector rasterization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 13.45 us | 0 | 154125.17 | 134.54 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | draw_flow_vectors | sparse optical-flow vector rasterization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 12.78 us | 0 | 162240.83 | 127.81 us | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | overlay_mask | alpha mask overlay over packed color frame | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 9.37 ms | 4 | 221.38 | 93.67 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | overlay_mask | alpha mask overlay over packed color frame | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 9.15 ms | 4 | 226.53 | 91.54 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | overlay_mask | alpha mask overlay over packed color frame | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 8.74 ms | 4 | 237.19 | 87.42 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | overlay_mask | alpha mask overlay over packed color frame | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 8.71 ms | 4 | 238.09 | 87.09 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | overlay_mask | alpha mask overlay over packed color frame | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 8.71 ms | 4 | 238.16 | 87.07 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | overlay_mask | alpha mask overlay over packed color frame | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 8.49 ms | 4 | 244.20 | 84.91 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | draw_heat_map | heat-map lookup colorization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 11.72 ms | 5 | 176.97 | 117.17 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | draw_heat_map | heat-map lookup colorization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 11.61 ms | 5 | 178.68 | 116.05 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | draw_heat_map | heat-map lookup colorization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 11.78 ms | 5 | 176.05 | 117.79 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | draw_heat_map | heat-map lookup colorization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 11.76 ms | 5 | 176.34 | 117.59 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | draw_heat_map | heat-map lookup colorization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 11.90 ms | 5 | 174.23 | 119.02 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | draw_heat_map | heat-map lookup colorization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 11.87 ms | 5 | 174.62 | 118.75 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | draw_label_map | label-map palette colorization | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 11.49 ms | 5 | 180.45 | 114.91 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | draw_label_map | label-map palette colorization | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 11.52 ms | 5 | 179.98 | 115.21 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | draw_label_map | label-map palette colorization | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 11.42 ms | 5 | 181.64 | 114.16 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | draw_label_map | label-map palette colorization | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 11.48 ms | 5 | 180.70 | 114.75 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | draw_label_map | label-map palette colorization | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 11.38 ms | 5 | 182.18 | 113.82 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | draw_label_map | label-map palette colorization | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 12.19 ms | 5 | 170.09 | 121.91 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | overlay_frame | alpha blend packed color frame overlay | RG24 | RG24 | Native | n/a | 1920x1080 | 10 | 247.03 us | 0 | 8394.02 | 2.47 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | overlay_frame | alpha blend packed color frame overlay | RGB3 | RGB3 | Native | n/a | 1920x1080 | 10 | 128.94 us | 0 | 16082.15 | 1.29 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | overlay_frame | alpha blend packed color frame overlay | BGR3 | BGR3 | Native | n/a | 1920x1080 | 10 | 161.64 us | 0 | 12828.83 | 1.62 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | overlay_frame | alpha blend packed color frame overlay | BG24 | BG24 | Native | n/a | 1920x1080 | 10 | 158.29 us | 0 | 13100.17 | 1.58 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | overlay_frame | alpha blend packed color frame overlay | RGBA | RGBA | Native | n/a | 1920x1080 | 10 | 226.85 us | 0 | 9140.96 | 2.27 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
+| camera_frame | overlay_frame | alpha blend packed color frame overlay | BGRA | BGRA | Native | n/a | 1920x1080 | 10 | 216.03 us | 0 | 9598.84 | 2.16 ms | 0 B | 0.00 | 0 B | 0 B | 0 | 0 | 0 | no |
