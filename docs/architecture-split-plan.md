@@ -1,0 +1,456 @@
+# Architecture Split Plan
+
+This plan tracks the module split before SIMD, NEON, rayon, or other
+acceleration-specific implementations.
+
+The target layout separates three concerns:
+
+- Operation: the user-facing operation and config, for example `find_contours`,
+  `threshold`, `downscale`, or `warp_affine`.
+- Algorithm/mode: the named algorithm or behavior, for example
+  `suzuki_abe_ccomp`, `adaptive_gaussian`, `zhang_suen`, or `bilinear`.
+- Backend/path: an execution strategy for the same algorithm, for example
+  `scalar`, `packed_yuyv`, `simd`, `neon`, or `rayon`.
+
+Acceleration backends must not change algorithm identity. If the algorithm
+changes, it becomes a sibling algorithm/mode, not a faster backend.
+
+## Layout Rule
+
+Use this shape for large operation families:
+
+```text
+src/
+  ops/
+    operation_name/
+      mod.rs
+      config.rs
+      output.rs
+      algorithm_or_mode/
+        mod.rs
+        scalar.rs
+        scratch.rs
+        tests.rs
+        backends/
+          mod.rs
+          scalar.rs
+          simd.rs
+          neon.rs
+```
+
+For crates that already group by domain instead of `ops`, keep the local naming
+if it is clearer. The important rule is that algorithm and backend remain
+separate axes.
+
+For tiny kernels, prefer a plain module split first. Do not add a trait/backend
+boundary inside a small hot loop unless a focused before/after proves it is
+neutral.
+
+## Benchmark Gate
+
+Every split pass needs a before/after benchmark with the same command shape,
+fixtures, sizes, and iteration count. The split is accepted only if correctness
+tests pass and the performance/memory gate passes.
+
+Recommended per-crate baseline command shape:
+
+```bash
+cargo run -p eidos-benches --release --bin support_matrix -- \
+  --metrics-dir metrics/architecture-split-baseline-mask-threshold-YYYY-MM-DD \
+  --crates mask \
+  --operations threshold,threshold_otsu,threshold_adaptive_mean,threshold_adaptive_gaussian \
+  --sizes 1920x1080 \
+  --fixtures gradient,random,sparse,dense,equal_rows,flat,camera_frame \
+  --iterations 100 \
+  --progress
+```
+
+Do not use one giant all-crates command as the normal split gate. A core
+`mask,filter,color,geometry,motion,contour` 1080p run is already `836` rows per
+fixture, before repeating across all fixtures. Use that kind of broad run only
+as an occasional release anchor. For architecture movement, benchmark the
+specific crate/family being touched.
+
+For very slow operation sets, keep the fixture coverage but narrow the
+operation list. For tiny operations, use `200-500` iterations if the total run
+time is still reasonable.
+
+Acceptance thresholds use absolute time first, ratio second:
+
+| Baseline Time/iter | Acceptable Split Overhead |
+| ---: | ---: |
+| `< 50 us` | `<= +2 us` and `<= +5%` |
+| `50-500 us` | `<= +5 us` or clearly within rerun noise; never `> +3%` without justification |
+| `500 us-5 ms` | `<= +25 us` or `<= +2%` |
+| `5-50 ms` | `<= +100 us` or `<= +1.5%` |
+| `> 50 ms` | `<= +500 us` or `<= +1%` |
+
+Memory gate:
+
+- Peak scratch must not increase unless the split moves scratch accounting from
+  hidden/uncounted to honest/counted.
+- Temp allocation and output allocation counts must not increase.
+- Retained reusable capacity should be reported separately from peak active
+  scratch when the operation supports it.
+
+Confidence rule:
+
+- Run at least two baseline/post pairs for hot or suspicious kernels.
+- Prefer comparing same-session reruns when the result is within the noise band.
+- Commit only after the final accepted post-split run is documented.
+
+## Current Evidence
+
+| Operation | Split Shape | Result |
+| --- | --- | ---: |
+| `mask::downscale` | plain module split, same scalar code shape | accepted; final `309.20 us` avg vs current flat rerun `356.38 us` |
+| `mask::downscale` | static backend trait around exact 2x2 hot path | rejected; `441.07 us` avg vs current flat rerun `356.38 us` |
+| `filter::bilateral` | static backend trait for 3x3 interior accumulator | accepted; effectively neutral in focused run |
+
+Conclusion: swappable backends are viable, but only at coarse enough boundaries.
+Plain module splits are the default first move.
+
+## Crate Map
+
+| Crate | Current State | Split Target |
+| --- | --- | --- |
+| `eidos` | facade crate | keep as facade; no kernel/backend split |
+| `core` | shared metrics, errors, operation ids | keep flat; extract metrics/reporting only if it grows further |
+| `frame` | allocation, output, pixels, sources, validation | keep by concern; possible future `formats/` and `planes/` modules |
+| `sampling` | grid/patch/remap sampling in one file | split `sample_grid`, `extract_patch`, `sample_remap`; later backend at sampler-row level |
+| `scratch` | scratch ownership and diagnostics | keep by concern; no op backend split |
+| `test-fixtures` | fixture builders and patterns | keep by concern; add new fixture types here, not in bench runners |
+| `macros` | proc macro crate | no op/backend split |
+| `io` | currently monolithic | split by codec/container/source/sink once IO work resumes; not a CV-kernel priority |
+| `color` | ops are separated but `ops/kernels.rs` is still broad | split by operation family: luma, bayer, colorspace, alpha, channel_swap, histogram, mask |
+| `mask` | threshold/filter/op kernels are still monolithic | split by operation, then algorithm/mode, then backend where proven |
+| `filter` | blur/edge kernel files still broad | split blur, edges, adjustments, convolution by algorithm family |
+| `contour` | `finder.rs` is monolithic; analysis is mostly split | split `find_contours` by algorithm: Suzuki-Abe, connected-component boundaries, raster boundary |
+| `geometry` | transform modules exist; `warp.rs` and `resize.rs` are standalone | split warp/resize by interpolation and transform mode |
+| `motion` | already grouped by background/difference; some kernels broad | split difference/background kernels by algorithm/path |
+| `draw` | raster/primitive/overlays/pixels are separated | split draw ops by primitive family only if acceleration work needs it |
+| `aruco` | dictionary data dominates; detection/decode separate | split detection pipeline into sampling, threshold/mask prep, quad decode, pose |
+| `detectors` | aruco and pipeline wrappers | keep operation orchestration here; kernels should live in lower crates |
+| `calibration` | algorithm files already separated | keep; split solver internals only around optimization kernels |
+| `temporal` | algorithm files already separated | keep; backend split unlikely until tracking/filter kernels grow |
+| `benches` | `support.rs` is monolithic | split support matrix into catalog, runners, reports, comparisons, and fixture selection |
+
+## Detailed Target Layouts
+
+### `color`
+
+```text
+crates/color/src/
+  ops/
+    to_luma/
+      mod.rs
+      scalar.rs
+      packed.rs
+    bayer/
+      mod.rs
+      bilinear/
+        mod.rs
+        scalar.rs
+        backends/
+          mod.rs
+    colorspace/
+      rgb_hsv.rs
+      rgb_ycbcr.rs
+      rgb_lab.rs
+      tables.rs
+    alpha/
+      premultiply.rs
+      unpremultiply.rs
+    channel_swap/
+      scalar.rs
+    histogram/
+      scalar.rs
+    mask/
+      threshold.rs
+      apply.rs
+      merge.rs
+```
+
+Primary benchmark groups: `convert_to_luma`, `bayer_to_luma`,
+`bayer_demosaic_to_rgb`, colorspace conversions, alpha, channel swap,
+histograms, masks.
+
+### `mask`
+
+```text
+crates/mask/src/
+  ops/
+    basic/
+    combine/
+    morphology/
+      binary/
+      reconstruction/
+      hit_or_miss/
+    connected_components/
+  threshold/
+    fixed/
+      scalar.rs
+      packed.rs
+    otsu/
+    triangle/
+    adaptive_mean/
+    adaptive_gaussian/
+    sauvola/
+    niblack/
+    hysteresis/
+  filters/
+    downscale/
+      scalar.rs
+    flood_fill/
+      seeded.rs
+      luma_tolerance.rs
+    holes/
+      fill.rs
+      clear_border.rs
+      small_noise.rs
+      small_holes.rs
+    distance_transform/
+      cityblock.rs
+      chessboard.rs
+      l2.rs
+    skeletonize/
+      zhang_suen/
+        scalar.rs
+    watershed/
+    gradient_gate/
+```
+
+Primary benchmark groups: threshold family, morphology family, downscale,
+hole/border/flood operations, connected components, distance transform,
+skeletonize.
+
+### `filter`
+
+```text
+crates/filter/src/
+  blur/
+    box_filter/
+    gaussian/
+      binomial/
+      separable/
+    median/
+    bilateral/
+      scalar.rs
+      backends/
+    local/
+    speckle/
+  edges/
+    edge_luma/
+    sobel/
+    prewitt/
+    scharr/
+    gradient/
+    non_max/
+    dog/
+    log/
+  adjustments/
+    contrast/
+    normalize/
+    lut/
+    gamma/
+    equalize/
+    unsharp/
+    high_boost/
+  convolution/
+    integer/
+    f32/
+  pyramid/
+  clahe/
+```
+
+Primary benchmark groups: Gaussian/median/bilateral/local blur, edge family,
+DoG/LoG, unsharp/high-boost, convolution, CLAHE.
+
+### `contour`
+
+```text
+crates/contour/src/
+  find_contours/
+    mod.rs
+    config.rs
+    output.rs
+    suzuki_abe/
+      ccomp/
+        scalar.rs
+        hierarchy.rs
+        scratch.rs
+      external/
+        scalar.rs
+        hierarchy.rs
+    connected_components/
+      boundaries.rs
+      external_boundaries.rs
+    raster_boundary/
+      scan.rs
+  analysis/
+    measure/
+    filter/
+    rank/
+    simplify/
+    hull/
+    shape_match/
+```
+
+Primary benchmark groups: `suzuki_abe_ccomp_border_following`,
+`suzuki_abe_external_border_following`,
+`connected_component_boundaries`,
+`connected_component_external_boundaries`, `raster_boundary_scan`, then analysis
+operations.
+
+### `geometry`
+
+```text
+crates/geometry/src/
+  resize/
+    nearest.rs
+  transform/
+    crop.rs
+    flip.rs
+    rotate.rs
+  warp/
+    affine/
+      identity_copy.rs
+      translation_nearest.rs
+      generic_nearest.rs
+      bilinear.rs
+    remap/
+      nearest.rs
+      bilinear.rs
+```
+
+Primary benchmark groups: resize, rotate, flip, crop, remap, warp identity,
+warp translation, generic warp.
+
+### `motion`
+
+```text
+crates/motion/src/
+  difference/
+    absolute/
+      scalar.rs
+      packed_luma.rs
+    threshold/
+    frame_difference/
+    heatmap/
+    trail/
+  background/
+    running_average/
+    running_variance/
+  scene/
+    scalar.rs
+    packed_luma.rs
+  flow/
+    lucas_kanade/
+    block_matching/
+  regions/
+```
+
+Primary benchmark groups: absolute/frame/threshold difference, scene change,
+running average/variance background, sparse LK, dense block matching.
+
+### `draw`
+
+```text
+crates/draw/src/
+  raster/
+  primitives/
+    lines.rs
+    rects.rs
+    circles.rs
+    polygons.rs
+  overlays/
+    mask.rs
+    frame.rs
+    heat_map.rs
+  annotations/
+    contours.rs
+    detections.rs
+    component_labels.rs
+    flow.rs
+    pose_axes.rs
+```
+
+Primary benchmark groups: draw primitives, overlays, contours/detections,
+labels, flow, pose axes.
+
+### `aruco`
+
+```text
+crates/aruco/src/
+  dictionaries/
+  detect/
+    sample_bit_grid.rs
+    decode_quad.rs
+    candidate_geometry.rs
+  decode/
+  pose/
+```
+
+Primary benchmark groups: sample bit grid, decode quad, detect/decode quads,
+pose estimation.
+
+### `detectors`
+
+```text
+crates/detectors/src/
+  aruco/
+    mask_prep.rs
+    candidate_quads.rs
+    detect.rs
+  pipeline/
+```
+
+Keep this crate mostly orchestration. Heavy kernels should remain in `mask`,
+`contour`, `aruco`, `geometry`, or `filter`.
+
+### `benches`
+
+```text
+crates/benches/src/
+  support/
+    mod.rs
+    catalog.rs
+    matrix.rs
+    compare.rs
+    reporting.rs
+    runners/
+      mask.rs
+      filter.rs
+      color.rs
+      geometry.rs
+      motion.rs
+      contour.rs
+      draw.rs
+      aruco.rs
+      detectors.rs
+```
+
+This split should be benchmark-neutral but improves confidence by making
+per-crate runner changes smaller and easier to review.
+
+## Split Order
+
+1. Benchmark baseline: generate per-crate high-confidence baseline metrics.
+2. Split `benches::support` enough to make repeated comparisons safer.
+3. Split `mask::threshold` and `mask::filters` by operation family.
+4. Split `filter::blur` and `filter::edges`.
+5. Split `color::ops::kernels` by operation family.
+6. Split `contour::finder` by named algorithm/mode.
+7. Split `geometry::warp` and `motion` packed-luma paths.
+8. Split draw/aruco/detectors only where acceleration work needs clearer seams.
+
+Each step gets:
+
+- before metrics folder
+- mechanical split only
+- tests
+- after metrics folder
+- comparison summary
+- commit
+
+No step should mix architecture movement with algorithm or optimization changes.
