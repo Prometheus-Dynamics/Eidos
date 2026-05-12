@@ -239,6 +239,24 @@ Remaining gap:
   border-run replay, or a different explicit hole-fill representation; the
   current bitset is the safer scalar memory cut without changing semantics.
 
+### Distance Transform
+
+Progress:
+
+- Measured and rejected: using a full-frame `u8` working image for capped L1
+  and chessboard distance transforms reduced 1080p scratch from `7.91 MiB` to
+  `1.98 MiB`, but regressed L1 from about `6.6 ms` to `16.3-16.8 ms` and
+  regressed chessboard by about `13-65%` depending fixture. Keep the current
+  `u32` working representation until a tiled or row-band strategy can preserve
+  the compiler-friendly pass shape.
+
+Remaining gap:
+
+- The current exact L1/chessboard implementation is fast but memory-heavy. A
+  viable scalar memory reduction likely needs banded two-pass processing or a
+  separate compact-label mode with proof that it does not disturb the capped
+  output semantics.
+
 ### Filters
 
 - Use row rings for separable and small-kernel filters.
