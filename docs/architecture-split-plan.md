@@ -144,7 +144,7 @@ binary entrypoints remain as loose `.rs` files.
 
 | Crate | Split Layout |
 | --- | --- |
-| `color` | `ops/{adjust,alpha,bayer,channel_swap,colorspace,histogram,mask,mask_applicator,merge_masks,policies,stats,to_luma}/mod.rs`, scalar families under `ops/baseline/{alpha,bayer_bilinear,luma,mask_stats,packed_convert}/mod.rs`, shared row helpers under `rows/` |
+| `color` | `ops/{adjust,alpha,bayer,channel_swap,colorspace,histogram,mask,mask_applicator,merge_masks,policies,stats,to_luma}/mod.rs`, scalar families under `ops/baseline/{alpha,luma,mask_stats,packed_convert}/mod.rs`, Bayer bilinear under `ops/baseline/bayer_bilinear/{dispatch,fast_paths,row_writers,component_math,plan,fallback_pixels}/mod.rs`, shared row helpers under `rows/` |
 | `mask` | `threshold/{adaptive,fixed,global,hysteresis,output}/mod.rs`, scalar algorithms under `threshold/baseline/*/mod.rs`, `filters/*/mod.rs`, `filters/baseline/*/mod.rs`, `ops/*/mod.rs`, and `ops/baseline/*/mod.rs` |
 | `filter` | `blur/*/mod.rs`, `blur/baseline/*/mod.rs`, `edges/*/mod.rs`, `edges/baseline/*/mod.rs`, `adjustments/*/mod.rs`, `adjustments/baseline/*/mod.rs`, `convolution/*/mod.rs`, `clahe/mod.rs`, and `pyramid/mod.rs` |
 | `contour` | `find_contours/api/{lifecycle,apply,connected_components,raster_boundary,suzuki_abe_paths,external_components,hole_tracing,instrumentation,path_metadata}/mod.rs`, `find_contours/{boundary_runs,suzuki_abe,scanline_components}/mod.rs`, `analysis/*/mod.rs`, and `analysis/baseline/geometry_metrics/mod.rs` |
@@ -217,6 +217,10 @@ No step should mix architecture movement with algorithm or optimization changes.
   validation, and tests split matches the current concern-level target.
 - [x] Split `color` broad scalar kernels into packed conversion, alpha, luma,
   Bayer bilinear demosaic, and mask/stat operation-family files.
+- [x] Split the remaining `color::ops::baseline::bayer_bilinear` monolith into
+  dispatch, fast-path, row-writer, component-math, row-plan, and fallback-pixel
+  modules while keeping the bilinear and green-smoothed bilinear algorithms
+  unchanged.
 - [x] Split `mask` threshold kernels into fixed, local stats, adaptive mean,
   adaptive gaussian, hysteresis, utilities, and global-level files; split
   filter kernels into holes/border, flood fill, distance transform,
