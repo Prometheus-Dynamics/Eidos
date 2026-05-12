@@ -10,8 +10,7 @@ use eidos_core::{
     CvOutputStorage, CvPathKind, EidosError, FourCc, FrameLease, FrameMeta, FrameMutability,
     MediaFormat, OperationContext, PlaneLayout, RasterRole, Resolution, plane_layout_with_stride,
 };
-use eidos_frame::{FrameFormatClass, FrameRoi, LumaPolicy, roi_view, visible_row_bytes};
-use serde::{Deserialize, Serialize};
+use eidos_frame::{FrameFormatClass, LumaPolicy, roi_view, visible_row_bytes};
 use smallvec::SmallVec;
 
 mod types;

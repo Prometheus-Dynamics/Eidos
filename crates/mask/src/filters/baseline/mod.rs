@@ -1,4 +1,4 @@
-pub(crate) use super::*;
+pub(in crate::filters) use super::*;
 mod holes_border;
 pub(crate) use holes_border::*;
 mod flood_fill;

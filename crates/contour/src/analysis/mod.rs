@@ -1,12 +1,12 @@
 use crate::{
     Contour, ContourAnalysis, ContourFilter, ContourFilterConfig, ContourHierarchyAudit,
-    ContourHierarchyEntry, ContourMeasurement, ContourMeasurements, ContourMeasurer,
-    ContourRankConfig, ContourRanker, ContourRankings, ContourShapeMetrics, ContourSimplifier,
-    ContourSortOrder, Contours, ConvexHull, ConvexityDefect, ConvexityDefects, EnclosingCircle,
-    HuMoments, LargestContour, LargestContourMetric, MinimumEnclosingTrianglePolicy, PointF,
-    PointI, PolygonShape, Quad, QuadCandidate, QuadExtraction, QuadExtractionConfig,
-    QuadRejectionReason, RectI, RotatedRect, ShapeMatchMetric, ShapeMatchResult, SimplifyConfig,
-    SimplifyMode, SizeF, SpatialMoments, SubpixelRefinementPolicy,
+    ContourHierarchyEntry, ContourMeasurements, ContourMeasurer, ContourRankConfig, ContourRanker,
+    ContourRankings, ContourShapeMetrics, ContourSimplifier, ContourSortOrder, Contours,
+    ConvexHull, ConvexityDefect, ConvexityDefects, EnclosingCircle, HuMoments, LargestContour,
+    LargestContourMetric, MinimumEnclosingTrianglePolicy, PointF, PointI, PolygonShape, Quad,
+    QuadCandidate, QuadExtraction, QuadExtractionConfig, QuadRejectionReason, RotatedRect,
+    ShapeMatchMetric, ShapeMatchResult, SimplifyConfig, SizeF, SpatialMoments,
+    SubpixelRefinementPolicy,
 };
 mod baseline;
 mod filter;

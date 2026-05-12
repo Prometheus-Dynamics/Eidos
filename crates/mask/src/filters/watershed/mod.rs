@@ -1,5 +1,4 @@
 use super::baseline::*;
-use super::*;
 
 impl WatershedPrep {
     pub fn new(config: WatershedPrepConfig) -> Self {

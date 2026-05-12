@@ -1,4 +1,5 @@
 use super::*;
+use eidos_frame::FrameRoi;
 use eidos_test_fixtures::{FixtureSize, FrameFixture};
 
 #[test]

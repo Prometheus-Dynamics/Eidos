@@ -1,5 +1,4 @@
 use super::baseline::*;
-use super::*;
 
 impl MajorityFilter {
     pub fn new(config: NeighborhoodConfig) -> Self {

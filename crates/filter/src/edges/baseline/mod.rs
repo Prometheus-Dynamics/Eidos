@@ -1,4 +1,4 @@
-pub(crate) use super::*;
+pub(in crate::edges) use super::*;
 mod gaussian_buffer;
 pub(crate) use gaussian_buffer::*;
 mod log;

@@ -1,5 +1,4 @@
 use super::baseline::*;
-use super::*;
 
 impl HoleFill {
     pub fn new() -> Self {

@@ -1,5 +1,4 @@
 use super::baseline::*;
-use super::*;
 
 impl GradientGate {
     pub fn new(config: GradientGateConfig) -> Self {

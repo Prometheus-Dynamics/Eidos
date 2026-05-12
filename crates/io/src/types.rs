@@ -1,19 +1,8 @@
-use super::*;
-use std::{
-    fs::{self, File},
-    io::Write,
-    path::Path,
-    str::FromStr,
-};
+use std::path::Path;
 
-use eidos_core::{
-    BufferPool, ColorSpace, CvDimensions, CvEventKind, CvOperationId, CvOperationMetrics,
-    CvOutputStorage, CvPathKind, EidosError, FourCc, FrameLease, FrameMeta, FrameMutability,
-    MediaFormat, OperationContext, PlaneLayout, RasterRole, Resolution, plane_layout_with_stride,
-};
-use eidos_frame::{FrameFormatClass, FrameRoi, LumaPolicy, roi_view, visible_row_bytes};
+use eidos_core::{CvOperationMetrics, EidosError, FrameLease, RasterRole};
+use eidos_frame::FrameRoi;
 use serde::{Deserialize, Serialize};
-use smallvec::SmallVec;
 
 pub const DEBUG_IO_FEATURE_NOTE: &str = "encoded image IO should remain behind explicit features";
 pub const ENCODED_IO_FEATURE_POLICY: &str =

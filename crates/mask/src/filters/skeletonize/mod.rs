@@ -1,5 +1,4 @@
 use super::baseline::*;
-use super::*;
 impl Skeletonize {
     pub fn new() -> Self {
         Self::with_config(SkeletonizeConfig::default())

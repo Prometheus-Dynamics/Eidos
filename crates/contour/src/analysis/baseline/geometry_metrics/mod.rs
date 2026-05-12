@@ -1,4 +1,3 @@
-pub(crate) use super::*;
 use crate::analysis::geometry::analyze_contour;
 use crate::analysis::shape_match::contour_shape_metrics;
 use crate::{

@@ -1,4 +1,3 @@
-pub(crate) use super::*;
 pub(crate) fn otsu_level(histogram: &[u32; 256]) -> u8 {
     let total: u64 = histogram.iter().map(|&count| count as u64).sum();
     if total == 0 {

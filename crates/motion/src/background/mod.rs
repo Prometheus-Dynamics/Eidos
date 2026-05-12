@@ -1,13 +1,10 @@
 use crate::{
-    BackgroundConfidence, BackgroundModelBoundary, BackgroundShadowPolicy, BackgroundUpdatePolicy,
-    EidosResult, RunningAverageBackground, RunningAverageBackgroundArgs,
-    RunningAverageBackgroundConfig, RunningVarianceBackground, RunningVarianceBackgroundArgs,
-    RunningVarianceBackgroundConfig,
+    BackgroundConfidence, BackgroundModelBoundary, RunningAverageBackground,
+    RunningAverageBackgroundArgs, RunningAverageBackgroundConfig, RunningVarianceBackground,
+    RunningVarianceBackgroundArgs, RunningVarianceBackgroundConfig,
 };
-use eidos_core::EidosError;
 use eidos_frame::{
-    LumaRows, LumaSourceKind, PackedChannels, luma_source, validate_no_alias_if_required,
-    validate_same_dimensions, validate_writable,
+    luma_source, validate_no_alias_if_required, validate_same_dimensions, validate_writable,
 };
 
 use crate::validation::validate_motion_dst;

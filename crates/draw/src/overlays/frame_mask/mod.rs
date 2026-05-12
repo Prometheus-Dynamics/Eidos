@@ -1,4 +1,3 @@
-pub(crate) use super::*;
 pub(crate) use crate::pixels::{read_pixel, write_pixel};
 pub(crate) use crate::{
     BlendMode, DrawConfig, EidosResult, FrameOverlay, FrameOverlayArgs, HeatMapColorMap,

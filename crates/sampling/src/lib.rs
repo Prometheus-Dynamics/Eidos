@@ -5,12 +5,9 @@ use eidos_frame::{
 
 mod types;
 pub use types::*;
-mod format_policy;
-pub use format_policy::*;
 mod coefficients;
-pub use coefficients::*;
 mod dense_remap;
-pub use dense_remap::*;
+mod format_policy;
 mod luma_sampling;
 pub use luma_sampling::*;
 mod quad;
@@ -24,7 +21,7 @@ pub use color_sampling::*;
 mod border;
 pub use border::*;
 mod math;
-pub use math::*;
+pub(crate) use math::*;
 
 #[cfg(test)]
 mod tests;

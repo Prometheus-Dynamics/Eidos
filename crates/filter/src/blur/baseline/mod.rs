@@ -1,4 +1,4 @@
-pub(crate) use super::*;
+pub(in crate::blur) use super::*;
 mod box_blur;
 pub(crate) use box_blur::*;
 mod bilateral;

@@ -1,7 +1,7 @@
 mod api;
 pub use api::*;
 mod scoring;
-pub use scoring::*;
+pub(crate) use scoring::*;
 mod row_sum;
 pub(crate) use row_sum::*;
 mod accumulate;

@@ -1,5 +1,4 @@
 use super::baseline::*;
-use super::*;
 use crate::types::BorderClearState;
 
 impl RemoveSmallNoise {

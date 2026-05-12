@@ -253,5 +253,8 @@ No step should mix architecture movement with algorithm or optimization changes.
 - [x] Replaced residual `include!()` flattening with normal Rust modules and
   explicit reexports/import visibility so the split is real module structure,
   not text inclusion.
+- [x] Removed include-era unused imports and over-broad reexports left by the
+  mechanical split; parent modules now expose shared operation context only at
+  the owning crate/domain visibility.
 - [x] Verified the workspace after the module split with
   `cargo check --workspace` and `cargo test --workspace`.

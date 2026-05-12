@@ -1,5 +1,4 @@
 use super::baseline::*;
-use super::*;
 
 impl SeededFloodFill {
     pub fn new(config: SeededFloodFillConfig) -> Self {

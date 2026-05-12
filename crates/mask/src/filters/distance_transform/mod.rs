@@ -1,5 +1,4 @@
 use super::baseline::*;
-use super::*;
 
 impl DistanceTransform {
     pub fn new() -> Self {

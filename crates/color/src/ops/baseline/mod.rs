@@ -1,4 +1,4 @@
-pub(crate) use super::*;
+pub(in crate::ops) use super::*;
 mod packed_convert;
 pub(crate) use packed_convert::*;
 mod alpha;
