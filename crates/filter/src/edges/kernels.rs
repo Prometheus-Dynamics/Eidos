@@ -2336,11 +2336,33 @@ fn gradient_orientation_lut() -> &'static [u8] {
     LUT.get_or_init(|| {
         let width = usize::from(LUT_RADIUS as u16) * 2 + 1;
         let mut values = vec![0u8; width * width].into_boxed_slice();
-        for gy in -LUT_RADIUS..=LUT_RADIUS {
-            let row = (gy + LUT_RADIUS) as usize * width;
-            for gx in -LUT_RADIUS..=LUT_RADIUS {
-                values[row + (gx + LUT_RADIUS) as usize] = gradient_orientation_atan2(gx, gy);
+        let scale = 255.0 / (std::f32::consts::PI * 2.0);
+        // atan2 is quadrant-symmetric; build one quadrant and mirror it to
+        // avoid millions of equivalent transcendental calls on first use.
+        for ay in 1..=LUT_RADIUS {
+            for ax in 1..=LUT_RADIUS {
+                let theta = (ay as f32).atan2(ax as f32);
+                let positive_positive =
+                    ((theta + std::f32::consts::PI) * scale).round() as u8;
+                let positive_negative =
+                    ((std::f32::consts::PI - theta) * scale).round() as u8;
+                let negative_positive =
+                    ((std::f32::consts::PI * 2.0 - theta) * scale).round() as u8;
+                let negative_negative = (theta * scale).round() as u8;
+                let px = (ax + LUT_RADIUS) as usize;
+                let nx = (LUT_RADIUS - ax) as usize;
+                let py = (ay + LUT_RADIUS) as usize;
+                let ny = (LUT_RADIUS - ay) as usize;
+                values[py * width + px] = positive_positive;
+                values[ny * width + px] = positive_negative;
+                values[py * width + nx] = negative_positive;
+                values[ny * width + nx] = negative_negative;
             }
+        }
+        for value in -LUT_RADIUS..=LUT_RADIUS {
+            let index = (value + LUT_RADIUS) as usize;
+            values[LUT_RADIUS as usize * width + index] = gradient_orientation_atan2(value, 0);
+            values[index * width + LUT_RADIUS as usize] = gradient_orientation_atan2(0, value);
         }
         values
     })
