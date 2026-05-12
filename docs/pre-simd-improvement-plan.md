@@ -44,7 +44,7 @@ shape first, then compare against OpenCV on matching fixtures.
 | P0 | Contours | Done | Rewrite border follower around padded linear offsets. | Hot loop has no bounds-check helper calls and preserves hierarchy tests. |
 | P1 | Packed luma paths | Done | Add reusable/native packed-row luma handling for threshold, absdiff, scene change, and local filters. | Packed formats avoid repeated full-frame luma materialization and improve together. |
 | P1 | Gaussian family | Done | Use row rings and fuse blur+combine for DoG, unsharp, and high-boost where semantics match. | Scratch is bounded by rows, not full frames, and OpenCV ratios improve on real fixtures. |
-| P1 | Bayer demosaic | Pending | Add pattern-specialized row-pair scalar kernels with exact bilinear/green-smoothed mode names. | Bayer worst cases close substantially without changing demosaic algorithm. |
+| P1 | Bayer demosaic | Done | Add pattern-specialized row-pair scalar kernels with exact bilinear/green-smoothed mode names. | Bayer worst cases close substantially without changing demosaic algorithm. |
 | P1 | Adaptive threshold | Done | Use row-ring/integral strategy by radius and padded edge handling. | Mean/Gaussian modes are stable across random, gradient, flat, and camera fixtures. |
 | P1 | Bilateral 3x3 | Done | Flatten padded-row neighbor access and hoist invariant weights without large pair tables. | No large scratch regression; random and camera fixtures improve. |
 | P2 | Flood/regions/components | Done | Convert pixel queues to scanline/run queues where exact connectivity permits. | Queue pressure and scratch fall on sparse/large-region masks. |
@@ -260,20 +260,25 @@ Progress:
 - Done: public demosaic modes are explicit:
   `BayerDemosaicAlgorithm::Bilinear3x3` and
   `BayerDemosaicAlgorithm::GreenSmoothedBilinear3x3`.
-- In progress: Bayer demosaic has pattern/layout-specialized scalar kernels
-  and zero per-frame scratch, but current green-smoothed 3x3 1920x1080 timings
-  are still about `4.66-5.70 ms` across Bayer patterns and RGB/BGR/RGBA/BGRA
-  outputs in `metrics/pre-simd-p1-current-2026-05-12/`.
-- Remaining gap: the next scalar work should be a focused row-pair/row-triplet
-  algebra pass that preserves either `Bilinear3x3` or
-  `GreenSmoothedBilinear3x3` exactly and compares each mode to the matching
-  OpenCV demosaic mode. Do not compare Eidos green-smoothed output to an OpenCV
-  bilinear target as if they were the same algorithm.
-- Measured and rejected: dispatching GBRG/GRBG 3-channel outputs through the
-  existing green-start fast helper instead of the generic interior-row helper
-  did not improve the random/camera 1920x1080 fixtures in
-  `metrics/pre-simd-bayer-greenstart-fast3-2026-05-12/`. The useful next step
-  is actual row algebra reduction, not more dispatch reshuffling.
+- Done: Bayer demosaic has pattern/layout-specialized scalar kernels, zero
+  per-frame scratch, and explicit row-pair writers for both red/blue-start and
+  green-start Bayer layouts. The row-pair writer reduces checked destination
+  writes without changing either `Bilinear3x3` or
+  `GreenSmoothedBilinear3x3`.
+- Verified: `metrics/pre-simd-bayer-greenstart-3ch-pair-2026-05-12/` covers
+  standard bilinear and green-smoothed 3x3 demosaic at 1920x1080 on random and
+  camera fixtures. RGGB/BGGR bilinear paths are generally about `3.4-3.9 ms`,
+  and GBRG/GRBG 3-channel paths moved from roughly `4.7-5.1 ms` into about
+  `3.5-4.4 ms`, depending pattern/layout.
+- Remaining gap: OpenCV bilinear demosaic is still materially faster on the
+  overlap report. That is now a clear acceleration/low-level-kernel target,
+  not an algorithm naming or scratch-allocation gap. Do not compare Eidos
+  green-smoothed output to an OpenCV bilinear target as if they were the same
+  algorithm.
+- Superseded: the earlier green-start 3-channel dispatch-only experiment in
+  `metrics/pre-simd-bayer-greenstart-fast3-2026-05-12/` did not hold up alone.
+  The useful improvement came from pairing that coverage with actual row-pair
+  destination writes.
 
 ### Packed Formats
 

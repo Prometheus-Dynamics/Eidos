@@ -436,10 +436,48 @@ pub(super) fn demosaic_bayer_to_packed(
             },
         }
     }
-    if pattern == BayerPattern::Gbrg
-        && matches!(dst_channels, PackedChannels::Rgba | PackedChannels::Bgra)
-    {
+    if pattern == BayerPattern::Gbrg {
         match dst_channels {
+            PackedChannels::Rgb => match algorithm {
+                crate::BayerDemosaicAlgorithm::Bilinear3x3 => {
+                    return demosaic_green_start_bilinear_fast::<false, 3, false, false>(
+                        &src_rows,
+                        &mut dst_rows,
+                        width,
+                        height,
+                        pattern,
+                    );
+                }
+                crate::BayerDemosaicAlgorithm::GreenSmoothedBilinear3x3 => {
+                    return demosaic_green_start_bilinear_fast::<false, 3, true, false>(
+                        &src_rows,
+                        &mut dst_rows,
+                        width,
+                        height,
+                        pattern,
+                    );
+                }
+            },
+            PackedChannels::Bgr => match algorithm {
+                crate::BayerDemosaicAlgorithm::Bilinear3x3 => {
+                    return demosaic_green_start_bilinear_fast::<true, 3, false, false>(
+                        &src_rows,
+                        &mut dst_rows,
+                        width,
+                        height,
+                        pattern,
+                    );
+                }
+                crate::BayerDemosaicAlgorithm::GreenSmoothedBilinear3x3 => {
+                    return demosaic_green_start_bilinear_fast::<true, 3, true, false>(
+                        &src_rows,
+                        &mut dst_rows,
+                        width,
+                        height,
+                        pattern,
+                    );
+                }
+            },
             PackedChannels::Rgba => match algorithm {
                 crate::BayerDemosaicAlgorithm::Bilinear3x3 => {
                     return demosaic_green_start_bilinear_fast::<false, 4, false, false>(
@@ -480,13 +518,50 @@ pub(super) fn demosaic_bayer_to_packed(
                     );
                 }
             },
-            PackedChannels::Rgb | PackedChannels::Bgr => {}
         }
     }
-    if pattern == BayerPattern::Grbg
-        && matches!(dst_channels, PackedChannels::Rgba | PackedChannels::Bgra)
-    {
+    if pattern == BayerPattern::Grbg {
         match dst_channels {
+            PackedChannels::Rgb => match algorithm {
+                crate::BayerDemosaicAlgorithm::Bilinear3x3 => {
+                    return demosaic_green_start_bilinear_fast::<false, 3, false, true>(
+                        &src_rows,
+                        &mut dst_rows,
+                        width,
+                        height,
+                        pattern,
+                    );
+                }
+                crate::BayerDemosaicAlgorithm::GreenSmoothedBilinear3x3 => {
+                    return demosaic_green_start_bilinear_fast::<false, 3, true, true>(
+                        &src_rows,
+                        &mut dst_rows,
+                        width,
+                        height,
+                        pattern,
+                    );
+                }
+            },
+            PackedChannels::Bgr => match algorithm {
+                crate::BayerDemosaicAlgorithm::Bilinear3x3 => {
+                    return demosaic_green_start_bilinear_fast::<true, 3, false, true>(
+                        &src_rows,
+                        &mut dst_rows,
+                        width,
+                        height,
+                        pattern,
+                    );
+                }
+                crate::BayerDemosaicAlgorithm::GreenSmoothedBilinear3x3 => {
+                    return demosaic_green_start_bilinear_fast::<true, 3, true, true>(
+                        &src_rows,
+                        &mut dst_rows,
+                        width,
+                        height,
+                        pattern,
+                    );
+                }
+            },
             PackedChannels::Rgba => match algorithm {
                 crate::BayerDemosaicAlgorithm::Bilinear3x3 => {
                     return demosaic_green_start_bilinear_fast::<false, 4, false, true>(
@@ -527,7 +602,6 @@ pub(super) fn demosaic_bayer_to_packed(
                     );
                 }
             },
-            PackedChannels::Rgb | PackedChannels::Bgr => {}
         }
     }
     let plan = BayerDemosaicPlan::new(pattern);
@@ -696,10 +770,9 @@ fn demosaic_rggb_bilinear_fast<const BGR: bool, const BPP: usize, const GREEN_SM
                 let red_g = avg_bayer_sum2(center[x - 1] as u16 + center[x + 1] as u16);
                 let red_b = avg_bayer_sum2(top[x] as u16 + bottom[x] as u16);
                 let green = green_site_value::<GREEN_SMOOTHED>(top, center, bottom, x);
-                write_bilinear_fast_components_at::<BGR, BPP>(dst, offset, red_g, green, red_b);
-
                 let rx = x + 1;
-                let green = avg_bayer_sum4(
+                let red = center[rx];
+                let green_red = avg_bayer_sum4(
                     center[rx - 1] as u16
                         + center[rx + 1] as u16
                         + top[rx] as u16
@@ -711,12 +784,11 @@ fn demosaic_rggb_bilinear_fast<const BGR: bool, const BPP: usize, const GREEN_SM
                         + bottom[rx - 1] as u16
                         + bottom[rx + 1] as u16,
                 );
-                write_bilinear_fast_components_at::<BGR, BPP>(
+                write_bilinear_fast_pair_at::<BGR, BPP>(
                     dst,
-                    offset + BPP,
-                    center[rx],
-                    green,
-                    blue,
+                    offset,
+                    (red_g, green, red_b),
+                    (red, green_red, blue),
                 );
                 x += 2;
                 offset += BPP * 2;
@@ -738,13 +810,16 @@ fn demosaic_rggb_bilinear_fast<const BGR: bool, const BPP: usize, const GREEN_SM
                         + bottom[x - 1] as u16
                         + bottom[x + 1] as u16,
                 );
-                write_bilinear_fast_components_at::<BGR, BPP>(dst, offset, red, green, center[x]);
-
                 let gx = x + 1;
                 let blue = avg_bayer_sum2(center[gx - 1] as u16 + center[gx + 1] as u16);
-                let red = avg_bayer_sum2(top[gx] as u16 + bottom[gx] as u16);
-                let green = green_site_value::<GREEN_SMOOTHED>(top, center, bottom, gx);
-                write_bilinear_fast_components_at::<BGR, BPP>(dst, offset + BPP, red, green, blue);
+                let red_green = avg_bayer_sum2(top[gx] as u16 + bottom[gx] as u16);
+                let green_green = green_site_value::<GREEN_SMOOTHED>(top, center, bottom, gx);
+                write_bilinear_fast_pair_at::<BGR, BPP>(
+                    dst,
+                    offset,
+                    (red, green, center[x]),
+                    (red_green, green_green, blue),
+                );
                 x += 2;
                 offset += BPP * 2;
             }
@@ -822,10 +897,9 @@ fn demosaic_green_start_bilinear_fast<
         let mut offset = BPP;
         if RED_FIRST_ON_EVEN && even_row {
             while x + 1 < interior_end {
-                let (r, g, b) = red_site_components(rows, x);
-                write_bilinear_fast_components_at::<BGR, BPP>(dst, offset, r, g, b);
-                let (r, g, b) = green_red_horizontal_components::<GREEN_SMOOTHED>(rows, x + 1);
-                write_bilinear_fast_components_at::<BGR, BPP>(dst, offset + BPP, r, g, b);
+                let first = red_site_components(rows, x);
+                let second = green_red_horizontal_components::<GREEN_SMOOTHED>(rows, x + 1);
+                write_bilinear_fast_pair_at::<BGR, BPP>(dst, offset, first, second);
                 x += 2;
                 offset += BPP * 2;
             }
@@ -835,10 +909,9 @@ fn demosaic_green_start_bilinear_fast<
             }
         } else if !RED_FIRST_ON_EVEN && even_row {
             while x + 1 < interior_end {
-                let (r, g, b) = blue_site_components(rows, x);
-                write_bilinear_fast_components_at::<BGR, BPP>(dst, offset, r, g, b);
-                let (r, g, b) = green_blue_horizontal_components::<GREEN_SMOOTHED>(rows, x + 1);
-                write_bilinear_fast_components_at::<BGR, BPP>(dst, offset + BPP, r, g, b);
+                let first = blue_site_components(rows, x);
+                let second = green_blue_horizontal_components::<GREEN_SMOOTHED>(rows, x + 1);
+                write_bilinear_fast_pair_at::<BGR, BPP>(dst, offset, first, second);
                 x += 2;
                 offset += BPP * 2;
             }
@@ -848,10 +921,9 @@ fn demosaic_green_start_bilinear_fast<
             }
         } else if RED_FIRST_ON_EVEN {
             while x + 1 < interior_end {
-                let (r, g, b) = green_blue_horizontal_components::<GREEN_SMOOTHED>(rows, x);
-                write_bilinear_fast_components_at::<BGR, BPP>(dst, offset, r, g, b);
-                let (r, g, b) = blue_site_components(rows, x + 1);
-                write_bilinear_fast_components_at::<BGR, BPP>(dst, offset + BPP, r, g, b);
+                let first = green_blue_horizontal_components::<GREEN_SMOOTHED>(rows, x);
+                let second = blue_site_components(rows, x + 1);
+                write_bilinear_fast_pair_at::<BGR, BPP>(dst, offset, first, second);
                 x += 2;
                 offset += BPP * 2;
             }
@@ -861,10 +933,9 @@ fn demosaic_green_start_bilinear_fast<
             }
         } else {
             while x + 1 < interior_end {
-                let (r, g, b) = green_red_horizontal_components::<GREEN_SMOOTHED>(rows, x);
-                write_bilinear_fast_components_at::<BGR, BPP>(dst, offset, r, g, b);
-                let (r, g, b) = red_site_components(rows, x + 1);
-                write_bilinear_fast_components_at::<BGR, BPP>(dst, offset + BPP, r, g, b);
+                let first = green_red_horizontal_components::<GREEN_SMOOTHED>(rows, x);
+                let second = red_site_components(rows, x + 1);
+                write_bilinear_fast_pair_at::<BGR, BPP>(dst, offset, first, second);
                 x += 2;
                 offset += BPP * 2;
             }
@@ -884,6 +955,18 @@ fn demosaic_green_start_bilinear_fast<
         );
     });
     result
+}
+
+#[inline(always)]
+fn write_bilinear_fast_pair_at<const BGR: bool, const BPP: usize>(
+    dst: &mut [u8],
+    offset: usize,
+    first: (u8, u8, u8),
+    second: (u8, u8, u8),
+) {
+    let pair = &mut dst[offset..offset + BPP * 2];
+    write_bilinear_fast_components_at::<BGR, BPP>(pair, 0, first.0, first.1, first.2);
+    write_bilinear_fast_components_at::<BGR, BPP>(pair, BPP, second.0, second.1, second.2);
 }
 
 fn demosaic_interior_row_to_3ch<const BGR: bool, const GREEN_SMOOTHED: bool>(
