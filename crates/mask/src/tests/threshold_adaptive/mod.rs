@@ -273,6 +273,53 @@ fn adaptive_mean_threshold_reads_bgr_luma() {
 }
 
 #[test]
+fn adaptive_mean_radius3_threshold_reads_yuyv_luma() {
+    let width = 9usize;
+    let height = 9usize;
+    let mut values = vec![0u8; width * height];
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: width as u32,
+        height: height as u32,
+    })
+    .format(FixtureFormat::Yuyv)
+    .stride_padding(2)
+    .pattern(FixturePattern::Solid(0))
+    .build()
+    .expect("frame");
+    frame
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            for x in 0..width {
+                let value = ((x * 29 + y * 17 + 3) & 0xff) as u8;
+                values[y * width + x] = value;
+                row.data()[x * 2] = value;
+                row.data()[x * 2 + 1] = 0x80;
+            }
+        });
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: width as u32,
+        height: height as u32,
+    })
+    .build_mask()
+    .expect("mask");
+
+    AdaptiveMeanThreshold::new(AdaptiveThresholdConfig {
+        radius: 3,
+        offset: 5,
+    })
+    .apply(ThresholdArgs {
+        src: &frame,
+        dst: &mut mask,
+    })
+    .expect("adaptive threshold");
+
+    let expected = adaptive_mean_radius3_oracle(&values, width, height, 5);
+    let plane = mask.as_frame().planes().pop().expect("mask plane");
+    assert_eq!(&plane.data()[..width * height], expected.as_slice());
+}
+
+#[test]
 fn adaptive_gaussian_threshold_uses_weighted_local_window() {
     let mut frame = FrameFixture::new(FixtureSize {
         width: 3,
@@ -576,6 +623,29 @@ fn adaptive_gaussian_radius3_oracle(
             }
             out[y * width + x] =
                 rounded_mean_threshold_oracle(src[y * width + x], weighted_sum, weight_sum, offset);
+        }
+    }
+    out
+}
+
+fn adaptive_mean_radius3_oracle(src: &[u8], width: usize, height: usize, offset: i16) -> Vec<u8> {
+    let mut out = vec![0u8; width * height];
+    for y in 0..height {
+        for x in 0..width {
+            let y0 = y.saturating_sub(3);
+            let y1 = y.saturating_add(3).min(height - 1);
+            let x0 = x.saturating_sub(3);
+            let x1 = x.saturating_add(3).min(width - 1);
+            let mut sum = 0u32;
+            let mut count = 0u32;
+            for yy in y0..=y1 {
+                for xx in x0..=x1 {
+                    sum += u32::from(src[yy * width + xx]);
+                    count += 1;
+                }
+            }
+            out[y * width + x] =
+                rounded_mean_threshold_oracle(src[y * width + x], sum, count, offset);
         }
     }
     out

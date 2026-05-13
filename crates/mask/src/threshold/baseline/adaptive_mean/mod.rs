@@ -676,9 +676,10 @@ pub(crate) fn adaptive_mean_radius3_threshold_luma_row_u16(
         let half_count = count / 2;
         let interior_end = width - RADIUS;
         #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
-        let mut x = if src_stride == 1 && vertical_count == 7 && offset == 5 {
+        let mut x = if (src_stride == 1 || src_stride == 2) && vertical_count == 7 && offset == 5 {
             super::x86::adaptive_mean_radius3_offset5_threshold_row_u16(
                 src_data,
+                src_stride,
                 column_sums,
                 dst_data,
                 width,

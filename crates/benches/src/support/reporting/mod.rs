@@ -369,6 +369,9 @@ pub(crate) fn backend_label(report: &SupportBenchmarkReport) -> &'static str {
         ("mask", "threshold_adaptive_mean") if is_luma_native(input) => {
             detected_x86_backend(X86Backend::Sse2)
         }
+        ("mask", "threshold_adaptive_mean") if input == FourCc::YUYV => {
+            detected_x86_backend(X86Backend::Sse2)
+        }
         ("mask", "threshold_adaptive_mean" | "threshold_adaptive_gaussian")
             if is_rgb_packed(input) =>
         {
