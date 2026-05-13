@@ -369,6 +369,9 @@ pub(crate) fn backend_label(report: &SupportBenchmarkReport) -> &'static str {
         ("mask", "threshold_adaptive_mean") if is_luma_native(input) => {
             detected_x86_backend(X86Backend::Sse2)
         }
+        ("mask", "apply_luma_arithmetic") if is_luma_native(input) => {
+            detected_x86_backend(X86Backend::Sse2)
+        }
         ("mask", "combine" | "invert" | "morphology") => detected_x86_backend(X86Backend::Sse2),
         ("mask", "downscale") => detected_x86_backend(X86Backend::Ssse3),
         ("motion", "difference" | "absolute_difference" | "threshold_difference")

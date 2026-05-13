@@ -1,34 +1,35 @@
 #![allow(unsafe_code)]
 
 use super::{
-    BinaryMaskCombineMode, BinaryMorphology3x3Mode, Gradient3x3MagnitudeMode, LumaDifferenceMode,
+    BinaryMaskCombineMode, BinaryMorphology3x3Mode, Gradient3x3MagnitudeMode,
+    GrayscaleArithmeticMode, LumaDifferenceMode,
 };
 use crate::PackedChannels;
 use eidos_core::Rgba8;
 
 #[cfg(target_arch = "x86")]
 use std::arch::x86::{
-    __m128i, _mm_add_epi16, _mm_add_epi32, _mm_add_epi64, _mm_and_si128, _mm_andnot_si128,
-    _mm_cmpeq_epi8, _mm_cmpgt_epi8, _mm_cmpgt_epi16, _mm_cvtepu8_epi32, _mm_cvtsi32_si128,
-    _mm_cvtsi128_si32, _mm_loadl_epi64, _mm_loadu_si128, _mm_maddubs_epi16, _mm_max_epu8,
-    _mm_min_epu8, _mm_movemask_epi8, _mm_mulhi_epu16, _mm_mullo_epi16, _mm_mullo_epi32,
-    _mm_or_si128, _mm_packs_epi32, _mm_packus_epi16, _mm_sad_epu8, _mm_set1_epi8, _mm_set1_epi16,
-    _mm_set1_epi32, _mm_setr_epi8, _mm_setzero_si128, _mm_shuffle_epi8, _mm_slli_epi32,
-    _mm_slli_si128, _mm_srai_epi32, _mm_srli_epi16, _mm_srli_si128, _mm_storeu_si128,
-    _mm_sub_epi16, _mm_sub_epi32, _mm_subs_epu8, _mm_unpackhi_epi8, _mm_unpackhi_epi16,
-    _mm_unpacklo_epi8, _mm_unpacklo_epi16, _mm_xor_si128,
+    __m128i, _mm_add_epi16, _mm_add_epi32, _mm_add_epi64, _mm_adds_epu8, _mm_and_si128,
+    _mm_andnot_si128, _mm_cmpeq_epi8, _mm_cmpgt_epi8, _mm_cmpgt_epi16, _mm_cvtepu8_epi32,
+    _mm_cvtsi32_si128, _mm_cvtsi128_si32, _mm_loadl_epi64, _mm_loadu_si128, _mm_maddubs_epi16,
+    _mm_max_epu8, _mm_min_epu8, _mm_movemask_epi8, _mm_mulhi_epu16, _mm_mullo_epi16,
+    _mm_mullo_epi32, _mm_or_si128, _mm_packs_epi32, _mm_packus_epi16, _mm_sad_epu8, _mm_set1_epi8,
+    _mm_set1_epi16, _mm_set1_epi32, _mm_setr_epi8, _mm_setzero_si128, _mm_shuffle_epi8,
+    _mm_slli_epi32, _mm_slli_si128, _mm_srai_epi32, _mm_srli_epi16, _mm_srli_si128,
+    _mm_storeu_si128, _mm_sub_epi16, _mm_sub_epi32, _mm_subs_epu8, _mm_unpackhi_epi8,
+    _mm_unpackhi_epi16, _mm_unpacklo_epi8, _mm_unpacklo_epi16, _mm_xor_si128,
 };
 #[cfg(target_arch = "x86_64")]
 use std::arch::x86_64::{
-    __m128i, _mm_add_epi16, _mm_add_epi32, _mm_add_epi64, _mm_and_si128, _mm_andnot_si128,
-    _mm_cmpeq_epi8, _mm_cmpgt_epi8, _mm_cmpgt_epi16, _mm_cvtepu8_epi32, _mm_cvtsi32_si128,
-    _mm_cvtsi128_si32, _mm_loadl_epi64, _mm_loadu_si128, _mm_maddubs_epi16, _mm_max_epu8,
-    _mm_min_epu8, _mm_movemask_epi8, _mm_mulhi_epu16, _mm_mullo_epi16, _mm_mullo_epi32,
-    _mm_or_si128, _mm_packs_epi32, _mm_packus_epi16, _mm_sad_epu8, _mm_set1_epi8, _mm_set1_epi16,
-    _mm_set1_epi32, _mm_setr_epi8, _mm_setzero_si128, _mm_shuffle_epi8, _mm_slli_epi32,
-    _mm_slli_si128, _mm_srai_epi32, _mm_srli_epi16, _mm_srli_si128, _mm_storeu_si128,
-    _mm_sub_epi16, _mm_sub_epi32, _mm_subs_epu8, _mm_unpackhi_epi8, _mm_unpackhi_epi16,
-    _mm_unpacklo_epi8, _mm_unpacklo_epi16, _mm_xor_si128,
+    __m128i, _mm_add_epi16, _mm_add_epi32, _mm_add_epi64, _mm_adds_epu8, _mm_and_si128,
+    _mm_andnot_si128, _mm_cmpeq_epi8, _mm_cmpgt_epi8, _mm_cmpgt_epi16, _mm_cvtepu8_epi32,
+    _mm_cvtsi32_si128, _mm_cvtsi128_si32, _mm_loadl_epi64, _mm_loadu_si128, _mm_maddubs_epi16,
+    _mm_max_epu8, _mm_min_epu8, _mm_movemask_epi8, _mm_mulhi_epu16, _mm_mullo_epi16,
+    _mm_mullo_epi32, _mm_or_si128, _mm_packs_epi32, _mm_packus_epi16, _mm_sad_epu8, _mm_set1_epi8,
+    _mm_set1_epi16, _mm_set1_epi32, _mm_setr_epi8, _mm_setzero_si128, _mm_shuffle_epi8,
+    _mm_slli_epi32, _mm_slli_si128, _mm_srai_epi32, _mm_srli_epi16, _mm_srli_si128,
+    _mm_storeu_si128, _mm_sub_epi16, _mm_sub_epi32, _mm_subs_epu8, _mm_unpackhi_epi8,
+    _mm_unpackhi_epi16, _mm_unpacklo_epi8, _mm_unpacklo_epi16, _mm_xor_si128,
 };
 
 pub(super) fn packed_luma_row(
@@ -150,6 +151,20 @@ pub(super) fn difference_luma_native_mask_row(
         return false;
     }
     unsafe { difference_luma_native_mask_row_sse2(mode, threshold, prev, current, dst) };
+    true
+}
+
+pub(super) fn grayscale_arithmetic_native_row(
+    mode: GrayscaleArithmeticMode,
+    threshold: Option<u8>,
+    lhs: &[u8],
+    rhs: &[u8],
+    dst: &mut [u8],
+) -> bool {
+    if !has_sse2() {
+        return false;
+    }
+    unsafe { grayscale_arithmetic_native_row_sse2(mode, threshold, lhs, rhs, dst) };
     true
 }
 
@@ -1623,6 +1638,56 @@ unsafe fn difference_luma_native_mask_row_sse2(
             LumaDifferenceMode::CurrentDarker => prev[x].saturating_sub(current[x]),
         };
         dst[x] = 0u8.wrapping_sub((delta > threshold) as u8);
+        x += 1;
+    }
+}
+
+#[target_feature(enable = "sse2")]
+unsafe fn grayscale_arithmetic_native_row_sse2(
+    mode: GrayscaleArithmeticMode,
+    threshold: Option<u8>,
+    lhs: &[u8],
+    rhs: &[u8],
+    dst: &mut [u8],
+) {
+    let len = lhs.len().min(rhs.len()).min(dst.len());
+    let simd_len = len & !15;
+    let sign = _mm_set1_epi8(i8::MIN);
+    let threshold_vector = threshold
+        .map(|threshold| _mm_xor_si128(_mm_set1_epi8(threshold.wrapping_sub(1) as i8), sign));
+    let mut x = 0usize;
+    while x < simd_len {
+        let lhs_values = unsafe { _mm_loadu_si128(lhs.as_ptr().add(x) as *const __m128i) };
+        let rhs_values = unsafe { _mm_loadu_si128(rhs.as_ptr().add(x) as *const __m128i) };
+        let values = match mode {
+            GrayscaleArithmeticMode::AbsDiff => _mm_or_si128(
+                _mm_subs_epu8(lhs_values, rhs_values),
+                _mm_subs_epu8(rhs_values, lhs_values),
+            ),
+            GrayscaleArithmeticMode::SaturatingAdd => _mm_adds_epu8(lhs_values, rhs_values),
+            GrayscaleArithmeticMode::SaturatingSubtract => _mm_subs_epu8(lhs_values, rhs_values),
+            GrayscaleArithmeticMode::Min => _mm_min_epu8(lhs_values, rhs_values),
+            GrayscaleArithmeticMode::Max => _mm_max_epu8(lhs_values, rhs_values),
+        };
+        let out = match threshold_vector {
+            Some(threshold) => _mm_cmpgt_epi8(_mm_xor_si128(values, sign), threshold),
+            None => values,
+        };
+        unsafe { _mm_storeu_si128(dst.as_mut_ptr().add(x) as *mut __m128i, out) };
+        x += 16;
+    }
+    while x < len {
+        let value = match mode {
+            GrayscaleArithmeticMode::AbsDiff => lhs[x].abs_diff(rhs[x]),
+            GrayscaleArithmeticMode::SaturatingAdd => lhs[x].saturating_add(rhs[x]),
+            GrayscaleArithmeticMode::SaturatingSubtract => lhs[x].saturating_sub(rhs[x]),
+            GrayscaleArithmeticMode::Min => lhs[x].min(rhs[x]),
+            GrayscaleArithmeticMode::Max => lhs[x].max(rhs[x]),
+        };
+        dst[x] = match threshold {
+            Some(threshold) => 0u8.wrapping_sub((value >= threshold) as u8),
+            None => value,
+        };
         x += 1;
     }
 }

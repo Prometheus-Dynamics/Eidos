@@ -85,7 +85,13 @@ pub(crate) fn grayscale_arithmetic_fast_row(
     ) {
         let lhs = lhs_row.data().get(..width)?;
         let rhs = rhs_row.data().get(..width)?;
-        grayscale_arithmetic_slices(config, lhs.iter().copied(), rhs.iter().copied(), dst);
+        eidos_frame::grayscale_arithmetic_native_row(
+            grayscale_arithmetic_mode(config.op),
+            config.threshold,
+            lhs,
+            rhs,
+            dst,
+        );
         return Some(());
     }
     if matches!(
@@ -202,5 +208,20 @@ pub(crate) fn grayscale_arithmetic_value(op: GrayscaleArithmeticOp, lhs: u8, rhs
         GrayscaleArithmeticOp::SaturatingSubtract => lhs.saturating_sub(rhs),
         GrayscaleArithmeticOp::Min => lhs.min(rhs),
         GrayscaleArithmeticOp::Max => lhs.max(rhs),
+    }
+}
+
+#[inline]
+pub(crate) fn grayscale_arithmetic_mode(
+    op: GrayscaleArithmeticOp,
+) -> eidos_frame::GrayscaleArithmeticMode {
+    match op {
+        GrayscaleArithmeticOp::AbsDiff => eidos_frame::GrayscaleArithmeticMode::AbsDiff,
+        GrayscaleArithmeticOp::SaturatingAdd => eidos_frame::GrayscaleArithmeticMode::SaturatingAdd,
+        GrayscaleArithmeticOp::SaturatingSubtract => {
+            eidos_frame::GrayscaleArithmeticMode::SaturatingSubtract
+        }
+        GrayscaleArithmeticOp::Min => eidos_frame::GrayscaleArithmeticMode::Min,
+        GrayscaleArithmeticOp::Max => eidos_frame::GrayscaleArithmeticMode::Max,
     }
 }

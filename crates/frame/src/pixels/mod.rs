@@ -174,6 +174,15 @@ pub enum BinaryMorphology3x3Mode {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GrayscaleArithmeticMode {
+    AbsDiff,
+    SaturatingAdd,
+    SaturatingSubtract,
+    Min,
+    Max,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Gradient3x3MagnitudeMode {
     Sobel,
     Prewitt,
@@ -290,6 +299,35 @@ pub fn difference_luma_native_mask_row(
         threshold,
         &prev[..len],
         &current[..len],
+        &mut dst[..len],
+    );
+}
+
+pub fn grayscale_arithmetic_native_row(
+    mode: GrayscaleArithmeticMode,
+    threshold: Option<u8>,
+    lhs: &[u8],
+    rhs: &[u8],
+    dst: &mut [u8],
+) {
+    let len = lhs.len().min(rhs.len()).min(dst.len());
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        if x86::grayscale_arithmetic_native_row(
+            mode,
+            threshold,
+            &lhs[..len],
+            &rhs[..len],
+            &mut dst[..len],
+        ) {
+            return;
+        }
+    }
+    grayscale_arithmetic_native_row_scalar(
+        mode,
+        threshold,
+        &lhs[..len],
+        &rhs[..len],
         &mut dst[..len],
     );
 }
@@ -1146,6 +1184,40 @@ fn sum_abs_diff_packed_luma_row_layout<
         sum += u64::from(current_luma.abs_diff(prev_luma));
     }
     sum
+}
+
+#[inline]
+fn grayscale_arithmetic_native_row_scalar(
+    mode: GrayscaleArithmeticMode,
+    threshold: Option<u8>,
+    lhs: &[u8],
+    rhs: &[u8],
+    dst: &mut [u8],
+) {
+    match threshold {
+        Some(threshold) => {
+            for ((lhs, rhs), dst) in lhs.iter().zip(rhs).zip(dst.iter_mut()) {
+                let value = grayscale_arithmetic_value(mode, *lhs, *rhs);
+                *dst = 0u8.wrapping_sub((value >= threshold) as u8);
+            }
+        }
+        None => {
+            for ((lhs, rhs), dst) in lhs.iter().zip(rhs).zip(dst.iter_mut()) {
+                *dst = grayscale_arithmetic_value(mode, *lhs, *rhs);
+            }
+        }
+    }
+}
+
+#[inline(always)]
+fn grayscale_arithmetic_value(mode: GrayscaleArithmeticMode, lhs: u8, rhs: u8) -> u8 {
+    match mode {
+        GrayscaleArithmeticMode::AbsDiff => lhs.abs_diff(rhs),
+        GrayscaleArithmeticMode::SaturatingAdd => lhs.saturating_add(rhs),
+        GrayscaleArithmeticMode::SaturatingSubtract => lhs.saturating_sub(rhs),
+        GrayscaleArithmeticMode::Min => lhs.min(rhs),
+        GrayscaleArithmeticMode::Max => lhs.max(rhs),
+    }
 }
 
 #[inline]
