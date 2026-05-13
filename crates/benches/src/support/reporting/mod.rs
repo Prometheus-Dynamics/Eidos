@@ -427,7 +427,7 @@ pub(crate) fn backend_label(report: &SupportBenchmarkReport) -> &'static str {
             detected_x86_backend(X86Backend::Sse2)
         }
         ("geometry", "warp_affine_linear") => "scalar-bilinear-translation-row",
-        ("geometry", "remap_linear") if is_luma_native(input) => {
+        ("geometry", "remap_linear") if is_luma_native(input) || is_four_channel_packed(input) => {
             detected_x86_backend(X86Backend::Sse2)
         }
         ("sampling", "sample_remap_linear") if is_luma_native(input) => {

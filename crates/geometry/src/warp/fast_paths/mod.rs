@@ -340,7 +340,7 @@ fn fill_linear_translation_packed_row(
     }
 }
 
-fn fill_linear_translation_packed4_row(
+pub(crate) fn fill_linear_translation_packed4_row(
     row0: &[u8],
     row1: &[u8],
     dst: &mut [u8],
