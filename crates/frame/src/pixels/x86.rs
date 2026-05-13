@@ -2481,21 +2481,17 @@ unsafe fn packed_luma_row_bpp4_ssse3<const R: i8, const G: i8, const B: i8>(
     dst: &mut [u8],
 ) {
     let len = width.min(dst.len()).min(src.len() / 4);
-    let simd_len = len & !15;
+    let simd_len = len & !3;
     let mut x = 0usize;
     while x < simd_len {
         let base = x * 4;
-        let a = unsafe { _mm_loadu_si128(src.as_ptr().add(base) as *const __m128i) };
-        let b = unsafe { _mm_loadu_si128(src.as_ptr().add(base + 16) as *const __m128i) };
-        let c = unsafe { _mm_loadu_si128(src.as_ptr().add(base + 32) as *const __m128i) };
-        let d = unsafe { _mm_loadu_si128(src.as_ptr().add(base + 48) as *const __m128i) };
-
-        let r = gather_bpp4_channel::<R>(a, b, c, d);
-        let g = gather_bpp4_channel::<G>(a, b, c, d);
-        let b = gather_bpp4_channel::<B>(a, b, c, d);
-        let y = luma_16_u8(r, g, b);
-        unsafe { _mm_storeu_si128(dst.as_mut_ptr().add(x) as *mut __m128i, y) };
-        x += 16;
+        let pixels = unsafe { _mm_loadu_si128(src.as_ptr().add(base) as *const __m128i) };
+        let sums = luma_sum_4_packed4_u16::<R, G, B>(pixels);
+        let values = _mm_srli_epi16::<8>(sums);
+        let packed = _mm_packus_epi16(values, _mm_setzero_si128());
+        let bits = _mm_cvtsi128_si32(packed);
+        unsafe { (dst.as_mut_ptr().add(x) as *mut i32).write_unaligned(bits) };
+        x += 4;
     }
     while x < len {
         let base = x * 4;
@@ -2542,20 +2538,20 @@ unsafe fn threshold_packed_luma_row_bpp4_ssse3<const R: i8, const G: i8, const B
 #[target_feature(enable = "ssse3")]
 #[inline]
 fn luma_sum_4_packed4_u16<const R: i8, const G: i8, const B: i8>(pixels: __m128i) -> __m128i {
-    let (base_weights, green_extra) = if R == 0 && G == 1 && B == 2 {
+    let (weights0, weights1) = if R == 0 && G == 1 && B == 2 {
         (
-            _mm_setr_epi8(77, 75, 29, 0, 77, 75, 29, 0, 77, 75, 29, 0, 77, 75, 29, 0),
-            _mm_setr_epi8(0, 75, 0, 0, 0, 75, 0, 0, 0, 75, 0, 0, 0, 75, 0, 0),
+            _mm_setr_epi8(38, 75, 14, 0, 38, 75, 14, 0, 38, 75, 14, 0, 38, 75, 14, 0),
+            _mm_setr_epi8(39, 75, 15, 0, 39, 75, 15, 0, 39, 75, 15, 0, 39, 75, 15, 0),
         )
     } else {
         (
-            _mm_setr_epi8(29, 75, 77, 0, 29, 75, 77, 0, 29, 75, 77, 0, 29, 75, 77, 0),
-            _mm_setr_epi8(0, 75, 0, 0, 0, 75, 0, 0, 0, 75, 0, 0, 0, 75, 0, 0),
+            _mm_setr_epi8(14, 75, 38, 0, 14, 75, 38, 0, 14, 75, 38, 0, 14, 75, 38, 0),
+            _mm_setr_epi8(15, 75, 39, 0, 15, 75, 39, 0, 15, 75, 39, 0, 15, 75, 39, 0),
         )
     };
     let partial = _mm_add_epi16(
-        _mm_maddubs_epi16(pixels, base_weights),
-        _mm_maddubs_epi16(pixels, green_extra),
+        _mm_maddubs_epi16(pixels, weights0),
+        _mm_maddubs_epi16(pixels, weights1),
     );
     _mm_hadd_epi16(partial, _mm_setzero_si128())
 }

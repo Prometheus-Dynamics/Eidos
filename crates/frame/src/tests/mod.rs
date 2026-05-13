@@ -435,9 +435,14 @@ fn threshold_packed_luma_row_matches_scalar_oracle_for_tail_widths() {
         let bpp = channels.bytes_per_pixel();
         let (r, g, b) = packed_rgb_offsets(channels);
         for width in [1usize, 3, 15, 16, 17, 31, 32, 33] {
-            let src: Vec<u8> = (0..width * bpp)
+            let mut src: Vec<u8> = (0..width * bpp)
                 .map(|index| ((index * 37 + width * 11 + bpp * 5) & 0xff) as u8)
                 .collect();
+            for pixel in src.chunks_exact_mut(bpp).take(2) {
+                pixel[r] = 255;
+                pixel[g] = 255;
+                pixel[b] = 255;
+            }
             for level in [0, 1, 2, 63, 127, 128, 254, 255] {
                 let mut dst = vec![17u8; width];
                 threshold_packed_luma_row(channels, level, width, &src, &mut dst);
@@ -455,6 +460,41 @@ fn threshold_packed_luma_row_matches_scalar_oracle_for_tail_widths() {
                     "channels {channels:?}, width {width}, level {level}"
                 );
             }
+        }
+    }
+}
+
+#[test]
+fn packed_luma_row_matches_scalar_oracle_for_tail_widths() {
+    for channels in [
+        PackedChannels::Rgb,
+        PackedChannels::Bgr,
+        PackedChannels::Rgba,
+        PackedChannels::Bgra,
+    ] {
+        let bpp = channels.bytes_per_pixel();
+        let (r, g, b) = packed_rgb_offsets(channels);
+        for width in [1usize, 3, 15, 16, 17, 31, 32, 33] {
+            let mut src: Vec<u8> = (0..width * bpp)
+                .map(|index| ((index * 41 + width * 13 + bpp * 7) & 0xff) as u8)
+                .collect();
+            for pixel in src.chunks_exact_mut(bpp).take(2) {
+                pixel[r] = 255;
+                pixel[g] = 255;
+                pixel[b] = 255;
+            }
+            let mut dst = vec![17u8; width];
+            packed_luma_row(channels, width, &src, &mut dst);
+            let expected: Vec<u8> = src
+                .chunks_exact(bpp)
+                .map(|pixel| {
+                    ((77u16 * u16::from(pixel[r])
+                        + 150u16 * u16::from(pixel[g])
+                        + 29u16 * u16::from(pixel[b]))
+                        >> 8) as u8
+                })
+                .collect();
+            assert_eq!(dst, expected, "channels {channels:?}, width {width}");
         }
     }
 }
