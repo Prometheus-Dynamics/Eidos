@@ -9,11 +9,11 @@ pub(crate) fn gate_mask_by_gradient(
     let mut mask_rows = mask.as_frame_mut().visible_rows_mut(0)?;
     mask_rows.for_each_row_mut(|y, mut row| {
         if let Some(gradient_row) = gradient_rows.row(y) {
-            for x in 0..width {
-                if row.data()[x] != 0 && gradient_row.data()[x] < min_gradient {
-                    row.data()[x] = 0;
-                }
-            }
+            eidos_frame::gate_mask_by_threshold_row(
+                &mut row.data()[..width],
+                &gradient_row.data()[..width],
+                min_gradient,
+            );
         }
     });
     Ok(())

@@ -142,6 +142,34 @@ unsafe fn sparse_apply_mask_row_sse2(src: &[u8], dst: &mut [u8], value: u8) -> u
     changed
 }
 
+#[target_feature(enable = "sse2")]
+unsafe fn gate_mask_by_threshold_row_sse2(
+    mask: &mut [u8],
+    gradient: &[u8],
+    min_gradient: u8,
+) -> usize {
+    let len = mask.len().min(gradient.len());
+    let simd_len = len & !15;
+    let sign = _mm_set1_epi8(i8::MIN);
+    let cutoff = _mm_xor_si128(_mm_set1_epi8(min_gradient.wrapping_sub(1) as i8), sign);
+    let mut x = 0usize;
+    while x < simd_len {
+        let mask_values = unsafe { _mm_loadu_si128(mask.as_ptr().add(x) as *const __m128i) };
+        let gradient_values =
+            unsafe { _mm_loadu_si128(gradient.as_ptr().add(x) as *const __m128i) };
+        let biased = _mm_xor_si128(gradient_values, sign);
+        let keep = _mm_cmpgt_epi8(biased, cutoff);
+        unsafe {
+            _mm_storeu_si128(
+                mask.as_mut_ptr().add(x) as *mut __m128i,
+                _mm_and_si128(mask_values, keep),
+            )
+        };
+        x += 16;
+    }
+    x
+}
+
 pub(super) fn threshold_packed_luma_row(
     channels: PackedChannels,
     level: u8,
@@ -403,6 +431,17 @@ pub(super) fn invert_mask_row(row: &mut [u8]) -> bool {
     }
     unsafe { invert_mask_row_sse2(row) };
     true
+}
+
+pub(super) fn gate_mask_by_threshold_row(
+    mask: &mut [u8],
+    gradient: &[u8],
+    min_gradient: u8,
+) -> usize {
+    if !has_sse2() {
+        return 0;
+    }
+    unsafe { gate_mask_by_threshold_row_sse2(mask, gradient, min_gradient) }
 }
 
 pub(super) fn binary_morphology_3x3_inner_row(

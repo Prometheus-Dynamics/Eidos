@@ -486,6 +486,22 @@ pub fn invert_mask_row(row: &mut [u8]) {
     }
 }
 
+pub fn gate_mask_by_threshold_row(mask: &mut [u8], gradient: &[u8], min_gradient: u8) {
+    let len = mask.len().min(gradient.len());
+    if min_gradient == 0 {
+        return;
+    }
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    let start = x86::gate_mask_by_threshold_row(&mut mask[..len], &gradient[..len], min_gradient);
+    #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+    let start = 0usize;
+    for x in start..len {
+        if gradient[x] < min_gradient {
+            mask[x] = 0;
+        }
+    }
+}
+
 pub fn binary_morphology_3x3_inner_row(
     mode: BinaryMorphology3x3Mode,
     prev: &[u8],
