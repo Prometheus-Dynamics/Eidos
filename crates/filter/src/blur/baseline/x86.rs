@@ -2,15 +2,15 @@
 
 #[cfg(target_arch = "x86")]
 use std::arch::x86::{
-    __m128i, _mm_add_epi16, _mm_loadl_epi64, _mm_loadu_si128, _mm_packus_epi16, _mm_set1_epi16,
-    _mm_setzero_si128, _mm_slli_epi16, _mm_srli_epi16, _mm_storel_epi64, _mm_storeu_si128,
-    _mm_unpacklo_epi8,
+    __m128i, _mm_add_epi16, _mm_and_si128, _mm_loadl_epi64, _mm_loadu_si128, _mm_packus_epi16,
+    _mm_set1_epi16, _mm_setzero_si128, _mm_slli_epi16, _mm_srli_epi16, _mm_storel_epi64,
+    _mm_storeu_si128, _mm_unpacklo_epi8,
 };
 #[cfg(target_arch = "x86_64")]
 use std::arch::x86_64::{
-    __m128i, _mm_add_epi16, _mm_loadl_epi64, _mm_loadu_si128, _mm_packus_epi16, _mm_set1_epi16,
-    _mm_setzero_si128, _mm_slli_epi16, _mm_srli_epi16, _mm_storel_epi64, _mm_storeu_si128,
-    _mm_unpacklo_epi8,
+    __m128i, _mm_add_epi16, _mm_and_si128, _mm_loadl_epi64, _mm_loadu_si128, _mm_packus_epi16,
+    _mm_set1_epi16, _mm_setzero_si128, _mm_slli_epi16, _mm_srli_epi16, _mm_storel_epi64,
+    _mm_storeu_si128, _mm_unpacklo_epi8,
 };
 
 pub(crate) fn horizontal_3tap_native_row(data: &[u8], width: usize, out: &mut [u16]) -> bool {
@@ -19,6 +19,15 @@ pub(crate) fn horizontal_3tap_native_row(data: &[u8], width: usize, out: &mut [u
     }
     let len = width.min(data.len()).min(out.len());
     unsafe { horizontal_3tap_native_row_sse2(&data[..len], out) };
+    true
+}
+
+pub(crate) fn horizontal_3tap_yuyv_row(data: &[u8], width: usize, out: &mut [u16]) -> bool {
+    if !is_x86_feature_detected!("sse2") {
+        return false;
+    }
+    let len = width.min(data.len() / 2).min(out.len());
+    unsafe { horizontal_3tap_yuyv_row_sse2(&data[..len * 2], &mut out[..len]) };
     true
 }
 
@@ -71,6 +80,42 @@ unsafe fn horizontal_3tap_native_row_sse2(data: &[u8], out: &mut [u16]) {
         x += 1;
     }
     out[width - 1] = u16::from(data[width - 2]) + 3 * u16::from(data[width - 1]);
+}
+
+#[target_feature(enable = "sse2")]
+unsafe fn horizontal_3tap_yuyv_row_sse2(data: &[u8], out: &mut [u16]) {
+    let width = out.len();
+    if width == 0 {
+        return;
+    }
+    if width == 1 {
+        out[0] = 4 * u16::from(data[0]);
+        return;
+    }
+
+    out[0] = 3 * u16::from(data[0]) + u16::from(data[2]);
+    let mask = _mm_set1_epi16(0x00ff);
+    let mut x = 1usize;
+    while x + 9 <= width {
+        let left = unsafe { _mm_loadu_si128(data.as_ptr().add((x - 1) * 2) as *const __m128i) };
+        let center = unsafe { _mm_loadu_si128(data.as_ptr().add(x * 2) as *const __m128i) };
+        let right = unsafe { _mm_loadu_si128(data.as_ptr().add((x + 1) * 2) as *const __m128i) };
+        let left = _mm_and_si128(left, mask);
+        let center = _mm_and_si128(center, mask);
+        let right = _mm_and_si128(right, mask);
+        let sum = _mm_add_epi16(_mm_add_epi16(left, right), _mm_slli_epi16(center, 1));
+        unsafe { _mm_storeu_si128(out.as_mut_ptr().add(x) as *mut __m128i, sum) };
+        x += 8;
+    }
+    while x < width - 1 {
+        let offset = x * 2;
+        out[x] = u16::from(data[offset - 2])
+            + 2 * u16::from(data[offset])
+            + u16::from(data[offset + 2]);
+        x += 1;
+    }
+    let last = (width - 1) * 2;
+    out[width - 1] = u16::from(data[last - 2]) + 3 * u16::from(data[last]);
 }
 
 #[target_feature(enable = "sse2")]

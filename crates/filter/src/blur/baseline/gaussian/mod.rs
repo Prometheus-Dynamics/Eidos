@@ -184,6 +184,11 @@ pub(crate) fn ensure_gaussian_3tap_row_u16(
             horizontal_3tap_native_row(row.data(), width, out);
         }
         LumaSourceKind::Yuyv => {
+            #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+            if super::x86::horizontal_3tap_yuyv_row(row.data(), width, out) {
+                horizontal_tags[slot] = y;
+                return Ok(());
+            }
             horizontal_3tap_strided_row::<2>(row.data(), width, out);
         }
         LumaSourceKind::PackedColor(channels) => {
