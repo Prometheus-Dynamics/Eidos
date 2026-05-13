@@ -200,7 +200,8 @@ pub(crate) fn translate_linear_clamp_first_plane(
         };
         match bpp {
             1 => fill_linear_translation_luma_row(src0, src1, dst, src_width, tx, wy),
-            3 | 4 => fill_linear_translation_packed_row(src0, src1, dst, src_width, bpp, tx, wy),
+            3 => fill_linear_translation_packed_row(src0, src1, dst, src_width, bpp, tx, wy),
+            4 => fill_linear_translation_packed4_row(src0, src1, dst, src_width, tx, wy),
             _ => {
                 result = Err(EidosError::InvalidFrameDescriptor {
                     reason: "warp linear fast path supports luma, RGB/BGR, and RGBA/BGRA rows",
@@ -312,6 +313,50 @@ fn fill_linear_translation_packed_row(
                 top.mul_add(1.0 - wy, bottom * wy).round().clamp(0.0, 255.0) as u8;
         }
     }
+}
+
+fn fill_linear_translation_packed4_row(
+    row0: &[u8],
+    row1: &[u8],
+    dst: &mut [u8],
+    src_width: usize,
+    tx: f32,
+    wy: f32,
+) {
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    if tx - tx.floor() == 0.5 && wy == 0.5 {
+        if let Some((start, end)) = half_pixel_interior_span(tx, dst.len() / 4, src_width) {
+            let base_x = tx.floor() as i32;
+            fill_linear_translation_packed_row(
+                row0,
+                row1,
+                &mut dst[..start * 4],
+                src_width,
+                4,
+                tx,
+                wy,
+            );
+            let vector_written = x86::fill_linear_half_packed4_row(
+                row0,
+                row1,
+                &mut dst[start * 4..end * 4],
+                start,
+                base_x,
+            );
+            let tail_start = start + vector_written;
+            fill_linear_translation_packed_row(
+                row0,
+                row1,
+                &mut dst[tail_start * 4..],
+                src_width,
+                4,
+                tx + tail_start as f32,
+                wy,
+            );
+            return;
+        }
+    }
+    fill_linear_translation_packed_row(row0, row1, dst, src_width, 4, tx, wy);
 }
 
 pub(crate) fn copy_translated_clamp_row(

@@ -108,7 +108,7 @@ Scope: add real `simd`/`x86` acceleration crate by crate. Do not add NEON in thi
 | --- | --- | --- |
 | [x] | Add x86 nearest-neighbor copy/remap rows for R8 and packed RGBA/BGRA. | Translation nearest-clamp border spans now reuse shared R8/packed4 row fill backends; contiguous interior remains zero-copy row copy. |
 | [ ] | Add x86 bilinear interpolation for R8. | Warp/remap bilinear. Prereq scalar row fast path is in, and half-pixel affine-linear native luma now has an exact SSE2 interior row backend. 1080p camera-frame R8/GREY with `--features x86`: ~387-398 us, 0 B scratch. General remap/variable-fraction SIMD batching remains open. |
-| [ ] | Add x86 affine transform inner loop for common no-perspective path. | `warp_affine`. Added `warp_affine_linear`/`remap_linear` bench rows and a direct linear translation path. Scalar 1080p camera-frame R8/GREY improved from ~43.6-44.8 ms to ~22.8-23.4 ms; exact SSE2 half-pixel interior rows reduce R8/GREY to ~387-398 us. RGB/BGR scalar improved from ~175-177 ms to ~58.1-59.8 ms; RGBA/BGRA scalar improved from ~177-178 ms to ~70.7-71.1 ms, all 0 B scratch. General affine x86 batching remains open. |
+| [ ] | Add x86 affine transform inner loop for common no-perspective path. | `warp_affine`. Added `warp_affine_linear`/`remap_linear` bench rows and a direct linear translation path. Exact SSE2 half-pixel interior rows now cover R8/GREY and RGBA/BGRA. 1080p camera-frame with `--features x86`: R8/GREY ~382-399 us, RGBA/BGRA ~890-920 us, all 0 B scratch. RGB/BGR 3-byte scalar path remains ~58-61 ms; general affine x86 batching remains open. |
 | [x] | Keep border handling scalar outside inner vector spans. | Geometry keeps border policy/indexing scalar and only dispatches the resulting R8/packed4 fill spans to row backends. |
 | [x] | Add backend selection metrics for identity/translation/general warp paths. | Support metrics now distinguish identity row-copy, translation row-copy/x86-SSE2 span fill, and scalar remap. |
 
@@ -135,7 +135,7 @@ Scope: add real `simd`/`x86` acceleration crate by crate. Do not add NEON in thi
 | Status | Task | Bench Target |
 | --- | --- | --- |
 | [x] | Add x86 R8 bilinear sample batches for geometry/filter users. | Remap/warp sampling. Exact SSE2 half-pixel dense R8/NV12 clamp rows are in with scalar oracle fallback for arbitrary maps. 1080p `sample_remap_linear`: scalar random/gradient/camera-frame ~35.36/26.71/27.79 ms -> x86 ~6.14/5.85/5.88 ms, 0 B scratch. |
-| [ ] | Add x86 packed RGBA/BGRA bilinear sample batches if geometry needs it. | Packed warp/remap. Geometry now has a scalar direct packed RGB/BGR/RGBA/BGRA affine-linear translation path to remove generic sample dispatch first; 1080p packed affine-linear is ~58-71 ms with 0 B scratch. x86 packed bilinear batches remain open. |
+| [ ] | Add x86 packed RGBA/BGRA bilinear sample batches if geometry needs it. | Packed warp/remap. Geometry now has exact SSE2 packed4 half-pixel affine-linear rows: 1080p RGBA/BGRA random/gradient/camera-frame ~0.89-0.99 ms with 0 B scratch. A reusable sampling-level packed remap batch remains open if non-affine packed remap needs it. |
 | [x] | Keep scalar single-sample API; expose batch row kernels for SIMD callers. | `fill_luma_remap_bilinear` keeps `sample_luma_bilinear` as the scalar oracle while exposing a borrowed-output dense remap batch that avoids per-sample dispatch on native clamp rows. |
 
 ## `eidos-aruco`
