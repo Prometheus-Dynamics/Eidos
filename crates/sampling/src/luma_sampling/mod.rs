@@ -1,5 +1,8 @@
 use super::*;
 use eidos_frame::LumaSourceKind;
+
+#[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+mod x86;
 pub fn sample_luma(
     border: BorderMode,
     src: LumaRows<'_>,
@@ -248,6 +251,24 @@ fn fill_luma_remap_bilinear_clamp_row(
                         reason: "native luma row is shorter than source width",
                     });
                 }
+                #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+                if first.y - first_y_floor == 0.5
+                    && source.width >= 2
+                    && half_pixel_identity_row(map_row)
+                {
+                    let interior = dst_row.len().min(source.width - 1);
+                    let written =
+                        x86::fill_linear_half_luma_row(data0, data1, &mut dst_row[..interior], 0);
+                    fill_luma_remap_bilinear_clamp_scalar_row(
+                        data0,
+                        data1,
+                        source.width,
+                        &map_row[written..],
+                        &mut dst_row[written..],
+                        first_y_floor,
+                    )?;
+                    return Ok(true);
+                }
                 for (point, out) in map_row.iter().zip(dst_row.iter_mut()) {
                     if !point.x.is_finite() {
                         return Err(EidosError::InvalidFrameDescriptor {
@@ -321,6 +342,47 @@ fn fill_luma_remap_bilinear_clamp_row(
         }
     }
     Ok(true)
+}
+
+#[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+fn fill_luma_remap_bilinear_clamp_scalar_row(
+    data0: &[u8],
+    data1: &[u8],
+    source_width: usize,
+    map_row: &[RemapPoint],
+    dst_row: &mut [u8],
+    first_y_floor: f32,
+) -> EidosResult<()> {
+    for (point, out) in map_row.iter().zip(dst_row.iter_mut()) {
+        if !point.x.is_finite() {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "dense remap coordinates must be finite",
+            });
+        }
+        let x0f = point.x.floor();
+        let fx = point.x - x0f;
+        let fy = point.y - first_y_floor;
+        let x0 = (x0f as i32).clamp(0, source_width as i32 - 1) as usize;
+        let x1 = (x0f as i32)
+            .saturating_add(1)
+            .clamp(0, source_width as i32 - 1) as usize;
+        let p00 = data0[x0] as f32;
+        let p10 = data0[x1] as f32;
+        let p01 = data1[x0] as f32;
+        let p11 = data1[x1] as f32;
+        let top = p00.mul_add(1.0 - fx, p10 * fx);
+        let bottom = p01.mul_add(1.0 - fx, p11 * fx);
+        *out = top.mul_add(1.0 - fy, bottom * fy).round().clamp(0.0, 255.0) as u8;
+    }
+    Ok(())
+}
+
+#[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+fn half_pixel_identity_row(map_row: &[RemapPoint]) -> bool {
+    map_row
+        .iter()
+        .enumerate()
+        .all(|(x, point)| point.x == x as f32 + 0.5)
 }
 
 pub(super) fn dense_remap_row_is_identity(points: &[RemapPoint], y: usize) -> bool {

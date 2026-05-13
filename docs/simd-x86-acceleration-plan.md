@@ -134,7 +134,7 @@ Scope: add real `simd`/`x86` acceleration crate by crate. Do not add NEON in thi
 
 | Status | Task | Bench Target |
 | --- | --- | --- |
-| [ ] | Add x86 R8 bilinear sample batches for geometry/filter users. | Remap/warp sampling. Prereq scalar borrowed-output batch is in with a direct native-luma clamp row path and `sample_remap_linear` bench coverage; x86 implementation remains open. |
+| [x] | Add x86 R8 bilinear sample batches for geometry/filter users. | Remap/warp sampling. Exact SSE2 half-pixel dense R8/NV12 clamp rows are in with scalar oracle fallback for arbitrary maps. 1080p `sample_remap_linear`: scalar random/gradient/camera-frame ~35.36/26.71/27.79 ms -> x86 ~6.14/5.85/5.88 ms, 0 B scratch. |
 | [ ] | Add x86 packed RGBA/BGRA bilinear sample batches if geometry needs it. | Packed warp/remap. Geometry now has a scalar direct packed RGB/BGR/RGBA/BGRA affine-linear translation path to remove generic sample dispatch first; 1080p packed affine-linear is ~58-71 ms with 0 B scratch. x86 packed bilinear batches remain open. |
 | [x] | Keep scalar single-sample API; expose batch row kernels for SIMD callers. | `fill_luma_remap_bilinear` keeps `sample_luma_bilinear` as the scalar oracle while exposing a borrowed-output dense remap batch that avoids per-sample dispatch on native clamp rows. |
 

@@ -342,6 +342,45 @@ pub(super) fn dense_bilinear_luma_remap_fills_borrowed_output() {
 }
 
 #[test]
+pub(super) fn dense_bilinear_luma_remap_matches_oracle_across_vector_width() {
+    let frame = FrameFixture::new(FixtureSize {
+        width: 20,
+        height: 2,
+    })
+    .format(FixtureFormat::R8)
+    .pattern(FixturePattern::Checkerboard {
+        tile: 1,
+        low: 0,
+        high: 100,
+    })
+    .build()
+    .expect("frame");
+    let rows = luma_source(&frame, LumaPolicy::PreferNative)
+        .expect("luma")
+        .rows()
+        .expect("rows");
+    let source = SampleSize {
+        width: 20,
+        height: 2,
+    };
+    let points = (0..20)
+        .map(|x| RemapPoint {
+            x: x as f32 + 0.5,
+            y: 0.5,
+        })
+        .collect::<Vec<_>>();
+    let map = DenseRemapMap::new(20, 1, points).unwrap();
+    let mut dst = [0u8; 20];
+
+    fill_luma_remap_bilinear(BorderMode::Clamp, rows, source, &map, &mut dst).unwrap();
+
+    let expected = (0..20)
+        .map(|x| sample_luma_bilinear(BorderMode::Clamp, rows, 20, 2, x as f32 + 0.5, 0.5).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(dst.as_slice(), expected.as_slice());
+}
+
+#[test]
 pub(super) fn patch_extraction_rejects_empty_output_size() {
     let rows = luma_rows(FixturePattern::HorizontalGradient);
     let err = extract_luma_patch(
