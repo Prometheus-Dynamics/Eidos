@@ -41,7 +41,18 @@ pub(crate) fn add_strided_local_stats_radius3_row<const STRIDE: usize>(
     column_sums: &mut [u16],
     column_squared_sums: &mut [u32],
 ) {
-    for x in 0..width {
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    let start = super::super::x86::add_local_stats_radius3_row(
+        data,
+        STRIDE,
+        column_sums,
+        column_squared_sums,
+        width,
+    );
+    #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+    let start = 0;
+    let len = width.min(column_sums.len()).min(column_squared_sums.len());
+    for x in start..len {
         let value = u16::from(data[x * STRIDE]);
         column_sums[x] += value;
         column_squared_sums[x] += u32::from(value) * u32::from(value);
@@ -55,7 +66,18 @@ pub(crate) fn subtract_strided_local_stats_radius3_row<const STRIDE: usize>(
     column_sums: &mut [u16],
     column_squared_sums: &mut [u32],
 ) {
-    for x in 0..width {
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    let start = super::super::x86::subtract_local_stats_radius3_row(
+        data,
+        STRIDE,
+        column_sums,
+        column_squared_sums,
+        width,
+    );
+    #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+    let start = 0;
+    let len = width.min(column_sums.len()).min(column_squared_sums.len());
+    for x in start..len {
         let value = u16::from(data[x * STRIDE]);
         column_sums[x] -= value;
         column_squared_sums[x] -= u32::from(value) * u32::from(value);

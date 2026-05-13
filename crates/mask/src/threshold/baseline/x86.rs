@@ -2,17 +2,19 @@
 
 #[cfg(target_arch = "x86")]
 use std::arch::x86::{
-    __m128i, _mm_add_epi16, _mm_and_si128, _mm_andnot_si128, _mm_cmpeq_epi8, _mm_cmpgt_epi8,
-    _mm_cmpgt_epi16, _mm_loadl_epi64, _mm_loadu_si128, _mm_or_si128, _mm_packus_epi16,
-    _mm_set1_epi8, _mm_set1_epi16, _mm_setzero_si128, _mm_slli_epi16, _mm_storel_epi64,
-    _mm_storeu_si128, _mm_sub_epi16, _mm_unpackhi_epi8, _mm_unpacklo_epi8, _mm_xor_si128,
+    __m128i, _mm_add_epi16, _mm_add_epi32, _mm_and_si128, _mm_andnot_si128, _mm_cmpeq_epi8,
+    _mm_cmpgt_epi8, _mm_cmpgt_epi16, _mm_loadl_epi64, _mm_loadu_si128, _mm_mullo_epi16,
+    _mm_or_si128, _mm_packus_epi16, _mm_set1_epi8, _mm_set1_epi16, _mm_setzero_si128,
+    _mm_slli_epi16, _mm_storel_epi64, _mm_storeu_si128, _mm_sub_epi16, _mm_sub_epi32,
+    _mm_unpackhi_epi8, _mm_unpackhi_epi16, _mm_unpacklo_epi8, _mm_unpacklo_epi16, _mm_xor_si128,
 };
 #[cfg(target_arch = "x86_64")]
 use std::arch::x86_64::{
-    __m128i, _mm_add_epi16, _mm_and_si128, _mm_andnot_si128, _mm_cmpeq_epi8, _mm_cmpgt_epi8,
-    _mm_cmpgt_epi16, _mm_loadl_epi64, _mm_loadu_si128, _mm_or_si128, _mm_packus_epi16,
-    _mm_set1_epi8, _mm_set1_epi16, _mm_setzero_si128, _mm_slli_epi16, _mm_storel_epi64,
-    _mm_storeu_si128, _mm_sub_epi16, _mm_unpackhi_epi8, _mm_unpacklo_epi8, _mm_xor_si128,
+    __m128i, _mm_add_epi16, _mm_add_epi32, _mm_and_si128, _mm_andnot_si128, _mm_cmpeq_epi8,
+    _mm_cmpgt_epi8, _mm_cmpgt_epi16, _mm_loadl_epi64, _mm_loadu_si128, _mm_mullo_epi16,
+    _mm_or_si128, _mm_packus_epi16, _mm_set1_epi8, _mm_set1_epi16, _mm_setzero_si128,
+    _mm_slli_epi16, _mm_storel_epi64, _mm_storeu_si128, _mm_sub_epi16, _mm_sub_epi32,
+    _mm_unpackhi_epi8, _mm_unpackhi_epi16, _mm_unpacklo_epi8, _mm_unpacklo_epi16, _mm_xor_si128,
 };
 
 pub(crate) fn add_u8_to_u16_row(data: &[u8], stride: usize, column_sums: &mut [u16]) -> usize {
@@ -55,6 +57,66 @@ pub(crate) fn gaussian_radius3_vertical_u16(
         .iter()
         .fold(width.min(column_sums.len()), |len, row| len.min(row.len()));
     unsafe { gaussian_radius3_vertical_u16_sse2(rows, column_sums, len) }
+}
+
+pub(crate) fn add_local_stats_radius3_row(
+    data: &[u8],
+    stride: usize,
+    column_sums: &mut [u16],
+    column_squared_sums: &mut [u32],
+    width: usize,
+) -> usize {
+    if stride == 0 || !is_x86_feature_detected!("sse2") {
+        return 0;
+    }
+    let len = width
+        .min(column_sums.len())
+        .min(column_squared_sums.len())
+        .min(data.len() / stride);
+    match stride {
+        1 => unsafe {
+            add_local_stats_radius3_row_stride1_sse2(data, column_sums, column_squared_sums, len)
+        },
+        2 => unsafe {
+            add_local_stats_radius3_row_stride2_sse2(data, column_sums, column_squared_sums, len)
+        },
+        _ => 0,
+    }
+}
+
+pub(crate) fn subtract_local_stats_radius3_row(
+    data: &[u8],
+    stride: usize,
+    column_sums: &mut [u16],
+    column_squared_sums: &mut [u32],
+    width: usize,
+) -> usize {
+    if stride == 0 || !is_x86_feature_detected!("sse2") {
+        return 0;
+    }
+    let len = width
+        .min(column_sums.len())
+        .min(column_squared_sums.len())
+        .min(data.len() / stride);
+    match stride {
+        1 => unsafe {
+            subtract_local_stats_radius3_row_stride1_sse2(
+                data,
+                column_sums,
+                column_squared_sums,
+                len,
+            )
+        },
+        2 => unsafe {
+            subtract_local_stats_radius3_row_stride2_sse2(
+                data,
+                column_sums,
+                column_squared_sums,
+                len,
+            )
+        },
+        _ => 0,
+    }
 }
 
 #[target_feature(enable = "sse2")]
@@ -208,6 +270,167 @@ unsafe fn gaussian_radius3_vertical_u16_sse2(
         x += 16;
     }
     x
+}
+
+#[target_feature(enable = "sse2")]
+unsafe fn add_local_stats_radius3_row_stride1_sse2(
+    data: &[u8],
+    column_sums: &mut [u16],
+    column_squared_sums: &mut [u32],
+    len: usize,
+) -> usize {
+    let simd_len = len & !15;
+    let mut x = 0usize;
+    while x < simd_len {
+        let values = unsafe { _mm_loadu_si128(data.as_ptr().add(x) as *const __m128i) };
+        let (lo, hi) = unpack_u8_to_u16(values);
+        add_local_stats_half_u16(lo, column_sums, column_squared_sums, x);
+        add_local_stats_half_u16(hi, column_sums, column_squared_sums, x + 8);
+        x += 16;
+    }
+    x
+}
+
+#[target_feature(enable = "sse2")]
+unsafe fn add_local_stats_radius3_row_stride2_sse2(
+    data: &[u8],
+    column_sums: &mut [u16],
+    column_squared_sums: &mut [u32],
+    len: usize,
+) -> usize {
+    let byte_mask = _mm_set1_epi16(255);
+    let simd_len = len & !7;
+    let mut x = 0usize;
+    while x < simd_len {
+        let values = unsafe { _mm_loadu_si128(data.as_ptr().add(x * 2) as *const __m128i) };
+        add_local_stats_half_u16(
+            _mm_and_si128(values, byte_mask),
+            column_sums,
+            column_squared_sums,
+            x,
+        );
+        x += 8;
+    }
+    x
+}
+
+#[target_feature(enable = "sse2")]
+unsafe fn subtract_local_stats_radius3_row_stride1_sse2(
+    data: &[u8],
+    column_sums: &mut [u16],
+    column_squared_sums: &mut [u32],
+    len: usize,
+) -> usize {
+    let simd_len = len & !15;
+    let mut x = 0usize;
+    while x < simd_len {
+        let values = unsafe { _mm_loadu_si128(data.as_ptr().add(x) as *const __m128i) };
+        let (lo, hi) = unpack_u8_to_u16(values);
+        subtract_local_stats_half_u16(lo, column_sums, column_squared_sums, x);
+        subtract_local_stats_half_u16(hi, column_sums, column_squared_sums, x + 8);
+        x += 16;
+    }
+    x
+}
+
+#[target_feature(enable = "sse2")]
+unsafe fn subtract_local_stats_radius3_row_stride2_sse2(
+    data: &[u8],
+    column_sums: &mut [u16],
+    column_squared_sums: &mut [u32],
+    len: usize,
+) -> usize {
+    let byte_mask = _mm_set1_epi16(255);
+    let simd_len = len & !7;
+    let mut x = 0usize;
+    while x < simd_len {
+        let values = unsafe { _mm_loadu_si128(data.as_ptr().add(x * 2) as *const __m128i) };
+        subtract_local_stats_half_u16(
+            _mm_and_si128(values, byte_mask),
+            column_sums,
+            column_squared_sums,
+            x,
+        );
+        x += 8;
+    }
+    x
+}
+
+#[target_feature(enable = "sse2")]
+fn unpack_u8_to_u16(values: __m128i) -> (__m128i, __m128i) {
+    let zero = _mm_setzero_si128();
+    (
+        _mm_unpacklo_epi8(values, zero),
+        _mm_unpackhi_epi8(values, zero),
+    )
+}
+
+#[target_feature(enable = "sse2")]
+fn square_u16_to_u32(values: __m128i) -> (__m128i, __m128i) {
+    let squared = _mm_mullo_epi16(values, values);
+    let zero = _mm_setzero_si128();
+    (
+        _mm_unpacklo_epi16(squared, zero),
+        _mm_unpackhi_epi16(squared, zero),
+    )
+}
+
+#[target_feature(enable = "sse2")]
+fn add_local_stats_half_u16(
+    values: __m128i,
+    column_sums: &mut [u16],
+    column_squared_sums: &mut [u32],
+    x: usize,
+) {
+    let sums = unsafe { _mm_loadu_si128(column_sums.as_ptr().add(x) as *const __m128i) };
+    let (sq_lo, sq_hi) = square_u16_to_u32(values);
+    let squared_lo =
+        unsafe { _mm_loadu_si128(column_squared_sums.as_ptr().add(x) as *const __m128i) };
+    let squared_hi =
+        unsafe { _mm_loadu_si128(column_squared_sums.as_ptr().add(x + 4) as *const __m128i) };
+    unsafe {
+        _mm_storeu_si128(
+            column_sums.as_mut_ptr().add(x) as *mut __m128i,
+            _mm_add_epi16(sums, values),
+        );
+        _mm_storeu_si128(
+            column_squared_sums.as_mut_ptr().add(x) as *mut __m128i,
+            _mm_add_epi32(squared_lo, sq_lo),
+        );
+        _mm_storeu_si128(
+            column_squared_sums.as_mut_ptr().add(x + 4) as *mut __m128i,
+            _mm_add_epi32(squared_hi, sq_hi),
+        );
+    }
+}
+
+#[target_feature(enable = "sse2")]
+fn subtract_local_stats_half_u16(
+    values: __m128i,
+    column_sums: &mut [u16],
+    column_squared_sums: &mut [u32],
+    x: usize,
+) {
+    let sums = unsafe { _mm_loadu_si128(column_sums.as_ptr().add(x) as *const __m128i) };
+    let (sq_lo, sq_hi) = square_u16_to_u32(values);
+    let squared_lo =
+        unsafe { _mm_loadu_si128(column_squared_sums.as_ptr().add(x) as *const __m128i) };
+    let squared_hi =
+        unsafe { _mm_loadu_si128(column_squared_sums.as_ptr().add(x + 4) as *const __m128i) };
+    unsafe {
+        _mm_storeu_si128(
+            column_sums.as_mut_ptr().add(x) as *mut __m128i,
+            _mm_sub_epi16(sums, values),
+        );
+        _mm_storeu_si128(
+            column_squared_sums.as_mut_ptr().add(x) as *mut __m128i,
+            _mm_sub_epi32(squared_lo, sq_lo),
+        );
+        _mm_storeu_si128(
+            column_squared_sums.as_mut_ptr().add(x + 4) as *mut __m128i,
+            _mm_sub_epi32(squared_hi, sq_hi),
+        );
+    }
 }
 
 #[target_feature(enable = "sse2")]
