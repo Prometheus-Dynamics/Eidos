@@ -62,6 +62,7 @@ pub(crate) fn hit_or_miss_3x3_rows(
             .map_err(|_| EidosError::InvalidFrameDescriptor {
                 reason: "invalid hit-or-miss 3x3 kernel",
             })?;
+    let masks = hit_or_miss_3x3_masks(values);
     let mut result = Ok(());
     dst_rows.for_each_row_mut(|y, mut dst_row| {
         if result.is_err() {
@@ -111,16 +112,7 @@ pub(crate) fn hit_or_miss_3x3_rows(
             }
         }
         for x in 1..width - 1 {
-            dst[x] = if hit_or_miss_sample_matches(values[0], prev[x - 1] != 0)
-                && hit_or_miss_sample_matches(values[1], prev[x] != 0)
-                && hit_or_miss_sample_matches(values[2], prev[x + 1] != 0)
-                && hit_or_miss_sample_matches(values[3], curr[x - 1] != 0)
-                && hit_or_miss_sample_matches(values[4], curr[x] != 0)
-                && hit_or_miss_sample_matches(values[5], curr[x + 1] != 0)
-                && hit_or_miss_sample_matches(values[6], next[x - 1] != 0)
-                && hit_or_miss_sample_matches(values[7], next[x] != 0)
-                && hit_or_miss_sample_matches(values[8], next[x + 1] != 0)
-            {
+            dst[x] = if hit_or_miss_3x3_mask_matches(prev, curr, next, x, masks) {
                 255
             } else {
                 0
@@ -131,12 +123,37 @@ pub(crate) fn hit_or_miss_3x3_rows(
 }
 
 #[inline]
-pub(crate) fn hit_or_miss_sample_matches(expected: HitOrMissValue, sample_on: bool) -> bool {
-    match expected {
-        HitOrMissValue::Any => true,
-        HitOrMissValue::Foreground => sample_on,
-        HitOrMissValue::Background => !sample_on,
+pub(crate) fn hit_or_miss_3x3_masks(values: [HitOrMissValue; 9]) -> (u16, u16) {
+    let mut foreground = 0u16;
+    let mut background = 0u16;
+    for (bit, value) in values.into_iter().enumerate() {
+        match value {
+            HitOrMissValue::Foreground => foreground |= 1 << bit,
+            HitOrMissValue::Background => background |= 1 << bit,
+            HitOrMissValue::Any => {}
+        }
     }
+    (foreground, background)
+}
+
+#[inline]
+pub(crate) fn hit_or_miss_3x3_mask_matches(
+    prev: &[u8],
+    curr: &[u8],
+    next: &[u8],
+    x: usize,
+    (foreground, background): (u16, u16),
+) -> bool {
+    let samples = ((prev[x - 1] != 0) as u16)
+        | (((prev[x] != 0) as u16) << 1)
+        | (((prev[x + 1] != 0) as u16) << 2)
+        | (((curr[x - 1] != 0) as u16) << 3)
+        | (((curr[x] != 0) as u16) << 4)
+        | (((curr[x + 1] != 0) as u16) << 5)
+        | (((next[x - 1] != 0) as u16) << 6)
+        | (((next[x] != 0) as u16) << 7)
+        | (((next[x + 1] != 0) as u16) << 8);
+    (samples & foreground) == foreground && (samples & background) == 0
 }
 
 #[derive(Clone, Copy)]
