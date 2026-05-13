@@ -89,6 +89,13 @@ pub(super) fn fill_u8_row(width: usize, row: &mut [u8], value: u8) -> usize {
     unsafe { fill_u8_row_sse2(width, row, value) }
 }
 
+pub(super) fn sparse_apply_mask_row(src: &[u8], dst: &mut [u8], value: u8) -> Option<u32> {
+    if !has_sse2() {
+        return None;
+    }
+    Some(unsafe { sparse_apply_mask_row_sse2(src, dst, value) })
+}
+
 #[target_feature(enable = "sse2")]
 unsafe fn fill_u8_row_sse2(width: usize, row: &mut [u8], value: u8) -> usize {
     let len = width.min(row.len());
@@ -100,6 +107,39 @@ unsafe fn fill_u8_row_sse2(width: usize, row: &mut [u8], value: u8) -> usize {
         x += 16;
     }
     x
+}
+
+#[target_feature(enable = "sse2")]
+unsafe fn sparse_apply_mask_row_sse2(src: &[u8], dst: &mut [u8], value: u8) -> u32 {
+    let len = src.len().min(dst.len());
+    let simd_len = len & !15;
+    let zero = _mm_setzero_si128();
+    let all = _mm_cmpeq_epi8(zero, zero);
+    let fill = _mm_set1_epi8(value as i8);
+    let mut changed = 0u32;
+    let mut x = 0usize;
+    while x < simd_len {
+        let mask_src = unsafe { _mm_loadu_si128(src.as_ptr().add(x) as *const __m128i) };
+        let old_dst = unsafe { _mm_loadu_si128(dst.as_ptr().add(x) as *const __m128i) };
+        let zero_mask = _mm_cmpeq_epi8(mask_src, zero);
+        let write_mask = _mm_andnot_si128(zero_mask, all);
+        let bits = _mm_movemask_epi8(write_mask) as u32;
+        changed = changed.saturating_add(bits.count_ones());
+        let out = _mm_or_si128(
+            _mm_and_si128(write_mask, fill),
+            _mm_andnot_si128(write_mask, old_dst),
+        );
+        unsafe { _mm_storeu_si128(dst.as_mut_ptr().add(x) as *mut __m128i, out) };
+        x += 16;
+    }
+    while x < len {
+        if src[x] != 0 {
+            dst[x] = value;
+            changed = changed.saturating_add(1);
+        }
+        x += 1;
+    }
+    changed
 }
 
 pub(super) fn threshold_packed_luma_row(

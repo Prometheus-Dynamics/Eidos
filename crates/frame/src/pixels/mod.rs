@@ -101,6 +101,17 @@ pub fn fill_u8_row(width: usize, row: &mut [u8], value: u8) {
     row[start..len].fill(value);
 }
 
+pub fn sparse_apply_mask_row(src: &[u8], dst: &mut [u8], value: u8) -> u32 {
+    let len = src.len().min(dst.len());
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        if let Some(changed) = x86::sparse_apply_mask_row(&src[..len], &mut dst[..len], value) {
+            return changed;
+        }
+    }
+    sparse_apply_mask_row_scalar(&src[..len], &mut dst[..len], value)
+}
+
 #[inline(always)]
 fn packed_rgba_pattern(channels: PackedChannels, color: Rgba8) -> [u8; 4] {
     match channels {
@@ -1218,6 +1229,17 @@ fn grayscale_arithmetic_value(mode: GrayscaleArithmeticMode, lhs: u8, rhs: u8) -
         GrayscaleArithmeticMode::Min => lhs.min(rhs),
         GrayscaleArithmeticMode::Max => lhs.max(rhs),
     }
+}
+
+fn sparse_apply_mask_row_scalar(src: &[u8], dst: &mut [u8], value: u8) -> u32 {
+    let mut changed = 0u32;
+    for (src, dst) in src.iter().copied().zip(dst.iter_mut()) {
+        if src != 0 {
+            *dst = value;
+            changed = changed.saturating_add(1);
+        }
+    }
+    changed
 }
 
 #[inline]

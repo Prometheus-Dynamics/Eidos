@@ -176,6 +176,37 @@ fn fill_rows_match_expected_values_for_tail_widths() {
 }
 
 #[test]
+fn sparse_apply_mask_row_matches_scalar_oracle_for_tail_widths() {
+    for len in [0usize, 1, 2, 7, 15, 16, 17, 31, 32, 33, 47] {
+        let src: Vec<u8> = (0..len)
+            .map(|index| {
+                if index % 5 == 0 {
+                    0
+                } else {
+                    ((index * 23 + 19) & 0xff) as u8
+                }
+            })
+            .collect();
+        for value in [0u8, 255] {
+            let mut dst: Vec<u8> = (0..len)
+                .map(|index| ((index * 17 + 3) & 0xff) as u8)
+                .collect();
+            let mut expected = dst.clone();
+            let mut expected_changed = 0u32;
+            for (src, dst) in src.iter().copied().zip(expected.iter_mut()) {
+                if src != 0 {
+                    *dst = value;
+                    expected_changed += 1;
+                }
+            }
+            let changed = sparse_apply_mask_row(&src, &mut dst, value);
+            assert_eq!(changed, expected_changed, "len {len}, value {value}");
+            assert_eq!(dst, expected, "len {len}, value {value}");
+        }
+    }
+}
+
+#[test]
 fn mask_apply_rgba_replace_packed_row_matches_scalar_oracle_for_tail_widths() {
     let color = Rgba8 {
         r: 0x11,

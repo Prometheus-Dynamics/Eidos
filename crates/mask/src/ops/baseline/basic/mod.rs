@@ -78,12 +78,11 @@ pub(crate) fn sparse_apply_mask_rows(
             });
             return;
         };
-        for x in 0..width {
-            if src_row.data()[x] != 0 {
-                dst_row.data()[x] = value;
-                changed = changed.saturating_add(1);
-            }
-        }
+        changed = changed.saturating_add(eidos_frame::sparse_apply_mask_row(
+            &src_row.data()[..width],
+            &mut dst_row.data()[..width],
+            value,
+        ));
     });
     result.map(|()| changed)
 }
