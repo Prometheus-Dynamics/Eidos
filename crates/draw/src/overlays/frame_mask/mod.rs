@@ -5,7 +5,9 @@ pub(crate) use crate::{
     MaskOverlay, MaskOverlayArgs, Rgba8,
 };
 pub(crate) use eidos_core::{EidosError, FourCc};
-pub(crate) use eidos_frame::{FrameFormatClass, packed_color_source, validate_writable};
+pub(crate) use eidos_frame::{
+    FrameFormatClass, mask_apply_rgba_replace_packed_row, packed_color_source, validate_writable,
+};
 
 impl MaskOverlay {
     pub fn new(color: Rgba8, config: DrawConfig) -> Self {
@@ -40,6 +42,16 @@ impl MaskOverlay {
                 });
                 return;
             };
+            if self.config.blend == BlendMode::Replace {
+                mask_apply_rgba_replace_packed_row(
+                    channels,
+                    width,
+                    mask_row.data(),
+                    row.data(),
+                    self.color,
+                );
+                return;
+            }
             for x in 0..width {
                 if mask_row.data()[x] == 0 {
                     continue;

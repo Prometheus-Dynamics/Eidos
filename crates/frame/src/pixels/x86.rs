@@ -4,6 +4,7 @@ use super::{
     BinaryMaskCombineMode, BinaryMorphology3x3Mode, Gradient3x3MagnitudeMode, LumaDifferenceMode,
 };
 use crate::PackedChannels;
+use eidos_core::Rgba8;
 
 #[cfg(target_arch = "x86")]
 use std::arch::x86::{
@@ -359,6 +360,29 @@ pub(super) fn mask_highlight_replace_packed_row(
         }
         PackedChannels::Bgra => {
             unsafe { mask_highlight_replace_bpp4_ssse3::<2, 1, 0>(width, mask, row, r, g, b) };
+            true
+        }
+        PackedChannels::Rgb | PackedChannels::Bgr => false,
+    }
+}
+
+pub(super) fn mask_apply_rgba_replace_packed_row(
+    channels: PackedChannels,
+    width: usize,
+    mask: &[u8],
+    row: &mut [u8],
+    color: Rgba8,
+) -> bool {
+    if !is_x86_feature_detected!("ssse3") {
+        return false;
+    }
+    match channels {
+        PackedChannels::Rgba => {
+            unsafe { mask_apply_rgba_replace_bpp4_ssse3::<0, 1, 2, 3>(width, mask, row, color) };
+            true
+        }
+        PackedChannels::Bgra => {
+            unsafe { mask_apply_rgba_replace_bpp4_ssse3::<2, 1, 0, 3>(width, mask, row, color) };
             true
         }
         PackedChannels::Rgb | PackedChannels::Bgr => false,
@@ -1021,6 +1045,90 @@ unsafe fn mask_highlight_replace_bpp4_ssse3<const R: usize, const G: usize, cons
             row[offset + R] = r;
             row[offset + G] = g;
             row[offset + B] = b;
+        }
+        x += 1;
+    }
+}
+
+#[target_feature(enable = "ssse3")]
+unsafe fn mask_apply_rgba_replace_bpp4_ssse3<
+    const R: usize,
+    const G: usize,
+    const B: usize,
+    const A: usize,
+>(
+    width: usize,
+    mask: &[u8],
+    row: &mut [u8],
+    color: Rgba8,
+) {
+    let len = width.min(mask.len()).min(row.len() / 4);
+    let simd_len = len & !3;
+    let mask_shuffle = _mm_setr_epi8(0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3);
+    let zero = _mm_setzero_si128();
+    let packed = match (R, G, B, A) {
+        (0, 1, 2, 3) => _mm_setr_epi8(
+            color.r as i8,
+            color.g as i8,
+            color.b as i8,
+            color.a as i8,
+            color.r as i8,
+            color.g as i8,
+            color.b as i8,
+            color.a as i8,
+            color.r as i8,
+            color.g as i8,
+            color.b as i8,
+            color.a as i8,
+            color.r as i8,
+            color.g as i8,
+            color.b as i8,
+            color.a as i8,
+        ),
+        (2, 1, 0, 3) => _mm_setr_epi8(
+            color.b as i8,
+            color.g as i8,
+            color.r as i8,
+            color.a as i8,
+            color.b as i8,
+            color.g as i8,
+            color.r as i8,
+            color.a as i8,
+            color.b as i8,
+            color.g as i8,
+            color.r as i8,
+            color.a as i8,
+            color.b as i8,
+            color.g as i8,
+            color.r as i8,
+            color.a as i8,
+        ),
+        _ => unreachable!(),
+    };
+    let mut x = 0usize;
+    while x < simd_len {
+        let byte_offset = x * 4;
+        let current = unsafe { _mm_loadu_si128(row.as_ptr().add(byte_offset) as *const __m128i) };
+        let mask4 = unsafe {
+            _mm_cvtsi32_si128(std::ptr::read_unaligned(mask.as_ptr().add(x) as *const i32))
+        };
+        let lane_mask = _mm_shuffle_epi8(mask4, mask_shuffle);
+        let lane_mask =
+            _mm_andnot_si128(_mm_cmpeq_epi8(lane_mask, zero), _mm_cmpeq_epi8(zero, zero));
+        let out = _mm_or_si128(
+            _mm_and_si128(packed, lane_mask),
+            _mm_andnot_si128(lane_mask, current),
+        );
+        unsafe { _mm_storeu_si128(row.as_mut_ptr().add(byte_offset) as *mut __m128i, out) };
+        x += 4;
+    }
+    while x < len {
+        if mask[x] != 0 {
+            let offset = x * 4;
+            row[offset + R] = color.r;
+            row[offset + G] = color.g;
+            row[offset + B] = color.b;
+            row[offset + A] = color.a;
         }
         x += 1;
     }

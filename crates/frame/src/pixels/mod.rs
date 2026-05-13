@@ -546,6 +546,36 @@ pub fn mask_highlight_replace_packed_row(
     true
 }
 
+pub fn mask_apply_rgba_replace_packed_row(
+    channels: PackedChannels,
+    width: usize,
+    mask: &[u8],
+    row: &mut [u8],
+    color: Rgba8,
+) -> bool {
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        if x86::mask_apply_rgba_replace_packed_row(channels, width, mask, row, color) {
+            return true;
+        }
+    }
+    match channels {
+        PackedChannels::Rgb => {
+            mask_apply_rgba_replace_packed_row_scalar::<3, 0, 1, 2, 3>(width, mask, row, color)
+        }
+        PackedChannels::Bgr => {
+            mask_apply_rgba_replace_packed_row_scalar::<3, 2, 1, 0, 3>(width, mask, row, color)
+        }
+        PackedChannels::Rgba => {
+            mask_apply_rgba_replace_packed_row_scalar::<4, 0, 1, 2, 3>(width, mask, row, color)
+        }
+        PackedChannels::Bgra => {
+            mask_apply_rgba_replace_packed_row_scalar::<4, 2, 1, 0, 3>(width, mask, row, color)
+        }
+    }
+    true
+}
+
 pub fn median_3x3_u8_clamp_row(
     row0: &[u8],
     row1: &[u8],
@@ -871,6 +901,33 @@ fn mask_highlight_replace_packed_row_scalar<
             row[offset + R] = r;
             row[offset + G] = g;
             row[offset + B] = b;
+        }
+    }
+}
+
+#[inline]
+fn mask_apply_rgba_replace_packed_row_scalar<
+    const BPP: usize,
+    const R: usize,
+    const G: usize,
+    const B: usize,
+    const A: usize,
+>(
+    width: usize,
+    mask: &[u8],
+    row: &mut [u8],
+    color: Rgba8,
+) {
+    let len = width.min(mask.len()).min(row.len() / BPP);
+    for (x, mask) in mask.iter().copied().enumerate().take(len) {
+        if mask != 0 {
+            let offset = x * BPP;
+            row[offset + R] = color.r;
+            row[offset + G] = color.g;
+            row[offset + B] = color.b;
+            if A < BPP {
+                row[offset + A] = color.a;
+            }
         }
     }
 }

@@ -168,6 +168,42 @@ fn fill_rows_match_expected_values_for_tail_widths() {
 }
 
 #[test]
+fn mask_apply_rgba_replace_packed_row_matches_scalar_oracle_for_tail_widths() {
+    let color = Rgba8 {
+        r: 0x11,
+        g: 0x22,
+        b: 0x33,
+        a: 0x44,
+    };
+    for channels in [
+        PackedChannels::Rgb,
+        PackedChannels::Bgr,
+        PackedChannels::Rgba,
+        PackedChannels::Bgra,
+    ] {
+        let bpp = channels.bytes_per_pixel();
+        for width in [0usize, 1, 2, 3, 4, 5, 15, 16, 17, 31, 32, 33] {
+            let mask: Vec<u8> = (0..width)
+                .map(|index| if index % 3 == 0 { 255 } else { 0 })
+                .collect();
+            let mut row: Vec<u8> = (0..width * bpp)
+                .map(|index| ((index * 13 + 7) & 0xff) as u8)
+                .collect();
+            let mut expected = row.clone();
+            for (x, &mask) in mask.iter().enumerate() {
+                if mask == 0 {
+                    continue;
+                }
+                let pixel = &mut expected[x * bpp..(x + 1) * bpp];
+                write_rgba8(pixel, channels, color);
+            }
+            mask_apply_rgba_replace_packed_row(channels, width, &mask, &mut row, color);
+            assert_eq!(row, expected, "{channels:?} width {width}");
+        }
+    }
+}
+
+#[test]
 fn gradient_3x3_magnitude_u8_clamp_row_matches_scalar_oracle_for_tail_widths() {
     for mode in [
         Gradient3x3MagnitudeMode::Sobel,

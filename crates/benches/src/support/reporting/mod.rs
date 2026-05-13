@@ -405,6 +405,9 @@ pub(crate) fn backend_label(report: &SupportBenchmarkReport) -> &'static str {
         ("draw", "draw_primitives") if is_four_channel_packed(input) => {
             detected_x86_backend(X86Backend::Sse2)
         }
+        ("draw", "overlay_mask") if is_four_channel_packed(input) => {
+            detected_x86_backend(X86Backend::Ssse3)
+        }
         _ => "scalar",
     }
 }
