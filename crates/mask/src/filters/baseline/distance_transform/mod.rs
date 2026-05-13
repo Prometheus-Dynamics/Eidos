@@ -114,34 +114,10 @@ pub(crate) fn distance_transform_l2(
     if fill_constant_distance_output_if_trivial(rows, dst, width)? {
         return Ok(());
     }
-    let pixels = width.saturating_mul(height);
     let work_len = width.max(height);
     let mut has_background = false;
-    let (horizontal, row_output, row_input, envelope, starts) =
-        scratch.l2_distance_work_buffers("distance-transform-l2-capped", pixels, work_len);
-
-    for y in 0..height {
-        let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "distance transform source row is outside mask data",
-        })?;
-        has_background |= horizontal_binary_distance_row_u8(
-            row.data(),
-            width,
-            &mut horizontal[y * width..(y + 1) * width],
-        );
-    }
-
-    if !has_background {
-        let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
-        dst_rows.for_each_row_mut(|_, mut row| {
-            row.data()
-                .iter_mut()
-                .take(width)
-                .for_each(|pixel| *pixel = 255);
-        });
-        return Ok(());
-    }
-
+    let (row_output, row_input, envelope, starts) =
+        scratch.l2_row_work_buffers("distance-transform-l2-capped", work_len);
     let mut dst_planes = dst.as_frame_mut().planes_mut();
     let Some(mut dst_plane) = dst_planes.pop() else {
         return Err(EidosError::InvalidFrameDescriptor {
@@ -150,9 +126,22 @@ pub(crate) fn distance_transform_l2(
     };
     let dst_stride = dst_plane.stride();
     let dst_data = dst_plane.data();
+
+    for y in 0..height {
+        let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "distance transform source row is outside mask data",
+        })?;
+        let horizontal_row = &mut dst_data[y * dst_stride..y * dst_stride + width];
+        has_background |= horizontal_binary_distance_row_u8(row.data(), width, horizontal_row);
+    }
+
+    if !has_background {
+        return Ok(());
+    }
+
     for x in 0..width {
         for y in 0..height {
-            let distance = u32::from(horizontal[y * width + x]);
+            let distance = u32::from(dst_data[y * dst_stride + x]);
             row_input[y] = distance.saturating_mul(distance);
         }
         squared_distance_transform_1d_capped_u16(
