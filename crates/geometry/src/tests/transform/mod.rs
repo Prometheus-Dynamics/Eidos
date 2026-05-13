@@ -1033,6 +1033,52 @@ fn warp_affine_linear_translation_clamps_with_direct_luma_path() {
 }
 
 #[test]
+fn warp_affine_linear_translation_clamps_with_direct_packed_path() {
+    let mut src = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 2,
+    })
+    .format(FixtureFormat::Rgba)
+    .build()
+    .expect("src");
+    src.visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            let values = if y == 0 {
+                [0, 10, 20, 30, 40, 50, 60, 70]
+            } else {
+                [80, 90, 100, 110, 120, 130, 140, 150]
+            };
+            row.data()[0..8].copy_from_slice(&values);
+        });
+    let mut dst = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 2,
+    })
+    .format(FixtureFormat::Rgba)
+    .build()
+    .expect("dst");
+
+    FrameWarper::new()
+        .warp_affine(WarpAffineArgs {
+            src: &src,
+            dst: &mut dst,
+            dst_to_src: AffineTransform::translation(0.5, 0.5),
+            interpolation: Interpolation::Linear,
+            border: BorderMode::Clamp,
+        })
+        .expect("warp");
+
+    assert_eq!(
+        visible_luma_bytes(&dst, 12, 2),
+        vec![
+            60, 70, 80, 90, 80, 90, 100, 110, 80, 90, 100, 110, 100, 110, 120, 130, 120, 130, 140,
+            150, 120, 130, 140, 150,
+        ]
+    );
+}
+
+#[test]
 fn warp_perspective_supports_constant_border_for_unmappable_points() {
     let src = FrameFixture::new(FixtureSize {
         width: 1,

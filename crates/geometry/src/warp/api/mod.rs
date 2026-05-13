@@ -64,12 +64,10 @@ impl FrameWarper {
                 return translate_nearest_clamp_first_plane(args.src, args.dst, tx, ty);
             }
         }
-        if args.interpolation == Interpolation::Linear
-            && args.border == BorderMode::Clamp
-            && first_plane_bytes_per_pixel(validate_readable(args.src)?.format_class())? == 1
-        {
+        if args.interpolation == Interpolation::Linear && args.border == BorderMode::Clamp {
             if let Some((tx, ty)) = affine_translation(args.dst_to_src) {
-                return translate_linear_clamp_luma_first_plane(args.src, args.dst, tx, ty);
+                let bpp = first_plane_bytes_per_pixel(validate_readable(args.src)?.format_class())?;
+                return translate_linear_clamp_first_plane(args.src, args.dst, bpp, tx, ty);
             }
         }
         remap_rows(

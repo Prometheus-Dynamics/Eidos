@@ -131,9 +131,10 @@ pub(crate) fn translate_nearest_clamp_first_plane(
     result
 }
 
-pub(crate) fn translate_linear_clamp_luma_first_plane(
+pub(crate) fn translate_linear_clamp_first_plane(
     src: &eidos_core::FrameLease,
     dst: &mut eidos_core::FrameLease,
+    bpp: usize,
     tx: f32,
     ty: f32,
 ) -> EidosResult<()> {
@@ -143,6 +144,11 @@ pub(crate) fn translate_linear_clamp_luma_first_plane(
     let dst_height = dst.descriptor().height as usize;
     if src_width == 0 || src_height == 0 || dst_width == 0 || dst_height == 0 {
         return Ok(());
+    }
+    if bpp == 0 || bpp > 4 {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "warp linear fast path supports one to four first-plane channels",
+        });
     }
 
     let src_rows = src.visible_rows(0)?;
@@ -169,25 +175,35 @@ pub(crate) fn translate_linear_clamp_luma_first_plane(
             });
             return;
         };
-        let Some(src0) = row0.data().get(..src_width) else {
+        let src_len = src_width.saturating_mul(bpp);
+        let dst_len = dst_width.saturating_mul(bpp);
+        let Some(src0) = row0.data().get(..src_len) else {
             result = Err(EidosError::InvalidFrameDescriptor {
                 reason: "warp linear source row is shorter than visible width",
             });
             return;
         };
-        let Some(src1) = row1.data().get(..src_width) else {
+        let Some(src1) = row1.data().get(..src_len) else {
             result = Err(EidosError::InvalidFrameDescriptor {
                 reason: "warp linear source row is shorter than visible width",
             });
             return;
         };
-        let Some(dst) = dst_row.data().get_mut(..dst_width) else {
+        let Some(dst) = dst_row.data().get_mut(..dst_len) else {
             result = Err(EidosError::InvalidFrameDescriptor {
                 reason: "warp linear destination row is shorter than visible width",
             });
             return;
         };
-        fill_linear_translation_luma_row(src0, src1, dst, src_width, tx, wy);
+        match bpp {
+            1 => fill_linear_translation_luma_row(src0, src1, dst, src_width, tx, wy),
+            3 | 4 => fill_linear_translation_packed_row(src0, src1, dst, src_width, bpp, tx, wy),
+            _ => {
+                result = Err(EidosError::InvalidFrameDescriptor {
+                    reason: "warp linear fast path supports luma, RGB/BGR, and RGBA/BGRA rows",
+                });
+            }
+        }
     });
     result
 }
@@ -213,6 +229,37 @@ fn fill_linear_translation_luma_row(
         let top = p00.mul_add(1.0 - wx, p10 * wx);
         let bottom = p01.mul_add(1.0 - wx, p11 * wx);
         *out = top.mul_add(1.0 - wy, bottom * wy).round().clamp(0.0, 255.0) as u8;
+    }
+}
+
+fn fill_linear_translation_packed_row(
+    row0: &[u8],
+    row1: &[u8],
+    dst: &mut [u8],
+    src_width: usize,
+    bpp: usize,
+    tx: f32,
+    wy: f32,
+) {
+    for dx in 0..(dst.len() / bpp) {
+        let x = dx as f32 + tx;
+        let x0f = x.floor();
+        let wx = x - x0f;
+        let x0 = clamp_i32_to_index(x0f as i32, src_width);
+        let x1 = clamp_i32_to_index((x0f as i32).saturating_add(1), src_width);
+        let p00_start = x0 * bpp;
+        let p10_start = x1 * bpp;
+        let dst_start = dx * bpp;
+        for channel in 0..bpp {
+            let p00 = row0[p00_start + channel] as f32;
+            let p10 = row0[p10_start + channel] as f32;
+            let p01 = row1[p00_start + channel] as f32;
+            let p11 = row1[p10_start + channel] as f32;
+            let top = p00.mul_add(1.0 - wx, p10 * wx);
+            let bottom = p01.mul_add(1.0 - wx, p11 * wx);
+            dst[dst_start + channel] =
+                top.mul_add(1.0 - wy, bottom * wy).round().clamp(0.0, 255.0) as u8;
+        }
     }
 }
 

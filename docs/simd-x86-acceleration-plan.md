@@ -108,7 +108,7 @@ Scope: add real `simd`/`x86` acceleration crate by crate. Do not add NEON in thi
 | --- | --- | --- |
 | [x] | Add x86 nearest-neighbor copy/remap rows for R8 and packed RGBA/BGRA. | Translation nearest-clamp border spans now reuse shared R8/packed4 row fill backends; contiguous interior remains zero-copy row copy. |
 | [ ] | Add x86 bilinear interpolation for R8. | Warp/remap bilinear. Prereq scalar row fast path is in: direct R8/GREY clamp bilinear avoids generic sample dispatch and improves 1080p `warp_affine_linear` camera-frame smoke from ~163-166 ms to ~42 ms with 0 B scratch. SIMD row batching remains open. |
-| [ ] | Add x86 affine transform inner loop for common no-perspective path. | `warp_affine`. Added `warp_affine_linear`/`remap_linear` bench rows and a scalar direct native-luma linear translation path. 1080p camera-frame R8/GREY improved from ~43.6-44.8 ms to ~22.9-23.5 ms with 0 B scratch. General affine x86 batching remains open. |
+| [ ] | Add x86 affine transform inner loop for common no-perspective path. | `warp_affine`. Added `warp_affine_linear`/`remap_linear` bench rows and a scalar direct linear translation path. 1080p camera-frame R8/GREY improved from ~43.6-44.8 ms to ~22.8-23.4 ms; RGB/BGR improved from ~175-177 ms to ~58.1-59.8 ms; RGBA/BGRA improved from ~177-178 ms to ~70.7-71.1 ms, all 0 B scratch. General affine x86 batching remains open. |
 | [x] | Keep border handling scalar outside inner vector spans. | Geometry keeps border policy/indexing scalar and only dispatches the resulting R8/packed4 fill spans to row backends. |
 | [x] | Add backend selection metrics for identity/translation/general warp paths. | Support metrics now distinguish identity row-copy, translation row-copy/x86-SSE2 span fill, and scalar remap. |
 
@@ -135,7 +135,7 @@ Scope: add real `simd`/`x86` acceleration crate by crate. Do not add NEON in thi
 | Status | Task | Bench Target |
 | --- | --- | --- |
 | [ ] | Add x86 R8 bilinear sample batches for geometry/filter users. | Remap/warp sampling. Prereq scalar borrowed-output batch is in with a direct native-luma clamp row path and `sample_remap_linear` bench coverage; x86 implementation remains open. |
-| [ ] | Add x86 packed RGBA/BGRA bilinear sample batches if geometry needs it. | Packed warp/remap. |
+| [ ] | Add x86 packed RGBA/BGRA bilinear sample batches if geometry needs it. | Packed warp/remap. Geometry now has a scalar direct packed RGB/BGR/RGBA/BGRA affine-linear translation path to remove generic sample dispatch first; 1080p packed affine-linear is ~58-71 ms with 0 B scratch. x86 packed bilinear batches remain open. |
 | [x] | Keep scalar single-sample API; expose batch row kernels for SIMD callers. | `fill_luma_remap_bilinear` keeps `sample_luma_bilinear` as the scalar oracle while exposing a borrowed-output dense remap batch that avoids per-sample dispatch on native clamp rows. |
 
 ## `eidos-aruco`
