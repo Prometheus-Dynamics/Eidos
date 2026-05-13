@@ -18,7 +18,9 @@ use std::arch::x86::{
     _mm_setzero_si128, _mm_shuffle_epi8, _mm_slli_epi32, _mm_slli_si128, _mm_srai_epi32,
     _mm_srli_epi16, _mm_srli_si128, _mm_storeu_si128, _mm_sub_epi16, _mm_sub_epi32, _mm_subs_epu8,
     _mm_unpackhi_epi8, _mm_unpackhi_epi16, _mm_unpacklo_epi8, _mm_unpacklo_epi16, _mm_xor_si128,
-    _mm256_cmpgt_epi8, _mm256_loadu_si256, _mm256_set1_epi8, _mm256_storeu_si256, _mm256_xor_si256,
+    _mm256_and_si256, _mm256_cmpgt_epi8, _mm256_loadu_si256, _mm256_packus_epi16,
+    _mm256_permute4x64_epi64, _mm256_set1_epi8, _mm256_set1_epi16, _mm256_storeu_si256,
+    _mm256_xor_si256,
 };
 #[cfg(target_arch = "x86_64")]
 use std::arch::x86_64::{
@@ -31,7 +33,9 @@ use std::arch::x86_64::{
     _mm_setzero_si128, _mm_shuffle_epi8, _mm_slli_epi32, _mm_slli_si128, _mm_srai_epi32,
     _mm_srli_epi16, _mm_srli_si128, _mm_storeu_si128, _mm_sub_epi16, _mm_sub_epi32, _mm_subs_epu8,
     _mm_unpackhi_epi8, _mm_unpackhi_epi16, _mm_unpacklo_epi8, _mm_unpacklo_epi16, _mm_xor_si128,
-    _mm256_cmpgt_epi8, _mm256_loadu_si256, _mm256_set1_epi8, _mm256_storeu_si256, _mm256_xor_si256,
+    _mm256_and_si256, _mm256_cmpgt_epi8, _mm256_loadu_si256, _mm256_packus_epi16,
+    _mm256_permute4x64_epi64, _mm256_set1_epi8, _mm256_set1_epi16, _mm256_storeu_si256,
+    _mm256_xor_si256,
 };
 
 pub(super) fn packed_luma_row(
@@ -223,6 +227,10 @@ pub(super) fn threshold_luma_strided_row(
 ) -> bool {
     if stride != 2 || !has_sse2() {
         return false;
+    }
+    if is_x86_feature_detected!("avx2") {
+        unsafe { threshold_luma_strided2_row_avx2(level, width, src, dst) };
+        return true;
     }
     unsafe { threshold_luma_strided2_row_sse2(level, width, src, dst) };
     true
@@ -1758,6 +1766,33 @@ unsafe fn threshold_luma_strided2_row_sse2(level: u8, width: usize, src: &[u8], 
         let mask = _mm_cmpgt_epi8(_mm_xor_si128(values, sign), threshold);
         unsafe { _mm_storeu_si128(dst.as_mut_ptr().add(x) as *mut __m128i, mask) };
         x += 16;
+    }
+    while x < len {
+        dst[x] = 0u8.wrapping_sub((src[x * 2] >= level) as u8);
+        x += 1;
+    }
+}
+
+#[target_feature(enable = "avx2")]
+unsafe fn threshold_luma_strided2_row_avx2(level: u8, width: usize, src: &[u8], dst: &mut [u8]) {
+    let len = width.min(dst.len()).min(src.len() / 2);
+    let simd_len = len & !31;
+    let byte_mask = _mm256_set1_epi16(0x00ff);
+    let sign = _mm256_set1_epi8(i8::MIN);
+    let threshold = _mm256_xor_si256(_mm256_set1_epi8(level.wrapping_sub(1) as i8), sign);
+    let mut x = 0usize;
+    while x < simd_len {
+        let byte = x * 2;
+        let src0 = unsafe { _mm256_loadu_si256(src.as_ptr().add(byte) as *const __m256i) };
+        let src1 = unsafe { _mm256_loadu_si256(src.as_ptr().add(byte + 32) as *const __m256i) };
+        let values = _mm256_packus_epi16(
+            _mm256_and_si256(src0, byte_mask),
+            _mm256_and_si256(src1, byte_mask),
+        );
+        let values = _mm256_permute4x64_epi64::<0xd8>(values);
+        let mask = _mm256_cmpgt_epi8(_mm256_xor_si256(values, sign), threshold);
+        unsafe { _mm256_storeu_si256(dst.as_mut_ptr().add(x) as *mut __m256i, mask) };
+        x += 32;
     }
     while x < len {
         dst[x] = 0u8.wrapping_sub((src[x * 2] >= level) as u8);
