@@ -212,7 +212,7 @@ pub(crate) fn translate_linear_clamp_first_plane(
     result
 }
 
-fn fill_linear_translation_luma_row(
+pub(crate) fn fill_linear_translation_luma_row(
     row0: &[u8],
     row1: &[u8],
     dst: &mut [u8],
@@ -245,6 +245,31 @@ fn fill_linear_translation_luma_row(
             );
             return;
         }
+    }
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    if let Some((start, end)) = half_pixel_interior_span(tx, dst.len(), src_width) {
+        let base_x = tx.floor() as i32;
+        let wx = tx - tx.floor();
+        fill_linear_translation_luma_row_scalar(row0, row1, &mut dst[..start], src_width, tx, wy);
+        let vector_written = x86::fill_linear_fixed_luma_row(
+            row0,
+            row1,
+            &mut dst[start..end],
+            start,
+            base_x,
+            wx,
+            wy,
+        );
+        let tail_start = start + vector_written;
+        fill_linear_translation_luma_row_scalar(
+            row0,
+            row1,
+            &mut dst[tail_start..],
+            src_width,
+            tx + tail_start as f32,
+            wy,
+        );
+        return;
     }
     fill_linear_translation_luma_row_scalar(row0, row1, dst, src_width, tx, wy);
 }
