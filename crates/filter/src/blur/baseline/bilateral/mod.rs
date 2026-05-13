@@ -527,11 +527,7 @@ pub(crate) fn ensure_bilateral_luma_ring_row(
             }
         }
         LumaSourceKind::PackedColor(channels) => {
-            let bpp = channels.bytes_per_pixel();
-            let offsets = packed_rgb_offsets(channels);
-            for (dst, pixel) in out.iter_mut().zip(row.data().chunks_exact(bpp)) {
-                *dst = packed_luma_fast(pixel, offsets);
-            }
+            eidos_frame::packed_luma_row(channels, width, row.data(), out);
         }
         LumaSourceKind::Native | LumaSourceKind::Nv12 => {
             out.copy_from_slice(&row.data()[..width]);
