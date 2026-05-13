@@ -141,6 +141,17 @@ pub(crate) fn adaptive_mean_threshold_packed_rows(
     luma_row_ring: &mut Vec<u8>,
     luma_row_tags: &mut Vec<usize>,
 ) -> EidosResult<()> {
+    if config.radius == 3 {
+        return adaptive_mean_radius3_packed_rows_u16(
+            config,
+            src,
+            dst,
+            scratch,
+            channels,
+            luma_row_ring,
+            luma_row_tags,
+        );
+    }
     let height = src.len();
     let width = src.width();
     let radius = config.radius;
@@ -271,6 +282,119 @@ pub(crate) fn adaptive_mean_threshold_packed_rows(
     result
 }
 
+pub(crate) fn adaptive_mean_radius3_packed_rows_u16(
+    config: AdaptiveThresholdConfig,
+    src: eidos_frame::LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    scratch: &mut Scratch,
+    channels: PackedChannels,
+    luma_row_ring: &mut Vec<u8>,
+    luma_row_tags: &mut Vec<usize>,
+) -> EidosResult<()> {
+    const RADIUS: usize = 3;
+    const RING_ROWS: usize = RADIUS * 2 + 1;
+    let height = src.len();
+    let width = src.width();
+    let bpp = channels.bytes_per_pixel();
+    let offsets = packed_rgb_offsets(channels);
+    luma_row_ring.resize(width.saturating_mul(RING_ROWS), 0);
+    luma_row_tags.clear();
+    luma_row_tags.resize(RING_ROWS, usize::MAX);
+    let column_sums = scratch.named_u16s("adaptive-radius3-column-sums", width);
+    let full_upper_table = rounded_threshold_upper_table(49, config.offset);
+    column_sums.fill(0);
+    let mut summed_y_min = 0usize;
+    let mut summed_y_max = 0usize;
+    if height > 0 {
+        summed_y_max = RADIUS.min(height.saturating_sub(1));
+        for yy in summed_y_min..=summed_y_max {
+            let src_row = ensure_adaptive_mean_packed_luma_row(
+                src,
+                width,
+                yy,
+                bpp,
+                offsets,
+                luma_row_ring,
+                luma_row_tags,
+            )?;
+            add_luma_row_u16(src_row, column_sums);
+        }
+    }
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let y_min = y.saturating_sub(RADIUS);
+        let y_max = y.saturating_add(RADIUS).min(height.saturating_sub(1));
+        while summed_y_min < y_min {
+            let src_row = match ensure_adaptive_mean_packed_luma_row(
+                src,
+                width,
+                summed_y_min,
+                bpp,
+                offsets,
+                luma_row_ring,
+                luma_row_tags,
+            ) {
+                Ok(row) => row,
+                Err(err) => {
+                    result = Err(err);
+                    return;
+                }
+            };
+            subtract_luma_row_u16(src_row, column_sums);
+            summed_y_min += 1;
+        }
+        while summed_y_max < y_max {
+            summed_y_max += 1;
+            let src_row = match ensure_adaptive_mean_packed_luma_row(
+                src,
+                width,
+                summed_y_max,
+                bpp,
+                offsets,
+                luma_row_ring,
+                luma_row_tags,
+            ) {
+                Ok(row) => row,
+                Err(err) => {
+                    result = Err(err);
+                    return;
+                }
+            };
+            add_luma_row_u16(src_row, column_sums);
+        }
+        let vertical_count = y_max.saturating_sub(y_min).saturating_add(1) as u32;
+        let src_data = match ensure_adaptive_mean_packed_luma_row(
+            src,
+            width,
+            y,
+            bpp,
+            offsets,
+            luma_row_ring,
+            luma_row_tags,
+        ) {
+            Ok(row) => row,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        adaptive_mean_radius3_threshold_luma_row_u16(
+            src_data,
+            1,
+            column_sums,
+            dst_row.data(),
+            width,
+            vertical_count,
+            config.offset,
+            &full_upper_table,
+        );
+    });
+    result
+}
+
 pub(crate) fn ensure_adaptive_mean_packed_luma_row<'a>(
     src: eidos_frame::LumaRows<'_>,
     width: usize,
@@ -299,6 +423,18 @@ pub(crate) fn add_luma_row(data: &[u8], column_sums: &mut [u32]) {
 pub(crate) fn subtract_luma_row(data: &[u8], column_sums: &mut [u32]) {
     for (sum, value) in column_sums.iter_mut().zip(data.iter().copied()) {
         *sum = sum.saturating_sub(u32::from(value));
+    }
+}
+
+pub(crate) fn add_luma_row_u16(data: &[u8], column_sums: &mut [u16]) {
+    for (sum, value) in column_sums.iter_mut().zip(data.iter().copied()) {
+        *sum += u16::from(value);
+    }
+}
+
+pub(crate) fn subtract_luma_row_u16(data: &[u8], column_sums: &mut [u16]) {
+    for (sum, value) in column_sums.iter_mut().zip(data.iter().copied()) {
+        *sum -= u16::from(value);
     }
 }
 
