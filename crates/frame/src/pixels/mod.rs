@@ -724,6 +724,21 @@ pub fn packed_luma_difference_mask_row(
     current: &[u8],
     dst: &mut [u8],
 ) {
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        if x86::packed_luma_difference_mask_row(
+            prev_channels,
+            current_channels,
+            width,
+            mode,
+            threshold,
+            prev,
+            current,
+            dst,
+        ) {
+            return;
+        }
+    }
     match (prev_channels, current_channels) {
         (PackedChannels::Rgb, PackedChannels::Rgb) => {
             packed_luma_difference_mask_row_layout::<3, 0, 1, 2, 3, 0, 1, 2>(

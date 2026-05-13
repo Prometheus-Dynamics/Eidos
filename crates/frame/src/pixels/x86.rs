@@ -153,6 +153,120 @@ pub(super) fn difference_luma_native_mask_row(
     true
 }
 
+#[allow(clippy::too_many_arguments)]
+pub(super) fn packed_luma_difference_mask_row(
+    prev_channels: PackedChannels,
+    current_channels: PackedChannels,
+    width: usize,
+    mode: LumaDifferenceMode,
+    threshold: u8,
+    prev: &[u8],
+    current: &[u8],
+    dst: &mut [u8],
+) -> bool {
+    if !is_x86_feature_detected!("ssse3") {
+        return false;
+    }
+    match (prev_channels, current_channels) {
+        (PackedChannels::Rgb, PackedChannels::Rgb) => unsafe {
+            packed_luma_difference_mask_row_bpp3_bpp3_ssse3::<0, 1, 2, 0, 1, 2>(
+                width, mode, threshold, prev, current, dst,
+            );
+            true
+        },
+        (PackedChannels::Rgb, PackedChannels::Bgr) => unsafe {
+            packed_luma_difference_mask_row_bpp3_bpp3_ssse3::<0, 1, 2, 2, 1, 0>(
+                width, mode, threshold, prev, current, dst,
+            );
+            true
+        },
+        (PackedChannels::Rgb, PackedChannels::Rgba) => unsafe {
+            packed_luma_difference_mask_row_bpp3_bpp4_ssse3::<0, 1, 2, 0, 1, 2>(
+                width, mode, threshold, prev, current, dst,
+            );
+            true
+        },
+        (PackedChannels::Rgb, PackedChannels::Bgra) => unsafe {
+            packed_luma_difference_mask_row_bpp3_bpp4_ssse3::<0, 1, 2, 2, 1, 0>(
+                width, mode, threshold, prev, current, dst,
+            );
+            true
+        },
+        (PackedChannels::Bgr, PackedChannels::Rgb) => unsafe {
+            packed_luma_difference_mask_row_bpp3_bpp3_ssse3::<2, 1, 0, 0, 1, 2>(
+                width, mode, threshold, prev, current, dst,
+            );
+            true
+        },
+        (PackedChannels::Bgr, PackedChannels::Bgr) => unsafe {
+            packed_luma_difference_mask_row_bpp3_bpp3_ssse3::<2, 1, 0, 2, 1, 0>(
+                width, mode, threshold, prev, current, dst,
+            );
+            true
+        },
+        (PackedChannels::Bgr, PackedChannels::Rgba) => unsafe {
+            packed_luma_difference_mask_row_bpp3_bpp4_ssse3::<2, 1, 0, 0, 1, 2>(
+                width, mode, threshold, prev, current, dst,
+            );
+            true
+        },
+        (PackedChannels::Bgr, PackedChannels::Bgra) => unsafe {
+            packed_luma_difference_mask_row_bpp3_bpp4_ssse3::<2, 1, 0, 2, 1, 0>(
+                width, mode, threshold, prev, current, dst,
+            );
+            true
+        },
+        (PackedChannels::Rgba, PackedChannels::Rgb) => unsafe {
+            packed_luma_difference_mask_row_bpp4_bpp3_ssse3::<0, 1, 2, 0, 1, 2>(
+                width, mode, threshold, prev, current, dst,
+            );
+            true
+        },
+        (PackedChannels::Rgba, PackedChannels::Bgr) => unsafe {
+            packed_luma_difference_mask_row_bpp4_bpp3_ssse3::<0, 1, 2, 2, 1, 0>(
+                width, mode, threshold, prev, current, dst,
+            );
+            true
+        },
+        (PackedChannels::Rgba, PackedChannels::Rgba) => unsafe {
+            packed_luma_difference_mask_row_bpp4_bpp4_ssse3::<0, 1, 2, 0, 1, 2>(
+                width, mode, threshold, prev, current, dst,
+            );
+            true
+        },
+        (PackedChannels::Rgba, PackedChannels::Bgra) => unsafe {
+            packed_luma_difference_mask_row_bpp4_bpp4_ssse3::<0, 1, 2, 2, 1, 0>(
+                width, mode, threshold, prev, current, dst,
+            );
+            true
+        },
+        (PackedChannels::Bgra, PackedChannels::Rgb) => unsafe {
+            packed_luma_difference_mask_row_bpp4_bpp3_ssse3::<2, 1, 0, 0, 1, 2>(
+                width, mode, threshold, prev, current, dst,
+            );
+            true
+        },
+        (PackedChannels::Bgra, PackedChannels::Bgr) => unsafe {
+            packed_luma_difference_mask_row_bpp4_bpp3_ssse3::<2, 1, 0, 2, 1, 0>(
+                width, mode, threshold, prev, current, dst,
+            );
+            true
+        },
+        (PackedChannels::Bgra, PackedChannels::Rgba) => unsafe {
+            packed_luma_difference_mask_row_bpp4_bpp4_ssse3::<2, 1, 0, 0, 1, 2>(
+                width, mode, threshold, prev, current, dst,
+            );
+            true
+        },
+        (PackedChannels::Bgra, PackedChannels::Bgra) => unsafe {
+            packed_luma_difference_mask_row_bpp4_bpp4_ssse3::<2, 1, 0, 2, 1, 0>(
+                width, mode, threshold, prev, current, dst,
+            );
+            true
+        },
+    }
+}
+
 pub(super) fn sum_abs_diff_native_row(prev: &[u8], current: &[u8]) -> Option<u64> {
     if !has_sse2() {
         return None;
@@ -1507,6 +1621,315 @@ unsafe fn difference_luma_native_mask_row_sse2(
             LumaDifferenceMode::Absolute => current[x].abs_diff(prev[x]),
             LumaDifferenceMode::CurrentBrighter => current[x].saturating_sub(prev[x]),
             LumaDifferenceMode::CurrentDarker => prev[x].saturating_sub(current[x]),
+        };
+        dst[x] = 0u8.wrapping_sub((delta > threshold) as u8);
+        x += 1;
+    }
+}
+
+#[target_feature(enable = "ssse3")]
+#[allow(clippy::too_many_arguments)]
+unsafe fn packed_luma_difference_mask_row_bpp3_bpp3_ssse3<
+    const PREV_R: i8,
+    const PREV_G: i8,
+    const PREV_B: i8,
+    const CURRENT_R: i8,
+    const CURRENT_G: i8,
+    const CURRENT_B: i8,
+>(
+    width: usize,
+    mode: LumaDifferenceMode,
+    threshold: u8,
+    prev: &[u8],
+    current: &[u8],
+    dst: &mut [u8],
+) {
+    let len = width
+        .min(dst.len())
+        .min(prev.len() / 3)
+        .min(current.len() / 3);
+    let simd_len = len & !15;
+    let mut x = 0usize;
+    while x < simd_len {
+        let prev_base = x * 3;
+        let current_base = x * 3;
+        let pa = unsafe { _mm_loadu_si128(prev.as_ptr().add(prev_base) as *const __m128i) };
+        let pb = unsafe { _mm_loadu_si128(prev.as_ptr().add(prev_base + 16) as *const __m128i) };
+        let pc = unsafe { _mm_loadu_si128(prev.as_ptr().add(prev_base + 32) as *const __m128i) };
+        let ca = unsafe { _mm_loadu_si128(current.as_ptr().add(current_base) as *const __m128i) };
+        let cb =
+            unsafe { _mm_loadu_si128(current.as_ptr().add(current_base + 16) as *const __m128i) };
+        let cc =
+            unsafe { _mm_loadu_si128(current.as_ptr().add(current_base + 32) as *const __m128i) };
+        let prev_luma = luma_16_u8(
+            gather_bpp3_channel::<PREV_R>(pa, pb, pc),
+            gather_bpp3_channel::<PREV_G>(pa, pb, pc),
+            gather_bpp3_channel::<PREV_B>(pa, pb, pc),
+        );
+        let current_luma = luma_16_u8(
+            gather_bpp3_channel::<CURRENT_R>(ca, cb, cc),
+            gather_bpp3_channel::<CURRENT_G>(ca, cb, cc),
+            gather_bpp3_channel::<CURRENT_B>(ca, cb, cc),
+        );
+        let mask = difference_luma_mask_vector(mode, threshold, prev_luma, current_luma);
+        unsafe { _mm_storeu_si128(dst.as_mut_ptr().add(x) as *mut __m128i, mask) };
+        x += 16;
+    }
+    packed_luma_difference_mask_row_tail::<
+        3,
+        PREV_R,
+        PREV_G,
+        PREV_B,
+        3,
+        CURRENT_R,
+        CURRENT_G,
+        CURRENT_B,
+    >(x, len, mode, threshold, prev, current, dst);
+}
+
+#[target_feature(enable = "ssse3")]
+#[allow(clippy::too_many_arguments)]
+unsafe fn packed_luma_difference_mask_row_bpp3_bpp4_ssse3<
+    const PREV_R: i8,
+    const PREV_G: i8,
+    const PREV_B: i8,
+    const CURRENT_R: i8,
+    const CURRENT_G: i8,
+    const CURRENT_B: i8,
+>(
+    width: usize,
+    mode: LumaDifferenceMode,
+    threshold: u8,
+    prev: &[u8],
+    current: &[u8],
+    dst: &mut [u8],
+) {
+    let len = width
+        .min(dst.len())
+        .min(prev.len() / 3)
+        .min(current.len() / 4);
+    let simd_len = len & !15;
+    let mut x = 0usize;
+    while x < simd_len {
+        let prev_base = x * 3;
+        let current_base = x * 4;
+        let pa = unsafe { _mm_loadu_si128(prev.as_ptr().add(prev_base) as *const __m128i) };
+        let pb = unsafe { _mm_loadu_si128(prev.as_ptr().add(prev_base + 16) as *const __m128i) };
+        let pc = unsafe { _mm_loadu_si128(prev.as_ptr().add(prev_base + 32) as *const __m128i) };
+        let ca = unsafe { _mm_loadu_si128(current.as_ptr().add(current_base) as *const __m128i) };
+        let cb =
+            unsafe { _mm_loadu_si128(current.as_ptr().add(current_base + 16) as *const __m128i) };
+        let cc =
+            unsafe { _mm_loadu_si128(current.as_ptr().add(current_base + 32) as *const __m128i) };
+        let cd =
+            unsafe { _mm_loadu_si128(current.as_ptr().add(current_base + 48) as *const __m128i) };
+        let prev_luma = luma_16_u8(
+            gather_bpp3_channel::<PREV_R>(pa, pb, pc),
+            gather_bpp3_channel::<PREV_G>(pa, pb, pc),
+            gather_bpp3_channel::<PREV_B>(pa, pb, pc),
+        );
+        let current_luma = luma_16_u8(
+            gather_bpp4_channel::<CURRENT_R>(ca, cb, cc, cd),
+            gather_bpp4_channel::<CURRENT_G>(ca, cb, cc, cd),
+            gather_bpp4_channel::<CURRENT_B>(ca, cb, cc, cd),
+        );
+        let mask = difference_luma_mask_vector(mode, threshold, prev_luma, current_luma);
+        unsafe { _mm_storeu_si128(dst.as_mut_ptr().add(x) as *mut __m128i, mask) };
+        x += 16;
+    }
+    packed_luma_difference_mask_row_tail::<
+        3,
+        PREV_R,
+        PREV_G,
+        PREV_B,
+        4,
+        CURRENT_R,
+        CURRENT_G,
+        CURRENT_B,
+    >(x, len, mode, threshold, prev, current, dst);
+}
+
+#[target_feature(enable = "ssse3")]
+#[allow(clippy::too_many_arguments)]
+unsafe fn packed_luma_difference_mask_row_bpp4_bpp3_ssse3<
+    const PREV_R: i8,
+    const PREV_G: i8,
+    const PREV_B: i8,
+    const CURRENT_R: i8,
+    const CURRENT_G: i8,
+    const CURRENT_B: i8,
+>(
+    width: usize,
+    mode: LumaDifferenceMode,
+    threshold: u8,
+    prev: &[u8],
+    current: &[u8],
+    dst: &mut [u8],
+) {
+    let len = width
+        .min(dst.len())
+        .min(prev.len() / 4)
+        .min(current.len() / 3);
+    let simd_len = len & !15;
+    let mut x = 0usize;
+    while x < simd_len {
+        let prev_base = x * 4;
+        let current_base = x * 3;
+        let pa = unsafe { _mm_loadu_si128(prev.as_ptr().add(prev_base) as *const __m128i) };
+        let pb = unsafe { _mm_loadu_si128(prev.as_ptr().add(prev_base + 16) as *const __m128i) };
+        let pc = unsafe { _mm_loadu_si128(prev.as_ptr().add(prev_base + 32) as *const __m128i) };
+        let pd = unsafe { _mm_loadu_si128(prev.as_ptr().add(prev_base + 48) as *const __m128i) };
+        let ca = unsafe { _mm_loadu_si128(current.as_ptr().add(current_base) as *const __m128i) };
+        let cb =
+            unsafe { _mm_loadu_si128(current.as_ptr().add(current_base + 16) as *const __m128i) };
+        let cc =
+            unsafe { _mm_loadu_si128(current.as_ptr().add(current_base + 32) as *const __m128i) };
+        let prev_luma = luma_16_u8(
+            gather_bpp4_channel::<PREV_R>(pa, pb, pc, pd),
+            gather_bpp4_channel::<PREV_G>(pa, pb, pc, pd),
+            gather_bpp4_channel::<PREV_B>(pa, pb, pc, pd),
+        );
+        let current_luma = luma_16_u8(
+            gather_bpp3_channel::<CURRENT_R>(ca, cb, cc),
+            gather_bpp3_channel::<CURRENT_G>(ca, cb, cc),
+            gather_bpp3_channel::<CURRENT_B>(ca, cb, cc),
+        );
+        let mask = difference_luma_mask_vector(mode, threshold, prev_luma, current_luma);
+        unsafe { _mm_storeu_si128(dst.as_mut_ptr().add(x) as *mut __m128i, mask) };
+        x += 16;
+    }
+    packed_luma_difference_mask_row_tail::<
+        4,
+        PREV_R,
+        PREV_G,
+        PREV_B,
+        3,
+        CURRENT_R,
+        CURRENT_G,
+        CURRENT_B,
+    >(x, len, mode, threshold, prev, current, dst);
+}
+
+#[target_feature(enable = "ssse3")]
+#[allow(clippy::too_many_arguments)]
+unsafe fn packed_luma_difference_mask_row_bpp4_bpp4_ssse3<
+    const PREV_R: i8,
+    const PREV_G: i8,
+    const PREV_B: i8,
+    const CURRENT_R: i8,
+    const CURRENT_G: i8,
+    const CURRENT_B: i8,
+>(
+    width: usize,
+    mode: LumaDifferenceMode,
+    threshold: u8,
+    prev: &[u8],
+    current: &[u8],
+    dst: &mut [u8],
+) {
+    let len = width
+        .min(dst.len())
+        .min(prev.len() / 4)
+        .min(current.len() / 4);
+    let simd_len = len & !15;
+    let mut x = 0usize;
+    while x < simd_len {
+        let prev_base = x * 4;
+        let current_base = x * 4;
+        let pa = unsafe { _mm_loadu_si128(prev.as_ptr().add(prev_base) as *const __m128i) };
+        let pb = unsafe { _mm_loadu_si128(prev.as_ptr().add(prev_base + 16) as *const __m128i) };
+        let pc = unsafe { _mm_loadu_si128(prev.as_ptr().add(prev_base + 32) as *const __m128i) };
+        let pd = unsafe { _mm_loadu_si128(prev.as_ptr().add(prev_base + 48) as *const __m128i) };
+        let ca = unsafe { _mm_loadu_si128(current.as_ptr().add(current_base) as *const __m128i) };
+        let cb =
+            unsafe { _mm_loadu_si128(current.as_ptr().add(current_base + 16) as *const __m128i) };
+        let cc =
+            unsafe { _mm_loadu_si128(current.as_ptr().add(current_base + 32) as *const __m128i) };
+        let cd =
+            unsafe { _mm_loadu_si128(current.as_ptr().add(current_base + 48) as *const __m128i) };
+        let prev_luma = luma_16_u8(
+            gather_bpp4_channel::<PREV_R>(pa, pb, pc, pd),
+            gather_bpp4_channel::<PREV_G>(pa, pb, pc, pd),
+            gather_bpp4_channel::<PREV_B>(pa, pb, pc, pd),
+        );
+        let current_luma = luma_16_u8(
+            gather_bpp4_channel::<CURRENT_R>(ca, cb, cc, cd),
+            gather_bpp4_channel::<CURRENT_G>(ca, cb, cc, cd),
+            gather_bpp4_channel::<CURRENT_B>(ca, cb, cc, cd),
+        );
+        let mask = difference_luma_mask_vector(mode, threshold, prev_luma, current_luma);
+        unsafe { _mm_storeu_si128(dst.as_mut_ptr().add(x) as *mut __m128i, mask) };
+        x += 16;
+    }
+    packed_luma_difference_mask_row_tail::<
+        4,
+        PREV_R,
+        PREV_G,
+        PREV_B,
+        4,
+        CURRENT_R,
+        CURRENT_G,
+        CURRENT_B,
+    >(x, len, mode, threshold, prev, current, dst);
+}
+
+#[target_feature(enable = "ssse3")]
+#[inline]
+fn difference_luma_mask_vector(
+    mode: LumaDifferenceMode,
+    threshold: u8,
+    prev: __m128i,
+    current: __m128i,
+) -> __m128i {
+    let delta = match mode {
+        LumaDifferenceMode::Absolute => {
+            _mm_or_si128(_mm_subs_epu8(current, prev), _mm_subs_epu8(prev, current))
+        }
+        LumaDifferenceMode::CurrentBrighter => _mm_subs_epu8(current, prev),
+        LumaDifferenceMode::CurrentDarker => _mm_subs_epu8(prev, current),
+    };
+    let sign = _mm_set1_epi8(i8::MIN);
+    _mm_cmpgt_epi8(
+        _mm_xor_si128(delta, sign),
+        _mm_xor_si128(_mm_set1_epi8(threshold as i8), sign),
+    )
+}
+
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn packed_luma_difference_mask_row_tail<
+    const PREV_BPP: usize,
+    const PREV_R: i8,
+    const PREV_G: i8,
+    const PREV_B: i8,
+    const CURRENT_BPP: usize,
+    const CURRENT_R: i8,
+    const CURRENT_G: i8,
+    const CURRENT_B: i8,
+>(
+    mut x: usize,
+    len: usize,
+    mode: LumaDifferenceMode,
+    threshold: u8,
+    prev: &[u8],
+    current: &[u8],
+    dst: &mut [u8],
+) {
+    while x < len {
+        let prev_base = x * PREV_BPP;
+        let current_base = x * CURRENT_BPP;
+        let prev_luma = ((77u16 * u16::from(prev[prev_base + PREV_R as usize])
+            + 150u16 * u16::from(prev[prev_base + PREV_G as usize])
+            + 29u16 * u16::from(prev[prev_base + PREV_B as usize]))
+            >> 8) as u8;
+        let current_luma = ((77u16 * u16::from(current[current_base + CURRENT_R as usize])
+            + 150u16 * u16::from(current[current_base + CURRENT_G as usize])
+            + 29u16 * u16::from(current[current_base + CURRENT_B as usize]))
+            >> 8) as u8;
+        let delta = match mode {
+            LumaDifferenceMode::Absolute => current_luma.abs_diff(prev_luma),
+            LumaDifferenceMode::CurrentBrighter => current_luma.saturating_sub(prev_luma),
+            LumaDifferenceMode::CurrentDarker => prev_luma.saturating_sub(current_luma),
         };
         dst[x] = 0u8.wrapping_sub((delta > threshold) as u8);
         x += 1;
