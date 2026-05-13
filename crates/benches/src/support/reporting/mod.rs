@@ -367,15 +367,13 @@ pub(crate) fn backend_label(report: &SupportBenchmarkReport) -> &'static str {
         ("mask", "threshold") if is_luma_native(input) => detected_x86_backend(X86Backend::Sse2),
         ("mask", "threshold") if is_rgb_packed(input) => detected_x86_backend(X86Backend::Ssse3),
         ("mask", "threshold") if input == FourCc::YUYV => detected_x86_backend(X86Backend::Sse2),
-        ("mask", "threshold_adaptive_mean") if is_luma_native(input) => {
-            detected_x86_backend(X86Backend::Sse2)
+        ("mask", "threshold_adaptive_mean") if is_luma_native(input) || input == FourCc::YUYV => {
+            detected_x86_backend_with_fallback(X86Backend::Avx2, X86Backend::Sse2)
         }
-        ("mask", "threshold_adaptive_mean") if input == FourCc::YUYV => {
-            detected_x86_backend(X86Backend::Sse2)
+        ("mask", "threshold_adaptive_mean") if is_rgb_packed(input) => {
+            detected_x86_backend_with_fallback(X86Backend::Avx2, X86Backend::Ssse3)
         }
-        ("mask", "threshold_adaptive_mean" | "threshold_adaptive_gaussian")
-            if is_rgb_packed(input) =>
-        {
+        ("mask", "threshold_adaptive_gaussian") if is_rgb_packed(input) => {
             detected_x86_backend(X86Backend::Ssse3)
         }
         ("mask", "apply_luma_arithmetic") if is_luma_native(input) => {
@@ -473,6 +471,7 @@ enum X86Backend {
     Sse2,
     Ssse3,
     Sse41,
+    Avx2,
 }
 
 fn detected_x86_backend(backend: X86Backend) -> &'static str {
@@ -501,12 +500,28 @@ fn detected_x86_backend(backend: X86Backend) -> &'static str {
                     "scalar"
                 }
             }
+            X86Backend::Avx2 => {
+                if std::is_x86_feature_detected!("avx2") {
+                    "x86-avx2"
+                } else {
+                    "scalar"
+                }
+            }
         }
     }
     #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
     {
         let _ = backend;
         "scalar"
+    }
+}
+
+fn detected_x86_backend_with_fallback(primary: X86Backend, fallback: X86Backend) -> &'static str {
+    let primary_label = detected_x86_backend(primary);
+    if primary_label != "scalar" {
+        primary_label
+    } else {
+        detected_x86_backend(fallback)
     }
 }
 

@@ -320,6 +320,55 @@ fn adaptive_mean_radius3_threshold_reads_yuyv_luma() {
 }
 
 #[test]
+fn adaptive_mean_radius3_wide_native_matches_oracle() {
+    let width = 37usize;
+    let height = 11usize;
+    let mut values = vec![0u8; width * height];
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: width as u32,
+        height: height as u32,
+    })
+    .format(FixtureFormat::R8)
+    .stride_padding(5)
+    .pattern(FixturePattern::Solid(0))
+    .build()
+    .expect("frame");
+    frame
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            for x in 0..width {
+                let value = ((x * 23 + y * 31 + x * y * 3 + 11) & 0xff) as u8;
+                values[y * width + x] = value;
+                row.data()[x] = value;
+            }
+        });
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: width as u32,
+        height: height as u32,
+    })
+    .build_mask()
+    .expect("mask");
+
+    AdaptiveMeanThreshold::new(AdaptiveThresholdConfig {
+        radius: 3,
+        offset: 5,
+    })
+    .apply(ThresholdArgs {
+        src: &frame,
+        dst: &mut mask,
+    })
+    .expect("adaptive threshold");
+
+    let expected = adaptive_mean_radius3_oracle(&values, width, height, 5);
+    let rows = mask.as_frame().visible_rows(0).expect("mask rows");
+    for y in 0..height {
+        let row = rows.row(y).expect("mask row");
+        assert_eq!(&row.data()[..width], &expected[y * width..(y + 1) * width]);
+    }
+}
+
+#[test]
 fn adaptive_gaussian_threshold_uses_weighted_local_window() {
     let mut frame = FrameFixture::new(FixtureSize {
         width: 3,
