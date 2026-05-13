@@ -419,6 +419,10 @@ pub(crate) fn backend_label(report: &SupportBenchmarkReport) -> &'static str {
         }
         ("geometry", "warp_affine_translation_nearest") => "row-copy",
         ("geometry", "remap") => "scalar-remap",
+        ("detectors", "aruco_mask_prep") => "upstream-mask",
+        ("detectors", "find_candidate_quads") => detected_x86_scan_backend(),
+        ("detectors", "detect_aruco") => "upstream-mask+contour",
+        ("aruco", "sample_bit_grid" | "detect_and_decode_quads" | "decode_quad") => "scalar",
         _ => "scalar",
     }
 }

@@ -143,15 +143,15 @@ Scope: add real `simd`/`x86` acceleration crate by crate. Do not add NEON in thi
 | Status | Task | Bench Target |
 | --- | --- | --- |
 | [x] | Reuse mask/color accelerated threshold paths before adding local SIMD. | `eidos-aruco` now exposes feature wiring for upstream accelerated frame/geometry/sampling paths; detector preprocessing uses `eidos-mask` threshold primitives rather than local SIMD. |
-| [ ] | Add x86 bit-grid sampling only if benches show it is hot after warp/threshold work. | Dictionary decode pipeline. |
-| [ ] | Keep dictionary matching scalar unless a vector Hamming-distance helper is clearly hot. | Marker decode. |
+| [x] | Add x86 bit-grid sampling only if benches show it is hot after warp/threshold work. | Not hot enough for local SIMD: 1080p `sample_bit_grid` measured ~0.58-0.83 us across random/gradient/camera_frame, 0 B scratch. Keep scalar. |
+| [x] | Keep dictionary matching scalar unless a vector Hamming-distance helper is clearly hot. | `decode_quad` measured ~0.44-0.48 us, 0 B scratch. Keep scalar dictionary/Hamming matching. |
 
 ## `eidos-detectors`
 
 | Status | Task | Bench Target |
 | --- | --- | --- |
 | [x] | Reuse accelerated mask/filter/color primitives first. | `eidos-detectors`, `eidos-benches`, and facade `eidos` now forward feature gates to aruco/mask/contour/frame dependencies so composed detectors can run accelerated upstream primitives. |
-| [ ] | Add x86 non-max suppression or score scan helpers only where detector benches identify a hotspot. | Detector-specific scans. |
+| [x] | Add x86 non-max suppression or score scan helpers only where detector benches identify a hotspot. | Detector benches show no detector-local NMS/score scan hotspot; time is upstream adaptive threshold/contour/decode composition. Keep detector-specific scans scalar until a concrete hotspot appears. |
 
 ## Mostly Wiring / No Initial SIMD
 
