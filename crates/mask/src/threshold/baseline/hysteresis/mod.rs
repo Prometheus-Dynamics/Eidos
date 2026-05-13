@@ -17,7 +17,13 @@ pub(crate) fn hysteresis_threshold_rows(
     }
     let low = config.low.min(config.high);
     let high = config.low.max(config.high);
-    let (_, queue) = scratch.named_bytes_and_u32_stack_buffer("hysteresis-state", 0);
+    let packed_classification_len = if matches!(src.kind(), LumaSourceKind::PackedColor(_)) {
+        width
+    } else {
+        0
+    };
+    let (packed_classification, queue) =
+        scratch.named_bytes_and_u32_stack_buffer("hysteresis-state", packed_classification_len);
     let mut planes = dst.as_frame_mut().planes_mut();
     let plane = planes
         .get_mut(0)
@@ -30,7 +36,13 @@ pub(crate) fn hysteresis_threshold_rows(
     for y in 0..height {
         let row = src.row(y)?;
         let row_start = y * stride;
-        classify_hysteresis_row(row, low, high, &mut state[row_start..row_start + width])?;
+        classify_hysteresis_row(
+            row,
+            low,
+            high,
+            &mut state[row_start..row_start + width],
+            packed_classification,
+        )?;
     }
 
     if stride == width {
@@ -101,6 +113,7 @@ pub(crate) fn classify_hysteresis_row(
     low: u8,
     high: u8,
     state: &mut [u8],
+    packed_classification: &mut [u8],
 ) -> EidosResult<()> {
     match row.kind() {
         LumaSourceKind::Native | LumaSourceKind::Nv12 => {
@@ -114,7 +127,14 @@ pub(crate) fn classify_hysteresis_row(
             classify_hysteresis_strided_row::<2>(row.data(), low, high, state);
         }
         LumaSourceKind::PackedColor(channels) => {
-            classify_hysteresis_packed_row(row.data(), channels, low, high, state);
+            classify_hysteresis_packed_row(
+                row.data(),
+                channels,
+                low,
+                high,
+                state,
+                packed_classification,
+            );
         }
     }
     Ok(())
@@ -146,7 +166,22 @@ pub(crate) fn classify_hysteresis_packed_row(
     low: u8,
     high: u8,
     state: &mut [u8],
+    packed_classification: &mut [u8],
 ) {
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        if is_x86_feature_detected!("ssse3") {
+            classify_hysteresis_packed_row_shared_thresholds(
+                data,
+                channels,
+                low,
+                high,
+                state,
+                packed_classification,
+            );
+            return;
+        }
+    }
     match channels {
         PackedChannels::Rgb => {
             classify_hysteresis_packed_row_offsets::<3, 0, 1, 2>(data, low, high, state)
@@ -160,6 +195,35 @@ pub(crate) fn classify_hysteresis_packed_row(
         PackedChannels::Bgra => {
             classify_hysteresis_packed_row_offsets::<4, 2, 1, 0>(data, low, high, state)
         }
+    }
+}
+
+#[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+pub(crate) fn classify_hysteresis_packed_row_shared_thresholds(
+    data: &[u8],
+    channels: PackedChannels,
+    low: u8,
+    high: u8,
+    state: &mut [u8],
+    packed_classification: &mut [u8],
+) {
+    let width = state.len().min(packed_classification.len());
+    eidos_frame::threshold_packed_luma_row(
+        channels,
+        low,
+        width,
+        data,
+        &mut packed_classification[..width],
+    );
+    eidos_frame::threshold_packed_luma_row(channels, high, width, data, &mut state[..width]);
+    for x in 0..width {
+        state[x] = if state[x] != 0 {
+            2
+        } else if packed_classification[x] != 0 {
+            1
+        } else {
+            0
+        };
     }
 }
 
