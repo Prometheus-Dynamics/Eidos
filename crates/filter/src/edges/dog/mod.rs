@@ -219,21 +219,10 @@ fn dog_combine_1_2_clamp_row(
     let l3 = &large_ring[(ly3 % 5) * width..(ly3 % 5 + 1) * width];
     let l4 = &large_ring[(ly4 % 5) * width..(ly4 % 5 + 1) * width];
 
-    for ((((((((dst, s0), s1), s2), l0), l1), l2), l3), l4) in dst
-        .iter_mut()
-        .zip(s0)
-        .zip(s1)
-        .zip(s2)
-        .zip(l0)
-        .zip(l1)
-        .zip(l2)
-        .zip(l3)
-        .zip(l4)
-        .take(width)
-    {
-        let small = (*s0 + 2 * *s1 + *s2 + 8) >> 4;
-        let large = (*l0 + 4 * *l1 + 6 * *l2 + 4 * *l3 + *l4 + 128) >> 8;
-        *dst = small.abs_diff(large) as u8;
+    for x in 0..width {
+        let small = (s0[x] + 2 * s1[x] + s2[x] + 8) >> 4;
+        let large = (l0[x] + 4 * l1[x] + 6 * l2[x] + 4 * l3[x] + l4[x] + 128) >> 8;
+        dst[x] = small.abs_diff(large) as u8;
     }
 }
 

@@ -235,10 +235,12 @@ pub(super) fn encoded_lab_to_rgb8_with_tables(
     let b_index = b as usize;
     let xy = tables.xy[l_index * 256 + a_index];
     let z = tables.z[l_index * 256 + b_index];
+    let (xy_r, xy_g, xy_b) = unbiased_linear_rgb_unit_index(xy, XY_BIAS);
+    let (z_r, z_g, z_b) = unbiased_linear_rgb_unit_index(z, Z_BIAS);
     Rgb8 {
-        r: srgb[fixed_unit_lookup_index(xy.r + z.r)],
-        g: srgb[fixed_unit_lookup_index(xy.g + z.g)],
-        b: srgb[fixed_unit_lookup_index(xy.b + z.b)],
+        r: srgb[fixed_unit_lookup_index(xy_r + z_r)],
+        g: srgb[fixed_unit_lookup_index(xy_g + z_g)],
+        b: srgb[fixed_unit_lookup_index(xy_b + z_b)],
     }
 }
 
@@ -487,40 +489,46 @@ fn lab_diff_index(diff: i32) -> usize {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct LinearRgbUnitIndex {
-    r: i32,
-    g: i32,
-    b: i32,
+struct BiasedLinearRgbUnitIndex {
+    r: u16,
+    g: u16,
+    b: u16,
 }
 
 pub(super) struct EncodedLabTables {
-    xy: Box<[LinearRgbUnitIndex; 256 * 256]>,
-    z: Box<[LinearRgbUnitIndex; 256 * 256]>,
+    xy: Box<[BiasedLinearRgbUnitIndex; 256 * 256]>,
+    z: Box<[BiasedLinearRgbUnitIndex; 256 * 256]>,
 }
 
 pub(super) fn encoded_lab_tables() -> &'static EncodedLabTables {
     static TABLES: OnceLock<EncodedLabTables> = OnceLock::new();
     TABLES.get_or_init(|| {
-        let mut xy = Box::new([LinearRgbUnitIndex { r: 0, g: 0, b: 0 }; 256 * 256]);
-        let mut z = Box::new([LinearRgbUnitIndex { r: 0, g: 0, b: 0 }; 256 * 256]);
+        let mut xy = Box::new(
+            [BiasedLinearRgbUnitIndex { r: 0, g: 0, b: 0 }; 256 * 256],
+        );
+        let mut z = Box::new(
+            [BiasedLinearRgbUnitIndex { r: 0, g: 0, b: 0 }; 256 * 256],
+        );
         for l in 0..256 {
             let fy = (l as f32 * 100.0 / 255.0 + 16.0) / 116.0;
             let y = lab_f_inv(fy);
             for a in 0..256 {
                 let x = 0.950_47 * lab_f_inv(fy + (a as f32 - 128.0) / 500.0);
-                xy[l * 256 + a] = LinearRgbUnitIndex {
-                    r: linear_unit_index_contribution(3.240_454_2 * x - 1.537_138_5 * y),
-                    g: linear_unit_index_contribution(-0.969_266 * x + 1.876_010_8 * y),
-                    b: linear_unit_index_contribution(0.055_643_4 * x - 0.204_025_9 * y),
-                };
+                xy[l * 256 + a] = biased_linear_rgb_unit_index(
+                    linear_unit_index_contribution(3.240_454_2 * x - 1.537_138_5 * y),
+                    linear_unit_index_contribution(-0.969_266 * x + 1.876_010_8 * y),
+                    linear_unit_index_contribution(0.055_643_4 * x - 0.204_025_9 * y),
+                    XY_BIAS,
+                );
             }
             for b in 0..256 {
                 let z_value = 1.088_83 * lab_f_inv(fy - (b as f32 - 128.0) / 200.0);
-                z[l * 256 + b] = LinearRgbUnitIndex {
-                    r: linear_unit_index_contribution(-0.498_531_4 * z_value),
-                    g: linear_unit_index_contribution(0.041_556 * z_value),
-                    b: linear_unit_index_contribution(1.057_225_2 * z_value),
-                };
+                z[l * 256 + b] = biased_linear_rgb_unit_index(
+                    linear_unit_index_contribution(-0.498_531_4 * z_value),
+                    linear_unit_index_contribution(0.041_556 * z_value),
+                    linear_unit_index_contribution(1.057_225_2 * z_value),
+                    Z_BIAS,
+                );
             }
         }
         EncodedLabTables { xy, z }
@@ -553,6 +561,8 @@ const UNIT_LOOKUP_MAX_INDEX: f32 = (UNIT_LOOKUP_LEN - 1) as f32;
 const LAB_F_FIXED_SCALE: i32 = 32_768;
 const LAB_DIFF_LOOKUP_OFFSET: i32 = LAB_F_FIXED_SCALE;
 const LAB_DIFF_LOOKUP_LEN: usize = (LAB_F_FIXED_SCALE as usize) * 2 + 1;
+const XY_BIAS: (i32, i32, i32) = (-2_451, -1_381, -1_493);
+const Z_BIAS: (i32, i32, i32) = (-19_612, -30, -769);
 
 #[inline]
 fn linear_unit_index_contribution(value: f32) -> i32 {
@@ -562,6 +572,32 @@ fn linear_unit_index_contribution(value: f32) -> i32 {
 #[inline]
 fn fixed_unit_lookup_index(value: i32) -> usize {
     value.clamp(0, (UNIT_LOOKUP_LEN - 1) as i32) as usize
+}
+
+#[inline]
+fn biased_linear_rgb_unit_index(
+    r: i32,
+    g: i32,
+    b: i32,
+    bias: (i32, i32, i32),
+) -> BiasedLinearRgbUnitIndex {
+    BiasedLinearRgbUnitIndex {
+        r: (r - bias.0) as u16,
+        g: (g - bias.1) as u16,
+        b: (b - bias.2) as u16,
+    }
+}
+
+#[inline]
+fn unbiased_linear_rgb_unit_index(
+    value: BiasedLinearRgbUnitIndex,
+    bias: (i32, i32, i32),
+) -> (i32, i32, i32) {
+    (
+        i32::from(value.r) + bias.0,
+        i32::from(value.g) + bias.1,
+        i32::from(value.b) + bias.2,
+    )
 }
 
 #[inline]
