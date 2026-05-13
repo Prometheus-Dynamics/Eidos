@@ -427,13 +427,27 @@ pub(crate) fn subtract_luma_row(data: &[u8], column_sums: &mut [u32]) {
 }
 
 pub(crate) fn add_luma_row_u16(data: &[u8], column_sums: &mut [u16]) {
-    for (sum, value) in column_sums.iter_mut().zip(data.iter().copied()) {
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    let start = super::x86::add_u8_to_u16_row(data, 1, column_sums);
+    #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+    let start = 0;
+    for (sum, value) in column_sums[start..]
+        .iter_mut()
+        .zip(data[start..].iter().copied())
+    {
         *sum += u16::from(value);
     }
 }
 
 pub(crate) fn subtract_luma_row_u16(data: &[u8], column_sums: &mut [u16]) {
-    for (sum, value) in column_sums.iter_mut().zip(data.iter().copied()) {
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    let start = super::x86::subtract_u8_from_u16_row(data, 1, column_sums);
+    #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+    let start = 0;
+    for (sum, value) in column_sums[start..]
+        .iter_mut()
+        .zip(data[start..].iter().copied())
+    {
         *sum -= u16::from(value);
     }
 }
@@ -618,7 +632,13 @@ pub(crate) fn add_strided_row_u16<const STRIDE: usize>(
     width: usize,
     column_sums: &mut [u16],
 ) {
-    for (x, sum) in column_sums.iter_mut().enumerate().take(width) {
+    let len = width.min(column_sums.len());
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    let start = super::x86::add_u8_to_u16_row(data, STRIDE, &mut column_sums[..len]);
+    #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+    let start = 0;
+    for (x, sum) in column_sums[start..len].iter_mut().enumerate() {
+        let x = start + x;
         *sum += u16::from(data[x * STRIDE]);
     }
 }
@@ -629,7 +649,13 @@ pub(crate) fn subtract_strided_row_u16<const STRIDE: usize>(
     width: usize,
     column_sums: &mut [u16],
 ) {
-    for (x, sum) in column_sums.iter_mut().enumerate().take(width) {
+    let len = width.min(column_sums.len());
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    let start = super::x86::subtract_u8_from_u16_row(data, STRIDE, &mut column_sums[..len]);
+    #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+    let start = 0;
+    for (x, sum) in column_sums[start..len].iter_mut().enumerate() {
+        let x = start + x;
         *sum -= u16::from(data[x * STRIDE]);
     }
 }
