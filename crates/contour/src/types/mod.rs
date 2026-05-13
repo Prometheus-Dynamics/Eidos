@@ -44,7 +44,7 @@ pub struct ContourFinder {
     pub(crate) suzuki_u8_row_states: Vec<u8>,
     pub(crate) suzuki_labels_i16: Vec<i16>,
     pub(crate) suzuki_labels: Vec<i32>,
-    pub(crate) suzuki_nbd_to_contour: Vec<Option<usize>>,
+    pub(crate) suzuki_nbd_to_contour: Vec<u32>,
     pub(crate) suzuki_border_parent_nbd: Vec<i32>,
     pub(crate) suzuki_border_is_hole: Vec<bool>,
     pub(crate) marked_boundary_indices: Vec<u32>,
