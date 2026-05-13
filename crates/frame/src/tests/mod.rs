@@ -1,5 +1,7 @@
 use super::*;
-use eidos_core::{BufferPool, FrameMeta, MediaFormat, Resolution, Rgb8, plane_layout_with_stride};
+use eidos_core::{
+    BufferPool, FrameMeta, MediaFormat, Resolution, Rgb8, Rgba8, plane_layout_with_stride,
+};
 use smallvec::smallvec;
 use std::sync::Arc;
 use styx::core::buffer::ExternalBacking;
@@ -131,6 +133,37 @@ fn median_3x3_u8_clamp_row_matches_scalar_oracle_for_tail_widths() {
             })
             .collect();
         assert_eq!(dst, expected, "width {width}");
+    }
+}
+
+#[test]
+fn fill_rows_match_expected_values_for_tail_widths() {
+    let color = Rgba8 {
+        r: 0x11,
+        g: 0x22,
+        b: 0x33,
+        a: 0x44,
+    };
+    for width in [0usize, 1, 2, 3, 4, 5, 15, 16, 17, 31, 32, 33] {
+        let mut row = vec![0xA5; width];
+        fill_u8_row(width, &mut row, 0x5A);
+        assert_eq!(row, vec![0x5A; width], "u8 width {width}");
+
+        let mut rgba = vec![0xA5; width * 4];
+        fill_rgba8_row(PackedChannels::Rgba, width, &mut rgba, color);
+        assert_eq!(
+            rgba,
+            [0x11, 0x22, 0x33, 0x44].repeat(width),
+            "rgba width {width}"
+        );
+
+        let mut bgra = vec![0xA5; width * 4];
+        fill_rgba8_row(PackedChannels::Bgra, width, &mut bgra, color);
+        assert_eq!(
+            bgra,
+            [0x33, 0x22, 0x11, 0x44].repeat(width),
+            "bgra width {width}"
+        );
     }
 }
 

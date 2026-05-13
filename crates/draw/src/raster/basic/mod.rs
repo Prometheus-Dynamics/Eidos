@@ -1,6 +1,6 @@
 pub(crate) use super::*;
 
-pub(crate) use crate::pixels::write_pixel;
+pub(crate) use crate::pixels::{write_pixel, write_pixel_span};
 pub(crate) use crate::{DrawConfig, EidosResult, PointI, RectI, Rgba8};
 pub(crate) use eidos_core::EidosError;
 pub(crate) use eidos_frame::PackedChannels;
@@ -24,19 +24,7 @@ pub(crate) fn draw_rect(
     let y1 = rect.y.saturating_add(rect.height as i32).saturating_sub(1);
 
     if filled {
-        for y in y0..=y1 {
-            for x in x0..=x1 {
-                draw_point(
-                    rows,
-                    channels,
-                    width,
-                    height,
-                    PointI { x, y },
-                    color,
-                    config,
-                )?;
-            }
-        }
+        draw_filled_rect_span(rows, channels, width, height, x0, y0, x1, y1, color, config)?;
     } else {
         for x in x0..=x1 {
             draw_point(
@@ -84,6 +72,57 @@ pub(crate) fn draw_rect(
         }
     }
     Ok(())
+}
+
+fn draw_filled_rect_span(
+    rows: &mut eidos_core::VisibleRowsMut<'_>,
+    channels: PackedChannels,
+    width: i32,
+    height: i32,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    color: Rgba8,
+    config: DrawConfig,
+) -> EidosResult<()> {
+    let left = x0.max(0);
+    let right = x1.min(width.saturating_sub(1));
+    let top = y0.max(0);
+    let bottom = y1.min(height.saturating_sub(1));
+    if left > right || top > bottom {
+        return Ok(());
+    }
+    let start_x = left as usize;
+    let span_width = right.saturating_sub(left).saturating_add(1) as usize;
+    let bpp = channels.bytes_per_pixel();
+    let end = start_x
+        .checked_add(span_width)
+        .and_then(|x| x.checked_mul(bpp))
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "filled rectangle span byte offset overflowed",
+        })?;
+    let mut result = Ok(());
+    rows.for_each_row_mut(|y, mut row| {
+        if result.is_err() || y < top as usize || y > bottom as usize {
+            return;
+        }
+        if row.data().len() < end {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "filled rectangle span is outside row data",
+            });
+            return;
+        }
+        write_pixel_span(
+            row.data(),
+            channels,
+            start_x,
+            span_width,
+            color,
+            config.blend,
+        );
+    });
+    result
 }
 
 pub(crate) fn draw_polyline(

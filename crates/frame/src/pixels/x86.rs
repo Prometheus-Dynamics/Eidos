@@ -59,6 +59,47 @@ pub(super) fn packed_luma_row(
     }
 }
 
+pub(super) fn fill_packed4_row(width: usize, row: &mut [u8], pattern: [u8; 4]) -> usize {
+    if !has_sse2() {
+        return 0;
+    }
+    unsafe { fill_packed4_row_sse2(width, row, pattern) }
+}
+
+#[target_feature(enable = "sse2")]
+unsafe fn fill_packed4_row_sse2(width: usize, row: &mut [u8], pattern: [u8; 4]) -> usize {
+    let len = width.min(row.len() / 4);
+    let simd_len = len & !3;
+    let value = i32::from_ne_bytes(pattern);
+    let vector = _mm_set1_epi32(value);
+    let mut x = 0usize;
+    while x < simd_len {
+        unsafe { _mm_storeu_si128(row.as_mut_ptr().add(x * 4) as *mut __m128i, vector) };
+        x += 4;
+    }
+    x
+}
+
+pub(super) fn fill_u8_row(width: usize, row: &mut [u8], value: u8) -> usize {
+    if !has_sse2() {
+        return 0;
+    }
+    unsafe { fill_u8_row_sse2(width, row, value) }
+}
+
+#[target_feature(enable = "sse2")]
+unsafe fn fill_u8_row_sse2(width: usize, row: &mut [u8], value: u8) -> usize {
+    let len = width.min(row.len());
+    let simd_len = len & !15;
+    let vector = _mm_set1_epi8(value as i8);
+    let mut x = 0usize;
+    while x < simd_len {
+        unsafe { _mm_storeu_si128(row.as_mut_ptr().add(x) as *mut __m128i, vector) };
+        x += 16;
+    }
+    x
+}
+
 pub(super) fn threshold_packed_luma_row(
     channels: PackedChannels,
     level: u8,

@@ -105,6 +105,16 @@ pub(crate) fn synthetic_draw_primitives(size: BenchFrameSize) -> Vec<eidos_draw:
             color,
             filled: false,
         },
+        eidos_draw::DrawPrimitive::Rect {
+            rect: RectI {
+                x: (w / 2).max(1),
+                y: (h / 2).max(1),
+                width: (w / 5).max(1) as u32,
+                height: (h / 5).max(1) as u32,
+            },
+            color,
+            filled: true,
+        },
     ]
 }
 

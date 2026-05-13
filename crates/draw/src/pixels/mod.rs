@@ -1,5 +1,5 @@
 use crate::{BlendMode, Rgba8};
-use eidos_frame::{PackedChannels, read_rgba8, write_rgba8};
+use eidos_frame::{PackedChannels, fill_rgba8_row, read_rgba8, write_rgba8};
 
 pub(crate) fn write_pixel(
     pixel: &mut [u8],
@@ -17,6 +17,28 @@ pub(crate) fn write_pixel(
 
 pub(crate) fn read_pixel(pixel: &[u8], channels: PackedChannels) -> Rgba8 {
     read_rgba8(pixel, channels)
+}
+
+pub(crate) fn write_pixel_span(
+    row: &mut [u8],
+    channels: PackedChannels,
+    start_x: usize,
+    width: usize,
+    color: Rgba8,
+    blend: BlendMode,
+) {
+    let bpp = channels.bytes_per_pixel();
+    let start = start_x.saturating_mul(bpp);
+    let Some(span) = row.get_mut(start..start.saturating_add(width.saturating_mul(bpp))) else {
+        return;
+    };
+    if blend == BlendMode::Replace {
+        fill_rgba8_row(channels, width, span, color);
+        return;
+    }
+    for pixel in span.chunks_exact_mut(bpp) {
+        write_pixel(pixel, channels, color, blend);
+    }
 }
 
 fn blend_source_over(dst: Rgba8, src: Rgba8) -> Rgba8 {

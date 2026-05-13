@@ -58,6 +58,52 @@ pub fn write_rgb8(pixel: &mut [u8], channels: PackedChannels, rgb: Rgb8) {
     }
 }
 
+pub fn fill_rgba8_row(channels: PackedChannels, width: usize, row: &mut [u8], color: Rgba8) {
+    let bpp = channels.bytes_per_pixel();
+    let len = width.min(row.len() / bpp);
+    if len == 0 {
+        return;
+    }
+    if matches!(channels, PackedChannels::Rgba | PackedChannels::Bgra) {
+        let pattern = packed_rgba_pattern(channels, color);
+        #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+        let mut x = x86::fill_packed4_row(len, row, pattern);
+        #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+        let mut x = 0usize;
+        while x < len {
+            let start = x * bpp;
+            row[start..start + 4].copy_from_slice(&pattern);
+            x += 1;
+        }
+        return;
+    }
+    let mut pixel = [0u8; 4];
+    write_rgba8(&mut pixel[..bpp], channels, color);
+    for chunk in row.chunks_exact_mut(bpp).take(len) {
+        chunk.copy_from_slice(&pixel[..bpp]);
+    }
+}
+
+pub fn fill_u8_row(width: usize, row: &mut [u8], value: u8) {
+    let len = width.min(row.len());
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    let start = x86::fill_u8_row(len, row, value);
+    #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+    let start = 0usize;
+    row[start..len].fill(value);
+}
+
+#[inline(always)]
+fn packed_rgba_pattern(channels: PackedChannels, color: Rgba8) -> [u8; 4] {
+    match channels {
+        PackedChannels::Rgba => [color.r, color.g, color.b, color.a],
+        PackedChannels::Bgra => [color.b, color.g, color.r, color.a],
+        PackedChannels::Rgb | PackedChannels::Bgr => {
+            unreachable!("packed4 pattern requires RGBA/BGRA")
+        }
+    }
+}
+
 pub fn write_rgba8(pixel: &mut [u8], channels: PackedChannels, rgba: Rgba8) {
     write_rgb8(
         pixel,

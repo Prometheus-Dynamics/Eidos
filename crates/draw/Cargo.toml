@@ -26,7 +26,7 @@ default = []
 rayon = []
 simd = []
 neon = []
-x86 = []
+x86 = ["eidos-frame/x86"]
 
 [lints]
 workspace = true
