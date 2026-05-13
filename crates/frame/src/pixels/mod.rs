@@ -285,6 +285,30 @@ pub fn threshold_luma_native_row(level: u8, src: &[u8], dst: &mut [u8]) {
     threshold_luma_native_row_scalar(level, &src[..len], &mut dst[..len]);
 }
 
+pub fn threshold_luma_strided_row(
+    level: u8,
+    stride: usize,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) {
+    if stride == 0 {
+        return;
+    }
+    let len = width.min(dst.len()).min(src.len() / stride);
+    if level == 0 {
+        dst[..len].fill(255);
+        return;
+    }
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        if x86::threshold_luma_strided_row(level, stride, len, src, &mut dst[..len]) {
+            return;
+        }
+    }
+    threshold_luma_strided_row_scalar(level, stride, len, src, &mut dst[..len]);
+}
+
 pub fn difference_luma_native_mask_row(
     mode: LumaDifferenceMode,
     threshold: u8,
@@ -1334,6 +1358,19 @@ fn combine_binary_mask_row_scalar(
 fn threshold_luma_native_row_scalar(level: u8, src: &[u8], dst: &mut [u8]) {
     for (src, dst) in src.iter().zip(dst.iter_mut()) {
         *dst = 0u8.wrapping_sub((*src >= level) as u8);
+    }
+}
+
+#[inline]
+fn threshold_luma_strided_row_scalar(
+    level: u8,
+    stride: usize,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) {
+    for x in 0..width {
+        dst[x] = 0u8.wrapping_sub((src[x * stride] >= level) as u8);
     }
 }
 

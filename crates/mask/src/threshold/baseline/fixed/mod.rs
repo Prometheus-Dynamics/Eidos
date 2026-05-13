@@ -51,7 +51,7 @@ pub(crate) fn threshold_luma_fast_row(
         }
         LumaSourceKind::Yuyv => {
             let src = src_row.data().get(..width.saturating_mul(2))?;
-            threshold_luma_slices(level, src.chunks_exact(2).map(|pixel| pixel[0]), dst);
+            eidos_frame::threshold_luma_strided_row(level, 2, width, src, dst);
             Some(())
         }
         LumaSourceKind::PackedColor(channels) => {
@@ -60,12 +60,6 @@ pub(crate) fn threshold_luma_fast_row(
             eidos_frame::threshold_packed_luma_row(channels, level, width, src, dst);
             Some(())
         }
-    }
-}
-
-pub(crate) fn threshold_luma_slices(level: u8, src: impl Iterator<Item = u8>, dst: &mut [u8]) {
-    for (src, dst) in src.zip(dst.iter_mut()) {
-        *dst = threshold_value(src, level);
     }
 }
 

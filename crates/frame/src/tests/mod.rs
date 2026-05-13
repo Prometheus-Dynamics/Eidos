@@ -257,6 +257,23 @@ fn grayscale_arithmetic_strided_row_matches_scalar_oracle_for_tail_widths() {
 }
 
 #[test]
+fn threshold_luma_strided_row_matches_scalar_oracle_for_tail_widths() {
+    for width in [0usize, 1, 2, 7, 15, 16, 17, 31, 32, 33, 47] {
+        let src: Vec<u8> = (0..width * 2)
+            .map(|index| ((index * 19 + 7) & 0xff) as u8)
+            .collect();
+        for level in [0u8, 1, 127, 128, 255] {
+            let mut dst = vec![0xA5; width];
+            threshold_luma_strided_row(level, 2, width, &src, &mut dst);
+            let expected: Vec<u8> = (0..width)
+                .map(|x| 0u8.wrapping_sub((src[x * 2] >= level) as u8))
+                .collect();
+            assert_eq!(dst, expected, "width {width}, level {level}");
+        }
+    }
+}
+
+#[test]
 fn mask_apply_rgba_replace_packed_row_matches_scalar_oracle_for_tail_widths() {
     let color = Rgba8 {
         r: 0x11,

@@ -180,6 +180,20 @@ pub(super) fn threshold_luma_native_row(level: u8, src: &[u8], dst: &mut [u8]) -
     true
 }
 
+pub(super) fn threshold_luma_strided_row(
+    level: u8,
+    stride: usize,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) -> bool {
+    if stride != 2 || !has_sse2() {
+        return false;
+    }
+    unsafe { threshold_luma_strided2_row_sse2(level, width, src, dst) };
+    true
+}
+
 pub(super) fn difference_luma_native_mask_row(
     mode: LumaDifferenceMode,
     threshold: u8,
@@ -1655,6 +1669,32 @@ unsafe fn threshold_luma_native_row_sse2(level: u8, src: &[u8], dst: &mut [u8]) 
     }
     while x < len {
         dst[x] = 0u8.wrapping_sub((src[x] >= level) as u8);
+        x += 1;
+    }
+}
+
+#[target_feature(enable = "sse2")]
+unsafe fn threshold_luma_strided2_row_sse2(level: u8, width: usize, src: &[u8], dst: &mut [u8]) {
+    let len = width.min(dst.len()).min(src.len() / 2);
+    let simd_len = len & !15;
+    let byte_mask = _mm_set1_epi16(0x00ff);
+    let sign = _mm_set1_epi8(i8::MIN);
+    let threshold = _mm_xor_si128(_mm_set1_epi8(level.wrapping_sub(1) as i8), sign);
+    let mut x = 0usize;
+    while x < simd_len {
+        let byte = x * 2;
+        let src0 = unsafe { _mm_loadu_si128(src.as_ptr().add(byte) as *const __m128i) };
+        let src1 = unsafe { _mm_loadu_si128(src.as_ptr().add(byte + 16) as *const __m128i) };
+        let values = _mm_packus_epi16(
+            _mm_and_si128(src0, byte_mask),
+            _mm_and_si128(src1, byte_mask),
+        );
+        let mask = _mm_cmpgt_epi8(_mm_xor_si128(values, sign), threshold);
+        unsafe { _mm_storeu_si128(dst.as_mut_ptr().add(x) as *mut __m128i, mask) };
+        x += 16;
+    }
+    while x < len {
+        dst[x] = 0u8.wrapping_sub((src[x * 2] >= level) as u8);
         x += 1;
     }
 }
