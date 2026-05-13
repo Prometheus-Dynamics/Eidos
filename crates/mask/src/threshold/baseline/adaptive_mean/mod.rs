@@ -417,6 +417,7 @@ pub(crate) fn adaptive_mean_radius3_strided_rows_u16<const STRIDE: usize>(
     let height = src.len();
     let width = src.width();
     let column_sums = scratch.named_u16s("adaptive-radius3-column-sums", width);
+    let full_upper_table = rounded_threshold_upper_table(49, config.offset);
     column_sums.fill(0);
     let mut summed_y_min = 0usize;
     let mut summed_y_max = 0usize;
@@ -469,6 +470,7 @@ pub(crate) fn adaptive_mean_radius3_strided_rows_u16<const STRIDE: usize>(
             width,
             vertical_count,
             config.offset,
+            &full_upper_table,
         );
     });
     result
@@ -504,6 +506,7 @@ pub(crate) fn adaptive_mean_radius3_threshold_luma_row_u16(
     width: usize,
     vertical_count: u32,
     offset: i16,
+    full_upper_table: &[u32; 256],
 ) {
     const RADIUS: usize = 3;
     const FULL_WIDTH: u32 = 7;
@@ -527,7 +530,13 @@ pub(crate) fn adaptive_mean_radius3_threshold_luma_row_u16(
             .map(u32::from)
             .sum::<u32>();
         let count = FULL_WIDTH.saturating_mul(vertical_count).max(1);
-        let upper_table = rounded_threshold_upper_table(count, offset);
+        let row_upper_table;
+        let upper_table = if count == 49 {
+            full_upper_table
+        } else {
+            row_upper_table = rounded_threshold_upper_table(count, offset);
+            &row_upper_table
+        };
         let half_count = count / 2;
         let interior_end = width - RADIUS;
         for x in RADIUS..interior_end {
