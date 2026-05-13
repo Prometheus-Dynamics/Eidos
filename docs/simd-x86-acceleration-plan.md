@@ -117,7 +117,7 @@ Scope: add real `simd`/`x86` acceleration crate by crate. Do not add NEON in thi
 | Status | Task | Bench Target |
 | --- | --- | --- |
 | [x] | Add x86 fills/clears for R8 masks and RGBA/BGRA surfaces. | Shared `eidos-frame` SSE2 row fills now cover `u8` rows and packed RGBA/BGRA rows. `draw_primitives` uses row spans for filled rectangles; 1080p RGBA average 1.96 ms scalar -> 1.75 ms x86, BGRA 1.76 ms -> 1.72 ms, 0 B scratch. |
-| [ ] | Add x86 alpha blend rows for packed RGBA/BGRA. | Overlay/highlight/blend. |
+| [x] | Add x86 alpha blend rows for packed RGBA/BGRA. | `overlay_frame` SourceOver now uses exact SSSE3 same-layout RGBA/BGRA row blending. 1080p RGBA average: 34.43 ms scalar -> 941.08 us x86; BGRA 33.72 ms -> 958.73 us, 0 B scratch. |
 | [x] | Add x86 mask-apply color rows. | `overlay_mask` Replace mode now uses SSSE3 masked packed RGBA/BGRA row writes with alpha preserved. 1080p RGBA average: 2.22 ms scalar -> 243.55 us x86; BGRA 2.42 ms -> 246.28 us, 0 B scratch. |
 | [ ] | Keep line/circle/contour primitive raster traversal scalar; vectorize only row spans and blends. | Draw primitives. |
 

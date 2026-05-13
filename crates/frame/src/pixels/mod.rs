@@ -576,6 +576,31 @@ pub fn mask_apply_rgba_replace_packed_row(
     true
 }
 
+pub fn source_over_packed4_row(
+    src_channels: PackedChannels,
+    dst_channels: PackedChannels,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) -> bool {
+    if src_channels != dst_channels
+        || !matches!(src_channels, PackedChannels::Rgba | PackedChannels::Bgra)
+    {
+        return false;
+    }
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        if x86::source_over_packed4_row(width, src, dst) {
+            return true;
+        }
+    }
+    #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+    {
+        let _ = (width, src, dst);
+    }
+    false
+}
+
 pub fn median_3x3_u8_clamp_row(
     row0: &[u8],
     row1: &[u8],

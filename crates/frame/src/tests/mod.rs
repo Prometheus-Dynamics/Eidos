@@ -204,6 +204,40 @@ fn mask_apply_rgba_replace_packed_row_matches_scalar_oracle_for_tail_widths() {
 }
 
 #[test]
+fn source_over_packed4_row_matches_scalar_oracle_for_tail_widths() {
+    for channels in [PackedChannels::Rgba, PackedChannels::Bgra] {
+        for width in [0usize, 1, 2, 3, 4, 5, 15, 16, 17, 31, 32, 33] {
+            let mut src: Vec<u8> = (0..width * 4)
+                .map(|index| ((index * 17 + 5) & 0xff) as u8)
+                .collect();
+            for x in 0..width {
+                src[x * 4 + 3] = ((x * 29 + 11) & 0xff) as u8;
+            }
+            let mut dst: Vec<u8> = (0..width * 4)
+                .map(|index| ((index * 13 + 91) & 0xff) as u8)
+                .collect();
+            let mut expected = dst.clone();
+            for x in 0..width {
+                let offset = x * 4;
+                let alpha = u16::from(src[offset + 3]);
+                let inv = 255u16.saturating_sub(alpha);
+                for channel in 0..3 {
+                    expected[offset + channel] = (((u16::from(src[offset + channel]) * alpha)
+                        + (u16::from(expected[offset + channel]) * inv)
+                        + 127)
+                        / 255) as u8;
+                }
+                expected[offset + 3] = 255;
+            }
+            assert!(source_over_packed4_row(
+                channels, channels, width, &src, &mut dst
+            ));
+            assert_eq!(dst, expected, "{channels:?} width {width}");
+        }
+    }
+}
+
+#[test]
 fn gradient_3x3_magnitude_u8_clamp_row_matches_scalar_oracle_for_tail_widths() {
     for mode in [
         Gradient3x3MagnitudeMode::Sobel,

@@ -157,7 +157,10 @@ pub(crate) fn run_draw_catalog_row(
             }
         }
         "overlay_frame" => {
-            let mut op = eidos_draw::FrameOverlay::new(eidos_draw::DrawConfig::default());
+            let mut op = eidos_draw::FrameOverlay::new(eidos_draw::DrawConfig {
+                blend: eidos_draw::BlendMode::SourceOver,
+                ..eidos_draw::DrawConfig::default()
+            });
             let src = eidos_core::OverlayFrame::try_from_frame(overlay)?;
             for _ in 0..iterations {
                 op.apply(eidos_draw::FrameOverlayArgs {

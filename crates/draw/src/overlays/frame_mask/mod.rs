@@ -6,7 +6,8 @@ pub(crate) use crate::{
 };
 pub(crate) use eidos_core::{EidosError, FourCc};
 pub(crate) use eidos_frame::{
-    FrameFormatClass, mask_apply_rgba_replace_packed_row, packed_color_source, validate_writable,
+    FrameFormatClass, mask_apply_rgba_replace_packed_row, packed_color_source,
+    source_over_packed4_row, validate_writable,
 };
 
 impl MaskOverlay {
@@ -92,10 +93,10 @@ impl FrameOverlay {
         };
         let width = args.dst.descriptor().width as usize;
         let dst_bpp = dst_channels.bytes_per_pixel();
+        let src_visible_rows = src.visible_rows(0)?;
         let mut dst_rows = args.dst.visible_rows_mut(0)?;
         if self.config.blend == BlendMode::Replace && src_channels == dst_channels {
             let visible_bytes = width.saturating_mul(dst_bpp);
-            let src_visible_rows = src.visible_rows(0)?;
             let mut result = Ok(());
             dst_rows.for_each_row_mut(|y, mut dst_row| {
                 if result.is_err() {
@@ -135,6 +136,23 @@ impl FrameOverlay {
                     return;
                 }
             };
+            if self.config.blend == BlendMode::SourceOver {
+                let Some(src_visible_row) = src_visible_rows.row(y) else {
+                    result = Err(EidosError::InvalidFrameDescriptor {
+                        reason: "frame overlay source row is outside row data",
+                    });
+                    return;
+                };
+                if source_over_packed4_row(
+                    src_channels,
+                    dst_channels,
+                    width,
+                    src_visible_row.data(),
+                    dst_row.data(),
+                ) {
+                    return;
+                }
+            }
             for x in 0..width {
                 let src_pixel = match src_row.pixel(x) {
                     Ok(pixel) => pixel,
