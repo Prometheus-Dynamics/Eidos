@@ -367,9 +367,27 @@ pub(crate) fn bilateral_rows_3x3_clamp_native(
         let side_weights = &fixed_weights[256..512];
         let center_weight = fixed_weights[2 * 256];
         if config.spatial_support == BilateralSpatialSupport::Disc {
-            for x in 1..width.saturating_sub(1) {
-                dst_data[x] =
-                    ScalarBilateral3x3::disc_interior(a, b, c, x, side_weights, center_weight);
+            if let Some(side_weighted_samples) = common_bilateral_disc_weighted_sample_table(config)
+            {
+                let tables = crate::blur::bilateral_backend::BilateralWeightedSampleTables {
+                    side_weights,
+                    side_weighted_samples,
+                };
+                for x in 1..width.saturating_sub(1) {
+                    dst_data[x] = ScalarBilateral3x3::disc_interior_with_tables(
+                        a,
+                        b,
+                        c,
+                        x,
+                        tables,
+                        center_weight,
+                    );
+                }
+            } else {
+                for x in 1..width.saturating_sub(1) {
+                    dst_data[x] =
+                        ScalarBilateral3x3::disc_interior(a, b, c, x, side_weights, center_weight);
+                }
             }
         } else {
             for x in 1..width.saturating_sub(1) {

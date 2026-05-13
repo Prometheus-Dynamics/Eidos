@@ -1,0 +1,105 @@
+#![allow(unsafe_code)]
+
+#[cfg(target_arch = "x86")]
+use std::arch::x86::{
+    __m128i, _mm_add_epi16, _mm_loadl_epi64, _mm_loadu_si128, _mm_packus_epi16, _mm_set1_epi16,
+    _mm_setzero_si128, _mm_slli_epi16, _mm_srli_epi16, _mm_storel_epi64, _mm_storeu_si128,
+    _mm_unpacklo_epi8,
+};
+#[cfg(target_arch = "x86_64")]
+use std::arch::x86_64::{
+    __m128i, _mm_add_epi16, _mm_loadl_epi64, _mm_loadu_si128, _mm_packus_epi16, _mm_set1_epi16,
+    _mm_setzero_si128, _mm_slli_epi16, _mm_srli_epi16, _mm_storel_epi64, _mm_storeu_si128,
+    _mm_unpacklo_epi8,
+};
+
+pub(crate) fn horizontal_3tap_native_row(data: &[u8], width: usize, out: &mut [u16]) -> bool {
+    if !is_x86_feature_detected!("sse2") {
+        return false;
+    }
+    let len = width.min(data.len()).min(out.len());
+    unsafe { horizontal_3tap_native_row_sse2(&data[..len], out) };
+    true
+}
+
+pub(crate) fn gaussian_3tap_vertical_row_u16(
+    row0: &[u16],
+    row1: &[u16],
+    row2: &[u16],
+    dst: &mut [u8],
+    width: usize,
+) -> bool {
+    if !is_x86_feature_detected!("sse2") {
+        return false;
+    }
+    let len = width
+        .min(row0.len())
+        .min(row1.len())
+        .min(row2.len())
+        .min(dst.len());
+    unsafe { gaussian_3tap_vertical_row_u16_sse2(&row0[..len], &row1[..len], &row2[..len], dst) };
+    true
+}
+
+#[target_feature(enable = "sse2")]
+unsafe fn horizontal_3tap_native_row_sse2(data: &[u8], out: &mut [u16]) {
+    let width = data.len();
+    if width == 0 {
+        return;
+    }
+    if width == 1 {
+        out[0] = 4 * u16::from(data[0]);
+        return;
+    }
+
+    out[0] = 3 * u16::from(data[0]) + u16::from(data[1]);
+    let zero = _mm_setzero_si128();
+    let mut x = 1usize;
+    while x + 9 <= width {
+        let left = unsafe { _mm_loadl_epi64(data.as_ptr().add(x - 1) as *const __m128i) };
+        let center = unsafe { _mm_loadl_epi64(data.as_ptr().add(x) as *const __m128i) };
+        let right = unsafe { _mm_loadl_epi64(data.as_ptr().add(x + 1) as *const __m128i) };
+        let left = _mm_unpacklo_epi8(left, zero);
+        let center = _mm_unpacklo_epi8(center, zero);
+        let right = _mm_unpacklo_epi8(right, zero);
+        let sum = _mm_add_epi16(_mm_add_epi16(left, right), _mm_slli_epi16(center, 1));
+        unsafe { _mm_storeu_si128(out.as_mut_ptr().add(x) as *mut __m128i, sum) };
+        x += 8;
+    }
+    while x < width - 1 {
+        out[x] = u16::from(data[x - 1]) + 2 * u16::from(data[x]) + u16::from(data[x + 1]);
+        x += 1;
+    }
+    out[width - 1] = u16::from(data[width - 2]) + 3 * u16::from(data[width - 1]);
+}
+
+#[target_feature(enable = "sse2")]
+unsafe fn gaussian_3tap_vertical_row_u16_sse2(
+    row0: &[u16],
+    row1: &[u16],
+    row2: &[u16],
+    dst: &mut [u8],
+) {
+    let len = dst.len();
+    let zero = _mm_setzero_si128();
+    let round = _mm_set1_epi16(8);
+    let mut x = 0usize;
+    while x + 8 <= len {
+        let a = unsafe { _mm_loadu_si128(row0.as_ptr().add(x) as *const __m128i) };
+        let b = unsafe { _mm_loadu_si128(row1.as_ptr().add(x) as *const __m128i) };
+        let c = unsafe { _mm_loadu_si128(row2.as_ptr().add(x) as *const __m128i) };
+        let sum = _mm_add_epi16(
+            _mm_add_epi16(a, c),
+            _mm_add_epi16(_mm_slli_epi16(b, 1), round),
+        );
+        let blurred = _mm_srli_epi16(sum, 4);
+        let packed = _mm_packus_epi16(blurred, zero);
+        unsafe { _mm_storel_epi64(dst.as_mut_ptr().add(x) as *mut __m128i, packed) };
+        x += 8;
+    }
+    while x < len {
+        let sum = row0[x] + 2 * row1[x] + row2[x];
+        dst[x] = ((sum + 8) >> 4) as u8;
+        x += 1;
+    }
+}
