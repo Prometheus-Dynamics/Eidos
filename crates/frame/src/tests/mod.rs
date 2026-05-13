@@ -157,6 +157,14 @@ fn fill_rows_match_expected_values_for_tail_widths() {
             "rgba width {width}"
         );
 
+        let mut raw4 = vec![0xA5; width * 4];
+        fill_packed4_pattern_row(width, &mut raw4, [0xDE, 0xAD, 0xBE, 0xEF]);
+        assert_eq!(
+            raw4,
+            [0xDE, 0xAD, 0xBE, 0xEF].repeat(width),
+            "packed4 width {width}"
+        );
+
         let mut bgra = vec![0xA5; width * 4];
         fill_rgba8_row(PackedChannels::Bgra, width, &mut bgra, color);
         assert_eq!(

@@ -411,6 +411,14 @@ pub(crate) fn backend_label(report: &SupportBenchmarkReport) -> &'static str {
         ("draw", "overlay_frame") if is_four_channel_packed(input) => {
             detected_x86_backend(X86Backend::Ssse3)
         }
+        ("geometry", "warp_affine_identity_copy") => "row-copy",
+        ("geometry", "warp_affine_translation_nearest")
+            if is_luma_native(input) || is_four_channel_packed(input) =>
+        {
+            detected_x86_backend(X86Backend::Sse2)
+        }
+        ("geometry", "warp_affine_translation_nearest") => "row-copy",
+        ("geometry", "remap") => "scalar-remap",
         _ => "scalar",
     }
 }

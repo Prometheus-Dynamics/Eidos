@@ -106,11 +106,11 @@ Scope: add real `simd`/`x86` acceleration crate by crate. Do not add NEON in thi
 
 | Status | Task | Bench Target |
 | --- | --- | --- |
-| [ ] | Add x86 nearest-neighbor copy/remap rows for R8 and packed RGBA/BGRA. | Warp/remap nearest. |
+| [x] | Add x86 nearest-neighbor copy/remap rows for R8 and packed RGBA/BGRA. | Translation nearest-clamp border spans now reuse shared R8/packed4 row fill backends; contiguous interior remains zero-copy row copy. |
 | [ ] | Add x86 bilinear interpolation for R8. | Warp/remap bilinear. |
 | [ ] | Add x86 affine transform inner loop for common no-perspective path. | `warp_affine`. |
-| [ ] | Keep border handling scalar outside inner vector spans. | Border-heavy fixture comparison. |
-| [ ] | Add backend selection metrics for identity/translation/general warp paths. | Warp correctness and timing. |
+| [x] | Keep border handling scalar outside inner vector spans. | Geometry keeps border policy/indexing scalar and only dispatches the resulting R8/packed4 fill spans to row backends. |
+| [x] | Add backend selection metrics for identity/translation/general warp paths. | Support metrics now distinguish identity row-copy, translation row-copy/x86-SSE2 span fill, and scalar remap. |
 
 ## `eidos-draw`
 

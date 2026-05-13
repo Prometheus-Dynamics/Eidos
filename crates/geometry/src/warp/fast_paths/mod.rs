@@ -1,4 +1,5 @@
 pub(crate) use super::*;
+use eidos_frame::{fill_packed4_pattern_row, fill_u8_row};
 pub(crate) fn copy_first_plane(
     src: &eidos_core::FrameLease,
     dst: &mut eidos_core::FrameLease,
@@ -138,15 +139,15 @@ pub(crate) fn copy_translated_clamp_row(
     let mut dx = 0usize;
 
     while dx < dst_width && (dx as i64 + tx as i64) < 0 {
-        let start = dx * bpp;
-        dst[start..start + bpp].copy_from_slice(first);
         dx += 1;
     }
+    fill_border_span(dst, bpp, 0, dx, first);
 
     let copy_start = dx;
     while dx < dst_width && (dx as i64 + tx as i64) < src_width as i64 {
         dx += 1;
     }
+
     if dx > copy_start {
         let sx = (copy_start as i64 + tx as i64) as usize;
         let len = dx - copy_start;
@@ -156,10 +157,31 @@ pub(crate) fn copy_translated_clamp_row(
         dst[dst_start..dst_start + byte_len].copy_from_slice(&src[src_start..src_start + byte_len]);
     }
 
-    while dx < dst_width {
-        let start = dx * bpp;
-        dst[start..start + bpp].copy_from_slice(last);
-        dx += 1;
+    fill_border_span(dst, bpp, dx, dst_width, last);
+}
+
+fn fill_border_span(dst: &mut [u8], bpp: usize, start_x: usize, end_x: usize, pixel: &[u8]) {
+    if start_x >= end_x {
+        return;
+    }
+    let span_start = start_x * bpp;
+    let span_width = end_x - start_x;
+    let span_bytes = span_width * bpp;
+    let row = &mut dst[span_start..span_start + span_bytes];
+    if span_width < 16 {
+        fill_border_span_scalar(row, bpp, pixel);
+        return;
+    }
+    match bpp {
+        1 => fill_u8_row(span_width, row, pixel[0]),
+        4 => fill_packed4_pattern_row(span_width, row, [pixel[0], pixel[1], pixel[2], pixel[3]]),
+        _ => fill_border_span_scalar(row, bpp, pixel),
+    }
+}
+
+fn fill_border_span_scalar(row: &mut [u8], bpp: usize, pixel: &[u8]) {
+    for chunk in row.chunks_exact_mut(bpp) {
+        chunk.copy_from_slice(pixel);
     }
 }
 

@@ -66,21 +66,29 @@ pub fn fill_rgba8_row(channels: PackedChannels, width: usize, row: &mut [u8], co
     }
     if matches!(channels, PackedChannels::Rgba | PackedChannels::Bgra) {
         let pattern = packed_rgba_pattern(channels, color);
-        #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
-        let mut x = x86::fill_packed4_row(len, row, pattern);
-        #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
-        let mut x = 0usize;
-        while x < len {
-            let start = x * bpp;
-            row[start..start + 4].copy_from_slice(&pattern);
-            x += 1;
-        }
+        fill_packed4_pattern_row(len, row, pattern);
         return;
     }
     let mut pixel = [0u8; 4];
     write_rgba8(&mut pixel[..bpp], channels, color);
     for chunk in row.chunks_exact_mut(bpp).take(len) {
         chunk.copy_from_slice(&pixel[..bpp]);
+    }
+}
+
+pub fn fill_packed4_pattern_row(width: usize, row: &mut [u8], pattern: [u8; 4]) {
+    let len = width.min(row.len() / 4);
+    if len == 0 {
+        return;
+    }
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    let mut x = x86::fill_packed4_row(len, row, pattern);
+    #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+    let mut x = 0usize;
+    while x < len {
+        let start = x * 4;
+        row[start..start + 4].copy_from_slice(&pattern);
+        x += 1;
     }
 }
 
