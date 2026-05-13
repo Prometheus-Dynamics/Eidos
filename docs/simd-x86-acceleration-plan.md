@@ -108,7 +108,7 @@ Scope: add real `simd`/`x86` acceleration crate by crate. Do not add NEON in thi
 | --- | --- | --- |
 | [x] | Add x86 nearest-neighbor copy/remap rows for R8 and packed RGBA/BGRA. | Translation nearest-clamp border spans now reuse shared R8/packed4 row fill backends; contiguous interior remains zero-copy row copy. |
 | [ ] | Add x86 bilinear interpolation for R8. | Warp/remap bilinear. Prereq scalar row fast path is in: direct R8/GREY clamp bilinear avoids generic sample dispatch and improves 1080p `warp_affine_linear` camera-frame smoke from ~163-166 ms to ~42 ms with 0 B scratch. SIMD row batching remains open. |
-| [ ] | Add x86 affine transform inner loop for common no-perspective path. | `warp_affine`. Added `warp_affine_linear`/`remap_linear` bench rows so affine bilinear work is measurable before an x86 backend is attempted. |
+| [ ] | Add x86 affine transform inner loop for common no-perspective path. | `warp_affine`. Added `warp_affine_linear`/`remap_linear` bench rows and a scalar direct native-luma linear translation path. 1080p camera-frame R8/GREY improved from ~43.6-44.8 ms to ~22.9-23.5 ms with 0 B scratch. General affine x86 batching remains open. |
 | [x] | Keep border handling scalar outside inner vector spans. | Geometry keeps border policy/indexing scalar and only dispatches the resulting R8/packed4 fill spans to row backends. |
 | [x] | Add backend selection metrics for identity/translation/general warp paths. | Support metrics now distinguish identity row-copy, translation row-copy/x86-SSE2 span fill, and scalar remap. |
 

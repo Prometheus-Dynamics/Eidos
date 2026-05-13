@@ -996,6 +996,43 @@ fn warp_affine_integer_translation_clamps_with_direct_row_copy() {
 }
 
 #[test]
+fn warp_affine_linear_translation_clamps_with_direct_luma_path() {
+    let mut src = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 2,
+    })
+    .build()
+    .expect("src");
+    src.visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            let values = if y == 0 { [10, 30, 50] } else { [90, 110, 130] };
+            row.data()[0..3].copy_from_slice(&values);
+        });
+    let mut dst = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 3,
+    })
+    .build()
+    .expect("dst");
+
+    FrameWarper::new()
+        .warp_affine(WarpAffineArgs {
+            src: &src,
+            dst: &mut dst,
+            dst_to_src: AffineTransform::translation(0.5, 0.5),
+            interpolation: Interpolation::Linear,
+            border: BorderMode::Clamp,
+        })
+        .expect("warp");
+
+    assert_eq!(
+        visible_luma_bytes(&dst, 4, 3),
+        vec![60, 80, 90, 90, 100, 120, 130, 130, 100, 120, 130, 130]
+    );
+}
+
+#[test]
 fn warp_perspective_supports_constant_border_for_unmappable_points() {
     let src = FrameFixture::new(FixtureSize {
         width: 1,

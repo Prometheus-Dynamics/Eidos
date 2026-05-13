@@ -54,18 +54,8 @@ pub(crate) fn is_identity_remap(map: &[PointF], width: usize) -> bool {
 }
 
 pub(crate) fn integer_translation(transform: crate::AffineTransform) -> Option<(i32, i32)> {
-    if transform.m[0][0] != 1.0
-        || transform.m[0][1] != 0.0
-        || transform.m[1][0] != 0.0
-        || transform.m[1][1] != 1.0
-    {
-        return None;
-    }
-    let tx = transform.m[0][2];
-    let ty = transform.m[1][2];
-    if !tx.is_finite()
-        || !ty.is_finite()
-        || tx.fract() != 0.0
+    let (tx, ty) = affine_translation(transform)?;
+    if tx.fract() != 0.0
         || ty.fract() != 0.0
         || tx < i32::MIN as f32
         || tx > i32::MAX as f32
@@ -75,6 +65,22 @@ pub(crate) fn integer_translation(transform: crate::AffineTransform) -> Option<(
         return None;
     }
     Some((tx as i32, ty as i32))
+}
+
+pub(crate) fn affine_translation(transform: crate::AffineTransform) -> Option<(f32, f32)> {
+    if transform.m[0][0] != 1.0
+        || transform.m[0][1] != 0.0
+        || transform.m[1][0] != 0.0
+        || transform.m[1][1] != 1.0
+    {
+        return None;
+    }
+    let tx = transform.m[0][2];
+    let ty = transform.m[1][2];
+    if !tx.is_finite() || !ty.is_finite() {
+        return None;
+    }
+    Some((tx, ty))
 }
 
 pub(crate) fn translate_nearest_clamp_first_plane(
@@ -123,6 +129,91 @@ pub(crate) fn translate_nearest_clamp_first_plane(
         copy_translated_clamp_row(src_data, dst_data, src_width, dst_width, bpp, tx);
     });
     result
+}
+
+pub(crate) fn translate_linear_clamp_luma_first_plane(
+    src: &eidos_core::FrameLease,
+    dst: &mut eidos_core::FrameLease,
+    tx: f32,
+    ty: f32,
+) -> EidosResult<()> {
+    let src_width = src.descriptor().width as usize;
+    let src_height = src.descriptor().height as usize;
+    let dst_width = dst.descriptor().width as usize;
+    let dst_height = dst.descriptor().height as usize;
+    if src_width == 0 || src_height == 0 || dst_width == 0 || dst_height == 0 {
+        return Ok(());
+    }
+
+    let src_rows = src.visible_rows(0)?;
+    let mut dst_rows = dst.visible_rows_mut(0)?;
+    let mut result = Ok(());
+    dst_rows.for_each_row_mut(|dy, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let y = dy as f32 + ty;
+        let y0f = y.floor();
+        let wy = y - y0f;
+        let y0 = clamp_i32_to_index(y0f as i32, src_height);
+        let y1 = clamp_i32_to_index((y0f as i32).saturating_add(1), src_height);
+        let Some(row0) = src_rows.row(y0) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "warp linear source row is outside frame data",
+            });
+            return;
+        };
+        let Some(row1) = src_rows.row(y1) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "warp linear source row is outside frame data",
+            });
+            return;
+        };
+        let Some(src0) = row0.data().get(..src_width) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "warp linear source row is shorter than visible width",
+            });
+            return;
+        };
+        let Some(src1) = row1.data().get(..src_width) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "warp linear source row is shorter than visible width",
+            });
+            return;
+        };
+        let Some(dst) = dst_row.data().get_mut(..dst_width) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "warp linear destination row is shorter than visible width",
+            });
+            return;
+        };
+        fill_linear_translation_luma_row(src0, src1, dst, src_width, tx, wy);
+    });
+    result
+}
+
+fn fill_linear_translation_luma_row(
+    row0: &[u8],
+    row1: &[u8],
+    dst: &mut [u8],
+    src_width: usize,
+    tx: f32,
+    wy: f32,
+) {
+    for (dx, out) in dst.iter_mut().enumerate() {
+        let x = dx as f32 + tx;
+        let x0f = x.floor();
+        let wx = x - x0f;
+        let x0 = clamp_i32_to_index(x0f as i32, src_width);
+        let x1 = clamp_i32_to_index((x0f as i32).saturating_add(1), src_width);
+        let p00 = row0[x0] as f32;
+        let p10 = row0[x1] as f32;
+        let p01 = row1[x0] as f32;
+        let p11 = row1[x1] as f32;
+        let top = p00.mul_add(1.0 - wx, p10 * wx);
+        let bottom = p01.mul_add(1.0 - wx, p11 * wx);
+        *out = top.mul_add(1.0 - wy, bottom * wy).round().clamp(0.0, 255.0) as u8;
+    }
 }
 
 pub(crate) fn copy_translated_clamp_row(
@@ -188,4 +279,12 @@ fn fill_border_span_scalar(row: &mut [u8], bpp: usize, pixel: &[u8]) {
 pub(crate) fn clamp_shifted_index(index: usize, delta: i32, len: usize) -> usize {
     let shifted = index as i64 + delta as i64;
     shifted.clamp(0, len.saturating_sub(1) as i64) as usize
+}
+
+fn clamp_i32_to_index(value: i32, len: usize) -> usize {
+    if value <= 0 {
+        0
+    } else {
+        (value as usize).min(len - 1)
+    }
 }
