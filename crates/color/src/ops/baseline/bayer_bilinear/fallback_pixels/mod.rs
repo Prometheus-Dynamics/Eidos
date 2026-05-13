@@ -39,11 +39,12 @@ pub(crate) fn avg_bayer_sum4(sum: u16) -> u8 {
 
 #[inline(always)]
 pub(crate) fn avg_bayer_sum5(sum: u16) -> u8 {
-    ((sum + 2) / 5) as u8
+    AVG5_TABLE[sum as usize]
 }
 
 const AVG2_TABLE: [u8; 511] = avg2_table();
 const AVG4_TABLE: [u8; 1021] = avg4_table();
+const AVG5_TABLE: [u8; 1276] = avg5_table();
 
 const fn avg2_table() -> [u8; 511] {
     let mut table = [0u8; 511];
@@ -60,6 +61,16 @@ const fn avg4_table() -> [u8; 1021] {
     let mut i = 0usize;
     while i < table.len() {
         table[i] = ((i as u16 + 2) >> 2) as u8;
+        i += 1;
+    }
+    table
+}
+
+const fn avg5_table() -> [u8; 1276] {
+    let mut table = [0u8; 1276];
+    let mut i = 0usize;
+    while i < table.len() {
+        table[i] = ((i as u16 + 2) / 5) as u8;
         i += 1;
     }
     table
