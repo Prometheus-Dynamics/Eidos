@@ -16,11 +16,13 @@ use std::arch::x86::{
     _mm_mullo_epi16, _mm_mullo_epi32, _mm_or_si128, _mm_packs_epi16, _mm_packs_epi32,
     _mm_packus_epi16, _mm_sad_epu8, _mm_set1_epi8, _mm_set1_epi16, _mm_set1_epi32, _mm_setr_epi8,
     _mm_setzero_si128, _mm_shuffle_epi8, _mm_slli_epi32, _mm_slli_si128, _mm_srai_epi32,
-    _mm_srli_epi16, _mm_srli_si128, _mm_storeu_si128, _mm_sub_epi16, _mm_sub_epi32, _mm_subs_epu8,
-    _mm_unpackhi_epi8, _mm_unpackhi_epi16, _mm_unpacklo_epi8, _mm_unpacklo_epi16, _mm_xor_si128,
-    _mm256_and_si256, _mm256_cmpgt_epi8, _mm256_loadu_si256, _mm256_packus_epi16,
-    _mm256_permute4x64_epi64, _mm256_set1_epi8, _mm256_set1_epi16, _mm256_storeu_si256,
-    _mm256_xor_si256,
+    _mm_srli_epi16, _mm_srli_si128, _mm_storel_epi64, _mm_storeu_si128, _mm_sub_epi16,
+    _mm_sub_epi32, _mm_subs_epu8, _mm_unpackhi_epi8, _mm_unpackhi_epi16, _mm_unpacklo_epi8,
+    _mm_unpacklo_epi16, _mm_xor_si128, _mm256_add_epi16, _mm256_and_si256, _mm256_castsi256_si128,
+    _mm256_cmpgt_epi8, _mm256_cmpgt_epi16, _mm256_hadd_epi16, _mm256_loadu_si256,
+    _mm256_maddubs_epi16, _mm256_packs_epi16, _mm256_packus_epi16, _mm256_permute4x64_epi64,
+    _mm256_set1_epi8, _mm256_set1_epi16, _mm256_setr_epi8, _mm256_setzero_si256,
+    _mm256_storeu_si256, _mm256_xor_si256,
 };
 #[cfg(target_arch = "x86_64")]
 use std::arch::x86_64::{
@@ -31,11 +33,13 @@ use std::arch::x86_64::{
     _mm_mullo_epi16, _mm_mullo_epi32, _mm_or_si128, _mm_packs_epi16, _mm_packs_epi32,
     _mm_packus_epi16, _mm_sad_epu8, _mm_set1_epi8, _mm_set1_epi16, _mm_set1_epi32, _mm_setr_epi8,
     _mm_setzero_si128, _mm_shuffle_epi8, _mm_slli_epi32, _mm_slli_si128, _mm_srai_epi32,
-    _mm_srli_epi16, _mm_srli_si128, _mm_storeu_si128, _mm_sub_epi16, _mm_sub_epi32, _mm_subs_epu8,
-    _mm_unpackhi_epi8, _mm_unpackhi_epi16, _mm_unpacklo_epi8, _mm_unpacklo_epi16, _mm_xor_si128,
-    _mm256_and_si256, _mm256_cmpgt_epi8, _mm256_loadu_si256, _mm256_packus_epi16,
-    _mm256_permute4x64_epi64, _mm256_set1_epi8, _mm256_set1_epi16, _mm256_storeu_si256,
-    _mm256_xor_si256,
+    _mm_srli_epi16, _mm_srli_si128, _mm_storel_epi64, _mm_storeu_si128, _mm_sub_epi16,
+    _mm_sub_epi32, _mm_subs_epu8, _mm_unpackhi_epi8, _mm_unpackhi_epi16, _mm_unpacklo_epi8,
+    _mm_unpacklo_epi16, _mm_xor_si128, _mm256_add_epi16, _mm256_and_si256, _mm256_castsi256_si128,
+    _mm256_cmpgt_epi8, _mm256_cmpgt_epi16, _mm256_hadd_epi16, _mm256_loadu_si256,
+    _mm256_maddubs_epi16, _mm256_packs_epi16, _mm256_packus_epi16, _mm256_permute4x64_epi64,
+    _mm256_set1_epi8, _mm256_set1_epi16, _mm256_setr_epi8, _mm256_setzero_si256,
+    _mm256_storeu_si256, _mm256_xor_si256,
 };
 
 pub(super) fn packed_luma_row(
@@ -196,10 +200,18 @@ pub(super) fn threshold_packed_luma_row(
             true
         }
         PackedChannels::Rgba => {
+            if is_x86_feature_detected!("avx2") {
+                unsafe { threshold_packed_luma_row_bpp4_avx2::<0, 1, 2>(level, width, src, dst) };
+                return true;
+            }
             unsafe { threshold_packed_luma_row_bpp4_ssse3::<0, 1, 2>(level, width, src, dst) };
             true
         }
         PackedChannels::Bgra => {
+            if is_x86_feature_detected!("avx2") {
+                unsafe { threshold_packed_luma_row_bpp4_avx2::<2, 1, 0>(level, width, src, dst) };
+                return true;
+            }
             unsafe { threshold_packed_luma_row_bpp4_ssse3::<2, 1, 0>(level, width, src, dst) };
             true
         }
@@ -2574,6 +2586,77 @@ unsafe fn threshold_packed_luma_row_bpp4_ssse3<const R: i8, const G: i8, const B
     }
 }
 
+#[target_feature(enable = "avx2")]
+unsafe fn threshold_packed_luma_row_bpp4_avx2<const R: i8, const G: i8, const B: i8>(
+    level: u8,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) {
+    let len = width.min(dst.len()).min(src.len() / 4);
+    let simd_len = len & !7;
+    let threshold = threshold_sum_ge_vector256(level);
+    let sign = _mm256_set1_epi16(i16::MIN);
+    let mut x = 0usize;
+    while x < simd_len {
+        let base = x * 4;
+        let pixels = unsafe { _mm256_loadu_si256(src.as_ptr().add(base) as *const __m256i) };
+        let sums = luma_sum_8_packed4_u16::<R, G, B>(pixels);
+        let mask = _mm256_cmpgt_epi16(_mm256_xor_si256(sums, sign), threshold);
+        let packed = _mm256_packs_epi16(mask, _mm256_setzero_si256());
+        let packed = _mm256_permute4x64_epi64::<0xd8>(packed);
+        unsafe {
+            _mm_storel_epi64(
+                dst.as_mut_ptr().add(x) as *mut __m128i,
+                _mm256_castsi256_si128(packed),
+            )
+        };
+        x += 8;
+    }
+    while x < len {
+        let base = x * 4;
+        let sum = 77u16 * u16::from(src[base + R as usize])
+            + 150u16 * u16::from(src[base + G as usize])
+            + 29u16 * u16::from(src[base + B as usize]);
+        dst[x] = 0u8.wrapping_sub((sum >= (u16::from(level) << 8)) as u8);
+        x += 1;
+    }
+}
+
+#[target_feature(enable = "avx2")]
+#[inline]
+fn luma_sum_8_packed4_u16<const R: i8, const G: i8, const B: i8>(pixels: __m256i) -> __m256i {
+    let (weights0, weights1) = if R == 0 && G == 1 && B == 2 {
+        (
+            _mm256_setr_epi8(
+                38, 75, 14, 0, 38, 75, 14, 0, 38, 75, 14, 0, 38, 75, 14, 0, 38, 75, 14, 0, 38, 75,
+                14, 0, 38, 75, 14, 0, 38, 75, 14, 0,
+            ),
+            _mm256_setr_epi8(
+                39, 75, 15, 0, 39, 75, 15, 0, 39, 75, 15, 0, 39, 75, 15, 0, 39, 75, 15, 0, 39, 75,
+                15, 0, 39, 75, 15, 0, 39, 75, 15, 0,
+            ),
+        )
+    } else {
+        (
+            _mm256_setr_epi8(
+                14, 75, 38, 0, 14, 75, 38, 0, 14, 75, 38, 0, 14, 75, 38, 0, 14, 75, 38, 0, 14, 75,
+                38, 0, 14, 75, 38, 0, 14, 75, 38, 0,
+            ),
+            _mm256_setr_epi8(
+                15, 75, 39, 0, 15, 75, 39, 0, 15, 75, 39, 0, 15, 75, 39, 0, 15, 75, 39, 0, 15, 75,
+                39, 0, 15, 75, 39, 0, 15, 75, 39, 0,
+            ),
+        )
+    };
+    let partial = _mm256_add_epi16(
+        _mm256_maddubs_epi16(pixels, weights0),
+        _mm256_maddubs_epi16(pixels, weights1),
+    );
+    let sums = _mm256_hadd_epi16(partial, _mm256_setzero_si256());
+    _mm256_permute4x64_epi64::<0xd8>(sums)
+}
+
 #[target_feature(enable = "ssse3")]
 #[inline]
 fn luma_sum_4_packed4_u16<const R: i8, const G: i8, const B: i8>(pixels: __m128i) -> __m128i {
@@ -2601,6 +2684,14 @@ fn threshold_sum_ge_vector(level: u8) -> __m128i {
     let sign = _mm_set1_epi16(i16::MIN);
     let cutoff = (u16::from(level) << 8).wrapping_sub(1);
     _mm_xor_si128(_mm_set1_epi16(cutoff as i16), sign)
+}
+
+#[target_feature(enable = "avx2")]
+#[inline]
+fn threshold_sum_ge_vector256(level: u8) -> __m256i {
+    let sign = _mm256_set1_epi16(i16::MIN);
+    let cutoff = (u16::from(level) << 8).wrapping_sub(1);
+    _mm256_xor_si256(_mm256_set1_epi16(cutoff as i16), sign)
 }
 
 #[target_feature(enable = "ssse3")]
