@@ -539,7 +539,27 @@ pub(crate) fn adaptive_mean_radius3_threshold_luma_row_u16(
         };
         let half_count = count / 2;
         let interior_end = width - RADIUS;
-        for x in RADIUS..interior_end {
+        #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+        let mut x = if src_stride == 1 && vertical_count == 7 && offset == 5 {
+            super::x86::adaptive_mean_radius3_offset5_threshold_row_u16(
+                src_data,
+                column_sums,
+                dst_data,
+                width,
+            )
+        } else {
+            RADIUS
+        };
+        #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+        let mut x = RADIUS;
+        if x > RADIUS && x < interior_end {
+            window_sum = column_sums[x - RADIUS..=x + RADIUS]
+                .iter()
+                .copied()
+                .map(u32::from)
+                .sum::<u32>();
+        }
+        while x < interior_end {
             dst_data[x] = rounded_mean_threshold_value_with_table(
                 src_data[x * src_stride],
                 window_sum,
@@ -551,6 +571,7 @@ pub(crate) fn adaptive_mean_radius3_threshold_luma_row_u16(
                     .saturating_sub(u32::from(column_sums[x - RADIUS]))
                     .saturating_add(u32::from(column_sums[x + RADIUS + 1]));
             }
+            x += 1;
         }
     }
     let right_start = if width > RADIUS * 2 {

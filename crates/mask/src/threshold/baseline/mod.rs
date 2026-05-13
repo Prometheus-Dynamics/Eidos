@@ -12,4 +12,6 @@ pub(crate) use hysteresis::*;
 mod utils;
 pub(crate) use utils::*;
 mod global_levels;
+#[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+mod x86;
 pub(crate) use global_levels::*;
