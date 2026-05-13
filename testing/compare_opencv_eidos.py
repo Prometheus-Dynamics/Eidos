@@ -38,6 +38,31 @@ def markdown_rows(path: Path) -> list[list[str]]:
     return rows
 
 
+def markdown_tables(path: Path) -> list[tuple[list[str], list[list[str]]]]:
+    tables: list[tuple[list[str], list[list[str]]]] = []
+    header: list[str] | None = None
+    rows: list[list[str]] = []
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        if not line.startswith("|"):
+            if header is not None:
+                tables.append((header, rows))
+                header = None
+                rows = []
+            continue
+        cells = [cell.strip() for cell in line.strip("|").split("|")]
+        if line.startswith("| ---"):
+            continue
+        if header is None:
+            header = cells
+            rows = []
+        else:
+            rows.append(cells)
+    if header is not None:
+        tables.append((header, rows))
+    return tables
+
+
 def load_opencv(path: Path) -> dict[tuple[str, str, str], dict[str, float]]:
     results: dict[tuple[str, str, str], dict[str, float]] = {}
     for cells in markdown_rows(path):
@@ -56,23 +81,35 @@ def load_eidos(metrics_dirs: list[Path]) -> list[dict[str, str]]:
             if path.name in {"index.md", "coverage.md"}:
                 continue
             crate_name = path.stem
-            for cells in markdown_rows(path):
-                if len(cells) < 21:
+            for header, rows in markdown_tables(path):
+                by_name = {name: index for index, name in enumerate(header)}
+                required = [
+                    "Fixture",
+                    "Operation",
+                    "Method",
+                    "Input",
+                    "Output",
+                    "Declared Path",
+                    "Time/iter",
+                    "Scratch",
+                ]
+                if any(name not in by_name for name in required):
                     continue
-                reports.append(
-                    {
-                        "crate": crate_name,
-                        "fixture": cells[0],
-                        "operation": cells[1],
-                        "method": cells[2],
-                        "input": cells[3],
-                        "output": cells[4],
-                        "path": cells[5],
-                        "time": cells[9],
-                        "scratch": cells[13],
-                        "source": str(metrics_dir),
-                    }
-                )
+                for cells in rows:
+                    reports.append(
+                        {
+                            "crate": crate_name,
+                            "fixture": cells[by_name["Fixture"]],
+                            "operation": cells[by_name["Operation"]],
+                            "method": cells[by_name["Method"]],
+                            "input": cells[by_name["Input"]],
+                            "output": cells[by_name["Output"]],
+                            "path": cells[by_name["Declared Path"]],
+                            "time": cells[by_name["Time/iter"]],
+                            "scratch": cells[by_name["Scratch"]],
+                            "source": str(metrics_dir),
+                        }
+                    )
     return reports
 
 
