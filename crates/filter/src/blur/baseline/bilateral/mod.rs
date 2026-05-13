@@ -251,9 +251,27 @@ pub(crate) fn bilateral_rows_3x3_clamp_cached_luma(
             let center_weight = fixed_weights[256];
             dst_data[0] =
                 bilateral_3x3_fixed_disc_clamp_edge(a, b, c, 0, width, side_weights, center_weight);
-            for x in 1..width.saturating_sub(1) {
-                dst_data[x] =
-                    ScalarBilateral3x3::disc_interior(a, b, c, x, side_weights, center_weight);
+            if let Some(side_weighted_samples) = common_bilateral_disc_weighted_sample_table(config)
+            {
+                let tables = crate::blur::bilateral_backend::BilateralWeightedSampleTables {
+                    side_weights,
+                    side_weighted_samples,
+                };
+                for x in 1..width.saturating_sub(1) {
+                    dst_data[x] = ScalarBilateral3x3::disc_interior_with_tables(
+                        a,
+                        b,
+                        c,
+                        x,
+                        tables,
+                        center_weight,
+                    );
+                }
+            } else {
+                for x in 1..width.saturating_sub(1) {
+                    dst_data[x] =
+                        ScalarBilateral3x3::disc_interior(a, b, c, x, side_weights, center_weight);
+                }
             }
             if width > 1 {
                 let x = width - 1;
@@ -384,6 +402,34 @@ pub(crate) fn prepare_bilateral_disc_fixed_weights(
         fixed_weights[dr] = (weight * WEIGHT_SCALE).round().max(1.0) as u32;
     }
     fixed_weights[256] = WEIGHT_SCALE as u32;
+}
+
+pub(crate) fn common_bilateral_disc_weighted_sample_table(
+    config: BilateralConfig,
+) -> Option<&'static [u32]> {
+    use std::sync::OnceLock;
+    if config.radius != 1
+        || config.spatial_support != BilateralSpatialSupport::Disc
+        || config.spatial_sigma.to_bits() != 1.5f32.to_bits()
+        || config.range_sigma.to_bits() != 16.0f32.to_bits()
+    {
+        return None;
+    }
+    static TABLE: OnceLock<Box<[u32; 256 * 256]>> = OnceLock::new();
+    let table = TABLE.get_or_init(|| {
+        let mut weights = Vec::new();
+        prepare_bilateral_disc_fixed_weights(config, &mut weights);
+        let side_weights = &weights[0..256];
+        let mut table = Box::new([0u32; 256 * 256]);
+        for center in 0..256usize {
+            for sample in 0..256usize {
+                let diff = sample.abs_diff(center);
+                table[(center << 8) | sample] = sample as u32 * side_weights[diff];
+            }
+        }
+        table
+    });
+    Some(&table[..])
 }
 
 pub(crate) fn prepare_bilateral_fixed_weights(
