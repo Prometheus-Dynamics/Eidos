@@ -830,8 +830,10 @@ pub(crate) fn fill_packed_luma_row(
     out: &mut [u8],
 ) {
     match (bpp, offsets) {
-        (3, (2, 1, 0)) => fill_packed_luma_row_offsets::<3, 2, 1, 0>(data, width, out),
-        (4, (2, 1, 0)) => fill_packed_luma_row_offsets::<4, 2, 1, 0>(data, width, out),
+        (3, (0, 1, 2)) => eidos_frame::packed_luma_row(PackedChannels::Rgb, width, data, out),
+        (3, (2, 1, 0)) => eidos_frame::packed_luma_row(PackedChannels::Bgr, width, data, out),
+        (4, (0, 1, 2)) => eidos_frame::packed_luma_row(PackedChannels::Rgba, width, data, out),
+        (4, (2, 1, 0)) => eidos_frame::packed_luma_row(PackedChannels::Bgra, width, data, out),
         _ => {
             for (dst, pixel) in out.iter_mut().zip(data.chunks_exact(bpp)).take(width) {
                 *dst = packed_luma_fast(pixel, offsets);
@@ -847,37 +849,7 @@ pub(crate) fn fill_packed_luma_row_for_channels(
     channels: PackedChannels,
     out: &mut [u8],
 ) {
-    match channels {
-        PackedChannels::Rgb => {
-            for (dst, pixel) in out.iter_mut().zip(data.chunks_exact(3)).take(width) {
-                *dst = packed_luma_rgb(pixel[0], pixel[1], pixel[2]);
-            }
-        }
-        PackedChannels::Bgr => fill_packed_luma_row_offsets::<3, 2, 1, 0>(data, width, out),
-        PackedChannels::Rgba => {
-            for (dst, pixel) in out.iter_mut().zip(data.chunks_exact(4)).take(width) {
-                *dst = packed_luma_rgb(pixel[0], pixel[1], pixel[2]);
-            }
-        }
-        PackedChannels::Bgra => fill_packed_luma_row_offsets::<4, 2, 1, 0>(data, width, out),
-    }
-}
-
-#[inline]
-pub(crate) fn fill_packed_luma_row_offsets<
-    const BPP: usize,
-    const R: usize,
-    const G: usize,
-    const B: usize,
->(
-    data: &[u8],
-    width: usize,
-    out: &mut [u8],
-) {
-    for x in 0..width {
-        let start = x * BPP;
-        out[x] = packed_luma_rgb(data[start + R], data[start + G], data[start + B]);
-    }
+    eidos_frame::packed_luma_row(channels, width, data, out);
 }
 
 #[inline]
