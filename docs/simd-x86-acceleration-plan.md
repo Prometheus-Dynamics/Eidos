@@ -127,7 +127,7 @@ Scope: add real `simd`/`x86` acceleration crate by crate. Do not add NEON in thi
 | --- | --- | --- |
 | [x] | Do not SIMD Suzuki-Abe border following initially. | Suzuki-Abe border following remains scalar; x86 contour work is limited to shared mask scan helpers. |
 | [x] | Add x86 mask scan helpers for first foreground and row occupancy. | Shared frame scan helpers now feed Suzuki-Abe foreground bounds and row empty/full checks. 1080p contour scan pass improved camera-frame Suzuki-Abe rows from ~126-182 us scalar to ~69-70 us x86; gradient/external rows improved, CCOMP random rows remain mixed because border following dominates. Clear/copy spans remain future draw/mask work. |
-| [ ] | Add x86 draw-contour span/overlay helpers through `eidos-draw`, not contour algorithm duplication. | Contour draw output. |
+| [x] | Add x86 draw-contour span/overlay helpers through `eidos-draw`, not contour algorithm duplication. | Horizontal contour/polyline segments now rasterize as clipped spans, so replace-mode packed4 rows reuse the shared x86 fill backend. |
 | [x] | Keep hierarchy and border-number logic scalar and parity-tested against OpenCV-style expectations. | Hierarchy and border-number state remain in the scalar Suzuki-Abe implementation; x86 scan helpers do not alter contour topology. |
 
 ## `eidos-sampling`

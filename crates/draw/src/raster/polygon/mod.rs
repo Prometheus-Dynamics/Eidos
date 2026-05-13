@@ -138,6 +138,10 @@ pub(crate) fn draw_line(
     color: Rgba8,
     config: DrawConfig,
 ) -> EidosResult<()> {
+    if start.y == end.y {
+        return draw_horizontal_line_span(rows, channels, width, height, start, end, color, config);
+    }
+
     let mut x0 = start.x;
     let mut y0 = start.y;
     let x1 = end.x;
@@ -172,6 +176,57 @@ pub(crate) fn draw_line(
         }
     }
     Ok(())
+}
+
+fn draw_horizontal_line_span(
+    rows: &mut eidos_core::VisibleRowsMut<'_>,
+    channels: PackedChannels,
+    width: i32,
+    height: i32,
+    start: PointI,
+    end: PointI,
+    color: Rgba8,
+    config: DrawConfig,
+) -> EidosResult<()> {
+    if start.y < 0 || start.y >= height || width <= 0 {
+        return Ok(());
+    }
+    let left = start.x.min(end.x).max(0);
+    let right = start.x.max(end.x).min(width.saturating_sub(1));
+    if left > right {
+        return Ok(());
+    }
+    let start_x = left as usize;
+    let span_width = right.saturating_sub(left).saturating_add(1) as usize;
+    let bpp = channels.bytes_per_pixel();
+    let end_byte = start_x
+        .checked_add(span_width)
+        .and_then(|x| x.checked_mul(bpp))
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "horizontal line span byte offset overflowed",
+        })?;
+    let row_index = start.y as usize;
+    let mut result = Ok(());
+    rows.for_each_row_mut(|y, mut row| {
+        if y != row_index || result.is_err() {
+            return;
+        }
+        if row.data().len() < end_byte {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "horizontal line span is outside row data",
+            });
+            return;
+        }
+        write_pixel_span(
+            row.data(),
+            channels,
+            start_x,
+            span_width,
+            color,
+            config.blend,
+        );
+    });
+    result
 }
 
 pub(crate) fn draw_point(

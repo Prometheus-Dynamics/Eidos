@@ -402,7 +402,7 @@ pub(crate) fn backend_label(report: &SupportBenchmarkReport) -> &'static str {
             "contour",
             "suzuki_abe_external_border_following" | "suzuki_abe_ccomp_border_following",
         ) => detected_x86_scan_backend(),
-        ("draw", "draw_primitives") if is_four_channel_packed(input) => {
+        ("draw", "draw_primitives" | "draw_contours") if is_four_channel_packed(input) => {
             detected_x86_backend(X86Backend::Sse2)
         }
         ("draw", "overlay_mask") if is_four_channel_packed(input) => {

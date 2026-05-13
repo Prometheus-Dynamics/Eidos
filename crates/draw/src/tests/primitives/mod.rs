@@ -326,6 +326,40 @@ fn draws_open_polyline_segments_without_closing() {
 }
 
 #[test]
+fn draws_clipped_horizontal_line_as_span() {
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 5,
+        height: 2,
+    })
+    .format(FixtureFormat::Rgba)
+    .stride_padding(2)
+    .build()
+    .expect("frame");
+
+    PrimitiveDrawer::new(DrawConfig::default())
+        .apply(DrawArgs {
+            frame: &mut frame,
+            primitives: &[DrawPrimitive::Line {
+                start: PointI { x: 6, y: 1 },
+                end: PointI { x: -2, y: 1 },
+                color: Rgba8 {
+                    r: 1,
+                    g: 2,
+                    b: 3,
+                    a: 4,
+                },
+            }],
+        })
+        .expect("draw");
+
+    let plane = frame.planes().pop().expect("plane");
+    assert_eq!(&plane.data()[0..20], &[0; 20]);
+    assert_eq!(&plane.data()[20..22], &[0xA5, 0xA5]);
+    assert_eq!(&plane.data()[22..42], &[1, 2, 3, 4].repeat(5));
+    assert_eq!(&plane.data()[42..44], &[0xA5, 0xA5]);
+}
+
+#[test]
 fn closed_polyline_draws_final_segment() {
     let mut frame = FrameFixture::new(FixtureSize {
         width: 3,
