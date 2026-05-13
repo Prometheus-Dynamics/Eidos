@@ -13,11 +13,11 @@ use std::arch::x86::{
     _mm_andnot_si128, _mm_cmpeq_epi8, _mm_cmpgt_epi8, _mm_cmpgt_epi16, _mm_cvtepu8_epi32,
     _mm_cvtsi32_si128, _mm_cvtsi128_si32, _mm_loadl_epi64, _mm_loadu_si128, _mm_maddubs_epi16,
     _mm_max_epu8, _mm_min_epu8, _mm_movemask_epi8, _mm_mulhi_epu16, _mm_mullo_epi16,
-    _mm_mullo_epi32, _mm_or_si128, _mm_packs_epi32, _mm_packus_epi16, _mm_sad_epu8, _mm_set1_epi8,
-    _mm_set1_epi16, _mm_set1_epi32, _mm_setr_epi8, _mm_setzero_si128, _mm_shuffle_epi8,
-    _mm_slli_epi32, _mm_slli_si128, _mm_srai_epi32, _mm_srli_epi16, _mm_srli_si128,
-    _mm_storeu_si128, _mm_sub_epi16, _mm_sub_epi32, _mm_subs_epu8, _mm_unpackhi_epi8,
-    _mm_unpackhi_epi16, _mm_unpacklo_epi8, _mm_unpacklo_epi16, _mm_xor_si128,
+    _mm_mullo_epi32, _mm_or_si128, _mm_packs_epi16, _mm_packs_epi32, _mm_packus_epi16,
+    _mm_sad_epu8, _mm_set1_epi8, _mm_set1_epi16, _mm_set1_epi32, _mm_setr_epi8, _mm_setzero_si128,
+    _mm_shuffle_epi8, _mm_slli_epi32, _mm_slli_si128, _mm_srai_epi32, _mm_srli_epi16,
+    _mm_srli_si128, _mm_storeu_si128, _mm_sub_epi16, _mm_sub_epi32, _mm_subs_epu8,
+    _mm_unpackhi_epi8, _mm_unpackhi_epi16, _mm_unpacklo_epi8, _mm_unpacklo_epi16, _mm_xor_si128,
 };
 #[cfg(target_arch = "x86_64")]
 use std::arch::x86_64::{
@@ -25,11 +25,11 @@ use std::arch::x86_64::{
     _mm_andnot_si128, _mm_cmpeq_epi8, _mm_cmpgt_epi8, _mm_cmpgt_epi16, _mm_cvtepu8_epi32,
     _mm_cvtsi32_si128, _mm_cvtsi128_si32, _mm_loadl_epi64, _mm_loadu_si128, _mm_maddubs_epi16,
     _mm_max_epu8, _mm_min_epu8, _mm_movemask_epi8, _mm_mulhi_epu16, _mm_mullo_epi16,
-    _mm_mullo_epi32, _mm_or_si128, _mm_packs_epi32, _mm_packus_epi16, _mm_sad_epu8, _mm_set1_epi8,
-    _mm_set1_epi16, _mm_set1_epi32, _mm_setr_epi8, _mm_setzero_si128, _mm_shuffle_epi8,
-    _mm_slli_epi32, _mm_slli_si128, _mm_srai_epi32, _mm_srli_epi16, _mm_srli_si128,
-    _mm_storeu_si128, _mm_sub_epi16, _mm_sub_epi32, _mm_subs_epu8, _mm_unpackhi_epi8,
-    _mm_unpackhi_epi16, _mm_unpacklo_epi8, _mm_unpacklo_epi16, _mm_xor_si128,
+    _mm_mullo_epi32, _mm_or_si128, _mm_packs_epi16, _mm_packs_epi32, _mm_packus_epi16,
+    _mm_sad_epu8, _mm_set1_epi8, _mm_set1_epi16, _mm_set1_epi32, _mm_setr_epi8, _mm_setzero_si128,
+    _mm_shuffle_epi8, _mm_slli_epi32, _mm_slli_si128, _mm_srai_epi32, _mm_srli_epi16,
+    _mm_srli_si128, _mm_storeu_si128, _mm_sub_epi16, _mm_sub_epi32, _mm_subs_epu8,
+    _mm_unpackhi_epi8, _mm_unpackhi_epi16, _mm_unpacklo_epi8, _mm_unpacklo_epi16, _mm_xor_si128,
 };
 
 pub(super) fn packed_luma_row(
@@ -2376,8 +2376,8 @@ unsafe fn threshold_packed_luma_row_bpp3_ssse3<const R: i8, const G: i8, const B
 ) {
     let len = width.min(dst.len()).min(src.len() / 3);
     let simd_len = len & !15;
-    let threshold = threshold_ge_vector(level);
-    let sign = _mm_set1_epi8(i8::MIN);
+    let threshold = threshold_sum_ge_vector(level);
+    let sign = _mm_set1_epi16(i16::MIN);
     let mut x = 0usize;
     while x < simd_len {
         let base = x * 3;
@@ -2387,11 +2387,13 @@ unsafe fn threshold_packed_luma_row_bpp3_ssse3<const R: i8, const G: i8, const B
         let r = gather_bpp3_channel::<R>(a, b, c);
         let g = gather_bpp3_channel::<G>(a, b, c);
         let b = gather_bpp3_channel::<B>(a, b, c);
-        let y = _mm_xor_si128(luma_16_u8(r, g, b), sign);
+        let (lo, hi) = luma_sum_16_u16(r, g, b);
+        let lo = _mm_cmpgt_epi16(_mm_xor_si128(lo, sign), threshold);
+        let hi = _mm_cmpgt_epi16(_mm_xor_si128(hi, sign), threshold);
         unsafe {
             _mm_storeu_si128(
                 dst.as_mut_ptr().add(x) as *mut __m128i,
-                _mm_cmpgt_epi8(y, threshold),
+                _mm_packs_epi16(lo, hi),
             )
         };
         x += 16;
@@ -2448,8 +2450,8 @@ unsafe fn threshold_packed_luma_row_bpp4_ssse3<const R: i8, const G: i8, const B
 ) {
     let len = width.min(dst.len()).min(src.len() / 4);
     let simd_len = len & !15;
-    let threshold = threshold_ge_vector(level);
-    let sign = _mm_set1_epi8(i8::MIN);
+    let threshold = threshold_sum_ge_vector(level);
+    let sign = _mm_set1_epi16(i16::MIN);
     let mut x = 0usize;
     while x < simd_len {
         let base = x * 4;
@@ -2460,11 +2462,13 @@ unsafe fn threshold_packed_luma_row_bpp4_ssse3<const R: i8, const G: i8, const B
         let r = gather_bpp4_channel::<R>(a, b, c, d);
         let g = gather_bpp4_channel::<G>(a, b, c, d);
         let b = gather_bpp4_channel::<B>(a, b, c, d);
-        let y = _mm_xor_si128(luma_16_u8(r, g, b), sign);
+        let (lo, hi) = luma_sum_16_u16(r, g, b);
+        let lo = _mm_cmpgt_epi16(_mm_xor_si128(lo, sign), threshold);
+        let hi = _mm_cmpgt_epi16(_mm_xor_si128(hi, sign), threshold);
         unsafe {
             _mm_storeu_si128(
                 dst.as_mut_ptr().add(x) as *mut __m128i,
-                _mm_cmpgt_epi8(y, threshold),
+                _mm_packs_epi16(lo, hi),
             )
         };
         x += 16;
@@ -2481,9 +2485,10 @@ unsafe fn threshold_packed_luma_row_bpp4_ssse3<const R: i8, const G: i8, const B
 
 #[target_feature(enable = "ssse3")]
 #[inline]
-fn threshold_ge_vector(level: u8) -> __m128i {
-    let sign = _mm_set1_epi8(i8::MIN);
-    _mm_xor_si128(_mm_set1_epi8(level.wrapping_sub(1) as i8), sign)
+fn threshold_sum_ge_vector(level: u8) -> __m128i {
+    let sign = _mm_set1_epi16(i16::MIN);
+    let cutoff = (u16::from(level) << 8).wrapping_sub(1);
+    _mm_xor_si128(_mm_set1_epi16(cutoff as i16), sign)
 }
 
 #[target_feature(enable = "ssse3")]
@@ -2589,7 +2594,7 @@ fn gather_bpp3_channel_masks<const SHIFT_B: i32, const SHIFT_C: i32>(
 }
 
 #[target_feature(enable = "ssse3")]
-fn luma_16_u8(r: __m128i, g: __m128i, b: __m128i) -> __m128i {
+fn luma_sum_16_u16(r: __m128i, g: __m128i, b: __m128i) -> (__m128i, __m128i) {
     let zero = _mm_setzero_si128();
     let wr = _mm_set1_epi16(77);
     let wg = _mm_set1_epi16(150);
@@ -2602,13 +2607,21 @@ fn luma_16_u8(r: __m128i, g: __m128i, b: __m128i) -> __m128i {
     let b_lo = _mm_unpacklo_epi8(b, zero);
     let b_hi = _mm_unpackhi_epi8(b, zero);
 
-    let lo = _mm_srli_epi16::<8>(_mm_add_epi16(
+    let lo = _mm_add_epi16(
         _mm_add_epi16(_mm_mullo_epi16(r_lo, wr), _mm_mullo_epi16(g_lo, wg)),
         _mm_mullo_epi16(b_lo, wb),
-    ));
-    let hi = _mm_srli_epi16::<8>(_mm_add_epi16(
+    );
+    let hi = _mm_add_epi16(
         _mm_add_epi16(_mm_mullo_epi16(r_hi, wr), _mm_mullo_epi16(g_hi, wg)),
         _mm_mullo_epi16(b_hi, wb),
-    ));
+    );
+    (lo, hi)
+}
+
+#[target_feature(enable = "ssse3")]
+fn luma_16_u8(r: __m128i, g: __m128i, b: __m128i) -> __m128i {
+    let (lo, hi) = luma_sum_16_u16(r, g, b);
+    let lo = _mm_srli_epi16::<8>(lo);
+    let hi = _mm_srli_epi16::<8>(hi);
     _mm_packus_epi16(lo, hi)
 }
