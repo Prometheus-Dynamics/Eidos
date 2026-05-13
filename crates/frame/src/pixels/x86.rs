@@ -9,7 +9,7 @@ use eidos_core::Rgba8;
 
 #[cfg(target_arch = "x86")]
 use std::arch::x86::{
-    __m128i, _mm_add_epi16, _mm_add_epi32, _mm_add_epi64, _mm_adds_epu8, _mm_and_si128,
+    __m128i, __m256i, _mm_add_epi16, _mm_add_epi32, _mm_add_epi64, _mm_adds_epu8, _mm_and_si128,
     _mm_andnot_si128, _mm_cmpeq_epi8, _mm_cmpgt_epi8, _mm_cmpgt_epi16, _mm_cvtepu8_epi32,
     _mm_cvtsi32_si128, _mm_cvtsi128_si32, _mm_loadl_epi64, _mm_loadu_si128, _mm_maddubs_epi16,
     _mm_max_epu8, _mm_min_epu8, _mm_movemask_epi8, _mm_mulhi_epu16, _mm_mullo_epi16,
@@ -18,10 +18,11 @@ use std::arch::x86::{
     _mm_shuffle_epi8, _mm_slli_epi32, _mm_slli_si128, _mm_srai_epi32, _mm_srli_epi16,
     _mm_srli_si128, _mm_storeu_si128, _mm_sub_epi16, _mm_sub_epi32, _mm_subs_epu8,
     _mm_unpackhi_epi8, _mm_unpackhi_epi16, _mm_unpacklo_epi8, _mm_unpacklo_epi16, _mm_xor_si128,
+    _mm256_cmpgt_epi8, _mm256_loadu_si256, _mm256_set1_epi8, _mm256_storeu_si256, _mm256_xor_si256,
 };
 #[cfg(target_arch = "x86_64")]
 use std::arch::x86_64::{
-    __m128i, _mm_add_epi16, _mm_add_epi32, _mm_add_epi64, _mm_adds_epu8, _mm_and_si128,
+    __m128i, __m256i, _mm_add_epi16, _mm_add_epi32, _mm_add_epi64, _mm_adds_epu8, _mm_and_si128,
     _mm_andnot_si128, _mm_cmpeq_epi8, _mm_cmpgt_epi8, _mm_cmpgt_epi16, _mm_cvtepu8_epi32,
     _mm_cvtsi32_si128, _mm_cvtsi128_si32, _mm_loadl_epi64, _mm_loadu_si128, _mm_maddubs_epi16,
     _mm_max_epu8, _mm_min_epu8, _mm_movemask_epi8, _mm_mulhi_epu16, _mm_mullo_epi16,
@@ -30,6 +31,7 @@ use std::arch::x86_64::{
     _mm_shuffle_epi8, _mm_slli_epi32, _mm_slli_si128, _mm_srai_epi32, _mm_srli_epi16,
     _mm_srli_si128, _mm_storeu_si128, _mm_sub_epi16, _mm_sub_epi32, _mm_subs_epu8,
     _mm_unpackhi_epi8, _mm_unpackhi_epi16, _mm_unpacklo_epi8, _mm_unpacklo_epi16, _mm_xor_si128,
+    _mm256_cmpgt_epi8, _mm256_loadu_si256, _mm256_set1_epi8, _mm256_storeu_si256, _mm256_xor_si256,
 };
 
 pub(super) fn packed_luma_row(
@@ -203,6 +205,10 @@ pub(super) fn threshold_packed_luma_row(
 pub(super) fn threshold_luma_native_row(level: u8, src: &[u8], dst: &mut [u8]) -> bool {
     if !has_sse2() {
         return false;
+    }
+    if is_x86_feature_detected!("avx2") {
+        unsafe { threshold_luma_native_row_avx2(level, src, dst) };
+        return true;
     }
     unsafe { threshold_luma_native_row_sse2(level, src, dst) };
     true
@@ -1705,6 +1711,27 @@ unsafe fn threshold_luma_native_row_sse2(level: u8, src: &[u8], dst: &mut [u8]) 
         let mask = _mm_cmpgt_epi8(value, threshold);
         unsafe { _mm_storeu_si128(dst.as_mut_ptr().add(x) as *mut __m128i, mask) };
         x += 16;
+    }
+    while x < len {
+        dst[x] = 0u8.wrapping_sub((src[x] >= level) as u8);
+        x += 1;
+    }
+}
+
+#[target_feature(enable = "avx2")]
+unsafe fn threshold_luma_native_row_avx2(level: u8, src: &[u8], dst: &mut [u8]) {
+    let len = src.len().min(dst.len());
+    let simd_len = len & !31;
+    let sign = _mm256_set1_epi8(i8::MIN);
+    let threshold = _mm256_set1_epi8(level.wrapping_sub(1) as i8);
+    let threshold = _mm256_xor_si256(threshold, sign);
+    let mut x = 0usize;
+    while x < simd_len {
+        let value = unsafe { _mm256_loadu_si256(src.as_ptr().add(x) as *const __m256i) };
+        let value = _mm256_xor_si256(value, sign);
+        let mask = _mm256_cmpgt_epi8(value, threshold);
+        unsafe { _mm256_storeu_si256(dst.as_mut_ptr().add(x) as *mut __m256i, mask) };
+        x += 32;
     }
     while x < len {
         dst[x] = 0u8.wrapping_sub((src[x] >= level) as u8);
