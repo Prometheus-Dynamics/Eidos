@@ -1,4 +1,7 @@
 pub(crate) use super::*;
+
+#[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+mod x86;
 pub(crate) fn update_average_adapt_always_row(
     source_row: eidos_frame::LumaRow<'_>,
     model: &mut [f32],
@@ -72,11 +75,25 @@ pub(crate) fn update_variance_adapt_always_row(
     match source_row.kind() {
         LumaSourceKind::Native | LumaSourceKind::Nv12 => {
             let width = mean.len();
+            #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+            let start = x86::update_variance_adapt_always_native_row(
+                source_row.data(),
+                mean,
+                variance,
+                dst,
+                alpha,
+                variance_alpha,
+                absolute_threshold,
+                sigma_threshold,
+            );
+            #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+            let start = 0usize;
             for (((mean, variance), dst), &value) in mean
                 .iter_mut()
+                .skip(start)
                 .zip(variance.iter_mut())
                 .zip(dst.iter_mut())
-                .zip(source_row.data().iter().take(width))
+                .zip(source_row.data().iter().skip(start).take(width - start))
             {
                 update_variance_pixel(
                     f32::from(value),

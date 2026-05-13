@@ -382,6 +382,9 @@ pub(crate) fn backend_label(report: &SupportBenchmarkReport) -> &'static str {
         ("motion", "highlight_motion") if is_four_channel_packed(input) => {
             detected_x86_backend(X86Backend::Ssse3)
         }
+        ("motion", "running_variance_background") if is_luma_native(input) => {
+            detected_x86_backend(X86Backend::Sse2)
+        }
         ("filter", "blur_gaussian" | "unsharp_mask" | "high_boost_sharpen")
             if is_luma_native(input) =>
         {

@@ -1,0 +1,120 @@
+#![allow(unsafe_code)]
+
+#[cfg(target_arch = "x86")]
+use std::arch::x86::{
+    __m128, __m128i, _mm_add_ps, _mm_andnot_ps, _mm_cmpgt_ps, _mm_cvtepi32_ps, _mm_cvtsi32_si128,
+    _mm_loadu_ps, _mm_max_ps, _mm_movemask_ps, _mm_mul_ps, _mm_set1_epi32, _mm_set1_ps,
+    _mm_setzero_ps, _mm_sqrt_ps, _mm_storeu_ps, _mm_sub_ps, _mm_unpacklo_epi8, _mm_unpacklo_epi16,
+};
+#[cfg(target_arch = "x86_64")]
+use std::arch::x86_64::{
+    __m128, __m128i, _mm_add_ps, _mm_andnot_ps, _mm_cmpgt_ps, _mm_cvtepi32_ps, _mm_cvtsi32_si128,
+    _mm_loadu_ps, _mm_max_ps, _mm_movemask_ps, _mm_mul_ps, _mm_set1_epi32, _mm_set1_ps,
+    _mm_setzero_ps, _mm_sqrt_ps, _mm_storeu_ps, _mm_sub_ps, _mm_unpacklo_epi8, _mm_unpacklo_epi16,
+};
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn update_variance_adapt_always_native_row(
+    src: &[u8],
+    mean: &mut [f32],
+    variance: &mut [f32],
+    dst: &mut [u8],
+    alpha: f32,
+    variance_alpha: f32,
+    absolute_threshold: f32,
+    sigma_threshold: f32,
+) -> usize {
+    if !has_sse2() {
+        return 0;
+    }
+    unsafe {
+        update_variance_adapt_always_native_row_sse2(
+            src,
+            mean,
+            variance,
+            dst,
+            alpha,
+            variance_alpha,
+            absolute_threshold,
+            sigma_threshold,
+        )
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+#[target_feature(enable = "sse2")]
+unsafe fn update_variance_adapt_always_native_row_sse2(
+    src: &[u8],
+    mean: &mut [f32],
+    variance: &mut [f32],
+    dst: &mut [u8],
+    alpha: f32,
+    variance_alpha: f32,
+    absolute_threshold: f32,
+    sigma_threshold: f32,
+) -> usize {
+    let len = src.len().min(mean.len()).min(variance.len()).min(dst.len());
+    let simd_len = len & !3;
+    let alpha = _mm_set1_ps(alpha);
+    let variance_alpha = _mm_set1_ps(variance_alpha);
+    let absolute_threshold = _mm_set1_ps(absolute_threshold);
+    let sigma_threshold = _mm_set1_ps(sigma_threshold);
+    let sign = _mm_set1_ps(-0.0);
+    let zero = _mm_setzero_ps();
+    let mut x = 0usize;
+    while x < simd_len {
+        let current = unsafe { load_4_u8_as_ps(src.as_ptr().add(x)) };
+        let old_mean = unsafe { _mm_loadu_ps(mean.as_ptr().add(x)) };
+        let old_variance = unsafe { _mm_loadu_ps(variance.as_ptr().add(x)) };
+        let clamped_variance = _mm_max_ps(old_variance, zero);
+        let diff = _mm_sub_ps(current, old_mean);
+        let abs_diff = _mm_andnot_ps(sign, diff);
+        let sigma_gate = _mm_mul_ps(sigma_threshold, _mm_sqrt_ps(clamped_variance));
+        let gate = _mm_max_ps(absolute_threshold, sigma_gate);
+        let updated_mean = _mm_add_ps(old_mean, _mm_mul_ps(alpha, diff));
+        let updated_diff = _mm_sub_ps(current, updated_mean);
+        let variance_delta = _mm_sub_ps(_mm_mul_ps(updated_diff, updated_diff), old_variance);
+        let updated_variance = _mm_max_ps(
+            _mm_add_ps(old_variance, _mm_mul_ps(variance_alpha, variance_delta)),
+            zero,
+        );
+        unsafe { _mm_storeu_ps(mean.as_mut_ptr().add(x), updated_mean) };
+        unsafe { _mm_storeu_ps(variance.as_mut_ptr().add(x), updated_variance) };
+        unsafe { write_changed4(dst.as_mut_ptr().add(x), _mm_cmpgt_ps(abs_diff, gate)) };
+        x += 4;
+    }
+    x
+}
+
+#[inline(always)]
+fn has_sse2() -> bool {
+    #[cfg(target_arch = "x86")]
+    {
+        std::is_x86_feature_detected!("sse2")
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        true
+    }
+}
+
+#[target_feature(enable = "sse2")]
+unsafe fn load_4_u8_as_ps(src: *const u8) -> __m128 {
+    let packed = i32::from_le_bytes(unsafe { [*src, *src.add(1), *src.add(2), *src.add(3)] });
+    let bytes = _mm_cvtsi32_si128(packed);
+    let zero = _mm_set1_epi32(0);
+    let words: __m128i = _mm_unpacklo_epi8(bytes, zero);
+    let dwords = _mm_unpacklo_epi16(words, zero);
+    _mm_cvtepi32_ps(dwords)
+}
+
+#[target_feature(enable = "sse2")]
+unsafe fn write_changed4(dst: *mut u8, mask: __m128) {
+    let bits = _mm_movemask_ps(mask);
+    unsafe {
+        *dst = if bits & 0b0001 != 0 { 255 } else { 0 };
+        *dst.add(1) = if bits & 0b0010 != 0 { 255 } else { 0 };
+        *dst.add(2) = if bits & 0b0100 != 0 { 255 } else { 0 };
+        *dst.add(3) = if bits & 0b1000 != 0 { 255 } else { 0 };
+    }
+}
