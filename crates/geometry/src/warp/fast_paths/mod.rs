@@ -298,7 +298,6 @@ fn fill_linear_translation_luma_row_scalar(
     }
 }
 
-#[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
 fn half_pixel_interior_span(tx: f32, dst_width: usize, src_width: usize) -> Option<(usize, usize)> {
     if src_width < 2 || dst_width == 0 {
         return None;
@@ -309,7 +308,7 @@ fn half_pixel_interior_span(tx: f32, dst_width: usize, src_width: usize) -> Opti
     (end > start).then_some((start, end))
 }
 
-fn fill_linear_translation_packed_row(
+pub(crate) fn fill_linear_translation_packed_row(
     row0: &[u8],
     row1: &[u8],
     dst: &mut [u8],
@@ -318,6 +317,37 @@ fn fill_linear_translation_packed_row(
     tx: f32,
     wy: f32,
 ) {
+    if bpp == 3 && tx - tx.floor() == 0.5 && wy == 0.5 {
+        if let Some((start, end)) = half_pixel_interior_span(tx, dst.len() / bpp, src_width) {
+            let base_x = tx.floor() as i32;
+            fill_linear_translation_packed_row(
+                row0,
+                row1,
+                &mut dst[..start * bpp],
+                src_width,
+                bpp,
+                tx,
+                wy,
+            );
+            fill_linear_half_packed3_row_scalar(
+                row0,
+                row1,
+                &mut dst[start * bpp..end * bpp],
+                start,
+                base_x,
+            );
+            fill_linear_translation_packed_row(
+                row0,
+                row1,
+                &mut dst[end * bpp..],
+                src_width,
+                bpp,
+                tx + end as f32,
+                wy,
+            );
+            return;
+        }
+    }
     for dx in 0..(dst.len() / bpp) {
         let x = dx as f32 + tx;
         let x0f = x.floor();
@@ -338,6 +368,30 @@ fn fill_linear_translation_packed_row(
                 top.mul_add(1.0 - wy, bottom * wy).round().clamp(0.0, 255.0) as u8;
         }
     }
+}
+
+fn fill_linear_half_packed3_row_scalar(
+    row0: &[u8],
+    row1: &[u8],
+    dst: &mut [u8],
+    dst_start_x: usize,
+    base_x: i32,
+) -> usize {
+    let pixels = dst.len() / 3;
+    for x in 0..pixels {
+        let sx = (dst_start_x + x) as i32 + base_x;
+        debug_assert!(sx >= 0);
+        let src_start = sx as usize * 3;
+        let dst_start = x * 3;
+        for channel in 0..3 {
+            let sum = u16::from(row0[src_start + channel])
+                + u16::from(row0[src_start + 3 + channel])
+                + u16::from(row1[src_start + channel])
+                + u16::from(row1[src_start + 3 + channel]);
+            dst[dst_start + channel] = ((sum + 2) >> 2) as u8;
+        }
+    }
+    pixels
 }
 
 pub(crate) fn fill_linear_translation_packed4_row(

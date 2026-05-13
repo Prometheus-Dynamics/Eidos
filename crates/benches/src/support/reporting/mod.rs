@@ -426,10 +426,14 @@ pub(crate) fn backend_label(report: &SupportBenchmarkReport) -> &'static str {
         {
             detected_x86_backend(X86Backend::Sse2)
         }
+        ("geometry", "warp_affine_linear") if is_three_channel_packed(input) => {
+            "scalar-halfpixel-row"
+        }
         ("geometry", "warp_affine_linear") => "scalar-bilinear-translation-row",
         ("geometry", "remap_linear") if is_luma_native(input) || is_four_channel_packed(input) => {
             detected_x86_backend(X86Backend::Sse2)
         }
+        ("geometry", "remap_linear") if is_three_channel_packed(input) => "scalar-halfpixel-row",
         ("sampling", "sample_remap_linear") if is_luma_native(input) => {
             detected_x86_backend(X86Backend::Sse2)
         }
@@ -517,6 +521,13 @@ fn is_rgb_packed(fourcc: FourCc) -> bool {
 
 fn is_four_channel_packed(fourcc: FourCc) -> bool {
     matches!(fourcc, FourCc::RGBA | FourCc::BGRA)
+}
+
+fn is_three_channel_packed(fourcc: FourCc) -> bool {
+    matches!(
+        fourcc,
+        FourCc::RG24 | FourCc::RGB3 | FourCc::BGR3 | FourCc::BG24
+    )
 }
 
 pub(crate) fn time_label(ns: u128) -> String {
