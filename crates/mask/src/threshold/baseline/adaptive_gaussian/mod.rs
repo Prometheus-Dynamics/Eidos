@@ -6,7 +6,7 @@ pub(crate) fn adaptive_gaussian_threshold_rows(
     scratch: &mut Scratch,
     column_sums: &mut Vec<u64>,
     radius3_column_sums: &mut Vec<u16>,
-    radius3_packed_column_sums: &mut Vec<u32>,
+    radius3_packed_column_sums: &mut Vec<u16>,
     luma_row_ring: &mut Vec<u8>,
     luma_row_tags: &mut Vec<usize>,
 ) -> EidosResult<()> {
@@ -443,7 +443,7 @@ pub(crate) fn adaptive_gaussian_radius3_luma_ring_threshold_rows(
     config: AdaptiveThresholdConfig,
     src: eidos_frame::LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
-    column_sums: &mut Vec<u32>,
+    column_sums: &mut Vec<u16>,
     luma_row_ring: &mut Vec<u8>,
     luma_row_tags: &mut Vec<usize>,
 ) -> EidosResult<()> {
@@ -488,13 +488,13 @@ pub(crate) fn adaptive_gaussian_radius3_luma_ring_threshold_rows(
             let row5 = &luma_row_ring[slots[5] * width..(slots[5] + 1) * width];
             let row6 = &luma_row_ring[slots[6] * width..(slots[6] + 1) * width];
             for x in 0..width {
-                column_sums[x] = u32::from(row0[x]) * K0
+                column_sums[x] = (u32::from(row0[x]) * K0
                     + u32::from(row1[x]) * K1
                     + u32::from(row2[x]) * K2
                     + u32::from(row3[x]) * K3
                     + u32::from(row4[x]) * K2
                     + u32::from(row5[x]) * K1
-                    + u32::from(row6[x]) * K0;
+                    + u32::from(row6[x]) * K0) as u16;
             }
             FULL_WEIGHT
         } else {
@@ -515,7 +515,7 @@ pub(crate) fn adaptive_gaussian_radius3_luma_ring_threshold_rows(
                     };
                 let src_row = &luma_row_ring[row_slot * width..(row_slot + 1) * width];
                 for (sum, value) in column_sums.iter_mut().zip(src_row.iter().copied()) {
-                    *sum += u32::from(value) * weight;
+                    *sum += (u32::from(value) * weight) as u16;
                 }
             }
             weight_sum
@@ -533,7 +533,7 @@ pub(crate) fn adaptive_gaussian_radius3_luma_ring_threshold_rows(
         let left_end = width.min(3);
         for x in 0..left_end {
             let (window_sum, horizontal_weight) =
-                radius3_horizontal_edge_window_u32(column_sums, width, x);
+                radius3_horizontal_edge_window(column_sums, width, x);
             let count = (horizontal_weight * vertical_weight).max(1);
             dst_data[x] = radius3_threshold_value(src_row[x], window_sum, count, config.offset);
         }
@@ -547,7 +547,7 @@ pub(crate) fn adaptive_gaussian_radius3_luma_ring_threshold_rows(
                 (&row_upper_table, count / 2)
             };
             for x in 3..width - 3 {
-                let window_sum = radius3_horizontal_full_window_u32(column_sums, x);
+                let window_sum = radius3_horizontal_full_window(column_sums, x);
                 dst_data[x] = rounded_mean_threshold_value_with_table(
                     src_row[x],
                     window_sum,
@@ -559,7 +559,7 @@ pub(crate) fn adaptive_gaussian_radius3_luma_ring_threshold_rows(
         let right_start = if width > 6 { width - 3 } else { left_end };
         for x in right_start..width {
             let (window_sum, horizontal_weight) =
-                radius3_horizontal_edge_window_u32(column_sums, width, x);
+                radius3_horizontal_edge_window(column_sums, width, x);
             let count = (horizontal_weight * vertical_weight).max(1);
             dst_data[x] = radius3_threshold_value(src_row[x], window_sum, count, config.offset);
         }
@@ -727,17 +727,6 @@ pub(crate) fn radius3_horizontal_full_window(column_sums: &[u16], x: usize) -> u
 }
 
 #[inline(always)]
-pub(crate) fn radius3_horizontal_full_window_u32(column_sums: &[u32], x: usize) -> u32 {
-    column_sums[x - 3]
-        + column_sums[x - 2] * 6
-        + column_sums[x - 1] * 15
-        + column_sums[x] * 20
-        + column_sums[x + 1] * 15
-        + column_sums[x + 2] * 6
-        + column_sums[x + 3]
-}
-
-#[inline(always)]
 pub(crate) fn radius3_horizontal_edge_window(
     column_sums: &[u16],
     width: usize,
@@ -751,24 +740,6 @@ pub(crate) fn radius3_horizontal_edge_window(
         let weight = radius3_weight(xx + 3 - x);
         weight_sum += weight;
         sum += u32::from(column_sums[xx]) * weight;
-    }
-    (sum, weight_sum)
-}
-
-#[inline(always)]
-pub(crate) fn radius3_horizontal_edge_window_u32(
-    column_sums: &[u32],
-    width: usize,
-    x: usize,
-) -> (u32, u32) {
-    let x_min = x.saturating_sub(3);
-    let x_max = x.saturating_add(3).min(width.saturating_sub(1));
-    let mut sum = 0u32;
-    let mut weight_sum = 0u32;
-    for xx in x_min..=x_max {
-        let weight = radius3_weight(xx + 3 - x);
-        weight_sum += weight;
-        sum += column_sums[xx] * weight;
     }
     (sum, weight_sum)
 }

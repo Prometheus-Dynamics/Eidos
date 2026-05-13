@@ -95,7 +95,7 @@ impl AdaptiveGaussianThreshold {
         let radius3_packed_column_bytes = self
             .radius3_packed_column_sums
             .capacity()
-            .saturating_mul(std::mem::size_of::<u32>());
+            .saturating_mul(std::mem::size_of::<u16>());
         let ring_bytes = self.luma_row_ring.capacity();
         let tag_bytes = self
             .luma_row_tags
