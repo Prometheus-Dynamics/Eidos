@@ -77,7 +77,7 @@ Scope: add real `simd`/`x86` acceleration crate by crate. Do not add NEON in thi
 | [x] | Add x86 mask combine byte ops: and/or/xor/not/subtract. | `combine_masks` native 1080p average: 1.37 ms scalar -> 61.12 us x86; `invert_mask` average: 33.16 us -> 31.67 us. |
 | [x] | Add x86 morphology row helpers for rectangular 3x3/5x5 byte windows if scalar remains over target. | 3x3 rectangular erode/dilate/gradient inner rows added with scalar edge handling preserved; 1080p morphology improved from ~7.27-8.18 ms scalar to ~687-792 us x86, 9.48x-11.85x faster, 0 B scratch. 5x5 remains future work if radius-2 benches are hot. |
 | [x] | Add x86 downscale factor-2/average row kernels. | `downscale` factor 2 1080p average: 58.47 us scalar -> 41.42 us x86 across random/gradient/camera_frame; no scratch change. |
-| [ ] | Keep connected components, flood fill, watershed, contours handoff scalar-first; only scan/clear/fill helpers are SIMD candidates. | Component prep/cleanup rows. |
+| [x] | Keep connected components, flood fill, watershed, contours handoff scalar-first; only scan/clear/fill helpers are SIMD candidates. | Benchmarked mask fill/clear cleanup spans with shared SSE2 `u8` fill and rejected it: 1080p mask fill regressed from ~24.98-28.98 us scalar to ~29.01-33.09 us x86, while clear-border was mixed/noisy and traversal dominated. Keep these scalar/std-slice fill paths for now. |
 
 ## `eidos-motion`
 
