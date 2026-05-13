@@ -204,9 +204,10 @@ pub(crate) fn bilateral_rows_3x3_clamp_cached_luma(
     luma_ring.resize(width.saturating_mul(3), 0);
     luma_tags.clear();
     luma_tags.resize(3, usize::MAX);
-    if config.spatial_support == BilateralSpatialSupport::Disc {
+    let common_fixed_weights = common_bilateral_fixed_weights(config);
+    if common_fixed_weights.is_none() && config.spatial_support == BilateralSpatialSupport::Disc {
         prepare_bilateral_disc_fixed_weights(config, fixed_weights);
-    } else {
+    } else if common_fixed_weights.is_none() {
         prepare_bilateral_fixed_weights(config, fixed_weights);
     }
 
@@ -247,8 +248,11 @@ pub(crate) fn bilateral_rows_3x3_clamp_cached_luma(
             return;
         }
         if config.spatial_support == BilateralSpatialSupport::Disc {
-            let side_weights = &fixed_weights[0..256];
-            let center_weight = fixed_weights[256];
+            let (side_weights, center_weight) = if let Some(common_weights) = common_fixed_weights {
+                (&common_weights[256..512], common_weights[2 * 256])
+            } else {
+                (&fixed_weights[0..256], fixed_weights[256])
+            };
             dst_data[0] =
                 bilateral_3x3_fixed_disc_clamp_edge(a, b, c, 0, width, side_weights, center_weight);
             if let Some(side_weighted_samples) = common_bilateral_disc_weighted_sample_table(config)
@@ -319,7 +323,12 @@ pub(crate) fn bilateral_rows_3x3_clamp_native(
 ) -> EidosResult<()> {
     let width = src.width();
     let height = src.len();
-    prepare_bilateral_fixed_weights(config, fixed_weights);
+    let fixed_weights = if let Some(weights) = common_bilateral_fixed_weights(config) {
+        &weights[..]
+    } else {
+        prepare_bilateral_fixed_weights(config, fixed_weights);
+        &fixed_weights[..]
+    };
     let mut result = Ok(());
     dst.for_each_row_mut(|y, mut dst_row| {
         if result.is_err() {
@@ -430,6 +439,27 @@ pub(crate) fn common_bilateral_disc_weighted_sample_table(
         table
     });
     Some(&table[..])
+}
+
+pub(crate) fn common_bilateral_fixed_weights(
+    config: BilateralConfig,
+) -> Option<&'static [u32; 768]> {
+    use std::sync::OnceLock;
+    if config.radius != 1
+        || config.spatial_support != BilateralSpatialSupport::Disc
+        || config.spatial_sigma.to_bits() != 1.5f32.to_bits()
+        || config.range_sigma.to_bits() != 16.0f32.to_bits()
+    {
+        return None;
+    }
+    static WEIGHTS: OnceLock<[u32; 768]> = OnceLock::new();
+    Some(WEIGHTS.get_or_init(|| {
+        let mut weights = Vec::new();
+        prepare_bilateral_fixed_weights(config, &mut weights);
+        let mut fixed = [0u32; 768];
+        fixed.copy_from_slice(&weights);
+        fixed
+    }))
 }
 
 pub(crate) fn prepare_bilateral_fixed_weights(
