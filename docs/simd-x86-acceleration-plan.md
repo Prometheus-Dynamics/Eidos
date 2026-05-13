@@ -119,16 +119,16 @@ Scope: add real `simd`/`x86` acceleration crate by crate. Do not add NEON in thi
 | [x] | Add x86 fills/clears for R8 masks and RGBA/BGRA surfaces. | Shared `eidos-frame` SSE2 row fills now cover `u8` rows and packed RGBA/BGRA rows. `draw_primitives` uses row spans for filled rectangles; 1080p RGBA average 1.96 ms scalar -> 1.75 ms x86, BGRA 1.76 ms -> 1.72 ms, 0 B scratch. |
 | [x] | Add x86 alpha blend rows for packed RGBA/BGRA. | `overlay_frame` SourceOver now uses exact SSSE3 same-layout RGBA/BGRA row blending. 1080p RGBA average: 34.43 ms scalar -> 941.08 us x86; BGRA 33.72 ms -> 958.73 us, 0 B scratch. |
 | [x] | Add x86 mask-apply color rows. | `overlay_mask` Replace mode now uses SSSE3 masked packed RGBA/BGRA row writes with alpha preserved. 1080p RGBA average: 2.22 ms scalar -> 243.55 us x86; BGRA 2.42 ms -> 246.28 us, 0 B scratch. |
-| [ ] | Keep line/circle/contour primitive raster traversal scalar; vectorize only row spans and blends. | Draw primitives. |
+| [x] | Keep line/circle/contour primitive raster traversal scalar; vectorize only row spans and blends. | Draw traversal remains scalar for primitive topology; x86 work is limited to filled row spans, masked overlay rows, and SourceOver rows. |
 
 ## `eidos-contour`
 
 | Status | Task | Bench Target |
 | --- | --- | --- |
-| [ ] | Do not SIMD Suzuki-Abe border following initially. | N/A. |
+| [x] | Do not SIMD Suzuki-Abe border following initially. | Suzuki-Abe border following remains scalar; x86 contour work is limited to shared mask scan helpers. |
 | [x] | Add x86 mask scan helpers for first foreground and row occupancy. | Shared frame scan helpers now feed Suzuki-Abe foreground bounds and row empty/full checks. 1080p contour scan pass improved camera-frame Suzuki-Abe rows from ~126-182 us scalar to ~69-70 us x86; gradient/external rows improved, CCOMP random rows remain mixed because border following dominates. Clear/copy spans remain future draw/mask work. |
 | [ ] | Add x86 draw-contour span/overlay helpers through `eidos-draw`, not contour algorithm duplication. | Contour draw output. |
-| [ ] | Keep hierarchy and border-number logic scalar and parity-tested against OpenCV-style expectations. | Suzuki-Abe correctness. |
+| [x] | Keep hierarchy and border-number logic scalar and parity-tested against OpenCV-style expectations. | Hierarchy and border-number state remain in the scalar Suzuki-Abe implementation; x86 scan helpers do not alter contour topology. |
 
 ## `eidos-sampling`
 
