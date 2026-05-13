@@ -100,7 +100,7 @@ Scope: add real `simd`/`x86` acceleration crate by crate. Do not add NEON in thi
 | [x] | Add x86 Sobel/Scharr/Prewitt inner row kernels for native luma. | 1080p native averages across random/gradient/camera_frame: Sobel 6.89 ms -> 662.34 us, Prewitt 7.03 ms -> 658.98 us, Scharr 7.90 ms -> 837.83 us, all 0 B scratch unchanged. Packed RGB/BGR/RGBA/BGRA row-ring paths also reuse the exact row kernel after luma cache fill: Sobel 6.76 ms -> 1.03 ms, Prewitt 6.61 ms -> 1.03 ms, Scharr 8.77 ms -> 1.19 ms, 5.62 KiB scratch unchanged. YUYV remains stride-2 scalar. |
 | [x] | Add x86 packed luma row-ring fill using `eidos-frame` packed luma SIMD. | Packed edge row-ring users now reuse shared packed-luma SIMD. 1080p packed Laplacian/Prewitt/Scharr generally improved ~1.03x-1.17x with 5.62 KiB scratch unchanged; Sobel packed remained noise-level with a few ~1-3% regressions, so native edge math remains the real hotspot. |
 | [x] | Add x86 median 3x3 compare-network for native luma. | `blur_median` 1080p native R8/GREY/NV12 average: 12.56 ms scalar -> 430.37 us x86 across random/gradient/camera_frame, 29.18x faster, 9 B scratch unchanged. Derived-luma packed/YUYV rows also reuse the exact SIMD median row after row-cache fill: 12.77 ms -> 1.64 ms average, 11.25 KiB scratch unchanged. |
-| [ ] | Add x86 bilateral 3x3 accumulator only after scalar tables and exactness tests are locked. | Bilateral radius 1. |
+| [ ] | Add x86 bilateral 3x3 accumulator only after scalar tables and exactness tests are locked. | Bilateral radius 1. Rejected reusing the 256 KiB weighted-sample table on native rows: it increased cache pressure and made random native 1080p slower (~6.8 ms prior metrics to ~7.5-7.7 ms in the trial). |
 
 ## `eidos-geometry`
 
