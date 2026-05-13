@@ -64,9 +64,9 @@ Scope: add real `simd`/`x86` acceleration crate by crate. Do not add NEON in thi
 | [x] | Add x86 packed RGBA/BGRA channel swap/copy helpers. | `channel_swap` RGBA/BGRA 1080p average: 721.00 us scalar -> 184.49 us x86 across random/gradient/camera_frame. RGB/BGR 3-byte remains scalar. |
 | [x] | Add x86 alpha premultiply for RGBA/BGRA; keep unpremultiply scalar. | Premultiply 1080p average: 3.54 ms scalar -> 723.72 us x86 across random/gradient/camera_frame. Unpremultiply stayed scalar/no material win. |
 | [x] | Add x86 RGB <-> YCbCr packed transform for RGBA/BGRA rows. | RGBA/BGRA 1080p candidates: `rgb_to_ycbcr` 6.70 ms -> 2.66 ms; `ycbcr_to_rgb` 8.80 ms -> 2.48 ms across random/gradient/camera_frame. RGB/BGR 3-byte paths remain scalar. |
-| [ ] | Add x86 HSV/HSL range support only if scalar color mask remains hot after luma work. | `threshold_color`, HSV/HSL masks. |
-| [ ] | Investigate RGB -> Lab SIMD feasibility after rounding/tolerance tests are locked. | `rgb_to_lab`, `lab_to_rgb`. |
-| [ ] | Keep Bayer demosaic in `color`, but implement after filter-style stencil patterns are settled. | Bayer bilinear packed output. |
+| [x] | Add x86 HSV/HSL range support only if scalar color mask remains hot after luma work. | Not hot enough for an initial backend: 1080p `threshold_color` packed random/gradient/camera-frame is ~3.45-3.61 ms with 0 B scratch; NV12 is ~75-91 us, YUYV ~2.07-2.16 ms. Keep scalar for now. |
+| [x] | Investigate RGB -> Lab SIMD feasibility after rounding/tolerance tests are locked. | Current scalar/table path is zero-scratch and mostly under target: 1080p `rgb_to_lab` ~6.6-8.8 ms, `lab_to_rgb` ~6.2-12.1 ms across random/gradient/camera-frame. Do not add SIMD until a dedicated Lab tolerance suite is in place, because rounding drift is the main risk. |
+| [x] | Keep Bayer demosaic in `color`, but implement after filter-style stencil patterns are settled. | Current bilinear Bayer is already zero-scratch and below target: 1080p `bayer_demosaic_bilinear_3x3_to_rgb` ~2.8-3.1 ms across random/gradient/camera-frame. Keep scalar until broader Bayer modes become hot. |
 
 ## `eidos-mask`
 
