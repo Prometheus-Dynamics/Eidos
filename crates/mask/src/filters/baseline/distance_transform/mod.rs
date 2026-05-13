@@ -487,9 +487,7 @@ pub(crate) fn horizontal_binary_squared_distance_row_capped_u8(
 
 #[inline(always)]
 pub(crate) fn capped_square_u8(distance: u16, cap: u8) -> u8 {
-    distance
-        .saturating_mul(distance)
-        .min(u16::from(cap)) as u8
+    distance.saturating_mul(distance).min(u16::from(cap)) as u8
 }
 
 pub(crate) fn distance_start(input: &[u32], q: usize, source: usize) -> i64 {

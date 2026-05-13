@@ -83,62 +83,7 @@ fn downscale_mask_rows_2x2(
         let row1 = row1.data();
         let dst = dst_row.data();
         if full_blocks {
-            let mut out_chunks = dst.chunks_exact_mut(8);
-            for ((top, bottom), out) in row0
-                .chunks_exact(16)
-                .zip(row1.chunks_exact(16))
-                .zip(&mut out_chunks)
-            {
-                let sum0 = u16::from(top[0])
-                    + u16::from(top[1])
-                    + u16::from(bottom[0])
-                    + u16::from(bottom[1]);
-                let sum1 = u16::from(top[2])
-                    + u16::from(top[3])
-                    + u16::from(bottom[2])
-                    + u16::from(bottom[3]);
-                let sum2 = u16::from(top[4])
-                    + u16::from(top[5])
-                    + u16::from(bottom[4])
-                    + u16::from(bottom[5]);
-                let sum3 = u16::from(top[6])
-                    + u16::from(top[7])
-                    + u16::from(bottom[6])
-                    + u16::from(bottom[7]);
-                let sum4 = u16::from(top[8])
-                    + u16::from(top[9])
-                    + u16::from(bottom[8])
-                    + u16::from(bottom[9]);
-                let sum5 = u16::from(top[10])
-                    + u16::from(top[11])
-                    + u16::from(bottom[10])
-                    + u16::from(bottom[11]);
-                let sum6 = u16::from(top[12])
-                    + u16::from(top[13])
-                    + u16::from(bottom[12])
-                    + u16::from(bottom[13]);
-                let sum7 = u16::from(top[14])
-                    + u16::from(top[15])
-                    + u16::from(bottom[14])
-                    + u16::from(bottom[15]);
-                out[0] = (sum0 >> 2) as u8;
-                out[1] = (sum1 >> 2) as u8;
-                out[2] = (sum2 >> 2) as u8;
-                out[3] = (sum3 >> 2) as u8;
-                out[4] = (sum4 >> 2) as u8;
-                out[5] = (sum5 >> 2) as u8;
-                out[6] = (sum6 >> 2) as u8;
-                out[7] = (sum7 >> 2) as u8;
-            }
-            let processed = dst_width - (dst_width % 8);
-            for (index, out) in out_chunks.into_remainder().iter_mut().enumerate() {
-                let sx = (processed + index) * 2;
-                let sum = u16::from(row0[sx])
-                    + u16::from(row0[sx + 1])
-                    + u16::from(row1[sx])
-                    + u16::from(row1[sx + 1]);
-                *out = (sum >> 2) as u8;
-            }
+            eidos_frame::downscale_2x2_u8_row(row0, row1, dst);
             return;
         }
         for dx in 0..dst_width {

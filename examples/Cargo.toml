@@ -46,6 +46,10 @@ name = "eidos_mask_adaptive_gaussian_threshold"
 path = "eidos-mask/adaptive_gaussian_threshold.rs"
 
 [[bin]]
+name = "eidos_mask_adaptive_contours"
+path = "eidos-mask/adaptive_contours.rs"
+
+[[bin]]
 name = "eidos_mask_hysteresis_threshold"
 path = "eidos-mask/hysteresis_threshold.rs"
 

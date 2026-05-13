@@ -23,6 +23,10 @@ eidos-test-fixtures.workspace = true
 
 [features]
 default = []
+rayon = []
+simd = []
+neon = []
+x86 = []
 
 [lints]
 workspace = true

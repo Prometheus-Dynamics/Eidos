@@ -156,16 +156,7 @@ pub(crate) fn horizontal_ring_row_u16(horizontal_sums: &[u16], width: usize, y: 
 }
 
 pub(crate) fn horizontal_3tap_native_row_u16(data: &[u8], width: usize, out: &mut [u16]) {
-    if width == 0 {
-        return;
-    }
-    out[0] = 3 * u16::from(data[0]) + u16::from(data[width.min(2) - 1]);
-    for x in 1..width.saturating_sub(1) {
-        out[x] = u16::from(data[x - 1]) + 2 * u16::from(data[x]) + u16::from(data[x + 1]);
-    }
-    if width > 1 {
-        out[width - 1] = u16::from(data[width - 2]) + 3 * u16::from(data[width - 1]);
-    }
+    eidos_frame::horizontal_3tap_luma_row_u16(data, width, out);
 }
 
 pub(crate) fn gaussian_blur_3x3_separable_clamp(
@@ -228,16 +219,7 @@ pub(crate) fn horizontal_ring_row(horizontal_sums: &[u32], width: usize, y: usiz
 }
 
 pub(crate) fn horizontal_3tap_native_row(data: &[u8], width: usize, out: &mut [u32]) {
-    if width == 0 {
-        return;
-    }
-    out[0] = 3 * u32::from(data[0]) + u32::from(data[width.min(2) - 1]);
-    for x in 1..width.saturating_sub(1) {
-        out[x] = u32::from(data[x - 1]) + 2 * u32::from(data[x]) + u32::from(data[x + 1]);
-    }
-    if width > 1 {
-        out[width - 1] = u32::from(data[width - 2]) + 3 * u32::from(data[width - 1]);
-    }
+    eidos_frame::horizontal_3tap_luma_row_u32(data, width, out);
 }
 
 pub(crate) fn horizontal_3tap_strided_row<const STRIDE: usize>(

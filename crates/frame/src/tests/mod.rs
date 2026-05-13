@@ -64,6 +64,582 @@ fn classifies_first_cut_formats() {
 }
 
 #[test]
+fn byte_scan_helpers_match_scalar_positions_for_tail_widths() {
+    for len in [0usize, 1, 2, 7, 15, 16, 17, 31, 32, 33, 47] {
+        let mut values = vec![0u8; len];
+        assert_eq!(first_nonzero_u8(&values), None, "empty row len {len}");
+        assert_eq!(last_nonzero_u8(&values), None, "empty row len {len}");
+        assert!(!slice_has_nonzero_u8(&values), "empty row len {len}");
+        assert_eq!(slice_has_zero_u8(&values), len != 0, "empty row len {len}");
+
+        for index in 0..len {
+            values.fill(0);
+            values[index] = 13;
+            assert_eq!(first_nonzero_u8(&values), Some(index), "first len {len}");
+            assert_eq!(last_nonzero_u8(&values), Some(index), "last len {len}");
+            assert!(slice_has_nonzero_u8(&values), "nonzero len {len}");
+            assert_eq!(
+                slice_has_zero_u8(&values),
+                len > 1,
+                "single nonzero len {len}"
+            );
+        }
+
+        values.fill(255);
+        assert_eq!(first_nonzero_u8(&values), (len != 0).then_some(0));
+        assert_eq!(
+            last_nonzero_u8(&values),
+            len.checked_sub(1),
+            "full row len {len}"
+        );
+        assert_eq!(slice_has_nonzero_u8(&values), len != 0);
+        assert!(!slice_has_zero_u8(&values), "full row len {len}");
+    }
+}
+
+#[test]
+fn median_3x3_u8_clamp_row_matches_scalar_oracle_for_tail_widths() {
+    for width in [0usize, 1, 2, 3, 15, 16, 17, 18, 31, 32, 33, 49] {
+        let row0: Vec<u8> = (0..width)
+            .map(|index| ((index * 17 + 3) & 0xff) as u8)
+            .collect();
+        let row1: Vec<u8> = (0..width)
+            .map(|index| ((index * 23 + 91) & 0xff) as u8)
+            .collect();
+        let row2: Vec<u8> = (0..width)
+            .map(|index| ((index * 37 + 11) & 0xff) as u8)
+            .collect();
+        let mut dst = vec![0u8; width];
+        median_3x3_u8_clamp_row(&row0, &row1, &row2, width, &mut dst);
+        let expected: Vec<u8> = (0..width)
+            .map(|x| {
+                let left = x.saturating_sub(1);
+                let right = (x + 1).min(width.saturating_sub(1));
+                let mut values = [
+                    row0[left],
+                    row0[x],
+                    row0[right],
+                    row1[left],
+                    row1[x],
+                    row1[right],
+                    row2[left],
+                    row2[x],
+                    row2[right],
+                ];
+                values.sort_unstable();
+                values[4]
+            })
+            .collect();
+        assert_eq!(dst, expected, "width {width}");
+    }
+}
+
+#[test]
+fn gradient_3x3_magnitude_u8_clamp_row_matches_scalar_oracle_for_tail_widths() {
+    for mode in [
+        Gradient3x3MagnitudeMode::Sobel,
+        Gradient3x3MagnitudeMode::Prewitt,
+        Gradient3x3MagnitudeMode::Scharr,
+    ] {
+        for width in [0usize, 1, 2, 3, 7, 8, 9, 15, 16, 17, 31, 32, 33, 49] {
+            let row0: Vec<u8> = (0..width)
+                .map(|index| ((index * 17 + 3) & 0xff) as u8)
+                .collect();
+            let row1: Vec<u8> = (0..width)
+                .map(|index| ((index * 23 + 91) & 0xff) as u8)
+                .collect();
+            let row2: Vec<u8> = (0..width)
+                .map(|index| ((index * 37 + 11) & 0xff) as u8)
+                .collect();
+            let mut dst = vec![0u8; width];
+            gradient_3x3_magnitude_u8_clamp_row(mode, &row0, &row1, &row2, width, &mut dst);
+            let expected: Vec<u8> = (0..width)
+                .map(|x| gradient_3x3_oracle(mode, &row0, &row1, &row2, x, width))
+                .collect();
+            assert_eq!(dst, expected, "{mode:?} width {width}");
+        }
+    }
+}
+
+fn gradient_3x3_oracle(
+    mode: Gradient3x3MagnitudeMode,
+    row0: &[u8],
+    row1: &[u8],
+    row2: &[u8],
+    x: usize,
+    len: usize,
+) -> u8 {
+    let left = x.saturating_sub(1);
+    let right = (x + 1).min(len.saturating_sub(1));
+    let tl = i16::from(row0[left]);
+    let tc = i16::from(row0[x]);
+    let tr = i16::from(row0[right]);
+    let ml = i16::from(row1[left]);
+    let mr = i16::from(row1[right]);
+    let bl = i16::from(row2[left]);
+    let bc = i16::from(row2[x]);
+    let br = i16::from(row2[right]);
+    let (gx, gy, divisor) = match mode {
+        Gradient3x3MagnitudeMode::Sobel => (
+            (tr + 2 * mr + br) - (tl + 2 * ml + bl),
+            (bl + 2 * bc + br) - (tl + 2 * tc + tr),
+            4u16,
+        ),
+        Gradient3x3MagnitudeMode::Prewitt => (
+            (tr + mr + br) - (tl + ml + bl),
+            (bl + bc + br) - (tl + tc + tr),
+            3u16,
+        ),
+        Gradient3x3MagnitudeMode::Scharr => (
+            (3 * tr + 10 * mr + 3 * br) - (3 * tl + 10 * ml + 3 * bl),
+            (3 * bl + 10 * bc + 3 * br) - (3 * tl + 10 * tc + 3 * tr),
+            16u16,
+        ),
+    };
+    ((gx.unsigned_abs() + gy.unsigned_abs()) / divisor).min(255) as u8
+}
+
+#[test]
+fn threshold_luma_native_row_matches_scalar_oracle_for_tail_widths() {
+    let src: Vec<u8> = (0..37)
+        .map(|index| ((index * 19 + 7) & 0xff) as u8)
+        .collect();
+    for level in [0, 1, 2, 63, 127, 128, 254, 255] {
+        let mut dst = vec![17u8; src.len()];
+        threshold_luma_native_row(level, &src, &mut dst);
+        let expected: Vec<u8> = src
+            .iter()
+            .map(|value| 0u8.wrapping_sub((*value >= level) as u8))
+            .collect();
+        assert_eq!(dst, expected, "level {level}");
+    }
+}
+
+#[test]
+fn threshold_packed_luma_row_matches_scalar_oracle_for_tail_widths() {
+    for channels in [
+        PackedChannels::Rgb,
+        PackedChannels::Bgr,
+        PackedChannels::Rgba,
+        PackedChannels::Bgra,
+    ] {
+        let bpp = channels.bytes_per_pixel();
+        let (r, g, b) = packed_rgb_offsets(channels);
+        for width in [1usize, 3, 15, 16, 17, 31, 32, 33] {
+            let src: Vec<u8> = (0..width * bpp)
+                .map(|index| ((index * 37 + width * 11 + bpp * 5) & 0xff) as u8)
+                .collect();
+            for level in [0, 1, 2, 63, 127, 128, 254, 255] {
+                let mut dst = vec![17u8; width];
+                threshold_packed_luma_row(channels, level, width, &src, &mut dst);
+                let expected: Vec<u8> = src
+                    .chunks_exact(bpp)
+                    .map(|pixel| {
+                        let sum = 77u16 * u16::from(pixel[r])
+                            + 150u16 * u16::from(pixel[g])
+                            + 29u16 * u16::from(pixel[b]);
+                        0u8.wrapping_sub((sum >= (u16::from(level) << 8)) as u8)
+                    })
+                    .collect();
+                assert_eq!(
+                    dst, expected,
+                    "channels {channels:?}, width {width}, level {level}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn difference_luma_native_mask_row_matches_scalar_oracle_for_tail_widths() {
+    let prev: Vec<u8> = (0..41)
+        .map(|index| ((index * 23 + 3) & 0xff) as u8)
+        .collect();
+    let current: Vec<u8> = (0..41)
+        .map(|index| ((index * 17 + 91) & 0xff) as u8)
+        .collect();
+    for mode in [
+        LumaDifferenceMode::Absolute,
+        LumaDifferenceMode::CurrentBrighter,
+        LumaDifferenceMode::CurrentDarker,
+    ] {
+        for threshold in [0, 1, 7, 32, 127, 254, 255] {
+            let mut dst = vec![17u8; prev.len()];
+            difference_luma_native_mask_row(mode, threshold, &prev, &current, &mut dst);
+            let expected: Vec<u8> = prev
+                .iter()
+                .zip(current.iter())
+                .map(|(prev, current)| {
+                    let delta = match mode {
+                        LumaDifferenceMode::Absolute => current.abs_diff(*prev),
+                        LumaDifferenceMode::CurrentBrighter => current.saturating_sub(*prev),
+                        LumaDifferenceMode::CurrentDarker => prev.saturating_sub(*current),
+                    };
+                    0u8.wrapping_sub((delta > threshold) as u8)
+                })
+                .collect();
+            assert_eq!(dst, expected, "mode {mode:?} threshold {threshold}");
+        }
+    }
+}
+
+#[test]
+fn sum_abs_diff_native_row_matches_scalar_oracle_for_tail_widths() {
+    let prev: Vec<u8> = (0..45)
+        .map(|index| ((index * 31 + 13) & 0xff) as u8)
+        .collect();
+    let current: Vec<u8> = (0..45)
+        .map(|index| ((index * 7 + 101) & 0xff) as u8)
+        .collect();
+    let expected = prev
+        .iter()
+        .zip(current.iter())
+        .map(|(prev, current)| u64::from(current.abs_diff(*prev)))
+        .sum::<u64>();
+    assert_eq!(sum_abs_diff_native_row(&prev, &current), expected);
+}
+
+#[test]
+fn sum_abs_diff_packed_luma_row_matches_scalar_oracle_for_tail_widths() {
+    for channels in [
+        PackedChannels::Rgb,
+        PackedChannels::Bgr,
+        PackedChannels::Rgba,
+        PackedChannels::Bgra,
+    ] {
+        let bpp = channels.bytes_per_pixel();
+        let (r, g, b) = packed_rgb_offsets(channels);
+        for width in [1usize, 3, 15, 16, 17, 31, 32, 33, 47] {
+            let prev: Vec<u8> = (0..width * bpp)
+                .map(|index| ((index * 23 + width * 7 + bpp * 11) & 0xff) as u8)
+                .collect();
+            let current: Vec<u8> = (0..width * bpp)
+                .map(|index| ((index * 41 + width * 3 + bpp * 17) & 0xff) as u8)
+                .collect();
+            let expected = prev
+                .chunks_exact(bpp)
+                .zip(current.chunks_exact(bpp))
+                .map(|(prev, current)| {
+                    let prev_luma = packed_luma_rgb(prev[r], prev[g], prev[b]);
+                    let current_luma = packed_luma_rgb(current[r], current[g], current[b]);
+                    u64::from(current_luma.abs_diff(prev_luma))
+                })
+                .sum::<u64>();
+            assert_eq!(
+                sum_abs_diff_packed_luma_row(channels, width, &prev, &current),
+                expected,
+                "channels {channels:?}, width {width}"
+            );
+        }
+    }
+}
+
+#[test]
+fn combine_binary_mask_row_matches_scalar_oracle_for_tail_widths() {
+    let lhs: Vec<u8> = (0..39).map(|index| [0, 1, 17, 255][index % 4]).collect();
+    let rhs: Vec<u8> = (0..39).map(|index| [0, 255, 3][index % 3]).collect();
+    for mode in [
+        BinaryMaskCombineMode::And,
+        BinaryMaskCombineMode::Or,
+        BinaryMaskCombineMode::Xor,
+        BinaryMaskCombineMode::Subtract,
+        BinaryMaskCombineMode::Replace,
+    ] {
+        let mut dst = vec![17u8; lhs.len()];
+        combine_binary_mask_row(mode, &lhs, &rhs, &mut dst);
+        let expected: Vec<u8> = lhs
+            .iter()
+            .zip(rhs.iter())
+            .map(|(lhs, rhs)| {
+                let lhs_on = *lhs != 0;
+                let rhs_on = *rhs != 0;
+                let on = match mode {
+                    BinaryMaskCombineMode::And => lhs_on && rhs_on,
+                    BinaryMaskCombineMode::Or => lhs_on || rhs_on,
+                    BinaryMaskCombineMode::Xor => lhs_on ^ rhs_on,
+                    BinaryMaskCombineMode::Subtract => lhs_on && !rhs_on,
+                    BinaryMaskCombineMode::Replace => lhs_on,
+                };
+                0u8.wrapping_sub(on as u8)
+            })
+            .collect();
+        assert_eq!(dst, expected, "mode {mode:?}");
+    }
+}
+
+#[test]
+fn binary_morphology_3x3_inner_row_matches_scalar_oracle_for_tail_widths() {
+    for len in [3usize, 7, 16, 17, 18, 31, 32, 33, 49] {
+        let prev: Vec<u8> = (0..len)
+            .map(|index| if (index * 17 + 5) % 11 == 0 { 3 } else { 0 })
+            .collect();
+        let curr: Vec<u8> = (0..len)
+            .map(|index| if (index * 13 + 7) % 5 == 0 { 128 } else { 0 })
+            .collect();
+        let next: Vec<u8> = (0..len)
+            .map(|index| if (index * 19 + 3) % 7 == 0 { 255 } else { 0 })
+            .collect();
+        for mode in [
+            BinaryMorphology3x3Mode::Dilate,
+            BinaryMorphology3x3Mode::Erode,
+            BinaryMorphology3x3Mode::Gradient,
+        ] {
+            let mut dst = vec![17u8; len];
+            binary_morphology_3x3_inner_row(mode, &prev, &curr, &next, &mut dst);
+            let mut expected = vec![17u8; len];
+            for x in 1..len - 1 {
+                let dilated = prev[x - 1] != 0
+                    || prev[x] != 0
+                    || prev[x + 1] != 0
+                    || curr[x - 1] != 0
+                    || curr[x] != 0
+                    || curr[x + 1] != 0
+                    || next[x - 1] != 0
+                    || next[x] != 0
+                    || next[x + 1] != 0;
+                let eroded = prev[x - 1] != 0
+                    && prev[x] != 0
+                    && prev[x + 1] != 0
+                    && curr[x - 1] != 0
+                    && curr[x] != 0
+                    && curr[x + 1] != 0
+                    && next[x - 1] != 0
+                    && next[x] != 0
+                    && next[x + 1] != 0;
+                expected[x] = match mode {
+                    BinaryMorphology3x3Mode::Dilate => 0u8.wrapping_sub(dilated as u8),
+                    BinaryMorphology3x3Mode::Erode => 0u8.wrapping_sub(eroded as u8),
+                    BinaryMorphology3x3Mode::Gradient => {
+                        0u8.wrapping_sub((dilated && !eroded) as u8)
+                    }
+                };
+            }
+            assert_eq!(dst, expected, "len {len}, mode {mode:?}");
+        }
+    }
+}
+
+#[test]
+fn invert_mask_row_matches_byte_inverse_for_tail_widths() {
+    let mut row: Vec<u8> = (0..43)
+        .map(|index| ((index * 11 + 5) & 0xff) as u8)
+        .collect();
+    let expected: Vec<u8> = row
+        .iter()
+        .map(|value| 255u8.saturating_sub(*value))
+        .collect();
+    invert_mask_row(&mut row);
+    assert_eq!(row, expected);
+}
+
+#[test]
+fn swap_rgb_bgr_packed_row_matches_scalar_oracle_for_tail_widths() {
+    for channels in [
+        PackedChannels::Rgb,
+        PackedChannels::Bgr,
+        PackedChannels::Rgba,
+        PackedChannels::Bgra,
+    ] {
+        let bpp = channels.bytes_per_pixel();
+        let width = 11;
+        let src: Vec<u8> = (0..width * bpp)
+            .map(|index| ((index * 13 + 19) & 0xff) as u8)
+            .collect();
+        let mut dst = vec![17u8; src.len()];
+        swap_rgb_bgr_packed_row(channels, width, &src, &mut dst);
+        let mut expected = vec![17u8; src.len()];
+        for (src, dst) in src.chunks_exact(bpp).zip(expected.chunks_exact_mut(bpp)) {
+            dst[0] = src[2];
+            dst[1] = src[1];
+            dst[2] = src[0];
+            if bpp == 4 {
+                dst[3] = src[3];
+            }
+        }
+        assert_eq!(dst, expected, "channels {channels:?}");
+    }
+}
+
+#[test]
+fn alpha_premultiply_packed_row_matches_scalar_oracle_for_tail_widths() {
+    for channels in [PackedChannels::Rgba, PackedChannels::Bgra] {
+        let width = 13;
+        let mut row: Vec<u8> = (0..width * 4)
+            .map(|index| ((index * 17 + 23) & 0xff) as u8)
+            .collect();
+        let mut expected = row.clone();
+        for pixel in expected.chunks_exact_mut(4) {
+            let alpha = u16::from(pixel[3]);
+            pixel[0] = ((u16::from(pixel[0]) * alpha + 127) / 255) as u8;
+            pixel[1] = ((u16::from(pixel[1]) * alpha + 127) / 255) as u8;
+            pixel[2] = ((u16::from(pixel[2]) * alpha + 127) / 255) as u8;
+        }
+        assert!(alpha_premultiply_packed_row(channels, width, &mut row));
+        assert_eq!(row, expected, "channels {channels:?}");
+    }
+}
+
+#[test]
+fn horizontal_3tap_luma_rows_match_scalar_oracle_for_tail_widths() {
+    for width in [1usize, 2, 3, 15, 16, 17, 31, 32, 33, 45] {
+        let data: Vec<u8> = (0..width)
+            .map(|index| ((index * 19 + 37) & 0xff) as u8)
+            .collect();
+        let mut out_u16 = vec![u16::MAX; width];
+        let mut out_u32 = vec![u32::MAX; width];
+        horizontal_3tap_luma_row_u16(&data, width, &mut out_u16);
+        horizontal_3tap_luma_row_u32(&data, width, &mut out_u32);
+        let mut expected = vec![0u32; width];
+        if width > 0 {
+            expected[0] = 3 * u32::from(data[0]) + u32::from(data[width.min(2) - 1]);
+            for x in 1..width.saturating_sub(1) {
+                expected[x] =
+                    u32::from(data[x - 1]) + 2 * u32::from(data[x]) + u32::from(data[x + 1]);
+            }
+            if width > 1 {
+                expected[width - 1] = u32::from(data[width - 2]) + 3 * u32::from(data[width - 1]);
+            }
+        }
+        assert_eq!(
+            out_u16,
+            expected
+                .iter()
+                .map(|value| *value as u16)
+                .collect::<Vec<_>>(),
+            "u16 width {width}"
+        );
+        assert_eq!(out_u32, expected, "u32 width {width}");
+    }
+}
+
+#[test]
+fn ycbcr_packed_rows_match_scalar_oracles_for_tail_widths() {
+    for src_channels in [PackedChannels::Rgba, PackedChannels::Bgra] {
+        for dst_channels in [PackedChannels::Rgba, PackedChannels::Bgra] {
+            let width = 13;
+            let src: Vec<u8> = (0..width * 4)
+                .map(|index| ((index * 23 + 11) & 0xff) as u8)
+                .collect();
+            let mut ycbcr = vec![17u8; src.len()];
+            assert!(rgb_to_ycbcr_packed_row(
+                src_channels,
+                dst_channels,
+                width,
+                &src,
+                &mut ycbcr
+            ));
+            let (sr, sg, sb) = packed_rgb_offsets(src_channels);
+            let (dy, dcb, dcr) = packed_rgb_offsets(dst_channels);
+            let mut expected_ycbcr = vec![17u8; src.len()];
+            for x in 0..width {
+                let offset = x * 4;
+                let r = i32::from(src[offset + sr]);
+                let g = i32::from(src[offset + sg]);
+                let b = i32::from(src[offset + sb]);
+                expected_ycbcr[offset + dy] = bt601_oracle(19_595 * r + 38_470 * g + 7_471 * b);
+                expected_ycbcr[offset + dcb] =
+                    bt601_oracle(8_388_608 - 11_059 * r - 21_709 * g + 32_768 * b);
+                expected_ycbcr[offset + dcr] =
+                    bt601_oracle(8_388_608 + 32_768 * r - 27_439 * g - 5_329 * b);
+                expected_ycbcr[offset + 3] = src[offset + 3];
+            }
+            assert_eq!(
+                ycbcr, expected_ycbcr,
+                "rgb_to_ycbcr {src_channels:?}->{dst_channels:?}"
+            );
+
+            let mut rgb = vec![17u8; src.len()];
+            assert!(ycbcr_to_rgb_packed_row(
+                dst_channels,
+                src_channels,
+                width,
+                &ycbcr,
+                &mut rgb
+            ));
+            let (sy, scb, scr) = packed_rgb_offsets(dst_channels);
+            let (dr, dg, db) = packed_rgb_offsets(src_channels);
+            let mut expected_rgb = vec![17u8; src.len()];
+            for x in 0..width {
+                let offset = x * 4;
+                let y = i32::from(ycbcr[offset + sy]) << 16;
+                let cb = i32::from(ycbcr[offset + scb]) - 128;
+                let cr = i32::from(ycbcr[offset + scr]) - 128;
+                expected_rgb[offset + dr] = bt601_oracle(y + 91_881 * cr);
+                expected_rgb[offset + dg] = bt601_oracle(y - 22_553 * cb - 46_802 * cr);
+                expected_rgb[offset + db] = bt601_oracle(y + 116_130 * cb);
+                expected_rgb[offset + 3] = ycbcr[offset + 3];
+            }
+            assert_eq!(
+                rgb, expected_rgb,
+                "ycbcr_to_rgb {dst_channels:?}->{src_channels:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn downscale_2x2_u8_row_matches_scalar_oracle_for_tail_widths() {
+    for width in [1usize, 2, 7, 15, 16, 17, 31, 32, 33] {
+        let row0: Vec<u8> = (0..width * 2)
+            .map(|index| ((index * 17 + 9) & 0xff) as u8)
+            .collect();
+        let row1: Vec<u8> = (0..width * 2)
+            .map(|index| ((index * 31 + 13) & 0xff) as u8)
+            .collect();
+        let mut dst = vec![0u8; width];
+        downscale_2x2_u8_row(&row0, &row1, &mut dst);
+        let expected: Vec<u8> = (0..width)
+            .map(|x| {
+                let offset = x * 2;
+                let sum = u16::from(row0[offset])
+                    + u16::from(row0[offset + 1])
+                    + u16::from(row1[offset])
+                    + u16::from(row1[offset + 1]);
+                (sum >> 2) as u8
+            })
+            .collect();
+        assert_eq!(dst, expected, "width {width}");
+    }
+}
+
+#[test]
+fn mask_highlight_replace_packed_row_matches_scalar_oracle_for_tail_widths() {
+    for channels in [
+        PackedChannels::Rgb,
+        PackedChannels::Bgr,
+        PackedChannels::Rgba,
+        PackedChannels::Bgra,
+    ] {
+        let bpp = channels.bytes_per_pixel();
+        let width = 17;
+        let mut row: Vec<u8> = (0..width * bpp)
+            .map(|index| ((index * 23 + 5) & 0xff) as u8)
+            .collect();
+        let mask: Vec<u8> = (0..width)
+            .map(|index| if index % 3 == 0 { 255 } else { 0 })
+            .collect();
+        let mut expected = row.clone();
+        let (r_index, g_index, b_index) = packed_rgb_offsets(channels);
+        for (x, mask) in mask.iter().copied().enumerate() {
+            if mask != 0 {
+                let offset = x * bpp;
+                expected[offset + r_index] = 11;
+                expected[offset + g_index] = 97;
+                expected[offset + b_index] = 203;
+            }
+        }
+        assert!(mask_highlight_replace_packed_row(
+            channels, width, &mask, &mut row, 11, 97, 203
+        ));
+        assert_eq!(row, expected, "channels {channels:?}");
+    }
+}
+
+fn bt601_oracle(value: i32) -> u8 {
+    ((value + 32_768) >> 16).clamp(0, 255) as u8
+}
+
+#[test]
 fn classifies_high_bit_depth_formats_by_readable_shape() {
     assert_eq!(
         FrameFormatClass::from_fourcc(FourCc::R16),

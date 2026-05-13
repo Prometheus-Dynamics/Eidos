@@ -1,4 +1,5 @@
 pub(crate) use super::*;
+use eidos_frame::{first_nonzero_u8, last_nonzero_u8, slice_has_nonzero_u8, slice_has_zero_u8};
 pub(crate) fn trace_suzuki_abe_border_u8(
     labels: &mut [u8],
     point_buffers: &mut Vec<Vec<PointI>>,
@@ -492,14 +493,10 @@ pub(crate) fn mask_foreground_bounds(
         if !slice_has_nonzero_u8(row) {
             continue;
         }
-        let Some(row_left) = row.iter().position(|&value| value != 0) else {
+        let Some(row_left) = first_nonzero_u8(row) else {
             continue;
         };
-        let row_right = row
-            .iter()
-            .rposition(|&value| value != 0)
-            .expect("row has a foreground pixel")
-            + 1;
+        let row_right = last_nonzero_u8(row).expect("row has a foreground pixel") + 1;
         left = left.min(row_left);
         right = right.max(row_right);
         top = top.min(y);
@@ -528,30 +525,4 @@ pub(crate) fn row_all_zero(row: &[u8], width: usize) -> bool {
 #[inline]
 pub(crate) fn row_all_nonzero(row: &[u8], width: usize) -> bool {
     !slice_has_zero_u8(&row[..width])
-}
-
-#[inline]
-pub(crate) fn slice_has_nonzero_u8(values: &[u8]) -> bool {
-    let mut chunks = values.chunks_exact(size_of::<u64>());
-    for chunk in &mut chunks {
-        if u64::from_ne_bytes(chunk.try_into().unwrap()) != 0 {
-            return true;
-        }
-    }
-    chunks.remainder().iter().any(|&value| value != 0)
-}
-
-#[inline]
-pub(crate) fn slice_has_zero_u8(values: &[u8]) -> bool {
-    const LO_BITS: u64 = 0x0101_0101_0101_0101;
-    const HI_BITS: u64 = 0x8080_8080_8080_8080;
-
-    let mut chunks = values.chunks_exact(size_of::<u64>());
-    for chunk in &mut chunks {
-        let word = u64::from_ne_bytes(chunk.try_into().unwrap());
-        if ((word.wrapping_sub(LO_BITS)) & !word & HI_BITS) != 0 {
-            return true;
-        }
-    }
-    chunks.remainder().iter().any(|&value| value == 0)
 }

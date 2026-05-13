@@ -31,14 +31,14 @@ pub(crate) fn combine_rows(
             });
             return;
         };
-        for ((lhs, rhs), dst) in lhs_row
-            .data()
-            .iter()
-            .zip(rhs_row.data())
-            .zip(dst_row.data().iter_mut())
-        {
-            *dst = combine_value(op, *lhs, *rhs);
-        }
+        let mode = match op {
+            MaskCombineOp::And => eidos_frame::BinaryMaskCombineMode::And,
+            MaskCombineOp::Or => eidos_frame::BinaryMaskCombineMode::Or,
+            MaskCombineOp::Xor => eidos_frame::BinaryMaskCombineMode::Xor,
+            MaskCombineOp::Subtract => eidos_frame::BinaryMaskCombineMode::Subtract,
+            MaskCombineOp::Replace => eidos_frame::BinaryMaskCombineMode::Replace,
+        };
+        eidos_frame::combine_binary_mask_row(mode, lhs_row.data(), rhs_row.data(), dst_row.data());
     });
     result
 }

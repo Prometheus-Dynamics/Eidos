@@ -10,6 +10,7 @@ This directory holds repository-level documentation for the workspace.
 - [pre-simd-improvement-plan.md](pre-simd-improvement-plan.md): scalar memory, traversal, fixture-parity, and hot-loop improvements to finish before SIMD/parallel work
 - [operation-observability.md](operation-observability.md): metrics, path insight, and runtime operation report task board
 - [acceleration.md](acceleration.md): operation-level optimization taxonomy used by crate task matrices
+- [simd-x86-acceleration-plan.md](simd-x86-acceleration-plan.md): crate-by-crate task board for real x86 SIMD work
 - [development.md](development.md): repository layout, validation commands, and contribution expectations
 - [testing.md](testing.md): default and extended validation surfaces
 

@@ -10,5 +10,7 @@ pub(crate) use crate::{
     ThresholdDifferenceConfig,
 };
 pub(crate) use eidos_core::{EidosError, FourCc};
-pub(crate) use eidos_frame::{LumaRow, LumaRows, LumaSourceKind, PackedChannels};
+pub(crate) use eidos_frame::{
+    LumaDifferenceMode, LumaRow, LumaRows, LumaSourceKind, PackedChannels,
+};
 pub(crate) use utils::*;

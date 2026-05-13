@@ -52,6 +52,18 @@ impl MotionHighlighter {
                 });
                 return;
             };
+            if blend == MotionHighlightBlendMode::Replace {
+                eidos_frame::mask_highlight_replace_packed_row(
+                    channels,
+                    width,
+                    mask_row.data(),
+                    row.data(),
+                    self.config.color.r,
+                    self.config.color.g,
+                    self.config.color.b,
+                );
+                return;
+            }
             for x in 0..width {
                 if mask_row.data()[x] == 0 {
                     continue;

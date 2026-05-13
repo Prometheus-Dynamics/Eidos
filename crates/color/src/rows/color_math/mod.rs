@@ -503,12 +503,8 @@ pub(super) struct EncodedLabTables {
 pub(super) fn encoded_lab_tables() -> &'static EncodedLabTables {
     static TABLES: OnceLock<EncodedLabTables> = OnceLock::new();
     TABLES.get_or_init(|| {
-        let mut xy = Box::new(
-            [BiasedLinearRgbUnitIndex { r: 0, g: 0, b: 0 }; 256 * 256],
-        );
-        let mut z = Box::new(
-            [BiasedLinearRgbUnitIndex { r: 0, g: 0, b: 0 }; 256 * 256],
-        );
+        let mut xy = Box::new([BiasedLinearRgbUnitIndex { r: 0, g: 0, b: 0 }; 256 * 256]);
+        let mut z = Box::new([BiasedLinearRgbUnitIndex { r: 0, g: 0, b: 0 }; 256 * 256]);
         for l in 0..256 {
             let fy = (l as f32 * 100.0 / 255.0 + 16.0) / 116.0;
             let y = lab_f_inv(fy);

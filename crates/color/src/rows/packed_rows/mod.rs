@@ -5,7 +5,10 @@ use super::color_math::{
 };
 use crate::{ColorAdjustConfig, EidosResult, Rgb8};
 use eidos_core::{EidosError, LumaFrame};
-use eidos_frame::{FrameFormatClass, PackedChannels, read_rgb8, rgb8_luma, write_rgb8};
+use eidos_frame::{
+    FrameFormatClass, PackedChannels, packed_luma_row, read_rgb8, rgb_to_ycbcr_packed_row,
+    swap_rgb_bgr_packed_row, write_rgb8, ycbcr_to_rgb_packed_row,
+};
 
 pub(crate) fn adjust_rows(
     config: ColorAdjustConfig,
@@ -107,60 +110,16 @@ pub(crate) fn luma_rows(
         };
         match channels {
             PackedChannels::Rgb => {
-                for (src_pixel, dst) in src_row
-                    .data()
-                    .chunks_exact(3)
-                    .zip(dst_row.data().iter_mut())
-                    .take(width)
-                {
-                    *dst = rgb8_luma(Rgb8 {
-                        r: src_pixel[0],
-                        g: src_pixel[1],
-                        b: src_pixel[2],
-                    });
-                }
+                packed_luma_row(channels, width, src_row.data(), dst_row.data());
             }
             PackedChannels::Bgr => {
-                for (src_pixel, dst) in src_row
-                    .data()
-                    .chunks_exact(3)
-                    .zip(dst_row.data().iter_mut())
-                    .take(width)
-                {
-                    *dst = rgb8_luma(Rgb8 {
-                        r: src_pixel[2],
-                        g: src_pixel[1],
-                        b: src_pixel[0],
-                    });
-                }
+                packed_luma_row(channels, width, src_row.data(), dst_row.data());
             }
             PackedChannels::Rgba => {
-                for (src_pixel, dst) in src_row
-                    .data()
-                    .chunks_exact(4)
-                    .zip(dst_row.data().iter_mut())
-                    .take(width)
-                {
-                    *dst = rgb8_luma(Rgb8 {
-                        r: src_pixel[0],
-                        g: src_pixel[1],
-                        b: src_pixel[2],
-                    });
-                }
+                packed_luma_row(channels, width, src_row.data(), dst_row.data());
             }
             PackedChannels::Bgra => {
-                for (src_pixel, dst) in src_row
-                    .data()
-                    .chunks_exact(4)
-                    .zip(dst_row.data().iter_mut())
-                    .take(width)
-                {
-                    *dst = rgb8_luma(Rgb8 {
-                        r: src_pixel[2],
-                        g: src_pixel[1],
-                        b: src_pixel[0],
-                    });
-                }
+                packed_luma_row(channels, width, src_row.data(), dst_row.data());
             }
         }
     });
@@ -213,6 +172,16 @@ pub(crate) fn rgb_to_ycbcr_rows(
     src: eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
 ) -> EidosResult<()> {
+    if transform_bpp4_rows_x86(
+        src_channels,
+        dst_channels,
+        width,
+        src,
+        dst,
+        rgb_to_ycbcr_packed_row,
+    ) {
+        return Ok(());
+    }
     transform_packed_rgb_rows(src_channels, dst_channels, width, src, dst, rgb_to_ycbcr)
 }
 
@@ -223,7 +192,54 @@ pub(crate) fn ycbcr_to_rgb_rows(
     src: eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
 ) -> EidosResult<()> {
+    if transform_bpp4_rows_x86(
+        src_channels,
+        dst_channels,
+        width,
+        src,
+        dst,
+        ycbcr_to_rgb_packed_row,
+    ) {
+        return Ok(());
+    }
     transform_packed_rgb_rows(src_channels, dst_channels, width, src, dst, ycbcr_to_rgb)
+}
+
+fn transform_bpp4_rows_x86(
+    src_channels: PackedChannels,
+    dst_channels: PackedChannels,
+    width: usize,
+    src: eidos_core::VisibleRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    transform: fn(PackedChannels, PackedChannels, usize, &[u8], &mut [u8]) -> bool,
+) -> bool {
+    if !matches!(
+        (src_channels, dst_channels),
+        (
+            PackedChannels::Rgba | PackedChannels::Bgra,
+            PackedChannels::Rgba | PackedChannels::Bgra
+        )
+    ) {
+        return false;
+    }
+    let mut ok = true;
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if !ok {
+            return;
+        }
+        let Some(src_row) = src.row(y) else {
+            ok = false;
+            return;
+        };
+        ok = transform(
+            src_channels,
+            dst_channels,
+            width,
+            src_row.data(),
+            dst_row.data(),
+        );
+    });
+    ok
 }
 
 pub(crate) fn rgb_to_lab_rows(
@@ -701,17 +717,7 @@ fn copy_packed_rgb_bgr_swap_rows(
                 }
             }
             PackedChannels::Rgba | PackedChannels::Bgra => {
-                for (src_pixel, dst_pixel) in src_row
-                    .data()
-                    .chunks_exact(4)
-                    .zip(dst_row.data().chunks_exact_mut(4))
-                    .take(width)
-                {
-                    dst_pixel[0] = src_pixel[2];
-                    dst_pixel[1] = src_pixel[1];
-                    dst_pixel[2] = src_pixel[0];
-                    dst_pixel[3] = src_pixel[3];
-                }
+                swap_rgb_bgr_packed_row(src_channels, width, src_row.data(), dst_row.data());
             }
         }
     });

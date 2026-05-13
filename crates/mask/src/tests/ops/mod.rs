@@ -1963,16 +1963,16 @@ fn watershed_prep_matches_l2_threshold_oracle_for_mixed_masks() {
     let width = 7usize;
     let height = 5usize;
     let source = [
-        255, 255, 0, 255, 255, 255, 0, 255, 255, 255, 255, 0, 255, 255, 0, 255, 255, 255, 255,
-        255, 255, 255, 255, 255, 0, 255, 255, 255, 255, 0, 255, 255, 255, 0, 255,
+        255, 255, 0, 255, 255, 255, 0, 255, 255, 255, 255, 0, 255, 255, 0, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 0, 255, 255, 255, 255, 0, 255, 255, 255, 0, 255,
     ];
     let src = mask_frame(width as u32, height as u32, 1, &source);
     let mut dst = FrameFixture::new(FixtureSize {
         width: width as u32,
         height: height as u32,
     })
-        .build_mask()
-        .expect("dst");
+    .build_mask()
+    .expect("dst");
 
     WatershedPrep::new(WatershedPrepConfig::exact_l2(3))
         .apply(DistanceTransformArgs {

@@ -13,10 +13,7 @@ impl InvertMask {
         validate_writable(args.mask.as_frame_mut())?;
         let mut rows = args.mask.as_frame_mut().visible_rows_mut(0)?;
         rows.for_each_row_mut(|_, mut row| {
-            let data = row.data();
-            for byte in data {
-                *byte = 255u8.saturating_sub(*byte);
-            }
+            eidos_frame::invert_mask_row(row.data());
         });
         Ok(())
     }

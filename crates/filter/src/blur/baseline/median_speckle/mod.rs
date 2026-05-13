@@ -130,7 +130,7 @@ pub(crate) fn median_filter_rows_3x3_clamp(
         };
         match rows.0.kind() {
             LumaSourceKind::Native | LumaSourceKind::Nv12 => {
-                median_filter_contiguous_u8_rows_3x3(
+                median_3x3_u8_clamp_row(
                     rows.0.data(),
                     rows.1.data(),
                     rows.2.data(),
@@ -180,7 +180,7 @@ pub(crate) fn median_filter_packed_rows_3x3_cached(
         let row0 = packed_luma_cache_row(scratch, width, y0);
         let row1 = packed_luma_cache_row(scratch, width, y1);
         let row2 = packed_luma_cache_row(scratch, width, y2);
-        median_filter_contiguous_u8_rows_3x3(row0, row1, row2, width, dst_row.data());
+        median_3x3_u8_clamp_row(row0, row1, row2, width, dst_row.data());
     });
     result
 }
@@ -224,56 +224,6 @@ pub(crate) fn ensure_packed_luma_cache_row(
 pub(crate) fn packed_luma_cache_row(scratch: &[u8], width: usize, y: usize) -> &[u8] {
     let slot = y % 3;
     &scratch[slot * width..(slot + 1) * width]
-}
-
-pub(crate) fn median_filter_contiguous_u8_rows_3x3(
-    row0: &[u8],
-    row1: &[u8],
-    row2: &[u8],
-    width: usize,
-    dst: &mut [u8],
-) {
-    if width == 0 {
-        return;
-    }
-    dst[0] = median9([
-        row0[0],
-        row0[0],
-        row0[1.min(row0.len().saturating_sub(1))],
-        row1[0],
-        row1[0],
-        row1[1.min(row1.len().saturating_sub(1))],
-        row2[0],
-        row2[0],
-        row2[1.min(row2.len().saturating_sub(1))],
-    ]);
-    for x in 1..width.saturating_sub(1) {
-        dst[x] = median9([
-            row0[x - 1],
-            row0[x],
-            row0[x + 1],
-            row1[x - 1],
-            row1[x],
-            row1[x + 1],
-            row2[x - 1],
-            row2[x],
-            row2[x + 1],
-        ]);
-    }
-    if width > 1 {
-        let x = width - 1;
-        dst[x] = median9([
-            row0[x - 1],
-            row0[x],
-            row0[x],
-            row1[x - 1],
-            row1[x],
-            row1[x],
-            row2[x - 1],
-            row2[x],
-            row2[x],
-        ]);
-    }
 }
 
 pub(crate) fn median_filter_packed_rows_3x3(

@@ -40,9 +40,7 @@ impl HighBoostSharpen {
         }
         let boost = self.config.boost;
         let blur_weight = boost - 1.0;
-        if self.config.radius == 1
-            && self.config.border == crate::BorderMode::Clamp
-            && boost == 1.5
+        if self.config.radius == 1 && self.config.border == crate::BorderMode::Clamp && boost == 1.5
         {
             blend_gaussian_3x3_clamp_in_place(
                 args.frame,

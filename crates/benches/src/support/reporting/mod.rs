@@ -139,13 +139,13 @@ pub fn run_support_rows_benchmarks_with_fixture(
 pub fn support_benchmarks_markdown(reports: &[SupportBenchmarkReport]) -> String {
     let mut out = String::new();
     out.push_str("# Eidos Support Matrix Benchmarks\n\n");
-    out.push_str("| Crate | Operation | Method | Fixture | Input | Output | Path | Size | Iterations | Time/iter | Total op time | Metrics path | Scratch |\n");
+    out.push_str("| Crate | Operation | Method | Fixture | Input | Output | Path | Backend | Size | Iterations | Time/iter | Total op time | Metrics path | Scratch |\n");
     out.push_str(
-        "| --- | --- | --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | --- | ---: |\n",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | --- | ---: |\n",
     );
     for report in reports {
         out.push_str(&format!(
-            "| {} | {} | {} | {} | {} | {} | {:?} | {}x{} | {} | {} | {} | {} | {} |\n",
+            "| {} | {} | {} | {} | {} | {} | {:?} | {} | {}x{} | {} | {} | {} | {} | {} |\n",
             report.row.crate_name,
             report.row.operation,
             operation_method(report.row.crate_name, report.row.operation),
@@ -153,6 +153,7 @@ pub fn support_benchmarks_markdown(reports: &[SupportBenchmarkReport]) -> String
             fourcc_label(report.row.input_format),
             fourcc_label(report.row.output_format),
             report.row.path_kind,
+            backend_label(report),
             report.report.scenario.size.width,
             report.report.scenario.size.height,
             report.report.measurement.iterations,
@@ -295,8 +296,8 @@ pub fn support_metrics_crate_markdown(
     let mut out = String::new();
     out.push_str(&format!("# Eidos {} Metrics\n\n", crate_name));
     out.push_str("Rows are grouped by fixture, operation, format path, resolution, and output. `ns/px` and `MP/s` use the source frame pixel count so downscale-like operations remain comparable by input size.\n\n");
-    out.push_str("| Fixture | Operation | Method | Input | Output | Declared Path | Metrics Path | Size | Iterations | Time/iter | ns/px | MP/s | Total op time | Scratch | Scratch B/px | Temp Alloc | Output Alloc | Output Allocs | Conversions | Metrics Materializes | Declared Materializes |\n");
-    out.push_str("| --- | --- | --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |\n");
+    out.push_str("| Fixture | Operation | Method | Input | Output | Declared Path | Metrics Path | Backend | Size | Iterations | Time/iter | ns/px | MP/s | Total op time | Scratch | Scratch B/px | Temp Alloc | Output Alloc | Output Allocs | Conversions | Metrics Materializes | Declared Materializes |\n");
+    out.push_str("| --- | --- | --- | --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |\n");
     for report in crate_reports {
         let pixels = u128::from(report.report.scenario.size.width)
             .saturating_mul(u128::from(report.report.scenario.size.height))
@@ -304,7 +305,7 @@ pub fn support_metrics_crate_markdown(
         let ns_per_px = report.report.measurement.ns_per_iter() / pixels;
         let counters = metrics_counters(report);
         out.push_str(&format!(
-            "| {} | {} | {} | {} | {} | {:?} | {} | {}x{} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+            "| {} | {} | {} | {} | {} | {:?} | {} | {} | {}x{} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
             report.input_fixture.label(),
             report.row.operation,
             operation_method(report.row.crate_name, report.row.operation),
@@ -312,6 +313,7 @@ pub fn support_metrics_crate_markdown(
             fourcc_label(report.row.output_format),
             report.row.path_kind,
             report.report.selected_path_label(),
+            backend_label(report),
             report.report.scenario.size.width,
             report.report.scenario.size.height,
             report.report.measurement.iterations,
@@ -339,6 +341,146 @@ pub(crate) fn metrics_counters(report: &SupportBenchmarkReport) -> eidos_core::C
         .as_ref()
         .map(|metrics| metrics.counters)
         .unwrap_or_default()
+}
+
+pub(crate) fn backend_label(report: &SupportBenchmarkReport) -> &'static str {
+    let row = &report.row;
+    let input = row.input_format;
+    let output = row.output_format;
+    match (row.crate_name, row.operation) {
+        ("color", "convert_to_luma") if is_rgb_packed(input) => {
+            detected_x86_backend(X86Backend::Ssse3)
+        }
+        ("color", "channel_swap")
+            if is_four_channel_packed(input) && is_four_channel_packed(output) =>
+        {
+            detected_x86_backend(X86Backend::Ssse3)
+        }
+        ("color", "alpha_premultiply") if is_four_channel_packed(input) => {
+            detected_x86_backend(X86Backend::Ssse3)
+        }
+        ("color", "rgb_to_ycbcr" | "ycbcr_to_rgb")
+            if is_four_channel_packed(input) && is_four_channel_packed(output) =>
+        {
+            detected_x86_backend(X86Backend::Sse41)
+        }
+        ("mask", "threshold") if is_luma_native(input) => detected_x86_backend(X86Backend::Sse2),
+        ("mask", "threshold") if is_rgb_packed(input) => detected_x86_backend(X86Backend::Ssse3),
+        ("mask", "combine" | "invert" | "morphology") => detected_x86_backend(X86Backend::Sse2),
+        ("mask", "downscale") => detected_x86_backend(X86Backend::Ssse3),
+        ("motion", "difference" | "absolute_difference" | "threshold_difference")
+            if is_luma_native(input) =>
+        {
+            detected_x86_backend(X86Backend::Sse2)
+        }
+        ("motion", "scene_change") if is_luma_native(input) => {
+            detected_x86_backend(X86Backend::Sse2)
+        }
+        ("motion", "scene_change") if is_rgb_packed(input) => {
+            detected_x86_backend(X86Backend::Ssse3)
+        }
+        ("motion", "highlight_motion") if is_four_channel_packed(input) => {
+            detected_x86_backend(X86Backend::Ssse3)
+        }
+        ("filter", "blur_gaussian" | "unsharp_mask" | "high_boost_sharpen")
+            if is_luma_native(input) =>
+        {
+            detected_x86_backend(X86Backend::Sse2)
+        }
+        ("filter", "edge_luma" | "sobel_edges" | "prewitt_edges" | "scharr_edges")
+            if is_luma_native(input) =>
+        {
+            detected_x86_backend(X86Backend::Sse2)
+        }
+        ("filter", "edge_luma" | "sobel_edges" | "prewitt_edges" | "scharr_edges")
+            if is_rgb_packed(input) =>
+        {
+            detected_x86_edge_packed_backend()
+        }
+        ("filter", "blur_median") => detected_x86_backend(X86Backend::Sse2),
+        (
+            "contour",
+            "suzuki_abe_external_border_following" | "suzuki_abe_ccomp_border_following",
+        ) => detected_x86_scan_backend(),
+        _ => "scalar",
+    }
+}
+
+#[derive(Clone, Copy)]
+enum X86Backend {
+    Sse2,
+    Ssse3,
+    Sse41,
+}
+
+fn detected_x86_backend(backend: X86Backend) -> &'static str {
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        match backend {
+            X86Backend::Sse2 => {
+                if std::is_x86_feature_detected!("sse2") {
+                    "x86-sse2"
+                } else {
+                    "scalar"
+                }
+            }
+            X86Backend::Ssse3 => {
+                if std::is_x86_feature_detected!("ssse3") {
+                    "x86-ssse3"
+                } else {
+                    "scalar"
+                }
+            }
+            X86Backend::Sse41 => {
+                if std::is_x86_feature_detected!("sse4.1") && std::is_x86_feature_detected!("ssse3")
+                {
+                    "x86-sse4.1"
+                } else {
+                    "scalar"
+                }
+            }
+        }
+    }
+    #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+    {
+        let _ = backend;
+        "scalar"
+    }
+}
+
+fn detected_x86_scan_backend() -> &'static str {
+    if detected_x86_backend(X86Backend::Sse2) == "x86-sse2" {
+        "x86-sse2-scan"
+    } else {
+        "scalar"
+    }
+}
+
+fn detected_x86_edge_packed_backend() -> &'static str {
+    if detected_x86_backend(X86Backend::Sse2) == "x86-sse2"
+        && detected_x86_backend(X86Backend::Ssse3) == "x86-ssse3"
+    {
+        "x86-sse2+ssse3"
+    } else if detected_x86_backend(X86Backend::Sse2) == "x86-sse2" {
+        "x86-sse2"
+    } else {
+        "scalar"
+    }
+}
+
+fn is_luma_native(fourcc: FourCc) -> bool {
+    matches!(fourcc, FourCc::R8 | FourCc::GREY | FourCc::NV12)
+}
+
+fn is_rgb_packed(fourcc: FourCc) -> bool {
+    matches!(
+        fourcc,
+        FourCc::RG24 | FourCc::RGB3 | FourCc::BGR3 | FourCc::BG24 | FourCc::RGBA | FourCc::BGRA
+    )
+}
+
+fn is_four_channel_packed(fourcc: FourCc) -> bool {
+    matches!(fourcc, FourCc::RGBA | FourCc::BGRA)
 }
 
 pub(crate) fn time_label(ns: u128) -> String {

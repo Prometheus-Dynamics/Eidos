@@ -9,8 +9,8 @@ use eidos_core::{
     CvPathDeclaration, CvPathKind, CvPathPolicy, EidosError, FourCc,
 };
 use eidos_frame::{
-    LumaPolicy, LumaRows, LumaSourceKind, luma_source, validate_no_alias_if_required,
-    validate_same_dimensions, validate_writable,
+    LumaPolicy, LumaRows, LumaSourceKind, luma_source, median_3x3_u8_clamp_row,
+    validate_no_alias_if_required, validate_same_dimensions, validate_writable,
 };
 use eidos_sampling::{border_coord, sample_luma};
 

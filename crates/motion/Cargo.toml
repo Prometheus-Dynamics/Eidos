@@ -19,6 +19,10 @@ eidos-test-fixtures.workspace = true
 [features]
 default = []
 metrics = ["eidos-core/metrics"]
+rayon = []
+simd = ["eidos-frame/simd"]
+neon = []
+x86 = ["eidos-frame/x86"]
 
 [lints]
 workspace = true

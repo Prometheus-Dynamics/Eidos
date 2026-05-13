@@ -1,5 +1,9 @@
 use crate::PackedChannels;
 use eidos_core::{PixelValue, Rgb8, Rgba8};
+use std::mem::size_of;
+
+#[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+mod x86;
 
 pub fn read_rgb8(pixel: &[u8], channels: PackedChannels) -> Rgb8 {
     match channels {
@@ -90,6 +94,1076 @@ pub fn rgb8_luma(rgb: Rgb8) -> u8 {
 
 pub fn packed_luma(pixel: &[u8], channels: PackedChannels) -> u8 {
     rgb8_luma(read_rgb8(pixel, channels))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LumaDifferenceMode {
+    Absolute,
+    CurrentBrighter,
+    CurrentDarker,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BinaryMaskCombineMode {
+    And,
+    Or,
+    Xor,
+    Subtract,
+    Replace,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BinaryMorphology3x3Mode {
+    Dilate,
+    Erode,
+    Gradient,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Gradient3x3MagnitudeMode {
+    Sobel,
+    Prewitt,
+    Scharr,
+}
+
+#[inline(always)]
+pub fn packed_rgb_offsets(channels: PackedChannels) -> (usize, usize, usize) {
+    match channels {
+        PackedChannels::Rgb | PackedChannels::Rgba => (0, 1, 2),
+        PackedChannels::Bgr | PackedChannels::Bgra => (2, 1, 0),
+    }
+}
+
+#[inline(always)]
+pub fn packed_luma_rgb(r: u8, g: u8, b: u8) -> u8 {
+    ((LUMA_R[r as usize] + LUMA_G[g as usize] + LUMA_B[b as usize]) >> 8) as u8
+}
+
+#[inline(always)]
+fn packed_luma_rgb_direct(r: u8, g: u8, b: u8) -> u8 {
+    ((77u16 * r as u16 + 150u16 * g as u16 + 29u16 * b as u16) >> 8) as u8
+}
+
+#[inline(always)]
+pub fn packed_luma_fast(pixel: &[u8], offsets: (usize, usize, usize)) -> u8 {
+    packed_luma_rgb(pixel[offsets.0], pixel[offsets.1], pixel[offsets.2])
+}
+
+pub fn packed_luma_row(channels: PackedChannels, width: usize, src: &[u8], dst: &mut [u8]) {
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        if x86::packed_luma_row(channels, width, src, dst) {
+            return;
+        }
+    }
+    match channels {
+        PackedChannels::Rgb => packed_luma_row_layout::<3, 0, 1, 2>(width, src, dst),
+        PackedChannels::Bgr => packed_luma_row_layout::<3, 2, 1, 0>(width, src, dst),
+        PackedChannels::Rgba => packed_luma_row_layout::<4, 0, 1, 2>(width, src, dst),
+        PackedChannels::Bgra => packed_luma_row_layout::<4, 2, 1, 0>(width, src, dst),
+    }
+}
+
+pub fn threshold_packed_luma_row(
+    channels: PackedChannels,
+    level: u8,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) {
+    let len = width
+        .min(dst.len())
+        .min(src.len() / channels.bytes_per_pixel());
+    if level == 0 {
+        dst[..len].fill(255);
+        return;
+    }
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        if x86::threshold_packed_luma_row(channels, level, len, src, dst) {
+            return;
+        }
+    }
+    match channels {
+        PackedChannels::Rgb => threshold_packed_luma_row_layout::<3, 0, 1, 2>(level, len, src, dst),
+        PackedChannels::Bgr => threshold_packed_luma_row_layout::<3, 2, 1, 0>(level, len, src, dst),
+        PackedChannels::Rgba => {
+            threshold_packed_luma_row_layout::<4, 0, 1, 2>(level, len, src, dst)
+        }
+        PackedChannels::Bgra => {
+            threshold_packed_luma_row_layout::<4, 2, 1, 0>(level, len, src, dst)
+        }
+    }
+}
+
+pub fn threshold_luma_native_row(level: u8, src: &[u8], dst: &mut [u8]) {
+    let len = src.len().min(dst.len());
+    if level == 0 {
+        dst[..len].fill(255);
+        return;
+    }
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        if x86::threshold_luma_native_row(level, &src[..len], &mut dst[..len]) {
+            return;
+        }
+    }
+    threshold_luma_native_row_scalar(level, &src[..len], &mut dst[..len]);
+}
+
+pub fn difference_luma_native_mask_row(
+    mode: LumaDifferenceMode,
+    threshold: u8,
+    prev: &[u8],
+    current: &[u8],
+    dst: &mut [u8],
+) {
+    let len = prev.len().min(current.len()).min(dst.len());
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        if x86::difference_luma_native_mask_row(
+            mode,
+            threshold,
+            &prev[..len],
+            &current[..len],
+            &mut dst[..len],
+        ) {
+            return;
+        }
+    }
+    difference_luma_native_mask_row_scalar(
+        mode,
+        threshold,
+        &prev[..len],
+        &current[..len],
+        &mut dst[..len],
+    );
+}
+
+pub fn sum_abs_diff_native_row(prev: &[u8], current: &[u8]) -> u64 {
+    let len = prev.len().min(current.len());
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        if let Some(sum) = x86::sum_abs_diff_native_row(&prev[..len], &current[..len]) {
+            return sum;
+        }
+    }
+    sum_abs_diff_native_row_scalar(&prev[..len], &current[..len])
+}
+
+pub fn sum_abs_diff_packed_luma_row(
+    channels: PackedChannels,
+    width: usize,
+    prev: &[u8],
+    current: &[u8],
+) -> u64 {
+    let len = width
+        .min(prev.len() / channels.bytes_per_pixel())
+        .min(current.len() / channels.bytes_per_pixel());
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        if let Some(sum) = x86::sum_abs_diff_packed_luma_row(channels, len, prev, current) {
+            return sum;
+        }
+    }
+    match channels {
+        PackedChannels::Rgb => {
+            sum_abs_diff_packed_luma_row_layout::<3, 0, 1, 2>(len, prev, current)
+        }
+        PackedChannels::Bgr => {
+            sum_abs_diff_packed_luma_row_layout::<3, 2, 1, 0>(len, prev, current)
+        }
+        PackedChannels::Rgba => {
+            sum_abs_diff_packed_luma_row_layout::<4, 0, 1, 2>(len, prev, current)
+        }
+        PackedChannels::Bgra => {
+            sum_abs_diff_packed_luma_row_layout::<4, 2, 1, 0>(len, prev, current)
+        }
+    }
+}
+
+pub fn combine_binary_mask_row(
+    mode: BinaryMaskCombineMode,
+    lhs: &[u8],
+    rhs: &[u8],
+    dst: &mut [u8],
+) {
+    let len = lhs.len().min(rhs.len()).min(dst.len());
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        if x86::combine_binary_mask_row(mode, &lhs[..len], &rhs[..len], &mut dst[..len]) {
+            return;
+        }
+    }
+    combine_binary_mask_row_scalar(mode, &lhs[..len], &rhs[..len], &mut dst[..len]);
+}
+
+pub fn invert_mask_row(row: &mut [u8]) {
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        if x86::invert_mask_row(row) {
+            return;
+        }
+    }
+    for byte in row {
+        *byte = 255u8.saturating_sub(*byte);
+    }
+}
+
+pub fn binary_morphology_3x3_inner_row(
+    mode: BinaryMorphology3x3Mode,
+    prev: &[u8],
+    curr: &[u8],
+    next: &[u8],
+    dst: &mut [u8],
+) {
+    let len = prev.len().min(curr.len()).min(next.len()).min(dst.len());
+    if len < 3 {
+        return;
+    }
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        if x86::binary_morphology_3x3_inner_row(
+            mode,
+            &prev[..len],
+            &curr[..len],
+            &next[..len],
+            &mut dst[..len],
+        ) {
+            return;
+        }
+    }
+    binary_morphology_3x3_inner_row_scalar(
+        mode,
+        &prev[..len],
+        &curr[..len],
+        &next[..len],
+        &mut dst[..len],
+    );
+}
+
+pub fn swap_rgb_bgr_packed_row(channels: PackedChannels, width: usize, src: &[u8], dst: &mut [u8]) {
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        if x86::swap_rgb_bgr_packed_row(channels, width, src, dst) {
+            return;
+        }
+    }
+    match channels {
+        PackedChannels::Rgb | PackedChannels::Bgr => {
+            swap_rgb_bgr_packed_row_layout::<3>(width, src, dst)
+        }
+        PackedChannels::Rgba | PackedChannels::Bgra => {
+            swap_rgb_bgr_packed_row_layout::<4>(width, src, dst)
+        }
+    }
+}
+
+pub fn alpha_premultiply_packed_row(
+    channels: PackedChannels,
+    width: usize,
+    row: &mut [u8],
+) -> bool {
+    if !matches!(channels, PackedChannels::Rgba | PackedChannels::Bgra) {
+        return false;
+    }
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        if x86::alpha_premultiply_packed_row(channels, width, row) {
+            return true;
+        }
+    }
+    alpha_premultiply_packed_row_scalar(width, row);
+    true
+}
+
+pub fn horizontal_3tap_luma_row_u16(data: &[u8], width: usize, out: &mut [u16]) {
+    let len = data.len().min(width).min(out.len());
+    if len == 0 {
+        return;
+    }
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        if x86::horizontal_3tap_luma_row_u16(&data[..len], &mut out[..len]) {
+            return;
+        }
+    }
+    horizontal_3tap_luma_row_u16_scalar(&data[..len], &mut out[..len]);
+}
+
+pub fn horizontal_3tap_luma_row_u32(data: &[u8], width: usize, out: &mut [u32]) {
+    let len = data.len().min(width).min(out.len());
+    if len == 0 {
+        return;
+    }
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        if x86::horizontal_3tap_luma_row_u32(&data[..len], &mut out[..len]) {
+            return;
+        }
+    }
+    horizontal_3tap_luma_row_u32_scalar(&data[..len], &mut out[..len]);
+}
+
+pub fn rgb_to_ycbcr_packed_row(
+    src_channels: PackedChannels,
+    dst_channels: PackedChannels,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) -> bool {
+    if !matches!(
+        (src_channels, dst_channels),
+        (
+            PackedChannels::Rgba | PackedChannels::Bgra,
+            PackedChannels::Rgba | PackedChannels::Bgra
+        )
+    ) {
+        return false;
+    }
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        if x86::rgb_to_ycbcr_packed_row(src_channels, dst_channels, width, src, dst) {
+            return true;
+        }
+    }
+    rgb_to_ycbcr_packed_row_scalar(src_channels, dst_channels, width, src, dst);
+    true
+}
+
+pub fn ycbcr_to_rgb_packed_row(
+    src_channels: PackedChannels,
+    dst_channels: PackedChannels,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) -> bool {
+    if !matches!(
+        (src_channels, dst_channels),
+        (
+            PackedChannels::Rgba | PackedChannels::Bgra,
+            PackedChannels::Rgba | PackedChannels::Bgra
+        )
+    ) {
+        return false;
+    }
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        if x86::ycbcr_to_rgb_packed_row(src_channels, dst_channels, width, src, dst) {
+            return true;
+        }
+    }
+    ycbcr_to_rgb_packed_row_scalar(src_channels, dst_channels, width, src, dst);
+    true
+}
+
+pub fn downscale_2x2_u8_row(row0: &[u8], row1: &[u8], dst: &mut [u8]) {
+    let len = dst.len().min(row0.len() / 2).min(row1.len() / 2);
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        if x86::downscale_2x2_u8_row(row0, row1, &mut dst[..len]) {
+            return;
+        }
+    }
+    downscale_2x2_u8_row_scalar(row0, row1, &mut dst[..len]);
+}
+
+pub fn mask_highlight_replace_packed_row(
+    channels: PackedChannels,
+    width: usize,
+    mask: &[u8],
+    row: &mut [u8],
+    r: u8,
+    g: u8,
+    b: u8,
+) -> bool {
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        if x86::mask_highlight_replace_packed_row(channels, width, mask, row, r, g, b) {
+            return true;
+        }
+    }
+    match channels {
+        PackedChannels::Rgb => {
+            mask_highlight_replace_packed_row_scalar::<3, 0, 1, 2>(width, mask, row, r, g, b)
+        }
+        PackedChannels::Bgr => {
+            mask_highlight_replace_packed_row_scalar::<3, 2, 1, 0>(width, mask, row, r, g, b)
+        }
+        PackedChannels::Rgba => {
+            mask_highlight_replace_packed_row_scalar::<4, 0, 1, 2>(width, mask, row, r, g, b)
+        }
+        PackedChannels::Bgra => {
+            mask_highlight_replace_packed_row_scalar::<4, 2, 1, 0>(width, mask, row, r, g, b)
+        }
+    }
+    true
+}
+
+pub fn median_3x3_u8_clamp_row(
+    row0: &[u8],
+    row1: &[u8],
+    row2: &[u8],
+    width: usize,
+    dst: &mut [u8],
+) {
+    let len = width
+        .min(row0.len())
+        .min(row1.len())
+        .min(row2.len())
+        .min(dst.len());
+    if len == 0 {
+        return;
+    }
+    dst[0] = median_3x3_u8_clamp_pixel(row0, row1, row2, 0, len);
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    let mut x = x86::median_3x3_u8_clamp_row(row0, row1, row2, len, dst);
+    #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+    let mut x = 1usize;
+    while x < len.saturating_sub(1) {
+        dst[x] = median_3x3_u8_clamp_pixel(row0, row1, row2, x, len);
+        x += 1;
+    }
+    if len > 1 {
+        let last = len - 1;
+        dst[last] = median_3x3_u8_clamp_pixel(row0, row1, row2, last, len);
+    }
+}
+
+pub fn gradient_3x3_magnitude_u8_clamp_row(
+    mode: Gradient3x3MagnitudeMode,
+    row0: &[u8],
+    row1: &[u8],
+    row2: &[u8],
+    width: usize,
+    dst: &mut [u8],
+) {
+    let len = width
+        .min(row0.len())
+        .min(row1.len())
+        .min(row2.len())
+        .min(dst.len());
+    if len == 0 {
+        return;
+    }
+    dst[0] = gradient_3x3_magnitude_u8_clamp_pixel(mode, row0, row1, row2, 0, len);
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    let mut x = x86::gradient_3x3_magnitude_u8_clamp_row(mode, row0, row1, row2, len, dst);
+    #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+    let mut x = 1usize;
+    while x < len.saturating_sub(1) {
+        dst[x] = gradient_3x3_magnitude_u8_clamp_pixel(mode, row0, row1, row2, x, len);
+        x += 1;
+    }
+    if len > 1 {
+        let last = len - 1;
+        dst[last] = gradient_3x3_magnitude_u8_clamp_pixel(mode, row0, row1, row2, last, len);
+    }
+}
+
+pub fn first_nonzero_u8(values: &[u8]) -> Option<usize> {
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        return x86::first_nonzero_u8(values);
+    }
+    #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+    {
+        first_nonzero_u8_scalar(values)
+    }
+}
+
+pub fn last_nonzero_u8(values: &[u8]) -> Option<usize> {
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        return x86::last_nonzero_u8(values);
+    }
+    #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+    {
+        last_nonzero_u8_scalar(values)
+    }
+}
+
+pub fn slice_has_nonzero_u8(values: &[u8]) -> bool {
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        return x86::slice_has_nonzero_u8(values);
+    }
+    #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+    {
+        slice_has_nonzero_u8_scalar(values)
+    }
+}
+
+pub fn slice_has_zero_u8(values: &[u8]) -> bool {
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        return x86::slice_has_zero_u8(values);
+    }
+    #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+    {
+        slice_has_zero_u8_scalar(values)
+    }
+}
+
+pub fn packed_luma_difference_mask_row(
+    prev_channels: PackedChannels,
+    current_channels: PackedChannels,
+    width: usize,
+    mode: LumaDifferenceMode,
+    threshold: u8,
+    prev: &[u8],
+    current: &[u8],
+    dst: &mut [u8],
+) {
+    match (prev_channels, current_channels) {
+        (PackedChannels::Rgb, PackedChannels::Rgb) => {
+            packed_luma_difference_mask_row_layout::<3, 0, 1, 2, 3, 0, 1, 2>(
+                width, mode, threshold, prev, current, dst,
+            )
+        }
+        (PackedChannels::Rgb, PackedChannels::Bgr) => {
+            packed_luma_difference_mask_row_layout::<3, 0, 1, 2, 3, 2, 1, 0>(
+                width, mode, threshold, prev, current, dst,
+            )
+        }
+        (PackedChannels::Rgb, PackedChannels::Rgba) => {
+            packed_luma_difference_mask_row_layout::<3, 0, 1, 2, 4, 0, 1, 2>(
+                width, mode, threshold, prev, current, dst,
+            )
+        }
+        (PackedChannels::Rgb, PackedChannels::Bgra) => {
+            packed_luma_difference_mask_row_layout::<3, 0, 1, 2, 4, 2, 1, 0>(
+                width, mode, threshold, prev, current, dst,
+            )
+        }
+        (PackedChannels::Bgr, PackedChannels::Rgb) => {
+            packed_luma_difference_mask_row_layout::<3, 2, 1, 0, 3, 0, 1, 2>(
+                width, mode, threshold, prev, current, dst,
+            )
+        }
+        (PackedChannels::Bgr, PackedChannels::Bgr) => {
+            packed_luma_difference_mask_row_layout::<3, 2, 1, 0, 3, 2, 1, 0>(
+                width, mode, threshold, prev, current, dst,
+            )
+        }
+        (PackedChannels::Bgr, PackedChannels::Rgba) => {
+            packed_luma_difference_mask_row_layout::<3, 2, 1, 0, 4, 0, 1, 2>(
+                width, mode, threshold, prev, current, dst,
+            )
+        }
+        (PackedChannels::Bgr, PackedChannels::Bgra) => {
+            packed_luma_difference_mask_row_layout::<3, 2, 1, 0, 4, 2, 1, 0>(
+                width, mode, threshold, prev, current, dst,
+            )
+        }
+        (PackedChannels::Rgba, PackedChannels::Rgb) => {
+            packed_luma_difference_mask_row_layout::<4, 0, 1, 2, 3, 0, 1, 2>(
+                width, mode, threshold, prev, current, dst,
+            )
+        }
+        (PackedChannels::Rgba, PackedChannels::Bgr) => {
+            packed_luma_difference_mask_row_layout::<4, 0, 1, 2, 3, 2, 1, 0>(
+                width, mode, threshold, prev, current, dst,
+            )
+        }
+        (PackedChannels::Rgba, PackedChannels::Rgba) => {
+            packed_luma_difference_mask_row_layout::<4, 0, 1, 2, 4, 0, 1, 2>(
+                width, mode, threshold, prev, current, dst,
+            )
+        }
+        (PackedChannels::Rgba, PackedChannels::Bgra) => {
+            packed_luma_difference_mask_row_layout::<4, 0, 1, 2, 4, 2, 1, 0>(
+                width, mode, threshold, prev, current, dst,
+            )
+        }
+        (PackedChannels::Bgra, PackedChannels::Rgb) => {
+            packed_luma_difference_mask_row_layout::<4, 2, 1, 0, 3, 0, 1, 2>(
+                width, mode, threshold, prev, current, dst,
+            )
+        }
+        (PackedChannels::Bgra, PackedChannels::Bgr) => {
+            packed_luma_difference_mask_row_layout::<4, 2, 1, 0, 3, 2, 1, 0>(
+                width, mode, threshold, prev, current, dst,
+            )
+        }
+        (PackedChannels::Bgra, PackedChannels::Rgba) => {
+            packed_luma_difference_mask_row_layout::<4, 2, 1, 0, 4, 0, 1, 2>(
+                width, mode, threshold, prev, current, dst,
+            )
+        }
+        (PackedChannels::Bgra, PackedChannels::Bgra) => {
+            packed_luma_difference_mask_row_layout::<4, 2, 1, 0, 4, 2, 1, 0>(
+                width, mode, threshold, prev, current, dst,
+            )
+        }
+    }
+}
+
+#[inline]
+fn alpha_premultiply_packed_row_scalar(width: usize, row: &mut [u8]) {
+    let len = width.min(row.len() / 4);
+    for pixel in row.chunks_exact_mut(4).take(len) {
+        let alpha = u16::from(pixel[3]);
+        pixel[0] = ((u16::from(pixel[0]) * alpha + 127) / 255) as u8;
+        pixel[1] = ((u16::from(pixel[1]) * alpha + 127) / 255) as u8;
+        pixel[2] = ((u16::from(pixel[2]) * alpha + 127) / 255) as u8;
+    }
+}
+
+#[inline]
+fn horizontal_3tap_luma_row_u16_scalar(data: &[u8], out: &mut [u16]) {
+    let len = data.len().min(out.len());
+    if len == 0 {
+        return;
+    }
+    out[0] = 3 * u16::from(data[0]) + u16::from(data[len.min(2) - 1]);
+    for x in 1..len.saturating_sub(1) {
+        out[x] = u16::from(data[x - 1]) + 2 * u16::from(data[x]) + u16::from(data[x + 1]);
+    }
+    if len > 1 {
+        out[len - 1] = u16::from(data[len - 2]) + 3 * u16::from(data[len - 1]);
+    }
+}
+
+#[inline]
+fn horizontal_3tap_luma_row_u32_scalar(data: &[u8], out: &mut [u32]) {
+    let len = data.len().min(out.len());
+    if len == 0 {
+        return;
+    }
+    out[0] = 3 * u32::from(data[0]) + u32::from(data[len.min(2) - 1]);
+    for x in 1..len.saturating_sub(1) {
+        out[x] = u32::from(data[x - 1]) + 2 * u32::from(data[x]) + u32::from(data[x + 1]);
+    }
+    if len > 1 {
+        out[len - 1] = u32::from(data[len - 2]) + 3 * u32::from(data[len - 1]);
+    }
+}
+
+#[inline]
+fn rgb_to_ycbcr_packed_row_scalar(
+    src_channels: PackedChannels,
+    dst_channels: PackedChannels,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) {
+    let len = width.min(src.len() / 4).min(dst.len() / 4);
+    let (sr, sg, sb) = packed_rgb_offsets(src_channels);
+    let (dy, dcb, dcr) = packed_rgb_offsets(dst_channels);
+    for x in 0..len {
+        let offset = x * 4;
+        let r = i32::from(src[offset + sr]);
+        let g = i32::from(src[offset + sg]);
+        let b = i32::from(src[offset + sb]);
+        dst[offset + dy] = bt601_i32_to_u8(19_595 * r + 38_470 * g + 7_471 * b);
+        dst[offset + dcb] = bt601_i32_to_u8(8_388_608 - 11_059 * r - 21_709 * g + 32_768 * b);
+        dst[offset + dcr] = bt601_i32_to_u8(8_388_608 + 32_768 * r - 27_439 * g - 5_329 * b);
+        dst[offset + 3] = src[offset + 3];
+    }
+}
+
+#[inline]
+fn ycbcr_to_rgb_packed_row_scalar(
+    src_channels: PackedChannels,
+    dst_channels: PackedChannels,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) {
+    let len = width.min(src.len() / 4).min(dst.len() / 4);
+    let (sy, scb, scr) = packed_rgb_offsets(src_channels);
+    let (dr, dg, db) = packed_rgb_offsets(dst_channels);
+    for x in 0..len {
+        let offset = x * 4;
+        let y = i32::from(src[offset + sy]) << 16;
+        let cb = i32::from(src[offset + scb]) - 128;
+        let cr = i32::from(src[offset + scr]) - 128;
+        dst[offset + dr] = bt601_i32_to_u8(y + 91_881 * cr);
+        dst[offset + dg] = bt601_i32_to_u8(y - 22_553 * cb - 46_802 * cr);
+        dst[offset + db] = bt601_i32_to_u8(y + 116_130 * cb);
+        dst[offset + 3] = src[offset + 3];
+    }
+}
+
+#[inline]
+fn bt601_i32_to_u8(value: i32) -> u8 {
+    ((value + 32_768) >> 16).clamp(0, 255) as u8
+}
+
+#[inline]
+fn downscale_2x2_u8_row_scalar(row0: &[u8], row1: &[u8], dst: &mut [u8]) {
+    let len = dst.len().min(row0.len() / 2).min(row1.len() / 2);
+    for (x, out) in dst.iter_mut().enumerate().take(len) {
+        let offset = x * 2;
+        let sum = u16::from(row0[offset])
+            + u16::from(row0[offset + 1])
+            + u16::from(row1[offset])
+            + u16::from(row1[offset + 1]);
+        *out = (sum >> 2) as u8;
+    }
+}
+
+#[inline]
+fn mask_highlight_replace_packed_row_scalar<
+    const BPP: usize,
+    const R: usize,
+    const G: usize,
+    const B: usize,
+>(
+    width: usize,
+    mask: &[u8],
+    row: &mut [u8],
+    r: u8,
+    g: u8,
+    b: u8,
+) {
+    let len = width.min(mask.len()).min(row.len() / BPP);
+    for (x, mask) in mask.iter().copied().enumerate().take(len) {
+        if mask != 0 {
+            let offset = x * BPP;
+            row[offset + R] = r;
+            row[offset + G] = g;
+            row[offset + B] = b;
+        }
+    }
+}
+
+pub(super) fn first_nonzero_u8_scalar(values: &[u8]) -> Option<usize> {
+    values.iter().position(|&value| value != 0)
+}
+
+pub(super) fn last_nonzero_u8_scalar(values: &[u8]) -> Option<usize> {
+    values.iter().rposition(|&value| value != 0)
+}
+
+pub(super) fn slice_has_nonzero_u8_scalar(values: &[u8]) -> bool {
+    let mut chunks = values.chunks_exact(size_of::<u64>());
+    for chunk in &mut chunks {
+        if u64::from_ne_bytes(chunk.try_into().unwrap()) != 0 {
+            return true;
+        }
+    }
+    chunks.remainder().iter().any(|&value| value != 0)
+}
+
+pub(super) fn slice_has_zero_u8_scalar(values: &[u8]) -> bool {
+    const LO_BITS: u64 = 0x0101_0101_0101_0101;
+    const HI_BITS: u64 = 0x8080_8080_8080_8080;
+
+    let mut chunks = values.chunks_exact(size_of::<u64>());
+    for chunk in &mut chunks {
+        let word = u64::from_ne_bytes(chunk.try_into().unwrap());
+        if ((word.wrapping_sub(LO_BITS)) & !word & HI_BITS) != 0 {
+            return true;
+        }
+    }
+    chunks.remainder().contains(&0)
+}
+
+#[inline(always)]
+fn median_3x3_u8_clamp_pixel(row0: &[u8], row1: &[u8], row2: &[u8], x: usize, len: usize) -> u8 {
+    let left = x.saturating_sub(1);
+    let right = (x + 1).min(len - 1);
+    median9_u8([
+        row0[left],
+        row0[x],
+        row0[right],
+        row1[left],
+        row1[x],
+        row1[right],
+        row2[left],
+        row2[x],
+        row2[right],
+    ])
+}
+
+fn median9_u8(mut values: [u8; 9]) -> u8 {
+    macro_rules! sort_pair {
+        ($a:expr, $b:expr) => {
+            if values[$a] > values[$b] {
+                values.swap($a, $b);
+            }
+        };
+    }
+    sort_pair!(1, 2);
+    sort_pair!(4, 5);
+    sort_pair!(7, 8);
+    sort_pair!(0, 1);
+    sort_pair!(3, 4);
+    sort_pair!(6, 7);
+    sort_pair!(1, 2);
+    sort_pair!(4, 5);
+    sort_pair!(7, 8);
+    sort_pair!(0, 3);
+    sort_pair!(5, 8);
+    sort_pair!(4, 7);
+    sort_pair!(3, 6);
+    sort_pair!(1, 4);
+    sort_pair!(2, 5);
+    sort_pair!(4, 7);
+    sort_pair!(4, 2);
+    sort_pair!(6, 4);
+    sort_pair!(4, 2);
+    values[4]
+}
+
+#[inline(always)]
+fn gradient_3x3_magnitude_u8_clamp_pixel(
+    mode: Gradient3x3MagnitudeMode,
+    row0: &[u8],
+    row1: &[u8],
+    row2: &[u8],
+    x: usize,
+    len: usize,
+) -> u8 {
+    let left = x.saturating_sub(1);
+    let right = (x + 1).min(len - 1);
+    let tl = i16::from(row0[left]);
+    let tc = i16::from(row0[x]);
+    let tr = i16::from(row0[right]);
+    let ml = i16::from(row1[left]);
+    let mr = i16::from(row1[right]);
+    let bl = i16::from(row2[left]);
+    let bc = i16::from(row2[x]);
+    let br = i16::from(row2[right]);
+    let (gx, gy, divisor) = match mode {
+        Gradient3x3MagnitudeMode::Sobel => (
+            (tr + 2 * mr + br) - (tl + 2 * ml + bl),
+            (bl + 2 * bc + br) - (tl + 2 * tc + tr),
+            4u16,
+        ),
+        Gradient3x3MagnitudeMode::Prewitt => (
+            (tr + mr + br) - (tl + ml + bl),
+            (bl + bc + br) - (tl + tc + tr),
+            3u16,
+        ),
+        Gradient3x3MagnitudeMode::Scharr => (
+            (3 * tr + 10 * mr + 3 * br) - (3 * tl + 10 * ml + 3 * bl),
+            (3 * bl + 10 * bc + 3 * br) - (3 * tl + 10 * tc + 3 * tr),
+            16u16,
+        ),
+    };
+    ((gx.unsigned_abs() + gy.unsigned_abs()) / divisor).min(255) as u8
+}
+
+#[inline]
+fn swap_rgb_bgr_packed_row_layout<const BPP: usize>(width: usize, src: &[u8], dst: &mut [u8]) {
+    let len = width.min(src.len() / BPP).min(dst.len() / BPP);
+    for (src, dst) in src
+        .chunks_exact(BPP)
+        .zip(dst.chunks_exact_mut(BPP))
+        .take(len)
+    {
+        dst[0] = src[2];
+        dst[1] = src[1];
+        dst[2] = src[0];
+        if BPP == 4 {
+            dst[3] = src[3];
+        }
+    }
+}
+
+#[inline]
+fn sum_abs_diff_native_row_scalar(prev: &[u8], current: &[u8]) -> u64 {
+    prev.iter()
+        .zip(current.iter())
+        .map(|(prev, current)| u64::from(current.abs_diff(*prev)))
+        .sum()
+}
+
+#[inline]
+fn sum_abs_diff_packed_luma_row_layout<
+    const BPP: usize,
+    const R: usize,
+    const G: usize,
+    const B: usize,
+>(
+    width: usize,
+    prev: &[u8],
+    current: &[u8],
+) -> u64 {
+    let len = width.min(prev.len() / BPP).min(current.len() / BPP);
+    let mut sum = 0u64;
+    for (prev, current) in prev
+        .chunks_exact(BPP)
+        .zip(current.chunks_exact(BPP))
+        .take(len)
+    {
+        let prev_luma = packed_luma_rgb(prev[R], prev[G], prev[B]);
+        let current_luma = packed_luma_rgb(current[R], current[G], current[B]);
+        sum += u64::from(current_luma.abs_diff(prev_luma));
+    }
+    sum
+}
+
+#[inline]
+fn combine_binary_mask_row_scalar(
+    mode: BinaryMaskCombineMode,
+    lhs: &[u8],
+    rhs: &[u8],
+    dst: &mut [u8],
+) {
+    for ((lhs, rhs), dst) in lhs.iter().zip(rhs.iter()).zip(dst.iter_mut()) {
+        let lhs_on = *lhs != 0;
+        let rhs_on = *rhs != 0;
+        let on = match mode {
+            BinaryMaskCombineMode::And => lhs_on && rhs_on,
+            BinaryMaskCombineMode::Or => lhs_on || rhs_on,
+            BinaryMaskCombineMode::Xor => lhs_on ^ rhs_on,
+            BinaryMaskCombineMode::Subtract => lhs_on && !rhs_on,
+            BinaryMaskCombineMode::Replace => lhs_on,
+        };
+        *dst = 0u8.wrapping_sub(on as u8);
+    }
+}
+
+#[inline]
+fn threshold_luma_native_row_scalar(level: u8, src: &[u8], dst: &mut [u8]) {
+    for (src, dst) in src.iter().zip(dst.iter_mut()) {
+        *dst = 0u8.wrapping_sub((*src >= level) as u8);
+    }
+}
+
+#[inline]
+fn threshold_packed_luma_row_layout<
+    const BPP: usize,
+    const R: usize,
+    const G: usize,
+    const B: usize,
+>(
+    level: u8,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) {
+    let len = width.min(dst.len()).min(src.len() / BPP);
+    let threshold_sum = u16::from(level) << 8;
+    for (pixel, dst) in src.chunks_exact(BPP).zip(dst.iter_mut()).take(len) {
+        let sum = 77u16 * u16::from(pixel[R])
+            + 150u16 * u16::from(pixel[G])
+            + 29u16 * u16::from(pixel[B]);
+        *dst = 0u8.wrapping_sub((sum >= threshold_sum) as u8);
+    }
+}
+
+#[inline]
+fn binary_morphology_3x3_inner_row_scalar(
+    mode: BinaryMorphology3x3Mode,
+    prev: &[u8],
+    curr: &[u8],
+    next: &[u8],
+    dst: &mut [u8],
+) {
+    let len = prev.len().min(curr.len()).min(next.len()).min(dst.len());
+    for x in 1..len.saturating_sub(1) {
+        let dilated = prev[x - 1] != 0
+            || prev[x] != 0
+            || prev[x + 1] != 0
+            || curr[x - 1] != 0
+            || curr[x] != 0
+            || curr[x + 1] != 0
+            || next[x - 1] != 0
+            || next[x] != 0
+            || next[x + 1] != 0;
+        let eroded = prev[x - 1] != 0
+            && prev[x] != 0
+            && prev[x + 1] != 0
+            && curr[x - 1] != 0
+            && curr[x] != 0
+            && curr[x + 1] != 0
+            && next[x - 1] != 0
+            && next[x] != 0
+            && next[x + 1] != 0;
+        dst[x] = match mode {
+            BinaryMorphology3x3Mode::Dilate => 0u8.wrapping_sub(dilated as u8),
+            BinaryMorphology3x3Mode::Erode => 0u8.wrapping_sub(eroded as u8),
+            BinaryMorphology3x3Mode::Gradient => 0u8.wrapping_sub((dilated && !eroded) as u8),
+        };
+    }
+}
+
+#[inline]
+fn difference_luma_native_mask_row_scalar(
+    mode: LumaDifferenceMode,
+    threshold: u8,
+    prev: &[u8],
+    current: &[u8],
+    dst: &mut [u8],
+) {
+    for ((prev, current), dst) in prev.iter().zip(current).zip(dst.iter_mut()) {
+        let delta = match mode {
+            LumaDifferenceMode::Absolute => current.abs_diff(*prev),
+            LumaDifferenceMode::CurrentBrighter => current.saturating_sub(*prev),
+            LumaDifferenceMode::CurrentDarker => prev.saturating_sub(*current),
+        };
+        *dst = 0u8.wrapping_sub((delta > threshold) as u8);
+    }
+}
+
+#[inline]
+fn packed_luma_row_layout<const BPP: usize, const R: usize, const G: usize, const B: usize>(
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) {
+    let len = width.min(dst.len()).min(src.len() / BPP);
+    for (pixel, dst) in src.chunks_exact(BPP).zip(dst.iter_mut()).take(len) {
+        *dst = packed_luma_rgb_direct(pixel[R], pixel[G], pixel[B]);
+    }
+}
+
+#[inline]
+fn packed_luma_difference_mask_row_layout<
+    const PREV_BPP: usize,
+    const PREV_R: usize,
+    const PREV_G: usize,
+    const PREV_B: usize,
+    const CURRENT_BPP: usize,
+    const CURRENT_R: usize,
+    const CURRENT_G: usize,
+    const CURRENT_B: usize,
+>(
+    width: usize,
+    mode: LumaDifferenceMode,
+    threshold: u8,
+    prev: &[u8],
+    current: &[u8],
+    dst: &mut [u8],
+) {
+    let len = width
+        .min(dst.len())
+        .min(prev.len() / PREV_BPP)
+        .min(current.len() / CURRENT_BPP);
+    for ((prev, current), dst) in prev
+        .chunks_exact(PREV_BPP)
+        .zip(current.chunks_exact(CURRENT_BPP))
+        .zip(dst.iter_mut())
+        .take(len)
+    {
+        let prev = packed_luma_rgb(prev[PREV_R], prev[PREV_G], prev[PREV_B]);
+        let current = packed_luma_rgb(current[CURRENT_R], current[CURRENT_G], current[CURRENT_B]);
+        let delta = match mode {
+            LumaDifferenceMode::Absolute => current.abs_diff(prev),
+            LumaDifferenceMode::CurrentBrighter => current.saturating_sub(prev),
+            LumaDifferenceMode::CurrentDarker => prev.saturating_sub(current),
+        };
+        *dst = 0u8.wrapping_sub((delta > threshold) as u8);
+    }
+}
+
+const LUMA_R: [u16; 256] = weighted_luma_table(77);
+const LUMA_G: [u16; 256] = weighted_luma_table(150);
+const LUMA_B: [u16; 256] = weighted_luma_table(29);
+
+const fn weighted_luma_table(weight: u16) -> [u16; 256] {
+    let mut table = [0u16; 256];
+    let mut index = 0usize;
+    while index < 256 {
+        table[index] = weight * index as u16;
+        index += 1;
+    }
+    table
 }
 
 pub fn yuv_to_rgb8(y: u8, u: u8, v: u8) -> Rgb8 {

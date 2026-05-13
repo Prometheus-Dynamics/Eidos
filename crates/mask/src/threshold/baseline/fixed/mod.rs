@@ -46,7 +46,7 @@ pub(crate) fn threshold_luma_fast_row(
     match src_row.kind() {
         LumaSourceKind::Native | LumaSourceKind::Nv12 => {
             let src = src_row.data().get(..width)?;
-            threshold_luma_slices(level, src.iter().copied(), dst);
+            eidos_frame::threshold_luma_native_row(level, src, dst);
             Some(())
         }
         LumaSourceKind::Yuyv => {
@@ -57,12 +57,7 @@ pub(crate) fn threshold_luma_fast_row(
         LumaSourceKind::PackedColor(channels) => {
             let bpp = channels.bytes_per_pixel();
             let src = src_row.data().get(..width.saturating_mul(bpp))?;
-            match channels {
-                PackedChannels::Rgb => threshold_packed_rgb_row::<3, 0, 1, 2>(level, src, dst),
-                PackedChannels::Bgr => threshold_packed_rgb_row::<3, 2, 1, 0>(level, src, dst),
-                PackedChannels::Rgba => threshold_packed_rgb_row::<4, 0, 1, 2>(level, src, dst),
-                PackedChannels::Bgra => threshold_packed_rgb_row::<4, 2, 1, 0>(level, src, dst),
-            }
+            eidos_frame::threshold_packed_luma_row(channels, level, width, src, dst);
             Some(())
         }
     }
@@ -71,24 +66,6 @@ pub(crate) fn threshold_luma_fast_row(
 pub(crate) fn threshold_luma_slices(level: u8, src: impl Iterator<Item = u8>, dst: &mut [u8]) {
     for (src, dst) in src.zip(dst.iter_mut()) {
         *dst = threshold_value(src, level);
-    }
-}
-
-#[inline]
-pub(crate) fn threshold_packed_rgb_row<
-    const BPP: usize,
-    const R: usize,
-    const G: usize,
-    const B: usize,
->(
-    level: u8,
-    src: &[u8],
-    dst: &mut [u8],
-) {
-    let threshold_sum = u16::from(level) << 8;
-    for (pixel, dst) in src.chunks_exact(BPP).zip(dst.iter_mut()) {
-        let sum = LUMA_R[pixel[R] as usize] + LUMA_G[pixel[G] as usize] + LUMA_B[pixel[B] as usize];
-        *dst = if sum >= threshold_sum { 255 } else { 0 };
     }
 }
 

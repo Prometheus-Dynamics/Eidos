@@ -18,11 +18,14 @@ pub(crate) fn alpha_rows(frame: &mut eidos_core::FrameLease, premultiply: bool) 
     let width = frame.plane_shape(0)?.width;
     let bpp = channels.bytes_per_pixel();
     let (r_index, g_index, b_index, a_index) = alpha_offsets(channels);
-    let table = if premultiply {
-        alpha_premultiply_table()
-    } else {
-        alpha_unpremultiply_table()
-    };
+    if premultiply {
+        let mut rows = frame.visible_rows_mut(0)?;
+        rows.for_each_row_mut(|_, mut row| {
+            eidos_frame::alpha_premultiply_packed_row(channels, width, row.data());
+        });
+        return Ok(());
+    }
+    let table = alpha_unpremultiply_table();
     let mut rows = frame.visible_rows_mut(0)?;
     rows.for_each_row_mut(|_, mut row| {
         for pixel in row.data().chunks_exact_mut(bpp).take(width) {
@@ -33,19 +36,6 @@ pub(crate) fn alpha_rows(frame: &mut eidos_core::FrameLease, premultiply: bool) 
         }
     });
     Ok(())
-}
-
-pub(crate) fn alpha_premultiply_table() -> &'static Box<[u8; 256 * 256]> {
-    static TABLE: OnceLock<Box<[u8; 256 * 256]>> = OnceLock::new();
-    TABLE.get_or_init(|| {
-        let mut table = Box::new([0; 256 * 256]);
-        for alpha in 0..256 {
-            for value in 0..256 {
-                table[alpha * 256 + value] = ((value as u16 * alpha as u16 + 127) / 255) as u8;
-            }
-        }
-        table
-    })
 }
 
 pub(crate) fn alpha_unpremultiply_table() -> &'static Box<[u8; 256 * 256]> {

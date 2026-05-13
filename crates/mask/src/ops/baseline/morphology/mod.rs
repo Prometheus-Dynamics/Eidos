@@ -1,16 +1,4 @@
 pub(crate) use super::*;
-pub(crate) fn combine_value(op: MaskCombineOp, lhs: u8, rhs: u8) -> u8 {
-    let lhs_on = lhs != 0;
-    let rhs_on = rhs != 0;
-    let on = match op {
-        MaskCombineOp::And => lhs_on && rhs_on,
-        MaskCombineOp::Or => lhs_on || rhs_on,
-        MaskCombineOp::Xor => lhs_on ^ rhs_on,
-        MaskCombineOp::Subtract => lhs_on && !rhs_on,
-        MaskCombineOp::Replace => lhs_on,
-    };
-    if on { 255 } else { 0 }
-}
 
 pub(crate) fn morphology_single(
     src: &MaskFrame,
@@ -111,41 +99,23 @@ pub(crate) fn morphology_rect3x3_single(
                     }
                 }
             }
-            for x in 1..width - 1 {
-                dst[x] = if prev[x - 1] != 0
-                    || prev[x] != 0
-                    || prev[x + 1] != 0
-                    || curr[x - 1] != 0
-                    || curr[x] != 0
-                    || curr[x + 1] != 0
-                    || next[x - 1] != 0
-                    || next[x] != 0
-                    || next[x + 1] != 0
-                {
-                    255
-                } else {
-                    0
-                };
-            }
+            eidos_frame::binary_morphology_3x3_inner_row(
+                eidos_frame::BinaryMorphology3x3Mode::Dilate,
+                prev,
+                curr,
+                next,
+                dst,
+            );
         } else {
             dst[0] = 0;
             dst[width - 1] = 0;
-            for x in 1..width - 1 {
-                dst[x] = if prev[x - 1] != 0
-                    && prev[x] != 0
-                    && prev[x + 1] != 0
-                    && curr[x - 1] != 0
-                    && curr[x] != 0
-                    && curr[x + 1] != 0
-                    && next[x - 1] != 0
-                    && next[x] != 0
-                    && next[x + 1] != 0
-                {
-                    255
-                } else {
-                    0
-                };
-            }
+            eidos_frame::binary_morphology_3x3_inner_row(
+                eidos_frame::BinaryMorphology3x3Mode::Erode,
+                prev,
+                curr,
+                next,
+                dst,
+            );
         }
     });
     result
@@ -215,27 +185,13 @@ pub(crate) fn morphology_gradient_rect3x3(src: &MaskFrame, dst: &mut MaskFrame) 
                 }
             }
         }
-        for x in 1..width - 1 {
-            let dilated = prev[x - 1] != 0
-                || prev[x] != 0
-                || prev[x + 1] != 0
-                || curr[x - 1] != 0
-                || curr[x] != 0
-                || curr[x + 1] != 0
-                || next[x - 1] != 0
-                || next[x] != 0
-                || next[x + 1] != 0;
-            let eroded = prev[x - 1] != 0
-                && prev[x] != 0
-                && prev[x + 1] != 0
-                && curr[x - 1] != 0
-                && curr[x] != 0
-                && curr[x + 1] != 0
-                && next[x - 1] != 0
-                && next[x] != 0
-                && next[x + 1] != 0;
-            dst[x] = if dilated && !eroded { 255 } else { 0 };
-        }
+        eidos_frame::binary_morphology_3x3_inner_row(
+            eidos_frame::BinaryMorphology3x3Mode::Gradient,
+            prev,
+            curr,
+            next,
+            dst,
+        );
     });
     result
 }

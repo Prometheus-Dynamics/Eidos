@@ -12,23 +12,12 @@ pub(crate) fn difference_native_slices(
     current: &[u8],
     dst: &mut [u8],
 ) {
-    match config.mode {
-        DifferenceMode::Absolute => {
-            for ((prev, current), dst) in prev.iter().zip(current).zip(dst.iter_mut()) {
-                *dst = mask_if_gt(current.abs_diff(*prev), config.threshold);
-            }
-        }
-        DifferenceMode::CurrentBrighter => {
-            for ((prev, current), dst) in prev.iter().zip(current).zip(dst.iter_mut()) {
-                *dst = mask_if_gt(current.saturating_sub(*prev), config.threshold);
-            }
-        }
-        DifferenceMode::CurrentDarker => {
-            for ((prev, current), dst) in prev.iter().zip(current).zip(dst.iter_mut()) {
-                *dst = mask_if_gt((*prev).saturating_sub(*current), config.threshold);
-            }
-        }
-    }
+    let mode = match config.mode {
+        DifferenceMode::Absolute => LumaDifferenceMode::Absolute,
+        DifferenceMode::CurrentBrighter => LumaDifferenceMode::CurrentBrighter,
+        DifferenceMode::CurrentDarker => LumaDifferenceMode::CurrentDarker,
+    };
+    eidos_frame::difference_luma_native_mask_row(mode, config.threshold, prev, current, dst);
 }
 
 pub(crate) fn difference_yuyv_slices(

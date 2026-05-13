@@ -185,31 +185,12 @@ pub(crate) fn write_gradient_magnitude_luma_row(
     if width == 0 {
         return;
     }
-    dst[0] = gradient_magnitude_luma_slices(a, b, c, 0, 0, width.min(2) - 1, kernel);
-    for x in 1..width.saturating_sub(1) {
-        dst[x] = gradient_magnitude_luma_slices(a, b, c, x - 1, x, x + 1, kernel);
-    }
-    if width > 1 {
-        let x = width - 1;
-        dst[x] = gradient_magnitude_luma_slices(a, b, c, x - 1, x, x, kernel);
-    }
-}
-
-#[inline(always)]
-pub(crate) fn gradient_magnitude_luma_slices(
-    a: &[u8],
-    b: &[u8],
-    c: &[u8],
-    left: usize,
-    center: usize,
-    right: usize,
-    kernel: SobelLikeKernel,
-) -> u8 {
-    match kernel {
-        SobelLikeKernel::Sobel => sobel_strided(a, b, c, left, center, right, 1),
-        SobelLikeKernel::Prewitt => prewitt_strided(a, b, c, left, center, right, 1),
-        SobelLikeKernel::Scharr => scharr_strided(a, b, c, left, center, right, 1),
-    }
+    let mode = match kernel {
+        SobelLikeKernel::Sobel => Gradient3x3MagnitudeMode::Sobel,
+        SobelLikeKernel::Prewitt => Gradient3x3MagnitudeMode::Prewitt,
+        SobelLikeKernel::Scharr => Gradient3x3MagnitudeMode::Scharr,
+    };
+    gradient_3x3_magnitude_u8_clamp_row(mode, a, b, c, width, dst);
 }
 
 pub(crate) fn laplacian_rows_clamp_strided(
@@ -500,18 +481,7 @@ pub(crate) fn ensure_packed_luma_ring_row(
             reason: "packed color row is shorter than visible width",
         });
     }
-    match channels {
-        PackedChannels::Rgb | PackedChannels::Rgba => {
-            for (dst, pixel) in out.iter_mut().zip(row.data().chunks_exact(bpp)) {
-                *dst = rgb_luma(pixel[0], pixel[1], pixel[2]);
-            }
-        }
-        PackedChannels::Bgr | PackedChannels::Bgra => {
-            for (dst, pixel) in out.iter_mut().zip(row.data().chunks_exact(bpp)) {
-                *dst = rgb_luma(pixel[2], pixel[1], pixel[0]);
-            }
-        }
-    }
+    eidos_frame::packed_luma_row(channels, width, row.data(), out);
     tags[slot] = y;
     Ok(slot)
 }

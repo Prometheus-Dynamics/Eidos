@@ -95,6 +95,18 @@ pub(crate) fn gradient_rows_clamp_strided(
         if width == 0 {
             return;
         }
+        if stride == 1 {
+            let mode = match gradient_clamp_kind(plan) {
+                GradientClampKind::Sobel => Some(Gradient3x3MagnitudeMode::Sobel),
+                GradientClampKind::Prewitt => Some(Gradient3x3MagnitudeMode::Prewitt),
+                GradientClampKind::Scharr => Some(Gradient3x3MagnitudeMode::Scharr),
+                GradientClampKind::Generic => None,
+            };
+            if let Some(mode) = mode {
+                gradient_3x3_magnitude_u8_clamp_row(mode, a, b, c, width, dst_data);
+                return;
+            }
+        }
         match gradient_clamp_kind(plan) {
             GradientClampKind::Sobel => {
                 dst_data[0] = sobel_strided(a, b, c, 0, 0, width.min(2) - 1, stride);

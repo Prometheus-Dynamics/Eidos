@@ -15,38 +15,7 @@ pub(crate) fn sum_scene_packed_same_layout(
     current: &[u8],
     channels: PackedChannels,
 ) -> u64 {
-    match channels {
-        PackedChannels::Rgb => {
-            return sum_scene_packed_same_layout_offsets::<3, 0, 1, 2>(prev, current);
-        }
-        PackedChannels::Bgr => {
-            return sum_scene_packed_same_layout_offsets::<3, 2, 1, 0>(prev, current);
-        }
-        PackedChannels::Rgba => {
-            return sum_scene_packed_same_layout_offsets::<4, 0, 1, 2>(prev, current);
-        }
-        PackedChannels::Bgra => {
-            return sum_scene_packed_same_layout_offsets::<4, 2, 1, 0>(prev, current);
-        }
-    }
-}
-
-pub(crate) fn sum_scene_packed_same_layout_offsets<
-    const BPP: usize,
-    const R: usize,
-    const G: usize,
-    const B: usize,
->(
-    prev: &[u8],
-    current: &[u8],
-) -> u64 {
-    let mut sum = 0u64;
-    for (prev, current) in prev.chunks_exact(BPP).zip(current.chunks_exact(BPP)) {
-        let prev_luma = packed_luma_rgb(prev[R], prev[G], prev[B]);
-        let current_luma = packed_luma_rgb(current[R], current[G], current[B]);
-        sum += u64::from(current_luma.abs_diff(prev_luma));
-    }
-    sum
+    eidos_frame::sum_abs_diff_packed_luma_row(channels, usize::MAX, prev, current)
 }
 
 pub(crate) fn accumulate_scene_score_row(

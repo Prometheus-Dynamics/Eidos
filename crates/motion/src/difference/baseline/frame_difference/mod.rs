@@ -1,5 +1,4 @@
 pub(crate) use super::*;
-pub(crate) use eidos_frame::{LumaSourceKind, PackedChannels};
 
 pub(crate) fn difference_rows(
     config: FrameDifferenceConfig,
@@ -97,7 +96,15 @@ pub(crate) fn difference_fast_row(
         let current = current_row
             .data()
             .get(..width.saturating_mul(current_bpp))?;
-        difference_packed_slices(config, prev, prev_channels, current, current_channels, dst);
+        difference_packed_slices(
+            config,
+            width,
+            prev,
+            prev_channels,
+            current,
+            current_channels,
+            dst,
+        );
         return Some(());
     }
     None
@@ -105,119 +112,28 @@ pub(crate) fn difference_fast_row(
 
 pub(crate) fn difference_packed_slices(
     config: FrameDifferenceConfig,
+    width: usize,
     prev: &[u8],
     prev_channels: PackedChannels,
     current: &[u8],
     current_channels: PackedChannels,
     dst: &mut [u8],
 ) {
-    if prev_channels == current_channels {
-        match prev_channels {
-            PackedChannels::Rgb => {
-                difference_packed_same_layout::<3, 0, 1, 2>(config, prev, current, dst);
-                return;
-            }
-            PackedChannels::Bgr => {
-                difference_packed_same_layout::<3, 2, 1, 0>(config, prev, current, dst);
-                return;
-            }
-            PackedChannels::Rgba => {
-                difference_packed_same_layout::<4, 0, 1, 2>(config, prev, current, dst);
-                return;
-            }
-            PackedChannels::Bgra => {
-                difference_packed_same_layout::<4, 2, 1, 0>(config, prev, current, dst);
-                return;
-            }
-        }
-    }
-    let prev_bpp = prev_channels.bytes_per_pixel();
-    let current_bpp = current_channels.bytes_per_pixel();
-    let prev_offsets = packed_rgb_offsets(prev_channels);
-    let current_offsets = packed_rgb_offsets(current_channels);
-    match config.mode {
-        DifferenceMode::Absolute => {
-            for ((prev, current), dst) in prev
-                .chunks_exact(prev_bpp)
-                .zip(current.chunks_exact(current_bpp))
-                .zip(dst.iter_mut())
-            {
-                let prev = packed_luma_fast(prev, prev_offsets);
-                let current = packed_luma_fast(current, current_offsets);
-                *dst = mask_if_gt(current.abs_diff(prev), config.threshold);
-            }
-        }
-        DifferenceMode::CurrentBrighter => {
-            for ((prev, current), dst) in prev
-                .chunks_exact(prev_bpp)
-                .zip(current.chunks_exact(current_bpp))
-                .zip(dst.iter_mut())
-            {
-                let prev = packed_luma_fast(prev, prev_offsets);
-                let current = packed_luma_fast(current, current_offsets);
-                *dst = mask_if_gt(current.saturating_sub(prev), config.threshold);
-            }
-        }
-        DifferenceMode::CurrentDarker => {
-            for ((prev, current), dst) in prev
-                .chunks_exact(prev_bpp)
-                .zip(current.chunks_exact(current_bpp))
-                .zip(dst.iter_mut())
-            {
-                let prev = packed_luma_fast(prev, prev_offsets);
-                let current = packed_luma_fast(current, current_offsets);
-                *dst = mask_if_gt(prev.saturating_sub(current), config.threshold);
-            }
-        }
-    }
-}
-
-pub(crate) fn difference_packed_same_layout<
-    const BPP: usize,
-    const R: usize,
-    const G: usize,
-    const B: usize,
->(
-    config: FrameDifferenceConfig,
-    prev: &[u8],
-    current: &[u8],
-    dst: &mut [u8],
-) {
-    match config.mode {
-        DifferenceMode::Absolute => {
-            for ((prev, current), dst) in prev
-                .chunks_exact(BPP)
-                .zip(current.chunks_exact(BPP))
-                .zip(dst.iter_mut())
-            {
-                let prev = packed_luma_rgb(prev[R], prev[G], prev[B]);
-                let current = packed_luma_rgb(current[R], current[G], current[B]);
-                *dst = mask_if_gt(current.abs_diff(prev), config.threshold);
-            }
-        }
-        DifferenceMode::CurrentBrighter => {
-            for ((prev, current), dst) in prev
-                .chunks_exact(BPP)
-                .zip(current.chunks_exact(BPP))
-                .zip(dst.iter_mut())
-            {
-                let prev = packed_luma_rgb(prev[R], prev[G], prev[B]);
-                let current = packed_luma_rgb(current[R], current[G], current[B]);
-                *dst = mask_if_gt(current.saturating_sub(prev), config.threshold);
-            }
-        }
-        DifferenceMode::CurrentDarker => {
-            for ((prev, current), dst) in prev
-                .chunks_exact(BPP)
-                .zip(current.chunks_exact(BPP))
-                .zip(dst.iter_mut())
-            {
-                let prev = packed_luma_rgb(prev[R], prev[G], prev[B]);
-                let current = packed_luma_rgb(current[R], current[G], current[B]);
-                *dst = mask_if_gt(prev.saturating_sub(current), config.threshold);
-            }
-        }
-    }
+    let mode = match config.mode {
+        DifferenceMode::Absolute => LumaDifferenceMode::Absolute,
+        DifferenceMode::CurrentBrighter => LumaDifferenceMode::CurrentBrighter,
+        DifferenceMode::CurrentDarker => LumaDifferenceMode::CurrentDarker,
+    };
+    eidos_frame::packed_luma_difference_mask_row(
+        prev_channels,
+        current_channels,
+        width,
+        mode,
+        config.threshold,
+        prev,
+        current,
+        dst,
+    );
 }
 
 #[inline]
