@@ -85,7 +85,11 @@ pub(crate) fn hysteresis_threshold_rows(
     for y in 0..height {
         let row_start = y * stride;
         let row = &mut state[row_start..row_start + width];
-        for value in row {
+        #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+        let start = super::x86::finalize_hysteresis_state_row(row);
+        #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+        let start = 0usize;
+        for value in &mut row[start..] {
             *value = if *value == STRONG { 255 } else { 0 };
         }
     }

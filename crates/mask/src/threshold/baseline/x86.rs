@@ -2,17 +2,17 @@
 
 #[cfg(target_arch = "x86")]
 use std::arch::x86::{
-    __m128i, _mm_add_epi16, _mm_and_si128, _mm_andnot_si128, _mm_cmpgt_epi8, _mm_cmpgt_epi16,
-    _mm_loadl_epi64, _mm_loadu_si128, _mm_or_si128, _mm_packus_epi16, _mm_set1_epi8,
-    _mm_set1_epi16, _mm_setzero_si128, _mm_slli_epi16, _mm_storel_epi64, _mm_storeu_si128,
-    _mm_unpacklo_epi8, _mm_xor_si128,
+    __m128i, _mm_add_epi16, _mm_and_si128, _mm_andnot_si128, _mm_cmpeq_epi8, _mm_cmpgt_epi8,
+    _mm_cmpgt_epi16, _mm_loadl_epi64, _mm_loadu_si128, _mm_or_si128, _mm_packus_epi16,
+    _mm_set1_epi8, _mm_set1_epi16, _mm_setzero_si128, _mm_slli_epi16, _mm_storel_epi64,
+    _mm_storeu_si128, _mm_unpacklo_epi8, _mm_xor_si128,
 };
 #[cfg(target_arch = "x86_64")]
 use std::arch::x86_64::{
-    __m128i, _mm_add_epi16, _mm_and_si128, _mm_andnot_si128, _mm_cmpgt_epi8, _mm_cmpgt_epi16,
-    _mm_loadl_epi64, _mm_loadu_si128, _mm_or_si128, _mm_packus_epi16, _mm_set1_epi8,
-    _mm_set1_epi16, _mm_setzero_si128, _mm_slli_epi16, _mm_storel_epi64, _mm_storeu_si128,
-    _mm_unpacklo_epi8, _mm_xor_si128,
+    __m128i, _mm_add_epi16, _mm_and_si128, _mm_andnot_si128, _mm_cmpeq_epi8, _mm_cmpgt_epi8,
+    _mm_cmpgt_epi16, _mm_loadl_epi64, _mm_loadu_si128, _mm_or_si128, _mm_packus_epi16,
+    _mm_set1_epi8, _mm_set1_epi16, _mm_setzero_si128, _mm_slli_epi16, _mm_storel_epi64,
+    _mm_storeu_si128, _mm_unpacklo_epi8, _mm_xor_si128,
 };
 
 pub(crate) fn adaptive_mean_radius3_offset5_threshold_row_u16(
@@ -125,6 +125,26 @@ unsafe fn classify_hysteresis_native_row_sse2(
         let weak = _mm_and_si128(_mm_andnot_si128(high_mask, low_mask), one);
         let strong = _mm_and_si128(high_mask, two);
         let out = _mm_or_si128(weak, strong);
+        unsafe { _mm_storeu_si128(state.as_mut_ptr().add(x) as *mut __m128i, out) };
+        x += 16;
+    }
+    x
+}
+
+pub(crate) fn finalize_hysteresis_state_row(state: &mut [u8]) -> usize {
+    if !is_x86_feature_detected!("sse2") {
+        return 0;
+    }
+    unsafe { finalize_hysteresis_state_row_sse2(state) }
+}
+
+#[target_feature(enable = "sse2")]
+unsafe fn finalize_hysteresis_state_row_sse2(state: &mut [u8]) -> usize {
+    let strong = _mm_set1_epi8(2);
+    let mut x = 0usize;
+    while x + 16 <= state.len() {
+        let values = unsafe { _mm_loadu_si128(state.as_ptr().add(x) as *const __m128i) };
+        let out = _mm_cmpeq_epi8(values, strong);
         unsafe { _mm_storeu_si128(state.as_mut_ptr().add(x) as *mut __m128i, out) };
         x += 16;
     }
