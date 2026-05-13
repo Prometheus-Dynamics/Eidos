@@ -1,5 +1,8 @@
 pub(crate) use super::*;
 use eidos_frame::{fill_packed4_pattern_row, fill_u8_row};
+
+#[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+mod x86;
 pub(crate) fn copy_first_plane(
     src: &eidos_core::FrameLease,
     dst: &mut eidos_core::FrameLease,
@@ -216,6 +219,43 @@ fn fill_linear_translation_luma_row(
     tx: f32,
     wy: f32,
 ) {
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    if tx - tx.floor() == 0.5 && wy == 0.5 {
+        if let Some((start, end)) = half_pixel_interior_span(tx, dst.len(), src_width) {
+            let base_x = tx.floor() as i32;
+            fill_linear_translation_luma_row_scalar(
+                row0,
+                row1,
+                &mut dst[..start],
+                src_width,
+                tx,
+                wy,
+            );
+            let vector_written =
+                x86::fill_linear_half_luma_row(row0, row1, &mut dst[start..end], start, base_x);
+            let tail_start = start + vector_written;
+            fill_linear_translation_luma_row_scalar(
+                row0,
+                row1,
+                &mut dst[tail_start..],
+                src_width,
+                tx + tail_start as f32,
+                wy,
+            );
+            return;
+        }
+    }
+    fill_linear_translation_luma_row_scalar(row0, row1, dst, src_width, tx, wy);
+}
+
+fn fill_linear_translation_luma_row_scalar(
+    row0: &[u8],
+    row1: &[u8],
+    dst: &mut [u8],
+    src_width: usize,
+    tx: f32,
+    wy: f32,
+) {
     for (dx, out) in dst.iter_mut().enumerate() {
         let x = dx as f32 + tx;
         let x0f = x.floor();
@@ -230,6 +270,17 @@ fn fill_linear_translation_luma_row(
         let bottom = p01.mul_add(1.0 - wx, p11 * wx);
         *out = top.mul_add(1.0 - wy, bottom * wy).round().clamp(0.0, 255.0) as u8;
     }
+}
+
+#[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+fn half_pixel_interior_span(tx: f32, dst_width: usize, src_width: usize) -> Option<(usize, usize)> {
+    if src_width < 2 || dst_width == 0 {
+        return None;
+    }
+    let base_x = tx.floor() as i64;
+    let start = 0i64.max(-base_x) as usize;
+    let end = (dst_width as i64).min(src_width as i64 - 1 - base_x) as usize;
+    (end > start).then_some((start, end))
 }
 
 fn fill_linear_translation_packed_row(
