@@ -102,6 +102,115 @@ pub(crate) fn blend_gaussian_3x3_clamp_in_place(
     Ok(width)
 }
 
+pub(crate) fn blend_gaussian_3x3_clamp_linear_in_place(
+    frame: &mut crate::LumaFrame,
+    horizontal_sums: &mut Vec<u16>,
+    mode: GaussianBlendLinearMode,
+) -> EidosResult<usize> {
+    let shape = frame.as_frame().plane_shape(0)?;
+    let width = shape.width;
+    let height = shape.height;
+    horizontal_sums.resize(width.saturating_mul(3), 0);
+    let mut tags = [usize::MAX; 3];
+    let mut planes = frame.as_frame_mut().planes_mut();
+    let plane = planes
+        .get_mut(0)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "luma plane is missing",
+        })?;
+    let stride = plane.stride();
+    let data = plane.data();
+    for y in 0..height {
+        let y0 = y.saturating_sub(1);
+        let y1 = y;
+        let y2 = (y + 1).min(height.saturating_sub(1));
+        for yy in [y0, y1, y2] {
+            ensure_native_horizontal_3tap_plane_row_u16(
+                data,
+                stride,
+                width,
+                yy,
+                horizontal_sums,
+                &mut tags,
+            )?;
+        }
+        let row0 = horizontal_ring_row_u16(horizontal_sums, width, y0);
+        let row1 = horizontal_ring_row_u16(horizontal_sums, width, y1);
+        let row2 = horizontal_ring_row_u16(horizontal_sums, width, y2);
+        let start = y
+            .checked_mul(stride)
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "luma row offset overflowed",
+            })?;
+        let end = start
+            .checked_add(width)
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "luma row end offset overflowed",
+            })?;
+        let row = data
+            .get_mut(start..end)
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "luma row is outside plane data",
+            })?;
+        blend_gaussian_3x3_linear_row(row, row0, row1, row2, mode);
+    }
+    Ok(width)
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum GaussianBlendLinearMode {
+    UnsharpAmount075,
+    HighBoost15,
+}
+
+pub(crate) fn blend_gaussian_3x3_linear_row(
+    row: &mut [u8],
+    row0: &[u16],
+    row1: &[u16],
+    row2: &[u16],
+    mode: GaussianBlendLinearMode,
+) {
+    let len = row.len().min(row0.len()).min(row1.len()).min(row2.len());
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        if super::x86::blend_gaussian_3x3_linear_row(
+            &mut row[..len],
+            &row0[..len],
+            &row1[..len],
+            &row2[..len],
+            mode,
+        ) {
+            return;
+        }
+    }
+    for x in 0..len {
+        let original = u16::from(row[x]);
+        let blurred = ((row0[x] + 2 * row1[x] + row2[x] + 8) >> 4) as u16;
+        row[x] = blend_gaussian_linear_value(original, blurred, mode);
+    }
+}
+
+#[inline(always)]
+pub(crate) fn blend_gaussian_linear_value(
+    original: u16,
+    blurred: u16,
+    mode: GaussianBlendLinearMode,
+) -> u8 {
+    let value = match mode {
+        GaussianBlendLinearMode::UnsharpAmount075 => {
+            // original + (original - blurred) * 0.75, rounded then clamped.
+            let n = 7 * i32::from(original) - 3 * i32::from(blurred);
+            if n <= 0 { 0 } else { ((n + 2) >> 2).min(255) }
+        }
+        GaussianBlendLinearMode::HighBoost15 => {
+            // original * 1.5 - blurred * 0.5, rounded then clamped.
+            let n = 3 * i32::from(original) - i32::from(blurred);
+            if n <= 0 { 0 } else { ((n + 1) >> 1).min(255) }
+        }
+    };
+    value as u8
+}
+
 #[inline(always)]
 pub(crate) fn blend_gaussian_3x3_pixel(
     row: &mut [u8],

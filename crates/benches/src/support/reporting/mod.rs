@@ -385,11 +385,10 @@ pub(crate) fn backend_label(report: &SupportBenchmarkReport) -> &'static str {
         ("motion", "running_variance_background") if is_luma_native(input) => {
             detected_x86_backend(X86Backend::Sse2)
         }
-        ("filter", "blur_gaussian" | "unsharp_mask" | "high_boost_sharpen")
-            if is_luma_native(input) =>
-        {
-            detected_x86_backend(X86Backend::Sse2)
-        }
+        (
+            "filter",
+            "blur_gaussian" | "difference_of_gaussians" | "unsharp_mask" | "high_boost_sharpen",
+        ) if is_luma_native(input) => detected_x86_backend(X86Backend::Sse2),
         ("filter", "edge_luma" | "sobel_edges" | "prewitt_edges" | "scharr_edges")
             if is_luma_native(input) =>
         {

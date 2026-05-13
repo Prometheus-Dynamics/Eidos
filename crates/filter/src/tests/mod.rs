@@ -2066,7 +2066,7 @@ fn unsharp_mask_matches_full_frame_gaussian_blend_oracle() {
 }
 
 #[test]
-fn common_unsharp_mask_uses_static_blend_table() {
+fn common_unsharp_mask_uses_linear_blend_without_full_frame_scratch() {
     let source = [
         20, 24, 35, 40, 50, 22, 120, 60, 42, 55, 25, 64, 200, 70, 58, 30, 45, 66, 80, 95,
     ];
@@ -2148,7 +2148,7 @@ fn high_boost_sharpen_matches_full_frame_gaussian_blend_oracle() {
 }
 
 #[test]
-fn common_high_boost_uses_static_blend_table() {
+fn common_high_boost_uses_linear_blend_without_full_frame_scratch() {
     let source = [
         20, 24, 35, 40, 50, 22, 120, 60, 42, 55, 25, 64, 200, 70, 58, 30, 45, 66, 80, 95,
     ];

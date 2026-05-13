@@ -6,3 +6,5 @@ mod stretch_equalize;
 pub(crate) use stretch_equalize::*;
 mod utils;
 pub(crate) use utils::*;
+#[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+mod x86;

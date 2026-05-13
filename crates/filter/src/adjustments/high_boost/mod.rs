@@ -1,6 +1,8 @@
 use super::*;
-use crate::adjustments::baseline::{blend_gaussian_3x3_clamp_in_place, gaussian_blur_into_scratch};
-use std::sync::OnceLock;
+use crate::adjustments::baseline::{
+    GaussianBlendLinearMode, blend_gaussian_3x3_clamp_in_place,
+    blend_gaussian_3x3_clamp_linear_in_place, gaussian_blur_into_scratch,
+};
 
 impl HighBoostSharpen {
     pub fn new(config: HighBoostConfig) -> Self {
@@ -42,10 +44,10 @@ impl HighBoostSharpen {
         let blur_weight = boost - 1.0;
         if self.config.radius == 1 && self.config.border == crate::BorderMode::Clamp && boost == 1.5
         {
-            blend_gaussian_3x3_clamp_in_place(
+            blend_gaussian_3x3_clamp_linear_in_place(
                 args.frame,
                 &mut self.horizontal_sums,
-                high_boost_15_table(),
+                GaussianBlendLinearMode::HighBoost15,
             )?;
             return Ok(());
         }
@@ -80,30 +82,10 @@ impl HighBoostSharpen {
     }
 }
 
-fn high_boost_15_table() -> &'static [u8; 256 * 256] {
-    static TABLE: OnceLock<[u8; 256 * 256]> = OnceLock::new();
-    TABLE.get_or_init(|| {
-        let mut table = [0; 256 * 256];
-        build_high_boost_array_table(1.5, 0.5, &mut table);
-        table
-    })
-}
-
 fn build_high_boost_vec_table(boost: f32, blur_weight: f32, table: &mut Vec<u8>) {
     if table.len() != 256 * 256 {
         table.resize(256 * 256, 0);
     }
-    for original in 0..=255usize {
-        for blurred in 0..=255usize {
-            table[(original << 8) | blurred] = (original as f32 * boost
-                - blurred as f32 * blur_weight)
-                .round()
-                .clamp(0.0, 255.0) as u8;
-        }
-    }
-}
-
-fn build_high_boost_array_table(boost: f32, blur_weight: f32, table: &mut [u8; 256 * 256]) {
     for original in 0..=255usize {
         for blurred in 0..=255usize {
             table[(original << 8) | blurred] = (original as f32 * boost

@@ -219,10 +219,15 @@ fn dog_combine_1_2_clamp_row(
     let l3 = &large_ring[(ly3 % 5) * width..(ly3 % 5 + 1) * width];
     let l4 = &large_ring[(ly4 % 5) * width..(ly4 % 5 + 1) * width];
 
-    for x in 0..width {
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    let mut x = super::x86::dog_combine_1_2_clamp_row(s0, s1, s2, l0, l1, l2, l3, l4, dst);
+    #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+    let mut x = 0usize;
+    while x < width {
         let small = (s0[x] + 2 * s1[x] + s2[x] + 8) >> 4;
         let large = (l0[x] + 4 * l1[x] + 6 * l2[x] + 4 * l3[x] + l4[x] + 128) >> 8;
         dst[x] = small.abs_diff(large) as u8;
+        x += 1;
     }
 }
 
@@ -368,6 +373,19 @@ fn horizontal_rows_u8_radius1_radius2(
     radius1: &mut [u16],
     radius2: &mut [u16],
 ) {
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        let row_len = width.min(row.len());
+        let radius1_len = width.min(radius1.len());
+        let radius2_len = width.min(radius2.len());
+        if super::x86::horizontal_rows_u8_radius1_radius2(
+            &row[..row_len],
+            &mut radius1[..radius1_len],
+            &mut radius2[..radius2_len],
+        ) {
+            return;
+        }
+    }
     if width == 0 {
         return;
     }
@@ -430,6 +448,14 @@ fn horizontal_row_u8_radius1(row: &[u8], width: usize, out: &mut [u16]) {
 }
 
 fn horizontal_row_u8_radius2(row: &[u8], width: usize, out: &mut [u16]) {
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        let row_len = width.min(row.len());
+        let out_len = width.min(out.len());
+        if super::x86::horizontal_row_u8_radius2(&row[..row_len], &mut out[..out_len]) {
+            return;
+        }
+    }
     if width == 0 {
         return;
     }
