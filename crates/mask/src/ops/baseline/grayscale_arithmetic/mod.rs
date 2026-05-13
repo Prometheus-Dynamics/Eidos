@@ -100,10 +100,13 @@ pub(crate) fn grayscale_arithmetic_fast_row(
     ) {
         let lhs = lhs_row.data().get(..width.saturating_mul(2))?;
         let rhs = rhs_row.data().get(..width.saturating_mul(2))?;
-        grayscale_arithmetic_slices(
-            config,
-            lhs.chunks_exact(2).map(|pixel| pixel[0]),
-            rhs.chunks_exact(2).map(|pixel| pixel[0]),
+        eidos_frame::grayscale_arithmetic_strided_row(
+            grayscale_arithmetic_mode(config.op),
+            config.threshold,
+            2,
+            width,
+            lhs,
+            rhs,
             dst,
         );
         return Some(());
@@ -197,27 +200,6 @@ pub(crate) fn packed_luma_fast(pixel: &[u8], offsets: (usize, usize, usize)) -> 
     let g = pixel[offsets.1] as u16;
     let b = pixel[offsets.2] as u16;
     ((77u16 * r + 150u16 * g + 29u16 * b) >> 8) as u8
-}
-
-pub(crate) fn grayscale_arithmetic_slices(
-    config: GrayscaleArithmeticConfig,
-    lhs: impl Iterator<Item = u8>,
-    rhs: impl Iterator<Item = u8>,
-    dst: &mut [u8],
-) {
-    match config.threshold {
-        Some(threshold) => {
-            for ((lhs, rhs), dst) in lhs.zip(rhs).zip(dst.iter_mut()) {
-                let value = grayscale_arithmetic_value(config.op, lhs, rhs);
-                *dst = if value >= threshold { 255 } else { 0 };
-            }
-        }
-        None => {
-            for ((lhs, rhs), dst) in lhs.zip(rhs).zip(dst.iter_mut()) {
-                *dst = grayscale_arithmetic_value(config.op, lhs, rhs);
-            }
-        }
-    }
 }
 
 pub(crate) fn grayscale_arithmetic_value(op: GrayscaleArithmeticOp, lhs: u8, rhs: u8) -> u8 {

@@ -377,6 +377,9 @@ pub(crate) fn backend_label(report: &SupportBenchmarkReport) -> &'static str {
         ("mask", "apply_luma_arithmetic") if is_luma_native(input) => {
             detected_x86_backend(X86Backend::Sse2)
         }
+        ("mask", "apply_luma_arithmetic") if input == FourCc::YUYV => {
+            detected_x86_backend(X86Backend::Sse2)
+        }
         ("mask", "apply_luma_arithmetic") if is_rgb_packed(input) => {
             detected_x86_backend(X86Backend::Ssse3)
         }

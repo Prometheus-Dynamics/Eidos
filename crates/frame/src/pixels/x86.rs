@@ -208,6 +208,22 @@ pub(super) fn grayscale_arithmetic_native_row(
     true
 }
 
+pub(super) fn grayscale_arithmetic_strided_row(
+    mode: GrayscaleArithmeticMode,
+    threshold: Option<u8>,
+    stride: usize,
+    width: usize,
+    lhs: &[u8],
+    rhs: &[u8],
+    dst: &mut [u8],
+) -> bool {
+    if stride != 2 || !has_sse2() {
+        return false;
+    }
+    unsafe { grayscale_arithmetic_strided2_row_sse2(mode, threshold, width, lhs, rhs, dst) };
+    true
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn packed_luma_difference_mask_row(
     prev_channels: PackedChannels,
@@ -1729,6 +1745,78 @@ unsafe fn grayscale_arithmetic_native_row_sse2(
             None => value,
         };
         x += 1;
+    }
+}
+
+#[target_feature(enable = "sse2")]
+unsafe fn grayscale_arithmetic_strided2_row_sse2(
+    mode: GrayscaleArithmeticMode,
+    threshold: Option<u8>,
+    width: usize,
+    lhs: &[u8],
+    rhs: &[u8],
+    dst: &mut [u8],
+) {
+    let len = width.min(dst.len()).min(lhs.len() / 2).min(rhs.len() / 2);
+    let simd_len = len & !15;
+    let byte_mask = _mm_set1_epi16(0x00ff);
+    let sign = _mm_set1_epi8(i8::MIN);
+    let threshold_vector = threshold
+        .map(|threshold| _mm_xor_si128(_mm_set1_epi8(threshold.wrapping_sub(1) as i8), sign));
+    let mut x = 0usize;
+    while x < simd_len {
+        let byte = x * 2;
+        let lhs0 = unsafe { _mm_loadu_si128(lhs.as_ptr().add(byte) as *const __m128i) };
+        let lhs1 = unsafe { _mm_loadu_si128(lhs.as_ptr().add(byte + 16) as *const __m128i) };
+        let rhs0 = unsafe { _mm_loadu_si128(rhs.as_ptr().add(byte) as *const __m128i) };
+        let rhs1 = unsafe { _mm_loadu_si128(rhs.as_ptr().add(byte + 16) as *const __m128i) };
+        let lhs_values = _mm_packus_epi16(
+            _mm_and_si128(lhs0, byte_mask),
+            _mm_and_si128(lhs1, byte_mask),
+        );
+        let rhs_values = _mm_packus_epi16(
+            _mm_and_si128(rhs0, byte_mask),
+            _mm_and_si128(rhs1, byte_mask),
+        );
+        let values = grayscale_arithmetic_vector(mode, lhs_values, rhs_values);
+        let out = match threshold_vector {
+            Some(threshold) => _mm_cmpgt_epi8(_mm_xor_si128(values, sign), threshold),
+            None => values,
+        };
+        unsafe { _mm_storeu_si128(dst.as_mut_ptr().add(x) as *mut __m128i, out) };
+        x += 16;
+    }
+    while x < len {
+        let value = match mode {
+            GrayscaleArithmeticMode::AbsDiff => lhs[x * 2].abs_diff(rhs[x * 2]),
+            GrayscaleArithmeticMode::SaturatingAdd => lhs[x * 2].saturating_add(rhs[x * 2]),
+            GrayscaleArithmeticMode::SaturatingSubtract => lhs[x * 2].saturating_sub(rhs[x * 2]),
+            GrayscaleArithmeticMode::Min => lhs[x * 2].min(rhs[x * 2]),
+            GrayscaleArithmeticMode::Max => lhs[x * 2].max(rhs[x * 2]),
+        };
+        dst[x] = match threshold {
+            Some(threshold) => 0u8.wrapping_sub((value >= threshold) as u8),
+            None => value,
+        };
+        x += 1;
+    }
+}
+
+#[target_feature(enable = "sse2")]
+fn grayscale_arithmetic_vector(
+    mode: GrayscaleArithmeticMode,
+    lhs_values: __m128i,
+    rhs_values: __m128i,
+) -> __m128i {
+    match mode {
+        GrayscaleArithmeticMode::AbsDiff => _mm_or_si128(
+            _mm_subs_epu8(lhs_values, rhs_values),
+            _mm_subs_epu8(rhs_values, lhs_values),
+        ),
+        GrayscaleArithmeticMode::SaturatingAdd => _mm_adds_epu8(lhs_values, rhs_values),
+        GrayscaleArithmeticMode::SaturatingSubtract => _mm_subs_epu8(lhs_values, rhs_values),
+        GrayscaleArithmeticMode::Min => _mm_min_epu8(lhs_values, rhs_values),
+        GrayscaleArithmeticMode::Max => _mm_max_epu8(lhs_values, rhs_values),
     }
 }
 

@@ -322,6 +322,10 @@ pub fn grayscale_arithmetic_native_row(
     dst: &mut [u8],
 ) {
     let len = lhs.len().min(rhs.len()).min(dst.len());
+    if threshold == Some(0) {
+        dst[..len].fill(255);
+        return;
+    }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
         if x86::grayscale_arithmetic_native_row(
@@ -339,6 +343,51 @@ pub fn grayscale_arithmetic_native_row(
         threshold,
         &lhs[..len],
         &rhs[..len],
+        &mut dst[..len],
+    );
+}
+
+pub fn grayscale_arithmetic_strided_row(
+    mode: GrayscaleArithmeticMode,
+    threshold: Option<u8>,
+    stride: usize,
+    width: usize,
+    lhs: &[u8],
+    rhs: &[u8],
+    dst: &mut [u8],
+) {
+    if stride == 0 {
+        return;
+    }
+    let len = width
+        .min(dst.len())
+        .min(lhs.len() / stride)
+        .min(rhs.len() / stride);
+    if threshold == Some(0) {
+        dst[..len].fill(255);
+        return;
+    }
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        if x86::grayscale_arithmetic_strided_row(
+            mode,
+            threshold,
+            stride,
+            len,
+            lhs,
+            rhs,
+            &mut dst[..len],
+        ) {
+            return;
+        }
+    }
+    grayscale_arithmetic_strided_row_scalar(
+        mode,
+        threshold,
+        stride,
+        len,
+        lhs,
+        rhs,
         &mut dst[..len],
     );
 }
@@ -1217,6 +1266,24 @@ fn grayscale_arithmetic_native_row_scalar(
                 *dst = grayscale_arithmetic_value(mode, *lhs, *rhs);
             }
         }
+    }
+}
+
+fn grayscale_arithmetic_strided_row_scalar(
+    mode: GrayscaleArithmeticMode,
+    threshold: Option<u8>,
+    stride: usize,
+    width: usize,
+    lhs: &[u8],
+    rhs: &[u8],
+    dst: &mut [u8],
+) {
+    for x in 0..width {
+        let value = grayscale_arithmetic_value(mode, lhs[x * stride], rhs[x * stride]);
+        dst[x] = match threshold {
+            Some(threshold) => 0u8.wrapping_sub((value >= threshold) as u8),
+            None => value,
+        };
     }
 }
 

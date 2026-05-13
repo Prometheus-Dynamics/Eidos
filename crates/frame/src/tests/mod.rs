@@ -207,6 +207,56 @@ fn sparse_apply_mask_row_matches_scalar_oracle_for_tail_widths() {
 }
 
 #[test]
+fn grayscale_arithmetic_strided_row_matches_scalar_oracle_for_tail_widths() {
+    let modes = [
+        GrayscaleArithmeticMode::AbsDiff,
+        GrayscaleArithmeticMode::SaturatingAdd,
+        GrayscaleArithmeticMode::SaturatingSubtract,
+        GrayscaleArithmeticMode::Min,
+        GrayscaleArithmeticMode::Max,
+    ];
+    let thresholds = [None, Some(0u8), Some(1u8), Some(32u8), Some(255u8)];
+
+    for width in [0usize, 1, 2, 7, 15, 16, 17, 31, 32, 33, 47] {
+        let lhs: Vec<u8> = (0..width * 2)
+            .map(|index| ((index * 17 + 11) & 0xff) as u8)
+            .collect();
+        let rhs: Vec<u8> = (0..width * 2)
+            .map(|index| ((index * 29 + 5) & 0xff) as u8)
+            .collect();
+        for mode in modes {
+            for threshold in thresholds {
+                let mut dst = vec![0xA5; width];
+                grayscale_arithmetic_strided_row(mode, threshold, 2, width, &lhs, &rhs, &mut dst);
+                let expected: Vec<u8> = (0..width)
+                    .map(|x| {
+                        let value = match mode {
+                            GrayscaleArithmeticMode::AbsDiff => lhs[x * 2].abs_diff(rhs[x * 2]),
+                            GrayscaleArithmeticMode::SaturatingAdd => {
+                                lhs[x * 2].saturating_add(rhs[x * 2])
+                            }
+                            GrayscaleArithmeticMode::SaturatingSubtract => {
+                                lhs[x * 2].saturating_sub(rhs[x * 2])
+                            }
+                            GrayscaleArithmeticMode::Min => lhs[x * 2].min(rhs[x * 2]),
+                            GrayscaleArithmeticMode::Max => lhs[x * 2].max(rhs[x * 2]),
+                        };
+                        match threshold {
+                            Some(threshold) => 0u8.wrapping_sub((value >= threshold) as u8),
+                            None => value,
+                        }
+                    })
+                    .collect();
+                assert_eq!(
+                    dst, expected,
+                    "width {width}, mode {mode:?}, threshold {threshold:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn mask_apply_rgba_replace_packed_row_matches_scalar_oracle_for_tail_widths() {
     let color = Rgba8 {
         r: 0x11,
