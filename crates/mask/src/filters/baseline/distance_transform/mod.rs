@@ -99,6 +99,9 @@ pub(crate) fn distance_transform_chessboard(
     if fill_constant_distance_output_if_trivial(rows, dst, width)? {
         return Ok(());
     }
+    if distance_transform_chessboard_contiguous_u8(rows, dst, width, height)? {
+        return Ok(());
+    }
     let distances = scratch.named_u32s(
         "distance-transform-chessboard",
         width.saturating_mul(height),
@@ -108,6 +111,28 @@ pub(crate) fn distance_transform_chessboard(
     chessboard_forward_pass(distances, width, height);
     chessboard_backward_pass(distances, width, height);
     write_distance_buffer(dst, width, distances)
+}
+
+pub(crate) fn distance_transform_chessboard_contiguous_u8(
+    rows: eidos_core::VisibleRows<'_>,
+    dst: &mut MaskFrame,
+    width: usize,
+    height: usize,
+) -> EidosResult<bool> {
+    let mut dst_planes = dst.as_frame_mut().planes_mut();
+    let Some(mut dst_plane) = dst_planes.pop() else {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "distance transform destination has no mask plane",
+        });
+    };
+    if dst_plane.stride() != width {
+        return Ok(false);
+    }
+    let distances = dst_plane.data();
+    initialize_distance_buffer_u8(rows, width, height, distances)?;
+    chessboard_forward_pass_u8(distances, width, height);
+    chessboard_backward_pass_u8(distances, width, height);
+    Ok(true)
 }
 
 pub(crate) fn distance_transform_l2(
@@ -263,6 +288,62 @@ pub(crate) fn chessboard_backward_pass(distances: &mut [u32], width: usize, heig
             .min(next[0])
             .min(next[1.min(width - 1)]);
         row[0] = row[0].min(capped_distance_increment(neighbor));
+    }
+}
+
+pub(crate) fn chessboard_forward_pass_u8(distances: &mut [u8], width: usize, height: usize) {
+    if width == 0 || height == 0 {
+        return;
+    }
+    for x in 1..width {
+        distances[x] = distances[x].min(capped_distance_increment_u8(distances[x - 1]));
+    }
+    for y in 1..height {
+        let row_start = y * width;
+        let (before, row_and_after) = distances.split_at_mut(row_start);
+        let prev = &before[row_start - width..row_start];
+        let row = &mut row_and_after[..width];
+        let neighbor = prev[0].min(prev[1.min(width - 1)]);
+        row[0] = row[0].min(capped_distance_increment_u8(neighbor));
+        for x in 1..width.saturating_sub(1) {
+            let neighbor = row[x - 1].min(prev[x - 1]).min(prev[x]).min(prev[x + 1]);
+            row[x] = row[x].min(capped_distance_increment_u8(neighbor));
+        }
+        if width > 1 {
+            let x = width - 1;
+            let neighbor = row[x - 1].min(prev[x - 1]).min(prev[x]);
+            row[x] = row[x].min(capped_distance_increment_u8(neighbor));
+        }
+    }
+}
+
+pub(crate) fn chessboard_backward_pass_u8(distances: &mut [u8], width: usize, height: usize) {
+    if width == 0 || height == 0 {
+        return;
+    }
+    let bottom = (height - 1) * width;
+    for x in (0..width.saturating_sub(1)).rev() {
+        let index = bottom + x;
+        distances[index] = distances[index].min(capped_distance_increment_u8(distances[index + 1]));
+    }
+    for y in (0..height.saturating_sub(1)).rev() {
+        let row_start = y * width;
+        let (_, row_and_after) = distances.split_at_mut(row_start);
+        let (row, after) = row_and_after.split_at_mut(width);
+        let next = &after[..width];
+        if width > 1 {
+            let x = width - 1;
+            let neighbor = next[x].min(next[x - 1]);
+            row[x] = row[x].min(capped_distance_increment_u8(neighbor));
+        }
+        for x in (1..width.saturating_sub(1)).rev() {
+            let neighbor = row[x + 1].min(next[x - 1]).min(next[x]).min(next[x + 1]);
+            row[x] = row[x].min(capped_distance_increment_u8(neighbor));
+        }
+        let neighbor = row[1.min(width - 1)]
+            .min(next[0])
+            .min(next[1.min(width - 1)]);
+        row[0] = row[0].min(capped_distance_increment_u8(neighbor));
     }
 }
 
@@ -542,6 +623,11 @@ pub(crate) fn capped_distance_increment(distance: u32) -> u32 {
     if distance < 255 { distance + 1 } else { 255 }
 }
 
+#[inline]
+pub(crate) fn capped_distance_increment_u8(distance: u8) -> u8 {
+    distance.saturating_add(1)
+}
+
 pub(crate) fn fill_constant_distance_output_if_trivial(
     rows: eidos_core::VisibleRows<'_>,
     dst: &mut MaskFrame,
@@ -641,6 +727,24 @@ pub(crate) fn initialize_distance_buffer(
             } else {
                 foreground_value
             };
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn initialize_distance_buffer_u8(
+    rows: eidos_core::VisibleRows<'_>,
+    width: usize,
+    height: usize,
+    distances: &mut [u8],
+) -> EidosResult<()> {
+    for y in 0..height {
+        let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "distance transform source row is outside mask data",
+        })?;
+        let dst = &mut distances[y * width..(y + 1) * width];
+        for (dst, &src) in dst.iter_mut().zip(row.data()[..width].iter()) {
+            *dst = if src == 0 { 0 } else { 255 };
         }
     }
     Ok(())
