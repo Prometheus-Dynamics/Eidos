@@ -1,7 +1,7 @@
 use super::*;
 use eidos_core::MaskFrame;
 use eidos_frame::FrameRoi;
-use eidos_test_fixtures::{FixturePattern, FixtureSize, FrameFixture};
+use eidos_test_fixtures::{FixtureFormat, FixturePattern, FixtureSize, FrameFixture};
 
 #[test]
 fn combines_masks_without_touching_padding() {
@@ -191,6 +191,81 @@ fn grayscale_arithmetic_writes_raw_and_thresholded_mask_outputs() {
             .unwrap()
             .data(),
         &[0, 0, 255, 255]
+    );
+}
+
+#[test]
+fn grayscale_arithmetic_packed_absdiff_threshold_matches_ge_semantics() {
+    let lhs = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 1,
+    })
+    .format(FixtureFormat::Bgr3)
+    .pattern(FixturePattern::Solid(4))
+    .build()
+    .expect("lhs");
+    let rhs = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 1,
+    })
+    .format(FixtureFormat::Rgba)
+    .pattern(FixturePattern::Solid(2))
+    .build()
+    .expect("rhs");
+    let mut ge_threshold = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 1,
+    })
+    .build_mask()
+    .expect("ge threshold");
+    let mut gt_threshold = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 1,
+    })
+    .build_mask()
+    .expect("gt threshold");
+
+    GrayscaleArithmetic::new(GrayscaleArithmeticConfig {
+        op: GrayscaleArithmeticOp::AbsDiff,
+        threshold: Some(2),
+    })
+    .apply(GrayscaleArithmeticArgs {
+        lhs: &lhs,
+        rhs: &rhs,
+        dst: &mut ge_threshold,
+    })
+    .expect("GE packed abs diff");
+
+    GrayscaleArithmetic::new(GrayscaleArithmeticConfig {
+        op: GrayscaleArithmeticOp::AbsDiff,
+        threshold: Some(3),
+    })
+    .apply(GrayscaleArithmeticArgs {
+        lhs: &lhs,
+        rhs: &rhs,
+        dst: &mut gt_threshold,
+    })
+    .expect("GT packed abs diff");
+
+    assert_eq!(
+        ge_threshold
+            .as_frame()
+            .visible_rows(0)
+            .unwrap()
+            .row(0)
+            .unwrap()
+            .data(),
+        &[255, 255, 255, 255]
+    );
+    assert_eq!(
+        gt_threshold
+            .as_frame()
+            .visible_rows(0)
+            .unwrap()
+            .row(0)
+            .unwrap()
+            .data(),
+        &[0, 0, 0, 0]
     );
 }
 

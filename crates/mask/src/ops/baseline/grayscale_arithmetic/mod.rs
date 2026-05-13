@@ -115,6 +115,25 @@ pub(crate) fn grayscale_arithmetic_fast_row(
         let rhs_bpp = rhs_channels.bytes_per_pixel();
         let lhs = lhs_row.data().get(..width.saturating_mul(lhs_bpp))?;
         let rhs = rhs_row.data().get(..width.saturating_mul(rhs_bpp))?;
+        if config.op == GrayscaleArithmeticOp::AbsDiff {
+            if let Some(threshold) = config.threshold {
+                if threshold == 0 {
+                    dst.fill(255);
+                } else {
+                    eidos_frame::packed_luma_difference_mask_row(
+                        lhs_channels,
+                        rhs_channels,
+                        width,
+                        eidos_frame::LumaDifferenceMode::Absolute,
+                        threshold - 1,
+                        lhs,
+                        rhs,
+                        dst,
+                    );
+                }
+                return Some(());
+            }
+        }
         grayscale_arithmetic_packed_slices(config, lhs, lhs_channels, rhs, rhs_channels, dst);
         return Some(());
     }
