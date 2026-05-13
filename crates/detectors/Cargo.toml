@@ -20,6 +20,28 @@ eidos-test-fixtures.workspace = true
 
 [features]
 default = []
+rayon = [
+    "eidos-aruco/rayon",
+    "eidos-contour/rayon",
+    "eidos-mask/rayon",
+]
+simd = [
+    "eidos-aruco/simd",
+    "eidos-contour/simd",
+    "eidos-frame/simd",
+    "eidos-mask/simd",
+]
+neon = [
+    "eidos-aruco/neon",
+    "eidos-contour/neon",
+    "eidos-mask/neon",
+]
+x86 = [
+    "eidos-aruco/x86",
+    "eidos-contour/x86",
+    "eidos-frame/x86",
+    "eidos-mask/x86",
+]
 
 [lints]
 workspace = true

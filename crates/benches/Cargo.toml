@@ -32,6 +32,8 @@ default = []
 rayon = [
     "eidos-color/rayon",
     "eidos-contour/rayon",
+    "eidos-aruco/rayon",
+    "eidos-detectors/rayon",
     "eidos-draw/rayon",
     "eidos-filter/rayon",
     "eidos-geometry/rayon",
@@ -41,6 +43,8 @@ rayon = [
 simd = [
     "eidos-color/simd",
     "eidos-contour/simd",
+    "eidos-aruco/simd",
+    "eidos-detectors/simd",
     "eidos-draw/simd",
     "eidos-filter/simd",
     "eidos-geometry/simd",
@@ -50,6 +54,8 @@ simd = [
 neon = [
     "eidos-color/neon",
     "eidos-contour/neon",
+    "eidos-aruco/neon",
+    "eidos-detectors/neon",
     "eidos-draw/neon",
     "eidos-filter/neon",
     "eidos-geometry/neon",
@@ -59,6 +65,8 @@ neon = [
 x86 = [
     "eidos-color/x86",
     "eidos-contour/x86",
+    "eidos-aruco/x86",
+    "eidos-detectors/x86",
     "eidos-draw/x86",
     "eidos-filter/x86",
     "eidos-geometry/x86",
