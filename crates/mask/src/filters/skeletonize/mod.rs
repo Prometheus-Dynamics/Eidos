@@ -44,7 +44,7 @@ impl Skeletonize {
 
     fn apply_iterative_morphology(&mut self, args: MorphologyArgs<'_>) -> EidosResult<()> {
         const DEFAULT_BOUNDED_EROSION_START: usize = 8;
-        const SPARSE_BOUNDED_EROSION_START: usize = 1;
+        const SPARSE_BOUNDED_EROSION_START: usize = 0;
 
         validate_mask_dst(args.src)?;
         validate_mask_dst(args.dst)?;
@@ -142,12 +142,23 @@ fn mask_occupancy(mask: &MaskFrame) -> EidosResult<MaskOccupancy> {
         let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
             reason: "skeleton source row is outside mask data",
         })?;
-        for &value in &row.data()[..width] {
-            has_foreground |= value != 0;
-            has_background |= value == 0;
-            if has_foreground && has_background {
-                return Ok(MaskOccupancy::Mixed);
+        let data = &row.data()[..width];
+        if data.is_empty() {
+            continue;
+        }
+        if data[0] == 0 {
+            has_background = true;
+            if !has_foreground && eidos_frame::slice_has_nonzero_u8(data) {
+                has_foreground = true;
             }
+        } else {
+            has_foreground = true;
+            if !has_background && eidos_frame::slice_has_zero_u8(data) {
+                has_background = true;
+            }
+        }
+        if has_foreground && has_background {
+            return Ok(MaskOccupancy::Mixed);
         }
     }
     Ok(if has_foreground {

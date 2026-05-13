@@ -111,22 +111,15 @@ pub(crate) fn skeleton_erode_rect3x3_full_has_any(
         let next = next.data();
         dst[0] = 0;
         dst[width - 1] = 0;
-        for x in 1..width - 1 {
-            let eroded = prev[x - 1] != 0
-                && prev[x] != 0
-                && prev[x + 1] != 0
-                && curr[x - 1] != 0
-                && curr[x] != 0
-                && curr[x + 1] != 0
-                && next[x - 1] != 0
-                && next[x] != 0
-                && next[x + 1] != 0;
-            if eroded {
-                dst[x] = 255;
-                any = true;
-            } else {
-                dst[x] = 0;
-            }
+        eidos_frame::binary_morphology_3x3_inner_row(
+            eidos_frame::BinaryMorphology3x3Mode::Erode,
+            prev,
+            curr,
+            next,
+            dst,
+        );
+        if eidos_frame::slice_has_nonzero_u8(&dst[1..width - 1]) {
+            any = true;
         }
     });
     result.map(|()| any)
