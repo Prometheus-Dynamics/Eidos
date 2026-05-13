@@ -7,9 +7,11 @@ use std::arch::x86::{
     _mm_mullo_epi16, _mm_or_si128, _mm_packus_epi16, _mm_set1_epi8, _mm_set1_epi16,
     _mm_setzero_si128, _mm_slli_epi16, _mm_storel_epi64, _mm_storeu_si128, _mm_sub_epi16,
     _mm_sub_epi32, _mm_unpackhi_epi8, _mm_unpackhi_epi16, _mm_unpacklo_epi8, _mm_unpacklo_epi16,
-    _mm_xor_si128, _mm256_add_epi16, _mm256_and_si256, _mm256_castsi256_si128, _mm256_cmpgt_epi16,
-    _mm256_cvtepu8_epi16, _mm256_extracti128_si256, _mm256_loadu_si256, _mm256_packus_epi16,
-    _mm256_set1_epi16, _mm256_setzero_si256, _mm256_slli_epi16,
+    _mm_xor_si128, _mm256_add_epi16, _mm256_add_epi32, _mm256_and_si256, _mm256_castsi256_ps,
+    _mm256_castsi256_si128, _mm256_cmpgt_epi16, _mm256_cmpgt_epi32, _mm256_cvtepu8_epi16,
+    _mm256_cvtepu8_epi32, _mm256_cvtepu16_epi32, _mm256_extracti128_si256, _mm256_loadu_si256,
+    _mm256_movemask_ps, _mm256_mullo_epi32, _mm256_packus_epi16, _mm256_set1_epi16,
+    _mm256_set1_epi32, _mm256_setzero_si256, _mm256_slli_epi16,
 };
 #[cfg(target_arch = "x86_64")]
 use std::arch::x86_64::{
@@ -18,9 +20,11 @@ use std::arch::x86_64::{
     _mm_mullo_epi16, _mm_or_si128, _mm_packus_epi16, _mm_set1_epi8, _mm_set1_epi16,
     _mm_setzero_si128, _mm_slli_epi16, _mm_storel_epi64, _mm_storeu_si128, _mm_sub_epi16,
     _mm_sub_epi32, _mm_unpackhi_epi8, _mm_unpackhi_epi16, _mm_unpacklo_epi8, _mm_unpacklo_epi16,
-    _mm_xor_si128, _mm256_add_epi16, _mm256_and_si256, _mm256_castsi256_si128, _mm256_cmpgt_epi16,
-    _mm256_cvtepu8_epi16, _mm256_extracti128_si256, _mm256_loadu_si256, _mm256_packus_epi16,
-    _mm256_set1_epi16, _mm256_setzero_si256, _mm256_slli_epi16,
+    _mm_xor_si128, _mm256_add_epi16, _mm256_add_epi32, _mm256_and_si256, _mm256_castsi256_ps,
+    _mm256_castsi256_si128, _mm256_cmpgt_epi16, _mm256_cmpgt_epi32, _mm256_cvtepu8_epi16,
+    _mm256_cvtepu8_epi32, _mm256_cvtepu16_epi32, _mm256_extracti128_si256, _mm256_loadu_si256,
+    _mm256_movemask_ps, _mm256_mullo_epi32, _mm256_packus_epi16, _mm256_set1_epi16,
+    _mm256_set1_epi32, _mm256_setzero_si256, _mm256_slli_epi16,
 };
 
 pub(crate) fn add_u8_to_u16_row(data: &[u8], stride: usize, column_sums: &mut [u16]) -> usize {
@@ -506,6 +510,118 @@ pub(crate) fn adaptive_mean_radius3_offset5_threshold_row_u16(
     } else {
         3
     }
+}
+
+pub(crate) fn adaptive_gaussian_radius3_offset5_threshold_row_u16(
+    src_data: &[u8],
+    src_stride: usize,
+    row0: &[u16],
+    row1: &[u16],
+    row2: &[u16],
+    row3: &[u16],
+    row4: &[u16],
+    row5: &[u16],
+    row6: &[u16],
+    dst_data: &mut [u8],
+    width: usize,
+) -> usize {
+    if src_stride != 1 || !is_x86_feature_detected!("avx2") {
+        return 3;
+    }
+    let len = width
+        .min(src_data.len())
+        .min(row0.len())
+        .min(row1.len())
+        .min(row2.len())
+        .min(row3.len())
+        .min(row4.len())
+        .min(row5.len())
+        .min(row6.len())
+        .min(dst_data.len());
+    unsafe {
+        adaptive_gaussian_radius3_offset5_threshold_row_u16_avx2(
+            src_data, row0, row1, row2, row3, row4, row5, row6, dst_data, len,
+        )
+    }
+}
+
+#[target_feature(enable = "avx2")]
+unsafe fn adaptive_gaussian_radius3_offset5_threshold_row_u16_avx2(
+    src_data: &[u8],
+    row0: &[u16],
+    row1: &[u16],
+    row2: &[u16],
+    row3: &[u16],
+    row4: &[u16],
+    row5: &[u16],
+    row6: &[u16],
+    dst_data: &mut [u8],
+    width: usize,
+) -> usize {
+    const RADIUS: usize = 3;
+    if width <= RADIUS * 2 {
+        return RADIUS.min(width);
+    }
+    let interior_end = width - RADIUS;
+    let half_count = _mm256_set1_epi32(2048);
+    let offset_term = _mm256_set1_epi32(24_576);
+    let full_weight = _mm256_set1_epi32(4096);
+    let mut x = RADIUS;
+    while x + 8 <= interior_end {
+        let window = weighted_radius3_sum_u16x8_avx2(row0, row1, row2, row3, row4, row5, row6, x);
+        let lhs = _mm256_add_epi32(window, half_count);
+        let src = unsafe { _mm_loadl_epi64(src_data.as_ptr().add(x) as *const __m128i) };
+        let src = _mm256_cvtepu8_epi32(src);
+        let upper = _mm256_add_epi32(_mm256_mullo_epi32(src, full_weight), offset_term);
+        let mask = _mm256_movemask_ps(_mm256_castsi256_ps(_mm256_cmpgt_epi32(upper, lhs)));
+        for lane in 0..8 {
+            dst_data[x + lane] = 0u8.wrapping_sub(((mask >> lane) & 1) as u8);
+        }
+        x += 8;
+    }
+    x
+}
+
+#[target_feature(enable = "avx2")]
+fn weighted_radius3_sum_u16x8_avx2(
+    row0: &[u16],
+    row1: &[u16],
+    row2: &[u16],
+    row3: &[u16],
+    row4: &[u16],
+    row5: &[u16],
+    row6: &[u16],
+    x: usize,
+) -> __m256i {
+    let r0 = load_u16x8_as_u32_avx2(row0, x);
+    let r1 = load_u16x8_as_u32_avx2(row1, x);
+    let r2 = load_u16x8_as_u32_avx2(row2, x);
+    let r3 = load_u16x8_as_u32_avx2(row3, x);
+    let r4 = load_u16x8_as_u32_avx2(row4, x);
+    let r5 = load_u16x8_as_u32_avx2(row5, x);
+    let r6 = load_u16x8_as_u32_avx2(row6, x);
+    _mm256_add_epi32(
+        _mm256_add_epi32(
+            _mm256_add_epi32(r0, r6),
+            _mm256_add_epi32(
+                _mm256_mullo_epi32(r1, _mm256_set1_epi32(6)),
+                _mm256_mullo_epi32(r5, _mm256_set1_epi32(6)),
+            ),
+        ),
+        _mm256_add_epi32(
+            _mm256_add_epi32(
+                _mm256_mullo_epi32(r2, _mm256_set1_epi32(15)),
+                _mm256_mullo_epi32(r4, _mm256_set1_epi32(15)),
+            ),
+            _mm256_mullo_epi32(r3, _mm256_set1_epi32(20)),
+        ),
+    )
+}
+
+#[target_feature(enable = "avx2")]
+fn load_u16x8_as_u32_avx2(values: &[u16], x: usize) -> __m256i {
+    let packed = unsafe { _mm_loadu_si128(values.as_ptr().add(x) as *const __m128i) };
+    _mm256_cvtepu16_epi32(packed)
 }
 
 #[target_feature(enable = "avx2")]

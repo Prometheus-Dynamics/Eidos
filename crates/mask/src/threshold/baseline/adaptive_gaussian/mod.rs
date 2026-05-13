@@ -179,7 +179,20 @@ pub(crate) fn adaptive_gaussian_radius3_strided_threshold_rows<const STRIDE: usi
                 let row4 = radius3_horizontal_ring_row(column_sums, width, row_indices[4]);
                 let row5 = radius3_horizontal_ring_row(column_sums, width, row_indices[5]);
                 let row6 = radius3_horizontal_ring_row(column_sums, width, row_indices[6]);
-                for x in 3..width - 3 {
+                #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+                let x = if STRIDE == 1 && config.offset == 5 {
+                    super::x86::adaptive_gaussian_radius3_offset5_threshold_row_u16(
+                        src_data, STRIDE, row0, row1, row2, row3, row4, row5, row6, dst_data, width,
+                    )
+                } else {
+                    3
+                };
+                #[cfg(not(all(
+                    feature = "x86",
+                    any(target_arch = "x86", target_arch = "x86_64")
+                )))]
+                let mut x = 3;
+                for x in x..width - 3 {
                     let window_sum = u32::from(row0[x]) * K0
                         + u32::from(row1[x]) * K1
                         + u32::from(row2[x]) * K2

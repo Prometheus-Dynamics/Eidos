@@ -504,6 +504,55 @@ fn adaptive_gaussian_radius_three_matches_full_frame_binomial_oracle() {
 }
 
 #[test]
+fn adaptive_gaussian_radius_three_wide_native_matches_binomial_oracle() {
+    let width = 37usize;
+    let height = 11usize;
+    let mut values = vec![0u8; width * height];
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: width as u32,
+        height: height as u32,
+    })
+    .format(FixtureFormat::R8)
+    .stride_padding(5)
+    .pattern(FixturePattern::Zero)
+    .build()
+    .expect("frame");
+    frame
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            for x in 0..width {
+                let value = ((x * 19 + y * 37 + x * y * 5 + 7) & 0xff) as u8;
+                values[y * width + x] = value;
+                row.data()[x] = value;
+            }
+        });
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: width as u32,
+        height: height as u32,
+    })
+    .build_mask()
+    .expect("mask");
+
+    AdaptiveGaussianThreshold::new(AdaptiveThresholdConfig {
+        radius: 3,
+        offset: 5,
+    })
+    .apply(ThresholdArgs {
+        src: &frame,
+        dst: &mut mask,
+    })
+    .expect("adaptive Gaussian threshold");
+
+    let expected = adaptive_gaussian_radius3_oracle(&values, width, height, 5);
+    let rows = mask.as_frame().visible_rows(0).expect("mask rows");
+    for y in 0..height {
+        let row = rows.row(y).expect("mask row");
+        assert_eq!(&row.data()[..width], &expected[y * width..(y + 1) * width]);
+    }
+}
+
+#[test]
 fn adaptive_gaussian_equal_rows_still_matches_binomial_oracle() {
     let row = [7, 23, 41, 67, 89, 113, 149, 173, 211];
     let mut values = Vec::with_capacity(row.len() * 9);
