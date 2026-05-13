@@ -2,15 +2,17 @@
 
 #[cfg(target_arch = "x86")]
 use std::arch::x86::{
-    __m128i, _mm_add_epi16, _mm_and_si128, _mm_cmpgt_epi16, _mm_loadl_epi64, _mm_loadu_si128,
-    _mm_packus_epi16, _mm_set1_epi16, _mm_setzero_si128, _mm_slli_epi16, _mm_storel_epi64,
-    _mm_unpacklo_epi8,
+    __m128i, _mm_add_epi16, _mm_and_si128, _mm_andnot_si128, _mm_cmpgt_epi8, _mm_cmpgt_epi16,
+    _mm_loadl_epi64, _mm_loadu_si128, _mm_or_si128, _mm_packus_epi16, _mm_set1_epi8,
+    _mm_set1_epi16, _mm_setzero_si128, _mm_slli_epi16, _mm_storel_epi64, _mm_storeu_si128,
+    _mm_unpacklo_epi8, _mm_xor_si128,
 };
 #[cfg(target_arch = "x86_64")]
 use std::arch::x86_64::{
-    __m128i, _mm_add_epi16, _mm_and_si128, _mm_cmpgt_epi16, _mm_loadl_epi64, _mm_loadu_si128,
-    _mm_packus_epi16, _mm_set1_epi16, _mm_setzero_si128, _mm_slli_epi16, _mm_storel_epi64,
-    _mm_unpacklo_epi8,
+    __m128i, _mm_add_epi16, _mm_and_si128, _mm_andnot_si128, _mm_cmpgt_epi8, _mm_cmpgt_epi16,
+    _mm_loadl_epi64, _mm_loadu_si128, _mm_or_si128, _mm_packus_epi16, _mm_set1_epi8,
+    _mm_set1_epi16, _mm_setzero_si128, _mm_slli_epi16, _mm_storel_epi64, _mm_storeu_si128,
+    _mm_unpacklo_epi8, _mm_xor_si128,
 };
 
 pub(crate) fn adaptive_mean_radius3_offset5_threshold_row_u16(
@@ -78,4 +80,53 @@ fn mul_u16_by_49(value: __m128i) -> __m128i {
         _mm_add_epi16(_mm_slli_epi16(value, 5), _mm_slli_epi16(value, 4)),
         value,
     )
+}
+
+pub(crate) fn classify_hysteresis_native_row(
+    data: &[u8],
+    low: u8,
+    high: u8,
+    state: &mut [u8],
+) -> usize {
+    if !is_x86_feature_detected!("sse2") {
+        return 0;
+    }
+    let len = data.len().min(state.len());
+    unsafe { classify_hysteresis_native_row_sse2(data, low, high, state, len) }
+}
+
+#[target_feature(enable = "sse2")]
+unsafe fn classify_hysteresis_native_row_sse2(
+    data: &[u8],
+    low: u8,
+    high: u8,
+    state: &mut [u8],
+    len: usize,
+) -> usize {
+    let sign = _mm_set1_epi8(i8::MIN);
+    let one = _mm_set1_epi8(1);
+    let two = _mm_set1_epi8(2);
+    let low_cutoff = _mm_xor_si128(_mm_set1_epi8(low.wrapping_sub(1) as i8), sign);
+    let high_cutoff = _mm_xor_si128(_mm_set1_epi8(high.wrapping_sub(1) as i8), sign);
+    let mut x = 0usize;
+    while x + 16 <= len {
+        let values = unsafe { _mm_loadu_si128(data.as_ptr().add(x) as *const __m128i) };
+        let biased = _mm_xor_si128(values, sign);
+        let high_mask = if high == 0 {
+            _mm_set1_epi8(-1)
+        } else {
+            _mm_cmpgt_epi8(biased, high_cutoff)
+        };
+        let low_mask = if low == 0 {
+            _mm_set1_epi8(-1)
+        } else {
+            _mm_cmpgt_epi8(biased, low_cutoff)
+        };
+        let weak = _mm_and_si128(_mm_andnot_si128(high_mask, low_mask), one);
+        let strong = _mm_and_si128(high_mask, two);
+        let out = _mm_or_si128(weak, strong);
+        unsafe { _mm_storeu_si128(state.as_mut_ptr().add(x) as *mut __m128i, out) };
+        x += 16;
+    }
+    x
 }

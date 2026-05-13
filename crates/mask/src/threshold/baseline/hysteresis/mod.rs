@@ -100,7 +100,11 @@ pub(crate) fn classify_hysteresis_row(
 ) -> EidosResult<()> {
     match row.kind() {
         LumaSourceKind::Native | LumaSourceKind::Nv12 => {
-            classify_hysteresis_native_row(row.data(), low, high, state);
+            #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+            let start = super::x86::classify_hysteresis_native_row(row.data(), low, high, state);
+            #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+            let start = 0usize;
+            classify_hysteresis_native_row(&row.data()[start..], low, high, &mut state[start..]);
         }
         LumaSourceKind::Yuyv => {
             classify_hysteresis_strided_row::<2>(row.data(), low, high, state);
