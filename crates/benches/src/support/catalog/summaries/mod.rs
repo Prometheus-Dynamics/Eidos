@@ -307,6 +307,7 @@ pub(crate) fn operation_support_catalog() -> Vec<OperationSupportSummary> {
         ("sampling", "sample_grid"),
         ("sampling", "extract_patch"),
         ("sampling", "sample_remap"),
+        ("sampling", "sample_remap_linear"),
         ("calibration", "solve_fixed_intrinsics"),
         ("calibration", "solve_camera_calibration"),
         ("calibration", "undistort_map"),

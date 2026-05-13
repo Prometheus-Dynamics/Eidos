@@ -79,6 +79,29 @@ pub(crate) fn run_sampling_catalog_row(
                 checksum = checksum.saturating_add(dst[0] as u64);
             }
         }
+        "sample_remap_linear" => {
+            let map = (0..sample_size.height)
+                .flat_map(|y| {
+                    (0..sample_size.width).map(move |x| eidos_sampling::RemapPoint {
+                        x: x as f32 + 0.5,
+                        y: y as f32 + 0.5,
+                    })
+                })
+                .collect::<Vec<_>>();
+            let map =
+                eidos_sampling::DenseRemapMap::new(sample_size.width, sample_size.height, map)?;
+            let mut dst = vec![0u8; sample_size.width * sample_size.height];
+            for _ in 0..iterations {
+                eidos_sampling::fill_luma_remap_bilinear(
+                    eidos_sampling::BorderMode::Clamp,
+                    rows,
+                    sample_size,
+                    &map,
+                    &mut dst,
+                )?;
+                checksum = checksum.saturating_add(dst[0] as u64);
+            }
+        }
         _ => return missing_runner("sampling", row.operation),
     }
     finish_report_with_scratch(row, size, iterations, setup_elapsed_ns, start, checksum, 0)

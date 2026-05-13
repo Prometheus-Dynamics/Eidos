@@ -424,6 +424,7 @@ pub(crate) fn backend_label(report: &SupportBenchmarkReport) -> &'static str {
         ("geometry", "remap_linear" | "warp_affine_linear") if is_luma_native(input) => {
             "scalar-r8-bilinear-row"
         }
+        ("sampling", "sample_remap_linear") if is_luma_native(input) => "scalar-r8-bilinear-row",
         ("geometry", "remap") => "scalar-remap",
         ("detectors", "aruco_mask_prep") => "upstream-mask",
         ("detectors", "find_candidate_quads") => detected_x86_scan_backend(),

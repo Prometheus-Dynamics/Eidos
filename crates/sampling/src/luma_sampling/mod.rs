@@ -1,4 +1,5 @@
 use super::*;
+use eidos_frame::LumaSourceKind;
 pub fn sample_luma(
     border: BorderMode,
     src: LumaRows<'_>,
@@ -174,6 +175,152 @@ pub fn fill_luma_remap_nearest(
         }
     }
     Ok(())
+}
+
+pub fn fill_luma_remap_bilinear(
+    border: BorderMode,
+    src: LumaRows<'_>,
+    source: SampleSize,
+    map: &DenseRemapMap,
+    dst: &mut [u8],
+) -> EidosResult<()> {
+    if dst.len() != map.width.saturating_mul(map.height) {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "dense remap output length must match map dimensions",
+        });
+    }
+    for y in 0..map.height {
+        let row_start = y * map.width;
+        let row_end = row_start + map.width;
+        let map_row = &map.points[row_start..row_end];
+        let dst_row = &mut dst[row_start..row_end];
+        if border == BorderMode::Clamp
+            && fill_luma_remap_bilinear_clamp_row(src, source, map_row, dst_row)?
+        {
+            continue;
+        }
+        for (point, out) in map_row.iter().zip(dst_row.iter_mut()) {
+            *out =
+                sample_luma_bilinear(border, src, source.width, source.height, point.x, point.y)?;
+        }
+    }
+    Ok(())
+}
+
+fn fill_luma_remap_bilinear_clamp_row(
+    src: LumaRows<'_>,
+    source: SampleSize,
+    map_row: &[RemapPoint],
+    dst_row: &mut [u8],
+) -> EidosResult<bool> {
+    if source.width == 0 || source.height == 0 {
+        return Ok(false);
+    }
+    let Some(first) = map_row.first() else {
+        return Ok(true);
+    };
+    if !first.x.is_finite() || !first.y.is_finite() {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "dense remap coordinates must be finite",
+        });
+    }
+
+    let first_y_floor = first.y.floor();
+    if map_row
+        .iter()
+        .all(|point| point.y.is_finite() && point.y.floor() == first_y_floor)
+    {
+        let y0 = (first_y_floor as i32).clamp(0, source.height as i32 - 1) as usize;
+        let y1 = (first_y_floor as i32)
+            .saturating_add(1)
+            .clamp(0, source.height as i32 - 1) as usize;
+        let row0 = src.row(y0)?;
+        let row1 = src.row(y1)?;
+        match (row0.kind(), row1.kind()) {
+            (
+                LumaSourceKind::Native | LumaSourceKind::Nv12,
+                LumaSourceKind::Native | LumaSourceKind::Nv12,
+            ) => {
+                let data0 = row0.data();
+                let data1 = row1.data();
+                if data0.len() < source.width || data1.len() < source.width {
+                    return Err(EidosError::InvalidFrameDescriptor {
+                        reason: "native luma row is shorter than source width",
+                    });
+                }
+                for (point, out) in map_row.iter().zip(dst_row.iter_mut()) {
+                    if !point.x.is_finite() {
+                        return Err(EidosError::InvalidFrameDescriptor {
+                            reason: "dense remap coordinates must be finite",
+                        });
+                    }
+                    let x0f = point.x.floor();
+                    let fx = point.x - x0f;
+                    let fy = point.y - first_y_floor;
+                    let x0 = (x0f as i32).clamp(0, source.width as i32 - 1) as usize;
+                    let x1 = (x0f as i32)
+                        .saturating_add(1)
+                        .clamp(0, source.width as i32 - 1) as usize;
+                    let p00 = data0[x0] as f32;
+                    let p10 = data0[x1] as f32;
+                    let p01 = data1[x0] as f32;
+                    let p11 = data1[x1] as f32;
+                    let top = p00.mul_add(1.0 - fx, p10 * fx);
+                    let bottom = p01.mul_add(1.0 - fx, p11 * fx);
+                    *out = top.mul_add(1.0 - fy, bottom * fy).round().clamp(0.0, 255.0) as u8;
+                }
+                return Ok(true);
+            }
+            _ => return Ok(false),
+        }
+    }
+
+    for (point, out) in map_row.iter().zip(dst_row.iter_mut()) {
+        if !point.x.is_finite() || !point.y.is_finite() {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "dense remap coordinates must be finite",
+            });
+        }
+
+        let x0f = point.x.floor();
+        let y0f = point.y.floor();
+        let fx = point.x - x0f;
+        let fy = point.y - y0f;
+        let x0 = (x0f as i32).clamp(0, source.width as i32 - 1) as usize;
+        let y0 = (y0f as i32).clamp(0, source.height as i32 - 1) as usize;
+        let x1 = (x0f as i32)
+            .saturating_add(1)
+            .clamp(0, source.width as i32 - 1) as usize;
+        let y1 = (y0f as i32)
+            .saturating_add(1)
+            .clamp(0, source.height as i32 - 1) as usize;
+
+        let row0 = src.row(y0)?;
+        let row1 = src.row(y1)?;
+        match (row0.kind(), row1.kind()) {
+            (
+                LumaSourceKind::Native | LumaSourceKind::Nv12,
+                LumaSourceKind::Native | LumaSourceKind::Nv12,
+            ) => {
+                let data0 = row0.data();
+                let data1 = row1.data();
+                if data0.len() < source.width || data1.len() < source.width {
+                    return Err(EidosError::InvalidFrameDescriptor {
+                        reason: "native luma row is shorter than source width",
+                    });
+                }
+                let p00 = data0[x0] as f32;
+                let p10 = data0[x1] as f32;
+                let p01 = data1[x0] as f32;
+                let p11 = data1[x1] as f32;
+                let top = p00.mul_add(1.0 - fx, p10 * fx);
+                let bottom = p01.mul_add(1.0 - fx, p11 * fx);
+                *out = top.mul_add(1.0 - fy, bottom * fy).round().clamp(0.0, 255.0) as u8;
+            }
+            _ => return Ok(false),
+        }
+    }
+    Ok(true)
 }
 
 pub(super) fn dense_remap_row_is_identity(points: &[RemapPoint], y: usize) -> bool {

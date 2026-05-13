@@ -202,6 +202,7 @@ pub(crate) fn operation_method(crate_name: &str, operation: &str) -> &'static st
         ("sampling", "sample_grid") => "regular luma grid point sampling",
         ("sampling", "extract_patch") => "rectangular luma patch extraction",
         ("sampling", "sample_remap") => "nearest-neighbor luma remap sampling",
+        ("sampling", "sample_remap_linear") => "bilinear luma remap sampling",
         ("calibration", "solve_fixed_intrinsics") => "fixed-intrinsics calibration solve",
         ("calibration", "solve_camera_calibration") => "camera calibration normal-equation solve",
         ("calibration", "undistort_map") => "Brown-Conrady undistort map generation",

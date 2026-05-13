@@ -527,7 +527,12 @@ pub(crate) fn append_contour_analysis_catalog_paths(rows: &mut Vec<SupportMatrix
 }
 
 pub(crate) fn append_sampling_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
-    for operation in ["sample_grid", "extract_patch", "sample_remap"] {
+    for operation in [
+        "sample_grid",
+        "extract_patch",
+        "sample_remap",
+        "sample_remap_linear",
+    ] {
         rows.push(synthetic_row(
             "sampling",
             operation,

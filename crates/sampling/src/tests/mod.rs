@@ -307,6 +307,41 @@ pub(super) fn dense_nearest_luma_remap_fills_borrowed_output() {
 }
 
 #[test]
+pub(super) fn dense_bilinear_luma_remap_fills_borrowed_output() {
+    let rows = luma_rows(FixturePattern::Checkerboard {
+        tile: 1,
+        low: 0,
+        high: 100,
+    });
+    let source = SampleSize {
+        width: 4,
+        height: 3,
+    };
+    let map = DenseRemapMap::new(
+        3,
+        1,
+        vec![
+            RemapPoint { x: 0.25, y: 0.25 },
+            RemapPoint { x: 1.5, y: 0.5 },
+            RemapPoint { x: 2.75, y: 0.75 },
+        ],
+    )
+    .unwrap();
+    let mut dst = [0u8; 3];
+
+    fill_luma_remap_bilinear(BorderMode::Clamp, rows, source, &map, &mut dst).unwrap();
+
+    assert_eq!(
+        dst,
+        [
+            sample_luma_bilinear(BorderMode::Clamp, rows, 4, 3, 0.25, 0.25).unwrap(),
+            sample_luma_bilinear(BorderMode::Clamp, rows, 4, 3, 1.5, 0.5).unwrap(),
+            sample_luma_bilinear(BorderMode::Clamp, rows, 4, 3, 2.75, 0.75).unwrap(),
+        ]
+    );
+}
+
+#[test]
 pub(super) fn patch_extraction_rejects_empty_output_size() {
     let rows = luma_rows(FixturePattern::HorizontalGradient);
     let err = extract_luma_patch(
