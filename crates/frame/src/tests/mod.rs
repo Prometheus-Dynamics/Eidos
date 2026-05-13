@@ -657,6 +657,26 @@ fn sum_abs_diff_packed_luma_row_matches_scalar_oracle_for_tail_widths() {
 }
 
 #[test]
+fn sum_abs_diff_luma_strided_row_matches_scalar_oracle_for_tail_widths() {
+    for width in 0..65usize {
+        let prev: Vec<u8> = (0..width * 2 + 3)
+            .map(|i| (i.wrapping_mul(31).wrapping_add(7) & 0xff) as u8)
+            .collect();
+        let current: Vec<u8> = (0..width * 2 + 5)
+            .map(|i| (i.wrapping_mul(17).wrapping_add(251) & 0xff) as u8)
+            .collect();
+        let expected = (0..width)
+            .map(|x| u64::from(current[x * 2].abs_diff(prev[x * 2])))
+            .sum::<u64>();
+        assert_eq!(
+            sum_abs_diff_luma_strided_row(2, width, &prev, &current),
+            expected,
+            "width {width}"
+        );
+    }
+}
+
+#[test]
 fn combine_binary_mask_row_matches_scalar_oracle_for_tail_widths() {
     let lhs: Vec<u8> = (0..39).map(|index| [0, 1, 17, 255][index % 4]).collect();
     let rhs: Vec<u8> = (0..39).map(|index| [0, 255, 3][index % 3]).collect();

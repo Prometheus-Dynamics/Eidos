@@ -105,14 +105,14 @@ pub(crate) fn sum_scene_row(prev_row: LumaRow<'_>, current_row: LumaRow<'_>) -> 
             let current = &current_row.data()[..current_row.width()];
             Ok(eidos_frame::sum_abs_diff_native_row(prev, current))
         }
-        (LumaSourceKind::Yuyv, LumaSourceKind::Yuyv) => sum_scene_slices(
-            prev_row.data()[..prev_row.width() * 2]
-                .chunks_exact(2)
-                .map(|pixel| pixel[0]),
-            current_row.data()[..current_row.width() * 2]
-                .chunks_exact(2)
-                .map(|pixel| pixel[0]),
-        ),
+        (LumaSourceKind::Yuyv, LumaSourceKind::Yuyv) => {
+            let width = prev_row.width();
+            let prev = &prev_row.data()[..width * 2];
+            let current = &current_row.data()[..width * 2];
+            Ok(eidos_frame::sum_abs_diff_luma_strided_row(
+                2, width, prev, current,
+            ))
+        }
         (
             LumaSourceKind::PackedColor(prev_channels),
             LumaSourceKind::PackedColor(current_channels),

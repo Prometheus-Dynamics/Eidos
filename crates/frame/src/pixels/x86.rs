@@ -21,7 +21,7 @@ use std::arch::x86::{
     _mm_unpacklo_epi16, _mm_xor_si128, _mm256_add_epi16, _mm256_and_si256, _mm256_castsi256_si128,
     _mm256_cmpgt_epi8, _mm256_cmpgt_epi16, _mm256_hadd_epi16, _mm256_loadu_si256,
     _mm256_maddubs_epi16, _mm256_packs_epi16, _mm256_packus_epi16, _mm256_permute4x64_epi64,
-    _mm256_set1_epi8, _mm256_set1_epi16, _mm256_setr_epi8, _mm256_setzero_si256,
+    _mm256_set1_epi8, _mm256_set1_epi16, _mm256_setr_epi8, _mm256_setzero_si256, _mm256_srli_epi16,
     _mm256_storeu_si256, _mm256_xor_si256,
 };
 #[cfg(target_arch = "x86_64")]
@@ -38,7 +38,7 @@ use std::arch::x86_64::{
     _mm_unpacklo_epi16, _mm_xor_si128, _mm256_add_epi16, _mm256_and_si256, _mm256_castsi256_si128,
     _mm256_cmpgt_epi8, _mm256_cmpgt_epi16, _mm256_hadd_epi16, _mm256_loadu_si256,
     _mm256_maddubs_epi16, _mm256_packs_epi16, _mm256_packus_epi16, _mm256_permute4x64_epi64,
-    _mm256_set1_epi8, _mm256_set1_epi16, _mm256_setr_epi8, _mm256_setzero_si256,
+    _mm256_set1_epi8, _mm256_set1_epi16, _mm256_setr_epi8, _mm256_setzero_si256, _mm256_srli_epi16,
     _mm256_storeu_si256, _mm256_xor_si256,
 };
 
@@ -61,10 +61,18 @@ pub(super) fn packed_luma_row(
             true
         }
         PackedChannels::Rgba => {
+            if is_x86_feature_detected!("avx2") {
+                unsafe { packed_luma_row_bpp4_avx2::<0, 1, 2>(width, src, dst) };
+                return true;
+            }
             unsafe { packed_luma_row_bpp4_ssse3::<0, 1, 2>(width, src, dst) };
             true
         }
         PackedChannels::Bgra => {
+            if is_x86_feature_detected!("avx2") {
+                unsafe { packed_luma_row_bpp4_avx2::<2, 1, 0>(width, src, dst) };
+                return true;
+            }
             unsafe { packed_luma_row_bpp4_ssse3::<2, 1, 0>(width, src, dst) };
             true
         }
@@ -413,6 +421,18 @@ pub(super) fn sum_abs_diff_native_row(prev: &[u8], current: &[u8]) -> Option<u64
     Some(unsafe { sum_abs_diff_native_row_sse2(prev, current) })
 }
 
+pub(super) fn sum_abs_diff_luma_strided_row(
+    stride: usize,
+    width: usize,
+    prev: &[u8],
+    current: &[u8],
+) -> Option<u64> {
+    if stride != 2 || !is_x86_feature_detected!("ssse3") {
+        return None;
+    }
+    Some(unsafe { sum_abs_diff_luma_strided2_row_ssse3(width, prev, current) })
+}
+
 pub(super) fn sum_abs_diff_packed_luma_row(
     channels: PackedChannels,
     width: usize,
@@ -430,9 +450,19 @@ pub(super) fn sum_abs_diff_packed_luma_row(
             sum_abs_diff_packed_luma_row_bpp3_ssse3::<2, 1, 0>(width, prev, current)
         }),
         PackedChannels::Rgba => Some(unsafe {
+            if is_x86_feature_detected!("avx2") {
+                return Some(sum_abs_diff_packed_luma_row_bpp4_avx2::<0, 1, 2>(
+                    width, prev, current,
+                ));
+            }
             sum_abs_diff_packed_luma_row_bpp4_ssse3::<0, 1, 2>(width, prev, current)
         }),
         PackedChannels::Bgra => Some(unsafe {
+            if is_x86_feature_detected!("avx2") {
+                return Some(sum_abs_diff_packed_luma_row_bpp4_avx2::<2, 1, 0>(
+                    width, prev, current,
+                ));
+            }
             sum_abs_diff_packed_luma_row_bpp4_ssse3::<2, 1, 0>(width, prev, current)
         }),
     }
@@ -1614,6 +1644,44 @@ unsafe fn sum_abs_diff_native_row_sse2(prev: &[u8], current: &[u8]) -> u64 {
 }
 
 #[target_feature(enable = "ssse3")]
+unsafe fn sum_abs_diff_luma_strided2_row_ssse3(width: usize, prev: &[u8], current: &[u8]) -> u64 {
+    let len = width.min(prev.len() / 2).min(current.len() / 2);
+    let simd_len = len & !15;
+    let even_bytes = _mm_setr_epi8(
+        0, 2, 4, 6, 8, 10, 12, 14, -128, -128, -128, -128, -128, -128, -128, -128,
+    );
+    let zero = _mm_setzero_si128();
+    let mut acc = zero;
+    let mut x = 0usize;
+    while x < simd_len {
+        let base = x * 2;
+        let pa = unsafe { _mm_loadu_si128(prev.as_ptr().add(base) as *const __m128i) };
+        let pb = unsafe { _mm_loadu_si128(prev.as_ptr().add(base + 16) as *const __m128i) };
+        let ca = unsafe { _mm_loadu_si128(current.as_ptr().add(base) as *const __m128i) };
+        let cb = unsafe { _mm_loadu_si128(current.as_ptr().add(base + 16) as *const __m128i) };
+        let prev_luma = _mm_or_si128(
+            _mm_shuffle_epi8(pa, even_bytes),
+            _mm_slli_si128::<8>(_mm_shuffle_epi8(pb, even_bytes)),
+        );
+        let current_luma = _mm_or_si128(
+            _mm_shuffle_epi8(ca, even_bytes),
+            _mm_slli_si128::<8>(_mm_shuffle_epi8(cb, even_bytes)),
+        );
+        acc = _mm_add_epi64(acc, _mm_sad_epu8(current_luma, prev_luma));
+        x += 16;
+    }
+    let mut lanes = [0u64; 2];
+    unsafe { _mm_storeu_si128(lanes.as_mut_ptr() as *mut __m128i, acc) };
+    let mut sum = lanes[0].saturating_add(lanes[1]);
+    while x < len {
+        let offset = x * 2;
+        sum += u64::from(current[offset].abs_diff(prev[offset]));
+        x += 1;
+    }
+    sum
+}
+
+#[target_feature(enable = "ssse3")]
 unsafe fn sum_abs_diff_packed_luma_row_bpp3_ssse3<const R: i8, const G: i8, const B: i8>(
     width: usize,
     prev: &[u8],
@@ -1697,6 +1765,52 @@ unsafe fn sum_abs_diff_packed_luma_row_bpp4_ssse3<const R: i8, const G: i8, cons
         );
         acc = _mm_add_epi64(acc, _mm_sad_epu8(current_luma, prev_luma));
         x += 16;
+    }
+    let mut lanes = [0u64; 2];
+    unsafe { _mm_storeu_si128(lanes.as_mut_ptr() as *mut __m128i, acc) };
+    let mut sum = lanes[0].saturating_add(lanes[1]);
+    while x < len {
+        let base = x * 4;
+        let prev_luma = ((77u16 * u16::from(prev[base + R as usize])
+            + 150u16 * u16::from(prev[base + G as usize])
+            + 29u16 * u16::from(prev[base + B as usize]))
+            >> 8) as u8;
+        let current_luma = ((77u16 * u16::from(current[base + R as usize])
+            + 150u16 * u16::from(current[base + G as usize])
+            + 29u16 * u16::from(current[base + B as usize]))
+            >> 8) as u8;
+        sum += u64::from(current_luma.abs_diff(prev_luma));
+        x += 1;
+    }
+    sum
+}
+
+#[target_feature(enable = "avx2")]
+unsafe fn sum_abs_diff_packed_luma_row_bpp4_avx2<const R: i8, const G: i8, const B: i8>(
+    width: usize,
+    prev: &[u8],
+    current: &[u8],
+) -> u64 {
+    let len = width.min(prev.len() / 4).min(current.len() / 4);
+    let simd_len = len & !7;
+    let zero128 = _mm_setzero_si128();
+    let zero256 = _mm256_setzero_si256();
+    let mut acc = zero128;
+    let mut x = 0usize;
+    while x < simd_len {
+        let base = x * 4;
+        let prev_pixels = unsafe { _mm256_loadu_si256(prev.as_ptr().add(base) as *const __m256i) };
+        let current_pixels =
+            unsafe { _mm256_loadu_si256(current.as_ptr().add(base) as *const __m256i) };
+        let prev_sums = _mm256_srli_epi16::<8>(luma_sum_8_packed4_u16::<R, G, B>(prev_pixels));
+        let current_sums =
+            _mm256_srli_epi16::<8>(luma_sum_8_packed4_u16::<R, G, B>(current_pixels));
+        let prev_luma = _mm256_packus_epi16(prev_sums, zero256);
+        let current_luma = _mm256_packus_epi16(current_sums, zero256);
+        let prev_luma = _mm256_castsi256_si128(_mm256_permute4x64_epi64::<0xd8>(prev_luma));
+        let current_luma = _mm256_castsi256_si128(_mm256_permute4x64_epi64::<0xd8>(current_luma));
+        acc = _mm_add_epi64(acc, _mm_sad_epu8(current_luma, prev_luma));
+        x += 8;
     }
     let mut lanes = [0u64; 2];
     unsafe { _mm_storeu_si128(lanes.as_mut_ptr() as *mut __m128i, acc) };
@@ -2543,6 +2657,40 @@ unsafe fn packed_luma_row_bpp4_ssse3<const R: i8, const G: i8, const B: i8>(
         let y = luma_16_u8(r, g, b);
         unsafe { _mm_storeu_si128(dst.as_mut_ptr().add(x) as *mut __m128i, y) };
         x += 16;
+    }
+    while x < len {
+        let base = x * 4;
+        dst[x] = ((77u16 * u16::from(src[base + R as usize])
+            + 150u16 * u16::from(src[base + G as usize])
+            + 29u16 * u16::from(src[base + B as usize]))
+            >> 8) as u8;
+        x += 1;
+    }
+}
+
+#[target_feature(enable = "avx2")]
+unsafe fn packed_luma_row_bpp4_avx2<const R: i8, const G: i8, const B: i8>(
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) {
+    let len = width.min(dst.len()).min(src.len() / 4);
+    let simd_len = len & !7;
+    let mut x = 0usize;
+    while x < simd_len {
+        let base = x * 4;
+        let pixels = unsafe { _mm256_loadu_si256(src.as_ptr().add(base) as *const __m256i) };
+        let sums = luma_sum_8_packed4_u16::<R, G, B>(pixels);
+        let values = _mm256_srli_epi16::<8>(sums);
+        let packed = _mm256_packus_epi16(values, _mm256_setzero_si256());
+        let packed = _mm256_permute4x64_epi64::<0xd8>(packed);
+        unsafe {
+            _mm_storel_epi64(
+                dst.as_mut_ptr().add(x) as *mut __m128i,
+                _mm256_castsi256_si128(packed),
+            )
+        };
+        x += 8;
     }
     while x < len {
         let base = x * 4;

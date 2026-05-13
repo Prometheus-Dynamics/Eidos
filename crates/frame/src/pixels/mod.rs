@@ -427,6 +427,25 @@ pub fn sum_abs_diff_native_row(prev: &[u8], current: &[u8]) -> u64 {
     sum_abs_diff_native_row_scalar(&prev[..len], &current[..len])
 }
 
+pub fn sum_abs_diff_luma_strided_row(
+    stride: usize,
+    width: usize,
+    prev: &[u8],
+    current: &[u8],
+) -> u64 {
+    if stride == 0 {
+        return 0;
+    }
+    let len = width.min(prev.len() / stride).min(current.len() / stride);
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        if let Some(sum) = x86::sum_abs_diff_luma_strided_row(stride, len, prev, current) {
+            return sum;
+        }
+    }
+    sum_abs_diff_luma_strided_row_scalar(stride, len, prev, current)
+}
+
 pub fn sum_abs_diff_packed_luma_row(
     channels: PackedChannels,
     width: usize,
@@ -1259,6 +1278,21 @@ fn sum_abs_diff_native_row_scalar(prev: &[u8], current: &[u8]) -> u64 {
         .zip(current.iter())
         .map(|(prev, current)| u64::from(current.abs_diff(*prev)))
         .sum()
+}
+
+#[inline]
+fn sum_abs_diff_luma_strided_row_scalar(
+    stride: usize,
+    len: usize,
+    prev: &[u8],
+    current: &[u8],
+) -> u64 {
+    let mut sum = 0u64;
+    for x in 0..len {
+        let offset = x * stride;
+        sum += u64::from(current[offset].abs_diff(prev[offset]));
+    }
+    sum
 }
 
 #[inline]
