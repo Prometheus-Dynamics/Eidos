@@ -8,6 +8,8 @@ impl GaussianBlur {
             horizontal_sums: Vec::new(),
             horizontal_sums_u16: Vec::new(),
             horizontal_tags: Vec::new(),
+            luma_ring: Vec::new(),
+            luma_tags: Vec::new(),
             kernel: Vec::new(),
         }
     }
@@ -36,6 +38,12 @@ impl GaussianBlur {
                     .capacity()
                     .saturating_mul(std::mem::size_of::<usize>()),
             )
+            .saturating_add(self.luma_ring.capacity())
+            .saturating_add(
+                self.luma_tags
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<usize>()),
+            )
     }
 
     pub fn apply(&mut self, args: FrameToFrameArgs<'_>) -> EidosResult<()> {
@@ -60,6 +68,8 @@ impl GaussianBlur {
             &mut self.horizontal_sums,
             &mut self.horizontal_sums_u16,
             &mut self.horizontal_tags,
+            &mut self.luma_ring,
+            &mut self.luma_tags,
             &mut self.kernel,
         )
     }

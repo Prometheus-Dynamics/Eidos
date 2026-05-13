@@ -15,21 +15,28 @@ pub(crate) fn gaussian_blur_rows(
     horizontal_sums: &mut Vec<u32>,
     horizontal_sums_u16: &mut Vec<u16>,
     horizontal_tags: &mut Vec<usize>,
+    luma_ring: &mut Vec<u8>,
+    luma_tags: &mut Vec<usize>,
     kernel: &mut Vec<u32>,
 ) -> EidosResult<()> {
     if config.radius == 1 && config.border == BorderMode::Clamp {
         horizontal_tags.clear();
         horizontal_tags.resize(3, usize::MAX);
+        luma_tags.clear();
+        luma_tags.resize(3, usize::MAX);
         kernel.clear();
         kernel.extend_from_slice(&[1, 2, 1]);
         vertical_sums.clear();
         horizontal_sums.clear();
         horizontal_sums_u16.resize(src.width().saturating_mul(3), 0);
+        luma_ring.resize(src.width().saturating_mul(3), 0);
         return gaussian_blur_rows_3x3_separable_clamp_u16(
             src,
             dst,
             horizontal_sums_u16,
             horizontal_tags,
+            luma_ring,
+            luma_tags,
         );
     }
     let radius = config.radius as i32;
@@ -109,6 +116,8 @@ pub(crate) fn gaussian_blur_rows_3x3_separable_clamp_u16(
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     horizontal_sums: &mut [u16],
     horizontal_tags: &mut [usize],
+    luma_ring: &mut [u8],
+    luma_tags: &mut [usize],
 ) -> EidosResult<()> {
     let width = src.width();
     let height = src.len();
@@ -121,9 +130,15 @@ pub(crate) fn gaussian_blur_rows_3x3_separable_clamp_u16(
         let y1 = y;
         let y2 = (y + 1).min(height.saturating_sub(1));
         for yy in [y0, y1, y2] {
-            if let Err(err) =
-                ensure_gaussian_3tap_row_u16(src, width, yy, horizontal_sums, horizontal_tags)
-            {
+            if let Err(err) = ensure_gaussian_3tap_row_u16(
+                src,
+                width,
+                yy,
+                horizontal_sums,
+                horizontal_tags,
+                luma_ring,
+                luma_tags,
+            ) {
                 result = Err(err);
                 return;
             }
@@ -150,6 +165,8 @@ pub(crate) fn ensure_gaussian_3tap_row_u16(
     y: usize,
     horizontal_sums: &mut [u16],
     horizontal_tags: &mut [usize],
+    luma_ring: &mut [u8],
+    luma_tags: &mut [usize],
 ) -> EidosResult<()> {
     let slot = y % horizontal_tags.len();
     if horizontal_tags[slot] == y {
@@ -170,11 +187,50 @@ pub(crate) fn ensure_gaussian_3tap_row_u16(
             horizontal_3tap_strided_row::<2>(row.data(), width, out);
         }
         LumaSourceKind::PackedColor(channels) => {
+            if let Some(luma) = ensure_gaussian_packed_luma_ring_row(
+                row.data(),
+                width,
+                y,
+                channels,
+                luma_ring,
+                luma_tags,
+            ) {
+                #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+                if super::x86::horizontal_3tap_native_row(luma, width, out) {
+                    horizontal_tags[slot] = y;
+                    return Ok(());
+                }
+                horizontal_3tap_native_row(luma, width, out);
+                horizontal_tags[slot] = y;
+                return Ok(());
+            }
             horizontal_3tap_packed_row(row.data(), width, channels, out);
         }
     }
     horizontal_tags[slot] = y;
     Ok(())
+}
+
+pub(crate) fn ensure_gaussian_packed_luma_ring_row<'a>(
+    data: &[u8],
+    width: usize,
+    y: usize,
+    channels: eidos_frame::PackedChannels,
+    luma_ring: &'a mut [u8],
+    luma_tags: &mut [usize],
+) -> Option<&'a [u8]> {
+    if width == 0 || luma_tags.is_empty() || luma_ring.len() < width.saturating_mul(luma_tags.len())
+    {
+        return None;
+    }
+    let slot = y % luma_tags.len();
+    let start = slot * width;
+    let end = start + width;
+    if luma_tags[slot] != y {
+        eidos_frame::packed_luma_row(channels, width, data, &mut luma_ring[start..end]);
+        luma_tags[slot] = y;
+    }
+    Some(&luma_ring[start..end])
 }
 
 pub(crate) fn gaussian_3tap_ring_row_u16(
