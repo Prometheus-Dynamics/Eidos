@@ -141,8 +141,7 @@ pub(crate) fn distance_transform_l2(
 
     for x in 0..width {
         for y in 0..height {
-            let distance = u32::from(dst_data[y * dst_stride + x]);
-            row_input[y] = distance.saturating_mul(distance);
+            row_input[y] = SQUARED_U8[dst_data[y * dst_stride + x] as usize];
         }
         squared_distance_transform_1d_capped_u16(
             &row_input[..height],
@@ -517,6 +516,18 @@ pub(crate) fn rounded_l2_distance_table() -> &'static [u8; 255 * 255] {
         }
         table
     })
+}
+
+const SQUARED_U8: [u32; 256] = squared_u8_table();
+
+const fn squared_u8_table() -> [u32; 256] {
+    let mut table = [0; 256];
+    let mut value = 0;
+    while value < 256 {
+        table[value] = (value as u32) * (value as u32);
+        value += 1;
+    }
+    table
 }
 
 #[inline]
