@@ -487,7 +487,15 @@ pub(crate) fn adaptive_gaussian_radius3_luma_ring_threshold_rows(
             let row4 = &luma_row_ring[slots[4] * width..(slots[4] + 1) * width];
             let row5 = &luma_row_ring[slots[5] * width..(slots[5] + 1) * width];
             let row6 = &luma_row_ring[slots[6] * width..(slots[6] + 1) * width];
-            for x in 0..width {
+            #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+            let start = super::x86::gaussian_radius3_vertical_u16(
+                [row0, row1, row2, row3, row4, row5, row6],
+                column_sums,
+                width,
+            );
+            #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+            let start = 0;
+            for x in start..width {
                 column_sums[x] = (u32::from(row0[x]) * K0
                     + u32::from(row1[x]) * K1
                     + u32::from(row2[x]) * K2

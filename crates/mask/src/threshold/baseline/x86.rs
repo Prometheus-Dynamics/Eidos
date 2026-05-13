@@ -43,6 +43,20 @@ pub(crate) fn subtract_u8_from_u16_row(
     }
 }
 
+pub(crate) fn gaussian_radius3_vertical_u16(
+    rows: [&[u8]; 7],
+    column_sums: &mut [u16],
+    width: usize,
+) -> usize {
+    if !is_x86_feature_detected!("sse2") {
+        return 0;
+    }
+    let len = rows
+        .iter()
+        .fold(width.min(column_sums.len()), |len, row| len.min(row.len()));
+    unsafe { gaussian_radius3_vertical_u16_sse2(rows, column_sums, len) }
+}
+
 #[target_feature(enable = "sse2")]
 unsafe fn add_u8_to_u16_row_stride1_sse2(
     data: &[u8],
@@ -149,6 +163,73 @@ unsafe fn subtract_u8_from_u16_row_stride2_sse2(
         x += 8;
     }
     x
+}
+
+#[target_feature(enable = "sse2")]
+unsafe fn gaussian_radius3_vertical_u16_sse2(
+    rows: [&[u8]; 7],
+    column_sums: &mut [u16],
+    len: usize,
+) -> usize {
+    let zero = _mm_setzero_si128();
+    let simd_len = len & !15;
+    let mut x = 0usize;
+    while x < simd_len {
+        let r0 = unsafe { _mm_loadu_si128(rows[0].as_ptr().add(x) as *const __m128i) };
+        let r1 = unsafe { _mm_loadu_si128(rows[1].as_ptr().add(x) as *const __m128i) };
+        let r2 = unsafe { _mm_loadu_si128(rows[2].as_ptr().add(x) as *const __m128i) };
+        let r3 = unsafe { _mm_loadu_si128(rows[3].as_ptr().add(x) as *const __m128i) };
+        let r4 = unsafe { _mm_loadu_si128(rows[4].as_ptr().add(x) as *const __m128i) };
+        let r5 = unsafe { _mm_loadu_si128(rows[5].as_ptr().add(x) as *const __m128i) };
+        let r6 = unsafe { _mm_loadu_si128(rows[6].as_ptr().add(x) as *const __m128i) };
+
+        let lo = gaussian_radius3_vertical_half_u16(
+            _mm_unpacklo_epi8(r0, zero),
+            _mm_unpacklo_epi8(r1, zero),
+            _mm_unpacklo_epi8(r2, zero),
+            _mm_unpacklo_epi8(r3, zero),
+            _mm_unpacklo_epi8(r4, zero),
+            _mm_unpacklo_epi8(r5, zero),
+            _mm_unpacklo_epi8(r6, zero),
+        );
+        let hi = gaussian_radius3_vertical_half_u16(
+            _mm_unpackhi_epi8(r0, zero),
+            _mm_unpackhi_epi8(r1, zero),
+            _mm_unpackhi_epi8(r2, zero),
+            _mm_unpackhi_epi8(r3, zero),
+            _mm_unpackhi_epi8(r4, zero),
+            _mm_unpackhi_epi8(r5, zero),
+            _mm_unpackhi_epi8(r6, zero),
+        );
+        unsafe {
+            _mm_storeu_si128(column_sums.as_mut_ptr().add(x) as *mut __m128i, lo);
+            _mm_storeu_si128(column_sums.as_mut_ptr().add(x + 8) as *mut __m128i, hi);
+        }
+        x += 16;
+    }
+    x
+}
+
+#[target_feature(enable = "sse2")]
+fn gaussian_radius3_vertical_half_u16(
+    r0: __m128i,
+    r1: __m128i,
+    r2: __m128i,
+    r3: __m128i,
+    r4: __m128i,
+    r5: __m128i,
+    r6: __m128i,
+) -> __m128i {
+    _mm_add_epi16(
+        _mm_add_epi16(r0, r6),
+        _mm_add_epi16(
+            _mm_add_epi16(mul_u16_by_6(r1), mul_u16_by_6(r5)),
+            _mm_add_epi16(
+                _mm_add_epi16(mul_u16_by_15(r2), mul_u16_by_15(r4)),
+                mul_u16_by_20(r3),
+            ),
+        ),
+    )
 }
 
 pub(crate) fn adaptive_mean_radius3_offset5_threshold_row_u16(
@@ -276,6 +357,21 @@ fn mul_u16_by_49(value: __m128i) -> __m128i {
         _mm_add_epi16(_mm_slli_epi16(value, 5), _mm_slli_epi16(value, 4)),
         value,
     )
+}
+
+#[target_feature(enable = "sse2")]
+fn mul_u16_by_6(value: __m128i) -> __m128i {
+    _mm_add_epi16(_mm_slli_epi16(value, 2), _mm_slli_epi16(value, 1))
+}
+
+#[target_feature(enable = "sse2")]
+fn mul_u16_by_15(value: __m128i) -> __m128i {
+    _mm_sub_epi16(_mm_slli_epi16(value, 4), value)
+}
+
+#[target_feature(enable = "sse2")]
+fn mul_u16_by_20(value: __m128i) -> __m128i {
+    _mm_add_epi16(_mm_slli_epi16(value, 4), _mm_slli_epi16(value, 2))
 }
 
 pub(crate) fn classify_hysteresis_native_row(
