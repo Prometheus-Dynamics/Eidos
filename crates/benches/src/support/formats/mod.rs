@@ -155,12 +155,14 @@ pub(crate) fn operation_method(crate_name: &str, operation: &str) -> &'static st
         ("geometry", "flip") => "horizontal frame flip copy",
         ("geometry", "crop") => "identity rectangular crop copy",
         ("geometry", "remap") => "identity point-map nearest remap, clamp border",
+        ("geometry", "remap_linear") => "half-pixel point-map bilinear remap, clamp border",
         ("geometry", "warp_affine_identity_copy") => {
             "identity affine nearest warp copy fast path, clamp border"
         }
         ("geometry", "warp_affine_translation_nearest") => {
             "translated affine nearest warp, clamp border"
         }
+        ("geometry", "warp_affine_linear") => "half-pixel affine bilinear warp, clamp border",
         ("contour", "connected_component_boundaries") => {
             "scanline four-connected components, boundary pixels, background-component hole hierarchy"
         }

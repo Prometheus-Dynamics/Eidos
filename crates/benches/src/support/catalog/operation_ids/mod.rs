@@ -99,10 +99,11 @@ pub(crate) fn geometry_operation_id(operation: &str) -> CvOperationId {
         "rotate" => CvOperationId::GeometryFrameRotator,
         "flip" => CvOperationId::GeometryFrameFlipper,
         "crop" => CvOperationId::GeometryFrameCropper,
-        "remap" => CvOperationId::GeometryRemapper,
+        "remap" | "remap_linear" => CvOperationId::GeometryRemapper,
         "warp_affine_identity_copy" | "warp_affine_translation_nearest" => {
             CvOperationId::GeometryFrameWarper
         }
+        "warp_affine_linear" => CvOperationId::GeometryFrameWarper,
         _ => CvOperationId::Unknown,
     }
 }

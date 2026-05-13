@@ -210,6 +210,7 @@ pub(crate) fn operation_support_catalog() -> Vec<OperationSupportSummary> {
         ("geometry", "flip", GEOMETRY_NATIVE, EMPTY_FORMATS),
         ("geometry", "crop", GEOMETRY_NATIVE, EMPTY_FORMATS),
         ("geometry", "remap", GEOMETRY_NATIVE, EMPTY_FORMATS),
+        ("geometry", "remap_linear", GEOMETRY_NATIVE, EMPTY_FORMATS),
         (
             "geometry",
             "warp_affine_identity_copy",
@@ -219,6 +220,12 @@ pub(crate) fn operation_support_catalog() -> Vec<OperationSupportSummary> {
         (
             "geometry",
             "warp_affine_translation_nearest",
+            GEOMETRY_NATIVE,
+            EMPTY_FORMATS,
+        ),
+        (
+            "geometry",
+            "warp_affine_linear",
             GEOMETRY_NATIVE,
             EMPTY_FORMATS,
         ),

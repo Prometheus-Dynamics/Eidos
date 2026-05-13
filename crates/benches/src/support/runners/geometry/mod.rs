@@ -43,6 +43,11 @@ pub(crate) fn run_geometry_catalog_row(
     let src = build_frame(size, row.input_format)?;
     let mut dst = build_frame(size, row.output_format)?;
     let map = RemapGrid::from_affine(size.width, size.height, AffineTransform::IDENTITY)?;
+    let linear_map = RemapGrid::from_affine(
+        size.width,
+        size.height,
+        AffineTransform::translation(0.5, 0.5),
+    )?;
     let rect = RectI {
         x: 0,
         y: 0,
@@ -100,6 +105,19 @@ pub(crate) fn run_geometry_catalog_row(
                 checksum = checksum.saturating_add(dst.descriptor().width as u64);
             }
         }
+        "remap_linear" => {
+            let mut op = Remapper::new();
+            for _ in 0..iterations {
+                op.apply(RemapArgs {
+                    src: &src,
+                    dst: &mut dst,
+                    map: &linear_map.points,
+                    interpolation: Interpolation::Linear,
+                    border: BorderMode::Clamp,
+                })?;
+                checksum = checksum.saturating_add(dst.descriptor().width as u64);
+            }
+        }
         "warp_affine_identity_copy" => {
             let mut op = FrameWarper::new();
             for _ in 0..iterations {
@@ -121,6 +139,19 @@ pub(crate) fn run_geometry_catalog_row(
                     dst: &mut dst,
                     dst_to_src: AffineTransform::translation(1.0, 1.0),
                     interpolation: Interpolation::Nearest,
+                    border: BorderMode::Clamp,
+                })?;
+                checksum = checksum.saturating_add(dst.descriptor().width as u64);
+            }
+        }
+        "warp_affine_linear" => {
+            let mut op = FrameWarper::new();
+            for _ in 0..iterations {
+                op.warp_affine(WarpAffineArgs {
+                    src: &src,
+                    dst: &mut dst,
+                    dst_to_src: AffineTransform::translation(0.5, 0.5),
+                    interpolation: Interpolation::Linear,
                     border: BorderMode::Clamp,
                 })?;
                 checksum = checksum.saturating_add(dst.descriptor().width as u64);

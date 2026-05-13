@@ -37,6 +37,21 @@ where
         if result.is_err() {
             return;
         }
+        if interpolation == Interpolation::Linear && border == BorderMode::Clamp && bpp == 1 {
+            for dx in 0..dst_width {
+                let point = map(dx, dy);
+                let sample = match sample_linear_luma_clamp(src_rows, src_width, src_height, point)
+                {
+                    Ok(sample) => sample,
+                    Err(err) => {
+                        result = Err(err);
+                        return;
+                    }
+                };
+                dst_row.data()[dx] = sample;
+            }
+            return;
+        }
         for dx in 0..dst_width {
             let point = map(dx, dy);
             let sample = match interpolation {
@@ -70,6 +85,55 @@ where
         }
     });
     result
+}
+
+#[inline(always)]
+pub(crate) fn sample_linear_luma_clamp(
+    rows: eidos_core::VisibleRows<'_>,
+    width: usize,
+    height: usize,
+    point: PointF,
+) -> EidosResult<u8> {
+    if !point.x.is_finite() || !point.y.is_finite() {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "warp source coordinate is outside a sampleable frame",
+        });
+    }
+    if width == 0 || height == 0 {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "warp source coordinate is outside a sampleable frame",
+        });
+    }
+    let x0f = point.x.floor();
+    let y0f = point.y.floor();
+    let wx = point.x - x0f;
+    let wy = point.y - y0f;
+    let x0 = clamp_i32_to_index(x0f as i32, width);
+    let y0 = clamp_i32_to_index(y0f as i32, height);
+    let x1 = clamp_i32_to_index((x0f as i32).saturating_add(1), width);
+    let y1 = clamp_i32_to_index((y0f as i32).saturating_add(1), height);
+    let row0 = rows.row(y0).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "warp source row is outside frame data",
+    })?;
+    let row1 = rows.row(y1).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "warp source row is outside frame data",
+    })?;
+    let p00 = row0.data()[x0] as f32;
+    let p10 = row0.data()[x1] as f32;
+    let p01 = row1.data()[x0] as f32;
+    let p11 = row1.data()[x1] as f32;
+    let top = p00.mul_add(1.0 - wx, p10 * wx);
+    let bottom = p01.mul_add(1.0 - wx, p11 * wx);
+    Ok(top.mul_add(1.0 - wy, bottom * wy).round().clamp(0.0, 255.0) as u8)
+}
+
+#[inline(always)]
+fn clamp_i32_to_index(value: i32, len: usize) -> usize {
+    if value <= 0 {
+        0
+    } else {
+        (value as usize).min(len - 1)
+    }
 }
 
 pub(crate) fn sample_nearest(

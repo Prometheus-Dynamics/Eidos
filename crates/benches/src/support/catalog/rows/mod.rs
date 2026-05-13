@@ -298,8 +298,10 @@ pub(crate) fn append_geometry_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
         "flip",
         "crop",
         "remap",
+        "remap_linear",
         "warp_affine_identity_copy",
         "warp_affine_translation_nearest",
+        "warp_affine_linear",
     ] {
         for input_format in GEOMETRY_NATIVE {
             rows.push(synthetic_row(
