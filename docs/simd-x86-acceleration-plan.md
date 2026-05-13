@@ -88,7 +88,7 @@ Scope: add real `simd`/`x86` acceleration crate by crate. Do not add NEON in thi
 | [ ] | Add x86 packed thresholded-diff only if a redesigned kernel beats scalar; first SSSE3 packed attempt was neutral. | Packed `threshold_difference`. |
 | [x] | Add x86 scene-change native abs-diff sum using vector widened partial sums. | Native 1080p average: 870.13 us scalar -> 60.28 us x86; 9/9 native fixture/format cases improved. |
 | [x] | Add x86 packed scene-change sum by combining packed luma SIMD with vector abs/sum. | Same-layout packed `scene_change` 1080p fixtures improved from ~2.60-4.89 ms scalar to ~803-826 us x86, 3.23x-6.09x faster, 0 B scratch. Mixed packed layouts remain scalar. |
-| [ ] | Add x86 running-average and running-variance update kernels after exact rounding tests. | Background models. |
+| [ ] | Add x86 running-average and running-variance update kernels after exact rounding tests. | First SSE2 native running-average attempt regressed native luma from ~600-660 us to ~942-996 us at 1080p; needs a different design before keeping. |
 | [x] | Add x86 motion highlighter replace kernels for RGBA/BGRA. | `highlight_motion` RGBA/BGRA 1080p average: 1.63 ms scalar -> 213.49 us x86 across random/gradient/camera_frame. Source-over/additive remain scalar. |
 
 ## `eidos-filter`
