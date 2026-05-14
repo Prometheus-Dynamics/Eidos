@@ -30,7 +30,11 @@ pub(crate) fn run_draw_catalog_row(
                 checksum = checksum.saturating_add(frame.descriptor().width as u64);
             }
         }
-        "overlay_mask" => {
+        "overlay_mask"
+        | "overlay_mask_replace"
+        | "overlay_mask_source_over"
+        | "overlay_mask_additive" => {
+            let blend = draw_blend_mode(row.operation);
             let mut op = eidos_draw::MaskOverlay::new(
                 eidos_core::Rgba8 {
                     r: 255,
@@ -38,7 +42,10 @@ pub(crate) fn run_draw_catalog_row(
                     b: 0,
                     a: 128,
                 },
-                eidos_draw::DrawConfig::default(),
+                eidos_draw::DrawConfig {
+                    blend,
+                    ..eidos_draw::DrawConfig::default()
+                },
             );
             for _ in 0..iterations {
                 op.apply(eidos_draw::MaskOverlayArgs {
@@ -156,9 +163,13 @@ pub(crate) fn run_draw_catalog_row(
                 checksum = checksum.saturating_add(labels.len() as u64);
             }
         }
-        "overlay_frame" => {
+        "overlay_frame"
+        | "overlay_frame_replace"
+        | "overlay_frame_source_over"
+        | "overlay_frame_additive" => {
+            let blend = draw_blend_mode(row.operation);
             let mut op = eidos_draw::FrameOverlay::new(eidos_draw::DrawConfig {
-                blend: eidos_draw::BlendMode::SourceOver,
+                blend,
                 ..eidos_draw::DrawConfig::default()
             });
             let src = eidos_core::OverlayFrame::try_from_frame(overlay)?;
@@ -173,4 +184,14 @@ pub(crate) fn run_draw_catalog_row(
         _ => return missing_runner("draw", row.operation),
     }
     finish_report_with_scratch(row, size, iterations, setup_elapsed_ns, start, checksum, 0)
+}
+
+fn draw_blend_mode(operation: &str) -> eidos_draw::BlendMode {
+    match operation {
+        "overlay_mask_source_over" | "overlay_frame" | "overlay_frame_source_over" => {
+            eidos_draw::BlendMode::SourceOver
+        }
+        "overlay_mask_additive" | "overlay_frame_additive" => eidos_draw::BlendMode::Additive,
+        _ => eidos_draw::BlendMode::Replace,
+    }
 }

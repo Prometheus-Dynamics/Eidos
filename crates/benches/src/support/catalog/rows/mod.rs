@@ -388,9 +388,15 @@ pub(crate) fn append_draw_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
     }
     for operation in [
         "overlay_mask",
+        "overlay_mask_replace",
+        "overlay_mask_source_over",
+        "overlay_mask_additive",
         "draw_heat_map",
         "draw_label_map",
         "overlay_frame",
+        "overlay_frame_replace",
+        "overlay_frame_source_over",
+        "overlay_frame_additive",
     ] {
         for input_format in PACKED_NATIVE {
             rows.push(synthetic_row(

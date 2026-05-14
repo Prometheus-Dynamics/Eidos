@@ -466,10 +466,12 @@ pub(crate) fn backend_label(report: &SupportBenchmarkReport) -> &'static str {
         ("draw", "draw_primitives" | "draw_contours") if is_four_channel_packed(input) => {
             detected_x86_backend(X86Feature::Sse2)
         }
-        ("draw", "overlay_mask") if is_four_channel_packed(input) => {
+        ("draw", "overlay_mask" | "overlay_mask_replace") if is_four_channel_packed(input) => {
             detected_x86_backend(X86Feature::Ssse3)
         }
-        ("draw", "overlay_frame") if is_four_channel_packed(input) => {
+        ("draw", "overlay_frame" | "overlay_frame_source_over")
+            if is_four_channel_packed(input) =>
+        {
             detected_x86_backend(X86Feature::Ssse3)
         }
         ("geometry", "warp_affine_identity_copy") => "row-copy",

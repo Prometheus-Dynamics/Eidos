@@ -476,14 +476,14 @@ Current memory pressure is mainly explicit scratch, not allocator churn.
 Draw is not memory-heavy, but several rows are slow enough to break the 10 ms target.
 
 - [ ] Confirm current `draw::overlay_frame` x86 backend is used in the full support matrix for all expected blend modes.
-- [ ] Add backend tags per draw mode: `source-over`, `replace`, `additive`, `multiply`, etc.
+- [x] Add backend tags per draw mode: `source-over`, `replace`, `additive`, `multiply`, etc. Support matrix rows now split mask/frame overlays into replace, source-over, and additive operations while retaining the legacy aggregate names.
 - [ ] Add x86 SourceOver rows for RGB3/BGR3/RG24/BG24 if currently only packed4 is accelerated.
 - [ ] Add x86 Replace/additive overlay rows for RGBA/BGRA.
 - [ ] Add scalar row-span batching for RGB3/BGR3 to reduce per-pixel function dispatch.
 - [ ] Add mask-run extraction so overlay can skip fully transparent/zero mask spans.
 - [ ] Add fast row copy for fully opaque overlay spans.
 - [x] Add fast skip for fully transparent overlay spans. Mask overlay returns early for transparent SourceOver/Additive colors from config; frame overlay per-source-alpha paths remain separate work.
-- [ ] Add draw benchmark rows for each blend mode separately.
+- [x] Add draw benchmark rows for each blend mode separately. Draw support matrix now includes mode-specific `overlay_mask_*` and `overlay_frame_*` rows for replace, source-over, and additive.
 - [ ] Target: bring `overlay_frame` below `10 ms` for all supported packed layouts, then below `2 ms` for common RGBA/BGRA modes.
 
 ## Filter Neighborhood Ops
