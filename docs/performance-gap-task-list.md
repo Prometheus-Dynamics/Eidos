@@ -153,7 +153,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [ ] Add fixed-point paths for HSV/HSL/YCbCr where OpenCV parity tolerances allow it.
 - [ ] Add table-size budget for Lab and gamma-style transforms.
 - [ ] Add direct packed3 and packed4 paths for threshold_color, histograms, and stats.
-- [ ] Add row-level channel statistics shared with histogram and percentile operations.
+- [x] Add row-level channel statistics shared with histogram and percentile operations. Packed channel histograms, joint histograms, stats, and percentiles now use frame-owned row helpers.
 - [ ] Add specialized `RGBA -> RGB`, `RGB -> RGBA`, `BGRA -> BGR`, and `BGR -> BGRA` rows.
 - [ ] Add in-place support review for channel swap, alpha premultiply, color adjust, and LUT operations.
 

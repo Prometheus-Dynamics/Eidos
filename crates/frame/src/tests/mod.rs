@@ -1504,6 +1504,45 @@ fn packed_channel_histogram_rows_use_shared_layout_rules() {
 }
 
 #[test]
+fn packed_channel_stats_rows_use_shared_layout_rules() {
+    let mut bgr = frame(FourCc::BGR3, 2, 1, 8);
+    bgr.visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|_, mut row| {
+            row.data().copy_from_slice(&[3, 5, 7, 11, 13, 17]);
+        });
+    let rows = bgr.visible_rows(0).expect("rows");
+    let stats = packed_channel_stats_rows(PackedChannels::Bgr, 2, rows).expect("stats");
+
+    assert_eq!(stats.channel_count, 3);
+    assert_eq!(stats.count, 2);
+    assert_eq!(stats.sum[0], 24);
+    assert_eq!(stats.sum[1], 18);
+    assert_eq!(stats.sum[2], 14);
+    assert_eq!(stats.sum_sq[0], 338);
+    assert_eq!(stats.min[0], 7);
+    assert_eq!(stats.max[2], 11);
+}
+
+#[test]
+fn packed_channel_joint_histogram_rows_use_shared_layout_rules() {
+    let mut rgba = frame(FourCc::RGBA, 2, 1, 8);
+    rgba.visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|_, mut row| {
+            row.data().copy_from_slice(&[3, 5, 7, 11, 13, 17, 19, 23]);
+        });
+    let rows = rgba.visible_rows(0).expect("rows");
+    let mut bins = vec![0u32; 256 * 256];
+    packed_channel_joint_histogram_rows(PackedChannels::Rgba, 2, rows, &mut bins)
+        .expect("joint histogram");
+
+    assert_eq!(bins[3 * 256 + 5], 1);
+    assert_eq!(bins[13 * 256 + 17], 1);
+    assert_eq!(bins.iter().sum::<u32>(), 2);
+}
+
+#[test]
 fn exposes_format_policy_for_chroma_and_alpha() {
     let rgba = frame(FourCc::RGBA, 2, 1, 8);
     let policy = format_policy(&rgba);

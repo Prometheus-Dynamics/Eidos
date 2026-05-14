@@ -162,6 +162,16 @@ pub struct PackedChannelOffsets {
     pub channel_count: usize,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PackedChannelStats {
+    pub channel_count: usize,
+    pub count: u64,
+    pub sum: [u64; 4],
+    pub sum_sq: [u64; 4],
+    pub min: [u8; 4],
+    pub max: [u8; 4],
+}
+
 #[inline(always)]
 pub fn packed_channel_offsets(channels: PackedChannels) -> PackedChannelOffsets {
     match channels {
@@ -225,6 +235,112 @@ pub fn packed_channel_histogram_rows(
         }
     }
     Ok(count)
+}
+
+pub fn packed_channel_joint_histogram_rows(
+    channels: PackedChannels,
+    width: usize,
+    src: VisibleRows<'_>,
+    bins: &mut [u32],
+) -> EidosResult<()> {
+    if bins.len() != 256 * 256 {
+        return Err(EidosError::OperationFailed {
+            context: "eidos-frame::packed_channel_joint_histogram_rows".to_owned(),
+            reason: "joint histogram requires 256x256 bins".to_owned(),
+        });
+    }
+    let bpp = channels.bytes_per_pixel();
+    let offsets = packed_channel_offsets(channels);
+    for y in 0..src.len() {
+        let Some(row) = src.row(y) else {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "packed channel joint histogram source row is outside frame data",
+            });
+        };
+        for pixel in row.data().chunks_exact(bpp).take(width) {
+            let bin = pixel[offsets.r] as usize * 256 + pixel[offsets.g] as usize;
+            bins[bin] = bins[bin].saturating_add(1);
+        }
+    }
+    Ok(())
+}
+
+pub fn packed_channel_stats_rows(
+    channels: PackedChannels,
+    width: usize,
+    src: VisibleRows<'_>,
+) -> EidosResult<PackedChannelStats> {
+    let bpp = channels.bytes_per_pixel();
+    let offsets = packed_channel_offsets(channels);
+    let mut count = 0u64;
+    let mut sum = [0u64; 4];
+    let mut sum_sq = [0u64; 4];
+    let mut min = [u8::MAX; 4];
+    let mut max = [u8::MIN; 4];
+    for y in 0..src.len() {
+        let Some(row) = src.row(y) else {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "packed channel stats source row is outside frame data",
+            });
+        };
+        for pixel in row.data().chunks_exact(bpp).take(width) {
+            count = count.saturating_add(1);
+            update_channel_stats(
+                0,
+                pixel[offsets.r],
+                &mut sum,
+                &mut sum_sq,
+                &mut min,
+                &mut max,
+            );
+            update_channel_stats(
+                1,
+                pixel[offsets.g],
+                &mut sum,
+                &mut sum_sq,
+                &mut min,
+                &mut max,
+            );
+            update_channel_stats(
+                2,
+                pixel[offsets.b],
+                &mut sum,
+                &mut sum_sq,
+                &mut min,
+                &mut max,
+            );
+            if let Some(a) = offsets.a {
+                update_channel_stats(3, pixel[a], &mut sum, &mut sum_sq, &mut min, &mut max);
+            }
+        }
+    }
+    if count == 0 {
+        min = [0; 4];
+    }
+    Ok(PackedChannelStats {
+        channel_count: offsets.channel_count,
+        count,
+        sum,
+        sum_sq,
+        min,
+        max,
+    })
+}
+
+#[inline(always)]
+fn update_channel_stats(
+    channel: usize,
+    value: u8,
+    sum: &mut [u64; 4],
+    sum_sq: &mut [u64; 4],
+    min: &mut [u8; 4],
+    max: &mut [u8; 4],
+) {
+    let value_u64 = value as u64;
+    sum[channel] = sum[channel].saturating_add(value_u64);
+    sum_sq[channel] = sum_sq[channel].saturating_add(value_u64 * value_u64);
+    min[channel] = min[channel].min(value);
+    max[channel] = max[channel].max(value);
 }
 
 /// Returns Rec.601 luma using the truncating fixed-point policy used by
