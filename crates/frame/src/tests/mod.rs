@@ -3699,3 +3699,58 @@ fn row_kernel_scalar_facade_exposes_blend_and_mask_writes() {
     ));
     assert_eq!(&dst[4..8], &[0, 200, 0, 255]);
 }
+
+#[test]
+fn row_kernel_scalar_facade_exposes_packed_pair_motion_rows() {
+    let prev = [10, 20, 30, 100, 110, 120];
+    let current = [30, 20, 10, 120, 110, 100, 255, 30];
+    let expected = [
+        packed_luma_rgb(current[2], current[1], current[0])
+            .abs_diff(packed_luma_rgb(prev[0], prev[1], prev[2])),
+        packed_luma_rgb(current[6], current[5], current[4])
+            .abs_diff(packed_luma_rgb(prev[3], prev[4], prev[5])),
+    ];
+    let mut diff = [0; 2];
+    crate::row_kernels::scalar::absdiff_packed_luma_pair(
+        PackedChannels::Rgb,
+        PackedChannels::Bgra,
+        2,
+        &prev,
+        &current,
+        &mut diff,
+    );
+    assert_eq!(diff, expected);
+    assert_eq!(
+        crate::row_kernels::scalar::sum_absdiff_packed_luma_pair(
+            PackedChannels::Rgb,
+            PackedChannels::Bgra,
+            2,
+            &prev,
+            &current,
+        ),
+        u64::from(expected[0]) + u64::from(expected[1])
+    );
+    let mut state = [0; 2];
+    crate::row_kernels::scalar::threshold_state_packed_luma_pair(
+        3,
+        4,
+        PackedChannels::Rgb,
+        PackedChannels::Bgra,
+        2,
+        &prev,
+        &current,
+        &mut state,
+    );
+    assert_eq!(
+        state,
+        expected.map(|delta| {
+            if delta >= 4 {
+                2
+            } else if delta >= 3 {
+                1
+            } else {
+                0
+            }
+        })
+    );
+}

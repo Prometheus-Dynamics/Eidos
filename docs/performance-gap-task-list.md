@@ -173,7 +173,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 ### `eidos-motion`
 
 - [x] Move all two-input luma work onto shared pair-row kernels. Motion scene score/report and absolute-difference paths now use frame-owned row-pair helpers.
-- [ ] Add fused packed kernels for diff, thresholded diff, and scene-change SAD.
+- [x] Add fused packed kernels for diff, thresholded diff, and scene-change SAD. Frame-owned packed-pair luma absdiff, threshold-state, and SAD rows are exposed through the shared row-kernel facade and used by motion diff/threshold/scene paths.
 - [x] Add shared background update kernels for running average/variance with exact rounding tests. `motion::background::baseline` owns shared row kernels for running-average and running-variance updates, with oracle coverage across update policies and model-footprint metrics on the public operations.
 - [x] Add ROI support for motion operations when a caller tracks a region. `FrameDifference::apply_roi` covers threshold masks and `AbsoluteDifference::apply_roi` now covers heatmap diffs while clearing output outside the requested ROI.
 - [x] Add in-place review for trail, heat map fade, background update, and highlight operations. See `docs/in-place-capability-matrix.md` for motion operation aliasing classifications.

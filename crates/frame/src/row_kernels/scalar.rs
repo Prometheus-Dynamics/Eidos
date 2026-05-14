@@ -44,6 +44,62 @@ pub fn sum_absdiff_luma(prev: &[u8], current: &[u8]) -> u64 {
     crate::pixels::sum_abs_diff_native_row(prev, current)
 }
 
+pub fn sum_absdiff_packed_luma_pair(
+    prev_channels: PackedChannels,
+    current_channels: PackedChannels,
+    width: usize,
+    prev: &[u8],
+    current: &[u8],
+) -> u64 {
+    crate::pixels::sum_abs_diff_packed_luma_pair_row(
+        prev_channels,
+        current_channels,
+        width,
+        prev,
+        current,
+    )
+}
+
+pub fn absdiff_packed_luma_pair(
+    prev_channels: PackedChannels,
+    current_channels: PackedChannels,
+    width: usize,
+    prev: &[u8],
+    current: &[u8],
+    dst: &mut [u8],
+) {
+    crate::pixels::abs_diff_packed_luma_pair_row(
+        prev_channels,
+        current_channels,
+        width,
+        prev,
+        current,
+        dst,
+    );
+}
+
+pub fn threshold_state_packed_luma_pair(
+    low: u8,
+    high: u8,
+    prev_channels: PackedChannels,
+    current_channels: PackedChannels,
+    width: usize,
+    prev: &[u8],
+    current: &[u8],
+    state: &mut [u8],
+) {
+    crate::pixels::threshold_state_packed_luma_pair_row(
+        low,
+        high,
+        prev_channels,
+        current_channels,
+        width,
+        prev,
+        current,
+        state,
+    );
+}
+
 pub fn mask_highlight_replace_packed(
     channels: PackedChannels,
     width: usize,
