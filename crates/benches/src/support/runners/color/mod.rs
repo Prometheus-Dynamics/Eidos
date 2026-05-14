@@ -212,8 +212,9 @@ pub(crate) fn run_color_catalog_row(
         }
         "joint_histogram" => {
             let mut op = JointHistogram::new();
+            let mut bins = vec![0u32; JointHistogram::BIN_COUNT];
             for _ in 0..iterations {
-                let result = op.calculate(JointHistogramArgs { src: &src })?;
+                let result = op.calculate_into(JointHistogramArgs { src: &src }, &mut bins)?;
                 checksum = checksum.saturating_add(result.bins.len() as u64);
             }
             scratch_high_water_bytes = 256usize
