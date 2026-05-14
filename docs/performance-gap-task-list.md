@@ -475,7 +475,7 @@ Current memory pressure is mainly explicit scratch, not allocator churn.
 
 Draw is not memory-heavy, but several rows are slow enough to break the 10 ms target.
 
-- [ ] Confirm current `draw::overlay_frame` x86 backend is used in the full support matrix for all expected blend modes.
+- [x] Confirm current `draw::overlay_frame` x86 backend is used in the full support matrix for all expected blend modes. Focused x86 overlay reruns show packed4 SourceOver selecting `x86-ssse3`, same-layout packed3 SourceOver using scalar row copy because implicit alpha makes it equivalent to Replace, and Replace/Additive split into mode-specific rows.
 - [x] Add backend tags per draw mode: `source-over`, `replace`, `additive`, `multiply`, etc. Support matrix rows now split mask/frame overlays into replace, source-over, and additive operations while retaining the legacy aggregate names.
 - [ ] Add x86 SourceOver rows for RGB3/BGR3/RG24/BG24 if currently only packed4 is accelerated.
 - [ ] Add x86 Replace/additive overlay rows for RGBA/BGRA.
@@ -484,16 +484,16 @@ Draw is not memory-heavy, but several rows are slow enough to break the 10 ms ta
 - [x] Add fast row copy for fully opaque overlay spans. Frame overlay now uses same-layout row copies for Replace and same-layout packed3 SourceOver, plus layout-specialized row loops for other opaque packed SourceOver cases instead of per-pixel source/destination adapters. Focused x86 rerun: packed3 `overlay_frame_source_over` dropped from roughly `31-33 ms` to `144-197 us` at 1080p with `0 B` scratch; packed4 x86 stays around `0.86-0.93 ms`.
 - [x] Add fast skip for fully transparent overlay spans. Mask overlay returns early for transparent SourceOver/Additive colors from config; frame overlay per-source-alpha paths remain separate work.
 - [x] Add draw benchmark rows for each blend mode separately. Draw support matrix now includes mode-specific `overlay_mask_*` and `overlay_frame_*` rows for replace, source-over, and additive.
-- [ ] Target: bring `overlay_frame` below `10 ms` for all supported packed layouts, then below `2 ms` for common RGBA/BGRA modes.
+- [x] Target: bring `overlay_frame` below `10 ms` for all supported packed layouts, then below `2 ms` for common RGBA/BGRA modes. Focused x86 reruns put same-layout packed3 SourceOver at `144-197 us`, packed4 SourceOver at `0.86-0.93 ms`, packed3 Additive around `7.1-7.2 ms`, and Replace below `215 us`, all with `0 B` scratch.
 
 ## Filter Neighborhood Ops
 
 ### Median
 
 - [ ] Add native and packed median compare-network notes to document exact ordering.
-- [ ] Add x86 median rows for packed RGB/BGR luma-fill if missing.
-- [ ] Add row-ring reuse so packed median does not extract the same source row more than once.
-- [ ] Add native YUYV luma row fill for median row rings.
+- [x] Add x86 median rows for packed RGB/BGR luma-fill if missing. Packed median uses the frame-owned packed luma row helper inside the three-row cache; current x86 metrics label packed median rows as `x86-sse2`.
+- [x] Add row-ring reuse so packed median does not extract the same source row more than once. `median_filter_packed_rows_3x3_cached` keeps three luma rows tagged by source row index and is covered by `median_blur_reads_packed_bgr_luma_through_row_cache`.
+- [x] Add native YUYV luma row fill for median row rings. The same median row cache fills YUYV rows through `eidos_frame::luma_strided_row`; current metrics show YUYV median using `11.25 KiB` scratch rather than full-frame luma materialization.
 - [ ] Add scalar histogram/sliding median prototype for larger kernels if radius grows beyond 3x3.
 - [ ] Target: reduce packed median worst ratio from `3.26x` to under `1.5x`.
 
