@@ -3,7 +3,7 @@ use crate::{
     FrameLease, FrameRoi, FrameRoiView, LumaPolicy, LumaRow, LumaRows, LumaSource, LumaSourceKind,
     MultiPlaneRoi, PackedChannels, PackedColorRow, PackedColorRowMut, PackedColorRows,
     PackedColorRowsMut, PackedColorSink, PackedColorSource, Plane, PlaneRoi, RoiLumaRow,
-    RoiLumaRows, RoiPackedColorRow, RoiPackedColorRows, YuvChroma, packed_luma,
+    RoiLumaRows, RoiPackedColorRow, RoiPackedColorRows, YuvChroma, packed_luma, packed_luma_row,
     validate_host_readable_layout, validate_readable, validate_subsampled_roi_alignment,
     validate_writable,
 };
@@ -459,6 +459,53 @@ impl<'a> LumaRow<'a> {
 
     pub fn kind(&self) -> LumaSourceKind {
         self.kind
+    }
+
+    pub fn copy_luma_to(&self, dst: &mut [u8]) -> EidosResult<usize> {
+        let len = self.width.min(dst.len());
+        match self.kind {
+            LumaSourceKind::Native | LumaSourceKind::Nv12 => {
+                let src = self
+                    .data
+                    .get(..len)
+                    .ok_or(EidosError::InvalidFrameDescriptor {
+                        reason: "native luma row is shorter than visible width",
+                    })?;
+                dst[..len].copy_from_slice(src);
+            }
+            LumaSourceKind::Yuyv => {
+                let required = len
+                    .checked_mul(2)
+                    .ok_or(EidosError::InvalidFrameDescriptor {
+                        reason: "YUYV luma row byte count overflowed",
+                    })?;
+                let src = self
+                    .data
+                    .get(..required)
+                    .ok_or(EidosError::InvalidFrameDescriptor {
+                        reason: "YUYV row is shorter than visible width",
+                    })?;
+                for (x, out) in dst.iter_mut().take(len).enumerate() {
+                    *out = src[x * 2];
+                }
+            }
+            LumaSourceKind::PackedColor(channels) => {
+                let bpp = channels.bytes_per_pixel();
+                let required = len
+                    .checked_mul(bpp)
+                    .ok_or(EidosError::InvalidFrameDescriptor {
+                        reason: "packed luma row byte count overflowed",
+                    })?;
+                let src = self
+                    .data
+                    .get(..required)
+                    .ok_or(EidosError::InvalidFrameDescriptor {
+                        reason: "packed color row is shorter than visible width",
+                    })?;
+                packed_luma_row(channels, len, src, &mut dst[..len]);
+            }
+        }
+        Ok(len)
     }
 
     pub fn value(&self, x: usize) -> EidosResult<u8> {

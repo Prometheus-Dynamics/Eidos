@@ -826,13 +826,8 @@ pub(crate) fn ensure_luma_ring_row(
     let row = src.row(y)?;
     let out = &mut luma_row_ring[slot * width..(slot + 1) * width];
     match row.kind() {
-        LumaSourceKind::Yuyv => {
-            for (dst, pixel) in out.iter_mut().zip(row.data().chunks_exact(2)) {
-                *dst = pixel[0];
-            }
-        }
-        LumaSourceKind::PackedColor(channels) => {
-            fill_packed_luma_row_for_channels(row.data(), width, channels, out)
+        LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_) => {
+            row.copy_luma_to(out)?;
         }
         LumaSourceKind::Native | LumaSourceKind::Nv12 => {
             return Err(EidosError::InvalidFrameDescriptor {
@@ -842,37 +837,6 @@ pub(crate) fn ensure_luma_ring_row(
     }
     luma_row_tags[slot] = y;
     Ok(slot)
-}
-
-#[inline]
-pub(crate) fn fill_packed_luma_row(
-    data: &[u8],
-    width: usize,
-    bpp: usize,
-    offsets: (usize, usize, usize),
-    out: &mut [u8],
-) {
-    match (bpp, offsets) {
-        (3, (0, 1, 2)) => eidos_frame::packed_luma_row(PackedChannels::Rgb, width, data, out),
-        (3, (2, 1, 0)) => eidos_frame::packed_luma_row(PackedChannels::Bgr, width, data, out),
-        (4, (0, 1, 2)) => eidos_frame::packed_luma_row(PackedChannels::Rgba, width, data, out),
-        (4, (2, 1, 0)) => eidos_frame::packed_luma_row(PackedChannels::Bgra, width, data, out),
-        _ => {
-            for (dst, pixel) in out.iter_mut().zip(data.chunks_exact(bpp)).take(width) {
-                *dst = packed_luma_fast(pixel, offsets);
-            }
-        }
-    }
-}
-
-#[inline]
-pub(crate) fn fill_packed_luma_row_for_channels(
-    data: &[u8],
-    width: usize,
-    channels: PackedChannels,
-    out: &mut [u8],
-) {
-    eidos_frame::packed_luma_row(channels, width, data, out);
 }
 
 #[inline]

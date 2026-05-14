@@ -1232,6 +1232,67 @@ fn creates_luma_sources_for_every_first_class_format() {
 }
 
 #[test]
+fn luma_row_copy_uses_shared_layout_rules() {
+    let mut native = frame(FourCc::R8, 3, 1, 5);
+    native
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|_, mut row| {
+            row.data().copy_from_slice(&[7, 11, 13]);
+        });
+    let row = luma_source(&native, LumaPolicy::PreferNative)
+        .expect("source")
+        .rows()
+        .expect("rows")
+        .row(0)
+        .expect("row");
+    let mut dst = [0u8; 5];
+    assert_eq!(row.copy_luma_to(&mut dst).expect("copy"), 3);
+    assert_eq!(&dst, &[7, 11, 13, 0, 0]);
+
+    let mut yuyv = frame(FourCc::YUYV, 3, 1, 8);
+    yuyv.visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|_, mut row| {
+            row.data().copy_from_slice(&[10, 90, 20, 91, 30, 92]);
+        });
+    let row = luma_source(&yuyv, LumaPolicy::PreferNative)
+        .expect("source")
+        .rows()
+        .expect("rows")
+        .row(0)
+        .expect("row");
+    let mut dst = [0u8; 4];
+    assert_eq!(row.copy_luma_to(&mut dst).expect("copy"), 3);
+    assert_eq!(&dst, &[10, 20, 30, 0]);
+
+    let mut bgr = frame(FourCc::BGR3, 2, 1, 8);
+    bgr.visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|_, mut row| {
+            row.data().copy_from_slice(&[3, 5, 7, 11, 13, 17]);
+        });
+    let row = luma_source(&bgr, LumaPolicy::PreferNative)
+        .expect("source")
+        .rows()
+        .expect("rows")
+        .row(0)
+        .expect("row");
+    let expected = [
+        rgb8_luma(Rgb8 { r: 7, g: 5, b: 3 }),
+        rgb8_luma(Rgb8 {
+            r: 17,
+            g: 13,
+            b: 11,
+        }),
+        0,
+    ];
+    let mut dst = [0u8; 3];
+    assert_eq!(row.copy_luma_to(&mut dst).expect("copy"), 2);
+    assert_eq!(dst, expected);
+}
+
+#[test]
 fn exposes_format_policy_for_chroma_and_alpha() {
     let rgba = frame(FourCc::RGBA, 2, 1, 8);
     let policy = format_policy(&rgba);

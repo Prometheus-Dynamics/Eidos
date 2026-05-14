@@ -399,8 +399,8 @@ pub(crate) fn ensure_adaptive_mean_packed_luma_row<'a>(
     src: eidos_frame::LumaRows<'_>,
     width: usize,
     y: usize,
-    bpp: usize,
-    offsets: (usize, usize, usize),
+    _bpp: usize,
+    _offsets: (usize, usize, usize),
     luma_row_ring: &'a mut [u8],
     luma_row_tags: &mut [usize],
 ) -> EidosResult<&'a [u8]> {
@@ -408,7 +408,7 @@ pub(crate) fn ensure_adaptive_mean_packed_luma_row<'a>(
     let out = &mut luma_row_ring[slot * width..(slot + 1) * width];
     if luma_row_tags[slot] != y {
         let row = src.row(y)?;
-        fill_packed_luma_row(row.data(), width, bpp, offsets, out);
+        row.copy_luma_to(out)?;
         luma_row_tags[slot] = y;
     }
     Ok(out)
