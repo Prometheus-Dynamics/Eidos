@@ -336,7 +336,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [x] Add row/tile streaming alternatives for every operation above `1 MiB`. See `docs/cm5-memory-bandwidth-notes.md`.
 - [x] Add persistent scratch reuse examples for video pipelines. See `docs/cm5-memory-bandwidth-notes.md`.
 - [ ] Add memory-pressure benchmarks that run representative operation chains, not only single ops.
-- [ ] Add RSS/high-water process memory capture for long video-like bench loops.
+- [x] Add RSS/high-water process memory capture for long video-like bench loops. `testing/measure_command_memory.py` wraps focused bench commands and reports wall time plus child max RSS.
 - [ ] Add cache-warm and cold-cache benchmark modes.
 - [ ] Add allocation regression tests that fail if hot-path temp/output allocation returns.
 
