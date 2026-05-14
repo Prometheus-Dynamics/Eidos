@@ -1265,6 +1265,77 @@ fn prefix_sum_rows_match_exclusive_oracle_for_tail_widths() {
 }
 
 #[test]
+fn sliding_window_sum_rows_match_truncated_edge_oracle_for_tail_widths() {
+    for width in [0usize, 1, 2, 7, 8, 9, 15, 16, 17, 31, 32, 33] {
+        let sums: Vec<u32> = (0..width)
+            .map(|x| ((x * 31 + width * 11 + 7) & 0x3ff) as u32)
+            .collect();
+        let squared_sums: Vec<u64> = sums
+            .iter()
+            .map(|value| u64::from(*value) * u64::from(*value))
+            .collect();
+
+        for radius in [0usize, 1, 3, 8, 64] {
+            let mut sum_dst = vec![0xDEAD_BEEF; width + 3];
+            let written = sliding_window_sum_u32_row(width, radius, &sums, &mut sum_dst)
+                .expect("sliding sum");
+            assert_eq!(written, width, "written width {width}, radius {radius}");
+
+            let mut pair_sum_dst = vec![0xDEAD_BEEF; width + 3];
+            let mut pair_square_dst = vec![0xCAFE_BABE; width + 3];
+            let pair_written = sliding_window_sum_u32_u64_row(
+                width,
+                radius,
+                &sums,
+                &squared_sums,
+                &mut pair_sum_dst,
+                &mut pair_square_dst,
+            )
+            .expect("sliding pair sum");
+            assert_eq!(
+                pair_written, width,
+                "pair written width {width}, radius {radius}"
+            );
+
+            for x in 0..width {
+                let x_min = x.saturating_sub(radius);
+                let x_max = x.saturating_add(radius).min(width - 1);
+                let expected_sum: u32 = sums[x_min..=x_max].iter().copied().sum();
+                let expected_square_sum: u64 = squared_sums[x_min..=x_max].iter().copied().sum();
+                assert_eq!(
+                    sum_dst[x], expected_sum,
+                    "sum width {width}, radius {radius}, x {x}"
+                );
+                assert_eq!(
+                    pair_sum_dst[x], expected_sum,
+                    "pair sum width {width}, radius {radius}, x {x}"
+                );
+                assert_eq!(
+                    pair_square_dst[x], expected_square_sum,
+                    "pair square width {width}, radius {radius}, x {x}"
+                );
+            }
+            assert!(
+                sum_dst[width..].iter().all(|value| *value == 0xDEAD_BEEF),
+                "sum touched tail width {width}, radius {radius}"
+            );
+            assert!(
+                pair_sum_dst[width..]
+                    .iter()
+                    .all(|value| *value == 0xDEAD_BEEF),
+                "pair sum touched tail width {width}, radius {radius}"
+            );
+            assert!(
+                pair_square_dst[width..]
+                    .iter()
+                    .all(|value| *value == 0xCAFE_BABE),
+                "pair square touched tail width {width}, radius {radius}"
+            );
+        }
+    }
+}
+
+#[test]
 fn mask_highlight_replace_packed_row_matches_scalar_oracle_for_tail_widths() {
     for channels in [
         PackedChannels::Rgb,

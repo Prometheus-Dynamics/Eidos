@@ -864,6 +864,107 @@ pub fn prefix_sum_u8_square_row(
     Ok((sum, squared_sum))
 }
 
+pub fn sliding_window_sum_u32_row(
+    width: usize,
+    radius: usize,
+    src: &[u32],
+    dst: &mut [u32],
+) -> EidosResult<usize> {
+    let src = src.get(..width).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "u32 sliding-window source row is shorter than visible width",
+    })?;
+    let dst = dst
+        .get_mut(..width)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "u32 sliding-window destination row is shorter than visible width",
+        })?;
+    if width == 0 {
+        return Ok(0);
+    }
+    let mut x_min = 0usize;
+    let mut x_max = radius.min(width - 1);
+    let mut sum = 0u32;
+    for value in &src[x_min..=x_max] {
+        sum = sum.saturating_add(*value);
+    }
+    for x in 0..width {
+        dst[x] = sum;
+        if x + 1 < width {
+            let next_x_min = (x + 1).saturating_sub(radius);
+            let next_x_max = (x + 1).saturating_add(radius).min(width - 1);
+            while x_min < next_x_min {
+                sum = sum.saturating_sub(src[x_min]);
+                x_min += 1;
+            }
+            while x_max < next_x_max {
+                x_max += 1;
+                sum = sum.saturating_add(src[x_max]);
+            }
+        }
+    }
+    Ok(width)
+}
+
+pub fn sliding_window_sum_u32_u64_row(
+    width: usize,
+    radius: usize,
+    sums: &[u32],
+    squared_sums: &[u64],
+    sum_dst: &mut [u32],
+    squared_sum_dst: &mut [u64],
+) -> EidosResult<usize> {
+    let sums = sums
+        .get(..width)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "u32/u64 sliding-window sum source row is shorter than visible width",
+        })?;
+    let squared_sums = squared_sums
+        .get(..width)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "u32/u64 sliding-window squared source row is shorter than visible width",
+        })?;
+    let sum_dst = sum_dst
+        .get_mut(..width)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "u32/u64 sliding-window sum destination row is shorter than visible width",
+        })?;
+    let squared_sum_dst = squared_sum_dst.get_mut(..width).ok_or(
+        EidosError::InvalidFrameDescriptor {
+            reason: "u32/u64 sliding-window squared destination row is shorter than visible width",
+        },
+    )?;
+    if width == 0 {
+        return Ok(0);
+    }
+    let mut x_min = 0usize;
+    let mut x_max = radius.min(width - 1);
+    let mut sum = 0u32;
+    let mut squared_sum = 0u64;
+    for x in x_min..=x_max {
+        sum = sum.saturating_add(sums[x]);
+        squared_sum = squared_sum.saturating_add(squared_sums[x]);
+    }
+    for x in 0..width {
+        sum_dst[x] = sum;
+        squared_sum_dst[x] = squared_sum;
+        if x + 1 < width {
+            let next_x_min = (x + 1).saturating_sub(radius);
+            let next_x_max = (x + 1).saturating_add(radius).min(width - 1);
+            while x_min < next_x_min {
+                sum = sum.saturating_sub(sums[x_min]);
+                squared_sum = squared_sum.saturating_sub(squared_sums[x_min]);
+                x_min += 1;
+            }
+            while x_max < next_x_max {
+                x_max += 1;
+                sum = sum.saturating_add(sums[x_max]);
+                squared_sum = squared_sum.saturating_add(squared_sums[x_max]);
+            }
+        }
+    }
+    Ok(width)
+}
+
 pub fn luma_strided_row(stride: usize, width: usize, src: &[u8], dst: &mut [u8]) {
     if stride == 0 {
         return;
