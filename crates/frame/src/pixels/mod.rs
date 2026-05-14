@@ -702,6 +702,58 @@ pub fn greater_than_mask_u8_row(
     Ok(len)
 }
 
+pub fn unpack_u8_to_u16_row(width: usize, src: &[u8], dst: &mut [u16]) -> EidosResult<usize> {
+    let len = width.min(dst.len());
+    let src = src.get(..len).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "u8 to u16 unpack source row is shorter than visible width",
+    })?;
+    for (src, dst) in src.iter().zip(dst.iter_mut()).take(len) {
+        *dst = u16::from(*src);
+    }
+    Ok(len)
+}
+
+pub fn unpack_u8_to_i16_row(width: usize, src: &[u8], dst: &mut [i16]) -> EidosResult<usize> {
+    let len = width.min(dst.len());
+    let src = src.get(..len).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "u8 to i16 unpack source row is shorter than visible width",
+    })?;
+    for (src, dst) in src.iter().zip(dst.iter_mut()).take(len) {
+        *dst = i16::from(*src);
+    }
+    Ok(len)
+}
+
+pub fn pack_u16_to_u8_saturating_row(
+    width: usize,
+    src: &[u16],
+    dst: &mut [u8],
+) -> EidosResult<usize> {
+    let len = width.min(dst.len());
+    let src = src.get(..len).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "u16 to u8 pack source row is shorter than visible width",
+    })?;
+    for (src, dst) in src.iter().zip(dst.iter_mut()).take(len) {
+        *dst = (*src).min(255) as u8;
+    }
+    Ok(len)
+}
+
+pub fn pack_i16_to_u8_saturating_row(
+    width: usize,
+    src: &[i16],
+    dst: &mut [u8],
+) -> EidosResult<usize> {
+    let len = width.min(dst.len());
+    let src = src.get(..len).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "i16 to u8 pack source row is shorter than visible width",
+    })?;
+    for (src, dst) in src.iter().zip(dst.iter_mut()).take(len) {
+        *dst = (*src).clamp(0, 255) as u8;
+    }
+    Ok(len)
+}
+
 pub fn luma_strided_row(stride: usize, width: usize, src: &[u8], dst: &mut [u8]) {
     if stride == 0 {
         return;

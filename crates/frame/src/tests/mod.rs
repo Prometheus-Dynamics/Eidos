@@ -1119,6 +1119,54 @@ fn equality_and_greater_than_mask_rows_match_expected_values_for_tail_widths() {
 }
 
 #[test]
+fn pack_unpack_rows_match_expected_values_for_tail_widths() {
+    for width in [0usize, 1, 2, 7, 16, 17, 31] {
+        let src_u8: Vec<u8> = (0..width + 5)
+            .map(|index| ((index * 29 + 3) & 0xff) as u8)
+            .collect();
+        let mut u16_dst = vec![0xDEAD; width + 3];
+        let copied = unpack_u8_to_u16_row(width, &src_u8, &mut u16_dst).expect("u16 unpack");
+        assert_eq!(copied, width);
+        for x in 0..width {
+            assert_eq!(u16_dst[x], u16::from(src_u8[x]));
+        }
+        assert!(u16_dst[width..].iter().all(|value| *value == 0xDEAD));
+
+        let mut i16_dst = vec![-1234; width + 3];
+        let copied = unpack_u8_to_i16_row(width, &src_u8, &mut i16_dst).expect("i16 unpack");
+        assert_eq!(copied, width);
+        for x in 0..width {
+            assert_eq!(i16_dst[x], i16::from(src_u8[x]));
+        }
+        assert!(i16_dst[width..].iter().all(|value| *value == -1234));
+
+        let src_u16: Vec<u16> = (0..width + 5)
+            .map(|index| ((index * 97 + 11) & 0x1ff) as u16)
+            .collect();
+        let mut packed_u16 = vec![0xAA; width + 3];
+        let copied =
+            pack_u16_to_u8_saturating_row(width, &src_u16, &mut packed_u16).expect("u16 pack");
+        assert_eq!(copied, width);
+        for x in 0..width {
+            assert_eq!(packed_u16[x], src_u16[x].min(255) as u8);
+        }
+        assert!(packed_u16[width..].iter().all(|value| *value == 0xAA));
+
+        let src_i16: Vec<i16> = (0..width + 5)
+            .map(|index| ((index as i16 * 79) - 120) & 0x1ff)
+            .collect();
+        let mut packed_i16 = vec![0xBB; width + 3];
+        let copied =
+            pack_i16_to_u8_saturating_row(width, &src_i16, &mut packed_i16).expect("i16 pack");
+        assert_eq!(copied, width);
+        for x in 0..width {
+            assert_eq!(packed_i16[x], src_i16[x].clamp(0, 255) as u8);
+        }
+        assert!(packed_i16[width..].iter().all(|value| *value == 0xBB));
+    }
+}
+
+#[test]
 fn mask_highlight_replace_packed_row_matches_scalar_oracle_for_tail_widths() {
     for channels in [
         PackedChannels::Rgb,
