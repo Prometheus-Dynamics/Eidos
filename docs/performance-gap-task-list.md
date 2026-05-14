@@ -282,7 +282,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [x] Add packed channel histogram paths for color stats. Color histogram, joint histogram, percentile, and stats operations use frame-owned packed channel row helpers.
 - [ ] Add per-tile histogram reuse for CLAHE and local thresholding.
 - [ ] Add x86 histogram update experiments only after scalar table/cache behavior is clean.
-- [ ] Add exact expected-output tests for flat, gradient, sparse, and random histograms.
+- [x] Add exact expected-output tests for flat, gradient, sparse, and random histograms. Color histograms now compare BGRA padded flat, gradient, sparse, and deterministic random fixtures against explicit expected histograms.
 
 ### Local Statistics And Adaptive Thresholds
 

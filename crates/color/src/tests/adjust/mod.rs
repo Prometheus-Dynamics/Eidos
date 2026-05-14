@@ -709,6 +709,157 @@ fn color_histogram_counts_logical_channels() {
 }
 
 #[test]
+fn color_histogram_matches_expected_fixture_shapes() {
+    let cases: &[(&str, &[Rgba8])] = &[
+        (
+            "flat",
+            &[Rgba8 {
+                r: 42,
+                g: 42,
+                b: 42,
+                a: 255,
+            }; 6],
+        ),
+        (
+            "gradient",
+            &[
+                Rgba8 {
+                    r: 0,
+                    g: 10,
+                    b: 20,
+                    a: 30,
+                },
+                Rgba8 {
+                    r: 32,
+                    g: 42,
+                    b: 52,
+                    a: 62,
+                },
+                Rgba8 {
+                    r: 64,
+                    g: 74,
+                    b: 84,
+                    a: 94,
+                },
+                Rgba8 {
+                    r: 96,
+                    g: 106,
+                    b: 116,
+                    a: 126,
+                },
+                Rgba8 {
+                    r: 128,
+                    g: 138,
+                    b: 148,
+                    a: 158,
+                },
+                Rgba8 {
+                    r: 160,
+                    g: 170,
+                    b: 180,
+                    a: 190,
+                },
+            ],
+        ),
+        (
+            "sparse",
+            &[
+                Rgba8 {
+                    r: 0,
+                    g: 0,
+                    b: 0,
+                    a: 0,
+                },
+                Rgba8 {
+                    r: 0,
+                    g: 0,
+                    b: 0,
+                    a: 0,
+                },
+                Rgba8 {
+                    r: 255,
+                    g: 0,
+                    b: 0,
+                    a: 255,
+                },
+                Rgba8 {
+                    r: 0,
+                    g: 255,
+                    b: 0,
+                    a: 255,
+                },
+                Rgba8 {
+                    r: 0,
+                    g: 0,
+                    b: 255,
+                    a: 255,
+                },
+                Rgba8 {
+                    r: 255,
+                    g: 255,
+                    b: 255,
+                    a: 255,
+                },
+            ],
+        ),
+        (
+            "random",
+            &[
+                Rgba8 {
+                    r: 13,
+                    g: 201,
+                    b: 87,
+                    a: 4,
+                },
+                Rgba8 {
+                    r: 250,
+                    g: 19,
+                    b: 33,
+                    a: 128,
+                },
+                Rgba8 {
+                    r: 71,
+                    g: 92,
+                    b: 233,
+                    a: 44,
+                },
+                Rgba8 {
+                    r: 8,
+                    g: 144,
+                    b: 200,
+                    a: 255,
+                },
+                Rgba8 {
+                    r: 199,
+                    g: 3,
+                    b: 111,
+                    a: 99,
+                },
+                Rgba8 {
+                    r: 65,
+                    g: 65,
+                    b: 65,
+                    a: 65,
+                },
+            ],
+        ),
+    ];
+
+    for (name, pixels) in cases {
+        let frame = packed_frame(FixtureFormat::Bgra, 3, 2, 2, pixels);
+        let histogram = ColorHistogram::new()
+            .calculate(ColorHistogramArgs { src: &frame })
+            .expect("histogram");
+        assert_eq!(histogram.channel_count, 4, "{name}");
+        assert_eq!(
+            histogram.channels,
+            color_histogram_oracle(pixels, 4),
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn color_stats_reports_mean_stddev_min_max() {
     let mut frame = FrameFixture::new(FixtureSize {
         width: 2,
