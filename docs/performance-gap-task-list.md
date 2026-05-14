@@ -136,7 +136,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 
 - [ ] Make `eidos-frame` the owner of all format-native row readers and writers.
 - [x] Add a public-but-internal row-kernel module layout for scalar, x86, and future neon. `eidos-frame::row_kernels` now owns hidden scalar, simd, x86, and neon backend slots, with scalar facade coverage over shared copy/fill/threshold/absdiff/SAD rows.
-- [ ] Add borrowed plane/row view helpers for packed, planar, and semi-planar formats.
+- [x] Add borrowed plane/row view helpers for packed, planar, and semi-planar formats. See `docs/frame-borrowed-row-view-coverage.md`.
 - [x] Add exact luma coefficient documentation and tests against every caller's expected values. `packed_luma_rgb`, `packed_luma_rgb_rounded`, and `packed_luma_sum` document the Rec.601 policies and have parity coverage.
 - [x] Add shared row-pair kernels for two-frame operations. Frame now owns row-pair SAD and scene-change delta stats for native, NV12, YUYV, same-packed, and mixed luma sources.
 - [x] Add shared row-ring fill from any supported input format. Frame now owns tagged luma row-ring fill for native luma, packed RGB/BGR/RGBA/BGRA, YUYV, NV12, and Bayer rows.
