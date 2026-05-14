@@ -1,19 +1,12 @@
 use crate::{
     EidosResult, MotionBounds, MotionEnergySummary, MotionRegionLifecycleConfig,
-    MotionRegionLifecycleReport, MotionRegionTrack, MotionRegionTracks,
+    MotionRegionLifecycleReport, MotionRegionTrack, MotionRegionTracks, MotionRegionWorkspace,
 };
 use eidos_core::{EidosError, MotionMask};
 use eidos_mask::{Component, Components};
 
+use crate::types::MotionRun;
 use crate::validation::validate_motion_dst;
-
-#[derive(Clone, Copy)]
-struct MotionRun {
-    y: usize,
-    start_x: usize,
-    end_x: usize,
-    label: usize,
-}
 
 pub fn summarize_motion_energy(mask: &MotionMask) -> EidosResult<MotionEnergySummary> {
     validate_motion_dst(mask)?;
@@ -90,20 +83,30 @@ pub fn summarize_motion_energy(mask: &MotionMask) -> EidosResult<MotionEnergySum
 }
 
 pub fn motion_regions(mask: &MotionMask) -> EidosResult<Components> {
+    let mut workspace = MotionRegionWorkspace::new();
+    let mut output = Components::default();
+    motion_regions_into(mask, &mut output, &mut workspace)?;
+    Ok(output)
+}
+
+pub fn motion_regions_into(
+    mask: &MotionMask,
+    output: &mut Components,
+    workspace: &mut MotionRegionWorkspace,
+) -> EidosResult<()> {
     validate_motion_dst(mask)?;
     let rows = mask.as_frame().visible_rows(0)?;
     let width = rows.row_bytes();
     let height = rows.len();
-    let mut runs = Vec::<MotionRun>::new();
-    let mut prev_row = Vec::<MotionRun>::new();
-    let mut current_row = Vec::<MotionRun>::new();
-    let mut parents = vec![0usize];
+    output.items.clear();
+    workspace.clear();
+    workspace.parents.push(0);
     let mut next_label = 1usize;
     for y in 0..height {
         let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
             reason: "motion region row is outside mask data",
         })?;
-        current_row.clear();
+        workspace.current_row.clear();
         let data = row.data();
         let mut x = 0usize;
         while x < width {
@@ -120,32 +123,33 @@ pub fn motion_regions(mask: &MotionMask) -> EidosResult<Components> {
             let end_x = x - 1;
             let label = next_label;
             next_label = next_label.saturating_add(1);
-            parents.push(label);
             let run = MotionRun {
                 y,
                 start_x,
                 end_x,
                 label,
             };
-            for previous in prev_row.iter().copied() {
+            workspace.parents.push(label);
+            for previous in workspace.prev_row.iter().copied() {
                 if motion_runs_touch(run, previous) {
-                    union_motion_labels(&mut parents, run.label, previous.label);
+                    union_motion_labels(&mut workspace.parents, run.label, previous.label);
                 }
             }
-            current_row.push(run);
-            runs.push(run);
+            workspace.current_row.push(run);
+            workspace.runs.push(run);
         }
-        std::mem::swap(&mut prev_row, &mut current_row);
+        std::mem::swap(&mut workspace.prev_row, &mut workspace.current_row);
     }
 
-    let mut root_to_component = vec![usize::MAX; parents.len()];
-    let mut items = Vec::<Component>::new();
-    for run in runs {
-        let root = find_motion_label(&mut parents, run.label);
-        let component_index = if root_to_component[root] == usize::MAX {
-            let index = items.len();
+    workspace
+        .root_to_component
+        .resize(workspace.parents.len(), usize::MAX);
+    for run in workspace.runs.iter().copied() {
+        let root = find_motion_label(&mut workspace.parents, run.label);
+        let component_index = if workspace.root_to_component[root] == usize::MAX {
+            let index = output.items.len();
             let label = index.saturating_add(1) as u32;
-            items.push(Component {
+            output.items.push(Component {
                 label,
                 area: 0,
                 min_x: run.start_x as u32,
@@ -153,13 +157,14 @@ pub fn motion_regions(mask: &MotionMask) -> EidosResult<Components> {
                 max_x: run.end_x as u32,
                 max_y: run.y as u32,
             });
-            root_to_component[root] = index;
+            workspace.root_to_component[root] = index;
             index
         } else {
-            root_to_component[root]
+            workspace.root_to_component[root]
         };
         let component =
-            items
+            output
+                .items
                 .get_mut(component_index)
                 .ok_or(EidosError::InvalidFrameDescriptor {
                     reason: "motion region component index is outside component table",
@@ -171,7 +176,7 @@ pub fn motion_regions(mask: &MotionMask) -> EidosResult<Components> {
         component.max_x = component.max_x.max(run.end_x as u32);
         component.max_y = component.max_y.max(run.y as u32);
     }
-    Ok(Components { items })
+    Ok(())
 }
 
 fn motion_runs_touch(current: MotionRun, previous: MotionRun) -> bool {

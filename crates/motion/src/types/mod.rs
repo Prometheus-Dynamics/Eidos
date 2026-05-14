@@ -307,6 +307,56 @@ pub struct MotionEnergySummary {
     pub bounds: Option<MotionBounds>,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct MotionRun {
+    pub(crate) y: usize,
+    pub(crate) start_x: usize,
+    pub(crate) end_x: usize,
+    pub(crate) label: usize,
+}
+
+#[derive(Default)]
+pub struct MotionRegionWorkspace {
+    pub(crate) runs: Vec<MotionRun>,
+    pub(crate) prev_row: Vec<MotionRun>,
+    pub(crate) current_row: Vec<MotionRun>,
+    pub(crate) parents: Vec<usize>,
+    pub(crate) root_to_component: Vec<usize>,
+}
+
+impl MotionRegionWorkspace {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn clear(&mut self) {
+        self.runs.clear();
+        self.prev_row.clear();
+        self.current_row.clear();
+        self.parents.clear();
+        self.root_to_component.clear();
+    }
+
+    pub fn capacities(&self) -> MotionRegionWorkspaceCapacities {
+        MotionRegionWorkspaceCapacities {
+            runs: self.runs.capacity(),
+            prev_row: self.prev_row.capacity(),
+            current_row: self.current_row.capacity(),
+            parents: self.parents.capacity(),
+            root_to_component: self.root_to_component.capacity(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MotionRegionWorkspaceCapacities {
+    pub runs: usize,
+    pub prev_row: usize,
+    pub current_row: usize,
+    pub parents: usize,
+    pub root_to_component: usize,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SceneChangeConfig {
     pub threshold: u8,

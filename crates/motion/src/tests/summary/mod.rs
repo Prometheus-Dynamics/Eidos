@@ -128,6 +128,57 @@ fn motion_regions_match_full_mask_four_connected_oracle() {
 }
 
 #[test]
+fn motion_regions_into_reuses_video_loop_workspace() {
+    let mut mask = motion_mask(7, 5, 3);
+    mask.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            let data = row.data();
+            match y {
+                0 => {
+                    data[0] = 255;
+                    data[1] = 255;
+                    data[5] = 80;
+                }
+                1 => {
+                    data[1] = 200;
+                    data[3] = 90;
+                    data[5] = 90;
+                }
+                2 => {
+                    data[3] = 120;
+                    data[4] = 120;
+                }
+                3 => {
+                    data[0] = 70;
+                    data[4] = 140;
+                }
+                4 => {
+                    data[0] = 60;
+                    data[6] = 220;
+                }
+                _ => {}
+            }
+        });
+
+    let mut workspace = MotionRegionWorkspace::new();
+    let mut output = Components::default();
+    motion_regions_into(&mask, &mut output, &mut workspace).expect("first regions");
+    output.items.sort_by_key(component_sort_key);
+    assert_eq!(output.items, four_connected_motion_components(&mask));
+    let output_capacity = output.items.capacity();
+    let workspace_capacities = workspace.capacities();
+    assert!(workspace_capacities.runs > 0);
+    assert!(workspace_capacities.parents > 0);
+    assert!(workspace_capacities.root_to_component > 0);
+
+    motion_regions_into(&mask, &mut output, &mut workspace).expect("second regions");
+    assert_eq!(output.items.capacity(), output_capacity);
+    assert_eq!(workspace.capacities(), workspace_capacities);
+}
+
+#[test]
 fn motion_energy_summary_rejects_wrong_mask_format() {
     let mask = MotionMask::from_frame_unchecked(
         FrameFixture::new(FixtureSize {
