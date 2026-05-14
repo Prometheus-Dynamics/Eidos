@@ -811,6 +811,56 @@ pub(super) fn mask_highlight_replace_packed_row(
     }
 }
 
+pub(super) fn mask_highlight_average_packed_row(
+    channels: PackedChannels,
+    width: usize,
+    mask: &[u8],
+    row: &mut [u8],
+    r: u8,
+    g: u8,
+    b: u8,
+) -> bool {
+    if !has_ssse3() {
+        return false;
+    }
+    match channels {
+        PackedChannels::Rgba => {
+            unsafe { mask_highlight_average_bpp4_ssse3::<0, 1, 2>(width, mask, row, r, g, b) };
+            true
+        }
+        PackedChannels::Bgra => {
+            unsafe { mask_highlight_average_bpp4_ssse3::<2, 1, 0>(width, mask, row, r, g, b) };
+            true
+        }
+        PackedChannels::Rgb | PackedChannels::Bgr => false,
+    }
+}
+
+pub(super) fn mask_highlight_additive_packed_row(
+    channels: PackedChannels,
+    width: usize,
+    mask: &[u8],
+    row: &mut [u8],
+    r: u8,
+    g: u8,
+    b: u8,
+) -> bool {
+    if !has_ssse3() {
+        return false;
+    }
+    match channels {
+        PackedChannels::Rgba => {
+            unsafe { mask_highlight_additive_bpp4_ssse3::<0, 1, 2>(width, mask, row, r, g, b) };
+            true
+        }
+        PackedChannels::Bgra => {
+            unsafe { mask_highlight_additive_bpp4_ssse3::<2, 1, 0>(width, mask, row, r, g, b) };
+            true
+        }
+        PackedChannels::Rgb | PackedChannels::Bgr => false,
+    }
+}
+
 pub(super) fn mask_apply_rgba_replace_packed_row(
     channels: PackedChannels,
     width: usize,
@@ -1514,6 +1564,120 @@ unsafe fn mask_highlight_replace_bpp4_ssse3<const R: usize, const G: usize, cons
             row[offset + R] = r;
             row[offset + G] = g;
             row[offset + B] = b;
+        }
+        x += 1;
+    }
+}
+
+#[target_feature(enable = "ssse3")]
+unsafe fn mask_highlight_average_bpp4_ssse3<const R: usize, const G: usize, const B: usize>(
+    width: usize,
+    mask: &[u8],
+    row: &mut [u8],
+    r: u8,
+    g: u8,
+    b: u8,
+) {
+    let len = width.min(mask.len()).min(row.len() / 4);
+    let simd_len = len & !3;
+    let mask_shuffle = _mm_setr_epi8(0, 0, 0, -128, 1, 1, 1, -128, 2, 2, 2, -128, 3, 3, 3, -128);
+    let zero = _mm_setzero_si128();
+    let color = match (R, G, B) {
+        (0, 1, 2) => _mm_setr_epi8(
+            r as i8, g as i8, b as i8, 0, r as i8, g as i8, b as i8, 0, r as i8, g as i8, b as i8,
+            0, r as i8, g as i8, b as i8, 0,
+        ),
+        (2, 1, 0) => _mm_setr_epi8(
+            b as i8, g as i8, r as i8, 0, b as i8, g as i8, r as i8, 0, b as i8, g as i8, r as i8,
+            0, b as i8, g as i8, r as i8, 0,
+        ),
+        _ => unreachable!(),
+    };
+    let mut x = 0usize;
+    while x < simd_len {
+        let byte_offset = x * 4;
+        let current = unsafe { _mm_loadu_si128(row.as_ptr().add(byte_offset) as *const __m128i) };
+        let mask4 = unsafe {
+            _mm_cvtsi32_si128(std::ptr::read_unaligned(mask.as_ptr().add(x) as *const i32))
+        };
+        let lane_mask = _mm_shuffle_epi8(mask4, mask_shuffle);
+        let lane_mask =
+            _mm_andnot_si128(_mm_cmpeq_epi8(lane_mask, zero), _mm_cmpeq_epi8(zero, zero));
+        let lo = _mm_srli_epi16::<1>(_mm_add_epi16(
+            _mm_unpacklo_epi8(current, zero),
+            _mm_unpacklo_epi8(color, zero),
+        ));
+        let hi = _mm_srli_epi16::<1>(_mm_add_epi16(
+            _mm_unpackhi_epi8(current, zero),
+            _mm_unpackhi_epi8(color, zero),
+        ));
+        let averaged = _mm_packus_epi16(lo, hi);
+        let out = _mm_or_si128(
+            _mm_and_si128(averaged, lane_mask),
+            _mm_andnot_si128(lane_mask, current),
+        );
+        unsafe { _mm_storeu_si128(row.as_mut_ptr().add(byte_offset) as *mut __m128i, out) };
+        x += 4;
+    }
+    while x < len {
+        if mask[x] != 0 {
+            let offset = x * 4;
+            row[offset + R] = ((u16::from(row[offset + R]) + u16::from(r)) / 2) as u8;
+            row[offset + G] = ((u16::from(row[offset + G]) + u16::from(g)) / 2) as u8;
+            row[offset + B] = ((u16::from(row[offset + B]) + u16::from(b)) / 2) as u8;
+        }
+        x += 1;
+    }
+}
+
+#[target_feature(enable = "ssse3")]
+unsafe fn mask_highlight_additive_bpp4_ssse3<const R: usize, const G: usize, const B: usize>(
+    width: usize,
+    mask: &[u8],
+    row: &mut [u8],
+    r: u8,
+    g: u8,
+    b: u8,
+) {
+    let len = width.min(mask.len()).min(row.len() / 4);
+    let simd_len = len & !3;
+    let mask_shuffle = _mm_setr_epi8(0, 0, 0, -128, 1, 1, 1, -128, 2, 2, 2, -128, 3, 3, 3, -128);
+    let zero = _mm_setzero_si128();
+    let color = match (R, G, B) {
+        (0, 1, 2) => _mm_setr_epi8(
+            r as i8, g as i8, b as i8, 0, r as i8, g as i8, b as i8, 0, r as i8, g as i8, b as i8,
+            0, r as i8, g as i8, b as i8, 0,
+        ),
+        (2, 1, 0) => _mm_setr_epi8(
+            b as i8, g as i8, r as i8, 0, b as i8, g as i8, r as i8, 0, b as i8, g as i8, r as i8,
+            0, b as i8, g as i8, r as i8, 0,
+        ),
+        _ => unreachable!(),
+    };
+    let mut x = 0usize;
+    while x < simd_len {
+        let byte_offset = x * 4;
+        let current = unsafe { _mm_loadu_si128(row.as_ptr().add(byte_offset) as *const __m128i) };
+        let mask4 = unsafe {
+            _mm_cvtsi32_si128(std::ptr::read_unaligned(mask.as_ptr().add(x) as *const i32))
+        };
+        let lane_mask = _mm_shuffle_epi8(mask4, mask_shuffle);
+        let lane_mask =
+            _mm_andnot_si128(_mm_cmpeq_epi8(lane_mask, zero), _mm_cmpeq_epi8(zero, zero));
+        let added = _mm_adds_epu8(current, color);
+        let out = _mm_or_si128(
+            _mm_and_si128(added, lane_mask),
+            _mm_andnot_si128(lane_mask, current),
+        );
+        unsafe { _mm_storeu_si128(row.as_mut_ptr().add(byte_offset) as *mut __m128i, out) };
+        x += 4;
+    }
+    while x < len {
+        if mask[x] != 0 {
+            let offset = x * 4;
+            row[offset + R] = row[offset + R].saturating_add(r);
+            row[offset + G] = row[offset + G].saturating_add(g);
+            row[offset + B] = row[offset + B].saturating_add(b);
         }
         x += 1;
     }

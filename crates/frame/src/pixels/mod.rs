@@ -2098,6 +2098,70 @@ pub fn mask_highlight_replace_packed_row(
     true
 }
 
+pub fn mask_highlight_average_packed_row(
+    channels: PackedChannels,
+    width: usize,
+    mask: &[u8],
+    row: &mut [u8],
+    r: u8,
+    g: u8,
+    b: u8,
+) -> bool {
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        if x86::mask_highlight_average_packed_row(channels, width, mask, row, r, g, b) {
+            return true;
+        }
+    }
+    match channels {
+        PackedChannels::Rgb => {
+            mask_highlight_average_packed_row_scalar::<3, 0, 1, 2>(width, mask, row, r, g, b)
+        }
+        PackedChannels::Bgr => {
+            mask_highlight_average_packed_row_scalar::<3, 2, 1, 0>(width, mask, row, r, g, b)
+        }
+        PackedChannels::Rgba => {
+            mask_highlight_average_packed_row_scalar::<4, 0, 1, 2>(width, mask, row, r, g, b)
+        }
+        PackedChannels::Bgra => {
+            mask_highlight_average_packed_row_scalar::<4, 2, 1, 0>(width, mask, row, r, g, b)
+        }
+    }
+    true
+}
+
+pub fn mask_highlight_additive_packed_row(
+    channels: PackedChannels,
+    width: usize,
+    mask: &[u8],
+    row: &mut [u8],
+    r: u8,
+    g: u8,
+    b: u8,
+) -> bool {
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        if x86::mask_highlight_additive_packed_row(channels, width, mask, row, r, g, b) {
+            return true;
+        }
+    }
+    match channels {
+        PackedChannels::Rgb => {
+            mask_highlight_additive_packed_row_scalar::<3, 0, 1, 2>(width, mask, row, r, g, b)
+        }
+        PackedChannels::Bgr => {
+            mask_highlight_additive_packed_row_scalar::<3, 2, 1, 0>(width, mask, row, r, g, b)
+        }
+        PackedChannels::Rgba => {
+            mask_highlight_additive_packed_row_scalar::<4, 0, 1, 2>(width, mask, row, r, g, b)
+        }
+        PackedChannels::Bgra => {
+            mask_highlight_additive_packed_row_scalar::<4, 2, 1, 0>(width, mask, row, r, g, b)
+        }
+    }
+    true
+}
+
 pub fn mask_apply_rgba_replace_packed_row(
     channels: PackedChannels,
     width: usize,
@@ -2677,6 +2741,56 @@ fn mask_highlight_replace_packed_row_scalar<
             row[offset + R] = r;
             row[offset + G] = g;
             row[offset + B] = b;
+        }
+    }
+}
+
+#[inline]
+fn mask_highlight_average_packed_row_scalar<
+    const BPP: usize,
+    const R: usize,
+    const G: usize,
+    const B: usize,
+>(
+    width: usize,
+    mask: &[u8],
+    row: &mut [u8],
+    r: u8,
+    g: u8,
+    b: u8,
+) {
+    let len = width.min(mask.len()).min(row.len() / BPP);
+    for (x, mask) in mask.iter().copied().enumerate().take(len) {
+        if mask != 0 {
+            let offset = x * BPP;
+            row[offset + R] = ((u16::from(row[offset + R]) + u16::from(r)) / 2) as u8;
+            row[offset + G] = ((u16::from(row[offset + G]) + u16::from(g)) / 2) as u8;
+            row[offset + B] = ((u16::from(row[offset + B]) + u16::from(b)) / 2) as u8;
+        }
+    }
+}
+
+#[inline]
+fn mask_highlight_additive_packed_row_scalar<
+    const BPP: usize,
+    const R: usize,
+    const G: usize,
+    const B: usize,
+>(
+    width: usize,
+    mask: &[u8],
+    row: &mut [u8],
+    r: u8,
+    g: u8,
+    b: u8,
+) {
+    let len = width.min(mask.len()).min(row.len() / BPP);
+    for (x, mask) in mask.iter().copied().enumerate().take(len) {
+        if mask != 0 {
+            let offset = x * BPP;
+            row[offset + R] = row[offset + R].saturating_add(r);
+            row[offset + G] = row[offset + G].saturating_add(g);
+            row[offset + B] = row[offset + B].saturating_add(b);
         }
     }
 }

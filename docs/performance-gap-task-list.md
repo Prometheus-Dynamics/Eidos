@@ -180,7 +180,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [ ] Add persistent model/scratch objects for video streams.
 - [x] Add mixed-format pair support audit; reject or specialize instead of generic slow conversion. See `docs/mixed-format-pair-audit.md`.
 - [x] Add metrics for bytes read from current, previous, and model frames separately. `CvOperationCounters` now exposes current/input, previous-input, model, and output-written byte counters for motion and other multi-source ops to fill.
-- [ ] Add x86 paths for common `RGBA/BGRA` highlight and overlay modes through draw/color shared rows.
+- [x] Add x86 paths for common `RGBA/BGRA` highlight and overlay modes through draw/color shared rows. Frame now owns motion-highlight Replace, half-average SourceOver, and Additive masked row helpers; RGBA/BGRA select SSSE3 rows while RGB/BGR keep scalar row helpers with the same alpha-preserving semantics.
 
 ### `eidos-filter`
 
