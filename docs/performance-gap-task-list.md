@@ -523,7 +523,7 @@ Draw is not memory-heavy, but several rows are slow enough to break the 10 ms ta
 - [x] Reject replacing 3x3 accumulator divides with reciprocal/multiply for now. The fixed-point bilateral denominator is data-dependent per output pixel, and the current `((weighted + weight_sum / 2) / weight_sum)` rounding is part of the scalar oracle; approximate reciprocal math would change outputs unless a proven exact integer reciprocal scheme is added with parity tests.
 - [x] Add row-cache reuse for packed input luma. Bilateral keeps a tagged three-row luma cache for YUYV/RGB/BGR/RGBA/BGRA sources, and YUYV row fill now routes through the shared `eidos_frame::luma_strided_row` helper. Focused rerun `metrics/current-bilateral-yuyv-row-helper-rerun-2026-05-14` keeps YUYV around `6.09-6.13 ms` with `5.66 KiB` scratch.
 - [ ] Add x86 accumulator prototype for native luma rows, but keep only if table/gather cost does not erase the win.
-- [ ] Add scalar unrolled radius-1 disc and square kernels as separate internal backends under the same public algorithm mode.
+- [x] Add scalar unrolled radius-1 disc and square kernels as separate internal backends under the same public algorithm mode. `ScalarBilateral3x3` now owns separate disc and square interior kernels plus row-level unrolled dispatch, while the public `BilateralSpatialSupport` mode preserves the named algorithm semantics.
 - [ ] Target: reduce worst ratio from `1.70x` to under `1.5x` without increasing scratch.
 
 ### CLAHE
