@@ -1,7 +1,7 @@
 use super::*;
 use eidos_core::{
-    CvEventKind, CvInstrumentedOp, CvMetricsLevel, CvPathKind, CvPathPolicy, EidosError, FourCc,
-    FrameLease, cv_path_declaration,
+    CvEventKind, CvInstrumentedOp, CvMetricsLevel, CvOperationId, CvPathKind, CvPathPolicy,
+    EidosError, FourCc, FrameLease, cv_path_declaration,
 };
 use eidos_test_fixtures::{FixtureFormat, FixturePattern, FixtureSize, FrameFixture};
 
@@ -2201,6 +2201,52 @@ fn clahe_reuses_tile_histogram_table_and_touched_bins() {
         .apply(LumaInPlaceArgs { frame: &mut sparse })
         .expect("sparse clahe");
     assert_eq!(clahe.scratch_capacity_bytes(), dense_capacity);
+}
+
+#[test]
+fn clahe_metrics_report_tile_stage_breakdown() {
+    let mut frame = LumaFrame::from_frame_unchecked(
+        FrameFixture::new(FixtureSize {
+            width: 4,
+            height: 1,
+        })
+        .pattern(FixturePattern::HorizontalGradient)
+        .build()
+        .expect("frame"),
+    );
+    let mut clahe = Clahe::new(ClaheConfig {
+        tile_width: 4,
+        tile_height: 1,
+        clip_limit: 0,
+    })
+    .with_metrics_level(CvMetricsLevel::Detailed);
+
+    clahe
+        .apply(LumaInPlaceArgs { frame: &mut frame })
+        .expect("clahe");
+
+    let metrics = clahe.metrics();
+    assert_eq!(metrics.operation_id, CvOperationId::FilterClahe);
+    assert_eq!(metrics.selected_path, CvPathKind::Native);
+    assert_eq!(metrics.input_format, Some(FourCc::R8));
+    assert_eq!(metrics.output_format, Some(FourCc::R8));
+    assert_eq!(metrics.counters.input_pixels_read, 4);
+    assert_eq!(metrics.counters.output_pixels_written, 4);
+    assert_eq!(metrics.counters.input_bytes_read, 4);
+    assert_eq!(metrics.counters.output_bytes_written, 4);
+    assert_eq!(
+        metrics.counters.scratch_high_water_bytes,
+        clahe.scratch_capacity_bytes()
+    );
+    assert_eq!(metrics.events[0].kind, CvEventKind::SelectedNativePath);
+    assert_eq!(
+        metrics
+            .stage_timings
+            .iter()
+            .map(|stage| stage.stage_id)
+            .collect::<Vec<_>>(),
+        vec![1, 2, 3, 4]
+    );
 }
 
 #[test]

@@ -1,9 +1,26 @@
 use crate::validation::validate_luma_dst;
 use crate::{Clahe, ClaheConfig, EidosResult, LumaInPlaceArgs};
-use eidos_core::EidosError;
+use eidos_core::{
+    CvDimensions, CvInstrumentedOp, CvMetricsLevel, CvMetricsState, CvOperationId,
+    CvOperationMetrics, CvPathDeclaration, CvPathKind, CvPathPolicy, EidosError, FourCc,
+};
 use eidos_frame::validate_writable;
+use std::time::Instant;
 
 const CLAHE_HISTOGRAM_SCAN_THRESHOLD: usize = 32;
+const CLAHE_PATHS: &[CvPathDeclaration] = &[clahe_path(FourCc::R8), clahe_path(FourCc::GREY)];
+
+const fn clahe_path(format: FourCc) -> CvPathDeclaration {
+    CvPathDeclaration::new(
+        CvOperationId::FilterClahe,
+        CvPathKind::Native,
+        format,
+        format,
+        1,
+        1,
+    )
+    .with_scratch(true)
+}
 
 impl Clahe {
     pub fn new(config: ClaheConfig) -> Self {
@@ -12,6 +29,7 @@ impl Clahe {
             histogram: [0; 256],
             table: [0; 256],
             touched_bins: Vec::new(),
+            metrics: CvMetricsState::new(CvOperationId::FilterClahe),
         }
     }
 
@@ -29,12 +47,45 @@ impl Clahe {
             + self.touched_bins.capacity() * std::mem::size_of::<u8>()
     }
 
+    pub fn supported_paths() -> &'static [CvPathDeclaration] {
+        CLAHE_PATHS
+    }
+
+    pub fn with_metrics_level(mut self, level: CvMetricsLevel) -> Self {
+        self.set_metrics_level(level);
+        self
+    }
+
+    pub fn with_path_policy(mut self, policy: CvPathPolicy) -> Self {
+        self.set_path_policy(policy);
+        self
+    }
+
     pub fn apply(&mut self, args: LumaInPlaceArgs<'_>) -> EidosResult<()> {
+        let descriptor = args.frame.as_frame().descriptor();
+        let dimensions = CvDimensions {
+            width: descriptor.width,
+            height: descriptor.height,
+        };
+        let timer = self
+            .metrics
+            .begin(descriptor.fourcc, descriptor.fourcc, dimensions, None);
         validate_luma_dst(args.frame)?;
         validate_writable(args.frame.as_frame_mut())?;
         let shape = args.frame.as_frame().plane_shape(0)?;
         let width = shape.width;
         let height = shape.height;
+        if self.path_policy() == CvPathPolicy::RequireNative
+            && !matches!(descriptor.fourcc, FourCc::R8 | FourCc::GREY)
+        {
+            self.metrics
+                .reject_path_by_policy(CvPathPolicy::RequireNative, CvPathKind::Unsupported);
+            self.metrics.finish(timer);
+            return Err(EidosError::UnsupportedFormat {
+                fourcc: descriptor.fourcc,
+            });
+        }
+        self.metrics.select_path(CvPathKind::Native);
         let tile_width = self.config.tile_width.max(1) as usize;
         let tile_height = self.config.tile_height.max(1) as usize;
         let tiles_x = width.div_ceil(tile_width);
@@ -47,6 +98,10 @@ impl Clahe {
         };
         let stride = plane.stride();
         let data = plane.data();
+        let mut histogram_ns = 0u128;
+        let mut table_ns = 0u128;
+        let mut output_ns = 0u128;
+        let mut clear_ns = 0u128;
 
         for tile_y in 0..tiles_y {
             for tile_x in 0..tiles_x {
@@ -54,6 +109,7 @@ impl Clahe {
                 let y0 = tile_y * tile_height;
                 let x1 = x0.saturating_add(tile_width).min(width);
                 let y1 = y0.saturating_add(tile_height).min(height);
+                let stage = Instant::now();
                 build_tile_histogram(
                     &data[..],
                     stride,
@@ -64,17 +120,68 @@ impl Clahe {
                     &mut self.histogram,
                     &mut self.touched_bins,
                 )?;
+                histogram_ns = histogram_ns.saturating_add(stage.elapsed().as_nanos());
+                let stage = Instant::now();
                 build_touched_equalize_table(
                     &self.histogram,
                     &mut self.touched_bins,
                     self.config.clip_limit,
                     &mut self.table,
                 );
+                table_ns = table_ns.saturating_add(stage.elapsed().as_nanos());
+                let stage = Instant::now();
                 apply_tile_table(data, stride, x0, y0, x1, y1, &self.table)?;
+                output_ns = output_ns.saturating_add(stage.elapsed().as_nanos());
+                let stage = Instant::now();
                 clear_touched_histogram(&mut self.histogram, &self.touched_bins);
+                clear_ns = clear_ns.saturating_add(stage.elapsed().as_nanos());
             }
         }
+        let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
+        self.metrics.record_pixels(pixels, pixels);
+        self.metrics.record_io_bytes(pixels, pixels);
+        self.metrics
+            .record_scratch_high_water(self.scratch_capacity_bytes());
+        self.metrics.record_stage_timing(1, histogram_ns);
+        self.metrics.record_stage_timing(2, table_ns);
+        self.metrics.record_stage_timing(3, output_ns);
+        self.metrics.record_stage_timing(4, clear_ns);
+        self.metrics.finish(timer);
         Ok(())
+    }
+}
+
+impl CvInstrumentedOp for Clahe {
+    fn operation_id(&self) -> CvOperationId {
+        CvOperationId::FilterClahe
+    }
+
+    fn supported_paths(&self) -> &'static [CvPathDeclaration] {
+        Self::supported_paths()
+    }
+
+    fn metrics_level(&self) -> CvMetricsLevel {
+        self.metrics.level()
+    }
+
+    fn set_metrics_level(&mut self, level: CvMetricsLevel) {
+        self.metrics.set_level(level);
+    }
+
+    fn path_policy(&self) -> CvPathPolicy {
+        self.metrics.path_policy()
+    }
+
+    fn set_path_policy(&mut self, policy: CvPathPolicy) {
+        self.metrics.set_path_policy(policy);
+    }
+
+    fn metrics(&self) -> &CvOperationMetrics {
+        self.metrics.metrics()
+    }
+
+    fn reset_metrics(&mut self) {
+        self.metrics.reset();
     }
 }
 
