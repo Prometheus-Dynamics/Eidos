@@ -1955,6 +1955,123 @@ fn byte_math_rows_match_scalar_oracles_for_tail_widths() {
     }
 }
 
+#[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+#[test]
+fn x86_byte_math_prefixes_match_scalar_oracles_for_tail_widths() {
+    fn assert_binary_x86(
+        name: &str,
+        x86: fn(&[u8], &[u8], &mut [u8]) -> usize,
+        scalar: fn(u8, u8) -> u8,
+    ) {
+        for width in [0usize, 1, 2, 7, 15, 16, 17, 31, 32, 33, 47] {
+            let lhs: Vec<u8> = (0..width + 9)
+                .map(|index| ((index * 37 + 19) & 0xff) as u8)
+                .collect();
+            let rhs: Vec<u8> = (0..width + 9)
+                .map(|index| ((index * 53 + 7) & 0xff) as u8)
+                .collect();
+            let mut dst = vec![0xA5; width + 5];
+
+            let start = x86(&lhs[..width], &rhs[..width], &mut dst[..width]);
+            assert_eq!(start, width & !15, "{name} width {width}");
+            for x in 0..start {
+                assert_eq!(
+                    dst[x],
+                    scalar(lhs[x], rhs[x]),
+                    "{name} width {width}, x {x}"
+                );
+            }
+            assert!(
+                dst[start..].iter().all(|value| *value == 0xA5),
+                "{name} tail changed for width {width}"
+            );
+        }
+    }
+
+    assert_binary_x86(
+        "absdiff",
+        crate::pixels::test_x86::abs_diff_u8_row,
+        u8::abs_diff,
+    );
+    assert_binary_x86(
+        "saturating_add",
+        crate::pixels::test_x86::saturating_add_u8_row,
+        u8::saturating_add,
+    );
+    assert_binary_x86(
+        "saturating_sub",
+        crate::pixels::test_x86::saturating_sub_u8_row,
+        u8::saturating_sub,
+    );
+    assert_binary_x86("min", crate::pixels::test_x86::min_u8_row, u8::min);
+    assert_binary_x86("max", crate::pixels::test_x86::max_u8_row, u8::max);
+}
+
+#[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+#[test]
+fn x86_unary_and_compare_prefixes_match_scalar_oracles_for_tail_widths() {
+    for width in [0usize, 1, 2, 7, 15, 16, 17, 31, 32, 33, 47] {
+        let src: Vec<u8> = (0..width + 9)
+            .map(|index| ((index * 29 + 11) & 0xff) as u8)
+            .collect();
+
+        let mut clamp_dst = vec![0xA5; width + 5];
+        let start =
+            crate::pixels::test_x86::clamp_u8_row(40, 180, &src[..width], &mut clamp_dst[..width]);
+        assert_eq!(start, width & !15, "clamp width {width}");
+        for x in 0..start {
+            assert_eq!(clamp_dst[x], src[x].clamp(40, 180), "clamp x {x}");
+        }
+        assert!(clamp_dst[start..].iter().all(|value| *value == 0xA5));
+
+        let mut range_dst = vec![0xA6; width + 5];
+        let start = crate::pixels::test_x86::range_mask_u8_row(
+            40,
+            180,
+            &src[..width],
+            &mut range_dst[..width],
+        );
+        assert_eq!(start, width & !15, "range width {width}");
+        for x in 0..start {
+            assert_eq!(
+                range_dst[x],
+                if (40..=180).contains(&src[x]) { 255 } else { 0 },
+                "range x {x}"
+            );
+        }
+        assert!(range_dst[start..].iter().all(|value| *value == 0xA6));
+
+        let mut equal_dst = vec![0xA7; width + 5];
+        let start =
+            crate::pixels::test_x86::equal_mask_u8_row(127, &src[..width], &mut equal_dst[..width]);
+        assert_eq!(start, width & !15, "equal width {width}");
+        for x in 0..start {
+            assert_eq!(
+                equal_dst[x],
+                if src[x] == 127 { 255 } else { 0 },
+                "equal x {x}"
+            );
+        }
+        assert!(equal_dst[start..].iter().all(|value| *value == 0xA7));
+
+        let mut greater_dst = vec![0xA8; width + 5];
+        let start = crate::pixels::test_x86::greater_than_mask_u8_row(
+            127,
+            &src[..width],
+            &mut greater_dst[..width],
+        );
+        assert_eq!(start, width & !15, "greater width {width}");
+        for x in 0..start {
+            assert_eq!(
+                greater_dst[x],
+                if src[x] > 127 { 255 } else { 0 },
+                "greater x {x}"
+            );
+        }
+        assert!(greater_dst[start..].iter().all(|value| *value == 0xA8));
+    }
+}
+
 #[test]
 fn min_max_rows_match_expected_values_for_tail_widths() {
     for width in [0usize, 1, 2, 7, 16, 17, 31] {

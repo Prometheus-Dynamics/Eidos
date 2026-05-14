@@ -2949,6 +2949,54 @@ fn zero_binary_u8_row(_lhs: &[u8], _rhs: &[u8], _dst: &mut [u8]) -> usize {
     0
 }
 
+#[cfg(all(
+    test,
+    feature = "x86",
+    any(target_arch = "x86", target_arch = "x86_64")
+))]
+pub(crate) mod test_x86 {
+    pub(crate) fn abs_diff_u8_row(lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> usize {
+        super::x86::abs_diff_u8_row(lhs, rhs, dst)
+    }
+
+    pub(crate) fn saturating_add_u8_row(lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> usize {
+        super::x86::saturating_add_u8_row(lhs, rhs, dst)
+    }
+
+    pub(crate) fn saturating_sub_u8_row(lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> usize {
+        super::x86::saturating_sub_u8_row(lhs, rhs, dst)
+    }
+
+    pub(crate) fn min_u8_row(lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> usize {
+        super::x86::min_u8_row(lhs, rhs, dst)
+    }
+
+    pub(crate) fn max_u8_row(lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> usize {
+        super::x86::max_u8_row(lhs, rhs, dst)
+    }
+
+    pub(crate) fn clamp_u8_row(low: u8, high: u8, src: &[u8], dst: &mut [u8]) -> usize {
+        super::x86::clamp_u8_row(low, high, src, dst)
+    }
+
+    pub(crate) fn range_mask_u8_row(
+        min_value: u8,
+        max_value: u8,
+        src: &[u8],
+        dst: &mut [u8],
+    ) -> usize {
+        super::x86::range_mask_u8_row(min_value, max_value, src, dst)
+    }
+
+    pub(crate) fn equal_mask_u8_row(value: u8, src: &[u8], dst: &mut [u8]) -> usize {
+        super::x86::equal_mask_u8_row(value, src, dst)
+    }
+
+    pub(crate) fn greater_than_mask_u8_row(threshold: u8, src: &[u8], dst: &mut [u8]) -> usize {
+        super::x86::greater_than_mask_u8_row(threshold, src, dst)
+    }
+}
+
 fn grayscale_arithmetic_strided_row_scalar(
     mode: GrayscaleArithmeticMode,
     threshold: Option<u8>,
