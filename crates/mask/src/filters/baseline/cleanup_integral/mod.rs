@@ -112,29 +112,6 @@ pub(crate) fn validate_u32_queue_capacity(pixels: usize, reason: &'static str) -
     Ok(())
 }
 
-pub(crate) fn enqueue_matching_mask(
-    rows: eidos_core::VisibleRows<'_>,
-    width: usize,
-    visited: &mut [u8],
-    queue: &mut Vec<u32>,
-    x: usize,
-    y: usize,
-    target_on: bool,
-) -> EidosResult<()> {
-    let index = y * width + x;
-    if visited[index] != 0 {
-        return Ok(());
-    }
-    let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
-        reason: "flood fill row is outside mask data",
-    })?;
-    if (row.data()[x] != 0) == target_on {
-        visited[index] = 1;
-        queue.push(index as u32);
-    }
-    Ok(())
-}
-
 pub(crate) fn mark_matching_mask_in_place(
     data: &mut [u8],
     stride: usize,
@@ -180,28 +157,6 @@ pub(crate) fn enqueue_mask_neighbor_runs_in_place(
         }
     }
     filled
-}
-
-pub(crate) fn enqueue_matching_luma(
-    rows: eidos_frame::LumaRows<'_>,
-    width: usize,
-    visited: &mut [u8],
-    queue: &mut Vec<u32>,
-    x: usize,
-    y: usize,
-    seed_value: u8,
-    tolerance: u8,
-) -> EidosResult<()> {
-    let index = y * width + x;
-    if visited[index] != 0 {
-        return Ok(());
-    }
-    let row = rows.row(y)?;
-    if luma_row_value(row, x).abs_diff(seed_value) <= tolerance {
-        visited[index] = 1;
-        queue.push(index as u32);
-    }
-    Ok(())
 }
 
 pub(crate) fn enqueue_matching_mask_output(

@@ -1664,6 +1664,51 @@ fn flood_fill_output_modes_write_fill_copy_and_mask_results() {
 }
 
 #[test]
+fn flood_fill_copy_paths_use_bitset_visited_scratch() {
+    let width = 17u32;
+    let height = 9u32;
+    let mut src = FrameFixture::new(FixtureSize { width, height })
+        .build_mask()
+        .expect("src");
+    src.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            if (2..=6).contains(&y) {
+                row.data()[3..=13].fill(255);
+            }
+        });
+    let mut dst = FrameFixture::new(FixtureSize { width, height })
+        .build_mask()
+        .expect("dst");
+    let mut flood = SeededFloodFill::new(SeededFloodFillConfig { fill: 0 });
+
+    let filled = flood
+        .apply_output(
+            FloodFillOutputMode::Copy,
+            FloodFillOutputArgs {
+                src: &src,
+                dst: &mut dst,
+                seed_x: 3,
+                seed_y: 2,
+            },
+        )
+        .expect("copy output");
+
+    assert_eq!(filled, 55);
+    let diagnostics = flood.scratch_diagnostics();
+    let visited = diagnostics
+        .named_region_details
+        .iter()
+        .find(|region| region.name == "seeded-flood-fill-output-visited-bitset")
+        .expect("visited bitset region");
+    assert_eq!(
+        visited.live_bytes,
+        (width as usize).div_ceil(8) * height as usize
+    );
+}
+
+#[test]
 fn tolerance_luma_flood_fill_uses_frame_luma_policy() {
     let frame = FrameFixture::new(FixtureSize {
         width: 5,
