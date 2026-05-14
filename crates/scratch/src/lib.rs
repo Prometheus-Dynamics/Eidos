@@ -8,6 +8,8 @@
 mod owners;
 mod scratch;
 mod types;
+#[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+mod x86;
 
 pub use types::*;
 

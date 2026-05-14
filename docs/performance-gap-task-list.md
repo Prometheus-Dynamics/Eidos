@@ -115,7 +115,7 @@ The largest long-term win is to stop solving the same byte, row, stencil, and sc
 - [x] Add scratch high-water metrics per named buffer, not just total scratch. `ScratchDiagnostics` now includes sorted named-region details with buffer name, element type, live bytes, and retained capacity bytes.
 - [x] Add scratch reuse policies: persistent per-operation scratch, caller-provided scratch, and temporary scoped scratch. Scratch now has owned operation storage, borrowed caller storage, and scoped temporary reuse that clears live buffers before and after the block while retaining capacity.
 - [x] Add bitset occupancy helpers for "row has any foreground", "row all foreground", and "find first set". Scratch bitset frames now expose tail-masked row-any, row-all, and first-set scans for scalar callers.
-- [ ] Add x86 row occupancy scans for bitset and byte mask rows.
+- [x] Add x86 row occupancy scans for bitset and byte mask rows. Frame byte-mask first/last/any scans already select SSE2 under `x86`; scratch bitset rows now expose SSE2 any/all/first-set scans behind the `x86` feature with scalar fallback and vector-tail/tail-bit tests.
 - [x] Add clear-with-generation markers where clearing full-frame visited buffers is currently expensive. Scratch now owns named generation-mark buffers that advance the active generation between passes without clearing the full mark slice.
 
 ### Dispatch And Backend Selection

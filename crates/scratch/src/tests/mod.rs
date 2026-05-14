@@ -173,6 +173,70 @@ fn bitset_frame_row_occupancy_ignores_tail_bits() {
 }
 
 #[test]
+fn bitset_frame_row_occupancy_handles_vector_tail_widths() {
+    for width in [0usize, 1, 7, 8, 9, 15, 16, 17, 63, 64, 65, 127, 128, 129] {
+        let mut scratch = Scratch::new();
+        let mut frame = scratch.named_bitset_frame("occupancy", width, 3);
+
+        assert!(!frame.row_has_any_set(0), "empty any width {width}");
+        assert!(!frame.row_all_set(0), "empty all width {width}");
+        assert_eq!(frame.row_first_set(0), None, "empty first width {width}");
+
+        if width == 0 {
+            continue;
+        }
+
+        let first = width / 2;
+        assert!(frame.set(first, 1, true));
+        assert!(frame.row_has_any_set(1), "single any width {width}");
+        assert_eq!(frame.row_all_set(1), width == 1, "single all width {width}");
+        assert_eq!(
+            frame.row_first_set(1),
+            Some(first),
+            "single first width {width}"
+        );
+
+        frame.fill();
+        assert!(frame.row_has_any_set(2), "filled any width {width}");
+        assert!(frame.row_all_set(2), "filled all width {width}");
+        assert_eq!(
+            frame.row_first_set(2),
+            Some(0),
+            "filled first width {width}"
+        );
+
+        if width & 7 != 0 {
+            frame.clear();
+            let row = frame.row_mut(0).expect("tail row");
+            let tail_index = row.len() - 1;
+            row[tail_index] |= !test_bitset_tail_mask(width);
+            assert!(
+                !frame.row_has_any_set(0),
+                "tail garbage should not count as foreground width {width}"
+            );
+            assert!(
+                !frame.row_all_set(0),
+                "tail garbage should not count as all-set width {width}"
+            );
+            assert_eq!(
+                frame.row_first_set(0),
+                None,
+                "tail garbage should not produce first-set width {width}"
+            );
+        }
+    }
+}
+
+fn test_bitset_tail_mask(width: usize) -> u8 {
+    let bits = width & 7;
+    if bits == 0 {
+        u8::MAX
+    } else {
+        (1u8 << bits) - 1
+    }
+}
+
+#[test]
 fn named_label_buffer_uses_u16_until_label_range_requires_u32() {
     let mut scratch = Scratch::new();
     {
