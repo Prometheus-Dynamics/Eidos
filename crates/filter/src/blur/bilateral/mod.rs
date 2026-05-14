@@ -108,8 +108,8 @@ impl BilateralFilter {
             let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
             self.metrics.record_pixels(pixels, pixels);
             self.metrics.record_io_bytes(
-                bilateral_input_bytes(kernel.input_format, descriptor.width, descriptor.height),
-                bilateral_output_bytes(descriptor.width, descriptor.height),
+                luma_filter_input_bytes(kernel.input_format, descriptor.width, descriptor.height),
+                luma_filter_output_bytes(descriptor.width, descriptor.height),
             );
             self.metrics
                 .record_scratch_high_water(self.scratch_capacity_bytes());
@@ -153,18 +153,11 @@ impl CvInstrumentedOp for BilateralFilter {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct BilateralKernel {
-    input_format: FourCc,
-    path_kind: CvPathKind,
-    input_reads_per_pixel: u8,
-}
-
 macro_rules! bilateral_kernels {
     ($(($input:expr, $path:expr, $reads:expr)),+ $(,)?) => {
-        const BILATERAL_KERNELS: &[BilateralKernel] = &[
+        const BILATERAL_KERNELS: &[LumaFilterKernel] = &[
             $(
-                BilateralKernel {
+                LumaFilterKernel {
                     input_format: $input,
                     path_kind: $path,
                     input_reads_per_pixel: $reads,
@@ -174,8 +167,8 @@ macro_rules! bilateral_kernels {
 
         const BILATERAL_PATHS: &[CvPathDeclaration] = &[
             $(
-                bilateral_path($input, FourCc::R8, $path, $reads),
-                bilateral_path($input, FourCc::GREY, $path, $reads),
+                luma_filter_path(CvOperationId::FilterBilateral, $input, FourCc::R8, $path, $reads),
+                luma_filter_path(CvOperationId::FilterBilateral, $input, FourCc::GREY, $path, $reads),
             )+
         ];
     };
@@ -197,7 +190,7 @@ bilateral_kernels! {
 fn bilateral_kernel(
     input_format: FourCc,
     output_format: FourCc,
-) -> EidosResult<&'static BilateralKernel> {
+) -> EidosResult<&'static LumaFilterKernel> {
     if !matches!(output_format, FourCc::R8 | FourCc::GREY) {
         return Err(EidosError::UnsupportedFormat {
             fourcc: output_format,
@@ -209,38 +202,4 @@ fn bilateral_kernel(
         .ok_or(EidosError::UnsupportedFormat {
             fourcc: input_format,
         })
-}
-
-fn bilateral_input_bytes(input_format: FourCc, width: u32, height: u32) -> u64 {
-    let format = match input_format {
-        FourCc::R8 | FourCc::GREY | FourCc::NV12 => FrameFormatClass::Luma8,
-        FourCc::YUYV => FrameFormatClass::Yuyv,
-        FourCc::RG24 | FourCc::RGB3 | FourCc::BG24 | FourCc::BGR3 => {
-            FrameFormatClass::PackedColor(PackedChannels::Rgb)
-        }
-        FourCc::RGBA | FourCc::BGRA => FrameFormatClass::PackedColor(PackedChannels::Rgba),
-        _ => return 0,
-    };
-    visible_frame_bytes(width, height, format).unwrap_or(0) as u64
-}
-
-fn bilateral_output_bytes(width: u32, height: u32) -> u64 {
-    visible_frame_bytes(width, height, FrameFormatClass::Luma8).unwrap_or(0) as u64
-}
-
-const fn bilateral_path(
-    input_format: FourCc,
-    output_format: FourCc,
-    path_kind: CvPathKind,
-    input_reads_per_pixel: u8,
-) -> CvPathDeclaration {
-    CvPathDeclaration::new(
-        CvOperationId::FilterBilateral,
-        path_kind,
-        input_format,
-        output_format,
-        input_reads_per_pixel,
-        1,
-    )
-    .with_scratch(true)
 }

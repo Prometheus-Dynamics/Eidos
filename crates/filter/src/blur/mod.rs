@@ -23,3 +23,45 @@ mod gaussian;
 mod local;
 mod median;
 mod speckle;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LumaFilterKernel {
+    pub(crate) input_format: FourCc,
+    pub(crate) path_kind: CvPathKind,
+    pub(crate) input_reads_per_pixel: u8,
+}
+
+pub(crate) fn luma_filter_input_bytes(input_format: FourCc, width: u32, height: u32) -> u64 {
+    let format = match input_format {
+        FourCc::R8 | FourCc::GREY | FourCc::NV12 => FrameFormatClass::Luma8,
+        FourCc::YUYV => FrameFormatClass::Yuyv,
+        FourCc::RG24 | FourCc::RGB3 | FourCc::BG24 | FourCc::BGR3 => {
+            FrameFormatClass::PackedColor(PackedChannels::Rgb)
+        }
+        FourCc::RGBA | FourCc::BGRA => FrameFormatClass::PackedColor(PackedChannels::Rgba),
+        _ => return 0,
+    };
+    visible_frame_bytes(width, height, format).unwrap_or(0) as u64
+}
+
+pub(crate) fn luma_filter_output_bytes(width: u32, height: u32) -> u64 {
+    visible_frame_bytes(width, height, FrameFormatClass::Luma8).unwrap_or(0) as u64
+}
+
+pub(crate) const fn luma_filter_path(
+    operation_id: CvOperationId,
+    input_format: FourCc,
+    output_format: FourCc,
+    path_kind: CvPathKind,
+    input_reads_per_pixel: u8,
+) -> CvPathDeclaration {
+    CvPathDeclaration::new(
+        operation_id,
+        path_kind,
+        input_format,
+        output_format,
+        input_reads_per_pixel,
+        1,
+    )
+    .with_scratch(true)
+}
