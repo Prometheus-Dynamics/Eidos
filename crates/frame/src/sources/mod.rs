@@ -788,6 +788,38 @@ pub fn min_max_luma_rows(rows: LumaRows<'_>) -> EidosResult<(u8, u8)> {
     Ok((min_value, max_value))
 }
 
+pub fn ensure_luma_row_ring_row<'a>(
+    rows: LumaRows<'_>,
+    y: usize,
+    ring: &'a mut [u8],
+    tags: &mut [usize],
+) -> EidosResult<&'a [u8]> {
+    let width = rows.width();
+    if tags.is_empty() {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "luma row ring requires at least one tag slot",
+        });
+    }
+    let required = width
+        .checked_mul(tags.len())
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "luma row ring byte count overflowed",
+        })?;
+    if ring.len() < required {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "luma row ring storage is shorter than width times tag count",
+        });
+    }
+    let slot = y % tags.len();
+    let start = slot * width;
+    let end = start + width;
+    if tags[slot] != y {
+        rows.row(y)?.copy_luma_to(&mut ring[start..end])?;
+        tags[slot] = y;
+    }
+    Ok(&ring[start..end])
+}
+
 fn accumulate_luma_histogram_slice(values: impl Iterator<Item = u8>, histogram: &mut [u32; 256]) {
     for value in values {
         histogram[value as usize] = histogram[value as usize].saturating_add(1);

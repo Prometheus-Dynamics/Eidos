@@ -2019,6 +2019,69 @@ fn luma_row_copy_uses_shared_layout_rules() {
 }
 
 #[test]
+fn luma_row_ring_fill_reuses_tagged_slots_across_formats() {
+    let mut bgr = frame(FourCc::BGR3, 2, 3, 8);
+    bgr.visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            let base = y as u8 * 20;
+            row.data().copy_from_slice(&[
+                3 + base,
+                5 + base,
+                7 + base,
+                11 + base,
+                13 + base,
+                17 + base,
+            ]);
+        });
+    let rows = luma_source(&bgr, LumaPolicy::PreferNative)
+        .expect("source")
+        .rows()
+        .expect("rows");
+    let mut ring = vec![0u8; rows.width() * 2];
+    let mut tags = vec![usize::MAX; 2];
+
+    let expected_row_1 = [
+        rgb8_luma(Rgb8 {
+            r: 27,
+            g: 25,
+            b: 23,
+        }),
+        rgb8_luma(Rgb8 {
+            r: 37,
+            g: 33,
+            b: 31,
+        }),
+    ];
+    let row = ensure_luma_row_ring_row(rows, 1, &mut ring, &mut tags).expect("fill row 1");
+    assert_eq!(row, expected_row_1);
+    assert_eq!(tags, &[usize::MAX, 1]);
+
+    let row = ensure_luma_row_ring_row(rows, 1, &mut ring, &mut tags).expect("reuse row 1");
+    assert_eq!(row, expected_row_1);
+    assert_eq!(tags, &[usize::MAX, 1]);
+
+    let expected_row_2 = [
+        rgb8_luma(Rgb8 {
+            r: 47,
+            g: 45,
+            b: 43,
+        }),
+        rgb8_luma(Rgb8 {
+            r: 57,
+            g: 53,
+            b: 51,
+        }),
+    ];
+    let row = ensure_luma_row_ring_row(rows, 2, &mut ring, &mut tags).expect("fill row 2");
+    assert_eq!(row, expected_row_2);
+    assert_eq!(tags, &[2, 1]);
+
+    assert!(ensure_luma_row_ring_row(rows, 0, &mut [], &mut []).is_err());
+    assert!(ensure_luma_row_ring_row(rows, 0, &mut [0], &mut [usize::MAX; 2]).is_err());
+}
+
+#[test]
 fn packed_luma_helpers_preserve_truncate_and_rounding_policies() {
     let r = 10;
     let g = 20;
