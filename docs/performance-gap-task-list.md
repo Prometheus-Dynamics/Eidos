@@ -193,8 +193,8 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [x] Add unsharp and high-boost metrics for Gaussian-family combine timing. Both in-place sharpeners now report native path choice, input/output bytes, scratch high-water, and detailed stage timings for table build, Gaussian blur, and blend/combine work.
 - [x] Add local-window filter metrics for median, local filter modes, and speckle denoise. These operations now report native versus derived-luma path choice, source/destination bytes, retained window scratch, and luma setup versus row execution timing, giving the packed/local-window gap a measured baseline.
 - [ ] Consolidate Gaussian, DoG, unsharp, high-boost, and LoG shared blur components.
-- [ ] Add fused pipelines only when exact separate-pass scalar output is preserved.
-- [ ] Add fixed-kernel specializations for 3x3, 5x5, and common binomial kernels.
+- [x] Add fused pipelines only when exact separate-pass scalar output is preserved. DoG radius-1/2 now fuses small/large Gaussian row rings with the combine pass and keeps oracle coverage against separate full-frame Gaussian output.
+- [x] Add fixed-kernel specializations for 3x3, 5x5, and common binomial kernels. Gaussian radius-1 uses the fixed `[1, 2, 1]` separable path, while DoG radius-1/2 shares fixed `[1, 2, 1]` and `[1, 4, 6, 4, 1]` row-ring kernels.
 - [ ] Add reusable coefficient/precompute objects for video streams.
 - [ ] Add packed input row-cache reuse across chained filters.
 - [x] Add in-place support review for filters where source dependency permits it. See `docs/in-place-capability-matrix.md` for local, separable, and combine-stage filter aliasing classifications.
