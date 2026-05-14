@@ -6,8 +6,9 @@ use crate::{
     TriangleThreshold,
 };
 use eidos_core::{
-    CvDimensions, CvInstrumentedOp, CvMetricsLevel, CvOperationId, CvOperationMetrics,
-    CvPathDeclaration, CvPathKind, CvPathPolicy, EidosError, FourCc, FrameLease, MaskFrame,
+    CvBackendKind, CvDimensions, CvInstrumentedOp, CvMetricsLevel, CvOperationId,
+    CvOperationMetrics, CvPathDeclaration, CvPathKind, CvPathPolicy, EidosError, FourCc,
+    FrameLease, MaskFrame,
 };
 use eidos_frame::{
     LumaPolicy, LumaSourceKind, PackedChannels, allocate_mask_like, luma_source, roi_view,

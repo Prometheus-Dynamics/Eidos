@@ -442,7 +442,7 @@ fn operation_smoke_benchmark_reports_operation_metrics() {
     let text = report.to_stable_text();
     assert!(text.contains("metrics_enabled=true\n"));
     assert!(text.contains("metrics_selected_path=Native\n"));
-    assert!(text.contains("metrics_selected_backend=Unknown\n"));
+    assert!(text.contains("metrics_selected_backend="));
     assert!(text.contains("metrics_roi=full-frame\n"));
 }
 

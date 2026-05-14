@@ -49,6 +49,8 @@ impl ThresholdLuma {
             });
         }
         self.metrics.select_path(path);
+        self.metrics
+            .select_backend(threshold_luma_backend(kernel.input_format));
         let source = luma_source(args.src, LumaPolicy::PreferNative)?;
         validate_same_dimensions(args.src, args.dst.as_frame())?;
         validate_mask_dst(args.dst)?;
@@ -104,6 +106,8 @@ impl ThresholdLuma {
             });
         }
         self.metrics.select_path(path);
+        self.metrics
+            .select_backend(threshold_luma_backend(kernel.input_format));
         let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
         let result =
             threshold_luma_roi_rows(self.config.level, source_rows, &mut dst_rows, args.roi);
@@ -252,6 +256,54 @@ fn threshold_luma_kernel(
         .ok_or(EidosError::UnsupportedFormat {
             fourcc: input_format,
         })
+}
+
+#[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+fn threshold_luma_backend(input_format: FourCc) -> CvBackendKind {
+    let features = eidos_core::detected_x86_features();
+    match input_format {
+        FourCc::R8 | FourCc::GREY | FourCc::NV12 | FourCc::YUYV => {
+            if features.supports(eidos_core::X86Feature::Avx2) {
+                CvBackendKind::X86Avx2
+            } else if features.supports(eidos_core::X86Feature::Sse2) {
+                CvBackendKind::X86Sse2
+            } else {
+                CvBackendKind::Scalar
+            }
+        }
+        FourCc::RGBA | FourCc::BGRA => {
+            if features.supports(eidos_core::X86Feature::Avx2) {
+                CvBackendKind::X86Avx2
+            } else if features.supports(eidos_core::X86Feature::Ssse3) {
+                CvBackendKind::X86Ssse3
+            } else {
+                CvBackendKind::ScalarSpecialized
+            }
+        }
+        FourCc::RG24 | FourCc::RGB3 | FourCc::BGR3 | FourCc::BG24 => {
+            if features.supports(eidos_core::X86Feature::Ssse3) {
+                CvBackendKind::X86Ssse3
+            } else {
+                CvBackendKind::ScalarSpecialized
+            }
+        }
+        _ => CvBackendKind::Scalar,
+    }
+}
+
+#[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+fn threshold_luma_backend(input_format: FourCc) -> CvBackendKind {
+    match input_format {
+        FourCc::R8 | FourCc::GREY | FourCc::NV12 => CvBackendKind::Scalar,
+        FourCc::YUYV
+        | FourCc::RG24
+        | FourCc::RGB3
+        | FourCc::BGR3
+        | FourCc::BG24
+        | FourCc::RGBA
+        | FourCc::BGRA => CvBackendKind::ScalarSpecialized,
+        _ => CvBackendKind::Scalar,
+    }
 }
 
 const fn threshold_path(
