@@ -481,7 +481,7 @@ Draw is not memory-heavy, but several rows are slow enough to break the 10 ms ta
 - [ ] Add x86 Replace/additive overlay rows for RGBA/BGRA.
 - [x] Add scalar row-span batching for RGB3/BGR3 to reduce per-pixel function dispatch. Primitive spans now dispatch once per span to layout-specialized RGB/BGR/RGBA/BGRA SourceOver/Additive row loops, with expected-output coverage for packed layouts.
 - [x] Add mask-run extraction so overlay can skip fully transparent/zero mask spans. Mask overlay uses nonzero run extraction for replace/source-over/additive row kernels and transparent config colors return before scanning rows.
-- [ ] Add fast row copy for fully opaque overlay spans.
+- [x] Add fast row copy for fully opaque overlay spans. Frame overlay now uses same-layout row copies for Replace and layout-specialized row loops for opaque packed SourceOver instead of per-pixel source/destination adapters. Focused x86 rerun: packed3 `overlay_frame_source_over` dropped from roughly `31-33 ms` to `3.2-3.4 ms` at 1080p with `0 B` scratch; packed4 x86 stays around `0.86-0.89 ms`.
 - [x] Add fast skip for fully transparent overlay spans. Mask overlay returns early for transparent SourceOver/Additive colors from config; frame overlay per-source-alpha paths remain separate work.
 - [x] Add draw benchmark rows for each blend mode separately. Draw support matrix now includes mode-specific `overlay_mask_*` and `overlay_frame_*` rows for replace, source-over, and additive.
 - [ ] Target: bring `overlay_frame` below `10 ms` for all supported packed layouts, then below `2 ms` for common RGBA/BGRA modes.

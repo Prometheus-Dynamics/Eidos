@@ -1,4 +1,4 @@
-pub(crate) use crate::pixels::{read_pixel, write_masked_pixel_row, write_pixel};
+pub(crate) use crate::pixels::{write_masked_pixel_row, write_pixel};
 pub(crate) use crate::{
     BlendMode, DrawConfig, EidosResult, FrameOverlay, FrameOverlayArgs, HeatMapColorMap,
     HeatMapDrawArgs, HeatMapDrawer, HeatMapStyle, LabelMapDrawArgs, LabelMapDrawer, LabelMapStyle,
@@ -78,7 +78,6 @@ impl FrameOverlay {
 
         let src_source = packed_color_source(src)?;
         let src_channels = src_source.channels();
-        let src_rows = src_source.rows()?;
         let dst_channels = match validate_writable(args.dst)?.format_class() {
             FrameFormatClass::PackedColor(channels) => channels,
             _ => {
@@ -88,90 +87,210 @@ impl FrameOverlay {
             }
         };
         let width = args.dst.descriptor().width as usize;
-        let dst_bpp = dst_channels.bytes_per_pixel();
         let src_visible_rows = src.visible_rows(0)?;
         let mut dst_rows = args.dst.visible_rows_mut(0)?;
-        if self.config.blend == BlendMode::Replace && src_channels == dst_channels {
-            let visible_bytes = width.saturating_mul(dst_bpp);
-            let mut result = Ok(());
-            dst_rows.for_each_row_mut(|y, mut dst_row| {
-                if result.is_err() {
-                    return;
-                }
-                let Some(src_row) = src_visible_rows.row(y) else {
-                    result = Err(EidosError::InvalidFrameDescriptor {
-                        reason: "frame overlay source row is outside row data",
-                    });
-                    return;
-                };
-                let Some(src_data) = src_row.data().get(..visible_bytes) else {
-                    result = Err(EidosError::InvalidFrameDescriptor {
-                        reason: "frame overlay source row is shorter than visible width",
-                    });
-                    return;
-                };
-                let Some(dst_data) = dst_row.data().get_mut(..visible_bytes) else {
-                    result = Err(EidosError::InvalidFrameDescriptor {
-                        reason: "frame overlay destination row is shorter than visible width",
-                    });
-                    return;
-                };
-                dst_data.copy_from_slice(src_data);
-            });
-            return result;
-        }
         let mut result = Ok(());
         dst_rows.for_each_row_mut(|y, mut dst_row| {
             if result.is_err() {
                 return;
             }
-            let src_row = match src_rows.row(y) {
-                Ok(row) => row,
-                Err(err) => {
-                    result = Err(err);
-                    return;
-                }
+            let Some(src_visible_row) = src_visible_rows.row(y) else {
+                result = Err(EidosError::InvalidFrameDescriptor {
+                    reason: "frame overlay source row is outside row data",
+                });
+                return;
             };
-            if self.config.blend == BlendMode::SourceOver {
-                let Some(src_visible_row) = src_visible_rows.row(y) else {
-                    result = Err(EidosError::InvalidFrameDescriptor {
-                        reason: "frame overlay source row is outside row data",
-                    });
-                    return;
-                };
-                if source_over_packed4_row(
-                    src_channels,
-                    dst_channels,
-                    width,
-                    src_visible_row.data(),
-                    dst_row.data(),
-                ) {
-                    return;
-                }
-            }
-            for x in 0..width {
-                let src_pixel = match src_row.pixel(x) {
-                    Ok(pixel) => pixel,
-                    Err(err) => {
-                        result = Err(err);
-                        return;
-                    }
-                };
-                let start = x * dst_bpp;
-                let Some(dst_pixel) = dst_row.data().get_mut(start..start + dst_bpp) else {
-                    result = Err(EidosError::InvalidFrameDescriptor {
-                        reason: "frame overlay destination pixel is outside row data",
-                    });
-                    return;
-                };
-                write_pixel(
-                    dst_pixel,
-                    dst_channels,
-                    read_pixel(src_pixel, src_channels),
-                    self.config.blend,
-                );
-            }
+            result = write_frame_overlay_row(
+                src_channels,
+                dst_channels,
+                width,
+                src_visible_row.data(),
+                dst_row.data(),
+                self.config.blend,
+            );
         });
         result
+    }
+}
+
+#[derive(Clone, Copy)]
+struct PackedLayout {
+    bpp: usize,
+    r: usize,
+    g: usize,
+    b: usize,
+    a: Option<usize>,
+}
+
+fn packed_layout(channels: eidos_frame::PackedChannels) -> PackedLayout {
+    match channels {
+        eidos_frame::PackedChannels::Rgb => PackedLayout {
+            bpp: 3,
+            r: 0,
+            g: 1,
+            b: 2,
+            a: None,
+        },
+        eidos_frame::PackedChannels::Bgr => PackedLayout {
+            bpp: 3,
+            r: 2,
+            g: 1,
+            b: 0,
+            a: None,
+        },
+        eidos_frame::PackedChannels::Rgba => PackedLayout {
+            bpp: 4,
+            r: 0,
+            g: 1,
+            b: 2,
+            a: Some(3),
+        },
+        eidos_frame::PackedChannels::Bgra => PackedLayout {
+            bpp: 4,
+            r: 2,
+            g: 1,
+            b: 0,
+            a: Some(3),
+        },
+    }
+}
+
+fn write_frame_overlay_row(
+    src_channels: eidos_frame::PackedChannels,
+    dst_channels: eidos_frame::PackedChannels,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+    blend: BlendMode,
+) -> EidosResult<()> {
+    if blend == BlendMode::SourceOver
+        && source_over_packed4_row(src_channels, dst_channels, width, src, dst)
+    {
+        return Ok(());
+    }
+
+    let src_layout = packed_layout(src_channels);
+    let dst_layout = packed_layout(dst_channels);
+    let src_len = checked_row_len(width, src_layout.bpp, "frame overlay source row byte count")?;
+    let dst_len = checked_row_len(
+        width,
+        dst_layout.bpp,
+        "frame overlay destination row byte count",
+    )?;
+    let src = src
+        .get(..src_len)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "frame overlay source row is shorter than visible width",
+        })?;
+    let dst = dst
+        .get_mut(..dst_len)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "frame overlay destination row is shorter than visible width",
+        })?;
+
+    if blend == BlendMode::Replace && src_channels == dst_channels {
+        dst.copy_from_slice(src);
+        return Ok(());
+    }
+
+    match blend {
+        BlendMode::Replace => replace_overlay_row(src_layout, dst_layout, width, src, dst),
+        BlendMode::SourceOver => source_over_overlay_row(src_layout, dst_layout, width, src, dst),
+        BlendMode::Additive => additive_overlay_row(src_layout, dst_layout, width, src, dst),
+    }
+    Ok(())
+}
+
+fn checked_row_len(width: usize, bpp: usize, reason: &'static str) -> EidosResult<usize> {
+    width
+        .checked_mul(bpp)
+        .ok_or(EidosError::InvalidFrameDescriptor { reason })
+}
+
+fn replace_overlay_row(
+    src_layout: PackedLayout,
+    dst_layout: PackedLayout,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) {
+    for x in 0..width {
+        let src_offset = x * src_layout.bpp;
+        let dst_offset = x * dst_layout.bpp;
+        dst[dst_offset + dst_layout.r] = src[src_offset + src_layout.r];
+        dst[dst_offset + dst_layout.g] = src[src_offset + src_layout.g];
+        dst[dst_offset + dst_layout.b] = src[src_offset + src_layout.b];
+        if let Some(dst_a) = dst_layout.a {
+            dst[dst_offset + dst_a] = src_layout
+                .a
+                .map(|src_a| src[src_offset + src_a])
+                .unwrap_or(255);
+        }
+    }
+}
+
+fn source_over_overlay_row(
+    src_layout: PackedLayout,
+    dst_layout: PackedLayout,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) {
+    for x in 0..width {
+        let src_offset = x * src_layout.bpp;
+        let dst_offset = x * dst_layout.bpp;
+        let alpha = src_layout
+            .a
+            .map(|src_a| src[src_offset + src_a])
+            .unwrap_or(255);
+        if alpha == 255 {
+            dst[dst_offset + dst_layout.r] = src[src_offset + src_layout.r];
+            dst[dst_offset + dst_layout.g] = src[src_offset + src_layout.g];
+            dst[dst_offset + dst_layout.b] = src[src_offset + src_layout.b];
+        } else {
+            let alpha = alpha as u16;
+            let inv = 255u16.saturating_sub(alpha);
+            dst[dst_offset + dst_layout.r] = (((src[src_offset + src_layout.r] as u16 * alpha)
+                + (dst[dst_offset + dst_layout.r] as u16 * inv)
+                + 127)
+                / 255) as u8;
+            dst[dst_offset + dst_layout.g] = (((src[src_offset + src_layout.g] as u16 * alpha)
+                + (dst[dst_offset + dst_layout.g] as u16 * inv)
+                + 127)
+                / 255) as u8;
+            dst[dst_offset + dst_layout.b] = (((src[src_offset + src_layout.b] as u16 * alpha)
+                + (dst[dst_offset + dst_layout.b] as u16 * inv)
+                + 127)
+                / 255) as u8;
+        }
+        if let Some(dst_a) = dst_layout.a {
+            dst[dst_offset + dst_a] = 255;
+        }
+    }
+}
+
+fn additive_overlay_row(
+    src_layout: PackedLayout,
+    dst_layout: PackedLayout,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) {
+    for x in 0..width {
+        let src_offset = x * src_layout.bpp;
+        let dst_offset = x * dst_layout.bpp;
+        let alpha = src_layout
+            .a
+            .map(|src_a| src[src_offset + src_a])
+            .unwrap_or(255) as u16;
+        dst[dst_offset + dst_layout.r] = dst[dst_offset + dst_layout.r]
+            .saturating_add(((src[src_offset + src_layout.r] as u16 * alpha + 127) / 255) as u8);
+        dst[dst_offset + dst_layout.g] = dst[dst_offset + dst_layout.g]
+            .saturating_add(((src[src_offset + src_layout.g] as u16 * alpha + 127) / 255) as u8);
+        dst[dst_offset + dst_layout.b] = dst[dst_offset + dst_layout.b]
+            .saturating_add(((src[src_offset + src_layout.b] as u16 * alpha + 127) / 255) as u8);
+        if let Some(dst_a) = dst_layout.a {
+            dst[dst_offset + dst_a] = 255;
+        }
     }
 }
