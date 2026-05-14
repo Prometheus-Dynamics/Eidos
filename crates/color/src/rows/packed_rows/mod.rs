@@ -744,6 +744,15 @@ fn copy_packed_channel_order_rows(
 ) -> EidosResult<()> {
     if matches!(
         (src_channels, dst_channels),
+        (PackedChannels::Rgb, PackedChannels::Rgba)
+            | (PackedChannels::Rgba, PackedChannels::Rgb)
+            | (PackedChannels::Bgr, PackedChannels::Bgra)
+            | (PackedChannels::Bgra, PackedChannels::Bgr)
+    ) {
+        return copy_packed_alpha_change_rows(src_channels, width, src, dst);
+    }
+    if matches!(
+        (src_channels, dst_channels),
         (PackedChannels::Rgb, PackedChannels::Bgr)
             | (PackedChannels::Bgr, PackedChannels::Rgb)
             | (PackedChannels::Rgba, PackedChannels::Bgra)
@@ -777,6 +786,79 @@ fn copy_packed_channel_order_rows(
             dst_pixel[dst_offsets.b] = src_pixel[src_offsets.b];
             if let Some(dst_a) = dst_offsets.a {
                 dst_pixel[dst_a] = src_offsets.a.map(|src_a| src_pixel[src_a]).unwrap_or(255);
+            }
+        }
+    });
+    result
+}
+
+fn copy_packed_alpha_change_rows(
+    src_channels: PackedChannels,
+    width: usize,
+    src: eidos_core::VisibleRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+) -> EidosResult<()> {
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let Some(src_row) = src.row(y) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "packed color conversion source row is outside frame data",
+            });
+            return;
+        };
+        match src_channels {
+            PackedChannels::Rgb => {
+                for (src_pixel, dst_pixel) in src_row
+                    .data()
+                    .chunks_exact(3)
+                    .zip(dst_row.data().chunks_exact_mut(4))
+                    .take(width)
+                {
+                    dst_pixel[0] = src_pixel[0];
+                    dst_pixel[1] = src_pixel[1];
+                    dst_pixel[2] = src_pixel[2];
+                    dst_pixel[3] = 255;
+                }
+            }
+            PackedChannels::Rgba => {
+                for (src_pixel, dst_pixel) in src_row
+                    .data()
+                    .chunks_exact(4)
+                    .zip(dst_row.data().chunks_exact_mut(3))
+                    .take(width)
+                {
+                    dst_pixel[0] = src_pixel[0];
+                    dst_pixel[1] = src_pixel[1];
+                    dst_pixel[2] = src_pixel[2];
+                }
+            }
+            PackedChannels::Bgr => {
+                for (src_pixel, dst_pixel) in src_row
+                    .data()
+                    .chunks_exact(3)
+                    .zip(dst_row.data().chunks_exact_mut(4))
+                    .take(width)
+                {
+                    dst_pixel[0] = src_pixel[0];
+                    dst_pixel[1] = src_pixel[1];
+                    dst_pixel[2] = src_pixel[2];
+                    dst_pixel[3] = 255;
+                }
+            }
+            PackedChannels::Bgra => {
+                for (src_pixel, dst_pixel) in src_row
+                    .data()
+                    .chunks_exact(4)
+                    .zip(dst_row.data().chunks_exact_mut(3))
+                    .take(width)
+                {
+                    dst_pixel[0] = src_pixel[0];
+                    dst_pixel[1] = src_pixel[1];
+                    dst_pixel[2] = src_pixel[2];
+                }
             }
         }
     });

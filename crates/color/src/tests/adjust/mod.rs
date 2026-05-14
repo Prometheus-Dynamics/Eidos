@@ -179,6 +179,72 @@ fn channel_swap_copies_rgb_to_bgr_order_without_touching_padding() {
 }
 
 #[test]
+fn channel_swap_uses_direct_alpha_add_and_drop_rows() {
+    let cases = [
+        (
+            FixtureFormat::Rgb3,
+            FixtureFormat::Rgba,
+            vec![1, 2, 3, 255, 4, 5, 6, 255],
+        ),
+        (
+            FixtureFormat::Rgba,
+            FixtureFormat::Rgb3,
+            vec![1, 2, 3, 4, 5, 6],
+        ),
+        (
+            FixtureFormat::Bgr3,
+            FixtureFormat::Bgra,
+            vec![3, 2, 1, 255, 6, 5, 4, 255],
+        ),
+        (
+            FixtureFormat::Bgra,
+            FixtureFormat::Bgr3,
+            vec![3, 2, 1, 6, 5, 4],
+        ),
+    ];
+    for (src_format, dst_format, expected) in cases {
+        let mut src = FrameFixture::new(FixtureSize {
+            width: 2,
+            height: 1,
+        })
+        .format(src_format)
+        .build()
+        .expect("src");
+        fill_pixels(
+            &mut src,
+            &[Rgb8 { r: 1, g: 2, b: 3 }, Rgb8 { r: 4, g: 5, b: 6 }],
+        );
+        let mut dst = FrameFixture::new(FixtureSize {
+            width: 2,
+            height: 1,
+        })
+        .format(dst_format)
+        .stride_padding(2)
+        .build()
+        .expect("dst");
+
+        ChannelSwap::new()
+            .apply(ColorConvertArgs {
+                src: &src,
+                dst: &mut dst,
+            })
+            .expect("channel copy");
+
+        let plane = dst.planes().pop().expect("plane");
+        assert_eq!(
+            &plane.data()[..expected.len()],
+            expected.as_slice(),
+            "{src_format:?} -> {dst_format:?}"
+        );
+        assert_eq!(
+            &plane.data()[expected.len()..expected.len() + 2],
+            &[0xA5, 0xA5],
+            "{src_format:?} -> {dst_format:?} padding"
+        );
+    }
+}
+
+#[test]
 fn in_place_channel_swap_and_alpha_helpers_mutate_supported_layouts() {
     let mut frame = FrameFixture::new(FixtureSize {
         width: 1,

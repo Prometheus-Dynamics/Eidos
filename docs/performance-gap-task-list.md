@@ -154,7 +154,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [ ] Add table-size budget for Lab and gamma-style transforms.
 - [ ] Add direct packed3 and packed4 paths for threshold_color, histograms, and stats.
 - [x] Add row-level channel statistics shared with histogram and percentile operations. Packed channel histograms, joint histograms, stats, and percentiles now use frame-owned row helpers.
-- [ ] Add specialized `RGBA -> RGB`, `RGB -> RGBA`, `BGRA -> BGR`, and `BGR -> BGRA` rows.
+- [x] Add specialized `RGBA -> RGB`, `RGB -> RGBA`, `BGRA -> BGR`, and `BGR -> BGRA` rows. Raw channel-copy conversion now routes alpha add/drop pairs through direct row loops instead of generic offset maps, with padded-output coverage for all four pairs.
 - [x] Add in-place support review for channel swap, alpha premultiply, color adjust, and LUT operations. See `docs/in-place-capability-matrix.md` for color operation aliasing classifications.
 
 ### `eidos-mask`
