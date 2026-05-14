@@ -335,7 +335,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [x] Add "avoid full-frame scratch" alternatives for every operation above `100 KiB`. See `docs/cm5-memory-bandwidth-notes.md`.
 - [x] Add row/tile streaming alternatives for every operation above `1 MiB`. See `docs/cm5-memory-bandwidth-notes.md`.
 - [x] Add persistent scratch reuse examples for video pipelines. See `docs/cm5-memory-bandwidth-notes.md`.
-- [ ] Add memory-pressure benchmarks that run representative operation chains, not only single ops.
+- [x] Add memory-pressure benchmarks that run representative operation chains, not only single ops. `operation_chains --chain mask-contour-draw` now runs an in-process adaptive mean threshold -> Suzuki-Abe CCOMP contour -> contour draw loop with reusable buffers and can be wrapped by `testing/measure_command_memory.py` for process RSS.
 - [x] Add RSS/high-water process memory capture for long video-like bench loops. `testing/measure_command_memory.py` wraps focused bench commands and reports wall time plus child max RSS.
 - [x] Add cache-warm and cold-cache benchmark modes. `support_matrix --cache-mode warm` runs an unrecorded warmup row before measurement, and `--cache-mode cold` performs fixed `64 MiB` pre-row cache eviction; this is a row-level probe, not a per-iteration cold-cache claim.
 - [x] Add allocation regression tests that fail if hot-path temp/output allocation returns. `support_matrix_streaming_rows_guard_hot_path_allocations` now covers representative native and packed-derived threshold rows with odd dimensions and fails on any recorded temporary or output allocation.
