@@ -760,7 +760,19 @@ pub(crate) fn zhang_suen_subiteration(
     }
     let mut changed_bounds = ScanBounds::empty();
     for y in bounds.min_y..=bounds.max_y {
-        for x in bounds.min_x..=bounds.max_x {
+        let row_start = y * width;
+        let scan_start = row_start + bounds.min_x;
+        let scan_end = row_start + bounds.max_x + 1;
+        let scan = &current[scan_start..scan_end];
+        let Some(first_foreground) = eidos_frame::first_nonzero_u8(scan) else {
+            continue;
+        };
+        let Some(last_foreground) = eidos_frame::last_nonzero_u8(scan) else {
+            continue;
+        };
+        let x_start = bounds.min_x + first_foreground;
+        let x_end = bounds.min_x + last_foreground;
+        for x in x_start..=x_end {
             let index = y * width + x;
             if current[index] == 0 {
                 continue;
