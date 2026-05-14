@@ -1,5 +1,5 @@
 pub(crate) use super::*;
-use crate::blur::bilateral_backend::{Bilateral3x3Backend, ScalarBilateral3x3};
+use crate::blur::bilateral_backend::ScalarBilateral3x3;
 pub(crate) fn bilateral_rows(
     config: BilateralConfig,
     src: LumaRows<'_>,
@@ -261,21 +261,23 @@ pub(crate) fn bilateral_rows_3x3_clamp_cached_luma(
                     side_weights,
                     side_weighted_samples,
                 };
-                for x in 1..width.saturating_sub(1) {
-                    dst_data[x] = ScalarBilateral3x3::disc_interior_with_tables(
-                        a,
-                        b,
-                        c,
-                        x,
-                        tables,
-                        center_weight,
-                    );
-                }
+                ScalarBilateral3x3::disc_interior_row_with_tables(
+                    a,
+                    b,
+                    c,
+                    dst_data,
+                    tables,
+                    center_weight,
+                );
             } else {
-                for x in 1..width.saturating_sub(1) {
-                    dst_data[x] =
-                        ScalarBilateral3x3::disc_interior(a, b, c, x, side_weights, center_weight);
-                }
+                ScalarBilateral3x3::disc_interior_row(
+                    a,
+                    b,
+                    c,
+                    dst_data,
+                    side_weights,
+                    center_weight,
+                );
             }
             if width > 1 {
                 let x = width - 1;
@@ -294,17 +296,15 @@ pub(crate) fn bilateral_rows_3x3_clamp_cached_luma(
             let corner_weights = &fixed_weights[0..256];
             let side_weights = &fixed_weights[256..512];
             let center_weight = fixed_weights[2 * 256];
-            for x in 1..width.saturating_sub(1) {
-                dst_data[x] = ScalarBilateral3x3::square_interior(
-                    a,
-                    b,
-                    c,
-                    x,
-                    corner_weights,
-                    side_weights,
-                    center_weight,
-                );
-            }
+            ScalarBilateral3x3::square_interior_row(
+                a,
+                b,
+                c,
+                dst_data,
+                corner_weights,
+                side_weights,
+                center_weight,
+            );
             if width > 1 {
                 let x = width - 1;
                 dst_data[x] =
@@ -373,34 +373,34 @@ pub(crate) fn bilateral_rows_3x3_clamp_native(
                     side_weights,
                     side_weighted_samples,
                 };
-                for x in 1..width.saturating_sub(1) {
-                    dst_data[x] = ScalarBilateral3x3::disc_interior_with_tables(
-                        a,
-                        b,
-                        c,
-                        x,
-                        tables,
-                        center_weight,
-                    );
-                }
-            } else {
-                for x in 1..width.saturating_sub(1) {
-                    dst_data[x] =
-                        ScalarBilateral3x3::disc_interior(a, b, c, x, side_weights, center_weight);
-                }
-            }
-        } else {
-            for x in 1..width.saturating_sub(1) {
-                dst_data[x] = ScalarBilateral3x3::square_interior(
+                ScalarBilateral3x3::disc_interior_row_with_tables(
                     a,
                     b,
                     c,
-                    x,
-                    corner_weights,
+                    dst_data,
+                    tables,
+                    center_weight,
+                );
+            } else {
+                ScalarBilateral3x3::disc_interior_row(
+                    a,
+                    b,
+                    c,
+                    dst_data,
                     side_weights,
                     center_weight,
                 );
             }
+        } else {
+            ScalarBilateral3x3::square_interior_row(
+                a,
+                b,
+                c,
+                dst_data,
+                corner_weights,
+                side_weights,
+                center_weight,
+            );
         }
         if width > 1 {
             let x = width - 1;

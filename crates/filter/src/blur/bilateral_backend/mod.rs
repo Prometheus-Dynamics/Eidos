@@ -110,6 +110,82 @@ impl Bilateral3x3Backend for ScalarBilateral3x3 {
 
 impl ScalarBilateral3x3 {
     #[inline(always)]
+    pub(super) fn disc_interior_row(
+        a: &[u8],
+        b: &[u8],
+        c: &[u8],
+        dst: &mut [u8],
+        side_weights: &[u32],
+        center_weight: u32,
+    ) {
+        let end = dst.len().saturating_sub(1);
+        let mut x = 1usize;
+        while x + 3 < end {
+            dst[x] = Self::disc_interior(a, b, c, x, side_weights, center_weight);
+            dst[x + 1] = Self::disc_interior(a, b, c, x + 1, side_weights, center_weight);
+            dst[x + 2] = Self::disc_interior(a, b, c, x + 2, side_weights, center_weight);
+            dst[x + 3] = Self::disc_interior(a, b, c, x + 3, side_weights, center_weight);
+            x += 4;
+        }
+        while x < end {
+            dst[x] = Self::disc_interior(a, b, c, x, side_weights, center_weight);
+            x += 1;
+        }
+    }
+
+    #[inline(always)]
+    pub(super) fn disc_interior_row_with_tables(
+        a: &[u8],
+        b: &[u8],
+        c: &[u8],
+        dst: &mut [u8],
+        tables: BilateralWeightedSampleTables<'_>,
+        center_weight: u32,
+    ) {
+        let end = dst.len().saturating_sub(1);
+        let mut x = 1usize;
+        while x + 3 < end {
+            dst[x] = Self::disc_interior_with_tables(a, b, c, x, tables, center_weight);
+            dst[x + 1] = Self::disc_interior_with_tables(a, b, c, x + 1, tables, center_weight);
+            dst[x + 2] = Self::disc_interior_with_tables(a, b, c, x + 2, tables, center_weight);
+            dst[x + 3] = Self::disc_interior_with_tables(a, b, c, x + 3, tables, center_weight);
+            x += 4;
+        }
+        while x < end {
+            dst[x] = Self::disc_interior_with_tables(a, b, c, x, tables, center_weight);
+            x += 1;
+        }
+    }
+
+    #[inline(always)]
+    pub(super) fn square_interior_row(
+        a: &[u8],
+        b: &[u8],
+        c: &[u8],
+        dst: &mut [u8],
+        corner_weights: &[u32],
+        side_weights: &[u32],
+        center_weight: u32,
+    ) {
+        let end = dst.len().saturating_sub(1);
+        let mut x = 1usize;
+        while x + 3 < end {
+            dst[x] = Self::square_interior(a, b, c, x, corner_weights, side_weights, center_weight);
+            dst[x + 1] =
+                Self::square_interior(a, b, c, x + 1, corner_weights, side_weights, center_weight);
+            dst[x + 2] =
+                Self::square_interior(a, b, c, x + 2, corner_weights, side_weights, center_weight);
+            dst[x + 3] =
+                Self::square_interior(a, b, c, x + 3, corner_weights, side_weights, center_weight);
+            x += 4;
+        }
+        while x < end {
+            dst[x] = Self::square_interior(a, b, c, x, corner_weights, side_weights, center_weight);
+            x += 1;
+        }
+    }
+
+    #[inline(always)]
     pub(super) fn disc_interior_with_tables(
         a: &[u8],
         b: &[u8],
