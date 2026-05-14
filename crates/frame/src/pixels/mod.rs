@@ -2128,6 +2128,108 @@ pub fn mask_apply_rgba_replace_packed_row(
     true
 }
 
+pub fn source_over_rgba_packed_row(
+    channels: PackedChannels,
+    width: usize,
+    row: &mut [u8],
+    color: Rgba8,
+) -> bool {
+    if color.a == 0 {
+        return true;
+    }
+    if color.a == 255 {
+        fill_rgba8_row(channels, width, row, color);
+        return true;
+    }
+    match channels {
+        PackedChannels::Rgb => {
+            source_over_rgba_packed_row_scalar::<3, 0, 1, 2, 3>(width, row, color)
+        }
+        PackedChannels::Bgr => {
+            source_over_rgba_packed_row_scalar::<3, 2, 1, 0, 3>(width, row, color)
+        }
+        PackedChannels::Rgba => {
+            source_over_rgba_packed_row_scalar::<4, 0, 1, 2, 3>(width, row, color)
+        }
+        PackedChannels::Bgra => {
+            source_over_rgba_packed_row_scalar::<4, 2, 1, 0, 3>(width, row, color)
+        }
+    }
+    true
+}
+
+pub fn additive_rgba_packed_row(
+    channels: PackedChannels,
+    width: usize,
+    row: &mut [u8],
+    color: Rgba8,
+) -> bool {
+    if color.a == 0 {
+        return true;
+    }
+    match channels {
+        PackedChannels::Rgb => additive_rgba_packed_row_scalar::<3, 0, 1, 2, 3>(width, row, color),
+        PackedChannels::Bgr => additive_rgba_packed_row_scalar::<3, 2, 1, 0, 3>(width, row, color),
+        PackedChannels::Rgba => additive_rgba_packed_row_scalar::<4, 0, 1, 2, 3>(width, row, color),
+        PackedChannels::Bgra => additive_rgba_packed_row_scalar::<4, 2, 1, 0, 3>(width, row, color),
+    }
+    true
+}
+
+pub fn mask_apply_rgba_source_over_packed_row(
+    channels: PackedChannels,
+    width: usize,
+    mask: &[u8],
+    row: &mut [u8],
+    color: Rgba8,
+) -> bool {
+    if color.a == 0 {
+        return true;
+    }
+    match channels {
+        PackedChannels::Rgb => {
+            mask_apply_rgba_source_over_packed_row_scalar::<3, 0, 1, 2, 3>(width, mask, row, color)
+        }
+        PackedChannels::Bgr => {
+            mask_apply_rgba_source_over_packed_row_scalar::<3, 2, 1, 0, 3>(width, mask, row, color)
+        }
+        PackedChannels::Rgba => {
+            mask_apply_rgba_source_over_packed_row_scalar::<4, 0, 1, 2, 3>(width, mask, row, color)
+        }
+        PackedChannels::Bgra => {
+            mask_apply_rgba_source_over_packed_row_scalar::<4, 2, 1, 0, 3>(width, mask, row, color)
+        }
+    }
+    true
+}
+
+pub fn mask_apply_rgba_additive_packed_row(
+    channels: PackedChannels,
+    width: usize,
+    mask: &[u8],
+    row: &mut [u8],
+    color: Rgba8,
+) -> bool {
+    if color.a == 0 {
+        return true;
+    }
+    match channels {
+        PackedChannels::Rgb => {
+            mask_apply_rgba_additive_packed_row_scalar::<3, 0, 1, 2, 3>(width, mask, row, color)
+        }
+        PackedChannels::Bgr => {
+            mask_apply_rgba_additive_packed_row_scalar::<3, 2, 1, 0, 3>(width, mask, row, color)
+        }
+        PackedChannels::Rgba => {
+            mask_apply_rgba_additive_packed_row_scalar::<4, 0, 1, 2, 3>(width, mask, row, color)
+        }
+        PackedChannels::Bgra => {
+            mask_apply_rgba_additive_packed_row_scalar::<4, 2, 1, 0, 3>(width, mask, row, color)
+        }
+    }
+    true
+}
+
 pub fn mask_clear_rgb_packed_row(
     channels: PackedChannels,
     width: usize,
@@ -2601,6 +2703,133 @@ fn mask_apply_rgba_replace_packed_row_scalar<
             row[offset + B] = color.b;
             if A < BPP {
                 row[offset + A] = color.a;
+            }
+        }
+    }
+}
+
+#[inline]
+fn source_over_rgba_packed_row_scalar<
+    const BPP: usize,
+    const R: usize,
+    const G: usize,
+    const B: usize,
+    const A: usize,
+>(
+    width: usize,
+    row: &mut [u8],
+    color: Rgba8,
+) {
+    let len = width.min(row.len() / BPP);
+    let alpha = u16::from(color.a);
+    let inv = 255u16.saturating_sub(alpha);
+    for x in 0..len {
+        let offset = x * BPP;
+        row[offset + R] =
+            (((u16::from(color.r) * alpha) + (u16::from(row[offset + R]) * inv) + 127) / 255) as u8;
+        row[offset + G] =
+            (((u16::from(color.g) * alpha) + (u16::from(row[offset + G]) * inv) + 127) / 255) as u8;
+        row[offset + B] =
+            (((u16::from(color.b) * alpha) + (u16::from(row[offset + B]) * inv) + 127) / 255) as u8;
+        if A < BPP {
+            row[offset + A] = 255;
+        }
+    }
+}
+
+#[inline]
+fn additive_rgba_packed_row_scalar<
+    const BPP: usize,
+    const R: usize,
+    const G: usize,
+    const B: usize,
+    const A: usize,
+>(
+    width: usize,
+    row: &mut [u8],
+    color: Rgba8,
+) {
+    let len = width.min(row.len() / BPP);
+    let alpha = u16::from(color.a);
+    let add_r = ((u16::from(color.r) * alpha + 127) / 255) as u8;
+    let add_g = ((u16::from(color.g) * alpha + 127) / 255) as u8;
+    let add_b = ((u16::from(color.b) * alpha + 127) / 255) as u8;
+    for x in 0..len {
+        let offset = x * BPP;
+        row[offset + R] = row[offset + R].saturating_add(add_r);
+        row[offset + G] = row[offset + G].saturating_add(add_g);
+        row[offset + B] = row[offset + B].saturating_add(add_b);
+        if A < BPP {
+            row[offset + A] = 255;
+        }
+    }
+}
+
+#[inline]
+fn mask_apply_rgba_source_over_packed_row_scalar<
+    const BPP: usize,
+    const R: usize,
+    const G: usize,
+    const B: usize,
+    const A: usize,
+>(
+    width: usize,
+    mask: &[u8],
+    row: &mut [u8],
+    color: Rgba8,
+) {
+    if color.a == 255 {
+        mask_apply_rgba_replace_packed_row_scalar::<BPP, R, G, B, A>(width, mask, row, color);
+        return;
+    }
+    let len = width.min(mask.len()).min(row.len() / BPP);
+    let alpha = u16::from(color.a);
+    let inv = 255u16.saturating_sub(alpha);
+    for (x, mask) in mask.iter().copied().enumerate().take(len) {
+        if mask != 0 {
+            let offset = x * BPP;
+            row[offset + R] =
+                (((u16::from(color.r) * alpha) + (u16::from(row[offset + R]) * inv) + 127) / 255)
+                    as u8;
+            row[offset + G] =
+                (((u16::from(color.g) * alpha) + (u16::from(row[offset + G]) * inv) + 127) / 255)
+                    as u8;
+            row[offset + B] =
+                (((u16::from(color.b) * alpha) + (u16::from(row[offset + B]) * inv) + 127) / 255)
+                    as u8;
+            if A < BPP {
+                row[offset + A] = 255;
+            }
+        }
+    }
+}
+
+#[inline]
+fn mask_apply_rgba_additive_packed_row_scalar<
+    const BPP: usize,
+    const R: usize,
+    const G: usize,
+    const B: usize,
+    const A: usize,
+>(
+    width: usize,
+    mask: &[u8],
+    row: &mut [u8],
+    color: Rgba8,
+) {
+    let len = width.min(mask.len()).min(row.len() / BPP);
+    let alpha = u16::from(color.a);
+    let add_r = ((u16::from(color.r) * alpha + 127) / 255) as u8;
+    let add_g = ((u16::from(color.g) * alpha + 127) / 255) as u8;
+    let add_b = ((u16::from(color.b) * alpha + 127) / 255) as u8;
+    for (x, mask) in mask.iter().copied().enumerate().take(len) {
+        if mask != 0 {
+            let offset = x * BPP;
+            row[offset + R] = row[offset + R].saturating_add(add_r);
+            row[offset + G] = row[offset + G].saturating_add(add_g);
+            row[offset + B] = row[offset + B].saturating_add(add_b);
+            if A < BPP {
+                row[offset + A] = 255;
             }
         }
     }

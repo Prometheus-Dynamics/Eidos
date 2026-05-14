@@ -459,6 +459,185 @@ fn mask_apply_rgba_replace_packed_row_matches_scalar_oracle_for_tail_widths() {
 }
 
 #[test]
+fn mask_apply_rgba_blend_packed_rows_match_scalar_oracles_for_tail_widths() {
+    let color = Rgba8 {
+        r: 0x31,
+        g: 0x79,
+        b: 0xB3,
+        a: 0x80,
+    };
+    for channels in [
+        PackedChannels::Rgb,
+        PackedChannels::Bgr,
+        PackedChannels::Rgba,
+        PackedChannels::Bgra,
+    ] {
+        let bpp = channels.bytes_per_pixel();
+        for width in [0usize, 1, 2, 3, 4, 5, 15, 16, 17, 31, 32, 33] {
+            let mask: Vec<u8> = (0..width)
+                .map(|index| if index % 3 == 1 { 255 } else { 0 })
+                .collect();
+            let row: Vec<u8> = (0..width * bpp)
+                .map(|index| ((index * 17 + 13) & 0xff) as u8)
+                .collect();
+
+            let mut source_over = row.clone();
+            let mut expected_source_over = row.clone();
+            for (x, &mask) in mask.iter().enumerate() {
+                if mask == 0 {
+                    continue;
+                }
+                let pixel = &mut expected_source_over[x * bpp..(x + 1) * bpp];
+                let current = read_rgba8(pixel, channels);
+                let alpha = u16::from(color.a);
+                let inv = 255u16.saturating_sub(alpha);
+                write_rgba8(
+                    pixel,
+                    channels,
+                    Rgba8 {
+                        r: (((u16::from(color.r) * alpha) + (u16::from(current.r) * inv) + 127)
+                            / 255) as u8,
+                        g: (((u16::from(color.g) * alpha) + (u16::from(current.g) * inv) + 127)
+                            / 255) as u8,
+                        b: (((u16::from(color.b) * alpha) + (u16::from(current.b) * inv) + 127)
+                            / 255) as u8,
+                        a: 255,
+                    },
+                );
+            }
+            assert!(mask_apply_rgba_source_over_packed_row(
+                channels,
+                width,
+                &mask,
+                &mut source_over,
+                color,
+            ));
+            assert_eq!(
+                source_over, expected_source_over,
+                "source-over {channels:?} width {width}"
+            );
+
+            let mut additive = row.clone();
+            let mut expected_additive = row.clone();
+            let add_r = ((u16::from(color.r) * u16::from(color.a) + 127) / 255) as u8;
+            let add_g = ((u16::from(color.g) * u16::from(color.a) + 127) / 255) as u8;
+            let add_b = ((u16::from(color.b) * u16::from(color.a) + 127) / 255) as u8;
+            for (x, &mask) in mask.iter().enumerate() {
+                if mask == 0 {
+                    continue;
+                }
+                let pixel = &mut expected_additive[x * bpp..(x + 1) * bpp];
+                let current = read_rgba8(pixel, channels);
+                write_rgba8(
+                    pixel,
+                    channels,
+                    Rgba8 {
+                        r: current.r.saturating_add(add_r),
+                        g: current.g.saturating_add(add_g),
+                        b: current.b.saturating_add(add_b),
+                        a: 255,
+                    },
+                );
+            }
+            assert!(mask_apply_rgba_additive_packed_row(
+                channels,
+                width,
+                &mask,
+                &mut additive,
+                color,
+            ));
+            assert_eq!(
+                additive, expected_additive,
+                "additive {channels:?} width {width}"
+            );
+        }
+    }
+}
+
+#[test]
+fn rgba_blend_packed_rows_match_scalar_oracles_for_tail_widths() {
+    let color = Rgba8 {
+        r: 0x21,
+        g: 0x67,
+        b: 0xC3,
+        a: 0x80,
+    };
+    for channels in [
+        PackedChannels::Rgb,
+        PackedChannels::Bgr,
+        PackedChannels::Rgba,
+        PackedChannels::Bgra,
+    ] {
+        let bpp = channels.bytes_per_pixel();
+        for width in [0usize, 1, 2, 3, 4, 5, 15, 16, 17, 31, 32, 33] {
+            let row: Vec<u8> = (0..width * bpp)
+                .map(|index| ((index * 19 + 23) & 0xff) as u8)
+                .collect();
+
+            let mut source_over = row.clone();
+            let mut expected_source_over = row.clone();
+            for pixel in expected_source_over.chunks_exact_mut(bpp).take(width) {
+                let current = read_rgba8(pixel, channels);
+                let alpha = u16::from(color.a);
+                let inv = 255u16.saturating_sub(alpha);
+                write_rgba8(
+                    pixel,
+                    channels,
+                    Rgba8 {
+                        r: (((u16::from(color.r) * alpha) + (u16::from(current.r) * inv) + 127)
+                            / 255) as u8,
+                        g: (((u16::from(color.g) * alpha) + (u16::from(current.g) * inv) + 127)
+                            / 255) as u8,
+                        b: (((u16::from(color.b) * alpha) + (u16::from(current.b) * inv) + 127)
+                            / 255) as u8,
+                        a: 255,
+                    },
+                );
+            }
+            assert!(source_over_rgba_packed_row(
+                channels,
+                width,
+                &mut source_over,
+                color,
+            ));
+            assert_eq!(
+                source_over, expected_source_over,
+                "source-over {channels:?} width {width}"
+            );
+
+            let mut additive = row.clone();
+            let mut expected_additive = row.clone();
+            let add_r = ((u16::from(color.r) * u16::from(color.a) + 127) / 255) as u8;
+            let add_g = ((u16::from(color.g) * u16::from(color.a) + 127) / 255) as u8;
+            let add_b = ((u16::from(color.b) * u16::from(color.a) + 127) / 255) as u8;
+            for pixel in expected_additive.chunks_exact_mut(bpp).take(width) {
+                let current = read_rgba8(pixel, channels);
+                write_rgba8(
+                    pixel,
+                    channels,
+                    Rgba8 {
+                        r: current.r.saturating_add(add_r),
+                        g: current.g.saturating_add(add_g),
+                        b: current.b.saturating_add(add_b),
+                        a: 255,
+                    },
+                );
+            }
+            assert!(additive_rgba_packed_row(
+                channels,
+                width,
+                &mut additive,
+                color,
+            ));
+            assert_eq!(
+                additive, expected_additive,
+                "additive {channels:?} width {width}"
+            );
+        }
+    }
+}
+
+#[test]
 fn mask_clear_rgb_packed_row_matches_scalar_oracle_for_tail_widths() {
     for channels in [
         PackedChannels::Rgb,

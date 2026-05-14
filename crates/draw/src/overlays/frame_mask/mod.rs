@@ -1,4 +1,4 @@
-pub(crate) use crate::pixels::{write_masked_pixel_row, write_pixel};
+pub(crate) use crate::pixels::write_pixel;
 pub(crate) use crate::{
     BlendMode, DrawConfig, EidosResult, FrameOverlay, FrameOverlayArgs, HeatMapColorMap,
     HeatMapDrawArgs, HeatMapDrawer, HeatMapStyle, LabelMapDrawArgs, LabelMapDrawer, LabelMapStyle,
@@ -6,7 +6,8 @@ pub(crate) use crate::{
 };
 pub(crate) use eidos_core::{EidosError, FourCc};
 pub(crate) use eidos_frame::{
-    FrameFormatClass, additive_packed4_row, mask_apply_rgba_replace_packed_row,
+    FrameFormatClass, additive_packed4_row, mask_apply_rgba_additive_packed_row,
+    mask_apply_rgba_replace_packed_row, mask_apply_rgba_source_over_packed_row,
     packed_color_source, source_over_packed4_row, validate_writable,
 };
 
@@ -42,25 +43,34 @@ impl MaskOverlay {
                 });
                 return;
             };
-            if self.config.blend == BlendMode::Replace {
-                mask_apply_rgba_replace_packed_row(
-                    channels,
-                    width,
-                    mask_row.data(),
-                    row.data(),
-                    self.color,
-                );
-                return;
-            }
-            if let Err(err) = write_masked_pixel_row(
-                row.data(),
-                mask_row.data(),
-                channels,
-                width,
-                self.color,
-                self.config.blend,
-            ) {
-                result = Err(err);
+            match self.config.blend {
+                BlendMode::Replace => {
+                    mask_apply_rgba_replace_packed_row(
+                        channels,
+                        width,
+                        mask_row.data(),
+                        row.data(),
+                        self.color,
+                    );
+                }
+                BlendMode::SourceOver => {
+                    mask_apply_rgba_source_over_packed_row(
+                        channels,
+                        width,
+                        mask_row.data(),
+                        row.data(),
+                        self.color,
+                    );
+                }
+                BlendMode::Additive => {
+                    mask_apply_rgba_additive_packed_row(
+                        channels,
+                        width,
+                        mask_row.data(),
+                        row.data(),
+                        self.color,
+                    );
+                }
             }
         });
         result
