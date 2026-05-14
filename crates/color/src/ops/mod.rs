@@ -22,8 +22,8 @@ use eidos_core::{
     CvPathDeclaration, CvPathKind, CvPathPolicy, EidosError, FourCc, Rgba8,
 };
 use eidos_frame::{
-    BayerPattern, FrameFormatClass, FrameRoi, PackedChannels, read_rgba8,
-    validate_host_readable_layout, validate_mask_dst, validate_no_alias_if_required,
+    BayerPattern, FrameFormatClass, FrameRoi, PackedChannels, mask_clear_rgb_packed_row,
+    read_rgba8, validate_host_readable_layout, validate_mask_dst, validate_no_alias_if_required,
     validate_readable, validate_same_dimensions, validate_writable, write_rgba8,
 };
 

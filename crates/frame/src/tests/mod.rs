@@ -359,6 +359,41 @@ fn mask_apply_rgba_replace_packed_row_matches_scalar_oracle_for_tail_widths() {
 }
 
 #[test]
+fn mask_clear_rgb_packed_row_matches_scalar_oracle_for_tail_widths() {
+    for channels in [
+        PackedChannels::Rgb,
+        PackedChannels::Bgr,
+        PackedChannels::Rgba,
+        PackedChannels::Bgra,
+    ] {
+        let bpp = channels.bytes_per_pixel();
+        let offsets = packed_channel_offsets(channels);
+        for width in [0usize, 1, 2, 3, 4, 5, 15, 16, 17, 31, 32, 33] {
+            let mask: Vec<u8> = (0..width)
+                .map(|index| if index % 4 == 1 { 0 } else { 255 })
+                .collect();
+            let mut row: Vec<u8> = (0..width * bpp)
+                .map(|index| ((index * 17 + 11) & 0xff) as u8)
+                .collect();
+            let mut expected = row.clone();
+            for (x, &mask) in mask.iter().enumerate() {
+                if mask != 0 {
+                    continue;
+                }
+                let offset = x * bpp;
+                expected[offset + offsets.r] = 0;
+                expected[offset + offsets.g] = 0;
+                expected[offset + offsets.b] = 0;
+            }
+            let cleared =
+                mask_clear_rgb_packed_row(channels, width, &mask, &mut row).expect("mask clear");
+            assert_eq!(cleared, width, "{channels:?} width {width}");
+            assert_eq!(row, expected, "{channels:?} width {width}");
+        }
+    }
+}
+
+#[test]
 fn source_over_packed4_row_matches_scalar_oracle_for_tail_widths() {
     for channels in [PackedChannels::Rgba, PackedChannels::Bgra] {
         for width in [0usize, 1, 2, 3, 4, 5, 15, 16, 17, 31, 32, 33] {

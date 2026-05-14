@@ -1456,6 +1456,41 @@ pub fn mask_apply_rgba_replace_packed_row(
     true
 }
 
+pub fn mask_clear_rgb_packed_row(
+    channels: PackedChannels,
+    width: usize,
+    mask: &[u8],
+    row: &mut [u8],
+) -> EidosResult<usize> {
+    let bpp = channels.bytes_per_pixel();
+    let byte_len = width
+        .checked_mul(bpp)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "packed mask-clear row byte count overflowed",
+        })?;
+    let mask = mask
+        .get(..width)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "packed mask-clear mask row is shorter than visible width",
+        })?;
+    let row = row
+        .get_mut(..byte_len)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "packed mask-clear row is shorter than visible width",
+        })?;
+    let offsets = packed_channel_offsets(channels);
+    for (x, mask) in mask.iter().copied().enumerate() {
+        if mask != 0 {
+            continue;
+        }
+        let offset = x * bpp;
+        row[offset + offsets.r] = 0;
+        row[offset + offsets.g] = 0;
+        row[offset + offsets.b] = 0;
+    }
+    Ok(width)
+}
+
 pub fn source_over_packed4_row(
     src_channels: PackedChannels,
     dst_channels: PackedChannels,

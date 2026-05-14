@@ -17,7 +17,6 @@ impl MaskApplicator {
         validate_same_dimensions(args.mask.as_frame(), args.frame)?;
         validate_mask_dst(args.mask)?;
         let width = args.frame.plane_shape(0)?.width;
-        let bpp = channels.bytes_per_pixel();
         let mask_rows = args.mask.as_frame().visible_rows(0)?;
         let mut frame_rows = args.frame.visible_rows_mut(0)?;
         let mut result = Ok(());
@@ -31,29 +30,8 @@ impl MaskApplicator {
                 });
                 return;
             };
-            for x in 0..width {
-                if mask_row.data()[x] != 0 {
-                    continue;
-                }
-                let start = match x.checked_mul(bpp) {
-                    Some(start) => start,
-                    None => {
-                        result = Err(EidosError::InvalidFrameDescriptor {
-                            reason: "apply-mask pixel offset overflowed",
-                        });
-                        return;
-                    }
-                };
-                let Some(pixel) = frame_row.data().get_mut(start..start + bpp) else {
-                    result = Err(EidosError::InvalidFrameDescriptor {
-                        reason: "apply-mask pixel is outside row data",
-                    });
-                    return;
-                };
-                pixel[0] = 0;
-                pixel[1] = 0;
-                pixel[2] = 0;
-            }
+            result = mask_clear_rgb_packed_row(channels, width, mask_row.data(), frame_row.data())
+                .map(|_| ());
         });
         result
     }
