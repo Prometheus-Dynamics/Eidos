@@ -377,8 +377,8 @@ These are the largest OpenCV ratio gaps. The goal is to make packed formats resp
 - [ ] Add AVX2 packed4 `RGBA/BGRA + RGBA/BGRA -> scene_change SAD` fused row kernel.
 - [ ] Add SSSE3/AVX2 RGB/BGR 3-byte luma kernels using shuffle plus multiply-add where exact rounding allows.
 - [ ] Add YUYV x86 luma threshold and difference kernels using stride-2 byte loads/shuffles.
-- [ ] Add width-tail tests from `0..96` pixels for every packed x86 kernel.
-- [ ] Add same-layout and mixed-layout pair tests for two-input packed ops.
+- [x] Add width-tail tests from `0..96` pixels for every packed x86 kernel. Packed luma, threshold, absdiff, threshold-difference, SAD, mixed-layout pair rows, and grayscale arithmetic pair rows now sweep `0..96`.
+- [x] Add same-layout and mixed-layout pair tests for two-input packed ops. Pair tests cover all RGB/BGR/RGBA/BGRA combinations for absdiff, threshold-difference, SAD, and grayscale arithmetic modes.
 - [ ] Benchmark packed kernels on `random`, `flat`, `dense`, and `camera_frame`; keep only wins that generalize.
 
 ### Crate Routing

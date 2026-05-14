@@ -811,7 +811,7 @@ fn threshold_packed_luma_row_matches_scalar_oracle_for_tail_widths() {
     ] {
         let bpp = channels.bytes_per_pixel();
         let (r, g, b) = packed_rgb_offsets(channels);
-        for width in [1usize, 3, 15, 16, 17, 31, 32, 33] {
+        for width in 0usize..96 {
             let mut src: Vec<u8> = (0..width * bpp)
                 .map(|index| ((index * 37 + width * 11 + bpp * 5) & 0xff) as u8)
                 .collect();
@@ -851,7 +851,7 @@ fn packed_luma_row_matches_scalar_oracle_for_tail_widths() {
     ] {
         let bpp = channels.bytes_per_pixel();
         let (r, g, b) = packed_rgb_offsets(channels);
-        for width in [1usize, 3, 15, 16, 17, 31, 32, 33] {
+        for width in 0usize..96 {
             let mut src: Vec<u8> = (0..width * bpp)
                 .map(|index| ((index * 41 + width * 13 + bpp * 7) & 0xff) as u8)
                 .collect();
@@ -927,7 +927,7 @@ fn packed_luma_difference_mask_row_matches_scalar_oracle_for_layout_pairs() {
             let current_bpp = current_channels.bytes_per_pixel();
             let prev_offsets = packed_rgb_offsets(prev_channels);
             let current_offsets = packed_rgb_offsets(current_channels);
-            for width in [1usize, 3, 15, 16, 17, 31, 32, 33, 47] {
+            for width in 0usize..96 {
                 let prev: Vec<u8> = (0..width * prev_bpp)
                     .map(|index| ((index * 23 + width * 7 + prev_bpp * 11) & 0xff) as u8)
                     .collect();
@@ -1008,7 +1008,7 @@ fn sum_abs_diff_packed_luma_row_matches_scalar_oracle_for_tail_widths() {
     ] {
         let bpp = channels.bytes_per_pixel();
         let (r, g, b) = packed_rgb_offsets(channels);
-        for width in [1usize, 3, 15, 16, 17, 31, 32, 33, 47] {
+        for width in 0usize..96 {
             let prev: Vec<u8> = (0..width * bpp)
                 .map(|index| ((index * 23 + width * 7 + bpp * 11) & 0xff) as u8)
                 .collect();
@@ -1043,7 +1043,7 @@ fn abs_diff_packed_luma_row_matches_scalar_oracle_for_tail_widths() {
     ] {
         let bpp = channels.bytes_per_pixel();
         let (r, g, b) = packed_rgb_offsets(channels);
-        for width in [1usize, 3, 15, 16, 17, 31, 32, 33, 47] {
+        for width in 0usize..96 {
             let prev: Vec<u8> = (0..width * bpp)
                 .map(|index| ((index * 23 + width * 7 + bpp * 11) & 0xff) as u8)
                 .collect();
@@ -1084,7 +1084,7 @@ fn abs_diff_packed_luma_pair_row_matches_scalar_oracle_for_layout_pairs() {
             let current_bpp = current_channels.bytes_per_pixel();
             let prev_offsets = packed_rgb_offsets(prev_channels);
             let current_offsets = packed_rgb_offsets(current_channels);
-            for width in [0usize, 1, 2, 7, 16, 31, 48, 95] {
+            for width in 0usize..96 {
                 let prev: Vec<u8> = (0..width * prev_bpp)
                     .map(|index| ((index * 19 + width * 11 + prev_bpp * 7) & 0xff) as u8)
                     .collect();
@@ -1138,7 +1138,7 @@ fn grayscale_arithmetic_packed_luma_pair_row_matches_scalar_oracle_for_layout_pa
             let rhs_bpp = rhs_channels.bytes_per_pixel();
             let lhs_offsets = packed_rgb_offsets(lhs_channels);
             let rhs_offsets = packed_rgb_offsets(rhs_channels);
-            for width in [0usize, 1, 2, 7, 16, 31, 48, 95] {
+            for width in 0usize..96 {
                 let lhs: Vec<u8> = (0..width * lhs_bpp)
                     .map(|index| ((index * 13 + width * 19 + lhs_bpp * 29) & 0xff) as u8)
                     .collect();
@@ -1218,7 +1218,7 @@ fn sum_abs_diff_packed_luma_pair_row_matches_scalar_oracle_for_layout_pairs() {
             let current_bpp = current_channels.bytes_per_pixel();
             let prev_offsets = packed_rgb_offsets(prev_channels);
             let current_offsets = packed_rgb_offsets(current_channels);
-            for width in [0usize, 1, 2, 7, 16, 31, 48, 95] {
+            for width in 0usize..96 {
                 let prev: Vec<u8> = (0..width * prev_bpp)
                     .map(|index| ((index * 23 + width * 17 + prev_bpp * 3) & 0xff) as u8)
                     .collect();
