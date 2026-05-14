@@ -63,6 +63,10 @@ impl FrameWarper {
             if let Some((tx, ty)) = integer_translation(args.dst_to_src) {
                 return translate_nearest_clamp_first_plane(args.src, args.dst, tx, ty);
             }
+            if let Some((sx, sy, tx, ty)) = affine_axis_aligned(args.dst_to_src) {
+                let bpp = first_plane_bytes_per_pixel(validate_readable(args.src)?.format_class())?;
+                return scale_nearest_clamp_first_plane(args.src, args.dst, bpp, sx, sy, tx, ty);
+            }
         }
         if args.interpolation == Interpolation::Linear && args.border == BorderMode::Clamp {
             if let Some((tx, ty)) = affine_translation(args.dst_to_src) {

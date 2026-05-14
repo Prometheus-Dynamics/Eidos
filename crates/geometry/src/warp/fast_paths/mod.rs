@@ -86,6 +86,22 @@ pub(crate) fn affine_translation(transform: crate::AffineTransform) -> Option<(f
     Some((tx, ty))
 }
 
+pub(crate) fn affine_axis_aligned(
+    transform: crate::AffineTransform,
+) -> Option<(f32, f32, f32, f32)> {
+    if transform.m[0][1] != 0.0 || transform.m[1][0] != 0.0 {
+        return None;
+    }
+    let sx = transform.m[0][0];
+    let sy = transform.m[1][1];
+    let tx = transform.m[0][2];
+    let ty = transform.m[1][2];
+    if !sx.is_finite() || !sy.is_finite() || !tx.is_finite() || !ty.is_finite() {
+        return None;
+    }
+    Some((sx, sy, tx, ty))
+}
+
 pub(crate) fn translate_nearest_clamp_first_plane(
     src: &eidos_core::FrameLease,
     dst: &mut eidos_core::FrameLease,
@@ -130,6 +146,61 @@ pub(crate) fn translate_nearest_clamp_first_plane(
             return;
         };
         copy_translated_clamp_row(src_data, dst_data, src_width, dst_width, bpp, tx);
+    });
+    result
+}
+
+pub(crate) fn scale_nearest_clamp_first_plane(
+    src: &eidos_core::FrameLease,
+    dst: &mut eidos_core::FrameLease,
+    bpp: usize,
+    sx: f32,
+    sy: f32,
+    tx: f32,
+    ty: f32,
+) -> EidosResult<()> {
+    let src_width = src.descriptor().width as usize;
+    let src_height = src.descriptor().height as usize;
+    let dst_width = dst.descriptor().width as usize;
+    let dst_height = dst.descriptor().height as usize;
+    if src_width == 0 || src_height == 0 || dst_width == 0 || dst_height == 0 {
+        return Ok(());
+    }
+    if bpp == 0 || bpp > 4 {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "warp nearest scale fast path supports one to four first-plane channels",
+        });
+    }
+
+    let src_rows = src.visible_rows(0)?;
+    let mut dst_rows = dst.visible_rows_mut(0)?;
+    let mut result = Ok(());
+    dst_rows.for_each_row_mut(|dy, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let syi = clamp_i32_to_index((dy as f32).mul_add(sy, ty).round() as i32, src_height);
+        let Some(src_row) = src_rows.row(syi) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "warp scale source row is outside frame data",
+            });
+            return;
+        };
+        let src_len = src_width.saturating_mul(bpp);
+        let dst_len = dst_width.saturating_mul(bpp);
+        let Some(src_data) = src_row.data().get(..src_len) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "warp scale source row is shorter than visible width",
+            });
+            return;
+        };
+        let Some(dst_data) = dst_row.data().get_mut(..dst_len) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "warp scale destination row is shorter than visible width",
+            });
+            return;
+        };
+        fill_nearest_axis_aligned_clamp_row(src_data, dst_data, src_width, dst_width, bpp, sx, tx);
     });
     result
 }
@@ -471,6 +542,23 @@ pub(crate) fn copy_translated_clamp_row(
     }
 
     fill_border_span(dst, bpp, dx, dst_width, last);
+}
+
+fn fill_nearest_axis_aligned_clamp_row(
+    src: &[u8],
+    dst: &mut [u8],
+    src_width: usize,
+    dst_width: usize,
+    bpp: usize,
+    sx: f32,
+    tx: f32,
+) {
+    for dx in 0..dst_width {
+        let src_x = clamp_i32_to_index((dx as f32).mul_add(sx, tx).round() as i32, src_width);
+        let src_start = src_x * bpp;
+        let dst_start = dx * bpp;
+        dst[dst_start..dst_start + bpp].copy_from_slice(&src[src_start..src_start + bpp]);
+    }
 }
 
 fn fill_border_span(dst: &mut [u8], bpp: usize, start_x: usize, end_x: usize, pixel: &[u8]) {

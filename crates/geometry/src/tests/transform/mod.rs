@@ -1156,6 +1156,85 @@ fn warp_affine_integer_translation_clamps_with_direct_row_copy() {
 }
 
 #[test]
+fn warp_affine_nearest_axis_aligned_scale_clamps_with_direct_row_path() {
+    let mut src = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 3,
+    })
+    .build()
+    .expect("src");
+    src.visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            let values = match y {
+                0 => [1, 2, 3, 4],
+                1 => [5, 6, 7, 8],
+                _ => [9, 10, 11, 12],
+            };
+            row.data()[0..4].copy_from_slice(&values);
+        });
+    let mut dst = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 3,
+    })
+    .build()
+    .expect("dst");
+
+    FrameWarper::new()
+        .warp_affine(WarpAffineArgs {
+            src: &src,
+            dst: &mut dst,
+            dst_to_src: AffineTransform::new([[1.5, 0.0, -0.4], [0.0, 0.75, 0.6]]),
+            interpolation: Interpolation::Nearest,
+            border: BorderMode::Clamp,
+        })
+        .expect("warp");
+
+    assert_eq!(
+        visible_luma_bytes(&dst, 4, 3),
+        vec![5, 6, 8, 8, 5, 6, 8, 8, 9, 10, 12, 12]
+    );
+}
+
+#[test]
+fn warp_affine_nearest_axis_aligned_scale_preserves_packed_pixels() {
+    let mut src = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 1,
+    })
+    .format(FixtureFormat::Rgb3)
+    .build()
+    .expect("src");
+    src.visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|_, mut row| {
+            row.data()[0..9].copy_from_slice(&[1, 2, 3, 10, 20, 30, 100, 110, 120]);
+        });
+    let mut dst = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 1,
+    })
+    .format(FixtureFormat::Rgb3)
+    .build()
+    .expect("dst");
+
+    FrameWarper::new()
+        .warp_affine(WarpAffineArgs {
+            src: &src,
+            dst: &mut dst,
+            dst_to_src: AffineTransform::new([[0.75, 0.0, 0.0], [0.0, 1.0, 0.0]]),
+            interpolation: Interpolation::Nearest,
+            border: BorderMode::Clamp,
+        })
+        .expect("warp");
+
+    assert_eq!(
+        visible_luma_bytes(&dst, 12, 1),
+        vec![1, 2, 3, 10, 20, 30, 100, 110, 120, 100, 110, 120]
+    );
+}
+
+#[test]
 fn warp_affine_linear_translation_clamps_with_direct_luma_path() {
     let mut src = FrameFixture::new(FixtureSize {
         width: 3,

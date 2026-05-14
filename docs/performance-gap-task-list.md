@@ -551,7 +551,7 @@ Geometry is currently in good shape, but it still needs guardrails as accelerati
 
 - [x] Add explicit metric tags for identity, translation, affine general, remap nearest, and remap linear. Support-matrix benchmark markdown now labels geometry rows as `resize-nearest`, `remap-nearest`, `remap-linear`, `affine-identity`, `affine-translation-nearest`, or `affine-general-linear`.
 - [ ] Add x86 RGB3/BGR3 bilinear rows if 3-byte packed remap remains slower than packed4.
-- [ ] Add scalar row-specialized affine paths for common scale-only and translation-only transforms.
+- [x] Add scalar row-specialized affine paths for common scale-only and translation-only transforms. Geometry now has direct first-plane paths for clamp identity copy, integer nearest translation, fractional linear translation, and nearest clamp axis-aligned scale/scale+offset. The scale path computes row coordinates once per output row and copies pixels from a row-specialized loop instead of calling the generic matrix/sampler path per pixel.
 - [ ] Add ROI support to avoid full-frame warp when callers request subregions.
 - [ ] Add precomputed remap-plan object for video streams using the same map repeatedly.
 - [ ] Add optional fixed-point map representation to reduce map bandwidth.
