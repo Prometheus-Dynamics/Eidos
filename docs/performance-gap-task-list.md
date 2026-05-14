@@ -167,7 +167,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [ ] Add row-run representations for morphology reconstruction, fill holes, clear border, and connected components.
 - [x] Add in-place support review for threshold, invert, combine, morphology, fill, and clear-border. See `docs/in-place-capability-matrix.md` for mask operation aliasing classifications.
 - [ ] Add compact output modes for binary masks where callers do not need byte-per-pixel output.
-- [ ] Add operation metrics for queue pushes, queue pops, changed pixels, iterations, and skipped rows.
+- [x] Add operation metrics for queue pushes, queue pops, changed pixels, iterations, and skipped rows. `CvOperationCounters` exposes these counters and both operation reports and per-crate metrics markdown render them.
 - [x] Add correctness fixtures for empty, full, single-pixel, checkerboard, thin-line, nested-hole, and noisy masks. Mask tests cover empty connected components, solid/full masks, checkerboard morphology/downscale, thin skeleton crosses/centerlines, hole-fill and border-clear nested/background cases, noisy/sparse components, and oracle-backed cleanup/flood-fill/distance cases.
 
 ### `eidos-motion`
