@@ -409,7 +409,7 @@ The slowest absolute runtimes are iterative mask algorithms. These need algorith
 - [ ] Add x86 helper to compute candidate foreground/neighbor occupancy masks per row.
 - [ ] Keep final deletion decisions scalar if vectorizing the predicate risks changing order semantics.
 - [ ] Add tests on thin lines, rings, dense blocks, diagonal chains, checkerboards, and noisy random masks.
-- [ ] Track worst fixture separately; random/equal_rows behavior should not hide camera-frame performance.
+- [x] Track worst fixture separately; random/equal_rows behavior should not hide camera-frame performance. `testing/summarize_metrics.py` now emits an operation-level fixture worst-case table with the worst fixture/time and the camera-frame worst time side by side.
 
 ### Flood/Fill/Region Work
 

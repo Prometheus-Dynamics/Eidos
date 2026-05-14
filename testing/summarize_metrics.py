@@ -280,6 +280,35 @@ def eidos_summary(rows: list[EidosRow], limit: int, slow_ms: float, scratch_byte
             ],
         )
     )
+    lines.extend(["", f"## Top {limit} Operation Fixture Worst Cases", ""])
+    operation_fixture_rows = []
+    for (crate, operation), operation_rows in sorted(
+        group_by(rows, lambda row: (row.crate, row.operation)).items()
+    ):
+        worst = max(operation_rows, key=lambda row: row.time_ms)
+        camera_rows = [row for row in operation_rows if row.fixture == "camera_frame"]
+        camera_worst = max(camera_rows, key=lambda row: row.time_ms) if camera_rows else None
+        operation_fixture_rows.append((worst.time_ms, crate, operation, worst, camera_worst, len(operation_rows)))
+    lines.extend(
+        table(
+            ["Crate", "Operation", "Rows", "Worst Fixture", "Worst Time", "Camera Worst", "Camera Time", "Worst Sample"],
+            [
+                [
+                    crate,
+                    operation,
+                    str(count),
+                    worst.fixture,
+                    worst.time,
+                    camera_worst.fixture if camera_worst else "n/a",
+                    camera_worst.time if camera_worst else "n/a",
+                    f"{worst.input}->{worst.output} {worst.backend}",
+                ]
+                for _, crate, operation, worst, camera_worst, count in sorted(
+                    operation_fixture_rows, reverse=True
+                )[:limit]
+            ],
+        )
+    )
     lines.extend(["", f"## Top {limit} Scratch Rows", ""])
     lines.extend(
         table(
