@@ -213,8 +213,8 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [ ] Consolidate fill, copy, blend, mask, and channel write kernels with `eidos-frame`.
 - [ ] Add span generation APIs so primitives emit spans and row kernels write spans.
 - [ ] Add run-length mask overlay to skip zero-mask spans.
-- [ ] Add direct RGB/BGR blend rows, not only RGBA/BGRA.
-- [ ] Add fast opaque, transparent, and same-color span paths based on config, not input data inspection.
+- [x] Add direct RGB/BGR blend rows, not only RGBA/BGRA. Mask overlay now dispatches once per row to scalar RGB/BGR/RGBA/BGRA masked SourceOver/Additive row kernels instead of per-pixel read/blend/write dispatch.
+- [ ] Add fast opaque, transparent, and same-color span paths based on config, not input data inspection. Mask overlay now skips transparent SourceOver/Additive colors and uses direct opaque SourceOver writes; remaining draw span and frame overlay modes still need review.
 - [x] Add in-place review for overlay, draw contour, draw label map, and heat map. See `docs/in-place-capability-matrix.md` for draw target aliasing classifications.
 - [ ] Add batch drawing API so repeated primitives amortize setup.
 - [ ] Add clipping precompute for repeated overlays in video streams.
@@ -482,7 +482,7 @@ Draw is not memory-heavy, but several rows are slow enough to break the 10 ms ta
 - [ ] Add scalar row-span batching for RGB3/BGR3 to reduce per-pixel function dispatch.
 - [ ] Add mask-run extraction so overlay can skip fully transparent/zero mask spans.
 - [ ] Add fast row copy for fully opaque overlay spans.
-- [ ] Add fast skip for fully transparent overlay spans.
+- [x] Add fast skip for fully transparent overlay spans. Mask overlay returns early for transparent SourceOver/Additive colors from config; frame overlay per-source-alpha paths remain separate work.
 - [ ] Add draw benchmark rows for each blend mode separately.
 - [ ] Target: bring `overlay_frame` below `10 ms` for all supported packed layouts, then below `2 ms` for common RGBA/BGRA modes.
 

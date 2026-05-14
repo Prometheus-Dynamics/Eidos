@@ -50,6 +50,85 @@ fn mask_overlay_draws_only_masked_pixels_with_blending() {
 }
 
 #[test]
+fn mask_overlay_uses_config_alpha_fast_paths() {
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 1,
+    })
+    .build_mask()
+    .expect("mask");
+    mask.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("mask rows")
+        .for_each_row_mut(|_, mut row| row.data().copy_from_slice(&[255, 255]));
+
+    let mut transparent = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 1,
+    })
+    .format(FixtureFormat::Bgra)
+    .build()
+    .expect("transparent frame");
+    transparent
+        .visible_rows_mut(0)
+        .expect("transparent rows")
+        .for_each_row_mut(|_, mut row| {
+            row.data()
+                .copy_from_slice(&[10, 20, 30, 40, 50, 60, 70, 80]);
+        });
+    MaskOverlay::new(
+        Rgba8 {
+            r: 255,
+            g: 0,
+            b: 0,
+            a: 0,
+        },
+        DrawConfig {
+            blend: BlendMode::SourceOver,
+            ..DrawConfig::default()
+        },
+    )
+    .apply(MaskOverlayArgs {
+        frame: &mut transparent,
+        mask: &mask,
+    })
+    .expect("transparent overlay");
+    let plane = transparent.planes().pop().expect("transparent plane");
+    assert_eq!(&plane.data()[0..8], &[10, 20, 30, 40, 50, 60, 70, 80]);
+
+    let mut opaque = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 1,
+    })
+    .format(FixtureFormat::Bgra)
+    .build()
+    .expect("opaque frame");
+    opaque
+        .visible_rows_mut(0)
+        .expect("opaque rows")
+        .for_each_row_mut(|_, mut row| row.data().fill(100));
+    MaskOverlay::new(
+        Rgba8 {
+            r: 1,
+            g: 2,
+            b: 3,
+            a: 255,
+        },
+        DrawConfig {
+            blend: BlendMode::SourceOver,
+            ..DrawConfig::default()
+        },
+    )
+    .apply(MaskOverlayArgs {
+        frame: &mut opaque,
+        mask: &mask,
+    })
+    .expect("opaque overlay");
+    let plane = opaque.planes().pop().expect("opaque plane");
+    assert_eq!(&plane.data()[0..8], &[3, 2, 1, 255, 3, 2, 1, 255]);
+}
+
+#[test]
 fn frame_overlay_composites_into_caller_destination() {
     let mut src = FrameFixture::new(FixtureSize {
         width: 2,

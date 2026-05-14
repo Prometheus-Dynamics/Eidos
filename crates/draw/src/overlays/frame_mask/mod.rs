@@ -1,4 +1,4 @@
-pub(crate) use crate::pixels::{read_pixel, write_pixel};
+pub(crate) use crate::pixels::{read_pixel, write_masked_pixel_row, write_pixel};
 pub(crate) use crate::{
     BlendMode, DrawConfig, EidosResult, FrameOverlay, FrameOverlayArgs, HeatMapColorMap,
     HeatMapDrawArgs, HeatMapDrawer, HeatMapStyle, LabelMapDrawArgs, LabelMapDrawer, LabelMapStyle,
@@ -29,7 +29,6 @@ impl MaskOverlay {
         };
         let descriptor = args.frame.descriptor();
         let width = descriptor.width as usize;
-        let bpp = channels.bytes_per_pixel();
         let mask_rows = args.mask.as_frame().visible_rows(0)?;
         let mut frame_rows = args.frame.visible_rows_mut(0)?;
         let mut result = Ok(());
@@ -53,18 +52,15 @@ impl MaskOverlay {
                 );
                 return;
             }
-            for x in 0..width {
-                if mask_row.data()[x] == 0 {
-                    continue;
-                }
-                let start = x * bpp;
-                let Some(pixel) = row.data().get_mut(start..start + bpp) else {
-                    result = Err(EidosError::InvalidFrameDescriptor {
-                        reason: "mask overlay pixel is outside row data",
-                    });
-                    return;
-                };
-                write_pixel(pixel, channels, self.color, self.config.blend);
+            if let Err(err) = write_masked_pixel_row(
+                row.data(),
+                mask_row.data(),
+                channels,
+                width,
+                self.color,
+                self.config.blend,
+            ) {
+                result = Err(err);
             }
         });
         result

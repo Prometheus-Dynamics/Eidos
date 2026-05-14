@@ -1,4 +1,5 @@
 use crate::{BlendMode, Rgba8};
+use eidos_core::{EidosError, EidosResult};
 use eidos_frame::{PackedChannels, fill_rgba8_row, read_rgba8, write_rgba8};
 
 pub(crate) fn write_pixel(
@@ -39,6 +40,181 @@ pub(crate) fn write_pixel_span(
     for pixel in span.chunks_exact_mut(bpp) {
         write_pixel(pixel, channels, color, blend);
     }
+}
+
+pub(crate) fn write_masked_pixel_row(
+    row: &mut [u8],
+    mask: &[u8],
+    channels: PackedChannels,
+    width: usize,
+    color: Rgba8,
+    blend: BlendMode,
+) -> EidosResult<()> {
+    if color.a == 0 && matches!(blend, BlendMode::SourceOver | BlendMode::Additive) {
+        return Ok(());
+    }
+    match (channels, blend) {
+        (PackedChannels::Rgb, BlendMode::Replace) => {
+            write_masked_replace_row_layout::<3, 0, 1, 2>(row, mask, width, color)
+        }
+        (PackedChannels::Bgr, BlendMode::Replace) => {
+            write_masked_replace_row_layout::<3, 2, 1, 0>(row, mask, width, color)
+        }
+        (PackedChannels::Rgba, BlendMode::Replace) => {
+            write_masked_replace_row_layout::<4, 0, 1, 2>(row, mask, width, color)
+        }
+        (PackedChannels::Bgra, BlendMode::Replace) => {
+            write_masked_replace_row_layout::<4, 2, 1, 0>(row, mask, width, color)
+        }
+        (PackedChannels::Rgb, BlendMode::SourceOver) => {
+            write_masked_source_over_row_layout::<3, 0, 1, 2>(row, mask, width, color)
+        }
+        (PackedChannels::Bgr, BlendMode::SourceOver) => {
+            write_masked_source_over_row_layout::<3, 2, 1, 0>(row, mask, width, color)
+        }
+        (PackedChannels::Rgba, BlendMode::SourceOver) => {
+            write_masked_source_over_row_layout::<4, 0, 1, 2>(row, mask, width, color)
+        }
+        (PackedChannels::Bgra, BlendMode::SourceOver) => {
+            write_masked_source_over_row_layout::<4, 2, 1, 0>(row, mask, width, color)
+        }
+        (PackedChannels::Rgb, BlendMode::Additive) => {
+            write_masked_additive_row_layout::<3, 0, 1, 2>(row, mask, width, color)
+        }
+        (PackedChannels::Bgr, BlendMode::Additive) => {
+            write_masked_additive_row_layout::<3, 2, 1, 0>(row, mask, width, color)
+        }
+        (PackedChannels::Rgba, BlendMode::Additive) => {
+            write_masked_additive_row_layout::<4, 0, 1, 2>(row, mask, width, color)
+        }
+        (PackedChannels::Bgra, BlendMode::Additive) => {
+            write_masked_additive_row_layout::<4, 2, 1, 0>(row, mask, width, color)
+        }
+    }
+}
+
+fn write_masked_replace_row_layout<
+    const BPP: usize,
+    const R: usize,
+    const G: usize,
+    const B: usize,
+>(
+    row: &mut [u8],
+    mask: &[u8],
+    width: usize,
+    color: Rgba8,
+) -> EidosResult<()> {
+    validate_masked_row::<BPP>(row, mask, width)?;
+    for (x, mask) in mask.iter().copied().enumerate().take(width) {
+        if mask == 0 {
+            continue;
+        }
+        let offset = x * BPP;
+        row[offset + R] = color.r;
+        row[offset + G] = color.g;
+        row[offset + B] = color.b;
+        if BPP == 4 {
+            row[offset + 3] = color.a;
+        }
+    }
+    Ok(())
+}
+
+fn write_masked_source_over_row_layout<
+    const BPP: usize,
+    const R: usize,
+    const G: usize,
+    const B: usize,
+>(
+    row: &mut [u8],
+    mask: &[u8],
+    width: usize,
+    color: Rgba8,
+) -> EidosResult<()> {
+    validate_masked_row::<BPP>(row, mask, width)?;
+    if color.a == 255 {
+        for (x, mask) in mask.iter().copied().enumerate().take(width) {
+            if mask == 0 {
+                continue;
+            }
+            let offset = x * BPP;
+            row[offset + R] = color.r;
+            row[offset + G] = color.g;
+            row[offset + B] = color.b;
+            if BPP == 4 {
+                row[offset + 3] = color.a;
+            }
+        }
+        return Ok(());
+    }
+    let alpha = color.a as u16;
+    let inv = 255u16.saturating_sub(alpha);
+    for (x, mask) in mask.iter().copied().enumerate().take(width) {
+        if mask == 0 {
+            continue;
+        }
+        let offset = x * BPP;
+        row[offset + R] =
+            (((color.r as u16 * alpha) + (row[offset + R] as u16 * inv) + 127) / 255) as u8;
+        row[offset + G] =
+            (((color.g as u16 * alpha) + (row[offset + G] as u16 * inv) + 127) / 255) as u8;
+        row[offset + B] =
+            (((color.b as u16 * alpha) + (row[offset + B] as u16 * inv) + 127) / 255) as u8;
+        if BPP == 4 {
+            row[offset + 3] = 255;
+        }
+    }
+    Ok(())
+}
+
+fn write_masked_additive_row_layout<
+    const BPP: usize,
+    const R: usize,
+    const G: usize,
+    const B: usize,
+>(
+    row: &mut [u8],
+    mask: &[u8],
+    width: usize,
+    color: Rgba8,
+) -> EidosResult<()> {
+    validate_masked_row::<BPP>(row, mask, width)?;
+    let alpha = color.a as u16;
+    let add_r = ((color.r as u16 * alpha + 127) / 255) as u8;
+    let add_g = ((color.g as u16 * alpha + 127) / 255) as u8;
+    let add_b = ((color.b as u16 * alpha + 127) / 255) as u8;
+    for (x, mask) in mask.iter().copied().enumerate().take(width) {
+        if mask == 0 {
+            continue;
+        }
+        let offset = x * BPP;
+        row[offset + R] = row[offset + R].saturating_add(add_r);
+        row[offset + G] = row[offset + G].saturating_add(add_g);
+        row[offset + B] = row[offset + B].saturating_add(add_b);
+        if BPP == 4 {
+            row[offset + 3] = 255;
+        }
+    }
+    Ok(())
+}
+
+fn validate_masked_row<const BPP: usize>(row: &[u8], mask: &[u8], width: usize) -> EidosResult<()> {
+    let byte_len = width
+        .checked_mul(BPP)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "masked draw row byte count overflowed",
+        })?;
+    if mask.len() < width {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "masked draw mask row is shorter than visible width",
+        });
+    }
+    if row.len() < byte_len {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "masked draw destination row is shorter than visible width",
+        });
+    }
+    Ok(())
 }
 
 fn blend_source_over(dst: Rgba8, src: Rgba8) -> Rgba8 {
