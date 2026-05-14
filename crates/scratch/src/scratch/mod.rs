@@ -1,6 +1,6 @@
 use crate::{
-    BitsetFrameMut, PyramidSpec, RowRingSpec, Scratch, ScratchDiagnostics, ScratchRequest,
-    ScratchRequestError, bitset_frame_len_bytes,
+    BitsetFrameMut, LabelBufferMut, PyramidSpec, RowRingSpec, Scratch, ScratchDiagnostics,
+    ScratchRequest, ScratchRequestError, bitset_frame_len_bytes,
 };
 
 impl Scratch {
@@ -175,6 +175,20 @@ impl Scratch {
             );
         }
         region
+    }
+
+    pub fn named_label_buffer(
+        &mut self,
+        name: impl Into<String>,
+        len: usize,
+        max_label: u32,
+    ) -> LabelBufferMut<'_> {
+        let name = name.into();
+        if u16::try_from(max_label).is_ok() {
+            LabelBufferMut::U16(self.named_u16s(format!("{name}-labels-u16"), len))
+        } else {
+            LabelBufferMut::U32(self.named_u32s(format!("{name}-labels-u32"), len))
+        }
     }
 
     pub fn named_u16s(&mut self, name: impl Into<String>, len: usize) -> &mut [u16] {

@@ -294,6 +294,97 @@ fn bitset_tail_mask(width: usize) -> u8 {
     }
 }
 
+pub enum LabelBufferMut<'a> {
+    U16(&'a mut [u16]),
+    U32(&'a mut [u32]),
+}
+
+impl<'a> LabelBufferMut<'a> {
+    pub fn len(&self) -> usize {
+        match self {
+            Self::U16(labels) => labels.len(),
+            Self::U32(labels) => labels.len(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn storage_bits(&self) -> u8 {
+        match self {
+            Self::U16(_) => 16,
+            Self::U32(_) => 32,
+        }
+    }
+
+    pub fn bytes(&self) -> usize {
+        match self {
+            Self::U16(labels) => labels.len() * std::mem::size_of::<u16>(),
+            Self::U32(labels) => labels.len() * std::mem::size_of::<u32>(),
+        }
+    }
+
+    pub fn fill(&mut self, value: u32) -> bool {
+        match self {
+            Self::U16(labels) => {
+                let Ok(value) = u16::try_from(value) else {
+                    return false;
+                };
+                labels.fill(value);
+                true
+            }
+            Self::U32(labels) => {
+                labels.fill(value);
+                true
+            }
+        }
+    }
+
+    pub fn get(&self, index: usize) -> Option<u32> {
+        match self {
+            Self::U16(labels) => labels.get(index).map(|value| *value as u32),
+            Self::U32(labels) => labels.get(index).copied(),
+        }
+    }
+
+    pub fn set(&mut self, index: usize, value: u32) -> bool {
+        match self {
+            Self::U16(labels) => {
+                let Some(label) = labels.get_mut(index) else {
+                    return false;
+                };
+                let Ok(value) = u16::try_from(value) else {
+                    return false;
+                };
+                *label = value;
+                true
+            }
+            Self::U32(labels) => {
+                let Some(label) = labels.get_mut(index) else {
+                    return false;
+                };
+                *label = value;
+                true
+            }
+        }
+    }
+
+    pub fn as_u16_mut(&mut self) -> Option<&mut [u16]> {
+        match self {
+            Self::U16(labels) => Some(labels),
+            Self::U32(_) => None,
+        }
+    }
+
+    pub fn as_u32_mut(&mut self) -> Option<&mut [u32]> {
+        match self {
+            Self::U16(_) => None,
+            Self::U32(labels) => Some(labels),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RowRingSpec {
     pub rows: usize,

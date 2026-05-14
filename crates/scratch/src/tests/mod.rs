@@ -119,6 +119,41 @@ fn bitset_frame_row_occupancy_ignores_tail_bits() {
 }
 
 #[test]
+fn named_label_buffer_uses_u16_until_label_range_requires_u32() {
+    let mut scratch = Scratch::new();
+    {
+        let mut labels = scratch.named_label_buffer("components", 8, u16::MAX as u32);
+        assert_eq!(labels.len(), 8);
+        assert_eq!(labels.storage_bits(), 16);
+        assert_eq!(labels.bytes(), 16);
+        assert!(labels.fill(7));
+        assert_eq!(labels.get(3), Some(7));
+        assert!(labels.set(3, u16::MAX as u32));
+        assert_eq!(labels.get(3), Some(u16::MAX as u32));
+        assert!(!labels.set(3, u16::MAX as u32 + 1));
+        assert!(labels.as_u16_mut().is_some());
+        assert!(labels.as_u32_mut().is_none());
+    }
+    let u16_capacity = scratch.capacity_bytes();
+
+    {
+        let mut labels = scratch.named_label_buffer("components", 4, u16::MAX as u32 + 1);
+        assert_eq!(labels.len(), 4);
+        assert_eq!(labels.storage_bits(), 32);
+        assert_eq!(labels.bytes(), 16);
+        assert!(labels.fill(u16::MAX as u32 + 1));
+        assert_eq!(labels.get(2), Some(u16::MAX as u32 + 1));
+        assert!(labels.set(2, u32::MAX));
+        assert_eq!(labels.get(2), Some(u32::MAX));
+        assert!(labels.as_u16_mut().is_none());
+        assert!(labels.as_u32_mut().is_some());
+    }
+
+    assert!(scratch.capacity_bytes() >= u16_capacity);
+    assert_eq!(scratch.diagnostics().named_regions, 2);
+}
+
+#[test]
 fn additional_typed_regions_are_reused_and_cleared() {
     let mut scratch = Scratch::new();
     scratch.named_i32s("grad_x", 8).copy_from_slice(&[1; 8]);

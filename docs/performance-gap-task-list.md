@@ -110,7 +110,7 @@ The largest long-term win is to stop solving the same byte, row, stencil, and sc
 
 - [x] Add shared bitset frame type with row-based access and fast clear/fill. Scratch now exposes a named borrowed bitset-frame view with byte stride, row access, get/set, range set, clear, and tail-masked fill.
 - [ ] Add shared compact queue/deque for flood fill, hysteresis, watershed, contour work, and active-frontier thinning.
-- [ ] Add shared label buffer abstraction with `u16` and `u32` backends plus overflow fallback.
+- [x] Add shared label buffer abstraction with `u16` and `u32` backends plus overflow fallback. Scratch now exposes a named label-buffer view that stores labels as `u16` when the configured maximum permits it and falls back to `u32` otherwise.
 - [ ] Add shared row-run representation for connected components, contours, fill, and morphology reconstruction.
 - [ ] Add scratch high-water metrics per named buffer, not just total scratch.
 - [ ] Add scratch reuse policies: persistent per-operation scratch, caller-provided scratch, and temporary scoped scratch.
