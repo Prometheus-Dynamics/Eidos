@@ -460,6 +460,135 @@ fn prepared_rgb_to_hsv_matches_direct_conversion() {
 }
 
 #[test]
+fn prepared_rgb_to_lab_plan_reuses_static_tables_across_frames() {
+    let pixels_a = [
+        Rgb8 { r: 255, g: 0, b: 0 },
+        Rgb8 { r: 0, g: 255, b: 0 },
+        Rgb8 { r: 0, g: 0, b: 255 },
+        Rgb8 {
+            r: 64,
+            g: 128,
+            b: 192,
+        },
+    ];
+    let pixels_b = [
+        Rgb8 {
+            r: 12,
+            g: 34,
+            b: 56,
+        },
+        Rgb8 {
+            r: 201,
+            g: 44,
+            b: 99,
+        },
+        Rgb8 {
+            r: 123,
+            g: 222,
+            b: 17,
+        },
+        Rgb8 {
+            r: 250,
+            g: 240,
+            b: 230,
+        },
+    ];
+    let mut src_a = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 2,
+    })
+    .format(FixtureFormat::Rgba)
+    .stride_padding(2)
+    .build()
+    .expect("src a");
+    fill_pixels(&mut src_a, &pixels_a);
+    let mut src_b = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 2,
+    })
+    .format(FixtureFormat::Rgba)
+    .stride_padding(2)
+    .build()
+    .expect("src b");
+    fill_pixels(&mut src_b, &pixels_b);
+
+    let mut direct_a = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 2,
+    })
+    .format(FixtureFormat::Bgra)
+    .stride_padding(3)
+    .build()
+    .expect("direct a");
+    let mut direct_b = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 2,
+    })
+    .format(FixtureFormat::Bgra)
+    .stride_padding(3)
+    .build()
+    .expect("direct b");
+    let mut prepared_a = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 2,
+    })
+    .format(FixtureFormat::Bgra)
+    .stride_padding(3)
+    .build()
+    .expect("prepared a");
+    let mut prepared_b = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 2,
+    })
+    .format(FixtureFormat::Bgra)
+    .stride_padding(3)
+    .build()
+    .expect("prepared b");
+
+    let plan = RgbToLabFrame::new()
+        .prepare(&src_a, &prepared_a)
+        .expect("plan");
+    RgbToLabFrame::new()
+        .apply(ColorConvertArgs {
+            src: &src_a,
+            dst: &mut direct_a,
+        })
+        .expect("direct a");
+    RgbToLabFrame::new()
+        .apply(ColorConvertArgs {
+            src: &src_b,
+            dst: &mut direct_b,
+        })
+        .expect("direct b");
+    let mut op = RgbToLabFrame::new();
+    op.apply_prepared(
+        plan,
+        ColorConvertArgs {
+            src: &src_a,
+            dst: &mut prepared_a,
+        },
+    )
+    .expect("prepared a");
+    op.apply_prepared(
+        plan,
+        ColorConvertArgs {
+            src: &src_b,
+            dst: &mut prepared_b,
+        },
+    )
+    .expect("prepared b");
+
+    assert_eq!(
+        direct_a.planes().pop().expect("direct a").data(),
+        prepared_a.planes().pop().expect("prepared a").data()
+    );
+    assert_eq!(
+        direct_b.planes().pop().expect("direct b").data(),
+        prepared_b.planes().pop().expect("prepared b").data()
+    );
+}
+
+#[test]
 fn prepared_conversion_rejects_wrong_algorithm_for_operation() {
     let src = FrameFixture::new(FixtureSize {
         width: 1,

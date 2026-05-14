@@ -25,6 +25,19 @@ frame, but they do add process-resident memory after first use.
 | Alpha unpremultiply table | `frame` | 64 KiB | Avoid divide in alpha unpremultiply rows. | Keep; frame-owned and reusable. |
 | Rec.601 luma tables | `frame` | 1.5 KiB | Shared packed luma contribution tables. | Keep. |
 
+## Conversion Plans
+
+`PreparedColorConvertPlan` stores only the operation id, source/destination
+formats, packed-channel descriptors, and frame dimensions. It is `Copy` and is
+intended for video loops where the format and dimensions remain stable. The
+heavy HSV/Lab lookup tables are process-static `OnceLock` tables owned by the
+row math layer, so reusing a plan avoids per-frame validation work without
+allocating per-frame table state.
+
+Current prepared conversions cover RGB/HSV, RGB/YCbCr, and RGB/Lab forward and
+inverse packed-frame conversions. The direct and prepared paths call the same
+row kernels; prepared plans are not a separate algorithm mode.
+
 ## Histogram State
 
 | Operation | Current Shape | Bytes | Reuse Status | Remaining Work |
