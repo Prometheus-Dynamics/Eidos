@@ -1866,6 +1866,38 @@ fn clahe_preserves_tile_padding() {
 }
 
 #[test]
+fn clahe_reuses_tile_histogram_table_and_touched_bins() {
+    let mut dense = luma_dst(16, 16, 0);
+    {
+        let mut planes = dense.as_frame_mut().planes_mut();
+        let mut plane = planes.pop().expect("dense plane");
+        for (index, value) in plane.data().iter_mut().take(16 * 16).enumerate() {
+            *value = index as u8;
+        }
+    }
+
+    let mut sparse = luma_dst(16, 16, 0);
+    let mut clahe = Clahe::new(ClaheConfig {
+        tile_width: 16,
+        tile_height: 16,
+        clip_limit: 2,
+    });
+    let fixed_scratch = std::mem::size_of::<[u32; 256]>() + std::mem::size_of::<[u8; 256]>();
+    assert_eq!(clahe.scratch_capacity_bytes(), fixed_scratch);
+
+    clahe
+        .apply(LumaInPlaceArgs { frame: &mut dense })
+        .expect("dense clahe");
+    let dense_capacity = clahe.scratch_capacity_bytes();
+    assert!(dense_capacity >= fixed_scratch + 256);
+
+    clahe
+        .apply(LumaInPlaceArgs { frame: &mut sparse })
+        .expect("sparse clahe");
+    assert_eq!(clahe.scratch_capacity_bytes(), dense_capacity);
+}
+
+#[test]
 fn gamma_and_equalize_mutate_luma_in_place() {
     let mut frame = LumaFrame::from_frame_unchecked(
         FrameFixture::new(FixtureSize {
