@@ -234,7 +234,16 @@ pub(crate) fn classify_hysteresis_row(
             classify_hysteresis_native_row(&row.data()[start..], low, high, &mut state[start..]);
         }
         LumaSourceKind::Yuyv => {
-            classify_hysteresis_strided_row::<2>(row.data(), low, high, state);
+            #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+            let start = super::x86::classify_hysteresis_strided2_row(row.data(), low, high, state);
+            #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+            let start = 0usize;
+            classify_hysteresis_strided_row::<2>(
+                &row.data()[start.saturating_mul(2)..],
+                low,
+                high,
+                &mut state[start..],
+            );
         }
         LumaSourceKind::PackedColor(channels) => {
             classify_hysteresis_packed_row(

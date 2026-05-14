@@ -800,6 +800,19 @@ pub(crate) fn classify_hysteresis_native_row(
     unsafe { classify_hysteresis_native_row_sse2(data, low, high, state, len) }
 }
 
+pub(crate) fn classify_hysteresis_strided2_row(
+    data: &[u8],
+    low: u8,
+    high: u8,
+    state: &mut [u8],
+) -> usize {
+    if !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
+        return 0;
+    }
+    let len = state.len().min(data.len() / 2);
+    unsafe { classify_hysteresis_strided2_row_sse2(data, low, high, state, len) }
+}
+
 #[target_feature(enable = "sse2")]
 unsafe fn classify_hysteresis_native_row_sse2(
     data: &[u8],
@@ -816,6 +829,49 @@ unsafe fn classify_hysteresis_native_row_sse2(
     let mut x = 0usize;
     while x + 16 <= len {
         let values = unsafe { _mm_loadu_si128(data.as_ptr().add(x) as *const __m128i) };
+        let biased = _mm_xor_si128(values, sign);
+        let high_mask = if high == 0 {
+            _mm_set1_epi8(-1)
+        } else {
+            _mm_cmpgt_epi8(biased, high_cutoff)
+        };
+        let low_mask = if low == 0 {
+            _mm_set1_epi8(-1)
+        } else {
+            _mm_cmpgt_epi8(biased, low_cutoff)
+        };
+        let weak = _mm_and_si128(_mm_andnot_si128(high_mask, low_mask), one);
+        let strong = _mm_and_si128(high_mask, two);
+        let out = _mm_or_si128(weak, strong);
+        unsafe { _mm_storeu_si128(state.as_mut_ptr().add(x) as *mut __m128i, out) };
+        x += 16;
+    }
+    x
+}
+
+#[target_feature(enable = "sse2")]
+unsafe fn classify_hysteresis_strided2_row_sse2(
+    data: &[u8],
+    low: u8,
+    high: u8,
+    state: &mut [u8],
+    len: usize,
+) -> usize {
+    let byte_mask = _mm_set1_epi16(0x00ff);
+    let sign = _mm_set1_epi8(i8::MIN);
+    let one = _mm_set1_epi8(1);
+    let two = _mm_set1_epi8(2);
+    let low_cutoff = _mm_xor_si128(_mm_set1_epi8(low.wrapping_sub(1) as i8), sign);
+    let high_cutoff = _mm_xor_si128(_mm_set1_epi8(high.wrapping_sub(1) as i8), sign);
+    let mut x = 0usize;
+    while x + 16 <= len {
+        let byte = x * 2;
+        let src0 = unsafe { _mm_loadu_si128(data.as_ptr().add(byte) as *const __m128i) };
+        let src1 = unsafe { _mm_loadu_si128(data.as_ptr().add(byte + 16) as *const __m128i) };
+        let values = _mm_packus_epi16(
+            _mm_and_si128(src0, byte_mask),
+            _mm_and_si128(src1, byte_mask),
+        );
         let biased = _mm_xor_si128(values, sign);
         let high_mask = if high == 0 {
             _mm_set1_epi8(-1)
@@ -1056,6 +1112,22 @@ mod tests {
                 *value = if *value == 2 { 255 } else { 0 };
             }
             assert_eq!(actual, expected, "finalize width {width}");
+
+            let yuyv = row(width, 2, 59);
+            let mut actual = vec![0x7f; width];
+            let mut expected = actual.clone();
+            let written = classify_hysteresis_strided2_row(&yuyv, 73, 151, &mut actual);
+            for x in 0..written {
+                let value = yuyv[x * 2];
+                expected[x] = if value >= 151 {
+                    2
+                } else if value >= 73 {
+                    1
+                } else {
+                    0
+                };
+            }
+            assert_eq!(actual, expected, "strided classify width {width}");
         }
     }
 }

@@ -426,7 +426,7 @@ The slowest absolute runtimes are iterative mask algorithms. These need algorith
 - [x] Split classify, queue propagation, and finalize timings in metrics. `HysteresisThresholdDiagnostics` now reports classified pixels, initial weak/strong counts, promoted weak pixels, queue high-water, and nanosecond timings for classify, propagation, and finalize phases.
 - [x] Move weak/strong threshold classification into reusable frame row kernels for native luma, YUYV, and packed luma pairs.
 - [x] Move motion hysteresis finalize into a reusable frame row helper that checks direct 3x3 state neighbors without per-pixel slice searches.
-- [ ] Add x86 classify rows for thresholding weak/strong states.
+- [x] Add x86 classify rows for thresholding weak/strong states. Native luma uses the mask-local SSE2 classifier, packed RGB/BGR/RGBA/BGRA uses frame-owned packed luma threshold rows for low/high classification, and YUYV now uses a mask-local stride-2 SSE2 classifier with scalar tail fallback.
 - [ ] Add span/queue propagation to avoid repeatedly scanning stable pixels.
 - [ ] Reuse threshold scratch between packed threshold and hysteresis when the operation pipeline permits it.
 - [x] Add compact stack/queue storage using `u32` linear indices only when frame pixels exceed `u16` index range. Hysteresis threshold now uses a scratch-owned `u16` queue for frames up to `u16::MAX` pixels and falls back to `u32` only above that.
