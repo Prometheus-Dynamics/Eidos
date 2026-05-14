@@ -44,6 +44,25 @@ impl ContourFinder {
         self.point_buffers.len()
     }
 
+    pub fn scratch_capacity_bytes(&self) -> usize {
+        self.labels.capacity_bytes()
+            + self.queue.capacity() * size_of::<u32>()
+            + self.boundary_marks.capacity_bytes()
+            + self.background_marks.capacity_bytes()
+            + self.suzuki_labels_u8.capacity() * size_of::<u8>()
+            + self.suzuki_u8_row_states.capacity() * size_of::<u8>()
+            + self.suzuki_labels_i16.capacity() * size_of::<i16>()
+            + self.suzuki_labels.capacity() * size_of::<i32>()
+            + self.suzuki_nbd_to_contour.capacity() * size_of::<u32>()
+            + self.suzuki_border_parent_nbd.capacity() * size_of::<i32>()
+            + self.suzuki_border_is_hole.capacity() * size_of::<bool>()
+            + self.suzuki_background_runs_u16.capacity() * size_of::<u16>()
+            + self.suzuki_background_runs_u32.capacity() * size_of::<u32>()
+            + self.marked_boundary_indices.capacity() * size_of::<u32>()
+            + self.label_to_contour.capacity() * size_of::<Option<usize>>()
+            + self.hierarchy.capacity() * size_of::<ContourHierarchyEntry>()
+    }
+
     pub fn hierarchy(&self) -> &[ContourHierarchyEntry] {
         &self.hierarchy
     }

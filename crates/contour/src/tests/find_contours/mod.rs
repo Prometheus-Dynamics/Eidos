@@ -599,12 +599,19 @@ fn suzuki_abe_ccomp_border_following_reuses_scratch_with_stale_empty_rows() {
             .len()
             > 1
     );
+    let noisy_scratch_capacity = finder.scratch_capacity_bytes();
+    assert!(noisy_scratch_capacity > 0);
     let contours = finder
         .apply(ContourFinderArgs { mask: &sparse })
         .expect("sparse contours")
         .clone();
+    let sparse_scratch_capacity = finder.scratch_capacity_bytes();
 
     assert_eq!(contours.items.len(), 1);
+    assert!(
+        sparse_scratch_capacity >= noisy_scratch_capacity,
+        "ContourFinder should retain caller-owned scratch for reuse instead of shrinking between frames"
+    );
     let measurements = ContourMeasurer::new().apply(&contours).clone();
     assert_eq!(
         measurements.items[0].bounds,

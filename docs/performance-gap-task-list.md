@@ -451,7 +451,7 @@ Current memory pressure is mainly explicit scratch, not allocator churn.
 - [x] Document exact scratch buffers used by `suzuki_abe_external_border_following` and `suzuki_abe_ccomp_border_following`. See `docs/contour-suzuki-abe-scratch.md`.
 - [x] Replace full byte/label state with bitsets where only visited/border flags are needed. External/background visited state uses `MarkPlane` bitsets; CCOMP retains label maps where Suzuki-Abe border numbering needs labels.
 - [x] Use smaller label widths when component count permits; fall back to wider labels only on overflow. CCOMP tries padded `u8`, then `i16`, then `i32`; scanline components use `LabelPlane` `u8/u16/u32`.
-- [ ] Reuse contour scratch across calls through caller-provided scratch objects.
+- [x] Reuse contour scratch across calls through caller-provided scratch objects. `ContourFinder` retains its label, queue, mark-plane, Suzuki-Abe, hierarchy, and point-buffer storage between `apply` calls, exposes `scratch_capacity_bytes()` for memory auditing, and has regression coverage proving retained CCOMP scratch survives a noisy-to-sparse frame sequence instead of being dropped between frames.
 - [x] Add ROI-bounded contour following for known mask bounds. `ContourFinder::apply_roi` gives every contour algorithm, including external Suzuki-Abe border following, a caller-provided bounded row view and preserves full-frame point coordinates.
 - [x] Keep hierarchy and border-number logic scalar and OpenCV-comparable. The Suzuki-Abe CCOMP implementation keeps scalar NBD parent/hole logic and only changes surrounding storage width/ROI selection.
 - [ ] Target: reduce CCOMP scratch from `4.46 MiB` toward under `1 MiB` without losing OpenCV hierarchy parity.
