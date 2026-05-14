@@ -1,5 +1,6 @@
 use crate::{PointF, PointI, Quad, RectI};
 use eidos_core::{CvMetricsState, MaskFrame};
+use eidos_frame::FrameRoi;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Contour {
@@ -31,6 +32,11 @@ pub struct ContourFinderConfig {
 
 pub struct ContourFinderArgs<'a> {
     pub mask: &'a MaskFrame,
+}
+
+pub struct ContourFinderRoiArgs<'a> {
+    pub mask: &'a MaskFrame,
+    pub roi: FrameRoi,
 }
 
 /// Finds foreground boundaries in a binary mask.

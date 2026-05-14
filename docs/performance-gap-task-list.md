@@ -225,7 +225,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [x] Consolidate contour input scans with mask row occupancy helpers. Suzuki-Abe foreground bounds and row empty/full checks route through frame-owned `slice_has_nonzero_u8`, `slice_has_zero_u8`, `first_nonzero_u8`, and `last_nonzero_u8`, with contour tests covering padded/tail row semantics.
 - [x] Replace scratch maps with bitsets or compact labels where possible. Binary boundary/background state uses `MarkPlane` bitsets, scanline components use `LabelPlane` `u8/u16/u32`, and Suzuki-Abe CCOMP uses `u8 -> i16 -> i32` label fallback.
 - [ ] Add row-run bridge from mask connected components to contour candidates.
-- [ ] Add ROI-bounded contour extraction for masks with known foreground bounds. Suzuki-Abe CCOMP already crops to foreground bounds; external border following now has compact background run queues but still needs caller-supplied ROI support.
+- [x] Add ROI-bounded contour extraction for masks with known foreground bounds. `ContourFinder::apply_roi` now slices mask rows to the caller-supplied ROI, offsets emitted points through the existing ROI offset path, and records metrics/scratch against the bounded pixel count.
 - [x] Add metrics for contours found, borders followed, pixels visited, and hierarchy nodes. `CvOperationCounters` now includes reusable work counters, and `ContourFinder` records input pixels, output contour items, hierarchy nodes, and emitted contour points for every trace mode.
 - [ ] Add correctness fixtures against OpenCV for external, CCOMP, holes, touching components, and border-touching shapes.
 - [x] Add contour draw handoff to draw span kernels. `ContourDrawer` now streams contour segments directly into packed/luma line raster kernels, so horizontal contour edges still hit the span path without allocating a per-frame `Vec<DrawPrimitive>`.
@@ -452,7 +452,7 @@ Current memory pressure is mainly explicit scratch, not allocator churn.
 - [x] Replace full byte/label state with bitsets where only visited/border flags are needed. External/background visited state uses `MarkPlane` bitsets; CCOMP retains label maps where Suzuki-Abe border numbering needs labels.
 - [x] Use smaller label widths when component count permits; fall back to wider labels only on overflow. CCOMP tries padded `u8`, then `i16`, then `i32`; scanline components use `LabelPlane` `u8/u16/u32`.
 - [ ] Reuse contour scratch across calls through caller-provided scratch objects.
-- [ ] Add ROI-bounded contour following for known mask bounds. CCOMP already crops to foreground bounds; external border following now uses compact background run queues but still needs a caller-provided ROI path.
+- [x] Add ROI-bounded contour following for known mask bounds. `ContourFinder::apply_roi` gives every contour algorithm, including external Suzuki-Abe border following, a caller-provided bounded row view and preserves full-frame point coordinates.
 - [x] Keep hierarchy and border-number logic scalar and OpenCV-comparable. The Suzuki-Abe CCOMP implementation keeps scalar NBD parent/hole logic and only changes surrounding storage width/ROI selection.
 - [ ] Target: reduce CCOMP scratch from `4.46 MiB` toward under `1 MiB` without losing OpenCV hierarchy parity.
 

@@ -2,7 +2,8 @@ pub(crate) use super::*;
 pub(crate) use crate::types::LabelPlane;
 pub(crate) use crate::{
     Contour, ContourConnectivity, ContourFinder, ContourFinderArgs, ContourFinderConfig,
-    ContourHierarchyEntry, ContourTraceAlgorithm, Contours, EidosResult, PointI,
+    ContourFinderRoiArgs, ContourHierarchyEntry, ContourTraceAlgorithm, Contours, EidosResult,
+    PointI,
 };
 pub(crate) use eidos_core::{
     CvDimensions, CvInstrumentedOp, CvMetricsLevel, CvOperationId, CvOperationMetrics,

@@ -15,6 +15,90 @@ impl ContourFinder {
         let rows = args.mask.as_frame().visible_rows(0)?;
         let width = rows.row_bytes();
         let height = rows.len();
+        let mut mask_rows = SmallVec::<[&[u8]; 2048]>::new();
+        for y in 0..height {
+            let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "contour row is outside frame data",
+            })?;
+            mask_rows.push(row.data());
+        }
+        self.apply_rows(timer, kernel.path_kind, &mask_rows, width, height)?;
+        Ok(&self.contours)
+    }
+
+    pub fn apply_roi(&mut self, args: ContourFinderRoiArgs<'_>) -> EidosResult<&Contours> {
+        let descriptor = args.mask.as_frame().descriptor();
+        let roi = args.roi;
+        if roi.width == 0 || roi.height == 0 {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "contour ROI must be non-empty",
+            });
+        }
+        let roi_right = roi
+            .x
+            .checked_add(roi.width)
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "contour ROI x extent overflowed",
+            })?;
+        let roi_bottom =
+            roi.y
+                .checked_add(roi.height)
+                .ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "contour ROI y extent overflowed",
+                })?;
+        if roi_right > descriptor.width || roi_bottom > descriptor.height {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "contour ROI is outside mask bounds",
+            });
+        }
+        let dimensions = CvDimensions {
+            width: roi.width,
+            height: roi.height,
+        };
+        let timer = self
+            .metrics
+            .begin(descriptor.fourcc, descriptor.fourcc, dimensions, None);
+        let kernel = contour_finder_kernel(descriptor.fourcc)?;
+        validate_mask_dst(args.mask)?;
+        let rows = args.mask.as_frame().visible_rows(0)?;
+        let width = roi.width as usize;
+        let height = roi.height as usize;
+        let x0 = roi.x as usize;
+        let x1 = roi_right as usize;
+        let y0 = roi.y as usize;
+        let y1 = roi_bottom as usize;
+        let mut mask_rows = SmallVec::<[&[u8]; 2048]>::new();
+        for y in y0..y1 {
+            let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "contour ROI row is outside frame data",
+            })?;
+            let cropped = row
+                .data()
+                .get(x0..x1)
+                .ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "contour ROI row range is outside frame data",
+                })?;
+            mask_rows.push(cropped);
+        }
+        let previous_offset = self.config.roi_offset;
+        self.config.roi_offset = PointI {
+            x: previous_offset.x.saturating_add(roi.x as i32),
+            y: previous_offset.y.saturating_add(roi.y as i32),
+        };
+        let result = self.apply_rows(timer, kernel.path_kind, &mask_rows, width, height);
+        self.config.roi_offset = previous_offset;
+        result?;
+        Ok(&self.contours)
+    }
+
+    fn apply_rows(
+        &mut self,
+        timer: eidos_core::CvTimer,
+        path_kind: eidos_core::CvPathKind,
+        mask_rows: &[&[u8]],
+        width: usize,
+        height: usize,
+    ) -> EidosResult<()> {
         let pixels = width
             .checked_mul(height)
             .ok_or(EidosError::InvalidFrameDescriptor {
@@ -25,56 +109,49 @@ impl ContourFinder {
                 reason: "contour queue index exceeds reserved u32 label capacity",
             });
         }
-        let mut mask_rows = SmallVec::<[&[u8]; 2048]>::new();
-        for y in 0..height {
-            let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
-                reason: "contour row is outside frame data",
-            })?;
-            mask_rows.push(row.data());
-        }
         self.hierarchy.clear();
         for contour in self.contours.items.drain(..) {
             self.point_buffers.push(contour.points);
         }
         if self.config.algorithm == ContourTraceAlgorithm::RasterBoundaryScan {
-            self.trace_raster_boundary_scan(&mask_rows, width, height, pixels);
+            self.trace_raster_boundary_scan(mask_rows, width, height, pixels);
             self.finish_contour_metrics(
                 timer,
-                kernel.path_kind,
+                path_kind,
                 pixels,
                 self.raster_boundary_scratch_bytes(),
             );
-            return Ok(&self.contours);
+            return Ok(());
         }
         if self.config.algorithm == ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing {
-            self.trace_suzuki_abe_external_borders(&mask_rows, width, height, pixels);
+            self.trace_suzuki_abe_external_borders(mask_rows, width, height, pixels);
             self.finish_contour_metrics(
                 timer,
-                kernel.path_kind,
+                path_kind,
                 pixels,
                 self.suzuki_abe_external_scratch_bytes(),
             );
-            return Ok(&self.contours);
+            return Ok(());
         }
         if self.config.algorithm == ContourTraceAlgorithm::SuzukiAbeCcompBorderFollowing {
-            self.trace_suzuki_abe_ccomp_borders(&mask_rows, width, height, pixels);
+            self.trace_suzuki_abe_ccomp_borders(mask_rows, width, height, pixels);
             self.finish_contour_metrics(
                 timer,
-                kernel.path_kind,
+                path_kind,
                 pixels,
                 self.suzuki_abe_ccomp_scratch_bytes(),
             );
-            return Ok(&self.contours);
+            return Ok(());
         }
         if self.config.external_only {
-            self.trace_external_component_boundaries(&mask_rows, width, height, pixels);
+            self.trace_external_component_boundaries(mask_rows, width, height, pixels);
             self.finish_contour_metrics(
                 timer,
-                kernel.path_kind,
+                path_kind,
                 pixels,
                 self.external_component_scratch_bytes(),
             );
-            return Ok(&self.contours);
+            return Ok(());
         }
         let mut use_tiny_labels = true;
         let mut use_wide_labels = false;
@@ -124,7 +201,7 @@ impl ContourFinder {
                         continue 'trace_components;
                     }
                     let contour =
-                        self.trace_component_boundary(&mask_rows, width, height, x, y, next_label)?;
+                        self.trace_component_boundary(mask_rows, width, height, x, y, next_label)?;
                     if !contour.points.is_empty() {
                         let contour_index = self.contours.items.len();
                         self.contours.items.push(contour);
@@ -140,7 +217,7 @@ impl ContourFinder {
             }
 
             if !self.config.external_only {
-                self.trace_hole_contours(&mask_rows, width, height)?;
+                self.trace_hole_contours(mask_rows, width, height)?;
             }
             break;
         }
@@ -149,8 +226,8 @@ impl ContourFinder {
             + self.queue.capacity() * size_of::<u32>()
             + self.marked_boundary_indices.capacity() * size_of::<u32>()
             + self.label_to_contour.capacity() * size_of::<Option<usize>>();
-        self.finish_contour_metrics(timer, kernel.path_kind, pixels, scratch_bytes);
-        Ok(&self.contours)
+        self.finish_contour_metrics(timer, path_kind, pixels, scratch_bytes);
+        Ok(())
     }
 
     fn finish_contour_metrics(

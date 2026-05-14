@@ -3,6 +3,7 @@ use crate::find_contours::{mask_foreground_bounds, row_all_nonzero, row_all_zero
 use eidos_core::{
     CvEventKind, CvInstrumentedOp, CvMetricsLevel, CvPathKind, FourCc, cv_path_declaration,
 };
+use eidos_frame::FrameRoi;
 use eidos_test_fixtures::{FixturePattern, FixtureSize, FrameFixture};
 
 #[test]
@@ -83,6 +84,96 @@ fn contour_finder_extracts_rectangle_boundary_on_padded_mask() {
             point_count: 6,
         }
     );
+}
+
+#[test]
+fn contour_finder_roi_bounds_scan_and_offsets_points() {
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 9,
+        height: 7,
+    })
+    .stride_padding(4)
+    .build_mask()
+    .expect("mask");
+    mask.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            if (3..=4).contains(&y) {
+                row.data()[4..=6].fill(255);
+            }
+        });
+    let roi = FrameRoi {
+        x: 3,
+        y: 2,
+        width: 5,
+        height: 4,
+    };
+    let mut full = ContourFinder::default();
+    let full_contours = full
+        .apply(ContourFinderArgs { mask: &mask })
+        .expect("full contours")
+        .clone();
+    let full_scratch = full.metrics().counters.scratch_high_water_bytes;
+    let mut bounded = ContourFinder::default();
+
+    let bounded_contours = bounded
+        .apply_roi(ContourFinderRoiArgs { mask: &mask, roi })
+        .expect("ROI contours")
+        .clone();
+
+    assert_eq!(bounded_contours, full_contours);
+    assert!(bounded.metrics().counters.scratch_high_water_bytes < full_scratch);
+    let measurements = ContourMeasurer::new().apply(&bounded_contours).clone();
+    assert_eq!(
+        measurements.items[0].bounds,
+        RectI {
+            x: 4,
+            y: 3,
+            width: 3,
+            height: 2,
+        }
+    );
+}
+
+#[test]
+fn contour_finder_roi_rejects_empty_and_out_of_bounds_windows() {
+    let mask = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 3,
+    })
+    .build_mask()
+    .expect("mask");
+    let mut finder = ContourFinder::default();
+
+    let empty = finder
+        .apply_roi(ContourFinderRoiArgs {
+            mask: &mask,
+            roi: FrameRoi {
+                x: 0,
+                y: 0,
+                width: 0,
+                height: 1,
+            },
+        })
+        .expect_err("empty ROI");
+    assert!(matches!(empty, EidosError::InvalidFrameDescriptor { .. }));
+
+    let out_of_bounds = finder
+        .apply_roi(ContourFinderRoiArgs {
+            mask: &mask,
+            roi: FrameRoi {
+                x: 3,
+                y: 0,
+                width: 2,
+                height: 1,
+            },
+        })
+        .expect_err("out-of-bounds ROI");
+    assert!(matches!(
+        out_of_bounds,
+        EidosError::InvalidFrameDescriptor { .. }
+    ));
 }
 
 #[test]
