@@ -146,7 +146,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 
 ### `eidos-color`
 
-- [ ] Review every conversion for generic per-pixel closure overhead.
+- [ ] Review every conversion for generic per-pixel closure overhead. A same-layout indexed-loop trial was rejected because focused 1080p metrics `metrics/current-color-same-layout-indexed-2026-05-14` did not improve HSV and regressed `rgb_to_ycbcr BGR3->BGR3` from the old run's roughly `2.58 ms` to roughly `5.26 ms`; mixed-layout and alpha-change paths still need review.
 - [ ] Split color conversion paths into same-layout, layout-change, channel-drop, and channel-add modes.
 - [ ] Add reusable conversion plans for video streams: coefficients, tables, output layout, and backend.
 - [ ] Consolidate channel swap, alpha handling, and mask apply with draw row primitives.
