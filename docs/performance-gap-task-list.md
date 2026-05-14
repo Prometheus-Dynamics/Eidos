@@ -104,7 +104,7 @@ The largest long-term win is to stop solving the same byte, row, stencil, and sc
 - [x] Add shared morphology min/max row kernels for mask and filter users. Frame owns binary 3x3 morphology rows for mask users plus grayscale 3x3 min/max/gradient inner rows for filter-style kernels.
 - [x] Add shared gradient row kernels for Sobel, Scharr, Prewitt, gate-by-gradient, and detector edge scoring. Frame owns Sobel/Prewitt/Scharr 3x3 magnitude rows plus gradient-threshold mask gating, with filter and mask callers routed through those shared kernels.
 - [x] Add shared row-ring lifetime support in scratch so video loops can reuse capacity. Scratch now owns a named `u8` row-ring plus `usize` row-tag helper that preserves capacity and invalidates tags between requests.
-- [ ] Add tests proving border rows match scalar reference for each supported border policy.
+- [x] Add tests proving border rows match scalar reference for each supported border policy. Frame now checks clamp, constant, reflect, replicate, and skip against an independent scalar oracle across empty, singleton, short, and odd-width rows.
 
 ### Scratch And State Primitives
 

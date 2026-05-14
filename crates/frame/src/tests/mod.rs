@@ -542,6 +542,70 @@ fn border_row_policies_match_documented_coordinate_semantics() {
 }
 
 #[test]
+fn border_row_policies_match_scalar_reference_for_supported_widths() {
+    fn reflect_index_scalar(mut coord: isize, len: usize) -> usize {
+        if len <= 1 {
+            return 0;
+        }
+        let max_coord = len as isize - 1;
+        while coord < 0 || coord > max_coord {
+            if coord < 0 {
+                coord = -coord;
+            }
+            if coord > max_coord {
+                coord = max_coord * 2 - coord;
+            }
+        }
+        coord as usize
+    }
+
+    fn value_scalar(policy: BorderRowPolicy, coord: isize, row: &[u8]) -> Option<u8> {
+        if row.is_empty() {
+            return match policy {
+                BorderRowPolicy::Constant(value) => Some(value),
+                BorderRowPolicy::Clamp
+                | BorderRowPolicy::Reflect
+                | BorderRowPolicy::Replicate
+                | BorderRowPolicy::Skip => None,
+            };
+        }
+        if (0..row.len() as isize).contains(&coord) {
+            return Some(row[coord as usize]);
+        }
+        match policy {
+            BorderRowPolicy::Clamp | BorderRowPolicy::Replicate => {
+                Some(row[coord.clamp(0, row.len() as isize - 1) as usize])
+            }
+            BorderRowPolicy::Constant(value) => Some(value),
+            BorderRowPolicy::Reflect => Some(row[reflect_index_scalar(coord, row.len())]),
+            BorderRowPolicy::Skip => None,
+        }
+    }
+
+    let policies = [
+        BorderRowPolicy::Clamp,
+        BorderRowPolicy::Constant(77),
+        BorderRowPolicy::Reflect,
+        BorderRowPolicy::Replicate,
+        BorderRowPolicy::Skip,
+    ];
+    for width in [0usize, 1, 2, 3, 4, 7] {
+        let row: Vec<u8> = (0..width)
+            .map(|index| ((index * 31 + 17) & 0xff) as u8)
+            .collect();
+        for policy in policies {
+            for coord in -12isize..=12 {
+                assert_eq!(
+                    border_value_u8(policy, coord, &row),
+                    value_scalar(policy, coord, &row),
+                    "policy {policy:?}, width {width}, coord {coord}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn neighborhood_3x3_u8_clamp_matches_edge_replicated_oracle() {
     for width in [0usize, 1, 2, 3, 7, 16, 17] {
         let row0: Vec<u8> = (0..width).map(|x| (x as u8).wrapping_mul(3)).collect();
