@@ -66,7 +66,7 @@ The largest long-term win is to stop solving the same byte, row, stencil, and sc
 - [ ] Add shared x86 `copy_row` or delegate to `copy_from_slice` only after benchmarks prove the standard path is best.
 - [ ] Add shared row fill for `u8`, packed3, packed4, and arbitrary repeated pixel values.
 - [ ] Add shared row blend/write-mask helpers that draw, color, and motion can reuse.
-- [ ] Add shared row min/max scan helpers for contrast, normalization, thresholding, and statistics.
+- [ ] Add shared row min/max scan helpers for contrast, normalization, thresholding, and statistics. Luma normalization and packed channel stats now use frame-owned scans; contrast/threshold users still need the same pass.
 - [x] Add shared row histogram helpers for luma, channel, and small-bin histograms. Frame now owns luma histograms, packed channel histograms, and scene small-bin delta histograms.
 - [ ] Add shared row compare helpers: threshold, range threshold, equality mask, greater-than mask.
 - [ ] Add shared row pack/unpack helpers for `u8`, `u16`, and `i16` intermediate buffers.

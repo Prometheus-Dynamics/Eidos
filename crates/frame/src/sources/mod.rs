@@ -4,9 +4,10 @@ use crate::{
     MultiPlaneRoi, PackedChannels, PackedColorRow, PackedColorRowMut, PackedColorRows,
     PackedColorRowsMut, PackedColorSink, PackedColorSource, Plane, PlaneRoi, RoiLumaRow,
     RoiLumaRows, RoiPackedColorRow, RoiPackedColorRows, YuvChroma, luma_strided_row, packed_luma,
-    packed_luma_rgb, packed_luma_row, sum_abs_diff_luma_strided_row, sum_abs_diff_native_row,
-    sum_abs_diff_packed_luma_row, validate_host_readable_layout, validate_readable,
-    validate_subsampled_roi_alignment, validate_writable,
+    packed_luma_fast, packed_luma_rgb, packed_luma_row, packed_rgb_offsets,
+    sum_abs_diff_luma_strided_row, sum_abs_diff_native_row, sum_abs_diff_packed_luma_row,
+    validate_host_readable_layout, validate_readable, validate_subsampled_roi_alignment,
+    validate_writable,
 };
 
 impl<'a> LumaSource<'a> {
@@ -735,6 +736,73 @@ pub fn build_luma_histogram_rows(
         }
     }
     Ok(())
+}
+
+pub fn min_max_luma_rows(rows: LumaRows<'_>) -> EidosResult<(u8, u8)> {
+    let width = rows.width();
+    let mut min_value = u8::MAX;
+    let mut max_value = u8::MIN;
+    match rows.kind() {
+        LumaSourceKind::Native | LumaSourceKind::Nv12 => {
+            for y in 0..rows.len() {
+                let row = rows.row(y)?;
+                let data = row
+                    .data()
+                    .get(..width)
+                    .ok_or(EidosError::InvalidFrameDescriptor {
+                        reason: "native luma min/max row is shorter than visible width",
+                    })?;
+                for value in data {
+                    min_value = min_value.min(*value);
+                    max_value = max_value.max(*value);
+                }
+            }
+        }
+        LumaSourceKind::Yuyv => {
+            let required = width
+                .checked_mul(2)
+                .ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "YUYV luma min/max row byte count overflowed",
+                })?;
+            for y in 0..rows.len() {
+                let row = rows.row(y)?;
+                let data =
+                    row.data()
+                        .get(..required)
+                        .ok_or(EidosError::InvalidFrameDescriptor {
+                            reason: "YUYV luma min/max row is shorter than visible width",
+                        })?;
+                for value in data.iter().step_by(2).take(width) {
+                    min_value = min_value.min(*value);
+                    max_value = max_value.max(*value);
+                }
+            }
+        }
+        LumaSourceKind::PackedColor(channels) => {
+            let bpp = channels.bytes_per_pixel();
+            let required = width
+                .checked_mul(bpp)
+                .ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "packed luma min/max row byte count overflowed",
+                })?;
+            let offsets = packed_rgb_offsets(channels);
+            for y in 0..rows.len() {
+                let row = rows.row(y)?;
+                let data =
+                    row.data()
+                        .get(..required)
+                        .ok_or(EidosError::InvalidFrameDescriptor {
+                            reason: "packed luma min/max row is shorter than visible width",
+                        })?;
+                for pixel in data.chunks_exact(bpp).take(width) {
+                    let value = packed_luma_fast(pixel, offsets);
+                    min_value = min_value.min(value);
+                    max_value = max_value.max(value);
+                }
+            }
+        }
+    }
+    Ok((min_value, max_value))
 }
 
 fn accumulate_luma_histogram_slice(values: impl Iterator<Item = u8>, histogram: &mut [u32; 256]) {

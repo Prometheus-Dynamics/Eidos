@@ -1478,6 +1478,41 @@ fn luma_histogram_rows_use_shared_layout_rules() {
 }
 
 #[test]
+fn min_max_luma_rows_use_shared_layout_rules() {
+    let mut bgr = frame(FourCc::BGR3, 3, 1, 12);
+    bgr.visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|_, mut row| {
+            row.data()
+                .copy_from_slice(&[3, 5, 7, 11, 13, 17, 19, 23, 29]);
+        });
+    let rows = luma_source(&bgr, LumaPolicy::PreferNative)
+        .expect("source")
+        .rows()
+        .expect("rows");
+    let expected = [
+        rgb8_luma(Rgb8 { r: 7, g: 5, b: 3 }),
+        rgb8_luma(Rgb8 {
+            r: 17,
+            g: 13,
+            b: 11,
+        }),
+        rgb8_luma(Rgb8 {
+            r: 29,
+            g: 23,
+            b: 19,
+        }),
+    ];
+    assert_eq!(
+        min_max_luma_rows(rows).expect("min max"),
+        (
+            *expected.iter().min().expect("min"),
+            *expected.iter().max().expect("max")
+        )
+    );
+}
+
+#[test]
 fn packed_channel_histogram_rows_use_shared_layout_rules() {
     let mut bgra = frame(FourCc::BGRA, 2, 1, 12);
     bgra.visible_rows_mut(0)

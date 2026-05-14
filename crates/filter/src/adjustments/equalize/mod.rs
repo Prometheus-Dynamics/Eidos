@@ -1,5 +1,6 @@
 use super::*;
 use crate::adjustments::baseline::build_equalize_table;
+use eidos_frame::{LumaPolicy, build_luma_histogram_rows, luma_source};
 
 impl EqualizeHistogram {
     pub fn new() -> Self {
@@ -16,17 +17,9 @@ impl EqualizeHistogram {
     pub fn apply(&mut self, args: LumaInPlaceArgs<'_>) -> EidosResult<()> {
         validate_luma_dst(args.frame)?;
         validate_writable(args.frame.as_frame_mut())?;
-        self.histogram.fill(0);
         let width = args.frame.as_frame().plane_shape(0)?.width;
-        let rows = args.frame.as_frame().visible_rows(0)?;
-        for y in 0..rows.len() {
-            let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
-                reason: "equalize source row is outside frame data",
-            })?;
-            for value in row.data().iter().take(width) {
-                self.histogram[*value as usize] += 1;
-            }
-        }
+        let rows = luma_source(args.frame.as_frame(), LumaPolicy::PreferNative)?.rows()?;
+        build_luma_histogram_rows(rows, &mut self.histogram)?;
         build_equalize_table(&self.histogram, &mut self.table);
         let mut rows = args.frame.as_frame_mut().visible_rows_mut(0)?;
         rows.for_each_row_mut(|_, mut row| {
