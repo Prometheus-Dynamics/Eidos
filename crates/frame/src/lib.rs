@@ -16,6 +16,8 @@ pub type EidosResult<T> = Result<T, EidosError>;
 mod allocation;
 mod output;
 mod pixels;
+#[doc(hidden)]
+pub mod row_kernels;
 mod sources;
 mod types;
 mod validation;

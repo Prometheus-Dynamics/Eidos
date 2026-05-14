@@ -3631,3 +3631,26 @@ fn rejects_compressed_frames_as_not_host_readable() {
         }
     ));
 }
+
+#[test]
+fn row_kernel_scalar_facade_matches_frame_owned_helpers() {
+    let src = [1, 9, 17, 25, 33];
+    let mut copied = [0; 7];
+    let copied_len = crate::row_kernels::scalar::copy_u8(5, &src, &mut copied).expect("copy");
+    assert_eq!(copied_len, 5);
+    assert_eq!(&copied[..5], &src);
+    assert_eq!(copied[5], 0);
+
+    crate::row_kernels::scalar::fill_u8(4, &mut copied, 3);
+    assert_eq!(&copied[..4], &[3, 3, 3, 3]);
+    assert_eq!(copied[4], 33);
+
+    let mut threshold = [0; 5];
+    crate::row_kernels::scalar::threshold_luma(16, &src, &mut threshold);
+    assert_eq!(threshold, [0, 0, 255, 255, 255]);
+
+    let mut diff = [0; 5];
+    crate::row_kernels::scalar::absdiff_u8(5, &src, &[5, 5, 20, 20, 40], &mut diff)
+        .expect("absdiff");
+    assert_eq!(diff, [4, 4, 3, 5, 7]);
+}
