@@ -50,6 +50,47 @@ fn typed_named_regions_are_reused() {
 }
 
 #[test]
+fn named_bitset_frame_provides_row_access_and_fast_clear_fill() {
+    let mut scratch = Scratch::new();
+    {
+        let mut frame = scratch.named_bitset_frame("visited", 10, 3);
+        assert_eq!(frame.width(), 10);
+        assert_eq!(frame.height(), 3);
+        assert_eq!(frame.stride_bytes(), 2);
+        assert_eq!(frame.data().len(), 6);
+        assert_eq!(frame.get(0, 0), Some(false));
+        assert!(frame.set(0, 0, true));
+        assert!(frame.set(9, 2, true));
+        assert_eq!(frame.get(0, 0), Some(true));
+        assert_eq!(frame.get(9, 2), Some(true));
+        assert_eq!(frame.get(10, 2), None);
+        assert_eq!(frame.row(2), Some(&[0, 0b0000_0010][..]));
+
+        frame.clear();
+        assert!(frame.data().iter().all(|byte| *byte == 0));
+
+        frame.fill();
+        assert_eq!(frame.row(0), Some(&[u8::MAX, 0b0000_0011][..]));
+        assert_eq!(frame.row(1), Some(&[u8::MAX, 0b0000_0011][..]));
+        assert!(frame.set_row_range(2, 2, 8));
+        assert_eq!(frame.row(2), Some(&[u8::MAX, 0b0000_0011][..]));
+        frame.clear();
+        assert!(frame.set_row_range(1, 2, 8));
+        assert_eq!(frame.row(1), Some(&[0b1111_1100, 0b0000_0001][..]));
+        assert!(!frame.set_row_range(1, 8, 2));
+    }
+    let capacity = scratch.capacity_bytes();
+
+    {
+        let mut frame = scratch.named_bitset_frame("visited", 5, 2);
+        frame.clear();
+        assert_eq!(frame.data(), &[0, 0]);
+    }
+    assert_eq!(scratch.capacity_bytes(), capacity);
+    assert_eq!(scratch.diagnostics().named_regions, 1);
+}
+
+#[test]
 fn additional_typed_regions_are_reused_and_cleared() {
     let mut scratch = Scratch::new();
     scratch.named_i32s("grad_x", 8).copy_from_slice(&[1; 8]);

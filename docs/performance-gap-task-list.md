@@ -108,7 +108,7 @@ The largest long-term win is to stop solving the same byte, row, stencil, and sc
 
 ### Scratch And State Primitives
 
-- [ ] Add shared bitset frame type with row-based access and fast clear/fill.
+- [x] Add shared bitset frame type with row-based access and fast clear/fill. Scratch now exposes a named borrowed bitset-frame view with byte stride, row access, get/set, range set, clear, and tail-masked fill.
 - [ ] Add shared compact queue/deque for flood fill, hysteresis, watershed, contour work, and active-frontier thinning.
 - [ ] Add shared label buffer abstraction with `u16` and `u32` backends plus overflow fallback.
 - [ ] Add shared row-run representation for connected components, contours, fill, and morphology reconstruction.

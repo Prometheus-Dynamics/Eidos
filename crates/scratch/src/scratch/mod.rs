@@ -1,5 +1,6 @@
 use crate::{
-    PyramidSpec, RowRingSpec, Scratch, ScratchDiagnostics, ScratchRequest, ScratchRequestError,
+    BitsetFrameMut, PyramidSpec, RowRingSpec, Scratch, ScratchDiagnostics, ScratchRequest,
+    ScratchRequestError, bitset_frame_len_bytes,
 };
 
 impl Scratch {
@@ -148,6 +149,16 @@ impl Scratch {
                 .max(base_capacity - old_region_capacity + new_region_capacity);
         }
         region
+    }
+
+    pub fn named_bitset_frame(
+        &mut self,
+        name: impl Into<String>,
+        width: usize,
+        height: usize,
+    ) -> BitsetFrameMut<'_> {
+        let len = bitset_frame_len_bytes(width, height);
+        BitsetFrameMut::new(width, height, self.named_bytes(name, len))
     }
 
     pub fn named_u32s(&mut self, name: impl Into<String>, len: usize) -> &mut [u32] {

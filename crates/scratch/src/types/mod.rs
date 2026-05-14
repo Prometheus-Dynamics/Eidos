@@ -113,6 +113,136 @@ pub struct BorrowedScratch<'a> {
     pub(crate) scratch: &'a mut Scratch,
 }
 
+pub struct BitsetFrameMut<'a> {
+    width: usize,
+    height: usize,
+    stride_bytes: usize,
+    data: &'a mut [u8],
+}
+
+impl<'a> BitsetFrameMut<'a> {
+    pub(crate) fn new(width: usize, height: usize, data: &'a mut [u8]) -> Self {
+        Self {
+            width,
+            height,
+            stride_bytes: bitset_frame_stride_bytes(width),
+            data,
+        }
+    }
+
+    pub fn width(&self) -> usize {
+        self.width
+    }
+
+    pub fn height(&self) -> usize {
+        self.height
+    }
+
+    pub fn stride_bytes(&self) -> usize {
+        self.stride_bytes
+    }
+
+    pub fn data(&self) -> &[u8] {
+        self.data
+    }
+
+    pub fn data_mut(&mut self) -> &mut [u8] {
+        self.data
+    }
+
+    pub fn row(&self, y: usize) -> Option<&[u8]> {
+        if y >= self.height {
+            return None;
+        }
+        let start = y.checked_mul(self.stride_bytes)?;
+        self.data.get(start..start + self.stride_bytes)
+    }
+
+    pub fn row_mut(&mut self, y: usize) -> Option<&mut [u8]> {
+        if y >= self.height {
+            return None;
+        }
+        let start = y.checked_mul(self.stride_bytes)?;
+        self.data.get_mut(start..start + self.stride_bytes)
+    }
+
+    pub fn clear(&mut self) {
+        self.data.fill(0);
+    }
+
+    pub fn fill(&mut self) {
+        self.data.fill(u8::MAX);
+        if self.width == 0 {
+            return;
+        }
+        let tail_bits = self.width & 7;
+        if tail_bits == 0 {
+            return;
+        }
+        let tail_mask = (1u8 << tail_bits) - 1;
+        for y in 0..self.height {
+            let tail_index = y * self.stride_bytes + self.stride_bytes - 1;
+            self.data[tail_index] &= tail_mask;
+        }
+    }
+
+    pub fn get(&self, x: usize, y: usize) -> Option<bool> {
+        if x >= self.width || y >= self.height {
+            return None;
+        }
+        let index = y * self.stride_bytes + (x >> 3);
+        Some((self.data[index] & (1u8 << (x & 7))) != 0)
+    }
+
+    pub fn set(&mut self, x: usize, y: usize, value: bool) -> bool {
+        if x >= self.width || y >= self.height {
+            return false;
+        }
+        let index = y * self.stride_bytes + (x >> 3);
+        let mask = 1u8 << (x & 7);
+        if value {
+            self.data[index] |= mask;
+        } else {
+            self.data[index] &= !mask;
+        }
+        true
+    }
+
+    pub fn set_row_range(&mut self, y: usize, start_x: usize, end_x: usize) -> bool {
+        if y >= self.height || start_x > end_x || end_x >= self.width {
+            return false;
+        }
+        if self.width == 0 {
+            return false;
+        }
+        let row_start = y * self.stride_bytes;
+        let start_byte = start_x >> 3;
+        let end_byte = end_x >> 3;
+        let start_bit = start_x & 7;
+        let end_bit = end_x & 7;
+        if start_byte == end_byte {
+            let start_mask = u8::MAX << start_bit;
+            let end_mask = u8::MAX >> (7 - end_bit);
+            self.data[row_start + start_byte] |= start_mask & end_mask;
+            return true;
+        }
+        self.data[row_start + start_byte] |= u8::MAX << start_bit;
+        if start_byte + 1 < end_byte {
+            self.data[row_start + start_byte + 1..row_start + end_byte].fill(u8::MAX);
+        }
+        self.data[row_start + end_byte] |= u8::MAX >> (7 - end_bit);
+        true
+    }
+}
+
+pub fn bitset_frame_stride_bytes(width: usize) -> usize {
+    width.saturating_add(7) / 8
+}
+
+pub fn bitset_frame_len_bytes(width: usize, height: usize) -> usize {
+    bitset_frame_stride_bytes(width).saturating_mul(height)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RowRingSpec {
     pub rows: usize,
