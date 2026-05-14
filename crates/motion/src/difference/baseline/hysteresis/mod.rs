@@ -81,12 +81,15 @@ pub(crate) fn threshold_hysteresis_rows(
         let prev_state = &state_ring[prev_slot * width..(prev_slot + 1) * width];
         let current_state = &state_ring[current_slot * width..(current_slot + 1) * width];
         let next_state = &state_ring[next_slot * width..(next_slot + 1) * width];
-        for x in 0..width {
-            let keep = current_state[x] == STRONG
-                || (current_state[x] == WEAK
-                    && touches_strong_rows(prev_state, current_state, next_state, width, x));
-            row.data()[x] = if keep { 255 } else { 0 };
-        }
+        eidos_frame::hysteresis_state_to_mask_row(
+            WEAK,
+            STRONG,
+            prev_state,
+            current_state,
+            next_state,
+            width,
+            row.data(),
+        );
     });
     result
 }
@@ -186,16 +189,4 @@ pub(crate) fn threshold_state(delta: u8, low: u8, high: u8) -> u8 {
     } else {
         0
     }
-}
-
-pub(crate) fn touches_strong_rows(
-    prev: &[u8],
-    current: &[u8],
-    next: &[u8],
-    width: usize,
-    x: usize,
-) -> bool {
-    let x0 = x.saturating_sub(1);
-    let x1 = x.saturating_add(1).min(width.saturating_sub(1));
-    prev[x0..=x1].contains(&2) || current[x0..=x1].contains(&2) || next[x0..=x1].contains(&2)
 }

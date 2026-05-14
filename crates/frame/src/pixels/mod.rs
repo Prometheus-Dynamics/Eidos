@@ -1665,6 +1665,51 @@ pub fn threshold_state_packed_luma_pair_row(
     }
 }
 
+pub fn hysteresis_state_to_mask_row(
+    weak: u8,
+    strong: u8,
+    prev_state: &[u8],
+    current_state: &[u8],
+    next_state: &[u8],
+    width: usize,
+    dst: &mut [u8],
+) {
+    let len = width
+        .min(dst.len())
+        .min(prev_state.len())
+        .min(current_state.len())
+        .min(next_state.len());
+    if len == 0 {
+        return;
+    }
+    dst[0] =
+        hysteresis_state_to_mask_pixel(weak, strong, prev_state, current_state, next_state, len, 0);
+    let mut x = 1usize;
+    while x + 1 < len {
+        dst[x] = hysteresis_state_to_mask_interior_pixel(
+            weak,
+            strong,
+            prev_state,
+            current_state,
+            next_state,
+            x,
+        );
+        x += 1;
+    }
+    if len > 1 {
+        let last = len - 1;
+        dst[last] = hysteresis_state_to_mask_pixel(
+            weak,
+            strong,
+            prev_state,
+            current_state,
+            next_state,
+            len,
+            last,
+        );
+    }
+}
+
 pub fn grayscale_arithmetic_packed_luma_pair_row(
     mode: GrayscaleArithmeticMode,
     threshold: Option<u8>,
@@ -3271,6 +3316,61 @@ fn threshold_state_packed_luma_pair_pixel<
         current[current_offset + CURRENT_B],
     );
     state[x] = threshold_state_from_delta(current_luma.abs_diff(prev_luma), low, high);
+}
+
+#[inline(always)]
+fn hysteresis_state_to_mask_pixel(
+    weak: u8,
+    strong: u8,
+    prev_state: &[u8],
+    current_state: &[u8],
+    next_state: &[u8],
+    len: usize,
+    x: usize,
+) -> u8 {
+    if current_state[x] == strong {
+        return 255;
+    }
+    if current_state[x] != weak {
+        return 0;
+    }
+    let x0 = x.saturating_sub(1);
+    let x1 = (x + 1).min(len - 1);
+    let keep = prev_state[x0] == strong
+        || prev_state[x] == strong
+        || prev_state[x1] == strong
+        || current_state[x0] == strong
+        || current_state[x1] == strong
+        || next_state[x0] == strong
+        || next_state[x] == strong
+        || next_state[x1] == strong;
+    0u8.wrapping_sub(keep as u8)
+}
+
+#[inline(always)]
+fn hysteresis_state_to_mask_interior_pixel(
+    weak: u8,
+    strong: u8,
+    prev_state: &[u8],
+    current_state: &[u8],
+    next_state: &[u8],
+    x: usize,
+) -> u8 {
+    if current_state[x] == strong {
+        return 255;
+    }
+    if current_state[x] != weak {
+        return 0;
+    }
+    let keep = prev_state[x - 1] == strong
+        || prev_state[x] == strong
+        || prev_state[x + 1] == strong
+        || current_state[x - 1] == strong
+        || current_state[x + 1] == strong
+        || next_state[x - 1] == strong
+        || next_state[x] == strong
+        || next_state[x + 1] == strong;
+    0u8.wrapping_sub(keep as u8)
 }
 
 fn grayscale_arithmetic_packed_luma_pair_row_layout<

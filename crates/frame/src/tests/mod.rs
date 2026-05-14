@@ -1095,6 +1095,42 @@ fn threshold_state_packed_luma_pair_row_matches_scalar_oracle_for_layout_pairs()
     }
 }
 
+#[test]
+fn hysteresis_state_to_mask_row_matches_scalar_oracle_for_tail_widths() {
+    for width in 0usize..96 {
+        let prev: Vec<u8> = (0..width)
+            .map(|index| ((index * 7 + width * 3) % 3) as u8)
+            .collect();
+        let current: Vec<u8> = (0..width)
+            .map(|index| ((index * 11 + width * 5 + 1) % 3) as u8)
+            .collect();
+        let next: Vec<u8> = (0..width)
+            .map(|index| ((index * 13 + width * 17 + 2) % 3) as u8)
+            .collect();
+        let mut dst = vec![0xAA; width + 3];
+        hysteresis_state_to_mask_row(1, 2, &prev, &current, &next, width, &mut dst);
+        let expected = (0..width)
+            .map(|x| hysteresis_mask_oracle(&prev, &current, &next, width, x))
+            .collect::<Vec<u8>>();
+        assert_eq!(&dst[..width], expected.as_slice(), "width {width}");
+        assert_eq!(&dst[width..], &[0xAA; 3], "tail was modified");
+    }
+}
+
+fn hysteresis_mask_oracle(prev: &[u8], current: &[u8], next: &[u8], width: usize, x: usize) -> u8 {
+    if current[x] == 2 {
+        return 255;
+    }
+    if current[x] != 1 {
+        return 0;
+    }
+    let x0 = x.saturating_sub(1);
+    let x1 = x.saturating_add(1).min(width.saturating_sub(1));
+    let keep =
+        prev[x0..=x1].contains(&2) || current[x0..=x1].contains(&2) || next[x0..=x1].contains(&2);
+    0u8.wrapping_sub(keep as u8)
+}
+
 fn threshold_state_oracle(delta: u8, low: u8, high: u8) -> u8 {
     if delta >= high {
         2
