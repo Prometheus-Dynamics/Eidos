@@ -825,6 +825,15 @@ fn hysteresis_threshold_keeps_weak_pixels_connected_to_strong_pixels() {
         .expect("hysteresis threshold");
 
     assert_eq!(threshold.scratch_diagnostics().named_regions, 1);
+    let diagnostics = threshold.diagnostics();
+    assert_eq!(diagnostics.classified_pixels, 18);
+    assert_eq!(diagnostics.initial_strong_pixels, 1);
+    assert_eq!(diagnostics.initial_weak_pixels, 3);
+    assert_eq!(diagnostics.promoted_weak_pixels, 2);
+    assert_eq!(diagnostics.queue_high_water, 2);
+    assert!(diagnostics.classify_time_ns > 0);
+    assert!(diagnostics.propagation_time_ns > 0);
+    assert!(diagnostics.finalize_time_ns > 0);
     let plane = mask.as_frame().planes().pop().expect("mask plane");
     assert_eq!(&plane.data()[0..6], &[0, 0, 0, 0, 0, 0]);
     assert_eq!(&plane.data()[6..7], &[0xA5]);

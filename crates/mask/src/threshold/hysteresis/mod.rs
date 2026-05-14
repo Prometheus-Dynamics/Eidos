@@ -6,6 +6,7 @@ impl HysteresisThreshold {
         Self {
             config,
             scratch: Scratch::new(),
+            diagnostics: HysteresisThresholdDiagnostics::default(),
         }
     }
 
@@ -15,6 +16,10 @@ impl HysteresisThreshold {
 
     pub fn scratch_diagnostics(&self) -> ScratchDiagnostics {
         self.scratch.diagnostics()
+    }
+
+    pub fn diagnostics(&self) -> HysteresisThresholdDiagnostics {
+        self.diagnostics
     }
 
     pub fn apply(&mut self, args: ThresholdArgs<'_>) -> EidosResult<()> {
@@ -31,7 +36,9 @@ impl HysteresisThreshold {
                 reason: "hysteresis threshold source luma shape and destination mask shape differ",
             });
         }
-        hysteresis_threshold_rows(self.config, source_rows, args.dst, &mut self.scratch)
+        self.diagnostics =
+            hysteresis_threshold_rows(self.config, source_rows, args.dst, &mut self.scratch)?;
+        Ok(())
     }
 
     pub fn apply_with_output<'a>(

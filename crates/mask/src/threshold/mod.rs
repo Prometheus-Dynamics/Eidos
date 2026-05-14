@@ -1,9 +1,9 @@
 use crate::{
     AdaptiveGaussianThreshold, AdaptiveMeanThreshold, AdaptiveThresholdConfig, EidosResult,
-    HysteresisThreshold, HysteresisThresholdConfig, LocalThresholdConfig, MaskOutput,
-    MaskOutputResult, MaskSpec, NiblackThreshold, OtsuThresholdArgs, RoiThresholdArgs,
-    SauvolaThreshold, ThresholdArgs, ThresholdConfig, ThresholdLuma, ThresholdOutputArgs,
-    TriangleThreshold,
+    HysteresisThreshold, HysteresisThresholdConfig, HysteresisThresholdDiagnostics,
+    LocalThresholdConfig, MaskOutput, MaskOutputResult, MaskSpec, NiblackThreshold,
+    OtsuThresholdArgs, RoiThresholdArgs, SauvolaThreshold, ThresholdArgs, ThresholdConfig,
+    ThresholdLuma, ThresholdOutputArgs, TriangleThreshold,
 };
 use eidos_core::{
     CvBackendKind, CvDimensions, CvInstrumentedOp, CvMetricsLevel, CvOperationId,

@@ -4,7 +4,7 @@ pub(crate) fn hysteresis_threshold_rows(
     src: eidos_frame::LumaRows<'_>,
     dst: &mut MaskFrame,
     scratch: &mut Scratch,
-) -> EidosResult<()> {
+) -> EidosResult<HysteresisThresholdDiagnostics> {
     let height = src.len();
     let width = src.width();
     let pixels = width.saturating_mul(height);
@@ -57,8 +57,13 @@ fn hysteresis_threshold_rows_with_queue<Q: HysteresisQueue>(
     high: u8,
     packed_classification: &mut [u8],
     queue: &mut Q,
-) -> EidosResult<()> {
+) -> EidosResult<HysteresisThresholdDiagnostics> {
     const STRONG: u8 = 2;
+    const WEAK: u8 = 1;
+    let mut diagnostics = HysteresisThresholdDiagnostics {
+        classified_pixels: width.saturating_mul(height),
+        ..HysteresisThresholdDiagnostics::default()
+    };
 
     let mut planes = dst.as_frame_mut().planes_mut();
     let plane = planes
@@ -69,6 +74,7 @@ fn hysteresis_threshold_rows_with_queue<Q: HysteresisQueue>(
     let stride = plane.stride();
     let state = plane.data();
 
+    let classify_start = std::time::Instant::now();
     for y in 0..height {
         let row = src.row(y)?;
         let row_start = y * stride;
@@ -79,8 +85,18 @@ fn hysteresis_threshold_rows_with_queue<Q: HysteresisQueue>(
             &mut state[row_start..row_start + width],
             packed_classification,
         )?;
+        for value in &state[row_start..row_start + width] {
+            if *value == STRONG {
+                diagnostics.initial_strong_pixels =
+                    diagnostics.initial_strong_pixels.saturating_add(1);
+            } else if *value == WEAK {
+                diagnostics.initial_weak_pixels = diagnostics.initial_weak_pixels.saturating_add(1);
+            }
+        }
     }
+    diagnostics.classify_time_ns = classify_start.elapsed().as_nanos();
 
+    let propagation_start = std::time::Instant::now();
     if stride == width {
         for y in 0..height {
             for x in 0..width {
@@ -129,7 +145,11 @@ fn hysteresis_threshold_rows_with_queue<Q: HysteresisQueue>(
             promote_weak_hysteresis_neighbors_strided(state, queue, width, height, stride, x, y);
         }
     }
+    diagnostics.propagation_time_ns = propagation_start.elapsed().as_nanos();
+    diagnostics.promoted_weak_pixels = queue.queue_len();
+    diagnostics.queue_high_water = queue.queue_len();
 
+    let finalize_start = std::time::Instant::now();
     for y in 0..height {
         let row_start = y * stride;
         let row = &mut state[row_start..row_start + width];
@@ -141,7 +161,8 @@ fn hysteresis_threshold_rows_with_queue<Q: HysteresisQueue>(
             *value = if *value == STRONG { 255 } else { 0 };
         }
     }
-    Ok(())
+    diagnostics.finalize_time_ns = finalize_start.elapsed().as_nanos();
+    Ok(diagnostics)
 }
 
 pub(crate) trait HysteresisQueue {

@@ -423,7 +423,7 @@ The slowest absolute runtimes are iterative mask algorithms. These need algorith
 ### Hysteresis
 
 - [ ] Replace full-frame byte state with a 2-bit or bitset state map if only weak/strong/visited states are needed.
-- [ ] Split classify, queue propagation, and finalize timings in metrics.
+- [x] Split classify, queue propagation, and finalize timings in metrics. `HysteresisThresholdDiagnostics` now reports classified pixels, initial weak/strong counts, promoted weak pixels, queue high-water, and nanosecond timings for classify, propagation, and finalize phases.
 - [x] Move weak/strong threshold classification into reusable frame row kernels for native luma, YUYV, and packed luma pairs.
 - [x] Move motion hysteresis finalize into a reusable frame row helper that checks direct 3x3 state neighbors without per-pixel slice searches.
 - [ ] Add x86 classify rows for thresholding weak/strong states.

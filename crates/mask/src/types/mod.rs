@@ -123,6 +123,18 @@ pub struct HysteresisThresholdConfig {
     pub high: u8,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HysteresisThresholdDiagnostics {
+    pub classified_pixels: usize,
+    pub initial_strong_pixels: usize,
+    pub initial_weak_pixels: usize,
+    pub promoted_weak_pixels: usize,
+    pub queue_high_water: usize,
+    pub classify_time_ns: u128,
+    pub propagation_time_ns: u128,
+    pub finalize_time_ns: u128,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MaskCombineOp {
     And,
@@ -699,6 +711,7 @@ pub struct AdaptiveGaussianThreshold {
 pub struct HysteresisThreshold {
     pub(crate) config: HysteresisThresholdConfig,
     pub(crate) scratch: Scratch,
+    pub(crate) diagnostics: HysteresisThresholdDiagnostics,
 }
 
 pub struct TriangleThreshold {
