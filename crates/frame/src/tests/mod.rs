@@ -4080,6 +4080,34 @@ fn row_kernel_scalar_facade_exposes_blend_and_mask_writes() {
 }
 
 #[test]
+fn temporal_byte_rows_match_scalar_oracles_for_tail_widths() {
+    for width in [0usize, 1, 2, 3, 4, 5, 15, 16, 17, 31, 32, 33, 63, 64, 65] {
+        let mut decay: Vec<u8> = (0..width).map(|x| ((x * 17 + 9) & 0xff) as u8).collect();
+        let mut expected_decay = decay.clone();
+        saturating_sub_constant_u8_row(width, &mut decay, 21);
+        for value in &mut expected_decay {
+            *value = value.saturating_sub(21);
+        }
+        assert_eq!(decay, expected_decay, "decay width {width}");
+
+        let mask: Vec<u8> = (0..width)
+            .map(|x| if x % 2 == 0 || x % 7 == 0 { 255 } else { 0 })
+            .collect();
+        let mut trail: Vec<u8> = (0..width).map(|x| ((x * 29 + 3) & 0xff) as u8).collect();
+        let mut expected_trail = trail.clone();
+        masked_saturating_add_else_sub_u8_row(width, &mask, &mut trail, 19, 11);
+        for (value, &mask) in expected_trail.iter_mut().zip(mask.iter()) {
+            if mask != 0 {
+                *value = value.saturating_add(19);
+            } else {
+                *value = value.saturating_sub(11);
+            }
+        }
+        assert_eq!(trail, expected_trail, "trail width {width}");
+    }
+}
+
+#[test]
 fn mask_highlight_blend_packed_rows_match_scalar_oracles_for_tail_widths() {
     for channels in [
         PackedChannels::Rgb,

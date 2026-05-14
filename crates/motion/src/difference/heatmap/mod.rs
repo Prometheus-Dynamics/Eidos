@@ -10,9 +10,8 @@ impl HeatMapFade {
         validate_writable(args.heatmap.as_frame_mut())?;
         let mut rows = args.heatmap.as_frame_mut().visible_rows_mut(0)?;
         rows.for_each_row_mut(|_, mut row| {
-            for value in row.data() {
-                *value = value.saturating_sub(self.config.decay);
-            }
+            let data = row.data();
+            eidos_frame::saturating_sub_constant_u8_row(data.len(), data, self.config.decay);
         });
         Ok(())
     }

@@ -132,6 +132,25 @@ pub(super) fn sparse_apply_mask_row(src: &[u8], dst: &mut [u8], value: u8) -> Op
     Some(unsafe { sparse_apply_mask_row_sse2(src, dst, value) })
 }
 
+pub(super) fn saturating_sub_constant_u8_row(row: &mut [u8], value: u8) -> usize {
+    if !has_sse2() {
+        return 0;
+    }
+    unsafe { saturating_sub_constant_u8_row_sse2(row, value) }
+}
+
+pub(super) fn masked_saturating_add_else_sub_u8_row(
+    mask: &[u8],
+    row: &mut [u8],
+    add_value: u8,
+    sub_value: u8,
+) -> usize {
+    if !has_sse2() {
+        return 0;
+    }
+    unsafe { masked_saturating_add_else_sub_u8_row_sse2(mask, row, add_value, sub_value) }
+}
+
 #[target_feature(enable = "sse2")]
 unsafe fn fill_u8_row_sse2(width: usize, row: &mut [u8], value: u8) -> usize {
     let len = width.min(row.len());
@@ -176,6 +195,49 @@ unsafe fn sparse_apply_mask_row_sse2(src: &[u8], dst: &mut [u8], value: u8) -> u
         x += 1;
     }
     changed
+}
+
+#[target_feature(enable = "sse2")]
+unsafe fn saturating_sub_constant_u8_row_sse2(row: &mut [u8], value: u8) -> usize {
+    let simd_len = row.len() & !15;
+    let value = _mm_set1_epi8(value as i8);
+    let mut x = 0usize;
+    while x < simd_len {
+        let current = unsafe { _mm_loadu_si128(row.as_ptr().add(x) as *const __m128i) };
+        let out = _mm_subs_epu8(current, value);
+        unsafe { _mm_storeu_si128(row.as_mut_ptr().add(x) as *mut __m128i, out) };
+        x += 16;
+    }
+    simd_len
+}
+
+#[target_feature(enable = "sse2")]
+unsafe fn masked_saturating_add_else_sub_u8_row_sse2(
+    mask: &[u8],
+    row: &mut [u8],
+    add_value: u8,
+    sub_value: u8,
+) -> usize {
+    let len = mask.len().min(row.len());
+    let simd_len = len & !15;
+    let zero = _mm_setzero_si128();
+    let add_value = _mm_set1_epi8(add_value as i8);
+    let sub_value = _mm_set1_epi8(sub_value as i8);
+    let mut x = 0usize;
+    while x < simd_len {
+        let current = unsafe { _mm_loadu_si128(row.as_ptr().add(x) as *const __m128i) };
+        let mask_values = unsafe { _mm_loadu_si128(mask.as_ptr().add(x) as *const __m128i) };
+        let inactive_mask = _mm_cmpeq_epi8(mask_values, zero);
+        let active = _mm_adds_epu8(current, add_value);
+        let inactive = _mm_subs_epu8(current, sub_value);
+        let out = _mm_or_si128(
+            _mm_andnot_si128(inactive_mask, active),
+            _mm_and_si128(inactive_mask, inactive),
+        );
+        unsafe { _mm_storeu_si128(row.as_mut_ptr().add(x) as *mut __m128i, out) };
+        x += 16;
+    }
+    simd_len
 }
 
 #[target_feature(enable = "sse2")]

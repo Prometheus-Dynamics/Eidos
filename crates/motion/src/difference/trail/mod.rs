@@ -23,18 +23,13 @@ impl MotionTrail {
                 });
                 return;
             };
-            for (x, value) in heat_row
-                .data()
-                .iter_mut()
-                .enumerate()
-                .take(mask_rows.row_bytes())
-            {
-                if mask_row.data()[x] != 0 {
-                    *value = value.saturating_add(self.config.active_increment);
-                } else {
-                    *value = value.saturating_sub(self.config.inactive_decay);
-                }
-            }
+            eidos_frame::masked_saturating_add_else_sub_u8_row(
+                mask_rows.row_bytes(),
+                mask_row.data(),
+                heat_row.data(),
+                self.config.active_increment,
+                self.config.inactive_decay,
+            );
         });
         result
     }

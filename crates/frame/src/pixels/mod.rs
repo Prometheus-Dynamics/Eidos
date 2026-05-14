@@ -153,6 +153,49 @@ pub fn sparse_apply_mask_row(src: &[u8], dst: &mut [u8], value: u8) -> u32 {
     sparse_apply_mask_row_scalar(&src[..len], &mut dst[..len], value)
 }
 
+pub fn saturating_sub_constant_u8_row(width: usize, row: &mut [u8], value: u8) {
+    let len = width.min(row.len());
+    if value == 0 {
+        return;
+    }
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    let start = x86::saturating_sub_constant_u8_row(&mut row[..len], value);
+    #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+    let start = 0usize;
+    for value_ref in &mut row[start..len] {
+        *value_ref = value_ref.saturating_sub(value);
+    }
+}
+
+pub fn masked_saturating_add_else_sub_u8_row(
+    width: usize,
+    mask: &[u8],
+    row: &mut [u8],
+    add_value: u8,
+    sub_value: u8,
+) {
+    let len = width.min(mask.len()).min(row.len());
+    if len == 0 {
+        return;
+    }
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    let start = x86::masked_saturating_add_else_sub_u8_row(
+        &mask[..len],
+        &mut row[..len],
+        add_value,
+        sub_value,
+    );
+    #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+    let start = 0usize;
+    for x in start..len {
+        if mask[x] != 0 {
+            row[x] = row[x].saturating_add(add_value);
+        } else {
+            row[x] = row[x].saturating_sub(sub_value);
+        }
+    }
+}
+
 #[inline(always)]
 fn packed_rgba_pattern(channels: PackedChannels, color: Rgba8) -> [u8; 4] {
     match channels {
