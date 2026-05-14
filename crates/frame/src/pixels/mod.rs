@@ -477,6 +477,39 @@ pub fn sum_abs_diff_packed_luma_row(
     }
 }
 
+pub fn abs_diff_packed_luma_row(
+    channels: PackedChannels,
+    width: usize,
+    prev: &[u8],
+    current: &[u8],
+    dst: &mut [u8],
+) {
+    let len = width
+        .min(dst.len())
+        .min(prev.len() / channels.bytes_per_pixel())
+        .min(current.len() / channels.bytes_per_pixel());
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        if x86::abs_diff_packed_luma_row(channels, len, prev, current, &mut dst[..len]) {
+            return;
+        }
+    }
+    match channels {
+        PackedChannels::Rgb => {
+            abs_diff_packed_luma_row_layout::<3, 0, 1, 2>(len, prev, current, dst)
+        }
+        PackedChannels::Bgr => {
+            abs_diff_packed_luma_row_layout::<3, 2, 1, 0>(len, prev, current, dst)
+        }
+        PackedChannels::Rgba => {
+            abs_diff_packed_luma_row_layout::<4, 0, 1, 2>(len, prev, current, dst)
+        }
+        PackedChannels::Bgra => {
+            abs_diff_packed_luma_row_layout::<4, 2, 1, 0>(len, prev, current, dst)
+        }
+    }
+}
+
 pub fn combine_binary_mask_row(
     mode: BinaryMaskCombineMode,
     lhs: &[u8],
@@ -1318,6 +1351,30 @@ fn sum_abs_diff_packed_luma_row_layout<
         sum += u64::from(current_luma.abs_diff(prev_luma));
     }
     sum
+}
+
+#[inline]
+fn abs_diff_packed_luma_row_layout<
+    const BPP: usize,
+    const R: usize,
+    const G: usize,
+    const B: usize,
+>(
+    width: usize,
+    prev: &[u8],
+    current: &[u8],
+    dst: &mut [u8],
+) {
+    let len = width
+        .min(dst.len())
+        .min(prev.len() / BPP)
+        .min(current.len() / BPP);
+    for x in 0..len {
+        let base = x * BPP;
+        let prev_luma = packed_luma_rgb(prev[base + R], prev[base + G], prev[base + B]);
+        let current_luma = packed_luma_rgb(current[base + R], current[base + G], current[base + B]);
+        dst[x] = current_luma.abs_diff(prev_luma);
+    }
 }
 
 #[inline]

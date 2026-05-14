@@ -99,19 +99,27 @@ pub(crate) fn write_abs_diff_fast_row(
         ) => {
             let prev = prev_row.data().get(..width)?;
             let current = current_row.data().get(..width)?;
-            write_abs_diff_native_row(prev, current, dst);
+            eidos_frame::grayscale_arithmetic_native_row(
+                eidos_frame::GrayscaleArithmeticMode::AbsDiff,
+                None,
+                prev,
+                current,
+                dst,
+            );
             Some(())
         }
         (LumaSourceKind::Yuyv, LumaSourceKind::Yuyv) => {
             let prev = prev_row.data().get(..width.saturating_mul(2))?;
             let current = current_row.data().get(..width.saturating_mul(2))?;
-            for ((prev, current), dst) in prev
-                .chunks_exact(2)
-                .zip(current.chunks_exact(2))
-                .zip(dst.iter_mut())
-            {
-                *dst = current[0].abs_diff(prev[0]);
-            }
+            eidos_frame::grayscale_arithmetic_strided_row(
+                eidos_frame::GrayscaleArithmeticMode::AbsDiff,
+                None,
+                2,
+                width,
+                prev,
+                current,
+                dst,
+            );
             Some(())
         }
         (
@@ -122,7 +130,7 @@ pub(crate) fn write_abs_diff_fast_row(
                 let bpp = prev_channels.bytes_per_pixel();
                 let prev = prev_row.data().get(..width.saturating_mul(bpp))?;
                 let current = current_row.data().get(..width.saturating_mul(bpp))?;
-                write_abs_diff_packed_same_layout(prev, current, prev_channels, dst);
+                eidos_frame::abs_diff_packed_luma_row(prev_channels, width, prev, current, dst);
                 return Some(());
             }
             let prev_bpp = prev_channels.bytes_per_pixel();
@@ -145,48 +153,5 @@ pub(crate) fn write_abs_diff_fast_row(
             Some(())
         }
         _ => None,
-    }
-}
-
-#[inline(always)]
-pub(crate) fn write_abs_diff_native_row(prev: &[u8], current: &[u8], dst: &mut [u8]) {
-    debug_assert!(prev.len() >= dst.len());
-    debug_assert!(current.len() >= dst.len());
-    for ((prev, current), dst) in prev.iter().zip(current.iter()).zip(dst.iter_mut()) {
-        *dst = current.abs_diff(*prev);
-    }
-}
-
-pub(crate) fn write_abs_diff_packed_same_layout(
-    prev: &[u8],
-    current: &[u8],
-    channels: PackedChannels,
-    dst: &mut [u8],
-) {
-    match channels {
-        PackedChannels::Rgb | PackedChannels::Rgba => {
-            let bpp = channels.bytes_per_pixel();
-            for ((prev, current), dst) in prev
-                .chunks_exact(bpp)
-                .zip(current.chunks_exact(bpp))
-                .zip(dst.iter_mut())
-            {
-                let prev_luma = packed_luma_rgb(prev[0], prev[1], prev[2]);
-                let current_luma = packed_luma_rgb(current[0], current[1], current[2]);
-                *dst = current_luma.abs_diff(prev_luma);
-            }
-        }
-        PackedChannels::Bgr | PackedChannels::Bgra => {
-            let bpp = channels.bytes_per_pixel();
-            for ((prev, current), dst) in prev
-                .chunks_exact(bpp)
-                .zip(current.chunks_exact(bpp))
-                .zip(dst.iter_mut())
-            {
-                let prev_luma = packed_luma_rgb(prev[2], prev[1], prev[0]);
-                let current_luma = packed_luma_rgb(current[2], current[1], current[0]);
-                *dst = current_luma.abs_diff(prev_luma);
-            }
-        }
     }
 }

@@ -468,6 +468,44 @@ pub(super) fn sum_abs_diff_packed_luma_row(
     }
 }
 
+pub(super) fn abs_diff_packed_luma_row(
+    channels: PackedChannels,
+    width: usize,
+    prev: &[u8],
+    current: &[u8],
+    dst: &mut [u8],
+) -> bool {
+    if !is_x86_feature_detected!("ssse3") {
+        return false;
+    }
+    match channels {
+        PackedChannels::Rgb => {
+            unsafe { abs_diff_packed_luma_row_bpp3_ssse3::<0, 1, 2>(width, prev, current, dst) };
+            true
+        }
+        PackedChannels::Bgr => {
+            unsafe { abs_diff_packed_luma_row_bpp3_ssse3::<2, 1, 0>(width, prev, current, dst) };
+            true
+        }
+        PackedChannels::Rgba => {
+            if is_x86_feature_detected!("avx2") {
+                unsafe { abs_diff_packed_luma_row_bpp4_avx2::<0, 1, 2>(width, prev, current, dst) };
+                return true;
+            }
+            unsafe { abs_diff_packed_luma_row_bpp4_ssse3::<0, 1, 2>(width, prev, current, dst) };
+            true
+        }
+        PackedChannels::Bgra => {
+            if is_x86_feature_detected!("avx2") {
+                unsafe { abs_diff_packed_luma_row_bpp4_avx2::<2, 1, 0>(width, prev, current, dst) };
+                return true;
+            }
+            unsafe { abs_diff_packed_luma_row_bpp4_ssse3::<2, 1, 0>(width, prev, current, dst) };
+            true
+        }
+    }
+}
+
 pub(super) fn combine_binary_mask_row(
     mode: BinaryMaskCombineMode,
     lhs: &[u8],
@@ -1831,6 +1869,162 @@ unsafe fn sum_abs_diff_packed_luma_row_bpp4_avx2<const R: i8, const G: i8, const
     sum
 }
 
+#[target_feature(enable = "ssse3")]
+unsafe fn abs_diff_packed_luma_row_bpp3_ssse3<const R: i8, const G: i8, const B: i8>(
+    width: usize,
+    prev: &[u8],
+    current: &[u8],
+    dst: &mut [u8],
+) {
+    let len = width
+        .min(dst.len())
+        .min(prev.len() / 3)
+        .min(current.len() / 3);
+    let simd_len = len & !15;
+    let mut x = 0usize;
+    while x < simd_len {
+        let base = x * 3;
+        let pa = unsafe { _mm_loadu_si128(prev.as_ptr().add(base) as *const __m128i) };
+        let pb = unsafe { _mm_loadu_si128(prev.as_ptr().add(base + 16) as *const __m128i) };
+        let pc = unsafe { _mm_loadu_si128(prev.as_ptr().add(base + 32) as *const __m128i) };
+        let ca = unsafe { _mm_loadu_si128(current.as_ptr().add(base) as *const __m128i) };
+        let cb = unsafe { _mm_loadu_si128(current.as_ptr().add(base + 16) as *const __m128i) };
+        let cc = unsafe { _mm_loadu_si128(current.as_ptr().add(base + 32) as *const __m128i) };
+        let prev_luma = luma_16_u8(
+            gather_bpp3_channel::<R>(pa, pb, pc),
+            gather_bpp3_channel::<G>(pa, pb, pc),
+            gather_bpp3_channel::<B>(pa, pb, pc),
+        );
+        let current_luma = luma_16_u8(
+            gather_bpp3_channel::<R>(ca, cb, cc),
+            gather_bpp3_channel::<G>(ca, cb, cc),
+            gather_bpp3_channel::<B>(ca, cb, cc),
+        );
+        let delta = _mm_or_si128(
+            _mm_subs_epu8(current_luma, prev_luma),
+            _mm_subs_epu8(prev_luma, current_luma),
+        );
+        unsafe { _mm_storeu_si128(dst.as_mut_ptr().add(x) as *mut __m128i, delta) };
+        x += 16;
+    }
+    while x < len {
+        let base = x * 3;
+        let prev_luma = ((77u16 * u16::from(prev[base + R as usize])
+            + 150u16 * u16::from(prev[base + G as usize])
+            + 29u16 * u16::from(prev[base + B as usize]))
+            >> 8) as u8;
+        let current_luma = ((77u16 * u16::from(current[base + R as usize])
+            + 150u16 * u16::from(current[base + G as usize])
+            + 29u16 * u16::from(current[base + B as usize]))
+            >> 8) as u8;
+        dst[x] = current_luma.abs_diff(prev_luma);
+        x += 1;
+    }
+}
+
+#[target_feature(enable = "ssse3")]
+unsafe fn abs_diff_packed_luma_row_bpp4_ssse3<const R: i8, const G: i8, const B: i8>(
+    width: usize,
+    prev: &[u8],
+    current: &[u8],
+    dst: &mut [u8],
+) {
+    let len = width
+        .min(dst.len())
+        .min(prev.len() / 4)
+        .min(current.len() / 4);
+    let simd_len = len & !15;
+    let mut x = 0usize;
+    while x < simd_len {
+        let base = x * 4;
+        let pa = unsafe { _mm_loadu_si128(prev.as_ptr().add(base) as *const __m128i) };
+        let pb = unsafe { _mm_loadu_si128(prev.as_ptr().add(base + 16) as *const __m128i) };
+        let pc = unsafe { _mm_loadu_si128(prev.as_ptr().add(base + 32) as *const __m128i) };
+        let pd = unsafe { _mm_loadu_si128(prev.as_ptr().add(base + 48) as *const __m128i) };
+        let ca = unsafe { _mm_loadu_si128(current.as_ptr().add(base) as *const __m128i) };
+        let cb = unsafe { _mm_loadu_si128(current.as_ptr().add(base + 16) as *const __m128i) };
+        let cc = unsafe { _mm_loadu_si128(current.as_ptr().add(base + 32) as *const __m128i) };
+        let cd = unsafe { _mm_loadu_si128(current.as_ptr().add(base + 48) as *const __m128i) };
+        let prev_luma = luma_16_u8(
+            gather_bpp4_channel::<R>(pa, pb, pc, pd),
+            gather_bpp4_channel::<G>(pa, pb, pc, pd),
+            gather_bpp4_channel::<B>(pa, pb, pc, pd),
+        );
+        let current_luma = luma_16_u8(
+            gather_bpp4_channel::<R>(ca, cb, cc, cd),
+            gather_bpp4_channel::<G>(ca, cb, cc, cd),
+            gather_bpp4_channel::<B>(ca, cb, cc, cd),
+        );
+        let delta = _mm_or_si128(
+            _mm_subs_epu8(current_luma, prev_luma),
+            _mm_subs_epu8(prev_luma, current_luma),
+        );
+        unsafe { _mm_storeu_si128(dst.as_mut_ptr().add(x) as *mut __m128i, delta) };
+        x += 16;
+    }
+    while x < len {
+        let base = x * 4;
+        let prev_luma = ((77u16 * u16::from(prev[base + R as usize])
+            + 150u16 * u16::from(prev[base + G as usize])
+            + 29u16 * u16::from(prev[base + B as usize]))
+            >> 8) as u8;
+        let current_luma = ((77u16 * u16::from(current[base + R as usize])
+            + 150u16 * u16::from(current[base + G as usize])
+            + 29u16 * u16::from(current[base + B as usize]))
+            >> 8) as u8;
+        dst[x] = current_luma.abs_diff(prev_luma);
+        x += 1;
+    }
+}
+
+#[target_feature(enable = "avx2")]
+unsafe fn abs_diff_packed_luma_row_bpp4_avx2<const R: i8, const G: i8, const B: i8>(
+    width: usize,
+    prev: &[u8],
+    current: &[u8],
+    dst: &mut [u8],
+) {
+    let len = width
+        .min(dst.len())
+        .min(prev.len() / 4)
+        .min(current.len() / 4);
+    let simd_len = len & !7;
+    let zero = _mm256_setzero_si256();
+    let mut x = 0usize;
+    while x < simd_len {
+        let base = x * 4;
+        let prev_pixels = unsafe { _mm256_loadu_si256(prev.as_ptr().add(base) as *const __m256i) };
+        let current_pixels =
+            unsafe { _mm256_loadu_si256(current.as_ptr().add(base) as *const __m256i) };
+        let prev_luma = _mm256_srli_epi16::<8>(luma_sum_8_packed4_u16::<R, G, B>(prev_pixels));
+        let current_luma =
+            _mm256_srli_epi16::<8>(luma_sum_8_packed4_u16::<R, G, B>(current_pixels));
+        let prev_luma = _mm256_packus_epi16(prev_luma, zero);
+        let current_luma = _mm256_packus_epi16(current_luma, zero);
+        let prev_luma = _mm256_castsi256_si128(_mm256_permute4x64_epi64::<0xd8>(prev_luma));
+        let current_luma = _mm256_castsi256_si128(_mm256_permute4x64_epi64::<0xd8>(current_luma));
+        let delta = _mm_or_si128(
+            _mm_subs_epu8(current_luma, prev_luma),
+            _mm_subs_epu8(prev_luma, current_luma),
+        );
+        unsafe { _mm_storel_epi64(dst.as_mut_ptr().add(x) as *mut __m128i, delta) };
+        x += 8;
+    }
+    while x < len {
+        let base = x * 4;
+        let prev_luma = ((77u16 * u16::from(prev[base + R as usize])
+            + 150u16 * u16::from(prev[base + G as usize])
+            + 29u16 * u16::from(prev[base + B as usize]))
+            >> 8) as u8;
+        let current_luma = ((77u16 * u16::from(current[base + R as usize])
+            + 150u16 * u16::from(current[base + G as usize])
+            + 29u16 * u16::from(current[base + B as usize]))
+            >> 8) as u8;
+        dst[x] = current_luma.abs_diff(prev_luma);
+        x += 1;
+    }
+}
+
 #[target_feature(enable = "sse2")]
 unsafe fn threshold_luma_native_row_sse2(level: u8, src: &[u8], dst: &mut [u8]) {
     let len = src.len().min(dst.len());
@@ -2947,23 +3141,31 @@ fn gather_bpp3_channel_masks<const SHIFT_B: i32, const SHIFT_C: i32>(
 #[target_feature(enable = "ssse3")]
 fn luma_sum_16_u16(r: __m128i, g: __m128i, b: __m128i) -> (__m128i, __m128i) {
     let zero = _mm_setzero_si128();
-    let wr = _mm_set1_epi16(77);
-    let wg = _mm_set1_epi16(150);
     let wb = _mm_set1_epi16(29);
+    let rg_weights0 = _mm_setr_epi8(
+        38, 75, 38, 75, 38, 75, 38, 75, 38, 75, 38, 75, 38, 75, 38, 75,
+    );
+    let rg_weights1 = _mm_setr_epi8(
+        39, 75, 39, 75, 39, 75, 39, 75, 39, 75, 39, 75, 39, 75, 39, 75,
+    );
 
-    let r_lo = _mm_unpacklo_epi8(r, zero);
-    let r_hi = _mm_unpackhi_epi8(r, zero);
-    let g_lo = _mm_unpacklo_epi8(g, zero);
-    let g_hi = _mm_unpackhi_epi8(g, zero);
+    let rg_lo = _mm_unpacklo_epi8(r, g);
+    let rg_hi = _mm_unpackhi_epi8(r, g);
     let b_lo = _mm_unpacklo_epi8(b, zero);
     let b_hi = _mm_unpackhi_epi8(b, zero);
 
     let lo = _mm_add_epi16(
-        _mm_add_epi16(_mm_mullo_epi16(r_lo, wr), _mm_mullo_epi16(g_lo, wg)),
+        _mm_add_epi16(
+            _mm_maddubs_epi16(rg_lo, rg_weights0),
+            _mm_maddubs_epi16(rg_lo, rg_weights1),
+        ),
         _mm_mullo_epi16(b_lo, wb),
     );
     let hi = _mm_add_epi16(
-        _mm_add_epi16(_mm_mullo_epi16(r_hi, wr), _mm_mullo_epi16(g_hi, wg)),
+        _mm_add_epi16(
+            _mm_maddubs_epi16(rg_hi, rg_weights0),
+            _mm_maddubs_epi16(rg_hi, rg_weights1),
+        ),
         _mm_mullo_epi16(b_hi, wb),
     );
     (lo, hi)

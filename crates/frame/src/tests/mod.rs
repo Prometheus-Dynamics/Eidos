@@ -657,6 +657,39 @@ fn sum_abs_diff_packed_luma_row_matches_scalar_oracle_for_tail_widths() {
 }
 
 #[test]
+fn abs_diff_packed_luma_row_matches_scalar_oracle_for_tail_widths() {
+    for channels in [
+        PackedChannels::Rgb,
+        PackedChannels::Bgr,
+        PackedChannels::Rgba,
+        PackedChannels::Bgra,
+    ] {
+        let bpp = channels.bytes_per_pixel();
+        let (r, g, b) = packed_rgb_offsets(channels);
+        for width in [1usize, 3, 15, 16, 17, 31, 32, 33, 47] {
+            let prev: Vec<u8> = (0..width * bpp)
+                .map(|index| ((index * 23 + width * 7 + bpp * 11) & 0xff) as u8)
+                .collect();
+            let current: Vec<u8> = (0..width * bpp)
+                .map(|index| ((index * 41 + width * 3 + bpp * 17) & 0xff) as u8)
+                .collect();
+            let expected = prev
+                .chunks_exact(bpp)
+                .zip(current.chunks_exact(bpp))
+                .map(|(prev, current)| {
+                    let prev_luma = packed_luma_rgb(prev[r], prev[g], prev[b]);
+                    let current_luma = packed_luma_rgb(current[r], current[g], current[b]);
+                    current_luma.abs_diff(prev_luma)
+                })
+                .collect::<Vec<u8>>();
+            let mut dst = vec![0u8; width];
+            abs_diff_packed_luma_row(channels, width, &prev, &current, &mut dst);
+            assert_eq!(dst, expected, "channels {channels:?}, width {width}");
+        }
+    }
+}
+
+#[test]
 fn sum_abs_diff_luma_strided_row_matches_scalar_oracle_for_tail_widths() {
     for width in 0..65usize {
         let prev: Vec<u8> = (0..width * 2 + 3)
