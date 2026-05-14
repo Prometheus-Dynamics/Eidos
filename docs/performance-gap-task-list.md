@@ -404,7 +404,7 @@ The slowest absolute runtimes are iterative mask algorithms. These need algorith
 - [ ] Add active-frontier tracking for Zhang-Suen: after an iteration, enqueue only neighbors of changed pixels.
 - [ ] Add row bitset occupancy to skip rows with no candidate foreground.
 - [ ] Add tile/stripe dirty flags to avoid full-frame scans after convergence becomes local.
-- [ ] Add early convergence checks based on changed-count, not full-frame equality scans.
+- [x] Add early convergence checks based on changed-count, not full-frame equality scans. Zhang-Suen subiterations now use deletion-mark counts to drive convergence and expose those changed-pixel counts through metrics; no full-frame equality scan is used for termination.
 - [x] Reject scalar neighbor mask lookup table for the 8-neighborhood deletion predicates. The table preserved the Zhang-Suen deletion rules but regressed the focused 1080p rerun `metrics/current-zhang-suen-lut-2026-05-14`: random moved from roughly `1369 ms` current to `1556-1572 ms`, and equal rows from roughly `512 ms` to `671 ms`. The next useful work is reducing visited pixels/active bounds, not replacing the existing predicate math.
 - [ ] Add x86 helper to compute candidate foreground/neighbor occupancy masks per row.
 - [ ] Keep final deletion decisions scalar if vectorizing the predicate risks changing order semantics.
