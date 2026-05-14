@@ -9,10 +9,15 @@ use crate::{
     SkeletonizeConfig, SparsePruner, ThresholdArgs, ThresholdConfig, ThresholdLuma,
     ToleranceLumaFloodFill, WatershedPrep, WatershedPrepConfig,
 };
+use eidos_core::{
+    CvBackendKind, CvDimensions, CvInstrumentedOp, CvMetricsLevel, CvOperationId,
+    CvOperationMetrics, CvPathKind, CvPathPolicy,
+};
 use eidos_core::{EidosError, MaskFrame};
 use eidos_frame::{
-    LumaPolicy, allocate_mask_like, luma_source, validate_mask_dst, validate_no_alias_if_required,
-    validate_same_dimensions, validate_writable,
+    FrameFormatClass, LumaPolicy, allocate_mask_like, luma_source, validate_mask_dst,
+    validate_no_alias_if_required, validate_same_dimensions, validate_writable,
+    visible_frame_bytes,
 };
 use eidos_scratch::{Scratch, ScratchDiagnostics};
 

@@ -37,6 +37,20 @@ impl MaskBounds {
             .saturating_add(1)
             .saturating_mul(self.max_y.saturating_sub(self.min_y).saturating_add(1))
     }
+
+    pub(crate) fn height(self) -> usize {
+        if self.min_y == usize::MAX {
+            return 0;
+        }
+        self.max_y.saturating_sub(self.min_y).saturating_add(1)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SkeletonizeStats {
+    pub(crate) iterations: u64,
+    pub(crate) skipped_rows: u64,
+    pub(crate) changed_pixels: u64,
 }
 
 pub(crate) fn mask_foreground_bounds(mask: &MaskFrame) -> EidosResult<Option<MaskBounds>> {
@@ -521,7 +535,7 @@ pub(crate) fn zhang_suen_thinning(
     current: &mut Vec<u8>,
     marks_u16: &mut Vec<u16>,
     marks_u32: &mut Vec<u32>,
-) -> EidosResult<()> {
+) -> EidosResult<SkeletonizeStats> {
     let rows = src.as_frame().visible_rows(0)?;
     let width = rows.row_bytes();
     let height = rows.len();
@@ -558,18 +572,14 @@ pub(crate) fn zhang_suen_thinning(
     }
 
     if pixels <= u16::MAX as usize {
-        zhang_suen_thin_current(current, marks_u16, width, height, active);
+        let stats = zhang_suen_thin_current(current, marks_u16, width, height, active);
+        write_zhang_suen_output(dst, current, width)?;
+        return Ok(stats);
     } else {
-        zhang_suen_thin_current(current, marks_u32, width, height, active);
+        let stats = zhang_suen_thin_current(current, marks_u32, width, height, active);
+        write_zhang_suen_output(dst, current, width)?;
+        return Ok(stats);
     }
-
-    let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
-    dst_rows.for_each_row_mut(|y, mut row| {
-        for x in 0..width {
-            row.data()[x] = if current[y * width + x] != 0 { 255 } else { 0 };
-        }
-    });
-    Ok(())
 }
 
 pub(crate) fn zhang_suen_thinning_contiguous(
@@ -578,7 +588,7 @@ pub(crate) fn zhang_suen_thinning_contiguous(
     height: usize,
     current: &mut [u8],
     marks: &mut impl ZhangSuenMarkBuffer,
-) -> EidosResult<()> {
+) -> EidosResult<SkeletonizeStats> {
     if current.len() < width.saturating_mul(height) {
         return Err(EidosError::InvalidFrameDescriptor {
             reason: "Zhang-Suen destination plane is smaller than visible mask",
@@ -599,11 +609,21 @@ pub(crate) fn zhang_suen_thinning_contiguous(
         }
     }
 
-    zhang_suen_thin_current(current, marks, width, height, active);
+    let stats = zhang_suen_thin_current(current, marks, width, height, active);
 
     for value in &mut current[..width.saturating_mul(height)] {
         *value = if *value != 0 { 255 } else { 0 };
     }
+    Ok(stats)
+}
+
+fn write_zhang_suen_output(dst: &mut MaskFrame, current: &[u8], width: usize) -> EidosResult<()> {
+    let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
+    dst_rows.for_each_row_mut(|y, mut row| {
+        for x in 0..width {
+            row.data()[x] = if current[y * width + x] != 0 { 255 } else { 0 };
+        }
+    });
     Ok(())
 }
 
@@ -613,18 +633,39 @@ pub(crate) fn zhang_suen_thin_current(
     width: usize,
     height: usize,
     active: ScanBounds,
-) {
+) -> SkeletonizeStats {
+    let mut stats = SkeletonizeStats::default();
     if width >= 3 && height >= 3 && !active.is_empty() {
         let mut first_bounds = active.expanded(width, height);
         loop {
+            let skipped_before = height.saturating_sub(first_bounds.height()) as u64;
             let first_changed = zhang_suen_subiteration(current, marks, width, first_bounds, false);
-            let second_scan_bounds = first_changed.unwrap_or(first_bounds);
+            let second_scan_bounds = first_changed
+                .map(|changed| changed.bounds)
+                .unwrap_or(first_bounds);
+            let skipped_between = height.saturating_sub(second_scan_bounds.height()) as u64;
             let second_changed =
                 zhang_suen_subiteration(current, marks, width, second_scan_bounds, true);
+            stats.iterations = stats.iterations.saturating_add(1);
+            stats.skipped_rows = stats
+                .skipped_rows
+                .saturating_add(skipped_before.saturating_add(skipped_between));
+            stats.changed_pixels = stats.changed_pixels.saturating_add(
+                first_changed
+                    .map(|changed| changed.changed_pixels as u64)
+                    .unwrap_or(0)
+                    .saturating_add(
+                        second_changed
+                            .map(|changed| changed.changed_pixels as u64)
+                            .unwrap_or(0),
+                    ),
+            );
             let next_bounds = match (first_changed, second_changed) {
-                (Some(first), Some(second)) => Some(first.union(second).expanded(width, height)),
-                (Some(first), None) => Some(first.expanded(width, height)),
-                (None, Some(second)) => Some(second.expanded(width, height)),
+                (Some(first), Some(second)) => {
+                    Some(first.bounds.union(second.bounds).expanded(width, height))
+                }
+                (Some(first), None) => Some(first.bounds.expanded(width, height)),
+                (None, Some(second)) => Some(second.bounds.expanded(width, height)),
                 (None, None) => None,
             };
             let Some(next_bounds) = next_bounds else {
@@ -633,6 +674,7 @@ pub(crate) fn zhang_suen_thin_current(
             first_bounds = next_bounds;
         }
     }
+    stats
 }
 
 #[derive(Clone, Copy)]
@@ -676,6 +718,13 @@ impl ScanBounds {
         }
     }
 
+    fn height(self) -> usize {
+        if self.is_empty() {
+            return 0;
+        }
+        self.max_y.saturating_sub(self.min_y).saturating_add(1)
+    }
+
     fn union(self, other: Self) -> Self {
         if self.is_empty() {
             return other;
@@ -692,13 +741,19 @@ impl ScanBounds {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct ZhangSuenChanged {
+    bounds: ScanBounds,
+    changed_pixels: usize,
+}
+
 pub(crate) fn zhang_suen_subiteration(
     current: &mut [u8],
     marks: &mut impl ZhangSuenMarkBuffer,
     width: usize,
     bounds: ScanBounds,
     second: bool,
-) -> Option<ScanBounds> {
+) -> Option<ZhangSuenChanged> {
     marks.clear();
     if bounds.is_empty() || bounds.min_x > bounds.max_x || bounds.min_y > bounds.max_y {
         return None;
@@ -744,20 +799,20 @@ pub(crate) fn zhang_suen_subiteration(
             }
         }
     }
-    let changed = !marks.is_empty();
-    for mark_index in 0..marks.len() {
+    let changed_pixels = marks.len();
+    for mark_index in 0..changed_pixels {
         current[marks.mark_at(mark_index)] = 0;
     }
     marks.clear();
-    changed.then_some(changed_bounds)
+    (changed_pixels != 0).then_some(ZhangSuenChanged {
+        bounds: changed_bounds,
+        changed_pixels,
+    })
 }
 
 pub(crate) trait ZhangSuenMarkBuffer {
     fn clear(&mut self);
     fn len(&self) -> usize;
-    fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
     fn push_mark(&mut self, index: usize);
     fn mark_at(&self, index: usize) -> usize;
 }

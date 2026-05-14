@@ -7,6 +7,7 @@ impl Skeletonize {
     pub fn with_config(config: SkeletonizeConfig) -> Self {
         Self {
             config,
+            metrics: eidos_core::CvMetricsState::new(CvOperationId::MaskSkeletonize),
             eroded: None,
             opened: None,
             next: None,
@@ -22,6 +23,16 @@ impl Skeletonize {
 
     pub fn algorithm(&self) -> SkeletonizeAlgorithm {
         self.config.algorithm
+    }
+
+    pub fn with_metrics_level(mut self, level: CvMetricsLevel) -> Self {
+        self.set_metrics_level(level);
+        self
+    }
+
+    pub fn with_path_policy(mut self, policy: CvPathPolicy) -> Self {
+        self.set_path_policy(policy);
+        self
     }
 
     pub fn scratch_capacity_bytes(&self) -> usize {
@@ -42,13 +53,54 @@ impl Skeletonize {
     }
 
     pub fn apply(&mut self, args: MorphologyArgs<'_>) -> EidosResult<()> {
-        match self.config.algorithm {
+        let descriptor = args.src.as_frame().descriptor();
+        let dst_descriptor = args.dst.as_frame().descriptor();
+        let timer = self.metrics.begin(
+            descriptor.fourcc,
+            dst_descriptor.fourcc,
+            CvDimensions {
+                width: descriptor.width,
+                height: descriptor.height,
+            },
+            None,
+        );
+        self.metrics.select_path(CvPathKind::Native);
+        self.metrics
+            .select_backend(CvBackendKind::ScalarSpecialized);
+
+        let result = match self.config.algorithm {
             SkeletonizeAlgorithm::IterativeMorphology => self.apply_iterative_morphology(args),
             SkeletonizeAlgorithm::ZhangSuenThinning => self.apply_zhang_suen(args),
+        };
+        if let Ok(stats) = result {
+            let pixels = u64::from(descriptor.width).saturating_mul(u64::from(descriptor.height));
+            self.metrics.record_pixels(pixels, pixels);
+            self.metrics.record_io_bytes(
+                visible_frame_bytes(descriptor.width, descriptor.height, FrameFormatClass::Luma8)
+                    .unwrap_or(0) as u64,
+                visible_frame_bytes(
+                    dst_descriptor.width,
+                    dst_descriptor.height,
+                    FrameFormatClass::Luma8,
+                )
+                .unwrap_or(0) as u64,
+            );
+            self.metrics
+                .record_scratch_high_water(self.scratch_capacity_bytes());
+            self.metrics.record_iteration_activity(
+                stats.iterations,
+                stats.skipped_rows,
+                stats.changed_pixels,
+            );
         }
+        self.metrics.finish(timer);
+        result.map(|_| ())
     }
 
-    fn apply_iterative_morphology(&mut self, args: MorphologyArgs<'_>) -> EidosResult<()> {
+    fn apply_iterative_morphology(
+        &mut self,
+        args: MorphologyArgs<'_>,
+    ) -> EidosResult<SkeletonizeStats> {
         const DEFAULT_BOUNDED_EROSION_START: usize = 8;
         const SPARSE_BOUNDED_EROSION_START: usize = 0;
 
@@ -59,10 +111,10 @@ impl Skeletonize {
         validate_writable(args.dst.as_frame_mut())?;
         zero_mask(args.dst)?;
         match mask_occupancy(args.src)? {
-            MaskOccupancy::Empty => return Ok(()),
+            MaskOccupancy::Empty => return Ok(SkeletonizeStats::default()),
             MaskOccupancy::Full => {
                 write_full_rect_iterative_morphology_skeleton(args.dst)?;
-                return Ok(());
+                return Ok(SkeletonizeStats::default());
             }
             MaskOccupancy::Mixed => {}
         }
@@ -85,6 +137,8 @@ impl Skeletonize {
             .unwrap_or(DEFAULT_BOUNDED_EROSION_START);
         let mut next_dirty_bounds = None;
         let mut iteration = 0usize;
+        let mut stats = SkeletonizeStats::default();
+        let height = args.src.as_frame().plane_shape(0)?.height as u64;
         while let Some(mut bounds) = current_bounds {
             let eroded = self.eroded.as_ref().expect("eroded");
             let next = self.next.as_mut().expect("next");
@@ -100,6 +154,9 @@ impl Skeletonize {
                     skeleton_erode_rect3x3_full_has_any(eroded, next)?.then_some(bounds);
                 skeleton_accumulate_eroded_minus_dilated_full(args.dst, eroded, next)?;
             } else {
+                stats.skipped_rows = stats
+                    .skipped_rows
+                    .saturating_add(height.saturating_sub(bounds.height() as u64));
                 current_bounds =
                     skeleton_erode_rect3x3_bounded(eroded, next, bounds, next_dirty_bounds)?;
                 skeleton_accumulate_eroded_minus_dilated_bounded(args.dst, eroded, next, bounds)?;
@@ -107,11 +164,12 @@ impl Skeletonize {
             std::mem::swap(&mut self.eroded, &mut self.next);
             next_dirty_bounds = Some(bounds);
             iteration += 1;
+            stats.iterations = stats.iterations.saturating_add(1);
         }
-        Ok(())
+        Ok(stats)
     }
 
-    fn apply_zhang_suen(&mut self, args: MorphologyArgs<'_>) -> EidosResult<()> {
+    fn apply_zhang_suen(&mut self, args: MorphologyArgs<'_>) -> EidosResult<SkeletonizeStats> {
         validate_mask_dst(args.src)?;
         validate_mask_dst(args.dst)?;
         validate_same_dimensions(args.src.as_frame(), args.dst.as_frame())?;
@@ -224,5 +282,35 @@ fn ensure_reusable_mask_like(src: &MaskFrame, slot: &mut Option<MaskFrame>) -> E
 impl Default for Skeletonize {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+impl CvInstrumentedOp for Skeletonize {
+    fn operation_id(&self) -> CvOperationId {
+        CvOperationId::MaskSkeletonize
+    }
+
+    fn metrics_level(&self) -> CvMetricsLevel {
+        self.metrics.level()
+    }
+
+    fn set_metrics_level(&mut self, level: CvMetricsLevel) {
+        self.metrics.set_level(level);
+    }
+
+    fn path_policy(&self) -> CvPathPolicy {
+        self.metrics.path_policy()
+    }
+
+    fn set_path_policy(&mut self, policy: CvPathPolicy) {
+        self.metrics.set_path_policy(policy);
+    }
+
+    fn metrics(&self) -> &CvOperationMetrics {
+        self.metrics.metrics()
+    }
+
+    fn reset_metrics(&mut self) {
+        self.metrics.reset();
     }
 }

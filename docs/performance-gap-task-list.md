@@ -400,7 +400,7 @@ The slowest absolute runtimes are iterative mask algorithms. These need algorith
 
 ### Skeletonization
 
-- [ ] Split `skeletonize` and `skeletonize_zhang_suen` metrics by iteration count, pixels visited, and pixels changed.
+- [x] Split `skeletonize` and `skeletonize_zhang_suen` metrics by iteration count, skipped scan rows, and pixels changed. `Skeletonize` now implements `CvInstrumentedOp`, reports native scalar-specialized execution, scratch high-water, iteration counters, bounded-scan skipped rows, and exact Zhang-Suen deletion counts through operation metrics and support-matrix rows.
 - [ ] Add active-frontier tracking for Zhang-Suen: after an iteration, enqueue only neighbors of changed pixels.
 - [ ] Add row bitset occupancy to skip rows with no candidate foreground.
 - [ ] Add tile/stripe dirty flags to avoid full-frame scans after convergence becomes local.

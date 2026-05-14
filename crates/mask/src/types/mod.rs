@@ -602,6 +602,7 @@ pub struct SparsePruner {
 
 pub struct Skeletonize {
     pub(crate) config: SkeletonizeConfig,
+    pub(crate) metrics: CvMetricsState,
     pub(crate) eroded: Option<MaskFrame>,
     pub(crate) opened: Option<MaskFrame>,
     pub(crate) next: Option<MaskFrame>,

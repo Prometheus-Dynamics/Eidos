@@ -2327,6 +2327,33 @@ fn skeletonize_algorithm_modes_are_named_and_preserve_thin_crosses() {
         .expect("contiguous Zhang-Suen skeletonize");
     assert_eq!(visible_mask_bytes(&contiguous_dst, 5, 5), source);
     assert!(contiguous_skeletonize.scratch_capacity_bytes() < source.len());
+
+    let thick_source = [
+        0, 0, 0, 0, 0, //
+        0, 255, 255, 255, 0, //
+        0, 255, 255, 255, 0, //
+        0, 255, 255, 255, 0, //
+        0, 0, 0, 0, 0,
+    ];
+    let thick_src = mask_frame(5, 5, 0, &thick_source);
+    let mut thick_dst = mask_frame(5, 5, 0, &[0; 25]);
+    let mut metrics_skeletonize = Skeletonize::with_config(SkeletonizeConfig::zhang_suen())
+        .with_metrics_level(CvMetricsLevel::Summary);
+    metrics_skeletonize
+        .apply(MorphologyArgs {
+            src: &thick_src,
+            dst: &mut thick_dst,
+        })
+        .expect("metrics Zhang-Suen skeletonize");
+    assert!(metrics_skeletonize.metrics().counters.iterations > 0);
+    assert!(metrics_skeletonize.metrics().counters.changed_pixels > 0);
+    assert_eq!(
+        metrics_skeletonize
+            .metrics()
+            .counters
+            .scratch_high_water_bytes,
+        metrics_skeletonize.scratch_capacity_bytes()
+    );
 }
 
 #[test]

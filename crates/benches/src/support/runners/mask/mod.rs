@@ -360,7 +360,8 @@ pub(crate) fn run_mask_catalog_row(
             }
         }
         "skeletonize" => {
-            let mut op = Skeletonize::with_config(SkeletonizeConfig::iterative_morphology());
+            let mut op = Skeletonize::with_config(SkeletonizeConfig::iterative_morphology())
+                .with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
                 op.apply(MorphologyArgs {
                     src: &mask,
@@ -368,10 +369,19 @@ pub(crate) fn run_mask_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
-            scratch_high_water_bytes = op.scratch_capacity_bytes();
+            return finish_report(
+                row,
+                size,
+                iterations,
+                setup_elapsed_ns,
+                start,
+                checksum,
+                op.metrics(),
+            );
         }
         "skeletonize_zhang_suen" => {
-            let mut op = Skeletonize::with_config(SkeletonizeConfig::zhang_suen());
+            let mut op = Skeletonize::with_config(SkeletonizeConfig::zhang_suen())
+                .with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
                 op.apply(MorphologyArgs {
                     src: &mask,
@@ -379,7 +389,15 @@ pub(crate) fn run_mask_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
-            scratch_high_water_bytes = op.scratch_capacity_bytes();
+            return finish_report(
+                row,
+                size,
+                iterations,
+                setup_elapsed_ns,
+                start,
+                checksum,
+                op.metrics(),
+            );
         }
         "gate_by_gradient" => {
             let mut op = GradientGate::new(GradientGateConfig {
