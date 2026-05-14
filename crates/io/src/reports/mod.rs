@@ -220,6 +220,22 @@ pub fn operation_metrics_markdown(metrics: &CvOperationMetrics) -> String {
         metrics.counters.output_pixels_written
     ));
     out.push_str(&format!(
+        "| Input bytes read | {} |\n",
+        metrics.counters.input_bytes_read
+    ));
+    out.push_str(&format!(
+        "| Previous input bytes read | {} |\n",
+        metrics.counters.previous_input_bytes_read
+    ));
+    out.push_str(&format!(
+        "| Model bytes read | {} |\n",
+        metrics.counters.model_bytes_read
+    ));
+    out.push_str(&format!(
+        "| Output bytes written | {} |\n",
+        metrics.counters.output_bytes_written
+    ));
+    out.push_str(&format!(
         "| Temporary bytes allocated | {} |\n",
         metrics.counters.temporary_bytes_allocated
     ));

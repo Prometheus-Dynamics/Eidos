@@ -762,6 +762,10 @@ impl CvPathDeclaration {
 pub struct CvOperationCounters {
     pub input_pixels_read: u64,
     pub output_pixels_written: u64,
+    pub input_bytes_read: u64,
+    pub previous_input_bytes_read: u64,
+    pub model_bytes_read: u64,
+    pub output_bytes_written: u64,
     pub temporary_bytes_allocated: usize,
     pub output_bytes_allocated: usize,
     pub scratch_high_water_bytes: usize,
@@ -948,6 +952,43 @@ impl CvMetricsState {
                 .counters
                 .output_pixels_written
                 .saturating_add(output_pixels);
+        }
+    }
+
+    pub fn record_io_bytes(&mut self, input_bytes: u64, output_bytes: u64) {
+        if self.level.records_summary() {
+            self.metrics.counters.input_bytes_read = self
+                .metrics
+                .counters
+                .input_bytes_read
+                .saturating_add(input_bytes);
+            self.metrics.counters.output_bytes_written = self
+                .metrics
+                .counters
+                .output_bytes_written
+                .saturating_add(output_bytes);
+        }
+    }
+
+    pub fn record_pair_input_bytes(&mut self, previous_bytes: u64, current_bytes: u64) {
+        if self.level.records_summary() {
+            self.metrics.counters.previous_input_bytes_read = self
+                .metrics
+                .counters
+                .previous_input_bytes_read
+                .saturating_add(previous_bytes);
+            self.metrics.counters.input_bytes_read = self
+                .metrics
+                .counters
+                .input_bytes_read
+                .saturating_add(current_bytes);
+        }
+    }
+
+    pub fn record_model_bytes(&mut self, bytes: u64) {
+        if self.level.records_summary() {
+            self.metrics.counters.model_bytes_read =
+                self.metrics.counters.model_bytes_read.saturating_add(bytes);
         }
     }
 
@@ -1594,6 +1635,9 @@ mod tests {
         state.select_path(CvPathKind::Native);
         state.select_backend(CvBackendKind::ScalarSpecialized);
         state.record_pixels(8, 8);
+        state.record_io_bytes(16, 8);
+        state.record_pair_input_bytes(4, 8);
+        state.record_model_bytes(2);
         state.record_stage_timing(1, 10);
         state.finish(timer);
 
@@ -1602,6 +1646,10 @@ mod tests {
         assert_eq!(metrics.selected_path, CvPathKind::Native);
         assert_eq!(metrics.selected_backend, CvBackendKind::ScalarSpecialized);
         assert_eq!(metrics.counters.input_pixels_read, 8);
+        assert_eq!(metrics.counters.input_bytes_read, 24);
+        assert_eq!(metrics.counters.previous_input_bytes_read, 4);
+        assert_eq!(metrics.counters.model_bytes_read, 2);
+        assert_eq!(metrics.counters.output_bytes_written, 8);
         assert!(metrics.stage_timings.is_empty());
         assert_eq!(metrics.events[0].kind, CvEventKind::SelectedNativePath);
         assert_eq!(metrics.events[1].kind, CvEventKind::SelectedBackend);
@@ -1693,6 +1741,8 @@ mod tests {
             counters: CvOperationCounters {
                 input_pixels_read: 8,
                 output_pixels_written: 8,
+                input_bytes_read: 8,
+                output_bytes_written: 8,
                 output_bytes_allocated: 8,
                 output_allocations: 1,
                 ..CvOperationCounters::default()

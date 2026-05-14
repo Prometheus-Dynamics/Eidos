@@ -179,7 +179,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [ ] Add in-place review for trail, heat map fade, background update, and highlight operations.
 - [ ] Add persistent model/scratch objects for video streams.
 - [ ] Add mixed-format pair support audit; reject or specialize instead of generic slow conversion.
-- [ ] Add metrics for bytes read from current, previous, and model frames separately.
+- [x] Add metrics for bytes read from current, previous, and model frames separately. `CvOperationCounters` now exposes current/input, previous-input, model, and output-written byte counters for motion and other multi-source ops to fill.
 - [ ] Add x86 paths for common `RGBA/BGRA` highlight and overlay modes through draw/color shared rows.
 
 ### `eidos-filter`
@@ -205,7 +205,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [ ] Add border-mode parity tests across every accelerated backend.
 - [ ] Add packed3 row kernels where packed4 is fast but RGB/BGR remains scalar.
 - [ ] Add shared interpolation rows for detectors and aruco warps.
-- [ ] Add metrics for source bytes read versus destination bytes written.
+- [x] Add metrics for source bytes read versus destination bytes written. Operation counters and metrics markdown now expose input/read and output/write byte totals.
 
 ### `eidos-draw`
 
