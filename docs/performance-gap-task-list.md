@@ -77,7 +77,7 @@ The largest long-term win is to stop solving the same byte, row, stencil, and sc
 - [x] Create a single luma coefficient definition and rounding policy used by every crate. `eidos-frame` now owns packed Rec.601 luma sums plus truncate and rounded helpers; mask, motion, filter, and color call through that policy.
 - [x] Add shared scalar luma row readers that can either write a luma row or call a fused callback. `LumaRow::copy_luma_to` now centralizes native, YUYV, and packed luma row materialization.
 - [x] Add shared x86 luma row readers for RGB/BGR packed3, packed4, NV12, and YUYV. Packed RGB/BGR use `packed_luma_row`; YUYV now uses `luma_strided_row`; NV12/native rows use direct row copies.
-- [ ] Add channel-select row readers so color histograms and draw paths can avoid generic format maps. Packed channel row extraction now lives in frame; draw paths still need adoption. See `docs/packed-luma-row-audit.md` for adjacent packed luma ownership and remaining draw gaps.
+- [x] Add channel-select row readers so color histograms and draw paths can avoid generic format maps. Packed channel extraction, packed blend, mask overlay, constant-color span, and frame-overlay row math now live in `eidos-frame`; draw owns clipping/span/window generation and delegates packed row writes through frame-owned helpers. See `docs/alpha-blend-row-ownership.md` and `docs/color-row-primitive-consolidation.md`.
 - [x] Add alpha-read/alpha-write helpers for premultiply, blending, overlay, and masking. Frame owns packed alpha row/range helpers with RGB/BGR treated as opaque, premultiply/unpremultiply rows, masked blend rows, constant-color span blend rows, and packed4 frame overlay rows. See `docs/alpha-blend-row-ownership.md`.
 - [x] Add pair-row luma readers for two-input motion operations. `sum_abs_diff_luma_rows` now centralizes native, YUYV, same-packed, and mixed-format row-pair SAD.
 - [x] Add row-ring luma cache owned by `frame` or `scratch` so filter/mask/motion do not each build their own. Frame now exposes `ensure_luma_row_ring_row` over `LumaRows`, and scratch owns reusable row-ring/tag storage.
@@ -308,7 +308,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [x] Add fixed-point mapping plans for repeated video transforms. Geometry now has direct fixed-point remap execution plus `PreparedRemapPlan::from_fixed_point_grid`, so repeated video maps can stay in compact integer storage across frames without per-frame float-map materialization.
 - [x] Add common-case affine split: identity, translation, scale-only, rotation/shear/general. Runtime warp dispatch handles identity copy, integer nearest translation, fractional linear translation, and nearest axis-aligned scale/offset as direct first-plane paths; prepared remap plans now represent translation and general affine as compact transform maps instead of forcing full remap grids.
 - [ ] Add packed3 and packed4 interpolation rows.
-- [ ] Add border-mode test matrix before new backends.
+- [x] Add border-mode test matrix before new backends. Geometry remap tests now cover clamp, mirror, repeat, reflect101, constant, transparent, and skip-error behavior, plus fractional linear Reflect101 oracle coverage before adding more accelerated sampling backends.
 
 ### Color And Pixel-Format Operations
 
