@@ -804,6 +804,46 @@ fn gaussian_blur_reads_packed_bgr_luma() {
 }
 
 #[test]
+fn median_blur_reads_packed_bgr_luma_through_row_cache() {
+    let pixels = [10, 90, 20, 40, 255, 60, 70, 30, 80];
+    let mut src = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 3,
+    })
+    .format(FixtureFormat::Bgr3)
+    .stride_padding(1)
+    .build()
+    .expect("src");
+    src.visible_rows_mut(0)
+        .expect("src rows")
+        .for_each_row_mut(|y, mut row| {
+            for x in 0..3 {
+                let value = pixels[y * 3 + x];
+                let start = x * 3;
+                row.data()[start..start + 3].copy_from_slice(&[value, value, value]);
+            }
+        });
+    let mut dst = luma_dst(3, 3, 2);
+
+    MedianBlur::new(BlurConfig {
+        radius: 1,
+        border: BorderMode::Clamp,
+    })
+    .apply(FrameToFrameArgs {
+        src: &src,
+        dst: &mut dst,
+    })
+    .expect("median blur");
+
+    assert_eq!(
+        visible_luma_bytes(dst.as_frame(), 3, 3),
+        median_blur_oracle(&pixels, 3, 3, 1)
+    );
+    let plane = dst.as_frame().planes().pop().expect("dst plane");
+    assert_eq!(&plane.data()[3..5], &[0xA5, 0xA5]);
+}
+
+#[test]
 fn median_blur_removes_isolated_impulse() {
     let mut src = FrameFixture::new(FixtureSize {
         width: 3,

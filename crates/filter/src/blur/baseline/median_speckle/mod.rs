@@ -200,16 +200,10 @@ pub(crate) fn ensure_packed_luma_cache_row(
     let out = &mut scratch[slot * width..(slot + 1) * width];
     match row.kind() {
         LumaSourceKind::Yuyv => {
-            for (dst, pixel) in out.iter_mut().zip(row.data().chunks_exact(2)) {
-                *dst = pixel[0];
-            }
+            eidos_frame::luma_strided_row(2, width, row.data(), out);
         }
         LumaSourceKind::PackedColor(channels) => {
-            let bpp = channels.bytes_per_pixel();
-            let offsets = packed_rgb_offsets(channels);
-            for (dst, pixel) in out.iter_mut().zip(row.data().chunks_exact(bpp)) {
-                *dst = packed_luma_fast(pixel, offsets);
-            }
+            eidos_frame::packed_luma_row(channels, width, row.data(), out);
         }
         LumaSourceKind::Native | LumaSourceKind::Nv12 => {
             return Err(EidosError::InvalidFrameDescriptor {

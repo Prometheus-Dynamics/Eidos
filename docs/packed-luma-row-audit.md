@@ -8,7 +8,7 @@ shared improvement visible to all consumers.
 
 | Primitive | Layout coverage | X86 coverage | Current consumers |
 | --- | --- | --- | --- |
-| `packed_luma_row` | `RGB3/RG24`, `BGR3/BG24`, `RGBA`, `BGRA` | SSSE3 for packed3/4, AVX2 for packed4 | `color::to_luma`, filter Gaussian/bilateral/packed-gradient row fill, frame luma row materialization |
+| `packed_luma_row` | `RGB3/RG24`, `BGR3/BG24`, `RGBA`, `BGRA` | SSSE3 for packed3/4, AVX2 for packed4 | `color::to_luma`, filter Gaussian/median/speckle/bilateral/packed-gradient row fill, frame luma row materialization |
 | `threshold_packed_luma_row` | `RGB3/RG24`, `BGR3/BG24`, `RGBA`, `BGRA` | SSSE3 for packed3/4, AVX2 for packed4 | `mask::threshold_luma`, hysteresis classify rows |
 | `packed_luma_difference_mask_row` | All packed3/packed4 pair layouts, including mixed RGB/BGR/RGBA/BGRA pairs | SSSE3 pair kernels | `motion::frame_difference` thresholded output, `mask::grayscale_arithmetic` thresholded `AbsDiff` |
 | `abs_diff_packed_luma_row` | Same-layout packed3/packed4 pairs | SSSE3 for packed3/4, AVX2 for packed4 | Used by `abs_diff_packed_luma_pair_row` for same-layout pairs |
@@ -25,7 +25,7 @@ shared improvement visible to all consumers.
 | --- | --- | --- |
 | Raw mixed-layout packed absdiff | Frame-owned scalar mixed-layout row | Add x86 only if mixed-layout raw absdiff remains a measured gap after scalar consolidation. |
 | Mixed-layout packed SAD | Frame-owned scalar mixed-layout row for sum-only and score/report stats | Add x86 only if mixed-layout scene-change remains a measured gap after scalar consolidation. |
-| Packed local-window filters | Some row fills use `packed_luma_row`, but median and DoG still have local `packed_luma_fast` loops in stencil paths | Move row-ring fill and neighborhood extraction to shared frame row-ring helpers before adding more x86. |
+| Packed local-window filters | Median, speckle, Gaussian, bilateral, and packed-gradient row fills use frame-owned luma rows; DoG still has local packed luma extraction | Move DoG row-ring fill and remaining neighborhood extraction to shared frame row helpers before adding more x86. |
 | Packed adaptive/local stats | Uses local packed luma helpers inside local-stat row builders | Route luma row fill through frame-owned packed luma rows and cache rows by tag. |
 | Packed YUYV threshold/diff | YUYV is handled by strided luma helpers, not packed color helpers | Keep as strided luma ownership; add explicit YUYV x86 rows where still slower. |
 | Draw packed blend/channel paths | Draw owns blend-specific per-pixel loops | Add frame-owned blend/write-mask rows for RGB/BGR/RGBA/BGRA and route draw through them. |
