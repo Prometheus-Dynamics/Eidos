@@ -68,7 +68,7 @@ The largest long-term win is to stop solving the same byte, row, stencil, and sc
 - [ ] Add shared row blend/write-mask helpers that draw, color, and motion can reuse.
 - [ ] Add shared row min/max scan helpers for contrast, normalization, thresholding, and statistics. Luma normalization and packed channel stats now use frame-owned scans; contrast/threshold users still need the same pass.
 - [x] Add shared row histogram helpers for luma, channel, and small-bin histograms. Frame now owns luma histograms, packed channel histograms, and scene small-bin delta histograms.
-- [ ] Add shared row compare helpers: threshold, range threshold, equality mask, greater-than mask.
+- [ ] Add shared row compare helpers: threshold, range threshold, equality mask, greater-than mask. Packed channel range masks now live in frame and color alpha masks use them; equality/greater-than still need consolidation.
 - [ ] Add shared row pack/unpack helpers for `u8`, `u16`, and `i16` intermediate buffers.
 - [ ] Add parity tests for all shared helpers with padded strides and odd widths.
 
@@ -77,8 +77,8 @@ The largest long-term win is to stop solving the same byte, row, stencil, and sc
 - [x] Create a single luma coefficient definition and rounding policy used by every crate. `eidos-frame` now owns packed Rec.601 luma sums plus truncate and rounded helpers; mask, motion, filter, and color call through that policy.
 - [x] Add shared scalar luma row readers that can either write a luma row or call a fused callback. `LumaRow::copy_luma_to` now centralizes native, YUYV, and packed luma row materialization.
 - [x] Add shared x86 luma row readers for RGB/BGR packed3, packed4, NV12, and YUYV. Packed RGB/BGR use `packed_luma_row`; YUYV now uses `luma_strided_row`; NV12/native rows use direct row copies.
-- [ ] Add channel-select row readers so color histograms and draw paths can avoid generic format maps.
-- [ ] Add alpha-read/alpha-write helpers for premultiply, blending, overlay, and masking.
+- [ ] Add channel-select row readers so color histograms and draw paths can avoid generic format maps. Packed channel row extraction now lives in frame; draw paths still need adoption.
+- [ ] Add alpha-read/alpha-write helpers for premultiply, blending, overlay, and masking. Frame now has packed alpha row/range helpers with RGB/BGR treated as opaque; premultiply/blending write helpers still need consolidation.
 - [x] Add pair-row luma readers for two-input motion operations. `sum_abs_diff_luma_rows` now centralizes native, YUYV, same-packed, and mixed-format row-pair SAD.
 - [ ] Add row-ring luma cache owned by `frame` or `scratch` so filter/mask/motion do not each build their own.
 - [ ] Add a no-materialize rule: derived luma should be row-streamed unless an operation documents reuse.

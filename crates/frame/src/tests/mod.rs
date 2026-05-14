@@ -1539,6 +1539,70 @@ fn packed_channel_histogram_rows_use_shared_layout_rules() {
 }
 
 #[test]
+fn packed_channel_row_helpers_use_shared_layout_rules() {
+    let bgra = [3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41];
+    let mut red = [0u8; 3];
+    let mut alpha_mask = [0u8; 3];
+
+    assert_eq!(
+        packed_channel_row(
+            PackedChannels::Bgra,
+            PackedColorChannel::Red,
+            3,
+            &bgra,
+            &mut red,
+        )
+        .expect("channel row"),
+        3
+    );
+    assert_eq!(red, [7, 19, 37]);
+
+    assert_eq!(
+        packed_channel_range_mask_row(
+            PackedChannels::Bgra,
+            PackedColorChannel::Alpha,
+            20,
+            40,
+            3,
+            &bgra,
+            &mut alpha_mask,
+        )
+        .expect("range mask"),
+        3
+    );
+    assert_eq!(alpha_mask, [0, 255, 0]);
+}
+
+#[test]
+fn packed_channel_alpha_helpers_treat_rgb_as_opaque() {
+    let rgb = [3, 5, 7, 11, 13, 17];
+    let mut alpha = [0u8; 2];
+    let mut alpha_mask = [0u8; 2];
+
+    packed_channel_row(
+        PackedChannels::Rgb,
+        PackedColorChannel::Alpha,
+        2,
+        &rgb,
+        &mut alpha,
+    )
+    .expect("alpha row");
+    assert_eq!(alpha, [255, 255]);
+
+    packed_channel_range_mask_row(
+        PackedChannels::Rgb,
+        PackedColorChannel::Alpha,
+        255,
+        255,
+        2,
+        &rgb,
+        &mut alpha_mask,
+    )
+    .expect("alpha mask");
+    assert_eq!(alpha_mask, [255, 255]);
+}
+
+#[test]
 fn packed_channel_stats_rows_use_shared_layout_rules() {
     let mut bgr = frame(FourCc::BGR3, 2, 1, 8);
     bgr.visible_rows_mut(0)

@@ -18,6 +18,14 @@ pub enum PackedChannels {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PackedColorChannel {
+    Red,
+    Green,
+    Blue,
+    Alpha,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AlphaPolicy {
     None,
     Opaque,

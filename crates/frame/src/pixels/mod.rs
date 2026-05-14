@@ -1,4 +1,4 @@
-use crate::{EidosResult, PackedChannels};
+use crate::{EidosResult, PackedChannels, PackedColorChannel};
 use eidos_core::{EidosError, PixelValue, Rgb8, Rgba8, VisibleRows};
 use std::mem::size_of;
 
@@ -204,6 +204,83 @@ pub fn packed_channel_offsets(channels: PackedChannels) -> PackedChannelOffsets 
             channel_count: 4,
         },
     }
+}
+
+#[inline(always)]
+pub fn packed_channel_offset(
+    channels: PackedChannels,
+    channel: PackedColorChannel,
+) -> Option<usize> {
+    let offsets = packed_channel_offsets(channels);
+    match channel {
+        PackedColorChannel::Red => Some(offsets.r),
+        PackedColorChannel::Green => Some(offsets.g),
+        PackedColorChannel::Blue => Some(offsets.b),
+        PackedColorChannel::Alpha => offsets.a,
+    }
+}
+
+pub fn packed_channel_row(
+    channels: PackedChannels,
+    channel: PackedColorChannel,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) -> EidosResult<usize> {
+    let len = width.min(dst.len());
+    if let Some(offset) = packed_channel_offset(channels, channel) {
+        let bpp = channels.bytes_per_pixel();
+        let required = len
+            .checked_mul(bpp)
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "packed channel row byte count overflowed",
+            })?;
+        let src = src
+            .get(..required)
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "packed channel source row is shorter than visible width",
+            })?;
+        for (pixel, dst) in src.chunks_exact(bpp).zip(dst.iter_mut()).take(len) {
+            *dst = pixel[offset];
+        }
+    } else {
+        dst.iter_mut().take(len).for_each(|dst| *dst = 255);
+    }
+    Ok(len)
+}
+
+pub fn packed_channel_range_mask_row(
+    channels: PackedChannels,
+    channel: PackedColorChannel,
+    min: u8,
+    max: u8,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) -> EidosResult<usize> {
+    let len = width.min(dst.len());
+    if let Some(offset) = packed_channel_offset(channels, channel) {
+        let bpp = channels.bytes_per_pixel();
+        let required = len
+            .checked_mul(bpp)
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "packed channel range mask row byte count overflowed",
+            })?;
+        let src = src
+            .get(..required)
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "packed channel range mask source row is shorter than visible width",
+            })?;
+        for (pixel, dst) in src.chunks_exact(bpp).zip(dst.iter_mut()).take(len) {
+            let value = pixel[offset];
+            *dst = 0u8.wrapping_sub((min <= value && value <= max) as u8);
+        }
+    } else {
+        let value = 255;
+        let mask = 0u8.wrapping_sub((min <= value && value <= max) as u8);
+        dst.iter_mut().take(len).for_each(|dst| *dst = mask);
+    }
+    Ok(len)
 }
 
 pub fn packed_channel_histogram_rows(

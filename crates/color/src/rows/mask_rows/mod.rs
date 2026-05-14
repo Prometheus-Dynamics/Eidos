@@ -1,7 +1,10 @@
 use super::color_math::{rgb_to_hsl, rgb_to_hsv};
 use crate::{ColorMaskConfig, EidosResult, HslRange, HsvRange, Rgb8};
 use eidos_core::{EidosError, Rgba8};
-use eidos_frame::{PackedChannels, read_rgba8, rgb8_luma, yuv_to_rgb8};
+use eidos_frame::{
+    PackedChannels, PackedColorChannel, packed_channel_range_mask_row, read_rgba8, rgb8_luma,
+    yuv_to_rgb8,
+};
 
 pub(crate) fn mask_rows(
     config: &ColorMaskConfig,
@@ -12,6 +15,9 @@ pub(crate) fn mask_rows(
 ) -> EidosResult<()> {
     if let ColorMaskConfig::LumaRange { min, max } = config {
         return mask_luma_range_rows(*min, *max, channels, width, src, dst);
+    }
+    if let ColorMaskConfig::AlphaRange { min, max } = config {
+        return mask_alpha_range_rows(*min, *max, channels, width, src, dst);
     }
     let bpp = channels.bytes_per_pixel();
     let mut result = Ok(());
@@ -45,6 +51,39 @@ pub(crate) fn mask_rows(
             let rgba = read_rgba8(pixel, channels);
             *dst = if color_matches(config, rgba) { 255 } else { 0 };
         }
+    });
+    result
+}
+
+fn mask_alpha_range_rows(
+    min: u8,
+    max: u8,
+    channels: PackedChannels,
+    width: usize,
+    src: eidos_core::VisibleRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+) -> EidosResult<()> {
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let Some(src_row) = src.row(y) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "color alpha mask source row is outside frame data",
+            });
+            return;
+        };
+        result = packed_channel_range_mask_row(
+            channels,
+            PackedColorChannel::Alpha,
+            min,
+            max,
+            width,
+            src_row.data(),
+            dst_row.data(),
+        )
+        .map(|_| ());
     });
     result
 }
