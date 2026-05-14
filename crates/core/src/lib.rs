@@ -766,6 +766,7 @@ pub struct CvOperationCounters {
     pub input_bytes_read: u64,
     pub previous_input_bytes_read: u64,
     pub model_bytes_read: u64,
+    pub model_footprint_bytes: u64,
     pub output_bytes_written: u64,
     pub output_items: u64,
     pub hierarchy_nodes: u64,
@@ -998,6 +999,13 @@ impl CvMetricsState {
         if self.level.records_summary() {
             self.metrics.counters.model_bytes_read =
                 self.metrics.counters.model_bytes_read.saturating_add(bytes);
+        }
+    }
+
+    pub fn record_model_footprint_bytes(&mut self, bytes: u64) {
+        if self.level.records_summary() {
+            self.metrics.counters.model_footprint_bytes =
+                self.metrics.counters.model_footprint_bytes.max(bytes);
         }
     }
 
@@ -1699,6 +1707,7 @@ mod tests {
         state.record_io_bytes(16, 8);
         state.record_pair_input_bytes(4, 8);
         state.record_model_bytes(2);
+        state.record_model_footprint_bytes(32);
         state.record_output_items(3);
         state.record_hierarchy_nodes(2);
         state.record_points_emitted(9);
@@ -1715,6 +1724,7 @@ mod tests {
         assert_eq!(metrics.counters.input_bytes_read, 24);
         assert_eq!(metrics.counters.previous_input_bytes_read, 4);
         assert_eq!(metrics.counters.model_bytes_read, 2);
+        assert_eq!(metrics.counters.model_footprint_bytes, 32);
         assert_eq!(metrics.counters.output_bytes_written, 8);
         assert_eq!(metrics.counters.output_items, 3);
         assert_eq!(metrics.counters.hierarchy_nodes, 2);

@@ -232,6 +232,10 @@ pub fn operation_metrics_markdown(metrics: &CvOperationMetrics) -> String {
         metrics.counters.model_bytes_read
     ));
     out.push_str(&format!(
+        "| Model footprint bytes | {} |\n",
+        metrics.counters.model_footprint_bytes
+    ));
+    out.push_str(&format!(
         "| Output bytes written | {} |\n",
         metrics.counters.output_bytes_written
     ));

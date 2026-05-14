@@ -139,6 +139,7 @@ pub(super) fn operation_metrics_reports_render_markdown_and_compact_json() {
             input_pixels_read: 2,
             output_pixels_written: 2,
             input_bytes_read: 2,
+            model_footprint_bytes: 8,
             output_bytes_written: 2,
             output_bytes_allocated: 2,
             output_allocations: 1,
@@ -169,6 +170,7 @@ pub(super) fn operation_metrics_reports_render_markdown_and_compact_json() {
     assert!(markdown.contains("(1) |"));
     assert!(markdown.contains("(2) |"));
     assert!(markdown.contains("| Input bytes read | 2 |"));
+    assert!(markdown.contains("| Model footprint bytes | 8 |"));
     assert!(markdown.contains("| Output bytes written | 2 |"));
     assert!(markdown.contains("## Stage Timings"));
     assert!(markdown.contains("| 3 | 12 |"));

@@ -397,8 +397,8 @@ pub fn support_metrics_crate_markdown(
     let mut out = String::new();
     out.push_str(&format!("# Eidos {} Metrics\n\n", crate_name));
     out.push_str("Rows are grouped by fixture, operation, format path, resolution, and output. `ns/px` and `MP/s` use the source frame pixel count so downscale-like operations remain comparable by input size.\n\n");
-    out.push_str("| Fixture | Operation | Method | Tag | Input | Output | Declared Path | Path Cost | Metrics Path | Backend | Size | Iterations | Time/iter | ns/px | MP/s | Total op time | Declared Reads/px | Declared Writes/px | Input Read | Prev Read | Model Read | Output Written | Output Items | Hierarchy Nodes | Points Emitted | Queue Pushes | Queue Pops | Op Iterations | Skipped Rows | Changed Pixels | Scratch | Scratch Class | Scratch B/px | Temp Alloc | Output Alloc | Output Allocs | Conversions | Metrics Materializes | Declared Materializes |\n");
-    out.push_str("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |\n");
+    out.push_str("| Fixture | Operation | Method | Tag | Input | Output | Declared Path | Path Cost | Metrics Path | Backend | Size | Iterations | Time/iter | ns/px | MP/s | Total op time | Declared Reads/px | Declared Writes/px | Input Read | Prev Read | Model Read | Model Footprint | Output Written | Output Items | Hierarchy Nodes | Points Emitted | Queue Pushes | Queue Pops | Op Iterations | Skipped Rows | Changed Pixels | Scratch | Scratch Class | Scratch B/px | Temp Alloc | Output Alloc | Output Allocs | Conversions | Metrics Materializes | Declared Materializes |\n");
+    out.push_str("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |\n");
     for report in crate_reports {
         let pixels = u128::from(report.report.scenario.size.width)
             .saturating_mul(u128::from(report.report.scenario.size.height))
@@ -406,7 +406,7 @@ pub fn support_metrics_crate_markdown(
         let ns_per_px = report.report.measurement.ns_per_iter() / pixels;
         let counters = metrics_counters(report);
         out.push_str(&format!(
-            "| {} | {} | {} | {} | {} | {} | {:?} | {} | {} | {} | {}x{} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+            "| {} | {} | {} | {} | {} | {} | {:?} | {} | {} | {} | {}x{} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
             report.input_fixture.label(),
             report.row.operation,
             operation_method(report.row.crate_name, report.row.operation),
@@ -429,6 +429,7 @@ pub fn support_metrics_crate_markdown(
             bytes_label(counters.input_bytes_read as usize),
             bytes_label(counters.previous_input_bytes_read as usize),
             bytes_label(counters.model_bytes_read as usize),
+            bytes_label(counters.model_footprint_bytes as usize),
             bytes_label(counters.output_bytes_written as usize),
             counters.output_items,
             counters.hierarchy_nodes,

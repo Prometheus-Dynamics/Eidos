@@ -126,7 +126,8 @@ pub(crate) fn run_motion_catalog_row(
             }
         }
         "running_average_background" => {
-            let mut op = RunningAverageBackground::new(RunningAverageBackgroundConfig::default());
+            let mut op = RunningAverageBackground::new(RunningAverageBackgroundConfig::default())
+                .with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
                 op.apply(RunningAverageBackgroundArgs {
                     frame: &current,
@@ -134,9 +135,19 @@ pub(crate) fn run_motion_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(motion.as_frame().descriptor().width as u64);
             }
+            return finish_report(
+                row,
+                size,
+                iterations,
+                setup_elapsed_ns,
+                start,
+                checksum,
+                op.metrics(),
+            );
         }
         "running_variance_background" => {
-            let mut op = RunningVarianceBackground::new(RunningVarianceBackgroundConfig::default());
+            let mut op = RunningVarianceBackground::new(RunningVarianceBackgroundConfig::default())
+                .with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {
                 op.apply(RunningVarianceBackgroundArgs {
                     frame: &current,
@@ -144,6 +155,15 @@ pub(crate) fn run_motion_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(motion.as_frame().descriptor().width as u64);
             }
+            return finish_report(
+                row,
+                size,
+                iterations,
+                setup_elapsed_ns,
+                start,
+                checksum,
+                op.metrics(),
+            );
         }
         "sparse_lucas_kanade" => {
             for _ in 0..iterations {

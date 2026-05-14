@@ -226,6 +226,7 @@ pub struct RunningAverageBackground {
     pub(crate) height: usize,
     pub(crate) frames: u64,
     pub(crate) model: Vec<f32>,
+    pub(crate) metrics: CvMetricsState,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -275,6 +276,7 @@ pub struct RunningVarianceBackground {
     pub(crate) frames: u64,
     pub(crate) mean: Vec<f32>,
     pub(crate) variance: Vec<f32>,
+    pub(crate) metrics: CvMetricsState,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

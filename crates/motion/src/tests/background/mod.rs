@@ -1,5 +1,5 @@
 use super::*;
-use eidos_core::{EidosError, FrameLease};
+use eidos_core::{CvInstrumentedOp, CvMetricsLevel, CvPathKind, EidosError, FrameLease};
 use eidos_test_fixtures::{FixtureFormat, FixturePattern, FixtureSize, FrameFixture};
 
 #[test]
@@ -27,6 +27,42 @@ fn running_average_background_initializes_from_first_frame() {
     assert_eq!(&plane.data()[4..7], &[0, 0, 0]);
     assert_eq!(model.dimensions(), Some((3, 2)));
     assert_eq!(model.frame_count(), 1);
+}
+
+#[test]
+fn background_models_report_model_footprint_metrics() {
+    let frame = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 2,
+    })
+    .pattern(FixturePattern::Solid(42))
+    .build()
+    .expect("frame");
+    let mut dst = motion_mask(3, 2, 1);
+
+    let mut average = RunningAverageBackground::new(RunningAverageBackgroundConfig::default())
+        .with_metrics_level(CvMetricsLevel::Summary);
+    average
+        .apply(RunningAverageBackgroundArgs {
+            frame: &frame,
+            dst: &mut dst,
+        })
+        .expect("average");
+    assert_eq!(average.metrics().selected_path, CvPathKind::Native);
+    assert_eq!(average.metrics().counters.model_bytes_read, 24);
+    assert_eq!(average.metrics().counters.model_footprint_bytes, 24);
+
+    let mut variance = RunningVarianceBackground::new(RunningVarianceBackgroundConfig::default())
+        .with_metrics_level(CvMetricsLevel::Summary);
+    variance
+        .apply(RunningVarianceBackgroundArgs {
+            frame: &frame,
+            dst: &mut dst,
+        })
+        .expect("variance");
+    assert_eq!(variance.metrics().selected_path, CvPathKind::Native);
+    assert_eq!(variance.metrics().counters.model_bytes_read, 48);
+    assert_eq!(variance.metrics().counters.model_footprint_bytes, 48);
 }
 
 #[test]

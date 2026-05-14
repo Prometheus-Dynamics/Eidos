@@ -469,6 +469,7 @@ fn support_metrics_markdown_groups_reports_by_crate() {
                 )
                 && markdown.contains("Declared Reads/px")
                 && markdown.contains("Declared Writes/px")
+                && markdown.contains("Model Footprint")
                 && markdown.contains("Scratch B/px")
                 && markdown.contains("Scratch Class"))
     );
