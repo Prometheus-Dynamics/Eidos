@@ -38,6 +38,25 @@ Current prepared conversions cover RGB/HSV, RGB/YCbCr, and RGB/Lab forward and
 inverse packed-frame conversions. The direct and prepared paths call the same
 row kernels; prepared plans are not a separate algorithm mode.
 
+## RGB To Lab LUT Evaluation
+
+The current encoded RGB->Lab path uses small per-channel contribution tables
+plus encoded Lab channel tables. That keeps static memory under roughly
+`122 KiB` for the forward Lab path:
+
+| Strategy | Approx Static Bytes | Expected Benefit | Decision |
+| --- | ---: | --- | --- |
+| Current per-channel XYZ + fixed Lab tables | `~122 KiB` | Removes most per-pixel float work while keeping memory bounded. | Keep. |
+| Full `RGB888 -> Lab888` LUT | `256^3 * 3 = 48 MiB` | One lookup per pixel. | Reject for CM5-class memory pressure. |
+| Partitioned `RGB565 -> Lab888` LUT | `65,536 * 3 = 192 KiB` | Smaller direct lookup with visible quantization risk. | Reject until a tolerance mode explicitly allows quantized Lab. |
+| Two-channel partition plus residual correction | `256^2 * 3 = 192 KiB` plus correction math | Could reduce one axis of work. | Defer; not enough memory/perf evidence versus current tables. |
+| Per-format direct row tables | Duplicates above per layout | Avoids channel-map work only. | Reject; same-layout Lab rows already avoid generic maps. |
+
+The next acceptable Lab speed work should target row scheduling, backend
+selection, or exact SIMD over the existing fixed encoded math. A larger LUT
+needs a benchmark win across random and camera fixtures and must stay under the
+static-table rules above, or expose a named lower-precision conversion policy.
+
 ## Histogram State
 
 | Operation | Current Shape | Bytes | Reuse Status | Remaining Work |
