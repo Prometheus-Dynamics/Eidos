@@ -292,6 +292,25 @@ fn support_matrix_reports_declared_and_benchmarkable_paths() {
 }
 
 #[test]
+fn support_matrix_operation_methods_are_named() {
+    let rows = support_matrix_rows();
+    let mut missing = Vec::new();
+    for row in &rows {
+        if operation_method(row.crate_name, row.operation) == "not benchmarked" {
+            missing.push(format!("{}/{}", row.crate_name, row.operation));
+        }
+    }
+
+    missing.sort();
+    missing.dedup();
+    assert!(
+        missing.is_empty(),
+        "support-matrix operations missing method naming: {}",
+        missing.join(", ")
+    );
+}
+
+#[test]
 fn support_matrix_benchmark_smoke_runs_all_current_runners() {
     let reports = run_support_matrix_benchmarks(
         BenchFrameSize {

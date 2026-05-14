@@ -350,7 +350,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [ ] Add edge-case tests for odd widths, odd heights, one-row images, one-column images, empty masks, full masks, and border-touching shapes.
 - [ ] Add "expected output" tests, not only "does not crash" tests, for every operation family.
 - [ ] Add tolerance documentation for every lossy conversion or interpolation path.
-- [ ] Add a review pass for operation names that hide algorithm details or use vague names like "finder" or "extractor".
+- [x] Add a review pass for operation names that hide algorithm details or use vague names like "finder" or "extractor". See `docs/operation-naming-audit.md`; support-matrix tests now fail if a catalog row falls back to `not benchmarked` instead of an explicit method description.
 
 ## Packed Luma-Derived Ops
 
