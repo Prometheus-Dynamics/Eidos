@@ -102,7 +102,7 @@ The largest long-term win is to stop solving the same byte, row, stencil, and sc
 - [x] Add shared 3x3 neighborhood load helpers for scalar kernels. Frame owns a clamp-edge `Neighborhood3x3U8` loader with parity coverage, and the median/gradient scalar tails use the shared loader.
 - [ ] Add shared x86 inner-row stencil helpers for 3x3 separable and non-separable kernels.
 - [x] Add shared morphology min/max row kernels for mask and filter users. Frame owns binary 3x3 morphology rows for mask users plus grayscale 3x3 min/max/gradient inner rows for filter-style kernels.
-- [ ] Add shared gradient row kernels for Sobel, Scharr, Prewitt, gate-by-gradient, and detector edge scoring.
+- [x] Add shared gradient row kernels for Sobel, Scharr, Prewitt, gate-by-gradient, and detector edge scoring. Frame owns Sobel/Prewitt/Scharr 3x3 magnitude rows plus gradient-threshold mask gating, with filter and mask callers routed through those shared kernels.
 - [ ] Add shared row-ring lifetime support in scratch so video loops can reuse capacity.
 - [ ] Add tests proving border rows match scalar reference for each supported border policy.
 

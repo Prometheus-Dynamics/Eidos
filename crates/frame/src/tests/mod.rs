@@ -455,6 +455,30 @@ fn gradient_3x3_magnitude_u8_clamp_row_matches_scalar_oracle_for_tail_widths() {
 }
 
 #[test]
+fn gate_mask_by_threshold_row_matches_scalar_oracle_for_tail_widths() {
+    for len in [0usize, 1, 2, 7, 16, 17, 31, 32, 33] {
+        let gradient: Vec<u8> = (0..len)
+            .map(|index| ((index * 37 + 11) & 0xff) as u8)
+            .collect();
+        for min_gradient in [0u8, 1, 63, 127, 255] {
+            let mut mask: Vec<u8> = (0..len)
+                .map(|index| if index % 3 == 0 { 255 } else { 17 })
+                .collect();
+            let mut expected = mask.clone();
+            if min_gradient != 0 {
+                for (mask, gradient) in expected.iter_mut().zip(gradient.iter().copied()) {
+                    if gradient < min_gradient {
+                        *mask = 0;
+                    }
+                }
+            }
+            gate_mask_by_threshold_row(&mut mask, &gradient, min_gradient);
+            assert_eq!(mask, expected, "len {len}, min_gradient {min_gradient}");
+        }
+    }
+}
+
+#[test]
 fn border_row_policies_match_documented_coordinate_semantics() {
     let row = [10u8, 20, 30, 40];
     let coords = [-5isize, -2, -1, 0, 1, 2, 3, 4, 5, 8];
