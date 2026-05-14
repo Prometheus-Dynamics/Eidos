@@ -554,7 +554,7 @@ Geometry is currently in good shape, but it still needs guardrails as accelerati
 - [x] Add scalar row-specialized affine paths for common scale-only and translation-only transforms. Geometry now has direct first-plane paths for clamp identity copy, integer nearest translation, fractional linear translation, and nearest clamp axis-aligned scale/scale+offset. The scale path computes row coordinates once per output row and copies pixels from a row-specialized loop instead of calling the generic matrix/sampler path per pixel.
 - [ ] Add ROI support to avoid full-frame warp when callers request subregions.
 - [ ] Add precomputed remap-plan object for video streams using the same map repeatedly.
-- [ ] Add optional fixed-point map representation to reduce map bandwidth.
+- [x] Add optional fixed-point map representation to reduce map bandwidth. `FixedPointRemapGrid` can now be passed directly to `Remapper::apply_fixed_point`, keeping repeated video maps in compact integer storage during execution instead of first materializing a full `Vec<PointF>`. The fixed-point path is covered against the floating remap path for matching linear-clamp output.
 - [x] Add tests for border modes and fractional offsets before adding more SIMD. Geometry remap now has a luma nearest border-mode matrix for clamp, mirror, repeat, reflect101, constant, transparent, and skip-error behavior, plus a fractional linear Reflect101 oracle test.
 
 ## Bench And Validation Work

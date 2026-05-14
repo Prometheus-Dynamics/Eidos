@@ -1,8 +1,8 @@
 pub(crate) use super::*;
 pub(crate) use crate::helpers::{first_plane_bytes_per_pixel, validate_compatible_format};
 pub(crate) use crate::{
-    EidosResult, FrameWarper, Interpolation, PointF, RemapArgs, Remapper, WarpAffineArgs,
-    WarpPerspectiveArgs,
+    EidosResult, FixedPointRemapArgs, FrameWarper, Interpolation, PointF, RemapArgs, Remapper,
+    WarpAffineArgs, WarpPerspectiveArgs,
 };
 pub(crate) use eidos_core::EidosError;
 pub(crate) use eidos_frame::{
@@ -42,6 +42,41 @@ impl Remapper {
             args.interpolation,
             args.border,
             |x, y| args.map[y * dst_width + x],
+        )
+    }
+
+    pub fn apply_fixed_point(&mut self, args: FixedPointRemapArgs<'_>) -> EidosResult<()> {
+        validate_warp_frames(args.src, args.dst)?;
+        let dst_width = args.dst.descriptor().width as usize;
+        let dst_height = args.dst.descriptor().height as usize;
+        let expected =
+            dst_width
+                .checked_mul(dst_height)
+                .ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "fixed-point remap destination dimensions overflowed",
+                })?;
+        if args.map.width as usize != dst_width
+            || args.map.height as usize != dst_height
+            || args.map.points.len() != expected
+            || args.map.scale_bits > 24
+        {
+            return Err(EidosError::IncompatibleFrames {
+                reason: "fixed-point remap map dimensions must match destination dimensions",
+            });
+        }
+        let scale = (1u32 << args.map.scale_bits) as f32;
+        remap_rows(
+            args.src,
+            args.dst,
+            args.interpolation,
+            args.border,
+            |x, y| {
+                let point = args.map.points[y * dst_width + x];
+                PointF {
+                    x: point.0 as f32 / scale,
+                    y: point.1 as f32 / scale,
+                }
+            },
         )
     }
 }

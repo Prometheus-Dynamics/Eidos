@@ -12,12 +12,13 @@ mod warp;
 
 pub use pixel::{sample_pixel, write_pixel};
 pub use types::{
-    AffineTransform, CameraMapModel, CoordinateOrigin, CropArgs, FixedPointRemapGrid, FlipArgs,
-    FlipAxis, FrameCropper, FrameFlipper, FrameRotator, FrameWarper, GeometryFormatPolicy,
-    GeometryFormatSupport, InPlaceTransformPolicy, Interpolation, LineSegment,
-    MultiPlaneWritePolicy, NearestResizer, PerspectiveTransform, PointF, PointI, Quad, RectF,
-    RectI, RemapArgs, RemapGrid, Remapper, ResizeArgs, ResizeRoiArgs, RoiDescriptor, RotateArgs,
-    RotatedRect, Rotation, Size, SizeF, UndistortArgs, WarpAffineArgs, WarpPerspectiveArgs,
+    AffineTransform, CameraMapModel, CoordinateOrigin, CropArgs, FixedPointRemapArgs,
+    FixedPointRemapGrid, FlipArgs, FlipAxis, FrameCropper, FrameFlipper, FrameRotator, FrameWarper,
+    GeometryFormatPolicy, GeometryFormatSupport, InPlaceTransformPolicy, Interpolation,
+    LineSegment, MultiPlaneWritePolicy, NearestResizer, PerspectiveTransform, PointF, PointI, Quad,
+    RectF, RectI, RemapArgs, RemapGrid, Remapper, ResizeArgs, ResizeRoiArgs, RoiDescriptor,
+    RotateArgs, RotatedRect, Rotation, Size, SizeF, UndistortArgs, WarpAffineArgs,
+    WarpPerspectiveArgs,
 };
 
 #[cfg(test)]

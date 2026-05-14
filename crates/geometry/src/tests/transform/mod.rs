@@ -567,6 +567,42 @@ fn geometry_policies_and_fixed_point_maps_are_explicit() {
     );
 }
 
+#[test]
+fn remapper_applies_fixed_point_grid_without_materializing_float_map() {
+    let source = [10, 30, 50, 70, 90, 110, 130, 150, 170];
+    let src = luma_frame(3, 3, 1, &source);
+    let mut fixed_dst = luma_frame(2, 2, 2, &[0; 4]);
+    let mut float_dst = luma_frame(2, 2, 2, &[0; 4]);
+    let fixed = FixedPointRemapGrid::new(2, 2, 8, vec![(0, 0), (384, 0), (0, 384), (384, 384)])
+        .expect("fixed map");
+    let float = fixed.to_remap_grid().expect("float map");
+
+    Remapper::new()
+        .apply_fixed_point(FixedPointRemapArgs {
+            src: &src,
+            dst: &mut fixed_dst,
+            map: &fixed,
+            interpolation: Interpolation::Linear,
+            border: BorderMode::Clamp,
+        })
+        .expect("fixed remap");
+    Remapper::new()
+        .apply(RemapArgs {
+            src: &src,
+            dst: &mut float_dst,
+            map: &float.points,
+            interpolation: Interpolation::Linear,
+            border: BorderMode::Clamp,
+        })
+        .expect("float remap");
+
+    assert_eq!(visible_luma_bytes(&fixed_dst, 2, 2), vec![10, 40, 100, 130]);
+    assert_eq!(
+        visible_luma_bytes(&fixed_dst, 2, 2),
+        visible_luma_bytes(&float_dst, 2, 2)
+    );
+}
+
 fn luma_frame(width: u32, height: u32, stride_padding: usize, pixels: &[u8]) -> FrameLease {
     let mut frame = FrameFixture::new(FixtureSize { width, height })
         .stride_padding(stride_padding)
