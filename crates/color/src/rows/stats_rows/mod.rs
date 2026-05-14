@@ -23,6 +23,31 @@ pub(crate) fn joint_histogram_rows(
     packed_channel_joint_histogram_rows(channels, width, src, bins)
 }
 
+pub(crate) fn joint_histogram_quantized_rows(
+    channels: PackedChannels,
+    width: usize,
+    src: eidos_core::VisibleRows<'_>,
+    bins_per_channel: usize,
+    bins: &mut [u32],
+) -> EidosResult<()> {
+    let bpp = channels.bytes_per_pixel();
+    let offsets = packed_channel_offsets(channels);
+    for y in 0..src.len() {
+        let Some(row) = src.row(y) else {
+            return Err(eidos_core::EidosError::InvalidFrameDescriptor {
+                reason: "packed channel quantized joint histogram source row is outside frame data",
+            });
+        };
+        for pixel in row.data().chunks_exact(bpp).take(width) {
+            let first = pixel[offsets.r] as usize * bins_per_channel / 256;
+            let second = pixel[offsets.g] as usize * bins_per_channel / 256;
+            let index = first * bins_per_channel + second;
+            bins[index] = bins[index].saturating_add(1);
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn stats_rows(
     channels: PackedChannels,
     width: usize,

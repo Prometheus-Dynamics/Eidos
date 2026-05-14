@@ -12,4 +12,7 @@ pub(crate) use packed_rows::{
     adjust_rows, channel_swap_rows, hsv_to_rgb_rows, lab_to_rgb_rows, luma_rows, rgb_to_hsv_rows,
     rgb_to_lab_rows, rgb_to_ycbcr_rows, validate_luma_dst, ycbcr_to_rgb_rows,
 };
-pub(crate) use stats_rows::{histogram_rows, joint_histogram_rows, percentile_rows, stats_rows};
+pub(crate) use stats_rows::{
+    histogram_rows, joint_histogram_quantized_rows, joint_histogram_rows, percentile_rows,
+    stats_rows,
+};

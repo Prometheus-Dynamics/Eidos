@@ -834,6 +834,17 @@ fn color_histogram_stats_and_percentiles_match_full_frame_oracles() {
     assert_eq!(joint_view.second_channel, 1);
     assert_eq!(joint_view.bins, joint.bins.as_slice());
 
+    let mut quantized_bins = vec![3u32; 4 * 4];
+    let quantized = joint_histogram
+        .calculate_quantized_into(JointHistogramArgs { src: &frame }, 4, &mut quantized_bins)
+        .expect("quantized joint into");
+    assert_eq!(quantized.first_channel, 0);
+    assert_eq!(quantized.second_channel, 1);
+    assert_eq!(quantized.bins.iter().sum::<u32>(), pixels.len() as u32);
+    assert_eq!(quantized.bins[0], 1);
+    assert_eq!(quantized.bins[5], 1);
+    assert_eq!(quantized.bins[10], 2);
+
     let stats = ColorStats::new()
         .calculate(ColorStatsArgs { src: &frame })
         .expect("stats");

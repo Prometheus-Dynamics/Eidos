@@ -31,7 +31,8 @@ frame, but they do add process-resident memory after first use.
 | --- | --- | ---: | --- | --- |
 | `ColorHistogram` | `[[u32; 256]; 4]` owned result | 4 KiB | Result-owned; no scratch allocation beyond the result. | Good for full 8-bit channel histograms. |
 | `JointHistogram::calculate` | `Vec<u32>` 256x256 owned result | 256 KiB | Owned-result API still allocates. | Kept for compatibility. |
-| `JointHistogram::calculate_into` | caller-owned `&mut [u32]` 256x256 | 0 B per call if reused | Added for video loops. | Add smaller bin configs when semantics allow quantized histograms. |
+| `JointHistogram::calculate_into` | caller-owned `&mut [u32]` 256x256 | 0 B per call if reused | Added for video loops. | Exact full-resolution path. |
+| `JointHistogram::calculate_quantized_into` | caller-owned `&mut [u32]` NxN | 0 B per call if reused | Added for video loops. | Caller explicitly chooses quantized bins; exact 256x256 remains default. |
 | Mask Otsu/Triangle luma histogram | `[u32; 256]` row-built | 1 KiB | Shared frame-owned packed luma histogram rows. | Good. |
 
 ## Rules For New Tables

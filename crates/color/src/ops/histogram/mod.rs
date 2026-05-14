@@ -109,4 +109,52 @@ impl JointHistogram {
             bins,
         })
     }
+
+    pub fn calculate_quantized_into<'a>(
+        &mut self,
+        args: JointHistogramArgs<'_>,
+        bins_per_channel: usize,
+        bins: &'a mut [u32],
+    ) -> EidosResult<JointHistogramView<'a>> {
+        if !(1..=256).contains(&bins_per_channel) {
+            return Err(EidosError::OperationFailed {
+                context: "eidos-color::JointHistogram::calculate_quantized_into".to_owned(),
+                reason: "joint histogram bin count must be in 1..=256".to_owned(),
+            });
+        }
+        let expected_len =
+            bins_per_channel
+                .checked_mul(bins_per_channel)
+                .ok_or(EidosError::OperationFailed {
+                    context: "eidos-color::JointHistogram::calculate_quantized_into".to_owned(),
+                    reason: "joint histogram bin count overflowed".to_owned(),
+                })?;
+        if bins.len() != expected_len {
+            return Err(EidosError::OperationFailed {
+                context: "eidos-color::JointHistogram::calculate_quantized_into".to_owned(),
+                reason: "joint histogram bin storage does not match requested bin count".to_owned(),
+            });
+        }
+        if bins_per_channel == 256 {
+            return self.calculate_into(args, bins);
+        }
+        let src = validate_readable(args.src)?;
+        let channels = match src.format_class() {
+            FrameFormatClass::PackedColor(channels) => channels,
+            _ => {
+                return Err(EidosError::UnsupportedFormat {
+                    fourcc: args.src.descriptor().fourcc,
+                });
+            }
+        };
+        bins.fill(0);
+        let width = args.src.plane_shape(0)?.width;
+        let src_rows = args.src.visible_rows(0)?;
+        joint_histogram_quantized_rows(channels, width, src_rows, bins_per_channel, bins)?;
+        Ok(JointHistogramView {
+            first_channel: 0,
+            second_channel: 1,
+            bins,
+        })
+    }
 }
