@@ -15,6 +15,48 @@ use eidos_frame::{
 };
 use eidos_sampling::{border_coord, sample_luma};
 
+macro_rules! luma_filter_paths {
+    ($paths:ident, $path_fn:ident, $operation_id:expr) => {
+        const $paths: &[CvPathDeclaration] = &[
+            $path_fn(FourCc::R8, FourCc::R8, CvPathKind::Native, 1),
+            $path_fn(FourCc::R8, FourCc::GREY, CvPathKind::Native, 1),
+            $path_fn(FourCc::GREY, FourCc::R8, CvPathKind::Native, 1),
+            $path_fn(FourCc::GREY, FourCc::GREY, CvPathKind::Native, 1),
+            $path_fn(FourCc::NV12, FourCc::R8, CvPathKind::Native, 1),
+            $path_fn(FourCc::NV12, FourCc::GREY, CvPathKind::Native, 1),
+            $path_fn(FourCc::YUYV, FourCc::R8, CvPathKind::DerivedLuma, 2),
+            $path_fn(FourCc::YUYV, FourCc::GREY, CvPathKind::DerivedLuma, 2),
+            $path_fn(FourCc::RG24, FourCc::R8, CvPathKind::DerivedLuma, 3),
+            $path_fn(FourCc::RG24, FourCc::GREY, CvPathKind::DerivedLuma, 3),
+            $path_fn(FourCc::RGB3, FourCc::R8, CvPathKind::DerivedLuma, 3),
+            $path_fn(FourCc::RGB3, FourCc::GREY, CvPathKind::DerivedLuma, 3),
+            $path_fn(FourCc::BGR3, FourCc::R8, CvPathKind::DerivedLuma, 3),
+            $path_fn(FourCc::BGR3, FourCc::GREY, CvPathKind::DerivedLuma, 3),
+            $path_fn(FourCc::BG24, FourCc::R8, CvPathKind::DerivedLuma, 3),
+            $path_fn(FourCc::BG24, FourCc::GREY, CvPathKind::DerivedLuma, 3),
+            $path_fn(FourCc::RGBA, FourCc::R8, CvPathKind::DerivedLuma, 4),
+            $path_fn(FourCc::RGBA, FourCc::GREY, CvPathKind::DerivedLuma, 4),
+            $path_fn(FourCc::BGRA, FourCc::R8, CvPathKind::DerivedLuma, 4),
+            $path_fn(FourCc::BGRA, FourCc::GREY, CvPathKind::DerivedLuma, 4),
+        ];
+
+        const fn $path_fn(
+            input_format: FourCc,
+            output_format: FourCc,
+            path_kind: CvPathKind,
+            input_reads_per_pixel: u8,
+        ) -> CvPathDeclaration {
+            luma_filter_path(
+                $operation_id,
+                input_format,
+                output_format,
+                path_kind,
+                input_reads_per_pixel,
+            )
+        }
+    };
+}
+
 mod baseline;
 mod bilateral;
 mod bilateral_backend;

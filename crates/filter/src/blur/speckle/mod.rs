@@ -2,43 +2,11 @@ use super::*;
 use crate::blur::baseline::speckle_rows;
 use std::time::Instant;
 
-const SPECKLE_DENOISE_PATHS: &[CvPathDeclaration] = &[
-    speckle_denoise_path(FourCc::R8, FourCc::R8, CvPathKind::Native, 1),
-    speckle_denoise_path(FourCc::R8, FourCc::GREY, CvPathKind::Native, 1),
-    speckle_denoise_path(FourCc::GREY, FourCc::R8, CvPathKind::Native, 1),
-    speckle_denoise_path(FourCc::GREY, FourCc::GREY, CvPathKind::Native, 1),
-    speckle_denoise_path(FourCc::NV12, FourCc::R8, CvPathKind::Native, 1),
-    speckle_denoise_path(FourCc::NV12, FourCc::GREY, CvPathKind::Native, 1),
-    speckle_denoise_path(FourCc::YUYV, FourCc::R8, CvPathKind::DerivedLuma, 2),
-    speckle_denoise_path(FourCc::YUYV, FourCc::GREY, CvPathKind::DerivedLuma, 2),
-    speckle_denoise_path(FourCc::RG24, FourCc::R8, CvPathKind::DerivedLuma, 3),
-    speckle_denoise_path(FourCc::RG24, FourCc::GREY, CvPathKind::DerivedLuma, 3),
-    speckle_denoise_path(FourCc::RGB3, FourCc::R8, CvPathKind::DerivedLuma, 3),
-    speckle_denoise_path(FourCc::RGB3, FourCc::GREY, CvPathKind::DerivedLuma, 3),
-    speckle_denoise_path(FourCc::BGR3, FourCc::R8, CvPathKind::DerivedLuma, 3),
-    speckle_denoise_path(FourCc::BGR3, FourCc::GREY, CvPathKind::DerivedLuma, 3),
-    speckle_denoise_path(FourCc::BG24, FourCc::R8, CvPathKind::DerivedLuma, 3),
-    speckle_denoise_path(FourCc::BG24, FourCc::GREY, CvPathKind::DerivedLuma, 3),
-    speckle_denoise_path(FourCc::RGBA, FourCc::R8, CvPathKind::DerivedLuma, 4),
-    speckle_denoise_path(FourCc::RGBA, FourCc::GREY, CvPathKind::DerivedLuma, 4),
-    speckle_denoise_path(FourCc::BGRA, FourCc::R8, CvPathKind::DerivedLuma, 4),
-    speckle_denoise_path(FourCc::BGRA, FourCc::GREY, CvPathKind::DerivedLuma, 4),
-];
-
-const fn speckle_denoise_path(
-    input_format: FourCc,
-    output_format: FourCc,
-    path_kind: CvPathKind,
-    input_reads_per_pixel: u8,
-) -> CvPathDeclaration {
-    luma_filter_path(
-        CvOperationId::FilterSpeckleDenoise,
-        input_format,
-        output_format,
-        path_kind,
-        input_reads_per_pixel,
-    )
-}
+luma_filter_paths!(
+    SPECKLE_DENOISE_PATHS,
+    speckle_denoise_path,
+    CvOperationId::FilterSpeckleDenoise
+);
 
 impl SpeckleDenoise {
     pub fn new(config: SpeckleDenoiseConfig) -> Self {

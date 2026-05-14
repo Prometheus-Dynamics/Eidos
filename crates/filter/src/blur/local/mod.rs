@@ -2,43 +2,11 @@ use super::*;
 use crate::blur::baseline::local_filter_rows;
 use std::time::Instant;
 
-const LOCAL_FILTER_PATHS: &[CvPathDeclaration] = &[
-    local_filter_path(FourCc::R8, FourCc::R8, CvPathKind::Native, 1),
-    local_filter_path(FourCc::R8, FourCc::GREY, CvPathKind::Native, 1),
-    local_filter_path(FourCc::GREY, FourCc::R8, CvPathKind::Native, 1),
-    local_filter_path(FourCc::GREY, FourCc::GREY, CvPathKind::Native, 1),
-    local_filter_path(FourCc::NV12, FourCc::R8, CvPathKind::Native, 1),
-    local_filter_path(FourCc::NV12, FourCc::GREY, CvPathKind::Native, 1),
-    local_filter_path(FourCc::YUYV, FourCc::R8, CvPathKind::DerivedLuma, 2),
-    local_filter_path(FourCc::YUYV, FourCc::GREY, CvPathKind::DerivedLuma, 2),
-    local_filter_path(FourCc::RG24, FourCc::R8, CvPathKind::DerivedLuma, 3),
-    local_filter_path(FourCc::RG24, FourCc::GREY, CvPathKind::DerivedLuma, 3),
-    local_filter_path(FourCc::RGB3, FourCc::R8, CvPathKind::DerivedLuma, 3),
-    local_filter_path(FourCc::RGB3, FourCc::GREY, CvPathKind::DerivedLuma, 3),
-    local_filter_path(FourCc::BGR3, FourCc::R8, CvPathKind::DerivedLuma, 3),
-    local_filter_path(FourCc::BGR3, FourCc::GREY, CvPathKind::DerivedLuma, 3),
-    local_filter_path(FourCc::BG24, FourCc::R8, CvPathKind::DerivedLuma, 3),
-    local_filter_path(FourCc::BG24, FourCc::GREY, CvPathKind::DerivedLuma, 3),
-    local_filter_path(FourCc::RGBA, FourCc::R8, CvPathKind::DerivedLuma, 4),
-    local_filter_path(FourCc::RGBA, FourCc::GREY, CvPathKind::DerivedLuma, 4),
-    local_filter_path(FourCc::BGRA, FourCc::R8, CvPathKind::DerivedLuma, 4),
-    local_filter_path(FourCc::BGRA, FourCc::GREY, CvPathKind::DerivedLuma, 4),
-];
-
-const fn local_filter_path(
-    input_format: FourCc,
-    output_format: FourCc,
-    path_kind: CvPathKind,
-    input_reads_per_pixel: u8,
-) -> CvPathDeclaration {
-    luma_filter_path(
-        CvOperationId::FilterLocal,
-        input_format,
-        output_format,
-        path_kind,
-        input_reads_per_pixel,
-    )
-}
+luma_filter_paths!(
+    LOCAL_FILTER_PATHS,
+    local_filter_path,
+    CvOperationId::FilterLocal
+);
 
 impl LocalFilter {
     pub fn new(config: LocalFilterConfig) -> Self {

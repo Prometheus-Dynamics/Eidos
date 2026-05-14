@@ -2,43 +2,11 @@ use super::*;
 use crate::blur::baseline::median_blur_rows;
 use std::time::Instant;
 
-const MEDIAN_BLUR_PATHS: &[CvPathDeclaration] = &[
-    median_blur_path(FourCc::R8, FourCc::R8, CvPathKind::Native, 1),
-    median_blur_path(FourCc::R8, FourCc::GREY, CvPathKind::Native, 1),
-    median_blur_path(FourCc::GREY, FourCc::R8, CvPathKind::Native, 1),
-    median_blur_path(FourCc::GREY, FourCc::GREY, CvPathKind::Native, 1),
-    median_blur_path(FourCc::NV12, FourCc::R8, CvPathKind::Native, 1),
-    median_blur_path(FourCc::NV12, FourCc::GREY, CvPathKind::Native, 1),
-    median_blur_path(FourCc::YUYV, FourCc::R8, CvPathKind::DerivedLuma, 2),
-    median_blur_path(FourCc::YUYV, FourCc::GREY, CvPathKind::DerivedLuma, 2),
-    median_blur_path(FourCc::RG24, FourCc::R8, CvPathKind::DerivedLuma, 3),
-    median_blur_path(FourCc::RG24, FourCc::GREY, CvPathKind::DerivedLuma, 3),
-    median_blur_path(FourCc::RGB3, FourCc::R8, CvPathKind::DerivedLuma, 3),
-    median_blur_path(FourCc::RGB3, FourCc::GREY, CvPathKind::DerivedLuma, 3),
-    median_blur_path(FourCc::BGR3, FourCc::R8, CvPathKind::DerivedLuma, 3),
-    median_blur_path(FourCc::BGR3, FourCc::GREY, CvPathKind::DerivedLuma, 3),
-    median_blur_path(FourCc::BG24, FourCc::R8, CvPathKind::DerivedLuma, 3),
-    median_blur_path(FourCc::BG24, FourCc::GREY, CvPathKind::DerivedLuma, 3),
-    median_blur_path(FourCc::RGBA, FourCc::R8, CvPathKind::DerivedLuma, 4),
-    median_blur_path(FourCc::RGBA, FourCc::GREY, CvPathKind::DerivedLuma, 4),
-    median_blur_path(FourCc::BGRA, FourCc::R8, CvPathKind::DerivedLuma, 4),
-    median_blur_path(FourCc::BGRA, FourCc::GREY, CvPathKind::DerivedLuma, 4),
-];
-
-const fn median_blur_path(
-    input_format: FourCc,
-    output_format: FourCc,
-    path_kind: CvPathKind,
-    input_reads_per_pixel: u8,
-) -> CvPathDeclaration {
-    luma_filter_path(
-        CvOperationId::FilterMedianBlur,
-        input_format,
-        output_format,
-        path_kind,
-        input_reads_per_pixel,
-    )
-}
+luma_filter_paths!(
+    MEDIAN_BLUR_PATHS,
+    median_blur_path,
+    CvOperationId::FilterMedianBlur
+);
 
 impl MedianBlur {
     pub fn new(config: BlurConfig) -> Self {
