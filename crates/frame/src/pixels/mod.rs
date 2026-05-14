@@ -2979,21 +2979,101 @@ fn packed_luma_difference_mask_row_layout<
         .min(dst.len())
         .min(prev.len() / PREV_BPP)
         .min(current.len() / CURRENT_BPP);
-    for ((prev, current), dst) in prev
-        .chunks_exact(PREV_BPP)
-        .zip(current.chunks_exact(CURRENT_BPP))
-        .zip(dst.iter_mut())
-        .take(len)
-    {
-        let prev = packed_luma_rgb(prev[PREV_R], prev[PREV_G], prev[PREV_B]);
-        let current = packed_luma_rgb(current[CURRENT_R], current[CURRENT_G], current[CURRENT_B]);
-        let delta = match mode {
-            LumaDifferenceMode::Absolute => current.abs_diff(prev),
-            LumaDifferenceMode::CurrentBrighter => current.saturating_sub(prev),
-            LumaDifferenceMode::CurrentDarker => prev.saturating_sub(current),
-        };
-        *dst = 0u8.wrapping_sub((delta > threshold) as u8);
+    let mut x = 0usize;
+    while x + 4 <= len {
+        packed_luma_difference_mask_pixel::<
+            PREV_BPP,
+            PREV_R,
+            PREV_G,
+            PREV_B,
+            CURRENT_BPP,
+            CURRENT_R,
+            CURRENT_G,
+            CURRENT_B,
+        >(mode, threshold, prev, current, dst, x);
+        packed_luma_difference_mask_pixel::<
+            PREV_BPP,
+            PREV_R,
+            PREV_G,
+            PREV_B,
+            CURRENT_BPP,
+            CURRENT_R,
+            CURRENT_G,
+            CURRENT_B,
+        >(mode, threshold, prev, current, dst, x + 1);
+        packed_luma_difference_mask_pixel::<
+            PREV_BPP,
+            PREV_R,
+            PREV_G,
+            PREV_B,
+            CURRENT_BPP,
+            CURRENT_R,
+            CURRENT_G,
+            CURRENT_B,
+        >(mode, threshold, prev, current, dst, x + 2);
+        packed_luma_difference_mask_pixel::<
+            PREV_BPP,
+            PREV_R,
+            PREV_G,
+            PREV_B,
+            CURRENT_BPP,
+            CURRENT_R,
+            CURRENT_G,
+            CURRENT_B,
+        >(mode, threshold, prev, current, dst, x + 3);
+        x += 4;
     }
+    while x < len {
+        packed_luma_difference_mask_pixel::<
+            PREV_BPP,
+            PREV_R,
+            PREV_G,
+            PREV_B,
+            CURRENT_BPP,
+            CURRENT_R,
+            CURRENT_G,
+            CURRENT_B,
+        >(mode, threshold, prev, current, dst, x);
+        x += 1;
+    }
+}
+
+#[inline(always)]
+fn packed_luma_difference_mask_pixel<
+    const PREV_BPP: usize,
+    const PREV_R: usize,
+    const PREV_G: usize,
+    const PREV_B: usize,
+    const CURRENT_BPP: usize,
+    const CURRENT_R: usize,
+    const CURRENT_G: usize,
+    const CURRENT_B: usize,
+>(
+    mode: LumaDifferenceMode,
+    threshold: u8,
+    prev: &[u8],
+    current: &[u8],
+    dst: &mut [u8],
+    x: usize,
+) {
+    let prev_offset = x * PREV_BPP;
+    let current_offset = x * CURRENT_BPP;
+    let prev = packed_luma_rgb(
+        prev[prev_offset + PREV_R],
+        prev[prev_offset + PREV_G],
+        prev[prev_offset + PREV_B],
+    );
+    let current = packed_luma_rgb(
+        current[current_offset + CURRENT_R],
+        current[current_offset + CURRENT_G],
+        current[current_offset + CURRENT_B],
+    );
+    let delta = match mode {
+        LumaDifferenceMode::Absolute => current.abs_diff(prev),
+        LumaDifferenceMode::CurrentBrighter => current.saturating_sub(prev),
+        LumaDifferenceMode::CurrentDarker => prev.saturating_sub(current),
+    };
+    dst[x] = 0u8.wrapping_sub((delta > threshold) as u8);
 }
 
 fn grayscale_arithmetic_packed_luma_pair_row_layout<
