@@ -70,7 +70,7 @@ The largest long-term win is to stop solving the same byte, row, stencil, and sc
 - [x] Add shared row histogram helpers for luma, channel, and small-bin histograms. Frame now owns luma histograms, packed channel histograms, and scene small-bin delta histograms.
 - [x] Add shared row compare helpers: threshold, range threshold, equality mask, greater-than mask. Frame now owns threshold, native/strided range masks, packed channel range masks, equality masks, and greater-than masks.
 - [x] Add shared row pack/unpack helpers for `u8`, `u16`, and `i16` intermediate buffers. Frame owns scalar u8->u16, u8->i16, u16->u8 saturating, and i16->u8 saturating row helpers with tail-width tests.
-- [ ] Add parity tests for all shared helpers with padded strides and odd widths.
+- [x] Add parity tests for all shared helpers with padded strides and odd widths. See `docs/shared-row-parity-coverage.md`; frame-owned row helpers cover odd widths, vector tails, padded destination tails, odd strides, packed layout pairs, and ROI/visible-row padding.
 
 ### Luma And Channel Derived Rows
 
