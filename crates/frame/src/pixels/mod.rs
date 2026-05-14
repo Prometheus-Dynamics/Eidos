@@ -101,6 +101,35 @@ pub fn fill_u8_row(width: usize, row: &mut [u8], value: u8) {
     row[start..len].fill(value);
 }
 
+pub fn copy_u8_row(width: usize, src: &[u8], dst: &mut [u8]) -> EidosResult<usize> {
+    let len = width.min(dst.len());
+    let src = src.get(..len).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "u8 copy source row is shorter than visible width",
+    })?;
+    dst[..len].copy_from_slice(src);
+    Ok(len)
+}
+
+pub fn copy_packed_row(
+    channels: PackedChannels,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) -> EidosResult<usize> {
+    let bpp = channels.bytes_per_pixel();
+    let byte_width = width
+        .checked_mul(bpp)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "packed copy row byte count overflowed",
+        })?;
+    let len = byte_width.min(dst.len());
+    let src = src.get(..len).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "packed copy source row is shorter than visible width",
+    })?;
+    dst[..len].copy_from_slice(src);
+    Ok(len / bpp)
+}
+
 pub fn sparse_apply_mask_row(src: &[u8], dst: &mut [u8], value: u8) -> u32 {
     let len = src.len().min(dst.len());
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]

@@ -86,7 +86,7 @@ pub(crate) fn copy_single_plane_to_luma(
             });
             return;
         };
-        dst_row.data()[..width].copy_from_slice(&src_row.data()[..width]);
+        result = eidos_frame::copy_u8_row(width, src_row.data(), dst_row.data()).map(|_| ());
     });
     result
 }

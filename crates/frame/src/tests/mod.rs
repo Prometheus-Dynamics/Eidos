@@ -176,6 +176,39 @@ fn fill_rows_match_expected_values_for_tail_widths() {
 }
 
 #[test]
+fn copy_rows_match_expected_values_for_tail_widths() {
+    for width in [0usize, 1, 2, 7, 16, 17, 31] {
+        let src: Vec<u8> = (0..width + 5).map(|x| x as u8).collect();
+        let mut dst = vec![0xAA; width + 3];
+        let copied = copy_u8_row(width, &src, &mut dst).expect("u8 copy");
+        assert_eq!(copied, width);
+        assert_eq!(&dst[..width], &src[..width]);
+        assert!(dst[width..].iter().all(|value| *value == 0xAA));
+
+        let packed_width = width;
+        let packed_src: Vec<u8> = (0..packed_width * 3 + 6).map(|x| x as u8).collect();
+        let mut packed_dst = vec![0xBB; packed_width * 3 + 3];
+        let copied = copy_packed_row(
+            PackedChannels::Rgb,
+            packed_width,
+            &packed_src,
+            &mut packed_dst,
+        )
+        .expect("packed copy");
+        assert_eq!(copied, packed_width);
+        assert_eq!(
+            &packed_dst[..packed_width * 3],
+            &packed_src[..packed_width * 3]
+        );
+        assert!(
+            packed_dst[packed_width * 3..]
+                .iter()
+                .all(|value| *value == 0xBB)
+        );
+    }
+}
+
+#[test]
 fn sparse_apply_mask_row_matches_scalar_oracle_for_tail_widths() {
     for len in [0usize, 1, 2, 7, 15, 16, 17, 31, 32, 33, 47] {
         let src: Vec<u8> = (0..len)
