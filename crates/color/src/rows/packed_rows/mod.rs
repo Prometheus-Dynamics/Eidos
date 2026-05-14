@@ -888,8 +888,6 @@ enum PackedConversionMode {
 
 #[derive(Clone, Copy, Debug)]
 struct PackedColorConversionPlan {
-    src_channels: PackedChannels,
-    dst_channels: PackedChannels,
     src_bpp: usize,
     dst_bpp: usize,
     src_offsets: RgbaOffsets,
@@ -921,8 +919,6 @@ impl PackedColorConversionPlan {
             PackedConversionMode::MixedLayout
         };
         Self {
-            src_channels,
-            dst_channels,
             src_bpp: src_channels.bytes_per_pixel(),
             dst_bpp: dst_channels.bytes_per_pixel(),
             src_offsets: rgba_offsets(src_channels),
@@ -1015,8 +1011,6 @@ mod tests {
 
         for (src, dst, expected) in cases {
             let plan = PackedColorConversionPlan::new(src, dst);
-            assert_eq!(plan.src_channels, src);
-            assert_eq!(plan.dst_channels, dst);
             assert_eq!(plan.src_bpp, src.bytes_per_pixel());
             assert_eq!(plan.dst_bpp, dst.bytes_per_pixel());
             assert_eq!(plan.mode, expected, "{src:?}->{dst:?}");
