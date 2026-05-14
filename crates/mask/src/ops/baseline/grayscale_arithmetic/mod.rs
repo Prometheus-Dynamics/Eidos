@@ -118,95 +118,19 @@ pub(crate) fn grayscale_arithmetic_fast_row(
         let rhs_bpp = rhs_channels.bytes_per_pixel();
         let lhs = lhs_row.data().get(..width.saturating_mul(lhs_bpp))?;
         let rhs = rhs_row.data().get(..width.saturating_mul(rhs_bpp))?;
-        if config.op == GrayscaleArithmeticOp::AbsDiff {
-            if let Some(threshold) = config.threshold {
-                if threshold == 0 {
-                    dst.fill(255);
-                } else {
-                    eidos_frame::packed_luma_difference_mask_row(
-                        lhs_channels,
-                        rhs_channels,
-                        width,
-                        eidos_frame::LumaDifferenceMode::Absolute,
-                        threshold - 1,
-                        lhs,
-                        rhs,
-                        dst,
-                    );
-                }
-                return Some(());
-            } else {
-                eidos_frame::abs_diff_packed_luma_pair_row(
-                    lhs_channels,
-                    rhs_channels,
-                    width,
-                    lhs,
-                    rhs,
-                    dst,
-                );
-                return Some(());
-            }
-        }
-        grayscale_arithmetic_packed_slices(config, lhs, lhs_channels, rhs, rhs_channels, dst);
+        eidos_frame::grayscale_arithmetic_packed_luma_pair_row(
+            grayscale_arithmetic_mode(config.op),
+            config.threshold,
+            lhs_channels,
+            rhs_channels,
+            width,
+            lhs,
+            rhs,
+            dst,
+        );
         return Some(());
     }
     None
-}
-
-pub(crate) fn grayscale_arithmetic_packed_slices(
-    config: GrayscaleArithmeticConfig,
-    lhs: &[u8],
-    lhs_channels: PackedChannels,
-    rhs: &[u8],
-    rhs_channels: PackedChannels,
-    dst: &mut [u8],
-) {
-    let lhs_bpp = lhs_channels.bytes_per_pixel();
-    let rhs_bpp = rhs_channels.bytes_per_pixel();
-    let lhs_offsets = packed_rgb_offsets(lhs_channels);
-    let rhs_offsets = packed_rgb_offsets(rhs_channels);
-    match config.threshold {
-        Some(threshold) => {
-            for ((lhs, rhs), dst) in lhs
-                .chunks_exact(lhs_bpp)
-                .zip(rhs.chunks_exact(rhs_bpp))
-                .zip(dst.iter_mut())
-            {
-                let value = grayscale_arithmetic_value(
-                    config.op,
-                    packed_luma_fast(lhs, lhs_offsets),
-                    packed_luma_fast(rhs, rhs_offsets),
-                );
-                *dst = if value >= threshold { 255 } else { 0 };
-            }
-        }
-        None => {
-            for ((lhs, rhs), dst) in lhs
-                .chunks_exact(lhs_bpp)
-                .zip(rhs.chunks_exact(rhs_bpp))
-                .zip(dst.iter_mut())
-            {
-                *dst = grayscale_arithmetic_value(
-                    config.op,
-                    packed_luma_fast(lhs, lhs_offsets),
-                    packed_luma_fast(rhs, rhs_offsets),
-                );
-            }
-        }
-    }
-}
-
-#[inline]
-pub(crate) fn packed_rgb_offsets(channels: PackedChannels) -> (usize, usize, usize) {
-    match channels {
-        PackedChannels::Rgb | PackedChannels::Rgba => (0, 1, 2),
-        PackedChannels::Bgr | PackedChannels::Bgra => (2, 1, 0),
-    }
-}
-
-#[inline]
-pub(crate) fn packed_luma_fast(pixel: &[u8], offsets: (usize, usize, usize)) -> u8 {
-    eidos_frame::packed_luma_rgb(pixel[offsets.0], pixel[offsets.1], pixel[offsets.2])
 }
 
 pub(crate) fn grayscale_arithmetic_value(op: GrayscaleArithmeticOp, lhs: u8, rhs: u8) -> u8 {

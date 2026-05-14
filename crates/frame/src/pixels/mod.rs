@@ -1593,6 +1593,62 @@ pub fn abs_diff_packed_luma_pair_row(
     }
 }
 
+pub fn grayscale_arithmetic_packed_luma_pair_row(
+    mode: GrayscaleArithmeticMode,
+    threshold: Option<u8>,
+    lhs_channels: PackedChannels,
+    rhs_channels: PackedChannels,
+    width: usize,
+    lhs: &[u8],
+    rhs: &[u8],
+    dst: &mut [u8],
+) {
+    if threshold == Some(0) {
+        let len = width
+            .min(dst.len())
+            .min(lhs.len() / lhs_channels.bytes_per_pixel())
+            .min(rhs.len() / rhs_channels.bytes_per_pixel());
+        dst[..len].fill(255);
+        return;
+    }
+    if mode == GrayscaleArithmeticMode::AbsDiff && threshold.is_none() {
+        abs_diff_packed_luma_pair_row(lhs_channels, rhs_channels, width, lhs, rhs, dst);
+        return;
+    }
+    macro_rules! run {
+        ($lbpp:expr, $lr:expr, $lg:expr, $lb:expr, $rbpp:expr, $rr:expr, $rg:expr, $rb:expr) => {
+            grayscale_arithmetic_packed_luma_pair_row_layout::<
+                $lbpp,
+                $lr,
+                $lg,
+                $lb,
+                $rbpp,
+                $rr,
+                $rg,
+                $rb,
+            >(mode, threshold, width, lhs, rhs, dst)
+        };
+    }
+    match (lhs_channels, rhs_channels) {
+        (PackedChannels::Rgb, PackedChannels::Rgb) => run!(3, 0, 1, 2, 3, 0, 1, 2),
+        (PackedChannels::Rgb, PackedChannels::Bgr) => run!(3, 0, 1, 2, 3, 2, 1, 0),
+        (PackedChannels::Rgb, PackedChannels::Rgba) => run!(3, 0, 1, 2, 4, 0, 1, 2),
+        (PackedChannels::Rgb, PackedChannels::Bgra) => run!(3, 0, 1, 2, 4, 2, 1, 0),
+        (PackedChannels::Bgr, PackedChannels::Rgb) => run!(3, 2, 1, 0, 3, 0, 1, 2),
+        (PackedChannels::Bgr, PackedChannels::Bgr) => run!(3, 2, 1, 0, 3, 2, 1, 0),
+        (PackedChannels::Bgr, PackedChannels::Rgba) => run!(3, 2, 1, 0, 4, 0, 1, 2),
+        (PackedChannels::Bgr, PackedChannels::Bgra) => run!(3, 2, 1, 0, 4, 2, 1, 0),
+        (PackedChannels::Rgba, PackedChannels::Rgb) => run!(4, 0, 1, 2, 3, 0, 1, 2),
+        (PackedChannels::Rgba, PackedChannels::Bgr) => run!(4, 0, 1, 2, 3, 2, 1, 0),
+        (PackedChannels::Rgba, PackedChannels::Rgba) => run!(4, 0, 1, 2, 4, 0, 1, 2),
+        (PackedChannels::Rgba, PackedChannels::Bgra) => run!(4, 0, 1, 2, 4, 2, 1, 0),
+        (PackedChannels::Bgra, PackedChannels::Rgb) => run!(4, 2, 1, 0, 3, 0, 1, 2),
+        (PackedChannels::Bgra, PackedChannels::Bgr) => run!(4, 2, 1, 0, 3, 2, 1, 0),
+        (PackedChannels::Bgra, PackedChannels::Rgba) => run!(4, 2, 1, 0, 4, 0, 1, 2),
+        (PackedChannels::Bgra, PackedChannels::Bgra) => run!(4, 2, 1, 0, 4, 2, 1, 0),
+    }
+}
+
 pub fn combine_binary_mask_row(
     mode: BinaryMaskCombineMode,
     lhs: &[u8],
@@ -2938,6 +2994,123 @@ fn packed_luma_difference_mask_row_layout<
         };
         *dst = 0u8.wrapping_sub((delta > threshold) as u8);
     }
+}
+
+fn grayscale_arithmetic_packed_luma_pair_row_layout<
+    const LHS_BPP: usize,
+    const LHS_R: usize,
+    const LHS_G: usize,
+    const LHS_B: usize,
+    const RHS_BPP: usize,
+    const RHS_R: usize,
+    const RHS_G: usize,
+    const RHS_B: usize,
+>(
+    mode: GrayscaleArithmeticMode,
+    threshold: Option<u8>,
+    width: usize,
+    lhs: &[u8],
+    rhs: &[u8],
+    dst: &mut [u8],
+) {
+    let len = width
+        .min(dst.len())
+        .min(lhs.len() / LHS_BPP)
+        .min(rhs.len() / RHS_BPP);
+    let mut x = 0usize;
+    while x + 4 <= len {
+        grayscale_arithmetic_packed_luma_pair_pixel::<
+            LHS_BPP,
+            LHS_R,
+            LHS_G,
+            LHS_B,
+            RHS_BPP,
+            RHS_R,
+            RHS_G,
+            RHS_B,
+        >(mode, threshold, lhs, rhs, dst, x);
+        grayscale_arithmetic_packed_luma_pair_pixel::<
+            LHS_BPP,
+            LHS_R,
+            LHS_G,
+            LHS_B,
+            RHS_BPP,
+            RHS_R,
+            RHS_G,
+            RHS_B,
+        >(mode, threshold, lhs, rhs, dst, x + 1);
+        grayscale_arithmetic_packed_luma_pair_pixel::<
+            LHS_BPP,
+            LHS_R,
+            LHS_G,
+            LHS_B,
+            RHS_BPP,
+            RHS_R,
+            RHS_G,
+            RHS_B,
+        >(mode, threshold, lhs, rhs, dst, x + 2);
+        grayscale_arithmetic_packed_luma_pair_pixel::<
+            LHS_BPP,
+            LHS_R,
+            LHS_G,
+            LHS_B,
+            RHS_BPP,
+            RHS_R,
+            RHS_G,
+            RHS_B,
+        >(mode, threshold, lhs, rhs, dst, x + 3);
+        x += 4;
+    }
+    while x < len {
+        grayscale_arithmetic_packed_luma_pair_pixel::<
+            LHS_BPP,
+            LHS_R,
+            LHS_G,
+            LHS_B,
+            RHS_BPP,
+            RHS_R,
+            RHS_G,
+            RHS_B,
+        >(mode, threshold, lhs, rhs, dst, x);
+        x += 1;
+    }
+}
+
+#[inline(always)]
+fn grayscale_arithmetic_packed_luma_pair_pixel<
+    const LHS_BPP: usize,
+    const LHS_R: usize,
+    const LHS_G: usize,
+    const LHS_B: usize,
+    const RHS_BPP: usize,
+    const RHS_R: usize,
+    const RHS_G: usize,
+    const RHS_B: usize,
+>(
+    mode: GrayscaleArithmeticMode,
+    threshold: Option<u8>,
+    lhs: &[u8],
+    rhs: &[u8],
+    dst: &mut [u8],
+    x: usize,
+) {
+    let lhs_offset = x * LHS_BPP;
+    let rhs_offset = x * RHS_BPP;
+    let lhs = packed_luma_rgb(
+        lhs[lhs_offset + LHS_R],
+        lhs[lhs_offset + LHS_G],
+        lhs[lhs_offset + LHS_B],
+    );
+    let rhs = packed_luma_rgb(
+        rhs[rhs_offset + RHS_R],
+        rhs[rhs_offset + RHS_G],
+        rhs[rhs_offset + RHS_B],
+    );
+    let value = grayscale_arithmetic_value(mode, lhs, rhs);
+    dst[x] = match threshold {
+        Some(threshold) => 0u8.wrapping_sub((value >= threshold) as u8),
+        None => value,
+    };
 }
 
 const LUMA_REC601_R: u16 = 77;

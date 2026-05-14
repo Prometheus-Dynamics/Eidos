@@ -1121,6 +1121,86 @@ fn abs_diff_packed_luma_pair_row_matches_scalar_oracle_for_layout_pairs() {
 }
 
 #[test]
+fn grayscale_arithmetic_packed_luma_pair_row_matches_scalar_oracle_for_layout_pairs() {
+    for lhs_channels in [
+        PackedChannels::Rgb,
+        PackedChannels::Bgr,
+        PackedChannels::Rgba,
+        PackedChannels::Bgra,
+    ] {
+        for rhs_channels in [
+            PackedChannels::Rgb,
+            PackedChannels::Bgr,
+            PackedChannels::Rgba,
+            PackedChannels::Bgra,
+        ] {
+            let lhs_bpp = lhs_channels.bytes_per_pixel();
+            let rhs_bpp = rhs_channels.bytes_per_pixel();
+            let lhs_offsets = packed_rgb_offsets(lhs_channels);
+            let rhs_offsets = packed_rgb_offsets(rhs_channels);
+            for width in [0usize, 1, 2, 7, 16, 31, 48, 95] {
+                let lhs: Vec<u8> = (0..width * lhs_bpp)
+                    .map(|index| ((index * 13 + width * 19 + lhs_bpp * 29) & 0xff) as u8)
+                    .collect();
+                let rhs: Vec<u8> = (0..width * rhs_bpp)
+                    .map(|index| ((index * 17 + width * 23 + rhs_bpp * 31) & 0xff) as u8)
+                    .collect();
+                for mode in [
+                    GrayscaleArithmeticMode::AbsDiff,
+                    GrayscaleArithmeticMode::SaturatingAdd,
+                    GrayscaleArithmeticMode::SaturatingSubtract,
+                    GrayscaleArithmeticMode::Min,
+                    GrayscaleArithmeticMode::Max,
+                ] {
+                    for threshold in [None, Some(0), Some(1), Some(127), Some(255)] {
+                        let expected = lhs
+                            .chunks_exact(lhs_bpp)
+                            .zip(rhs.chunks_exact(rhs_bpp))
+                            .map(|(lhs, rhs)| {
+                                let lhs = packed_luma_fast(lhs, lhs_offsets);
+                                let rhs = packed_luma_fast(rhs, rhs_offsets);
+                                let value = match mode {
+                                    GrayscaleArithmeticMode::AbsDiff => lhs.abs_diff(rhs),
+                                    GrayscaleArithmeticMode::SaturatingAdd => {
+                                        lhs.saturating_add(rhs)
+                                    }
+                                    GrayscaleArithmeticMode::SaturatingSubtract => {
+                                        lhs.saturating_sub(rhs)
+                                    }
+                                    GrayscaleArithmeticMode::Min => lhs.min(rhs),
+                                    GrayscaleArithmeticMode::Max => lhs.max(rhs),
+                                };
+                                match threshold {
+                                    Some(threshold) => 0u8.wrapping_sub((value >= threshold) as u8),
+                                    None => value,
+                                }
+                            })
+                            .collect::<Vec<u8>>();
+                        let mut dst = vec![0xAA; width + 3];
+                        grayscale_arithmetic_packed_luma_pair_row(
+                            mode,
+                            threshold,
+                            lhs_channels,
+                            rhs_channels,
+                            width,
+                            &lhs,
+                            &rhs,
+                            &mut dst,
+                        );
+                        assert_eq!(
+                            &dst[..width],
+                            expected.as_slice(),
+                            "lhs {lhs_channels:?}, rhs {rhs_channels:?}, width {width}, mode {mode:?}, threshold {threshold:?}"
+                        );
+                        assert_eq!(&dst[width..], &[0xAA; 3], "tail was modified");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn sum_abs_diff_packed_luma_pair_row_matches_scalar_oracle_for_layout_pairs() {
     for prev_channels in [
         PackedChannels::Rgb,
