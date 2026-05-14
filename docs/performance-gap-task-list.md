@@ -65,7 +65,7 @@ The largest long-term win is to stop solving the same byte, row, stencil, and sc
 - [x] Add shared scalar `copy_row` for `u8`, packed3, and packed4 layouts. Frame owns checked `copy_u8_row` and packed row copy helpers; color native luma copy uses the shared path.
 - [ ] Add shared x86 `copy_row` or delegate to `copy_from_slice` only after benchmarks prove the standard path is best.
 - [x] Add shared row fill for `u8`, packed3, packed4, and arbitrary repeated pixel values. Frame owns `fill_u8_row`, packed4 pattern fill, and packed RGB/RGBA color fill; draw uses the shared packed fill path.
-- [ ] Add shared row blend/write-mask helpers that draw, color, and motion can reuse.
+- [x] Add shared row blend/write-mask helpers that draw, color, and motion can reuse. Frame-owned mask highlight, RGBA mask replace, SourceOver, and additive packed row primitives are now exposed through the shared row-kernel facade; draw and motion already route their overlay/highlight rows through these helpers.
 - [x] Add shared row min/max scan helpers for contrast, normalization, thresholding, and statistics. Frame owns native and strided luma row min/max scans; frame-level luma min/max, luma normalization, and packed channel stats now use frame-owned scan paths.
 - [x] Add shared row histogram helpers for luma, channel, and small-bin histograms. Frame now owns luma histograms, packed channel histograms, and scene small-bin delta histograms.
 - [x] Add shared row compare helpers: threshold, range threshold, equality mask, greater-than mask. Frame now owns threshold, native/strided range masks, packed channel range masks, equality masks, and greater-than masks.

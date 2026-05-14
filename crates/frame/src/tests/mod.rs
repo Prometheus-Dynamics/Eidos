@@ -3654,3 +3654,30 @@ fn row_kernel_scalar_facade_matches_frame_owned_helpers() {
         .expect("absdiff");
     assert_eq!(diff, [4, 4, 3, 5, 7]);
 }
+
+#[test]
+fn row_kernel_scalar_facade_exposes_blend_and_mask_writes() {
+    let mask = [0, 255, 255];
+    let mut row = [10, 20, 30, 40, 50, 60, 70, 80, 90];
+    assert!(crate::row_kernels::scalar::mask_highlight_replace_packed(
+        PackedChannels::Rgb,
+        3,
+        &mask,
+        &mut row,
+        1,
+        2,
+        3
+    ));
+    assert_eq!(row, [10, 20, 30, 1, 2, 3, 1, 2, 3]);
+
+    let src = [200, 0, 0, 128, 0, 200, 0, 255];
+    let mut dst = [0, 100, 0, 255, 0, 0, 100, 255];
+    assert!(crate::row_kernels::scalar::source_over_packed4(
+        PackedChannels::Rgba,
+        PackedChannels::Rgba,
+        2,
+        &src,
+        &mut dst,
+    ));
+    assert_eq!(&dst[4..8], &[0, 200, 0, 255]);
+}
