@@ -80,6 +80,22 @@ impl FrameDifference {
         if result.is_ok() {
             let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
             self.metrics.record_pixels(pixels.saturating_mul(2), pixels);
+            self.metrics.record_pair_input_bytes(
+                frame_difference_input_bytes(
+                    args.prev.descriptor().fourcc,
+                    descriptor.width,
+                    descriptor.height,
+                ),
+                frame_difference_input_bytes(
+                    args.current.descriptor().fourcc,
+                    descriptor.width,
+                    descriptor.height,
+                ),
+            );
+            self.metrics.record_io_bytes(
+                0,
+                frame_difference_output_bytes(descriptor.width, descriptor.height),
+            );
             if self.config.cleanup.is_some() {
                 self.metrics
                     .record_temporary_allocation(pixels as usize * size_of::<u8>());
@@ -142,6 +158,22 @@ impl FrameDifference {
         if result.is_ok() {
             let pixels = u64::from(args.roi.width) * u64::from(args.roi.height);
             self.metrics.record_pixels(pixels.saturating_mul(2), pixels);
+            self.metrics.record_pair_input_bytes(
+                frame_difference_input_bytes(
+                    args.prev.descriptor().fourcc,
+                    args.roi.width,
+                    args.roi.height,
+                ),
+                frame_difference_input_bytes(
+                    args.current.descriptor().fourcc,
+                    args.roi.width,
+                    args.roi.height,
+                ),
+            );
+            self.metrics.record_io_bytes(
+                0,
+                frame_difference_output_bytes(args.roi.width, args.roi.height),
+            );
         }
         self.metrics.finish(timer);
         result
@@ -257,6 +289,23 @@ fn frame_difference_input_kernel(
         .ok_or(EidosError::UnsupportedFormat {
             fourcc: input_format,
         })
+}
+
+fn frame_difference_input_bytes(input_format: FourCc, width: u32, height: u32) -> u64 {
+    let format = match input_format {
+        FourCc::R8 | FourCc::GREY | FourCc::NV12 => FrameFormatClass::Luma8,
+        FourCc::YUYV => FrameFormatClass::Yuyv,
+        FourCc::RG24 | FourCc::RGB3 | FourCc::BG24 | FourCc::BGR3 => {
+            FrameFormatClass::PackedColor(PackedChannels::Rgb)
+        }
+        FourCc::RGBA | FourCc::BGRA => FrameFormatClass::PackedColor(PackedChannels::Rgba),
+        _ => return 0,
+    };
+    visible_frame_bytes(width, height, format).unwrap_or(0) as u64
+}
+
+fn frame_difference_output_bytes(width: u32, height: u32) -> u64 {
+    visible_frame_bytes(width, height, FrameFormatClass::Luma8).unwrap_or(0) as u64
 }
 
 const fn motion_path(

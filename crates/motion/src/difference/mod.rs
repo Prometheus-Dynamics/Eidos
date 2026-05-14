@@ -10,7 +10,8 @@ use eidos_core::{
     CvPathDeclaration, CvPathKind, CvPathPolicy, EidosError, FourCc,
 };
 use eidos_frame::{
-    luma_source, validate_no_alias_if_required, validate_same_dimensions, validate_writable,
+    FrameFormatClass, PackedChannels, luma_source, validate_no_alias_if_required,
+    validate_same_dimensions, validate_writable, visible_frame_bytes,
 };
 
 mod absolute;

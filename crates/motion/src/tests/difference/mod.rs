@@ -130,6 +130,9 @@ fn frame_difference_metrics_report_native_path_and_roi() {
     assert_eq!(metrics.roi_dimensions.expect("roi").width, 2);
     assert_eq!(metrics.counters.input_pixels_read, 8);
     assert_eq!(metrics.counters.output_pixels_written, 4);
+    assert_eq!(metrics.counters.previous_input_bytes_read, 4);
+    assert_eq!(metrics.counters.input_bytes_read, 4);
+    assert_eq!(metrics.counters.output_bytes_written, 4);
     assert_eq!(metrics.events[0].kind, CvEventKind::SelectedNativePath);
 }
 
@@ -280,6 +283,9 @@ fn frame_difference_metrics_report_derived_luma_policy_and_supported_paths() {
     .expect("difference");
 
     assert_eq!(op.metrics().selected_path, CvPathKind::DerivedLuma);
+    assert_eq!(op.metrics().counters.previous_input_bytes_read, 6);
+    assert_eq!(op.metrics().counters.input_bytes_read, 6);
+    assert_eq!(op.metrics().counters.output_bytes_written, 2);
     assert_eq!(
         op.metrics().events[0].kind,
         CvEventKind::SelectedDerivedLumaPath
