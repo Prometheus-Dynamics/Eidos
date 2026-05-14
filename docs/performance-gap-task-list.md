@@ -209,7 +209,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 
 ### `eidos-draw`
 
-- [ ] Split draw metrics by primitive type and blend mode.
+- [x] Split draw metrics by primitive type and blend mode. Draw support-matrix rows now carry stable `CvOperationId` values for primitive families and separate mask/frame overlay blend modes instead of collapsing every draw benchmark to `unknown`.
 - [x] Consolidate fill, copy, blend, mask, and channel write kernels with `eidos-frame`. Draw span fills, mask overlays, motion highlights, and frame overlays now call frame-owned packed row kernels/facades instead of owning duplicate layout/blend loops in draw.
 - [x] Add span generation APIs so primitives emit spans and row kernels write spans. Draw now has an explicit clipped `DrawSpan` with shared byte-bound validation, and filled rectangles/horizontal lines emit spans before calling frame-backed row writers.
 - [x] Add run-length mask overlay to skip zero-mask spans. Mask overlay row kernels now iterate nonzero `MaskRuns` and skip contiguous zero regions before blending/writing.

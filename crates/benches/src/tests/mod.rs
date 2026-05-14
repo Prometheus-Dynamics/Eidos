@@ -311,6 +311,48 @@ fn support_matrix_operation_methods_are_named() {
 }
 
 #[test]
+fn draw_support_matrix_rows_have_blend_specific_operation_ids() {
+    let rows = support_matrix_rows();
+
+    let operation_id = |operation: &str| {
+        rows.iter()
+            .find(|row| row.crate_name == "draw" && row.operation == operation)
+            .map(|row| row.operation_id)
+            .expect("draw operation row")
+    };
+
+    assert_eq!(
+        operation_id("overlay_mask_replace"),
+        eidos_core::CvOperationId::DrawMaskOverlayReplace
+    );
+    assert_eq!(
+        operation_id("overlay_mask_source_over"),
+        eidos_core::CvOperationId::DrawMaskOverlaySourceOver
+    );
+    assert_eq!(
+        operation_id("overlay_mask_additive"),
+        eidos_core::CvOperationId::DrawMaskOverlayAdditive
+    );
+    assert_eq!(
+        operation_id("overlay_frame_replace"),
+        eidos_core::CvOperationId::DrawFrameOverlayReplace
+    );
+    assert_eq!(
+        operation_id("overlay_frame_source_over"),
+        eidos_core::CvOperationId::DrawFrameOverlaySourceOver
+    );
+    assert_eq!(
+        operation_id("overlay_frame_additive"),
+        eidos_core::CvOperationId::DrawFrameOverlayAdditive
+    );
+    assert!(
+        rows.iter()
+            .filter(|row| row.crate_name == "draw")
+            .all(|row| row.operation_id != eidos_core::CvOperationId::Unknown)
+    );
+}
+
+#[test]
 fn support_matrix_benchmark_smoke_runs_all_current_runners() {
     let reports = run_support_matrix_benchmarks(
         BenchFrameSize {

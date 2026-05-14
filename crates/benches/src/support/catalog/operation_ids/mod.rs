@@ -125,8 +125,24 @@ pub(crate) fn motion_operation_id(operation: &str) -> CvOperationId {
     }
 }
 
-pub(crate) fn draw_operation_id(_operation: &str) -> CvOperationId {
-    CvOperationId::Unknown
+pub(crate) fn draw_operation_id(operation: &str) -> CvOperationId {
+    match operation {
+        "draw_primitives" => CvOperationId::DrawPrimitives,
+        "overlay_mask" | "overlay_mask_source_over" => CvOperationId::DrawMaskOverlaySourceOver,
+        "overlay_mask_replace" => CvOperationId::DrawMaskOverlayReplace,
+        "overlay_mask_additive" => CvOperationId::DrawMaskOverlayAdditive,
+        "draw_contours" => CvOperationId::DrawContours,
+        "draw_detections" => CvOperationId::DrawDetections,
+        "draw_component_labels" => CvOperationId::DrawComponentLabels,
+        "draw_pose_axes" => CvOperationId::DrawPoseAxes,
+        "draw_flow_vectors" => CvOperationId::DrawFlowVectors,
+        "draw_heat_map" => CvOperationId::DrawHeatMap,
+        "draw_label_map" => CvOperationId::DrawLabelMap,
+        "overlay_frame" | "overlay_frame_source_over" => CvOperationId::DrawFrameOverlaySourceOver,
+        "overlay_frame_replace" => CvOperationId::DrawFrameOverlayReplace,
+        "overlay_frame_additive" => CvOperationId::DrawFrameOverlayAdditive,
+        _ => CvOperationId::Unknown,
+    }
 }
 
 pub(crate) fn aruco_operation_id(operation: &str) -> CvOperationId {
