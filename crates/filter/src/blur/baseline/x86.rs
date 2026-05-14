@@ -14,7 +14,7 @@ use std::arch::x86_64::{
 };
 
 pub(crate) fn horizontal_3tap_native_row(data: &[u8], width: usize, out: &mut [u16]) -> bool {
-    if !is_x86_feature_detected!("sse2") {
+    if !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
         return false;
     }
     let len = width.min(data.len()).min(out.len());
@@ -23,7 +23,7 @@ pub(crate) fn horizontal_3tap_native_row(data: &[u8], width: usize, out: &mut [u
 }
 
 pub(crate) fn horizontal_3tap_yuyv_row(data: &[u8], width: usize, out: &mut [u16]) -> bool {
-    if !is_x86_feature_detected!("sse2") {
+    if !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
         return false;
     }
     let len = width.min(data.len() / 2).min(out.len());
@@ -38,7 +38,7 @@ pub(crate) fn gaussian_3tap_vertical_row_u16(
     dst: &mut [u8],
     width: usize,
 ) -> bool {
-    if !is_x86_feature_detected!("sse2") {
+    if !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
         return false;
     }
     let len = width

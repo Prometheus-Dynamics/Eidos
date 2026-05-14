@@ -120,7 +120,7 @@ The largest long-term win is to stop solving the same byte, row, stencil, and sc
 
 ### Dispatch And Backend Selection
 
-- [ ] Centralize runtime x86 feature detection instead of repeating checks in each crate. `eidos-core` now owns `X86FeatureSet` detection and backend labels, and benchmark reporting uses it; kernel-local dispatch checks still need migration.
+- [x] Centralize runtime x86 feature detection instead of repeating checks in each crate. `eidos-core` owns `X86FeatureSet` detection/backend labels, benchmark reporting uses it, and crate-local x86 dispatch now calls through the shared detector.
 - [ ] Add backend decision logging in metrics: scalar, scalar-specialized, x86-sse2, x86-ssse3, x86-sse4.1, x86-avx2.
 - [ ] Add cold-path dispatch structs for format, mode, border, and backend so hot loops receive function pointers or monomorphized closures.
 - [ ] Audit dynamic trait/object calls inside per-pixel loops.

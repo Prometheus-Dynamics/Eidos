@@ -27,11 +27,14 @@ pub(super) fn demosaic_rggb_standard_row<const BGR: bool, const BPP: usize>(
     mut x: usize,
     even_row: bool,
 ) -> usize {
-    if (BPP != 3 && BPP != 4) || !is_x86_feature_detected!("sse2") {
+    if (BPP != 3 && BPP != 4)
+        || !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2)
+    {
         return x;
     }
     let end = width.saturating_sub(1);
-    let use_ssse3_store = BPP == 3 && is_x86_feature_detected!("ssse3");
+    let use_ssse3_store =
+        BPP == 3 && eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Ssse3);
     while x + 15 < end {
         // SAFETY: SSE2 availability is checked above. The chunk predicate keeps
         // x - 1 through x + 16 inside each source row; destination writes cover
@@ -66,13 +69,16 @@ pub(super) fn demosaic_green_start_standard_row<
     mut x: usize,
     even_row: bool,
 ) -> usize {
-    if (BPP != 3 && BPP != 4) || !is_x86_feature_detected!("sse2") {
+    if (BPP != 3 && BPP != 4)
+        || !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2)
+    {
         return x;
     }
     let end = width.saturating_sub(1);
     let primary_even = !even_row;
     let red_on_primary = RED_FIRST_ON_EVEN == even_row;
-    let use_ssse3_store = BPP == 3 && is_x86_feature_detected!("ssse3");
+    let use_ssse3_store =
+        BPP == 3 && eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Ssse3);
     while x + 15 < end {
         // SAFETY: SSE2 availability is checked above. The chunk predicate keeps
         // x - 1 through x + 16 inside each source row; destination writes cover

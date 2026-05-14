@@ -5,7 +5,7 @@ use super::{
     GrayscaleArithmeticMode, LumaDifferenceMode,
 };
 use crate::PackedChannels;
-use eidos_core::Rgba8;
+use eidos_core::{Rgba8, X86Feature};
 
 #[inline(always)]
 fn scalar_packed_luma<const R: i8, const G: i8, const B: i8>(src: &[u8], base: usize) -> u8 {
@@ -66,7 +66,7 @@ pub(super) fn packed_luma_row(
     src: &[u8],
     dst: &mut [u8],
 ) -> bool {
-    if !is_x86_feature_detected!("ssse3") {
+    if !has_ssse3() {
         return false;
     }
     match channels {
@@ -79,7 +79,7 @@ pub(super) fn packed_luma_row(
             true
         }
         PackedChannels::Rgba => {
-            if is_x86_feature_detected!("avx2") {
+            if has_avx2() {
                 unsafe { packed_luma_row_bpp4_avx2::<0, 1, 2>(width, src, dst) };
                 return true;
             }
@@ -87,7 +87,7 @@ pub(super) fn packed_luma_row(
             true
         }
         PackedChannels::Bgra => {
-            if is_x86_feature_detected!("avx2") {
+            if has_avx2() {
                 unsafe { packed_luma_row_bpp4_avx2::<2, 1, 0>(width, src, dst) };
                 return true;
             }
@@ -213,7 +213,7 @@ pub(super) fn threshold_packed_luma_row(
     src: &[u8],
     dst: &mut [u8],
 ) -> bool {
-    if !is_x86_feature_detected!("ssse3") {
+    if !has_ssse3() {
         return false;
     }
     match channels {
@@ -226,7 +226,7 @@ pub(super) fn threshold_packed_luma_row(
             true
         }
         PackedChannels::Rgba => {
-            if is_x86_feature_detected!("avx2") {
+            if has_avx2() {
                 unsafe { threshold_packed_luma_row_bpp4_avx2::<0, 1, 2>(level, width, src, dst) };
                 return true;
             }
@@ -234,7 +234,7 @@ pub(super) fn threshold_packed_luma_row(
             true
         }
         PackedChannels::Bgra => {
-            if is_x86_feature_detected!("avx2") {
+            if has_avx2() {
                 unsafe { threshold_packed_luma_row_bpp4_avx2::<2, 1, 0>(level, width, src, dst) };
                 return true;
             }
@@ -248,7 +248,7 @@ pub(super) fn threshold_luma_native_row(level: u8, src: &[u8], dst: &mut [u8]) -
     if !has_sse2() {
         return false;
     }
-    if is_x86_feature_detected!("avx2") {
+    if has_avx2() {
         unsafe { threshold_luma_native_row_avx2(level, src, dst) };
         return true;
     }
@@ -266,7 +266,7 @@ pub(super) fn threshold_luma_strided_row(
     if stride != 2 || !has_sse2() {
         return false;
     }
-    if is_x86_feature_detected!("avx2") {
+    if has_avx2() {
         unsafe { threshold_luma_strided2_row_avx2(level, width, src, dst) };
         return true;
     }
@@ -337,7 +337,7 @@ pub(super) fn packed_luma_difference_mask_row(
     current: &[u8],
     dst: &mut [u8],
 ) -> bool {
-    if !is_x86_feature_detected!("ssse3") {
+    if !has_ssse3() {
         return false;
     }
     match (prev_channels, current_channels) {
@@ -453,7 +453,7 @@ pub(super) fn sum_abs_diff_luma_strided_row(
     prev: &[u8],
     current: &[u8],
 ) -> Option<u64> {
-    if stride != 2 || !is_x86_feature_detected!("ssse3") {
+    if stride != 2 || !has_ssse3() {
         return None;
     }
     Some(unsafe { sum_abs_diff_luma_strided2_row_ssse3(width, prev, current) })
@@ -465,7 +465,7 @@ pub(super) fn sum_abs_diff_packed_luma_row(
     prev: &[u8],
     current: &[u8],
 ) -> Option<u64> {
-    if !is_x86_feature_detected!("ssse3") {
+    if !has_ssse3() {
         return None;
     }
     match channels {
@@ -476,7 +476,7 @@ pub(super) fn sum_abs_diff_packed_luma_row(
             sum_abs_diff_packed_luma_row_bpp3_ssse3::<2, 1, 0>(width, prev, current)
         }),
         PackedChannels::Rgba => Some(unsafe {
-            if is_x86_feature_detected!("avx2") {
+            if has_avx2() {
                 return Some(sum_abs_diff_packed_luma_row_bpp4_avx2::<0, 1, 2>(
                     width, prev, current,
                 ));
@@ -484,7 +484,7 @@ pub(super) fn sum_abs_diff_packed_luma_row(
             sum_abs_diff_packed_luma_row_bpp4_ssse3::<0, 1, 2>(width, prev, current)
         }),
         PackedChannels::Bgra => Some(unsafe {
-            if is_x86_feature_detected!("avx2") {
+            if has_avx2() {
                 return Some(sum_abs_diff_packed_luma_row_bpp4_avx2::<2, 1, 0>(
                     width, prev, current,
                 ));
@@ -501,7 +501,7 @@ pub(super) fn abs_diff_packed_luma_row(
     current: &[u8],
     dst: &mut [u8],
 ) -> bool {
-    if !is_x86_feature_detected!("ssse3") {
+    if !has_ssse3() {
         return false;
     }
     match channels {
@@ -514,7 +514,7 @@ pub(super) fn abs_diff_packed_luma_row(
             true
         }
         PackedChannels::Rgba => {
-            if is_x86_feature_detected!("avx2") {
+            if has_avx2() {
                 unsafe { abs_diff_packed_luma_row_bpp4_avx2::<0, 1, 2>(width, prev, current, dst) };
                 return true;
             }
@@ -522,7 +522,7 @@ pub(super) fn abs_diff_packed_luma_row(
             true
         }
         PackedChannels::Bgra => {
-            if is_x86_feature_detected!("avx2") {
+            if has_avx2() {
                 unsafe { abs_diff_packed_luma_row_bpp4_avx2::<2, 1, 0>(width, prev, current, dst) };
                 return true;
             }
@@ -584,7 +584,7 @@ pub(super) fn swap_rgb_bgr_packed_row(
     src: &[u8],
     dst: &mut [u8],
 ) -> bool {
-    if !is_x86_feature_detected!("ssse3") {
+    if !has_ssse3() {
         return false;
     }
     match channels {
@@ -601,7 +601,7 @@ pub(super) fn alpha_premultiply_packed_row(
     width: usize,
     row: &mut [u8],
 ) -> bool {
-    if !is_x86_feature_detected!("ssse3") {
+    if !has_ssse3() {
         return false;
     }
     match channels {
@@ -636,7 +636,7 @@ pub(super) fn rgb_to_ycbcr_packed_row(
     src: &[u8],
     dst: &mut [u8],
 ) -> bool {
-    if !is_x86_feature_detected!("ssse3") || !is_x86_feature_detected!("sse4.1") {
+    if !has_ssse3() || !has_sse41() {
         return false;
     }
     match (src_channels, dst_channels) {
@@ -667,7 +667,7 @@ pub(super) fn ycbcr_to_rgb_packed_row(
     src: &[u8],
     dst: &mut [u8],
 ) -> bool {
-    if !is_x86_feature_detected!("ssse3") || !is_x86_feature_detected!("sse4.1") {
+    if !has_ssse3() || !has_sse41() {
         return false;
     }
     match (src_channels, dst_channels) {
@@ -692,7 +692,7 @@ pub(super) fn ycbcr_to_rgb_packed_row(
 }
 
 pub(super) fn downscale_2x2_u8_row(row0: &[u8], row1: &[u8], dst: &mut [u8]) -> bool {
-    if !is_x86_feature_detected!("ssse3") {
+    if !has_ssse3() {
         return false;
     }
     unsafe { downscale_2x2_u8_row_ssse3(row0, row1, dst) };
@@ -708,7 +708,7 @@ pub(super) fn mask_highlight_replace_packed_row(
     g: u8,
     b: u8,
 ) -> bool {
-    if !is_x86_feature_detected!("ssse3") {
+    if !has_ssse3() {
         return false;
     }
     match channels {
@@ -731,7 +731,7 @@ pub(super) fn mask_apply_rgba_replace_packed_row(
     row: &mut [u8],
     color: Rgba8,
 ) -> bool {
-    if !is_x86_feature_detected!("ssse3") {
+    if !has_ssse3() {
         return false;
     }
     match channels {
@@ -748,7 +748,7 @@ pub(super) fn mask_apply_rgba_replace_packed_row(
 }
 
 pub(super) fn source_over_packed4_row(width: usize, src: &[u8], dst: &mut [u8]) -> bool {
-    if !is_x86_feature_detected!("ssse3") {
+    if !has_ssse3() {
         return false;
     }
     unsafe { source_over_packed4_row_ssse3(width, src, dst) };
@@ -796,16 +796,24 @@ pub(super) fn slice_has_zero_u8(values: &[u8]) -> bool {
     unsafe { slice_has_zero_u8_sse2(values) }
 }
 
-#[cfg(target_arch = "x86_64")]
 #[inline]
 fn has_sse2() -> bool {
-    true
+    eidos_core::detected_x86_features().supports(X86Feature::Sse2)
 }
 
-#[cfg(target_arch = "x86")]
 #[inline]
-fn has_sse2() -> bool {
-    is_x86_feature_detected!("sse2")
+fn has_ssse3() -> bool {
+    eidos_core::detected_x86_features().supports(X86Feature::Ssse3)
+}
+
+#[inline]
+fn has_sse41() -> bool {
+    eidos_core::detected_x86_features().supports(X86Feature::Sse41)
+}
+
+#[inline]
+fn has_avx2() -> bool {
+    eidos_core::detected_x86_features().supports(X86Feature::Avx2)
 }
 
 #[target_feature(enable = "sse2")]

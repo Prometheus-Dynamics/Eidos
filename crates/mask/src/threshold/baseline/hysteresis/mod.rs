@@ -170,7 +170,7 @@ pub(crate) fn classify_hysteresis_packed_row(
 ) {
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
-        if is_x86_feature_detected!("ssse3") {
+        if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Ssse3) {
             classify_hysteresis_packed_row_shared_thresholds(
                 data,
                 channels,

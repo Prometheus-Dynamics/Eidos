@@ -22,7 +22,7 @@ pub(crate) fn blend_gaussian_3x3_linear_row(
     row2: &[u16],
     mode: GaussianBlendLinearMode,
 ) -> bool {
-    if !is_x86_feature_detected!("sse2") {
+    if !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
         return false;
     }
     let len = row.len().min(row0.len()).min(row1.len()).min(row2.len());

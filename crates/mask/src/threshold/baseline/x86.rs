@@ -28,7 +28,7 @@ use std::arch::x86_64::{
 };
 
 pub(crate) fn add_u8_to_u16_row(data: &[u8], stride: usize, column_sums: &mut [u16]) -> usize {
-    if stride == 0 || !is_x86_feature_detected!("sse2") {
+    if stride == 0 || !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
         return 0;
     }
     let len = column_sums.len().min(data.len() / stride);
@@ -44,7 +44,7 @@ pub(crate) fn subtract_u8_from_u16_row(
     stride: usize,
     column_sums: &mut [u16],
 ) -> usize {
-    if stride == 0 || !is_x86_feature_detected!("sse2") {
+    if stride == 0 || !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
         return 0;
     }
     let len = column_sums.len().min(data.len() / stride);
@@ -60,7 +60,7 @@ pub(crate) fn gaussian_radius3_vertical_u16(
     column_sums: &mut [u16],
     width: usize,
 ) -> usize {
-    if !is_x86_feature_detected!("sse2") {
+    if !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
         return 0;
     }
     let len = rows
@@ -76,7 +76,7 @@ pub(crate) fn add_local_stats_radius3_row(
     column_squared_sums: &mut [u32],
     width: usize,
 ) -> usize {
-    if stride == 0 || !is_x86_feature_detected!("sse2") {
+    if stride == 0 || !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
         return 0;
     }
     let len = width
@@ -101,7 +101,7 @@ pub(crate) fn subtract_local_stats_radius3_row(
     column_squared_sums: &mut [u32],
     width: usize,
 ) -> usize {
-    if stride == 0 || !is_x86_feature_detected!("sse2") {
+    if stride == 0 || !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
         return 0;
     }
     let len = width
@@ -472,7 +472,9 @@ pub(crate) fn adaptive_mean_radius3_offset5_threshold_row_u16(
     dst_data: &mut [u8],
     width: usize,
 ) -> usize {
-    if src_stride == 0 || !is_x86_feature_detected!("sse2") {
+    if src_stride == 0
+        || !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2)
+    {
         return 3;
     }
     let len = width
@@ -480,7 +482,7 @@ pub(crate) fn adaptive_mean_radius3_offset5_threshold_row_u16(
         .min(column_sums.len())
         .min(dst_data.len());
     if src_stride == 1 {
-        if is_x86_feature_detected!("avx2") {
+        if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Avx2) {
             return unsafe {
                 adaptive_mean_radius3_offset5_threshold_row_u16_avx2(
                     src_data,
@@ -525,7 +527,9 @@ pub(crate) fn adaptive_gaussian_radius3_offset5_threshold_row_u16(
     dst_data: &mut [u8],
     width: usize,
 ) -> usize {
-    if src_stride != 1 || !is_x86_feature_detected!("avx2") {
+    if src_stride != 1
+        || !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Avx2)
+    {
         return 3;
     }
     let len = width
@@ -789,7 +793,7 @@ pub(crate) fn classify_hysteresis_native_row(
     high: u8,
     state: &mut [u8],
 ) -> usize {
-    if !is_x86_feature_detected!("sse2") {
+    if !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
         return 0;
     }
     let len = data.len().min(state.len());
@@ -833,7 +837,7 @@ unsafe fn classify_hysteresis_native_row_sse2(
 }
 
 pub(crate) fn finalize_hysteresis_state_row(state: &mut [u8]) -> usize {
-    if !is_x86_feature_detected!("sse2") {
+    if !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
         return 0;
     }
     unsafe { finalize_hysteresis_state_row_sse2(state) }

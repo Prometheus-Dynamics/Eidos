@@ -17,7 +17,7 @@ pub(super) fn fill_linear_half_luma_row(
     dst: &mut [u8],
     sx0: usize,
 ) -> usize {
-    if !is_x86_feature_detected!("sse2") {
+    if !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
         return 0;
     }
     unsafe { fill_linear_half_luma_row_sse2(row0, row1, dst, sx0) }

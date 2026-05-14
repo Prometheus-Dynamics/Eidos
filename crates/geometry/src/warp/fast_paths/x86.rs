@@ -22,7 +22,7 @@ pub(super) fn fill_linear_half_luma_row(
     dst_start_x: usize,
     base_x: i32,
 ) -> usize {
-    if !is_x86_feature_detected!("sse2") {
+    if !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
         return 0;
     }
     unsafe { fill_linear_half_luma_row_sse2(row0, row1, dst, dst_start_x, base_x) }
@@ -35,7 +35,7 @@ pub(super) fn fill_linear_half_packed4_row(
     dst_start_x: usize,
     base_x: i32,
 ) -> usize {
-    if !is_x86_feature_detected!("sse2") {
+    if !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
         return 0;
     }
     unsafe { fill_linear_half_packed4_row_sse2(row0, row1, dst, dst_start_x, base_x) }
@@ -50,7 +50,7 @@ pub(super) fn fill_linear_fixed_luma_row(
     wx: f32,
     wy: f32,
 ) -> usize {
-    if !is_x86_feature_detected!("sse2") {
+    if !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
         return 0;
     }
     unsafe { fill_linear_fixed_luma_row_sse2(row0, row1, dst, dst_start_x, base_x, wx, wy) }

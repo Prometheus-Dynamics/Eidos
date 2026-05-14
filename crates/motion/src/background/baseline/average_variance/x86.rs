@@ -90,7 +90,7 @@ unsafe fn update_variance_adapt_always_native_row_sse2(
 fn has_sse2() -> bool {
     #[cfg(target_arch = "x86")]
     {
-        std::is_x86_feature_detected!("sse2")
+        eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2)
     }
     #[cfg(target_arch = "x86_64")]
     {

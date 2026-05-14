@@ -18,7 +18,7 @@ pub(crate) fn horizontal_rows_u8_radius1_radius2(
     radius1: &mut [u16],
     radius2: &mut [u16],
 ) -> bool {
-    if !is_x86_feature_detected!("sse2") {
+    if !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
         return false;
     }
     let len = row.len().min(radius1.len()).min(radius2.len());
@@ -27,7 +27,7 @@ pub(crate) fn horizontal_rows_u8_radius1_radius2(
 }
 
 pub(crate) fn horizontal_row_u8_radius2(row: &[u8], out: &mut [u16]) -> bool {
-    if !is_x86_feature_detected!("sse2") {
+    if !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
         return false;
     }
     let len = row.len().min(out.len());
@@ -187,7 +187,7 @@ pub(crate) fn dog_combine_1_2_clamp_row(
     l4: &[u16],
     dst: &mut [u8],
 ) -> usize {
-    if !is_x86_feature_detected!("sse2") {
+    if !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
         return 0;
     }
     let len = dst
