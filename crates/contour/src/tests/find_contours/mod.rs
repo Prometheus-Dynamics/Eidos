@@ -1,4 +1,5 @@
 use super::*;
+use crate::find_contours::{mask_foreground_bounds, row_all_nonzero, row_all_zero};
 use eidos_core::{
     CvEventKind, CvInstrumentedOp, CvMetricsLevel, CvPathKind, FourCc, cv_path_declaration,
 };
@@ -20,6 +21,28 @@ fn contour_finder_returns_empty_for_empty_mask() {
         .clone();
 
     assert!(contours.items.is_empty());
+}
+
+#[test]
+fn suzuki_abe_input_scans_use_shared_row_occupancy_semantics() {
+    let rows = [
+        [0, 0, 0, 0, 0, 0, 0],
+        [0, 0, 255, 255, 0, 0, 0],
+        [0, 255, 255, 255, 255, 0, 0],
+        [0, 0, 0, 0, 0, 0, 0xA5],
+    ];
+    let row_refs: Vec<&[u8]> = rows.iter().map(|row| &row[..]).collect();
+
+    assert!(row_all_zero(row_refs[0], 7));
+    assert!(!row_all_zero(row_refs[1], 7));
+    assert!(row_all_nonzero(&[255, 255, 255, 0xA5], 3));
+    assert!(!row_all_nonzero(row_refs[2], 7));
+
+    let bounds = mask_foreground_bounds(&row_refs, 6, 4).expect("foreground bounds");
+    assert_eq!(bounds.left, 1);
+    assert_eq!(bounds.top, 1);
+    assert_eq!(bounds.right, 5);
+    assert_eq!(bounds.bottom, 3);
 }
 
 #[test]

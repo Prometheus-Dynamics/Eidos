@@ -222,7 +222,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 ### `eidos-contour`
 
 - [x] Keep Suzuki-Abe scalar for topology; accelerate scans, row occupancy, and scratch handling around it. The current CCOMP path keeps border-number tracing and hierarchy construction scalar while using compact labels and ROI setup around it.
-- [ ] Consolidate contour input scans with mask row occupancy helpers.
+- [x] Consolidate contour input scans with mask row occupancy helpers. Suzuki-Abe foreground bounds and row empty/full checks route through frame-owned `slice_has_nonzero_u8`, `slice_has_zero_u8`, `first_nonzero_u8`, and `last_nonzero_u8`, with contour tests covering padded/tail row semantics.
 - [x] Replace scratch maps with bitsets or compact labels where possible. Binary boundary/background state uses `MarkPlane` bitsets, scanline components use `LabelPlane` `u8/u16/u32`, and Suzuki-Abe CCOMP uses `u8 -> i16 -> i32` label fallback.
 - [ ] Add row-run bridge from mask connected components to contour candidates.
 - [ ] Add ROI-bounded contour extraction for masks with known foreground bounds. Suzuki-Abe CCOMP already crops to foreground bounds; external border following now has compact background run queues but still needs caller-supplied ROI support.
