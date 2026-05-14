@@ -80,26 +80,38 @@ fn run_mask_contour_draw_chain(
     let setup_elapsed_ns = setup_start.elapsed().as_nanos();
 
     let start = Instant::now();
+    let mut stage = ChainStageTimes::default();
     let mut checksum = 0u64;
     let mut last_contours = 0usize;
     let mut last_points = 0usize;
     for _ in 0..iterations {
+        let stage_start = Instant::now();
         threshold.apply(ThresholdArgs {
             src: src.as_frame(),
             dst: &mut mask,
         })?;
+        stage.threshold_ns += stage_start.elapsed().as_nanos();
+
+        let stage_start = Instant::now();
         let contours = contour.apply(ContourFinderArgs { mask: &mask })?;
+        stage.contour_ns += stage_start.elapsed().as_nanos();
         last_contours = contours.items.len();
         last_points = contours
             .items
             .iter()
             .map(|contour| contour.points.len())
             .sum::<usize>();
+
+        let stage_start = Instant::now();
         copy_mask_to_rgb(mask.as_frame(), &mut overlay)?;
+        stage.mask_to_rgb_ns += stage_start.elapsed().as_nanos();
+
+        let stage_start = Instant::now();
         drawer.apply(ContourDrawArgs {
             frame: &mut overlay,
             contours: &contours,
         })?;
+        stage.draw_ns += stage_start.elapsed().as_nanos();
         checksum = checksum
             .wrapping_add(last_contours as u64)
             .wrapping_add(last_points as u64);
@@ -112,6 +124,7 @@ fn run_mask_contour_draw_chain(
         iterations,
         setup_elapsed_ns,
         operation_elapsed_ns: start.elapsed().as_nanos(),
+        stage,
         checksum,
         last_contours,
         last_points,
@@ -161,9 +174,18 @@ struct ChainReport {
     iterations: u64,
     setup_elapsed_ns: u128,
     operation_elapsed_ns: u128,
+    stage: ChainStageTimes,
     checksum: u64,
     last_contours: usize,
     last_points: usize,
+}
+
+#[derive(Default)]
+struct ChainStageTimes {
+    threshold_ns: u128,
+    contour_ns: u128,
+    mask_to_rgb_ns: u128,
+    draw_ns: u128,
 }
 
 impl ChainReport {
@@ -173,7 +195,7 @@ impl ChainReport {
 
     fn to_markdown(&self) -> String {
         format!(
-            "# Eidos Operation Chain Metrics\n\n| Chain | Fixture | Size | Iterations | Time/iter | Total op time | Setup | Last Contours | Last Points | Checksum |\n| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n| {} | {} | {}x{} | {} | {} | {} | {} | {} | {} | {} |\n",
+            "# Eidos Operation Chain Metrics\n\n| Chain | Fixture | Size | Iterations | Time/iter | Total op time | Setup | Threshold/iter | Contour/iter | Mask->RGB/iter | Draw/iter | Last Contours | Last Points | Checksum |\n| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n| {} | {} | {}x{} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
             self.name,
             self.fixture.label(),
             self.size.width,
@@ -182,6 +204,10 @@ impl ChainReport {
             format_time(self.ns_per_iter()),
             format_time(self.operation_elapsed_ns),
             format_time(self.setup_elapsed_ns),
+            format_time(self.stage.threshold_ns / u128::from(self.iterations)),
+            format_time(self.stage.contour_ns / u128::from(self.iterations)),
+            format_time(self.stage.mask_to_rgb_ns / u128::from(self.iterations)),
+            format_time(self.stage.draw_ns / u128::from(self.iterations)),
             self.last_contours,
             self.last_points,
             self.checksum,
