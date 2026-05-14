@@ -402,12 +402,24 @@ pub(super) fn packed_luma_difference_mask_row(
             true
         },
         (PackedChannels::Rgba, PackedChannels::Rgba) => unsafe {
+            if has_avx2() {
+                packed_luma_difference_mask_row_bpp4_bpp4_avx2::<0, 1, 2, 0, 1, 2>(
+                    width, mode, threshold, prev, current, dst,
+                );
+                return true;
+            }
             packed_luma_difference_mask_row_bpp4_bpp4_ssse3::<0, 1, 2, 0, 1, 2>(
                 width, mode, threshold, prev, current, dst,
             );
             true
         },
         (PackedChannels::Rgba, PackedChannels::Bgra) => unsafe {
+            if has_avx2() {
+                packed_luma_difference_mask_row_bpp4_bpp4_avx2::<0, 1, 2, 2, 1, 0>(
+                    width, mode, threshold, prev, current, dst,
+                );
+                return true;
+            }
             packed_luma_difference_mask_row_bpp4_bpp4_ssse3::<0, 1, 2, 2, 1, 0>(
                 width, mode, threshold, prev, current, dst,
             );
@@ -426,12 +438,24 @@ pub(super) fn packed_luma_difference_mask_row(
             true
         },
         (PackedChannels::Bgra, PackedChannels::Rgba) => unsafe {
+            if has_avx2() {
+                packed_luma_difference_mask_row_bpp4_bpp4_avx2::<2, 1, 0, 0, 1, 2>(
+                    width, mode, threshold, prev, current, dst,
+                );
+                return true;
+            }
             packed_luma_difference_mask_row_bpp4_bpp4_ssse3::<2, 1, 0, 0, 1, 2>(
                 width, mode, threshold, prev, current, dst,
             );
             true
         },
         (PackedChannels::Bgra, PackedChannels::Bgra) => unsafe {
+            if has_avx2() {
+                packed_luma_difference_mask_row_bpp4_bpp4_avx2::<2, 1, 0, 2, 1, 0>(
+                    width, mode, threshold, prev, current, dst,
+                );
+                return true;
+            }
             packed_luma_difference_mask_row_bpp4_bpp4_ssse3::<2, 1, 0, 2, 1, 0>(
                 width, mode, threshold, prev, current, dst,
             );
@@ -2531,6 +2555,62 @@ unsafe fn packed_luma_difference_mask_row_bpp4_bpp4_ssse3<
         let mask = difference_luma_mask_vector(mode, threshold, prev_luma, current_luma);
         unsafe { _mm_storeu_si128(dst.as_mut_ptr().add(x) as *mut __m128i, mask) };
         x += 16;
+    }
+    packed_luma_difference_mask_row_tail::<
+        4,
+        PREV_R,
+        PREV_G,
+        PREV_B,
+        4,
+        CURRENT_R,
+        CURRENT_G,
+        CURRENT_B,
+    >(x, len, mode, threshold, prev, current, dst);
+}
+
+#[target_feature(enable = "avx2")]
+#[allow(clippy::too_many_arguments)]
+unsafe fn packed_luma_difference_mask_row_bpp4_bpp4_avx2<
+    const PREV_R: i8,
+    const PREV_G: i8,
+    const PREV_B: i8,
+    const CURRENT_R: i8,
+    const CURRENT_G: i8,
+    const CURRENT_B: i8,
+>(
+    width: usize,
+    mode: LumaDifferenceMode,
+    threshold: u8,
+    prev: &[u8],
+    current: &[u8],
+    dst: &mut [u8],
+) {
+    let len = width
+        .min(dst.len())
+        .min(prev.len() / 4)
+        .min(current.len() / 4);
+    let simd_len = len & !7;
+    let zero = _mm256_setzero_si256();
+    let mut x = 0usize;
+    while x < simd_len {
+        let base = x * 4;
+        let prev_pixels = unsafe { _mm256_loadu_si256(prev.as_ptr().add(base) as *const __m256i) };
+        let current_pixels =
+            unsafe { _mm256_loadu_si256(current.as_ptr().add(base) as *const __m256i) };
+        let prev_luma = _mm256_srli_epi16::<8>(luma_sum_8_packed4_u16::<PREV_R, PREV_G, PREV_B>(
+            prev_pixels,
+        ));
+        let current_luma =
+            _mm256_srli_epi16::<8>(luma_sum_8_packed4_u16::<CURRENT_R, CURRENT_G, CURRENT_B>(
+                current_pixels,
+            ));
+        let prev_luma = _mm256_packus_epi16(prev_luma, zero);
+        let current_luma = _mm256_packus_epi16(current_luma, zero);
+        let prev_luma = _mm256_castsi256_si128(_mm256_permute4x64_epi64::<0xd8>(prev_luma));
+        let current_luma = _mm256_castsi256_si128(_mm256_permute4x64_epi64::<0xd8>(current_luma));
+        let mask = difference_luma_mask_vector(mode, threshold, prev_luma, current_luma);
+        unsafe { _mm_storel_epi64(dst.as_mut_ptr().add(x) as *mut __m128i, mask) };
+        x += 8;
     }
     packed_luma_difference_mask_row_tail::<
         4,

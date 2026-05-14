@@ -373,7 +373,7 @@ These are the largest OpenCV ratio gaps. The goal is to make packed formats resp
 
 - [x] Add AVX2 packed4 `RGBA/BGRA -> threshold` row kernel. `threshold_packed_luma_row` dispatches RGBA/BGRA to AVX2 when available, falling back to SSSE3/scalar.
 - [x] Add AVX2 packed4 `RGBA/BGRA + RGBA/BGRA -> absolute_difference` fused row kernel. `abs_diff_packed_luma_row` dispatches packed4 same-layout rows to AVX2 when available, falling back to SSSE3/scalar.
-- [ ] Add AVX2 packed4 `RGBA/BGRA + RGBA/BGRA -> threshold_difference` fused row kernel.
+- [x] Add AVX2 packed4 `RGBA/BGRA + RGBA/BGRA -> threshold_difference` fused row kernel. Same-layout packed4 threshold-difference now dispatches to AVX2 when available, with mixed packed3/4 remaining on SSSE3/scalar.
 - [x] Add AVX2 packed4 `RGBA/BGRA + RGBA/BGRA -> scene_change SAD` fused row kernel. `sum_abs_diff_packed_luma_row` dispatches packed4 same-layout SAD to AVX2 when available, falling back to SSSE3/scalar.
 - [x] Add SSSE3/AVX2 RGB/BGR 3-byte luma kernels using shuffle plus multiply-add where exact rounding allows. RGB/BGR 3-byte packed luma, threshold, absdiff, threshold-difference, and SAD have SSSE3 paths.
 - [x] Add YUYV x86 luma threshold and difference kernels using stride-2 byte loads/shuffles. YUYV threshold and grayscale arithmetic/difference rows dispatch to stride-2 x86 helpers where available.
