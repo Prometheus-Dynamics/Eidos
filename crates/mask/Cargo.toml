@@ -22,7 +22,7 @@ metrics = ["eidos-core/metrics"]
 rayon = []
 simd = []
 neon = []
-x86 = ["eidos-frame/x86"]
+x86 = ["eidos-frame/x86", "eidos-scratch/x86"]
 
 [lints.rust]
 unsafe_code = "deny"

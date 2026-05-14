@@ -72,6 +72,7 @@ x86 = [
     "eidos-geometry/x86",
     "eidos-mask/x86",
     "eidos-motion/x86",
+    "eidos-scratch/x86",
 ]
 
 [lints]
