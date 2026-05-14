@@ -230,6 +230,30 @@ fn row_ring_is_owned_scratch_storage() {
 }
 
 #[test]
+fn named_u8_row_ring_with_tags_reuses_capacity_and_invalidates_tags() {
+    let mut scratch = Scratch::new();
+    {
+        let (ring, tags) =
+            scratch.named_u8_row_ring_with_tags("packed-luma", RowRingSpec { rows: 3, width: 5 });
+        assert_eq!(ring.len(), 15);
+        assert_eq!(tags, &[usize::MAX; 3]);
+        ring[0] = 17;
+        tags[0] = 9;
+    }
+    let capacity = scratch.capacity_bytes();
+
+    {
+        let (ring, tags) =
+            scratch.named_u8_row_ring_with_tags("packed-luma", RowRingSpec { rows: 3, width: 5 });
+        assert_eq!(ring.len(), 15);
+        assert_eq!(tags, &[usize::MAX; 3]);
+    }
+
+    assert_eq!(scratch.capacity_bytes(), capacity);
+    assert_eq!(scratch.diagnostics().named_regions, 2);
+}
+
+#[test]
 fn named_method_helpers_share_standard_regions() {
     let mut scratch = Scratch::new();
     assert_eq!(scratch.integral_rows_u32(3, 4).len(), 12);

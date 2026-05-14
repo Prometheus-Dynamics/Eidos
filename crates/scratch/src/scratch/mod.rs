@@ -297,20 +297,21 @@ impl Scratch {
         squared_sums.resize(columns, 0);
         let new_squared_sums_capacity = squared_sums.capacity();
 
-        let luma_ring = self
-            .named
-            .entry("local-threshold-radius3-luma-ring".to_owned())
-            .or_default();
+        let ring_name = "local-threshold-radius3-luma";
+        let ring_bytes_name = format!("{ring_name}-row-ring-u8");
+        let ring_tags_name = format!("{ring_name}-row-tags-usize");
+
+        let luma_ring = self.named.entry(ring_bytes_name).or_default();
         let old_luma_capacity = luma_ring.capacity();
+        reserve_exact_if_needed(luma_ring, columns.saturating_mul(ring_rows));
         luma_ring.resize(columns.saturating_mul(ring_rows), 0);
         let new_luma_capacity = luma_ring.capacity();
 
-        let luma_tags = self
-            .named_usize
-            .entry("local-threshold-radius3-luma-tags".to_owned())
-            .or_default();
+        let luma_tags = self.named_usize.entry(ring_tags_name).or_default();
         let old_tags_capacity = luma_tags.capacity();
+        reserve_exact_if_needed(luma_tags, ring_rows);
         luma_tags.resize(ring_rows, usize::MAX);
+        luma_tags.fill(usize::MAX);
         let new_tags_capacity = luma_tags.capacity();
 
         let old_bytes = old_sums_capacity * std::mem::size_of::<u16>()
@@ -343,6 +344,40 @@ impl Scratch {
             );
         }
         region
+    }
+
+    pub fn named_u8_row_ring_with_tags(
+        &mut self,
+        name: impl Into<String>,
+        spec: RowRingSpec,
+    ) -> (&mut [u8], &mut [usize]) {
+        let before = self.capacity_bytes();
+        let name = name.into();
+        let rows_name = format!("{name}-row-ring-u8");
+        let tags_name = format!("{name}-row-tags-usize");
+        let row_len = spec.rows.saturating_mul(spec.width);
+
+        let rows = self.named.entry(rows_name).or_default();
+        let old_rows_capacity = rows.capacity();
+        reserve_exact_if_needed(rows, row_len);
+        rows.resize(row_len, 0);
+        let new_rows_capacity = rows.capacity();
+
+        let tags = self.named_usize.entry(tags_name).or_default();
+        let old_tags_capacity = tags.capacity();
+        reserve_exact_if_needed(tags, spec.rows);
+        tags.resize(spec.rows, usize::MAX);
+        tags.fill(usize::MAX);
+        let new_tags_capacity = tags.capacity();
+
+        let old_bytes = old_rows_capacity + old_tags_capacity * std::mem::size_of::<usize>();
+        let new_bytes = new_rows_capacity + new_tags_capacity * std::mem::size_of::<usize>();
+        if new_bytes > old_bytes {
+            self.growth_events = self.growth_events.saturating_add(1);
+        }
+        self.peak_capacity_bytes = self.peak_capacity_bytes.max(before - old_bytes + new_bytes);
+
+        (rows, tags)
     }
 
     pub fn named_i32s(&mut self, name: impl Into<String>, len: usize) -> &mut [i32] {
