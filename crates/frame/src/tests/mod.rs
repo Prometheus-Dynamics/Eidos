@@ -1404,6 +1404,45 @@ fn luma_row_pair_sum_abs_diff_uses_shared_layout_rules() {
 }
 
 #[test]
+fn luma_row_pair_delta_stats_use_shared_layout_rules() {
+    let mut prev = frame(FourCc::R8, 3, 1, 3);
+    let mut current = frame(FourCc::R8, 3, 1, 3);
+    prev.visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|_, mut row| row.data().copy_from_slice(&[2, 20, 200]));
+    current
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|_, mut row| row.data().copy_from_slice(&[5, 15, 10]));
+    let prev_source = luma_source(&prev, LumaPolicy::PreferNative)
+        .expect("source")
+        .rows()
+        .expect("rows");
+    let current_source = luma_source(&current, LumaPolicy::PreferNative)
+        .expect("source")
+        .rows()
+        .expect("rows");
+    let stats = luma_row_pair_delta_histogram_stats(
+        prev_source.row(0).expect("prev"),
+        current_source.row(0).expect("current"),
+        4,
+    )
+    .expect("stats");
+    assert_eq!(
+        stats.stats,
+        LumaRowPairDeltaStats {
+            changed_pixels: 2,
+            high_delta_pixels: 1,
+            delta_sum: 198,
+            max_delta: 190,
+        }
+    );
+    assert_eq!(stats.histogram[0], 2);
+    assert_eq!(stats.histogram[11], 1);
+    assert_eq!(stats.histogram.iter().sum::<usize>(), 3);
+}
+
+#[test]
 fn exposes_format_policy_for_chroma_and_alpha() {
     let rgba = frame(FourCc::RGBA, 2, 1, 8);
     let policy = format_policy(&rgba);

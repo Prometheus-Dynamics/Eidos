@@ -3,9 +3,7 @@ pub(crate) use crate::{
     EidosResult, SceneChangeConfig, SceneChangeMode, SceneChangeReport, SceneChangeScore,
 };
 pub(crate) use eidos_core::{EidosError, FrameLease};
-pub(crate) use eidos_frame::{
-    LumaRow, LumaRows, LumaSourceKind, PackedChannels, luma_source, validate_same_dimensions,
-};
+pub(crate) use eidos_frame::{LumaRows, luma_source, validate_same_dimensions};
 
 pub fn score_scene_change(
     prev: &FrameLease,

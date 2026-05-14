@@ -11,7 +11,8 @@ pub(crate) fn sum_scene_rows(
     for y in 0..height {
         let prev_row = prev.row(y)?;
         let current_row = current.row(y)?;
-        delta_sum = delta_sum.saturating_add(sum_scene_row(prev_row, current_row)?);
+        delta_sum =
+            delta_sum.saturating_add(eidos_frame::sum_abs_diff_luma_rows(prev_row, current_row)?);
     }
 
     let mean_abs_delta = if total_pixels == 0 {
@@ -48,15 +49,12 @@ pub(crate) fn score_scene_rows(
     for y in 0..height {
         let prev_row = prev.row(y)?;
         let current_row = current.row(y)?;
-        accumulate_scene_score_row(
-            prev_row,
-            current_row,
-            config.threshold,
-            &mut changed_pixels,
-            &mut high_delta_pixels,
-            &mut delta_sum,
-            &mut max_delta,
-        )?;
+        let row_stats =
+            eidos_frame::luma_row_pair_delta_stats(prev_row, current_row, config.threshold)?;
+        changed_pixels += row_stats.changed_pixels;
+        high_delta_pixels += row_stats.high_delta_pixels;
+        delta_sum = delta_sum.saturating_add(row_stats.delta_sum);
+        max_delta = max_delta.max(row_stats.max_delta);
     }
 
     let changed_fraction = if total_pixels == 0 {
@@ -99,16 +97,18 @@ pub(crate) fn report_scene_rows(
     for y in 0..height {
         let prev_row = prev.row(y)?;
         let current_row = current.row(y)?;
-        accumulate_scene_row(
+        let row_stats = eidos_frame::luma_row_pair_delta_histogram_stats(
             prev_row,
             current_row,
             config.threshold,
-            &mut changed_pixels,
-            &mut high_delta_pixels,
-            &mut histogram,
-            &mut delta_sum,
-            &mut max_delta,
         )?;
+        changed_pixels += row_stats.stats.changed_pixels;
+        high_delta_pixels += row_stats.stats.high_delta_pixels;
+        delta_sum = delta_sum.saturating_add(row_stats.stats.delta_sum);
+        max_delta = max_delta.max(row_stats.stats.max_delta);
+        for (dst, src) in histogram.iter_mut().zip(row_stats.histogram) {
+            *dst += src;
+        }
     }
 
     let changed_fraction = if total_pixels == 0 {

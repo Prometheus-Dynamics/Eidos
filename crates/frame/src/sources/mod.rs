@@ -4,7 +4,7 @@ use crate::{
     MultiPlaneRoi, PackedChannels, PackedColorRow, PackedColorRowMut, PackedColorRows,
     PackedColorRowsMut, PackedColorSink, PackedColorSource, Plane, PlaneRoi, RoiLumaRow,
     RoiLumaRows, RoiPackedColorRow, RoiPackedColorRows, YuvChroma, luma_strided_row, packed_luma,
-    packed_luma_row, sum_abs_diff_luma_strided_row, sum_abs_diff_native_row,
+    packed_luma_rgb, packed_luma_row, sum_abs_diff_luma_strided_row, sum_abs_diff_native_row,
     sum_abs_diff_packed_luma_row, validate_host_readable_layout, validate_readable,
     validate_subsampled_roi_alignment, validate_writable,
 };
@@ -548,6 +548,20 @@ impl<'a> LumaRow<'a> {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LumaRowPairDeltaStats {
+    pub changed_pixels: usize,
+    pub high_delta_pixels: usize,
+    pub delta_sum: u64,
+    pub max_delta: u8,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LumaRowPairDeltaHistogramStats {
+    pub stats: LumaRowPairDeltaStats,
+    pub histogram: [usize; 16],
+}
+
 pub fn sum_abs_diff_luma_rows(prev: LumaRow<'_>, current: LumaRow<'_>) -> EidosResult<u64> {
     if prev.width() != current.width() {
         return Err(EidosError::InvalidFrameDescriptor {
@@ -633,6 +647,207 @@ pub fn sum_abs_diff_luma_rows(prev: LumaRow<'_>, current: LumaRow<'_>) -> EidosR
             }
             Ok(sum)
         }
+    }
+}
+
+pub fn luma_row_pair_delta_stats(
+    prev: LumaRow<'_>,
+    current: LumaRow<'_>,
+    threshold: u8,
+) -> EidosResult<LumaRowPairDeltaStats> {
+    let mut stats = LumaRowPairDeltaStats::default();
+    let mut histogram = None;
+    accumulate_luma_row_pair_delta_stats(prev, current, threshold, &mut stats, &mut histogram)?;
+    Ok(stats)
+}
+
+pub fn luma_row_pair_delta_histogram_stats(
+    prev: LumaRow<'_>,
+    current: LumaRow<'_>,
+    threshold: u8,
+) -> EidosResult<LumaRowPairDeltaHistogramStats> {
+    let mut stats = LumaRowPairDeltaStats::default();
+    let mut histogram_storage = [0usize; 16];
+    let mut histogram = Some(&mut histogram_storage);
+    accumulate_luma_row_pair_delta_stats(prev, current, threshold, &mut stats, &mut histogram)?;
+    Ok(LumaRowPairDeltaHistogramStats {
+        stats,
+        histogram: histogram_storage,
+    })
+}
+
+fn accumulate_luma_row_pair_delta_stats(
+    prev: LumaRow<'_>,
+    current: LumaRow<'_>,
+    threshold: u8,
+    stats: &mut LumaRowPairDeltaStats,
+    histogram: &mut Option<&mut [usize; 16]>,
+) -> EidosResult<()> {
+    if prev.width() != current.width() {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "luma row pair widths differ",
+        });
+    }
+    let width = prev.width();
+    match (prev.kind(), current.kind()) {
+        (
+            LumaSourceKind::Native | LumaSourceKind::Nv12,
+            LumaSourceKind::Native | LumaSourceKind::Nv12,
+        ) => {
+            let prev = prev
+                .data()
+                .get(..width)
+                .ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "previous native luma row is shorter than visible width",
+                })?;
+            let current =
+                current
+                    .data()
+                    .get(..width)
+                    .ok_or(EidosError::InvalidFrameDescriptor {
+                        reason: "current native luma row is shorter than visible width",
+                    })?;
+            for (prev, current) in prev.iter().zip(current) {
+                record_luma_pair_delta((*current).abs_diff(*prev), threshold, stats, histogram);
+            }
+            Ok(())
+        }
+        (LumaSourceKind::Yuyv, LumaSourceKind::Yuyv) => {
+            let required = width
+                .checked_mul(2)
+                .ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "YUYV luma row pair byte count overflowed",
+                })?;
+            let prev = prev
+                .data()
+                .get(..required)
+                .ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "previous YUYV row is shorter than visible width",
+                })?;
+            let current =
+                current
+                    .data()
+                    .get(..required)
+                    .ok_or(EidosError::InvalidFrameDescriptor {
+                        reason: "current YUYV row is shorter than visible width",
+                    })?;
+            for (prev, current) in prev.chunks_exact(2).zip(current.chunks_exact(2)) {
+                record_luma_pair_delta(current[0].abs_diff(prev[0]), threshold, stats, histogram);
+            }
+            Ok(())
+        }
+        (
+            LumaSourceKind::PackedColor(prev_channels),
+            LumaSourceKind::PackedColor(current_channels),
+        ) if prev_channels == current_channels => {
+            let bpp = prev_channels.bytes_per_pixel();
+            let required = width
+                .checked_mul(bpp)
+                .ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "packed luma row pair byte count overflowed",
+                })?;
+            let prev = prev
+                .data()
+                .get(..required)
+                .ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "previous packed row is shorter than visible width",
+                })?;
+            let current =
+                current
+                    .data()
+                    .get(..required)
+                    .ok_or(EidosError::InvalidFrameDescriptor {
+                        reason: "current packed row is shorter than visible width",
+                    })?;
+            accumulate_same_packed_luma_delta_stats(
+                prev_channels,
+                prev,
+                current,
+                threshold,
+                stats,
+                histogram,
+            );
+            Ok(())
+        }
+        _ => {
+            for x in 0..width {
+                record_luma_pair_delta(
+                    current.value(x)?.abs_diff(prev.value(x)?),
+                    threshold,
+                    stats,
+                    histogram,
+                );
+            }
+            Ok(())
+        }
+    }
+}
+
+fn accumulate_same_packed_luma_delta_stats(
+    channels: PackedChannels,
+    prev: &[u8],
+    current: &[u8],
+    threshold: u8,
+    stats: &mut LumaRowPairDeltaStats,
+    histogram: &mut Option<&mut [usize; 16]>,
+) {
+    match channels {
+        PackedChannels::Rgb => accumulate_same_packed_luma_delta_stats_layout::<3, 0, 1, 2>(
+            prev, current, threshold, stats, histogram,
+        ),
+        PackedChannels::Bgr => accumulate_same_packed_luma_delta_stats_layout::<3, 2, 1, 0>(
+            prev, current, threshold, stats, histogram,
+        ),
+        PackedChannels::Rgba => accumulate_same_packed_luma_delta_stats_layout::<4, 0, 1, 2>(
+            prev, current, threshold, stats, histogram,
+        ),
+        PackedChannels::Bgra => accumulate_same_packed_luma_delta_stats_layout::<4, 2, 1, 0>(
+            prev, current, threshold, stats, histogram,
+        ),
+    }
+}
+
+fn accumulate_same_packed_luma_delta_stats_layout<
+    const BPP: usize,
+    const R: usize,
+    const G: usize,
+    const B: usize,
+>(
+    prev: &[u8],
+    current: &[u8],
+    threshold: u8,
+    stats: &mut LumaRowPairDeltaStats,
+    histogram: &mut Option<&mut [usize; 16]>,
+) {
+    for (prev, current) in prev.chunks_exact(BPP).zip(current.chunks_exact(BPP)) {
+        let prev_luma = packed_luma_rgb(prev[R], prev[G], prev[B]);
+        let current_luma = packed_luma_rgb(current[R], current[G], current[B]);
+        record_luma_pair_delta(
+            current_luma.abs_diff(prev_luma),
+            threshold,
+            stats,
+            histogram,
+        );
+    }
+}
+
+#[inline]
+fn record_luma_pair_delta(
+    delta: u8,
+    threshold: u8,
+    stats: &mut LumaRowPairDeltaStats,
+    histogram: &mut Option<&mut [usize; 16]>,
+) {
+    if delta > threshold {
+        stats.changed_pixels += 1;
+    }
+    if delta >= 128 {
+        stats.high_delta_pixels += 1;
+    }
+    stats.delta_sum += u64::from(delta);
+    stats.max_delta = stats.max_delta.max(delta);
+    if let Some(histogram) = histogram.as_deref_mut() {
+        histogram[(delta / 16) as usize] += 1;
     }
 }
 

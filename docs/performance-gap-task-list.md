@@ -87,7 +87,7 @@ The largest long-term win is to stop solving the same byte, row, stencil, and sc
 ### Byte Math Primitives
 
 - [ ] Consolidate `absdiff`, saturated add/sub, min/max, clamp, threshold, and compare into shared scalar/x86 rows.
-- [ ] Add shared horizontal sum and SAD rows for scene change, metrics, histograms, and template scoring.
+- [x] Add shared horizontal sum and SAD rows for scene change, metrics, histograms, and template scoring. `sum_abs_diff_luma_rows` and `luma_row_pair_delta_*stats` now own scene-change row deltas and histogram bins.
 - [ ] Add shared masked copy/select rows for draw overlay, mask apply, and color apply-mask.
 - [ ] Add shared binary mask combine rows for mask ops and detector preprocessing.
 - [ ] Add shared bit-pack and bit-unpack rows for occupancy maps, visited maps, and compact masks.
@@ -138,7 +138,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [ ] Add a public-but-internal row-kernel module layout for scalar, x86, and future neon.
 - [ ] Add borrowed plane/row view helpers for packed, planar, and semi-planar formats.
 - [x] Add exact luma coefficient documentation and tests against every caller's expected values. `packed_luma_rgb`, `packed_luma_rgb_rounded`, and `packed_luma_sum` document the Rec.601 policies and have parity coverage.
-- [ ] Add shared row-pair kernels for two-frame operations.
+- [x] Add shared row-pair kernels for two-frame operations. Frame now owns row-pair SAD and scene-change delta stats for native, NV12, YUYV, same-packed, and mixed luma sources.
 - [ ] Add shared row-ring fill from any supported input format.
 - [ ] Add stride/padding fuzz tests.
 - [ ] Add helpers for safe output alias checks used by in-place operations.
@@ -172,7 +172,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 
 ### `eidos-motion`
 
-- [ ] Move all two-input luma work onto shared pair-row kernels.
+- [x] Move all two-input luma work onto shared pair-row kernels. Motion scene score/report and absolute-difference paths now use frame-owned row-pair helpers.
 - [ ] Add fused packed kernels for diff, thresholded diff, and scene-change SAD.
 - [ ] Add shared background update kernels for running average/variance with exact rounding tests.
 - [ ] Add ROI support for motion operations when a caller tracks a region.
