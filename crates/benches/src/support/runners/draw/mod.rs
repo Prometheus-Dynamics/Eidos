@@ -15,7 +15,7 @@ pub(crate) fn run_draw_catalog_row(
     let overlay = build_frame(size, row.input_format)?;
     let calibration = synthetic_calibration(size);
     let flow = synthetic_flow_observations();
-    let primitives = synthetic_draw_primitives(size);
+    let primitive_batch = eidos_draw::PreparedDrawBatch::new(synthetic_draw_primitives(size));
     let setup_elapsed_ns = setup_start.elapsed().as_nanos();
     let start = Instant::now();
     let mut checksum = 0u64;
@@ -23,9 +23,9 @@ pub(crate) fn run_draw_catalog_row(
         "draw_primitives" => {
             let mut op = eidos_draw::PrimitiveDrawer::new(eidos_draw::DrawConfig::default());
             for _ in 0..iterations {
-                op.apply(eidos_draw::DrawArgs {
+                op.apply_batch(eidos_draw::PreparedDrawBatchArgs {
                     frame: &mut frame,
-                    primitives: &primitives,
+                    batch: &primitive_batch,
                 })?;
                 checksum = checksum.saturating_add(frame.descriptor().width as u64);
             }
