@@ -1,5 +1,52 @@
 pub(crate) use super::*;
 use crate::blur::bilateral_backend::ScalarBilateral3x3;
+use std::time::Instant;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct BilateralStageTimings {
+    enabled: bool,
+    pub(crate) weight_prep_ns: u128,
+    pub(crate) neighborhood_load_ns: u128,
+    pub(crate) accumulation_ns: u128,
+}
+
+impl BilateralStageTimings {
+    pub(crate) fn new(enabled: bool) -> Self {
+        Self {
+            enabled,
+            ..Self::default()
+        }
+    }
+
+    fn start(&self) -> Option<Instant> {
+        self.enabled.then(Instant::now)
+    }
+
+    fn add_weight_prep(&mut self, started: Option<Instant>) {
+        if let Some(started) = started {
+            self.weight_prep_ns = self
+                .weight_prep_ns
+                .saturating_add(started.elapsed().as_nanos());
+        }
+    }
+
+    fn add_neighborhood_load(&mut self, started: Option<Instant>) {
+        if let Some(started) = started {
+            self.neighborhood_load_ns = self
+                .neighborhood_load_ns
+                .saturating_add(started.elapsed().as_nanos());
+        }
+    }
+
+    fn add_accumulation(&mut self, started: Option<Instant>) {
+        if let Some(started) = started {
+            self.accumulation_ns = self
+                .accumulation_ns
+                .saturating_add(started.elapsed().as_nanos());
+        }
+    }
+}
+
 pub(crate) fn bilateral_rows(
     config: BilateralConfig,
     src: LumaRows<'_>,
@@ -9,6 +56,7 @@ pub(crate) fn bilateral_rows(
     fixed_weights: &mut Vec<u32>,
     luma_ring: &mut Vec<u8>,
     luma_tags: &mut Vec<usize>,
+    timings: &mut BilateralStageTimings,
 ) -> EidosResult<()> {
     if config.radius == 1 && config.border == BorderMode::Clamp {
         return bilateral_rows_3x3_clamp(
@@ -19,6 +67,7 @@ pub(crate) fn bilateral_rows(
             fixed_weights,
             luma_ring,
             luma_tags,
+            timings,
         );
     }
     let radius = config.radius as i32;
@@ -27,6 +76,7 @@ pub(crate) fn bilateral_rows(
     let spatial_denom = 2.0 * config.spatial_sigma * config.spatial_sigma;
     let range_denom = 2.0 * config.range_sigma * config.range_sigma;
     let diameter = config.radius.saturating_mul(2).saturating_add(1) as usize;
+    let stage = timings.start();
     spatial_weights.resize(diameter.saturating_mul(diameter), 0.0);
     for ky in 0..diameter {
         for kx in 0..diameter {
@@ -41,12 +91,14 @@ pub(crate) fn bilateral_rows(
         let dr = dr as f32;
         *weight = (-(dr * dr) / range_denom).exp();
     }
+    timings.add_weight_prep(stage);
     let mut result = Ok(());
     dst.for_each_row_mut(|y, mut dst_row| {
         if result.is_err() {
             return;
         }
         for (x, dst) in dst_row.data().iter_mut().enumerate().take(width) {
+            let stage = timings.start();
             let center = match sample_luma(config.border, src, width, height, x as i32, y as i32) {
                 Ok(value) => value,
                 Err(err) => {
@@ -54,6 +106,8 @@ pub(crate) fn bilateral_rows(
                     return;
                 }
             };
+            timings.add_neighborhood_load(stage);
+            let stage = timings.start();
             let mut weighted = 0.0f32;
             let mut weights = 0.0f32;
             for yy in y as i32 - radius..=y as i32 + radius {
@@ -83,6 +137,7 @@ pub(crate) fn bilateral_rows(
             *dst = (weighted / weights.max(f32::EPSILON))
                 .round()
                 .clamp(0.0, 255.0) as u8;
+            timings.add_accumulation(stage);
         }
     });
     result
@@ -96,11 +151,12 @@ pub(crate) fn bilateral_rows_3x3_clamp(
     fixed_weights: &mut Vec<u32>,
     luma_ring: &mut Vec<u8>,
     luma_tags: &mut Vec<usize>,
+    timings: &mut BilateralStageTimings,
 ) -> EidosResult<()> {
     let width = src.width();
     let height = src.len();
     if matches!(src.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12) {
-        return bilateral_rows_3x3_clamp_native(config, src, dst, fixed_weights);
+        return bilateral_rows_3x3_clamp_native(config, src, dst, fixed_weights, timings);
     }
     if matches!(
         src.kind(),
@@ -113,10 +169,12 @@ pub(crate) fn bilateral_rows_3x3_clamp(
             fixed_weights,
             luma_ring,
             luma_tags,
+            timings,
         );
     }
     let spatial_denom = 2.0 * config.spatial_sigma * config.spatial_sigma;
     let range_denom = 2.0 * config.range_sigma * config.range_sigma;
+    let stage = timings.start();
     let corner_weight = (-(2.0f32) / spatial_denom).exp();
     let side_weight = (-(1.0f32) / spatial_denom).exp();
     let spatial = [
@@ -135,6 +193,7 @@ pub(crate) fn bilateral_rows_3x3_clamp(
         let dr = dr as f32;
         *weight = (-(dr * dr) / range_denom).exp();
     }
+    timings.add_weight_prep(stage);
     let mut result = Ok(());
     dst.for_each_row_mut(|y, mut dst_row| {
         if result.is_err() {
@@ -143,6 +202,7 @@ pub(crate) fn bilateral_rows_3x3_clamp(
         let y0 = y.saturating_sub(1);
         let y1 = y;
         let y2 = (y + 1).min(height.saturating_sub(1));
+        let stage = timings.start();
         let row0 = match src.row(y0) {
             Ok(row) => row,
             Err(err) => {
@@ -164,6 +224,8 @@ pub(crate) fn bilateral_rows_3x3_clamp(
                 return;
             }
         };
+        timings.add_neighborhood_load(stage);
+        let stage = timings.start();
         for (x, dst) in dst_row.data().iter_mut().enumerate().take(width) {
             let x0 = x.saturating_sub(1);
             let x1 = x;
@@ -187,6 +249,7 @@ pub(crate) fn bilateral_rows_3x3_clamp(
                 .round()
                 .clamp(0.0, 255.0) as u8;
         }
+        timings.add_accumulation(stage);
     });
     result
 }
@@ -198,18 +261,21 @@ pub(crate) fn bilateral_rows_3x3_clamp_cached_luma(
     fixed_weights: &mut Vec<u32>,
     luma_ring: &mut Vec<u8>,
     luma_tags: &mut Vec<usize>,
+    timings: &mut BilateralStageTimings,
 ) -> EidosResult<()> {
     let width = src.width();
     let height = src.len();
     luma_ring.resize(width.saturating_mul(3), 0);
     luma_tags.clear();
     luma_tags.resize(3, usize::MAX);
+    let stage = timings.start();
     let common_disc_weights = common_bilateral_disc_fixed_weights(config);
     if common_disc_weights.is_none() && config.spatial_support == BilateralSpatialSupport::Disc {
         prepare_bilateral_disc_fixed_weights(config, fixed_weights);
     } else if config.spatial_support == BilateralSpatialSupport::Square {
         prepare_bilateral_fixed_weights(config, fixed_weights);
     }
+    timings.add_weight_prep(stage);
 
     let mut result = Ok(());
     dst.for_each_row_mut(|y, mut dst_row| {
@@ -219,6 +285,7 @@ pub(crate) fn bilateral_rows_3x3_clamp_cached_luma(
         let y0 = y.saturating_sub(1);
         let y1 = y;
         let y2 = (y + 1).min(height.saturating_sub(1));
+        let stage = timings.start();
         let slot0 = match ensure_bilateral_luma_ring_row(src, width, y0, luma_ring, luma_tags) {
             Ok(slot) => slot,
             Err(err) => {
@@ -240,6 +307,7 @@ pub(crate) fn bilateral_rows_3x3_clamp_cached_luma(
                 return;
             }
         };
+        timings.add_neighborhood_load(stage);
         let a = &luma_ring[slot0 * width..(slot0 + 1) * width];
         let b = &luma_ring[slot1 * width..(slot1 + 1) * width];
         let c = &luma_ring[slot2 * width..(slot2 + 1) * width];
@@ -247,6 +315,7 @@ pub(crate) fn bilateral_rows_3x3_clamp_cached_luma(
         if width == 0 {
             return;
         }
+        let stage = timings.start();
         if config.spatial_support == BilateralSpatialSupport::Disc {
             let (side_weights, center_weight) = if let Some(common_weights) = common_disc_weights {
                 (&common_weights[0..256], common_weights[256])
@@ -288,6 +357,7 @@ pub(crate) fn bilateral_rows_3x3_clamp_cached_luma(
                     bilateral_3x3_fixed_clamp_edge(config, a, b, c, x, width, fixed_weights);
             }
         }
+        timings.add_accumulation(stage);
     });
     result
 }
@@ -297,15 +367,18 @@ pub(crate) fn bilateral_rows_3x3_clamp_native(
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     fixed_weights: &mut Vec<u32>,
+    timings: &mut BilateralStageTimings,
 ) -> EidosResult<()> {
     let width = src.width();
     let height = src.len();
+    let stage = timings.start();
     let common_disc_weights = common_bilateral_disc_fixed_weights(config);
     if common_disc_weights.is_none() && config.spatial_support == BilateralSpatialSupport::Disc {
         prepare_bilateral_disc_fixed_weights(config, fixed_weights);
     } else if config.spatial_support == BilateralSpatialSupport::Square {
         prepare_bilateral_fixed_weights(config, fixed_weights);
     }
+    timings.add_weight_prep(stage);
     let mut result = Ok(());
     dst.for_each_row_mut(|y, mut dst_row| {
         if result.is_err() {
@@ -314,6 +387,7 @@ pub(crate) fn bilateral_rows_3x3_clamp_native(
         let y0 = y.saturating_sub(1);
         let y1 = y;
         let y2 = (y + 1).min(height.saturating_sub(1));
+        let stage = timings.start();
         let Ok(row0) = src.row(y0) else {
             result = Err(EidosError::InvalidFrameDescriptor {
                 reason: "bilateral source row is outside frame data",
@@ -332,6 +406,7 @@ pub(crate) fn bilateral_rows_3x3_clamp_native(
             });
             return;
         };
+        timings.add_neighborhood_load(stage);
         let a = row0.data();
         let b = row1.data();
         let c = row2.data();
@@ -339,6 +414,7 @@ pub(crate) fn bilateral_rows_3x3_clamp_native(
         if width == 0 {
             return;
         }
+        let stage = timings.start();
         if config.spatial_support == BilateralSpatialSupport::Disc {
             let (side_weights, center_weight) = if let Some(common_weights) = common_disc_weights {
                 (&common_weights[0..256], common_weights[256])
@@ -380,6 +456,7 @@ pub(crate) fn bilateral_rows_3x3_clamp_native(
                     bilateral_3x3_fixed_clamp_edge(config, a, b, c, x, width, fixed_weights);
             }
         }
+        timings.add_accumulation(stage);
     });
     result
 }

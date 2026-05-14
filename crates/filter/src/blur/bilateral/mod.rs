@@ -1,5 +1,5 @@
 use super::*;
-use crate::blur::baseline::{bilateral_rows, validate_positive_sigma};
+use crate::blur::baseline::{BilateralStageTimings, bilateral_rows, validate_positive_sigma};
 use std::time::Instant;
 impl BilateralFilter {
     pub fn new(config: BilateralConfig) -> Self {
@@ -91,7 +91,7 @@ impl BilateralFilter {
                 reason: "bilateral source luma shape and destination luma shape differ",
             });
         }
-        let rows_start = Instant::now();
+        let mut stage_timings = BilateralStageTimings::new(self.metrics_level().records_detailed());
         let result = bilateral_rows(
             self.config,
             src_rows,
@@ -101,9 +101,14 @@ impl BilateralFilter {
             &mut self.fixed_weights,
             &mut self.luma_ring,
             &mut self.luma_tags,
+            &mut stage_timings,
         );
         self.metrics
-            .record_stage_timing(2, rows_start.elapsed().as_nanos());
+            .record_stage_timing(2, stage_timings.weight_prep_ns);
+        self.metrics
+            .record_stage_timing(3, stage_timings.neighborhood_load_ns);
+        self.metrics
+            .record_stage_timing(4, stage_timings.accumulation_ns);
         if result.is_ok() {
             let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
             self.metrics.record_pixels(pixels, pixels);

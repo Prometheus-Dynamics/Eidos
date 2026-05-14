@@ -1192,9 +1192,14 @@ fn bilateral_metrics_report_path_io_scratch_and_stages() {
         filter.scratch_capacity_bytes()
     );
     assert_eq!(metrics.events[0].kind, CvEventKind::SelectedNativePath);
-    assert_eq!(metrics.stage_timings.len(), 2);
-    assert_eq!(metrics.stage_timings[0].stage_id, 1);
-    assert_eq!(metrics.stage_timings[1].stage_id, 2);
+    assert_eq!(
+        metrics
+            .stage_timings
+            .iter()
+            .map(|stage| stage.stage_id)
+            .collect::<Vec<_>>(),
+        vec![1, 2, 3, 4]
+    );
 }
 
 #[test]

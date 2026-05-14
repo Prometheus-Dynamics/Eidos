@@ -517,7 +517,7 @@ Draw is not memory-heavy, but several rows are slow enough to break the 10 ms ta
 
 ### Bilateral
 
-- [ ] Split bilateral metrics into luma extraction, neighborhood load, range weight, and accumulation.
+- [x] Split bilateral metrics into luma extraction, neighborhood load, range weight, and accumulation. `BilateralFilter` now records detailed stages for luma source setup, fixed/floating range-spatial weight preparation, neighborhood row/luma-ring loading, and accumulator/output work so scalar and x86 trials can target the real bottleneck instead of treating the row pass as one opaque block.
 - [x] Hoist all radius-1 spatial weights to static constants. Common radius-1 disc bilateral now uses a static 257-entry side/center weight table instead of the old 768-entry square table layout, and non-common disc configs prepare the same compact layout. Focused 1080p rerun `metrics/current-bilateral-disc-weights-2026-05-14` stayed in the `6.0-6.4 ms` range with scratch unchanged.
 - [x] Precompute small range-weight tables only when table memory is below the scratch budget and benchmarks prove a win. The radius-1 disc path keeps the small 256-entry fixed range/spatial weights, but rejects the 256x256 weighted-sample pair table because `metrics/current-bilateral-no-pair-table-2026-05-14` improved random/camera 1080p rows from roughly `7.0-7.2 ms` to `6.1-6.4 ms` for most formats while keeping scratch unchanged.
 - [ ] Replace divides in the 3x3 accumulator with reciprocal/multiply when exact rounding is preserved.
