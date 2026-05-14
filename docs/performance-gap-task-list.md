@@ -429,7 +429,7 @@ The slowest absolute runtimes are iterative mask algorithms. These need algorith
 - [ ] Add x86 classify rows for thresholding weak/strong states.
 - [ ] Add span/queue propagation to avoid repeatedly scanning stable pixels.
 - [ ] Reuse threshold scratch between packed threshold and hysteresis when the operation pipeline permits it.
-- [ ] Add compact stack/queue storage using `u32` linear indices only when frame pixels exceed `u16` index range.
+- [x] Add compact stack/queue storage using `u32` linear indices only when frame pixels exceed `u16` index range. Hysteresis threshold now uses a scratch-owned `u16` queue for frames up to `u16::MAX` pixels and falls back to `u32` only above that.
 
 ## Scratch Reduction
 

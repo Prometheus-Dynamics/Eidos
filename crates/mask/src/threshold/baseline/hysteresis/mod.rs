@@ -5,8 +5,6 @@ pub(crate) fn hysteresis_threshold_rows(
     dst: &mut MaskFrame,
     scratch: &mut Scratch,
 ) -> EidosResult<()> {
-    const STRONG: u8 = 2;
-
     let height = src.len();
     let width = src.width();
     let pixels = width.saturating_mul(height);
@@ -22,8 +20,46 @@ pub(crate) fn hysteresis_threshold_rows(
     } else {
         0
     };
+    if pixels <= u16::MAX as usize {
+        let (packed_classification, queue) =
+            scratch.named_bytes_and_u16_stack_buffer("hysteresis-state", packed_classification_len);
+        return hysteresis_threshold_rows_with_queue(
+            src,
+            dst,
+            width,
+            height,
+            low,
+            high,
+            packed_classification,
+            queue,
+        );
+    }
     let (packed_classification, queue) =
         scratch.named_bytes_and_u32_stack_buffer("hysteresis-state", packed_classification_len);
+    hysteresis_threshold_rows_with_queue(
+        src,
+        dst,
+        width,
+        height,
+        low,
+        high,
+        packed_classification,
+        queue,
+    )
+}
+
+fn hysteresis_threshold_rows_with_queue<Q: HysteresisQueue>(
+    src: eidos_frame::LumaRows<'_>,
+    dst: &mut MaskFrame,
+    width: usize,
+    height: usize,
+    low: u8,
+    high: u8,
+    packed_classification: &mut [u8],
+    queue: &mut Q,
+) -> EidosResult<()> {
+    const STRONG: u8 = 2;
+
     let mut planes = dst.as_frame_mut().planes_mut();
     let plane = planes
         .get_mut(0)
@@ -58,8 +94,8 @@ pub(crate) fn hysteresis_threshold_rows(
         }
 
         let mut head = 0usize;
-        while head < queue.len() {
-            let index = queue[head] as usize;
+        while head < queue.queue_len() {
+            let index = queue.queue_index(head);
             head += 1;
             let x = index % width;
             let y = index / width;
@@ -85,8 +121,8 @@ pub(crate) fn hysteresis_threshold_rows(
         }
 
         let mut head = 0usize;
-        while head < queue.len() {
-            let index = queue[head] as usize;
+        while head < queue.queue_len() {
+            let index = queue.queue_index(head);
             head += 1;
             let x = index % width;
             let y = index / width;
@@ -106,6 +142,46 @@ pub(crate) fn hysteresis_threshold_rows(
         }
     }
     Ok(())
+}
+
+pub(crate) trait HysteresisQueue {
+    fn queue_len(&self) -> usize;
+    fn queue_index(&self, index: usize) -> usize;
+    fn push_index(&mut self, index: usize);
+}
+
+impl HysteresisQueue for Vec<u16> {
+    #[inline(always)]
+    fn queue_len(&self) -> usize {
+        self.len()
+    }
+
+    #[inline(always)]
+    fn queue_index(&self, index: usize) -> usize {
+        self[index] as usize
+    }
+
+    #[inline(always)]
+    fn push_index(&mut self, index: usize) {
+        self.push(index as u16);
+    }
+}
+
+impl HysteresisQueue for Vec<u32> {
+    #[inline(always)]
+    fn queue_len(&self) -> usize {
+        self.len()
+    }
+
+    #[inline(always)]
+    fn queue_index(&self, index: usize) -> usize {
+        self[index] as usize
+    }
+
+    #[inline(always)]
+    fn push_index(&mut self, index: usize) {
+        self.push(index as u32);
+    }
 }
 
 pub(crate) fn classify_hysteresis_row(
@@ -276,9 +352,9 @@ pub(crate) fn classify_hysteresis_value(value: u8, low: u8, high: u8) -> u8 {
     }
 }
 
-pub(crate) fn promote_weak_hysteresis_neighbors_contiguous(
+pub(crate) fn promote_weak_hysteresis_neighbors_contiguous<Q: HysteresisQueue>(
     state: &mut [u8],
-    queue: &mut Vec<u32>,
+    queue: &mut Q,
     width: usize,
     height: usize,
     x: usize,
@@ -309,9 +385,9 @@ pub(crate) fn promote_weak_hysteresis_neighbors_contiguous(
     }
 }
 
-pub(crate) fn promote_weak_hysteresis_neighbors_contiguous_scan(
+pub(crate) fn promote_weak_hysteresis_neighbors_contiguous_scan<Q: HysteresisQueue>(
     state: &mut [u8],
-    queue: &mut Vec<u32>,
+    queue: &mut Q,
     width: usize,
     height: usize,
     x: usize,
@@ -367,9 +443,9 @@ pub(crate) fn promote_weak_hysteresis_neighbors_contiguous_scan(
     }
 }
 
-pub(crate) fn promote_weak_hysteresis_neighbors_strided(
+pub(crate) fn promote_weak_hysteresis_neighbors_strided<Q: HysteresisQueue>(
     state: &mut [u8],
-    queue: &mut Vec<u32>,
+    queue: &mut Q,
     width: usize,
     height: usize,
     stride: usize,
@@ -403,9 +479,9 @@ pub(crate) fn promote_weak_hysteresis_neighbors_strided(
     }
 }
 
-pub(crate) fn promote_weak_hysteresis_neighbors_strided_scan(
+pub(crate) fn promote_weak_hysteresis_neighbors_strided_scan<Q: HysteresisQueue>(
     state: &mut [u8],
-    queue: &mut Vec<u32>,
+    queue: &mut Q,
     width: usize,
     height: usize,
     stride: usize,
@@ -477,9 +553,9 @@ pub(crate) fn promote_weak_hysteresis_neighbors_strided_scan(
 }
 
 #[inline]
-pub(crate) fn promote_hysteresis_neighbor(
+pub(crate) fn promote_hysteresis_neighbor<Q: HysteresisQueue>(
     state: &mut [u8],
-    queue: &mut Vec<u32>,
+    queue: &mut Q,
     state_index: usize,
     queue_index: usize,
 ) {
@@ -488,14 +564,14 @@ pub(crate) fn promote_hysteresis_neighbor(
 
     if state[state_index] == WEAK {
         state[state_index] = STRONG;
-        queue.push(queue_index as u32);
+        queue.push_index(queue_index);
     }
 }
 
 #[inline]
-pub(crate) fn promote_hysteresis_neighbor_scan(
+pub(crate) fn promote_hysteresis_neighbor_scan<Q: HysteresisQueue>(
     state: &mut [u8],
-    queue: &mut Vec<u32>,
+    queue: &mut Q,
     state_index: usize,
     queue_index: usize,
     scan_index: usize,
@@ -506,7 +582,7 @@ pub(crate) fn promote_hysteresis_neighbor_scan(
     if state[state_index] == WEAK {
         state[state_index] = STRONG;
         if queue_index <= scan_index {
-            queue.push(queue_index as u32);
+            queue.push_index(queue_index);
         }
     }
 }

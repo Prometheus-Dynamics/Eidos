@@ -14,6 +14,7 @@ impl Scratch {
         self.rows.clear();
         self.indices.clear();
         self.stack.clear();
+        self.stack_u16.clear();
         self.stack_u32.clear();
         for region in self.named.values_mut() {
             region.clear();
@@ -151,6 +152,26 @@ impl Scratch {
         }
         self.stack_u32.clear();
         (region, &mut self.stack_u32)
+    }
+
+    pub fn named_bytes_and_u16_stack_buffer(
+        &mut self,
+        name: impl Into<String>,
+        len: usize,
+    ) -> (&mut [u8], &mut Vec<u16>) {
+        let base_capacity = self.capacity_bytes();
+        let region = self.named.entry(name.into()).or_default();
+        let old_region_capacity = region.capacity();
+        region.resize(len, 0);
+        let new_region_capacity = region.capacity();
+        if new_region_capacity > old_region_capacity {
+            self.growth_events = self.growth_events.saturating_add(1);
+            self.peak_capacity_bytes = self
+                .peak_capacity_bytes
+                .max(base_capacity - old_region_capacity + new_region_capacity);
+        }
+        self.stack_u16.clear();
+        (region, &mut self.stack_u16)
     }
 
     pub fn named_bytes(&mut self, name: impl Into<String>, len: usize) -> &mut [u8] {
@@ -839,6 +860,7 @@ impl Scratch {
         self.rows.shrink_to_fit();
         self.indices.shrink_to_fit();
         self.stack.shrink_to_fit();
+        self.stack_u16.shrink_to_fit();
         self.stack_u32.shrink_to_fit();
         for region in self.named.values_mut() {
             region.shrink_to_fit();
@@ -885,6 +907,7 @@ impl Scratch {
             + self.rows.capacity()
             + self.indices.capacity() * std::mem::size_of::<usize>()
             + self.stack.capacity() * std::mem::size_of::<usize>()
+            + self.stack_u16.capacity() * std::mem::size_of::<u16>()
             + self.stack_u32.capacity() * std::mem::size_of::<u32>()
             + self.named.values().map(Vec::capacity).sum::<usize>()
             + self
@@ -939,6 +962,7 @@ impl Scratch {
             + self.rows.len()
             + self.indices.len() * std::mem::size_of::<usize>()
             + self.stack.len() * std::mem::size_of::<usize>()
+            + self.stack_u16.len() * std::mem::size_of::<u16>()
             + self.stack_u32.len() * std::mem::size_of::<u32>()
             + self.named.values().map(Vec::len).sum::<usize>()
             + self
