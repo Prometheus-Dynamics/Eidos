@@ -274,6 +274,22 @@ fn threshold_luma_strided_row_matches_scalar_oracle_for_tail_widths() {
 }
 
 #[test]
+fn luma_strided_row_matches_scalar_oracle_for_tail_widths() {
+    for width in [0usize, 1, 2, 7, 15, 16, 17, 31, 32, 33, 47] {
+        let mut src = vec![0u8; width * 2 + 8];
+        for x in 0..width {
+            src[x * 2] = (x as u8).wrapping_mul(19).wrapping_add(3);
+            src[x * 2 + 1] = 200u8.wrapping_sub(x as u8);
+        }
+        let mut dst = vec![0u8; width + 4];
+        luma_strided_row(2, width, &src, &mut dst);
+        let expected: Vec<u8> = (0..width).map(|x| src[x * 2]).collect();
+        assert_eq!(&dst[..width], expected.as_slice(), "width {width}");
+        assert_eq!(&dst[width..], &[0; 4], "width {width}");
+    }
+}
+
+#[test]
 fn mask_apply_rgba_replace_packed_row_matches_scalar_oracle_for_tail_widths() {
     let color = Rgba8 {
         r: 0x11,

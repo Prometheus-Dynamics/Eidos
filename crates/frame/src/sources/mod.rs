@@ -3,10 +3,10 @@ use crate::{
     FrameLease, FrameRoi, FrameRoiView, LumaPolicy, LumaRow, LumaRows, LumaSource, LumaSourceKind,
     MultiPlaneRoi, PackedChannels, PackedColorRow, PackedColorRowMut, PackedColorRows,
     PackedColorRowsMut, PackedColorSink, PackedColorSource, Plane, PlaneRoi, RoiLumaRow,
-    RoiLumaRows, RoiPackedColorRow, RoiPackedColorRows, YuvChroma, packed_luma, packed_luma_row,
-    sum_abs_diff_luma_strided_row, sum_abs_diff_native_row, sum_abs_diff_packed_luma_row,
-    validate_host_readable_layout, validate_readable, validate_subsampled_roi_alignment,
-    validate_writable,
+    RoiLumaRows, RoiPackedColorRow, RoiPackedColorRows, YuvChroma, luma_strided_row, packed_luma,
+    packed_luma_row, sum_abs_diff_luma_strided_row, sum_abs_diff_native_row,
+    sum_abs_diff_packed_luma_row, validate_host_readable_layout, validate_readable,
+    validate_subsampled_roi_alignment, validate_writable,
 };
 
 impl<'a> LumaSource<'a> {
@@ -486,9 +486,7 @@ impl<'a> LumaRow<'a> {
                     .ok_or(EidosError::InvalidFrameDescriptor {
                         reason: "YUYV row is shorter than visible width",
                     })?;
-                for (x, out) in dst.iter_mut().take(len).enumerate() {
-                    *out = src[x * 2];
-                }
+                luma_strided_row(2, len, src, &mut dst[..len]);
             }
             LumaSourceKind::PackedColor(channels) => {
                 let bpp = channels.bytes_per_pixel();

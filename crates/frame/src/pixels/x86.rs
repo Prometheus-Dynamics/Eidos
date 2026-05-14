@@ -274,6 +274,14 @@ pub(super) fn threshold_luma_strided_row(
     true
 }
 
+pub(super) fn luma_strided_row(stride: usize, width: usize, src: &[u8], dst: &mut [u8]) -> bool {
+    if stride != 2 || !has_sse2() {
+        return false;
+    }
+    unsafe { luma_strided2_row_sse2(width, src, dst) };
+    true
+}
+
 pub(super) fn difference_luma_native_mask_row(
     mode: LumaDifferenceMode,
     threshold: u8,
@@ -2098,6 +2106,25 @@ unsafe fn threshold_luma_strided2_row_avx2(level: u8, width: usize, src: &[u8], 
     }
     while x < len {
         dst[x] = 0u8.wrapping_sub((src[x * 2] >= level) as u8);
+        x += 1;
+    }
+}
+
+#[target_feature(enable = "sse2")]
+unsafe fn luma_strided2_row_sse2(width: usize, src: &[u8], dst: &mut [u8]) {
+    let len = width.min(dst.len()).min(src.len() / 2);
+    let simd_len = len & !7;
+    let keep_luma = _mm_set1_epi16(0x00ff);
+    let zero = _mm_setzero_si128();
+    let mut x = 0usize;
+    while x < simd_len {
+        let value = unsafe { _mm_loadu_si128(src.as_ptr().add(x * 2) as *const __m128i) };
+        let luma = _mm_packus_epi16(_mm_and_si128(value, keep_luma), zero);
+        unsafe { _mm_storel_epi64(dst.as_mut_ptr().add(x) as *mut __m128i, luma) };
+        x += 8;
+    }
+    while x < len {
+        dst[x] = src[x * 2];
         x += 1;
     }
 }
