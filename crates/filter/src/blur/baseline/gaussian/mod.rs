@@ -44,7 +44,7 @@ pub(crate) fn gaussian_blur_rows(
     let radius = config.radius as i32;
     let width = src.width();
     let height = src.len();
-    *kernel = gaussian_integer_kernel(config.radius as usize);
+    prepare_gaussian_integer_kernel(config.radius as usize, kernel);
     let kernel_sum = kernel.iter().copied().sum::<u32>().max(1);
     let area = kernel_sum.saturating_mul(kernel_sum).max(1);
     vertical_sums.resize(width, 0);

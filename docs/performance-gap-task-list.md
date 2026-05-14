@@ -195,7 +195,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [ ] Consolidate Gaussian, DoG, unsharp, high-boost, and LoG shared blur components.
 - [x] Add fused pipelines only when exact separate-pass scalar output is preserved. DoG radius-1/2 now fuses small/large Gaussian row rings with the combine pass and keeps oracle coverage against separate full-frame Gaussian output.
 - [x] Add fixed-kernel specializations for 3x3, 5x5, and common binomial kernels. Gaussian radius-1 uses the fixed `[1, 2, 1]` separable path, while DoG radius-1/2 shares fixed `[1, 2, 1]` and `[1, 4, 6, 4, 1]` row-ring kernels.
-- [ ] Add reusable coefficient/precompute objects for video streams.
+- [x] Add reusable coefficient/precompute objects for video streams. Gaussian blur and Gaussian-family sharpeners now fill their owned integer-kernel buffers in place instead of replacing them with freshly allocated vectors on repeated generic-radius calls; bilateral already keeps reusable fixed/range/spatial weight buffers.
 - [ ] Add packed input row-cache reuse across chained filters.
 - [x] Add in-place support review for filters where source dependency permits it. See `docs/in-place-capability-matrix.md` for local, separable, and combine-stage filter aliasing classifications.
 - [ ] Add x86 native and packed-row kernels for hot stencils before adding rayon.

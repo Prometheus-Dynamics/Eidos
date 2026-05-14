@@ -1,10 +1,13 @@
 pub(crate) use super::*;
-pub(crate) fn gaussian_integer_kernel(radius: usize) -> Vec<u32> {
+pub(crate) fn prepare_gaussian_integer_kernel(radius: usize, weights: &mut Vec<u32>) {
     if radius == 0 {
-        return vec![1];
+        weights.clear();
+        weights.push(1);
+        return;
     }
     let order = radius.saturating_mul(2);
-    let mut weights = Vec::with_capacity(order.saturating_add(1));
+    weights.clear();
+    weights.reserve(order.saturating_add(1));
     let mut value = 1u32;
     weights.push(value);
     for k in 1..=order {
@@ -12,7 +15,6 @@ pub(crate) fn gaussian_integer_kernel(radius: usize) -> Vec<u32> {
         value = value.saturating_mul(numerator) / k as u32;
         weights.push(value.max(1));
     }
-    weights
 }
 
 pub(crate) fn horizontal_box_sums(

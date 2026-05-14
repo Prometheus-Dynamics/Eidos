@@ -11,7 +11,7 @@ pub(crate) fn gaussian_blur_into_scratch(
     let width = rows.width();
     let height = rows.len();
     blurred.resize(width.saturating_mul(height), 0);
-    *kernel = gaussian_integer_kernel(radius as usize);
+    prepare_gaussian_integer_kernel(radius as usize, kernel);
     if border == crate::BorderMode::Clamp && radius == 1 {
         kernel.resize(width.saturating_mul(3), 0);
         return gaussian_blur_3x3_separable_clamp(rows, blurred, kernel).map(|()| width);
