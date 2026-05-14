@@ -55,21 +55,25 @@ def parse_ratio(value: str) -> float | None:
 
 
 def format_time_ms(value: float) -> str:
+    sign = "-" if value < 0.0 else ""
+    value = abs(value)
     if value >= 1000.0:
-        return f"{value / 1000.0:.2f} s"
+        return f"{sign}{value / 1000.0:.2f} s"
     if value >= 1.0:
-        return f"{value:.2f} ms"
+        return f"{sign}{value:.2f} ms"
     if value >= 0.001:
-        return f"{value * 1000.0:.2f} us"
-    return f"{value * 1_000_000.0:.0f} ns"
+        return f"{sign}{value * 1000.0:.2f} us"
+    return f"{sign}{value * 1_000_000.0:.0f} ns"
 
 
 def format_bytes(value: float) -> str:
+    sign = "-" if value < 0.0 else ""
+    value = abs(value)
     if value >= 1024.0 * 1024.0:
-        return f"{value / (1024.0 * 1024.0):.2f} MiB"
+        return f"{sign}{value / (1024.0 * 1024.0):.2f} MiB"
     if value >= 1024.0:
-        return f"{value / 1024.0:.2f} KiB"
-    return f"{value:.0f} B"
+        return f"{sign}{value / 1024.0:.2f} KiB"
+    return f"{sign}{value:.0f} B"
 
 
 def markdown_tables(path: Path) -> list[tuple[list[str], list[list[str]]]]:
