@@ -198,7 +198,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 ### `eidos-geometry` And `eidos-sampling`
 
 - [ ] Consolidate remap, warp, resize, and sampler row kernels under shared sampling primitives.
-- [ ] Add remap-plan objects for stable video transforms.
+- [x] Add remap-plan objects for stable video transforms. `PreparedRemapPlan` now owns either floating coordinates or compact fixed-point coordinates and can be reused through `Remapper::apply_prepared` across frames without rebuilding or converting the map each call.
 - [ ] Add map format options: floating, fixed-point, compact affine, and translation-only.
 - [ ] Add ROI and output-window support for all geometry ops.
 - [x] Add in-place review for crop, flip, rotate, and identity/translation cases. See `docs/in-place-capability-matrix.md` for geometry operation aliasing classifications.
@@ -553,7 +553,7 @@ Geometry is currently in good shape, but it still needs guardrails as accelerati
 - [ ] Add x86 RGB3/BGR3 bilinear rows if 3-byte packed remap remains slower than packed4.
 - [x] Add scalar row-specialized affine paths for common scale-only and translation-only transforms. Geometry now has direct first-plane paths for clamp identity copy, integer nearest translation, fractional linear translation, and nearest clamp axis-aligned scale/scale+offset. The scale path computes row coordinates once per output row and copies pixels from a row-specialized loop instead of calling the generic matrix/sampler path per pixel.
 - [ ] Add ROI support to avoid full-frame warp when callers request subregions.
-- [ ] Add precomputed remap-plan object for video streams using the same map repeatedly.
+- [x] Add precomputed remap-plan object for video streams using the same map repeatedly. `PreparedRemapPlan` validates destination dimensions once per apply and keeps stable float/fixed-point maps reusable for video-frame loops; tests cover applying one compact fixed-point plan to two different frames with expected outputs.
 - [x] Add optional fixed-point map representation to reduce map bandwidth. `FixedPointRemapGrid` can now be passed directly to `Remapper::apply_fixed_point`, keeping repeated video maps in compact integer storage during execution instead of first materializing a full `Vec<PointF>`. The fixed-point path is covered against the floating remap path for matching linear-clamp output.
 - [x] Add tests for border modes and fractional offsets before adding more SIMD. Geometry remap now has a luma nearest border-mode matrix for clamp, mirror, repeat, reflect101, constant, transparent, and skip-error behavior, plus a fractional linear Reflect101 oracle test.
 

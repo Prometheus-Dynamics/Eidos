@@ -48,6 +48,14 @@ pub struct FixedPointRemapArgs<'a> {
     pub border: BorderMode,
 }
 
+pub struct PreparedRemapArgs<'a> {
+    pub src: &'a FrameLease,
+    pub dst: &'a mut FrameLease,
+    pub plan: &'a PreparedRemapPlan,
+    pub interpolation: Interpolation,
+    pub border: BorderMode,
+}
+
 pub struct WarpAffineArgs<'a> {
     pub src: &'a FrameLease,
     pub dst: &'a mut FrameLease,

@@ -21,6 +21,22 @@ pub struct FixedPointRemapGrid {
     pub points: Vec<(i32, i32)>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct PreparedRemapPlan {
+    pub width: u32,
+    pub height: u32,
+    pub map: PreparedRemapMap,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum PreparedRemapMap {
+    Floating(Vec<PointF>),
+    FixedPoint {
+        scale_bits: u8,
+        points: Vec<(i32, i32)>,
+    },
+}
+
 pub trait CameraMapModel {
     fn map_pixel(&self, dst: PointF) -> Option<PointF>;
 }
@@ -184,5 +200,42 @@ impl FixedPointRemapGrid {
             }
         }
         RemapGrid::new(self.width, self.height, points)
+    }
+}
+
+impl PreparedRemapPlan {
+    pub fn from_remap_grid(grid: RemapGrid) -> Self {
+        Self {
+            width: grid.width,
+            height: grid.height,
+            map: PreparedRemapMap::Floating(grid.points),
+        }
+    }
+
+    pub fn from_fixed_point_grid(grid: FixedPointRemapGrid) -> Self {
+        Self {
+            width: grid.width,
+            height: grid.height,
+            map: PreparedRemapMap::FixedPoint {
+                scale_bits: grid.scale_bits,
+                points: grid.points,
+            },
+        }
+    }
+
+    pub fn point_count(&self) -> usize {
+        match &self.map {
+            PreparedRemapMap::Floating(points) => points.len(),
+            PreparedRemapMap::FixedPoint { points, .. } => points.len(),
+        }
+    }
+
+    pub fn storage_bytes(&self) -> usize {
+        match &self.map {
+            PreparedRemapMap::Floating(points) => points.capacity() * std::mem::size_of::<PointF>(),
+            PreparedRemapMap::FixedPoint { points, .. } => {
+                points.capacity() * std::mem::size_of::<(i32, i32)>()
+            }
+        }
     }
 }

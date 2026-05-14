@@ -15,10 +15,10 @@ pub use types::{
     AffineTransform, CameraMapModel, CoordinateOrigin, CropArgs, FixedPointRemapArgs,
     FixedPointRemapGrid, FlipArgs, FlipAxis, FrameCropper, FrameFlipper, FrameRotator, FrameWarper,
     GeometryFormatPolicy, GeometryFormatSupport, InPlaceTransformPolicy, Interpolation,
-    LineSegment, MultiPlaneWritePolicy, NearestResizer, PerspectiveTransform, PointF, PointI, Quad,
-    RectF, RectI, RemapArgs, RemapGrid, Remapper, ResizeArgs, ResizeRoiArgs, RoiDescriptor,
-    RotateArgs, RotatedRect, Rotation, Size, SizeF, UndistortArgs, WarpAffineArgs,
-    WarpPerspectiveArgs,
+    LineSegment, MultiPlaneWritePolicy, NearestResizer, PerspectiveTransform, PointF, PointI,
+    PreparedRemapArgs, PreparedRemapMap, PreparedRemapPlan, Quad, RectF, RectI, RemapArgs,
+    RemapGrid, Remapper, ResizeArgs, ResizeRoiArgs, RoiDescriptor, RotateArgs, RotatedRect,
+    Rotation, Size, SizeF, UndistortArgs, WarpAffineArgs, WarpPerspectiveArgs,
 };
 
 #[cfg(test)]

@@ -1,8 +1,8 @@
 pub(crate) use super::*;
 pub(crate) use crate::helpers::{first_plane_bytes_per_pixel, validate_compatible_format};
 pub(crate) use crate::{
-    EidosResult, FixedPointRemapArgs, FrameWarper, Interpolation, PointF, RemapArgs, Remapper,
-    WarpAffineArgs, WarpPerspectiveArgs,
+    EidosResult, FixedPointRemapArgs, FrameWarper, Interpolation, PointF, PreparedRemapArgs,
+    PreparedRemapMap, RemapArgs, Remapper, WarpAffineArgs, WarpPerspectiveArgs,
 };
 pub(crate) use eidos_core::EidosError;
 pub(crate) use eidos_frame::{
@@ -79,6 +79,72 @@ impl Remapper {
             },
         )
     }
+
+    pub fn apply_prepared(&mut self, args: PreparedRemapArgs<'_>) -> EidosResult<()> {
+        validate_warp_frames(args.src, args.dst)?;
+        let dst_width = args.dst.descriptor().width as usize;
+        let dst_height = args.dst.descriptor().height as usize;
+        validate_prepared_plan_dimensions(
+            args.plan.width,
+            args.plan.height,
+            args.plan.point_count(),
+            dst_width,
+            dst_height,
+        )?;
+        match &args.plan.map {
+            PreparedRemapMap::Floating(points) => remap_rows(
+                args.src,
+                args.dst,
+                args.interpolation,
+                args.border,
+                |x, y| points[y * dst_width + x],
+            ),
+            PreparedRemapMap::FixedPoint { scale_bits, points } => {
+                if *scale_bits > 24 {
+                    return Err(EidosError::IncompatibleFrames {
+                        reason: "prepared fixed-point remap scale is invalid",
+                    });
+                }
+                let scale = (1u32 << *scale_bits) as f32;
+                remap_rows(
+                    args.src,
+                    args.dst,
+                    args.interpolation,
+                    args.border,
+                    |x, y| {
+                        let point = points[y * dst_width + x];
+                        PointF {
+                            x: point.0 as f32 / scale,
+                            y: point.1 as f32 / scale,
+                        }
+                    },
+                )
+            }
+        }
+    }
+}
+
+fn validate_prepared_plan_dimensions(
+    plan_width: u32,
+    plan_height: u32,
+    point_count: usize,
+    dst_width: usize,
+    dst_height: usize,
+) -> EidosResult<()> {
+    let expected = dst_width
+        .checked_mul(dst_height)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "prepared remap destination dimensions overflowed",
+        })?;
+    if plan_width as usize != dst_width
+        || plan_height as usize != dst_height
+        || point_count != expected
+    {
+        return Err(EidosError::IncompatibleFrames {
+            reason: "prepared remap plan dimensions must match destination dimensions",
+        });
+    }
+    Ok(())
 }
 
 impl FrameWarper {

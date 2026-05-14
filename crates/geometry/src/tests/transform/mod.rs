@@ -603,6 +603,46 @@ fn remapper_applies_fixed_point_grid_without_materializing_float_map() {
     );
 }
 
+#[test]
+fn prepared_remap_plan_reuses_compact_fixed_point_map_across_frames() {
+    let source_a = [10, 30, 50, 70, 90, 110, 130, 150, 170];
+    let source_b = [20, 40, 60, 80, 100, 120, 140, 160, 180];
+    let src_a = luma_frame(3, 3, 1, &source_a);
+    let src_b = luma_frame(3, 3, 1, &source_b);
+    let mut dst_a = luma_frame(2, 2, 2, &[0; 4]);
+    let mut dst_b = luma_frame(2, 2, 2, &[0; 4]);
+    let plan = PreparedRemapPlan::from_fixed_point_grid(
+        FixedPointRemapGrid::new(2, 2, 8, vec![(0, 0), (384, 0), (0, 384), (384, 384)])
+            .expect("fixed map"),
+    );
+
+    assert_eq!(plan.point_count(), 4);
+    assert_eq!(plan.storage_bytes(), 4 * std::mem::size_of::<(i32, i32)>());
+
+    let mut remapper = Remapper::new();
+    remapper
+        .apply_prepared(PreparedRemapArgs {
+            src: &src_a,
+            dst: &mut dst_a,
+            plan: &plan,
+            interpolation: Interpolation::Linear,
+            border: BorderMode::Clamp,
+        })
+        .expect("first prepared remap");
+    remapper
+        .apply_prepared(PreparedRemapArgs {
+            src: &src_b,
+            dst: &mut dst_b,
+            plan: &plan,
+            interpolation: Interpolation::Linear,
+            border: BorderMode::Clamp,
+        })
+        .expect("second prepared remap");
+
+    assert_eq!(visible_luma_bytes(&dst_a, 2, 2), vec![10, 40, 100, 130]);
+    assert_eq!(visible_luma_bytes(&dst_b, 2, 2), vec![20, 50, 110, 140]);
+}
+
 fn luma_frame(width: u32, height: u32, stride_padding: usize, pixels: &[u8]) -> FrameLease {
     let mut frame = FrameFixture::new(FixtureSize { width, height })
         .stride_padding(stride_padding)
