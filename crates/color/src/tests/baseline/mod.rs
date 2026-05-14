@@ -310,7 +310,12 @@ fn bayer_bilinear_wide_rows_match_oracle_for_x86_chunked_paths() {
     let source: Vec<u8> = (0..width * height)
         .map(|i| ((i * 37 + i / 3 * 11 + 17) & 0xff) as u8)
         .collect();
-    let patterns = [FixtureFormat::BayerRggb, FixtureFormat::BayerBggr];
+    let patterns = [
+        FixtureFormat::BayerRggb,
+        FixtureFormat::BayerBggr,
+        FixtureFormat::BayerGbrg,
+        FixtureFormat::BayerGrbg,
+    ];
     let layouts = [FixtureFormat::Rgb3, FixtureFormat::Bgr3];
 
     for pattern in patterns {

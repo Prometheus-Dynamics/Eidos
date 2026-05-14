@@ -188,8 +188,14 @@ pub(crate) fn demosaic_green_start_bilinear_fast<
         let even_row = y & 1 == 0;
         let interior_end = width - 1;
         let mut x = 1usize;
+        #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+        if !GREEN_SMOOTHED {
+            x = x86::demosaic_green_start_standard_row::<BGR, BPP, RED_FIRST_ON_EVEN>(
+                top, center, bottom, dst, width, x, even_row,
+            );
+        }
         if RED_FIRST_ON_EVEN && even_row {
-            for pair in dst[BPP..interior_end * BPP].chunks_exact_mut(BPP * 2) {
+            for pair in dst[x * BPP..interior_end * BPP].chunks_exact_mut(BPP * 2) {
                 let red = center[x];
                 let green = avg_bayer_sum4(
                     center[x - 1] as u16 + center[x + 1] as u16 + top[x] as u16 + bottom[x] as u16,
@@ -224,7 +230,7 @@ pub(crate) fn demosaic_green_start_bilinear_fast<
                 write_bilinear_fast_components_at::<BGR, BPP>(dst, x * BPP, center[x], green, blue);
             }
         } else if !RED_FIRST_ON_EVEN && even_row {
-            for pair in dst[BPP..interior_end * BPP].chunks_exact_mut(BPP * 2) {
+            for pair in dst[x * BPP..interior_end * BPP].chunks_exact_mut(BPP * 2) {
                 let red = avg_bayer_sum4(
                     top[x - 1] as u16
                         + top[x + 1] as u16
@@ -259,7 +265,7 @@ pub(crate) fn demosaic_green_start_bilinear_fast<
                 write_bilinear_fast_components_at::<BGR, BPP>(dst, x * BPP, red, green, center[x]);
             }
         } else if RED_FIRST_ON_EVEN {
-            for pair in dst[BPP..interior_end * BPP].chunks_exact_mut(BPP * 2) {
+            for pair in dst[x * BPP..interior_end * BPP].chunks_exact_mut(BPP * 2) {
                 let green_red = avg_bayer_sum2(top[x] as u16 + bottom[x] as u16);
                 let green_blue = avg_bayer_sum2(center[x - 1] as u16 + center[x + 1] as u16);
                 let green_value = green_site_value::<GREEN_SMOOTHED>(top, center, bottom, x);
@@ -290,7 +296,7 @@ pub(crate) fn demosaic_green_start_bilinear_fast<
                 write_bilinear_fast_components_at::<BGR, BPP>(dst, x * BPP, red, green, blue);
             }
         } else {
-            for pair in dst[BPP..interior_end * BPP].chunks_exact_mut(BPP * 2) {
+            for pair in dst[x * BPP..interior_end * BPP].chunks_exact_mut(BPP * 2) {
                 let green_red = avg_bayer_sum2(center[x - 1] as u16 + center[x + 1] as u16);
                 let green_blue = avg_bayer_sum2(top[x] as u16 + bottom[x] as u16);
                 let green_value = green_site_value::<GREEN_SMOOTHED>(top, center, bottom, x);

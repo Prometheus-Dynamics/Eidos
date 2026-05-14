@@ -23,7 +23,46 @@ pub(super) fn demosaic_rggb_standard_row<const BGR: bool, const BPP: usize>(
         // x - 1 through x + 16 inside each source row; destination writes cover
         // exactly the 16 pixels starting at x.
         unsafe {
-            demosaic_rggb_standard_chunk_16::<BGR>(top, center, bottom, dst, x, even_row);
+            demosaic_standard_chunk_16::<BGR>(top, center, bottom, dst, x, even_row, even_row);
+        }
+        x += 16;
+    }
+    x
+}
+
+pub(super) fn demosaic_green_start_standard_row<
+    const BGR: bool,
+    const BPP: usize,
+    const RED_FIRST_ON_EVEN: bool,
+>(
+    top: &[u8],
+    center: &[u8],
+    bottom: &[u8],
+    dst: &mut [u8],
+    width: usize,
+    mut x: usize,
+    even_row: bool,
+) -> usize {
+    if BPP != 3 || !is_x86_feature_detected!("sse2") {
+        return x;
+    }
+    let end = width.saturating_sub(1);
+    let primary_even = !even_row;
+    let red_on_primary = RED_FIRST_ON_EVEN == even_row;
+    while x + 15 < end {
+        // SAFETY: SSE2 availability is checked above. The chunk predicate keeps
+        // x - 1 through x + 16 inside each source row; destination writes cover
+        // exactly the 16 pixels starting at x.
+        unsafe {
+            demosaic_standard_chunk_16::<BGR>(
+                top,
+                center,
+                bottom,
+                dst,
+                x,
+                primary_even,
+                red_on_primary,
+            );
         }
         x += 16;
     }
@@ -31,13 +70,14 @@ pub(super) fn demosaic_rggb_standard_row<const BGR: bool, const BPP: usize>(
 }
 
 #[target_feature(enable = "sse2")]
-unsafe fn demosaic_rggb_standard_chunk_16<const BGR: bool>(
+unsafe fn demosaic_standard_chunk_16<const BGR: bool>(
     top: &[u8],
     center: &[u8],
     bottom: &[u8],
     dst: &mut [u8],
     x: usize,
-    even_row: bool,
+    primary_even: bool,
+    red_on_primary: bool,
 ) {
     let top_left = unsafe { _mm_loadu_si128(top.as_ptr().add(x - 1).cast()) };
     let top_mid = unsafe { _mm_loadu_si128(top.as_ptr().add(x).cast()) };
@@ -54,13 +94,9 @@ unsafe fn demosaic_rggb_standard_chunk_16<const BGR: bool>(
     let cross = avg4_epu8(center_left, center_right, top_mid, bottom_mid);
     let diagonal = avg4_epu8(top_left, top_right, bottom_left, bottom_right);
 
-    let primary_mask = if even_row {
-        parity_mask_for_x(x, true)
-    } else {
-        parity_mask_for_x(x, false)
-    };
+    let primary_mask = parity_mask_for_x(x, primary_even);
 
-    let (red, green, blue) = if even_row {
+    let (red, green, blue) = if red_on_primary {
         let red = blend_epu8(horizontal, center_mid, primary_mask);
         let green = blend_epu8(center_mid, cross, primary_mask);
         let blue = blend_epu8(vertical, diagonal, primary_mask);
