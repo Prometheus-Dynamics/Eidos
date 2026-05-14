@@ -13,6 +13,7 @@ pub(crate) fn run_draw_catalog_row(
     let heatmap = build_heatmap_frame(size, FourCc::R8)?;
     let labels = vec![1u32; size.width as usize * size.height as usize];
     let overlay = build_frame(size, row.input_format)?;
+    let overlay_window = eidos_draw::PreparedOverlayWindow::new(size.width, size.height);
     let calibration = synthetic_calibration(size);
     let flow = synthetic_flow_observations();
     let primitive_batch = eidos_draw::PreparedDrawBatch::new(synthetic_draw_primitives(size));
@@ -48,9 +49,10 @@ pub(crate) fn run_draw_catalog_row(
                 },
             );
             for _ in 0..iterations {
-                op.apply(eidos_draw::MaskOverlayArgs {
+                op.apply_prepared(eidos_draw::PreparedMaskOverlayArgs {
                     frame: &mut frame,
                     mask: &mask,
+                    window: overlay_window,
                 })?;
                 checksum = checksum.saturating_add(frame.descriptor().width as u64);
             }
@@ -174,9 +176,10 @@ pub(crate) fn run_draw_catalog_row(
             });
             let src = eidos_core::OverlayFrame::try_from_frame(overlay)?;
             for _ in 0..iterations {
-                op.apply(eidos_draw::FrameOverlayArgs {
+                op.apply_prepared(eidos_draw::PreparedFrameOverlayArgs {
                     src: &src,
                     dst: &mut frame,
+                    window: overlay_window,
                 })?;
                 checksum = checksum.saturating_add(frame.descriptor().width as u64);
             }
