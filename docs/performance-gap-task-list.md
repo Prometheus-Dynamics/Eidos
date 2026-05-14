@@ -538,7 +538,7 @@ Draw is not memory-heavy, but several rows are slow enough to break the 10 ms ta
 - [ ] Add reusable color conversion plan objects for video streams so tables are initialized once.
 - [ ] Add x86 Bayer 3-channel store improvements to close the remaining `1.52x` row.
 - [ ] Add output-layout-specialized Bayer rows instead of generic channel map stores.
-- [ ] Add tests for Bayer border rows, odd widths, and all four CFA patterns.
+- [x] Add tests for Bayer border rows, odd widths, and all four CFA patterns. Bayer bilinear tests cover repeated/border rows, odd 5x5 frames, 37-wide x86 chunk/tail rows, all four CFA patterns, and RGB/BGR/RGBA/BGRA output layouts against an oracle.
 - [ ] Target: keep Bayer all rows under `1.5x`; bring HSV worst local time below `10 ms`; keep Lab under `1.5x`.
 
 ## Geometry And Sampling
