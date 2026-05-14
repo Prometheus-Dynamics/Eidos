@@ -155,7 +155,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [ ] Add direct packed3 and packed4 paths for threshold_color, histograms, and stats.
 - [x] Add row-level channel statistics shared with histogram and percentile operations. Packed channel histograms, joint histograms, stats, and percentiles now use frame-owned row helpers.
 - [ ] Add specialized `RGBA -> RGB`, `RGB -> RGBA`, `BGRA -> BGR`, and `BGR -> BGRA` rows.
-- [ ] Add in-place support review for channel swap, alpha premultiply, color adjust, and LUT operations.
+- [x] Add in-place support review for channel swap, alpha premultiply, color adjust, and LUT operations. See `docs/in-place-capability-matrix.md` for color operation aliasing classifications.
 
 ### `eidos-mask`
 
@@ -176,7 +176,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [ ] Add fused packed kernels for diff, thresholded diff, and scene-change SAD.
 - [ ] Add shared background update kernels for running average/variance with exact rounding tests.
 - [ ] Add ROI support for motion operations when a caller tracks a region.
-- [ ] Add in-place review for trail, heat map fade, background update, and highlight operations.
+- [x] Add in-place review for trail, heat map fade, background update, and highlight operations. See `docs/in-place-capability-matrix.md` for motion operation aliasing classifications.
 - [ ] Add persistent model/scratch objects for video streams.
 - [ ] Add mixed-format pair support audit; reject or specialize instead of generic slow conversion.
 - [x] Add metrics for bytes read from current, previous, and model frames separately. `CvOperationCounters` now exposes current/input, previous-input, model, and output-written byte counters for motion and other multi-source ops to fill.
@@ -191,7 +191,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [ ] Add fixed-kernel specializations for 3x3, 5x5, and common binomial kernels.
 - [ ] Add reusable coefficient/precompute objects for video streams.
 - [ ] Add packed input row-cache reuse across chained filters.
-- [ ] Add in-place support review for filters where source dependency permits it.
+- [x] Add in-place support review for filters where source dependency permits it. See `docs/in-place-capability-matrix.md` for local, separable, and combine-stage filter aliasing classifications.
 - [ ] Add x86 native and packed-row kernels for hot stencils before adding rayon.
 - [ ] Add scratch target per filter family: zero, row-ring only, or documented tile/hist state.
 
@@ -201,7 +201,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [ ] Add remap-plan objects for stable video transforms.
 - [ ] Add map format options: floating, fixed-point, compact affine, and translation-only.
 - [ ] Add ROI and output-window support for all geometry ops.
-- [ ] Add in-place review for crop, flip, rotate, and identity/translation cases.
+- [x] Add in-place review for crop, flip, rotate, and identity/translation cases. See `docs/in-place-capability-matrix.md` for geometry operation aliasing classifications.
 - [ ] Add border-mode parity tests across every accelerated backend.
 - [ ] Add packed3 row kernels where packed4 is fast but RGB/BGR remains scalar.
 - [ ] Add shared interpolation rows for detectors and aruco warps.
@@ -215,7 +215,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [ ] Add run-length mask overlay to skip zero-mask spans.
 - [ ] Add direct RGB/BGR blend rows, not only RGBA/BGRA.
 - [ ] Add fast opaque, transparent, and same-color span paths based on config, not input data inspection.
-- [ ] Add in-place review for overlay, draw contour, draw label map, and heat map.
+- [x] Add in-place review for overlay, draw contour, draw label map, and heat map. See `docs/in-place-capability-matrix.md` for draw target aliasing classifications.
 - [ ] Add batch drawing API so repeated primitives amortize setup.
 - [ ] Add clipping precompute for repeated overlays in video streams.
 
@@ -245,7 +245,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 
 - [ ] Review frame blending, decay, accumulator, and history operations for shared byte/float row kernels.
 - [ ] Add persistent scratch/model objects for video loops.
-- [ ] Add in-place support review for decay/fade operations.
+- [x] Add in-place support review for decay/fade operations. See `docs/in-place-capability-matrix.md` for temporal model-buffer aliasing classifications.
 - [ ] Add x86 byte and float blend kernels only after scalar rounding semantics are locked.
 - [ ] Add metrics for model memory footprint per operation.
 
@@ -269,7 +269,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 
 ### Streaming Single-Pass Operations
 
-- [ ] Ensure threshold, invert, LUT, copy, fill, absdiff, scene-change, alpha premultiply, channel swap, and overlay write one destination row per source row. Threshold now records source bytes read and destination bytes written through operation metrics; remaining streaming ops need the same accounting.
+- [ ] Ensure threshold, invert, LUT, copy, fill, absdiff, scene-change, alpha premultiply, channel swap, and overlay write one destination row per source row. Threshold, color-to-luma, frame difference, box blur, and resize now record source bytes read and destination bytes written through operation metrics; remaining streaming ops need the same accounting.
 - [ ] Ensure no streaming op allocates scratch unless it has a documented reason.
 - [ ] Ensure streaming ops expose borrowed-output APIs where the crate API allows it.
 - [ ] Add scalar unroll or chunked loops for tiny operations where SIMD is not always available.
