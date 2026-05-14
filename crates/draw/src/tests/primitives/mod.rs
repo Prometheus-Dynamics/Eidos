@@ -360,6 +360,124 @@ fn draws_clipped_horizontal_line_as_span() {
 }
 
 #[test]
+fn span_blend_modes_match_expected_packed_layouts() {
+    for (format, base, expected_source_over, expected_additive) in [
+        (
+            FixtureFormat::Rgb3,
+            vec![10, 20, 30, 10, 20, 30, 10, 20, 30],
+            vec![55, 30, 25, 55, 30, 25, 55, 30, 25],
+            vec![15, 30, 45, 15, 30, 45, 15, 30, 45],
+        ),
+        (
+            FixtureFormat::Bgr3,
+            vec![10, 20, 30, 10, 20, 30, 10, 20, 30],
+            vec![15, 30, 65, 15, 30, 65, 15, 30, 65],
+            vec![25, 30, 35, 25, 30, 35, 25, 30, 35],
+        ),
+        (
+            FixtureFormat::Rgba,
+            vec![10, 20, 30, 40, 10, 20, 30, 40, 10, 20, 30, 40],
+            vec![55, 30, 25, 255, 55, 30, 25, 255, 55, 30, 25, 255],
+            vec![15, 30, 45, 255, 15, 30, 45, 255, 15, 30, 45, 255],
+        ),
+        (
+            FixtureFormat::Bgra,
+            vec![10, 20, 30, 40, 10, 20, 30, 40, 10, 20, 30, 40],
+            vec![15, 30, 65, 255, 15, 30, 65, 255, 15, 30, 65, 255],
+            vec![25, 30, 35, 255, 25, 30, 35, 255, 25, 30, 35, 255],
+        ),
+    ] {
+        let mut source_over_frame = FrameFixture::new(FixtureSize {
+            width: 3,
+            height: 1,
+        })
+        .format(format)
+        .build()
+        .expect("source-over frame");
+        source_over_frame
+            .visible_rows_mut(0)
+            .expect("source-over rows")
+            .for_each_row_mut(|_, mut row| row.data().copy_from_slice(&base));
+        PrimitiveDrawer::new(DrawConfig {
+            blend: BlendMode::SourceOver,
+            ..DrawConfig::default()
+        })
+        .apply(DrawArgs {
+            frame: &mut source_over_frame,
+            primitives: &[DrawPrimitive::Rect {
+                rect: RectI {
+                    x: 0,
+                    y: 0,
+                    width: 3,
+                    height: 1,
+                },
+                color: Rgba8 {
+                    r: 100,
+                    g: 40,
+                    b: 20,
+                    a: 128,
+                },
+                filled: true,
+            }],
+        })
+        .expect("source-over span");
+        assert_eq!(
+            &source_over_frame
+                .planes()
+                .pop()
+                .expect("source-over plane")
+                .data()[0..expected_source_over.len()],
+            expected_source_over.as_slice(),
+            "{format:?} source-over"
+        );
+
+        let mut additive_frame = FrameFixture::new(FixtureSize {
+            width: 3,
+            height: 1,
+        })
+        .format(format)
+        .build()
+        .expect("additive frame");
+        additive_frame
+            .visible_rows_mut(0)
+            .expect("additive rows")
+            .for_each_row_mut(|_, mut row| row.data().copy_from_slice(&base));
+        PrimitiveDrawer::new(DrawConfig {
+            blend: BlendMode::Additive,
+            ..DrawConfig::default()
+        })
+        .apply(DrawArgs {
+            frame: &mut additive_frame,
+            primitives: &[DrawPrimitive::Rect {
+                rect: RectI {
+                    x: 0,
+                    y: 0,
+                    width: 3,
+                    height: 1,
+                },
+                color: Rgba8 {
+                    r: 10,
+                    g: 20,
+                    b: 30,
+                    a: 128,
+                },
+                filled: true,
+            }],
+        })
+        .expect("additive span");
+        assert_eq!(
+            &additive_frame
+                .planes()
+                .pop()
+                .expect("additive plane")
+                .data()[0..expected_additive.len()],
+            expected_additive.as_slice(),
+            "{format:?} additive"
+        );
+    }
+}
+
+#[test]
 fn closed_polyline_draws_final_segment() {
     let mut frame = FrameFixture::new(FixtureSize {
         width: 3,

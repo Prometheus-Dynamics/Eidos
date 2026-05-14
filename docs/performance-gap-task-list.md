@@ -392,7 +392,7 @@ These are the largest OpenCV ratio gaps. The goal is to make packed formats resp
 - [x] Route `motion::scene_change` packed formats through fused packed SAD kernels. Sum-only rows use `sum_abs_diff_packed_luma_pair_row`, and score/report rows now use frame-owned packed-pair delta stats for same-layout and mixed packed3/packed4 pairs.
 - [x] Route `filter::blur_median` packed row-ring fill through shared packed luma kernels. Median/speckle derived-luma row cache now fills YUYV through `luma_strided_row` and packed RGB/BGR/RGBA/BGRA through `packed_luma_row`.
 - [x] Route `filter::blur_gaussian`, DoG, unsharp, and high-boost packed row-ring fill through shared packed luma kernels. Gaussian and DoG now use frame-owned luma row helpers for packed/YUYV row fill; unsharp/high-boost validate `Luma8` and have no legal packed-input row-ring path.
-- [ ] Verify packed rows do not allocate or materialize full luma frames unless the caller explicitly asks for reuse.
+- [x] Verify packed rows do not allocate or materialize full luma frames unless the caller explicitly asks for reuse. Packed threshold, diff, SAD, color-to-luma, and filter row-fill paths use frame-owned row helpers or row rings; full luma frames are limited to explicit color-to-luma/pyramid outputs. Packed adaptive/local stats still need shared row-ring routing and remain tracked separately.
 
 ## Mask Topology Runtime
 
@@ -479,7 +479,7 @@ Draw is not memory-heavy, but several rows are slow enough to break the 10 ms ta
 - [x] Add backend tags per draw mode: `source-over`, `replace`, `additive`, `multiply`, etc. Support matrix rows now split mask/frame overlays into replace, source-over, and additive operations while retaining the legacy aggregate names.
 - [ ] Add x86 SourceOver rows for RGB3/BGR3/RG24/BG24 if currently only packed4 is accelerated.
 - [ ] Add x86 Replace/additive overlay rows for RGBA/BGRA.
-- [ ] Add scalar row-span batching for RGB3/BGR3 to reduce per-pixel function dispatch.
+- [x] Add scalar row-span batching for RGB3/BGR3 to reduce per-pixel function dispatch. Primitive spans now dispatch once per span to layout-specialized RGB/BGR/RGBA/BGRA SourceOver/Additive row loops, with expected-output coverage for packed layouts.
 - [x] Add mask-run extraction so overlay can skip fully transparent/zero mask spans. Mask overlay uses nonzero run extraction for replace/source-over/additive row kernels and transparent config colors return before scanning rows.
 - [ ] Add fast row copy for fully opaque overlay spans.
 - [x] Add fast skip for fully transparent overlay spans. Mask overlay returns early for transparent SourceOver/Additive colors from config; frame overlay per-source-alpha paths remain separate work.

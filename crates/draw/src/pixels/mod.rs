@@ -33,12 +33,92 @@ pub(crate) fn write_pixel_span(
     let Some(span) = row.get_mut(start..start.saturating_add(width.saturating_mul(bpp))) else {
         return;
     };
-    if blend == BlendMode::Replace {
-        fill_rgba8_row(channels, width, span, color);
+    match (channels, blend) {
+        (_, BlendMode::Replace) => fill_rgba8_row(channels, width, span, color),
+        (PackedChannels::Rgb, BlendMode::SourceOver) => {
+            write_source_over_span_layout::<3, 0, 1, 2>(span, width, color)
+        }
+        (PackedChannels::Bgr, BlendMode::SourceOver) => {
+            write_source_over_span_layout::<3, 2, 1, 0>(span, width, color)
+        }
+        (PackedChannels::Rgba, BlendMode::SourceOver) => {
+            write_source_over_span_layout::<4, 0, 1, 2>(span, width, color)
+        }
+        (PackedChannels::Bgra, BlendMode::SourceOver) => {
+            write_source_over_span_layout::<4, 2, 1, 0>(span, width, color)
+        }
+        (PackedChannels::Rgb, BlendMode::Additive) => {
+            write_additive_span_layout::<3, 0, 1, 2>(span, width, color)
+        }
+        (PackedChannels::Bgr, BlendMode::Additive) => {
+            write_additive_span_layout::<3, 2, 1, 0>(span, width, color)
+        }
+        (PackedChannels::Rgba, BlendMode::Additive) => {
+            write_additive_span_layout::<4, 0, 1, 2>(span, width, color)
+        }
+        (PackedChannels::Bgra, BlendMode::Additive) => {
+            write_additive_span_layout::<4, 2, 1, 0>(span, width, color)
+        }
+    }
+}
+
+fn write_source_over_span_layout<
+    const BPP: usize,
+    const R: usize,
+    const G: usize,
+    const B: usize,
+>(
+    span: &mut [u8],
+    width: usize,
+    color: Rgba8,
+) {
+    if color.a == 255 {
+        fill_span_layout::<BPP, R, G, B>(span, width, color);
         return;
     }
-    for pixel in span.chunks_exact_mut(bpp) {
-        write_pixel(pixel, channels, color, blend);
+    let alpha = color.a as u16;
+    let inv = 255u16.saturating_sub(alpha);
+    for pixel in span.chunks_exact_mut(BPP).take(width) {
+        pixel[R] = (((color.r as u16 * alpha) + (pixel[R] as u16 * inv) + 127) / 255) as u8;
+        pixel[G] = (((color.g as u16 * alpha) + (pixel[G] as u16 * inv) + 127) / 255) as u8;
+        pixel[B] = (((color.b as u16 * alpha) + (pixel[B] as u16 * inv) + 127) / 255) as u8;
+        if BPP == 4 {
+            pixel[3] = 255;
+        }
+    }
+}
+
+fn write_additive_span_layout<const BPP: usize, const R: usize, const G: usize, const B: usize>(
+    span: &mut [u8],
+    width: usize,
+    color: Rgba8,
+) {
+    let alpha = color.a as u16;
+    let add_r = ((color.r as u16 * alpha + 127) / 255) as u8;
+    let add_g = ((color.g as u16 * alpha + 127) / 255) as u8;
+    let add_b = ((color.b as u16 * alpha + 127) / 255) as u8;
+    for pixel in span.chunks_exact_mut(BPP).take(width) {
+        pixel[R] = pixel[R].saturating_add(add_r);
+        pixel[G] = pixel[G].saturating_add(add_g);
+        pixel[B] = pixel[B].saturating_add(add_b);
+        if BPP == 4 {
+            pixel[3] = 255;
+        }
+    }
+}
+
+fn fill_span_layout<const BPP: usize, const R: usize, const G: usize, const B: usize>(
+    span: &mut [u8],
+    width: usize,
+    color: Rgba8,
+) {
+    for pixel in span.chunks_exact_mut(BPP).take(width) {
+        pixel[R] = color.r;
+        pixel[G] = color.g;
+        pixel[B] = color.b;
+        if BPP == 4 {
+            pixel[3] = color.a;
+        }
     }
 }
 
