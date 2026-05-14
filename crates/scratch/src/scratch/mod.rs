@@ -1,5 +1,5 @@
 use crate::{
-    BitsetFrameMut, LabelBufferMut, PyramidSpec, RowRingSpec, Scratch, ScratchDiagnostics,
+    BitsetFrameMut, LabelBufferMut, PyramidSpec, RowRingSpec, RowRun, Scratch, ScratchDiagnostics,
     ScratchRequest, ScratchRequestError, bitset_frame_len_bytes,
 };
 
@@ -36,6 +36,9 @@ impl Scratch {
             region.clear();
         }
         for region in self.named_f32.values_mut() {
+            region.clear();
+        }
+        for region in self.named_row_runs.values_mut() {
             region.clear();
         }
     }
@@ -632,6 +635,12 @@ impl Scratch {
         region
     }
 
+    pub fn named_row_runs(&mut self, name: impl Into<String>) -> &mut Vec<RowRun> {
+        let region = self.named_row_runs.entry(name.into()).or_default();
+        region.clear();
+        region
+    }
+
     pub fn row_ring(&mut self, spec: RowRingSpec) -> &mut [u8] {
         let len = spec.rows.saturating_mul(spec.width);
         self.named_bytes("__row_ring", len)
@@ -717,6 +726,9 @@ impl Scratch {
         for region in self.named_f32.values_mut() {
             region.shrink_to_fit();
         }
+        for region in self.named_row_runs.values_mut() {
+            region.shrink_to_fit();
+        }
         self.peak_capacity_bytes = self.peak_capacity_bytes.max(self.capacity_bytes());
     }
 
@@ -769,6 +781,11 @@ impl Scratch {
                 .values()
                 .map(|region| region.capacity() * std::mem::size_of::<f32>())
                 .sum::<usize>()
+            + self
+                .named_row_runs
+                .values()
+                .map(|region| region.capacity() * std::mem::size_of::<RowRun>())
+                .sum::<usize>()
     }
 
     pub fn live_bytes(&self) -> usize {
@@ -813,6 +830,11 @@ impl Scratch {
                 .values()
                 .map(|region| region.len() * std::mem::size_of::<f32>())
                 .sum::<usize>()
+            + self
+                .named_row_runs
+                .values()
+                .map(|region| region.len() * std::mem::size_of::<RowRun>())
+                .sum::<usize>()
     }
 
     pub fn diagnostics(&self) -> ScratchDiagnostics {
@@ -828,7 +850,8 @@ impl Scratch {
                 + self.named_usize.len()
                 + self.named_i32.len()
                 + self.named_i64.len()
-                + self.named_f32.len(),
+                + self.named_f32.len()
+                + self.named_row_runs.len(),
         }
     }
 

@@ -154,6 +154,36 @@ fn named_label_buffer_uses_u16_until_label_range_requires_u32() {
 }
 
 #[test]
+fn named_row_runs_reuse_capacity_and_use_half_open_spans() {
+    let mut scratch = Scratch::new();
+    {
+        let runs = scratch.named_row_runs("components");
+        runs.push(RowRun::new(2, 4, 9).expect("run"));
+        runs.push(RowRun::new(3, 0, 0).expect("empty run"));
+        assert_eq!(runs[0].len(), 5);
+        assert!(!runs[0].is_empty());
+        assert!(runs[0].contains_x(4));
+        assert!(runs[0].contains_x(8));
+        assert!(!runs[0].contains_x(9));
+        assert!(runs[1].is_empty());
+        assert!(RowRun::new(1, 5, 4).is_none());
+    }
+    let capacity = scratch.capacity_bytes();
+    assert_eq!(scratch.live_bytes(), 2 * std::mem::size_of::<RowRun>());
+
+    scratch.clear();
+
+    assert_eq!(scratch.live_bytes(), 0);
+    assert_eq!(scratch.capacity_bytes(), capacity);
+    {
+        let runs = scratch.named_row_runs("components");
+        assert!(runs.is_empty());
+        runs.push(RowRun::new(7, 1, 2).expect("run"));
+    }
+    assert_eq!(scratch.diagnostics().named_regions, 1);
+}
+
+#[test]
 fn additional_typed_regions_are_reused_and_cleared() {
     let mut scratch = Scratch::new();
     scratch.named_i32s("grad_x", 8).copy_from_slice(&[1; 8]);

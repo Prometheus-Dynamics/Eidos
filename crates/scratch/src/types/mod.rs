@@ -100,6 +100,7 @@ pub struct Scratch {
     pub(crate) named_i32: HashMap<String, Vec<i32>>,
     pub(crate) named_i64: HashMap<String, Vec<i64>>,
     pub(crate) named_f32: HashMap<String, Vec<f32>>,
+    pub(crate) named_row_runs: HashMap<String, Vec<RowRun>>,
     pub(crate) peak_capacity_bytes: usize,
     pub(crate) growth_events: u64,
 }
@@ -382,6 +383,38 @@ impl<'a> LabelBufferMut<'a> {
             Self::U16(_) => None,
             Self::U32(labels) => Some(labels),
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RowRun {
+    pub y: u32,
+    pub x_start: u32,
+    pub x_end_exclusive: u32,
+}
+
+impl RowRun {
+    pub fn new(y: u32, x_start: u32, x_end_exclusive: u32) -> Option<Self> {
+        if x_start > x_end_exclusive {
+            return None;
+        }
+        Some(Self {
+            y,
+            x_start,
+            x_end_exclusive,
+        })
+    }
+
+    pub fn len(self) -> u32 {
+        self.x_end_exclusive - self.x_start
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.x_start == self.x_end_exclusive
+    }
+
+    pub fn contains_x(self, x: u32) -> bool {
+        (self.x_start..self.x_end_exclusive).contains(&x)
     }
 }
 
