@@ -184,6 +184,39 @@ fn named_row_runs_reuse_capacity_and_use_half_open_spans() {
 }
 
 #[test]
+fn named_u32_deque_reuses_compact_index_queue_storage() {
+    let mut scratch = Scratch::new();
+    {
+        let mut queue = scratch.named_u32_deque("frontier");
+        assert!(queue.is_empty());
+        queue.push_back(2);
+        queue.push_back(3);
+        queue.push_front(1);
+        assert_eq!(queue.len(), 3);
+        assert_eq!(queue.pop_front(), Some(1));
+        assert_eq!(queue.pop_back(), Some(3));
+        assert_eq!(queue.pop_front(), Some(2));
+        assert_eq!(queue.pop_front(), None);
+        queue.push_back(u32::MAX);
+    }
+    let capacity = scratch.capacity_bytes();
+    assert_eq!(scratch.live_bytes(), std::mem::size_of::<u32>());
+
+    scratch.clear();
+
+    assert_eq!(scratch.live_bytes(), 0);
+    assert_eq!(scratch.capacity_bytes(), capacity);
+    {
+        let mut queue = scratch.named_u32_deque("frontier");
+        assert!(queue.is_empty());
+        assert!(queue.capacity() >= 1);
+        queue.push_back(9);
+        assert_eq!(queue.pop_front(), Some(9));
+    }
+    assert_eq!(scratch.diagnostics().named_regions, 1);
+}
+
+#[test]
 fn additional_typed_regions_are_reused_and_cleared() {
     let mut scratch = Scratch::new();
     scratch.named_i32s("grad_x", 8).copy_from_slice(&[1; 8]);

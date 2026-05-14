@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ScratchDiagnostics {
@@ -101,6 +101,7 @@ pub struct Scratch {
     pub(crate) named_i64: HashMap<String, Vec<i64>>,
     pub(crate) named_f32: HashMap<String, Vec<f32>>,
     pub(crate) named_row_runs: HashMap<String, Vec<RowRun>>,
+    pub(crate) named_u32_deques: HashMap<String, VecDeque<u32>>,
     pub(crate) peak_capacity_bytes: usize,
     pub(crate) growth_events: u64,
 }
@@ -383,6 +384,49 @@ impl<'a> LabelBufferMut<'a> {
             Self::U16(_) => None,
             Self::U32(labels) => Some(labels),
         }
+    }
+}
+
+pub struct CompactIndexDequeMut<'a> {
+    queue: &'a mut VecDeque<u32>,
+}
+
+impl<'a> CompactIndexDequeMut<'a> {
+    pub(crate) fn new(queue: &'a mut VecDeque<u32>) -> Self {
+        queue.clear();
+        Self { queue }
+    }
+
+    pub fn len(&self) -> usize {
+        self.queue.len()
+    }
+
+    pub fn capacity(&self) -> usize {
+        self.queue.capacity()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.queue.is_empty()
+    }
+
+    pub fn clear(&mut self) {
+        self.queue.clear();
+    }
+
+    pub fn push_back(&mut self, value: u32) {
+        self.queue.push_back(value);
+    }
+
+    pub fn push_front(&mut self, value: u32) {
+        self.queue.push_front(value);
+    }
+
+    pub fn pop_front(&mut self) -> Option<u32> {
+        self.queue.pop_front()
+    }
+
+    pub fn pop_back(&mut self) -> Option<u32> {
+        self.queue.pop_back()
     }
 }
 

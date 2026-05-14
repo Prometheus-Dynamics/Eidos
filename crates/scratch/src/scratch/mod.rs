@@ -1,6 +1,6 @@
 use crate::{
-    BitsetFrameMut, LabelBufferMut, PyramidSpec, RowRingSpec, RowRun, Scratch, ScratchDiagnostics,
-    ScratchRequest, ScratchRequestError, bitset_frame_len_bytes,
+    BitsetFrameMut, CompactIndexDequeMut, LabelBufferMut, PyramidSpec, RowRingSpec, RowRun,
+    Scratch, ScratchDiagnostics, ScratchRequest, ScratchRequestError, bitset_frame_len_bytes,
 };
 
 impl Scratch {
@@ -39,6 +39,9 @@ impl Scratch {
             region.clear();
         }
         for region in self.named_row_runs.values_mut() {
+            region.clear();
+        }
+        for region in self.named_u32_deques.values_mut() {
             region.clear();
         }
     }
@@ -641,6 +644,11 @@ impl Scratch {
         region
     }
 
+    pub fn named_u32_deque(&mut self, name: impl Into<String>) -> CompactIndexDequeMut<'_> {
+        let region = self.named_u32_deques.entry(name.into()).or_default();
+        CompactIndexDequeMut::new(region)
+    }
+
     pub fn row_ring(&mut self, spec: RowRingSpec) -> &mut [u8] {
         let len = spec.rows.saturating_mul(spec.width);
         self.named_bytes("__row_ring", len)
@@ -729,6 +737,9 @@ impl Scratch {
         for region in self.named_row_runs.values_mut() {
             region.shrink_to_fit();
         }
+        for region in self.named_u32_deques.values_mut() {
+            region.shrink_to_fit();
+        }
         self.peak_capacity_bytes = self.peak_capacity_bytes.max(self.capacity_bytes());
     }
 
@@ -786,6 +797,11 @@ impl Scratch {
                 .values()
                 .map(|region| region.capacity() * std::mem::size_of::<RowRun>())
                 .sum::<usize>()
+            + self
+                .named_u32_deques
+                .values()
+                .map(|region| region.capacity() * std::mem::size_of::<u32>())
+                .sum::<usize>()
     }
 
     pub fn live_bytes(&self) -> usize {
@@ -835,6 +851,11 @@ impl Scratch {
                 .values()
                 .map(|region| region.len() * std::mem::size_of::<RowRun>())
                 .sum::<usize>()
+            + self
+                .named_u32_deques
+                .values()
+                .map(|region| region.len() * std::mem::size_of::<u32>())
+                .sum::<usize>()
     }
 
     pub fn diagnostics(&self) -> ScratchDiagnostics {
@@ -851,7 +872,8 @@ impl Scratch {
                 + self.named_i32.len()
                 + self.named_i64.len()
                 + self.named_f32.len()
-                + self.named_row_runs.len(),
+                + self.named_row_runs.len()
+                + self.named_u32_deques.len(),
         }
     }
 
