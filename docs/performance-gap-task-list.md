@@ -51,7 +51,7 @@ Current reference run:
 - [x] Add an in-place capability matrix: safe in-place, unsafe in-place, scratch-assisted in-place, or impossible. See `docs/in-place-capability-matrix.md`.
 - [x] Add a zero-copy/borrow capability matrix for ROI, plane views, row views, and output reuse. See `docs/zero-copy-borrow-matrix.md`.
 - [x] Add a precompute-plan capability matrix for video streams: reusable maps, LUTs, kernels, histograms, contour scratch, and row rings. See `docs/precompute-plan-matrix.md`.
-- [ ] Add "same source row read count" metrics for stencil operations that repeatedly sample neighboring rows.
+- [x] Add "same source row read count" metrics for stencil operations that repeatedly sample neighboring rows. Per-crate metrics markdown now exposes declared reads-per-pixel and writes-per-pixel beside measured byte counters, making repeated source-row pressure visible for stencil/local-window rows.
 - [x] Add "branch density" notes for topology and color conversion hot loops where branch mispredicts are likely a real cost. See `docs/performance-hot-loop-audit.md`.
 
 ## Shared Kernel Consolidation

@@ -467,6 +467,8 @@ fn support_metrics_markdown_groups_reports_by_crate() {
                 && markdown.contains(
                     "| Operation | Method | Tag | Input | Output | Declared Path | Path Cost |"
                 )
+                && markdown.contains("Declared Reads/px")
+                && markdown.contains("Declared Writes/px")
                 && markdown.contains("Scratch B/px")
                 && markdown.contains("Scratch Class"))
     );
