@@ -47,6 +47,16 @@ pub(crate) fn yes_no(value: bool) -> &'static str {
     if value { "yes" } else { "no" }
 }
 
+pub(crate) fn path_cost_label(path_kind: CvPathKind) -> &'static str {
+    match path_kind {
+        CvPathKind::Native => "native",
+        CvPathKind::DerivedLuma => "slow-derived-luma",
+        CvPathKind::Converted => "slow-converted",
+        CvPathKind::MaterializedIntermediate => "slow-materialized",
+        CvPathKind::Unsupported => "unsupported",
+    }
+}
+
 pub(crate) fn operation_method(crate_name: &str, operation: &str) -> &'static str {
     match (crate_name, operation) {
         ("mask", "threshold") => "fixed >= scalar threshold over luma source",

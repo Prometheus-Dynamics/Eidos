@@ -314,7 +314,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 
 - [ ] Share channel maps and layout descriptors across color, frame, draw, and IO.
 - [ ] Add direct native paths for every common camera/video format: `NV12`, `YUYV`, `R8`, `GREY`, `RGBA`, `BGRA`.
-- [ ] Add explicit slow-path labels when an operation is forced through derived luma or conversion.
+- [x] Add explicit slow-path labels when an operation is forced through derived luma or conversion. Support-matrix benchmark and crate metrics markdown now include `Path Cost` labels such as `native`, `slow-derived-luma`, `slow-converted`, and `slow-materialized`.
 - [ ] Add plan objects for repeated conversions in video streams.
 - [x] Add exact tolerance docs for color conversions before SIMD/table changes. See `docs/color-conversion-tolerances.md`; it records exact-byte requirements for HSV, YCbCr, premultiply/unpremultiply, and Bayer, plus the current Lab encoded and round-trip byte tolerances.
 

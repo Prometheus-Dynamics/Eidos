@@ -214,13 +214,13 @@ fn evict_cpu_caches(bytes: usize) {
 pub fn support_benchmarks_markdown(reports: &[SupportBenchmarkReport]) -> String {
     let mut out = String::new();
     out.push_str("# Eidos Support Matrix Benchmarks\n\n");
-    out.push_str("| Crate | Operation | Method | Tag | Fixture | Input | Output | Path | Backend | Size | Iterations | Time/iter | Total op time | Metrics path | Scratch | Scratch Class |\n");
+    out.push_str("| Crate | Operation | Method | Tag | Fixture | Input | Output | Path | Path Cost | Backend | Size | Iterations | Time/iter | Total op time | Metrics path | Scratch | Scratch Class |\n");
     out.push_str(
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | --- | ---: | --- |\n",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | --- | ---: | --- |\n",
     );
     for report in reports {
         out.push_str(&format!(
-            "| {} | {} | {} | {} | {} | {} | {} | {:?} | {} | {}x{} | {} | {} | {} | {} | {} | {} |\n",
+            "| {} | {} | {} | {} | {} | {} | {} | {:?} | {} | {} | {}x{} | {} | {} | {} | {} | {} | {} |\n",
             report.row.crate_name,
             report.row.operation,
             operation_method(report.row.crate_name, report.row.operation),
@@ -229,6 +229,7 @@ pub fn support_benchmarks_markdown(reports: &[SupportBenchmarkReport]) -> String
             fourcc_label(report.row.input_format),
             fourcc_label(report.row.output_format),
             report.row.path_kind,
+            path_cost_label(report.row.path_kind),
             backend_label(report),
             report.report.scenario.size.width,
             report.report.scenario.size.height,
@@ -396,8 +397,8 @@ pub fn support_metrics_crate_markdown(
     let mut out = String::new();
     out.push_str(&format!("# Eidos {} Metrics\n\n", crate_name));
     out.push_str("Rows are grouped by fixture, operation, format path, resolution, and output. `ns/px` and `MP/s` use the source frame pixel count so downscale-like operations remain comparable by input size.\n\n");
-    out.push_str("| Fixture | Operation | Method | Tag | Input | Output | Declared Path | Metrics Path | Backend | Size | Iterations | Time/iter | ns/px | MP/s | Total op time | Input Read | Prev Read | Model Read | Output Written | Scratch | Scratch Class | Scratch B/px | Temp Alloc | Output Alloc | Output Allocs | Conversions | Metrics Materializes | Declared Materializes |\n");
-    out.push_str("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |\n");
+    out.push_str("| Fixture | Operation | Method | Tag | Input | Output | Declared Path | Path Cost | Metrics Path | Backend | Size | Iterations | Time/iter | ns/px | MP/s | Total op time | Input Read | Prev Read | Model Read | Output Written | Scratch | Scratch Class | Scratch B/px | Temp Alloc | Output Alloc | Output Allocs | Conversions | Metrics Materializes | Declared Materializes |\n");
+    out.push_str("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |\n");
     for report in crate_reports {
         let pixels = u128::from(report.report.scenario.size.width)
             .saturating_mul(u128::from(report.report.scenario.size.height))
@@ -405,7 +406,7 @@ pub fn support_metrics_crate_markdown(
         let ns_per_px = report.report.measurement.ns_per_iter() / pixels;
         let counters = metrics_counters(report);
         out.push_str(&format!(
-            "| {} | {} | {} | {} | {} | {} | {:?} | {} | {} | {}x{} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+            "| {} | {} | {} | {} | {} | {} | {:?} | {} | {} | {} | {}x{} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
             report.input_fixture.label(),
             report.row.operation,
             operation_method(report.row.crate_name, report.row.operation),
@@ -413,6 +414,7 @@ pub fn support_metrics_crate_markdown(
             fourcc_label(report.row.input_format),
             fourcc_label(report.row.output_format),
             report.row.path_kind,
+            path_cost_label(report.row.path_kind),
             report.report.selected_path_label(),
             backend_label(report),
             report.report.scenario.size.width,

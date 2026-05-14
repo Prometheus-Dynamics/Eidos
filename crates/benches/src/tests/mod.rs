@@ -340,6 +340,8 @@ fn support_matrix_benchmark_smoke_runs_all_current_runners() {
             .all(|report| report.report.measurement.iterations == 1)
     );
     assert!(markdown.contains("# Eidos Support Matrix Benchmarks"));
+    assert!(markdown.contains("| Path Cost |"));
+    assert!(markdown.contains("| slow-derived-luma |"));
     assert!(markdown.contains("| geometry | resize_nearest |"));
     assert!(markdown.contains("| resize-nearest |"));
     assert!(markdown.contains("| remap-nearest |"));
@@ -443,8 +445,9 @@ fn support_metrics_markdown_groups_reports_by_crate() {
             .iter()
             .any(|(crate_name, markdown)| crate_name == "filter"
                 && markdown.contains("# Eidos filter Metrics")
-                && markdown
-                    .contains("| Operation | Method | Tag | Input | Output | Declared Path |")
+                && markdown.contains(
+                    "| Operation | Method | Tag | Input | Output | Declared Path | Path Cost |"
+                )
                 && markdown.contains("Scratch B/px")
                 && markdown.contains("Scratch Class"))
     );
