@@ -271,6 +271,42 @@ fn named_u32_deque_reuses_compact_index_queue_storage() {
 }
 
 #[test]
+fn named_generation_marks_avoid_clearing_between_passes() {
+    let mut scratch = Scratch::new();
+    {
+        let mut marks = scratch.named_generation_marks("visited", 8);
+        assert_eq!(marks.generation(), 1);
+        assert_eq!(marks.len(), 8);
+        assert!(!marks.is_marked(3));
+        assert!(marks.mark(3));
+        assert!(marks.is_marked(3));
+        assert!(marks.unmark(3));
+        assert!(!marks.is_marked(3));
+        assert!(!marks.mark(8));
+    }
+    let capacity = scratch.capacity_bytes();
+
+    {
+        let mut marks = scratch.named_generation_marks("visited", 8);
+        assert_eq!(marks.generation(), 2);
+        assert!(!marks.is_marked(3));
+        assert!(marks.mark(4));
+        assert!(marks.is_marked(4));
+    }
+
+    assert_eq!(scratch.capacity_bytes(), capacity);
+    assert_eq!(scratch.diagnostics().named_regions, 1);
+
+    scratch.clear();
+    {
+        let marks = scratch.named_generation_marks("visited", 4);
+        assert_eq!(marks.generation(), 1);
+        assert_eq!(marks.len(), 4);
+        assert!(!marks.is_marked(4));
+    }
+}
+
+#[test]
 fn additional_typed_regions_are_reused_and_cleared() {
     let mut scratch = Scratch::new();
     scratch.named_i32s("grad_x", 8).copy_from_slice(&[1; 8]);

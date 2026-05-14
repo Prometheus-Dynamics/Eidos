@@ -111,6 +111,7 @@ pub struct Scratch {
     pub(crate) named_f32: HashMap<String, Vec<f32>>,
     pub(crate) named_row_runs: HashMap<String, Vec<RowRun>>,
     pub(crate) named_u32_deques: HashMap<String, VecDeque<u32>>,
+    pub(crate) named_generations: HashMap<String, u32>,
     pub(crate) peak_capacity_bytes: usize,
     pub(crate) growth_events: u64,
 }
@@ -436,6 +437,53 @@ impl<'a> CompactIndexDequeMut<'a> {
 
     pub fn pop_back(&mut self) -> Option<u32> {
         self.queue.pop_back()
+    }
+}
+
+pub struct GenerationMarksMut<'a> {
+    generation: u32,
+    marks: &'a mut [u32],
+}
+
+impl<'a> GenerationMarksMut<'a> {
+    pub(crate) fn new(generation: u32, marks: &'a mut [u32]) -> Self {
+        Self { generation, marks }
+    }
+
+    pub fn generation(&self) -> u32 {
+        self.generation
+    }
+
+    pub fn len(&self) -> usize {
+        self.marks.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.marks.is_empty()
+    }
+
+    pub fn is_marked(&self, index: usize) -> bool {
+        self.marks
+            .get(index)
+            .is_some_and(|mark| *mark == self.generation)
+    }
+
+    pub fn mark(&mut self, index: usize) -> bool {
+        let Some(mark) = self.marks.get_mut(index) else {
+            return false;
+        };
+        *mark = self.generation;
+        true
+    }
+
+    pub fn unmark(&mut self, index: usize) -> bool {
+        let Some(mark) = self.marks.get_mut(index) else {
+            return false;
+        };
+        if *mark == self.generation {
+            *mark = 0;
+        }
+        true
     }
 }
 

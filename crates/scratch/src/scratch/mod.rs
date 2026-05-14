@@ -1,7 +1,7 @@
 use crate::{
-    BitsetFrameMut, CompactIndexDequeMut, LabelBufferMut, PyramidSpec, RowRingSpec, RowRun,
-    Scratch, ScratchDiagnostics, ScratchRegionDiagnostics, ScratchRequest, ScratchRequestError,
-    bitset_frame_len_bytes,
+    BitsetFrameMut, CompactIndexDequeMut, GenerationMarksMut, LabelBufferMut, PyramidSpec,
+    RowRingSpec, RowRun, Scratch, ScratchDiagnostics, ScratchRegionDiagnostics, ScratchRequest,
+    ScratchRequestError, bitset_frame_len_bytes,
 };
 
 impl Scratch {
@@ -44,6 +44,9 @@ impl Scratch {
         }
         for region in self.named_u32_deques.values_mut() {
             region.clear();
+        }
+        for generation in self.named_generations.values_mut() {
+            *generation = 0;
         }
     }
 
@@ -655,6 +658,39 @@ impl Scratch {
     pub fn named_u32_deque(&mut self, name: impl Into<String>) -> CompactIndexDequeMut<'_> {
         let region = self.named_u32_deques.entry(name.into()).or_default();
         CompactIndexDequeMut::new(region)
+    }
+
+    pub fn named_generation_marks(
+        &mut self,
+        name: impl Into<String>,
+        len: usize,
+    ) -> GenerationMarksMut<'_> {
+        let before = self.capacity_bytes();
+        let name = name.into();
+        let marks_name = format!("{name}-generation-marks-u32");
+        let generation_name = format!("{name}-generation");
+
+        let marks = self.named_u32.entry(marks_name).or_default();
+        let old_capacity = marks.capacity();
+        reserve_exact_if_needed(marks, len);
+        marks.resize(len, 0);
+        let new_capacity = marks.capacity();
+        if new_capacity > old_capacity {
+            self.growth_events = self.growth_events.saturating_add(1);
+            self.peak_capacity_bytes = self.peak_capacity_bytes.max(
+                before - old_capacity * std::mem::size_of::<u32>()
+                    + new_capacity * std::mem::size_of::<u32>(),
+            );
+        }
+
+        let generation = self.named_generations.entry(generation_name).or_insert(0);
+        *generation = generation.wrapping_add(1);
+        if *generation == 0 {
+            marks.fill(0);
+            *generation = 1;
+        }
+
+        GenerationMarksMut::new(*generation, marks)
     }
 
     pub fn row_ring(&mut self, spec: RowRingSpec) -> &mut [u8] {
