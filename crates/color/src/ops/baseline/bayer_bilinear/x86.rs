@@ -5,6 +5,19 @@ use std::arch::x86::*;
 #[cfg(target_arch = "x86_64")]
 use std::arch::x86_64::*;
 
+const Z: i8 = -128;
+const MASK_3CH_FIRST_0: [i8; 16] = [0, Z, Z, 1, Z, Z, 2, Z, Z, 3, Z, Z, 4, Z, Z, 5];
+const MASK_3CH_GREEN_0: [i8; 16] = [Z, 0, Z, Z, 1, Z, Z, 2, Z, Z, 3, Z, Z, 4, Z, Z];
+const MASK_3CH_THIRD_0: [i8; 16] = [Z, Z, 0, Z, Z, 1, Z, Z, 2, Z, Z, 3, Z, Z, 4, Z];
+
+const MASK_3CH_FIRST_1: [i8; 16] = [Z, Z, 6, Z, Z, 7, Z, Z, 8, Z, Z, 9, Z, Z, 10, Z];
+const MASK_3CH_GREEN_1: [i8; 16] = [5, Z, Z, 6, Z, Z, 7, Z, Z, 8, Z, Z, 9, Z, Z, 10];
+const MASK_3CH_THIRD_1: [i8; 16] = [Z, 5, Z, Z, 6, Z, Z, 7, Z, Z, 8, Z, Z, 9, Z, Z];
+
+const MASK_3CH_FIRST_2: [i8; 16] = [Z, 11, Z, Z, 12, Z, Z, 13, Z, Z, 14, Z, Z, 15, Z, Z];
+const MASK_3CH_GREEN_2: [i8; 16] = [Z, Z, 11, Z, Z, 12, Z, Z, 13, Z, Z, 14, Z, Z, 15, Z];
+const MASK_3CH_THIRD_2: [i8; 16] = [10, Z, Z, 11, Z, Z, 12, Z, Z, 13, Z, Z, 14, Z, Z, 15];
+
 pub(super) fn demosaic_rggb_standard_row<const BGR: bool, const BPP: usize>(
     top: &[u8],
     center: &[u8],
@@ -18,12 +31,22 @@ pub(super) fn demosaic_rggb_standard_row<const BGR: bool, const BPP: usize>(
         return x;
     }
     let end = width.saturating_sub(1);
+    let use_ssse3_store = BPP == 3 && is_x86_feature_detected!("ssse3");
     while x + 15 < end {
         // SAFETY: SSE2 availability is checked above. The chunk predicate keeps
         // x - 1 through x + 16 inside each source row; destination writes cover
         // exactly the 16 pixels starting at x.
         unsafe {
-            demosaic_standard_chunk_16::<BGR, BPP>(top, center, bottom, dst, x, even_row, even_row);
+            demosaic_standard_chunk_16::<BGR, BPP>(
+                top,
+                center,
+                bottom,
+                dst,
+                x,
+                even_row,
+                even_row,
+                use_ssse3_store,
+            );
         }
         x += 16;
     }
@@ -49,6 +72,7 @@ pub(super) fn demosaic_green_start_standard_row<
     let end = width.saturating_sub(1);
     let primary_even = !even_row;
     let red_on_primary = RED_FIRST_ON_EVEN == even_row;
+    let use_ssse3_store = BPP == 3 && is_x86_feature_detected!("ssse3");
     while x + 15 < end {
         // SAFETY: SSE2 availability is checked above. The chunk predicate keeps
         // x - 1 through x + 16 inside each source row; destination writes cover
@@ -62,6 +86,7 @@ pub(super) fn demosaic_green_start_standard_row<
                 x,
                 primary_even,
                 red_on_primary,
+                use_ssse3_store,
             );
         }
         x += 16;
@@ -78,6 +103,7 @@ unsafe fn demosaic_standard_chunk_16<const BGR: bool, const BPP: usize>(
     x: usize,
     primary_even: bool,
     red_on_primary: bool,
+    use_ssse3_store: bool,
 ) {
     let top_left = unsafe { _mm_loadu_si128(top.as_ptr().add(x - 1).cast()) };
     let top_mid = unsafe { _mm_loadu_si128(top.as_ptr().add(x).cast()) };
@@ -112,6 +138,12 @@ unsafe fn demosaic_standard_chunk_16<const BGR: bool, const BPP: usize>(
         store_4ch::<BGR>(dst, x * 4, red, green, blue);
         return;
     }
+    if use_ssse3_store {
+        unsafe {
+            store_3ch_ssse3::<BGR>(dst, x * 3, red, green, blue);
+        }
+        return;
+    }
 
     let mut r = [0u8; 16];
     let mut g = [0u8; 16];
@@ -134,6 +166,66 @@ unsafe fn demosaic_standard_chunk_16<const BGR: bool, const BPP: usize>(
         }
         offset += 3;
     }
+}
+
+#[target_feature(enable = "ssse3")]
+unsafe fn store_3ch_ssse3<const BGR: bool>(
+    dst: &mut [u8],
+    offset: usize,
+    red: __m128i,
+    green: __m128i,
+    blue: __m128i,
+) {
+    let (first, third) = if BGR { (blue, red) } else { (red, blue) };
+    let chunk0 = shuffle_rgb_chunk(
+        first,
+        green,
+        third,
+        &MASK_3CH_FIRST_0,
+        &MASK_3CH_GREEN_0,
+        &MASK_3CH_THIRD_0,
+    );
+    let chunk1 = shuffle_rgb_chunk(
+        first,
+        green,
+        third,
+        &MASK_3CH_FIRST_1,
+        &MASK_3CH_GREEN_1,
+        &MASK_3CH_THIRD_1,
+    );
+    let chunk2 = shuffle_rgb_chunk(
+        first,
+        green,
+        third,
+        &MASK_3CH_FIRST_2,
+        &MASK_3CH_GREEN_2,
+        &MASK_3CH_THIRD_2,
+    );
+    unsafe {
+        _mm_storeu_si128(dst.as_mut_ptr().add(offset).cast(), chunk0);
+        _mm_storeu_si128(dst.as_mut_ptr().add(offset + 16).cast(), chunk1);
+        _mm_storeu_si128(dst.as_mut_ptr().add(offset + 32).cast(), chunk2);
+    }
+}
+
+#[target_feature(enable = "ssse3")]
+fn shuffle_rgb_chunk(
+    first: __m128i,
+    green: __m128i,
+    third: __m128i,
+    first_mask: &[i8; 16],
+    green_mask: &[i8; 16],
+    third_mask: &[i8; 16],
+) -> __m128i {
+    let first = _mm_shuffle_epi8(first, load_mask(first_mask));
+    let green = _mm_shuffle_epi8(green, load_mask(green_mask));
+    let third = _mm_shuffle_epi8(third, load_mask(third_mask));
+    _mm_or_si128(_mm_or_si128(first, green), third)
+}
+
+#[target_feature(enable = "ssse3")]
+fn load_mask(mask: &[i8; 16]) -> __m128i {
+    unsafe { _mm_loadu_si128(mask.as_ptr().cast()) }
 }
 
 #[target_feature(enable = "sse2")]
