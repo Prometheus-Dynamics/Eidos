@@ -191,7 +191,7 @@ pub(crate) fn adaptive_gaussian_radius3_strided_threshold_rows<const STRIDE: usi
                     feature = "x86",
                     any(target_arch = "x86", target_arch = "x86_64")
                 )))]
-                let mut x = 3;
+                let x = 3;
                 for x in x..width - 3 {
                     let window_sum = u32::from(row0[x]) * K0
                         + u32::from(row1[x]) * K1

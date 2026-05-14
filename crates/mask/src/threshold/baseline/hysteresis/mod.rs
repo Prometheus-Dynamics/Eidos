@@ -166,7 +166,7 @@ pub(crate) fn classify_hysteresis_packed_row(
     low: u8,
     high: u8,
     state: &mut [u8],
-    packed_classification: &mut [u8],
+    _packed_classification: &mut [u8],
 ) {
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
@@ -177,7 +177,7 @@ pub(crate) fn classify_hysteresis_packed_row(
                 low,
                 high,
                 state,
-                packed_classification,
+                _packed_classification,
             );
             return;
         }

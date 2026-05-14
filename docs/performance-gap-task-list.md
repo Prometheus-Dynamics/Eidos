@@ -64,7 +64,7 @@ The largest long-term win is to stop solving the same byte, row, stencil, and sc
 - [ ] Consolidate row slicing, stride validation, and tail handling into shared helpers.
 - [ ] Add shared scalar `copy_row` for `u8`, packed3, and packed4 layouts.
 - [ ] Add shared x86 `copy_row` or delegate to `copy_from_slice` only after benchmarks prove the standard path is best.
-- [ ] Add shared row fill for `u8`, packed3, packed4, and arbitrary repeated pixel values.
+- [x] Add shared row fill for `u8`, packed3, packed4, and arbitrary repeated pixel values. Frame owns `fill_u8_row`, packed4 pattern fill, and packed RGB/RGBA color fill; draw uses the shared packed fill path.
 - [ ] Add shared row blend/write-mask helpers that draw, color, and motion can reuse.
 - [ ] Add shared row min/max scan helpers for contrast, normalization, thresholding, and statistics. Luma normalization and packed channel stats now use frame-owned scans; contrast/threshold users still need the same pass.
 - [x] Add shared row histogram helpers for luma, channel, and small-bin histograms. Frame now owns luma histograms, packed channel histograms, and scene small-bin delta histograms.
@@ -88,8 +88,8 @@ The largest long-term win is to stop solving the same byte, row, stencil, and sc
 
 - [ ] Consolidate `absdiff`, saturated add/sub, min/max, clamp, threshold, and compare into shared scalar/x86 rows.
 - [x] Add shared horizontal sum and SAD rows for scene change, metrics, histograms, and template scoring. `sum_abs_diff_luma_rows` and `luma_row_pair_delta_*stats` now own scene-change row deltas and histogram bins.
-- [ ] Add shared masked copy/select rows for draw overlay, mask apply, and color apply-mask.
-- [ ] Add shared binary mask combine rows for mask ops and detector preprocessing.
+- [ ] Add shared masked copy/select rows for draw overlay, mask apply, and color apply-mask. Frame owns sparse mask apply plus RGBA mask replace rows; color apply-mask still needs adoption.
+- [x] Add shared binary mask combine rows for mask ops and detector preprocessing. Mask combine now uses frame-owned scalar/x86 binary mask row kernels.
 - [ ] Add shared bit-pack and bit-unpack rows for occupancy maps, visited maps, and compact masks.
 - [ ] Add shared prefix-sum row primitives for integral image, adaptive threshold, box blur, and local statistics.
 - [ ] Add shared sliding-window row primitives for box filters, local mean, and variance.
