@@ -300,7 +300,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [ ] Add bitset visited/candidate state.
 - [ ] Add ROI-bounded component extraction.
 - [ ] Add span queues instead of pixel queues where connectivity semantics allow.
-- [ ] Add metrics for component count, run count, queue length, and label width selected.
+- [x] Add metrics for component count, run count, queue length, and label width selected. `ConnectedComponentsDiagnostics` now reports component count, RLE run count, flood-fill queue high-water, selected label width, and label buffer bytes after each extraction.
 
 ### Geometry-Like Sampling Operations
 

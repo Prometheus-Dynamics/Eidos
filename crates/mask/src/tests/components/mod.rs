@@ -359,6 +359,16 @@ fn run_length_connected_components_matches_flood_fill_labels() {
 
     assert_eq!(rle_found, flood_found);
     assert_eq!(rle.labels(), flood_labels);
+    assert_eq!(
+        rle.diagnostics(),
+        ConnectedComponentsDiagnostics {
+            component_count: rle_found.items.len(),
+            run_count: 7,
+            queue_high_water: 0,
+            label_width_bits: 32,
+            label_bytes: rle.labels.capacity() * std::mem::size_of::<u32>(),
+        }
+    );
 }
 
 #[test]
@@ -415,6 +425,43 @@ fn run_length_connected_components_reuses_work_buffers() {
     assert_eq!(components.current_runs.capacity(), capacities.2);
     assert_eq!(components.parent_labels.capacity(), capacities.3);
     assert_eq!(components.final_labels.capacity(), capacities.4);
+}
+
+#[test]
+fn connected_components_diagnostics_report_flood_fill_queue_high_water() {
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 5,
+        height: 4,
+    })
+    .build_mask()
+    .expect("mask");
+    mask.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            if (1..=2).contains(&y) {
+                row.data()[1..=3].fill(255);
+            }
+        });
+    let mut components =
+        ConnectedComponents::with_algorithm(ConnectedComponentsAlgorithm::FloodFill);
+
+    let found = components
+        .apply(ConnectedComponentsArgs { mask: &mask })
+        .expect("components")
+        .clone();
+
+    assert_eq!(found.items.len(), 1);
+    assert_eq!(
+        components.diagnostics(),
+        ConnectedComponentsDiagnostics {
+            component_count: 1,
+            run_count: 0,
+            queue_high_water: 6,
+            label_width_bits: 32,
+            label_bytes: components.labels.capacity() * std::mem::size_of::<u32>(),
+        }
+    );
 }
 
 #[test]

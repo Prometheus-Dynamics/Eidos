@@ -2,12 +2,13 @@ use crate::types::ComponentRun;
 use crate::{
     Component, ComponentFeature, ComponentFeatures, ComponentFilterArgs, ComponentFilterConfig,
     ComponentMoments, ComponentNormalizedMoments, Components, ConnectedComponents,
-    ConnectedComponentsAlgorithm, ConnectedComponentsArgs, Connectivity, EidosResult, LabelImage,
-    LabelImageFormat, LabelStorage,
+    ConnectedComponentsAlgorithm, ConnectedComponentsArgs, ConnectedComponentsDiagnostics,
+    Connectivity, EidosResult, LabelImage, LabelImageFormat, LabelStorage,
 };
 use eidos_core::EidosError;
 use eidos_frame::{validate_mask_dst, validate_writable};
 use std::collections::HashSet;
+use std::mem::size_of;
 
 impl ConnectedComponents {
     pub fn new() -> Self {
@@ -24,6 +25,7 @@ impl ConnectedComponents {
             height: 0,
             connectivity: Connectivity::Four,
             algorithm: ConnectedComponentsAlgorithm::RunLength,
+            diagnostics: ConnectedComponentsDiagnostics::default(),
         }
     }
 
@@ -63,6 +65,10 @@ impl ConnectedComponents {
         }
     }
 
+    pub fn diagnostics(&self) -> ConnectedComponentsDiagnostics {
+        self.diagnostics
+    }
+
     pub fn apply(&mut self, args: ConnectedComponentsArgs<'_>) -> EidosResult<&Components> {
         match self.algorithm {
             ConnectedComponentsAlgorithm::RunLength => self.apply_run_length(args),
@@ -90,6 +96,7 @@ impl ConnectedComponents {
         self.height = height;
 
         let mut next_label = 1u32;
+        let mut queue_high_water = 0usize;
         for y in 0..height {
             let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
                 reason: "component scan row is outside frame data",
@@ -100,10 +107,18 @@ impl ConnectedComponents {
                     continue;
                 }
                 let component = self.flood_component(rows, width, height, x, y, next_label)?;
+                queue_high_water = queue_high_water.max(self.queue.len());
                 self.components.items.push(component);
                 next_label = next_label.saturating_add(1);
             }
         }
+        self.diagnostics = ConnectedComponentsDiagnostics {
+            component_count: self.components.items.len(),
+            run_count: 0,
+            queue_high_water,
+            label_width_bits: 32,
+            label_bytes: self.labels.capacity().saturating_mul(size_of::<u32>()),
+        };
         Ok(&self.components)
     }
 
@@ -210,6 +225,13 @@ impl ConnectedComponents {
             }
         }
 
+        self.diagnostics = ConnectedComponentsDiagnostics {
+            component_count: self.components.items.len(),
+            run_count: self.runs.len(),
+            queue_high_water: 0,
+            label_width_bits: 32,
+            label_bytes: self.labels.capacity().saturating_mul(size_of::<u32>()),
+        };
         Ok(&self.components)
     }
 

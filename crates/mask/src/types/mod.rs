@@ -296,6 +296,16 @@ pub struct ConnectedComponents {
     pub(crate) height: usize,
     pub(crate) connectivity: Connectivity,
     pub(crate) algorithm: ConnectedComponentsAlgorithm,
+    pub(crate) diagnostics: ConnectedComponentsDiagnostics,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ConnectedComponentsDiagnostics {
+    pub component_count: usize,
+    pub run_count: usize,
+    pub queue_high_water: usize,
+    pub label_width_bits: u8,
+    pub label_bytes: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
