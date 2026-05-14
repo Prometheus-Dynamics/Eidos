@@ -17,8 +17,8 @@ pub use types::{
     GeometryFormatPolicy, GeometryFormatSupport, InPlaceTransformPolicy, Interpolation,
     LineSegment, MultiPlaneWritePolicy, NearestResizer, PerspectiveTransform, PointF, PointI,
     PreparedRemapArgs, PreparedRemapMap, PreparedRemapPlan, Quad, RectF, RectI, RemapArgs,
-    RemapGrid, Remapper, ResizeArgs, ResizeRoiArgs, RoiDescriptor, RotateArgs, RotatedRect,
-    Rotation, Size, SizeF, UndistortArgs, WarpAffineArgs, WarpAffineWindowArgs,
+    RemapGrid, RemapWindowArgs, Remapper, ResizeArgs, ResizeRoiArgs, RoiDescriptor, RotateArgs,
+    RotatedRect, Rotation, Size, SizeF, UndistortArgs, WarpAffineArgs, WarpAffineWindowArgs,
     WarpPerspectiveArgs, WarpPerspectiveWindowArgs,
 };
 

@@ -2,8 +2,8 @@ pub(crate) use super::*;
 pub(crate) use crate::helpers::{first_plane_bytes_per_pixel, validate_compatible_format};
 pub(crate) use crate::{
     EidosResult, FixedPointRemapArgs, FrameWarper, Interpolation, PointF, PreparedRemapArgs,
-    PreparedRemapMap, RectI, RemapArgs, Remapper, WarpAffineArgs, WarpAffineWindowArgs,
-    WarpPerspectiveArgs, WarpPerspectiveWindowArgs,
+    PreparedRemapMap, RectI, RemapArgs, RemapWindowArgs, Remapper, WarpAffineArgs,
+    WarpAffineWindowArgs, WarpPerspectiveArgs, WarpPerspectiveWindowArgs,
 };
 pub(crate) use eidos_core::EidosError;
 pub(crate) use eidos_frame::{
@@ -43,6 +43,31 @@ impl Remapper {
             args.interpolation,
             args.border,
             |x, y| args.map[y * dst_width + x],
+        )
+    }
+
+    pub fn apply_window(&mut self, args: RemapWindowArgs<'_>) -> EidosResult<()> {
+        validate_warp_frames(args.src, args.dst)?;
+        let expected = (args.dst_window.width as usize)
+            .checked_mul(args.dst_window.height as usize)
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "windowed remap dimensions overflowed",
+            })?;
+        if args.dst_window.width == 0 || args.dst_window.height == 0 || args.map.len() != expected {
+            return Err(EidosError::IncompatibleFrames {
+                reason: "windowed remap map point count must match destination window dimensions",
+            });
+        }
+        let window_width = args.dst_window.width as usize;
+        let window_x = args.dst_window.x as usize;
+        let window_y = args.dst_window.y as usize;
+        remap_rows_window(
+            args.src,
+            args.dst,
+            args.dst_window,
+            args.interpolation,
+            args.border,
+            |x, y| args.map[(y - window_y) * window_width + (x - window_x)],
         )
     }
 

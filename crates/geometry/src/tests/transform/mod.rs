@@ -1035,6 +1035,35 @@ fn remapper_uses_coordinate_map_with_linear_interpolation() {
 }
 
 #[test]
+fn remapper_window_updates_only_requested_destination_region() {
+    let source = [1, 2, 3, 4, 11, 12, 13, 14, 21, 22, 23, 24];
+    let src = luma_frame(4, 3, 1, &source);
+    let mut dst = luma_frame(4, 3, 1, &[77; 12]);
+    let map = [PointF { x: 2.0, y: 1.0 }, PointF { x: 3.0, y: 1.0 }];
+
+    Remapper::new()
+        .apply_window(RemapWindowArgs {
+            src: &src,
+            dst: &mut dst,
+            dst_window: RectI {
+                x: 1,
+                y: 1,
+                width: 2,
+                height: 1,
+            },
+            map: &map,
+            interpolation: Interpolation::Nearest,
+            border: BorderMode::Clamp,
+        })
+        .expect("windowed remap");
+
+    assert_eq!(
+        visible_luma_bytes(&dst, 4, 3),
+        vec![77, 77, 77, 77, 77, 13, 14, 77, 77, 77, 77, 77]
+    );
+}
+
+#[test]
 fn remap_linear_matches_coordinate_oracle_with_constant_border() {
     let source = [5, 20, 35, 50, 65, 80, 95, 110, 125, 140, 155, 170];
     let src = luma_frame(4, 3, 2, &source);

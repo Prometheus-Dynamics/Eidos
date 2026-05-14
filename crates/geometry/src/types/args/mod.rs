@@ -40,6 +40,15 @@ pub struct RemapArgs<'a> {
     pub border: BorderMode,
 }
 
+pub struct RemapWindowArgs<'a> {
+    pub src: &'a FrameLease,
+    pub dst: &'a mut FrameLease,
+    pub dst_window: RectI,
+    pub map: &'a [PointF],
+    pub interpolation: Interpolation,
+    pub border: BorderMode,
+}
+
 pub struct FixedPointRemapArgs<'a> {
     pub src: &'a FrameLease,
     pub dst: &'a mut FrameLease,
