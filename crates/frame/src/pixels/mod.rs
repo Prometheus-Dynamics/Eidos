@@ -854,6 +854,79 @@ pub fn greater_than_mask_u8_row(
     Ok(len)
 }
 
+pub fn abs_diff_u8_row(width: usize, lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> EidosResult<usize> {
+    binary_u8_row(
+        width,
+        lhs,
+        rhs,
+        dst,
+        |lhs, rhs| lhs.abs_diff(rhs),
+        "absdiff",
+    )
+}
+
+pub fn saturating_add_u8_row(
+    width: usize,
+    lhs: &[u8],
+    rhs: &[u8],
+    dst: &mut [u8],
+) -> EidosResult<usize> {
+    binary_u8_row(
+        width,
+        lhs,
+        rhs,
+        dst,
+        |lhs, rhs| lhs.saturating_add(rhs),
+        "saturating add",
+    )
+}
+
+pub fn saturating_sub_u8_row(
+    width: usize,
+    lhs: &[u8],
+    rhs: &[u8],
+    dst: &mut [u8],
+) -> EidosResult<usize> {
+    binary_u8_row(
+        width,
+        lhs,
+        rhs,
+        dst,
+        |lhs, rhs| lhs.saturating_sub(rhs),
+        "saturating subtract",
+    )
+}
+
+pub fn min_u8_row(width: usize, lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> EidosResult<usize> {
+    binary_u8_row(width, lhs, rhs, dst, u8::min, "min")
+}
+
+pub fn max_u8_row(width: usize, lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> EidosResult<usize> {
+    binary_u8_row(width, lhs, rhs, dst, u8::max, "max")
+}
+
+pub fn clamp_u8_row(
+    width: usize,
+    low: u8,
+    high: u8,
+    src: &[u8],
+    dst: &mut [u8],
+) -> EidosResult<usize> {
+    let len = width.min(dst.len());
+    let src = src.get(..len).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "u8 clamp source row is shorter than visible width",
+    })?;
+    let (low, high) = if low <= high {
+        (low, high)
+    } else {
+        (high, low)
+    };
+    for (src, dst) in src.iter().copied().zip(dst.iter_mut()).take(len) {
+        *dst = src.clamp(low, high);
+    }
+    Ok(len)
+}
+
 pub fn min_max_u8_row(width: usize, src: &[u8]) -> EidosResult<Option<(u8, u8)>> {
     let src = src.get(..width).ok_or(EidosError::InvalidFrameDescriptor {
         reason: "u8 min/max source row is shorter than visible width",
@@ -2361,6 +2434,47 @@ fn grayscale_arithmetic_native_row_scalar(
             }
         }
     }
+}
+
+fn binary_u8_row(
+    width: usize,
+    lhs: &[u8],
+    rhs: &[u8],
+    dst: &mut [u8],
+    op: impl Fn(u8, u8) -> u8,
+    operation: &'static str,
+) -> EidosResult<usize> {
+    let len = width.min(dst.len());
+    let lhs = lhs.get(..len).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: match operation {
+            "absdiff" => "u8 absdiff lhs row is shorter than visible width",
+            "saturating add" => "u8 saturating add lhs row is shorter than visible width",
+            "saturating subtract" => "u8 saturating subtract lhs row is shorter than visible width",
+            "min" => "u8 min lhs row is shorter than visible width",
+            "max" => "u8 max lhs row is shorter than visible width",
+            _ => "u8 binary lhs row is shorter than visible width",
+        },
+    })?;
+    let rhs = rhs.get(..len).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: match operation {
+            "absdiff" => "u8 absdiff rhs row is shorter than visible width",
+            "saturating add" => "u8 saturating add rhs row is shorter than visible width",
+            "saturating subtract" => "u8 saturating subtract rhs row is shorter than visible width",
+            "min" => "u8 min rhs row is shorter than visible width",
+            "max" => "u8 max rhs row is shorter than visible width",
+            _ => "u8 binary rhs row is shorter than visible width",
+        },
+    })?;
+    for ((lhs, rhs), dst) in lhs
+        .iter()
+        .copied()
+        .zip(rhs.iter().copied())
+        .zip(dst.iter_mut())
+        .take(len)
+    {
+        *dst = op(lhs, rhs);
+    }
+    Ok(len)
 }
 
 fn grayscale_arithmetic_strided_row_scalar(

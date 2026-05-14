@@ -1392,6 +1392,73 @@ fn equality_and_greater_than_mask_rows_match_expected_values_for_tail_widths() {
 }
 
 #[test]
+fn byte_math_rows_match_scalar_oracles_for_tail_widths() {
+    for width in [0usize, 1, 2, 7, 16, 17, 31] {
+        let lhs: Vec<u8> = (0..width + 5)
+            .map(|index| ((index * 37 + 19) & 0xff) as u8)
+            .collect();
+        let rhs: Vec<u8> = (0..width + 5)
+            .map(|index| ((index * 53 + 7) & 0xff) as u8)
+            .collect();
+        let mut dst = vec![0xAA; width + 3];
+
+        let copied = abs_diff_u8_row(width, &lhs, &rhs, &mut dst).expect("absdiff");
+        assert_eq!(copied, width);
+        for x in 0..width {
+            assert_eq!(
+                dst[x],
+                lhs[x].abs_diff(rhs[x]),
+                "absdiff width {width}, x {x}"
+            );
+        }
+        assert!(dst[width..].iter().all(|value| *value == 0xAA));
+
+        dst.fill(0xBB);
+        saturating_add_u8_row(width, &lhs, &rhs, &mut dst).expect("add");
+        for x in 0..width {
+            assert_eq!(
+                dst[x],
+                lhs[x].saturating_add(rhs[x]),
+                "add width {width}, x {x}"
+            );
+        }
+        assert!(dst[width..].iter().all(|value| *value == 0xBB));
+
+        dst.fill(0xCC);
+        saturating_sub_u8_row(width, &lhs, &rhs, &mut dst).expect("sub");
+        for x in 0..width {
+            assert_eq!(
+                dst[x],
+                lhs[x].saturating_sub(rhs[x]),
+                "sub width {width}, x {x}"
+            );
+        }
+        assert!(dst[width..].iter().all(|value| *value == 0xCC));
+
+        dst.fill(0xDD);
+        min_u8_row(width, &lhs, &rhs, &mut dst).expect("min");
+        for x in 0..width {
+            assert_eq!(dst[x], lhs[x].min(rhs[x]), "min width {width}, x {x}");
+        }
+        assert!(dst[width..].iter().all(|value| *value == 0xDD));
+
+        dst.fill(0xEE);
+        max_u8_row(width, &lhs, &rhs, &mut dst).expect("max");
+        for x in 0..width {
+            assert_eq!(dst[x], lhs[x].max(rhs[x]), "max width {width}, x {x}");
+        }
+        assert!(dst[width..].iter().all(|value| *value == 0xEE));
+
+        dst.fill(0x99);
+        clamp_u8_row(width, 40, 180, &lhs, &mut dst).expect("clamp");
+        for x in 0..width {
+            assert_eq!(dst[x], lhs[x].clamp(40, 180), "clamp width {width}, x {x}");
+        }
+        assert!(dst[width..].iter().all(|value| *value == 0x99));
+    }
+}
+
+#[test]
 fn min_max_rows_match_expected_values_for_tail_widths() {
     for width in [0usize, 1, 2, 7, 16, 17, 31] {
         let src: Vec<u8> = (0..width + 5)

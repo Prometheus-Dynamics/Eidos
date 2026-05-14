@@ -86,7 +86,7 @@ The largest long-term win is to stop solving the same byte, row, stencil, and sc
 
 ### Byte Math Primitives
 
-- [ ] Consolidate `absdiff`, saturated add/sub, min/max, clamp, threshold, and compare into shared scalar/x86 rows.
+- [ ] Consolidate `absdiff`, saturated add/sub, min/max, clamp, threshold, and compare into shared scalar/x86 rows. Scalar byte rows now cover absdiff, saturating add/sub, min/max, clamp, threshold, range, equality, and greater-than masks; x86 ownership is still tracked separately.
 - [x] Add shared horizontal sum and SAD rows for scene change, metrics, histograms, and template scoring. `sum_abs_diff_luma_rows` and `luma_row_pair_delta_*stats` now own scene-change row deltas and histogram bins.
 - [x] Add shared masked copy/select rows for draw overlay, mask apply, and color apply-mask. Frame owns sparse mask apply, RGBA mask replace, packed RGB clear-by-mask, and packed overlay rows; draw, mask, motion, and color apply-mask now call shared row helpers.
 - [x] Add shared binary mask combine rows for mask ops and detector preprocessing. Mask combine now uses frame-owned scalar/x86 binary mask row kernels.
