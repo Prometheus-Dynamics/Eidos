@@ -15,7 +15,7 @@ shared improvement visible to all consumers.
 | `abs_diff_packed_luma_pair_row` | All packed3/packed4 pair layouts, including mixed RGB/BGR/RGBA/BGRA pairs | Delegates same-layout pairs to `abs_diff_packed_luma_row`; mixed pairs are scalar | `motion::absolute_difference` raw output, `mask::grayscale_arithmetic` raw `AbsDiff` |
 | `sum_abs_diff_packed_luma_row` | Same-layout packed3/packed4 pairs | SSSE3 for packed3/4, AVX2 for packed4 | Used by `sum_abs_diff_packed_luma_pair_row` for same-layout pairs |
 | `sum_abs_diff_packed_luma_pair_row` | All packed3/packed4 pair layouts, including mixed RGB/BGR/RGBA/BGRA pairs | Delegates same-layout pairs to `sum_abs_diff_packed_luma_row`; mixed pairs are scalar | `motion::scene_change` sum-only rows through `sum_abs_diff_luma_rows` |
-| `luma_row_pair_delta_stats` / histogram stats | Native, YUYV, same-layout packed, mixed generic fallback | Scalar same-layout packed specialized loop | `motion::scene_change` score/report modes |
+| `luma_row_pair_delta_stats` / histogram stats | Native, YUYV, same-layout packed, mixed packed3/packed4 pairs | Scalar packed-pair specialized loop | `motion::scene_change` score/report modes |
 | Packed luma histogram rows | `RGB3/RG24`, `BGR3/BG24`, `RGBA`, `BGRA` | Scalar | Frame luma histogram users, mask global threshold histogram paths through `LumaRows` |
 
 ## Remaining Gaps
@@ -23,7 +23,7 @@ shared improvement visible to all consumers.
 | Gap | Current fallback | Next action |
 | --- | --- | --- |
 | Raw mixed-layout packed absdiff | Frame-owned scalar mixed-layout row | Add x86 only if mixed-layout raw absdiff remains a measured gap after scalar consolidation. |
-| Mixed-layout packed SAD | Frame-owned scalar mixed-layout row | Add x86 only if mixed-layout scene-change sum-only remains a measured gap after scalar consolidation. |
+| Mixed-layout packed SAD | Frame-owned scalar mixed-layout row for sum-only and score/report stats | Add x86 only if mixed-layout scene-change remains a measured gap after scalar consolidation. |
 | Packed local-window filters | Some row fills use `packed_luma_row`, but median and DoG still have local `packed_luma_fast` loops in stencil paths | Move row-ring fill and neighborhood extraction to shared frame row-ring helpers before adding more x86. |
 | Packed adaptive/local stats | Uses local packed luma helpers inside local-stat row builders | Route luma row fill through frame-owned packed luma rows and cache rows by tag. |
 | Packed YUYV threshold/diff | YUYV is handled by strided luma helpers, not packed color helpers | Keep as strided luma ownership; add explicit YUYV x86 rows where still slower. |

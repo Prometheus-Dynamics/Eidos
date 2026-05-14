@@ -934,28 +934,35 @@ fn accumulate_luma_row_pair_delta_stats(
         (
             LumaSourceKind::PackedColor(prev_channels),
             LumaSourceKind::PackedColor(current_channels),
-        ) if prev_channels == current_channels => {
-            let bpp = prev_channels.bytes_per_pixel();
-            let required = width
-                .checked_mul(bpp)
-                .ok_or(EidosError::InvalidFrameDescriptor {
-                    reason: "packed luma row pair byte count overflowed",
-                })?;
-            let prev = prev
-                .data()
-                .get(..required)
-                .ok_or(EidosError::InvalidFrameDescriptor {
-                    reason: "previous packed row is shorter than visible width",
-                })?;
-            let current =
-                current
-                    .data()
-                    .get(..required)
+        ) => {
+            let prev_bpp = prev_channels.bytes_per_pixel();
+            let current_bpp = current_channels.bytes_per_pixel();
+            let prev_required =
+                width
+                    .checked_mul(prev_bpp)
                     .ok_or(EidosError::InvalidFrameDescriptor {
-                        reason: "current packed row is shorter than visible width",
+                        reason: "previous packed luma row byte count overflowed",
                     })?;
-            accumulate_same_packed_luma_delta_stats(
+            let current_required =
+                width
+                    .checked_mul(current_bpp)
+                    .ok_or(EidosError::InvalidFrameDescriptor {
+                        reason: "current packed luma row byte count overflowed",
+                    })?;
+            let prev =
+                prev.data()
+                    .get(..prev_required)
+                    .ok_or(EidosError::InvalidFrameDescriptor {
+                        reason: "previous packed row is shorter than visible width",
+                    })?;
+            let current = current.data().get(..current_required).ok_or(
+                EidosError::InvalidFrameDescriptor {
+                    reason: "current packed row is shorter than visible width",
+                },
+            )?;
+            accumulate_packed_luma_pair_delta_stats(
                 prev_channels,
+                current_channels,
                 prev,
                 current,
                 threshold,
@@ -978,35 +985,108 @@ fn accumulate_luma_row_pair_delta_stats(
     }
 }
 
-fn accumulate_same_packed_luma_delta_stats(
-    channels: PackedChannels,
+fn accumulate_packed_luma_pair_delta_stats(
+    prev_channels: PackedChannels,
+    current_channels: PackedChannels,
     prev: &[u8],
     current: &[u8],
     threshold: u8,
     stats: &mut LumaRowPairDeltaStats,
     histogram: &mut Option<&mut [usize; 16]>,
 ) {
-    match channels {
-        PackedChannels::Rgb => accumulate_same_packed_luma_delta_stats_layout::<3, 0, 1, 2>(
-            prev, current, threshold, stats, histogram,
-        ),
-        PackedChannels::Bgr => accumulate_same_packed_luma_delta_stats_layout::<3, 2, 1, 0>(
-            prev, current, threshold, stats, histogram,
-        ),
-        PackedChannels::Rgba => accumulate_same_packed_luma_delta_stats_layout::<4, 0, 1, 2>(
-            prev, current, threshold, stats, histogram,
-        ),
-        PackedChannels::Bgra => accumulate_same_packed_luma_delta_stats_layout::<4, 2, 1, 0>(
-            prev, current, threshold, stats, histogram,
-        ),
+    match (prev_channels, current_channels) {
+        (PackedChannels::Rgb, PackedChannels::Rgb) => {
+            accumulate_packed_luma_pair_delta_stats_layout::<3, 0, 1, 2, 3, 0, 1, 2>(
+                prev, current, threshold, stats, histogram,
+            )
+        }
+        (PackedChannels::Rgb, PackedChannels::Bgr) => {
+            accumulate_packed_luma_pair_delta_stats_layout::<3, 0, 1, 2, 3, 2, 1, 0>(
+                prev, current, threshold, stats, histogram,
+            )
+        }
+        (PackedChannels::Rgb, PackedChannels::Rgba) => {
+            accumulate_packed_luma_pair_delta_stats_layout::<3, 0, 1, 2, 4, 0, 1, 2>(
+                prev, current, threshold, stats, histogram,
+            )
+        }
+        (PackedChannels::Rgb, PackedChannels::Bgra) => {
+            accumulate_packed_luma_pair_delta_stats_layout::<3, 0, 1, 2, 4, 2, 1, 0>(
+                prev, current, threshold, stats, histogram,
+            )
+        }
+        (PackedChannels::Bgr, PackedChannels::Rgb) => {
+            accumulate_packed_luma_pair_delta_stats_layout::<3, 2, 1, 0, 3, 0, 1, 2>(
+                prev, current, threshold, stats, histogram,
+            )
+        }
+        (PackedChannels::Bgr, PackedChannels::Bgr) => {
+            accumulate_packed_luma_pair_delta_stats_layout::<3, 2, 1, 0, 3, 2, 1, 0>(
+                prev, current, threshold, stats, histogram,
+            )
+        }
+        (PackedChannels::Bgr, PackedChannels::Rgba) => {
+            accumulate_packed_luma_pair_delta_stats_layout::<3, 2, 1, 0, 4, 0, 1, 2>(
+                prev, current, threshold, stats, histogram,
+            )
+        }
+        (PackedChannels::Bgr, PackedChannels::Bgra) => {
+            accumulate_packed_luma_pair_delta_stats_layout::<3, 2, 1, 0, 4, 2, 1, 0>(
+                prev, current, threshold, stats, histogram,
+            )
+        }
+        (PackedChannels::Rgba, PackedChannels::Rgb) => {
+            accumulate_packed_luma_pair_delta_stats_layout::<4, 0, 1, 2, 3, 0, 1, 2>(
+                prev, current, threshold, stats, histogram,
+            )
+        }
+        (PackedChannels::Rgba, PackedChannels::Bgr) => {
+            accumulate_packed_luma_pair_delta_stats_layout::<4, 0, 1, 2, 3, 2, 1, 0>(
+                prev, current, threshold, stats, histogram,
+            )
+        }
+        (PackedChannels::Rgba, PackedChannels::Rgba) => {
+            accumulate_packed_luma_pair_delta_stats_layout::<4, 0, 1, 2, 4, 0, 1, 2>(
+                prev, current, threshold, stats, histogram,
+            )
+        }
+        (PackedChannels::Rgba, PackedChannels::Bgra) => {
+            accumulate_packed_luma_pair_delta_stats_layout::<4, 0, 1, 2, 4, 2, 1, 0>(
+                prev, current, threshold, stats, histogram,
+            )
+        }
+        (PackedChannels::Bgra, PackedChannels::Rgb) => {
+            accumulate_packed_luma_pair_delta_stats_layout::<4, 2, 1, 0, 3, 0, 1, 2>(
+                prev, current, threshold, stats, histogram,
+            )
+        }
+        (PackedChannels::Bgra, PackedChannels::Bgr) => {
+            accumulate_packed_luma_pair_delta_stats_layout::<4, 2, 1, 0, 3, 2, 1, 0>(
+                prev, current, threshold, stats, histogram,
+            )
+        }
+        (PackedChannels::Bgra, PackedChannels::Rgba) => {
+            accumulate_packed_luma_pair_delta_stats_layout::<4, 2, 1, 0, 4, 0, 1, 2>(
+                prev, current, threshold, stats, histogram,
+            )
+        }
+        (PackedChannels::Bgra, PackedChannels::Bgra) => {
+            accumulate_packed_luma_pair_delta_stats_layout::<4, 2, 1, 0, 4, 2, 1, 0>(
+                prev, current, threshold, stats, histogram,
+            )
+        }
     }
 }
 
-fn accumulate_same_packed_luma_delta_stats_layout<
-    const BPP: usize,
-    const R: usize,
-    const G: usize,
-    const B: usize,
+fn accumulate_packed_luma_pair_delta_stats_layout<
+    const PREV_BPP: usize,
+    const PREV_R: usize,
+    const PREV_G: usize,
+    const PREV_B: usize,
+    const CURRENT_BPP: usize,
+    const CURRENT_R: usize,
+    const CURRENT_G: usize,
+    const CURRENT_B: usize,
 >(
     prev: &[u8],
     current: &[u8],
@@ -1014,9 +1094,13 @@ fn accumulate_same_packed_luma_delta_stats_layout<
     stats: &mut LumaRowPairDeltaStats,
     histogram: &mut Option<&mut [usize; 16]>,
 ) {
-    for (prev, current) in prev.chunks_exact(BPP).zip(current.chunks_exact(BPP)) {
-        let prev_luma = packed_luma_rgb(prev[R], prev[G], prev[B]);
-        let current_luma = packed_luma_rgb(current[R], current[G], current[B]);
+    for (prev, current) in prev
+        .chunks_exact(PREV_BPP)
+        .zip(current.chunks_exact(CURRENT_BPP))
+    {
+        let prev_luma = packed_luma_rgb(prev[PREV_R], prev[PREV_G], prev[PREV_B]);
+        let current_luma =
+            packed_luma_rgb(current[CURRENT_R], current[CURRENT_G], current[CURRENT_B]);
         record_luma_pair_delta(
             current_luma.abs_diff(prev_luma),
             threshold,
