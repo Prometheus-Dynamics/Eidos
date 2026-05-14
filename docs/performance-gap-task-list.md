@@ -151,7 +151,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [ ] Add reusable conversion plans for video streams: coefficients, tables, output layout, and backend.
 - [ ] Consolidate channel swap, alpha handling, and mask apply with draw row primitives.
 - [ ] Add fixed-point paths for HSV/HSL/YCbCr where OpenCV parity tolerances allow it.
-- [ ] Add table-size budget for Lab and gamma-style transforms.
+- [x] Add table-size budget for Lab and gamma-style transforms. See `docs/color-table-and-histogram-budget.md`.
 - [x] Add direct packed3 and packed4 paths for threshold_color, histograms, and stats. Single `RgbRange` masks now use a direct packed row path for packed3/packed4, and histogram/stats/percentile paths use frame-owned packed channel rows.
 - [x] Add row-level channel statistics shared with histogram and percentile operations. Packed channel histograms, joint histograms, stats, and percentiles now use frame-owned row helpers.
 - [x] Add specialized `RGBA -> RGB`, `RGB -> RGBA`, `BGRA -> BGR`, and `BGR -> BGRA` rows. Raw channel-copy conversion now routes alpha add/drop pairs through direct row loops instead of generic offset maps, with padded-output coverage for all four pairs.
@@ -465,7 +465,7 @@ Current memory pressure is mainly explicit scratch, not allocator churn.
 
 ### Color Histogram Scratch
 
-- [ ] Review `joint_histogram` scratch shape and bin count assumptions.
+- [x] Review `joint_histogram` scratch shape and bin count assumptions. See `docs/color-table-and-histogram-budget.md`.
 - [ ] Support smaller bin configurations without always allocating the maximum histogram.
 - [x] Reuse caller-provided histogram buffers for video streams. `JointHistogram::calculate_into` accepts caller-owned `256x256` bin storage and returns a borrowed view, while the existing owned-result API remains available.
 - [ ] Add packed channel histogram kernels for RGBA/BGRA that avoid channel extraction materialization.
