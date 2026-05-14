@@ -734,6 +734,119 @@ fn ycbcr_round_trip_paths_match_full_frame_packed_oracles() {
 }
 
 #[test]
+fn ycbcr_roi_conversions_match_full_frame_paths() {
+    let pixels = [
+        Rgba8 {
+            r: 255,
+            g: 0,
+            b: 0,
+            a: 17,
+        },
+        Rgba8 {
+            r: 12,
+            g: 80,
+            b: 160,
+            a: 33,
+        },
+        Rgba8 {
+            r: 220,
+            g: 140,
+            b: 30,
+            a: 49,
+        },
+        Rgba8 {
+            r: 0,
+            g: 255,
+            b: 128,
+            a: 65,
+        },
+    ];
+    let src = packed_frame(FixtureFormat::Rgba, 4, 1, 0, &pixels);
+    let mut full_ycbcr = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 1,
+    })
+    .format(FixtureFormat::Rgba)
+    .build()
+    .expect("full ycbcr");
+    let mut roi_ycbcr = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 1,
+    })
+    .format(FixtureFormat::Rgba)
+    .build()
+    .expect("roi ycbcr");
+
+    RgbToYcbcrFrame::new()
+        .apply(ColorConvertArgs {
+            src: &src,
+            dst: &mut full_ycbcr,
+        })
+        .expect("full rgb to ycbcr");
+    RgbToYcbcrFrame::new()
+        .apply_roi(ColorConvertRoiArgs {
+            src: &src,
+            dst: &mut roi_ycbcr,
+            roi: eidos_frame::FrameRoi {
+                x: 1,
+                y: 0,
+                width: 2,
+                height: 1,
+            },
+        })
+        .expect("roi rgb to ycbcr");
+
+    let full_ycbcr_plane = full_ycbcr.planes().pop().expect("full ycbcr plane");
+    let roi_ycbcr_plane = roi_ycbcr.planes().pop().expect("roi ycbcr plane");
+    assert_eq!(&roi_ycbcr_plane.data()[0..4], &[0, 0, 0, 0]);
+    assert_eq!(
+        &roi_ycbcr_plane.data()[4..12],
+        &full_ycbcr_plane.data()[4..12]
+    );
+    assert_eq!(&roi_ycbcr_plane.data()[12..16], &[0, 0, 0, 0]);
+
+    let mut full_rgb = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 1,
+    })
+    .format(FixtureFormat::Rgba)
+    .build()
+    .expect("full rgb");
+    let mut roi_rgb = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 1,
+    })
+    .format(FixtureFormat::Rgba)
+    .build()
+    .expect("roi rgb");
+
+    YcbcrToRgbFrame::new()
+        .apply(ColorConvertArgs {
+            src: &full_ycbcr,
+            dst: &mut full_rgb,
+        })
+        .expect("full ycbcr to rgb");
+    YcbcrToRgbFrame::new()
+        .apply_roi(ColorConvertRoiArgs {
+            src: &full_ycbcr,
+            dst: &mut roi_rgb,
+            roi: eidos_frame::FrameRoi {
+                x: 1,
+                y: 0,
+                width: 2,
+                height: 1,
+            },
+        })
+        .expect("roi ycbcr to rgb");
+
+    let full_rgb_plane = full_rgb.planes().pop().expect("full rgb plane");
+    let roi_rgb_plane = roi_rgb.planes().pop().expect("roi rgb plane");
+    assert_eq!(&roi_rgb_plane.data()[0..4], &[0, 0, 0, 0]);
+    assert_eq!(&roi_rgb_plane.data()[4..12], &full_rgb_plane.data()[4..12]);
+    assert_eq!(&roi_rgb_plane.data()[12..16], &[0, 0, 0, 0]);
+}
+
+#[test]
 fn color_histogram_counts_logical_channels() {
     let mut frame = FrameFixture::new(FixtureSize {
         width: 3,

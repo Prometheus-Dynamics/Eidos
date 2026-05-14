@@ -44,6 +44,22 @@ impl RgbToYcbcrFrame {
     pub fn apply(&mut self, args: ColorConvertArgs<'_>) -> EidosResult<()> {
         convert_packed_color(args, rgb_to_ycbcr_rows)
     }
+
+    pub fn apply_roi(&mut self, args: ColorConvertRoiArgs<'_>) -> EidosResult<()> {
+        convert_packed_color_roi(args, |rgba| {
+            let ycbcr = crate::rgb_to_ycbcr(crate::Rgb8 {
+                r: rgba.r,
+                g: rgba.g,
+                b: rgba.b,
+            });
+            Rgba8 {
+                r: ycbcr.r,
+                g: ycbcr.g,
+                b: ycbcr.b,
+                a: rgba.a,
+            }
+        })
+    }
 }
 
 impl YcbcrToRgbFrame {
@@ -53,6 +69,22 @@ impl YcbcrToRgbFrame {
 
     pub fn apply(&mut self, args: ColorConvertArgs<'_>) -> EidosResult<()> {
         convert_packed_color(args, ycbcr_to_rgb_rows)
+    }
+
+    pub fn apply_roi(&mut self, args: ColorConvertRoiArgs<'_>) -> EidosResult<()> {
+        convert_packed_color_roi(args, |rgba| {
+            let rgb = crate::ycbcr_to_rgb(crate::Rgb8 {
+                r: rgba.r,
+                g: rgba.g,
+                b: rgba.b,
+            });
+            Rgba8 {
+                r: rgb.r,
+                g: rgb.g,
+                b: rgb.b,
+                a: rgba.a,
+            }
+        })
     }
 }
 

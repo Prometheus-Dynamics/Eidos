@@ -532,7 +532,7 @@ Draw is not memory-heavy, but several rows are slow enough to break the 10 ms ta
 
 ## Color Math
 
-- [x] Add operation-specific correctness fixtures for HSV, Lab, YCbCr, premultiply, and Bayer. HSV and Lab include ROI-vs-full-frame parity coverage for their fixed encoded paths; YCbCr has packed-layout round-trip/oracle coverage; alpha premultiply/unpremultiply covers edge alpha values and padding; Bayer covers all CFA patterns, packed output layouts, repeated edge rows, odd sizes, and wide x86 chunk/tail rows.
+- [x] Add operation-specific correctness fixtures for HSV, Lab, YCbCr, premultiply, and Bayer. HSV and Lab include ROI-vs-full-frame parity coverage for their fixed encoded paths; YCbCr has packed-layout round-trip/oracle coverage plus ROI-vs-full-frame parity; alpha premultiply/unpremultiply covers edge alpha values and padding; Bayer covers all CFA patterns, packed output layouts, repeated edge rows, odd sizes, and wide x86 chunk/tail rows.
 - [x] Add OpenCV tolerance notes per color conversion; do not vectorize until rounding expectations are explicit. See `docs/color-conversion-tolerances.md`.
 - [x] Add scalar fixed-point HSV conversion prototype for RGB/BGR/RGBA/BGRA. Packed-frame conversion already used `rgb_to_encoded_hsv`; ROI conversion now uses the same fixed encoded path instead of the older float HSV path, with a full-frame-vs-ROI parity test.
 - [ ] Add x86 HSV conversion only after scalar fixed-point output is locked.
