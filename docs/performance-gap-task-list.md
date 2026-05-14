@@ -61,7 +61,7 @@ The largest long-term win is to stop solving the same byte, row, stencil, and sc
 ### Row Load And Store Primitives
 
 - [x] Inventory all direct row iteration code in `color`, `mask`, `motion`, `filter`, `geometry`, and `draw`. See `docs/performance-hot-loop-audit.md`.
-- [ ] Consolidate row slicing, stride validation, and tail handling into shared helpers.
+- [x] Consolidate row slicing, stride validation, and tail handling into shared helpers. `eidos-frame` now owns `row_prefix`, `row_prefix_mut`, packed row prefix, and checked visible-byte helpers; representative copy rows use those helpers and frame tests cover short rows and packed byte validation.
 - [x] Add shared scalar `copy_row` for `u8`, packed3, and packed4 layouts. Frame owns checked `copy_u8_row` and packed row copy helpers; color native luma copy uses the shared path.
 - [ ] Add shared x86 `copy_row` or delegate to `copy_from_slice` only after benchmarks prove the standard path is best.
 - [x] Add shared row fill for `u8`, packed3, packed4, and arbitrary repeated pixel values. Frame owns `fill_u8_row`, packed4 pattern fill, and packed RGB/RGBA color fill; draw uses the shared packed fill path.

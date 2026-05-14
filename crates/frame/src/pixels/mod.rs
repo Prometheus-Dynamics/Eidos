@@ -1,4 +1,7 @@
-use crate::{EidosResult, PackedChannels, PackedColorChannel};
+use crate::{
+    EidosResult, PackedChannels, PackedColorChannel, packed_row_prefix, packed_row_prefix_mut,
+    row_prefix, row_prefix_mut,
+};
 use eidos_core::{EidosError, PixelValue, Rgb8, Rgba8, VisibleRows};
 use std::{mem::size_of, sync::OnceLock};
 
@@ -102,12 +105,18 @@ pub fn fill_u8_row(width: usize, row: &mut [u8], value: u8) {
 }
 
 pub fn copy_u8_row(width: usize, src: &[u8], dst: &mut [u8]) -> EidosResult<usize> {
-    let len = width.min(dst.len());
-    let src = src.get(..len).ok_or(EidosError::InvalidFrameDescriptor {
-        reason: "u8 copy source row is shorter than visible width",
-    })?;
-    dst[..len].copy_from_slice(src);
-    Ok(len)
+    let src = row_prefix(
+        src,
+        width,
+        "u8 copy source row is shorter than visible width",
+    )?;
+    let dst = row_prefix_mut(
+        dst,
+        width,
+        "u8 copy destination row is shorter than visible width",
+    )?;
+    dst.copy_from_slice(src);
+    Ok(width)
 }
 
 pub fn copy_packed_row(
@@ -117,17 +126,20 @@ pub fn copy_packed_row(
     dst: &mut [u8],
 ) -> EidosResult<usize> {
     let bpp = channels.bytes_per_pixel();
-    let byte_width = width
-        .checked_mul(bpp)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "packed copy row byte count overflowed",
-        })?;
-    let len = byte_width.min(dst.len());
-    let src = src.get(..len).ok_or(EidosError::InvalidFrameDescriptor {
-        reason: "packed copy source row is shorter than visible width",
-    })?;
-    dst[..len].copy_from_slice(src);
-    Ok(len / bpp)
+    let src = packed_row_prefix(
+        src,
+        width,
+        bpp,
+        "packed copy source row is shorter than visible width",
+    )?;
+    let dst = packed_row_prefix_mut(
+        dst,
+        width,
+        bpp,
+        "packed copy destination row is shorter than visible width",
+    )?;
+    dst.copy_from_slice(src);
+    Ok(width)
 }
 
 pub fn sparse_apply_mask_row(src: &[u8], dst: &mut [u8], value: u8) -> u32 {

@@ -3656,6 +3656,24 @@ fn row_kernel_scalar_facade_matches_frame_owned_helpers() {
 }
 
 #[test]
+fn row_prefix_helpers_validate_visible_width_and_packed_bytes() {
+    let row = [1, 2, 3, 4, 5, 6];
+    assert_eq!(row_prefix(&row, 3, "short").expect("prefix"), &[1, 2, 3]);
+    assert!(matches!(
+        row_prefix(&row, 7, "short"),
+        Err(EidosError::InvalidFrameDescriptor { reason: "short" })
+    ));
+    assert_eq!(
+        packed_row_prefix(&row, 2, 3, "packed").expect("packed"),
+        &[1, 2, 3, 4, 5, 6]
+    );
+    assert!(matches!(
+        packed_row_prefix(&row, 3, 3, "packed"),
+        Err(EidosError::InvalidFrameDescriptor { reason: "packed" })
+    ));
+}
+
+#[test]
 fn row_kernel_scalar_facade_exposes_blend_and_mask_writes() {
     let mask = [0, 255, 255];
     let mut row = [10, 20, 30, 40, 50, 60, 70, 80, 90];

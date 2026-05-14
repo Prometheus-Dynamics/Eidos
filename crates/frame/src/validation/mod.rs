@@ -89,6 +89,48 @@ pub fn visible_row_bytes(width: u32, format_class: FrameFormatClass) -> Option<u
     }
 }
 
+pub fn checked_visible_row_bytes(width: usize, bytes_per_pixel: usize) -> EidosResult<usize> {
+    width
+        .checked_mul(bytes_per_pixel)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "visible row byte count overflowed",
+        })
+}
+
+pub fn row_prefix<'a>(row: &'a [u8], len: usize, reason: &'static str) -> EidosResult<&'a [u8]> {
+    row.get(..len)
+        .ok_or(EidosError::InvalidFrameDescriptor { reason })
+}
+
+pub fn row_prefix_mut<'a>(
+    row: &'a mut [u8],
+    len: usize,
+    reason: &'static str,
+) -> EidosResult<&'a mut [u8]> {
+    row.get_mut(..len)
+        .ok_or(EidosError::InvalidFrameDescriptor { reason })
+}
+
+pub fn packed_row_prefix<'a>(
+    row: &'a [u8],
+    width: usize,
+    bytes_per_pixel: usize,
+    reason: &'static str,
+) -> EidosResult<&'a [u8]> {
+    let byte_len = checked_visible_row_bytes(width, bytes_per_pixel)?;
+    row_prefix(row, byte_len, reason)
+}
+
+pub fn packed_row_prefix_mut<'a>(
+    row: &'a mut [u8],
+    width: usize,
+    bytes_per_pixel: usize,
+    reason: &'static str,
+) -> EidosResult<&'a mut [u8]> {
+    let byte_len = checked_visible_row_bytes(width, bytes_per_pixel)?;
+    row_prefix_mut(row, byte_len, reason)
+}
+
 pub fn visible_frame_bytes(
     width: u32,
     height: u32,
