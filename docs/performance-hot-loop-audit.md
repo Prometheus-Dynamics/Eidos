@@ -29,6 +29,19 @@ This audit records the current repeated-pass, dispatch, and branch-density risks
 | Output alias/in-place dispatch | Capability matrix exists. | Low/medium. Some ops still allocate destination by default. | Prefer borrowed output for streaming paths and reject unsafe aliasing early. |
 | Dynamic trait/object calls | No broad hot-path trait-object dependency found in operation loops. | Low. Main risk is closure-heavy generic row transforms, not trait objects. | Replace closure transforms with named row kernels for the slow formats. |
 
+## Inner-Loop Dispatch Findings
+
+| Area | Representative Sites | Finding | Cleanup Target |
+| --- | --- | --- | --- |
+| Dynamic trait objects | Operation crates do not show broad `dyn`/`Box<dyn>` use in row or pixel loops. | Trait-object dispatch is not the common slowdown. The dispatch risk is mostly generic closures and format/mode branches in scalar loops. | Keep row kernels as concrete functions or monomorphized helpers; do not add trait-object backend APIs on hot paths. |
+| Color packed conversion closures | `crates/color/src/rows/packed_rows/mod.rs` generic transform helpers using `FnMut(Rgb8) -> Rgb8`. | This keeps public conversion code compact but can hide per-pixel call overhead and inhibits layout-specific row tuning. | Split same-layout, layout-change, channel-add, and channel-drop conversion plans; keep generic closure rows only as fallback. |
+| Draw pixel blending | `crates/draw/src/pixels/mod.rs` blend decisions and mask-run loops. | Many paths have been moved to span/row kernels, but generic pixel writers still retain blend/mode dispatch for fallback cases. | Continue replacing hot overlay modes with preselected RGB/BGR/RGBA/BGRA row writers. |
+| Geometry remap/warp sampling | `crates/geometry/src/warp/remap_sampling/mod.rs` interpolation and border decisions. | `sample_remap_rows` still branches on interpolation and sample validity per output pixel for general maps. | Build remap/warp plan structs that preselect nearest/linear and border policy, and split interior ROI from border rows. |
+| Filter generic local windows | `crates/filter/src/blur/baseline/local_filters/mod.rs`, `median_speckle`, `bilateral`, and generic convolution rows. | Radius/border/sample decisions are still present in the general fallback loops; fixed 3x3 paths are faster where already split. | Keep named fixed-kernel radius-1/radius-3 paths separate from generic radius/border fallbacks. |
+| Filter gradient dispatch | `crates/filter/src/edges/baseline/gradient/*`. | Kernel and output-shape dispatch is mostly outside loops, but border/error handling remains mixed into row paths. | Split border rows from interior rows and keep Sobel/Prewitt/Scharr row functions separate. |
+| Mask threshold output setup | `crates/mask/src/threshold/output/mod.rs`. | Closure use is setup-level output routing, not per-pixel. | Keep as-is unless benchmarked output allocation or alias decisions regress. |
+| Motion background update policy | Motion background code and tests use update-policy matches around per-pixel update rules. | Config policy can be hoisted into selected row update functions when these rows become a target again. | Add running-average and running-variance row kernels with policy selected once per operation. |
+
 ## Branch Density Notes
 
 | Area | Branch Pattern | Why It Matters | Mitigation |

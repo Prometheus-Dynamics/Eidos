@@ -123,8 +123,8 @@ The largest long-term win is to stop solving the same byte, row, stencil, and sc
 - [x] Centralize runtime x86 feature detection instead of repeating checks in each crate. `eidos-core` owns `X86FeatureSet` detection/backend labels, benchmark reporting uses it, and crate-local x86 dispatch now calls through the shared detector.
 - [x] Add backend decision logging in metrics: scalar, scalar-specialized, x86-sse2, x86-ssse3, x86-sse4.1, x86-avx2. Operation metrics now carry `CvBackendKind`, stable bench text includes `metrics_selected_backend`, and metrics markdown prefers recorded backend labels before inferred support-matrix labels.
 - [ ] Add cold-path dispatch structs for format, mode, border, and backend so hot loops receive function pointers or monomorphized closures.
-- [ ] Audit dynamic trait/object calls inside per-pixel loops.
-- [ ] Audit `match` statements inside inner loops and move them to setup where possible.
+- [x] Audit dynamic trait/object calls inside per-pixel loops. See `docs/performance-hot-loop-audit.md`; current operation hot loops do not show broad trait-object dispatch, and the main risk is closure-heavy generic row transforms.
+- [x] Audit `match` statements inside inner loops and move them to setup where possible. See `docs/performance-hot-loop-audit.md`; remaining match/branch cleanup is now tied to concrete color, draw, geometry, filter, and motion sites.
 - [x] Add a backend reject log when an x86 path exists but is not selected because CPU feature is missing. `CvMetricsState::reject_backend` records the rejected backend id plus caller-provided reason id through `BackendRejected` events.
 - [x] Add "scalar-specialized" reporting for non-SIMD wins like row-run, span, fixed-kernel, and in-place paths. `CvBackendKind::ScalarSpecialized` is part of operation metrics and benchmark reporting.
 
