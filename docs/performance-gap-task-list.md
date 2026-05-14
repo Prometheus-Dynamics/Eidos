@@ -416,7 +416,7 @@ The slowest absolute runtimes are iterative mask algorithms. These need algorith
 - [ ] Audit flood-fill queues for repeated bounds checks and duplicate enqueue attempts.
 - [x] Replace byte visited maps with bitsets where only binary visited state is needed. `SeededFloodFill::apply_output` and `ToleranceLumaFloodFill::apply` now use one-bit visited scratch for `Copy` and fill-zero output modes, reducing visited scratch from `width * height` bytes to `ceil(width / 8) * height` bytes while preserving exact output counts.
 - [x] Add span-based flood fill for horizontal runs while preserving tolerance semantics. In-place, output-mask/nonzero-fill, and bitset `Copy`/fill-zero paths now expand horizontal spans and enqueue neighbor runs instead of walking four-neighbor pixels one at a time; focused flood-fill tests cover in-place, output modes, oracle matching, and tolerance-luma behavior.
-- [ ] Add reusable queue scratch with high-water tracking.
+- [x] Add reusable queue scratch with high-water tracking. Seeded and tolerance-luma flood fill now expose `FloodFillDiagnostics` with filled-pixel counts and queue high-water while continuing to use scratch-owned reusable traversal queues.
 - [ ] Add ROI-bounded flood fill when seed connectivity cannot escape a known component box.
 - [ ] Add scalar row scans to find next unvisited foreground run instead of pixel-by-pixel restart.
 

@@ -1493,6 +1493,8 @@ fn seeded_flood_fill_replaces_connected_seed_region_only() {
         .expect("flood fill");
 
     assert_eq!(filled, 3);
+    assert_eq!(flood.diagnostics().filled_pixels, 3);
+    assert!(flood.diagnostics().queue_high_water > 0);
     assert_eq!(flood.scratch_diagnostics().named_regions, 1);
     let plane = mask.as_frame().planes().pop().expect("mask plane");
     assert_eq!(&plane.data()[0..5], &[0, 0, 0, 0, 0]);
@@ -1696,6 +1698,8 @@ fn flood_fill_copy_paths_use_bitset_visited_scratch() {
         .expect("copy output");
 
     assert_eq!(filled, 55);
+    assert_eq!(flood.diagnostics().filled_pixels, 55);
+    assert_eq!(flood.diagnostics().queue_high_water, 5);
     let diagnostics = flood.scratch_diagnostics();
     let visited = diagnostics
         .named_region_details
@@ -1738,6 +1742,8 @@ fn tolerance_luma_flood_fill_uses_frame_luma_policy() {
         .expect("luma flood");
 
     assert_eq!(filled, 3);
+    assert_eq!(flood.diagnostics().filled_pixels, 3);
+    assert_eq!(flood.diagnostics().queue_high_water, 1);
     assert_eq!(
         dst.as_frame()
             .visible_rows(0)

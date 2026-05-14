@@ -1,13 +1,13 @@
 use crate::{
     AreaCleanupConfig, BorderClear, ConnectedComponents, ConnectedComponentsArgs,
     DistanceLabelPolicy, DistanceMetric, DistanceTransform, DistanceTransformArgs, EidosResult,
-    FloodFillOutputArgs, FloodFillOutputMode, GradientGate, GradientGateArgs, GradientGateConfig,
-    HoleFill, LumaFloodFillArgs, LumaFloodFillConfig, MajorityFilter, MaskDownscale,
-    MaskDownscaleArgs, MaskDownscaleConfig, MaskInPlaceArgs, Morphology, MorphologyArgs,
-    MorphologyConfig, MorphologyOp, NeighborhoodConfig, RemoveSmallHoles, RemoveSmallNoise,
-    SeededFloodFill, SeededFloodFillArgs, SeededFloodFillConfig, Skeletonize, SkeletonizeAlgorithm,
-    SkeletonizeConfig, SparsePruner, ThresholdArgs, ThresholdConfig, ThresholdLuma,
-    ToleranceLumaFloodFill, WatershedPrep, WatershedPrepConfig,
+    FloodFillDiagnostics, FloodFillOutputArgs, FloodFillOutputMode, GradientGate, GradientGateArgs,
+    GradientGateConfig, HoleFill, LumaFloodFillArgs, LumaFloodFillConfig, MajorityFilter,
+    MaskDownscale, MaskDownscaleArgs, MaskDownscaleConfig, MaskInPlaceArgs, Morphology,
+    MorphologyArgs, MorphologyConfig, MorphologyOp, NeighborhoodConfig, RemoveSmallHoles,
+    RemoveSmallNoise, SeededFloodFill, SeededFloodFillArgs, SeededFloodFillConfig, Skeletonize,
+    SkeletonizeAlgorithm, SkeletonizeConfig, SparsePruner, ThresholdArgs, ThresholdConfig,
+    ThresholdLuma, ToleranceLumaFloodFill, WatershedPrep, WatershedPrepConfig,
 };
 use eidos_core::{
     CvBackendKind, CvDimensions, CvInstrumentedOp, CvMetricsLevel, CvOperationId,

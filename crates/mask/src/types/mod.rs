@@ -447,6 +447,12 @@ pub struct LumaFloodFillConfig {
     pub output: FloodFillOutputMode,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FloodFillDiagnostics {
+    pub filled_pixels: u32,
+    pub queue_high_water: usize,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MaskLumaFormatPolicy {
     SupportedLumaAccess,
@@ -557,11 +563,13 @@ pub struct BorderClear {
 pub struct SeededFloodFill {
     pub(crate) config: SeededFloodFillConfig,
     pub(crate) scratch: Scratch,
+    pub(crate) diagnostics: FloodFillDiagnostics,
 }
 
 pub struct ToleranceLumaFloodFill {
     pub(crate) config: LumaFloodFillConfig,
     pub(crate) scratch: Scratch,
+    pub(crate) diagnostics: FloodFillDiagnostics,
 }
 
 pub struct DistanceTransform {

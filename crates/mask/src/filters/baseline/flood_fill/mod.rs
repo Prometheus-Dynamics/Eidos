@@ -1,11 +1,26 @@
 pub(crate) use super::*;
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct FloodFillRunStats {
+    pub(crate) filled_pixels: u32,
+    pub(crate) queue_high_water: usize,
+}
+
+impl From<FloodFillRunStats> for FloodFillDiagnostics {
+    fn from(value: FloodFillRunStats) -> Self {
+        Self {
+            filled_pixels: value.filled_pixels,
+            queue_high_water: value.queue_high_water,
+        }
+    }
+}
+
 pub(crate) fn seeded_flood_fill(
     mask: &mut MaskFrame,
     seed_x: u32,
     seed_y: u32,
     fill: u8,
     scratch: &mut Scratch,
-) -> EidosResult<u32> {
+) -> EidosResult<FloodFillRunStats> {
     validate_mask_dst(mask)?;
     validate_writable(mask.as_frame_mut())?;
     let rows = mask.as_frame().visible_rows(0)?;
@@ -24,7 +39,7 @@ pub(crate) fn seeded_flood_fill(
     let target_on = seed_row.data()[seed_x] != 0;
     let fill_value = if fill == 0 { 0 } else { 255 };
     if target_on == (fill_value != 0) {
-        return Ok(0);
+        return Ok(FloodFillRunStats::default());
     }
 
     let pixels = width.saturating_mul(height);
@@ -91,7 +106,10 @@ pub(crate) fn seeded_flood_fill(
         }
     }
 
-    Ok(filled)
+    Ok(FloodFillRunStats {
+        filled_pixels: filled,
+        queue_high_water: queue.len(),
+    })
 }
 
 pub(crate) fn seeded_flood_fill_output(
@@ -101,7 +119,7 @@ pub(crate) fn seeded_flood_fill_output(
     seed_y: u32,
     mode: FloodFillOutputMode,
     scratch: &mut Scratch,
-) -> EidosResult<u32> {
+) -> EidosResult<FloodFillRunStats> {
     validate_mask_dst(src)?;
     validate_mask_dst(dst)?;
     validate_same_dimensions(src.as_frame(), dst.as_frame())?;
@@ -149,7 +167,10 @@ pub(crate) fn seeded_flood_fill_output(
         rows, width, height, visited, stride, queue, target_on,
     )?);
     write_flood_output_from_mask_bitset(rows, dst, width, visited, stride, mode)?;
-    Ok(filled)
+    Ok(FloodFillRunStats {
+        filled_pixels: filled,
+        queue_high_water: queue.len(),
+    })
 }
 
 pub(crate) fn tolerance_luma_flood_fill(
@@ -159,7 +180,7 @@ pub(crate) fn tolerance_luma_flood_fill(
     seed_y: u32,
     config: LumaFloodFillConfig,
     scratch: &mut Scratch,
-) -> EidosResult<u32> {
+) -> EidosResult<FloodFillRunStats> {
     let source = luma_source(src, LumaPolicy::PreferNative)?;
     validate_same_dimensions(src, dst.as_frame())?;
     validate_mask_dst(dst)?;
@@ -227,7 +248,10 @@ pub(crate) fn tolerance_luma_flood_fill(
         config.tolerance,
     )?);
     write_flood_output_from_luma_bitset(rows, dst, width, visited, stride, config.output)?;
-    Ok(filled)
+    Ok(FloodFillRunStats {
+        filled_pixels: filled,
+        queue_high_water: queue.len(),
+    })
 }
 
 pub(crate) fn seeded_flood_fill_output_mask(
@@ -239,7 +263,7 @@ pub(crate) fn seeded_flood_fill_output_mask(
     seed_y: usize,
     target_on: bool,
     scratch: &mut Scratch,
-) -> EidosResult<u32> {
+) -> EidosResult<FloodFillRunStats> {
     let pixels = width.saturating_mul(height);
     validate_u32_queue_capacity(pixels, "flood fill queue exceeds u32 pixel index capacity")?;
     zero_mask(dst)?;
@@ -261,7 +285,10 @@ pub(crate) fn seeded_flood_fill_output_mask(
     filled = filled.saturating_add(flood_mask_region_to_output(
         rows, width, height, dst_data, dst_stride, queue, target_on,
     )?);
-    Ok(filled)
+    Ok(FloodFillRunStats {
+        filled_pixels: filled,
+        queue_high_water: queue.len(),
+    })
 }
 
 pub(crate) fn tolerance_luma_flood_fill_mask(
@@ -274,7 +301,7 @@ pub(crate) fn tolerance_luma_flood_fill_mask(
     seed_value: u8,
     tolerance: u8,
     scratch: &mut Scratch,
-) -> EidosResult<u32> {
+) -> EidosResult<FloodFillRunStats> {
     let pixels = width.saturating_mul(height);
     validate_u32_queue_capacity(
         pixels,
@@ -299,7 +326,10 @@ pub(crate) fn tolerance_luma_flood_fill_mask(
     filled = filled.saturating_add(flood_luma_region_to_output(
         rows, width, height, dst_data, dst_stride, queue, seed_value, tolerance,
     )?);
-    Ok(filled)
+    Ok(FloodFillRunStats {
+        filled_pixels: filled,
+        queue_high_water: queue.len(),
+    })
 }
 
 pub(crate) fn flood_mask_region_to_output(

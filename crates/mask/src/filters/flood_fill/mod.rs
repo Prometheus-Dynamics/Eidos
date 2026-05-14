@@ -5,6 +5,7 @@ impl SeededFloodFill {
         Self {
             config,
             scratch: Scratch::new(),
+            diagnostics: FloodFillDiagnostics::default(),
         }
     }
 
@@ -16,14 +17,20 @@ impl SeededFloodFill {
         self.scratch.diagnostics()
     }
 
+    pub fn diagnostics(&self) -> FloodFillDiagnostics {
+        self.diagnostics
+    }
+
     pub fn apply(&mut self, args: SeededFloodFillArgs<'_>) -> EidosResult<u32> {
-        seeded_flood_fill(
+        let stats = seeded_flood_fill(
             args.mask,
             args.seed_x,
             args.seed_y,
             self.config.fill,
             &mut self.scratch,
-        )
+        )?;
+        self.diagnostics = stats.into();
+        Ok(stats.filled_pixels)
     }
 
     pub fn apply_output(
@@ -31,14 +38,16 @@ impl SeededFloodFill {
         mode: FloodFillOutputMode,
         args: FloodFillOutputArgs<'_>,
     ) -> EidosResult<u32> {
-        seeded_flood_fill_output(
+        let stats = seeded_flood_fill_output(
             args.src,
             args.dst,
             args.seed_x,
             args.seed_y,
             mode,
             &mut self.scratch,
-        )
+        )?;
+        self.diagnostics = stats.into();
+        Ok(stats.filled_pixels)
     }
 }
 
@@ -47,6 +56,7 @@ impl ToleranceLumaFloodFill {
         Self {
             config,
             scratch: Scratch::new(),
+            diagnostics: FloodFillDiagnostics::default(),
         }
     }
 
@@ -58,14 +68,20 @@ impl ToleranceLumaFloodFill {
         self.scratch.diagnostics()
     }
 
+    pub fn diagnostics(&self) -> FloodFillDiagnostics {
+        self.diagnostics
+    }
+
     pub fn apply(&mut self, args: LumaFloodFillArgs<'_>) -> EidosResult<u32> {
-        tolerance_luma_flood_fill(
+        let stats = tolerance_luma_flood_fill(
             args.src,
             args.dst,
             args.seed_x,
             args.seed_y,
             self.config,
             &mut self.scratch,
-        )
+        )?;
+        self.diagnostics = stats.into();
+        Ok(stats.filled_pixels)
     }
 }
