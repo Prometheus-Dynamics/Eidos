@@ -478,6 +478,94 @@ fn span_blend_modes_match_expected_packed_layouts() {
 }
 
 #[test]
+fn span_uses_config_alpha_fast_paths() {
+    let mut transparent = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 1,
+    })
+    .format(FixtureFormat::Rgba)
+    .build()
+    .expect("transparent frame");
+    transparent
+        .visible_rows_mut(0)
+        .expect("transparent rows")
+        .for_each_row_mut(|_, mut row| {
+            row.data()
+                .copy_from_slice(&[10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120]);
+        });
+    PrimitiveDrawer::new(DrawConfig {
+        blend: BlendMode::SourceOver,
+        ..DrawConfig::default()
+    })
+    .apply(DrawArgs {
+        frame: &mut transparent,
+        primitives: &[DrawPrimitive::Rect {
+            rect: RectI {
+                x: 0,
+                y: 0,
+                width: 3,
+                height: 1,
+            },
+            color: Rgba8 {
+                r: 255,
+                g: 0,
+                b: 0,
+                a: 0,
+            },
+            filled: true,
+        }],
+    })
+    .expect("transparent source-over span");
+    assert_eq!(
+        &transparent
+            .planes()
+            .pop()
+            .expect("transparent plane")
+            .data()[0..12],
+        &[10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120]
+    );
+
+    let mut opaque = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 1,
+    })
+    .format(FixtureFormat::Bgra)
+    .build()
+    .expect("opaque frame");
+    opaque
+        .visible_rows_mut(0)
+        .expect("opaque rows")
+        .for_each_row_mut(|_, mut row| row.data().fill(100));
+    PrimitiveDrawer::new(DrawConfig {
+        blend: BlendMode::SourceOver,
+        ..DrawConfig::default()
+    })
+    .apply(DrawArgs {
+        frame: &mut opaque,
+        primitives: &[DrawPrimitive::Rect {
+            rect: RectI {
+                x: 0,
+                y: 0,
+                width: 2,
+                height: 1,
+            },
+            color: Rgba8 {
+                r: 1,
+                g: 2,
+                b: 3,
+                a: 255,
+            },
+            filled: true,
+        }],
+    })
+    .expect("opaque source-over span");
+    assert_eq!(
+        &opaque.planes().pop().expect("opaque plane").data()[0..8],
+        &[3, 2, 1, 255, 3, 2, 1, 255]
+    );
+}
+
+#[test]
 fn closed_polyline_draws_final_segment() {
     let mut frame = FrameFixture::new(FixtureSize {
         width: 3,
