@@ -371,6 +371,7 @@ pub struct GaussianBlur {
     pub(crate) luma_ring: Vec<u8>,
     pub(crate) luma_tags: Vec<usize>,
     pub(crate) kernel: Vec<u32>,
+    pub(crate) metrics: CvMetricsState,
 }
 
 pub struct MedianBlur {

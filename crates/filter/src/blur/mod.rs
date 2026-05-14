@@ -5,8 +5,8 @@ use crate::{
     MedianBlur, SpeckleDenoise, SpeckleDenoiseConfig,
 };
 use eidos_core::{
-    CvDimensions, CvInstrumentedOp, CvMetricsLevel, CvOperationId, CvOperationMetrics,
-    CvPathDeclaration, CvPathKind, CvPathPolicy, EidosError, FourCc,
+    CvDimensions, CvInstrumentedOp, CvMetricsLevel, CvMetricsState, CvOperationId,
+    CvOperationMetrics, CvPathDeclaration, CvPathKind, CvPathPolicy, EidosError, FourCc,
 };
 use eidos_frame::{
     FrameFormatClass, LumaPolicy, LumaRows, LumaSourceKind, PackedChannels, luma_source,

@@ -804,6 +804,77 @@ fn gaussian_blur_reads_packed_bgr_luma() {
 }
 
 #[test]
+fn gaussian_blur_metrics_report_path_io_scratch_and_stages() {
+    let src = luma_src(3, 3, 1, &[10, 20, 30, 40, 50, 60, 70, 80, 90]);
+    let mut dst = luma_dst(3, 3, 1);
+    let mut blur = GaussianBlur::new(BlurConfig {
+        radius: 2,
+        border: BorderMode::Clamp,
+    })
+    .with_metrics_level(CvMetricsLevel::Detailed);
+
+    blur.apply(FrameToFrameArgs {
+        src: &src,
+        dst: &mut dst,
+    })
+    .expect("gaussian blur");
+
+    let metrics = blur.metrics();
+    assert_eq!(
+        metrics.operation_id,
+        eidos_core::CvOperationId::FilterGaussianBlur
+    );
+    assert_eq!(metrics.selected_path, CvPathKind::Native);
+    assert_eq!(metrics.input_format, Some(FourCc::R8));
+    assert_eq!(metrics.output_format, Some(FourCc::R8));
+    assert_eq!(metrics.counters.input_pixels_read, 9);
+    assert_eq!(metrics.counters.output_pixels_written, 9);
+    assert_eq!(metrics.counters.input_bytes_read, 9);
+    assert_eq!(metrics.counters.output_bytes_written, 9);
+    assert_eq!(
+        metrics.counters.scratch_high_water_bytes,
+        blur.scratch_capacity_bytes()
+    );
+    assert_eq!(metrics.events[0].kind, CvEventKind::SelectedNativePath);
+    assert_eq!(metrics.stage_timings.len(), 2);
+    assert_eq!(metrics.stage_timings[0].stage_id, 1);
+    assert_eq!(metrics.stage_timings[1].stage_id, 2);
+}
+
+#[test]
+fn gaussian_blur_rejects_derived_luma_when_native_path_required() {
+    let src = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 1,
+    })
+    .format(FixtureFormat::Bgr3)
+    .pattern(FixturePattern::Solid(255))
+    .build()
+    .expect("src");
+    let mut dst = luma_dst(2, 1, 1);
+    let mut blur = GaussianBlur::new(BlurConfig {
+        radius: 0,
+        border: BorderMode::Clamp,
+    })
+    .with_metrics_level(CvMetricsLevel::Summary)
+    .with_path_policy(CvPathPolicy::RequireNative);
+
+    assert!(matches!(
+        blur.apply(FrameToFrameArgs {
+            src: &src,
+            dst: &mut dst,
+        }),
+        Err(EidosError::OperationFailed { .. })
+    ));
+    assert_eq!(blur.metrics().selected_path, CvPathKind::Unsupported);
+    assert_eq!(blur.metrics().counters.fallback_paths, 1);
+    assert_eq!(
+        blur.metrics().events[0].kind,
+        CvEventKind::PathRejectedByPolicy
+    );
+}
+
+#[test]
 fn median_blur_reads_packed_bgr_luma_through_row_cache() {
     let pixels = [10, 90, 20, 40, 255, 60, 70, 30, 80];
     let mut src = FrameFixture::new(FixtureSize {
