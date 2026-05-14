@@ -6,6 +6,8 @@ mod fallback_pixels;
 mod fast_paths;
 mod plan;
 mod row_writers;
+#[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+mod x86;
 
 pub(crate) use component_math::*;
 pub(crate) use dispatch::demosaic_bayer_to_packed;

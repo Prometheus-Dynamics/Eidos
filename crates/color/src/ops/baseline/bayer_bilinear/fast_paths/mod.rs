@@ -1,3 +1,5 @@
+#[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+use super::x86;
 use super::*;
 #[inline(always)]
 pub(crate) fn demosaic_rggb_bilinear_fast<
@@ -45,8 +47,20 @@ pub(crate) fn demosaic_rggb_bilinear_fast<
 
         let interior_end = width - 1;
         let mut x = 1usize;
+        #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+        if !GREEN_SMOOTHED {
+            x = x86::demosaic_rggb_standard_row::<BGR, BPP>(
+                top,
+                center,
+                bottom,
+                dst,
+                width,
+                x,
+                y & 1 == 0,
+            );
+        }
         if y & 1 == 0 {
-            for pair in dst[BPP..interior_end * BPP].chunks_exact_mut(BPP * 2) {
+            for pair in dst[x * BPP..interior_end * BPP].chunks_exact_mut(BPP * 2) {
                 let red_g = avg_bayer_sum2(center[x - 1] as u16 + center[x + 1] as u16);
                 let red_b = avg_bayer_sum2(top[x] as u16 + bottom[x] as u16);
                 let green = green_site_value::<GREEN_SMOOTHED>(top, center, bottom, x);
@@ -78,7 +92,7 @@ pub(crate) fn demosaic_rggb_bilinear_fast<
                 write_bilinear_fast_components_at::<BGR, BPP>(dst, x * BPP, red, green, blue);
             }
         } else {
-            for pair in dst[BPP..interior_end * BPP].chunks_exact_mut(BPP * 2) {
+            for pair in dst[x * BPP..interior_end * BPP].chunks_exact_mut(BPP * 2) {
                 let green = avg_bayer_sum4(
                     center[x - 1] as u16 + center[x + 1] as u16 + top[x] as u16 + bottom[x] as u16,
                 );

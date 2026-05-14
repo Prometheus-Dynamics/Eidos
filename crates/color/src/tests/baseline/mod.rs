@@ -304,6 +304,57 @@ fn bayer_bilinear_equal_rows_match_oracle_for_patterns_and_layouts() {
 }
 
 #[test]
+fn bayer_bilinear_wide_rows_match_oracle_for_x86_chunked_paths() {
+    let width = 37usize;
+    let height = 6usize;
+    let source: Vec<u8> = (0..width * height)
+        .map(|i| ((i * 37 + i / 3 * 11 + 17) & 0xff) as u8)
+        .collect();
+    let patterns = [FixtureFormat::BayerRggb, FixtureFormat::BayerBggr];
+    let layouts = [FixtureFormat::Rgb3, FixtureFormat::Bgr3];
+
+    for pattern in patterns {
+        for layout in layouts {
+            let mut bayer = FrameFixture::new(FixtureSize {
+                width: width as u32,
+                height: height as u32,
+            })
+            .format(pattern)
+            .pattern(FixturePattern::Zero)
+            .build()
+            .expect("bayer");
+            bayer
+                .planes_mut()
+                .pop()
+                .expect("plane")
+                .data()
+                .copy_from_slice(&source);
+            let mut rgb = FrameFixture::new(FixtureSize {
+                width: width as u32,
+                height: height as u32,
+            })
+            .format(layout)
+            .build()
+            .expect("rgb");
+
+            BayerDemosaicToRgb::new_with_algorithm(BayerDemosaicAlgorithm::Bilinear3x3)
+                .apply(ColorConvertArgs {
+                    src: &bayer,
+                    dst: &mut rgb,
+                })
+                .expect("demosaic");
+
+            let expected = bayer_bilinear_oracle(&source, width, height, pattern, layout);
+            assert_eq!(
+                rgb.planes().pop().expect("rgb").data(),
+                expected.as_slice(),
+                "pattern {pattern:?} layout {layout:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn color_to_luma_supports_coefficients_and_roi() {
     let mut src = FrameFixture::new(FixtureSize {
         width: 3,
