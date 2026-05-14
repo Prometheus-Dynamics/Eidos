@@ -139,10 +139,10 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [ ] Add borrowed plane/row view helpers for packed, planar, and semi-planar formats.
 - [x] Add exact luma coefficient documentation and tests against every caller's expected values. `packed_luma_rgb`, `packed_luma_rgb_rounded`, and `packed_luma_sum` document the Rec.601 policies and have parity coverage.
 - [x] Add shared row-pair kernels for two-frame operations. Frame now owns row-pair SAD and scene-change delta stats for native, NV12, YUYV, same-packed, and mixed luma sources.
-- [ ] Add shared row-ring fill from any supported input format.
+- [x] Add shared row-ring fill from any supported input format. Frame now owns tagged luma row-ring fill for native luma, packed RGB/BGR/RGBA/BGRA, YUYV, NV12, and Bayer rows.
 - [ ] Add stride/padding fuzz tests.
 - [ ] Add helpers for safe output alias checks used by in-place operations.
-- [ ] Add operation-independent bandwidth estimation helpers for metrics.
+- [x] Add operation-independent bandwidth estimation helpers for metrics. Frame now exposes visible-frame byte estimates and row-stream read/write bandwidth estimates by format class.
 
 ### `eidos-color`
 

@@ -1905,6 +1905,46 @@ fn validates_host_owned_readable_frame() {
 }
 
 #[test]
+fn bandwidth_estimates_visible_bytes_by_format_class() {
+    assert_eq!(visible_frame_bytes(4, 2, FrameFormatClass::Luma8), Some(8));
+    assert_eq!(
+        visible_frame_bytes(4, 2, FrameFormatClass::PackedColor(PackedChannels::Rgba)),
+        Some(32)
+    );
+    assert_eq!(visible_frame_bytes(4, 2, FrameFormatClass::Yuyv), Some(16));
+    assert_eq!(
+        visible_frame_bytes(5, 3, FrameFormatClass::Nv12),
+        Some(15 + 12)
+    );
+    assert_eq!(
+        visible_frame_bytes(
+            4,
+            2,
+            FrameFormatClass::HighBitDepth(HighBitDepthKind::Rgb16)
+        ),
+        Some(48)
+    );
+    assert_eq!(
+        visible_frame_bytes(4, 2, FrameFormatClass::Compressed),
+        None
+    );
+
+    let estimate = estimate_row_stream_bandwidth(
+        4,
+        2,
+        &[
+            FrameFormatClass::Luma8,
+            FrameFormatClass::PackedColor(PackedChannels::Rgb),
+        ],
+        &[FrameFormatClass::Luma8],
+    )
+    .expect("bandwidth");
+    assert_eq!(estimate.read_bytes, 8 + 24);
+    assert_eq!(estimate.written_bytes, 8);
+    assert_eq!(estimate.total_bytes(), 40);
+}
+
+#[test]
 fn creates_luma_source_for_packed_color_without_copy() {
     let frame = frame(FourCc::BGR3, 4, 2, 12);
     let source = luma_source(&frame, LumaPolicy::PreferNative).expect("luma source");

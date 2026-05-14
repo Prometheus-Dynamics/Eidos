@@ -141,6 +141,18 @@ pub enum FrameFormatClass {
     Unsupported,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FrameBandwidthEstimate {
+    pub read_bytes: usize,
+    pub written_bytes: usize,
+}
+
+impl FrameBandwidthEstimate {
+    pub fn total_bytes(self) -> usize {
+        self.read_bytes.saturating_add(self.written_bytes)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChromaSiting {
     None,

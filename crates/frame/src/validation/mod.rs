@@ -1,8 +1,8 @@
 use crate::{
     AlphaInfo, AlphaPolicy, ChromaPolicy, EidosError, EidosResult, FormatPolicy, FourCc,
-    FrameDescription, FrameFormatClass, FrameLease, FrameLeaseDescriptor, FrameMutability,
-    FrameResidency, FrameRoi, MaskFrame, OperationContext, RasterRole, ReadableFrame,
-    WritableFrame,
+    FrameBandwidthEstimate, FrameDescription, FrameFormatClass, FrameLease, FrameLeaseDescriptor,
+    FrameMutability, FrameResidency, FrameRoi, MaskFrame, OperationContext, RasterRole,
+    ReadableFrame, WritableFrame,
 };
 
 pub fn describe(frame: &FrameLease) -> FrameDescription<'_> {
@@ -87,6 +87,53 @@ pub fn visible_row_bytes(width: u32, format_class: FrameFormatClass) -> Option<u
         FrameFormatClass::HighBitDepth(kind) => width.checked_mul(kind.bytes_per_pixel()),
         _ => None,
     }
+}
+
+pub fn visible_frame_bytes(
+    width: u32,
+    height: u32,
+    format_class: FrameFormatClass,
+) -> Option<usize> {
+    let width = width as usize;
+    let height = height as usize;
+    match format_class {
+        FrameFormatClass::Luma8 | FrameFormatClass::Bayer(_) => width.checked_mul(height),
+        FrameFormatClass::Nv12 => {
+            let y_bytes = width.checked_mul(height)?;
+            let chroma_width_bytes = width.checked_add(1)? / 2 * 2;
+            let chroma_height = height.checked_add(1)? / 2;
+            let chroma_bytes = chroma_width_bytes.checked_mul(chroma_height)?;
+            y_bytes.checked_add(chroma_bytes)
+        }
+        FrameFormatClass::Yuyv => width.checked_mul(2)?.checked_mul(height),
+        FrameFormatClass::PackedColor(channels) => width
+            .checked_mul(channels.bytes_per_pixel())?
+            .checked_mul(height),
+        FrameFormatClass::HighBitDepth(kind) => width
+            .checked_mul(kind.bytes_per_pixel())?
+            .checked_mul(height),
+        FrameFormatClass::Compressed | FrameFormatClass::Unsupported => None,
+    }
+}
+
+pub fn estimate_row_stream_bandwidth(
+    width: u32,
+    height: u32,
+    read_formats: &[FrameFormatClass],
+    write_formats: &[FrameFormatClass],
+) -> Option<FrameBandwidthEstimate> {
+    let mut estimate = FrameBandwidthEstimate::default();
+    for format in read_formats {
+        estimate.read_bytes = estimate
+            .read_bytes
+            .checked_add(visible_frame_bytes(width, height, *format)?)?;
+    }
+    for format in write_formats {
+        estimate.written_bytes = estimate
+            .written_bytes
+            .checked_add(visible_frame_bytes(width, height, *format)?)?;
+    }
+    Some(estimate)
 }
 
 pub fn validate_plane_minimum(
