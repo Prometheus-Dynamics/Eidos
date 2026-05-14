@@ -3,11 +3,11 @@ use crate::{
     FrameLease, FrameRoi, FrameRoiView, LumaPolicy, LumaRow, LumaRows, LumaSource, LumaSourceKind,
     MultiPlaneRoi, PackedChannels, PackedColorRow, PackedColorRowMut, PackedColorRows,
     PackedColorRowsMut, PackedColorSink, PackedColorSource, Plane, PlaneRoi, RoiLumaRow,
-    RoiLumaRows, RoiPackedColorRow, RoiPackedColorRows, YuvChroma, luma_strided_row, packed_luma,
-    packed_luma_fast, packed_luma_rgb, packed_luma_row, packed_rgb_offsets,
-    sum_abs_diff_luma_strided_row, sum_abs_diff_native_row, sum_abs_diff_packed_luma_row,
-    validate_host_readable_layout, validate_readable, validate_subsampled_roi_alignment,
-    validate_writable,
+    RoiLumaRows, RoiPackedColorRow, RoiPackedColorRows, YuvChroma, luma_strided_row,
+    min_max_strided_u8_row, min_max_u8_row, packed_luma, packed_luma_fast, packed_luma_rgb,
+    packed_luma_row, packed_rgb_offsets, sum_abs_diff_luma_strided_row, sum_abs_diff_native_row,
+    sum_abs_diff_packed_luma_row, validate_host_readable_layout, validate_readable,
+    validate_subsampled_roi_alignment, validate_writable,
 };
 
 impl<'a> LumaSource<'a> {
@@ -746,35 +746,18 @@ pub fn min_max_luma_rows(rows: LumaRows<'_>) -> EidosResult<(u8, u8)> {
         LumaSourceKind::Native | LumaSourceKind::Nv12 => {
             for y in 0..rows.len() {
                 let row = rows.row(y)?;
-                let data = row
-                    .data()
-                    .get(..width)
-                    .ok_or(EidosError::InvalidFrameDescriptor {
-                        reason: "native luma min/max row is shorter than visible width",
-                    })?;
-                for value in data {
-                    min_value = min_value.min(*value);
-                    max_value = max_value.max(*value);
+                if let Some((row_min, row_max)) = min_max_u8_row(width, row.data())? {
+                    min_value = min_value.min(row_min);
+                    max_value = max_value.max(row_max);
                 }
             }
         }
         LumaSourceKind::Yuyv => {
-            let required = width
-                .checked_mul(2)
-                .ok_or(EidosError::InvalidFrameDescriptor {
-                    reason: "YUYV luma min/max row byte count overflowed",
-                })?;
             for y in 0..rows.len() {
                 let row = rows.row(y)?;
-                let data =
-                    row.data()
-                        .get(..required)
-                        .ok_or(EidosError::InvalidFrameDescriptor {
-                            reason: "YUYV luma min/max row is shorter than visible width",
-                        })?;
-                for value in data.iter().step_by(2).take(width) {
-                    min_value = min_value.min(*value);
-                    max_value = max_value.max(*value);
+                if let Some((row_min, row_max)) = min_max_strided_u8_row(2, width, row.data())? {
+                    min_value = min_value.min(row_min);
+                    max_value = max_value.max(row_max);
                 }
             }
         }

@@ -1154,6 +1154,34 @@ fn equality_and_greater_than_mask_rows_match_expected_values_for_tail_widths() {
 }
 
 #[test]
+fn min_max_rows_match_expected_values_for_tail_widths() {
+    for width in [0usize, 1, 2, 7, 16, 17, 31] {
+        let src: Vec<u8> = (0..width + 5)
+            .map(|index| ((index * 37 + 19) & 0xff) as u8)
+            .collect();
+        let expected = if width == 0 {
+            None
+        } else {
+            let visible = &src[..width];
+            Some((
+                *visible.iter().min().expect("min"),
+                *visible.iter().max().expect("max"),
+            ))
+        };
+        assert_eq!(min_max_u8_row(width, &src).expect("min/max"), expected);
+
+        let mut strided = vec![0xAA; width * 3 + 5];
+        for x in 0..width {
+            strided[x * 3] = src[x];
+        }
+        assert_eq!(
+            min_max_strided_u8_row(3, width, &strided).expect("strided min/max"),
+            expected
+        );
+    }
+}
+
+#[test]
 fn pack_unpack_rows_match_expected_values_for_tail_widths() {
     for width in [0usize, 1, 2, 7, 16, 17, 31] {
         let src_u8: Vec<u8> = (0..width + 5)

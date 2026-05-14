@@ -702,6 +702,56 @@ pub fn greater_than_mask_u8_row(
     Ok(len)
 }
 
+pub fn min_max_u8_row(width: usize, src: &[u8]) -> EidosResult<Option<(u8, u8)>> {
+    let src = src.get(..width).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "u8 min/max source row is shorter than visible width",
+    })?;
+    if src.is_empty() {
+        return Ok(None);
+    }
+    let mut min_value = u8::MAX;
+    let mut max_value = u8::MIN;
+    for value in src.iter().copied() {
+        min_value = min_value.min(value);
+        max_value = max_value.max(value);
+    }
+    Ok(Some((min_value, max_value)))
+}
+
+pub fn min_max_strided_u8_row(
+    stride: usize,
+    width: usize,
+    src: &[u8],
+) -> EidosResult<Option<(u8, u8)>> {
+    if stride == 0 {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "strided min/max row stride must be non-zero",
+        });
+    }
+    if width == 0 {
+        return Ok(None);
+    }
+    let required = width
+        .saturating_sub(1)
+        .checked_mul(stride)
+        .and_then(|last| last.checked_add(1))
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "strided min/max row byte count overflowed",
+        })?;
+    let src = src
+        .get(..required)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "strided min/max source row is shorter than visible width",
+        })?;
+    let mut min_value = u8::MAX;
+    let mut max_value = u8::MIN;
+    for value in src.iter().step_by(stride).take(width).copied() {
+        min_value = min_value.min(value);
+        max_value = max_value.max(value);
+    }
+    Ok(Some((min_value, max_value)))
+}
+
 pub fn unpack_u8_to_u16_row(width: usize, src: &[u8], dst: &mut [u16]) -> EidosResult<usize> {
     let len = width.min(dst.len());
     let src = src.get(..len).ok_or(EidosError::InvalidFrameDescriptor {
