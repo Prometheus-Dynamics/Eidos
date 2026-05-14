@@ -3,6 +3,8 @@ use crate::{Clahe, ClaheConfig, EidosResult, LumaInPlaceArgs};
 use eidos_core::EidosError;
 use eidos_frame::validate_writable;
 
+const CLAHE_HISTOGRAM_SCAN_THRESHOLD: usize = 32;
+
 impl Clahe {
     pub fn new(config: ClaheConfig) -> Self {
         Self {
@@ -108,7 +110,10 @@ fn build_touched_equalize_table(
     if touched_bins.is_empty() {
         return;
     }
-    touched_bins.sort_unstable();
+    let scan_histogram = touched_bins.len() >= CLAHE_HISTOGRAM_SCAN_THRESHOLD;
+    if !scan_histogram {
+        touched_bins.sort_unstable();
+    }
     let total: u32 = touched_bins
         .iter()
         .map(|bin| histogram[*bin as usize])
@@ -136,6 +141,12 @@ fn build_touched_equalize_table(
     let remainder = excess % 256;
     let cdf_min = if add_each > 0 || remainder > 0 {
         add_each + u32::from(remainder > 0)
+    } else if scan_histogram {
+        histogram
+            .iter()
+            .copied()
+            .find(|count| *count != 0)
+            .unwrap_or(0)
     } else {
         histogram[touched_bins[0] as usize]
     };
@@ -149,29 +160,75 @@ fn build_touched_equalize_table(
 
     let mut cdf = 0u32;
     let mut previous_bin = 0usize;
-    for bin in touched_bins.iter().copied() {
-        let bin_index = bin as usize;
-        cdf = cdf.saturating_add(redistributed_cdf(
-            add_each,
-            remainder,
-            previous_bin,
-            bin_index,
-        ));
-        let count = if clip_limit == 0 {
-            histogram[bin_index]
-        } else {
-            histogram[bin_index].min(clip_limit)
-        };
-        cdf = cdf
-            .saturating_add(count)
-            .saturating_add(add_each)
-            .saturating_add(u32::from((bin_index as u32) < remainder));
-        let value = ((cdf.saturating_sub(cdf_min)) as f32 / (total - cdf_min) as f32) * 255.0;
-        table[bin_index] = value.round().clamp(0.0, 255.0) as u8;
-        previous_bin = bin_index + 1;
+    if scan_histogram {
+        for bin_index in 0..histogram.len() {
+            if histogram[bin_index] == 0 {
+                continue;
+            }
+            write_equalized_bin(
+                histogram,
+                table,
+                clip_limit,
+                add_each,
+                remainder,
+                cdf_min,
+                total,
+                &mut cdf,
+                &mut previous_bin,
+                bin_index,
+            );
+        }
+    } else {
+        for bin in touched_bins.iter().copied() {
+            write_equalized_bin(
+                histogram,
+                table,
+                clip_limit,
+                add_each,
+                remainder,
+                cdf_min,
+                total,
+                &mut cdf,
+                &mut previous_bin,
+                bin as usize,
+            );
+        }
     }
 
     debug_assert_eq!(clipped_sum.saturating_add(excess), total);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn write_equalized_bin(
+    histogram: &[u32; 256],
+    table: &mut [u8; 256],
+    clip_limit: u32,
+    add_each: u32,
+    remainder: u32,
+    cdf_min: u32,
+    total: u32,
+    cdf: &mut u32,
+    previous_bin: &mut usize,
+    bin_index: usize,
+) {
+    *cdf = cdf.saturating_add(redistributed_cdf(
+        add_each,
+        remainder,
+        *previous_bin,
+        bin_index,
+    ));
+    let count = if clip_limit == 0 {
+        histogram[bin_index]
+    } else {
+        histogram[bin_index].min(clip_limit)
+    };
+    *cdf = cdf
+        .saturating_add(count)
+        .saturating_add(add_each)
+        .saturating_add(u32::from((bin_index as u32) < remainder));
+    let value = ((cdf.saturating_sub(cdf_min)) as f32 / (total - cdf_min) as f32) * 255.0;
+    table[bin_index] = value.round().clamp(0.0, 255.0) as u8;
+    *previous_bin = bin_index + 1;
 }
 
 fn redistributed_cdf(add_each: u32, remainder: u32, start: usize, end: usize) -> u32 {

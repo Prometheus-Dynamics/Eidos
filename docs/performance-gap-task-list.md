@@ -522,11 +522,12 @@ Draw is not memory-heavy, but several rows are slow enough to break the 10 ms ta
 ### CLAHE
 
 - [ ] Split CLAHE metrics into tile histogram, clipping, redistribution, interpolation, and output write.
+- [x] Avoid per-tile sorting for high-occupancy histograms without changing the tile-local equalization algorithm. `build_touched_equalize_table` now keeps the sorted touched-bin path for sparse tiles and scans the fixed 256-bin histogram for high-occupancy tiles, with explicit lowest-bin handling for `cdf_min`. Focused 1080p x86 rerun `metrics/current-clahe-hybrid-bin-scan-2026-05-14` improves random rows from roughly `24.5 ms` to `18.9-19.1 ms`, gradient from roughly `16.8 ms` to `13.8-14.0 ms`, and keeps camera/sparse/dense at roughly `3.2-4.0 ms`, all with `0 B` scratch.
 - [ ] Reuse tile histograms and clip buffers across frames.
 - [ ] Add smaller histogram storage where bin count is below 256.
 - [ ] Add x86 histogram update only after scalar tiling is cache-friendly.
 - [ ] Add tile-row output interpolation kernels.
-- [ ] Target: bring `clahe` worst local time below `10 ms` on random/camera fixtures.
+- [ ] Target: bring `clahe` worst local time below `10 ms` on random/camera fixtures. Camera is already below target (`3.9-4.0 ms`); random remains above target at roughly `19 ms`, so the next CLAHE work needs to reduce tile histogram/output passes rather than only equalization-table setup.
 
 ## Color Math
 
