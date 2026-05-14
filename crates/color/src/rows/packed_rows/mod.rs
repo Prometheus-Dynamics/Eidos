@@ -395,22 +395,13 @@ fn transform_packed_rgb_rows<F>(
 where
     F: FnMut(Rgb8) -> Rgb8,
 {
-    if src_channels == dst_channels {
+    let plan = PackedColorConversionPlan::new(src_channels, dst_channels);
+    if plan.mode == PackedConversionMode::SameLayout {
         return transform_packed_rgb_rows_same_layout(src_channels, width, src, dst, convert);
     }
-    if matches!(
-        (src_channels, dst_channels),
-        (PackedChannels::Rgb, PackedChannels::Rgba)
-            | (PackedChannels::Rgba, PackedChannels::Rgb)
-            | (PackedChannels::Bgr, PackedChannels::Bgra)
-            | (PackedChannels::Bgra, PackedChannels::Bgr)
-    ) {
+    if plan.mode == PackedConversionMode::AlphaChange {
         return transform_packed_rgb_rows_alpha_change(src_channels, width, src, dst, convert);
     }
-    let src_bpp = src_channels.bytes_per_pixel();
-    let dst_bpp = dst_channels.bytes_per_pixel();
-    let src_offsets = rgba_offsets(src_channels);
-    let dst_offsets = rgba_offsets(dst_channels);
     let mut result = Ok(());
     dst.for_each_row_mut(|y, mut dst_row| {
         if result.is_err() {
@@ -424,20 +415,24 @@ where
         };
         for (src_pixel, dst_pixel) in src_row
             .data()
-            .chunks_exact(src_bpp)
-            .zip(dst_row.data().chunks_exact_mut(dst_bpp))
+            .chunks_exact(plan.src_bpp)
+            .zip(dst_row.data().chunks_exact_mut(plan.dst_bpp))
             .take(width)
         {
             let converted = convert(Rgb8 {
-                r: src_pixel[src_offsets.r],
-                g: src_pixel[src_offsets.g],
-                b: src_pixel[src_offsets.b],
+                r: src_pixel[plan.src_offsets.r],
+                g: src_pixel[plan.src_offsets.g],
+                b: src_pixel[plan.src_offsets.b],
             });
-            dst_pixel[dst_offsets.r] = converted.r;
-            dst_pixel[dst_offsets.g] = converted.g;
-            dst_pixel[dst_offsets.b] = converted.b;
-            if let Some(dst_a) = dst_offsets.a {
-                dst_pixel[dst_a] = src_offsets.a.map(|src_a| src_pixel[src_a]).unwrap_or(255);
+            dst_pixel[plan.dst_offsets.r] = converted.r;
+            dst_pixel[plan.dst_offsets.g] = converted.g;
+            dst_pixel[plan.dst_offsets.b] = converted.b;
+            if let Some(dst_a) = plan.dst_offsets.a {
+                dst_pixel[dst_a] = plan
+                    .src_offsets
+                    .a
+                    .map(|src_a| src_pixel[src_a])
+                    .unwrap_or(255);
             }
         }
     });
@@ -742,28 +737,13 @@ fn copy_packed_channel_order_rows(
     src: eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
 ) -> EidosResult<()> {
-    if matches!(
-        (src_channels, dst_channels),
-        (PackedChannels::Rgb, PackedChannels::Rgba)
-            | (PackedChannels::Rgba, PackedChannels::Rgb)
-            | (PackedChannels::Bgr, PackedChannels::Bgra)
-            | (PackedChannels::Bgra, PackedChannels::Bgr)
-    ) {
+    let plan = PackedColorConversionPlan::new(src_channels, dst_channels);
+    if plan.mode == PackedConversionMode::AlphaChange {
         return copy_packed_alpha_change_rows(src_channels, width, src, dst);
     }
-    if matches!(
-        (src_channels, dst_channels),
-        (PackedChannels::Rgb, PackedChannels::Bgr)
-            | (PackedChannels::Bgr, PackedChannels::Rgb)
-            | (PackedChannels::Rgba, PackedChannels::Bgra)
-            | (PackedChannels::Bgra, PackedChannels::Rgba)
-    ) {
+    if plan.mode == PackedConversionMode::RgbBgrSwap {
         return copy_packed_rgb_bgr_swap_rows(src_channels, width, src, dst);
     }
-    let src_bpp = src_channels.bytes_per_pixel();
-    let dst_bpp = dst_channels.bytes_per_pixel();
-    let src_offsets = rgba_offsets(src_channels);
-    let dst_offsets = rgba_offsets(dst_channels);
     let mut result = Ok(());
     dst.for_each_row_mut(|y, mut dst_row| {
         if result.is_err() {
@@ -777,15 +757,19 @@ fn copy_packed_channel_order_rows(
         };
         for (src_pixel, dst_pixel) in src_row
             .data()
-            .chunks_exact(src_bpp)
-            .zip(dst_row.data().chunks_exact_mut(dst_bpp))
+            .chunks_exact(plan.src_bpp)
+            .zip(dst_row.data().chunks_exact_mut(plan.dst_bpp))
             .take(width)
         {
-            dst_pixel[dst_offsets.r] = src_pixel[src_offsets.r];
-            dst_pixel[dst_offsets.g] = src_pixel[src_offsets.g];
-            dst_pixel[dst_offsets.b] = src_pixel[src_offsets.b];
-            if let Some(dst_a) = dst_offsets.a {
-                dst_pixel[dst_a] = src_offsets.a.map(|src_a| src_pixel[src_a]).unwrap_or(255);
+            dst_pixel[plan.dst_offsets.r] = src_pixel[plan.src_offsets.r];
+            dst_pixel[plan.dst_offsets.g] = src_pixel[plan.src_offsets.g];
+            dst_pixel[plan.dst_offsets.b] = src_pixel[plan.src_offsets.b];
+            if let Some(dst_a) = plan.dst_offsets.a {
+                dst_pixel[dst_a] = plan
+                    .src_offsets
+                    .a
+                    .map(|src_a| src_pixel[src_a])
+                    .unwrap_or(255);
             }
         }
     });
@@ -903,7 +887,61 @@ fn copy_packed_rgb_bgr_swap_rows(
     result
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum PackedConversionMode {
+    SameLayout,
+    AlphaChange,
+    RgbBgrSwap,
+    MixedLayout,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct PackedColorConversionPlan {
+    src_channels: PackedChannels,
+    dst_channels: PackedChannels,
+    src_bpp: usize,
+    dst_bpp: usize,
+    src_offsets: RgbaOffsets,
+    dst_offsets: RgbaOffsets,
+    mode: PackedConversionMode,
+}
+
+impl PackedColorConversionPlan {
+    fn new(src_channels: PackedChannels, dst_channels: PackedChannels) -> Self {
+        let mode = if src_channels == dst_channels {
+            PackedConversionMode::SameLayout
+        } else if matches!(
+            (src_channels, dst_channels),
+            (PackedChannels::Rgb, PackedChannels::Rgba)
+                | (PackedChannels::Rgba, PackedChannels::Rgb)
+                | (PackedChannels::Bgr, PackedChannels::Bgra)
+                | (PackedChannels::Bgra, PackedChannels::Bgr)
+        ) {
+            PackedConversionMode::AlphaChange
+        } else if matches!(
+            (src_channels, dst_channels),
+            (PackedChannels::Rgb, PackedChannels::Bgr)
+                | (PackedChannels::Bgr, PackedChannels::Rgb)
+                | (PackedChannels::Rgba, PackedChannels::Bgra)
+                | (PackedChannels::Bgra, PackedChannels::Rgba)
+        ) {
+            PackedConversionMode::RgbBgrSwap
+        } else {
+            PackedConversionMode::MixedLayout
+        };
+        Self {
+            src_channels,
+            dst_channels,
+            src_bpp: src_channels.bytes_per_pixel(),
+            dst_bpp: dst_channels.bytes_per_pixel(),
+            src_offsets: rgba_offsets(src_channels),
+            dst_offsets: rgba_offsets(dst_channels),
+            mode,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
 struct RgbaOffsets {
     r: usize,
     g: usize,
@@ -937,5 +975,60 @@ fn rgba_offsets(channels: PackedChannels) -> RgbaOffsets {
             b: 0,
             a: Some(3),
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn packed_conversion_plan_classifies_layout_modes() {
+        let cases = [
+            (
+                PackedChannels::Rgb,
+                PackedChannels::Rgb,
+                PackedConversionMode::SameLayout,
+            ),
+            (
+                PackedChannels::Rgb,
+                PackedChannels::Rgba,
+                PackedConversionMode::AlphaChange,
+            ),
+            (
+                PackedChannels::Bgra,
+                PackedChannels::Bgr,
+                PackedConversionMode::AlphaChange,
+            ),
+            (
+                PackedChannels::Rgb,
+                PackedChannels::Bgr,
+                PackedConversionMode::RgbBgrSwap,
+            ),
+            (
+                PackedChannels::Rgba,
+                PackedChannels::Bgra,
+                PackedConversionMode::RgbBgrSwap,
+            ),
+            (
+                PackedChannels::Rgb,
+                PackedChannels::Bgra,
+                PackedConversionMode::MixedLayout,
+            ),
+            (
+                PackedChannels::Bgra,
+                PackedChannels::Rgb,
+                PackedConversionMode::MixedLayout,
+            ),
+        ];
+
+        for (src, dst, expected) in cases {
+            let plan = PackedColorConversionPlan::new(src, dst);
+            assert_eq!(plan.src_channels, src);
+            assert_eq!(plan.dst_channels, dst);
+            assert_eq!(plan.src_bpp, src.bytes_per_pixel());
+            assert_eq!(plan.dst_bpp, dst.bytes_per_pixel());
+            assert_eq!(plan.mode, expected, "{src:?}->{dst:?}");
+        }
     }
 }

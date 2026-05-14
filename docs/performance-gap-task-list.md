@@ -147,8 +147,8 @@ These are broader catch-up tasks for every crate, including operations that are 
 ### `eidos-color`
 
 - [ ] Review every conversion for generic per-pixel closure overhead. A same-layout indexed-loop trial was rejected because focused 1080p metrics `metrics/current-color-same-layout-indexed-2026-05-14` did not improve HSV and regressed `rgb_to_ycbcr BGR3->BGR3` from the old run's roughly `2.58 ms` to roughly `5.26 ms`; mixed-layout and alpha-change paths still need review.
-- [ ] Split color conversion paths into same-layout, layout-change, channel-drop, and channel-add modes.
-- [ ] Add reusable conversion plans for video streams: coefficients, tables, output layout, and backend.
+- [x] Split color conversion paths into same-layout, layout-change, channel-drop, and channel-add modes. `PackedColorConversionPlan` classifies same-layout, alpha add/drop, RGB/BGR swap, and mixed-layout pairs before row iteration; see `docs/color-conversion-plan-audit.md`.
+- [ ] Add reusable conversion plans for video streams: coefficients, tables, output layout, and backend. `PackedColorConversionPlan` now covers reusable packed layout/output-shape setup; coefficient/table/backend caching still needs a public operation-level plan wrapper. See `docs/color-conversion-plan-audit.md`.
 - [ ] Consolidate channel swap, alpha handling, and mask apply with draw row primitives.
 - [ ] Add fixed-point paths for HSV/HSL/YCbCr where OpenCV parity tolerances allow it.
 - [x] Add table-size budget for Lab and gamma-style transforms. See `docs/color-table-and-histogram-budget.md`.
