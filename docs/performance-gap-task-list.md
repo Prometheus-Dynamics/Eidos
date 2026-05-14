@@ -536,6 +536,7 @@ Draw is not memory-heavy, but several rows are slow enough to break the 10 ms ta
 - [x] Add OpenCV tolerance notes per color conversion; do not vectorize until rounding expectations are explicit. See `docs/color-conversion-tolerances.md`.
 - [x] Add scalar fixed-point HSV conversion prototype for RGB/BGR/RGBA/BGRA. Packed-frame conversion already used `rgb_to_encoded_hsv`; ROI conversion now uses the same fixed encoded path instead of the older float HSV path, with a full-frame-vs-ROI parity test.
 - [ ] Add x86 HSV conversion only after scalar fixed-point output is locked.
+- [x] Reject HSV inverse table-hoist trial. Moving `encoded_hsv_to_rgb` table lookup outside the row closure preserved output, but focused 1080p rerun `metrics/current-color-hsv-table-hoist-2026-05-14` regressed random rows from the previous 100-iteration baseline's roughly `14.5-15.5 ms` to roughly `15.5-16.2 ms`; camera-frame rows improved slightly, but the mixed fixture result does not justify keeping the change.
 - [x] Add direct same-layout Lab rows for all packed layouts. `rgb_to_lab_rows` and `lab_to_rgb_rows` already dispatch same-layout RGB/BGR/RGBA/BGRA through indexed direct loops; ROI RGB-to-Lab now uses the same fixed encoded tables as full-frame conversion instead of the older float path.
 - [ ] Evaluate larger RGB-to-Lab LUT partitions, with static memory budget documented.
 - [ ] Add reusable color conversion plan objects for video streams so tables are initialized once.
