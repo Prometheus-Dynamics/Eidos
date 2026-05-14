@@ -754,6 +754,54 @@ pub fn pack_i16_to_u8_saturating_row(
     Ok(len)
 }
 
+#[inline]
+pub fn binary_mask_bit_row_len(width: usize) -> EidosResult<usize> {
+    width
+        .checked_add(7)
+        .map(|width| width / 8)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "binary mask bit row byte count overflowed",
+        })
+}
+
+pub fn pack_binary_mask_bits_row(width: usize, src: &[u8], dst: &mut [u8]) -> EidosResult<usize> {
+    let byte_len = binary_mask_bit_row_len(width)?;
+    let src = src.get(..width).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "binary mask bit-pack source row is shorter than visible width",
+    })?;
+    let dst = dst
+        .get_mut(..byte_len)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "binary mask bit-pack destination row is shorter than packed width",
+        })?;
+    dst.fill(0);
+    for (x, value) in src.iter().copied().enumerate() {
+        if value != 0 {
+            dst[x >> 3] |= 1 << (x & 7);
+        }
+    }
+    Ok(byte_len)
+}
+
+pub fn unpack_binary_mask_bits_row(width: usize, src: &[u8], dst: &mut [u8]) -> EidosResult<usize> {
+    let byte_len = binary_mask_bit_row_len(width)?;
+    let src = src
+        .get(..byte_len)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "binary mask bit-unpack source row is shorter than packed width",
+        })?;
+    let dst = dst
+        .get_mut(..width)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "binary mask bit-unpack destination row is shorter than visible width",
+        })?;
+    for (x, dst) in dst.iter_mut().enumerate() {
+        let bit = (src[x >> 3] >> (x & 7)) & 1;
+        *dst = 0u8.wrapping_sub(bit);
+    }
+    Ok(width)
+}
+
 pub fn luma_strided_row(stride: usize, width: usize, src: &[u8], dst: &mut [u8]) {
     if stride == 0 {
         return;

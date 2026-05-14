@@ -90,7 +90,7 @@ The largest long-term win is to stop solving the same byte, row, stencil, and sc
 - [x] Add shared horizontal sum and SAD rows for scene change, metrics, histograms, and template scoring. `sum_abs_diff_luma_rows` and `luma_row_pair_delta_*stats` now own scene-change row deltas and histogram bins.
 - [ ] Add shared masked copy/select rows for draw overlay, mask apply, and color apply-mask. Frame owns sparse mask apply plus RGBA mask replace rows; color apply-mask still needs adoption.
 - [x] Add shared binary mask combine rows for mask ops and detector preprocessing. Mask combine now uses frame-owned scalar/x86 binary mask row kernels.
-- [ ] Add shared bit-pack and bit-unpack rows for occupancy maps, visited maps, and compact masks.
+- [x] Add shared bit-pack and bit-unpack rows for occupancy maps, visited maps, and compact masks. Frame owns scalar LSB-first byte-mask bit pack/unpack helpers with odd-width and tail-preservation tests.
 - [ ] Add shared prefix-sum row primitives for integral image, adaptive threshold, box blur, and local statistics.
 - [ ] Add shared sliding-window row primitives for box filters, local mean, and variance.
 - [ ] Add x86 variants only after scalar ownership and exactness are locked.

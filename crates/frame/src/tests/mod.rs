@@ -1167,6 +1167,41 @@ fn pack_unpack_rows_match_expected_values_for_tail_widths() {
 }
 
 #[test]
+fn binary_mask_bit_rows_match_lsb_first_oracle_for_tail_widths() {
+    for width in [0usize, 1, 2, 7, 8, 9, 15, 16, 17, 31, 32, 33] {
+        let byte_len = binary_mask_bit_row_len(width).expect("bit row len");
+        let src: Vec<u8> = (0..width)
+            .map(|x| if x % 3 == 0 || x % 7 == 4 { 255 } else { 0 })
+            .collect();
+        let mut packed = vec![0xA5; byte_len + 2];
+        let written = pack_binary_mask_bits_row(width, &src, &mut packed).expect("pack bits");
+        assert_eq!(written, byte_len, "written width {width}");
+
+        let mut expected = vec![0u8; byte_len];
+        for (x, value) in src.iter().copied().enumerate() {
+            if value != 0 {
+                expected[x >> 3] |= 1 << (x & 7);
+            }
+        }
+        assert_eq!(&packed[..byte_len], expected, "packed width {width}");
+        assert!(
+            packed[byte_len..].iter().all(|value| *value == 0xA5),
+            "pack touched tail width {width}"
+        );
+
+        let mut unpacked = vec![0xCC; width + 3];
+        let unpacked_len =
+            unpack_binary_mask_bits_row(width, &packed, &mut unpacked).expect("unpack bits");
+        assert_eq!(unpacked_len, width, "unpacked width {width}");
+        assert_eq!(&unpacked[..width], src, "unpacked width {width}");
+        assert!(
+            unpacked[width..].iter().all(|value| *value == 0xCC),
+            "unpack touched tail width {width}"
+        );
+    }
+}
+
+#[test]
 fn mask_highlight_replace_packed_row_matches_scalar_oracle_for_tail_widths() {
     for channels in [
         PackedChannels::Rgb,
