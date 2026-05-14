@@ -867,19 +867,10 @@ fn copy_packed_rgb_bgr_swap_rows(
             return;
         };
         match src_channels {
-            PackedChannels::Rgb | PackedChannels::Bgr => {
-                for (src_pixel, dst_pixel) in src_row
-                    .data()
-                    .chunks_exact(3)
-                    .zip(dst_row.data().chunks_exact_mut(3))
-                    .take(width)
-                {
-                    dst_pixel[0] = src_pixel[2];
-                    dst_pixel[1] = src_pixel[1];
-                    dst_pixel[2] = src_pixel[0];
-                }
-            }
-            PackedChannels::Rgba | PackedChannels::Bgra => {
+            PackedChannels::Rgb
+            | PackedChannels::Bgr
+            | PackedChannels::Rgba
+            | PackedChannels::Bgra => {
                 swap_rgb_bgr_packed_row(src_channels, width, src_row.data(), dst_row.data());
             }
         }
