@@ -386,7 +386,7 @@ These are the largest OpenCV ratio gaps. The goal is to make packed formats resp
 - [ ] Route `mask::threshold` packed formats through fused packed threshold kernels.
 - [ ] Route `mask::threshold_otsu` histogram collection through packed luma row kernels.
 - [ ] Route `mask::threshold_triangle` histogram collection through packed luma row kernels.
-- [ ] Route `mask::apply_luma_arithmetic` packed formats through fused packed arithmetic kernels.
+- [ ] Route `mask::apply_luma_arithmetic` packed formats through fused packed arithmetic kernels. Same-layout packed `AbsDiff` now routes through the frame-owned packed luma absdiff row; mixed-layout and non-absdiff modes still need fused ownership.
 - [ ] Route `motion::absolute_difference` packed formats through fused packed absdiff kernels.
 - [ ] Route `motion::scene_change` packed formats through fused packed SAD kernels.
 - [ ] Route `filter::blur_median` packed row-ring fill through shared packed luma kernels.
