@@ -278,8 +278,8 @@ These are broader catch-up tasks for every crate, including operations that are 
 ### Histogram And Statistics Operations
 
 - [ ] Share histogram buffers and update kernels across Otsu, Triangle, equalize, CLAHE, color histograms, percentiles, and stats.
-- [ ] Support smaller bin counts without maximum scratch.
-- [ ] Add packed channel histogram paths for color stats.
+- [x] Support smaller bin counts without maximum scratch. Joint histograms now expose owned and caller-buffer quantized NxN paths; exact 256x256 remains the default.
+- [x] Add packed channel histogram paths for color stats. Color histogram, joint histogram, percentile, and stats operations use frame-owned packed channel row helpers.
 - [ ] Add per-tile histogram reuse for CLAHE and local thresholding.
 - [ ] Add x86 histogram update experiments only after scalar table/cache behavior is clean.
 - [ ] Add exact expected-output tests for flat, gradient, sparse, and random histograms.
