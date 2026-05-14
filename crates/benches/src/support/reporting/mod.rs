@@ -1,5 +1,8 @@
 use super::*;
 use eidos_core::{CvBackendKind, X86Feature};
+
+const DEFAULT_COLD_EVICTION_BYTES: usize = 64 * 1024 * 1024;
+
 pub fn operation_support_summary(rows: &[SupportMatrixRow]) -> Vec<OperationSupportSummary> {
     let mut summaries = operation_support_catalog();
     for summary in &mut summaries {
@@ -79,7 +82,23 @@ pub fn run_support_rows_benchmarks(
     size: BenchFrameSize,
     iterations: u64,
 ) -> Result<Vec<SupportBenchmarkReport>, EidosError> {
-    run_support_rows_benchmarks_with_progress(rows, size, iterations, false)
+    run_support_rows_benchmarks_with_cache_mode(rows, size, iterations, BenchCacheMode::Default)
+}
+
+pub fn run_support_rows_benchmarks_with_cache_mode(
+    rows: &[SupportMatrixRow],
+    size: BenchFrameSize,
+    iterations: u64,
+    cache_mode: BenchCacheMode,
+) -> Result<Vec<SupportBenchmarkReport>, EidosError> {
+    run_support_rows_benchmarks_with_fixture_and_cache_mode(
+        rows,
+        size,
+        iterations,
+        false,
+        BenchInputFixture::Gradient,
+        cache_mode,
+    )
 }
 
 pub fn run_support_rows_benchmarks_with_progress(
@@ -88,12 +107,13 @@ pub fn run_support_rows_benchmarks_with_progress(
     iterations: u64,
     progress: bool,
 ) -> Result<Vec<SupportBenchmarkReport>, EidosError> {
-    run_support_rows_benchmarks_with_fixture(
+    run_support_rows_benchmarks_with_fixture_and_cache_mode(
         rows,
         size,
         iterations,
         progress,
         BenchInputFixture::Gradient,
+        BenchCacheMode::Default,
     )
 }
 
@@ -103,6 +123,24 @@ pub fn run_support_rows_benchmarks_with_fixture(
     iterations: u64,
     progress: bool,
     input_fixture: BenchInputFixture,
+) -> Result<Vec<SupportBenchmarkReport>, EidosError> {
+    run_support_rows_benchmarks_with_fixture_and_cache_mode(
+        rows,
+        size,
+        iterations,
+        progress,
+        input_fixture,
+        BenchCacheMode::Default,
+    )
+}
+
+pub fn run_support_rows_benchmarks_with_fixture_and_cache_mode(
+    rows: &[SupportMatrixRow],
+    size: BenchFrameSize,
+    iterations: u64,
+    progress: bool,
+    input_fixture: BenchInputFixture,
+    cache_mode: BenchCacheMode,
 ) -> Result<Vec<SupportBenchmarkReport>, EidosError> {
     let iterations = iterations.max(1);
     let mut reports = Vec::new();
@@ -114,7 +152,7 @@ pub fn run_support_rows_benchmarks_with_fixture(
     for (index, row) in benchmarkable.iter().enumerate() {
         if progress {
             eprintln!(
-                "[{}/{}] {}::{} {} -> {} {:?} {}x{} fixture:{}",
+                "[{}/{}] {}::{} {} -> {} {:?} {}x{} fixture:{} cache:{}",
                 index + 1,
                 benchmarkable.len(),
                 row.crate_name,
@@ -124,10 +162,12 @@ pub fn run_support_rows_benchmarks_with_fixture(
                 row.path_kind,
                 size.width,
                 size.height,
-                input_fixture.label()
+                input_fixture.label(),
+                cache_mode.label()
             );
         }
-        let report = with_input_fixture(input_fixture, || run_support_row(row, size, iterations))?;
+        let report =
+            run_support_row_with_cache_mode(row, size, iterations, input_fixture, cache_mode)?;
         reports.push(SupportBenchmarkReport {
             row: row.clone(),
             report,
@@ -135,6 +175,40 @@ pub fn run_support_rows_benchmarks_with_fixture(
         });
     }
     Ok(reports)
+}
+
+fn run_support_row_with_cache_mode(
+    row: &SupportMatrixRow,
+    size: BenchFrameSize,
+    iterations: u64,
+    input_fixture: BenchInputFixture,
+    cache_mode: BenchCacheMode,
+) -> Result<BenchReport, EidosError> {
+    match cache_mode {
+        BenchCacheMode::Default => {
+            with_input_fixture(input_fixture, || run_support_row(row, size, iterations))
+        }
+        BenchCacheMode::Warm => {
+            let _ = with_input_fixture(input_fixture, || run_support_row(row, size, 1))?;
+            with_input_fixture(input_fixture, || run_support_row(row, size, iterations))
+        }
+        BenchCacheMode::Cold => {
+            evict_cpu_caches(DEFAULT_COLD_EVICTION_BYTES);
+            with_input_fixture(input_fixture, || run_support_row(row, size, iterations))
+        }
+    }
+}
+
+fn evict_cpu_caches(bytes: usize) {
+    let mut data = vec![0u8; bytes.max(1)];
+    let mut checksum = 0u8;
+    for (index, byte) in data.iter_mut().enumerate() {
+        let value = (index as u8).wrapping_mul(31).wrapping_add(17);
+        *byte = value;
+        checksum ^= value;
+    }
+    black_box(checksum);
+    black_box(&data);
 }
 
 pub fn support_benchmarks_markdown(reports: &[SupportBenchmarkReport]) -> String {

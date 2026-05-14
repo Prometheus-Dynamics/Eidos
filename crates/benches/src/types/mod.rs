@@ -60,6 +60,13 @@ pub enum BenchInputFixture {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BenchCacheMode {
+    Default,
+    Warm,
+    Cold,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BenchPrimitiveFamily {
     Frame,
     Mask,
@@ -223,6 +230,25 @@ impl BenchInputFixture {
             "equal" | "equal_rows" | "same_rows" => Some(Self::EqualRows),
             "flat" | "solid" => Some(Self::Flat),
             "camera" | "camera_frame" | "real" | "real_frame" => Some(Self::CameraFrame),
+            _ => None,
+        }
+    }
+}
+
+impl BenchCacheMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::Warm => "warm",
+            Self::Cold => "cold",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "default" | "normal" | "baseline" => Some(Self::Default),
+            "warm" | "warm-cache" | "cache-warm" => Some(Self::Warm),
+            "cold" | "cold-cache" | "cache-cold" => Some(Self::Cold),
             _ => None,
         }
     }

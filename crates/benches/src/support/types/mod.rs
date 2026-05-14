@@ -1,7 +1,7 @@
 pub(crate) use crate::{
-    BenchFrameSize, BenchInputFixture, BenchMeasurement, BenchReport, BenchReusePolicy,
-    FixtureFormat, current_input_fixture, detect_hardware_info, deterministic_frame_fixture,
-    selected_harness, with_input_fixture,
+    BenchCacheMode, BenchFrameSize, BenchInputFixture, BenchMeasurement, BenchReport,
+    BenchReusePolicy, FixtureFormat, current_input_fixture, detect_hardware_info,
+    deterministic_frame_fixture, selected_harness, with_input_fixture,
 };
 pub(crate) use eidos_color::*;
 pub(crate) use eidos_contour::{ContourFinder, ContourFinderArgs, ContourTraceAlgorithm};

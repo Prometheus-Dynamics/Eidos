@@ -18,6 +18,23 @@ fn scenario_names_include_required_dimensions() {
 }
 
 #[test]
+fn bench_cache_mode_parses_cli_labels() {
+    assert_eq!(
+        BenchCacheMode::parse("default"),
+        Some(BenchCacheMode::Default)
+    );
+    assert_eq!(
+        BenchCacheMode::parse("warm-cache"),
+        Some(BenchCacheMode::Warm)
+    );
+    assert_eq!(
+        BenchCacheMode::parse("cache-cold"),
+        Some(BenchCacheMode::Cold)
+    );
+    assert_eq!(BenchCacheMode::parse("unknown"), None);
+}
+
+#[test]
 fn scratch_reuse_observation_exposes_growth_difference() {
     let observation = observe_scratch_reuse(4, |scratch| {
         scratch.named_bytes("tmp", BenchFrameSize::VGA.pixels());

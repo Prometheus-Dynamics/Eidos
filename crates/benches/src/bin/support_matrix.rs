@@ -1,9 +1,9 @@
 use eidos_benches::{
-    BenchFrameSize, BenchInputFixture, operation_support_summary,
-    operation_support_summary_markdown, run_support_rows_benchmarks,
-    run_support_rows_benchmarks_with_fixture, support_benchmarks_markdown, support_matrix_markdown,
-    support_matrix_rows, support_metrics_coverage_markdown, support_metrics_crate_markdowns,
-    support_metrics_index_markdown,
+    BenchCacheMode, BenchFrameSize, BenchInputFixture, operation_support_summary,
+    operation_support_summary_markdown, run_support_rows_benchmarks_with_cache_mode,
+    run_support_rows_benchmarks_with_fixture_and_cache_mode, support_benchmarks_markdown,
+    support_matrix_markdown, support_matrix_rows, support_metrics_coverage_markdown,
+    support_metrics_crate_markdowns, support_metrics_index_markdown,
 };
 use eidos_core::{CvPathKind, FourCc};
 use std::collections::BTreeSet;
@@ -20,6 +20,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let format_filter = format_filter(&args)?;
     let path_kind_filter = path_kind_filter(&args)?;
     let progress = args.iter().any(|arg| arg == "--progress");
+    let cache_mode = arg_value(&args, "--cache-mode")
+        .map(|value| parse_cache_mode(&value))
+        .transpose()?
+        .unwrap_or(BenchCacheMode::Default);
     let iterations = arg_value(&args, "--iterations")
         .and_then(|value| value.parse::<u64>().ok())
         .unwrap_or(10);
@@ -50,8 +54,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         print!("{matrix}");
     }
     if should_bench {
-        let reports =
-            run_support_rows_benchmarks(&rows, BenchFrameSize { width, height }, iterations)?;
+        let reports = run_support_rows_benchmarks_with_cache_mode(
+            &rows,
+            BenchFrameSize { width, height },
+            iterations,
+            cache_mode,
+        )?;
         let benchmarks = support_benchmarks_markdown(&reports);
         if let Some(path) = bench_out {
             std::fs::write(path, benchmarks)?;
@@ -73,8 +81,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut reports = Vec::new();
         for size in sizes {
             for fixture in fixtures.iter().copied() {
-                reports.extend(run_support_rows_benchmarks_with_fixture(
-                    &rows, size, iterations, progress, fixture,
+                reports.extend(run_support_rows_benchmarks_with_fixture_and_cache_mode(
+                    &rows, size, iterations, progress, fixture, cache_mode,
                 )?);
             }
         }
@@ -277,6 +285,12 @@ fn default_metric_sizes() -> Vec<BenchFrameSize> {
 
 fn default_metric_fixtures() -> Vec<BenchInputFixture> {
     BenchInputFixture::BENCH_SUITE.to_vec()
+}
+
+fn parse_cache_mode(value: &str) -> Result<BenchCacheMode, Box<dyn std::error::Error>> {
+    BenchCacheMode::parse(value).ok_or_else(|| {
+        format!("invalid --cache-mode `{value}`, expected default, warm, or cold").into()
+    })
 }
 
 fn parse_fixtures(value: &str) -> Result<Vec<BenchInputFixture>, Box<dyn std::error::Error>> {

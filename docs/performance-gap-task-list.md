@@ -337,7 +337,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [x] Add persistent scratch reuse examples for video pipelines. See `docs/cm5-memory-bandwidth-notes.md`.
 - [ ] Add memory-pressure benchmarks that run representative operation chains, not only single ops.
 - [x] Add RSS/high-water process memory capture for long video-like bench loops. `testing/measure_command_memory.py` wraps focused bench commands and reports wall time plus child max RSS.
-- [ ] Add cache-warm and cold-cache benchmark modes.
+- [x] Add cache-warm and cold-cache benchmark modes. `support_matrix --cache-mode warm` runs an unrecorded warmup row before measurement, and `--cache-mode cold` performs fixed `64 MiB` pre-row cache eviction; this is a row-level probe, not a per-iteration cold-cache claim.
 - [ ] Add allocation regression tests that fail if hot-path temp/output allocation returns.
 
 ## Correctness And Naming Review
