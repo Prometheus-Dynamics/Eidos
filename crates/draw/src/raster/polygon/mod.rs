@@ -188,27 +188,13 @@ fn draw_horizontal_line_span(
     color: Rgba8,
     config: DrawConfig,
 ) -> EidosResult<()> {
-    if start.y < 0 || start.y >= height || width <= 0 {
+    let Some(span) = DrawSpan::horizontal_clipped(start.y, start.x, end.x, width, height) else {
         return Ok(());
-    }
-    let left = start.x.min(end.x).max(0);
-    let right = start.x.max(end.x).min(width.saturating_sub(1));
-    if left > right {
-        return Ok(());
-    }
-    let start_x = left as usize;
-    let span_width = right.saturating_sub(left).saturating_add(1) as usize;
-    let bpp = channels.bytes_per_pixel();
-    let end_byte = start_x
-        .checked_add(span_width)
-        .and_then(|x| x.checked_mul(bpp))
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "horizontal line span byte offset overflowed",
-        })?;
-    let row_index = start.y as usize;
+    };
+    let end_byte = span.end_byte(channels)?;
     let mut result = Ok(());
     rows.for_each_row_mut(|y, mut row| {
-        if y != row_index || result.is_err() {
+        if y != span.y || result.is_err() {
             return;
         }
         if row.data().len() < end_byte {
@@ -217,14 +203,7 @@ fn draw_horizontal_line_span(
             });
             return;
         }
-        write_pixel_span(
-            row.data(),
-            channels,
-            start_x,
-            span_width,
-            color,
-            config.blend,
-        );
+        write_span(row.data(), channels, span, color, config.blend);
     });
     result
 }

@@ -1,8 +1,50 @@
 use crate::{BlendMode, Rgba8};
+use eidos_core::EidosError;
 use eidos_frame::{
     PackedChannels, additive_rgba_packed_row, fill_rgba8_row, read_rgba8,
     source_over_rgba_packed_row, write_rgba8,
 };
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DrawSpan {
+    pub(crate) y: usize,
+    pub(crate) start_x: usize,
+    pub(crate) width: usize,
+}
+
+impl DrawSpan {
+    pub(crate) fn horizontal_clipped(
+        y: i32,
+        x0: i32,
+        x1: i32,
+        frame_width: i32,
+        frame_height: i32,
+    ) -> Option<Self> {
+        if y < 0 || y >= frame_height || frame_width <= 0 {
+            return None;
+        }
+        let left = x0.min(x1).max(0);
+        let right = x0.max(x1).min(frame_width.saturating_sub(1));
+        if left > right {
+            return None;
+        }
+        Some(Self {
+            y: y as usize,
+            start_x: left as usize,
+            width: right.saturating_sub(left).saturating_add(1) as usize,
+        })
+    }
+
+    pub(crate) fn end_byte(self, channels: PackedChannels) -> Result<usize, EidosError> {
+        let bpp = channels.bytes_per_pixel();
+        self.start_x
+            .checked_add(self.width)
+            .and_then(|x| x.checked_mul(bpp))
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "draw span byte offset overflowed",
+            })
+    }
+}
 
 pub(crate) fn write_pixel(
     pixel: &mut [u8],
@@ -20,6 +62,16 @@ pub(crate) fn write_pixel(
 
 pub(crate) fn read_pixel(pixel: &[u8], channels: PackedChannels) -> Rgba8 {
     read_rgba8(pixel, channels)
+}
+
+pub(crate) fn write_span(
+    row: &mut [u8],
+    channels: PackedChannels,
+    span: DrawSpan,
+    color: Rgba8,
+    blend: BlendMode,
+) {
+    write_pixel_span(row, channels, span.start_x, span.width, color, blend);
 }
 
 pub(crate) fn write_pixel_span(

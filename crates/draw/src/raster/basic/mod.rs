@@ -1,6 +1,6 @@
 pub(crate) use super::*;
 
-pub(crate) use crate::pixels::{write_pixel, write_pixel_span};
+pub(crate) use crate::pixels::{DrawSpan, write_pixel, write_span};
 pub(crate) use crate::{DrawConfig, EidosResult, PointI, RectI, Rgba8};
 pub(crate) use eidos_core::EidosError;
 pub(crate) use eidos_frame::PackedChannels;
@@ -86,22 +86,15 @@ fn draw_filled_rect_span(
     color: Rgba8,
     config: DrawConfig,
 ) -> EidosResult<()> {
-    let left = x0.max(0);
-    let right = x1.min(width.saturating_sub(1));
     let top = y0.max(0);
     let bottom = y1.min(height.saturating_sub(1));
-    if left > right || top > bottom {
+    if top > bottom {
         return Ok(());
     }
-    let start_x = left as usize;
-    let span_width = right.saturating_sub(left).saturating_add(1) as usize;
-    let bpp = channels.bytes_per_pixel();
-    let end = start_x
-        .checked_add(span_width)
-        .and_then(|x| x.checked_mul(bpp))
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "filled rectangle span byte offset overflowed",
-        })?;
+    let Some(first_span) = DrawSpan::horizontal_clipped(top, x0, x1, width, height) else {
+        return Ok(());
+    };
+    let end = first_span.end_byte(channels)?;
     let mut result = Ok(());
     rows.for_each_row_mut(|y, mut row| {
         if result.is_err() || y < top as usize || y > bottom as usize {
@@ -113,14 +106,8 @@ fn draw_filled_rect_span(
             });
             return;
         }
-        write_pixel_span(
-            row.data(),
-            channels,
-            start_x,
-            span_width,
-            color,
-            config.blend,
-        );
+        let span = DrawSpan { y, ..first_span };
+        write_span(row.data(), channels, span, color, config.blend);
     });
     result
 }
