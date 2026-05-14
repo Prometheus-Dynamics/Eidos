@@ -254,7 +254,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [ ] Ensure decode/encode paths can produce native formats directly when downstream ops prefer them.
 - [ ] Add zero-copy frame wrapping where external buffers outlive the operation.
 - [ ] Add stride and alignment metadata preservation through IO.
-- [ ] Add conversion-avoidance notes for camera/video ingest paths.
+- [x] Add conversion-avoidance notes for camera/video ingest paths. See `docs/video-ingest-conversion-avoidance.md`.
 - [ ] Add metrics for decode output format and conversion materialization.
 
 ### `eidos-scratch`
