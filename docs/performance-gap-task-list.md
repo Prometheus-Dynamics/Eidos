@@ -229,7 +229,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [x] Add metrics for contours found, borders followed, pixels visited, and hierarchy nodes. `CvOperationCounters` now includes reusable work counters, and `ContourFinder` records input pixels, output contour items, hierarchy nodes, and emitted contour points for every trace mode.
 - [ ] Add correctness fixtures against OpenCV for external, CCOMP, holes, touching components, and border-touching shapes.
 - [x] Add contour draw handoff to draw span kernels. `ContourDrawer` now streams contour segments directly into packed/luma line raster kernels, so horizontal contour edges still hit the span path without allocating a per-frame `Vec<DrawPrimitive>`.
-- [ ] Add reusable contour storage to avoid per-frame vector capacity churn.
+- [x] Add reusable contour storage to avoid per-frame vector capacity churn. `ContourFinder` drains prior output point vectors into its owned buffer pool before each extraction, and coverage now checks that contour point capacities are preserved across repeated frames.
 
 ### `eidos-detectors` And `eidos-aruco`
 

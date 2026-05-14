@@ -634,23 +634,28 @@ fn contour_finder_reuses_owned_point_buffers_between_extractions() {
     .expect("mask");
     let mut finder = ContourFinder::default();
 
-    assert_eq!(
-        finder
-            .apply(ContourFinderArgs { mask: &mask })
-            .expect("contours")
-            .items
-            .len(),
-        3
-    );
+    let first = finder
+        .apply(ContourFinderArgs { mask: &mask })
+        .expect("contours");
+    assert_eq!(first.items.len(), 3);
+    let first_capacities = first
+        .items
+        .iter()
+        .map(|contour| contour.points.capacity())
+        .collect::<Vec<_>>();
     assert_eq!(finder.reusable_point_buffers(), 0);
 
+    let second = finder
+        .apply(ContourFinderArgs { mask: &mask })
+        .expect("contours");
+    assert_eq!(second.items.len(), 3);
     assert_eq!(
-        finder
-            .apply(ContourFinderArgs { mask: &mask })
-            .expect("contours")
+        second
             .items
-            .len(),
-        3
+            .iter()
+            .map(|contour| contour.points.capacity())
+            .collect::<Vec<_>>(),
+        first_capacities
     );
     assert_eq!(finder.reusable_point_buffers(), 0);
 }
