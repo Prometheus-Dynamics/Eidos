@@ -418,7 +418,7 @@ The slowest absolute runtimes are iterative mask algorithms. These need algorith
 - [x] Add span-based flood fill for horizontal runs while preserving tolerance semantics. In-place, output-mask/nonzero-fill, and bitset `Copy`/fill-zero paths now expand horizontal spans and enqueue neighbor runs instead of walking four-neighbor pixels one at a time; focused flood-fill tests cover in-place, output modes, oracle matching, and tolerance-luma behavior.
 - [x] Add reusable queue scratch with high-water tracking. Seeded and tolerance-luma flood fill now expose `FloodFillDiagnostics` with filled-pixel counts and queue high-water while continuing to use scratch-owned reusable traversal queues.
 - [ ] Add ROI-bounded flood fill when seed connectivity cannot escape a known component box.
-- [ ] Add scalar row scans to find next unvisited foreground run instead of pixel-by-pixel restart.
+- [x] Add scalar row scans to find next unvisited foreground run instead of pixel-by-pixel restart. Flood-fill connected-component seeding now jumps over background runs with the shared row scan helper and skips already-labeled foreground runs before starting the next component.
 
 ### Hysteresis
 

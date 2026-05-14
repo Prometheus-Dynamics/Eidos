@@ -128,17 +128,18 @@ impl ConnectedComponents {
         let mut queue_high_water = 0usize;
         for y in 0..height {
             let row = mask_rows.row(y, "component scan row is outside frame data")?;
-            for x in 0..width {
-                let index = y * width + x;
-                if row[x] == 0 || self.labels[index] != 0 {
-                    continue;
-                }
+            let mut next_x = 0usize;
+            while let Some(x) = {
+                let row_labels = &self.labels[y * width..(y + 1) * width];
+                next_unlabeled_foreground(row, row_labels, next_x)
+            } {
                 let component = self.flood_component(
                     mask_rows, width, height, x, y, next_label, x_offset, y_offset,
                 )?;
                 queue_high_water = queue_high_water.max(self.queue.len());
                 self.components.items.push(component);
                 next_label = next_label.saturating_add(1);
+                next_x = x.saturating_add(1);
             }
         }
         self.diagnostics = ConnectedComponentsDiagnostics {
@@ -491,6 +492,35 @@ impl ConnectedComponents {
         self.labels[index] = label;
         self.queue.push(index);
         Ok(())
+    }
+}
+
+fn next_unlabeled_foreground(row: &[u8], labels: &[u32], mut start: usize) -> Option<usize> {
+    while start < row.len() {
+        let offset = eidos_frame::first_nonzero_u8(row.get(start..)?)?;
+        start += offset;
+        if labels.get(start).copied().unwrap_or(0) == 0 {
+            return Some(start);
+        }
+        start += 1;
+        while start < row.len() && row[start] != 0 && labels[start] != 0 {
+            start += 1;
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::next_unlabeled_foreground;
+
+    #[test]
+    fn next_unlabeled_foreground_skips_background_and_labeled_runs() {
+        let row = [0, 0, 255, 255, 255, 0, 255, 0, 255];
+        let labels = [0, 0, 3, 3, 3, 0, 0, 0, 8];
+
+        assert_eq!(next_unlabeled_foreground(&row, &labels, 0), Some(6));
+        assert_eq!(next_unlabeled_foreground(&row, &labels, 7), None);
     }
 }
 
