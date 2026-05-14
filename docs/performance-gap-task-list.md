@@ -160,7 +160,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 ### `eidos-mask`
 
 - [x] Classify every operation as streaming, local-window, topology, region, or distance/state. See `docs/mask-operation-classes.md` for the operation-by-operation taxonomy and optimization direction.
-- [ ] Move streaming mask ops onto shared byte row kernels. Threshold, invert, combine, grayscale arithmetic, sparse apply, copy, and fill now route through `eidos-frame` row helpers; histogram/reduction paths still need a final audit before closing.
+- [x] Move streaming mask ops onto shared byte row kernels. Threshold, invert, combine, grayscale arithmetic, sparse apply, copy, and fill route through `eidos-frame` row helpers; histogram/reduction thresholds use frame-owned histogram rows plus the shared threshold write pass. See `docs/mask-streaming-row-kernel-audit.md`.
 - [ ] Move all packed-derived mask ops onto shared packed luma fused kernels.
 - [ ] Replace ad hoc full-frame state buffers with scratch primitives where possible.
 - [ ] Add bitset-backed visited/candidate buffers for topology ops.

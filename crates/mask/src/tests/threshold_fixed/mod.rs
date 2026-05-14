@@ -192,6 +192,47 @@ fn threshold_can_target_roi_without_touching_rest_of_mask() {
 }
 
 #[test]
+fn threshold_roi_uses_packed_luma_without_touching_rest_of_mask() {
+    let frame = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 2,
+    })
+    .format(FixtureFormat::Bgr3)
+    .stride_padding(5)
+    .pattern(FixturePattern::HorizontalGradient)
+    .build()
+    .expect("frame");
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 2,
+    })
+    .stride_padding(3)
+    .pattern(FixturePattern::Solid(7))
+    .build_mask()
+    .expect("mask");
+
+    ThresholdLuma::new(ThresholdConfig { level: 5 })
+        .apply_roi(RoiThresholdArgs {
+            src: &frame,
+            dst: &mut mask,
+            roi: FrameRoi {
+                x: 1,
+                y: 0,
+                width: 2,
+                height: 1,
+            },
+        })
+        .expect("threshold ROI");
+
+    let rows = mask.as_frame().visible_rows(0).expect("rows");
+    assert_eq!(rows.row(0).unwrap().data(), &[7, 0, 255]);
+    assert_eq!(rows.row(1).unwrap().data(), &[7, 7, 7]);
+    let plane = mask.as_frame().planes().pop().expect("mask plane");
+    assert_eq!(&plane.data()[3..6], &[0xA5, 0xA5, 0xA5]);
+    assert_eq!(&plane.data()[9..12], &[0xA5, 0xA5, 0xA5]);
+}
+
+#[test]
 fn thresholds_packed_bgr_without_materializing_luma_frame() {
     let frame = FrameFixture::new(FixtureSize {
         width: 2,

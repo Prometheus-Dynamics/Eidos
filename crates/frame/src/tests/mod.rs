@@ -3187,6 +3187,9 @@ fn roi_luma_view_preserves_bounds_stride_and_storage() {
     assert_eq!(rows.width(), 2);
     assert_eq!(rows.row(0).expect("row").value(0).expect("value"), 11);
     assert_eq!(rows.row(1).expect("row").value(1).expect("value"), 22);
+    let roi_row = rows.row(0).expect("row").as_luma_row().expect("luma row");
+    assert_eq!(roi_row.width(), 2);
+    assert_eq!(roi_row.data(), &[11, 12]);
 
     let err = match roi_view(
         &frame,
@@ -3201,6 +3204,86 @@ fn roi_luma_view_preserves_bounds_stride_and_storage() {
         Err(err) => err,
     };
     assert!(matches!(err, EidosError::IncompatibleFrames { .. }));
+}
+
+#[test]
+fn roi_luma_row_view_slices_packed_and_yuyv_storage() {
+    let mut yuyv = frame(FourCc::YUYV, 4, 1, 10);
+    yuyv.visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|_, mut row| {
+            row.data()
+                .copy_from_slice(&[10, 90, 20, 91, 30, 92, 40, 93]);
+        });
+    let roi = roi_view(
+        &yuyv,
+        FrameRoi {
+            x: 1,
+            y: 0,
+            width: 2,
+            height: 1,
+        },
+    )
+    .expect("roi");
+    let row = roi
+        .luma_rows(LumaPolicy::PreferNative)
+        .expect("rows")
+        .row(0)
+        .expect("row")
+        .as_luma_row()
+        .expect("luma row");
+    assert_eq!(row.kind(), LumaSourceKind::Yuyv);
+    assert_eq!(row.data(), &[20, 91, 30, 92]);
+    let mut yuyv_luma = [0u8; 2];
+    row.copy_luma_to(&mut yuyv_luma).expect("copy");
+    assert_eq!(yuyv_luma, [20, 30]);
+
+    let mut bgra = frame(FourCc::BGRA, 3, 1, 16);
+    bgra.visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|_, mut row| {
+            row.data()
+                .copy_from_slice(&[3, 5, 7, 255, 11, 13, 17, 255, 19, 23, 29, 255]);
+        });
+    let roi = roi_view(
+        &bgra,
+        FrameRoi {
+            x: 1,
+            y: 0,
+            width: 2,
+            height: 1,
+        },
+    )
+    .expect("roi");
+    let row = roi
+        .luma_rows(LumaPolicy::PreferNative)
+        .expect("rows")
+        .row(0)
+        .expect("row")
+        .as_luma_row()
+        .expect("luma row");
+    assert_eq!(
+        row.kind(),
+        LumaSourceKind::PackedColor(PackedChannels::Bgra)
+    );
+    assert_eq!(row.data(), &[11, 13, 17, 255, 19, 23, 29, 255]);
+    let mut packed_luma = [0u8; 2];
+    row.copy_luma_to(&mut packed_luma).expect("copy");
+    assert_eq!(
+        packed_luma,
+        [
+            rgb8_luma(Rgb8 {
+                r: 17,
+                g: 13,
+                b: 11,
+            }),
+            rgb8_luma(Rgb8 {
+                r: 29,
+                g: 23,
+                b: 19,
+            }),
+        ]
+    );
 }
 
 #[test]

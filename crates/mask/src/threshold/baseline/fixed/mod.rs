@@ -37,8 +37,16 @@ pub(crate) fn threshold_luma_fast_row(
     src_row: eidos_frame::LumaRow<'_>,
     dst_row: &mut eidos_core::VisibleRowMut<'_>,
 ) -> Option<()> {
+    threshold_luma_fast_slice(level, src_row, dst_row.data())
+}
+
+pub(crate) fn threshold_luma_fast_slice(
+    level: u8,
+    src_row: eidos_frame::LumaRow<'_>,
+    dst_row: &mut [u8],
+) -> Option<()> {
     let width = src_row.width();
-    let dst = dst_row.data().get_mut(..width)?;
+    let dst = dst_row.get_mut(..width)?;
     if level == 0 {
         dst.fill(255);
         return Some(());
@@ -94,8 +102,14 @@ pub(crate) fn threshold_luma_roi_rows(
             return;
         };
         let dst_data = dst_row.data();
+        let x0 = roi.x as usize;
+        if let Ok(row) = src_row.as_luma_row() {
+            if threshold_luma_fast_slice(level, row, &mut dst_data[x0..]).is_some() {
+                return;
+            }
+        }
         for x in 0..roi.width as usize {
-            let dst_x = roi.x as usize + x;
+            let dst_x = x0 + x;
             match src_row.value(x) {
                 Ok(value) => dst_data[dst_x] = threshold_value(value, level),
                 Err(err) => {

@@ -358,6 +358,43 @@ impl<'a> RoiLumaRow<'a> {
         self.width
     }
 
+    pub fn as_luma_row(&self) -> EidosResult<LumaRow<'a>> {
+        let bytes_per_pixel = match self.row.kind {
+            LumaSourceKind::Native | LumaSourceKind::Nv12 => 1usize,
+            LumaSourceKind::Yuyv => 2usize,
+            LumaSourceKind::PackedColor(channels) => channels.bytes_per_pixel(),
+        };
+        let start =
+            self.x
+                .checked_mul(bytes_per_pixel)
+                .ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "ROI luma row byte offset overflowed",
+                })?;
+        let byte_width =
+            self.width
+                .checked_mul(bytes_per_pixel)
+                .ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "ROI luma row byte width overflowed",
+                })?;
+        let end = start
+            .checked_add(byte_width)
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "ROI luma row byte range overflowed",
+            })?;
+        let data = self
+            .row
+            .data
+            .get(start..end)
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "ROI luma row is outside source row data",
+            })?;
+        Ok(LumaRow {
+            data,
+            width: self.width,
+            kind: self.row.kind,
+        })
+    }
+
     pub fn value(&self, x: usize) -> EidosResult<u8> {
         if x >= self.width {
             return Err(EidosError::InvalidFrameDescriptor {
