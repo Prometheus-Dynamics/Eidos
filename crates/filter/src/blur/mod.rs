@@ -65,3 +65,30 @@ pub(crate) const fn luma_filter_path(
     )
     .with_scratch(true)
 }
+
+pub(crate) fn luma_filter_kernel(
+    input_format: FourCc,
+    output_format: FourCc,
+) -> EidosResult<LumaFilterKernel> {
+    if !matches!(output_format, FourCc::R8 | FourCc::GREY) {
+        return Err(EidosError::UnsupportedFormat {
+            fourcc: output_format,
+        });
+    }
+    let (path_kind, input_reads_per_pixel) = match input_format {
+        FourCc::R8 | FourCc::GREY | FourCc::NV12 => (CvPathKind::Native, 1),
+        FourCc::YUYV => (CvPathKind::DerivedLuma, 2),
+        FourCc::RG24 | FourCc::RGB3 | FourCc::BGR3 | FourCc::BG24 => (CvPathKind::DerivedLuma, 3),
+        FourCc::RGBA | FourCc::BGRA => (CvPathKind::DerivedLuma, 4),
+        _ => {
+            return Err(EidosError::UnsupportedFormat {
+                fourcc: input_format,
+            });
+        }
+    };
+    Ok(LumaFilterKernel {
+        input_format,
+        path_kind,
+        input_reads_per_pixel,
+    })
+}

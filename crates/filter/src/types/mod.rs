@@ -206,6 +206,7 @@ pub struct LocalFilterConfig {
 pub struct LocalFilter {
     pub(crate) config: LocalFilterConfig,
     pub(crate) window: Vec<u8>,
+    pub(crate) metrics: CvMetricsState,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -218,6 +219,7 @@ pub struct SpeckleDenoiseConfig {
 pub struct SpeckleDenoise {
     pub(crate) config: SpeckleDenoiseConfig,
     pub(crate) window: Vec<u8>,
+    pub(crate) metrics: CvMetricsState,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -380,6 +382,7 @@ pub struct GaussianBlur {
 pub struct MedianBlur {
     pub(crate) config: BlurConfig,
     pub(crate) window: Vec<u8>,
+    pub(crate) metrics: CvMetricsState,
 }
 
 pub struct ConvolveLuma {

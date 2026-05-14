@@ -950,6 +950,51 @@ fn median_blur_removes_isolated_impulse() {
 }
 
 #[test]
+fn median_blur_metrics_report_derived_luma_path_and_scratch() {
+    let src = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 3,
+    })
+    .format(FixtureFormat::Bgr3)
+    .build()
+    .expect("src");
+    let mut dst = luma_dst(3, 3, 0);
+    let mut blur = MedianBlur::new(BlurConfig {
+        radius: 1,
+        border: BorderMode::Clamp,
+    })
+    .with_metrics_level(CvMetricsLevel::Detailed);
+
+    blur.apply(FrameToFrameArgs {
+        src: &src,
+        dst: &mut dst,
+    })
+    .expect("median blur");
+
+    let metrics = blur.metrics();
+    assert_eq!(metrics.operation_id, CvOperationId::FilterMedianBlur);
+    assert_eq!(metrics.selected_path, CvPathKind::DerivedLuma);
+    assert_eq!(metrics.input_format, Some(FourCc::BGR3));
+    assert_eq!(metrics.output_format, Some(FourCc::R8));
+    assert_eq!(metrics.counters.input_pixels_read, 9);
+    assert_eq!(metrics.counters.output_pixels_written, 9);
+    assert_eq!(metrics.counters.input_bytes_read, 27);
+    assert_eq!(metrics.counters.output_bytes_written, 9);
+    assert_eq!(
+        metrics.counters.scratch_high_water_bytes,
+        blur.scratch_capacity_pixels()
+    );
+    assert_eq!(
+        metrics
+            .stage_timings
+            .iter()
+            .map(|stage| stage.stage_id)
+            .collect::<Vec<_>>(),
+        vec![1, 2]
+    );
+}
+
+#[test]
 fn median_blur_uses_border_policy() {
     let src = FrameFixture::new(FixtureSize {
         width: 1,
@@ -1026,6 +1071,53 @@ fn bilateral_and_speckle_denoise_reduce_impulses_without_padding_writes() {
     let speckle_plane = speckle.as_frame().planes().pop().expect("speckle plane");
     assert_eq!(speckle_plane.data()[4], 20);
     assert_eq!(&speckle_plane.data()[3..4], &[0xA5]);
+}
+
+#[test]
+fn speckle_metrics_report_native_path_and_scratch() {
+    let src = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 3,
+    })
+    .pattern(FixturePattern::Solid(20))
+    .build()
+    .expect("src");
+    let mut dst = luma_dst(3, 3, 0);
+    let mut speckle = SpeckleDenoise::new(SpeckleDenoiseConfig {
+        radius: 1,
+        threshold: 80,
+        border: BorderMode::Clamp,
+    })
+    .with_metrics_level(CvMetricsLevel::Detailed);
+
+    speckle
+        .apply(FrameToFrameArgs {
+            src: &src,
+            dst: &mut dst,
+        })
+        .expect("speckle");
+
+    let metrics = speckle.metrics();
+    assert_eq!(metrics.operation_id, CvOperationId::FilterSpeckleDenoise);
+    assert_eq!(metrics.selected_path, CvPathKind::Native);
+    assert_eq!(metrics.input_format, Some(FourCc::R8));
+    assert_eq!(metrics.output_format, Some(FourCc::R8));
+    assert_eq!(metrics.counters.input_pixels_read, 9);
+    assert_eq!(metrics.counters.output_pixels_written, 9);
+    assert_eq!(metrics.counters.input_bytes_read, 9);
+    assert_eq!(metrics.counters.output_bytes_written, 9);
+    assert_eq!(
+        metrics.counters.scratch_high_water_bytes,
+        speckle.scratch_capacity_pixels()
+    );
+    assert_eq!(
+        metrics
+            .stage_timings
+            .iter()
+            .map(|stage| stage.stage_id)
+            .collect::<Vec<_>>(),
+        vec![1, 2]
+    );
 }
 
 #[test]
@@ -1342,6 +1434,47 @@ fn local_filters_cover_rank_min_max_mean_and_range_modes() {
             .unwrap()
             .data(),
         &[30, 90, 90]
+    );
+}
+
+#[test]
+fn local_filter_metrics_report_native_path_and_scratch() {
+    let src = luma_src(3, 1, 0, &[10, 30, 90]);
+    let mut dst = luma_dst(3, 1, 0);
+    let mut filter = LocalFilter::new(LocalFilterConfig {
+        radius: 1,
+        mode: LocalFilterMode::Range,
+        border: BorderMode::Clamp,
+    })
+    .with_metrics_level(CvMetricsLevel::Detailed);
+
+    filter
+        .apply(FrameToFrameArgs {
+            src: &src,
+            dst: &mut dst,
+        })
+        .expect("local filter");
+
+    let metrics = filter.metrics();
+    assert_eq!(metrics.operation_id, CvOperationId::FilterLocal);
+    assert_eq!(metrics.selected_path, CvPathKind::Native);
+    assert_eq!(metrics.input_format, Some(FourCc::R8));
+    assert_eq!(metrics.output_format, Some(FourCc::R8));
+    assert_eq!(metrics.counters.input_pixels_read, 3);
+    assert_eq!(metrics.counters.output_pixels_written, 3);
+    assert_eq!(metrics.counters.input_bytes_read, 3);
+    assert_eq!(metrics.counters.output_bytes_written, 3);
+    assert_eq!(
+        metrics.counters.scratch_high_water_bytes,
+        filter.scratch_capacity_pixels()
+    );
+    assert_eq!(
+        metrics
+            .stage_timings
+            .iter()
+            .map(|stage| stage.stage_id)
+            .collect::<Vec<_>>(),
+        vec![1, 2]
     );
 }
 
