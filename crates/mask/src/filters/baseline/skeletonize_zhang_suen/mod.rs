@@ -47,10 +47,17 @@ pub(crate) fn mask_foreground_bounds(mask: &MaskFrame) -> EidosResult<Option<Mas
         let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
             reason: "mask row is outside data",
         })?;
-        for (x, value) in row.data()[..width].iter().enumerate() {
-            if *value != 0 {
-                bounds.include(x, y);
-            }
+        let data = &row.data()[..width];
+        let Some(first) = eidos_frame::first_nonzero_u8(data) else {
+            continue;
+        };
+        let last =
+            eidos_frame::last_nonzero_u8(data).ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "mask foreground row scan is inconsistent",
+            })?;
+        if first <= last {
+            bounds.include(first, y);
+            bounds.include(last, y);
         }
     }
     Ok(bounds.into_option())
