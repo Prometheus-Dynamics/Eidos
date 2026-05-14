@@ -78,7 +78,7 @@ The largest long-term win is to stop solving the same byte, row, stencil, and sc
 - [x] Add shared scalar luma row readers that can either write a luma row or call a fused callback. `LumaRow::copy_luma_to` now centralizes native, YUYV, and packed luma row materialization.
 - [x] Add shared x86 luma row readers for RGB/BGR packed3, packed4, NV12, and YUYV. Packed RGB/BGR use `packed_luma_row`; YUYV now uses `luma_strided_row`; NV12/native rows use direct row copies.
 - [ ] Add channel-select row readers so color histograms and draw paths can avoid generic format maps. Packed channel row extraction now lives in frame; draw paths still need adoption.
-- [ ] Add alpha-read/alpha-write helpers for premultiply, blending, overlay, and masking. Frame now has packed alpha row/range helpers with RGB/BGR treated as opaque; premultiply/blending write helpers still need consolidation.
+- [ ] Add alpha-read/alpha-write helpers for premultiply, blending, overlay, and masking. Frame now has packed alpha row/range helpers with RGB/BGR treated as opaque plus premultiply/unpremultiply rows; blending write helpers still need consolidation.
 - [x] Add pair-row luma readers for two-input motion operations. `sum_abs_diff_luma_rows` now centralizes native, YUYV, same-packed, and mixed-format row-pair SAD.
 - [ ] Add row-ring luma cache owned by `frame` or `scratch` so filter/mask/motion do not each build their own.
 - [ ] Add a no-materialize rule: derived luma should be row-streamed unless an operation documents reuse.

@@ -1,6 +1,6 @@
 use crate::{EidosResult, PackedChannels, PackedColorChannel};
 use eidos_core::{EidosError, PixelValue, Rgb8, Rgba8, VisibleRows};
-use std::mem::size_of;
+use std::{mem::size_of, sync::OnceLock};
 
 #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
 mod x86;
@@ -947,6 +947,18 @@ pub fn alpha_premultiply_packed_row(
     true
 }
 
+pub fn alpha_unpremultiply_packed_row(
+    channels: PackedChannels,
+    width: usize,
+    row: &mut [u8],
+) -> bool {
+    if !matches!(channels, PackedChannels::Rgba | PackedChannels::Bgra) {
+        return false;
+    }
+    alpha_unpremultiply_packed_row_scalar(width, row, alpha_unpremultiply_table());
+    true
+}
+
 pub fn horizontal_3tap_luma_row_u16(data: &[u8], width: usize, out: &mut [u16]) {
     let len = data.len().min(width).min(out.len());
     if len == 0 {
@@ -1348,6 +1360,34 @@ fn alpha_premultiply_packed_row_scalar(width: usize, row: &mut [u8]) {
         pixel[1] = ((u16::from(pixel[1]) * alpha + 127) / 255) as u8;
         pixel[2] = ((u16::from(pixel[2]) * alpha + 127) / 255) as u8;
     }
+}
+
+#[inline]
+fn alpha_unpremultiply_packed_row_scalar(width: usize, row: &mut [u8], table: &[u8; 256 * 256]) {
+    let len = width.min(row.len() / 4);
+    for pixel in row.chunks_exact_mut(4).take(len) {
+        let offset = pixel[3] as usize * 256;
+        pixel[0] = table[offset + pixel[0] as usize];
+        pixel[1] = table[offset + pixel[1] as usize];
+        pixel[2] = table[offset + pixel[2] as usize];
+    }
+}
+
+fn alpha_unpremultiply_table() -> &'static [u8; 256 * 256] {
+    static TABLE: OnceLock<Box<[u8; 256 * 256]>> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        let mut table = Box::new([0; 256 * 256]);
+        for value in 0..256 {
+            table[value] = value as u8;
+        }
+        for alpha in 1..256 {
+            for value in 0..256 {
+                table[alpha * 256 + value] =
+                    ((value as u16 * 255 + alpha as u16 / 2) / alpha as u16).min(255) as u8;
+            }
+        }
+        table
+    })
 }
 
 #[inline]

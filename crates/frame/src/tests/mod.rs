@@ -904,6 +904,29 @@ fn alpha_premultiply_packed_row_matches_scalar_oracle_for_tail_widths() {
 }
 
 #[test]
+fn alpha_unpremultiply_packed_row_matches_scalar_oracle_for_tail_widths() {
+    for channels in [PackedChannels::Rgba, PackedChannels::Bgra] {
+        let width = 13;
+        let mut row: Vec<u8> = (0..width * 4)
+            .map(|index| ((index * 17 + 23) & 0xff) as u8)
+            .collect();
+        let mut expected = row.clone();
+        for pixel in expected.chunks_exact_mut(4) {
+            let alpha = u16::from(pixel[3]);
+            for channel in 0..3 {
+                pixel[channel] = if alpha == 0 {
+                    0
+                } else {
+                    ((u16::from(pixel[channel]) * 255 + alpha / 2) / alpha).min(255) as u8
+                };
+            }
+        }
+        assert!(alpha_unpremultiply_packed_row(channels, width, &mut row));
+        assert_eq!(row, expected, "channels {channels:?}");
+    }
+}
+
+#[test]
 fn horizontal_3tap_luma_rows_match_scalar_oracle_for_tail_widths() {
     for width in [1usize, 2, 3, 15, 16, 17, 31, 32, 33, 45] {
         let data: Vec<u8> = (0..width)
