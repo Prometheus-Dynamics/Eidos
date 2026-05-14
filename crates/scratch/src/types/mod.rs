@@ -233,6 +233,48 @@ impl<'a> BitsetFrameMut<'a> {
         self.data[row_start + end_byte] |= u8::MAX >> (7 - end_bit);
         true
     }
+
+    pub fn row_has_any_set(&self, y: usize) -> bool {
+        let Some(row) = self.row(y) else {
+            return false;
+        };
+        if self.width == 0 {
+            return false;
+        }
+        let last = row.len() - 1;
+        row[..last].iter().any(|byte| *byte != 0) || (row[last] & bitset_tail_mask(self.width)) != 0
+    }
+
+    pub fn row_all_set(&self, y: usize) -> bool {
+        let Some(row) = self.row(y) else {
+            return false;
+        };
+        if self.width == 0 {
+            return false;
+        }
+        let last = row.len() - 1;
+        row[..last].iter().all(|byte| *byte == u8::MAX)
+            && (row[last] & bitset_tail_mask(self.width)) == bitset_tail_mask(self.width)
+    }
+
+    pub fn row_first_set(&self, y: usize) -> Option<usize> {
+        let row = self.row(y)?;
+        if self.width == 0 {
+            return None;
+        }
+        for (byte_index, byte) in row.iter().copied().enumerate() {
+            let mask = if byte_index + 1 == row.len() {
+                bitset_tail_mask(self.width)
+            } else {
+                u8::MAX
+            };
+            let value = byte & mask;
+            if value != 0 {
+                return Some(byte_index * 8 + value.trailing_zeros() as usize);
+            }
+        }
+        None
+    }
 }
 
 pub fn bitset_frame_stride_bytes(width: usize) -> usize {
@@ -241,6 +283,15 @@ pub fn bitset_frame_stride_bytes(width: usize) -> usize {
 
 pub fn bitset_frame_len_bytes(width: usize, height: usize) -> usize {
     bitset_frame_stride_bytes(width).saturating_mul(height)
+}
+
+fn bitset_tail_mask(width: usize) -> u8 {
+    let tail_bits = width & 7;
+    if tail_bits == 0 {
+        u8::MAX
+    } else {
+        (1u8 << tail_bits) - 1
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

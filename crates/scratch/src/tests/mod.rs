@@ -91,6 +91,34 @@ fn named_bitset_frame_provides_row_access_and_fast_clear_fill() {
 }
 
 #[test]
+fn bitset_frame_row_occupancy_ignores_tail_bits() {
+    let mut scratch = Scratch::new();
+    let mut frame = scratch.named_bitset_frame("occupancy", 10, 4);
+    assert!(!frame.row_has_any_set(0));
+    assert!(!frame.row_all_set(0));
+    assert_eq!(frame.row_first_set(0), None);
+
+    assert!(frame.set(5, 1, true));
+    assert!(frame.row_has_any_set(1));
+    assert!(!frame.row_all_set(1));
+    assert_eq!(frame.row_first_set(1), Some(5));
+
+    frame.fill();
+    assert!(frame.row_has_any_set(2));
+    assert!(frame.row_all_set(2));
+    assert_eq!(frame.row_first_set(2), Some(0));
+
+    frame.clear();
+    frame.row_mut(3).expect("row")[1] = 0b1111_1100;
+    assert!(!frame.row_has_any_set(3));
+    assert!(!frame.row_all_set(3));
+    assert_eq!(frame.row_first_set(3), None);
+    assert!(!frame.row_has_any_set(4));
+    assert!(!frame.row_all_set(4));
+    assert_eq!(frame.row_first_set(4), None);
+}
+
+#[test]
 fn additional_typed_regions_are_reused_and_cleared() {
     let mut scratch = Scratch::new();
     scratch.named_i32s("grad_x", 8).copy_from_slice(&[1; 8]);

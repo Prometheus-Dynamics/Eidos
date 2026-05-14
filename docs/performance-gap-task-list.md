@@ -114,7 +114,7 @@ The largest long-term win is to stop solving the same byte, row, stencil, and sc
 - [ ] Add shared row-run representation for connected components, contours, fill, and morphology reconstruction.
 - [ ] Add scratch high-water metrics per named buffer, not just total scratch.
 - [ ] Add scratch reuse policies: persistent per-operation scratch, caller-provided scratch, and temporary scoped scratch.
-- [ ] Add bitset occupancy helpers for "row has any foreground", "row all foreground", and "find first set".
+- [x] Add bitset occupancy helpers for "row has any foreground", "row all foreground", and "find first set". Scratch bitset frames now expose tail-masked row-any, row-all, and first-set scans for scalar callers.
 - [ ] Add x86 row occupancy scans for bitset and byte mask rows.
 - [ ] Add clear-with-generation markers where clearing full-frame visited buffers is currently expensive.
 
