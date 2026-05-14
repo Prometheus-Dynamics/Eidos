@@ -408,7 +408,7 @@ The slowest absolute runtimes are iterative mask algorithms. These need algorith
 - [x] Reject scalar neighbor mask lookup table for the 8-neighborhood deletion predicates. The table preserved the Zhang-Suen deletion rules but regressed the focused 1080p rerun `metrics/current-zhang-suen-lut-2026-05-14`: random moved from roughly `1369 ms` current to `1556-1572 ms`, and equal rows from roughly `512 ms` to `671 ms`. The next useful work is reducing visited pixels/active bounds, not replacing the existing predicate math.
 - [ ] Add x86 helper to compute candidate foreground/neighbor occupancy masks per row.
 - [ ] Keep final deletion decisions scalar if vectorizing the predicate risks changing order semantics.
-- [ ] Add tests on thin lines, rings, dense blocks, diagonal chains, checkerboards, and noisy random masks.
+- [x] Add tests on thin lines, rings, dense blocks, diagonal chains, checkerboards, and noisy random masks. Zhang-Suen now has a fixture suite that compares each topology case against an independent thinning oracle.
 - [x] Track worst fixture separately; random/equal_rows behavior should not hide camera-frame performance. `testing/summarize_metrics.py` now emits an operation-level fixture worst-case table with the worst fixture/time and the camera-frame worst time side by side.
 
 ### Flood/Fill/Region Work

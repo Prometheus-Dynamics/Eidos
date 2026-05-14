@@ -2401,6 +2401,152 @@ fn skeletonize_algorithm_modes_are_named_and_preserve_thin_crosses() {
     );
 }
 
+fn zhang_suen_oracle(source: &[u8], width: usize, height: usize) -> Vec<u8> {
+    let mut current = source
+        .iter()
+        .map(|value| u8::from(*value != 0))
+        .collect::<Vec<_>>();
+    if width < 3 || height < 3 {
+        return current
+            .into_iter()
+            .map(|value| if value != 0 { 255 } else { 0 })
+            .collect();
+    }
+
+    loop {
+        let mut changed = false;
+        for second in [false, true] {
+            let mut marks = Vec::new();
+            for y in 1..height - 1 {
+                for x in 1..width - 1 {
+                    let index = y * width + x;
+                    if current[index] == 0 {
+                        continue;
+                    }
+                    let p2 = current[index - width];
+                    let p3 = current[index - width + 1];
+                    let p4 = current[index + 1];
+                    let p5 = current[index + width + 1];
+                    let p6 = current[index + width];
+                    let p7 = current[index + width - 1];
+                    let p8 = current[index - 1];
+                    let p9 = current[index - width - 1];
+                    let neighbors = p2 + p3 + p4 + p5 + p6 + p7 + p8 + p9;
+                    if !(2..=6).contains(&neighbors) {
+                        continue;
+                    }
+                    let transitions = u8::from(p2 == 0 && p3 != 0)
+                        + u8::from(p3 == 0 && p4 != 0)
+                        + u8::from(p4 == 0 && p5 != 0)
+                        + u8::from(p5 == 0 && p6 != 0)
+                        + u8::from(p6 == 0 && p7 != 0)
+                        + u8::from(p7 == 0 && p8 != 0)
+                        + u8::from(p8 == 0 && p9 != 0)
+                        + u8::from(p9 == 0 && p2 != 0);
+                    if transitions != 1 {
+                        continue;
+                    }
+                    let should_delete = if second {
+                        p2 * p4 * p8 == 0 && p2 * p6 * p8 == 0
+                    } else {
+                        p2 * p4 * p6 == 0 && p4 * p6 * p8 == 0
+                    };
+                    if should_delete {
+                        marks.push(index);
+                    }
+                }
+            }
+            changed |= !marks.is_empty();
+            for index in marks {
+                current[index] = 0;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
+    current
+        .into_iter()
+        .map(|value| if value != 0 { 255 } else { 0 })
+        .collect()
+}
+
+#[test]
+fn zhang_suen_matches_oracle_on_topology_fixtures() {
+    let mut thin_line = vec![0; 49];
+    for x in 1..=5 {
+        thin_line[3 * 7 + x] = 255;
+    }
+
+    let mut ring = vec![0; 49];
+    for x in 1..=5 {
+        ring[7 + x] = 255;
+        ring[5 * 7 + x] = 255;
+    }
+    for y in 1..=5 {
+        ring[y * 7 + 1] = 255;
+        ring[y * 7 + 5] = 255;
+    }
+
+    let mut dense_block = vec![0; 49];
+    for y in 1..=5 {
+        for x in 1..=5 {
+            dense_block[y * 7 + x] = 255;
+        }
+    }
+
+    let mut diagonal_chain = vec![0; 49];
+    for i in 1..=5 {
+        diagonal_chain[i * 7 + i] = 255;
+    }
+
+    let mut checkerboard = vec![0; 49];
+    for y in 1..=5 {
+        for x in 1..=5 {
+            if (x + y) % 2 == 0 {
+                checkerboard[y * 7 + x] = 255;
+            }
+        }
+    }
+
+    let noisy_random = vec![
+        0, 0, 0, 0, 0, 0, 0, 0, //
+        0, 255, 255, 0, 255, 0, 255, 0, //
+        0, 255, 0, 255, 255, 255, 0, 0, //
+        0, 0, 255, 255, 0, 255, 255, 0, //
+        0, 255, 255, 0, 255, 0, 255, 0, //
+        0, 0, 255, 255, 255, 255, 0, 0, //
+        0, 0, 0, 0, 0, 0, 0, 0,
+    ];
+
+    for (name, width, height, source) in [
+        ("thin line", 7usize, 7usize, thin_line),
+        ("ring", 7, 7, ring),
+        ("dense block", 7, 7, dense_block),
+        ("diagonal chain", 7, 7, diagonal_chain),
+        ("checkerboard", 7, 7, checkerboard),
+        ("noisy random", 8, 7, noisy_random),
+    ] {
+        let src = mask_frame(width as u32, height as u32, 0, &source);
+        let mut dst = mask_frame(width as u32, height as u32, 1, &vec![0; width * height]);
+        let mut skeletonize = Skeletonize::with_config(SkeletonizeConfig::zhang_suen());
+
+        skeletonize
+            .apply(MorphologyArgs {
+                src: &src,
+                dst: &mut dst,
+            })
+            .expect("Zhang-Suen skeletonize");
+
+        assert_eq!(
+            visible_mask_bytes(&dst, width, height),
+            zhang_suen_oracle(&source, width, height),
+            "{name}"
+        );
+    }
+}
+
 #[test]
 fn iterative_skeletonize_reuses_work_masks_between_frames() {
     let source = [
