@@ -483,6 +483,13 @@ pub enum BinaryMorphology3x3Mode {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GrayscaleMorphology3x3Mode {
+    Max,
+    Min,
+    Gradient,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GrayscaleArithmeticMode {
     AbsDiff,
     SaturatingAdd,
@@ -1449,6 +1456,30 @@ pub fn binary_morphology_3x3_inner_row(
         &next[..len],
         &mut dst[..len],
     );
+}
+
+pub fn grayscale_morphology_3x3_inner_row(
+    mode: GrayscaleMorphology3x3Mode,
+    prev: &[u8],
+    curr: &[u8],
+    next: &[u8],
+    dst: &mut [u8],
+) {
+    let len = prev.len().min(curr.len()).min(next.len()).min(dst.len());
+    if len < 3 {
+        return;
+    }
+    for x in 1..len.saturating_sub(1) {
+        let n = neighborhood_3x3_u8_clamp(prev, curr, next, x, len)
+            .expect("grayscale morphology 3x3 caller validates row width");
+        let min_value = n.values.iter().copied().min().expect("3x3 min");
+        let max_value = n.values.iter().copied().max().expect("3x3 max");
+        dst[x] = match mode {
+            GrayscaleMorphology3x3Mode::Max => max_value,
+            GrayscaleMorphology3x3Mode::Min => min_value,
+            GrayscaleMorphology3x3Mode::Gradient => max_value.saturating_sub(min_value),
+        };
+    }
 }
 
 pub fn swap_rgb_bgr_packed_row(channels: PackedChannels, width: usize, src: &[u8], dst: &mut [u8]) {
@@ -2450,24 +2481,10 @@ fn binary_morphology_3x3_inner_row_scalar(
 ) {
     let len = prev.len().min(curr.len()).min(next.len()).min(dst.len());
     for x in 1..len.saturating_sub(1) {
-        let dilated = prev[x - 1] != 0
-            || prev[x] != 0
-            || prev[x + 1] != 0
-            || curr[x - 1] != 0
-            || curr[x] != 0
-            || curr[x + 1] != 0
-            || next[x - 1] != 0
-            || next[x] != 0
-            || next[x + 1] != 0;
-        let eroded = prev[x - 1] != 0
-            && prev[x] != 0
-            && prev[x + 1] != 0
-            && curr[x - 1] != 0
-            && curr[x] != 0
-            && curr[x + 1] != 0
-            && next[x - 1] != 0
-            && next[x] != 0
-            && next[x + 1] != 0;
+        let n = neighborhood_3x3_u8_clamp(prev, curr, next, x, len)
+            .expect("binary morphology 3x3 caller validates row width");
+        let dilated = n.values.iter().any(|value| *value != 0);
+        let eroded = n.values.iter().all(|value| *value != 0);
         dst[x] = match mode {
             BinaryMorphology3x3Mode::Dilate => 0u8.wrapping_sub(dilated as u8),
             BinaryMorphology3x3Mode::Erode => 0u8.wrapping_sub(eroded as u8),

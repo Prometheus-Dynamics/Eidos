@@ -984,6 +984,51 @@ fn binary_morphology_3x3_inner_row_matches_scalar_oracle_for_tail_widths() {
 }
 
 #[test]
+fn grayscale_morphology_3x3_inner_row_matches_scalar_oracle_for_tail_widths() {
+    for len in [3usize, 7, 16, 17, 18, 31, 32, 33, 49] {
+        let prev: Vec<u8> = (0..len)
+            .map(|index| ((index * 17 + 5) & 0xff) as u8)
+            .collect();
+        let curr: Vec<u8> = (0..len)
+            .map(|index| ((index * 13 + 7) & 0xff) as u8)
+            .collect();
+        let next: Vec<u8> = (0..len)
+            .map(|index| ((index * 19 + 3) & 0xff) as u8)
+            .collect();
+        for mode in [
+            GrayscaleMorphology3x3Mode::Max,
+            GrayscaleMorphology3x3Mode::Min,
+            GrayscaleMorphology3x3Mode::Gradient,
+        ] {
+            let mut dst = vec![17u8; len];
+            grayscale_morphology_3x3_inner_row(mode, &prev, &curr, &next, &mut dst);
+            let mut expected = vec![17u8; len];
+            for x in 1..len - 1 {
+                let values = [
+                    prev[x - 1],
+                    prev[x],
+                    prev[x + 1],
+                    curr[x - 1],
+                    curr[x],
+                    curr[x + 1],
+                    next[x - 1],
+                    next[x],
+                    next[x + 1],
+                ];
+                let min_value = values.iter().copied().min().expect("min");
+                let max_value = values.iter().copied().max().expect("max");
+                expected[x] = match mode {
+                    GrayscaleMorphology3x3Mode::Max => max_value,
+                    GrayscaleMorphology3x3Mode::Min => min_value,
+                    GrayscaleMorphology3x3Mode::Gradient => max_value.saturating_sub(min_value),
+                };
+            }
+            assert_eq!(dst, expected, "len {len}, mode {mode:?}");
+        }
+    }
+}
+
+#[test]
 fn invert_mask_row_matches_byte_inverse_for_tail_widths() {
     let mut row: Vec<u8> = (0..43)
         .map(|index| ((index * 11 + 5) & 0xff) as u8)
