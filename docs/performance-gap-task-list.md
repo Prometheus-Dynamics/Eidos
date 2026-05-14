@@ -174,7 +174,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 
 - [x] Move all two-input luma work onto shared pair-row kernels. Motion scene score/report and absolute-difference paths now use frame-owned row-pair helpers.
 - [ ] Add fused packed kernels for diff, thresholded diff, and scene-change SAD.
-- [ ] Add shared background update kernels for running average/variance with exact rounding tests.
+- [x] Add shared background update kernels for running average/variance with exact rounding tests. `motion::background::baseline` owns shared row kernels for running-average and running-variance updates, with oracle coverage across update policies and model-footprint metrics on the public operations.
 - [ ] Add ROI support for motion operations when a caller tracks a region.
 - [x] Add in-place review for trail, heat map fade, background update, and highlight operations. See `docs/in-place-capability-matrix.md` for motion operation aliasing classifications.
 - [ ] Add persistent model/scratch objects for video streams.
