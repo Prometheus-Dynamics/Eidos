@@ -298,7 +298,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [ ] Share row-run and union-find utilities across connected components, fill holes, clear border, extract regions, contours, and watershed prep.
 - [ ] Add smaller label widths and overflow fallback.
 - [ ] Add bitset visited/candidate state.
-- [ ] Add ROI-bounded component extraction.
+- [x] Add ROI-bounded component extraction. `ConnectedComponents::apply_roi` now slices the requested window, sizes labels to ROI area, offsets component bounds/features back to frame coordinates, and validates empty/out-of-bounds windows.
 - [ ] Add span queues instead of pixel queues where connectivity semantics allow.
 - [x] Add metrics for component count, run count, queue length, and label width selected. `ConnectedComponentsDiagnostics` now reports component count, RLE run count, flood-fill queue high-water, selected label width, and label buffer bytes after each extraction.
 

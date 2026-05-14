@@ -238,6 +238,11 @@ pub struct ConnectedComponentsArgs<'a> {
     pub mask: &'a MaskFrame,
 }
 
+pub struct ConnectedComponentsRoiArgs<'a> {
+    pub mask: &'a MaskFrame,
+    pub roi: FrameRoi,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Connectivity {
     Four,
@@ -294,6 +299,8 @@ pub struct ConnectedComponents {
     pub(crate) components: Components,
     pub(crate) width: usize,
     pub(crate) height: usize,
+    pub(crate) origin_x: u32,
+    pub(crate) origin_y: u32,
     pub(crate) connectivity: Connectivity,
     pub(crate) algorithm: ConnectedComponentsAlgorithm,
     pub(crate) diagnostics: ConnectedComponentsDiagnostics,

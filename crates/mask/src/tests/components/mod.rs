@@ -1,5 +1,6 @@
 use super::*;
 use eidos_core::MaskFrame;
+use eidos_frame::FrameRoi;
 use eidos_test_fixtures::{FixtureSize, FrameFixture};
 use std::collections::VecDeque;
 
@@ -462,6 +463,156 @@ fn connected_components_diagnostics_report_flood_fill_queue_high_water() {
             label_bytes: components.labels.capacity() * std::mem::size_of::<u32>(),
         }
     );
+}
+
+#[test]
+fn connected_components_roi_bounds_scan_and_offsets_components() {
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 9,
+        height: 7,
+    })
+    .stride_padding(5)
+    .build_mask()
+    .expect("mask");
+    mask.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            if y == 0 {
+                row.data()[0] = 255;
+            }
+            if (3..=4).contains(&y) {
+                row.data()[4..=6].fill(255);
+            }
+        });
+    let roi = FrameRoi {
+        x: 3,
+        y: 2,
+        width: 5,
+        height: 4,
+    };
+    let mut full = ConnectedComponents::new();
+    full.apply(ConnectedComponentsArgs { mask: &mask })
+        .expect("full");
+
+    let mut components = ConnectedComponents::new();
+    let found = components
+        .apply_roi(ConnectedComponentsRoiArgs { mask: &mask, roi })
+        .expect("roi")
+        .clone();
+
+    assert_eq!(
+        found.items,
+        vec![Component {
+            label: 1,
+            area: 6,
+            min_x: 4,
+            min_y: 3,
+            max_x: 6,
+            max_y: 4,
+        }]
+    );
+    assert_eq!(components.labels().len(), 20);
+    assert_eq!(components.label_at(5, 1, 1), Some(1));
+    assert_eq!(components.label_at(5, 0, 0), Some(0));
+    assert!(
+        components.diagnostics().label_bytes < full.diagnostics().label_bytes,
+        "ROI labels should be sized to the requested window"
+    );
+
+    let mut features = ComponentFeatures::new();
+    let features = features.apply(&components, 1);
+    assert_eq!(features[0].bounds, (4, 3, 3, 2));
+    assert_eq!(features[0].centroid, (5.0, 3.5));
+}
+
+#[test]
+fn connected_components_roi_matches_run_length_and_flood_fill() {
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 8,
+        height: 6,
+    })
+    .stride_padding(3)
+    .build_mask()
+    .expect("mask");
+    mask.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            if (1..=3).contains(&y) {
+                row.data()[2] = 255;
+            }
+            if (2..=4).contains(&y) {
+                row.data()[4..=5].fill(255);
+            }
+        });
+    let roi = FrameRoi {
+        x: 1,
+        y: 1,
+        width: 6,
+        height: 4,
+    };
+
+    let mut run_length = ConnectedComponents::new();
+    let run_length_found = run_length
+        .apply_roi(ConnectedComponentsRoiArgs { mask: &mask, roi })
+        .expect("run length")
+        .clone();
+    let run_length_labels = run_length.labels().to_vec();
+
+    let mut flood = ConnectedComponents::with_algorithm(ConnectedComponentsAlgorithm::FloodFill);
+    let flood_found = flood
+        .apply_roi(ConnectedComponentsRoiArgs { mask: &mask, roi })
+        .expect("flood")
+        .clone();
+
+    assert_eq!(flood_found, run_length_found);
+    assert_eq!(flood.labels(), run_length_labels);
+    assert_eq!(flood.diagnostics().component_count, 2);
+    assert!(flood.diagnostics().queue_high_water > 0);
+}
+
+#[test]
+fn connected_components_roi_rejects_empty_and_out_of_bounds_windows() {
+    let mask = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 3,
+    })
+    .build_mask()
+    .expect("mask");
+    let mut components = ConnectedComponents::new();
+
+    let empty = components
+        .apply_roi(ConnectedComponentsRoiArgs {
+            mask: &mask,
+            roi: FrameRoi {
+                x: 0,
+                y: 0,
+                width: 0,
+                height: 1,
+            },
+        })
+        .expect_err("empty ROI");
+    assert!(matches!(
+        empty,
+        eidos_core::EidosError::InvalidFrameDescriptor { .. }
+    ));
+
+    let out_of_bounds = components
+        .apply_roi(ConnectedComponentsRoiArgs {
+            mask: &mask,
+            roi: FrameRoi {
+                x: 3,
+                y: 2,
+                width: 2,
+                height: 1,
+            },
+        })
+        .expect_err("out of bounds ROI");
+    assert!(matches!(
+        out_of_bounds,
+        eidos_core::EidosError::InvalidFrameDescriptor { .. }
+    ));
 }
 
 #[test]

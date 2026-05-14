@@ -3,7 +3,8 @@ use crate::{
     Component, ComponentFeature, ComponentFeatures, ComponentFilterArgs, ComponentFilterConfig,
     ComponentMoments, ComponentNormalizedMoments, Components, ConnectedComponents,
     ConnectedComponentsAlgorithm, ConnectedComponentsArgs, ConnectedComponentsDiagnostics,
-    Connectivity, EidosResult, LabelImage, LabelImageFormat, LabelStorage,
+    ConnectedComponentsRoiArgs, Connectivity, EidosResult, LabelImage, LabelImageFormat,
+    LabelStorage,
 };
 use eidos_core::EidosError;
 use eidos_frame::{validate_mask_dst, validate_writable};
@@ -23,6 +24,8 @@ impl ConnectedComponents {
             components: Components::default(),
             width: 0,
             height: 0,
+            origin_x: 0,
+            origin_y: 0,
             connectivity: Connectivity::Four,
             algorithm: ConnectedComponentsAlgorithm::RunLength,
             diagnostics: ConnectedComponentsDiagnostics::default(),
@@ -76,6 +79,19 @@ impl ConnectedComponents {
         }
     }
 
+    pub fn apply_roi(&mut self, args: ConnectedComponentsRoiArgs<'_>) -> EidosResult<&Components> {
+        let (mask_rows, width, height, x_offset, y_offset) =
+            component_roi_rows(args.mask, args.roi)?;
+        match self.algorithm {
+            ConnectedComponentsAlgorithm::RunLength => {
+                self.apply_run_length_rows(&mask_rows[..], width, height, x_offset, y_offset)
+            }
+            ConnectedComponentsAlgorithm::FloodFill => {
+                self.apply_flood_fill_rows(&mask_rows[..], width, height, x_offset, y_offset)
+            }
+        }
+    }
+
     pub fn apply_flood_fill(
         &mut self,
         args: ConnectedComponentsArgs<'_>,
@@ -84,6 +100,17 @@ impl ConnectedComponents {
         let rows = args.mask.as_frame().visible_rows(0)?;
         let width = rows.row_bytes();
         let height = rows.len();
+        self.apply_flood_fill_rows(&rows, width, height, 0, 0)
+    }
+
+    fn apply_flood_fill_rows<R: ComponentRowSource + ?Sized>(
+        &mut self,
+        mask_rows: &R,
+        width: usize,
+        height: usize,
+        x_offset: u32,
+        y_offset: u32,
+    ) -> EidosResult<&Components> {
         let pixels = width
             .checked_mul(height)
             .ok_or(EidosError::InvalidFrameDescriptor {
@@ -94,19 +121,21 @@ impl ConnectedComponents {
         self.components.items.clear();
         self.width = width;
         self.height = height;
+        self.origin_x = x_offset;
+        self.origin_y = y_offset;
 
         let mut next_label = 1u32;
         let mut queue_high_water = 0usize;
         for y in 0..height {
-            let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
-                reason: "component scan row is outside frame data",
-            })?;
+            let row = mask_rows.row(y, "component scan row is outside frame data")?;
             for x in 0..width {
                 let index = y * width + x;
-                if row.data()[x] == 0 || self.labels[index] != 0 {
+                if row[x] == 0 || self.labels[index] != 0 {
                     continue;
                 }
-                let component = self.flood_component(rows, width, height, x, y, next_label)?;
+                let component = self.flood_component(
+                    mask_rows, width, height, x, y, next_label, x_offset, y_offset,
+                )?;
                 queue_high_water = queue_high_water.max(self.queue.len());
                 self.components.items.push(component);
                 next_label = next_label.saturating_add(1);
@@ -130,6 +159,17 @@ impl ConnectedComponents {
         let rows = args.mask.as_frame().visible_rows(0)?;
         let width = rows.row_bytes();
         let height = rows.len();
+        self.apply_run_length_rows(&rows, width, height, 0, 0)
+    }
+
+    fn apply_run_length_rows<R: ComponentRowSource + ?Sized>(
+        &mut self,
+        mask_rows: &R,
+        width: usize,
+        height: usize,
+        x_offset: u32,
+        y_offset: u32,
+    ) -> EidosResult<&Components> {
         let pixels = width
             .checked_mul(height)
             .ok_or(EidosError::InvalidFrameDescriptor {
@@ -140,6 +180,8 @@ impl ConnectedComponents {
         self.components.items.clear();
         self.width = width;
         self.height = height;
+        self.origin_x = x_offset;
+        self.origin_y = y_offset;
 
         self.runs.clear();
         self.previous_runs.clear();
@@ -149,20 +191,18 @@ impl ConnectedComponents {
         let mut next_label = 1u32;
 
         for y in 0..height {
-            let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
-                reason: "component RLE scan row is outside frame data",
-            })?;
+            let row = mask_rows.row(y, "component RLE scan row is outside frame data")?;
             self.current_runs.clear();
             let mut x = 0usize;
             while x < width {
-                while x < width && row.data()[x] == 0 {
+                while x < width && row[x] == 0 {
                     x += 1;
                 }
                 if x == width {
                     break;
                 }
                 let start_x = x;
-                while x < width && row.data()[x] != 0 {
+                while x < width && row[x] != 0 {
                     x += 1;
                 }
                 let end_x = x - 1;
@@ -197,10 +237,10 @@ impl ConnectedComponents {
                 self.components.items.push(Component {
                     label,
                     area: 0,
-                    min_x: run.start_x as u32,
-                    min_y: run.y as u32,
-                    max_x: run.end_x as u32,
-                    max_y: run.y as u32,
+                    min_x: x_offset.saturating_add(run.start_x as u32),
+                    min_y: y_offset.saturating_add(run.y as u32),
+                    max_x: x_offset.saturating_add(run.end_x as u32),
+                    max_y: y_offset.saturating_add(run.y as u32),
                 });
                 self.final_labels[root] = label;
                 label
@@ -216,10 +256,14 @@ impl ConnectedComponents {
                 })?;
             let run_area = run.end_x.saturating_sub(run.start_x).saturating_add(1) as u32;
             component.area = component.area.saturating_add(run_area);
-            component.min_x = component.min_x.min(run.start_x as u32);
-            component.min_y = component.min_y.min(run.y as u32);
-            component.max_x = component.max_x.max(run.end_x as u32);
-            component.max_y = component.max_y.max(run.y as u32);
+            component.min_x = component
+                .min_x
+                .min(x_offset.saturating_add(run.start_x as u32));
+            component.min_y = component.min_y.min(y_offset.saturating_add(run.y as u32));
+            component.max_x = component
+                .max_x
+                .max(x_offset.saturating_add(run.end_x as u32));
+            component.max_y = component.max_y.max(y_offset.saturating_add(run.y as u32));
             for x in run.start_x..=run.end_x {
                 self.labels[run.y * width + x] = final_label;
             }
@@ -356,14 +400,16 @@ impl ConnectedComponents {
         }
     }
 
-    fn flood_component(
+    fn flood_component<R: ComponentRowSource + ?Sized>(
         &mut self,
-        rows: eidos_core::VisibleRows<'_>,
+        mask_rows: &R,
         width: usize,
         height: usize,
         start_x: usize,
         start_y: usize,
         label: u32,
+        x_offset: u32,
+        y_offset: u32,
     ) -> EidosResult<Component> {
         self.queue.clear();
         let start = start_y * width + start_x;
@@ -389,29 +435,29 @@ impl ConnectedComponents {
             max_y = max_y.max(y);
 
             if x > 0 {
-                self.try_enqueue(rows, width, x - 1, y, label)?;
+                self.try_enqueue(mask_rows, width, x - 1, y, label)?;
             }
             if x + 1 < width {
-                self.try_enqueue(rows, width, x + 1, y, label)?;
+                self.try_enqueue(mask_rows, width, x + 1, y, label)?;
             }
             if y > 0 {
-                self.try_enqueue(rows, width, x, y - 1, label)?;
+                self.try_enqueue(mask_rows, width, x, y - 1, label)?;
             }
             if y + 1 < height {
-                self.try_enqueue(rows, width, x, y + 1, label)?;
+                self.try_enqueue(mask_rows, width, x, y + 1, label)?;
             }
             if self.connectivity == Connectivity::Eight {
                 if x > 0 && y > 0 {
-                    self.try_enqueue(rows, width, x - 1, y - 1, label)?;
+                    self.try_enqueue(mask_rows, width, x - 1, y - 1, label)?;
                 }
                 if x + 1 < width && y > 0 {
-                    self.try_enqueue(rows, width, x + 1, y - 1, label)?;
+                    self.try_enqueue(mask_rows, width, x + 1, y - 1, label)?;
                 }
                 if x > 0 && y + 1 < height {
-                    self.try_enqueue(rows, width, x - 1, y + 1, label)?;
+                    self.try_enqueue(mask_rows, width, x - 1, y + 1, label)?;
                 }
                 if x + 1 < width && y + 1 < height {
-                    self.try_enqueue(rows, width, x + 1, y + 1, label)?;
+                    self.try_enqueue(mask_rows, width, x + 1, y + 1, label)?;
                 }
             }
         }
@@ -419,16 +465,16 @@ impl ConnectedComponents {
         Ok(Component {
             label,
             area,
-            min_x: min_x as u32,
-            min_y: min_y as u32,
-            max_x: max_x as u32,
-            max_y: max_y as u32,
+            min_x: x_offset.saturating_add(min_x as u32),
+            min_y: y_offset.saturating_add(min_y as u32),
+            max_x: x_offset.saturating_add(max_x as u32),
+            max_y: y_offset.saturating_add(max_y as u32),
         })
     }
 
-    fn try_enqueue(
+    fn try_enqueue<R: ComponentRowSource + ?Sized>(
         &mut self,
-        rows: eidos_core::VisibleRows<'_>,
+        mask_rows: &R,
         width: usize,
         x: usize,
         y: usize,
@@ -438,10 +484,8 @@ impl ConnectedComponents {
         if self.labels[index] != 0 {
             return Ok(());
         }
-        let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "component neighbor row is outside frame data",
-        })?;
-        if row.data()[x] == 0 {
+        let row = mask_rows.row(y, "component neighbor row is outside frame data")?;
+        if row[x] == 0 {
             return Ok(());
         }
         self.labels[index] = label;
@@ -473,8 +517,8 @@ impl ComponentFeatures {
             for x in 0..components.width {
                 let label = components.labels[y * components.width + x] as usize;
                 if label != 0 && label <= max_label {
-                    let x = x as u64;
-                    let y = y as u64;
+                    let x = components.origin_x as u64 + x as u64;
+                    let y = components.origin_y as u64 + y as u64;
                     let item = &mut moments[label];
                     item.m00 = item.m00.saturating_add(1);
                     item.m10 = item.m10.saturating_add(x);
@@ -557,6 +601,84 @@ fn min_max_matches(value: u32, min: Option<u32>, max: Option<u32>) -> bool {
     }
     true
 }
+
+fn component_roi_rows<'a>(
+    mask: &'a eidos_core::MaskFrame,
+    roi: eidos_frame::FrameRoi,
+) -> EidosResult<(Vec<&'a [u8]>, usize, usize, u32, u32)> {
+    validate_mask_dst(mask)?;
+    if roi.width == 0 || roi.height == 0 {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "component ROI must be non-empty",
+        });
+    }
+
+    let frame = mask.as_frame();
+    let descriptor = frame.descriptor();
+    let right = roi
+        .x
+        .checked_add(roi.width)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "component ROI x range overflowed",
+        })?;
+    let bottom = roi
+        .y
+        .checked_add(roi.height)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "component ROI y range overflowed",
+        })?;
+    if right > descriptor.width || bottom > descriptor.height {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "component ROI is outside mask bounds",
+        });
+    }
+
+    let rows = frame.visible_rows(0)?;
+    let mut mask_rows = Vec::with_capacity(roi.height as usize);
+    let start_x = roi.x as usize;
+    let end_x = right as usize;
+    for y in roi.y as usize..bottom as usize {
+        let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "component ROI row is outside frame data",
+        })?;
+        let roi_row = row
+            .data()
+            .get(start_x..end_x)
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "component ROI row slice is outside frame data",
+            })?;
+        mask_rows.push(roi_row);
+    }
+
+    Ok((
+        mask_rows,
+        roi.width as usize,
+        roi.height as usize,
+        roi.x,
+        roi.y,
+    ))
+}
+
+trait ComponentRowSource {
+    fn row(&self, y: usize, reason: &'static str) -> EidosResult<&[u8]>;
+}
+
+impl ComponentRowSource for eidos_core::VisibleRows<'_> {
+    fn row(&self, y: usize, reason: &'static str) -> EidosResult<&[u8]> {
+        self.row(y)
+            .map(|row| row.data())
+            .ok_or(EidosError::InvalidFrameDescriptor { reason })
+    }
+}
+
+impl ComponentRowSource for [&[u8]] {
+    fn row(&self, y: usize, reason: &'static str) -> EidosResult<&[u8]> {
+        self.get(y)
+            .copied()
+            .ok_or(EidosError::InvalidFrameDescriptor { reason })
+    }
+}
+
 impl Default for ConnectedComponents {
     fn default() -> Self {
         Self::new()
