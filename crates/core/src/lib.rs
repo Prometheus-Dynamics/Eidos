@@ -30,6 +30,98 @@ pub type EidosResult<T> = Result<T, EidosError>;
 static GLOBAL_METRICS_LEVEL: AtomicU8 = AtomicU8::new(CvMetricsLevel::Off as u8);
 static GLOBAL_PATH_POLICY: AtomicU8 = AtomicU8::new(CvPathPolicy::Auto as u8);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum X86Feature {
+    Sse2,
+    Ssse3,
+    Sse41,
+    Avx2,
+}
+
+impl X86Feature {
+    pub const fn backend_label(self) -> &'static str {
+        match self {
+            Self::Sse2 => "x86-sse2",
+            Self::Ssse3 => "x86-ssse3",
+            Self::Sse41 => "x86-sse4.1",
+            Self::Avx2 => "x86-avx2",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct X86FeatureSet {
+    pub sse2: bool,
+    pub ssse3: bool,
+    pub sse41: bool,
+    pub avx2: bool,
+}
+
+impl X86FeatureSet {
+    pub fn detect() -> Self {
+        detected_x86_features()
+    }
+
+    pub const fn supports(self, feature: X86Feature) -> bool {
+        match feature {
+            X86Feature::Sse2 => self.sse2,
+            X86Feature::Ssse3 => self.ssse3,
+            X86Feature::Sse41 => self.sse41 && self.ssse3,
+            X86Feature::Avx2 => self.avx2,
+        }
+    }
+
+    pub fn backend_label(self, feature: X86Feature) -> &'static str {
+        if self.supports(feature) {
+            feature.backend_label()
+        } else {
+            "scalar"
+        }
+    }
+
+    pub fn backend_label_with_fallback(
+        self,
+        primary: X86Feature,
+        fallback: X86Feature,
+    ) -> &'static str {
+        let primary_label = self.backend_label(primary);
+        if primary_label != "scalar" {
+            primary_label
+        } else {
+            self.backend_label(fallback)
+        }
+    }
+
+    pub fn strongest_label(self) -> &'static str {
+        if self.supports(X86Feature::Avx2) {
+            X86Feature::Avx2.backend_label()
+        } else if self.supports(X86Feature::Sse41) {
+            X86Feature::Sse41.backend_label()
+        } else if self.supports(X86Feature::Ssse3) {
+            X86Feature::Ssse3.backend_label()
+        } else if self.supports(X86Feature::Sse2) {
+            X86Feature::Sse2.backend_label()
+        } else {
+            "scalar"
+        }
+    }
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+pub fn detected_x86_features() -> X86FeatureSet {
+    X86FeatureSet {
+        sse2: std::is_x86_feature_detected!("sse2"),
+        ssse3: std::is_x86_feature_detected!("ssse3"),
+        sse41: std::is_x86_feature_detected!("sse4.1"),
+        avx2: std::is_x86_feature_detected!("avx2"),
+    }
+}
+
+#[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
+pub fn detected_x86_features() -> X86FeatureSet {
+    X86FeatureSet::default()
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 #[repr(u8)]
 pub enum CvMetricsLevel {
@@ -1368,6 +1460,41 @@ mod tests {
     fn operation_context_builds_stable_labels() {
         let context = OperationContext::new("eidos-mask", "threshold").with_stage("prepare");
         assert_eq!(context.label(), "eidos-mask::threshold::prepare");
+    }
+
+    #[test]
+    fn x86_feature_set_reports_backend_labels() {
+        let none = X86FeatureSet::default();
+        assert_eq!(none.backend_label(X86Feature::Sse2), "scalar");
+        assert_eq!(none.strongest_label(), "scalar");
+
+        let ssse3 = X86FeatureSet {
+            sse2: true,
+            ssse3: true,
+            sse41: false,
+            avx2: false,
+        };
+        assert!(ssse3.supports(X86Feature::Sse2));
+        assert!(ssse3.supports(X86Feature::Ssse3));
+        assert_eq!(ssse3.backend_label(X86Feature::Ssse3), "x86-ssse3");
+        assert_eq!(
+            ssse3.backend_label_with_fallback(X86Feature::Avx2, X86Feature::Sse2),
+            "x86-sse2"
+        );
+
+        let sse41_without_ssse3 = X86FeatureSet {
+            sse2: true,
+            ssse3: false,
+            sse41: true,
+            avx2: false,
+        };
+        assert!(!sse41_without_ssse3.supports(X86Feature::Sse41));
+
+        let detected = detected_x86_features();
+        assert!(matches!(
+            detected.strongest_label(),
+            "scalar" | "x86-sse2" | "x86-ssse3" | "x86-sse4.1" | "x86-avx2"
+        ));
     }
 
     #[test]

@@ -1,4 +1,5 @@
 use super::*;
+use eidos_core::X86Feature;
 pub fn operation_support_summary(rows: &[SupportMatrixRow]) -> Vec<OperationSupportSummary> {
     let mut summaries = operation_support_catalog();
     for summary in &mut summaries {
@@ -376,116 +377,116 @@ pub(crate) fn backend_label(report: &SupportBenchmarkReport) -> &'static str {
     let output = row.output_format;
     match (row.crate_name, row.operation) {
         ("color", "convert_to_luma") if is_rgb_packed(input) => {
-            detected_x86_backend(X86Backend::Ssse3)
+            detected_x86_backend(X86Feature::Ssse3)
         }
         ("color", "channel_swap")
             if is_four_channel_packed(input) && is_four_channel_packed(output) =>
         {
-            detected_x86_backend(X86Backend::Ssse3)
+            detected_x86_backend(X86Feature::Ssse3)
         }
         ("color", "alpha_premultiply") if is_four_channel_packed(input) => {
-            detected_x86_backend(X86Backend::Ssse3)
+            detected_x86_backend(X86Feature::Ssse3)
         }
         ("color", "rgb_to_ycbcr" | "ycbcr_to_rgb")
             if is_four_channel_packed(input) && is_four_channel_packed(output) =>
         {
-            detected_x86_backend(X86Backend::Sse41)
+            detected_x86_backend(X86Feature::Sse41)
         }
-        ("mask", "threshold") if is_luma_native(input) => detected_x86_backend(X86Backend::Sse2),
-        ("mask", "threshold") if is_rgb_packed(input) => detected_x86_backend(X86Backend::Ssse3),
-        ("mask", "threshold") if input == FourCc::YUYV => detected_x86_backend(X86Backend::Sse2),
+        ("mask", "threshold") if is_luma_native(input) => detected_x86_backend(X86Feature::Sse2),
+        ("mask", "threshold") if is_rgb_packed(input) => detected_x86_backend(X86Feature::Ssse3),
+        ("mask", "threshold") if input == FourCc::YUYV => detected_x86_backend(X86Feature::Sse2),
         ("mask", "threshold_adaptive_mean") if is_luma_native(input) || input == FourCc::YUYV => {
-            detected_x86_backend_with_fallback(X86Backend::Avx2, X86Backend::Sse2)
+            detected_x86_backend_with_fallback(X86Feature::Avx2, X86Feature::Sse2)
         }
         ("mask", "threshold_adaptive_mean") if is_rgb_packed(input) => {
-            detected_x86_backend_with_fallback(X86Backend::Avx2, X86Backend::Ssse3)
+            detected_x86_backend_with_fallback(X86Feature::Avx2, X86Feature::Ssse3)
         }
         ("mask", "threshold_adaptive_gaussian") if is_rgb_packed(input) => {
-            detected_x86_backend(X86Backend::Ssse3)
+            detected_x86_backend(X86Feature::Ssse3)
         }
         ("mask", "threshold_adaptive_gaussian") if is_luma_native(input) => {
-            detected_x86_backend_with_fallback(X86Backend::Avx2, X86Backend::Sse2)
+            detected_x86_backend_with_fallback(X86Feature::Avx2, X86Feature::Sse2)
         }
         ("mask", "apply_luma_arithmetic") if is_luma_native(input) => {
-            detected_x86_backend(X86Backend::Sse2)
+            detected_x86_backend(X86Feature::Sse2)
         }
         ("mask", "apply_luma_arithmetic") if input == FourCc::YUYV => {
-            detected_x86_backend(X86Backend::Sse2)
+            detected_x86_backend(X86Feature::Sse2)
         }
         ("mask", "apply_luma_arithmetic") if is_rgb_packed(input) => {
-            detected_x86_backend(X86Backend::Ssse3)
+            detected_x86_backend(X86Feature::Ssse3)
         }
         ("mask", "combine" | "invert" | "morphology" | "apply_sparse") => {
-            detected_x86_backend(X86Backend::Sse2)
+            detected_x86_backend(X86Feature::Sse2)
         }
-        ("mask", "downscale") => detected_x86_backend(X86Backend::Ssse3),
+        ("mask", "downscale") => detected_x86_backend(X86Feature::Ssse3),
         ("motion", "difference" | "absolute_difference" | "threshold_difference")
             if is_luma_native(input) =>
         {
-            detected_x86_backend(X86Backend::Sse2)
+            detected_x86_backend(X86Feature::Sse2)
         }
         ("motion", "scene_change") if is_luma_native(input) => {
-            detected_x86_backend(X86Backend::Sse2)
+            detected_x86_backend(X86Feature::Sse2)
         }
         ("motion", "scene_change") if is_rgb_packed(input) => {
-            detected_x86_backend(X86Backend::Ssse3)
+            detected_x86_backend(X86Feature::Ssse3)
         }
         ("motion", "highlight_motion") if is_four_channel_packed(input) => {
-            detected_x86_backend(X86Backend::Ssse3)
+            detected_x86_backend(X86Feature::Ssse3)
         }
         ("motion", "running_variance_background") if is_luma_native(input) => {
-            detected_x86_backend(X86Backend::Sse2)
+            detected_x86_backend(X86Feature::Sse2)
         }
         (
             "filter",
             "blur_gaussian" | "difference_of_gaussians" | "unsharp_mask" | "high_boost_sharpen",
-        ) if is_luma_native(input) => detected_x86_backend(X86Backend::Sse2),
+        ) if is_luma_native(input) => detected_x86_backend(X86Feature::Sse2),
         ("filter", "edge_luma" | "sobel_edges" | "prewitt_edges" | "scharr_edges")
             if is_luma_native(input) =>
         {
-            detected_x86_backend(X86Backend::Sse2)
+            detected_x86_backend(X86Feature::Sse2)
         }
         ("filter", "edge_luma" | "sobel_edges" | "prewitt_edges" | "scharr_edges")
             if is_rgb_packed(input) =>
         {
             detected_x86_edge_packed_backend()
         }
-        ("filter", "blur_median") => detected_x86_backend(X86Backend::Sse2),
+        ("filter", "blur_median") => detected_x86_backend(X86Feature::Sse2),
         (
             "contour",
             "suzuki_abe_external_border_following" | "suzuki_abe_ccomp_border_following",
         ) => detected_x86_scan_backend(),
         ("draw", "draw_primitives" | "draw_contours") if is_four_channel_packed(input) => {
-            detected_x86_backend(X86Backend::Sse2)
+            detected_x86_backend(X86Feature::Sse2)
         }
         ("draw", "overlay_mask") if is_four_channel_packed(input) => {
-            detected_x86_backend(X86Backend::Ssse3)
+            detected_x86_backend(X86Feature::Ssse3)
         }
         ("draw", "overlay_frame") if is_four_channel_packed(input) => {
-            detected_x86_backend(X86Backend::Ssse3)
+            detected_x86_backend(X86Feature::Ssse3)
         }
         ("geometry", "warp_affine_identity_copy") => "row-copy",
         ("geometry", "warp_affine_translation_nearest")
             if is_luma_native(input) || is_four_channel_packed(input) =>
         {
-            detected_x86_backend(X86Backend::Sse2)
+            detected_x86_backend(X86Feature::Sse2)
         }
         ("geometry", "warp_affine_translation_nearest") => "row-copy",
         ("geometry", "warp_affine_linear")
             if is_luma_native(input) || is_four_channel_packed(input) =>
         {
-            detected_x86_backend(X86Backend::Sse2)
+            detected_x86_backend(X86Feature::Sse2)
         }
         ("geometry", "warp_affine_linear") if is_three_channel_packed(input) => {
             "scalar-halfpixel-row"
         }
         ("geometry", "warp_affine_linear") => "scalar-bilinear-translation-row",
         ("geometry", "remap_linear") if is_luma_native(input) || is_four_channel_packed(input) => {
-            detected_x86_backend(X86Backend::Sse2)
+            detected_x86_backend(X86Feature::Sse2)
         }
         ("geometry", "remap_linear") if is_three_channel_packed(input) => "scalar-halfpixel-row",
         ("sampling", "sample_remap_linear") if is_luma_native(input) => {
-            detected_x86_backend(X86Backend::Sse2)
+            detected_x86_backend(X86Feature::Sse2)
         }
         ("geometry", "remap") => "scalar-remap",
         ("detectors", "aruco_mask_prep") => "upstream-mask",
@@ -496,67 +497,16 @@ pub(crate) fn backend_label(report: &SupportBenchmarkReport) -> &'static str {
     }
 }
 
-#[derive(Clone, Copy)]
-enum X86Backend {
-    Sse2,
-    Ssse3,
-    Sse41,
-    Avx2,
+fn detected_x86_backend(backend: X86Feature) -> &'static str {
+    eidos_core::detected_x86_features().backend_label(backend)
 }
 
-fn detected_x86_backend(backend: X86Backend) -> &'static str {
-    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
-    {
-        match backend {
-            X86Backend::Sse2 => {
-                if std::is_x86_feature_detected!("sse2") {
-                    "x86-sse2"
-                } else {
-                    "scalar"
-                }
-            }
-            X86Backend::Ssse3 => {
-                if std::is_x86_feature_detected!("ssse3") {
-                    "x86-ssse3"
-                } else {
-                    "scalar"
-                }
-            }
-            X86Backend::Sse41 => {
-                if std::is_x86_feature_detected!("sse4.1") && std::is_x86_feature_detected!("ssse3")
-                {
-                    "x86-sse4.1"
-                } else {
-                    "scalar"
-                }
-            }
-            X86Backend::Avx2 => {
-                if std::is_x86_feature_detected!("avx2") {
-                    "x86-avx2"
-                } else {
-                    "scalar"
-                }
-            }
-        }
-    }
-    #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
-    {
-        let _ = backend;
-        "scalar"
-    }
-}
-
-fn detected_x86_backend_with_fallback(primary: X86Backend, fallback: X86Backend) -> &'static str {
-    let primary_label = detected_x86_backend(primary);
-    if primary_label != "scalar" {
-        primary_label
-    } else {
-        detected_x86_backend(fallback)
-    }
+fn detected_x86_backend_with_fallback(primary: X86Feature, fallback: X86Feature) -> &'static str {
+    eidos_core::detected_x86_features().backend_label_with_fallback(primary, fallback)
 }
 
 fn detected_x86_scan_backend() -> &'static str {
-    if detected_x86_backend(X86Backend::Sse2) == "x86-sse2" {
+    if detected_x86_backend(X86Feature::Sse2) == "x86-sse2" {
         "x86-sse2-scan"
     } else {
         "scalar"
@@ -564,11 +514,11 @@ fn detected_x86_scan_backend() -> &'static str {
 }
 
 fn detected_x86_edge_packed_backend() -> &'static str {
-    if detected_x86_backend(X86Backend::Sse2) == "x86-sse2"
-        && detected_x86_backend(X86Backend::Ssse3) == "x86-ssse3"
+    if detected_x86_backend(X86Feature::Sse2) == "x86-sse2"
+        && detected_x86_backend(X86Feature::Ssse3) == "x86-ssse3"
     {
         "x86-sse2+ssse3"
-    } else if detected_x86_backend(X86Backend::Sse2) == "x86-sse2" {
+    } else if detected_x86_backend(X86Feature::Sse2) == "x86-sse2" {
         "x86-sse2"
     } else {
         "scalar"
