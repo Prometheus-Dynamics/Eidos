@@ -1593,6 +1593,78 @@ pub fn abs_diff_packed_luma_pair_row(
     }
 }
 
+pub fn threshold_state_native_row(
+    low: u8,
+    high: u8,
+    prev: &[u8],
+    current: &[u8],
+    state: &mut [u8],
+) {
+    let len = prev.len().min(current.len()).min(state.len());
+    for x in 0..len {
+        state[x] = threshold_state_from_delta(current[x].abs_diff(prev[x]), low, high);
+    }
+}
+
+pub fn threshold_state_strided_row(
+    low: u8,
+    high: u8,
+    stride: usize,
+    width: usize,
+    prev: &[u8],
+    current: &[u8],
+    state: &mut [u8],
+) {
+    if stride == 0 {
+        return;
+    }
+    let len = width
+        .min(state.len())
+        .min(prev.len() / stride)
+        .min(current.len() / stride);
+    for x in 0..len {
+        let offset = x * stride;
+        state[x] = threshold_state_from_delta(current[offset].abs_diff(prev[offset]), low, high);
+    }
+}
+
+pub fn threshold_state_packed_luma_pair_row(
+    low: u8,
+    high: u8,
+    prev_channels: PackedChannels,
+    current_channels: PackedChannels,
+    width: usize,
+    prev: &[u8],
+    current: &[u8],
+    state: &mut [u8],
+) {
+    macro_rules! run {
+        ($pbpp:expr, $pr:expr, $pg:expr, $pb:expr, $cbpp:expr, $cr:expr, $cg:expr, $cb:expr) => {
+            threshold_state_packed_luma_pair_row_layout::<
+                $pbpp, $pr, $pg, $pb, $cbpp, $cr, $cg, $cb,
+            >(low, high, width, prev, current, state)
+        };
+    }
+    match (prev_channels, current_channels) {
+        (PackedChannels::Rgb, PackedChannels::Rgb) => run!(3, 0, 1, 2, 3, 0, 1, 2),
+        (PackedChannels::Rgb, PackedChannels::Bgr) => run!(3, 0, 1, 2, 3, 2, 1, 0),
+        (PackedChannels::Rgb, PackedChannels::Rgba) => run!(3, 0, 1, 2, 4, 0, 1, 2),
+        (PackedChannels::Rgb, PackedChannels::Bgra) => run!(3, 0, 1, 2, 4, 2, 1, 0),
+        (PackedChannels::Bgr, PackedChannels::Rgb) => run!(3, 2, 1, 0, 3, 0, 1, 2),
+        (PackedChannels::Bgr, PackedChannels::Bgr) => run!(3, 2, 1, 0, 3, 2, 1, 0),
+        (PackedChannels::Bgr, PackedChannels::Rgba) => run!(3, 2, 1, 0, 4, 0, 1, 2),
+        (PackedChannels::Bgr, PackedChannels::Bgra) => run!(3, 2, 1, 0, 4, 2, 1, 0),
+        (PackedChannels::Rgba, PackedChannels::Rgb) => run!(4, 0, 1, 2, 3, 0, 1, 2),
+        (PackedChannels::Rgba, PackedChannels::Bgr) => run!(4, 0, 1, 2, 3, 2, 1, 0),
+        (PackedChannels::Rgba, PackedChannels::Rgba) => run!(4, 0, 1, 2, 4, 0, 1, 2),
+        (PackedChannels::Rgba, PackedChannels::Bgra) => run!(4, 0, 1, 2, 4, 2, 1, 0),
+        (PackedChannels::Bgra, PackedChannels::Rgb) => run!(4, 2, 1, 0, 3, 0, 1, 2),
+        (PackedChannels::Bgra, PackedChannels::Bgr) => run!(4, 2, 1, 0, 3, 2, 1, 0),
+        (PackedChannels::Bgra, PackedChannels::Rgba) => run!(4, 2, 1, 0, 4, 0, 1, 2),
+        (PackedChannels::Bgra, PackedChannels::Bgra) => run!(4, 2, 1, 0, 4, 2, 1, 0),
+    }
+}
+
 pub fn grayscale_arithmetic_packed_luma_pair_row(
     mode: GrayscaleArithmeticMode,
     threshold: Option<u8>,
@@ -3074,6 +3146,131 @@ fn packed_luma_difference_mask_pixel<
         LumaDifferenceMode::CurrentDarker => prev.saturating_sub(current),
     };
     dst[x] = 0u8.wrapping_sub((delta > threshold) as u8);
+}
+
+#[inline(always)]
+fn threshold_state_from_delta(delta: u8, low: u8, high: u8) -> u8 {
+    if delta >= high {
+        2
+    } else if delta >= low {
+        1
+    } else {
+        0
+    }
+}
+
+#[inline]
+fn threshold_state_packed_luma_pair_row_layout<
+    const PREV_BPP: usize,
+    const PREV_R: usize,
+    const PREV_G: usize,
+    const PREV_B: usize,
+    const CURRENT_BPP: usize,
+    const CURRENT_R: usize,
+    const CURRENT_G: usize,
+    const CURRENT_B: usize,
+>(
+    low: u8,
+    high: u8,
+    width: usize,
+    prev: &[u8],
+    current: &[u8],
+    state: &mut [u8],
+) {
+    let len = width
+        .min(state.len())
+        .min(prev.len() / PREV_BPP)
+        .min(current.len() / CURRENT_BPP);
+    let mut x = 0usize;
+    while x + 4 <= len {
+        threshold_state_packed_luma_pair_pixel::<
+            PREV_BPP,
+            PREV_R,
+            PREV_G,
+            PREV_B,
+            CURRENT_BPP,
+            CURRENT_R,
+            CURRENT_G,
+            CURRENT_B,
+        >(low, high, prev, current, state, x);
+        threshold_state_packed_luma_pair_pixel::<
+            PREV_BPP,
+            PREV_R,
+            PREV_G,
+            PREV_B,
+            CURRENT_BPP,
+            CURRENT_R,
+            CURRENT_G,
+            CURRENT_B,
+        >(low, high, prev, current, state, x + 1);
+        threshold_state_packed_luma_pair_pixel::<
+            PREV_BPP,
+            PREV_R,
+            PREV_G,
+            PREV_B,
+            CURRENT_BPP,
+            CURRENT_R,
+            CURRENT_G,
+            CURRENT_B,
+        >(low, high, prev, current, state, x + 2);
+        threshold_state_packed_luma_pair_pixel::<
+            PREV_BPP,
+            PREV_R,
+            PREV_G,
+            PREV_B,
+            CURRENT_BPP,
+            CURRENT_R,
+            CURRENT_G,
+            CURRENT_B,
+        >(low, high, prev, current, state, x + 3);
+        x += 4;
+    }
+    while x < len {
+        threshold_state_packed_luma_pair_pixel::<
+            PREV_BPP,
+            PREV_R,
+            PREV_G,
+            PREV_B,
+            CURRENT_BPP,
+            CURRENT_R,
+            CURRENT_G,
+            CURRENT_B,
+        >(low, high, prev, current, state, x);
+        x += 1;
+    }
+}
+
+#[inline(always)]
+fn threshold_state_packed_luma_pair_pixel<
+    const PREV_BPP: usize,
+    const PREV_R: usize,
+    const PREV_G: usize,
+    const PREV_B: usize,
+    const CURRENT_BPP: usize,
+    const CURRENT_R: usize,
+    const CURRENT_G: usize,
+    const CURRENT_B: usize,
+>(
+    low: u8,
+    high: u8,
+    prev: &[u8],
+    current: &[u8],
+    state: &mut [u8],
+    x: usize,
+) {
+    let prev_offset = x * PREV_BPP;
+    let current_offset = x * CURRENT_BPP;
+    let prev_luma = packed_luma_rgb(
+        prev[prev_offset + PREV_R],
+        prev[prev_offset + PREV_G],
+        prev[prev_offset + PREV_B],
+    );
+    let current_luma = packed_luma_rgb(
+        current[current_offset + CURRENT_R],
+        current[current_offset + CURRENT_G],
+        current[current_offset + CURRENT_B],
+    );
+    state[x] = threshold_state_from_delta(current_luma.abs_diff(prev_luma), low, high);
 }
 
 fn grayscale_arithmetic_packed_luma_pair_row_layout<

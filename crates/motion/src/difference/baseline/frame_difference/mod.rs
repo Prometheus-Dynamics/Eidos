@@ -136,19 +136,6 @@ pub(crate) fn difference_packed_slices(
     );
 }
 
-#[inline]
-pub(crate) fn packed_rgb_offsets(channels: PackedChannels) -> (usize, usize, usize) {
-    match channels {
-        PackedChannels::Rgb | PackedChannels::Rgba => (0, 1, 2),
-        PackedChannels::Bgr | PackedChannels::Bgra => (2, 1, 0),
-    }
-}
-
-#[inline]
-pub(crate) fn packed_luma_fast(pixel: &[u8], offsets: (usize, usize, usize)) -> u8 {
-    eidos_frame::packed_luma_rgb(pixel[offsets.0], pixel[offsets.1], pixel[offsets.2])
-}
-
 #[inline(always)]
 pub(crate) fn mask_if_gt(value: u8, threshold: u8) -> u8 {
     0u8.wrapping_sub((value > threshold) as u8)

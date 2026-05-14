@@ -983,6 +983,129 @@ fn packed_luma_difference_mask_row_matches_scalar_oracle_for_layout_pairs() {
 }
 
 #[test]
+fn threshold_state_native_row_matches_scalar_oracle_for_threshold_pairs() {
+    let prev: Vec<u8> = (0..97)
+        .map(|index| ((index * 23 + 7) & 0xff) as u8)
+        .collect();
+    let current: Vec<u8> = (0..97)
+        .map(|index| ((index * 31 + 101) & 0xff) as u8)
+        .collect();
+    for (low, high) in [(0, 0), (1, 2), (7, 32), (32, 127), (127, 200), (255, 255)] {
+        let mut state = vec![0xAA; prev.len() + 3];
+        threshold_state_native_row(low, high, &prev, &current, &mut state);
+        let expected: Vec<u8> = prev
+            .iter()
+            .zip(current.iter())
+            .map(|(prev, current)| threshold_state_oracle(current.abs_diff(*prev), low, high))
+            .collect();
+        assert_eq!(
+            &state[..prev.len()],
+            expected.as_slice(),
+            "low {low}, high {high}"
+        );
+        assert_eq!(&state[prev.len()..], &[0xAA; 3], "tail was modified");
+    }
+}
+
+#[test]
+fn threshold_state_strided_row_matches_scalar_oracle_for_odd_strides() {
+    for stride in [2usize, 3, 5] {
+        for width in 0usize..96 {
+            let prev: Vec<u8> = (0..width * stride)
+                .map(|index| ((index * 17 + width * 11 + stride * 3) & 0xff) as u8)
+                .collect();
+            let current: Vec<u8> = (0..width * stride)
+                .map(|index| ((index * 37 + width * 5 + stride * 13) & 0xff) as u8)
+                .collect();
+            for (low, high) in [(0, 0), (1, 2), (7, 32), (32, 127), (127, 200), (255, 255)] {
+                let mut state = vec![0xAA; width + 3];
+                threshold_state_strided_row(low, high, stride, width, &prev, &current, &mut state);
+                let expected = (0..width)
+                    .map(|x| {
+                        let offset = x * stride;
+                        threshold_state_oracle(current[offset].abs_diff(prev[offset]), low, high)
+                    })
+                    .collect::<Vec<u8>>();
+                assert_eq!(
+                    &state[..width],
+                    expected.as_slice(),
+                    "stride {stride}, width {width}, low {low}, high {high}"
+                );
+                assert_eq!(&state[width..], &[0xAA; 3], "tail was modified");
+            }
+        }
+    }
+}
+
+#[test]
+fn threshold_state_packed_luma_pair_row_matches_scalar_oracle_for_layout_pairs() {
+    for prev_channels in [
+        PackedChannels::Rgb,
+        PackedChannels::Bgr,
+        PackedChannels::Rgba,
+        PackedChannels::Bgra,
+    ] {
+        for current_channels in [
+            PackedChannels::Rgb,
+            PackedChannels::Bgr,
+            PackedChannels::Rgba,
+            PackedChannels::Bgra,
+        ] {
+            let prev_bpp = prev_channels.bytes_per_pixel();
+            let current_bpp = current_channels.bytes_per_pixel();
+            let prev_offsets = packed_rgb_offsets(prev_channels);
+            let current_offsets = packed_rgb_offsets(current_channels);
+            for width in 0usize..96 {
+                let prev: Vec<u8> = (0..width * prev_bpp)
+                    .map(|index| ((index * 23 + width * 7 + prev_bpp * 11) & 0xff) as u8)
+                    .collect();
+                let current: Vec<u8> = (0..width * current_bpp)
+                    .map(|index| ((index * 41 + width * 3 + current_bpp * 17) & 0xff) as u8)
+                    .collect();
+                for (low, high) in [(0, 0), (1, 2), (7, 32), (32, 127), (127, 200), (255, 255)] {
+                    let mut state = vec![0xAA; width + 3];
+                    threshold_state_packed_luma_pair_row(
+                        low,
+                        high,
+                        prev_channels,
+                        current_channels,
+                        width,
+                        &prev,
+                        &current,
+                        &mut state,
+                    );
+                    let expected = prev
+                        .chunks_exact(prev_bpp)
+                        .zip(current.chunks_exact(current_bpp))
+                        .map(|(prev, current)| {
+                            let prev_luma = packed_luma_fast(prev, prev_offsets);
+                            let current_luma = packed_luma_fast(current, current_offsets);
+                            threshold_state_oracle(current_luma.abs_diff(prev_luma), low, high)
+                        })
+                        .collect::<Vec<u8>>();
+                    assert_eq!(
+                        &state[..width],
+                        expected.as_slice(),
+                        "prev {prev_channels:?}, current {current_channels:?}, width {width}, low {low}, high {high}"
+                    );
+                    assert_eq!(&state[width..], &[0xAA; 3], "tail was modified");
+                }
+            }
+        }
+    }
+}
+
+fn threshold_state_oracle(delta: u8, low: u8, high: u8) -> u8 {
+    if delta >= high {
+        2
+    } else if delta >= low {
+        1
+    } else {
+        0
+    }
+}
+
+#[test]
 fn sum_abs_diff_native_row_matches_scalar_oracle_for_tail_widths() {
     let prev: Vec<u8> = (0..45)
         .map(|index| ((index * 31 + 13) & 0xff) as u8)

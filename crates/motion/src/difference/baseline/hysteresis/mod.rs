@@ -133,26 +133,14 @@ pub(crate) fn fill_threshold_state_row(
             let width = prev_row.width();
             let prev = &prev_row.data()[..width];
             let current = &current_row.data()[..width];
-            fill_threshold_state_slices(
-                low,
-                high,
-                prev.iter().copied(),
-                current.iter().copied(),
-                state,
-            );
+            eidos_frame::threshold_state_native_row(low, high, prev, current, state);
             Ok(())
         }
         (LumaSourceKind::Yuyv, LumaSourceKind::Yuyv) => {
             let width = prev_row.width();
             let prev = &prev_row.data()[..width * 2];
             let current = &current_row.data()[..width * 2];
-            fill_threshold_state_slices(
-                low,
-                high,
-                prev.chunks_exact(2).map(|pixel| pixel[0]),
-                current.chunks_exact(2).map(|pixel| pixel[0]),
-                state,
-            );
+            eidos_frame::threshold_state_strided_row(low, high, 2, width, prev, current, state);
             Ok(())
         }
         (
@@ -164,16 +152,14 @@ pub(crate) fn fill_threshold_state_row(
             let current_bpp = current_channels.bytes_per_pixel();
             let prev = &prev_row.data()[..width * prev_bpp];
             let current = &current_row.data()[..width * current_bpp];
-            let prev_offsets = packed_rgb_offsets(prev_channels);
-            let current_offsets = packed_rgb_offsets(current_channels);
-            fill_threshold_state_slices(
+            eidos_frame::threshold_state_packed_luma_pair_row(
                 low,
                 high,
-                prev.chunks_exact(prev_bpp)
-                    .map(|pixel| packed_luma_fast(pixel, prev_offsets)),
-                current
-                    .chunks_exact(current_bpp)
-                    .map(|pixel| packed_luma_fast(pixel, current_offsets)),
+                prev_channels,
+                current_channels,
+                width,
+                prev,
+                current,
                 state,
             );
             Ok(())
@@ -188,18 +174,6 @@ pub(crate) fn fill_threshold_state_row(
             }
             Ok(())
         }
-    }
-}
-
-pub(crate) fn fill_threshold_state_slices(
-    low: u8,
-    high: u8,
-    prev: impl Iterator<Item = u8>,
-    current: impl Iterator<Item = u8>,
-    state: &mut [u8],
-) {
-    for ((prev, current), state) in prev.zip(current).zip(state.iter_mut()) {
-        *state = threshold_state(current.abs_diff(prev), low, high);
     }
 }
 

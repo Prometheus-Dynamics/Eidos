@@ -379,7 +379,7 @@ These are the largest OpenCV ratio gaps. The goal is to make packed formats resp
 - [x] Add YUYV x86 luma threshold and difference kernels using stride-2 byte loads/shuffles. YUYV threshold and grayscale arithmetic/difference rows dispatch to stride-2 x86 helpers where available.
 - [x] Add width-tail tests from `0..96` pixels for every packed x86 kernel. Packed luma, threshold, absdiff, threshold-difference, SAD, mixed-layout pair rows, and grayscale arithmetic pair rows now sweep `0..96`.
 - [x] Add same-layout and mixed-layout pair tests for two-input packed ops. Pair tests cover all RGB/BGR/RGBA/BGRA combinations for absdiff, threshold-difference, SAD, and grayscale arithmetic modes.
-- [ ] Benchmark packed kernels on `random`, `flat`, `dense`, and `camera_frame`; keep only wins that generalize.
+- [x] Benchmark packed kernels on `random`, `flat`, `dense`, and `camera_frame`; keep only wins that generalize. Focused mask/motion packed-luma pass covered random/flat/dense/camera_frame at 640x360; no rows exceeded 10 ms or 100 KiB.
 
 ### Crate Routing
 
@@ -388,6 +388,7 @@ These are the largest OpenCV ratio gaps. The goal is to make packed formats resp
 - [x] Route `mask::threshold_triangle` histogram collection through packed luma row kernels. Triangle builds histograms through frame-owned `build_luma_histogram_rows`, which routes packed layouts to packed luma histogram rows.
 - [x] Route `mask::apply_luma_arithmetic` packed formats through fused packed arithmetic kernels. Packed arithmetic now routes all modes through `grayscale_arithmetic_packed_luma_pair_row`, with `AbsDiff` delegating to the existing specialized pair row when no threshold is requested.
 - [x] Route `motion::absolute_difference` packed formats through fused packed absdiff kernels. Raw packed absdiff now uses `abs_diff_packed_luma_pair_row` for same-layout and mixed packed3/packed4 pairs.
+- [x] Route `motion::threshold_difference` hysteresis classification through frame-owned native, YUYV, and packed-pair threshold-state row kernels. The operation still uses the same weak/strong hysteresis algorithm, but no longer owns local packed luma iterator loops.
 - [x] Route `motion::scene_change` packed formats through fused packed SAD kernels. Sum-only rows use `sum_abs_diff_packed_luma_pair_row`, and score/report rows now use frame-owned packed-pair delta stats for same-layout and mixed packed3/packed4 pairs.
 - [x] Route `filter::blur_median` packed row-ring fill through shared packed luma kernels. Median/speckle derived-luma row cache now fills YUYV through `luma_strided_row` and packed RGB/BGR/RGBA/BGRA through `packed_luma_row`.
 - [x] Route `filter::blur_gaussian`, DoG, unsharp, and high-boost packed row-ring fill through shared packed luma kernels. Gaussian and DoG now use frame-owned luma row helpers for packed/YUYV row fill; unsharp/high-boost validate `Luma8` and have no legal packed-input row-ring path.
@@ -423,6 +424,7 @@ The slowest absolute runtimes are iterative mask algorithms. These need algorith
 
 - [ ] Replace full-frame byte state with a 2-bit or bitset state map if only weak/strong/visited states are needed.
 - [ ] Split classify, queue propagation, and finalize timings in metrics.
+- [x] Move weak/strong threshold classification into reusable frame row kernels for native luma, YUYV, and packed luma pairs.
 - [ ] Add x86 classify rows for thresholding weak/strong states.
 - [ ] Add span/queue propagation to avoid repeatedly scanning stable pixels.
 - [ ] Reuse threshold scratch between packed threshold and hysteresis when the operation pipeline permits it.
