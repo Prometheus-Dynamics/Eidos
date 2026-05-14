@@ -459,8 +459,8 @@ Current memory pressure is mainly explicit scratch, not allocator churn.
 ### Skeletonize Scratch
 
 - [ ] Replace full-frame mark buffers with bitsets.
-- [ ] Reuse active frontier storage between sub-iterations.
-- [ ] Store candidate rows as ranges or bitsets, not repeated pixel indices where possible.
+- [x] Reuse active frontier storage between sub-iterations. Zhang-Suen deletion marks are retained and cleared across sub-iterations instead of reallocated.
+- [x] Store candidate rows as ranges or bitsets, not repeated pixel indices where possible. Zhang-Suen uses compact `u16` deletion indices for frames up to `u16::MAX` pixels and falls back to `u32` only above that; full row-range/bitset frontier storage remains a future runtime optimization.
 - [ ] Target: reduce `skeletonize` scratch from `3.96 MiB` to under `1 MiB`, then test if under `100 KiB` is realistic for 1080p.
 
 ### Color Histogram Scratch

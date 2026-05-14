@@ -512,7 +512,8 @@ pub(crate) fn zhang_suen_thinning(
     src: &MaskFrame,
     dst: &mut MaskFrame,
     current: &mut Vec<u8>,
-    marks: &mut Vec<u32>,
+    marks_u16: &mut Vec<u16>,
+    marks_u32: &mut Vec<u32>,
 ) -> EidosResult<()> {
     let rows = src.as_frame().visible_rows(0)?;
     let width = rows.row_bytes();
@@ -526,7 +527,10 @@ pub(crate) fn zhang_suen_thinning(
     if let Some(dst_state) = dst.as_frame_mut().try_as_contiguous_visible_plane_mut(0)? {
         current.clear();
         current.shrink_to_fit();
-        return zhang_suen_thinning_contiguous(rows, width, height, dst_state, marks);
+        if pixels <= u16::MAX as usize {
+            return zhang_suen_thinning_contiguous(rows, width, height, dst_state, marks_u16);
+        }
+        return zhang_suen_thinning_contiguous(rows, width, height, dst_state, marks_u32);
     }
 
     if current.len() != pixels {
@@ -546,7 +550,11 @@ pub(crate) fn zhang_suen_thinning(
         }
     }
 
-    zhang_suen_thin_current(current, marks, width, height, active);
+    if pixels <= u16::MAX as usize {
+        zhang_suen_thin_current(current, marks_u16, width, height, active);
+    } else {
+        zhang_suen_thin_current(current, marks_u32, width, height, active);
+    }
 
     let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
     dst_rows.for_each_row_mut(|y, mut row| {
@@ -562,7 +570,7 @@ pub(crate) fn zhang_suen_thinning_contiguous(
     width: usize,
     height: usize,
     current: &mut [u8],
-    marks: &mut Vec<u32>,
+    marks: &mut impl ZhangSuenMarkBuffer,
 ) -> EidosResult<()> {
     if current.len() < width.saturating_mul(height) {
         return Err(EidosError::InvalidFrameDescriptor {
@@ -594,7 +602,7 @@ pub(crate) fn zhang_suen_thinning_contiguous(
 
 pub(crate) fn zhang_suen_thin_current(
     current: &mut [u8],
-    marks: &mut Vec<u32>,
+    marks: &mut impl ZhangSuenMarkBuffer,
     width: usize,
     height: usize,
     active: ScanBounds,
@@ -679,7 +687,7 @@ impl ScanBounds {
 
 pub(crate) fn zhang_suen_subiteration(
     current: &mut [u8],
-    marks: &mut Vec<u32>,
+    marks: &mut impl ZhangSuenMarkBuffer,
     width: usize,
     bounds: ScanBounds,
     second: bool,
@@ -724,15 +732,69 @@ pub(crate) fn zhang_suen_subiteration(
                 p2 * p4 * p6 == 0 && p4 * p6 * p8 == 0
             };
             if should_delete {
-                marks.push(index as u32);
+                marks.push_mark(index);
                 changed_bounds.include(x, y);
             }
         }
     }
     let changed = !marks.is_empty();
-    for &index in marks.iter() {
-        current[index as usize] = 0;
+    for mark_index in 0..marks.len() {
+        current[marks.mark_at(mark_index)] = 0;
     }
     marks.clear();
     changed.then_some(changed_bounds)
+}
+
+pub(crate) trait ZhangSuenMarkBuffer {
+    fn clear(&mut self);
+    fn len(&self) -> usize;
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    fn push_mark(&mut self, index: usize);
+    fn mark_at(&self, index: usize) -> usize;
+}
+
+impl ZhangSuenMarkBuffer for Vec<u16> {
+    #[inline(always)]
+    fn clear(&mut self) {
+        Vec::clear(self);
+    }
+
+    #[inline(always)]
+    fn len(&self) -> usize {
+        Vec::len(self)
+    }
+
+    #[inline(always)]
+    fn push_mark(&mut self, index: usize) {
+        self.push(index as u16);
+    }
+
+    #[inline(always)]
+    fn mark_at(&self, index: usize) -> usize {
+        self[index] as usize
+    }
+}
+
+impl ZhangSuenMarkBuffer for Vec<u32> {
+    #[inline(always)]
+    fn clear(&mut self) {
+        Vec::clear(self);
+    }
+
+    #[inline(always)]
+    fn len(&self) -> usize {
+        Vec::len(self)
+    }
+
+    #[inline(always)]
+    fn push_mark(&mut self, index: usize) {
+        self.push(index as u32);
+    }
+
+    #[inline(always)]
+    fn mark_at(&self, index: usize) -> usize {
+        self[index] as usize
+    }
 }

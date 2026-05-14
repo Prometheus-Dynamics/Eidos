@@ -11,7 +11,8 @@ impl Skeletonize {
             opened: None,
             next: None,
             zhang_suen_current: Vec::new(),
-            zhang_suen_marks: Vec::new(),
+            zhang_suen_marks_u16: Vec::new(),
+            zhang_suen_marks_u32: Vec::new(),
         }
     }
 
@@ -29,7 +30,12 @@ impl Skeletonize {
             .saturating_add(mask_storage_bytes(self.next.as_ref()))
             .saturating_add(self.zhang_suen_current.capacity())
             .saturating_add(
-                self.zhang_suen_marks
+                self.zhang_suen_marks_u16
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<u16>()),
+            )
+            .saturating_add(
+                self.zhang_suen_marks_u32
                     .capacity()
                     .saturating_mul(std::mem::size_of::<u32>()),
             )
@@ -115,7 +121,8 @@ impl Skeletonize {
             args.src,
             args.dst,
             &mut self.zhang_suen_current,
-            &mut self.zhang_suen_marks,
+            &mut self.zhang_suen_marks_u16,
+            &mut self.zhang_suen_marks_u32,
         )
     }
 }

@@ -589,7 +589,8 @@ pub struct Skeletonize {
     pub(crate) opened: Option<MaskFrame>,
     pub(crate) next: Option<MaskFrame>,
     pub(crate) zhang_suen_current: Vec<u8>,
-    pub(crate) zhang_suen_marks: Vec<u32>,
+    pub(crate) zhang_suen_marks_u16: Vec<u16>,
+    pub(crate) zhang_suen_marks_u32: Vec<u32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
