@@ -1087,6 +1087,38 @@ fn range_mask_rows_match_expected_values_for_tail_widths() {
 }
 
 #[test]
+fn equality_and_greater_than_mask_rows_match_expected_values_for_tail_widths() {
+    for width in [0usize, 1, 2, 7, 16, 17, 31] {
+        let src: Vec<u8> = (0..width + 5)
+            .map(|index| ((index * 23 + 13) & 0xff) as u8)
+            .collect();
+        let mut equal_dst = vec![0xAA; width + 3];
+        let copied = equal_mask_u8_row(82, width, &src, &mut equal_dst).expect("equal mask");
+        assert_eq!(copied, width);
+        for x in 0..width {
+            assert_eq!(
+                equal_dst[x],
+                if src[x] == 82 { 255 } else { 0 },
+                "equal width {width}, x {x}"
+            );
+        }
+        assert!(equal_dst[width..].iter().all(|value| *value == 0xAA));
+
+        let mut gt_dst = vec![0xBB; width + 3];
+        let copied = greater_than_mask_u8_row(127, width, &src, &mut gt_dst).expect("greater mask");
+        assert_eq!(copied, width);
+        for x in 0..width {
+            assert_eq!(
+                gt_dst[x],
+                if src[x] > 127 { 255 } else { 0 },
+                "greater width {width}, x {x}"
+            );
+        }
+        assert!(gt_dst[width..].iter().all(|value| *value == 0xBB));
+    }
+}
+
+#[test]
 fn mask_highlight_replace_packed_row_matches_scalar_oracle_for_tail_widths() {
     for channels in [
         PackedChannels::Rgb,

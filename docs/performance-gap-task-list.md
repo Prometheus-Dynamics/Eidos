@@ -68,7 +68,7 @@ The largest long-term win is to stop solving the same byte, row, stencil, and sc
 - [ ] Add shared row blend/write-mask helpers that draw, color, and motion can reuse.
 - [ ] Add shared row min/max scan helpers for contrast, normalization, thresholding, and statistics. Luma normalization and packed channel stats now use frame-owned scans; contrast/threshold users still need the same pass.
 - [x] Add shared row histogram helpers for luma, channel, and small-bin histograms. Frame now owns luma histograms, packed channel histograms, and scene small-bin delta histograms.
-- [ ] Add shared row compare helpers: threshold, range threshold, equality mask, greater-than mask. Native/strided u8 range masks and packed channel range masks now live in frame; equality/greater-than still need consolidation.
+- [x] Add shared row compare helpers: threshold, range threshold, equality mask, greater-than mask. Frame now owns threshold, native/strided range masks, packed channel range masks, equality masks, and greater-than masks.
 - [ ] Add shared row pack/unpack helpers for `u8`, `u16`, and `i16` intermediate buffers.
 - [ ] Add parity tests for all shared helpers with padded strides and odd widths.
 

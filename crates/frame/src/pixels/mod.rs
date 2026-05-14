@@ -670,6 +670,38 @@ pub fn range_mask_strided_u8_row(
     Ok(len)
 }
 
+pub fn equal_mask_u8_row(
+    value: u8,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) -> EidosResult<usize> {
+    let len = width.min(dst.len());
+    let src = src.get(..len).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "u8 equality mask source row is shorter than visible width",
+    })?;
+    for (src, dst) in src.iter().zip(dst.iter_mut()).take(len) {
+        *dst = 0u8.wrapping_sub((*src == value) as u8);
+    }
+    Ok(len)
+}
+
+pub fn greater_than_mask_u8_row(
+    threshold: u8,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) -> EidosResult<usize> {
+    let len = width.min(dst.len());
+    let src = src.get(..len).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "u8 greater-than mask source row is shorter than visible width",
+    })?;
+    for (src, dst) in src.iter().zip(dst.iter_mut()).take(len) {
+        *dst = 0u8.wrapping_sub((*src > threshold) as u8);
+    }
+    Ok(len)
+}
+
 pub fn luma_strided_row(stride: usize, width: usize, src: &[u8], dst: &mut [u8]) {
     if stride == 0 {
         return;
