@@ -29,7 +29,9 @@ pub(crate) fn gaussian_blur_rows(
         vertical_sums.clear();
         horizontal_sums.clear();
         horizontal_sums_u16.resize(src.width().saturating_mul(3), 0);
-        luma_ring.resize(src.width().saturating_mul(3), 0);
+        if matches!(src.kind(), LumaSourceKind::PackedColor(_)) {
+            luma_ring.resize(src.width().saturating_mul(3), 0);
+        }
         return gaussian_blur_rows_3x3_separable_clamp_u16(
             src,
             dst,
