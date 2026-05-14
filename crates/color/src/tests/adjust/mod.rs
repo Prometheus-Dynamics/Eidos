@@ -452,6 +452,73 @@ fn rgb_to_hsv_drops_alpha_for_rgba_to_rgb_output() {
 }
 
 #[test]
+fn rgb_to_hsv_roi_uses_same_encoded_output_as_full_frame() {
+    let mut src = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 1,
+    })
+    .format(FixtureFormat::Rgba)
+    .build()
+    .expect("src");
+    fill_pixels(
+        &mut src,
+        &[
+            Rgb8 { r: 255, g: 0, b: 0 },
+            Rgb8 {
+                r: 200,
+                g: 100,
+                b: 50,
+            },
+            Rgb8 {
+                r: 40,
+                g: 120,
+                b: 200,
+            },
+            Rgb8 { r: 0, g: 255, b: 0 },
+        ],
+    );
+    let mut full = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 1,
+    })
+    .format(FixtureFormat::Rgba)
+    .build()
+    .expect("full");
+    let mut roi = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 1,
+    })
+    .format(FixtureFormat::Rgba)
+    .build()
+    .expect("roi");
+
+    RgbToHsvFrame::new()
+        .apply(ColorConvertArgs {
+            src: &src,
+            dst: &mut full,
+        })
+        .expect("full hsv");
+    RgbToHsvFrame::new()
+        .apply_roi(ColorConvertRoiArgs {
+            src: &src,
+            dst: &mut roi,
+            roi: eidos_frame::FrameRoi {
+                x: 1,
+                y: 0,
+                width: 2,
+                height: 1,
+            },
+        })
+        .expect("roi hsv");
+
+    let full_plane = full.planes().pop().expect("full plane");
+    let roi_plane = roi.planes().pop().expect("roi plane");
+    assert_eq!(&roi_plane.data()[0..4], &[0, 0, 0, 0]);
+    assert_eq!(&roi_plane.data()[4..12], &full_plane.data()[4..12]);
+    assert_eq!(&roi_plane.data()[12..16], &[0, 0, 0, 0]);
+}
+
+#[test]
 fn hsv_to_rgb_converts_encoded_hsv_frame() {
     let mut src = FrameFixture::new(FixtureSize {
         width: 2,

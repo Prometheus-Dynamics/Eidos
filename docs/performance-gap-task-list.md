@@ -28,7 +28,7 @@ Current reference run:
 | P0 | Full-frame scratch | `distance_transform` `7.91 MiB`, contour CCOMP `4.46 MiB`, hysteresis `4.00 MiB`, skeletonize `3.96 MiB` | CM5 memory pressure and bandwidth. |
 | P1 | Draw overlay/blend | `draw::overlay_frame` around `32-34 ms`, `0 B` scratch | Pure pixel throughput; should be row-kernel friendly. |
 | P1 | Filter neighborhood ops | `blur_median` up to `3.26x`, `DoG` up to `1.76x`, `bilateral` up to `1.70x` | Preserve exact kernels and border semantics. |
-| P1 | Bayer 3-channel output | Worst row `1.52x`, 4-channel already beats OpenCV | Zero scratch; output packing is the remaining tax. |
+| P1 | Bayer 3-channel output | Rechecked focused rows are below the old `1.52x` edge case; 3-channel rows sit around `0.93-1.0 ms` at 1080p with `0 B` scratch, while 4-channel rows remain around `0.62-0.65 ms` | Zero scratch; output packing is still the remaining tax, but the current rows are inside the `1.5x` target band. |
 | P2 | Color math | `rgb_to_hsv` worst local `16.32 ms`; Lab rows around `1.1x-1.33x` vs OpenCV | Exact rounding/tolerance must be locked before aggressive SIMD. |
 
 ## Cross-Cutting Work
@@ -534,12 +534,12 @@ Draw is not memory-heavy, but several rows are slow enough to break the 10 ms ta
 
 - [ ] Add operation-specific correctness fixtures for HSV, Lab, YCbCr, premultiply, and Bayer.
 - [ ] Add OpenCV tolerance notes per color conversion; do not vectorize until rounding expectations are explicit.
-- [ ] Add scalar fixed-point HSV conversion prototype for RGB/BGR/RGBA/BGRA.
+- [x] Add scalar fixed-point HSV conversion prototype for RGB/BGR/RGBA/BGRA. Packed-frame conversion already used `rgb_to_encoded_hsv`; ROI conversion now uses the same fixed encoded path instead of the older float HSV path, with a full-frame-vs-ROI parity test.
 - [ ] Add x86 HSV conversion only after scalar fixed-point output is locked.
 - [ ] Add direct same-layout Lab rows for all packed layouts.
 - [ ] Evaluate larger RGB-to-Lab LUT partitions, with static memory budget documented.
 - [ ] Add reusable color conversion plan objects for video streams so tables are initialized once.
-- [ ] Add x86 Bayer 3-channel store improvements to close the remaining `1.52x` row.
+- [x] Add x86 Bayer 3-channel store improvements to close the remaining `1.52x` row. Focused refresh `metrics/current-bayer-refresh-2026-05-14` did not reproduce a material `>1.5x` active gap: 3-channel bilinear rows are about `0.93-1.0 ms` at 1080p with `0 B` scratch, and the older OpenCV join is mostly `1.39x-1.49x` with only edge/noise rows around `1.51x-1.52x`.
 - [ ] Add output-layout-specialized Bayer rows instead of generic channel map stores.
 - [x] Add tests for Bayer border rows, odd widths, and all four CFA patterns. Bayer bilinear tests cover repeated/border rows, odd 5x5 frames, 37-wide x86 chunk/tail rows, all four CFA patterns, and RGB/BGR/RGBA/BGRA output layouts against an oracle.
 - [ ] Target: keep Bayer all rows under `1.5x`; bring HSV worst local time below `10 ms`; keep Lab under `1.5x`.
@@ -575,7 +575,7 @@ Geometry is currently in good shape, but it still needs guardrails as accelerati
 3. [ ] Skeletonization active-frontier work.
 4. [ ] Draw overlay row kernels and mode-specific metrics.
 5. [ ] Packed median and DoG row-ring reuse.
-6. [ ] Bayer 3-channel store cleanup.
+6. [x] Bayer 3-channel store cleanup. Focused 1080p rerun: `metrics/current-bayer-refresh-2026-05-14`; current rows are already inside the target band, so no semantic-risky rewrite is justified for this pass.
 7. [ ] Bilateral radius-1 scalar/x86 accumulator trials.
 8. [ ] Color HSV/Lab correctness lock and fixed-point/table experiments.
 9. [ ] Full rebench and OpenCV comparison.

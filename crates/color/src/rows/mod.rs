@@ -3,6 +3,7 @@ mod mask_rows;
 mod packed_rows;
 mod stats_rows;
 
+pub(crate) use color_math::rgb_to_encoded_hsv;
 pub use color_math::{
     hsv_to_rgb, lab_to_rgb8, rgb_to_hsl, rgb_to_hsv, rgb_to_ycbcr, rgb8_to_lab, rgb8_to_luma,
     ycbcr_to_rgb,

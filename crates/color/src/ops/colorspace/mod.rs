@@ -11,11 +11,15 @@ impl RgbToHsvFrame {
 
     pub fn apply_roi(&mut self, args: ColorConvertRoiArgs<'_>) -> EidosResult<()> {
         convert_packed_color_roi(args, |rgba| {
-            let (h, s, v) = crate::rgb_to_hsv(rgba.r, rgba.g, rgba.b);
+            let hsv = rgb_to_encoded_hsv(crate::Rgb8 {
+                r: rgba.r,
+                g: rgba.g,
+                b: rgba.b,
+            });
             Rgba8 {
-                r: ((h / 360.0) * 255.0).round().clamp(0.0, 255.0) as u8,
-                g: (s * 255.0).round().clamp(0.0, 255.0) as u8,
-                b: (v * 255.0).round().clamp(0.0, 255.0) as u8,
+                r: hsv.r,
+                g: hsv.g,
+                b: hsv.b,
                 a: rgba.a,
             }
         })
