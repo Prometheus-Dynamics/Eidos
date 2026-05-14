@@ -24,3 +24,4 @@ Add Docker, perf, soak, or hardware-specific suites only when they cover real be
 - `cargo run -p eidos-benches --release --bin support_matrix -- --format-set common-video --metrics-dir metrics/current-common-video` runs only the common video-path formats: `R8`, `GREY`, `NV12`, `YUYV`, `RGBA`, and `BGRA`.
 - `cargo run -p eidos-benches --release --bin support_matrix -- --format-set native-best --metrics-dir metrics/current-native-best` runs native paths on the common best-case formats so algorithm gaps can be separated from packed-format tax.
 - `support_matrix` also accepts `--formats R8,GREY,NV12`, `--path-kind native,derived-luma`, `--operations ...`, and `--crates ...` for focused reruns.
+- Support-matrix metrics include `Tag` and `Scratch Class` columns, plus an index-level `Scratch Warnings` section for streaming-tagged rows above `100 KiB`.

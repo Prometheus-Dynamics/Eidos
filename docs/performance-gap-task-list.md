@@ -38,9 +38,9 @@ Current reference run:
 - [x] Add a comparison script mode that groups by operation and reports worst, median, and best fixture ratio instead of only row-level ratios. `testing/summarize_metrics.py --opencv-join ...` emits operation-level worst/median/best ratios.
 - [x] Add a bench mode for common video-path formats only: `R8`, `GREY`, `NV12`, `YUYV`, `RGBA`, `BGRA`. `support_matrix --format-set common-video` narrows rows to those formats.
 - [x] Add a bench mode for native/common best-case formats only to separate algorithm gap from packed-format tax. `support_matrix --format-set native-best` narrows to native rows on common best-case formats.
-- [ ] Add operation-level metric tags for `streaming`, `stencil`, `topology`, `region`, `draw`, and `color-math`.
-- [ ] Add scratch-class tags: `zero`, `row-ring`, `small-table`, `bitset-frame`, `byte-frame`, `u16-frame`, `u32-frame`.
-- [ ] Add an automatic warning when a supposedly streaming operation uses more than `100 KiB` scratch.
+- [x] Add operation-level metric tags for `streaming`, `stencil`, `topology`, `region`, `draw`, and `color-math`. Metrics markdown now includes a `Tag` column.
+- [x] Add scratch-class tags: `zero`, `row-ring`, `small-table`, `bitset-frame`, `byte-frame`, `u16-frame`, `u32-frame`. Metrics markdown now includes a `Scratch Class` column.
+- [x] Add an automatic warning when a supposedly streaming operation uses more than `100 KiB` scratch. Metrics index now emits a `Scratch Warnings` section for streaming rows over the threshold.
 - [ ] Add exact scalar-vs-x86 parity tests for every new row kernel, including non-vector widths and odd strides.
 - [ ] Add random-stride tests for row kernels so benchmarks do not accidentally prove only contiguous happy paths.
 - [ ] Add a dependency map of shared kernels to consuming operations so one row-kernel improvement can be verified across every crate it affects.

@@ -139,16 +139,17 @@ pub fn run_support_rows_benchmarks_with_fixture(
 pub fn support_benchmarks_markdown(reports: &[SupportBenchmarkReport]) -> String {
     let mut out = String::new();
     out.push_str("# Eidos Support Matrix Benchmarks\n\n");
-    out.push_str("| Crate | Operation | Method | Fixture | Input | Output | Path | Backend | Size | Iterations | Time/iter | Total op time | Metrics path | Scratch |\n");
+    out.push_str("| Crate | Operation | Method | Tag | Fixture | Input | Output | Path | Backend | Size | Iterations | Time/iter | Total op time | Metrics path | Scratch | Scratch Class |\n");
     out.push_str(
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | --- | ---: |\n",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | --- | ---: | --- |\n",
     );
     for report in reports {
         out.push_str(&format!(
-            "| {} | {} | {} | {} | {} | {} | {:?} | {} | {}x{} | {} | {} | {} | {} | {} |\n",
+            "| {} | {} | {} | {} | {} | {} | {} | {:?} | {} | {}x{} | {} | {} | {} | {} | {} | {} |\n",
             report.row.crate_name,
             report.row.operation,
             operation_method(report.row.crate_name, report.row.operation),
+            operation_tag(&report.row),
             report.input_fixture.label(),
             fourcc_label(report.row.input_format),
             fourcc_label(report.row.output_format),
@@ -161,6 +162,7 @@ pub fn support_benchmarks_markdown(reports: &[SupportBenchmarkReport]) -> String
             time_label(report.report.measurement.operation_elapsed_ns),
             report.report.selected_path_label(),
             bytes_label(report.report.measurement.scratch_high_water_bytes),
+            scratch_class(report),
         ));
     }
     out
@@ -215,6 +217,29 @@ pub fn support_metrics_index_markdown(reports: &[SupportBenchmarkReport]) -> Str
             bytes_label(peak_temp_alloc),
             bytes_label(peak_output_alloc),
         ));
+    }
+    let streaming_warnings = streaming_scratch_warnings(reports);
+    if !streaming_warnings.is_empty() {
+        out.push_str("\n## Scratch Warnings\n\n");
+        out.push_str("Streaming-tagged rows over `100 KiB` scratch need review for row streaming, in-place support, or caller-provided reusable scratch.\n\n");
+        out.push_str(
+            "| Crate | Operation | Fixture | Input | Output | Size | Scratch | Scratch Class |\n",
+        );
+        out.push_str("| --- | --- | --- | --- | --- | --- | ---: | --- |\n");
+        for report in streaming_warnings {
+            out.push_str(&format!(
+                "| {} | {} | {} | {} | {} | {}x{} | {} | {} |\n",
+                report.row.crate_name,
+                report.row.operation,
+                report.input_fixture.label(),
+                fourcc_label(report.row.input_format),
+                fourcc_label(report.row.output_format),
+                report.report.scenario.size.width,
+                report.report.scenario.size.height,
+                bytes_label(report.report.measurement.scratch_high_water_bytes),
+                scratch_class(report),
+            ));
+        }
     }
     out
 }
@@ -296,8 +321,8 @@ pub fn support_metrics_crate_markdown(
     let mut out = String::new();
     out.push_str(&format!("# Eidos {} Metrics\n\n", crate_name));
     out.push_str("Rows are grouped by fixture, operation, format path, resolution, and output. `ns/px` and `MP/s` use the source frame pixel count so downscale-like operations remain comparable by input size.\n\n");
-    out.push_str("| Fixture | Operation | Method | Input | Output | Declared Path | Metrics Path | Backend | Size | Iterations | Time/iter | ns/px | MP/s | Total op time | Scratch | Scratch B/px | Temp Alloc | Output Alloc | Output Allocs | Conversions | Metrics Materializes | Declared Materializes |\n");
-    out.push_str("| --- | --- | --- | --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |\n");
+    out.push_str("| Fixture | Operation | Method | Tag | Input | Output | Declared Path | Metrics Path | Backend | Size | Iterations | Time/iter | ns/px | MP/s | Total op time | Scratch | Scratch Class | Scratch B/px | Temp Alloc | Output Alloc | Output Allocs | Conversions | Metrics Materializes | Declared Materializes |\n");
+    out.push_str("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |\n");
     for report in crate_reports {
         let pixels = u128::from(report.report.scenario.size.width)
             .saturating_mul(u128::from(report.report.scenario.size.height))
@@ -305,10 +330,11 @@ pub fn support_metrics_crate_markdown(
         let ns_per_px = report.report.measurement.ns_per_iter() / pixels;
         let counters = metrics_counters(report);
         out.push_str(&format!(
-            "| {} | {} | {} | {} | {} | {:?} | {} | {} | {}x{} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+            "| {} | {} | {} | {} | {} | {} | {:?} | {} | {} | {}x{} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
             report.input_fixture.label(),
             report.row.operation,
             operation_method(report.row.crate_name, report.row.operation),
+            operation_tag(&report.row),
             fourcc_label(report.row.input_format),
             fourcc_label(report.row.output_format),
             report.row.path_kind,
@@ -322,6 +348,7 @@ pub fn support_metrics_crate_markdown(
             megapixels_per_second(pixels, report.report.measurement.ns_per_iter()),
             time_label(report.report.measurement.operation_elapsed_ns),
             bytes_label(report.report.measurement.scratch_high_water_bytes),
+            scratch_class(report),
             bytes_per_pixel(report.report.measurement.scratch_high_water_bytes, pixels),
             bytes_label(counters.temporary_bytes_allocated),
             bytes_label(counters.output_bytes_allocated),
@@ -568,6 +595,78 @@ fn is_three_channel_packed(fourcc: FourCc) -> bool {
         fourcc,
         FourCc::RG24 | FourCc::RGB3 | FourCc::BGR3 | FourCc::BG24
     )
+}
+
+pub(crate) fn operation_tag(row: &SupportMatrixRow) -> &'static str {
+    match row.crate_name {
+        "draw" => "draw",
+        "color" => "color-math",
+        "filter" => "stencil",
+        "geometry" | "sampling" | "calibration" => "region",
+        "contour" | "detectors" | "aruco" => "region",
+        "motion" => match row.operation {
+            "difference"
+            | "absolute_difference"
+            | "threshold_difference"
+            | "scene_change"
+            | "running_average_background"
+            | "running_variance_background" => "streaming",
+            "highlight_motion" => "draw",
+            _ => "region",
+        },
+        "mask" => match row.operation {
+            "threshold" | "invert" | "combine" | "apply_luma_arithmetic" | "apply_sparse" => {
+                "streaming"
+            }
+            "threshold_adaptive_mean"
+            | "threshold_adaptive_gaussian"
+            | "threshold_local_mean_variance"
+            | "morphology"
+            | "downscale"
+            | "gradient_gate"
+            | "hit_or_miss" => "stencil",
+            "skeletonize" | "skeletonize_zhang_suen" | "hysteresis" => "topology",
+            _ => "region",
+        },
+        _ => "region",
+    }
+}
+
+pub(crate) fn scratch_class(report: &SupportBenchmarkReport) -> &'static str {
+    let bytes = report.report.measurement.scratch_high_water_bytes;
+    if bytes == 0 {
+        return "zero";
+    }
+    let pixels = report.report.scenario.size.pixels().max(1);
+    let width = usize::try_from(report.report.scenario.size.width)
+        .unwrap_or(usize::MAX)
+        .max(1);
+    if bytes <= 4 * 1024 {
+        "small-table"
+    } else if bytes <= pixels.div_ceil(8).saturating_add(width) {
+        "bitset-frame"
+    } else if bytes <= width.saturating_mul(64) {
+        "row-ring"
+    } else if bytes <= pixels.saturating_add(width) {
+        "byte-frame"
+    } else if bytes <= pixels.saturating_mul(2).saturating_add(width) {
+        "u16-frame"
+    } else if bytes <= pixels.saturating_mul(4).saturating_add(width) {
+        "u32-frame"
+    } else {
+        "multi-frame"
+    }
+}
+
+fn streaming_scratch_warnings(reports: &[SupportBenchmarkReport]) -> Vec<&SupportBenchmarkReport> {
+    const STREAMING_SCRATCH_LIMIT: usize = 100 * 1024;
+    reports
+        .iter()
+        .filter(|report| {
+            operation_tag(&report.row) == "streaming"
+                && report.report.measurement.scratch_high_water_bytes > STREAMING_SCRATCH_LIMIT
+        })
+        .collect()
 }
 
 pub(crate) fn time_label(ns: u128) -> String {

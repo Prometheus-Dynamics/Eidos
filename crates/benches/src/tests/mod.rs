@@ -354,8 +354,10 @@ fn support_metrics_markdown_groups_reports_by_crate() {
             .iter()
             .any(|(crate_name, markdown)| crate_name == "filter"
                 && markdown.contains("# Eidos filter Metrics")
-                && markdown.contains("| Operation | Method | Input | Output | Declared Path |")
-                && markdown.contains("Scratch B/px"))
+                && markdown
+                    .contains("| Operation | Method | Tag | Input | Output | Declared Path |")
+                && markdown.contains("Scratch B/px")
+                && markdown.contains("Scratch Class"))
     );
     assert!(
         crate_markdowns
