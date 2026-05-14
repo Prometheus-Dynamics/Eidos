@@ -796,7 +796,11 @@ pub fn range_mask_u8_row(
     let src = src.get(..len).ok_or(EidosError::InvalidFrameDescriptor {
         reason: "u8 range mask source row is shorter than visible width",
     })?;
-    for (src, dst) in src.iter().zip(dst.iter_mut()).take(len) {
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    let start = x86::range_mask_u8_row(min_value, max_value, src, &mut dst[..len]);
+    #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+    let start = 0usize;
+    for (src, dst) in src[start..].iter().zip(dst[start..].iter_mut()) {
         *dst = 0u8.wrapping_sub((min_value <= *src && *src <= max_value) as u8);
     }
     Ok(len)
@@ -844,7 +848,11 @@ pub fn equal_mask_u8_row(
     let src = src.get(..len).ok_or(EidosError::InvalidFrameDescriptor {
         reason: "u8 equality mask source row is shorter than visible width",
     })?;
-    for (src, dst) in src.iter().zip(dst.iter_mut()).take(len) {
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    let start = x86::equal_mask_u8_row(value, src, &mut dst[..len]);
+    #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+    let start = 0usize;
+    for (src, dst) in src[start..].iter().zip(dst[start..].iter_mut()) {
         *dst = 0u8.wrapping_sub((*src == value) as u8);
     }
     Ok(len)
@@ -860,7 +868,11 @@ pub fn greater_than_mask_u8_row(
     let src = src.get(..len).ok_or(EidosError::InvalidFrameDescriptor {
         reason: "u8 greater-than mask source row is shorter than visible width",
     })?;
-    for (src, dst) in src.iter().zip(dst.iter_mut()).take(len) {
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    let start = x86::greater_than_mask_u8_row(threshold, src, &mut dst[..len]);
+    #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+    let start = 0usize;
+    for (src, dst) in src[start..].iter().zip(dst[start..].iter_mut()) {
         *dst = 0u8.wrapping_sub((*src > threshold) as u8);
     }
     Ok(len)
@@ -872,6 +884,10 @@ pub fn abs_diff_u8_row(width: usize, lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> 
         lhs,
         rhs,
         dst,
+        #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+        x86::abs_diff_u8_row,
+        #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+        zero_binary_u8_row,
         |lhs, rhs| lhs.abs_diff(rhs),
         "absdiff",
     )
@@ -888,6 +904,10 @@ pub fn saturating_add_u8_row(
         lhs,
         rhs,
         dst,
+        #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+        x86::saturating_add_u8_row,
+        #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+        zero_binary_u8_row,
         |lhs, rhs| lhs.saturating_add(rhs),
         "saturating add",
     )
@@ -904,17 +924,43 @@ pub fn saturating_sub_u8_row(
         lhs,
         rhs,
         dst,
+        #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+        x86::saturating_sub_u8_row,
+        #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+        zero_binary_u8_row,
         |lhs, rhs| lhs.saturating_sub(rhs),
         "saturating subtract",
     )
 }
 
 pub fn min_u8_row(width: usize, lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> EidosResult<usize> {
-    binary_u8_row(width, lhs, rhs, dst, u8::min, "min")
+    binary_u8_row(
+        width,
+        lhs,
+        rhs,
+        dst,
+        #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+        x86::min_u8_row,
+        #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+        zero_binary_u8_row,
+        u8::min,
+        "min",
+    )
 }
 
 pub fn max_u8_row(width: usize, lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> EidosResult<usize> {
-    binary_u8_row(width, lhs, rhs, dst, u8::max, "max")
+    binary_u8_row(
+        width,
+        lhs,
+        rhs,
+        dst,
+        #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+        x86::max_u8_row,
+        #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+        zero_binary_u8_row,
+        u8::max,
+        "max",
+    )
 }
 
 pub fn clamp_u8_row(
@@ -933,7 +979,11 @@ pub fn clamp_u8_row(
     } else {
         (high, low)
     };
-    for (src, dst) in src.iter().copied().zip(dst.iter_mut()).take(len) {
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    let start = x86::clamp_u8_row(low, high, src, &mut dst[..len]);
+    #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+    let start = 0usize;
+    for (src, dst) in src[start..].iter().copied().zip(dst[start..].iter_mut()) {
         *dst = src.clamp(low, high);
     }
     Ok(len)
@@ -2857,6 +2907,7 @@ fn binary_u8_row(
     lhs: &[u8],
     rhs: &[u8],
     dst: &mut [u8],
+    x86_start: impl FnOnce(&[u8], &[u8], &mut [u8]) -> usize,
     op: impl Fn(u8, u8) -> u8,
     operation: &'static str,
 ) -> EidosResult<usize> {
@@ -2881,16 +2932,21 @@ fn binary_u8_row(
             _ => "u8 binary rhs row is shorter than visible width",
         },
     })?;
-    for ((lhs, rhs), dst) in lhs
+    let start = x86_start(lhs, rhs, &mut dst[..len]);
+    for ((lhs, rhs), dst) in lhs[start..]
         .iter()
         .copied()
-        .zip(rhs.iter().copied())
-        .zip(dst.iter_mut())
-        .take(len)
+        .zip(rhs[start..].iter().copied())
+        .zip(dst[start..].iter_mut())
     {
         *dst = op(lhs, rhs);
     }
     Ok(len)
+}
+
+#[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+fn zero_binary_u8_row(_lhs: &[u8], _rhs: &[u8], _dst: &mut [u8]) -> usize {
+    0
 }
 
 fn grayscale_arithmetic_strided_row_scalar(

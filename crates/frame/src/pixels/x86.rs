@@ -274,6 +274,69 @@ pub(super) fn threshold_luma_strided_row(
     true
 }
 
+pub(super) fn abs_diff_u8_row(lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> usize {
+    if !has_sse2() {
+        return 0;
+    }
+    unsafe { binary_u8_row_sse2::<0>(lhs, rhs, dst) }
+}
+
+pub(super) fn saturating_add_u8_row(lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> usize {
+    if !has_sse2() {
+        return 0;
+    }
+    unsafe { binary_u8_row_sse2::<1>(lhs, rhs, dst) }
+}
+
+pub(super) fn saturating_sub_u8_row(lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> usize {
+    if !has_sse2() {
+        return 0;
+    }
+    unsafe { binary_u8_row_sse2::<2>(lhs, rhs, dst) }
+}
+
+pub(super) fn min_u8_row(lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> usize {
+    if !has_sse2() {
+        return 0;
+    }
+    unsafe { binary_u8_row_sse2::<3>(lhs, rhs, dst) }
+}
+
+pub(super) fn max_u8_row(lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> usize {
+    if !has_sse2() {
+        return 0;
+    }
+    unsafe { binary_u8_row_sse2::<4>(lhs, rhs, dst) }
+}
+
+pub(super) fn clamp_u8_row(low: u8, high: u8, src: &[u8], dst: &mut [u8]) -> usize {
+    if !has_sse2() {
+        return 0;
+    }
+    unsafe { clamp_u8_row_sse2(low, high, src, dst) }
+}
+
+pub(super) fn range_mask_u8_row(min_value: u8, max_value: u8, src: &[u8], dst: &mut [u8]) -> usize {
+    if !has_sse2() {
+        return 0;
+    }
+    unsafe { range_mask_u8_row_sse2(min_value, max_value, src, dst) }
+}
+
+pub(super) fn equal_mask_u8_row(value: u8, src: &[u8], dst: &mut [u8]) -> usize {
+    if !has_sse2() {
+        return 0;
+    }
+    unsafe { equal_mask_u8_row_sse2(value, src, dst) }
+}
+
+pub(super) fn greater_than_mask_u8_row(threshold: u8, src: &[u8], dst: &mut [u8]) -> usize {
+    if !has_sse2() {
+        return 0;
+    }
+    unsafe { greater_than_mask_u8_row_sse2(threshold, src, dst) }
+}
+
 pub(super) fn luma_strided_row(stride: usize, width: usize, src: &[u8], dst: &mut [u8]) -> bool {
     if stride != 2 || !has_sse2() {
         return false;
@@ -2138,6 +2201,110 @@ unsafe fn threshold_luma_native_row_avx2(level: u8, src: &[u8], dst: &mut [u8]) 
         dst[x] = 0u8.wrapping_sub((src[x] >= level) as u8);
         x += 1;
     }
+}
+
+#[target_feature(enable = "sse2")]
+unsafe fn binary_u8_row_sse2<const MODE: u8>(lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> usize {
+    let len = lhs.len().min(rhs.len()).min(dst.len());
+    let simd_len = len & !15;
+    let mut x = 0usize;
+    while x < simd_len {
+        let lhs_v = unsafe { _mm_loadu_si128(lhs.as_ptr().add(x) as *const __m128i) };
+        let rhs_v = unsafe { _mm_loadu_si128(rhs.as_ptr().add(x) as *const __m128i) };
+        let out = match MODE {
+            0 => {
+                let hi = _mm_max_epu8(lhs_v, rhs_v);
+                let lo = _mm_min_epu8(lhs_v, rhs_v);
+                _mm_subs_epu8(hi, lo)
+            }
+            1 => _mm_adds_epu8(lhs_v, rhs_v),
+            2 => _mm_subs_epu8(lhs_v, rhs_v),
+            3 => _mm_min_epu8(lhs_v, rhs_v),
+            4 => _mm_max_epu8(lhs_v, rhs_v),
+            _ => unreachable!(),
+        };
+        unsafe { _mm_storeu_si128(dst.as_mut_ptr().add(x) as *mut __m128i, out) };
+        x += 16;
+    }
+    x
+}
+
+#[target_feature(enable = "sse2")]
+unsafe fn clamp_u8_row_sse2(low: u8, high: u8, src: &[u8], dst: &mut [u8]) -> usize {
+    let len = src.len().min(dst.len());
+    let simd_len = len & !15;
+    let low_v = _mm_set1_epi8(low as i8);
+    let high_v = _mm_set1_epi8(high as i8);
+    let mut x = 0usize;
+    while x < simd_len {
+        let src_v = unsafe { _mm_loadu_si128(src.as_ptr().add(x) as *const __m128i) };
+        let out = _mm_min_epu8(_mm_max_epu8(src_v, low_v), high_v);
+        unsafe { _mm_storeu_si128(dst.as_mut_ptr().add(x) as *mut __m128i, out) };
+        x += 16;
+    }
+    x
+}
+
+#[target_feature(enable = "sse2")]
+unsafe fn range_mask_u8_row_sse2(
+    min_value: u8,
+    max_value: u8,
+    src: &[u8],
+    dst: &mut [u8],
+) -> usize {
+    let len = src.len().min(dst.len());
+    let simd_len = len & !15;
+    let sign = _mm_set1_epi8(i8::MIN);
+    let min_threshold = _mm_xor_si128(_mm_set1_epi8(min_value.wrapping_sub(1) as i8), sign);
+    let max_threshold = _mm_xor_si128(_mm_set1_epi8(max_value as i8), sign);
+    let ones = _mm_cmpeq_epi8(_mm_setzero_si128(), _mm_setzero_si128());
+    let mut x = 0usize;
+    while x < simd_len {
+        let value = unsafe { _mm_loadu_si128(src.as_ptr().add(x) as *const __m128i) };
+        let value = _mm_xor_si128(value, sign);
+        let lower = if min_value == 0 {
+            ones
+        } else {
+            _mm_cmpgt_epi8(value, min_threshold)
+        };
+        let upper = _mm_andnot_si128(_mm_cmpgt_epi8(value, max_threshold), ones);
+        let mask = _mm_and_si128(lower, upper);
+        unsafe { _mm_storeu_si128(dst.as_mut_ptr().add(x) as *mut __m128i, mask) };
+        x += 16;
+    }
+    x
+}
+
+#[target_feature(enable = "sse2")]
+unsafe fn equal_mask_u8_row_sse2(value: u8, src: &[u8], dst: &mut [u8]) -> usize {
+    let len = src.len().min(dst.len());
+    let simd_len = len & !15;
+    let target = _mm_set1_epi8(value as i8);
+    let mut x = 0usize;
+    while x < simd_len {
+        let values = unsafe { _mm_loadu_si128(src.as_ptr().add(x) as *const __m128i) };
+        let mask = _mm_cmpeq_epi8(values, target);
+        unsafe { _mm_storeu_si128(dst.as_mut_ptr().add(x) as *mut __m128i, mask) };
+        x += 16;
+    }
+    x
+}
+
+#[target_feature(enable = "sse2")]
+unsafe fn greater_than_mask_u8_row_sse2(threshold: u8, src: &[u8], dst: &mut [u8]) -> usize {
+    let len = src.len().min(dst.len());
+    let simd_len = len & !15;
+    let sign = _mm_set1_epi8(i8::MIN);
+    let threshold = _mm_xor_si128(_mm_set1_epi8(threshold as i8), sign);
+    let mut x = 0usize;
+    while x < simd_len {
+        let value = unsafe { _mm_loadu_si128(src.as_ptr().add(x) as *const __m128i) };
+        let value = _mm_xor_si128(value, sign);
+        let mask = _mm_cmpgt_epi8(value, threshold);
+        unsafe { _mm_storeu_si128(dst.as_mut_ptr().add(x) as *mut __m128i, mask) };
+        x += 16;
+    }
+    x
 }
 
 #[target_feature(enable = "sse2")]
