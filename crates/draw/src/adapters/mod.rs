@@ -4,10 +4,13 @@ use crate::{
     EidosResult, FlowVectorDrawArgs, FlowVectorDrawer, FlowVectorStyle, LabelText, PointI,
     PoseAxesDrawArgs, PoseAxesDrawer, PoseAxesStyle, PrimitiveDrawer, RectI, Rgba8, TextAnchor,
 };
+use crate::{primitive::draw_luma_line, raster::draw_line};
 use eidos_aruco::ArucoDetection2d;
 use eidos_calibration::{
     CameraCalibration, DevicePose, Point3, Rotation3, Translation3, project_camera_point,
 };
+use eidos_core::EidosError;
+use eidos_frame::{FrameFormatClass, validate_writable};
 use eidos_mask::{Component, Components};
 use eidos_motion::{FlowVector, SparseFlowObservation, SparseFlowStatus};
 
@@ -17,26 +20,49 @@ impl ContourDrawer {
     }
 
     pub fn apply(&mut self, args: ContourDrawArgs<'_>) -> EidosResult<()> {
-        let primitives = args
-            .contours
-            .items
-            .iter()
-            .flat_map(|contour| {
-                contour
-                    .points
-                    .windows(2)
-                    .map(|points| (points[0], points[1]))
-            })
-            .map(|(start, end)| DrawPrimitive::Line {
-                start,
-                end,
-                color: self.color,
-            })
-            .collect::<Vec<_>>();
-        PrimitiveDrawer::new(self.config).apply(DrawArgs {
-            frame: args.frame,
-            primitives: &primitives,
-        })
+        let descriptor = args.frame.descriptor();
+        let width = descriptor.width as i32;
+        let height = descriptor.height as i32;
+        let fourcc = descriptor.fourcc;
+        let writable = validate_writable(args.frame)?;
+        match writable.format_class() {
+            FrameFormatClass::PackedColor(channels) => {
+                let mut rows = args.frame.visible_rows_mut(0)?;
+                for contour in &args.contours.items {
+                    for segment in contour.points.windows(2) {
+                        draw_line(
+                            &mut rows,
+                            channels,
+                            width,
+                            height,
+                            segment[0],
+                            segment[1],
+                            self.color,
+                            self.config,
+                        )?;
+                    }
+                }
+                Ok(())
+            }
+            FrameFormatClass::Luma8 => {
+                let mut rows = args.frame.visible_rows_mut(0)?;
+                for contour in &args.contours.items {
+                    for segment in contour.points.windows(2) {
+                        draw_luma_line(
+                            &mut rows,
+                            width,
+                            height,
+                            segment[0],
+                            segment[1],
+                            self.color,
+                            self.config,
+                        )?;
+                    }
+                }
+                Ok(())
+            }
+            _ => Err(EidosError::UnsupportedFormat { fourcc }),
+        }
     }
 }
 

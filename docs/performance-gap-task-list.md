@@ -228,7 +228,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [ ] Add ROI-bounded contour extraction for masks with known foreground bounds. Suzuki-Abe CCOMP already crops to foreground bounds; external border following now has compact background run queues but still needs caller-supplied ROI support.
 - [x] Add metrics for contours found, borders followed, pixels visited, and hierarchy nodes. `CvOperationCounters` now includes reusable work counters, and `ContourFinder` records input pixels, output contour items, hierarchy nodes, and emitted contour points for every trace mode.
 - [ ] Add correctness fixtures against OpenCV for external, CCOMP, holes, touching components, and border-touching shapes.
-- [ ] Add contour draw handoff to draw span kernels.
+- [x] Add contour draw handoff to draw span kernels. `ContourDrawer` now streams contour segments directly into packed/luma line raster kernels, so horizontal contour edges still hit the span path without allocating a per-frame `Vec<DrawPrimitive>`.
 - [ ] Add reusable contour storage to avoid per-frame vector capacity churn.
 
 ### `eidos-detectors` And `eidos-aruco`
