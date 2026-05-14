@@ -343,6 +343,71 @@ fn support_matrix_benchmark_smoke_runs_all_current_runners() {
 }
 
 #[test]
+fn support_matrix_streaming_rows_guard_hot_path_allocations() {
+    let rows = support_matrix_rows()
+        .into_iter()
+        .filter(|row| {
+            matches!(
+                (
+                    row.crate_name,
+                    row.operation,
+                    row.input_format,
+                    row.output_format,
+                    row.path_kind
+                ),
+                (
+                    "mask",
+                    "threshold",
+                    eidos_core::FourCc::R8,
+                    eidos_core::FourCc::R8,
+                    eidos_core::CvPathKind::Native
+                ) | (
+                    "mask",
+                    "threshold",
+                    eidos_core::FourCc::RGBA,
+                    eidos_core::FourCc::R8,
+                    eidos_core::CvPathKind::DerivedLuma
+                )
+            )
+        })
+        .collect::<Vec<_>>();
+
+    assert_eq!(rows.len(), 2);
+    let reports = run_support_rows_benchmarks(
+        &rows,
+        BenchFrameSize {
+            width: 17,
+            height: 9,
+        },
+        2,
+    )
+    .expect("support benchmarks");
+
+    for report in reports {
+        let metrics = report
+            .report
+            .operation_metrics
+            .as_ref()
+            .expect("allocation guard row must expose operation metrics");
+        assert_eq!(
+            metrics.counters.temporary_bytes_allocated, 0,
+            "{} {} should not allocate temporary hot-path bytes",
+            report.row.crate_name, report.row.operation
+        );
+        assert_eq!(
+            metrics.counters.output_bytes_allocated, 0,
+            "{} {} should not allocate output hot-path bytes",
+            report.row.crate_name, report.row.operation
+        );
+        assert_eq!(
+            metrics.counters.output_allocations, 0,
+            "{} {} should not allocate outputs in the hot path",
+            report.row.crate_name, report.row.operation
+        );
+    }
+}
+
+#[test]
 fn support_metrics_markdown_groups_reports_by_crate() {
     let reports = run_support_matrix_benchmarks(
         BenchFrameSize {
