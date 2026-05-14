@@ -2469,6 +2469,50 @@ fn common_unsharp_mask_uses_linear_blend_without_full_frame_scratch() {
 }
 
 #[test]
+fn unsharp_metrics_report_in_place_io_scratch_and_stages() {
+    let source = [
+        20, 24, 35, 40, 50, 22, 120, 60, 42, 55, 25, 64, 200, 70, 58, 30, 45, 66, 80, 95,
+    ];
+    let mut frame = luma_frame(5, 4, 0, &source);
+    let mut unsharp = UnsharpMask::new(UnsharpMaskConfig {
+        radius: 2,
+        amount: 0.9,
+        border: BorderMode::Clamp,
+    })
+    .with_metrics_level(CvMetricsLevel::Detailed);
+
+    unsharp
+        .apply(LumaInPlaceArgs { frame: &mut frame })
+        .expect("unsharp");
+
+    let metrics = unsharp.metrics();
+    assert_eq!(
+        metrics.operation_id,
+        eidos_core::CvOperationId::FilterUnsharpMask
+    );
+    assert_eq!(metrics.selected_path, CvPathKind::Native);
+    assert_eq!(metrics.input_format, Some(FourCc::R8));
+    assert_eq!(metrics.output_format, Some(FourCc::R8));
+    assert_eq!(metrics.counters.input_pixels_read, 20);
+    assert_eq!(metrics.counters.output_pixels_written, 20);
+    assert_eq!(metrics.counters.input_bytes_read, 20);
+    assert_eq!(metrics.counters.output_bytes_written, 20);
+    assert_eq!(
+        metrics.counters.scratch_high_water_bytes,
+        unsharp.scratch_capacity_bytes()
+    );
+    assert_eq!(metrics.events[0].kind, CvEventKind::SelectedNativePath);
+    assert_eq!(
+        metrics
+            .stage_timings
+            .iter()
+            .map(|stage| stage.stage_id)
+            .collect::<Vec<_>>(),
+        vec![1, 2, 3]
+    );
+}
+
+#[test]
 fn high_boost_sharpen_boosts_local_contrast_in_place() {
     let mut frame = LumaFrame::from_frame_unchecked(
         FrameFixture::new(FixtureSize {
@@ -2548,4 +2592,48 @@ fn common_high_boost_uses_linear_blend_without_full_frame_scratch() {
         high_boost_oracle(&source, 5, 4, 1, 1.5)
     );
     assert!(sharpen.scratch_capacity_bytes() < 256 * 256);
+}
+
+#[test]
+fn high_boost_metrics_report_in_place_io_scratch_and_stages() {
+    let source = [
+        20, 24, 35, 40, 50, 22, 120, 60, 42, 55, 25, 64, 200, 70, 58, 30, 45, 66, 80, 95,
+    ];
+    let mut frame = luma_frame(5, 4, 0, &source);
+    let mut sharpen = HighBoostSharpen::new(HighBoostConfig {
+        radius: 2,
+        boost: 1.6,
+        border: BorderMode::Clamp,
+    })
+    .with_metrics_level(CvMetricsLevel::Detailed);
+
+    sharpen
+        .apply(LumaInPlaceArgs { frame: &mut frame })
+        .expect("high boost");
+
+    let metrics = sharpen.metrics();
+    assert_eq!(
+        metrics.operation_id,
+        eidos_core::CvOperationId::FilterHighBoostSharpen
+    );
+    assert_eq!(metrics.selected_path, CvPathKind::Native);
+    assert_eq!(metrics.input_format, Some(FourCc::R8));
+    assert_eq!(metrics.output_format, Some(FourCc::R8));
+    assert_eq!(metrics.counters.input_pixels_read, 20);
+    assert_eq!(metrics.counters.output_pixels_written, 20);
+    assert_eq!(metrics.counters.input_bytes_read, 20);
+    assert_eq!(metrics.counters.output_bytes_written, 20);
+    assert_eq!(
+        metrics.counters.scratch_high_water_bytes,
+        sharpen.scratch_capacity_bytes()
+    );
+    assert_eq!(metrics.events[0].kind, CvEventKind::SelectedNativePath);
+    assert_eq!(
+        metrics
+            .stage_timings
+            .iter()
+            .map(|stage| stage.stage_id)
+            .collect::<Vec<_>>(),
+        vec![1, 2, 3]
+    );
 }

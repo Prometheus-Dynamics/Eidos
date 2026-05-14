@@ -425,6 +425,7 @@ pub struct UnsharpMask {
     pub(crate) horizontal_sums: Vec<u16>,
     pub(crate) blend_table: Vec<u8>,
     pub(crate) blend_table_amount: Option<f32>,
+    pub(crate) metrics: CvMetricsState,
 }
 
 pub struct HighBoostSharpen {
@@ -434,6 +435,7 @@ pub struct HighBoostSharpen {
     pub(crate) horizontal_sums: Vec<u16>,
     pub(crate) blend_table: Vec<u8>,
     pub(crate) blend_table_boost: Option<f32>,
+    pub(crate) metrics: CvMetricsState,
 }
 
 pub struct Clahe {

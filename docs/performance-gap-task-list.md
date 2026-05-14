@@ -190,6 +190,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [x] Add bilateral metrics for path, scratch, and coarse stage timing. `BilateralFilter` now reports native versus derived-luma path choice, input/output bytes, scratch high-water, and detailed luma-setup versus row-execution timings so future accumulator and row-cache changes can be compared without guessing.
 - [x] Add DoG metrics for Gaussian-family split timing. `DifferenceOfGaussians` now reports native versus derived-luma path choice, input/output bytes, scratch high-water, and detailed stage timings for luma setup, materialization, small blur, large blur, and combine on the materialized path.
 - [x] Add LoG metrics for Gaussian-family split timing. `LaplacianOfGaussian` now reports native versus derived-luma path choice, input/output bytes, scratch high-water, and detailed stage timings for luma setup, Gaussian blur, and Laplacian output.
+- [x] Add unsharp and high-boost metrics for Gaussian-family combine timing. Both in-place sharpeners now report native path choice, input/output bytes, scratch high-water, and detailed stage timings for table build, Gaussian blur, and blend/combine work.
 - [ ] Consolidate Gaussian, DoG, unsharp, high-boost, and LoG shared blur components.
 - [ ] Add fused pipelines only when exact separate-pass scalar output is preserved.
 - [ ] Add fixed-kernel specializations for 3x3, 5x5, and common binomial kernels.

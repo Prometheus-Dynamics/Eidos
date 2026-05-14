@@ -4,7 +4,10 @@ use crate::{
     GammaCorrection, HighBoostConfig, HighBoostSharpen, LumaInPlaceArgs, LutArgs, MinMaxNormalize,
     UnsharpMask, UnsharpMaskConfig,
 };
-use eidos_core::EidosError;
+use eidos_core::{
+    CvDimensions, CvInstrumentedOp, CvMetricsLevel, CvMetricsState, CvOperationId,
+    CvOperationMetrics, CvPathDeclaration, CvPathKind, CvPathPolicy, EidosError, FourCc,
+};
 use eidos_frame::validate_writable;
 
 mod baseline;
@@ -15,3 +18,15 @@ mod high_boost;
 mod lut;
 mod normalize;
 mod unsharp;
+
+pub(crate) const fn in_place_luma_path(
+    operation_id: CvOperationId,
+    format: FourCc,
+) -> CvPathDeclaration {
+    CvPathDeclaration::new(operation_id, CvPathKind::Native, format, format, 1, 1)
+        .with_scratch(true)
+}
+
+pub(crate) fn luma_frame_bytes(width: u32, height: u32) -> u64 {
+    u64::from(width) * u64::from(height)
+}
