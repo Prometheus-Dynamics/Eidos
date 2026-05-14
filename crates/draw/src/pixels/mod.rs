@@ -105,16 +105,15 @@ fn write_masked_replace_row_layout<
     color: Rgba8,
 ) -> EidosResult<()> {
     validate_masked_row::<BPP>(row, mask, width)?;
-    for (x, mask) in mask.iter().copied().enumerate().take(width) {
-        if mask == 0 {
-            continue;
-        }
-        let offset = x * BPP;
-        row[offset + R] = color.r;
-        row[offset + G] = color.g;
-        row[offset + B] = color.b;
-        if BPP == 4 {
-            row[offset + 3] = color.a;
+    for (start, end) in MaskRuns::new(mask, width) {
+        for x in start..end {
+            let offset = x * BPP;
+            row[offset + R] = color.r;
+            row[offset + G] = color.g;
+            row[offset + B] = color.b;
+            if BPP == 4 {
+                row[offset + 3] = color.a;
+            }
         }
     }
     Ok(())
@@ -133,35 +132,33 @@ fn write_masked_source_over_row_layout<
 ) -> EidosResult<()> {
     validate_masked_row::<BPP>(row, mask, width)?;
     if color.a == 255 {
-        for (x, mask) in mask.iter().copied().enumerate().take(width) {
-            if mask == 0 {
-                continue;
-            }
-            let offset = x * BPP;
-            row[offset + R] = color.r;
-            row[offset + G] = color.g;
-            row[offset + B] = color.b;
-            if BPP == 4 {
-                row[offset + 3] = color.a;
+        for (start, end) in MaskRuns::new(mask, width) {
+            for x in start..end {
+                let offset = x * BPP;
+                row[offset + R] = color.r;
+                row[offset + G] = color.g;
+                row[offset + B] = color.b;
+                if BPP == 4 {
+                    row[offset + 3] = color.a;
+                }
             }
         }
         return Ok(());
     }
     let alpha = color.a as u16;
     let inv = 255u16.saturating_sub(alpha);
-    for (x, mask) in mask.iter().copied().enumerate().take(width) {
-        if mask == 0 {
-            continue;
-        }
-        let offset = x * BPP;
-        row[offset + R] =
-            (((color.r as u16 * alpha) + (row[offset + R] as u16 * inv) + 127) / 255) as u8;
-        row[offset + G] =
-            (((color.g as u16 * alpha) + (row[offset + G] as u16 * inv) + 127) / 255) as u8;
-        row[offset + B] =
-            (((color.b as u16 * alpha) + (row[offset + B] as u16 * inv) + 127) / 255) as u8;
-        if BPP == 4 {
-            row[offset + 3] = 255;
+    for (start, end) in MaskRuns::new(mask, width) {
+        for x in start..end {
+            let offset = x * BPP;
+            row[offset + R] =
+                (((color.r as u16 * alpha) + (row[offset + R] as u16 * inv) + 127) / 255) as u8;
+            row[offset + G] =
+                (((color.g as u16 * alpha) + (row[offset + G] as u16 * inv) + 127) / 255) as u8;
+            row[offset + B] =
+                (((color.b as u16 * alpha) + (row[offset + B] as u16 * inv) + 127) / 255) as u8;
+            if BPP == 4 {
+                row[offset + 3] = 255;
+            }
         }
     }
     Ok(())
@@ -183,19 +180,48 @@ fn write_masked_additive_row_layout<
     let add_r = ((color.r as u16 * alpha + 127) / 255) as u8;
     let add_g = ((color.g as u16 * alpha + 127) / 255) as u8;
     let add_b = ((color.b as u16 * alpha + 127) / 255) as u8;
-    for (x, mask) in mask.iter().copied().enumerate().take(width) {
-        if mask == 0 {
-            continue;
-        }
-        let offset = x * BPP;
-        row[offset + R] = row[offset + R].saturating_add(add_r);
-        row[offset + G] = row[offset + G].saturating_add(add_g);
-        row[offset + B] = row[offset + B].saturating_add(add_b);
-        if BPP == 4 {
-            row[offset + 3] = 255;
+    for (start, end) in MaskRuns::new(mask, width) {
+        for x in start..end {
+            let offset = x * BPP;
+            row[offset + R] = row[offset + R].saturating_add(add_r);
+            row[offset + G] = row[offset + G].saturating_add(add_g);
+            row[offset + B] = row[offset + B].saturating_add(add_b);
+            if BPP == 4 {
+                row[offset + 3] = 255;
+            }
         }
     }
     Ok(())
+}
+
+struct MaskRuns<'a> {
+    mask: &'a [u8],
+    width: usize,
+    x: usize,
+}
+
+impl<'a> MaskRuns<'a> {
+    fn new(mask: &'a [u8], width: usize) -> Self {
+        Self { mask, width, x: 0 }
+    }
+}
+
+impl Iterator for MaskRuns<'_> {
+    type Item = (usize, usize);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        while self.x < self.width && self.mask[self.x] == 0 {
+            self.x += 1;
+        }
+        if self.x == self.width {
+            return None;
+        }
+        let start = self.x;
+        while self.x < self.width && self.mask[self.x] != 0 {
+            self.x += 1;
+        }
+        Some((start, self.x))
+    }
 }
 
 fn validate_masked_row<const BPP: usize>(row: &[u8], mask: &[u8], width: usize) -> EidosResult<()> {

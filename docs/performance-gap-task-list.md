@@ -212,7 +212,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [ ] Split draw metrics by primitive type and blend mode.
 - [ ] Consolidate fill, copy, blend, mask, and channel write kernels with `eidos-frame`.
 - [ ] Add span generation APIs so primitives emit spans and row kernels write spans.
-- [ ] Add run-length mask overlay to skip zero-mask spans.
+- [x] Add run-length mask overlay to skip zero-mask spans. Mask overlay row kernels now iterate nonzero `MaskRuns` and skip contiguous zero regions before blending/writing.
 - [x] Add direct RGB/BGR blend rows, not only RGBA/BGRA. Mask overlay now dispatches once per row to scalar RGB/BGR/RGBA/BGRA masked SourceOver/Additive row kernels instead of per-pixel read/blend/write dispatch.
 - [ ] Add fast opaque, transparent, and same-color span paths based on config, not input data inspection. Mask overlay now skips transparent SourceOver/Additive colors and uses direct opaque SourceOver writes; remaining draw span and frame overlay modes still need review.
 - [x] Add in-place review for overlay, draw contour, draw label map, and heat map. See `docs/in-place-capability-matrix.md` for draw target aliasing classifications.
@@ -480,7 +480,7 @@ Draw is not memory-heavy, but several rows are slow enough to break the 10 ms ta
 - [ ] Add x86 SourceOver rows for RGB3/BGR3/RG24/BG24 if currently only packed4 is accelerated.
 - [ ] Add x86 Replace/additive overlay rows for RGBA/BGRA.
 - [ ] Add scalar row-span batching for RGB3/BGR3 to reduce per-pixel function dispatch.
-- [ ] Add mask-run extraction so overlay can skip fully transparent/zero mask spans.
+- [x] Add mask-run extraction so overlay can skip fully transparent/zero mask spans. Mask overlay uses nonzero run extraction for replace/source-over/additive row kernels and transparent config colors return before scanning rows.
 - [ ] Add fast row copy for fully opaque overlay spans.
 - [x] Add fast skip for fully transparent overlay spans. Mask overlay returns early for transparent SourceOver/Additive colors from config; frame overlay per-source-alpha paths remain separate work.
 - [x] Add draw benchmark rows for each blend mode separately. Draw support matrix now includes mode-specific `overlay_mask_*` and `overlay_frame_*` rows for replace, source-over, and additive.
