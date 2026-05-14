@@ -35,6 +35,11 @@ pub enum PreparedRemapMap {
         scale_bits: u8,
         points: Vec<(i32, i32)>,
     },
+    Affine(AffineTransform),
+    Translation {
+        dx: f32,
+        dy: f32,
+    },
 }
 
 pub trait CameraMapModel {
@@ -223,10 +228,29 @@ impl PreparedRemapPlan {
         }
     }
 
+    pub fn from_affine(width: u32, height: u32, transform: AffineTransform) -> Self {
+        Self {
+            width,
+            height,
+            map: PreparedRemapMap::Affine(transform),
+        }
+    }
+
+    pub fn from_translation(width: u32, height: u32, dx: f32, dy: f32) -> Self {
+        Self {
+            width,
+            height,
+            map: PreparedRemapMap::Translation { dx, dy },
+        }
+    }
+
     pub fn point_count(&self) -> usize {
         match &self.map {
             PreparedRemapMap::Floating(points) => points.len(),
             PreparedRemapMap::FixedPoint { points, .. } => points.len(),
+            PreparedRemapMap::Affine(_) | PreparedRemapMap::Translation { .. } => {
+                (self.width as usize).saturating_mul(self.height as usize)
+            }
         }
     }
 
@@ -236,6 +260,7 @@ impl PreparedRemapPlan {
             PreparedRemapMap::FixedPoint { points, .. } => {
                 points.capacity() * std::mem::size_of::<(i32, i32)>()
             }
+            PreparedRemapMap::Affine(_) | PreparedRemapMap::Translation { .. } => 0,
         }
     }
 }

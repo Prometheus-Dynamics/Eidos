@@ -199,7 +199,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 
 - [ ] Consolidate remap, warp, resize, and sampler row kernels under shared sampling primitives.
 - [x] Add remap-plan objects for stable video transforms. `PreparedRemapPlan` now owns either floating coordinates or compact fixed-point coordinates and can be reused through `Remapper::apply_prepared` across frames without rebuilding or converting the map each call.
-- [ ] Add map format options: floating, fixed-point, compact affine, and translation-only.
+- [x] Add map format options: floating, fixed-point, compact affine, and translation-only. `PreparedRemapPlan` now supports full floating maps, compact fixed-point maps, zero-storage affine transforms, and zero-storage translation transforms; prepared translation dispatches to the existing clamp translation fast paths when interpolation/border semantics allow it.
 - [ ] Add ROI and output-window support for all geometry ops.
 - [x] Add in-place review for crop, flip, rotate, and identity/translation cases. See `docs/in-place-capability-matrix.md` for geometry operation aliasing classifications.
 - [ ] Add border-mode parity tests across every accelerated backend.
@@ -306,7 +306,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 
 - [ ] Share interpolation kernels across resize, remap, warp, aruco bit sampling, detector warps, and image pyramids.
 - [ ] Add fixed-point mapping plans for repeated video transforms.
-- [ ] Add common-case affine split: identity, translation, scale-only, rotation/shear/general.
+- [x] Add common-case affine split: identity, translation, scale-only, rotation/shear/general. Runtime warp dispatch handles identity copy, integer nearest translation, fractional linear translation, and nearest axis-aligned scale/offset as direct first-plane paths; prepared remap plans now represent translation and general affine as compact transform maps instead of forcing full remap grids.
 - [ ] Add packed3 and packed4 interpolation rows.
 - [ ] Add border-mode test matrix before new backends.
 

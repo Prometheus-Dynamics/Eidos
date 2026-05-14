@@ -120,6 +120,56 @@ impl Remapper {
                     },
                 )
             }
+            PreparedRemapMap::Affine(transform) => remap_rows(
+                args.src,
+                args.dst,
+                args.interpolation,
+                args.border,
+                |x, y| {
+                    transform.apply(PointF {
+                        x: x as f32,
+                        y: y as f32,
+                    })
+                },
+            ),
+            PreparedRemapMap::Translation { dx, dy } => {
+                if args.border == BorderMode::Clamp {
+                    match args.interpolation {
+                        Interpolation::Nearest => {
+                            if dx.fract() == 0.0
+                                && dy.fract() == 0.0
+                                && *dx >= i32::MIN as f32
+                                && *dx <= i32::MAX as f32
+                                && *dy >= i32::MIN as f32
+                                && *dy <= i32::MAX as f32
+                            {
+                                return translate_nearest_clamp_first_plane(
+                                    args.src, args.dst, *dx as i32, *dy as i32,
+                                );
+                            }
+                        }
+                        Interpolation::Linear => {
+                            let bpp = first_plane_bytes_per_pixel(
+                                validate_readable(args.src)?.format_class(),
+                            )?;
+                            return translate_linear_clamp_first_plane(
+                                args.src, args.dst, bpp, *dx, *dy,
+                            );
+                        }
+                        Interpolation::Area | Interpolation::Cubic | Interpolation::Lanczos3 => {}
+                    }
+                }
+                remap_rows(
+                    args.src,
+                    args.dst,
+                    args.interpolation,
+                    args.border,
+                    |x, y| PointF {
+                        x: x as f32 + *dx,
+                        y: y as f32 + *dy,
+                    },
+                )
+            }
         }
     }
 }
