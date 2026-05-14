@@ -466,7 +466,7 @@ Current memory pressure is mainly explicit scratch, not allocator churn.
 ### Color Histogram Scratch
 
 - [x] Review `joint_histogram` scratch shape and bin count assumptions. See `docs/color-table-and-histogram-budget.md`.
-- [x] Support smaller bin configurations without always allocating the maximum histogram. `JointHistogram::calculate_quantized_into` accepts caller-owned NxN bins for explicit quantized histograms; exact 256x256 remains the default.
+- [x] Support smaller bin configurations without always allocating the maximum histogram. `JointHistogram::calculate_quantized` returns owned NxN bins and `calculate_quantized_into` accepts caller-owned NxN bins for explicit quantized histograms; exact 256x256 remains the default.
 - [x] Reuse caller-provided histogram buffers for video streams. `ColorHistogram::calculate_into` and `JointHistogram::calculate_into` accept caller-owned storage and return borrowed views, while the existing owned-result APIs remain available.
 - [x] Add packed channel histogram kernels for RGBA/BGRA that avoid channel extraction materialization. Color histograms, joint histograms, stats, and percentiles route through frame-owned packed channel row helpers.
 - [ ] Target: reduce default scratch from `256 KiB` when fewer bins/channels are requested.

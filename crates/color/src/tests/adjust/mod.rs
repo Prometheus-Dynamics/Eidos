@@ -853,6 +853,13 @@ fn color_histogram_stats_and_percentiles_match_full_frame_oracles() {
     assert_eq!(quantized.bins[1], 3);
     assert!(quantized.bins[2..].iter().all(|count| *count == 0));
 
+    let owned_quantized = joint_histogram
+        .calculate_quantized(JointHistogramArgs { src: &frame }, 4)
+        .expect("quantized joint owned");
+    assert_eq!(owned_quantized.first_channel, 0);
+    assert_eq!(owned_quantized.second_channel, 1);
+    assert_eq!(owned_quantized.bins, quantized.bins);
+
     let stats = ColorStats::new()
         .calculate(ColorStatsArgs { src: &frame })
         .expect("stats");

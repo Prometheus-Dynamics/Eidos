@@ -95,6 +95,36 @@ impl JointHistogram {
         })
     }
 
+    pub fn calculate_quantized(
+        &mut self,
+        args: JointHistogramArgs<'_>,
+        bins_per_channel: usize,
+    ) -> EidosResult<JointHistogramResult> {
+        if !(1..=256).contains(&bins_per_channel) {
+            return Err(EidosError::OperationFailed {
+                context: "eidos-color::JointHistogram::calculate_quantized".to_owned(),
+                reason: "joint histogram bin count must be in 1..=256".to_owned(),
+            });
+        }
+        let expected_len =
+            bins_per_channel
+                .checked_mul(bins_per_channel)
+                .ok_or(EidosError::OperationFailed {
+                    context: "eidos-color::JointHistogram::calculate_quantized".to_owned(),
+                    reason: "joint histogram bin count overflowed".to_owned(),
+                })?;
+        let mut bins = vec![0u32; expected_len];
+        let (first_channel, second_channel) = {
+            let view = self.calculate_quantized_into(args, bins_per_channel, &mut bins)?;
+            (view.first_channel, view.second_channel)
+        };
+        Ok(JointHistogramResult {
+            first_channel,
+            second_channel,
+            bins,
+        })
+    }
+
     pub fn calculate_into<'a>(
         &mut self,
         args: JointHistogramArgs<'_>,
