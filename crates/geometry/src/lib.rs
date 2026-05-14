@@ -19,7 +19,7 @@ pub use types::{
     PreparedRemapArgs, PreparedRemapMap, PreparedRemapPlan, Quad, RectF, RectI, RemapArgs,
     RemapGrid, Remapper, ResizeArgs, ResizeRoiArgs, RoiDescriptor, RotateArgs, RotatedRect,
     Rotation, Size, SizeF, UndistortArgs, WarpAffineArgs, WarpAffineWindowArgs,
-    WarpPerspectiveArgs,
+    WarpPerspectiveArgs, WarpPerspectiveWindowArgs,
 };
 
 #[cfg(test)]

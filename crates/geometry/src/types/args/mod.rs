@@ -81,6 +81,15 @@ pub struct WarpPerspectiveArgs<'a> {
     pub border: BorderMode,
 }
 
+pub struct WarpPerspectiveWindowArgs<'a> {
+    pub src: &'a FrameLease,
+    pub dst: &'a mut FrameLease,
+    pub dst_window: RectI,
+    pub dst_to_src: PerspectiveTransform,
+    pub interpolation: Interpolation,
+    pub border: BorderMode,
+}
+
 /// Destination-required undistort contract consumed by calibration outputs.
 ///
 /// The actual calibration model lives in `eidos-calibration`; geometry only
