@@ -371,12 +371,12 @@ These are the largest OpenCV ratio gaps. The goal is to make packed formats resp
 
 ### X86 Packed Luma Kernels
 
-- [ ] Add AVX2 packed4 `RGBA/BGRA -> threshold` row kernel.
-- [ ] Add AVX2 packed4 `RGBA/BGRA + RGBA/BGRA -> absolute_difference` fused row kernel.
+- [x] Add AVX2 packed4 `RGBA/BGRA -> threshold` row kernel. `threshold_packed_luma_row` dispatches RGBA/BGRA to AVX2 when available, falling back to SSSE3/scalar.
+- [x] Add AVX2 packed4 `RGBA/BGRA + RGBA/BGRA -> absolute_difference` fused row kernel. `abs_diff_packed_luma_row` dispatches packed4 same-layout rows to AVX2 when available, falling back to SSSE3/scalar.
 - [ ] Add AVX2 packed4 `RGBA/BGRA + RGBA/BGRA -> threshold_difference` fused row kernel.
-- [ ] Add AVX2 packed4 `RGBA/BGRA + RGBA/BGRA -> scene_change SAD` fused row kernel.
-- [ ] Add SSSE3/AVX2 RGB/BGR 3-byte luma kernels using shuffle plus multiply-add where exact rounding allows.
-- [ ] Add YUYV x86 luma threshold and difference kernels using stride-2 byte loads/shuffles.
+- [x] Add AVX2 packed4 `RGBA/BGRA + RGBA/BGRA -> scene_change SAD` fused row kernel. `sum_abs_diff_packed_luma_row` dispatches packed4 same-layout SAD to AVX2 when available, falling back to SSSE3/scalar.
+- [x] Add SSSE3/AVX2 RGB/BGR 3-byte luma kernels using shuffle plus multiply-add where exact rounding allows. RGB/BGR 3-byte packed luma, threshold, absdiff, threshold-difference, and SAD have SSSE3 paths.
+- [x] Add YUYV x86 luma threshold and difference kernels using stride-2 byte loads/shuffles. YUYV threshold and grayscale arithmetic/difference rows dispatch to stride-2 x86 helpers where available.
 - [x] Add width-tail tests from `0..96` pixels for every packed x86 kernel. Packed luma, threshold, absdiff, threshold-difference, SAD, mixed-layout pair rows, and grayscale arithmetic pair rows now sweep `0..96`.
 - [x] Add same-layout and mixed-layout pair tests for two-input packed ops. Pair tests cover all RGB/BGR/RGBA/BGRA combinations for absdiff, threshold-difference, SAD, and grayscale arithmetic modes.
 - [ ] Benchmark packed kernels on `random`, `flat`, `dense`, and `camera_frame`; keep only wins that generalize.
