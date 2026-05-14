@@ -1,9 +1,9 @@
 use crate::rows::{
-    adjust_rows, channel_swap_rows, color_matches, histogram_rows, hsv_to_rgb_rows,
-    joint_histogram_quantized_rows, joint_histogram_rows, lab_to_rgb_rows, luma_rows,
-    mask_nv12_rows, mask_rows, mask_yuyv_rows, percentile_rows, rgb_to_encoded_hsv,
-    rgb_to_encoded_lab, rgb_to_hsv_rows, rgb_to_lab_rows, rgb_to_ycbcr_rows, rgb8_to_luma,
-    stats_rows, validate_luma_dst, ycbcr_to_rgb_rows,
+    adjust_rows, channel_swap_rows, color_matches, encoded_hsv_to_rgb, encoded_lab_to_rgb8,
+    histogram_rows, hsv_to_rgb_rows, joint_histogram_quantized_rows, joint_histogram_rows,
+    lab_to_rgb_rows, luma_rows, mask_nv12_rows, mask_rows, mask_yuyv_rows, percentile_rows,
+    rgb_to_encoded_hsv, rgb_to_encoded_lab, rgb_to_hsv_rows, rgb_to_lab_rows, rgb_to_ycbcr_rows,
+    rgb8_to_luma, stats_rows, validate_luma_dst, ycbcr_to_rgb_rows,
 };
 use crate::{
     AlphaPremultiply, AlphaUnpremultiply, ApplyMaskArgs, BayerColorPolicy, BayerDemosaicAlgorithm,

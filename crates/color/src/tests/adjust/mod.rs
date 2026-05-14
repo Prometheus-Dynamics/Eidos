@@ -554,6 +554,86 @@ fn hsv_to_rgb_converts_encoded_hsv_frame() {
 }
 
 #[test]
+fn hsv_to_rgb_roi_matches_full_frame_path() {
+    let mut rgb_src = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 1,
+    })
+    .format(FixtureFormat::Rgba)
+    .build()
+    .expect("rgb src");
+    fill_pixels(
+        &mut rgb_src,
+        &[
+            Rgb8 { r: 255, g: 0, b: 0 },
+            Rgb8 {
+                r: 200,
+                g: 100,
+                b: 50,
+            },
+            Rgb8 {
+                r: 40,
+                g: 120,
+                b: 200,
+            },
+            Rgb8 { r: 0, g: 255, b: 0 },
+        ],
+    );
+    let mut hsv_src = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 1,
+    })
+    .format(FixtureFormat::Rgba)
+    .build()
+    .expect("hsv src");
+    let mut full = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 1,
+    })
+    .format(FixtureFormat::Rgba)
+    .build()
+    .expect("full");
+    let mut roi = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 1,
+    })
+    .format(FixtureFormat::Rgba)
+    .build()
+    .expect("roi");
+
+    RgbToHsvFrame::new()
+        .apply(ColorConvertArgs {
+            src: &rgb_src,
+            dst: &mut hsv_src,
+        })
+        .expect("rgb to hsv");
+    HsvToRgbFrame::new()
+        .apply(ColorConvertArgs {
+            src: &hsv_src,
+            dst: &mut full,
+        })
+        .expect("full hsv to rgb");
+    HsvToRgbFrame::new()
+        .apply_roi(ColorConvertRoiArgs {
+            src: &hsv_src,
+            dst: &mut roi,
+            roi: eidos_frame::FrameRoi {
+                x: 1,
+                y: 0,
+                width: 2,
+                height: 1,
+            },
+        })
+        .expect("roi hsv to rgb");
+
+    let full_plane = full.planes().pop().expect("full plane");
+    let roi_plane = roi.planes().pop().expect("roi plane");
+    assert_eq!(&roi_plane.data()[0..4], &[0, 0, 0, 0]);
+    assert_eq!(&roi_plane.data()[4..12], &full_plane.data()[4..12]);
+    assert_eq!(&roi_plane.data()[12..16], &[0, 0, 0, 0]);
+}
+
+#[test]
 fn rgb_to_ycbcr_converts_packed_frame_and_preserves_alpha() {
     let mut src = FrameFixture::new(FixtureSize {
         width: 2,
@@ -844,6 +924,90 @@ fn ycbcr_roi_conversions_match_full_frame_paths() {
     assert_eq!(&roi_rgb_plane.data()[0..4], &[0, 0, 0, 0]);
     assert_eq!(&roi_rgb_plane.data()[4..12], &full_rgb_plane.data()[4..12]);
     assert_eq!(&roi_rgb_plane.data()[12..16], &[0, 0, 0, 0]);
+}
+
+#[test]
+fn lab_to_rgb_roi_matches_full_frame_path() {
+    let mut rgb_src = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 1,
+    })
+    .format(FixtureFormat::Rgba)
+    .build()
+    .expect("rgb src");
+    fill_pixels(
+        &mut rgb_src,
+        &[
+            Rgb8 { r: 0, g: 0, b: 0 },
+            Rgb8 {
+                r: 24,
+                g: 180,
+                b: 96,
+            },
+            Rgb8 {
+                r: 120,
+                g: 80,
+                b: 200,
+            },
+            Rgb8 {
+                r: 255,
+                g: 255,
+                b: 255,
+            },
+        ],
+    );
+    let mut lab_src = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 1,
+    })
+    .format(FixtureFormat::Rgba)
+    .build()
+    .expect("lab src");
+    let mut full = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 1,
+    })
+    .format(FixtureFormat::Rgba)
+    .build()
+    .expect("full");
+    let mut roi = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 1,
+    })
+    .format(FixtureFormat::Rgba)
+    .build()
+    .expect("roi");
+
+    RgbToLabFrame::new()
+        .apply(ColorConvertArgs {
+            src: &rgb_src,
+            dst: &mut lab_src,
+        })
+        .expect("rgb to lab");
+    LabToRgbFrame::new()
+        .apply(ColorConvertArgs {
+            src: &lab_src,
+            dst: &mut full,
+        })
+        .expect("full lab to rgb");
+    LabToRgbFrame::new()
+        .apply_roi(ColorConvertRoiArgs {
+            src: &lab_src,
+            dst: &mut roi,
+            roi: eidos_frame::FrameRoi {
+                x: 1,
+                y: 0,
+                width: 2,
+                height: 1,
+            },
+        })
+        .expect("roi lab to rgb");
+
+    let full_plane = full.planes().pop().expect("full plane");
+    let roi_plane = roi.planes().pop().expect("roi plane");
+    assert_eq!(&roi_plane.data()[0..4], &[0, 0, 0, 0]);
+    assert_eq!(&roi_plane.data()[4..12], &full_plane.data()[4..12]);
+    assert_eq!(&roi_plane.data()[12..16], &[0, 0, 0, 0]);
 }
 
 #[test]

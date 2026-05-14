@@ -34,6 +34,18 @@ impl HsvToRgbFrame {
     pub fn apply(&mut self, args: ColorConvertArgs<'_>) -> EidosResult<()> {
         convert_packed_color(args, hsv_to_rgb_rows)
     }
+
+    pub fn apply_roi(&mut self, args: ColorConvertRoiArgs<'_>) -> EidosResult<()> {
+        convert_packed_color_roi(args, |rgba| {
+            let rgb = encoded_hsv_to_rgb(rgba.r, rgba.g, rgba.b);
+            Rgba8 {
+                r: rgb.r,
+                g: rgb.g,
+                b: rgb.b,
+                a: rgba.a,
+            }
+        })
+    }
 }
 
 impl RgbToYcbcrFrame {
@@ -121,5 +133,17 @@ impl LabToRgbFrame {
 
     pub fn apply(&mut self, args: ColorConvertArgs<'_>) -> EidosResult<()> {
         convert_packed_color(args, lab_to_rgb_rows)
+    }
+
+    pub fn apply_roi(&mut self, args: ColorConvertRoiArgs<'_>) -> EidosResult<()> {
+        convert_packed_color_roi(args, |rgba| {
+            let rgb = encoded_lab_to_rgb8(rgba.r, rgba.g, rgba.b);
+            Rgba8 {
+                r: rgb.r,
+                g: rgb.g,
+                b: rgb.b,
+                a: rgba.a,
+            }
+        })
     }
 }
