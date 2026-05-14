@@ -6,8 +6,8 @@ pub(crate) use crate::{
 };
 pub(crate) use eidos_core::{EidosError, FourCc};
 pub(crate) use eidos_frame::{
-    FrameFormatClass, mask_apply_rgba_replace_packed_row, packed_color_source,
-    source_over_packed4_row, validate_writable,
+    FrameFormatClass, additive_packed4_row, mask_apply_rgba_replace_packed_row,
+    packed_color_source, source_over_packed4_row, validate_writable,
 };
 
 impl MaskOverlay {
@@ -165,6 +165,11 @@ fn write_frame_overlay_row(
 ) -> EidosResult<()> {
     if blend == BlendMode::SourceOver
         && source_over_packed4_row(src_channels, dst_channels, width, src, dst)
+    {
+        return Ok(());
+    }
+    if blend == BlendMode::Additive
+        && additive_packed4_row(src_channels, dst_channels, width, src, dst)
     {
         return Ok(());
     }

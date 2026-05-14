@@ -779,6 +779,14 @@ pub(super) fn source_over_packed4_row(width: usize, src: &[u8], dst: &mut [u8]) 
     true
 }
 
+pub(super) fn additive_packed4_row(width: usize, src: &[u8], dst: &mut [u8]) -> bool {
+    if !has_ssse3() {
+        return false;
+    }
+    unsafe { additive_packed4_row_ssse3(width, src, dst) };
+    true
+}
+
 pub(super) fn median_3x3_u8_clamp_row(
     row0: &[u8],
     row1: &[u8],
@@ -1593,6 +1601,49 @@ unsafe fn source_over_packed4_row_ssse3(width: usize, src: &[u8], dst: &mut [u8]
         dst[offset + 2] =
             (((u16::from(src[offset + 2]) * alpha) + (u16::from(dst[offset + 2]) * inv) + 127)
                 / 255) as u8;
+        dst[offset + 3] = 255;
+        x += 1;
+    }
+}
+
+#[target_feature(enable = "ssse3")]
+unsafe fn additive_packed4_row_ssse3(width: usize, src: &[u8], dst: &mut [u8]) {
+    let len = width.min(src.len() / 4).min(dst.len() / 4);
+    let simd_len = len & !3;
+    let alpha_shuffle = _mm_setr_epi8(
+        3, 3, 3, -128, 7, 7, 7, -128, 11, 11, 11, -128, 15, 15, 15, -128,
+    );
+    let alpha_mask = _mm_setr_epi8(0, 0, 0, -1, 0, 0, 0, -1, 0, 0, 0, -1, 0, 0, 0, -1);
+    let alpha_fill = _mm_setr_epi8(0, 0, 0, -1, 0, 0, 0, -1, 0, 0, 0, -1, 0, 0, 0, -1);
+    let zero = _mm_setzero_si128();
+    let bias = _mm_set1_epi16(127);
+    let mut x = 0usize;
+    while x < simd_len {
+        let offset = x * 4;
+        let src_px = unsafe { _mm_loadu_si128(src.as_ptr().add(offset) as *const __m128i) };
+        let dst_px = unsafe { _mm_loadu_si128(dst.as_ptr().add(offset) as *const __m128i) };
+        let alpha_bytes = _mm_shuffle_epi8(src_px, alpha_shuffle);
+        let src_lo = _mm_unpacklo_epi8(src_px, zero);
+        let src_hi = _mm_unpackhi_epi8(src_px, zero);
+        let alpha_lo = _mm_unpacklo_epi8(alpha_bytes, zero);
+        let alpha_hi = _mm_unpackhi_epi8(alpha_bytes, zero);
+        let add_lo = unsafe { div255_u16(_mm_add_epi16(_mm_mullo_epi16(src_lo, alpha_lo), bias)) };
+        let add_hi = unsafe { div255_u16(_mm_add_epi16(_mm_mullo_epi16(src_hi, alpha_hi), bias)) };
+        let add = _mm_packus_epi16(add_lo, add_hi);
+        let added = _mm_adds_epu8(dst_px, add);
+        let out = _mm_or_si128(_mm_andnot_si128(alpha_mask, added), alpha_fill);
+        unsafe { _mm_storeu_si128(dst.as_mut_ptr().add(offset) as *mut __m128i, out) };
+        x += 4;
+    }
+    while x < len {
+        let offset = x * 4;
+        let alpha = u16::from(src[offset + 3]);
+        dst[offset] =
+            dst[offset].saturating_add(((u16::from(src[offset]) * alpha + 127) / 255) as u8);
+        dst[offset + 1] = dst[offset + 1]
+            .saturating_add(((u16::from(src[offset + 1]) * alpha + 127) / 255) as u8);
+        dst[offset + 2] = dst[offset + 2]
+            .saturating_add(((u16::from(src[offset + 2]) * alpha + 127) / 255) as u8);
         dst[offset + 3] = 255;
         x += 1;
     }

@@ -2123,6 +2123,28 @@ pub fn source_over_packed4_row(
     true
 }
 
+pub fn additive_packed4_row(
+    src_channels: PackedChannels,
+    dst_channels: PackedChannels,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) -> bool {
+    if src_channels != dst_channels
+        || !matches!(src_channels, PackedChannels::Rgba | PackedChannels::Bgra)
+    {
+        return false;
+    }
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        if x86::additive_packed4_row(width, src, dst) {
+            return true;
+        }
+    }
+    additive_packed4_row_scalar(width, src, dst);
+    true
+}
+
 pub fn median_3x3_u8_clamp_row(
     row0: &[u8],
     row1: &[u8],
@@ -2888,6 +2910,19 @@ fn source_over_packed4_row_scalar(width: usize, src: &[u8], dst: &mut [u8]) {
                 + (u16::from(dst[offset + channel]) * inv)
                 + 127)
                 / 255) as u8;
+        }
+        dst[offset + 3] = 255;
+    }
+}
+
+fn additive_packed4_row_scalar(width: usize, src: &[u8], dst: &mut [u8]) {
+    let len = width.min(src.len() / 4).min(dst.len() / 4);
+    for x in 0..len {
+        let offset = x * 4;
+        let alpha = u16::from(src[offset + 3]);
+        for channel in 0..3 {
+            let addend = ((u16::from(src[offset + channel]) * alpha + 127) / 255) as u8;
+            dst[offset + channel] = dst[offset + channel].saturating_add(addend);
         }
         dst[offset + 3] = 255;
     }
