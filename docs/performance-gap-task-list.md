@@ -50,7 +50,7 @@ Current reference run:
 - [ ] Add a dispatch audit: every operation should pick algorithm/mode/layout/backend once before entering hot loops.
 - [x] Add an in-place capability matrix: safe in-place, unsafe in-place, scratch-assisted in-place, or impossible. See `docs/in-place-capability-matrix.md`.
 - [x] Add a zero-copy/borrow capability matrix for ROI, plane views, row views, and output reuse. See `docs/zero-copy-borrow-matrix.md`.
-- [ ] Add a precompute-plan capability matrix for video streams: reusable maps, LUTs, kernels, histograms, contour scratch, and row rings.
+- [x] Add a precompute-plan capability matrix for video streams: reusable maps, LUTs, kernels, histograms, contour scratch, and row rings. See `docs/precompute-plan-matrix.md`.
 - [ ] Add "same source row read count" metrics for stencil operations that repeatedly sample neighboring rows.
 - [ ] Add "branch density" notes for topology and color conversion hot loops where branch mispredicts are likely a real cost.
 
