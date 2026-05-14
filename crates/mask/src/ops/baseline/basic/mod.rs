@@ -26,8 +26,12 @@ pub(crate) fn copy_mask_rows(
             return;
         };
         let x0 = roi.x as usize;
-        let x1 = x0 + roi.width as usize;
-        dst_row.data()[x0..x1].copy_from_slice(&src_row.data()[x0..x1]);
+        let width = roi.width as usize;
+        if let Err(err) =
+            eidos_frame::copy_u8_row(width, &src_row.data()[x0..], &mut dst_row.data()[x0..])
+        {
+            result = Err(err);
+        }
     });
     result
 }
@@ -50,8 +54,7 @@ pub(crate) fn fill_mask_rows(
     rows.for_each_row_mut(|y, mut row| {
         if y >= roi.y as usize && y < (roi.y + roi.height) as usize {
             let x0 = roi.x as usize;
-            let x1 = x0 + roi.width as usize;
-            row.data()[x0..x1].fill(value);
+            eidos_frame::fill_u8_row(roi.width as usize, &mut row.data()[x0..], value);
         }
     });
     Ok(())

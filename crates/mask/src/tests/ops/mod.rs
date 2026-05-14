@@ -62,6 +62,7 @@ fn mask_copy_fill_and_sparse_apply_support_roi_workflows() {
         height: 3,
     })
     .pattern(FixturePattern::Solid(0))
+    .stride_padding(3)
     .build_mask()
     .expect("dst");
 
@@ -95,6 +96,11 @@ fn mask_copy_fill_and_sparse_apply_support_roi_workflows() {
     let rows = dst.as_frame().visible_rows(0).expect("rows");
     assert_eq!(rows.row(0).unwrap().data(), &[0, 0, 255, 255, 0]);
     assert_eq!(rows.row(1).unwrap().data(), &[0, 1, 255, 255, 0]);
+    let plane = dst.as_frame().planes().pop().expect("dst plane");
+    for y in 0..3 {
+        let padding = &plane.data()[y * 8 + 5..y * 8 + 8];
+        assert_eq!(padding, &[0xA5, 0xA5, 0xA5]);
+    }
 
     let mut applied = FrameFixture::new(FixtureSize {
         width: 5,
