@@ -555,7 +555,7 @@ Geometry is currently in good shape, but it still needs guardrails as accelerati
 - [ ] Add ROI support to avoid full-frame warp when callers request subregions.
 - [ ] Add precomputed remap-plan object for video streams using the same map repeatedly.
 - [ ] Add optional fixed-point map representation to reduce map bandwidth.
-- [ ] Add tests for border modes and fractional offsets before adding more SIMD.
+- [x] Add tests for border modes and fractional offsets before adding more SIMD. Geometry remap now has a luma nearest border-mode matrix for clamp, mirror, repeat, reflect101, constant, transparent, and skip-error behavior, plus a fractional linear Reflect101 oracle test.
 
 ## Bench And Validation Work
 

@@ -3,7 +3,7 @@ use eidos_core::{
     CvEventKind, CvInstrumentedOp, CvMetricsLevel, CvPathKind, FourCc, FrameLease,
     cv_path_declaration,
 };
-use eidos_sampling::BorderMode;
+use eidos_sampling::{BorderMode, border_coord};
 use eidos_test_fixtures::{FixtureFormat, FixtureSize, FrameFixture};
 
 #[test]
@@ -758,6 +758,82 @@ fn remap_linear_constant_oracle(
         .collect()
 }
 
+fn remap_nearest_luma_oracle(
+    src: &[u8],
+    src_width: usize,
+    src_height: usize,
+    map: &[PointF],
+    border: BorderMode,
+) -> Vec<u8> {
+    map.iter()
+        .map(|point| {
+            if !point.x.is_finite() || !point.y.is_finite() {
+                return border_fallback(border);
+            }
+            sample_border(
+                src,
+                src_width,
+                src_height,
+                point.x.round() as i32,
+                point.y.round() as i32,
+                border,
+            )
+        })
+        .collect()
+}
+
+fn remap_linear_luma_oracle(
+    src: &[u8],
+    src_width: usize,
+    src_height: usize,
+    map: &[PointF],
+    border: BorderMode,
+) -> Vec<u8> {
+    map.iter()
+        .map(|point| {
+            if !point.x.is_finite() || !point.y.is_finite() {
+                return border_fallback(border);
+            }
+            let x0 = point.x.floor();
+            let y0 = point.y.floor();
+            let wx = point.x - x0;
+            let wy = point.y - y0;
+            let x0 = x0 as i32;
+            let y0 = y0 as i32;
+            let p00 = sample_border(src, src_width, src_height, x0, y0, border) as f32;
+            let p10 = sample_border(src, src_width, src_height, x0 + 1, y0, border) as f32;
+            let p01 = sample_border(src, src_width, src_height, x0, y0 + 1, border) as f32;
+            let p11 = sample_border(src, src_width, src_height, x0 + 1, y0 + 1, border) as f32;
+            let top = p00 * (1.0 - wx) + p10 * wx;
+            let bottom = p01 * (1.0 - wx) + p11 * wx;
+            (top * (1.0 - wy) + bottom * wy).round().clamp(0.0, 255.0) as u8
+        })
+        .collect()
+}
+
+fn sample_border(
+    src: &[u8],
+    src_width: usize,
+    src_height: usize,
+    x: i32,
+    y: i32,
+    border: BorderMode,
+) -> u8 {
+    let Some((x, y)) = border_coord(border, src_width, src_height, x, y) else {
+        return border_fallback(border);
+    };
+    src[y * src_width + x]
+}
+
+fn border_fallback(border: BorderMode) -> u8 {
+    match border {
+        BorderMode::Constant(value) => value,
+        BorderMode::Transparent => 0,
+        BorderMode::Skip => panic!("skip border is an error path, not a pixel fallback"),
+        BorderMode::Clamp | BorderMode::Mirror | BorderMode::Repeat | BorderMode::Reflect101 => 0,
+    }
+}
+
 fn sample_constant(
     src: &[u8],
     src_width: usize,
@@ -867,6 +943,88 @@ fn remap_linear_matches_coordinate_oracle_with_constant_border() {
     assert_eq!(
         visible_luma_bytes(&dst, 3, 3),
         remap_linear_constant_oracle(&source, 4, 3, &map, 9)
+    );
+}
+
+#[test]
+fn remap_nearest_luma_matches_border_mode_matrix() {
+    let source = [10, 20, 30, 40, 50, 60];
+    let src = luma_frame(3, 2, 1, &source);
+    let map = [
+        PointF { x: -1.0, y: 0.0 },
+        PointF { x: 3.0, y: 1.0 },
+        PointF { x: 1.0, y: -1.0 },
+        PointF { x: 1.0, y: 2.0 },
+        PointF { x: 2.4, y: 0.49 },
+        PointF { x: -2.0, y: -1.0 },
+    ];
+    let modes = [
+        BorderMode::Clamp,
+        BorderMode::Mirror,
+        BorderMode::Repeat,
+        BorderMode::Reflect101,
+        BorderMode::Constant(7),
+        BorderMode::Transparent,
+    ];
+
+    for border in modes {
+        let mut dst = luma_frame(map.len() as u32, 1, 2, &vec![0; map.len()]);
+        Remapper::new()
+            .apply(RemapArgs {
+                src: &src,
+                dst: &mut dst,
+                map: &map,
+                interpolation: Interpolation::Nearest,
+                border,
+            })
+            .expect("remap");
+
+        assert_eq!(
+            visible_luma_bytes(&dst, map.len(), 1),
+            remap_nearest_luma_oracle(&source, 3, 2, &map, border),
+            "border mode {border:?}"
+        );
+    }
+
+    let mut dst = luma_frame(1, 1, 0, &[0]);
+    let err = Remapper::new()
+        .apply(RemapArgs {
+            src: &src,
+            dst: &mut dst,
+            map: &[PointF { x: -1.0, y: 0.0 }],
+            interpolation: Interpolation::Nearest,
+            border: BorderMode::Skip,
+        })
+        .expect_err("skip border should reject skipped samples");
+    assert!(err.to_string().contains("skipped by border policy"));
+}
+
+#[test]
+fn remap_linear_fractional_offsets_match_reflect101_oracle() {
+    let source = [5, 20, 35, 50, 65, 80, 95, 110, 125, 140, 155, 170];
+    let src = luma_frame(4, 3, 2, &source);
+    let map = [
+        PointF { x: -0.25, y: 0.25 },
+        PointF { x: 0.5, y: 0.5 },
+        PointF { x: 3.2, y: 1.4 },
+        PointF { x: 1.25, y: 2.25 },
+        PointF { x: 2.7, y: -0.4 },
+    ];
+    let mut dst = luma_frame(map.len() as u32, 1, 3, &vec![0; map.len()]);
+
+    Remapper::new()
+        .apply(RemapArgs {
+            src: &src,
+            dst: &mut dst,
+            map: &map,
+            interpolation: Interpolation::Linear,
+            border: BorderMode::Reflect101,
+        })
+        .expect("remap");
+
+    assert_eq!(
+        visible_luma_bytes(&dst, map.len(), 1),
+        remap_linear_luma_oracle(&source, 4, 3, &map, BorderMode::Reflect101)
     );
 }
 
