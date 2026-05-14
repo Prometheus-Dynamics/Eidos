@@ -1,12 +1,48 @@
 use super::*;
-use crate::ops::baseline::{convert_packed_color, convert_packed_color_roi};
+use crate::ops::baseline::{
+    convert_packed_color, convert_packed_color_prepared, convert_packed_color_roi,
+};
+use eidos_core::FrameLease;
+
+fn validate_algorithm(
+    plan: PreparedColorConvertPlan,
+    expected: ColorConversionAlgorithm,
+) -> EidosResult<PreparedColorConvertPlan> {
+    if plan.algorithm == expected {
+        Ok(plan)
+    } else {
+        Err(EidosError::IncompatibleFrames {
+            reason: "prepared color conversion plan algorithm does not match operation",
+        })
+    }
+}
+
 impl RgbToHsvFrame {
     pub fn new() -> Self {
         Self
     }
 
+    pub fn prepare(
+        &self,
+        src: &FrameLease,
+        dst: &FrameLease,
+    ) -> EidosResult<PreparedColorConvertPlan> {
+        PreparedColorConvertPlan::new(ColorConversionAlgorithm::RgbToHsv, src, dst)
+    }
+
     pub fn apply(&mut self, args: ColorConvertArgs<'_>) -> EidosResult<()> {
         convert_packed_color(args, rgb_to_hsv_rows)
+    }
+
+    pub fn apply_prepared(
+        &mut self,
+        plan: PreparedColorConvertPlan,
+        args: ColorConvertArgs<'_>,
+    ) -> EidosResult<()> {
+        convert_packed_color_prepared(
+            validate_algorithm(plan, ColorConversionAlgorithm::RgbToHsv)?,
+            args,
+        )
     }
 
     pub fn apply_roi(&mut self, args: ColorConvertRoiArgs<'_>) -> EidosResult<()> {
@@ -31,8 +67,27 @@ impl HsvToRgbFrame {
         Self
     }
 
+    pub fn prepare(
+        &self,
+        src: &FrameLease,
+        dst: &FrameLease,
+    ) -> EidosResult<PreparedColorConvertPlan> {
+        PreparedColorConvertPlan::new(ColorConversionAlgorithm::HsvToRgb, src, dst)
+    }
+
     pub fn apply(&mut self, args: ColorConvertArgs<'_>) -> EidosResult<()> {
         convert_packed_color(args, hsv_to_rgb_rows)
+    }
+
+    pub fn apply_prepared(
+        &mut self,
+        plan: PreparedColorConvertPlan,
+        args: ColorConvertArgs<'_>,
+    ) -> EidosResult<()> {
+        convert_packed_color_prepared(
+            validate_algorithm(plan, ColorConversionAlgorithm::HsvToRgb)?,
+            args,
+        )
     }
 
     pub fn apply_roi(&mut self, args: ColorConvertRoiArgs<'_>) -> EidosResult<()> {
@@ -53,8 +108,27 @@ impl RgbToYcbcrFrame {
         Self
     }
 
+    pub fn prepare(
+        &self,
+        src: &FrameLease,
+        dst: &FrameLease,
+    ) -> EidosResult<PreparedColorConvertPlan> {
+        PreparedColorConvertPlan::new(ColorConversionAlgorithm::RgbToYcbcr, src, dst)
+    }
+
     pub fn apply(&mut self, args: ColorConvertArgs<'_>) -> EidosResult<()> {
         convert_packed_color(args, rgb_to_ycbcr_rows)
+    }
+
+    pub fn apply_prepared(
+        &mut self,
+        plan: PreparedColorConvertPlan,
+        args: ColorConvertArgs<'_>,
+    ) -> EidosResult<()> {
+        convert_packed_color_prepared(
+            validate_algorithm(plan, ColorConversionAlgorithm::RgbToYcbcr)?,
+            args,
+        )
     }
 
     pub fn apply_roi(&mut self, args: ColorConvertRoiArgs<'_>) -> EidosResult<()> {
@@ -79,8 +153,27 @@ impl YcbcrToRgbFrame {
         Self
     }
 
+    pub fn prepare(
+        &self,
+        src: &FrameLease,
+        dst: &FrameLease,
+    ) -> EidosResult<PreparedColorConvertPlan> {
+        PreparedColorConvertPlan::new(ColorConversionAlgorithm::YcbcrToRgb, src, dst)
+    }
+
     pub fn apply(&mut self, args: ColorConvertArgs<'_>) -> EidosResult<()> {
         convert_packed_color(args, ycbcr_to_rgb_rows)
+    }
+
+    pub fn apply_prepared(
+        &mut self,
+        plan: PreparedColorConvertPlan,
+        args: ColorConvertArgs<'_>,
+    ) -> EidosResult<()> {
+        convert_packed_color_prepared(
+            validate_algorithm(plan, ColorConversionAlgorithm::YcbcrToRgb)?,
+            args,
+        )
     }
 
     pub fn apply_roi(&mut self, args: ColorConvertRoiArgs<'_>) -> EidosResult<()> {
@@ -105,8 +198,27 @@ impl RgbToLabFrame {
         Self
     }
 
+    pub fn prepare(
+        &self,
+        src: &FrameLease,
+        dst: &FrameLease,
+    ) -> EidosResult<PreparedColorConvertPlan> {
+        PreparedColorConvertPlan::new(ColorConversionAlgorithm::RgbToLab, src, dst)
+    }
+
     pub fn apply(&mut self, args: ColorConvertArgs<'_>) -> EidosResult<()> {
         convert_packed_color(args, rgb_to_lab_rows)
+    }
+
+    pub fn apply_prepared(
+        &mut self,
+        plan: PreparedColorConvertPlan,
+        args: ColorConvertArgs<'_>,
+    ) -> EidosResult<()> {
+        convert_packed_color_prepared(
+            validate_algorithm(plan, ColorConversionAlgorithm::RgbToLab)?,
+            args,
+        )
     }
 
     pub fn apply_roi(&mut self, args: ColorConvertRoiArgs<'_>) -> EidosResult<()> {
@@ -131,8 +243,27 @@ impl LabToRgbFrame {
         Self
     }
 
+    pub fn prepare(
+        &self,
+        src: &FrameLease,
+        dst: &FrameLease,
+    ) -> EidosResult<PreparedColorConvertPlan> {
+        PreparedColorConvertPlan::new(ColorConversionAlgorithm::LabToRgb, src, dst)
+    }
+
     pub fn apply(&mut self, args: ColorConvertArgs<'_>) -> EidosResult<()> {
         convert_packed_color(args, lab_to_rgb_rows)
+    }
+
+    pub fn apply_prepared(
+        &mut self,
+        plan: PreparedColorConvertPlan,
+        args: ColorConvertArgs<'_>,
+    ) -> EidosResult<()> {
+        convert_packed_color_prepared(
+            validate_algorithm(plan, ColorConversionAlgorithm::LabToRgb)?,
+            args,
+        )
     }
 
     pub fn apply_roi(&mut self, args: ColorConvertRoiArgs<'_>) -> EidosResult<()> {

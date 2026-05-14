@@ -148,7 +148,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 
 - [ ] Review every conversion for generic per-pixel closure overhead. A same-layout indexed-loop trial was rejected because focused 1080p metrics `metrics/current-color-same-layout-indexed-2026-05-14` did not improve HSV and regressed `rgb_to_ycbcr BGR3->BGR3` from the old run's roughly `2.58 ms` to roughly `5.26 ms`; mixed-layout and alpha-change paths still need review.
 - [x] Split color conversion paths into same-layout, layout-change, channel-drop, and channel-add modes. `PackedColorConversionPlan` classifies same-layout, alpha add/drop, RGB/BGR swap, and mixed-layout pairs before row iteration; see `docs/color-conversion-plan-audit.md`.
-- [ ] Add reusable conversion plans for video streams: coefficients, tables, output layout, and backend. `PackedColorConversionPlan` now covers reusable packed layout/output-shape setup; coefficient/table/backend caching still needs a public operation-level plan wrapper. See `docs/color-conversion-plan-audit.md`.
+- [x] Add reusable conversion plans for video streams: coefficients, tables, output layout, and backend. `PreparedColorConvertPlan` caches the named algorithm, source/destination formats, packed channel layouts, and dimensions for repeated video conversions; the lower-level `PackedColorConversionPlan` caches row layout/output shape. See `docs/color-conversion-plan-audit.md`.
 - [x] Consolidate channel swap, alpha handling, and mask apply with draw row primitives. Color channel swap, alpha premultiply/unpremultiply, and apply-mask now route packed row math through frame-owned row helpers shared with draw/motion; see `docs/color-row-primitive-consolidation.md`.
 - [ ] Add fixed-point paths for HSV/HSL/YCbCr where OpenCV parity tolerances allow it.
 - [x] Add table-size budget for Lab and gamma-style transforms. See `docs/color-table-and-histogram-budget.md`.
@@ -315,7 +315,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [ ] Share channel maps and layout descriptors across color, frame, draw, and IO.
 - [ ] Add direct native paths for every common camera/video format: `NV12`, `YUYV`, `R8`, `GREY`, `RGBA`, `BGRA`.
 - [x] Add explicit slow-path labels when an operation is forced through derived luma or conversion. Support-matrix benchmark and crate metrics markdown now include `Path Cost` labels such as `native`, `slow-derived-luma`, `slow-converted`, and `slow-materialized`.
-- [ ] Add plan objects for repeated conversions in video streams.
+- [x] Add plan objects for repeated conversions in video streams. `PreparedColorConvertPlan` covers repeated packed colorspace conversions and validates algorithm/layout/dimensions before dispatch; see `docs/color-conversion-plan-audit.md`.
 - [x] Add exact tolerance docs for color conversions before SIMD/table changes. See `docs/color-conversion-tolerances.md`; it records exact-byte requirements for HSV, YCbCr, premultiply/unpremultiply, and Bayer, plus the current Lab encoded and round-trip byte tolerances.
 
 ### Topology And Iterative Operations

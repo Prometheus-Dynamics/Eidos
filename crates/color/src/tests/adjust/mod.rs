@@ -386,6 +386,115 @@ fn rgb_to_hsv_converts_packed_frame_and_preserves_alpha() {
 }
 
 #[test]
+fn prepared_rgb_to_hsv_matches_direct_conversion() {
+    let mut src = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 2,
+    })
+    .format(FixtureFormat::Rgba)
+    .stride_padding(3)
+    .build()
+    .expect("src");
+    fill_pixels(
+        &mut src,
+        &[
+            Rgb8 { r: 255, g: 0, b: 0 },
+            Rgb8 { r: 0, g: 255, b: 0 },
+            Rgb8 { r: 0, g: 0, b: 255 },
+            Rgb8 {
+                r: 64,
+                g: 128,
+                b: 192,
+            },
+            Rgb8 {
+                r: 201,
+                g: 44,
+                b: 99,
+            },
+            Rgb8 {
+                r: 12,
+                g: 34,
+                b: 56,
+            },
+        ],
+    );
+    let mut direct = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 2,
+    })
+    .format(FixtureFormat::Bgra)
+    .stride_padding(5)
+    .build()
+    .expect("direct");
+    let mut prepared = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 2,
+    })
+    .format(FixtureFormat::Bgra)
+    .stride_padding(5)
+    .build()
+    .expect("prepared");
+
+    let op = RgbToHsvFrame::new();
+    let plan = op.prepare(&src, &prepared).expect("plan");
+    RgbToHsvFrame::new()
+        .apply(ColorConvertArgs {
+            src: &src,
+            dst: &mut direct,
+        })
+        .expect("direct");
+    RgbToHsvFrame::new()
+        .apply_prepared(
+            plan,
+            ColorConvertArgs {
+                src: &src,
+                dst: &mut prepared,
+            },
+        )
+        .expect("prepared");
+
+    assert_eq!(
+        direct.planes().pop().expect("direct").data(),
+        prepared.planes().pop().expect("prepared").data()
+    );
+}
+
+#[test]
+fn prepared_conversion_rejects_wrong_algorithm_for_operation() {
+    let src = FrameFixture::new(FixtureSize {
+        width: 1,
+        height: 1,
+    })
+    .format(FixtureFormat::Rgba)
+    .build()
+    .expect("src");
+    let mut dst = FrameFixture::new(FixtureSize {
+        width: 1,
+        height: 1,
+    })
+    .format(FixtureFormat::Rgba)
+    .build()
+    .expect("dst");
+
+    let plan = PreparedColorConvertPlan::new(ColorConversionAlgorithm::LabToRgb, &src, &dst)
+        .expect("plan");
+    let err = RgbToHsvFrame::new()
+        .apply_prepared(
+            plan,
+            ColorConvertArgs {
+                src: &src,
+                dst: &mut dst,
+            },
+        )
+        .expect_err("wrong algorithm");
+
+    assert!(matches!(
+        err,
+        eidos_core::EidosError::IncompatibleFrames { .. }
+    ));
+}
+
+#[test]
 fn rgb_to_hsv_adds_opaque_alpha_for_rgb_to_rgba_output() {
     let mut src = FrameFixture::new(FixtureSize {
         width: 2,

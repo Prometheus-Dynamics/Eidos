@@ -35,6 +35,60 @@ pub(crate) fn convert_packed_color(
     convert(src_channels, dst_channels, width, src_rows, &mut dst_rows)
 }
 
+pub(crate) fn convert_packed_color_prepared(
+    plan: PreparedColorConvertPlan,
+    args: ColorConvertArgs<'_>,
+) -> EidosResult<()> {
+    plan.validate_frames(args.src, args.dst)?;
+    validate_no_alias_if_required(args.src, args.dst)?;
+    let src = validate_readable(args.src)?;
+    let dst = validate_writable(args.dst)?;
+    let src_channels = match src.format_class() {
+        FrameFormatClass::PackedColor(channels) => channels,
+        _ => {
+            return Err(EidosError::UnsupportedFormat {
+                fourcc: args.src.descriptor().fourcc,
+            });
+        }
+    };
+    let dst_channels = match dst.format_class() {
+        FrameFormatClass::PackedColor(channels) => channels,
+        _ => {
+            return Err(EidosError::UnsupportedFormat {
+                fourcc: dst.frame().descriptor().fourcc,
+            });
+        }
+    };
+    if src_channels != plan.src_channels || dst_channels != plan.dst_channels {
+        return Err(EidosError::IncompatibleFrames {
+            reason: "prepared color conversion plan channel layout does not match frames",
+        });
+    }
+    let width = plan.width as usize;
+    let src_rows = args.src.visible_rows(0)?;
+    let mut dst_rows = dst.frame().visible_rows_mut(0)?;
+    match plan.algorithm {
+        ColorConversionAlgorithm::RgbToHsv => {
+            rgb_to_hsv_rows(src_channels, dst_channels, width, src_rows, &mut dst_rows)
+        }
+        ColorConversionAlgorithm::HsvToRgb => {
+            hsv_to_rgb_rows(src_channels, dst_channels, width, src_rows, &mut dst_rows)
+        }
+        ColorConversionAlgorithm::RgbToYcbcr => {
+            rgb_to_ycbcr_rows(src_channels, dst_channels, width, src_rows, &mut dst_rows)
+        }
+        ColorConversionAlgorithm::YcbcrToRgb => {
+            ycbcr_to_rgb_rows(src_channels, dst_channels, width, src_rows, &mut dst_rows)
+        }
+        ColorConversionAlgorithm::RgbToLab => {
+            rgb_to_lab_rows(src_channels, dst_channels, width, src_rows, &mut dst_rows)
+        }
+        ColorConversionAlgorithm::LabToRgb => {
+            lab_to_rgb_rows(src_channels, dst_channels, width, src_rows, &mut dst_rows)
+        }
+    }
+}
+
 pub(crate) fn convert_packed_color_roi<F>(
     args: ColorConvertRoiArgs<'_>,
     mut convert: F,

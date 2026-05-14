@@ -1,5 +1,6 @@
-use eidos_core::{CvMetricsState, FrameLease, LumaFrame, MaskFrame, Rgb8};
-use eidos_frame::FrameRoi;
+use crate::EidosResult;
+use eidos_core::{CvMetricsState, FourCc, FrameLease, LumaFrame, MaskFrame, Rgb8};
+use eidos_frame::{FrameFormatClass, FrameRoi, PackedChannels};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HsvRange {
@@ -111,6 +112,96 @@ pub struct ColorConvertRoiArgs<'a> {
     pub src: &'a FrameLease,
     pub dst: &'a mut FrameLease,
     pub roi: FrameRoi,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ColorConversionAlgorithm {
+    RgbToHsv,
+    HsvToRgb,
+    RgbToYcbcr,
+    YcbcrToRgb,
+    RgbToLab,
+    LabToRgb,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PreparedColorConvertPlan {
+    pub algorithm: ColorConversionAlgorithm,
+    pub src_format: FourCc,
+    pub dst_format: FourCc,
+    pub src_channels: PackedChannels,
+    pub dst_channels: PackedChannels,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl PreparedColorConvertPlan {
+    pub fn new(
+        algorithm: ColorConversionAlgorithm,
+        src: &FrameLease,
+        dst: &FrameLease,
+    ) -> EidosResult<Self> {
+        let src_descriptor = src.descriptor();
+        let dst_descriptor = dst.descriptor();
+        if src_descriptor.width != dst_descriptor.width
+            || src_descriptor.height != dst_descriptor.height
+        {
+            return Err(eidos_core::EidosError::IncompatibleFrames {
+                reason: "source and destination dimensions differ",
+            });
+        }
+        let src_channels = match FrameFormatClass::from_fourcc(src_descriptor.fourcc) {
+            FrameFormatClass::PackedColor(channels) => channels,
+            _ => {
+                return Err(eidos_core::EidosError::UnsupportedFormat {
+                    fourcc: src_descriptor.fourcc,
+                });
+            }
+        };
+        let dst_channels = match FrameFormatClass::from_fourcc(dst_descriptor.fourcc) {
+            FrameFormatClass::PackedColor(channels) => channels,
+            _ => {
+                return Err(eidos_core::EidosError::UnsupportedFormat {
+                    fourcc: dst_descriptor.fourcc,
+                });
+            }
+        };
+        Ok(Self {
+            algorithm,
+            src_format: src_descriptor.fourcc,
+            dst_format: dst_descriptor.fourcc,
+            src_channels,
+            dst_channels,
+            width: src_descriptor.width,
+            height: src_descriptor.height,
+        })
+    }
+
+    pub fn validate_frames(&self, src: &FrameLease, dst: &FrameLease) -> EidosResult<()> {
+        let src_descriptor = src.descriptor();
+        let dst_descriptor = dst.descriptor();
+        if src_descriptor.fourcc != self.src_format {
+            return Err(eidos_core::EidosError::UnsupportedFormat {
+                fourcc: src_descriptor.fourcc,
+            });
+        }
+        if dst_descriptor.fourcc != self.dst_format {
+            return Err(eidos_core::EidosError::UnsupportedFormat {
+                fourcc: dst_descriptor.fourcc,
+            });
+        }
+        if src_descriptor.width != self.width || src_descriptor.height != self.height {
+            return Err(eidos_core::EidosError::IncompatibleFrames {
+                reason: "source frame does not match prepared color conversion plan dimensions",
+            });
+        }
+        if dst_descriptor.width != self.width || dst_descriptor.height != self.height {
+            return Err(eidos_core::EidosError::IncompatibleFrames {
+                reason: "destination frame does not match prepared color conversion plan dimensions",
+            });
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
