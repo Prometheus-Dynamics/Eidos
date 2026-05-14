@@ -13,6 +13,31 @@ fn clear_does_not_drop_capacity() {
 }
 
 #[test]
+fn temporary_scope_reuses_capacity_and_clears_live_buffers() {
+    let mut scratch = Scratch::new();
+    let returned = scratch.with_temporary_scope(|scope| {
+        scope.named_bytes("tmp", 32)[0] = 9;
+        scope.named_u32s("labels", 4)[0] = 11;
+        assert!(scope.live_bytes() > 0);
+        42
+    });
+    let capacity = scratch.capacity_bytes();
+
+    assert_eq!(returned, 42);
+    assert_eq!(scratch.live_bytes(), 0);
+    assert!(capacity >= 48);
+
+    scratch.with_temporary_scope(|scope| {
+        assert_eq!(scope.live_bytes(), 0);
+        scope.named_bytes("tmp", 8);
+        scope.named_u32s("labels", 1);
+    });
+
+    assert_eq!(scratch.live_bytes(), 0);
+    assert_eq!(scratch.capacity_bytes(), capacity);
+}
+
+#[test]
 fn buffers_reuse_capacity_when_size_shrinks() {
     let mut scratch = Scratch::new();
     scratch.row_buffer(64);

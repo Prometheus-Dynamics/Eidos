@@ -47,6 +47,13 @@ impl Scratch {
         }
     }
 
+    pub fn with_temporary_scope<R>(&mut self, f: impl FnOnce(&mut Scratch) -> R) -> R {
+        self.clear();
+        let result = f(self);
+        self.clear();
+        result
+    }
+
     pub fn reserve_bytes(&mut self, len: usize) -> &mut [u8] {
         let before = self.capacity_bytes();
         self.bytes.resize(len, 0);

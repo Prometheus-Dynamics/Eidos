@@ -113,7 +113,7 @@ The largest long-term win is to stop solving the same byte, row, stencil, and sc
 - [x] Add shared label buffer abstraction with `u16` and `u32` backends plus overflow fallback. Scratch now exposes a named label-buffer view that stores labels as `u16` when the configured maximum permits it and falls back to `u32` otherwise.
 - [x] Add shared row-run representation for connected components, contours, fill, and morphology reconstruction. Scratch now owns reusable named `RowRun` vectors with half-open row spans for compact dense-region state.
 - [x] Add scratch high-water metrics per named buffer, not just total scratch. `ScratchDiagnostics` now includes sorted named-region details with buffer name, element type, live bytes, and retained capacity bytes.
-- [ ] Add scratch reuse policies: persistent per-operation scratch, caller-provided scratch, and temporary scoped scratch.
+- [x] Add scratch reuse policies: persistent per-operation scratch, caller-provided scratch, and temporary scoped scratch. Scratch now has owned operation storage, borrowed caller storage, and scoped temporary reuse that clears live buffers before and after the block while retaining capacity.
 - [x] Add bitset occupancy helpers for "row has any foreground", "row all foreground", and "find first set". Scratch bitset frames now expose tail-masked row-any, row-all, and first-set scans for scalar callers.
 - [ ] Add x86 row occupancy scans for bitset and byte mask rows.
 - [ ] Add clear-with-generation markers where clearing full-frame visited buffers is currently expensive.
