@@ -290,6 +290,65 @@ fn grayscale_arithmetic_strided_row_matches_scalar_oracle_for_tail_widths() {
 }
 
 #[test]
+fn grayscale_arithmetic_strided_row_matches_scalar_oracle_for_odd_strides() {
+    let modes = [
+        GrayscaleArithmeticMode::AbsDiff,
+        GrayscaleArithmeticMode::SaturatingAdd,
+        GrayscaleArithmeticMode::SaturatingSubtract,
+        GrayscaleArithmeticMode::Min,
+        GrayscaleArithmeticMode::Max,
+    ];
+    let thresholds = [None, Some(17u8), Some(128u8), Some(255u8)];
+
+    for width in [0usize, 1, 5, 16, 29, 48] {
+        for stride in [1usize, 3, 5, 7] {
+            let len = width.saturating_mul(stride).saturating_add(stride + 3);
+            let lhs: Vec<u8> = (0..len)
+                .map(|index| ((index * 17 + width * 11 + stride * 3) & 0xff) as u8)
+                .collect();
+            let rhs: Vec<u8> = (0..len)
+                .map(|index| ((index * 29 + width * 5 + stride * 13) & 0xff) as u8)
+                .collect();
+            for mode in modes {
+                for threshold in thresholds {
+                    let mut dst = vec![0xA5; width + 5];
+                    grayscale_arithmetic_strided_row(
+                        mode, threshold, stride, width, &lhs, &rhs, &mut dst,
+                    );
+                    for x in 0..width {
+                        let value = match mode {
+                            GrayscaleArithmeticMode::AbsDiff => {
+                                lhs[x * stride].abs_diff(rhs[x * stride])
+                            }
+                            GrayscaleArithmeticMode::SaturatingAdd => {
+                                lhs[x * stride].saturating_add(rhs[x * stride])
+                            }
+                            GrayscaleArithmeticMode::SaturatingSubtract => {
+                                lhs[x * stride].saturating_sub(rhs[x * stride])
+                            }
+                            GrayscaleArithmeticMode::Min => lhs[x * stride].min(rhs[x * stride]),
+                            GrayscaleArithmeticMode::Max => lhs[x * stride].max(rhs[x * stride]),
+                        };
+                        let expected = match threshold {
+                            Some(threshold) => 0u8.wrapping_sub((value >= threshold) as u8),
+                            None => value,
+                        };
+                        assert_eq!(
+                            dst[x], expected,
+                            "width {width}, stride {stride}, mode {mode:?}, threshold {threshold:?}, x {x}"
+                        );
+                    }
+                    assert!(
+                        dst[width..].iter().all(|value| *value == 0xA5),
+                        "tail changed for width {width}, stride {stride}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn threshold_luma_strided_row_matches_scalar_oracle_for_tail_widths() {
     for width in [0usize, 1, 2, 7, 15, 16, 17, 31, 32, 33, 47] {
         let src: Vec<u8> = (0..width * 2)
@@ -319,6 +378,47 @@ fn luma_strided_row_matches_scalar_oracle_for_tail_widths() {
         let expected: Vec<u8> = (0..width).map(|x| src[x * 2]).collect();
         assert_eq!(&dst[..width], expected.as_slice(), "width {width}");
         assert_eq!(&dst[width..], &[0; 4], "width {width}");
+    }
+}
+
+#[test]
+fn luma_strided_rows_match_scalar_oracles_for_odd_strides() {
+    for width in [0usize, 1, 5, 16, 29, 48] {
+        for stride in [1usize, 3, 5, 7] {
+            let len = width.saturating_mul(stride).saturating_add(stride + 3);
+            let src: Vec<u8> = (0..len)
+                .map(|index| ((index * 19 + width * 7 + stride * 23) & 0xff) as u8)
+                .collect();
+            let mut luma_dst = vec![0xCC; width + 5];
+            luma_strided_row(stride, width, &src, &mut luma_dst);
+            for x in 0..width {
+                assert_eq!(
+                    luma_dst[x],
+                    src[x * stride],
+                    "luma width {width}, stride {stride}, x {x}"
+                );
+            }
+            assert!(
+                luma_dst[width..].iter().all(|value| *value == 0xCC),
+                "luma tail changed for width {width}, stride {stride}"
+            );
+
+            for level in [0u8, 1, 63, 127, 128, 254, 255] {
+                let mut threshold_dst = vec![0xDD; width + 5];
+                threshold_luma_strided_row(level, stride, width, &src, &mut threshold_dst);
+                for x in 0..width {
+                    assert_eq!(
+                        threshold_dst[x],
+                        0u8.wrapping_sub((src[x * stride] >= level) as u8),
+                        "threshold width {width}, stride {stride}, level {level}, x {x}"
+                    );
+                }
+                assert!(
+                    threshold_dst[width..].iter().all(|value| *value == 0xDD),
+                    "threshold tail changed for width {width}, stride {stride}, level {level}"
+                );
+            }
+        }
     }
 }
 
@@ -983,6 +1083,29 @@ fn sum_abs_diff_luma_strided_row_matches_scalar_oracle_for_tail_widths() {
             expected,
             "width {width}"
         );
+    }
+}
+
+#[test]
+fn sum_abs_diff_luma_strided_row_matches_scalar_oracle_for_odd_strides() {
+    for width in [0usize, 1, 5, 16, 29, 48, 65] {
+        for stride in [1usize, 3, 5, 7] {
+            let len = width.saturating_mul(stride).saturating_add(stride + 5);
+            let prev: Vec<u8> = (0..len)
+                .map(|i| (i.wrapping_mul(31).wrapping_add(width * 3 + stride) & 0xff) as u8)
+                .collect();
+            let current: Vec<u8> = (0..len)
+                .map(|i| (i.wrapping_mul(17).wrapping_add(width * 7 + stride * 11) & 0xff) as u8)
+                .collect();
+            let expected = (0..width)
+                .map(|x| u64::from(current[x * stride].abs_diff(prev[x * stride])))
+                .sum::<u64>();
+            assert_eq!(
+                sum_abs_diff_luma_strided_row(stride, width, &prev, &current),
+                expected,
+                "width {width}, stride {stride}"
+            );
+        }
     }
 }
 
