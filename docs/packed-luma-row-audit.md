@@ -28,7 +28,7 @@ shared improvement visible to all consumers.
 | Packed local-window filters | Median, speckle, Gaussian, bilateral, DoG, and packed-gradient row fills use frame-owned luma rows | Move remaining neighborhood extraction and adjustment blur/blend row fill to shared frame row helpers before adding more x86. |
 | Packed adaptive/local stats | Uses local packed luma helpers inside local-stat row builders | Route luma row fill through frame-owned packed luma rows and cache rows by tag. |
 | Packed YUYV threshold/diff | YUYV is handled by strided luma helpers, not packed color helpers | Keep as strided luma ownership; add explicit YUYV x86 rows where still slower. |
-| Draw packed blend/channel paths | Draw owns blend-specific per-pixel loops | Add frame-owned blend/write-mask rows for RGB/BGR/RGBA/BGRA and route draw through them. |
+| Draw point-style channel paths | Draw still uses scalar per-pixel read/write for isolated point primitives | Keep point writes scalar unless metrics show setup dominates; span, mask, highlight, and frame overlay rows are now frame-owned. |
 
 ## Ownership Rule
 
