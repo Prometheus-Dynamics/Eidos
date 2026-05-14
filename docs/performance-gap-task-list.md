@@ -46,13 +46,13 @@ Current reference run:
 - [x] Add a dependency map of shared kernels to consuming operations so one row-kernel improvement can be verified across every crate it affects. See `docs/performance-kernel-dependency-map.md`.
 - [x] Add a "kernel owner" note for each shared primitive: `frame`, `sampling`, `scratch`, `filter`, `mask`, or crate-local. See `docs/performance-kernel-dependency-map.md`.
 - [x] Add a "do not duplicate" audit for x86 intrinsics: repeated byte load, luma, absdiff, threshold, blend, and horizontal sum code should be owned once. See `docs/performance-kernel-dependency-map.md`.
-- [ ] Add a repeated-pass audit for every operation: count full-frame reads, full-frame writes, and full-frame scratch scans.
-- [ ] Add a dispatch audit: every operation should pick algorithm/mode/layout/backend once before entering hot loops.
+- [x] Add a repeated-pass audit for every operation: count full-frame reads, full-frame writes, and full-frame scratch scans. See `docs/performance-hot-loop-audit.md`.
+- [x] Add a dispatch audit: every operation should pick algorithm/mode/layout/backend once before entering hot loops. See `docs/performance-hot-loop-audit.md`.
 - [x] Add an in-place capability matrix: safe in-place, unsafe in-place, scratch-assisted in-place, or impossible. See `docs/in-place-capability-matrix.md`.
 - [x] Add a zero-copy/borrow capability matrix for ROI, plane views, row views, and output reuse. See `docs/zero-copy-borrow-matrix.md`.
 - [x] Add a precompute-plan capability matrix for video streams: reusable maps, LUTs, kernels, histograms, contour scratch, and row rings. See `docs/precompute-plan-matrix.md`.
 - [ ] Add "same source row read count" metrics for stencil operations that repeatedly sample neighboring rows.
-- [ ] Add "branch density" notes for topology and color conversion hot loops where branch mispredicts are likely a real cost.
+- [x] Add "branch density" notes for topology and color conversion hot loops where branch mispredicts are likely a real cost. See `docs/performance-hot-loop-audit.md`.
 
 ## Shared Kernel Consolidation
 
@@ -60,7 +60,7 @@ The largest long-term win is to stop solving the same byte, row, stencil, and sc
 
 ### Row Load And Store Primitives
 
-- [ ] Inventory all direct row iteration code in `color`, `mask`, `motion`, `filter`, `geometry`, and `draw`.
+- [x] Inventory all direct row iteration code in `color`, `mask`, `motion`, `filter`, `geometry`, and `draw`. See `docs/performance-hot-loop-audit.md`.
 - [ ] Consolidate row slicing, stride validation, and tail handling into shared helpers.
 - [x] Add shared scalar `copy_row` for `u8`, packed3, and packed4 layouts. Frame owns checked `copy_u8_row` and packed row copy helpers; color native luma copy uses the shared path.
 - [ ] Add shared x86 `copy_row` or delegate to `copy_from_slice` only after benchmarks prove the standard path is best.
