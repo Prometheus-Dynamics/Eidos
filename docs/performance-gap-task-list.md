@@ -269,7 +269,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 
 ### Streaming Single-Pass Operations
 
-- [ ] Ensure threshold, invert, LUT, copy, fill, absdiff, scene-change, alpha premultiply, channel swap, and overlay write one destination row per source row. Threshold, color-to-luma, frame difference, box blur, and resize now record source bytes read and destination bytes written through operation metrics; remaining streaming ops need the same accounting.
+- [ ] Ensure threshold, invert, LUT, copy, fill, absdiff, scene-change, alpha premultiply, channel swap, and overlay write one destination row per source row. Threshold, color-to-luma, frame difference, mask grayscale arithmetic, box blur, and resize now record source bytes read and destination bytes written through operation metrics; remaining streaming ops need the same accounting.
 - [ ] Ensure no streaming op allocates scratch unless it has a documented reason.
 - [ ] Ensure streaming ops expose borrowed-output APIs where the crate API allows it.
 - [ ] Add scalar unroll or chunked loops for tiny operations where SIMD is not always available.
