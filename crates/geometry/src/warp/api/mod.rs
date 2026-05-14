@@ -2,7 +2,8 @@ pub(crate) use super::*;
 pub(crate) use crate::helpers::{first_plane_bytes_per_pixel, validate_compatible_format};
 pub(crate) use crate::{
     EidosResult, FixedPointRemapArgs, FrameWarper, Interpolation, PointF, PreparedRemapArgs,
-    PreparedRemapMap, RemapArgs, Remapper, WarpAffineArgs, WarpPerspectiveArgs,
+    PreparedRemapMap, RectI, RemapArgs, Remapper, WarpAffineArgs, WarpAffineWindowArgs,
+    WarpPerspectiveArgs,
 };
 pub(crate) use eidos_core::EidosError;
 pub(crate) use eidos_frame::{
@@ -228,6 +229,23 @@ impl FrameWarper {
         remap_rows(
             args.src,
             args.dst,
+            args.interpolation,
+            args.border,
+            |x, y| {
+                args.dst_to_src.apply(PointF {
+                    x: x as f32,
+                    y: y as f32,
+                })
+            },
+        )
+    }
+
+    pub fn warp_affine_window(&mut self, args: WarpAffineWindowArgs<'_>) -> EidosResult<()> {
+        validate_warp_frames(args.src, args.dst)?;
+        remap_rows_window(
+            args.src,
+            args.dst,
+            args.dst_window,
             args.interpolation,
             args.border,
             |x, y| {

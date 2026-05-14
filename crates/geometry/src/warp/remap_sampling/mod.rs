@@ -139,6 +139,81 @@ where
     result
 }
 
+pub(crate) fn remap_rows_window<F>(
+    src: &eidos_core::FrameLease,
+    dst: &mut eidos_core::FrameLease,
+    dst_window: RectI,
+    interpolation: Interpolation,
+    border: BorderMode,
+    mut map: F,
+) -> EidosResult<()>
+where
+    F: FnMut(usize, usize) -> PointF,
+{
+    let dst_width = dst.descriptor().width as usize;
+    let dst_height = dst.descriptor().height as usize;
+    let window = validate_dst_window(dst_window, dst_width, dst_height)?;
+    let format_class = validate_readable(src)?.format_class();
+    let bpp = first_plane_bytes_per_pixel(format_class)?;
+    let src_width = src.descriptor().width as usize;
+    let src_height = src.descriptor().height as usize;
+    let src_rows = src.visible_rows(0)?;
+    let mut dst_rows = dst.visible_rows_mut(0)?;
+    let mut result = Ok(());
+    dst_rows.for_each_row_mut(|dy, mut dst_row| {
+        if result.is_err() || dy < window.y as usize || dy >= window.bottom() as usize {
+            return;
+        }
+        for dx in window.x as usize..window.right() as usize {
+            let point = map(dx, dy);
+            let sample = match interpolation {
+                Interpolation::Nearest => {
+                    sample_nearest(src_rows, src_width, src_height, bpp, border, point)
+                }
+                Interpolation::Linear => {
+                    sample_linear(src_rows, src_width, src_height, bpp, border, point)
+                }
+                Interpolation::Area | Interpolation::Cubic | Interpolation::Lanczos3 => {
+                    Err(EidosError::IncompatibleFrames {
+                        reason: "warp/remap supports nearest and linear interpolation",
+                    })
+                }
+            };
+            let sample = match sample {
+                Ok(sample) => sample,
+                Err(err) => {
+                    result = Err(err);
+                    return;
+                }
+            };
+            let dst_start = dx * bpp;
+            let Some(dst_pixel) = dst_row.data().get_mut(dst_start..dst_start + bpp) else {
+                result = Err(EidosError::InvalidFrameDescriptor {
+                    reason: "warp destination pixel is outside row data",
+                });
+                return;
+            };
+            dst_pixel.copy_from_slice(&sample[..bpp]);
+        }
+    });
+    result
+}
+
+fn validate_dst_window(window: RectI, dst_width: usize, dst_height: usize) -> EidosResult<RectI> {
+    if window.x < 0
+        || window.y < 0
+        || window.width == 0
+        || window.height == 0
+        || window.right() as usize > dst_width
+        || window.bottom() as usize > dst_height
+    {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "warp destination window is outside destination bounds",
+        });
+    }
+    Ok(window)
+}
+
 fn try_fill_linear_luma_translation_remap_row<F>(
     src_rows: eidos_core::VisibleRows<'_>,
     src_width: usize,

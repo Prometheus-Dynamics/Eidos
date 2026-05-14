@@ -1356,6 +1356,61 @@ fn warp_affine_nearest_axis_aligned_scale_preserves_packed_pixels() {
 }
 
 #[test]
+fn warp_affine_window_updates_only_requested_destination_region() {
+    let source = [1, 2, 3, 4, 11, 12, 13, 14, 21, 22, 23, 24];
+    let src = luma_frame(4, 3, 1, &source);
+    let mut dst = luma_frame(4, 3, 1, &[99; 12]);
+
+    FrameWarper::new()
+        .warp_affine_window(WarpAffineWindowArgs {
+            src: &src,
+            dst: &mut dst,
+            dst_window: RectI {
+                x: 1,
+                y: 1,
+                width: 2,
+                height: 1,
+            },
+            dst_to_src: AffineTransform::translation(1.0, 0.0),
+            interpolation: Interpolation::Nearest,
+            border: BorderMode::Clamp,
+        })
+        .expect("windowed warp");
+
+    assert_eq!(
+        visible_luma_bytes(&dst, 4, 3),
+        vec![99, 99, 99, 99, 99, 13, 14, 99, 99, 99, 99, 99]
+    );
+}
+
+#[test]
+fn warp_affine_window_rejects_out_of_bounds_destination_region() {
+    let src = luma_frame(2, 2, 0, &[1, 2, 3, 4]);
+    let mut dst = luma_frame(2, 2, 0, &[0; 4]);
+
+    let err = FrameWarper::new()
+        .warp_affine_window(WarpAffineWindowArgs {
+            src: &src,
+            dst: &mut dst,
+            dst_window: RectI {
+                x: 1,
+                y: 0,
+                width: 2,
+                height: 1,
+            },
+            dst_to_src: AffineTransform::IDENTITY,
+            interpolation: Interpolation::Nearest,
+            border: BorderMode::Clamp,
+        })
+        .expect_err("window outside destination should fail");
+
+    assert!(matches!(
+        err,
+        eidos_core::EidosError::InvalidFrameDescriptor { .. }
+    ));
+}
+
+#[test]
 fn warp_affine_linear_translation_clamps_with_direct_luma_path() {
     let mut src = FrameFixture::new(FixtureSize {
         width: 3,

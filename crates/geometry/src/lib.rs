@@ -18,7 +18,8 @@ pub use types::{
     LineSegment, MultiPlaneWritePolicy, NearestResizer, PerspectiveTransform, PointF, PointI,
     PreparedRemapArgs, PreparedRemapMap, PreparedRemapPlan, Quad, RectF, RectI, RemapArgs,
     RemapGrid, Remapper, ResizeArgs, ResizeRoiArgs, RoiDescriptor, RotateArgs, RotatedRect,
-    Rotation, Size, SizeF, UndistortArgs, WarpAffineArgs, WarpPerspectiveArgs,
+    Rotation, Size, SizeF, UndistortArgs, WarpAffineArgs, WarpAffineWindowArgs,
+    WarpPerspectiveArgs,
 };
 
 #[cfg(test)]

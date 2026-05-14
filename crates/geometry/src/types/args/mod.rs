@@ -64,6 +64,15 @@ pub struct WarpAffineArgs<'a> {
     pub border: BorderMode,
 }
 
+pub struct WarpAffineWindowArgs<'a> {
+    pub src: &'a FrameLease,
+    pub dst: &'a mut FrameLease,
+    pub dst_window: RectI,
+    pub dst_to_src: AffineTransform,
+    pub interpolation: Interpolation,
+    pub border: BorderMode,
+}
+
 pub struct WarpPerspectiveArgs<'a> {
     pub src: &'a FrameLease,
     pub dst: &'a mut FrameLease,
