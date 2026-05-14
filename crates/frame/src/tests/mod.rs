@@ -1050,6 +1050,43 @@ fn downscale_2x2_u8_row_matches_scalar_oracle_for_tail_widths() {
 }
 
 #[test]
+fn range_mask_rows_match_expected_values_for_tail_widths() {
+    for width in [0usize, 1, 2, 7, 16, 17, 31] {
+        let src: Vec<u8> = (0..width + 5)
+            .map(|index| ((index * 17 + 11) & 0xff) as u8)
+            .collect();
+        let mut dst = vec![0xAA; width + 3];
+        let copied = range_mask_u8_row(40, 160, width, &src, &mut dst).expect("range mask");
+        assert_eq!(copied, width);
+        for x in 0..width {
+            assert_eq!(
+                dst[x],
+                if (40..=160).contains(&src[x]) { 255 } else { 0 },
+                "width {width}, x {x}"
+            );
+        }
+        assert!(dst[width..].iter().all(|value| *value == 0xAA));
+
+        let strided_src: Vec<u8> = (0..width * 2 + 4)
+            .map(|index| ((index * 19 + 7) & 0xff) as u8)
+            .collect();
+        let mut strided_dst = vec![0xBB; width + 3];
+        let copied = range_mask_strided_u8_row(30, 140, 2, width, &strided_src, &mut strided_dst)
+            .expect("strided range mask");
+        assert_eq!(copied, width);
+        for x in 0..width {
+            let value = strided_src[x * 2];
+            assert_eq!(
+                strided_dst[x],
+                if (30..=140).contains(&value) { 255 } else { 0 },
+                "strided width {width}, x {x}"
+            );
+        }
+        assert!(strided_dst[width..].iter().all(|value| *value == 0xBB));
+    }
+}
+
+#[test]
 fn mask_highlight_replace_packed_row_matches_scalar_oracle_for_tail_widths() {
     for channels in [
         PackedChannels::Rgb,

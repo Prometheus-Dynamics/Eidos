@@ -621,6 +621,55 @@ pub fn threshold_luma_strided_row(
     threshold_luma_strided_row_scalar(level, stride, len, src, &mut dst[..len]);
 }
 
+pub fn range_mask_u8_row(
+    min_value: u8,
+    max_value: u8,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) -> EidosResult<usize> {
+    let len = width.min(dst.len());
+    let src = src.get(..len).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "u8 range mask source row is shorter than visible width",
+    })?;
+    for (src, dst) in src.iter().zip(dst.iter_mut()).take(len) {
+        *dst = 0u8.wrapping_sub((min_value <= *src && *src <= max_value) as u8);
+    }
+    Ok(len)
+}
+
+pub fn range_mask_strided_u8_row(
+    min_value: u8,
+    max_value: u8,
+    stride: usize,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) -> EidosResult<usize> {
+    if stride == 0 {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "strided range mask row stride must be non-zero",
+        });
+    }
+    let len = width.min(dst.len());
+    let required = len
+        .saturating_sub(1)
+        .checked_mul(stride)
+        .and_then(|last| last.checked_add(1))
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "strided range mask row byte count overflowed",
+        })?;
+    let src = src
+        .get(..required)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "strided range mask source row is shorter than visible width",
+        })?;
+    for (src, dst) in src.iter().step_by(stride).zip(dst.iter_mut()).take(len) {
+        *dst = 0u8.wrapping_sub((min_value <= *src && *src <= max_value) as u8);
+    }
+    Ok(len)
+}
+
 pub fn luma_strided_row(stride: usize, width: usize, src: &[u8], dst: &mut [u8]) {
     if stride == 0 {
         return;

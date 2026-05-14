@@ -2,8 +2,8 @@ use super::color_math::{rgb_to_hsl, rgb_to_hsv};
 use crate::{ColorMaskConfig, EidosResult, HslRange, HsvRange, Rgb8};
 use eidos_core::{EidosError, Rgba8};
 use eidos_frame::{
-    PackedChannels, PackedColorChannel, packed_channel_range_mask_row, read_rgba8, rgb8_luma,
-    yuv_to_rgb8,
+    PackedChannels, PackedColorChannel, packed_channel_range_mask_row, range_mask_strided_u8_row,
+    range_mask_u8_row, read_rgba8, rgb8_luma, yuv_to_rgb8,
 };
 
 pub(crate) fn mask_rows(
@@ -200,22 +200,8 @@ fn mask_yuyv_luma_range_rows(
             });
             return;
         };
-        for (x, dst) in dst_row.data().iter_mut().enumerate().take(width) {
-            let pair = x & !1;
-            let start = pair.saturating_mul(2);
-            let y_offset = if x.is_multiple_of(2) { 0 } else { 2 };
-            let Some(y_value) = src_row.data().get(start + y_offset).copied() else {
-                result = Err(EidosError::InvalidFrameDescriptor {
-                    reason: "YUYV luma sample is outside row data",
-                });
-                return;
-            };
-            *dst = if (min..=max).contains(&y_value) {
-                255
-            } else {
-                0
-            };
-        }
+        result = range_mask_strided_u8_row(min, max, 2, width, src_row.data(), dst_row.data())
+            .map(|_| ());
     });
     result
 }
@@ -292,18 +278,7 @@ fn mask_nv12_luma_range_rows(
             });
             return;
         };
-        for (y_value, dst) in y_row
-            .data()
-            .iter()
-            .zip(dst_row.data().iter_mut())
-            .take(width)
-        {
-            *dst = if (min..=max).contains(y_value) {
-                255
-            } else {
-                0
-            };
-        }
+        result = range_mask_u8_row(min, max, width, y_row.data(), dst_row.data()).map(|_| ());
     });
     result
 }
