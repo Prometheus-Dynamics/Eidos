@@ -7,6 +7,15 @@ pub struct ScratchDiagnostics {
     pub peak_capacity_bytes: usize,
     pub growth_events: u64,
     pub named_regions: usize,
+    pub named_region_details: Vec<ScratchRegionDiagnostics>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScratchRegionDiagnostics {
+    pub name: String,
+    pub element_type: &'static str,
+    pub live_bytes: usize,
+    pub capacity_bytes: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

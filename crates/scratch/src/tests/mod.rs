@@ -31,8 +31,37 @@ fn diagnostics_track_growth_and_named_regions() {
 
     let diagnostics = scratch.diagnostics();
     assert_eq!(diagnostics.named_regions, 1);
+    assert_eq!(diagnostics.named_region_details.len(), 1);
+    assert_eq!(diagnostics.named_region_details[0].name, "labels");
+    assert_eq!(diagnostics.named_region_details[0].element_type, "u8");
+    assert_eq!(diagnostics.named_region_details[0].live_bytes, 32);
+    assert!(diagnostics.named_region_details[0].capacity_bytes >= 32);
     assert!(diagnostics.growth_events >= 1);
     assert!(diagnostics.peak_capacity_bytes >= diagnostics.capacity_bytes);
+}
+
+#[test]
+fn diagnostics_report_named_regions_sorted_by_capacity() {
+    let mut scratch = Scratch::new();
+    scratch.named_bytes("small-u8", 8);
+    scratch.named_u32s("large-u32", 8);
+    {
+        let mut queue = scratch.named_u32_deque("queue");
+        queue.push_back(1);
+    }
+
+    let diagnostics = scratch.diagnostics();
+    let details = diagnostics.named_region_details;
+    assert_eq!(details.len(), 3);
+    assert_eq!(details[0].name, "large-u32");
+    assert_eq!(details[0].element_type, "u32");
+    assert_eq!(details[0].live_bytes, 32);
+    assert!(details[0].capacity_bytes >= 32);
+    assert!(details[0].capacity_bytes >= details[1].capacity_bytes);
+    assert!(details[1].capacity_bytes >= details[2].capacity_bytes);
+    assert!(details.iter().any(|detail| {
+        detail.name == "queue" && detail.element_type == "u32-deque" && detail.live_bytes == 4
+    }));
 }
 
 #[test]

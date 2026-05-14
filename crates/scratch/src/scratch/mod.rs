@@ -1,6 +1,7 @@
 use crate::{
     BitsetFrameMut, CompactIndexDequeMut, LabelBufferMut, PyramidSpec, RowRingSpec, RowRun,
-    Scratch, ScratchDiagnostics, ScratchRequest, ScratchRequestError, bitset_frame_len_bytes,
+    Scratch, ScratchDiagnostics, ScratchRegionDiagnostics, ScratchRequest, ScratchRequestError,
+    bitset_frame_len_bytes,
 };
 
 impl Scratch {
@@ -859,21 +860,14 @@ impl Scratch {
     }
 
     pub fn diagnostics(&self) -> ScratchDiagnostics {
+        let named_region_details = self.named_region_details();
         ScratchDiagnostics {
             live_bytes: self.live_bytes(),
             capacity_bytes: self.capacity_bytes(),
             peak_capacity_bytes: self.peak_capacity_bytes.max(self.capacity_bytes()),
             growth_events: self.growth_events,
-            named_regions: self.named.len()
-                + self.named_u16.len()
-                + self.named_u32.len()
-                + self.named_u64.len()
-                + self.named_usize.len()
-                + self.named_i32.len()
-                + self.named_i64.len()
-                + self.named_f32.len()
-                + self.named_row_runs.len()
-                + self.named_u32_deques.len(),
+            named_regions: named_region_details.len(),
+            named_region_details,
         }
     }
 
@@ -883,6 +877,38 @@ impl Scratch {
             self.growth_events = self.growth_events.saturating_add(1);
         }
         self.peak_capacity_bytes = self.peak_capacity_bytes.max(after);
+    }
+
+    fn named_region_details(&self) -> Vec<ScratchRegionDiagnostics> {
+        let mut details = Vec::with_capacity(
+            self.named.len()
+                + self.named_u16.len()
+                + self.named_u32.len()
+                + self.named_u64.len()
+                + self.named_usize.len()
+                + self.named_i32.len()
+                + self.named_i64.len()
+                + self.named_f32.len()
+                + self.named_row_runs.len()
+                + self.named_u32_deques.len(),
+        );
+        push_region_details(&mut details, &self.named, "u8");
+        push_region_details(&mut details, &self.named_u16, "u16");
+        push_region_details(&mut details, &self.named_u32, "u32");
+        push_region_details(&mut details, &self.named_u64, "u64");
+        push_region_details(&mut details, &self.named_usize, "usize");
+        push_region_details(&mut details, &self.named_i32, "i32");
+        push_region_details(&mut details, &self.named_i64, "i64");
+        push_region_details(&mut details, &self.named_f32, "f32");
+        push_region_details(&mut details, &self.named_row_runs, "RowRun");
+        push_region_details(&mut details, &self.named_u32_deques, "u32-deque");
+        details.sort_by(|a, b| {
+            b.capacity_bytes
+                .cmp(&a.capacity_bytes)
+                .then_with(|| a.name.cmp(&b.name))
+                .then_with(|| a.element_type.cmp(b.element_type))
+        });
+        details
     }
 }
 
@@ -901,5 +927,45 @@ fn pyramid_elements(spec: PyramidSpec) -> usize {
 fn reserve_exact_if_needed<T>(buffer: &mut Vec<T>, len: usize) {
     if len > buffer.capacity() {
         buffer.reserve_exact(len - buffer.capacity());
+    }
+}
+
+trait ScratchRegionBytes {
+    fn live_bytes(&self) -> usize;
+    fn capacity_bytes(&self) -> usize;
+}
+
+impl<T> ScratchRegionBytes for Vec<T> {
+    fn live_bytes(&self) -> usize {
+        self.len() * std::mem::size_of::<T>()
+    }
+
+    fn capacity_bytes(&self) -> usize {
+        self.capacity() * std::mem::size_of::<T>()
+    }
+}
+
+impl<T> ScratchRegionBytes for std::collections::VecDeque<T> {
+    fn live_bytes(&self) -> usize {
+        self.len() * std::mem::size_of::<T>()
+    }
+
+    fn capacity_bytes(&self) -> usize {
+        self.capacity() * std::mem::size_of::<T>()
+    }
+}
+
+fn push_region_details<T: ScratchRegionBytes>(
+    details: &mut Vec<ScratchRegionDiagnostics>,
+    regions: &std::collections::HashMap<String, T>,
+    element_type: &'static str,
+) {
+    for (name, region) in regions {
+        details.push(ScratchRegionDiagnostics {
+            name: name.clone(),
+            element_type,
+            live_bytes: region.live_bytes(),
+            capacity_bytes: region.capacity_bytes(),
+        });
     }
 }
