@@ -2383,7 +2383,7 @@ fn clahe_metrics_report_tile_stage_breakdown() {
             .iter()
             .map(|stage| stage.stage_id)
             .collect::<Vec<_>>(),
-        vec![1, 2, 3, 4]
+        vec![1, 2, 3, 4, 5]
     );
 }
 

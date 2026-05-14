@@ -10,6 +10,15 @@ use std::time::Instant;
 const CLAHE_HISTOGRAM_SCAN_THRESHOLD: usize = 32;
 const CLAHE_PATHS: &[CvPathDeclaration] = &[clahe_path(FourCc::R8), clahe_path(FourCc::GREY)];
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct ClaheStageTimings {
+    histogram_ns: u128,
+    clip_ns: u128,
+    redistribute_ns: u128,
+    output_ns: u128,
+    clear_ns: u128,
+}
+
 const fn clahe_path(format: FourCc) -> CvPathDeclaration {
     CvPathDeclaration::new(
         CvOperationId::FilterClahe,
@@ -98,10 +107,7 @@ impl Clahe {
         };
         let stride = plane.stride();
         let data = plane.data();
-        let mut histogram_ns = 0u128;
-        let mut table_ns = 0u128;
-        let mut output_ns = 0u128;
-        let mut clear_ns = 0u128;
+        let mut stage_timings = ClaheStageTimings::default();
 
         for tile_y in 0..tiles_y {
             for tile_x in 0..tiles_x {
@@ -120,21 +126,26 @@ impl Clahe {
                     &mut self.histogram,
                     &mut self.touched_bins,
                 )?;
-                histogram_ns = histogram_ns.saturating_add(stage.elapsed().as_nanos());
-                let stage = Instant::now();
+                stage_timings.histogram_ns = stage_timings
+                    .histogram_ns
+                    .saturating_add(stage.elapsed().as_nanos());
                 build_touched_equalize_table(
                     &self.histogram,
                     &mut self.touched_bins,
                     self.config.clip_limit,
                     &mut self.table,
+                    &mut stage_timings,
                 );
-                table_ns = table_ns.saturating_add(stage.elapsed().as_nanos());
                 let stage = Instant::now();
                 apply_tile_table(data, stride, x0, y0, x1, y1, &self.table)?;
-                output_ns = output_ns.saturating_add(stage.elapsed().as_nanos());
+                stage_timings.output_ns = stage_timings
+                    .output_ns
+                    .saturating_add(stage.elapsed().as_nanos());
                 let stage = Instant::now();
                 clear_touched_histogram(&mut self.histogram, &self.touched_bins);
-                clear_ns = clear_ns.saturating_add(stage.elapsed().as_nanos());
+                stage_timings.clear_ns = stage_timings
+                    .clear_ns
+                    .saturating_add(stage.elapsed().as_nanos());
             }
         }
         let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
@@ -142,10 +153,13 @@ impl Clahe {
         self.metrics.record_io_bytes(pixels, pixels);
         self.metrics
             .record_scratch_high_water(self.scratch_capacity_bytes());
-        self.metrics.record_stage_timing(1, histogram_ns);
-        self.metrics.record_stage_timing(2, table_ns);
-        self.metrics.record_stage_timing(3, output_ns);
-        self.metrics.record_stage_timing(4, clear_ns);
+        self.metrics
+            .record_stage_timing(1, stage_timings.histogram_ns);
+        self.metrics.record_stage_timing(2, stage_timings.clip_ns);
+        self.metrics
+            .record_stage_timing(3, stage_timings.redistribute_ns);
+        self.metrics.record_stage_timing(4, stage_timings.output_ns);
+        self.metrics.record_stage_timing(5, stage_timings.clear_ns);
         self.metrics.finish(timer);
         Ok(())
     }
@@ -219,10 +233,12 @@ fn build_touched_equalize_table(
     touched_bins: &mut Vec<u8>,
     clip_limit: u32,
     table: &mut [u8; 256],
+    timings: &mut ClaheStageTimings,
 ) {
     if touched_bins.is_empty() {
         return;
     }
+    let stage = Instant::now();
     let scan_histogram = touched_bins.len() >= CLAHE_HISTOGRAM_SCAN_THRESHOLD;
     if !scan_histogram {
         touched_bins.sort_unstable();
@@ -232,6 +248,7 @@ fn build_touched_equalize_table(
         .map(|bin| histogram[*bin as usize])
         .sum();
     if total == 0 {
+        timings.clip_ns = timings.clip_ns.saturating_add(stage.elapsed().as_nanos());
         return;
     }
 
@@ -263,14 +280,20 @@ fn build_touched_equalize_table(
     } else {
         histogram[touched_bins[0] as usize]
     };
+    timings.clip_ns = timings.clip_ns.saturating_add(stage.elapsed().as_nanos());
 
     if cdf_min == total {
+        let stage = Instant::now();
         for bin in touched_bins.iter().copied() {
             table[bin as usize] = bin;
         }
+        timings.redistribute_ns = timings
+            .redistribute_ns
+            .saturating_add(stage.elapsed().as_nanos());
         return;
     }
 
+    let stage = Instant::now();
     let mut cdf = 0u32;
     let mut previous_bin = 0usize;
     if scan_histogram {
@@ -307,6 +330,9 @@ fn build_touched_equalize_table(
             );
         }
     }
+    timings.redistribute_ns = timings
+        .redistribute_ns
+        .saturating_add(stage.elapsed().as_nanos());
 
     debug_assert_eq!(clipped_sum.saturating_add(excess), total);
 }
