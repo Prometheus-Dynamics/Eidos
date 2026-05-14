@@ -503,7 +503,7 @@ Draw is not memory-heavy, but several rows are slow enough to break the 10 ms ta
 - [x] Add row-ring reuse so packed median does not extract the same source row more than once. `median_filter_packed_rows_3x3_cached` keeps three luma rows tagged by source row index and is covered by `median_blur_reads_packed_bgr_luma_through_row_cache`.
 - [x] Add native YUYV luma row fill for median row rings. The same median row cache fills YUYV rows through `eidos_frame::luma_strided_row`; current metrics show YUYV median using `11.25 KiB` scratch rather than full-frame luma materialization.
 - [x] Reject speckle threshold-window early-out. It preserved output, but `metrics/current-filter-speckle-threshold-shortcut-2026-05-14` regressed 1080p `denoise_speckles` to roughly `15-17 ms`, versus current metrics around `0.63-2.08 ms`; median/speckle should not add a pre-median min/max proof in this form.
-- [ ] Add scalar histogram/sliding median prototype for larger kernels if radius grows beyond 3x3.
+- [x] Add scalar histogram median prototype for larger kernels if radius grows beyond 3x3. Radius greater than 1 now uses a touched-bin histogram median path instead of sorting every sampled window, while radius-1 keeps the 3x3 compare-network path and border semantics are covered by a radius-2 oracle test.
 - [ ] Target: reduce packed median worst ratio from `3.26x` to under `1.5x`.
 
 ### Gaussian, DoG, Sharpen, High Boost

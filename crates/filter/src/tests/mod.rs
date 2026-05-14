@@ -951,6 +951,32 @@ fn median_blur_removes_isolated_impulse() {
 }
 
 #[test]
+fn median_blur_radius_two_matches_clamp_oracle() {
+    let source = [
+        7, 11, 23, 41, 89, 13, 251, 29, 37, 43, 19, 31, 127, 47, 53, 59, 61, 67, 241, 71, 73, 79,
+        83, 97, 101,
+    ];
+    let src = luma_src(5, 5, 1, &source);
+    let mut dst = luma_dst(5, 5, 2);
+    let mut blur = MedianBlur::new(BlurConfig {
+        radius: 2,
+        border: BorderMode::Clamp,
+    });
+
+    blur.apply(FrameToFrameArgs {
+        src: &src,
+        dst: &mut dst,
+    })
+    .expect("median blur");
+
+    assert_eq!(
+        visible_luma_bytes(dst.as_frame(), 5, 5),
+        median_blur_oracle(&source, 5, 5, 2)
+    );
+    assert!(blur.scratch_capacity_pixels() <= 256);
+}
+
+#[test]
 fn median_blur_metrics_report_derived_luma_path_and_scratch() {
     let src = FrameFixture::new(FixtureSize {
         width: 3,

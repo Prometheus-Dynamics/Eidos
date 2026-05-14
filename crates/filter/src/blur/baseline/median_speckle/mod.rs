@@ -9,6 +9,9 @@ pub(crate) fn median_blur_rows(
         window.reserve(9);
         return local_filter_rows_3x3_clamp(LocalFilterMode::Median, src, dst, window);
     }
+    if config.radius > 1 {
+        return median_blur_rows_histogram(config, src, dst, window);
+    }
     let radius = config.radius as i32;
     let width = src.width();
     let height = src.len();
@@ -36,6 +39,61 @@ pub(crate) fn median_blur_rows(
             }
             window.sort_unstable();
             *dst = window[window.len() / 2];
+        }
+    });
+    result
+}
+
+pub(crate) fn median_blur_rows_histogram(
+    config: BlurConfig,
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    touched_bins: &mut Vec<u8>,
+) -> EidosResult<()> {
+    let radius = config.radius as i32;
+    let width = src.width();
+    let height = src.len();
+    let diameter = config.radius.saturating_mul(2).saturating_add(1) as usize;
+    let target_rank = diameter.saturating_mul(diameter) / 2;
+    let mut histogram = [0u32; 256];
+    touched_bins.clear();
+    touched_bins.reserve(256);
+
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        for (x, dst) in dst_row.data().iter_mut().enumerate().take(width) {
+            touched_bins.clear();
+            for yy in y as i32 - radius..=y as i32 + radius {
+                for xx in x as i32 - radius..=x as i32 + radius {
+                    let value = match sample_luma(config.border, src, width, height, xx, yy) {
+                        Ok(value) => value,
+                        Err(err) => {
+                            result = Err(err);
+                            return;
+                        }
+                    };
+                    let count = &mut histogram[value as usize];
+                    if *count == 0 {
+                        touched_bins.push(value);
+                    }
+                    *count = count.saturating_add(1);
+                }
+            }
+
+            let mut seen = 0usize;
+            for (value, count) in histogram.iter().copied().enumerate() {
+                seen = seen.saturating_add(count as usize);
+                if seen > target_rank {
+                    *dst = value as u8;
+                    break;
+                }
+            }
+            for bin in touched_bins.iter().copied() {
+                histogram[bin as usize] = 0;
+            }
         }
     });
     result
