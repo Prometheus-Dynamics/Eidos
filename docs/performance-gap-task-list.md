@@ -490,7 +490,7 @@ Draw is not memory-heavy, but several rows are slow enough to break the 10 ms ta
 
 ### Median
 
-- [ ] Add native and packed median compare-network notes to document exact ordering.
+- [x] Add native and packed median compare-network notes to document exact ordering. See `docs/filter-median-compare-network.md`; the note records the scalar 19-step compare-swap sequence, packed/YUYV luma-cache input policy, and accelerated-backend parity guardrails.
 - [x] Add x86 median rows for packed RGB/BGR luma-fill if missing. Packed median uses the frame-owned packed luma row helper inside the three-row cache; current x86 metrics label packed median rows as `x86-sse2`.
 - [x] Add row-ring reuse so packed median does not extract the same source row more than once. `median_filter_packed_rows_3x3_cached` keeps three luma rows tagged by source row index and is covered by `median_blur_reads_packed_bgr_luma_through_row_cache`.
 - [x] Add native YUYV luma row fill for median row rings. The same median row cache fills YUYV rows through `eidos_frame::luma_strided_row`; current metrics show YUYV median using `11.25 KiB` scratch rather than full-frame luma materialization.
