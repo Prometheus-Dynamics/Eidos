@@ -494,6 +494,7 @@ Draw is not memory-heavy, but several rows are slow enough to break the 10 ms ta
 - [x] Add x86 median rows for packed RGB/BGR luma-fill if missing. Packed median uses the frame-owned packed luma row helper inside the three-row cache; current x86 metrics label packed median rows as `x86-sse2`.
 - [x] Add row-ring reuse so packed median does not extract the same source row more than once. `median_filter_packed_rows_3x3_cached` keeps three luma rows tagged by source row index and is covered by `median_blur_reads_packed_bgr_luma_through_row_cache`.
 - [x] Add native YUYV luma row fill for median row rings. The same median row cache fills YUYV rows through `eidos_frame::luma_strided_row`; current metrics show YUYV median using `11.25 KiB` scratch rather than full-frame luma materialization.
+- [x] Reject speckle threshold-window early-out. It preserved output, but `metrics/current-filter-speckle-threshold-shortcut-2026-05-14` regressed 1080p `denoise_speckles` to roughly `15-17 ms`, versus current metrics around `0.63-2.08 ms`; median/speckle should not add a pre-median min/max proof in this form.
 - [ ] Add scalar histogram/sliding median prototype for larger kernels if radius grows beyond 3x3.
 - [ ] Target: reduce packed median worst ratio from `3.26x` to under `1.5x`.
 
