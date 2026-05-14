@@ -43,6 +43,314 @@ Current reference run:
 - [ ] Add an automatic warning when a supposedly streaming operation uses more than `100 KiB` scratch.
 - [ ] Add exact scalar-vs-x86 parity tests for every new row kernel, including non-vector widths and odd strides.
 - [ ] Add random-stride tests for row kernels so benchmarks do not accidentally prove only contiguous happy paths.
+- [ ] Add a dependency map of shared kernels to consuming operations so one row-kernel improvement can be verified across every crate it affects.
+- [ ] Add a "kernel owner" note for each shared primitive: `frame`, `sampling`, `scratch`, `filter`, `mask`, or crate-local.
+- [ ] Add a "do not duplicate" audit for x86 intrinsics: repeated byte load, luma, absdiff, threshold, blend, and horizontal sum code should be owned once.
+- [ ] Add a repeated-pass audit for every operation: count full-frame reads, full-frame writes, and full-frame scratch scans.
+- [ ] Add a dispatch audit: every operation should pick algorithm/mode/layout/backend once before entering hot loops.
+- [ ] Add an in-place capability matrix: safe in-place, unsafe in-place, scratch-assisted in-place, or impossible.
+- [ ] Add a zero-copy/borrow capability matrix for ROI, plane views, row views, and output reuse.
+- [ ] Add a precompute-plan capability matrix for video streams: reusable maps, LUTs, kernels, histograms, contour scratch, and row rings.
+- [ ] Add "same source row read count" metrics for stencil operations that repeatedly sample neighboring rows.
+- [ ] Add "branch density" notes for topology and color conversion hot loops where branch mispredicts are likely a real cost.
+
+## Shared Kernel Consolidation
+
+The largest long-term win is to stop solving the same byte, row, stencil, and scratch problems separately in each crate. These tasks are about making one well-tested primitive lift many operations.
+
+### Row Load And Store Primitives
+
+- [ ] Inventory all direct row iteration code in `color`, `mask`, `motion`, `filter`, `geometry`, and `draw`.
+- [ ] Consolidate row slicing, stride validation, and tail handling into shared helpers.
+- [ ] Add shared scalar `copy_row` for `u8`, packed3, and packed4 layouts.
+- [ ] Add shared x86 `copy_row` or delegate to `copy_from_slice` only after benchmarks prove the standard path is best.
+- [ ] Add shared row fill for `u8`, packed3, packed4, and arbitrary repeated pixel values.
+- [ ] Add shared row blend/write-mask helpers that draw, color, and motion can reuse.
+- [ ] Add shared row min/max scan helpers for contrast, normalization, thresholding, and statistics.
+- [ ] Add shared row histogram helpers for luma, channel, and small-bin histograms.
+- [ ] Add shared row compare helpers: threshold, range threshold, equality mask, greater-than mask.
+- [ ] Add shared row pack/unpack helpers for `u8`, `u16`, and `i16` intermediate buffers.
+- [ ] Add parity tests for all shared helpers with padded strides and odd widths.
+
+### Luma And Channel Derived Rows
+
+- [ ] Create a single luma coefficient definition and rounding policy used by every crate.
+- [ ] Add shared scalar luma row readers that can either write a luma row or call a fused callback.
+- [ ] Add shared x86 luma row readers for RGB/BGR packed3, packed4, NV12, and YUYV.
+- [ ] Add channel-select row readers so color histograms and draw paths can avoid generic format maps.
+- [ ] Add alpha-read/alpha-write helpers for premultiply, blending, overlay, and masking.
+- [ ] Add pair-row luma readers for two-input motion operations.
+- [ ] Add row-ring luma cache owned by `frame` or `scratch` so filter/mask/motion do not each build their own.
+- [ ] Add a no-materialize rule: derived luma should be row-streamed unless an operation documents reuse.
+- [ ] Benchmark shared luma readers alone, then through every consumer operation.
+
+### Byte Math Primitives
+
+- [ ] Consolidate `absdiff`, saturated add/sub, min/max, clamp, threshold, and compare into shared scalar/x86 rows.
+- [ ] Add shared horizontal sum and SAD rows for scene change, metrics, histograms, and template scoring.
+- [ ] Add shared masked copy/select rows for draw overlay, mask apply, and color apply-mask.
+- [ ] Add shared binary mask combine rows for mask ops and detector preprocessing.
+- [ ] Add shared bit-pack and bit-unpack rows for occupancy maps, visited maps, and compact masks.
+- [ ] Add shared prefix-sum row primitives for integral image, adaptive threshold, box blur, and local statistics.
+- [ ] Add shared sliding-window row primitives for box filters, local mean, and variance.
+- [ ] Add x86 variants only after scalar ownership and exactness are locked.
+
+### Stencil And Row-Ring Primitives
+
+- [ ] Consolidate 3-row ring buffer management for Gaussian, median, edge, morphology, demosaic, and local statistics.
+- [ ] Add shared border-row policies: clamp, constant, reflect, replicate, and skip-border.
+- [ ] Add shared 3x3 neighborhood load helpers for scalar kernels.
+- [ ] Add shared x86 inner-row stencil helpers for 3x3 separable and non-separable kernels.
+- [ ] Add shared morphology min/max row kernels for mask and filter users.
+- [ ] Add shared gradient row kernels for Sobel, Scharr, Prewitt, gate-by-gradient, and detector edge scoring.
+- [ ] Add shared row-ring lifetime support in scratch so video loops can reuse capacity.
+- [ ] Add tests proving border rows match scalar reference for each supported border policy.
+
+### Scratch And State Primitives
+
+- [ ] Add shared bitset frame type with row-based access and fast clear/fill.
+- [ ] Add shared compact queue/deque for flood fill, hysteresis, watershed, contour work, and active-frontier thinning.
+- [ ] Add shared label buffer abstraction with `u16` and `u32` backends plus overflow fallback.
+- [ ] Add shared row-run representation for connected components, contours, fill, and morphology reconstruction.
+- [ ] Add scratch high-water metrics per named buffer, not just total scratch.
+- [ ] Add scratch reuse policies: persistent per-operation scratch, caller-provided scratch, and temporary scoped scratch.
+- [ ] Add bitset occupancy helpers for "row has any foreground", "row all foreground", and "find first set".
+- [ ] Add x86 row occupancy scans for bitset and byte mask rows.
+- [ ] Add clear-with-generation markers where clearing full-frame visited buffers is currently expensive.
+
+### Dispatch And Backend Selection
+
+- [ ] Centralize runtime x86 feature detection instead of repeating checks in each crate.
+- [ ] Add backend decision logging in metrics: scalar, scalar-specialized, x86-sse2, x86-ssse3, x86-sse4.1, x86-avx2.
+- [ ] Add cold-path dispatch structs for format, mode, border, and backend so hot loops receive function pointers or monomorphized closures.
+- [ ] Audit dynamic trait/object calls inside per-pixel loops.
+- [ ] Audit `match` statements inside inner loops and move them to setup where possible.
+- [ ] Add a backend reject log when an x86 path exists but is not selected because CPU feature is missing.
+- [ ] Add "scalar-specialized" reporting for non-SIMD wins like row-run, span, fixed-kernel, and in-place paths.
+
+## Crate-Wide Review Tasks
+
+These are broader catch-up tasks for every crate, including operations that are not currently behind OpenCV. The goal is to keep fast operations fast while removing duplication and shared weak spots.
+
+### `eidos-frame`
+
+- [ ] Make `eidos-frame` the owner of all format-native row readers and writers.
+- [ ] Add a public-but-internal row-kernel module layout for scalar, x86, and future neon.
+- [ ] Add borrowed plane/row view helpers for packed, planar, and semi-planar formats.
+- [ ] Add exact luma coefficient documentation and tests against every caller's expected values.
+- [ ] Add shared row-pair kernels for two-frame operations.
+- [ ] Add shared row-ring fill from any supported input format.
+- [ ] Add stride/padding fuzz tests.
+- [ ] Add helpers for safe output alias checks used by in-place operations.
+- [ ] Add operation-independent bandwidth estimation helpers for metrics.
+
+### `eidos-color`
+
+- [ ] Review every conversion for generic per-pixel closure overhead.
+- [ ] Split color conversion paths into same-layout, layout-change, channel-drop, and channel-add modes.
+- [ ] Add reusable conversion plans for video streams: coefficients, tables, output layout, and backend.
+- [ ] Consolidate channel swap, alpha handling, and mask apply with draw row primitives.
+- [ ] Add fixed-point paths for HSV/HSL/YCbCr where OpenCV parity tolerances allow it.
+- [ ] Add table-size budget for Lab and gamma-style transforms.
+- [ ] Add direct packed3 and packed4 paths for threshold_color, histograms, and stats.
+- [ ] Add row-level channel statistics shared with histogram and percentile operations.
+- [ ] Add specialized `RGBA -> RGB`, `RGB -> RGBA`, `BGRA -> BGR`, and `BGR -> BGRA` rows.
+- [ ] Add in-place support review for channel swap, alpha premultiply, color adjust, and LUT operations.
+
+### `eidos-mask`
+
+- [ ] Classify every operation as streaming, local-window, topology, region, or distance/state.
+- [ ] Move streaming mask ops onto shared byte row kernels.
+- [ ] Move all packed-derived mask ops onto shared packed luma fused kernels.
+- [ ] Replace ad hoc full-frame state buffers with scratch primitives where possible.
+- [ ] Add bitset-backed visited/candidate buffers for topology ops.
+- [ ] Add row-run representations for morphology reconstruction, fill holes, clear border, and connected components.
+- [ ] Add in-place support review for threshold, invert, combine, morphology, fill, and clear-border.
+- [ ] Add compact output modes for binary masks where callers do not need byte-per-pixel output.
+- [ ] Add operation metrics for queue pushes, queue pops, changed pixels, iterations, and skipped rows.
+- [ ] Add correctness fixtures for empty, full, single-pixel, checkerboard, thin-line, nested-hole, and noisy masks.
+
+### `eidos-motion`
+
+- [ ] Move all two-input luma work onto shared pair-row kernels.
+- [ ] Add fused packed kernels for diff, thresholded diff, and scene-change SAD.
+- [ ] Add shared background update kernels for running average/variance with exact rounding tests.
+- [ ] Add ROI support for motion operations when a caller tracks a region.
+- [ ] Add in-place review for trail, heat map fade, background update, and highlight operations.
+- [ ] Add persistent model/scratch objects for video streams.
+- [ ] Add mixed-format pair support audit; reject or specialize instead of generic slow conversion.
+- [ ] Add metrics for bytes read from current, previous, and model frames separately.
+- [ ] Add x86 paths for common `RGBA/BGRA` highlight and overlay modes through draw/color shared rows.
+
+### `eidos-filter`
+
+- [ ] Move every local-window operation onto shared row-ring primitives.
+- [ ] Split filter metrics into row-fill, horizontal pass, vertical pass, combine pass, and output write.
+- [ ] Consolidate Gaussian, DoG, unsharp, high-boost, and LoG shared blur components.
+- [ ] Add fused pipelines only when exact separate-pass scalar output is preserved.
+- [ ] Add fixed-kernel specializations for 3x3, 5x5, and common binomial kernels.
+- [ ] Add reusable coefficient/precompute objects for video streams.
+- [ ] Add packed input row-cache reuse across chained filters.
+- [ ] Add in-place support review for filters where source dependency permits it.
+- [ ] Add x86 native and packed-row kernels for hot stencils before adding rayon.
+- [ ] Add scratch target per filter family: zero, row-ring only, or documented tile/hist state.
+
+### `eidos-geometry` And `eidos-sampling`
+
+- [ ] Consolidate remap, warp, resize, and sampler row kernels under shared sampling primitives.
+- [ ] Add remap-plan objects for stable video transforms.
+- [ ] Add map format options: floating, fixed-point, compact affine, and translation-only.
+- [ ] Add ROI and output-window support for all geometry ops.
+- [ ] Add in-place review for crop, flip, rotate, and identity/translation cases.
+- [ ] Add border-mode parity tests across every accelerated backend.
+- [ ] Add packed3 row kernels where packed4 is fast but RGB/BGR remains scalar.
+- [ ] Add shared interpolation rows for detectors and aruco warps.
+- [ ] Add metrics for source bytes read versus destination bytes written.
+
+### `eidos-draw`
+
+- [ ] Split draw metrics by primitive type and blend mode.
+- [ ] Consolidate fill, copy, blend, mask, and channel write kernels with `eidos-frame`.
+- [ ] Add span generation APIs so primitives emit spans and row kernels write spans.
+- [ ] Add run-length mask overlay to skip zero-mask spans.
+- [ ] Add direct RGB/BGR blend rows, not only RGBA/BGRA.
+- [ ] Add fast opaque, transparent, and same-color span paths based on config, not input data inspection.
+- [ ] Add in-place review for overlay, draw contour, draw label map, and heat map.
+- [ ] Add batch drawing API so repeated primitives amortize setup.
+- [ ] Add clipping precompute for repeated overlays in video streams.
+
+### `eidos-contour`
+
+- [ ] Keep Suzuki-Abe scalar for topology; accelerate scans, row occupancy, and scratch handling around it.
+- [ ] Consolidate contour input scans with mask row occupancy helpers.
+- [ ] Replace scratch maps with bitsets or compact labels where possible.
+- [ ] Add row-run bridge from mask connected components to contour candidates.
+- [ ] Add ROI-bounded contour extraction for masks with known foreground bounds.
+- [ ] Add metrics for contours found, borders followed, pixels visited, and hierarchy nodes.
+- [ ] Add correctness fixtures against OpenCV for external, CCOMP, holes, touching components, and border-touching shapes.
+- [ ] Add contour draw handoff to draw span kernels.
+- [ ] Add reusable contour storage to avoid per-frame vector capacity churn.
+
+### `eidos-detectors` And `eidos-aruco`
+
+- [ ] Ensure detector preprocessing reuses mask/filter/geometry accelerated paths instead of local copies.
+- [ ] Add operation breakdown metrics: threshold, contour, candidate filter, warp, bit sampling, decode.
+- [ ] Add reusable detector plan objects for camera/video streams.
+- [ ] Add ROI support after candidate prediction/tracking.
+- [ ] Consolidate bit-grid sampling with sampling/geometry kernels.
+- [ ] Add vector Hamming helpers only if decode becomes hot after upstream wins.
+- [ ] Add correctness fixtures with known marker IDs and expected rejected candidates.
+
+### `eidos-temporal`
+
+- [ ] Review frame blending, decay, accumulator, and history operations for shared byte/float row kernels.
+- [ ] Add persistent scratch/model objects for video loops.
+- [ ] Add in-place support review for decay/fade operations.
+- [ ] Add x86 byte and float blend kernels only after scalar rounding semantics are locked.
+- [ ] Add metrics for model memory footprint per operation.
+
+### `eidos-io`
+
+- [ ] Ensure decode/encode paths can produce native formats directly when downstream ops prefer them.
+- [ ] Add zero-copy frame wrapping where external buffers outlive the operation.
+- [ ] Add stride and alignment metadata preservation through IO.
+- [ ] Add conversion-avoidance notes for camera/video ingest paths.
+- [ ] Add metrics for decode output format and conversion materialization.
+
+### `eidos-scratch`
+
+- [ ] Add named scratch arenas so metrics identify which buffer causes high-water use.
+- [ ] Add typed scratch helpers for row rings, bitsets, queues, labels, histograms, and maps.
+- [ ] Add clear/reuse policies that avoid full-frame zeroing when generation counters are enough.
+- [ ] Add memory budget enforcement hooks for CM5-style constrained targets.
+- [ ] Add per-operation scratch plan docs.
+
+## Operation Family Reviews
+
+### Streaming Single-Pass Operations
+
+- [ ] Ensure threshold, invert, LUT, copy, fill, absdiff, scene-change, alpha premultiply, channel swap, and overlay write one destination row per source row.
+- [ ] Ensure no streaming op allocates scratch unless it has a documented reason.
+- [ ] Ensure streaming ops expose borrowed-output APIs where the crate API allows it.
+- [ ] Add scalar unroll or chunked loops for tiny operations where SIMD is not always available.
+- [ ] Add x86 row kernels for streaming ops only after scalar dispatch overhead is minimized.
+
+### Histogram And Statistics Operations
+
+- [ ] Share histogram buffers and update kernels across Otsu, Triangle, equalize, CLAHE, color histograms, percentiles, and stats.
+- [ ] Support smaller bin counts without maximum scratch.
+- [ ] Add packed channel histogram paths for color stats.
+- [ ] Add per-tile histogram reuse for CLAHE and local thresholding.
+- [ ] Add x86 histogram update experiments only after scalar table/cache behavior is clean.
+- [ ] Add exact expected-output tests for flat, gradient, sparse, and random histograms.
+
+### Local Statistics And Adaptive Thresholds
+
+- [ ] Share integral-image or sliding-window engines across adaptive mean, Niblack, Sauvola, local filters, and box blur.
+- [ ] Add row-ring local sum and sum-square buffers sized by window radius, not full frame.
+- [ ] Add fixed-radius specializations for common windows.
+- [ ] Add packed luma row-ring fill to avoid repeated packed extraction.
+- [ ] Add x86 update rows for vertical/horizontal rolling sums.
+- [ ] Add correctness fixtures with borders and odd window sizes.
+
+### Region And Component Operations
+
+- [ ] Share row-run and union-find utilities across connected components, fill holes, clear border, extract regions, contours, and watershed prep.
+- [ ] Add smaller label widths and overflow fallback.
+- [ ] Add bitset visited/candidate state.
+- [ ] Add ROI-bounded component extraction.
+- [ ] Add span queues instead of pixel queues where connectivity semantics allow.
+- [ ] Add metrics for component count, run count, queue length, and label width selected.
+
+### Geometry-Like Sampling Operations
+
+- [ ] Share interpolation kernels across resize, remap, warp, aruco bit sampling, detector warps, and image pyramids.
+- [ ] Add fixed-point mapping plans for repeated video transforms.
+- [ ] Add common-case affine split: identity, translation, scale-only, rotation/shear/general.
+- [ ] Add packed3 and packed4 interpolation rows.
+- [ ] Add border-mode test matrix before new backends.
+
+### Color And Pixel-Format Operations
+
+- [ ] Share channel maps and layout descriptors across color, frame, draw, and IO.
+- [ ] Add direct native paths for every common camera/video format: `NV12`, `YUYV`, `R8`, `GREY`, `RGBA`, `BGRA`.
+- [ ] Add explicit slow-path labels when an operation is forced through derived luma or conversion.
+- [ ] Add plan objects for repeated conversions in video streams.
+- [ ] Add exact tolerance docs for color conversions before SIMD/table changes.
+
+### Topology And Iterative Operations
+
+- [ ] Add active-set/frontier APIs shared by skeletonize, hysteresis, watershed, reconstruction, and flood fill.
+- [ ] Add dirty-row and dirty-tile tracking.
+- [ ] Add generation-marked visited buffers to avoid clearing.
+- [ ] Add bitset neighborhood helpers.
+- [ ] Add metrics for iteration count, active pixels, skipped rows, and changed pixels.
+- [ ] Add correctness tests that catch order-dependent topology differences.
+
+## Memory And CM5 Review
+
+- [ ] Estimate bytes read and written per pixel for each operation family.
+- [ ] Mark operations likely memory-bandwidth-bound versus compute-bound.
+- [ ] Add a CM5 target budget table for scratch, bandwidth, and expected FPS at 1080p.
+- [ ] Add "avoid full-frame scratch" alternatives for every operation above `100 KiB`.
+- [ ] Add row/tile streaming alternatives for every operation above `1 MiB`.
+- [ ] Add persistent scratch reuse examples for video pipelines.
+- [ ] Add memory-pressure benchmarks that run representative operation chains, not only single ops.
+- [ ] Add RSS/high-water process memory capture for long video-like bench loops.
+- [ ] Add cache-warm and cold-cache benchmark modes.
+- [ ] Add allocation regression tests that fail if hot-path temp/output allocation returns.
+
+## Correctness And Naming Review
+
+- [ ] Ensure every public operation name or config states the algorithm: Suzuki-Abe, Zhang-Suen, bilinear Bayer 3x3, binomial Gaussian, etc.
+- [ ] Ensure each operation has a scalar reference path with direct tests.
+- [ ] Ensure x86 backends cannot silently change algorithm mode.
+- [ ] Add OpenCV parity tests where the algorithm is intended to match OpenCV behavior.
+- [ ] Add generated fixture images for visual sanity checks: threshold+contour, warp, draw overlay, demosaic, Lab/HSV round-trip.
+- [ ] Add edge-case tests for odd widths, odd heights, one-row images, one-column images, empty masks, full masks, and border-touching shapes.
+- [ ] Add "expected output" tests, not only "does not crash" tests, for every operation family.
+- [ ] Add tolerance documentation for every lossy conversion or interpolation path.
+- [ ] Add a review pass for operation names that hide algorithm details or use vague names like "finder" or "extractor".
 
 ## Packed Luma-Derived Ops
 
@@ -266,4 +574,3 @@ Geometry is currently in good shape, but it still needs guardrails as accelerati
 8. [ ] Color HSV/Lab correctness lock and fixed-point/table experiments.
 9. [ ] Full rebench and OpenCV comparison.
 10. [ ] Update this checklist with keep/reject results and next bottlenecks.
-
