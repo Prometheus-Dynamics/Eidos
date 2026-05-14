@@ -1,6 +1,7 @@
 use crate::{
     EidosResult, MotionBounds, MotionEnergySummary, MotionRegionLifecycleConfig,
-    MotionRegionLifecycleReport, MotionRegionTrack, MotionRegionTracks, MotionRegionWorkspace,
+    MotionRegionLifecycleReport, MotionRegionLifecycleWorkspace, MotionRegionTrack,
+    MotionRegionTracks, MotionRegionWorkspace,
 };
 use eidos_core::{EidosError, MotionMask};
 use eidos_mask::{Component, Components};
@@ -209,9 +210,19 @@ pub fn merge_motion_regions(
     components: &Components,
     config: MotionRegionLifecycleConfig,
 ) -> Components {
-    let mut merged = Vec::<Component>::new();
+    let mut merged = Components::default();
+    merge_motion_regions_into(components, config, &mut merged);
+    merged
+}
+
+pub fn merge_motion_regions_into(
+    components: &Components,
+    config: MotionRegionLifecycleConfig,
+    output: &mut Components,
+) {
+    output.items.clear();
     'component: for component in &components.items {
-        for target in &mut merged {
+        for target in &mut output.items {
             if component_distance(target, component) <= config.merge_distance {
                 target.area = target.area.saturating_add(component.area);
                 target.min_x = target.min_x.min(component.min_x);
@@ -221,9 +232,8 @@ pub fn merge_motion_regions(
                 continue 'component;
             }
         }
-        merged.push(*component);
+        output.items.push(*component);
     }
-    Components { items: merged }
 }
 
 pub fn update_motion_region_lifecycle(
@@ -232,13 +242,33 @@ pub fn update_motion_region_lifecycle(
     config: MotionRegionLifecycleConfig,
     next_id: &mut u32,
 ) -> MotionRegionLifecycleReport {
+    let mut workspace = MotionRegionLifecycleWorkspace::new();
+    update_motion_region_lifecycle_with_workspace(
+        tracks,
+        components,
+        config,
+        next_id,
+        &mut workspace,
+    )
+}
+
+pub fn update_motion_region_lifecycle_with_workspace(
+    tracks: &mut MotionRegionTracks,
+    components: &Components,
+    config: MotionRegionLifecycleConfig,
+    next_id: &mut u32,
+    workspace: &mut MotionRegionLifecycleWorkspace,
+) -> MotionRegionLifecycleReport {
     let mut report = MotionRegionLifecycleReport::default();
-    let mut used = vec![false; components.items.len()];
+    workspace.used_components.clear();
+    workspace
+        .used_components
+        .resize(components.items.len(), false);
     for track in &mut tracks.items {
         let mut best = None;
         let mut best_distance = u32::MAX;
         for (index, component) in components.items.iter().enumerate() {
-            if used[index] {
+            if workspace.used_components[index] {
                 continue;
             }
             let distance = bounds_component_distance(track.bounds, component);
@@ -249,7 +279,7 @@ pub fn update_motion_region_lifecycle(
         }
         if let Some(index) = best {
             let component = components.items[index];
-            used[index] = true;
+            workspace.used_components[index] = true;
             track.bounds = component_bounds(&component);
             track.age_frames = track.age_frames.saturating_add(1);
             track.missing_frames = 0;
@@ -267,7 +297,7 @@ pub fn update_motion_region_lifecycle(
     report.removed = before_retain.saturating_sub(tracks.items.len());
 
     for (index, component) in components.items.iter().enumerate() {
-        if used[index] {
+        if workspace.used_components[index] {
             continue;
         }
         let id = *next_id;

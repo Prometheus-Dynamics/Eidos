@@ -239,6 +239,44 @@ fn motion_region_merge_combines_nearby_component_bounds() {
 }
 
 #[test]
+fn motion_region_merge_into_reuses_output_components() {
+    let components = Components {
+        items: vec![
+            Component {
+                label: 1,
+                area: 1,
+                min_x: 0,
+                min_y: 0,
+                max_x: 0,
+                max_y: 0,
+            },
+            Component {
+                label: 2,
+                area: 1,
+                min_x: 2,
+                min_y: 0,
+                max_x: 2,
+                max_y: 0,
+            },
+        ],
+    };
+    let config = MotionRegionLifecycleConfig {
+        merge_distance: 2,
+        max_missing_frames: 3,
+    };
+    let mut merged = Components::default();
+
+    merge_motion_regions_into(&components, config, &mut merged);
+    let capacity = merged.items.capacity();
+    assert_eq!(merged.items.len(), 1);
+
+    merge_motion_regions_into(&components, config, &mut merged);
+    assert_eq!(merged.items.capacity(), capacity);
+    assert_eq!(merged.items.len(), 1);
+    assert_eq!(merged.items[0].area, 2);
+}
+
+#[test]
 fn motion_region_lifecycle_matches_creates_and_removes_tracks() {
     let first_components = Components {
         items: vec![
@@ -308,6 +346,58 @@ fn motion_region_lifecycle_matches_creates_and_removes_tracks() {
     assert_eq!(tracks.items[0].id, 10);
     assert_eq!(tracks.items[0].age_frames, 2);
     assert!(tracks.items[0].active);
+}
+
+#[test]
+fn motion_region_lifecycle_workspace_reuses_match_state() {
+    let components = Components {
+        items: vec![
+            Component {
+                label: 1,
+                area: 1,
+                min_x: 0,
+                min_y: 0,
+                max_x: 0,
+                max_y: 0,
+            },
+            Component {
+                label: 2,
+                area: 1,
+                min_x: 20,
+                min_y: 0,
+                max_x: 20,
+                max_y: 0,
+            },
+        ],
+    };
+    let mut tracks = MotionRegionTracks::default();
+    let mut next_id = 10;
+    let config = MotionRegionLifecycleConfig {
+        max_missing_frames: 0,
+        merge_distance: 2,
+    };
+    let mut workspace = MotionRegionLifecycleWorkspace::new();
+
+    let created = update_motion_region_lifecycle_with_workspace(
+        &mut tracks,
+        &components,
+        config,
+        &mut next_id,
+        &mut workspace,
+    );
+    assert_eq!(created.created, 2);
+    let capacity = workspace.capacity();
+    assert!(capacity >= components.items.len());
+
+    let matched = update_motion_region_lifecycle_with_workspace(
+        &mut tracks,
+        &components,
+        config,
+        &mut next_id,
+        &mut workspace,
+    );
+    assert_eq!(matched.matched, 2);
+    assert_eq!(workspace.capacity(), capacity);
 }
 
 fn four_connected_motion_components(mask: &MotionMask) -> Vec<Component> {

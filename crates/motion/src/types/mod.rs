@@ -357,6 +357,25 @@ pub struct MotionRegionWorkspaceCapacities {
     pub root_to_component: usize,
 }
 
+#[derive(Default)]
+pub struct MotionRegionLifecycleWorkspace {
+    pub(crate) used_components: Vec<bool>,
+}
+
+impl MotionRegionLifecycleWorkspace {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn clear(&mut self) {
+        self.used_components.clear();
+    }
+
+    pub fn capacity(&self) -> usize {
+        self.used_components.capacity()
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SceneChangeConfig {
     pub threshold: u8,
