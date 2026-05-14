@@ -64,6 +64,8 @@ fn threshold_metrics_report_native_path_after_normal_apply() {
     assert_eq!(metrics.output_format, Some(FourCc::R8));
     assert_eq!(metrics.counters.input_pixels_read, 4);
     assert_eq!(metrics.counters.output_pixels_written, 4);
+    assert_eq!(metrics.counters.input_bytes_read, 4);
+    assert_eq!(metrics.counters.output_bytes_written, 4);
     assert_eq!(metrics.events[0].kind, CvEventKind::SelectedNativePath);
 }
 
@@ -114,6 +116,8 @@ fn threshold_metrics_report_derived_luma_and_native_policy_rejection() {
     .expect("threshold");
 
     assert_eq!(op.metrics().selected_path, CvPathKind::DerivedLuma);
+    assert_eq!(op.metrics().counters.input_bytes_read, 6);
+    assert_eq!(op.metrics().counters.output_bytes_written, 2);
     assert_eq!(
         op.metrics().events[0].kind,
         CvEventKind::SelectedDerivedLumaPath
@@ -307,6 +311,8 @@ fn threshold_metrics_report_yuyv_derived_luma_path() {
 
     assert_eq!(op.metrics().selected_path, CvPathKind::DerivedLuma);
     assert_eq!(op.metrics().input_format, Some(FourCc::YUYV));
+    assert_eq!(op.metrics().counters.input_bytes_read, 6);
+    assert_eq!(op.metrics().counters.output_bytes_written, 3);
     assert_eq!(
         op.metrics().events[0].kind,
         CvEventKind::SelectedDerivedLumaPath
@@ -387,6 +393,8 @@ fn threshold_metrics_report_nv12_direct_y_plane_path() {
 
     assert_eq!(op.metrics().selected_path, CvPathKind::Native);
     assert_eq!(op.metrics().input_format, Some(FourCc::NV12));
+    assert_eq!(op.metrics().counters.input_bytes_read, 8);
+    assert_eq!(op.metrics().counters.output_bytes_written, 8);
     assert_eq!(op.metrics().events[0].kind, CvEventKind::SelectedNativePath);
 }
 

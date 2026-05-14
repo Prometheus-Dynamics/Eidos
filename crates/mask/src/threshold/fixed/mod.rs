@@ -68,6 +68,10 @@ impl ThresholdLuma {
         if result.is_ok() {
             let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
             self.metrics.record_pixels(pixels, pixels);
+            self.metrics.record_io_bytes(
+                threshold_luma_input_bytes(kernel, descriptor.width, descriptor.height),
+                threshold_luma_output_bytes(descriptor.width, descriptor.height),
+            );
         }
         self.metrics.finish(timer);
         result
@@ -114,6 +118,10 @@ impl ThresholdLuma {
         if result.is_ok() {
             let pixels = u64::from(args.roi.width) * u64::from(args.roi.height);
             self.metrics.record_pixels(pixels, pixels);
+            self.metrics.record_io_bytes(
+                threshold_luma_input_bytes(kernel, args.roi.width, args.roi.height),
+                threshold_luma_output_bytes(args.roi.width, args.roi.height),
+            );
         }
         self.metrics.finish(timer);
         result
@@ -304,6 +312,23 @@ fn threshold_luma_backend(input_format: FourCc) -> CvBackendKind {
         | FourCc::BGRA => CvBackendKind::ScalarSpecialized,
         _ => CvBackendKind::Scalar,
     }
+}
+
+fn threshold_luma_input_bytes(kernel: &ThresholdLumaKernel, width: u32, height: u32) -> u64 {
+    let format = match kernel.input_format {
+        FourCc::R8 | FourCc::GREY | FourCc::NV12 => FrameFormatClass::Luma8,
+        FourCc::YUYV => FrameFormatClass::Yuyv,
+        FourCc::RG24 | FourCc::RGB3 | FourCc::BG24 | FourCc::BGR3 => {
+            FrameFormatClass::PackedColor(PackedChannels::Rgb)
+        }
+        FourCc::RGBA | FourCc::BGRA => FrameFormatClass::PackedColor(PackedChannels::Rgba),
+        _ => return 0,
+    };
+    visible_frame_bytes(width, height, format).unwrap_or(0) as u64
+}
+
+fn threshold_luma_output_bytes(width: u32, height: u32) -> u64 {
+    visible_frame_bytes(width, height, FrameFormatClass::Luma8).unwrap_or(0) as u64
 }
 
 const fn threshold_path(

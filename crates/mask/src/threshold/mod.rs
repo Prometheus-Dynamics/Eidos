@@ -11,8 +11,9 @@ use eidos_core::{
     FrameLease, MaskFrame,
 };
 use eidos_frame::{
-    LumaPolicy, LumaSourceKind, PackedChannels, allocate_mask_like, luma_source, roi_view,
-    validate_mask_dst, validate_no_alias_if_required, validate_same_dimensions, validate_writable,
+    FrameFormatClass, LumaPolicy, LumaSourceKind, PackedChannels, allocate_mask_like, luma_source,
+    roi_view, validate_mask_dst, validate_no_alias_if_required, validate_same_dimensions,
+    validate_writable, visible_frame_bytes,
 };
 use eidos_scratch::{Scratch, ScratchDiagnostics};
 
