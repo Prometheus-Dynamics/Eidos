@@ -195,6 +195,10 @@ fn write_frame_overlay_row(
         dst.copy_from_slice(src);
         return Ok(());
     }
+    if src_channels == dst_channels && blend == BlendMode::Additive && src_layout.a.is_none() {
+        additive_same_layout_opaque_row(src, dst);
+        return Ok(());
+    }
 
     match blend {
         BlendMode::Replace => replace_overlay_row(src_layout, dst_layout, width, src, dst),
@@ -229,6 +233,12 @@ fn replace_overlay_row(
                 .map(|src_a| src[src_offset + src_a])
                 .unwrap_or(255);
         }
+    }
+}
+
+fn additive_same_layout_opaque_row(src: &[u8], dst: &mut [u8]) {
+    for (dst, src) in dst.iter_mut().zip(src.iter().copied()) {
+        *dst = dst.saturating_add(src);
     }
 }
 
