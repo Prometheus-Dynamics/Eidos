@@ -16,3 +16,8 @@ Add Docker, perf, soak, or hardware-specific suites only when they cover real be
 ## Additional Coverage
 
 - File-size linting is warning-only, supports `FILE_SIZE_EXCLUDE_DIRS=path1:path2`, and tracks any current exceptions through `testing/ci/file-size-baseline.txt`
+
+## Metrics Helpers
+
+- `testing/compare_opencv_eidos.py` joins OpenCV quick-compare metrics with one or more Eidos support-matrix metrics directories.
+- `testing/summarize_metrics.py` summarizes an Eidos metrics directory, optionally including an OpenCV join, and reports the slowest rows, scratch-heavy rows, fixture summaries, and operation-level OpenCV ratios.
