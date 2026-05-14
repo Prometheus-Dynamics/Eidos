@@ -344,7 +344,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 
 - [ ] Ensure every public operation name or config states the algorithm: Suzuki-Abe, Zhang-Suen, bilinear Bayer 3x3, binomial Gaussian, etc.
 - [ ] Ensure each operation has a scalar reference path with direct tests.
-- [ ] Ensure x86 backends cannot silently change algorithm mode.
+- [x] Ensure x86 backends cannot silently change algorithm mode. See `docs/backend-algorithm-guardrails.md`; backend modules are execution slots only, metrics expose backend selection, and scalar remains the named-mode oracle.
 - [ ] Add OpenCV parity tests where the algorithm is intended to match OpenCV behavior.
 - [ ] Add generated fixture images for visual sanity checks: threshold+contour, warp, draw overlay, demosaic, Lab/HSV round-trip.
 - [ ] Add edge-case tests for odd widths, odd heights, one-row images, one-column images, empty masks, full masks, and border-touching shapes.
