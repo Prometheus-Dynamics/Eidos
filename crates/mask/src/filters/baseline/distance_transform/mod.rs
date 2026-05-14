@@ -4,8 +4,6 @@ pub(crate) fn distance_transform_l1(
     dst: &mut MaskFrame,
     scratch: &mut Scratch,
 ) -> EidosResult<()> {
-    const INF: u32 = 255;
-
     validate_mask_dst(src)?;
     validate_mask_dst(dst)?;
     validate_same_dimensions(src.as_frame(), dst.as_frame())?;
@@ -21,67 +19,11 @@ pub(crate) fn distance_transform_l1(
     if distance_transform_l1_contiguous_u8(rows, dst, width, height)? {
         return Ok(());
     }
-    let distances = scratch.named_u32s("distance-transform-l1", width.saturating_mul(height));
-
-    for y in 0..height {
-        let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "distance transform source row is outside mask data",
-        })?;
-        for x in 0..width {
-            distances[y * width + x] = if row.data()[x] == 0 { 0 } else { INF };
-        }
-    }
-
-    for y in 0..height {
-        let row_start = y * width;
-        let (before, row_and_after) = distances.split_at_mut(row_start);
-        let row = &mut row_and_after[..width];
-        let prev_row = if y > 0 {
-            Some(&before[row_start - width..row_start])
-        } else {
-            None
-        };
-        for x in 0..width {
-            let mut best = row[x];
-            if x > 0 {
-                best = best.min(capped_distance_increment(row[x - 1]));
-            }
-            if let Some(prev_row) = prev_row {
-                best = best.min(capped_distance_increment(prev_row[x]));
-            }
-            row[x] = best;
-        }
-    }
-
-    for y in (0..height).rev() {
-        let row_start = y * width;
-        let (_, row_and_after) = distances.split_at_mut(row_start);
-        let (row, after) = row_and_after.split_at_mut(width);
-        let next_row = if y + 1 < height {
-            Some(&after[..width])
-        } else {
-            None
-        };
-        for x in (0..width).rev() {
-            let mut best = row[x];
-            if x + 1 < width {
-                best = best.min(capped_distance_increment(row[x + 1]));
-            }
-            if let Some(next_row) = next_row {
-                best = best.min(capped_distance_increment(next_row[x]));
-            }
-            row[x] = best;
-        }
-    }
-
-    let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
-    dst_rows.for_each_row_mut(|y, mut row| {
-        let src = &distances[y * width..(y + 1) * width];
-        for (dst, &distance) in row.data()[..width].iter_mut().zip(src.iter()) {
-            *dst = distance as u8;
-        }
-    });
-    Ok(())
+    let distances = scratch.named_bytes("distance-transform-l1-u8", width.saturating_mul(height));
+    initialize_distance_buffer_u8(rows, width, height, distances)?;
+    l1_forward_pass_u8(distances, width, height);
+    l1_backward_pass_u8(distances, width, height);
+    write_distance_buffer_u8(dst, width, distances)
 }
 
 pub(crate) fn distance_transform_l1_contiguous_u8(
@@ -832,6 +774,19 @@ pub(crate) fn write_distance_buffer(
         for x in 0..width {
             row.data()[x] = distances[y * width + x].min(255) as u8;
         }
+    });
+    Ok(())
+}
+
+pub(crate) fn write_distance_buffer_u8(
+    dst: &mut MaskFrame,
+    width: usize,
+    distances: &[u8],
+) -> EidosResult<()> {
+    let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
+    dst_rows.for_each_row_mut(|y, mut row| {
+        let src = &distances[y * width..(y + 1) * width];
+        row.data()[..width].copy_from_slice(src);
     });
     Ok(())
 }

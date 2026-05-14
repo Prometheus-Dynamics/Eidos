@@ -1749,6 +1749,7 @@ fn distance_transform_writes_l1_distances_for_foreground() {
         .expect("distance transform");
 
     assert_eq!(distance.scratch_diagnostics().named_regions, 1);
+    assert_eq!(distance.scratch_diagnostics().peak_capacity_bytes, 25);
     let plane = dst.as_frame().planes().pop().expect("dst plane");
     assert_eq!(&plane.data()[0..5], &[0, 0, 0, 0, 0]);
     assert_eq!(&plane.data()[5..6], &[0xA5]);

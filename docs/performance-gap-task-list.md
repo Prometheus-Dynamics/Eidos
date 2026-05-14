@@ -437,8 +437,8 @@ Current memory pressure is mainly explicit scratch, not allocator churn.
 
 ### Distance Transform
 
-- [ ] Identify which distance modes truly require `u32`/wide distance storage.
-- [x] Use `u16` or `u8` distance buffers when the output format and maximum distance permit it. L1 and chessboard now use capped `u8` storage for contiguous `R8` outputs; L2 already uses capped `u16` row work buffers.
+- [x] Identify which distance modes truly require `u32`/wide distance storage. L1 and chessboard only need capped `u8` storage for `R8` output semantics; L2 keeps wider row work buffers for squared-distance envelope math.
+- [x] Use `u16` or `u8` distance buffers when the output format and maximum distance permit it. L1 and chessboard now use capped `u8` storage; L2 already uses capped `u16` row work buffers.
 - [x] Reuse output as distance storage when the algorithm can safely write final distances in place. Contiguous L1/chessboard `R8` outputs use the destination plane as the distance buffer after alias validation.
 - [ ] Split L1/chessboard/L2 implementations so cheap modes do not inherit expensive scratch.
 - [ ] Add row-sliced passes where only previous/current/next rows are required.
