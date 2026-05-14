@@ -262,6 +262,31 @@ fn frame_overlay_composites_into_caller_destination() {
 #[test]
 fn frame_overlay_blend_modes_match_expected_mixed_layouts() {
     let src = OverlayFrame::try_from_frame(overlay_test_frame(FixtureFormat::Bgr3))
+        .expect("same-layout source");
+    let mut same_layout_dst = overlay_test_frame(FixtureFormat::Bgr3);
+    same_layout_dst
+        .visible_rows_mut(0)
+        .expect("same-layout rows")
+        .for_each_row_mut(|_, mut row| row.data().fill(1));
+    FrameOverlay::new(DrawConfig {
+        blend: BlendMode::SourceOver,
+        ..DrawConfig::default()
+    })
+    .apply(FrameOverlayArgs {
+        src: &src,
+        dst: &mut same_layout_dst,
+    })
+    .expect("same-layout source-over overlay");
+    assert_eq!(
+        &same_layout_dst
+            .planes()
+            .pop()
+            .expect("same-layout plane")
+            .data()[0..9],
+        &[30, 20, 10, 40, 30, 20, 50, 40, 30]
+    );
+
+    let src = OverlayFrame::try_from_frame(overlay_test_frame(FixtureFormat::Bgr3))
         .expect("opaque packed source");
     let mut source_over_dst = overlay_test_frame(FixtureFormat::Rgba);
     FrameOverlay::new(DrawConfig {

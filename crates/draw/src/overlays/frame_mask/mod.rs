@@ -188,7 +188,10 @@ fn write_frame_overlay_row(
             reason: "frame overlay destination row is shorter than visible width",
         })?;
 
-    if blend == BlendMode::Replace && src_channels == dst_channels {
+    if src_channels == dst_channels
+        && (blend == BlendMode::Replace
+            || (blend == BlendMode::SourceOver && src_layout.a.is_none()))
+    {
         dst.copy_from_slice(src);
         return Ok(());
     }
