@@ -33,7 +33,7 @@ Current reference run:
 
 ## Cross-Cutting Work
 
-- [ ] Add a shared perf notes table to each crate task file with: baseline, OpenCV ratio, scratch, chosen next action, and keep/reject result.
+- [x] Add a shared perf notes table to each crate task file with: baseline, OpenCV ratio, scratch, chosen next action, and keep/reject result. See `docs/performance-crate-notes.md`.
 - [x] Add a small script that prints the top `>1.5x`, `>10 ms`, and `>100 KiB scratch` rows from the latest metrics directory. `testing/summarize_metrics.py` can summarize an Eidos metrics directory and optional OpenCV join.
 - [x] Add a comparison script mode that groups by operation and reports worst, median, and best fixture ratio instead of only row-level ratios. `testing/summarize_metrics.py --opencv-join ...` emits operation-level worst/median/best ratios.
 - [x] Add a bench mode for common video-path formats only: `R8`, `GREY`, `NV12`, `YUYV`, `RGBA`, `BGRA`. `support_matrix --format-set common-video` narrows rows to those formats.
