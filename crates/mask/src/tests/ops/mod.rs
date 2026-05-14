@@ -1759,6 +1759,33 @@ fn distance_transform_writes_l1_distances_for_foreground() {
 }
 
 #[test]
+fn distance_transform_l1_reuses_contiguous_output_as_u8_storage() {
+    let source = [
+        0, 255, 255, 0, 255, 255, 255, 255, 0, 255, 255, 255, 0, 255, 255, 255, 255, 255, 255, 255,
+        0, 255, 255, 255, 255, 255, 255, 0, 255, 255,
+    ];
+    let src = mask_frame(6, 5, 0, &source);
+    let mut dst = mask_frame(6, 5, 0, &[0xA5; 30]);
+
+    let mut distance = DistanceTransform::new();
+    distance
+        .apply_metric(
+            DistanceMetric::L1,
+            DistanceTransformArgs {
+                src: &src,
+                dst: &mut dst,
+            },
+        )
+        .expect("distance transform");
+
+    assert_eq!(distance.scratch_diagnostics().peak_capacity_bytes, 0);
+    assert_eq!(
+        visible_mask_bytes(&dst, 6, 5),
+        distance_transform_oracle(&source, 6, 5, DistanceMetric::L1)
+    );
+}
+
+#[test]
 fn distance_transform_supports_chessboard_and_l2_metrics_and_label_policy() {
     let mut src = FrameFixture::new(FixtureSize {
         width: 5,
