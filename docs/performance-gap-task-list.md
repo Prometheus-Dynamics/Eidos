@@ -260,7 +260,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 ### `eidos-scratch`
 
 - [ ] Add named scratch arenas so metrics identify which buffer causes high-water use.
-- [ ] Add typed scratch helpers for row rings, bitsets, queues, labels, histograms, and maps.
+- [x] Add typed scratch helpers for row rings, bitsets, queues, labels, histograms, and maps. Scratch now has semantic helpers for row rings, bitset frames, compact deques, label buffers, zeroed `u32` histograms, and `u32` maps.
 - [ ] Add clear/reuse policies that avoid full-frame zeroing when generation counters are enough.
 - [ ] Add memory budget enforcement hooks for CM5-style constrained targets.
 - [ ] Add per-operation scratch plan docs.

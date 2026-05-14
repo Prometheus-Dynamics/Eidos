@@ -194,6 +194,16 @@ impl Scratch {
         region
     }
 
+    pub fn named_u32_histogram(&mut self, name: impl Into<String>, bins: usize) -> &mut [u32] {
+        let histogram = self.named_u32s(format!("{}-histogram-u32", name.into()), bins);
+        histogram.fill(0);
+        histogram
+    }
+
+    pub fn named_u32_map(&mut self, name: impl Into<String>, len: usize) -> &mut [u32] {
+        self.named_u32s(format!("{}-map-u32", name.into()), len)
+    }
+
     pub fn named_label_buffer(
         &mut self,
         name: impl Into<String>,

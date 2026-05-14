@@ -208,6 +208,38 @@ fn named_label_buffer_uses_u16_until_label_range_requires_u32() {
 }
 
 #[test]
+fn named_histogram_and_map_helpers_use_semantic_regions() {
+    let mut scratch = Scratch::new();
+    {
+        let histogram = scratch.named_u32_histogram("otsu", 256);
+        assert_eq!(histogram.len(), 256);
+        histogram[7] = 3;
+    }
+    {
+        let histogram = scratch.named_u32_histogram("otsu", 256);
+        assert_eq!(histogram[7], 0);
+    }
+    {
+        let map = scratch.named_u32_map("labels", 5);
+        assert_eq!(map, &[0, 0, 0, 0, 0]);
+        map[2] = 11;
+    }
+
+    let diagnostics = scratch.diagnostics();
+    assert_eq!(diagnostics.named_regions, 2);
+    assert!(diagnostics.named_region_details.iter().any(|detail| {
+        detail.name == "otsu-histogram-u32"
+            && detail.element_type == "u32"
+            && detail.live_bytes == 256 * std::mem::size_of::<u32>()
+    }));
+    assert!(diagnostics.named_region_details.iter().any(|detail| {
+        detail.name == "labels-map-u32"
+            && detail.element_type == "u32"
+            && detail.live_bytes == 5 * std::mem::size_of::<u32>()
+    }));
+}
+
+#[test]
 fn named_row_runs_reuse_capacity_and_use_half_open_spans() {
     let mut scratch = Scratch::new();
     {
