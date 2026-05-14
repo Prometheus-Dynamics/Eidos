@@ -11,6 +11,20 @@ pub fn fill_u8(width: usize, row: &mut [u8], value: u8) {
     crate::pixels::fill_u8_row(width, row, value);
 }
 
+pub fn saturating_sub_constant_u8(width: usize, row: &mut [u8], value: u8) {
+    crate::pixels::saturating_sub_constant_u8_row(width, row, value);
+}
+
+pub fn masked_saturating_add_else_sub_u8(
+    width: usize,
+    mask: &[u8],
+    row: &mut [u8],
+    add_value: u8,
+    sub_value: u8,
+) {
+    crate::pixels::masked_saturating_add_else_sub_u8_row(width, mask, row, add_value, sub_value);
+}
+
 pub fn copy_u8(width: usize, src: &[u8], dst: &mut [u8]) -> EidosResult<usize> {
     crate::pixels::copy_u8_row(width, src, dst)
 }
@@ -110,6 +124,30 @@ pub fn mask_highlight_replace_packed(
     b: u8,
 ) -> bool {
     crate::pixels::mask_highlight_replace_packed_row(channels, width, mask, row, r, g, b)
+}
+
+pub fn mask_highlight_average_packed(
+    channels: PackedChannels,
+    width: usize,
+    mask: &[u8],
+    row: &mut [u8],
+    r: u8,
+    g: u8,
+    b: u8,
+) -> bool {
+    crate::pixels::mask_highlight_average_packed_row(channels, width, mask, row, r, g, b)
+}
+
+pub fn mask_highlight_additive_packed(
+    channels: PackedChannels,
+    width: usize,
+    mask: &[u8],
+    row: &mut [u8],
+    r: u8,
+    g: u8,
+    b: u8,
+) -> bool {
+    crate::pixels::mask_highlight_additive_packed_row(channels, width, mask, row, r, g, b)
 }
 
 pub fn mask_apply_rgba_replace_packed(

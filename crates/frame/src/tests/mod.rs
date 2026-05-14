@@ -4024,6 +4024,13 @@ fn row_kernel_scalar_facade_matches_frame_owned_helpers() {
     assert_eq!(&copied[..4], &[3, 3, 3, 3]);
     assert_eq!(copied[4], 33);
 
+    crate::row_kernels::scalar::saturating_sub_constant_u8(5, &mut copied, 2);
+    assert_eq!(&copied[..5], &[1, 1, 1, 1, 31]);
+
+    let mask = [0, 255, 0, 255, 255];
+    crate::row_kernels::scalar::masked_saturating_add_else_sub_u8(5, &mask, &mut copied, 4, 3);
+    assert_eq!(&copied[..5], &[0, 5, 0, 5, 35]);
+
     let mut threshold = [0; 5];
     crate::row_kernels::scalar::threshold_luma(16, &src, &mut threshold);
     assert_eq!(threshold, [0, 0, 255, 255, 255]);
@@ -4066,6 +4073,28 @@ fn row_kernel_scalar_facade_exposes_blend_and_mask_writes() {
         3
     ));
     assert_eq!(row, [10, 20, 30, 1, 2, 3, 1, 2, 3]);
+
+    assert!(crate::row_kernels::scalar::mask_highlight_average_packed(
+        PackedChannels::Rgb,
+        3,
+        &mask,
+        &mut row,
+        9,
+        8,
+        7
+    ));
+    assert_eq!(row, [10, 20, 30, 5, 5, 5, 5, 5, 5]);
+
+    assert!(crate::row_kernels::scalar::mask_highlight_additive_packed(
+        PackedChannels::Rgb,
+        3,
+        &mask,
+        &mut row,
+        250,
+        8,
+        7
+    ));
+    assert_eq!(row, [10, 20, 30, 255, 13, 12, 255, 13, 12]);
 
     let src = [200, 0, 0, 128, 0, 200, 0, 255];
     let mut dst = [0, 100, 0, 255, 0, 0, 100, 255];
