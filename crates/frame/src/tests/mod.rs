@@ -517,6 +517,48 @@ fn border_row_policies_match_documented_coordinate_semantics() {
     );
 }
 
+#[test]
+fn neighborhood_3x3_u8_clamp_matches_edge_replicated_oracle() {
+    for width in [0usize, 1, 2, 3, 7, 16, 17] {
+        let row0: Vec<u8> = (0..width).map(|x| (x as u8).wrapping_mul(3)).collect();
+        let row1: Vec<u8> = (0..width)
+            .map(|x| (x as u8).wrapping_mul(5).wrapping_add(1))
+            .collect();
+        let row2: Vec<u8> = (0..width)
+            .map(|x| (x as u8).wrapping_mul(7).wrapping_add(2))
+            .collect();
+        if width == 0 {
+            assert_eq!(
+                neighborhood_3x3_u8_clamp(&row0, &row1, &row2, 0, width),
+                None
+            );
+            continue;
+        }
+        for x in 0..width {
+            let left = x.saturating_sub(1);
+            let right = (x + 1).min(width - 1);
+            let expected = Neighborhood3x3U8 {
+                values: [
+                    row0[left],
+                    row0[x],
+                    row0[right],
+                    row1[left],
+                    row1[x],
+                    row1[right],
+                    row2[left],
+                    row2[x],
+                    row2[right],
+                ],
+            };
+            assert_eq!(
+                neighborhood_3x3_u8_clamp(&row0, &row1, &row2, x, width),
+                Some(expected),
+                "width {width}, x {x}"
+            );
+        }
+    }
+}
+
 fn gradient_3x3_oracle(
     mode: Gradient3x3MagnitudeMode,
     row0: &[u8],

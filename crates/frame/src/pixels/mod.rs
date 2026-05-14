@@ -514,6 +514,58 @@ pub enum BorderSample {
     Skip,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Neighborhood3x3U8 {
+    pub values: [u8; 9],
+}
+
+impl Neighborhood3x3U8 {
+    #[inline(always)]
+    pub fn top_left(self) -> u8 {
+        self.values[0]
+    }
+
+    #[inline(always)]
+    pub fn top(self) -> u8 {
+        self.values[1]
+    }
+
+    #[inline(always)]
+    pub fn top_right(self) -> u8 {
+        self.values[2]
+    }
+
+    #[inline(always)]
+    pub fn middle_left(self) -> u8 {
+        self.values[3]
+    }
+
+    #[inline(always)]
+    pub fn center(self) -> u8 {
+        self.values[4]
+    }
+
+    #[inline(always)]
+    pub fn middle_right(self) -> u8 {
+        self.values[5]
+    }
+
+    #[inline(always)]
+    pub fn bottom_left(self) -> u8 {
+        self.values[6]
+    }
+
+    #[inline(always)]
+    pub fn bottom(self) -> u8 {
+        self.values[7]
+    }
+
+    #[inline(always)]
+    pub fn bottom_right(self) -> u8 {
+        self.values[8]
+    }
+}
+
 pub fn border_sample_1d(policy: BorderRowPolicy, coord: isize, len: usize) -> BorderSample {
     if len == 0 {
         return match policy {
@@ -562,6 +614,33 @@ fn reflect_border_index(coord: isize, len: usize) -> usize {
         value = period - value;
     }
     value as usize
+}
+
+pub fn neighborhood_3x3_u8_clamp(
+    row0: &[u8],
+    row1: &[u8],
+    row2: &[u8],
+    x: usize,
+    len: usize,
+) -> Option<Neighborhood3x3U8> {
+    if len == 0 || x >= len || row0.len() < len || row1.len() < len || row2.len() < len {
+        return None;
+    }
+    let left = x.saturating_sub(1);
+    let right = (x + 1).min(len - 1);
+    Some(Neighborhood3x3U8 {
+        values: [
+            row0[left],
+            row0[x],
+            row0[right],
+            row1[left],
+            row1[x],
+            row1[right],
+            row2[left],
+            row2[x],
+            row2[right],
+        ],
+    })
 }
 
 #[inline(always)]
@@ -2065,19 +2144,11 @@ pub(super) fn slice_has_zero_u8_scalar(values: &[u8]) -> bool {
 
 #[inline(always)]
 fn median_3x3_u8_clamp_pixel(row0: &[u8], row1: &[u8], row2: &[u8], x: usize, len: usize) -> u8 {
-    let left = x.saturating_sub(1);
-    let right = (x + 1).min(len - 1);
-    median9_u8([
-        row0[left],
-        row0[x],
-        row0[right],
-        row1[left],
-        row1[x],
-        row1[right],
-        row2[left],
-        row2[x],
-        row2[right],
-    ])
+    median9_u8(
+        neighborhood_3x3_u8_clamp(row0, row1, row2, x, len)
+            .expect("median 3x3 clamp caller validates row width")
+            .values,
+    )
 }
 
 fn median9_u8(mut values: [u8; 9]) -> u8 {
@@ -2119,16 +2190,16 @@ fn gradient_3x3_magnitude_u8_clamp_pixel(
     x: usize,
     len: usize,
 ) -> u8 {
-    let left = x.saturating_sub(1);
-    let right = (x + 1).min(len - 1);
-    let tl = i16::from(row0[left]);
-    let tc = i16::from(row0[x]);
-    let tr = i16::from(row0[right]);
-    let ml = i16::from(row1[left]);
-    let mr = i16::from(row1[right]);
-    let bl = i16::from(row2[left]);
-    let bc = i16::from(row2[x]);
-    let br = i16::from(row2[right]);
+    let n = neighborhood_3x3_u8_clamp(row0, row1, row2, x, len)
+        .expect("gradient 3x3 clamp caller validates row width");
+    let tl = i16::from(n.top_left());
+    let tc = i16::from(n.top());
+    let tr = i16::from(n.top_right());
+    let ml = i16::from(n.middle_left());
+    let mr = i16::from(n.middle_right());
+    let bl = i16::from(n.bottom_left());
+    let bc = i16::from(n.bottom());
+    let br = i16::from(n.bottom_right());
     let (gx, gy, divisor) = match mode {
         Gradient3x3MagnitudeMode::Sobel => (
             (tr + 2 * mr + br) - (tl + 2 * ml + bl),
