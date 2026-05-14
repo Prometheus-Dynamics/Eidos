@@ -316,7 +316,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [ ] Add direct native paths for every common camera/video format: `NV12`, `YUYV`, `R8`, `GREY`, `RGBA`, `BGRA`.
 - [ ] Add explicit slow-path labels when an operation is forced through derived luma or conversion.
 - [ ] Add plan objects for repeated conversions in video streams.
-- [ ] Add exact tolerance docs for color conversions before SIMD/table changes.
+- [x] Add exact tolerance docs for color conversions before SIMD/table changes. See `docs/color-conversion-tolerances.md`; it records exact-byte requirements for HSV, YCbCr, premultiply/unpremultiply, and Bayer, plus the current Lab encoded and round-trip byte tolerances.
 
 ### Topology And Iterative Operations
 
