@@ -15,14 +15,14 @@ pub use types::{
     AlphaPremultiply, AlphaUnpremultiply, ApplyMaskArgs, BayerColorPolicy, BayerDemosaicAlgorithm,
     BayerDemosaicToRgb, BayerToLuma, ChannelSwap, ColorAdjust, ColorAdjustArgs, ColorAdjustConfig,
     ColorAdjustmentBoundaries, ColorConvertArgs, ColorConvertRoiArgs, ColorHistogram,
-    ColorHistogramArgs, ColorHistogramResult, ColorHistogramRoiArgs, ColorMask, ColorMaskArgs,
-    ColorMaskConfig, ColorMaskMaskedArgs, ColorMaskRoiArgs, ColorPercentileStats, ColorPercentiles,
-    ColorStats, ColorStatsArgs, ColorStatsMaskedArgs, ColorStatsResult, ColorStatsRoiArgs,
-    ColorToLuma, ColorToLumaArgs, ColorToLumaRoiArgs, HighBitDepthColorPolicy, HslRange, HsvRange,
-    HsvToRgbFrame, InPlaceChannelSwap, JointHistogram, JointHistogramArgs, JointHistogramResult,
-    JointHistogramView, LabConversionPolicy, LabF32, LabToRgbFrame, LumaCoefficientPolicy,
-    LumaCoefficients, MaskApplicator, MergeMasks, MergeMasksArgs, RgbToHsvFrame, RgbToLabFrame,
-    RgbToYcbcrFrame, WeightedColorSample, YcbcrToRgbFrame,
+    ColorHistogramArgs, ColorHistogramResult, ColorHistogramRoiArgs, ColorHistogramView, ColorMask,
+    ColorMaskArgs, ColorMaskConfig, ColorMaskMaskedArgs, ColorMaskRoiArgs, ColorPercentileStats,
+    ColorPercentiles, ColorStats, ColorStatsArgs, ColorStatsMaskedArgs, ColorStatsResult,
+    ColorStatsRoiArgs, ColorToLuma, ColorToLumaArgs, ColorToLumaRoiArgs, HighBitDepthColorPolicy,
+    HslRange, HsvRange, HsvToRgbFrame, InPlaceChannelSwap, JointHistogram, JointHistogramArgs,
+    JointHistogramResult, JointHistogramView, LabConversionPolicy, LabF32, LabToRgbFrame,
+    LumaCoefficientPolicy, LumaCoefficients, MaskApplicator, MergeMasks, MergeMasksArgs,
+    RgbToHsvFrame, RgbToLabFrame, RgbToYcbcrFrame, WeightedColorSample, YcbcrToRgbFrame,
 };
 
 #[cfg(test)]

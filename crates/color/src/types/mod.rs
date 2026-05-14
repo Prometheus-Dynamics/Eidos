@@ -182,6 +182,12 @@ pub struct ColorHistogramResult {
     pub channels: [[u32; 256]; 4],
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub struct ColorHistogramView<'a> {
+    pub channel_count: usize,
+    pub channels: &'a [[u32; 256]; 4],
+}
+
 #[derive(Default)]
 pub struct ColorHistogram;
 

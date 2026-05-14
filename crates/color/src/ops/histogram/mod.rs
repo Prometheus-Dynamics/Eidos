@@ -1,6 +1,6 @@
 use super::*;
 use crate::ops::baseline::{collect_roi_pixels, validate_roi};
-use crate::types::JointHistogramView;
+use crate::types::{ColorHistogramView, JointHistogramView};
 
 impl ColorHistogram {
     pub fn new() -> Self {
@@ -8,6 +8,22 @@ impl ColorHistogram {
     }
 
     pub fn calculate(&mut self, args: ColorHistogramArgs<'_>) -> EidosResult<ColorHistogramResult> {
+        let mut channels = [[0u32; 256]; 4];
+        let channel_count = {
+            let view = self.calculate_into(args, &mut channels)?;
+            view.channel_count
+        };
+        Ok(ColorHistogramResult {
+            channel_count,
+            channels,
+        })
+    }
+
+    pub fn calculate_into<'a>(
+        &mut self,
+        args: ColorHistogramArgs<'_>,
+        channels_out: &'a mut [[u32; 256]; 4],
+    ) -> EidosResult<ColorHistogramView<'a>> {
         let src = validate_readable(args.src)?;
         let channels = match src.format_class() {
             FrameFormatClass::PackedColor(channels) => channels,
@@ -19,12 +35,12 @@ impl ColorHistogram {
         };
         let width = args.src.plane_shape(0)?.width;
         let src_rows = args.src.visible_rows(0)?;
-        let mut result = ColorHistogramResult {
+        channels_out.fill([0; 256]);
+        histogram_rows(channels, width, src_rows, channels_out)?;
+        Ok(ColorHistogramView {
             channel_count: channels.bytes_per_pixel(),
-            channels: [[0; 256]; 4],
-        };
-        histogram_rows(channels, width, src_rows, &mut result.channels)?;
-        Ok(result)
+            channels: channels_out,
+        })
     }
 
     pub fn calculate_roi(
