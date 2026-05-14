@@ -6,7 +6,7 @@ use crate::{
     RoiLumaRows, RoiPackedColorRow, RoiPackedColorRows, YuvChroma, luma_strided_row,
     min_max_strided_u8_row, min_max_u8_row, packed_luma, packed_luma_fast, packed_luma_rgb,
     packed_luma_row, packed_rgb_offsets, sum_abs_diff_luma_strided_row, sum_abs_diff_native_row,
-    sum_abs_diff_packed_luma_row, validate_host_readable_layout, validate_readable,
+    sum_abs_diff_packed_luma_pair_row, validate_host_readable_layout, validate_readable,
     validate_subsampled_roi_alignment, validate_writable,
 };
 
@@ -614,28 +614,35 @@ pub fn sum_abs_diff_luma_rows(prev: LumaRow<'_>, current: LumaRow<'_>) -> EidosR
         (
             LumaSourceKind::PackedColor(prev_channels),
             LumaSourceKind::PackedColor(current_channels),
-        ) if prev_channels == current_channels => {
-            let bpp = prev_channels.bytes_per_pixel();
-            let required = width
-                .checked_mul(bpp)
-                .ok_or(EidosError::InvalidFrameDescriptor {
-                    reason: "packed luma row pair byte count overflowed",
-                })?;
-            let prev = prev
-                .data()
-                .get(..required)
-                .ok_or(EidosError::InvalidFrameDescriptor {
-                    reason: "previous packed row is shorter than visible width",
-                })?;
-            let current =
-                current
-                    .data()
-                    .get(..required)
+        ) => {
+            let prev_bpp = prev_channels.bytes_per_pixel();
+            let current_bpp = current_channels.bytes_per_pixel();
+            let prev_required =
+                width
+                    .checked_mul(prev_bpp)
                     .ok_or(EidosError::InvalidFrameDescriptor {
-                        reason: "current packed row is shorter than visible width",
+                        reason: "previous packed luma row byte count overflowed",
                     })?;
-            Ok(sum_abs_diff_packed_luma_row(
+            let current_required =
+                width
+                    .checked_mul(current_bpp)
+                    .ok_or(EidosError::InvalidFrameDescriptor {
+                        reason: "current packed luma row byte count overflowed",
+                    })?;
+            let prev =
+                prev.data()
+                    .get(..prev_required)
+                    .ok_or(EidosError::InvalidFrameDescriptor {
+                        reason: "previous packed row is shorter than visible width",
+                    })?;
+            let current = current.data().get(..current_required).ok_or(
+                EidosError::InvalidFrameDescriptor {
+                    reason: "current packed row is shorter than visible width",
+                },
+            )?;
+            Ok(sum_abs_diff_packed_luma_pair_row(
                 prev_channels,
+                current_channels,
                 width,
                 prev,
                 current,

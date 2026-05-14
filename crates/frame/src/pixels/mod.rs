@@ -1422,6 +1422,62 @@ pub fn sum_abs_diff_packed_luma_row(
     }
 }
 
+pub fn sum_abs_diff_packed_luma_pair_row(
+    prev_channels: PackedChannels,
+    current_channels: PackedChannels,
+    width: usize,
+    prev: &[u8],
+    current: &[u8],
+) -> u64 {
+    if prev_channels == current_channels {
+        return sum_abs_diff_packed_luma_row(prev_channels, width, prev, current);
+    }
+    match (prev_channels, current_channels) {
+        (PackedChannels::Rgb, PackedChannels::Bgr) => {
+            sum_abs_diff_packed_luma_pair_row_layout::<3, 0, 1, 2, 3, 2, 1, 0>(width, prev, current)
+        }
+        (PackedChannels::Rgb, PackedChannels::Rgba) => {
+            sum_abs_diff_packed_luma_pair_row_layout::<3, 0, 1, 2, 4, 0, 1, 2>(width, prev, current)
+        }
+        (PackedChannels::Rgb, PackedChannels::Bgra) => {
+            sum_abs_diff_packed_luma_pair_row_layout::<3, 0, 1, 2, 4, 2, 1, 0>(width, prev, current)
+        }
+        (PackedChannels::Bgr, PackedChannels::Rgb) => {
+            sum_abs_diff_packed_luma_pair_row_layout::<3, 2, 1, 0, 3, 0, 1, 2>(width, prev, current)
+        }
+        (PackedChannels::Bgr, PackedChannels::Rgba) => {
+            sum_abs_diff_packed_luma_pair_row_layout::<3, 2, 1, 0, 4, 0, 1, 2>(width, prev, current)
+        }
+        (PackedChannels::Bgr, PackedChannels::Bgra) => {
+            sum_abs_diff_packed_luma_pair_row_layout::<3, 2, 1, 0, 4, 2, 1, 0>(width, prev, current)
+        }
+        (PackedChannels::Rgba, PackedChannels::Rgb) => {
+            sum_abs_diff_packed_luma_pair_row_layout::<4, 0, 1, 2, 3, 0, 1, 2>(width, prev, current)
+        }
+        (PackedChannels::Rgba, PackedChannels::Bgr) => {
+            sum_abs_diff_packed_luma_pair_row_layout::<4, 0, 1, 2, 3, 2, 1, 0>(width, prev, current)
+        }
+        (PackedChannels::Rgba, PackedChannels::Bgra) => {
+            sum_abs_diff_packed_luma_pair_row_layout::<4, 0, 1, 2, 4, 2, 1, 0>(width, prev, current)
+        }
+        (PackedChannels::Bgra, PackedChannels::Rgb) => {
+            sum_abs_diff_packed_luma_pair_row_layout::<4, 2, 1, 0, 3, 0, 1, 2>(width, prev, current)
+        }
+        (PackedChannels::Bgra, PackedChannels::Bgr) => {
+            sum_abs_diff_packed_luma_pair_row_layout::<4, 2, 1, 0, 3, 2, 1, 0>(width, prev, current)
+        }
+        (PackedChannels::Bgra, PackedChannels::Rgba) => {
+            sum_abs_diff_packed_luma_pair_row_layout::<4, 2, 1, 0, 4, 0, 1, 2>(width, prev, current)
+        }
+        (PackedChannels::Rgb, PackedChannels::Rgb)
+        | (PackedChannels::Bgr, PackedChannels::Bgr)
+        | (PackedChannels::Rgba, PackedChannels::Rgba)
+        | (PackedChannels::Bgra, PackedChannels::Bgra) => {
+            sum_abs_diff_packed_luma_row(prev_channels, width, prev, current)
+        }
+    }
+}
+
 pub fn abs_diff_packed_luma_row(
     channels: PackedChannels,
     width: usize,
@@ -2463,6 +2519,43 @@ fn sum_abs_diff_packed_luma_row_layout<
     {
         let prev_luma = packed_luma_rgb(prev[R], prev[G], prev[B]);
         let current_luma = packed_luma_rgb(current[R], current[G], current[B]);
+        sum += u64::from(current_luma.abs_diff(prev_luma));
+    }
+    sum
+}
+
+#[inline]
+fn sum_abs_diff_packed_luma_pair_row_layout<
+    const PREV_BPP: usize,
+    const PREV_R: usize,
+    const PREV_G: usize,
+    const PREV_B: usize,
+    const CURRENT_BPP: usize,
+    const CURRENT_R: usize,
+    const CURRENT_G: usize,
+    const CURRENT_B: usize,
+>(
+    width: usize,
+    prev: &[u8],
+    current: &[u8],
+) -> u64 {
+    let len = width
+        .min(prev.len() / PREV_BPP)
+        .min(current.len() / CURRENT_BPP);
+    let mut sum = 0u64;
+    for x in 0..len {
+        let prev_base = x * PREV_BPP;
+        let current_base = x * CURRENT_BPP;
+        let prev_luma = packed_luma_rgb(
+            prev[prev_base + PREV_R],
+            prev[prev_base + PREV_G],
+            prev[prev_base + PREV_B],
+        );
+        let current_luma = packed_luma_rgb(
+            current[current_base + CURRENT_R],
+            current[current_base + CURRENT_G],
+            current[current_base + CURRENT_B],
+        );
         sum += u64::from(current_luma.abs_diff(prev_luma));
     }
     sum

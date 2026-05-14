@@ -1121,6 +1121,56 @@ fn abs_diff_packed_luma_pair_row_matches_scalar_oracle_for_layout_pairs() {
 }
 
 #[test]
+fn sum_abs_diff_packed_luma_pair_row_matches_scalar_oracle_for_layout_pairs() {
+    for prev_channels in [
+        PackedChannels::Rgb,
+        PackedChannels::Bgr,
+        PackedChannels::Rgba,
+        PackedChannels::Bgra,
+    ] {
+        for current_channels in [
+            PackedChannels::Rgb,
+            PackedChannels::Bgr,
+            PackedChannels::Rgba,
+            PackedChannels::Bgra,
+        ] {
+            let prev_bpp = prev_channels.bytes_per_pixel();
+            let current_bpp = current_channels.bytes_per_pixel();
+            let prev_offsets = packed_rgb_offsets(prev_channels);
+            let current_offsets = packed_rgb_offsets(current_channels);
+            for width in [0usize, 1, 2, 7, 16, 31, 48, 95] {
+                let prev: Vec<u8> = (0..width * prev_bpp)
+                    .map(|index| ((index * 23 + width * 17 + prev_bpp * 3) & 0xff) as u8)
+                    .collect();
+                let current: Vec<u8> = (0..width * current_bpp)
+                    .map(|index| ((index * 37 + width * 7 + current_bpp * 5) & 0xff) as u8)
+                    .collect();
+                let expected = prev
+                    .chunks_exact(prev_bpp)
+                    .zip(current.chunks_exact(current_bpp))
+                    .map(|(prev, current)| {
+                        let prev_luma = packed_luma_fast(prev, prev_offsets);
+                        let current_luma = packed_luma_fast(current, current_offsets);
+                        u64::from(current_luma.abs_diff(prev_luma))
+                    })
+                    .sum::<u64>();
+                assert_eq!(
+                    sum_abs_diff_packed_luma_pair_row(
+                        prev_channels,
+                        current_channels,
+                        width,
+                        &prev,
+                        &current,
+                    ),
+                    expected,
+                    "prev {prev_channels:?}, current {current_channels:?}, width {width}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn sum_abs_diff_luma_strided_row_matches_scalar_oracle_for_tail_widths() {
     for width in 0..65usize {
         let prev: Vec<u8> = (0..width * 2 + 3)

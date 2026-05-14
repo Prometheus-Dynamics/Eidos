@@ -362,7 +362,7 @@ These are the largest OpenCV ratio gaps. The goal is to make packed formats resp
 - [ ] Add scalar row kernels for fused `RGB3/BGR3/RG24/BG24/RGBA/BGRA/YUYV -> threshold`.
 - [x] Add scalar row kernels for fused two-input packed luma `absolute_difference`. `abs_diff_packed_luma_pair_row` now covers same-layout and mixed packed3/packed4 pairs, with same-layout dispatch preserving the existing x86 row.
 - [ ] Add scalar row kernels for fused two-input packed luma `threshold_difference`.
-- [ ] Add scalar row kernels for fused packed luma `sum_abs_diff` for scene scoring.
+- [x] Add scalar row kernels for fused packed luma `sum_abs_diff` for scene scoring. `sum_abs_diff_packed_luma_pair_row` now covers same-layout and mixed packed3/packed4 pairs, with same-layout dispatch preserving the existing x86 row.
 - [ ] Split dispatch by format once before the hot loop; remove format checks inside row loops where present.
 - [ ] Add YUYV-specific luma extraction that loads only Y bytes.
 - [ ] Add RGBA/BGRA-specific scalar loops that ignore alpha without branchy channel maps.
@@ -388,7 +388,7 @@ These are the largest OpenCV ratio gaps. The goal is to make packed formats resp
 - [ ] Route `mask::threshold_triangle` histogram collection through packed luma row kernels.
 - [ ] Route `mask::apply_luma_arithmetic` packed formats through fused packed arithmetic kernels. Packed `AbsDiff` now routes through the frame-owned packed luma pair absdiff row; non-absdiff modes still need fused ownership.
 - [x] Route `motion::absolute_difference` packed formats through fused packed absdiff kernels. Raw packed absdiff now uses `abs_diff_packed_luma_pair_row` for same-layout and mixed packed3/packed4 pairs.
-- [ ] Route `motion::scene_change` packed formats through fused packed SAD kernels. Same-layout packed sum-only rows use `sum_abs_diff_packed_luma_row`; score/report stats still use scalar same-layout packed loops and mixed-layout generic reads.
+- [ ] Route `motion::scene_change` packed formats through fused packed SAD kernels. Sum-only rows now use `sum_abs_diff_packed_luma_pair_row` for same-layout and mixed packed3/packed4 pairs; score/report stats still use scalar same-layout packed loops and mixed-layout generic reads.
 - [ ] Route `filter::blur_median` packed row-ring fill through shared packed luma kernels.
 - [ ] Route `filter::blur_gaussian`, DoG, unsharp, and high-boost packed row-ring fill through shared packed luma kernels.
 - [ ] Verify packed rows do not allocate or materialize full luma frames unless the caller explicitly asks for reuse.
