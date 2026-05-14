@@ -759,6 +759,15 @@ fn color_histogram_stats_and_percentiles_match_full_frame_oracles() {
     assert_eq!(joint.second_channel, 1);
     assert_eq!(joint.bins, joint_histogram_rg_oracle(&pixels));
 
+    let mut reusable_bins = vec![7u32; JointHistogram::BIN_COUNT];
+    let mut joint_histogram = JointHistogram::new();
+    let joint_view = joint_histogram
+        .calculate_into(JointHistogramArgs { src: &frame }, &mut reusable_bins)
+        .expect("joint into");
+    assert_eq!(joint_view.first_channel, 0);
+    assert_eq!(joint_view.second_channel, 1);
+    assert_eq!(joint_view.bins, joint.bins.as_slice());
+
     let stats = ColorStats::new()
         .calculate(ColorStatsArgs { src: &frame })
         .expect("stats");

@@ -196,6 +196,13 @@ pub struct JointHistogramResult {
     pub bins: Vec<u32>,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub struct JointHistogramView<'a> {
+    pub first_channel: usize,
+    pub second_channel: usize,
+    pub bins: &'a [u32],
+}
+
 #[derive(Default)]
 pub struct JointHistogram;
 

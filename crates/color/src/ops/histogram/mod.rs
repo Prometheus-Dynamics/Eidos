@@ -1,5 +1,7 @@
 use super::*;
 use crate::ops::baseline::{collect_roi_pixels, validate_roi};
+use crate::types::JointHistogramView;
+
 impl ColorHistogram {
     pub fn new() -> Self {
         Self
@@ -58,11 +60,36 @@ impl ColorHistogram {
 }
 
 impl JointHistogram {
+    pub const BIN_COUNT: usize = 256 * 256;
+
     pub fn new() -> Self {
         Self
     }
 
     pub fn calculate(&mut self, args: JointHistogramArgs<'_>) -> EidosResult<JointHistogramResult> {
+        let mut bins = vec![0u32; Self::BIN_COUNT];
+        let (first_channel, second_channel) = {
+            let view = self.calculate_into(args, &mut bins)?;
+            (view.first_channel, view.second_channel)
+        };
+        Ok(JointHistogramResult {
+            first_channel,
+            second_channel,
+            bins,
+        })
+    }
+
+    pub fn calculate_into<'a>(
+        &mut self,
+        args: JointHistogramArgs<'_>,
+        bins: &'a mut [u32],
+    ) -> EidosResult<JointHistogramView<'a>> {
+        if bins.len() != Self::BIN_COUNT {
+            return Err(EidosError::OperationFailed {
+                context: "eidos-color::JointHistogram::calculate_into".to_owned(),
+                reason: "joint histogram requires 256x256 bins".to_owned(),
+            });
+        }
         let src = validate_readable(args.src)?;
         let channels = match src.format_class() {
             FrameFormatClass::PackedColor(channels) => channels,
@@ -72,11 +99,11 @@ impl JointHistogram {
                 });
             }
         };
-        let mut bins = vec![0u32; 256 * 256];
+        bins.fill(0);
         let width = args.src.plane_shape(0)?.width;
         let src_rows = args.src.visible_rows(0)?;
-        joint_histogram_rows(channels, width, src_rows, &mut bins)?;
-        Ok(JointHistogramResult {
+        joint_histogram_rows(channels, width, src_rows, bins)?;
+        Ok(JointHistogramView {
             first_channel: 0,
             second_channel: 1,
             bins,

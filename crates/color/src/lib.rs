@@ -20,9 +20,9 @@ pub use types::{
     ColorStats, ColorStatsArgs, ColorStatsMaskedArgs, ColorStatsResult, ColorStatsRoiArgs,
     ColorToLuma, ColorToLumaArgs, ColorToLumaRoiArgs, HighBitDepthColorPolicy, HslRange, HsvRange,
     HsvToRgbFrame, InPlaceChannelSwap, JointHistogram, JointHistogramArgs, JointHistogramResult,
-    LabConversionPolicy, LabF32, LabToRgbFrame, LumaCoefficientPolicy, LumaCoefficients,
-    MaskApplicator, MergeMasks, MergeMasksArgs, RgbToHsvFrame, RgbToLabFrame, RgbToYcbcrFrame,
-    WeightedColorSample, YcbcrToRgbFrame,
+    JointHistogramView, LabConversionPolicy, LabF32, LabToRgbFrame, LumaCoefficientPolicy,
+    LumaCoefficients, MaskApplicator, MergeMasks, MergeMasksArgs, RgbToHsvFrame, RgbToLabFrame,
+    RgbToYcbcrFrame, WeightedColorSample, YcbcrToRgbFrame,
 };
 
 #[cfg(test)]

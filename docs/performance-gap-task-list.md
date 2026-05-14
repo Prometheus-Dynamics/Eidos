@@ -467,7 +467,7 @@ Current memory pressure is mainly explicit scratch, not allocator churn.
 
 - [ ] Review `joint_histogram` scratch shape and bin count assumptions.
 - [ ] Support smaller bin configurations without always allocating the maximum histogram.
-- [ ] Reuse caller-provided histogram buffers for video streams.
+- [x] Reuse caller-provided histogram buffers for video streams. `JointHistogram::calculate_into` accepts caller-owned `256x256` bin storage and returns a borrowed view, while the existing owned-result API remains available.
 - [ ] Add packed channel histogram kernels for RGBA/BGRA that avoid channel extraction materialization.
 - [ ] Target: reduce default scratch from `256 KiB` when fewer bins/channels are requested.
 
