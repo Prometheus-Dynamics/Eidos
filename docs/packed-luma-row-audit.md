@@ -1,0 +1,33 @@
+# Packed Luma Row Audit
+
+This audit records the frame-owned packed-luma primitives and the current crate
+callers. The goal is to keep packed input support honest while making every
+shared improvement visible to all consumers.
+
+## Frame-Owned Primitives
+
+| Primitive | Layout coverage | X86 coverage | Current consumers |
+| --- | --- | --- | --- |
+| `packed_luma_row` | `RGB3/RG24`, `BGR3/BG24`, `RGBA`, `BGRA` | SSSE3 for packed3/4, AVX2 for packed4 | `color::to_luma`, filter Gaussian/bilateral/packed-gradient row fill, frame luma row materialization |
+| `threshold_packed_luma_row` | `RGB3/RG24`, `BGR3/BG24`, `RGBA`, `BGRA` | SSSE3 for packed3/4, AVX2 for packed4 | `mask::threshold_luma`, hysteresis classify rows |
+| `packed_luma_difference_mask_row` | All packed3/packed4 pair layouts, including mixed RGB/BGR/RGBA/BGRA pairs | SSSE3 pair kernels | `motion::frame_difference` thresholded output, `mask::grayscale_arithmetic` thresholded `AbsDiff` |
+| `abs_diff_packed_luma_row` | Same-layout packed3/packed4 pairs | SSSE3 for packed3/4, AVX2 for packed4 | `motion::absolute_difference` same-layout output, `mask::grayscale_arithmetic` same-layout raw `AbsDiff` |
+| `sum_abs_diff_packed_luma_row` | Same-layout packed3/packed4 pairs | SSSE3 for packed3/4, AVX2 for packed4 | `motion::scene_change` sum-only same-layout packed rows through `sum_abs_diff_luma_rows` |
+| `luma_row_pair_delta_stats` / histogram stats | Native, YUYV, same-layout packed, mixed generic fallback | Scalar same-layout packed specialized loop | `motion::scene_change` score/report modes |
+| Packed luma histogram rows | `RGB3/RG24`, `BGR3/BG24`, `RGBA`, `BGRA` | Scalar | Frame luma histogram users, mask global threshold histogram paths through `LumaRows` |
+
+## Remaining Gaps
+
+| Gap | Current fallback | Next action |
+| --- | --- | --- |
+| Raw mixed-layout packed absdiff | Generic per-pixel luma reads | Add frame-owned mixed-layout raw absdiff row or reuse `packed_luma_difference_mask_row` only when thresholded output semantics apply. |
+| Packed local-window filters | Some row fills use `packed_luma_row`, but median and DoG still have local `packed_luma_fast` loops in stencil paths | Move row-ring fill and neighborhood extraction to shared frame row-ring helpers before adding more x86. |
+| Packed adaptive/local stats | Uses local packed luma helpers inside local-stat row builders | Route luma row fill through frame-owned packed luma rows and cache rows by tag. |
+| Packed YUYV threshold/diff | YUYV is handled by strided luma helpers, not packed color helpers | Keep as strided luma ownership; add explicit YUYV x86 rows where still slower. |
+| Draw packed blend/channel paths | Draw owns blend-specific per-pixel loops | Add frame-owned blend/write-mask rows for RGB/BGR/RGBA/BGRA and route draw through them. |
+
+## Ownership Rule
+
+New packed luma behavior should land in `eidos-frame` first when it is a row
+primitive. Crate-local code should only decide operation mode and pass row
+slices into frame-owned kernels.
