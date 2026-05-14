@@ -252,6 +252,7 @@ pub struct LaplacianOfGaussian {
     pub(crate) config: LaplacianOfGaussianConfig,
     pub(crate) blurred: Vec<u8>,
     pub(crate) gaussian_sums: Vec<u32>,
+    pub(crate) metrics: CvMetricsState,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

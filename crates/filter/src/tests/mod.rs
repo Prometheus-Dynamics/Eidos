@@ -1801,6 +1801,82 @@ fn dog_rejects_derived_luma_when_native_path_required() {
 }
 
 #[test]
+fn log_metrics_report_path_io_scratch_and_stage_breakdown() {
+    let src = luma_src(5, 1, 0, &[0, 0, 255, 0, 0]);
+    let mut dst = edge_dst(5, 1, 0);
+    let mut log = LaplacianOfGaussian::new(LaplacianOfGaussianConfig {
+        radius: 2,
+        border: BorderMode::Clamp,
+    })
+    .with_metrics_level(CvMetricsLevel::Detailed);
+
+    log.apply(EdgeArgs {
+        src: &src,
+        dst: &mut dst,
+    })
+    .expect("log");
+
+    let metrics = log.metrics();
+    assert_eq!(
+        metrics.operation_id,
+        eidos_core::CvOperationId::FilterLaplacianOfGaussian
+    );
+    assert_eq!(metrics.selected_path, CvPathKind::Native);
+    assert_eq!(metrics.input_format, Some(FourCc::R8));
+    assert_eq!(metrics.output_format, Some(FourCc::R8));
+    assert_eq!(metrics.counters.input_pixels_read, 5);
+    assert_eq!(metrics.counters.output_pixels_written, 5);
+    assert_eq!(metrics.counters.input_bytes_read, 5);
+    assert_eq!(metrics.counters.output_bytes_written, 5);
+    assert_eq!(
+        metrics.counters.scratch_high_water_bytes,
+        log.scratch_capacity_bytes()
+    );
+    assert_eq!(metrics.events[0].kind, CvEventKind::SelectedNativePath);
+    assert_eq!(
+        metrics
+            .stage_timings
+            .iter()
+            .map(|stage| stage.stage_id)
+            .collect::<Vec<_>>(),
+        vec![1, 2, 3]
+    );
+}
+
+#[test]
+fn log_rejects_derived_luma_when_native_path_required() {
+    let src = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 1,
+    })
+    .format(FixtureFormat::Bgr3)
+    .pattern(FixturePattern::Solid(255))
+    .build()
+    .expect("src");
+    let mut dst = edge_dst(2, 1, 0);
+    let mut log = LaplacianOfGaussian::new(LaplacianOfGaussianConfig {
+        radius: 1,
+        border: BorderMode::Clamp,
+    })
+    .with_metrics_level(CvMetricsLevel::Summary)
+    .with_path_policy(CvPathPolicy::RequireNative);
+
+    assert!(matches!(
+        log.apply(EdgeArgs {
+            src: &src,
+            dst: &mut dst,
+        }),
+        Err(EidosError::OperationFailed { .. })
+    ));
+    assert_eq!(log.metrics().selected_path, CvPathKind::Unsupported);
+    assert_eq!(log.metrics().counters.fallback_paths, 1);
+    assert_eq!(
+        log.metrics().events[0].kind,
+        CvEventKind::PathRejectedByPolicy
+    );
+}
+
+#[test]
 fn non_max_suppression_matches_orientation_sector_oracle() {
     let magnitude_values = [
         0, 10, 20, 10, 0, 5, 80, 40, 70, 5, 5, 30, 90, 30, 5, 0, 60, 40, 50, 0,
