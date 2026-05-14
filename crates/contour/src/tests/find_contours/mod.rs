@@ -222,6 +222,38 @@ fn suzuki_abe_external_border_following_ignores_hole_borders() {
 }
 
 #[test]
+fn suzuki_abe_external_border_following_uses_compact_background_run_queue() {
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 7,
+        height: 5,
+    })
+    .stride_padding(2)
+    .build_mask()
+    .expect("mask");
+    mask.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            if (1..=3).contains(&y) {
+                row.data()[2..=4].fill(255);
+            }
+        });
+    let mut finder = ContourFinder::new(ContourFinderConfig {
+        algorithm: ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing,
+        ..ContourFinderConfig::default()
+    });
+
+    let contours = finder
+        .apply(ContourFinderArgs { mask: &mask })
+        .expect("contours");
+
+    assert_eq!(contours.items.len(), 1);
+    assert!(finder.suzuki_background_runs_u16.capacity() > 0);
+    assert_eq!(finder.suzuki_background_runs_u32.capacity(), 0);
+    assert_eq!(finder.queue.capacity(), 0);
+}
+
+#[test]
 fn suzuki_abe_ccomp_border_following_reports_hole_hierarchy() {
     let donut = FrameFixture::new(FixtureSize {
         width: 7,

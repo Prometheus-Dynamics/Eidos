@@ -225,7 +225,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [ ] Consolidate contour input scans with mask row occupancy helpers.
 - [x] Replace scratch maps with bitsets or compact labels where possible. Binary boundary/background state uses `MarkPlane` bitsets, scanline components use `LabelPlane` `u8/u16/u32`, and Suzuki-Abe CCOMP uses `u8 -> i16 -> i32` label fallback.
 - [ ] Add row-run bridge from mask connected components to contour candidates.
-- [ ] Add ROI-bounded contour extraction for masks with known foreground bounds. Suzuki-Abe CCOMP already crops to foreground bounds; external border following still needs caller-supplied ROI support.
+- [ ] Add ROI-bounded contour extraction for masks with known foreground bounds. Suzuki-Abe CCOMP already crops to foreground bounds; external border following now has compact background run queues but still needs caller-supplied ROI support.
 - [ ] Add metrics for contours found, borders followed, pixels visited, and hierarchy nodes.
 - [ ] Add correctness fixtures against OpenCV for external, CCOMP, holes, touching components, and border-touching shapes.
 - [ ] Add contour draw handoff to draw span kernels.
@@ -452,7 +452,7 @@ Current memory pressure is mainly explicit scratch, not allocator churn.
 - [x] Replace full byte/label state with bitsets where only visited/border flags are needed. External/background visited state uses `MarkPlane` bitsets; CCOMP retains label maps where Suzuki-Abe border numbering needs labels.
 - [x] Use smaller label widths when component count permits; fall back to wider labels only on overflow. CCOMP tries padded `u8`, then `i16`, then `i32`; scanline components use `LabelPlane` `u8/u16/u32`.
 - [ ] Reuse contour scratch across calls through caller-provided scratch objects.
-- [ ] Add ROI-bounded contour following for known mask bounds. CCOMP already crops to foreground bounds; external border following still needs a caller-provided ROI path.
+- [ ] Add ROI-bounded contour following for known mask bounds. CCOMP already crops to foreground bounds; external border following now uses compact background run queues but still needs a caller-provided ROI path.
 - [x] Keep hierarchy and border-number logic scalar and OpenCV-comparable. The Suzuki-Abe CCOMP implementation keeps scalar NBD parent/hole logic and only changes surrounding storage width/ROI selection.
 - [ ] Target: reduce CCOMP scratch from `4.46 MiB` toward under `1 MiB` without losing OpenCV hierarchy parity.
 

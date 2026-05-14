@@ -41,7 +41,7 @@ impl ContourFinder {
             self.metrics.select_path(kernel.path_kind);
             self.metrics.record_pixels(pixels as u64, 0);
             self.metrics
-                .record_scratch_high_water(self.raster_boundary_scratch_bytes());
+                .record_scratch_high_water(self.suzuki_abe_external_scratch_bytes());
             self.metrics.finish(timer);
             return Ok(&self.contours);
         }

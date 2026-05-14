@@ -13,13 +13,13 @@ binary visited state where possible.
 | --- | --- | --- | --- |
 | `boundary_marks` | `MarkPlane` bitset | frame | Marks boundary pixels already followed. |
 | `background_marks` | `MarkPlane` bitset | frame | Marks background connected to the frame edge. |
-| `queue` | `Vec<u32>` triples | run queue | Stores `(y, start_x, end_x)` runs during edge-background marking. |
+| `suzuki_background_runs_u16` | `Vec<u16>` triples | run queue | Stores `(y, start_x, end_x)` runs during edge-background marking when dimensions fit `u16`. |
+| `suzuki_background_runs_u32` | `Vec<u32>` triples | run queue | Fallback run queue for dimensions wider/taller than `u16::MAX`. |
 | `point_buffers` | `Vec<Vec<PointI>>` | contour output reuse | Reuses contour point capacity between frames. |
 | `hierarchy` | `Vec<ContourHierarchyEntry>` | output metadata | External mode currently emits flat hierarchy entries. |
 
 The binary state is already bitset-backed. The remaining avoidable scratch in
-this path is the `u32` run queue when the frame dimensions fit narrower index
-types, plus any unnecessary full-frame background marking for callers that can
+this path is any unnecessary full-frame background marking for callers that can
 provide a known foreground ROI.
 
 ## CCOMP Border Following
@@ -49,6 +49,8 @@ capacity, because those points are operation output rather than temporary state.
 ## What Is Already In Place
 
 - Binary visited/background state uses `MarkPlane` bitsets instead of byte maps.
+- External edge-background marking uses `u16` run coordinates when frame
+  dimensions permit it, with a `u32` fallback for oversized frames.
 - Suzuki-Abe CCOMP tries byte labels first, then signed 16-bit labels, then
   signed 32-bit labels.
 - CCOMP border following is ROI-bounded by the foreground mask bounds.
@@ -57,8 +59,6 @@ capacity, because those points are operation output rather than temporary state.
 
 ## Remaining Scratch Work
 
-- Compact the external background run queue below `u32` where frame dimensions
-  permit it.
 - Add caller-supplied ROI support to the external border-following path so it can
   avoid full-frame background marking when the foreground bounds are already
   known.
