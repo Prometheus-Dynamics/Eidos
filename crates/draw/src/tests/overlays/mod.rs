@@ -129,6 +129,95 @@ fn mask_overlay_uses_config_alpha_fast_paths() {
 }
 
 #[test]
+fn mask_overlay_blend_modes_match_expected_packed_layouts() {
+    for (format, expected_replace, expected_additive) in [
+        (
+            FixtureFormat::Rgb3,
+            vec![9, 8, 7, 20, 30, 40, 9, 8, 7],
+            vec![15, 30, 45, 20, 30, 40, 35, 50, 65],
+        ),
+        (
+            FixtureFormat::Bgr3,
+            vec![7, 8, 9, 40, 30, 20, 7, 8, 9],
+            vec![45, 30, 15, 40, 30, 20, 65, 50, 35],
+        ),
+        (
+            FixtureFormat::Rgba,
+            vec![9, 8, 7, 96, 20, 30, 40, 50, 9, 8, 7, 96],
+            vec![15, 30, 45, 255, 20, 30, 40, 50, 35, 50, 65, 255],
+        ),
+        (
+            FixtureFormat::Bgra,
+            vec![7, 8, 9, 96, 40, 30, 20, 50, 7, 8, 9, 96],
+            vec![45, 30, 15, 255, 40, 30, 20, 50, 65, 50, 35, 255],
+        ),
+    ] {
+        let mut mask = FrameFixture::new(FixtureSize {
+            width: 3,
+            height: 1,
+        })
+        .build_mask()
+        .expect("mask");
+        mask.as_frame_mut()
+            .visible_rows_mut(0)
+            .expect("mask rows")
+            .for_each_row_mut(|_, mut row| row.data().copy_from_slice(&[255, 0, 255]));
+
+        let mut replace_frame = overlay_test_frame(format);
+        MaskOverlay::new(
+            Rgba8 {
+                r: 9,
+                g: 8,
+                b: 7,
+                a: 96,
+            },
+            DrawConfig {
+                blend: BlendMode::Replace,
+                ..DrawConfig::default()
+            },
+        )
+        .apply(MaskOverlayArgs {
+            frame: &mut replace_frame,
+            mask: &mask,
+        })
+        .expect("replace overlay");
+        assert_eq!(
+            &replace_frame.planes().pop().expect("replace plane").data()[0..expected_replace.len()],
+            expected_replace.as_slice(),
+            "{format:?} replace"
+        );
+
+        let mut additive_frame = overlay_test_frame(format);
+        MaskOverlay::new(
+            Rgba8 {
+                r: 10,
+                g: 20,
+                b: 30,
+                a: 128,
+            },
+            DrawConfig {
+                blend: BlendMode::Additive,
+                ..DrawConfig::default()
+            },
+        )
+        .apply(MaskOverlayArgs {
+            frame: &mut additive_frame,
+            mask: &mask,
+        })
+        .expect("additive overlay");
+        assert_eq!(
+            &additive_frame
+                .planes()
+                .pop()
+                .expect("additive plane")
+                .data()[0..expected_additive.len()],
+            expected_additive.as_slice(),
+            "{format:?} additive"
+        );
+    }
+}
+
+#[test]
 fn frame_overlay_composites_into_caller_destination() {
     let mut src = FrameFixture::new(FixtureSize {
         width: 2,
@@ -280,4 +369,33 @@ fn label_map_drawer_can_color_background_label() {
         LabelMapDrawer::new(style, DrawConfig::default()).color_for_label(0),
         style.background
     );
+}
+
+fn overlay_test_frame(format: FixtureFormat) -> eidos_core::FrameLease {
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 1,
+    })
+    .format(format)
+    .build()
+    .expect("frame");
+    frame
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|_, mut row| match format {
+            FixtureFormat::Rgb3 => row
+                .data()
+                .copy_from_slice(&[10, 20, 30, 20, 30, 40, 30, 40, 50]),
+            FixtureFormat::Bgr3 => row
+                .data()
+                .copy_from_slice(&[30, 20, 10, 40, 30, 20, 50, 40, 30]),
+            FixtureFormat::Rgba => row
+                .data()
+                .copy_from_slice(&[10, 20, 30, 40, 20, 30, 40, 50, 30, 40, 50, 60]),
+            FixtureFormat::Bgra => row
+                .data()
+                .copy_from_slice(&[30, 20, 10, 40, 40, 30, 20, 50, 50, 40, 30, 60]),
+            _ => panic!("unexpected overlay test format {format:?}"),
+        });
+    frame
 }
