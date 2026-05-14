@@ -239,6 +239,7 @@ pub struct DifferenceOfGaussians {
     pub(crate) large_ring_tags: Vec<usize>,
     pub(crate) packed_luma_ring: Vec<u8>,
     pub(crate) packed_luma_tags: Vec<usize>,
+    pub(crate) metrics: CvMetricsState,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

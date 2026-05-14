@@ -1,3 +1,6 @@
+use crate::blur::{
+    LumaFilterKernel, luma_filter_input_bytes, luma_filter_output_bytes, luma_filter_path,
+};
 use crate::validation::{validate_edge_dst, validate_luma_dst};
 use crate::{
     BorderMode, DifferenceOfGaussians, DifferenceOfGaussiansConfig, EdgeArgs, EdgeConfig,
@@ -5,7 +8,10 @@ use crate::{
     GradientOutputArgs, LaplacianOfGaussian, LaplacianOfGaussianConfig, NonMaxSuppression,
     NonMaxSuppressionConfig, SobelEdges,
 };
-use eidos_core::EidosError;
+use eidos_core::{
+    CvDimensions, CvInstrumentedOp, CvMetricsLevel, CvMetricsState, CvOperationId,
+    CvOperationMetrics, CvPathDeclaration, CvPathKind, CvPathPolicy, EidosError, FourCc,
+};
 use eidos_frame::{
     Gradient3x3MagnitudeMode, LumaPolicy, LumaRow, LumaRows, LumaSourceKind, PackedChannels,
     gradient_3x3_magnitude_u8_clamp_row, luma_source, validate_no_alias_if_required,
