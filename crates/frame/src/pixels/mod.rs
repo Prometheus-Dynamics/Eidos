@@ -1,5 +1,5 @@
-use crate::PackedChannels;
-use eidos_core::{PixelValue, Rgb8, Rgba8};
+use crate::{EidosResult, PackedChannels};
+use eidos_core::{EidosError, PixelValue, Rgb8, Rgba8, VisibleRows};
 use std::mem::size_of;
 
 #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
@@ -151,6 +151,80 @@ pub fn write_pixel_value(pixel: &mut [u8], channels: PackedChannels, value: Pixe
     if let (Some(alpha), PackedChannels::Rgba | PackedChannels::Bgra) = (value.a, channels) {
         pixel[3] = alpha;
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PackedChannelOffsets {
+    pub r: usize,
+    pub g: usize,
+    pub b: usize,
+    pub a: Option<usize>,
+    pub channel_count: usize,
+}
+
+#[inline(always)]
+pub fn packed_channel_offsets(channels: PackedChannels) -> PackedChannelOffsets {
+    match channels {
+        PackedChannels::Rgb => PackedChannelOffsets {
+            r: 0,
+            g: 1,
+            b: 2,
+            a: None,
+            channel_count: 3,
+        },
+        PackedChannels::Bgr => PackedChannelOffsets {
+            r: 2,
+            g: 1,
+            b: 0,
+            a: None,
+            channel_count: 3,
+        },
+        PackedChannels::Rgba => PackedChannelOffsets {
+            r: 0,
+            g: 1,
+            b: 2,
+            a: Some(3),
+            channel_count: 4,
+        },
+        PackedChannels::Bgra => PackedChannelOffsets {
+            r: 2,
+            g: 1,
+            b: 0,
+            a: Some(3),
+            channel_count: 4,
+        },
+    }
+}
+
+pub fn packed_channel_histogram_rows(
+    channels: PackedChannels,
+    width: usize,
+    src: VisibleRows<'_>,
+    histogram: &mut [[u32; 256]; 4],
+) -> EidosResult<u64> {
+    let bpp = channels.bytes_per_pixel();
+    let offsets = packed_channel_offsets(channels);
+    let mut count = 0u64;
+    for y in 0..src.len() {
+        let Some(row) = src.row(y) else {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "packed channel histogram source row is outside frame data",
+            });
+        };
+        for pixel in row.data().chunks_exact(bpp).take(width) {
+            count = count.saturating_add(1);
+            histogram[0][pixel[offsets.r] as usize] =
+                histogram[0][pixel[offsets.r] as usize].saturating_add(1);
+            histogram[1][pixel[offsets.g] as usize] =
+                histogram[1][pixel[offsets.g] as usize].saturating_add(1);
+            histogram[2][pixel[offsets.b] as usize] =
+                histogram[2][pixel[offsets.b] as usize].saturating_add(1);
+            if let Some(a) = offsets.a {
+                histogram[3][pixel[a] as usize] = histogram[3][pixel[a] as usize].saturating_add(1);
+            }
+        }
+    }
+    Ok(count)
 }
 
 /// Returns Rec.601 luma using the truncating fixed-point policy used by

@@ -1478,6 +1478,32 @@ fn luma_histogram_rows_use_shared_layout_rules() {
 }
 
 #[test]
+fn packed_channel_histogram_rows_use_shared_layout_rules() {
+    let mut bgra = frame(FourCc::BGRA, 2, 1, 12);
+    bgra.visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|_, mut row| {
+            row.data().copy_from_slice(&[3, 5, 7, 11, 13, 17, 19, 23]);
+        });
+    let rows = bgra.visible_rows(0).expect("rows");
+    let mut histogram = [[0u32; 256]; 4];
+    let count = packed_channel_histogram_rows(PackedChannels::Bgra, 2, rows, &mut histogram)
+        .expect("histogram");
+
+    assert_eq!(count, 2);
+    assert_eq!(histogram[0][7], 1);
+    assert_eq!(histogram[1][5], 1);
+    assert_eq!(histogram[2][3], 1);
+    assert_eq!(histogram[3][11], 1);
+    assert_eq!(histogram[0][19], 1);
+    assert_eq!(histogram[1][17], 1);
+    assert_eq!(histogram[2][13], 1);
+    assert_eq!(histogram[3][23], 1);
+    assert_eq!(histogram[0].iter().sum::<u32>(), 2);
+    assert_eq!(histogram[3].iter().sum::<u32>(), 2);
+}
+
+#[test]
 fn exposes_format_policy_for_chroma_and_alpha() {
     let rgba = frame(FourCc::RGBA, 2, 1, 8);
     let policy = format_policy(&rgba);

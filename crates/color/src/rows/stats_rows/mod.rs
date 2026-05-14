@@ -1,6 +1,6 @@
 use crate::EidosResult;
 use eidos_core::EidosError;
-use eidos_frame::PackedChannels;
+use eidos_frame::{PackedChannels, packed_channel_histogram_rows, packed_channel_offsets};
 
 pub(crate) fn histogram_rows(
     channels: PackedChannels,
@@ -8,26 +8,7 @@ pub(crate) fn histogram_rows(
     src: eidos_core::VisibleRows<'_>,
     histogram: &mut [[u32; 256]; 4],
 ) -> EidosResult<()> {
-    let bpp = channels.bytes_per_pixel();
-    let offsets = channel_offsets(channels);
-    for y in 0..src.len() {
-        let Some(row) = src.row(y) else {
-            return Err(EidosError::InvalidFrameDescriptor {
-                reason: "color histogram source row is outside frame data",
-            });
-        };
-        for pixel in row.data().chunks_exact(bpp).take(width) {
-            histogram[0][pixel[offsets.r] as usize] =
-                histogram[0][pixel[offsets.r] as usize].saturating_add(1);
-            histogram[1][pixel[offsets.g] as usize] =
-                histogram[1][pixel[offsets.g] as usize].saturating_add(1);
-            histogram[2][pixel[offsets.b] as usize] =
-                histogram[2][pixel[offsets.b] as usize].saturating_add(1);
-            if let Some(a) = offsets.a {
-                histogram[3][pixel[a] as usize] = histogram[3][pixel[a] as usize].saturating_add(1);
-            }
-        }
-    }
+    let _ = packed_channel_histogram_rows(channels, width, src, histogram)?;
     Ok(())
 }
 
@@ -44,7 +25,7 @@ pub(crate) fn joint_histogram_rows(
         });
     }
     let bpp = channels.bytes_per_pixel();
-    let offsets = channel_offsets(channels);
+    let offsets = packed_channel_offsets(channels);
     for y in 0..src.len() {
         let Some(row) = src.row(y) else {
             return Err(EidosError::InvalidFrameDescriptor {
@@ -65,7 +46,7 @@ pub(crate) fn stats_rows(
     src: eidos_core::VisibleRows<'_>,
 ) -> EidosResult<crate::ColorStatsResult> {
     let bpp = channels.bytes_per_pixel();
-    let offsets = channel_offsets(channels);
+    let offsets = packed_channel_offsets(channels);
     let mut count = 0u64;
     let mut sum = [0u64; 4];
     let mut sum_sq = [0u64; 4];
@@ -135,30 +116,9 @@ pub(crate) fn percentile_rows(
     width: usize,
     src: eidos_core::VisibleRows<'_>,
 ) -> EidosResult<crate::ColorPercentiles> {
-    let bpp = channels.bytes_per_pixel();
-    let offsets = channel_offsets(channels);
-    let mut count = 0u64;
+    let offsets = packed_channel_offsets(channels);
     let mut histograms = [[0u32; 256]; 4];
-    for y in 0..src.len() {
-        let Some(row) = src.row(y) else {
-            return Err(EidosError::InvalidFrameDescriptor {
-                reason: "color percentile source row is outside frame data",
-            });
-        };
-        for pixel in row.data().chunks_exact(bpp).take(width) {
-            count = count.saturating_add(1);
-            histograms[0][pixel[offsets.r] as usize] =
-                histograms[0][pixel[offsets.r] as usize].saturating_add(1);
-            histograms[1][pixel[offsets.g] as usize] =
-                histograms[1][pixel[offsets.g] as usize].saturating_add(1);
-            histograms[2][pixel[offsets.b] as usize] =
-                histograms[2][pixel[offsets.b] as usize].saturating_add(1);
-            if let Some(a) = offsets.a {
-                histograms[3][pixel[a] as usize] =
-                    histograms[3][pixel[a] as usize].saturating_add(1);
-            }
-        }
-    }
+    let count = packed_channel_histogram_rows(channels, width, src, &mut histograms)?;
     let mut p50 = [0; 4];
     let mut p90 = [0; 4];
     for channel in 0..offsets.channel_count {
@@ -199,46 +159,4 @@ fn update_channel(
     sum_sq[channel] = sum_sq[channel].saturating_add(value_u64 * value_u64);
     min[channel] = min[channel].min(value);
     max[channel] = max[channel].max(value);
-}
-
-#[derive(Clone, Copy)]
-struct ChannelOffsets {
-    r: usize,
-    g: usize,
-    b: usize,
-    a: Option<usize>,
-    channel_count: usize,
-}
-
-fn channel_offsets(channels: PackedChannels) -> ChannelOffsets {
-    match channels {
-        PackedChannels::Rgb => ChannelOffsets {
-            r: 0,
-            g: 1,
-            b: 2,
-            a: None,
-            channel_count: 3,
-        },
-        PackedChannels::Bgr => ChannelOffsets {
-            r: 2,
-            g: 1,
-            b: 0,
-            a: None,
-            channel_count: 3,
-        },
-        PackedChannels::Rgba => ChannelOffsets {
-            r: 0,
-            g: 1,
-            b: 2,
-            a: Some(3),
-            channel_count: 4,
-        },
-        PackedChannels::Bgra => ChannelOffsets {
-            r: 2,
-            g: 1,
-            b: 0,
-            a: Some(3),
-            channel_count: 4,
-        },
-    }
 }
