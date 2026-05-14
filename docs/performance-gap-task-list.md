@@ -512,7 +512,7 @@ Draw is not memory-heavy, but several rows are slow enough to break the 10 ms ta
 
 - [ ] Split bilateral metrics into luma extraction, neighborhood load, range weight, and accumulation.
 - [ ] Hoist all radius-1 spatial weights to static constants.
-- [ ] Precompute small range-weight tables only when table memory is below the scratch budget and benchmarks prove a win.
+- [x] Precompute small range-weight tables only when table memory is below the scratch budget and benchmarks prove a win. The radius-1 disc path keeps the small 256-entry fixed range/spatial weights, but rejects the 256x256 weighted-sample pair table because `metrics/current-bilateral-no-pair-table-2026-05-14` improved random/camera 1080p rows from roughly `7.0-7.2 ms` to `6.1-6.4 ms` for most formats while keeping scratch unchanged.
 - [ ] Replace divides in the 3x3 accumulator with reciprocal/multiply when exact rounding is preserved.
 - [ ] Add row-cache reuse for packed input luma.
 - [ ] Add x86 accumulator prototype for native luma rows, but keep only if table/gather cost does not erase the win.
