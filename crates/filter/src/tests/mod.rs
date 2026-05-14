@@ -1546,6 +1546,59 @@ fn local_filters_match_full_frame_clamp_oracles() {
 }
 
 #[test]
+fn local_window_filters_match_oracles_for_one_row_and_one_column() {
+    let one_row = [9, 80, 12, 200, 33];
+    let row_src = luma_src(5, 1, 2, &one_row);
+    let mut gaussian_row = luma_dst(5, 1, 1);
+    GaussianBlur::new(BlurConfig {
+        radius: 1,
+        border: BorderMode::Clamp,
+    })
+    .apply(FrameToFrameArgs {
+        src: &row_src,
+        dst: &mut gaussian_row,
+    })
+    .expect("one-row gaussian blur");
+    assert_eq!(
+        visible_luma_bytes(gaussian_row.as_frame(), 5, 1),
+        gaussian_3x3_clamp_oracle(&one_row, 5, 1)
+    );
+
+    let mut local_row = luma_dst(5, 1, 1);
+    LocalFilter::new(LocalFilterConfig {
+        radius: 1,
+        mode: LocalFilterMode::Range,
+        border: BorderMode::Clamp,
+    })
+    .apply(FrameToFrameArgs {
+        src: &row_src,
+        dst: &mut local_row,
+    })
+    .expect("one-row local range");
+    assert_eq!(
+        visible_luma_bytes(local_row.as_frame(), 5, 1),
+        local_filter_clamp_oracle(&one_row, 5, 1, 1, LocalFilterMode::Range)
+    );
+
+    let one_column = [9, 80, 12, 200, 33];
+    let column_src = luma_src(1, 5, 2, &one_column);
+    let mut median_column = luma_dst(1, 5, 2);
+    MedianBlur::new(BlurConfig {
+        radius: 1,
+        border: BorderMode::Clamp,
+    })
+    .apply(FrameToFrameArgs {
+        src: &column_src,
+        dst: &mut median_column,
+    })
+    .expect("one-column median blur");
+    assert_eq!(
+        visible_luma_bytes(median_column.as_frame(), 1, 5),
+        median_blur_oracle(&one_column, 1, 5, 1)
+    );
+}
+
+#[test]
 fn box_blur_rejects_non_luma_destination() {
     let src = FrameFixture::new(FixtureSize {
         width: 2,
