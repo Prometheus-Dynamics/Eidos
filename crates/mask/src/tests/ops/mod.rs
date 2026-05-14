@@ -247,6 +247,69 @@ fn grayscale_arithmetic_metrics_report_pair_io_bytes() {
 }
 
 #[test]
+fn grayscale_arithmetic_same_packed_absdiff_uses_luma_oracle() {
+    let mut lhs = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 1,
+    })
+    .format(FixtureFormat::Rgba)
+    .build()
+    .expect("lhs");
+    lhs.visible_rows_mut(0)
+        .expect("lhs rows")
+        .for_each_row_mut(|_, mut row| {
+            row.data()[0..12]
+                .copy_from_slice(&[10, 20, 30, 255, 80, 90, 100, 255, 200, 120, 40, 255]);
+        });
+    let mut rhs = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 1,
+    })
+    .format(FixtureFormat::Rgba)
+    .build()
+    .expect("rhs");
+    rhs.visible_rows_mut(0)
+        .expect("rhs rows")
+        .for_each_row_mut(|_, mut row| {
+            row.data()[0..12].copy_from_slice(&[40, 30, 20, 255, 70, 60, 50, 255, 10, 20, 30, 255]);
+        });
+    let mut dst = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 1,
+    })
+    .build_mask()
+    .expect("dst");
+
+    GrayscaleArithmetic::new(GrayscaleArithmeticConfig {
+        op: GrayscaleArithmeticOp::AbsDiff,
+        threshold: None,
+    })
+    .apply(GrayscaleArithmeticArgs {
+        lhs: &lhs,
+        rhs: &rhs,
+        dst: &mut dst,
+    })
+    .expect("packed absdiff");
+
+    let expected = [
+        eidos_frame::packed_luma_rgb(10, 20, 30).abs_diff(eidos_frame::packed_luma_rgb(40, 30, 20)),
+        eidos_frame::packed_luma_rgb(80, 90, 100)
+            .abs_diff(eidos_frame::packed_luma_rgb(70, 60, 50)),
+        eidos_frame::packed_luma_rgb(200, 120, 40)
+            .abs_diff(eidos_frame::packed_luma_rgb(10, 20, 30)),
+    ];
+    assert_eq!(
+        dst.as_frame()
+            .visible_rows(0)
+            .unwrap()
+            .row(0)
+            .unwrap()
+            .data(),
+        &expected
+    );
+}
+
+#[test]
 fn grayscale_arithmetic_packed_absdiff_threshold_matches_ge_semantics() {
     let lhs = FrameFixture::new(FixtureSize {
         width: 4,
