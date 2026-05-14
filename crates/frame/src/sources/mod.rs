@@ -4,6 +4,7 @@ use crate::{
     MultiPlaneRoi, PackedChannels, PackedColorRow, PackedColorRowMut, PackedColorRows,
     PackedColorRowsMut, PackedColorSink, PackedColorSource, Plane, PlaneRoi, RoiLumaRow,
     RoiLumaRows, RoiPackedColorRow, RoiPackedColorRows, YuvChroma, packed_luma, packed_luma_row,
+    sum_abs_diff_luma_strided_row, sum_abs_diff_native_row, sum_abs_diff_packed_luma_row,
     validate_host_readable_layout, validate_readable, validate_subsampled_roi_alignment,
     validate_writable,
 };
@@ -545,6 +546,94 @@ impl<'a> LumaRow<'a> {
                 )?;
                 Ok(packed_luma(pixel, channels))
             }
+        }
+    }
+}
+
+pub fn sum_abs_diff_luma_rows(prev: LumaRow<'_>, current: LumaRow<'_>) -> EidosResult<u64> {
+    if prev.width() != current.width() {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "luma row pair widths differ",
+        });
+    }
+    let width = prev.width();
+    match (prev.kind(), current.kind()) {
+        (
+            LumaSourceKind::Native | LumaSourceKind::Nv12,
+            LumaSourceKind::Native | LumaSourceKind::Nv12,
+        ) => {
+            let prev = prev
+                .data()
+                .get(..width)
+                .ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "previous native luma row is shorter than visible width",
+                })?;
+            let current =
+                current
+                    .data()
+                    .get(..width)
+                    .ok_or(EidosError::InvalidFrameDescriptor {
+                        reason: "current native luma row is shorter than visible width",
+                    })?;
+            Ok(sum_abs_diff_native_row(prev, current))
+        }
+        (LumaSourceKind::Yuyv, LumaSourceKind::Yuyv) => {
+            let required = width
+                .checked_mul(2)
+                .ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "YUYV luma row pair byte count overflowed",
+                })?;
+            let prev = prev
+                .data()
+                .get(..required)
+                .ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "previous YUYV row is shorter than visible width",
+                })?;
+            let current =
+                current
+                    .data()
+                    .get(..required)
+                    .ok_or(EidosError::InvalidFrameDescriptor {
+                        reason: "current YUYV row is shorter than visible width",
+                    })?;
+            Ok(sum_abs_diff_luma_strided_row(2, width, prev, current))
+        }
+        (
+            LumaSourceKind::PackedColor(prev_channels),
+            LumaSourceKind::PackedColor(current_channels),
+        ) if prev_channels == current_channels => {
+            let bpp = prev_channels.bytes_per_pixel();
+            let required = width
+                .checked_mul(bpp)
+                .ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "packed luma row pair byte count overflowed",
+                })?;
+            let prev = prev
+                .data()
+                .get(..required)
+                .ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "previous packed row is shorter than visible width",
+                })?;
+            let current =
+                current
+                    .data()
+                    .get(..required)
+                    .ok_or(EidosError::InvalidFrameDescriptor {
+                        reason: "current packed row is shorter than visible width",
+                    })?;
+            Ok(sum_abs_diff_packed_luma_row(
+                prev_channels,
+                width,
+                prev,
+                current,
+            ))
+        }
+        _ => {
+            let mut sum = 0u64;
+            for x in 0..width {
+                sum += u64::from(current.value(x)?.abs_diff(prev.value(x)?));
+            }
+            Ok(sum)
         }
     }
 }

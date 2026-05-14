@@ -1,23 +1,4 @@
 pub(crate) use super::*;
-pub(crate) fn sum_scene_slices(
-    prev: impl Iterator<Item = u8>,
-    current: impl Iterator<Item = u8>,
-) -> EidosResult<u64> {
-    let mut sum = 0u64;
-    for (prev, current) in prev.zip(current) {
-        sum += u64::from(current.abs_diff(prev));
-    }
-    Ok(sum)
-}
-
-pub(crate) fn sum_scene_packed_same_layout(
-    prev: &[u8],
-    current: &[u8],
-    channels: PackedChannels,
-) -> u64 {
-    eidos_frame::sum_abs_diff_packed_luma_row(channels, usize::MAX, prev, current)
-}
-
 pub(crate) fn accumulate_scene_score_row(
     prev_row: LumaRow<'_>,
     current_row: LumaRow<'_>,

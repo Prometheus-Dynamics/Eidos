@@ -96,52 +96,5 @@ pub(crate) fn accumulate_scene_row(
 }
 
 pub(crate) fn sum_scene_row(prev_row: LumaRow<'_>, current_row: LumaRow<'_>) -> EidosResult<u64> {
-    match (prev_row.kind(), current_row.kind()) {
-        (
-            LumaSourceKind::Native | LumaSourceKind::Nv12,
-            LumaSourceKind::Native | LumaSourceKind::Nv12,
-        ) => {
-            let prev = &prev_row.data()[..prev_row.width()];
-            let current = &current_row.data()[..current_row.width()];
-            Ok(eidos_frame::sum_abs_diff_native_row(prev, current))
-        }
-        (LumaSourceKind::Yuyv, LumaSourceKind::Yuyv) => {
-            let width = prev_row.width();
-            let prev = &prev_row.data()[..width * 2];
-            let current = &current_row.data()[..width * 2];
-            Ok(eidos_frame::sum_abs_diff_luma_strided_row(
-                2, width, prev, current,
-            ))
-        }
-        (
-            LumaSourceKind::PackedColor(prev_channels),
-            LumaSourceKind::PackedColor(current_channels),
-        ) => {
-            if prev_channels == current_channels {
-                let bpp = prev_channels.bytes_per_pixel();
-                let prev = &prev_row.data()[..prev_row.width() * bpp];
-                let current = &current_row.data()[..current_row.width() * bpp];
-                return Ok(sum_scene_packed_same_layout(prev, current, prev_channels));
-            }
-            let prev_bpp = prev_channels.bytes_per_pixel();
-            let current_bpp = current_channels.bytes_per_pixel();
-            let prev_offsets = packed_rgb_offsets(prev_channels);
-            let current_offsets = packed_rgb_offsets(current_channels);
-            sum_scene_slices(
-                prev_row.data()[..prev_row.width() * prev_bpp]
-                    .chunks_exact(prev_bpp)
-                    .map(|pixel| packed_luma_fast(pixel, prev_offsets)),
-                current_row.data()[..current_row.width() * current_bpp]
-                    .chunks_exact(current_bpp)
-                    .map(|pixel| packed_luma_fast(pixel, current_offsets)),
-            )
-        }
-        _ => {
-            let mut sum = 0u64;
-            for x in 0..prev_row.width() {
-                sum += u64::from(current_row.value(x)?.abs_diff(prev_row.value(x)?));
-            }
-            Ok(sum)
-        }
-    }
+    eidos_frame::sum_abs_diff_luma_rows(prev_row, current_row)
 }

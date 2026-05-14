@@ -1293,6 +1293,89 @@ fn luma_row_copy_uses_shared_layout_rules() {
 }
 
 #[test]
+fn luma_row_pair_sum_abs_diff_uses_shared_layout_rules() {
+    let mut prev = frame(FourCc::R8, 3, 1, 3);
+    let mut current = frame(FourCc::R8, 3, 1, 3);
+    prev.visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|_, mut row| row.data().copy_from_slice(&[2, 20, 200]));
+    current
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|_, mut row| row.data().copy_from_slice(&[5, 15, 10]));
+    let prev_source = luma_source(&prev, LumaPolicy::PreferNative)
+        .expect("source")
+        .rows()
+        .expect("rows");
+    let current_source = luma_source(&current, LumaPolicy::PreferNative)
+        .expect("source")
+        .rows()
+        .expect("rows");
+    assert_eq!(
+        sum_abs_diff_luma_rows(
+            prev_source.row(0).expect("prev"),
+            current_source.row(0).expect("current")
+        )
+        .expect("sum"),
+        198
+    );
+
+    let mut prev = frame(FourCc::YUYV, 2, 1, 4);
+    let mut current = frame(FourCc::YUYV, 2, 1, 4);
+    prev.visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|_, mut row| row.data().copy_from_slice(&[10, 80, 200, 90]));
+    current
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|_, mut row| row.data().copy_from_slice(&[30, 81, 150, 91]));
+    let prev_source = luma_source(&prev, LumaPolicy::PreferNative)
+        .expect("source")
+        .rows()
+        .expect("rows");
+    let current_source = luma_source(&current, LumaPolicy::PreferNative)
+        .expect("source")
+        .rows()
+        .expect("rows");
+    assert_eq!(
+        sum_abs_diff_luma_rows(
+            prev_source.row(0).expect("prev"),
+            current_source.row(0).expect("current")
+        )
+        .expect("sum"),
+        70
+    );
+
+    let mut prev = frame(FourCc::BGR3, 2, 1, 6);
+    let mut current = frame(FourCc::RGBA, 2, 1, 8);
+    prev.visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|_, mut row| row.data().copy_from_slice(&[3, 5, 7, 11, 13, 17]));
+    current
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|_, mut row| {
+            row.data().copy_from_slice(&[7, 5, 3, 255, 17, 13, 11, 255]);
+        });
+    let prev_source = luma_source(&prev, LumaPolicy::PreferNative)
+        .expect("source")
+        .rows()
+        .expect("rows");
+    let current_source = luma_source(&current, LumaPolicy::PreferNative)
+        .expect("source")
+        .rows()
+        .expect("rows");
+    assert_eq!(
+        sum_abs_diff_luma_rows(
+            prev_source.row(0).expect("prev"),
+            current_source.row(0).expect("current")
+        )
+        .expect("sum"),
+        0
+    );
+}
+
+#[test]
 fn exposes_format_policy_for_chroma_and_alpha() {
     let rgba = frame(FourCc::RGBA, 2, 1, 8);
     let policy = format_policy(&rgba);
