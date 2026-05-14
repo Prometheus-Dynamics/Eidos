@@ -135,8 +135,15 @@ pub(crate) fn grayscale_arithmetic_fast_row(
                     );
                 }
                 return Some(());
-            } else if lhs_channels == rhs_channels {
-                eidos_frame::abs_diff_packed_luma_row(lhs_channels, width, lhs, rhs, dst);
+            } else {
+                eidos_frame::abs_diff_packed_luma_pair_row(
+                    lhs_channels,
+                    rhs_channels,
+                    width,
+                    lhs,
+                    rhs,
+                    dst,
+                );
                 return Some(());
             }
         }

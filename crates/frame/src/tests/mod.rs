@@ -1067,6 +1067,60 @@ fn abs_diff_packed_luma_row_matches_scalar_oracle_for_tail_widths() {
 }
 
 #[test]
+fn abs_diff_packed_luma_pair_row_matches_scalar_oracle_for_layout_pairs() {
+    for prev_channels in [
+        PackedChannels::Rgb,
+        PackedChannels::Bgr,
+        PackedChannels::Rgba,
+        PackedChannels::Bgra,
+    ] {
+        for current_channels in [
+            PackedChannels::Rgb,
+            PackedChannels::Bgr,
+            PackedChannels::Rgba,
+            PackedChannels::Bgra,
+        ] {
+            let prev_bpp = prev_channels.bytes_per_pixel();
+            let current_bpp = current_channels.bytes_per_pixel();
+            let prev_offsets = packed_rgb_offsets(prev_channels);
+            let current_offsets = packed_rgb_offsets(current_channels);
+            for width in [0usize, 1, 2, 7, 16, 31, 48, 95] {
+                let prev: Vec<u8> = (0..width * prev_bpp)
+                    .map(|index| ((index * 19 + width * 11 + prev_bpp * 7) & 0xff) as u8)
+                    .collect();
+                let current: Vec<u8> = (0..width * current_bpp)
+                    .map(|index| ((index * 31 + width * 5 + current_bpp * 13) & 0xff) as u8)
+                    .collect();
+                let expected = prev
+                    .chunks_exact(prev_bpp)
+                    .zip(current.chunks_exact(current_bpp))
+                    .map(|(prev, current)| {
+                        let prev_luma = packed_luma_fast(prev, prev_offsets);
+                        let current_luma = packed_luma_fast(current, current_offsets);
+                        current_luma.abs_diff(prev_luma)
+                    })
+                    .collect::<Vec<u8>>();
+                let mut dst = vec![0xAA; width + 3];
+                abs_diff_packed_luma_pair_row(
+                    prev_channels,
+                    current_channels,
+                    width,
+                    &prev,
+                    &current,
+                    &mut dst,
+                );
+                assert_eq!(
+                    &dst[..width],
+                    expected.as_slice(),
+                    "prev {prev_channels:?}, current {current_channels:?}, width {width}"
+                );
+                assert_eq!(&dst[width..], &[0xAA; 3], "tail was modified");
+            }
+        }
+    }
+}
+
+#[test]
 fn sum_abs_diff_luma_strided_row_matches_scalar_oracle_for_tail_widths() {
     for width in 0..65usize {
         let prev: Vec<u8> = (0..width * 2 + 3)

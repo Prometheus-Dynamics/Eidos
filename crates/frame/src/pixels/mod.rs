@@ -1455,6 +1455,88 @@ pub fn abs_diff_packed_luma_row(
     }
 }
 
+pub fn abs_diff_packed_luma_pair_row(
+    prev_channels: PackedChannels,
+    current_channels: PackedChannels,
+    width: usize,
+    prev: &[u8],
+    current: &[u8],
+    dst: &mut [u8],
+) {
+    if prev_channels == current_channels {
+        abs_diff_packed_luma_row(prev_channels, width, prev, current, dst);
+        return;
+    }
+    match (prev_channels, current_channels) {
+        (PackedChannels::Rgb, PackedChannels::Bgr) => {
+            abs_diff_packed_luma_pair_row_layout::<3, 0, 1, 2, 3, 2, 1, 0>(
+                width, prev, current, dst,
+            )
+        }
+        (PackedChannels::Rgb, PackedChannels::Rgba) => {
+            abs_diff_packed_luma_pair_row_layout::<3, 0, 1, 2, 4, 0, 1, 2>(
+                width, prev, current, dst,
+            )
+        }
+        (PackedChannels::Rgb, PackedChannels::Bgra) => {
+            abs_diff_packed_luma_pair_row_layout::<3, 0, 1, 2, 4, 2, 1, 0>(
+                width, prev, current, dst,
+            )
+        }
+        (PackedChannels::Bgr, PackedChannels::Rgb) => {
+            abs_diff_packed_luma_pair_row_layout::<3, 2, 1, 0, 3, 0, 1, 2>(
+                width, prev, current, dst,
+            )
+        }
+        (PackedChannels::Bgr, PackedChannels::Rgba) => {
+            abs_diff_packed_luma_pair_row_layout::<3, 2, 1, 0, 4, 0, 1, 2>(
+                width, prev, current, dst,
+            )
+        }
+        (PackedChannels::Bgr, PackedChannels::Bgra) => {
+            abs_diff_packed_luma_pair_row_layout::<3, 2, 1, 0, 4, 2, 1, 0>(
+                width, prev, current, dst,
+            )
+        }
+        (PackedChannels::Rgba, PackedChannels::Rgb) => {
+            abs_diff_packed_luma_pair_row_layout::<4, 0, 1, 2, 3, 0, 1, 2>(
+                width, prev, current, dst,
+            )
+        }
+        (PackedChannels::Rgba, PackedChannels::Bgr) => {
+            abs_diff_packed_luma_pair_row_layout::<4, 0, 1, 2, 3, 2, 1, 0>(
+                width, prev, current, dst,
+            )
+        }
+        (PackedChannels::Rgba, PackedChannels::Bgra) => {
+            abs_diff_packed_luma_pair_row_layout::<4, 0, 1, 2, 4, 2, 1, 0>(
+                width, prev, current, dst,
+            )
+        }
+        (PackedChannels::Bgra, PackedChannels::Rgb) => {
+            abs_diff_packed_luma_pair_row_layout::<4, 2, 1, 0, 3, 0, 1, 2>(
+                width, prev, current, dst,
+            )
+        }
+        (PackedChannels::Bgra, PackedChannels::Bgr) => {
+            abs_diff_packed_luma_pair_row_layout::<4, 2, 1, 0, 3, 2, 1, 0>(
+                width, prev, current, dst,
+            )
+        }
+        (PackedChannels::Bgra, PackedChannels::Rgba) => {
+            abs_diff_packed_luma_pair_row_layout::<4, 2, 1, 0, 4, 0, 1, 2>(
+                width, prev, current, dst,
+            )
+        }
+        (PackedChannels::Rgb, PackedChannels::Rgb)
+        | (PackedChannels::Bgr, PackedChannels::Bgr)
+        | (PackedChannels::Rgba, PackedChannels::Rgba)
+        | (PackedChannels::Bgra, PackedChannels::Bgra) => {
+            abs_diff_packed_luma_row(prev_channels, width, prev, current, dst)
+        }
+    }
+}
+
 pub fn combine_binary_mask_row(
     mode: BinaryMaskCombineMode,
     lhs: &[u8],
@@ -2406,6 +2488,43 @@ fn abs_diff_packed_luma_row_layout<
         let base = x * BPP;
         let prev_luma = packed_luma_rgb(prev[base + R], prev[base + G], prev[base + B]);
         let current_luma = packed_luma_rgb(current[base + R], current[base + G], current[base + B]);
+        dst[x] = current_luma.abs_diff(prev_luma);
+    }
+}
+
+#[inline]
+fn abs_diff_packed_luma_pair_row_layout<
+    const PREV_BPP: usize,
+    const PREV_R: usize,
+    const PREV_G: usize,
+    const PREV_B: usize,
+    const CURRENT_BPP: usize,
+    const CURRENT_R: usize,
+    const CURRENT_G: usize,
+    const CURRENT_B: usize,
+>(
+    width: usize,
+    prev: &[u8],
+    current: &[u8],
+    dst: &mut [u8],
+) {
+    let len = width
+        .min(dst.len())
+        .min(prev.len() / PREV_BPP)
+        .min(current.len() / CURRENT_BPP);
+    for x in 0..len {
+        let prev_base = x * PREV_BPP;
+        let current_base = x * CURRENT_BPP;
+        let prev_luma = packed_luma_rgb(
+            prev[prev_base + PREV_R],
+            prev[prev_base + PREV_G],
+            prev[prev_base + PREV_B],
+        );
+        let current_luma = packed_luma_rgb(
+            current[current_base + CURRENT_R],
+            current[current_base + CURRENT_G],
+            current[current_base + CURRENT_B],
+        );
         dst[x] = current_luma.abs_diff(prev_luma);
     }
 }

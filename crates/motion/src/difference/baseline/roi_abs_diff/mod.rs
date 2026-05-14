@@ -126,30 +126,20 @@ pub(crate) fn write_abs_diff_fast_row(
             LumaSourceKind::PackedColor(prev_channels),
             LumaSourceKind::PackedColor(current_channels),
         ) => {
-            if prev_channels == current_channels {
-                let bpp = prev_channels.bytes_per_pixel();
-                let prev = prev_row.data().get(..width.saturating_mul(bpp))?;
-                let current = current_row.data().get(..width.saturating_mul(bpp))?;
-                eidos_frame::abs_diff_packed_luma_row(prev_channels, width, prev, current, dst);
-                return Some(());
-            }
             let prev_bpp = prev_channels.bytes_per_pixel();
             let current_bpp = current_channels.bytes_per_pixel();
             let prev = prev_row.data().get(..width.saturating_mul(prev_bpp))?;
             let current = current_row
                 .data()
                 .get(..width.saturating_mul(current_bpp))?;
-            let prev_offsets = packed_rgb_offsets(prev_channels);
-            let current_offsets = packed_rgb_offsets(current_channels);
-            for ((prev, current), dst) in prev
-                .chunks_exact(prev_bpp)
-                .zip(current.chunks_exact(current_bpp))
-                .zip(dst.iter_mut())
-            {
-                let prev = packed_luma_fast(prev, prev_offsets);
-                let current = packed_luma_fast(current, current_offsets);
-                *dst = current.abs_diff(prev);
-            }
+            eidos_frame::abs_diff_packed_luma_pair_row(
+                prev_channels,
+                current_channels,
+                width,
+                prev,
+                current,
+                dst,
+            );
             Some(())
         }
         _ => None,
