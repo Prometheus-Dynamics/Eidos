@@ -331,11 +331,7 @@ fn ensure_packed_luma_row<'a>(
     let slot = y % packed_luma_tags.len();
     let out = &mut packed_luma_ring[slot * width..(slot + 1) * width];
     if packed_luma_tags[slot] != y {
-        let bpp = channels.bytes_per_pixel();
-        let offsets = packed_rgb_offsets(channels);
-        for (dst, pixel) in out.iter_mut().zip(row.chunks_exact(bpp)) {
-            *dst = packed_luma_fast(pixel, offsets);
-        }
+        eidos_frame::packed_luma_row(channels, width, row, out);
         packed_luma_tags[slot] = y;
     }
     out
@@ -351,9 +347,7 @@ fn ensure_yuyv_luma_row<'a>(
     let slot = y % luma_tags.len();
     let out = &mut luma_ring[slot * width..(slot + 1) * width];
     if luma_tags[slot] != y {
-        for (dst, pixel) in out.iter_mut().zip(row.chunks_exact(2)) {
-            *dst = pixel[0];
-        }
+        eidos_frame::luma_strided_row(2, width, row, out);
         luma_tags[slot] = y;
     }
     out
@@ -488,19 +482,6 @@ fn horizontal_row_u8_radius2(row: &[u8], width: usize, out: &mut [u16]) {
         u16::from(row[width - 3]) + 4 * u16::from(row[width - 2]) + 11 * u16::from(row[width - 1]);
 }
 
-#[inline]
-fn packed_rgb_offsets(channels: eidos_frame::PackedChannels) -> (usize, usize, usize) {
-    match channels {
-        eidos_frame::PackedChannels::Rgb | eidos_frame::PackedChannels::Rgba => (0, 1, 2),
-        eidos_frame::PackedChannels::Bgr | eidos_frame::PackedChannels::Bgra => (2, 1, 0),
-    }
-}
-
-#[inline]
-fn packed_luma_fast(pixel: &[u8], offsets: (usize, usize, usize)) -> u8 {
-    eidos_frame::packed_luma_rgb(pixel[offsets.0], pixel[offsets.1], pixel[offsets.2])
-}
-
 fn materialize_luma(
     rows: LumaRows<'_>,
     width: usize,
@@ -515,15 +496,10 @@ fn materialize_luma(
                 out.copy_from_slice(&row.data()[..width]);
             }
             LumaSourceKind::Yuyv => {
-                for (dst, pixel) in out.iter_mut().zip(row.data().chunks_exact(2)) {
-                    *dst = pixel[0];
-                }
+                eidos_frame::luma_strided_row(2, width, row.data(), out);
             }
             LumaSourceKind::PackedColor(channels) => {
-                let bpp = channels.bytes_per_pixel();
-                for (dst, pixel) in out.iter_mut().zip(row.data().chunks_exact(bpp)) {
-                    *dst = packed_luma(pixel, channels);
-                }
+                eidos_frame::packed_luma_row(channels, width, row.data(), out);
             }
         }
     }

@@ -25,7 +25,7 @@ shared improvement visible to all consumers.
 | --- | --- | --- |
 | Raw mixed-layout packed absdiff | Frame-owned scalar mixed-layout row | Add x86 only if mixed-layout raw absdiff remains a measured gap after scalar consolidation. |
 | Mixed-layout packed SAD | Frame-owned scalar mixed-layout row for sum-only and score/report stats | Add x86 only if mixed-layout scene-change remains a measured gap after scalar consolidation. |
-| Packed local-window filters | Median, speckle, Gaussian, bilateral, and packed-gradient row fills use frame-owned luma rows; DoG still has local packed luma extraction | Move DoG row-ring fill and remaining neighborhood extraction to shared frame row helpers before adding more x86. |
+| Packed local-window filters | Median, speckle, Gaussian, bilateral, DoG, and packed-gradient row fills use frame-owned luma rows | Move remaining neighborhood extraction and adjustment blur/blend row fill to shared frame row helpers before adding more x86. |
 | Packed adaptive/local stats | Uses local packed luma helpers inside local-stat row builders | Route luma row fill through frame-owned packed luma rows and cache rows by tag. |
 | Packed YUYV threshold/diff | YUYV is handled by strided luma helpers, not packed color helpers | Keep as strided luma ownership; add explicit YUYV x86 rows where still slower. |
 | Draw packed blend/channel paths | Draw owns blend-specific per-pixel loops | Add frame-owned blend/write-mask rows for RGB/BGR/RGBA/BGRA and route draw through them. |
