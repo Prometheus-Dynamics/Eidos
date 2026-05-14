@@ -159,7 +159,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 
 ### `eidos-mask`
 
-- [ ] Classify every operation as streaming, local-window, topology, region, or distance/state.
+- [x] Classify every operation as streaming, local-window, topology, region, or distance/state. See `docs/mask-operation-classes.md` for the operation-by-operation taxonomy and optimization direction.
 - [ ] Move streaming mask ops onto shared byte row kernels.
 - [ ] Move all packed-derived mask ops onto shared packed luma fused kernels.
 - [ ] Replace ad hoc full-frame state buffers with scratch primitives where possible.
