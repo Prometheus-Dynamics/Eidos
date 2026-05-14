@@ -135,6 +135,8 @@ fn resize_metrics_report_native_path_roi_and_supported_paths() {
     assert_eq!(op.metrics().roi_dimensions.expect("roi").width, 2);
     assert_eq!(op.metrics().counters.input_pixels_read, 4);
     assert_eq!(op.metrics().counters.output_pixels_written, 16);
+    assert_eq!(op.metrics().counters.input_bytes_read, 4);
+    assert_eq!(op.metrics().counters.output_bytes_written, 16);
     assert_eq!(op.metrics().events[0].kind, CvEventKind::SelectedNativePath);
 
     let path = cv_path_declaration(NearestResizer::supported_paths(), FourCc::R8, FourCc::R8)

@@ -68,7 +68,9 @@ impl NearestResizer {
                 dst_width,
                 bpp,
             );
-            self.finish_resize_metrics(timer, result, src_width, src_height, dst_width, dst_height)
+            self.finish_resize_metrics(
+                timer, result, src_width, src_height, dst_width, dst_height, bpp,
+            )
         } else if args.interpolation == Interpolation::Area {
             let result = resize_area_downscale(
                 src_rows,
@@ -78,7 +80,9 @@ impl NearestResizer {
                 dst_width,
                 bpp,
             );
-            self.finish_resize_metrics(timer, result, src_width, src_height, dst_width, dst_height)
+            self.finish_resize_metrics(
+                timer, result, src_width, src_height, dst_width, dst_height, bpp,
+            )
         } else {
             if args.interpolation != Interpolation::Nearest {
                 return Err(EidosError::IncompatibleFrames {
@@ -107,7 +111,9 @@ impl NearestResizer {
                     }
                 }
             });
-            self.finish_resize_metrics(timer, result, src_width, src_height, dst_width, dst_height)
+            self.finish_resize_metrics(
+                timer, result, src_width, src_height, dst_width, dst_height, bpp,
+            )
         }
     }
 
@@ -185,6 +191,7 @@ impl NearestResizer {
             args.src_roi.height as usize,
             dst_width,
             dst_height,
+            bpp,
         )
     }
 
@@ -196,11 +203,16 @@ impl NearestResizer {
         src_height: usize,
         dst_width: usize,
         dst_height: usize,
+        bytes_per_pixel: usize,
     ) -> EidosResult<()> {
         if result.is_ok() {
-            self.metrics.record_pixels(
-                src_width.saturating_mul(src_height) as u64,
-                dst_width.saturating_mul(dst_height) as u64,
+            let input_pixels = src_width.saturating_mul(src_height);
+            let output_pixels = dst_width.saturating_mul(dst_height);
+            self.metrics
+                .record_pixels(input_pixels as u64, output_pixels as u64);
+            self.metrics.record_io_bytes(
+                input_pixels.saturating_mul(bytes_per_pixel) as u64,
+                output_pixels.saturating_mul(bytes_per_pixel) as u64,
             );
         }
         self.metrics.finish(timer);
