@@ -320,6 +320,34 @@ fn support_matrix_operation_methods_are_named() {
 }
 
 #[test]
+fn algorithm_sensitive_operation_methods_name_the_algorithm() {
+    let cases = [
+        (
+            "contour",
+            "suzuki_abe_external_border_following",
+            "Suzuki-Abe",
+        ),
+        ("contour", "suzuki_abe_ccomp_border_following", "CCOMP"),
+        ("mask", "skeletonize_zhang_suen", "Zhang-Suen"),
+        (
+            "color",
+            "bayer_demosaic_bilinear_3x3_to_rgb",
+            "3x3 bilinear",
+        ),
+        ("filter", "blur_gaussian", "binomial Gaussian"),
+        ("geometry", "remap_linear", "bilinear"),
+    ];
+
+    for (crate_name, operation, expected) in cases {
+        let method = operation_method(crate_name, operation);
+        assert!(
+            method.contains(expected),
+            "{crate_name}/{operation} method {method:?} does not mention {expected:?}"
+        );
+    }
+}
+
+#[test]
 fn draw_support_matrix_rows_have_blend_specific_operation_ids() {
     let rows = support_matrix_rows();
 

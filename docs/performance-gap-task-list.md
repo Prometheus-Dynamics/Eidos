@@ -342,7 +342,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 
 ## Correctness And Naming Review
 
-- [ ] Ensure every public operation name or config states the algorithm: Suzuki-Abe, Zhang-Suen, bilinear Bayer 3x3, binomial Gaussian, etc.
+- [x] Ensure every public operation name or config states the algorithm: Suzuki-Abe, Zhang-Suen, bilinear Bayer 3x3, binomial Gaussian, etc. See `docs/operation-naming-audit.md`; support-matrix method naming is tested, and public configs expose algorithm/mode enums for contour, skeletonize, Bayer demosaic, distance transforms, interpolation, and filter modes.
 - [ ] Ensure each operation has a scalar reference path with direct tests.
 - [x] Ensure x86 backends cannot silently change algorithm mode. See `docs/backend-algorithm-guardrails.md`; backend modules are execution slots only, metrics expose backend selection, and scalar remains the named-mode oracle.
 - [ ] Add OpenCV parity tests where the algorithm is intended to match OpenCV behavior.

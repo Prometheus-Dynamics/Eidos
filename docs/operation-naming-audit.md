@@ -6,6 +6,7 @@ This audit checks benchmark/support-matrix operation names against the rule that
 
 - Support-matrix markdown carries a `Method` column for every catalog row.
 - `support_matrix_operation_methods_are_named` fails if a catalog row falls back to `not benchmarked`.
+- `algorithm_sensitive_operation_methods_name_the_algorithm` pins representative rows where a short operation name would hide the concrete algorithm, kernel shape, interpolation, or contour mode.
 - This is intentionally stricter for benchmarked operations than for public API names: metrics must reveal the exact algorithm even where the Rust type keeps a shorter ergonomic name.
 
 ## Current Named Algorithms
@@ -26,12 +27,25 @@ This audit checks benchmark/support-matrix operation names against the rule that
 | `motion` | frame differencing | absolute luma difference, threshold hysteresis mask, running mean/variance background models, block-matching/Lucas-Kanade planning |
 | `aruco` | marker path | perspective-correct bit sampling, ArUco dictionary Hamming decode, planar pose estimate |
 
-## Remaining Naming Follow-Ups
+## Public Config Evidence
+
+The public API can keep short ergonomic operation names when the selectable config or mode names the algorithm:
+
+| Crate | Public selector | Algorithm detail |
+| --- | --- | --- |
+| `contour` | `ContourFinderConfig.algorithm: ContourTraceAlgorithm` | scanline components, raster boundary scan, Suzuki-Abe external, or Suzuki-Abe CCOMP |
+| `mask` | `SkeletonizeConfig.algorithm: SkeletonizeAlgorithm` | iterative morphology or Zhang-Suen thinning |
+| `color` | `BayerDemosaicToRgb::new_with_algorithm(BayerDemosaicAlgorithm)` | green-smoothed 3x3 or standard bilinear 3x3 demosaic |
+| `mask` | `DistanceMetric` / distance transform configs | L1, chessboard/Chebyshev, or Felzenszwalb-Huttenlocher squared Euclidean |
+| `geometry` | interpolation and border-policy configs | nearest versus bilinear remap/warp with clamp border |
+| `filter` | filter configs and benchmark operation ids | box, binomial Gaussian, median/rank, bilateral radius/support, and CLAHE modes |
+
+## Watchlist / Non-Blocking Follow-Ups
 
 | Area | Issue | Proposed fix |
 | --- | --- | --- |
-| Public contour extraction API | Short names can still obscure whether callers get scanline components, Suzuki-Abe external, or Suzuki-Abe CCOMP behavior. | Keep ergonomic constructors, but expose mode enum variants with names matching `suzuki_abe_external_border_following`, `suzuki_abe_ccomp_border_following`, and scanline component modes. |
-| Generic `skeletonize` | The support row says iterative binary morphology skeletonization, while `skeletonize_zhang_suen` is explicit. | Keep `skeletonize` only as the morphology mode, and keep Zhang-Suen as a named config/constructor everywhere it is selectable. |
+| Public contour extraction API | Short names can still obscure whether callers get scanline components, Suzuki-Abe external, or Suzuki-Abe CCOMP behavior. | Keep ergonomic constructors, but route them through explicit `ContourTraceAlgorithm` variants matching the support-matrix method names. |
+| Generic `skeletonize` | The support row says iterative binary morphology skeletonization, while `skeletonize_zhang_suen` is explicit. | Keep `skeletonize` only as the morphology mode, and keep Zhang-Suen as a named config/constructor everywhere it is selectable through `SkeletonizeAlgorithm`. |
 | `filter_local` / `denoise_speckles` | The names describe the task more than the exact 3x3 rank/median rule. | Prefer mode names such as `local_median_3x3` in configs and keep current user-facing aliases only as wrappers. |
 | `motion::sparse_lucas_kanade` / `dense_block_matching` | The benchmark rows currently identify planning stubs, not full optical-flow execution. | When implementation expands, split planning/setup rows from executed tracking rows so metrics do not imply full OpenCV parity prematurely. |
 | Detector pipeline rows | `detect_aruco` and `run_pipeline` are intentionally composite. | Keep stage-level metrics for adaptive threshold, contour/quad extraction, decode, and pose so the composite name never hides the algorithmic stage. |
