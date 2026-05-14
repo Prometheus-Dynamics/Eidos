@@ -67,15 +67,15 @@ impl RgbToLabFrame {
 
     pub fn apply_roi(&mut self, args: ColorConvertRoiArgs<'_>) -> EidosResult<()> {
         convert_packed_color_roi(args, |rgba| {
-            let lab = crate::rgb8_to_lab(crate::Rgb8 {
+            let lab = rgb_to_encoded_lab(crate::Rgb8 {
                 r: rgba.r,
                 g: rgba.g,
                 b: rgba.b,
             });
             Rgba8 {
-                r: ((lab.l / 100.0) * 255.0).round().clamp(0.0, 255.0) as u8,
-                g: (lab.a + 128.0).round().clamp(0.0, 255.0) as u8,
-                b: (lab.b + 128.0).round().clamp(0.0, 255.0) as u8,
+                r: lab.r,
+                g: lab.g,
+                b: lab.b,
                 a: rgba.a,
             }
         })

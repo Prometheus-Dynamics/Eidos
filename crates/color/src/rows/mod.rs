@@ -17,3 +17,8 @@ pub(crate) use stats_rows::{
     histogram_rows, joint_histogram_quantized_rows, joint_histogram_rows, percentile_rows,
     stats_rows,
 };
+
+pub(crate) fn rgb_to_encoded_lab(rgb: crate::Rgb8) -> crate::Rgb8 {
+    let (lab_f, xyz, encode) = color_math::rgb_to_encoded_lab_fixed_tables();
+    color_math::rgb_to_encoded_lab_fixed_with_tables(rgb, lab_f, xyz, encode)
+}

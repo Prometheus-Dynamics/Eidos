@@ -532,11 +532,11 @@ Draw is not memory-heavy, but several rows are slow enough to break the 10 ms ta
 
 ## Color Math
 
-- [ ] Add operation-specific correctness fixtures for HSV, Lab, YCbCr, premultiply, and Bayer.
+- [ ] Add operation-specific correctness fixtures for HSV, Lab, YCbCr, premultiply, and Bayer. HSV and Lab now include ROI-vs-full-frame parity coverage for their fixed encoded paths; YCbCr and broader OpenCV-tolerance fixtures still need to be locked.
 - [ ] Add OpenCV tolerance notes per color conversion; do not vectorize until rounding expectations are explicit.
 - [x] Add scalar fixed-point HSV conversion prototype for RGB/BGR/RGBA/BGRA. Packed-frame conversion already used `rgb_to_encoded_hsv`; ROI conversion now uses the same fixed encoded path instead of the older float HSV path, with a full-frame-vs-ROI parity test.
 - [ ] Add x86 HSV conversion only after scalar fixed-point output is locked.
-- [ ] Add direct same-layout Lab rows for all packed layouts.
+- [x] Add direct same-layout Lab rows for all packed layouts. `rgb_to_lab_rows` and `lab_to_rgb_rows` already dispatch same-layout RGB/BGR/RGBA/BGRA through indexed direct loops; ROI RGB-to-Lab now uses the same fixed encoded tables as full-frame conversion instead of the older float path.
 - [ ] Evaluate larger RGB-to-Lab LUT partitions, with static memory budget documented.
 - [ ] Add reusable color conversion plan objects for video streams so tables are initialized once.
 - [x] Add x86 Bayer 3-channel store improvements to close the remaining `1.52x` row. Focused refresh `metrics/current-bayer-refresh-2026-05-14` did not reproduce a material `>1.5x` active gap: 3-channel bilinear rows are about `0.93-1.0 ms` at 1080p with `0 B` scratch, and the older OpenCV join is mostly `1.39x-1.49x` with only edge/noise rows around `1.51x-1.52x`.
