@@ -210,7 +210,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 ### `eidos-draw`
 
 - [ ] Split draw metrics by primitive type and blend mode.
-- [ ] Consolidate fill, copy, blend, mask, and channel write kernels with `eidos-frame`.
+- [x] Consolidate fill, copy, blend, mask, and channel write kernels with `eidos-frame`. Draw span fills, mask overlays, motion highlights, and frame overlays now call frame-owned packed row kernels/facades instead of owning duplicate layout/blend loops in draw.
 - [ ] Add span generation APIs so primitives emit spans and row kernels write spans.
 - [x] Add run-length mask overlay to skip zero-mask spans. Mask overlay row kernels now iterate nonzero `MaskRuns` and skip contiguous zero regions before blending/writing.
 - [x] Add direct RGB/BGR blend rows, not only RGBA/BGRA. Mask overlay now dispatches once per row to scalar RGB/BGR/RGBA/BGRA masked Replace/SourceOver/Additive row kernels instead of per-pixel read/blend/write dispatch, with expected-output coverage for all packed layouts.

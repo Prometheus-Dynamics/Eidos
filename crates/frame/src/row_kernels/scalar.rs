@@ -4,7 +4,7 @@
 //! New CV crates should depend on this facade instead of reaching into
 //! operation-local row loops.
 
-use crate::{EidosResult, PackedChannels};
+use crate::{EidosResult, PackedChannels, PackedOverlayBlendMode};
 use eidos_core::Rgba8;
 
 pub fn fill_u8(width: usize, row: &mut [u8], value: u8) {
@@ -178,4 +178,15 @@ pub fn additive_packed4(
     dst: &mut [u8],
 ) -> bool {
     crate::pixels::additive_packed4_row(src_channels, dst_channels, width, src, dst)
+}
+
+pub fn overlay_packed(
+    src_channels: PackedChannels,
+    dst_channels: PackedChannels,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+    blend: PackedOverlayBlendMode,
+) -> EidosResult<()> {
+    crate::pixels::overlay_packed_row(src_channels, dst_channels, width, src, dst, blend)
 }

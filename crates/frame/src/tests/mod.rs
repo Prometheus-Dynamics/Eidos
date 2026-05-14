@@ -4109,6 +4109,48 @@ fn row_kernel_scalar_facade_exposes_blend_and_mask_writes() {
 }
 
 #[test]
+fn packed_overlay_row_matches_expected_layout_and_blend_semantics() {
+    let src_rgb = [10, 20, 30, 40, 50, 60];
+    let mut dst_bgra = [1, 2, 3, 4, 5, 6, 7, 8];
+    overlay_packed_row(
+        PackedChannels::Rgb,
+        PackedChannels::Bgra,
+        2,
+        &src_rgb,
+        &mut dst_bgra,
+        PackedOverlayBlendMode::Replace,
+    )
+    .expect("replace");
+    assert_eq!(dst_bgra, [30, 20, 10, 255, 60, 50, 40, 255]);
+
+    let src_rgba = [100, 40, 20, 128, 5, 10, 15, 255];
+    let mut dst_rgba = [10, 20, 30, 40, 10, 20, 30, 40];
+    overlay_packed_row(
+        PackedChannels::Rgba,
+        PackedChannels::Rgba,
+        2,
+        &src_rgba,
+        &mut dst_rgba,
+        PackedOverlayBlendMode::SourceOver,
+    )
+    .expect("source-over");
+    assert_eq!(dst_rgba, [55, 30, 25, 255, 5, 10, 15, 255]);
+
+    let src_bgr = [30, 20, 10, 60, 50, 40];
+    let mut dst_bgr = [1, 2, 3, 250, 250, 250];
+    crate::row_kernels::scalar::overlay_packed(
+        PackedChannels::Bgr,
+        PackedChannels::Bgr,
+        2,
+        &src_bgr,
+        &mut dst_bgr,
+        PackedOverlayBlendMode::Additive,
+    )
+    .expect("additive");
+    assert_eq!(dst_bgr, [31, 22, 13, 255, 255, 255]);
+}
+
+#[test]
 fn temporal_byte_rows_match_scalar_oracles_for_tail_widths() {
     for width in [0usize, 1, 2, 3, 4, 5, 15, 16, 17, 31, 32, 33, 63, 64, 65] {
         let mut decay: Vec<u8> = (0..width).map(|x| ((x * 17 + 9) & 0xff) as u8).collect();

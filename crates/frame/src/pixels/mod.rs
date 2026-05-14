@@ -1,6 +1,6 @@
 use crate::{
-    EidosResult, PackedChannels, PackedColorChannel, packed_row_prefix, packed_row_prefix_mut,
-    row_prefix, row_prefix_mut,
+    EidosResult, PackedChannels, PackedColorChannel, PackedOverlayBlendMode, packed_row_prefix,
+    packed_row_prefix_mut, row_prefix, row_prefix_mut,
 };
 use eidos_core::{EidosError, PixelValue, Rgb8, Rgba8, VisibleRows};
 use std::{mem::size_of, sync::OnceLock};
@@ -2416,6 +2416,86 @@ pub fn additive_packed4_row(
     true
 }
 
+#[derive(Clone, Copy)]
+struct PackedOverlayLayout {
+    bpp: usize,
+    r: usize,
+    g: usize,
+    b: usize,
+    a: Option<usize>,
+}
+
+pub fn overlay_packed_row(
+    src_channels: PackedChannels,
+    dst_channels: PackedChannels,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+    blend: PackedOverlayBlendMode,
+) -> EidosResult<()> {
+    if blend == PackedOverlayBlendMode::SourceOver
+        && source_over_packed4_row(src_channels, dst_channels, width, src, dst)
+    {
+        return Ok(());
+    }
+    if blend == PackedOverlayBlendMode::Additive
+        && additive_packed4_row(src_channels, dst_channels, width, src, dst)
+    {
+        return Ok(());
+    }
+
+    let src_layout = packed_overlay_layout(src_channels);
+    let dst_layout = packed_overlay_layout(dst_channels);
+    let src_len = checked_packed_overlay_row_len(
+        width,
+        src_layout.bpp,
+        "packed overlay source row byte count",
+    )?;
+    let dst_len = checked_packed_overlay_row_len(
+        width,
+        dst_layout.bpp,
+        "packed overlay destination row byte count",
+    )?;
+    let src = src
+        .get(..src_len)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "packed overlay source row is shorter than visible width",
+        })?;
+    let dst = dst
+        .get_mut(..dst_len)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "packed overlay destination row is shorter than visible width",
+        })?;
+
+    if src_channels == dst_channels
+        && (blend == PackedOverlayBlendMode::Replace
+            || (blend == PackedOverlayBlendMode::SourceOver && src_layout.a.is_none()))
+    {
+        dst.copy_from_slice(src);
+        return Ok(());
+    }
+    if src_channels == dst_channels
+        && blend == PackedOverlayBlendMode::Additive
+        && src_layout.a.is_none()
+    {
+        additive_same_layout_opaque_row(src, dst);
+        return Ok(());
+    }
+
+    match blend {
+        PackedOverlayBlendMode::Replace => {
+            replace_overlay_row(src_layout, dst_layout, width, src, dst)
+        }
+        PackedOverlayBlendMode::SourceOver => {
+            source_over_overlay_row(src_layout, dst_layout, width, src, dst)
+        }
+        PackedOverlayBlendMode::Additive => {
+            additive_overlay_row(src_layout, dst_layout, width, src, dst)
+        }
+    }
+    Ok(())
+}
+
 pub fn median_3x3_u8_clamp_row(
     row0: &[u8],
     row1: &[u8],
@@ -3427,6 +3507,143 @@ fn additive_packed4_row_scalar(width: usize, src: &[u8], dst: &mut [u8]) {
             dst[offset + channel] = dst[offset + channel].saturating_add(addend);
         }
         dst[offset + 3] = 255;
+    }
+}
+
+fn packed_overlay_layout(channels: PackedChannels) -> PackedOverlayLayout {
+    match channels {
+        PackedChannels::Rgb => PackedOverlayLayout {
+            bpp: 3,
+            r: 0,
+            g: 1,
+            b: 2,
+            a: None,
+        },
+        PackedChannels::Bgr => PackedOverlayLayout {
+            bpp: 3,
+            r: 2,
+            g: 1,
+            b: 0,
+            a: None,
+        },
+        PackedChannels::Rgba => PackedOverlayLayout {
+            bpp: 4,
+            r: 0,
+            g: 1,
+            b: 2,
+            a: Some(3),
+        },
+        PackedChannels::Bgra => PackedOverlayLayout {
+            bpp: 4,
+            r: 2,
+            g: 1,
+            b: 0,
+            a: Some(3),
+        },
+    }
+}
+
+fn checked_packed_overlay_row_len(
+    width: usize,
+    bpp: usize,
+    reason: &'static str,
+) -> EidosResult<usize> {
+    width
+        .checked_mul(bpp)
+        .ok_or(EidosError::InvalidFrameDescriptor { reason })
+}
+
+fn replace_overlay_row(
+    src_layout: PackedOverlayLayout,
+    dst_layout: PackedOverlayLayout,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) {
+    for x in 0..width {
+        let src_offset = x * src_layout.bpp;
+        let dst_offset = x * dst_layout.bpp;
+        dst[dst_offset + dst_layout.r] = src[src_offset + src_layout.r];
+        dst[dst_offset + dst_layout.g] = src[src_offset + src_layout.g];
+        dst[dst_offset + dst_layout.b] = src[src_offset + src_layout.b];
+        if let Some(dst_a) = dst_layout.a {
+            dst[dst_offset + dst_a] = src_layout
+                .a
+                .map(|src_a| src[src_offset + src_a])
+                .unwrap_or(255);
+        }
+    }
+}
+
+fn additive_same_layout_opaque_row(src: &[u8], dst: &mut [u8]) {
+    for (dst, src) in dst.iter_mut().zip(src.iter().copied()) {
+        *dst = dst.saturating_add(src);
+    }
+}
+
+fn source_over_overlay_row(
+    src_layout: PackedOverlayLayout,
+    dst_layout: PackedOverlayLayout,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) {
+    for x in 0..width {
+        let src_offset = x * src_layout.bpp;
+        let dst_offset = x * dst_layout.bpp;
+        let alpha = src_layout
+            .a
+            .map(|src_a| src[src_offset + src_a])
+            .unwrap_or(255);
+        if alpha == 255 {
+            dst[dst_offset + dst_layout.r] = src[src_offset + src_layout.r];
+            dst[dst_offset + dst_layout.g] = src[src_offset + src_layout.g];
+            dst[dst_offset + dst_layout.b] = src[src_offset + src_layout.b];
+        } else {
+            let alpha = alpha as u16;
+            let inv = 255u16.saturating_sub(alpha);
+            dst[dst_offset + dst_layout.r] = (((src[src_offset + src_layout.r] as u16 * alpha)
+                + (dst[dst_offset + dst_layout.r] as u16 * inv)
+                + 127)
+                / 255) as u8;
+            dst[dst_offset + dst_layout.g] = (((src[src_offset + src_layout.g] as u16 * alpha)
+                + (dst[dst_offset + dst_layout.g] as u16 * inv)
+                + 127)
+                / 255) as u8;
+            dst[dst_offset + dst_layout.b] = (((src[src_offset + src_layout.b] as u16 * alpha)
+                + (dst[dst_offset + dst_layout.b] as u16 * inv)
+                + 127)
+                / 255) as u8;
+        }
+        if let Some(dst_a) = dst_layout.a {
+            dst[dst_offset + dst_a] = 255;
+        }
+    }
+}
+
+fn additive_overlay_row(
+    src_layout: PackedOverlayLayout,
+    dst_layout: PackedOverlayLayout,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) {
+    for x in 0..width {
+        let src_offset = x * src_layout.bpp;
+        let dst_offset = x * dst_layout.bpp;
+        let alpha = src_layout
+            .a
+            .map(|src_a| src[src_offset + src_a])
+            .unwrap_or(255) as u16;
+        dst[dst_offset + dst_layout.r] = dst[dst_offset + dst_layout.r]
+            .saturating_add(((src[src_offset + src_layout.r] as u16 * alpha + 127) / 255) as u8);
+        dst[dst_offset + dst_layout.g] = dst[dst_offset + dst_layout.g]
+            .saturating_add(((src[src_offset + src_layout.g] as u16 * alpha + 127) / 255) as u8);
+        dst[dst_offset + dst_layout.b] = dst[dst_offset + dst_layout.b]
+            .saturating_add(((src[src_offset + src_layout.b] as u16 * alpha + 127) / 255) as u8);
+        if let Some(dst_a) = dst_layout.a {
+            dst[dst_offset + dst_a] = 255;
+        }
     }
 }
 

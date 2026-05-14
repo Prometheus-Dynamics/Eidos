@@ -26,6 +26,13 @@ pub enum PackedColorChannel {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PackedOverlayBlendMode {
+    Replace,
+    SourceOver,
+    Additive,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AlphaPolicy {
     None,
     Opaque,
