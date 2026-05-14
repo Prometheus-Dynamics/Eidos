@@ -310,26 +310,9 @@ pub(crate) fn horizontal_3tap_packed_row(
         eidos_frame::PackedChannels::Bgra => {
             return horizontal_3tap_packed_const_row::<2, 1, 0, 4>(data, width, out);
         }
-        eidos_frame::PackedChannels::Rgba => {}
-    }
-    let bpp = channels.bytes_per_pixel();
-    let offsets = packed_rgb_offsets(channels);
-    let mut prev = packed_luma_fast(&data[..bpp], offsets);
-    let mut center = if width > 1 {
-        packed_luma_fast(&data[bpp..2 * bpp], offsets)
-    } else {
-        prev
-    };
-    out[0] = 3 * u16::from(prev) + u16::from(center);
-    for x in 1..width.saturating_sub(1) {
-        let next_start = (x + 1) * bpp;
-        let next = packed_luma_fast(&data[next_start..next_start + bpp], offsets);
-        out[x] = u16::from(prev) + 2 * u16::from(center) + u16::from(next);
-        prev = center;
-        center = next;
-    }
-    if width > 1 {
-        out[width - 1] = u16::from(prev) + 3 * u16::from(center);
+        eidos_frame::PackedChannels::Rgba => {
+            return horizontal_3tap_packed_const_row::<0, 1, 2, 4>(data, width, out);
+        }
     }
 }
 

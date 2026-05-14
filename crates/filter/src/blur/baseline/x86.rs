@@ -2,15 +2,15 @@
 
 #[cfg(target_arch = "x86")]
 use std::arch::x86::{
-    __m128i, _mm_add_epi16, _mm_and_si128, _mm_loadl_epi64, _mm_loadu_si128, _mm_packus_epi16,
-    _mm_set1_epi16, _mm_setzero_si128, _mm_slli_epi16, _mm_srli_epi16, _mm_storel_epi64,
-    _mm_storeu_si128, _mm_unpacklo_epi8,
+    __m128i, _mm_add_epi16, _mm_and_si128, _mm_loadu_si128, _mm_packus_epi16, _mm_set1_epi16,
+    _mm_setzero_si128, _mm_slli_epi16, _mm_srli_epi16, _mm_storel_epi64, _mm_storeu_si128,
+    _mm_unpackhi_epi8, _mm_unpacklo_epi8,
 };
 #[cfg(target_arch = "x86_64")]
 use std::arch::x86_64::{
-    __m128i, _mm_add_epi16, _mm_and_si128, _mm_loadl_epi64, _mm_loadu_si128, _mm_packus_epi16,
-    _mm_set1_epi16, _mm_setzero_si128, _mm_slli_epi16, _mm_srli_epi16, _mm_storel_epi64,
-    _mm_storeu_si128, _mm_unpacklo_epi8,
+    __m128i, _mm_add_epi16, _mm_and_si128, _mm_loadu_si128, _mm_packus_epi16, _mm_set1_epi16,
+    _mm_setzero_si128, _mm_slli_epi16, _mm_srli_epi16, _mm_storel_epi64, _mm_storeu_si128,
+    _mm_unpackhi_epi8, _mm_unpacklo_epi8,
 };
 
 pub(crate) fn horizontal_3tap_native_row(data: &[u8], width: usize, out: &mut [u16]) -> bool {
@@ -64,16 +64,29 @@ unsafe fn horizontal_3tap_native_row_sse2(data: &[u8], out: &mut [u16]) {
     out[0] = 3 * u16::from(data[0]) + u16::from(data[1]);
     let zero = _mm_setzero_si128();
     let mut x = 1usize;
-    while x + 9 <= width {
-        let left = unsafe { _mm_loadl_epi64(data.as_ptr().add(x - 1) as *const __m128i) };
-        let center = unsafe { _mm_loadl_epi64(data.as_ptr().add(x) as *const __m128i) };
-        let right = unsafe { _mm_loadl_epi64(data.as_ptr().add(x + 1) as *const __m128i) };
-        let left = _mm_unpacklo_epi8(left, zero);
-        let center = _mm_unpacklo_epi8(center, zero);
-        let right = _mm_unpacklo_epi8(right, zero);
-        let sum = _mm_add_epi16(_mm_add_epi16(left, right), _mm_slli_epi16(center, 1));
-        unsafe { _mm_storeu_si128(out.as_mut_ptr().add(x) as *mut __m128i, sum) };
-        x += 8;
+    while x + 16 <= width.saturating_sub(1) {
+        let left = unsafe { _mm_loadu_si128(data.as_ptr().add(x - 1) as *const __m128i) };
+        let center = unsafe { _mm_loadu_si128(data.as_ptr().add(x) as *const __m128i) };
+        let right = unsafe { _mm_loadu_si128(data.as_ptr().add(x + 1) as *const __m128i) };
+        let lo = _mm_add_epi16(
+            _mm_add_epi16(
+                _mm_unpacklo_epi8(left, zero),
+                _mm_unpacklo_epi8(right, zero),
+            ),
+            _mm_slli_epi16(_mm_unpacklo_epi8(center, zero), 1),
+        );
+        let hi = _mm_add_epi16(
+            _mm_add_epi16(
+                _mm_unpackhi_epi8(left, zero),
+                _mm_unpackhi_epi8(right, zero),
+            ),
+            _mm_slli_epi16(_mm_unpackhi_epi8(center, zero), 1),
+        );
+        unsafe {
+            _mm_storeu_si128(out.as_mut_ptr().add(x) as *mut __m128i, lo);
+            _mm_storeu_si128(out.as_mut_ptr().add(x + 8) as *mut __m128i, hi);
+        }
+        x += 16;
     }
     while x < width - 1 {
         out[x] = u16::from(data[x - 1]) + 2 * u16::from(data[x]) + u16::from(data[x + 1]);
@@ -109,9 +122,8 @@ unsafe fn horizontal_3tap_yuyv_row_sse2(data: &[u8], out: &mut [u16]) {
     }
     while x < width - 1 {
         let offset = x * 2;
-        out[x] = u16::from(data[offset - 2])
-            + 2 * u16::from(data[offset])
-            + u16::from(data[offset + 2]);
+        out[x] =
+            u16::from(data[offset - 2]) + 2 * u16::from(data[offset]) + u16::from(data[offset + 2]);
         x += 1;
     }
     let last = (width - 1) * 2;
