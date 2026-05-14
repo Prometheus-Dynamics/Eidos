@@ -1,5 +1,5 @@
 use super::*;
-use eidos_core::X86Feature;
+use eidos_core::{CvBackendKind, X86Feature};
 pub fn operation_support_summary(rows: &[SupportMatrixRow]) -> Vec<OperationSupportSummary> {
     let mut summaries = operation_support_catalog();
     for summary in &mut summaries {
@@ -372,6 +372,9 @@ pub(crate) fn metrics_counters(report: &SupportBenchmarkReport) -> eidos_core::C
 }
 
 pub(crate) fn backend_label(report: &SupportBenchmarkReport) -> &'static str {
+    if let Some(label) = metrics_backend_label(report) {
+        return label;
+    }
     let row = &report.row;
     let input = row.input_format;
     let output = row.output_format;
@@ -494,6 +497,19 @@ pub(crate) fn backend_label(report: &SupportBenchmarkReport) -> &'static str {
         ("detectors", "detect_aruco") => "upstream-mask+contour",
         ("aruco", "sample_bit_grid" | "detect_and_decode_quads" | "decode_quad") => "scalar",
         _ => "scalar",
+    }
+}
+
+fn metrics_backend_label(report: &SupportBenchmarkReport) -> Option<&'static str> {
+    let backend = report.report.operation_metrics.as_ref()?.selected_backend;
+    match backend {
+        CvBackendKind::Unknown => None,
+        CvBackendKind::Scalar => Some("scalar"),
+        CvBackendKind::ScalarSpecialized => Some("scalar-specialized"),
+        CvBackendKind::X86Sse2 => Some("x86-sse2"),
+        CvBackendKind::X86Ssse3 => Some("x86-ssse3"),
+        CvBackendKind::X86Sse41 => Some("x86-sse4.1"),
+        CvBackendKind::X86Avx2 => Some("x86-avx2"),
     }
 }
 

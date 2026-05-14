@@ -410,6 +410,7 @@ fn benchmark_reports_use_stable_text_and_include_hardware() {
     assert!(text.contains("ns_per_iter=25\n"));
     assert!(text.contains("metrics_enabled=false\n"));
     assert!(text.contains("metrics_selected_path=n/a\n"));
+    assert!(text.contains("metrics_selected_backend=n/a\n"));
     assert!(text.contains("notes=descriptive baseline measurement only\n"));
 }
 
@@ -441,6 +442,7 @@ fn operation_smoke_benchmark_reports_operation_metrics() {
     let text = report.to_stable_text();
     assert!(text.contains("metrics_enabled=true\n"));
     assert!(text.contains("metrics_selected_path=Native\n"));
+    assert!(text.contains("metrics_selected_backend=Unknown\n"));
     assert!(text.contains("metrics_roi=full-frame\n"));
 }
 

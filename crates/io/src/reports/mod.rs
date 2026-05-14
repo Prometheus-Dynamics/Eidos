@@ -176,6 +176,11 @@ pub fn operation_metrics_markdown(metrics: &CvOperationMetrics) -> String {
         metrics.selected_path as u8
     ));
     out.push_str(&format!(
+        "| Selected backend | {} ({}) |\n",
+        backend_kind_label(metrics.selected_backend),
+        metrics.selected_backend as u8
+    ));
+    out.push_str(&format!(
         "| Input format | {} |\n",
         optional_fourcc_label(metrics.input_format)
     ));
@@ -359,6 +364,16 @@ pub(super) fn path_kind_label(kind: CvPathKind) -> &'static str {
 
 #[cfg(not(feature = "labels"))]
 pub(super) fn path_kind_label(kind: CvPathKind) -> String {
+    format!("{kind:?}")
+}
+
+#[cfg(feature = "labels")]
+pub(super) fn backend_kind_label(kind: CvBackendKind) -> &'static str {
+    kind.label()
+}
+
+#[cfg(not(feature = "labels"))]
+pub(super) fn backend_kind_label(kind: CvBackendKind) -> String {
     format!("{kind:?}")
 }
 

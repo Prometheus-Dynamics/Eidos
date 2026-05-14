@@ -258,6 +258,13 @@ impl BenchReport {
             .unwrap_or_else(|| "n/a".to_string())
     }
 
+    pub fn selected_backend_label(&self) -> String {
+        self.operation_metrics
+            .as_ref()
+            .map(|metrics| format!("{:?}", metrics.selected_backend))
+            .unwrap_or_else(|| "n/a".to_string())
+    }
+
     pub fn metrics_input_format(&self) -> String {
         self.operation_metrics
             .as_ref()
@@ -284,7 +291,7 @@ impl BenchReport {
 
     pub fn to_stable_text(&self) -> String {
         format!(
-            "format=eidos-bench-report-v1\nharness={:?}\nscenario={}\ncrate={}\noperation={}\ninput_fixture={}\ninput_format={}\noutput_format={}\ndimensions={}x{}\nroi={}\ncpu_model={}\ncompiler_profile={}\niterations={}\nsetup_elapsed_ns={}\noperation_elapsed_ns={}\nelapsed_ns={}\nns_per_iter={}\nscratch_high_water_bytes={}\nmetrics_enabled={}\nmetrics_selected_path={}\nmetrics_input_format={}\nmetrics_output_format={}\nmetrics_roi={}\nnotes=descriptive baseline measurement only\n",
+            "format=eidos-bench-report-v1\nharness={:?}\nscenario={}\ncrate={}\noperation={}\ninput_fixture={}\ninput_format={}\noutput_format={}\ndimensions={}x{}\nroi={}\ncpu_model={}\ncompiler_profile={}\niterations={}\nsetup_elapsed_ns={}\noperation_elapsed_ns={}\nelapsed_ns={}\nns_per_iter={}\nscratch_high_water_bytes={}\nmetrics_enabled={}\nmetrics_selected_path={}\nmetrics_selected_backend={}\nmetrics_input_format={}\nmetrics_output_format={}\nmetrics_roi={}\nnotes=descriptive baseline measurement only\n",
             self.harness,
             self.scenario.name,
             self.scenario.crate_name,
@@ -305,6 +312,7 @@ impl BenchReport {
             self.measurement.scratch_high_water_bytes,
             self.metrics_enabled,
             self.selected_path_label(),
+            self.selected_backend_label(),
             self.metrics_input_format(),
             self.metrics_output_format(),
             self.metrics_roi_label(),

@@ -125,6 +125,7 @@ pub(super) fn operation_metrics_reports_render_markdown_and_compact_json() {
     let metrics = CvOperationMetrics {
         operation_id: CvOperationId::MaskThresholdLuma,
         selected_path: CvPathKind::Native,
+        selected_backend: CvBackendKind::ScalarSpecialized,
         input_format: Some(FourCc::R8),
         output_format: Some(FourCc::R8),
         dimensions: Some(CvDimensions {
@@ -164,10 +165,12 @@ pub(super) fn operation_metrics_reports_render_markdown_and_compact_json() {
     assert!(markdown.contains("# Eidos Operation Metrics"));
     assert!(markdown.contains("(1000)"));
     assert!(markdown.contains("(1) |"));
+    assert!(markdown.contains("(2) |"));
     assert!(markdown.contains("## Stage Timings"));
     assert!(markdown.contains("| 3 | 12 |"));
     assert!(json.contains("\"operation_id\": 1000"));
     assert!(json.contains("\"selected_path\": 1"));
+    assert!(json.contains("\"selected_backend\": 2"));
     assert!(!json.contains("MaskThresholdLuma"));
     assert_eq!(decoded, metrics);
     let _ = fs::remove_file(path);
@@ -184,6 +187,7 @@ pub(super) fn operation_diagnostics_bundle_combines_frame_and_metrics() {
     let metrics = CvOperationMetrics {
         operation_id: CvOperationId::MaskThresholdLuma,
         selected_path: CvPathKind::Native,
+        selected_backend: CvBackendKind::Scalar,
         input_format: Some(FourCc::R8),
         output_format: Some(FourCc::R8),
         dimensions: Some(CvDimensions {

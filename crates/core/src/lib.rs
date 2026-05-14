@@ -526,6 +526,59 @@ impl<'de> Deserialize<'de> for CvPathKind {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum CvBackendKind {
+    #[default]
+    Unknown = 0,
+    Scalar = 1,
+    ScalarSpecialized = 2,
+    X86Sse2 = 3,
+    X86Ssse3 = 4,
+    X86Sse41 = 5,
+    X86Avx2 = 6,
+}
+
+impl CvBackendKind {
+    #[cfg(feature = "labels")]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Unknown => "unknown",
+            Self::Scalar => "scalar",
+            Self::ScalarSpecialized => "scalar-specialized",
+            Self::X86Sse2 => "x86-sse2",
+            Self::X86Ssse3 => "x86-ssse3",
+            Self::X86Sse41 => "x86-sse4.1",
+            Self::X86Avx2 => "x86-avx2",
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl Serialize for CvBackendKind {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_u8(*self as u8)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<'de> Deserialize<'de> for CvBackendKind {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        match u8::deserialize(deserializer)? {
+            0 => Ok(Self::Unknown),
+            1 => Ok(Self::Scalar),
+            2 => Ok(Self::ScalarSpecialized),
+            3 => Ok(Self::X86Sse2),
+            4 => Ok(Self::X86Ssse3),
+            5 => Ok(Self::X86Sse41),
+            6 => Ok(Self::X86Avx2),
+            value => Err(serde::de::Error::custom(format!(
+                "unknown CvBackendKind id {value}"
+            ))),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u16)]
 pub enum CvEventKind {
@@ -539,6 +592,8 @@ pub enum CvEventKind {
     BorrowedOutput = 8,
     AllocatedOutput = 9,
     CoefficientPolicy = 10,
+    SelectedBackend = 11,
+    BackendRejected = 12,
 }
 
 #[cfg(feature = "labels")]
@@ -555,6 +610,8 @@ impl CvEventKind {
             Self::BorrowedOutput => "borrowed_output",
             Self::AllocatedOutput => "allocated_output",
             Self::CoefficientPolicy => "coefficient_policy",
+            Self::SelectedBackend => "selected_backend",
+            Self::BackendRejected => "backend_rejected",
         }
     }
 }
@@ -580,6 +637,8 @@ impl<'de> Deserialize<'de> for CvEventKind {
             8 => Ok(Self::BorrowedOutput),
             9 => Ok(Self::AllocatedOutput),
             10 => Ok(Self::CoefficientPolicy),
+            11 => Ok(Self::SelectedBackend),
+            12 => Ok(Self::BackendRejected),
             value => Err(serde::de::Error::custom(format!(
                 "unknown CvEventKind id {value}"
             ))),
@@ -724,6 +783,7 @@ pub struct CvStageTiming {
 pub struct CvOperationMetrics {
     pub operation_id: CvOperationId,
     pub selected_path: CvPathKind,
+    pub selected_backend: CvBackendKind,
     #[cfg_attr(feature = "serde", serde(with = "serde_optional_fourcc"))]
     pub input_format: Option<FourCc>,
     #[cfg_attr(feature = "serde", serde(with = "serde_optional_fourcc"))]
@@ -742,6 +802,7 @@ impl Default for CvOperationMetrics {
         Self {
             operation_id: CvOperationId::Unknown,
             selected_path: CvPathKind::Unsupported,
+            selected_backend: CvBackendKind::Unknown,
             input_format: None,
             output_format: None,
             dimensions: None,
@@ -838,6 +899,21 @@ impl CvMetricsState {
             CvPathKind::Unsupported => return,
         };
         self.push_event(kind, 0, 0);
+    }
+
+    pub fn select_backend(&mut self, backend: CvBackendKind) {
+        self.metrics.selected_backend = backend;
+        if self.level.records_summary() && backend != CvBackendKind::Unknown {
+            self.push_event(CvEventKind::SelectedBackend, backend as u32, 0);
+        }
+    }
+
+    pub fn reject_backend(&mut self, backend: CvBackendKind, reason_id: u32) {
+        self.metrics.counters.fallback_paths =
+            self.metrics.counters.fallback_paths.saturating_add(1);
+        if self.level.records_summary() {
+            self.push_event(CvEventKind::BackendRejected, backend as u32, reason_id);
+        }
     }
 
     pub fn reject_path_by_policy(&mut self, required: CvPathPolicy, actual: CvPathKind) {
@@ -1516,6 +1592,7 @@ mod tests {
             None,
         );
         state.select_path(CvPathKind::Native);
+        state.select_backend(CvBackendKind::ScalarSpecialized);
         state.record_pixels(8, 8);
         state.record_stage_timing(1, 10);
         state.finish(timer);
@@ -1523,9 +1600,11 @@ mod tests {
         let metrics = state.metrics();
         assert_eq!(metrics.operation_id, CvOperationId::MaskThresholdLuma);
         assert_eq!(metrics.selected_path, CvPathKind::Native);
+        assert_eq!(metrics.selected_backend, CvBackendKind::ScalarSpecialized);
         assert_eq!(metrics.counters.input_pixels_read, 8);
         assert!(metrics.stage_timings.is_empty());
         assert_eq!(metrics.events[0].kind, CvEventKind::SelectedNativePath);
+        assert_eq!(metrics.events[1].kind, CvEventKind::SelectedBackend);
 
         state.set_level(CvMetricsLevel::Detailed);
         let timer = state.begin(
@@ -1590,6 +1669,7 @@ mod tests {
     fn cv_observability_labels_are_feature_gated() {
         assert_eq!(CvOperationId::FilterBoxBlur.label(), "filter.box_blur");
         assert_eq!(CvPathKind::DerivedLuma.label(), "derived_luma");
+        assert_eq!(CvBackendKind::X86Avx2.label(), "x86-avx2");
         assert_eq!(CvEventKind::ReusedScratch.label(), "reused_scratch");
         assert_eq!(CvOutputStorage::Allocated.label(), "allocated");
     }
@@ -1600,6 +1680,7 @@ mod tests {
         let metrics = CvOperationMetrics {
             operation_id: CvOperationId::MaskThresholdLuma,
             selected_path: CvPathKind::Native,
+            selected_backend: CvBackendKind::X86Sse2,
             input_format: Some(FourCc::R8),
             output_format: Some(FourCc::R8),
             dimensions: Some(CvDimensions {
@@ -1630,6 +1711,7 @@ mod tests {
         let encoded = serde_json::to_string(&metrics).expect("encode metrics");
         assert!(encoded.contains("\"operation_id\":1000"));
         assert!(encoded.contains("\"selected_path\":1"));
+        assert!(encoded.contains("\"selected_backend\":3"));
         assert!(encoded.contains("\"output_storage\":2"));
         assert!(encoded.contains("\"kind\":1"));
         assert!(!encoded.contains("MaskThresholdLuma"));

@@ -6,9 +6,10 @@ use std::{
 };
 
 use eidos_core::{
-    BufferPool, ColorSpace, CvDimensions, CvEventKind, CvOperationId, CvOperationMetrics,
-    CvOutputStorage, CvPathKind, EidosError, FourCc, FrameLease, FrameMeta, FrameMutability,
-    MediaFormat, OperationContext, PlaneLayout, RasterRole, Resolution, plane_layout_with_stride,
+    BufferPool, ColorSpace, CvBackendKind, CvDimensions, CvEventKind, CvOperationId,
+    CvOperationMetrics, CvOutputStorage, CvPathKind, EidosError, FourCc, FrameLease, FrameMeta,
+    FrameMutability, MediaFormat, OperationContext, PlaneLayout, RasterRole, Resolution,
+    plane_layout_with_stride,
 };
 use eidos_frame::{FrameFormatClass, LumaPolicy, roi_view, visible_row_bytes};
 use smallvec::SmallVec;
