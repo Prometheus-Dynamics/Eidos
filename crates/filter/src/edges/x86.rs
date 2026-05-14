@@ -492,3 +492,109 @@ unsafe fn dog_combine_1_2_clamp_row_sse2(
     }
     x
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(width: usize) -> Vec<u8> {
+        (0..width)
+            .map(|x| ((x * 29 + x / 5 * 17 + 3) & 0xff) as u8)
+            .collect()
+    }
+
+    fn radius1(row: &[u8], x: usize) -> u16 {
+        let width = row.len();
+        if width == 1 {
+            return 4 * u16::from(row[0]);
+        }
+        if x == 0 {
+            return 3 * u16::from(row[0]) + u16::from(row[1]);
+        }
+        if x + 1 == width {
+            return u16::from(row[width - 2]) + 3 * u16::from(row[width - 1]);
+        }
+        u16::from(row[x - 1]) + 2 * u16::from(row[x]) + u16::from(row[x + 1])
+    }
+
+    fn radius2(row: &[u8], x: usize) -> u16 {
+        let width = row.len();
+        if width == 1 {
+            return 16 * u16::from(row[0]);
+        }
+        let xm2 = x.saturating_sub(2);
+        let xm1 = x.saturating_sub(1);
+        let xp1 = (x + 1).min(width - 1);
+        let xp2 = (x + 2).min(width - 1);
+        u16::from(row[xm2])
+            + 4 * u16::from(row[xm1])
+            + 6 * u16::from(row[x])
+            + 4 * u16::from(row[xp1])
+            + u16::from(row[xp2])
+    }
+
+    #[test]
+    fn x86_horizontal_radius1_radius2_rows_match_scalar_tail_widths() {
+        if !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
+            return;
+        }
+        for width in [0, 1, 2, 3, 7, 8, 9, 15, 16, 17, 31, 32, 33, 65] {
+            let row = row(width);
+            let mut actual_r1 = vec![0; width];
+            let mut actual_r2 = vec![0; width];
+            assert!(horizontal_rows_u8_radius1_radius2(
+                &row,
+                &mut actual_r1,
+                &mut actual_r2
+            ));
+            let expected_r1: Vec<u16> = (0..width).map(|x| radius1(&row, x)).collect();
+            let expected_r2: Vec<u16> = (0..width).map(|x| radius2(&row, x)).collect();
+            assert_eq!(actual_r1, expected_r1, "radius1 width {width}");
+            assert_eq!(actual_r2, expected_r2, "radius2 width {width}");
+        }
+    }
+
+    #[test]
+    fn x86_horizontal_radius2_row_matches_scalar_tail_widths() {
+        if !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
+            return;
+        }
+        for width in [0, 1, 2, 3, 7, 8, 9, 15, 16, 17, 31, 32, 33, 65] {
+            let row = row(width);
+            let mut actual = vec![0; width];
+            assert!(horizontal_row_u8_radius2(&row, &mut actual));
+            let expected: Vec<u16> = (0..width).map(|x| radius2(&row, x)).collect();
+            assert_eq!(actual, expected, "width {width}");
+        }
+    }
+
+    #[test]
+    fn x86_dog_combine_row_matches_scalar_tail_widths() {
+        if !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
+            return;
+        }
+        for width in [0, 1, 2, 7, 8, 9, 15, 16, 17, 31, 32, 33, 65] {
+            let s0: Vec<u16> = (0..width).map(|x| ((x * 3 + 5) & 0xff) as u16).collect();
+            let s1: Vec<u16> = (0..width).map(|x| ((x * 7 + 9) & 0xff) as u16).collect();
+            let s2: Vec<u16> = (0..width).map(|x| ((x * 11 + 13) & 0xff) as u16).collect();
+            let l0: Vec<u16> = (0..width).map(|x| ((x * 17 + 3) & 0xff) as u16).collect();
+            let l1: Vec<u16> = (0..width).map(|x| ((x * 19 + 7) & 0xff) as u16).collect();
+            let l2: Vec<u16> = (0..width).map(|x| ((x * 23 + 11) & 0xff) as u16).collect();
+            let l3: Vec<u16> = (0..width).map(|x| ((x * 29 + 15) & 0xff) as u16).collect();
+            let l4: Vec<u16> = (0..width).map(|x| ((x * 31 + 21) & 0xff) as u16).collect();
+            let mut actual = vec![0; width];
+            assert_eq!(
+                dog_combine_1_2_clamp_row(&s0, &s1, &s2, &l0, &l1, &l2, &l3, &l4, &mut actual),
+                width
+            );
+            let expected: Vec<u8> = (0..width)
+                .map(|x| {
+                    let small = (s0[x] + 2 * s1[x] + s2[x] + 8) >> 4;
+                    let large = (l0[x] + 4 * l1[x] + 6 * l2[x] + 4 * l3[x] + l4[x] + 128) >> 8;
+                    small.abs_diff(large) as u8
+                })
+                .collect();
+            assert_eq!(actual, expected, "width {width}");
+        }
+    }
+}

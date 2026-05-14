@@ -243,3 +243,69 @@ unsafe fn gaussian_3tap_vertical_row_u16_sse2(
         x += 1;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn data(width: usize) -> Vec<u8> {
+        (0..width)
+            .map(|x| ((x * 37 + x / 3 * 11 + 5) & 0xff) as u8)
+            .collect()
+    }
+
+    fn horizontal_oracle(row: &[u8]) -> Vec<u16> {
+        let width = row.len();
+        let mut out = vec![0; width];
+        if width == 0 {
+            return out;
+        }
+        if width == 1 {
+            out[0] = 4 * u16::from(row[0]);
+            return out;
+        }
+        out[0] = 3 * u16::from(row[0]) + u16::from(row[1]);
+        for x in 1..width - 1 {
+            out[x] = u16::from(row[x - 1]) + 2 * u16::from(row[x]) + u16::from(row[x + 1]);
+        }
+        out[width - 1] = u16::from(row[width - 2]) + 3 * u16::from(row[width - 1]);
+        out
+    }
+
+    #[test]
+    fn x86_horizontal_3tap_native_row_matches_scalar_tail_widths() {
+        if !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
+            return;
+        }
+        for width in [0, 1, 2, 3, 7, 8, 15, 16, 17, 31, 32, 33, 63] {
+            let row = data(width);
+            let mut actual = vec![0; width];
+            assert!(horizontal_3tap_native_row(&row, width, &mut actual));
+            assert_eq!(actual, horizontal_oracle(&row), "width {width}");
+        }
+    }
+
+    #[test]
+    fn x86_gaussian_3tap_vertical_row_matches_scalar_tail_widths() {
+        if !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
+            return;
+        }
+        for width in [0, 1, 2, 7, 8, 9, 15, 16, 17, 31, 32, 33, 65] {
+            let row0: Vec<u16> = (0..width).map(|x| ((x * 3 + 7) & 0xff) as u16).collect();
+            let row1: Vec<u16> = (0..width).map(|x| ((x * 5 + 11) & 0xff) as u16).collect();
+            let row2: Vec<u16> = (0..width).map(|x| ((x * 13 + 17) & 0xff) as u16).collect();
+            let mut actual = vec![0; width];
+            assert!(gaussian_3tap_vertical_row_u16(
+                &row0,
+                &row1,
+                &row2,
+                &mut actual,
+                width
+            ));
+            let expected: Vec<u8> = (0..width)
+                .map(|x| ((row0[x] + 2 * row1[x] + row2[x] + 8) >> 4) as u8)
+                .collect();
+            assert_eq!(actual, expected, "width {width}");
+        }
+    }
+}
