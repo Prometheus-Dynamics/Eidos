@@ -12,6 +12,7 @@ This directory holds repository-level documentation for the workspace.
 - [acceleration.md](acceleration.md): operation-level optimization taxonomy used by crate task matrices
 - [simd-x86-acceleration-plan.md](simd-x86-acceleration-plan.md): crate-by-crate task board for real x86 SIMD work
 - [performance-gap-task-list.md](performance-gap-task-list.md): active task list for closing current OpenCV, runtime, and scratch-memory gaps
+- [performance-kernel-dependency-map.md](performance-kernel-dependency-map.md): shared kernel ownership, consumers, and duplication audit for scalar/x86 consolidation
 - [development.md](development.md): repository layout, validation commands, and contribution expectations
 - [testing.md](testing.md): default and extended validation surfaces
 

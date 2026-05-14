@@ -43,9 +43,9 @@ Current reference run:
 - [x] Add an automatic warning when a supposedly streaming operation uses more than `100 KiB` scratch. Metrics index now emits a `Scratch Warnings` section for streaming rows over the threshold.
 - [ ] Add exact scalar-vs-x86 parity tests for every new row kernel, including non-vector widths and odd strides.
 - [ ] Add random-stride tests for row kernels so benchmarks do not accidentally prove only contiguous happy paths.
-- [ ] Add a dependency map of shared kernels to consuming operations so one row-kernel improvement can be verified across every crate it affects.
-- [ ] Add a "kernel owner" note for each shared primitive: `frame`, `sampling`, `scratch`, `filter`, `mask`, or crate-local.
-- [ ] Add a "do not duplicate" audit for x86 intrinsics: repeated byte load, luma, absdiff, threshold, blend, and horizontal sum code should be owned once.
+- [x] Add a dependency map of shared kernels to consuming operations so one row-kernel improvement can be verified across every crate it affects. See `docs/performance-kernel-dependency-map.md`.
+- [x] Add a "kernel owner" note for each shared primitive: `frame`, `sampling`, `scratch`, `filter`, `mask`, or crate-local. See `docs/performance-kernel-dependency-map.md`.
+- [x] Add a "do not duplicate" audit for x86 intrinsics: repeated byte load, luma, absdiff, threshold, blend, and horizontal sum code should be owned once. See `docs/performance-kernel-dependency-map.md`.
 - [ ] Add a repeated-pass audit for every operation: count full-frame reads, full-frame writes, and full-frame scratch scans.
 - [ ] Add a dispatch audit: every operation should pick algorithm/mode/layout/backend once before entering hot loops.
 - [ ] Add an in-place capability matrix: safe in-place, unsafe in-place, scratch-assisted in-place, or impossible.
