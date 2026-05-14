@@ -118,3 +118,120 @@ unsafe fn write_changed4(dst: *mut u8, mask: __m128) {
         *dst.add(3) = if bits & 0b1000 != 0 { 255 } else { 0 };
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn source(width: usize) -> Vec<u8> {
+        (0..width)
+            .map(|x| ((x * 41 + x / 3 * 17 + 9) & 0xff) as u8)
+            .collect()
+    }
+
+    fn model(width: usize, seed: usize) -> Vec<f32> {
+        (0..width)
+            .map(|x| ((x * seed + x / 4 * 11 + 23) & 0xff) as f32)
+            .collect()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn scalar_update(
+        src: &[u8],
+        mean: &mut [f32],
+        variance: &mut [f32],
+        dst: &mut [u8],
+        alpha: f32,
+        variance_alpha: f32,
+        absolute_threshold: f32,
+        sigma_threshold: f32,
+    ) {
+        for (((src, mean), variance), dst) in src
+            .iter()
+            .zip(mean.iter_mut())
+            .zip(variance.iter_mut())
+            .zip(dst.iter_mut())
+        {
+            let current = f32::from(*src);
+            let old_mean = *mean;
+            let old_variance = (*variance).max(0.0);
+            let diff = current - old_mean;
+            let gate = absolute_threshold.max(sigma_threshold * old_variance.sqrt());
+            let updated_mean = old_mean + alpha * diff;
+            let updated_diff = current - updated_mean;
+            let updated_variance =
+                (*variance + variance_alpha * (updated_diff * updated_diff - *variance)).max(0.0);
+            *mean = updated_mean;
+            *variance = updated_variance;
+            *dst = if diff.abs() > gate { 255 } else { 0 };
+        }
+    }
+
+    #[test]
+    fn x86_running_variance_row_matches_scalar_tail_widths() {
+        if !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
+            return;
+        }
+        for width in [0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 33, 65] {
+            let src = source(width);
+            let mut actual_mean = model(width, 3);
+            let mut expected_mean = actual_mean.clone();
+            let mut actual_variance = model(width, 5);
+            let mut expected_variance = actual_variance.clone();
+            let mut actual_dst = vec![0; width];
+            let mut expected_dst = vec![0; width];
+
+            let written = update_variance_adapt_always_native_row(
+                &src,
+                &mut actual_mean,
+                &mut actual_variance,
+                &mut actual_dst,
+                0.125,
+                0.25,
+                11.0,
+                1.5,
+            );
+            scalar_update(
+                &src[..written],
+                &mut expected_mean[..written],
+                &mut expected_variance[..written],
+                &mut expected_dst[..written],
+                0.125,
+                0.25,
+                11.0,
+                1.5,
+            );
+
+            assert_eq!(
+                actual_dst[..written],
+                expected_dst[..written],
+                "width {width}"
+            );
+            assert_eq!(
+                actual_mean[..written],
+                expected_mean[..written],
+                "width {width}"
+            );
+            assert_eq!(
+                actual_variance[..written],
+                expected_variance[..written],
+                "width {width}"
+            );
+            assert_eq!(
+                actual_dst[written..],
+                expected_dst[written..],
+                "tail width {width}"
+            );
+            assert_eq!(
+                actual_mean[written..],
+                expected_mean[written..],
+                "tail width {width}"
+            );
+            assert_eq!(
+                actual_variance[written..],
+                expected_variance[written..],
+                "tail width {width}"
+            );
+        }
+    }
+}

@@ -86,3 +86,57 @@ unsafe fn blend_gaussian_3x3_linear_row_sse2(
 fn _mm_sub_epi16_zero(value: __m128i) -> __m128i {
     _mm_sub_epi16(_mm_setzero_si128(), value)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(width: usize) -> Vec<u8> {
+        (0..width)
+            .map(|x| ((x * 37 + x / 3 * 11 + 5) & 0xff) as u8)
+            .collect()
+    }
+
+    fn u16_row(width: usize, seed: usize) -> Vec<u16> {
+        (0..width)
+            .map(|x| ((x * seed + x / 5 * 13 + 17) & 0xff) as u16)
+            .collect()
+    }
+
+    #[test]
+    fn x86_blend_gaussian_linear_row_matches_scalar_tail_widths() {
+        if !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
+            return;
+        }
+        for mode in [
+            GaussianBlendLinearMode::UnsharpAmount075,
+            GaussianBlendLinearMode::HighBoost15,
+        ] {
+            for width in [0, 1, 2, 7, 8, 9, 15, 16, 17, 31, 32, 33, 65] {
+                let mut actual = row(width);
+                let mut expected = actual.clone();
+                let row0 = u16_row(width, 3);
+                let row1 = u16_row(width, 5);
+                let row2 = u16_row(width, 7);
+
+                assert!(blend_gaussian_3x3_linear_row(
+                    &mut actual,
+                    &row0,
+                    &row1,
+                    &row2,
+                    mode,
+                ));
+
+                for x in 0..width {
+                    let blurred = ((row0[x] + 2 * row1[x] + row2[x] + 8) >> 4) as u16;
+                    expected[x] = super::super::gaussian_blend::blend_gaussian_linear_value(
+                        u16::from(expected[x]),
+                        blurred,
+                        mode,
+                    );
+                }
+                assert_eq!(actual, expected, "width {width}");
+            }
+        }
+    }
+}
