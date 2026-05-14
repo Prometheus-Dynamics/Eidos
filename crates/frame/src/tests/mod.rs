@@ -1293,6 +1293,18 @@ fn luma_row_copy_uses_shared_layout_rules() {
 }
 
 #[test]
+fn packed_luma_helpers_preserve_truncate_and_rounding_policies() {
+    let r = 10;
+    let g = 20;
+    let b = 30;
+    let sum = 77u16 * u16::from(r) + 150u16 * u16::from(g) + 29u16 * u16::from(b);
+    assert_eq!(packed_luma_sum(r, g, b), sum);
+    assert_eq!(packed_luma_rgb(r, g, b), (sum >> 8) as u8);
+    assert_eq!(packed_luma_rgb_rounded(r, g, b), ((sum + 128) >> 8) as u8);
+    assert_eq!(rgb8_luma(Rgb8 { r, g, b }), packed_luma_rgb(r, g, b));
+}
+
+#[test]
 fn luma_row_pair_sum_abs_diff_uses_shared_layout_rules() {
     let mut prev = frame(FourCc::R8, 3, 1, 3);
     let mut current = frame(FourCc::R8, 3, 1, 3);

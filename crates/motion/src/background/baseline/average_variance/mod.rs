@@ -182,6 +182,5 @@ pub(crate) fn packed_luma_offsets(channels: PackedChannels) -> (usize, usize, us
 #[inline(always)]
 pub(crate) fn packed_luma_with_offsets(pixel: &[u8], offsets: (usize, usize, usize)) -> u8 {
     let (r, g, b) = offsets;
-    ((77u16 * u16::from(pixel[r]) + 150u16 * u16::from(pixel[g]) + 29u16 * u16::from(pixel[b]))
-        >> 8) as u8
+    eidos_frame::packed_luma_rgb(pixel[r], pixel[g], pixel[b])
 }

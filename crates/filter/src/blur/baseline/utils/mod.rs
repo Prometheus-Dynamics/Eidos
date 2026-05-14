@@ -201,5 +201,5 @@ pub(crate) fn fast_luma(row: eidos_frame::LumaRow<'_>, x: usize) -> u8 {
 }
 
 pub(crate) fn rgb_luma(r: u8, g: u8, b: u8) -> u8 {
-    ((77u16 * r as u16 + 150u16 * g as u16 + 29u16 * b as u16) >> 8) as u8
+    eidos_frame::packed_luma_rgb(r, g, b)
 }

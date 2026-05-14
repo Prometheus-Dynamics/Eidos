@@ -138,9 +138,7 @@ pub fn ycbcr_to_rgb(ycbcr: Rgb8) -> Rgb8 {
 
 pub fn rgb8_to_luma(rgb: Rgb8, coefficients: LumaCoefficients) -> u8 {
     match coefficients {
-        LumaCoefficients::Rec601 => {
-            ((77u16 * rgb.r as u16 + 150u16 * rgb.g as u16 + 29u16 * rgb.b as u16 + 128) >> 8) as u8
-        }
+        LumaCoefficients::Rec601 => eidos_frame::packed_luma_rgb_rounded(rgb.r, rgb.g, rgb.b),
         LumaCoefficients::Rec709 => {
             (0.2126 * rgb.r as f32 + 0.7152 * rgb.g as f32 + 0.0722 * rgb.b as f32)
                 .round()

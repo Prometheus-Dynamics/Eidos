@@ -243,9 +243,7 @@ pub(crate) fn classify_hysteresis_packed_row_offsets<
     let high_sum = u16::from(high) << 8;
     for x in 0..state.len() {
         let start = x * BPP;
-        let sum = LUMA_R[data[start + R] as usize]
-            + LUMA_G[data[start + G] as usize]
-            + LUMA_B[data[start + B] as usize];
+        let sum = eidos_frame::packed_luma_sum(data[start + R], data[start + G], data[start + B]);
         state[x] = classify_hysteresis_luma_sum(sum, low_sum, high_sum);
     }
 }

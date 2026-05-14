@@ -353,10 +353,7 @@ pub(crate) fn packed_luma_at<const R: usize, const G: usize, const B: usize, con
     x: usize,
 ) -> u8 {
     let offset = x * BPP;
-    let r = data[offset + R] as usize;
-    let g = data[offset + G] as usize;
-    let b = data[offset + B] as usize;
-    ((LUMA_R[r] + LUMA_G[g] + LUMA_B[b]) >> 8) as u8
+    eidos_frame::packed_luma_rgb(data[offset + R], data[offset + G], data[offset + B])
 }
 
 pub(crate) fn gaussian_horizontal_sum_row(

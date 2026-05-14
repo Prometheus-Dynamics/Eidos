@@ -181,8 +181,8 @@ pub(crate) fn accumulate_scene_score_packed_same_layout_offsets<
     max_delta: &mut u8,
 ) {
     for (prev, current) in prev.chunks_exact(BPP).zip(current.chunks_exact(BPP)) {
-        let prev_luma = packed_luma_rgb(prev[R], prev[G], prev[B]);
-        let current_luma = packed_luma_rgb(current[R], current[G], current[B]);
+        let prev_luma = eidos_frame::packed_luma_rgb(prev[R], prev[G], prev[B]);
+        let current_luma = eidos_frame::packed_luma_rgb(current[R], current[G], current[B]);
         accumulate_score_delta(
             current_luma.abs_diff(prev_luma),
             threshold,
@@ -308,8 +308,8 @@ pub(crate) fn accumulate_scene_packed_same_layout_offsets<
     max_delta: &mut u8,
 ) {
     for (prev, current) in prev.chunks_exact(BPP).zip(current.chunks_exact(BPP)) {
-        let prev_luma = packed_luma_rgb(prev[R], prev[G], prev[B]);
-        let current_luma = packed_luma_rgb(current[R], current[G], current[B]);
+        let prev_luma = eidos_frame::packed_luma_rgb(prev[R], prev[G], prev[B]);
+        let current_luma = eidos_frame::packed_luma_rgb(current[R], current[G], current[B]);
         accumulate_delta(
             current_luma.abs_diff(prev_luma),
             threshold,

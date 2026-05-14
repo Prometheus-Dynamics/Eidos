@@ -74,7 +74,7 @@ The largest long-term win is to stop solving the same byte, row, stencil, and sc
 
 ### Luma And Channel Derived Rows
 
-- [ ] Create a single luma coefficient definition and rounding policy used by every crate.
+- [x] Create a single luma coefficient definition and rounding policy used by every crate. `eidos-frame` now owns packed Rec.601 luma sums plus truncate and rounded helpers; mask, motion, filter, and color call through that policy.
 - [x] Add shared scalar luma row readers that can either write a luma row or call a fused callback. `LumaRow::copy_luma_to` now centralizes native, YUYV, and packed luma row materialization.
 - [ ] Add shared x86 luma row readers for RGB/BGR packed3, packed4, NV12, and YUYV.
 - [ ] Add channel-select row readers so color histograms and draw paths can avoid generic format maps.

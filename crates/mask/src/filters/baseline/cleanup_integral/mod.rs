@@ -452,7 +452,7 @@ pub(crate) fn packed_luma_at(data: &[u8], x: usize, channels: eidos_frame::Packe
 
 #[inline(always)]
 pub(crate) fn luma_rgb(r: u8, g: u8, b: u8) -> u8 {
-    ((77u16 * u16::from(r) + 150u16 * u16::from(g) + 29u16 * u16::from(b)) >> 8) as u8
+    eidos_frame::packed_luma_rgb(r, g, b)
 }
 
 pub(crate) fn build_integral(

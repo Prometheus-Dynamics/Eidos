@@ -154,7 +154,7 @@ pub fn write_pixel_value(pixel: &mut [u8], channels: PackedChannels, value: Pixe
 }
 
 pub fn rgb8_luma(rgb: Rgb8) -> u8 {
-    ((77u16 * rgb.r as u16 + 150u16 * rgb.g as u16 + 29u16 * rgb.b as u16) >> 8) as u8
+    packed_luma_rgb(rgb.r, rgb.g, rgb.b)
 }
 
 pub fn packed_luma(pixel: &[u8], channels: PackedChannels) -> u8 {
@@ -210,12 +210,17 @@ pub fn packed_rgb_offsets(channels: PackedChannels) -> (usize, usize, usize) {
 
 #[inline(always)]
 pub fn packed_luma_rgb(r: u8, g: u8, b: u8) -> u8 {
-    ((LUMA_R[r as usize] + LUMA_G[g as usize] + LUMA_B[b as usize]) >> 8) as u8
+    (packed_luma_sum(r, g, b) >> 8) as u8
 }
 
 #[inline(always)]
-fn packed_luma_rgb_direct(r: u8, g: u8, b: u8) -> u8 {
-    ((77u16 * r as u16 + 150u16 * g as u16 + 29u16 * b as u16) >> 8) as u8
+pub fn packed_luma_rgb_rounded(r: u8, g: u8, b: u8) -> u8 {
+    ((packed_luma_sum(r, g, b) + LUMA_ROUND_NEAREST) >> LUMA_SHIFT) as u8
+}
+
+#[inline(always)]
+pub fn packed_luma_sum(r: u8, g: u8, b: u8) -> u16 {
+    LUMA_R[r as usize] + LUMA_G[g as usize] + LUMA_B[b as usize]
 }
 
 #[inline(always)]
@@ -1496,9 +1501,7 @@ fn threshold_packed_luma_row_layout<
     let len = width.min(dst.len()).min(src.len() / BPP);
     let threshold_sum = u16::from(level) << 8;
     for (pixel, dst) in src.chunks_exact(BPP).zip(dst.iter_mut()).take(len) {
-        let sum = 77u16 * u16::from(pixel[R])
-            + 150u16 * u16::from(pixel[G])
-            + 29u16 * u16::from(pixel[B]);
+        let sum = packed_luma_sum(pixel[R], pixel[G], pixel[B]);
         *dst = 0u8.wrapping_sub((sum >= threshold_sum) as u8);
     }
 }
@@ -1565,7 +1568,7 @@ fn packed_luma_row_layout<const BPP: usize, const R: usize, const G: usize, cons
 ) {
     let len = width.min(dst.len()).min(src.len() / BPP);
     for (pixel, dst) in src.chunks_exact(BPP).zip(dst.iter_mut()).take(len) {
-        *dst = packed_luma_rgb_direct(pixel[R], pixel[G], pixel[B]);
+        *dst = packed_luma_rgb(pixel[R], pixel[G], pixel[B]);
     }
 }
 
@@ -1608,9 +1611,15 @@ fn packed_luma_difference_mask_row_layout<
     }
 }
 
-const LUMA_R: [u16; 256] = weighted_luma_table(77);
-const LUMA_G: [u16; 256] = weighted_luma_table(150);
-const LUMA_B: [u16; 256] = weighted_luma_table(29);
+const LUMA_REC601_R: u16 = 77;
+const LUMA_REC601_G: u16 = 150;
+const LUMA_REC601_B: u16 = 29;
+const LUMA_SHIFT: u16 = 8;
+const LUMA_ROUND_NEAREST: u16 = 1 << (LUMA_SHIFT - 1);
+
+const LUMA_R: [u16; 256] = weighted_luma_table(LUMA_REC601_R);
+const LUMA_G: [u16; 256] = weighted_luma_table(LUMA_REC601_G);
+const LUMA_B: [u16; 256] = weighted_luma_table(LUMA_REC601_B);
 
 const fn weighted_luma_table(weight: u16) -> [u16; 256] {
     let mut table = [0u16; 256];

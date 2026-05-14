@@ -196,10 +196,7 @@ pub(crate) fn packed_rgb_offsets(channels: PackedChannels) -> (usize, usize, usi
 
 #[inline]
 pub(crate) fn packed_luma_fast(pixel: &[u8], offsets: (usize, usize, usize)) -> u8 {
-    let r = pixel[offsets.0] as u16;
-    let g = pixel[offsets.1] as u16;
-    let b = pixel[offsets.2] as u16;
-    ((77u16 * r + 150u16 * g + 29u16 * b) >> 8) as u8
+    eidos_frame::packed_luma_rgb(pixel[offsets.0], pixel[offsets.1], pixel[offsets.2])
 }
 
 pub(crate) fn grayscale_arithmetic_value(op: GrayscaleArithmeticOp, lhs: u8, rhs: u8) -> u8 {

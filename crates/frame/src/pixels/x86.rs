@@ -7,6 +7,24 @@ use super::{
 use crate::PackedChannels;
 use eidos_core::Rgba8;
 
+#[inline(always)]
+fn scalar_packed_luma<const R: i8, const G: i8, const B: i8>(src: &[u8], base: usize) -> u8 {
+    super::packed_luma_rgb(
+        src[base + R as usize],
+        src[base + G as usize],
+        src[base + B as usize],
+    )
+}
+
+#[inline(always)]
+fn scalar_packed_luma_sum<const R: i8, const G: i8, const B: i8>(src: &[u8], base: usize) -> u16 {
+    super::packed_luma_sum(
+        src[base + R as usize],
+        src[base + G as usize],
+        src[base + B as usize],
+    )
+}
+
 #[cfg(target_arch = "x86")]
 use std::arch::x86::{
     __m128i, __m256i, _mm_add_epi16, _mm_add_epi32, _mm_add_epi64, _mm_adds_epu8, _mm_and_si128,
@@ -1756,14 +1774,8 @@ unsafe fn sum_abs_diff_packed_luma_row_bpp3_ssse3<const R: i8, const G: i8, cons
     let mut sum = lanes[0].saturating_add(lanes[1]);
     while x < len {
         let base = x * 3;
-        let prev_luma = ((77u16 * u16::from(prev[base + R as usize])
-            + 150u16 * u16::from(prev[base + G as usize])
-            + 29u16 * u16::from(prev[base + B as usize]))
-            >> 8) as u8;
-        let current_luma = ((77u16 * u16::from(current[base + R as usize])
-            + 150u16 * u16::from(current[base + G as usize])
-            + 29u16 * u16::from(current[base + B as usize]))
-            >> 8) as u8;
+        let prev_luma = scalar_packed_luma::<R, G, B>(prev, base);
+        let current_luma = scalar_packed_luma::<R, G, B>(current, base);
         sum += u64::from(current_luma.abs_diff(prev_luma));
         x += 1;
     }
@@ -1809,14 +1821,8 @@ unsafe fn sum_abs_diff_packed_luma_row_bpp4_ssse3<const R: i8, const G: i8, cons
     let mut sum = lanes[0].saturating_add(lanes[1]);
     while x < len {
         let base = x * 4;
-        let prev_luma = ((77u16 * u16::from(prev[base + R as usize])
-            + 150u16 * u16::from(prev[base + G as usize])
-            + 29u16 * u16::from(prev[base + B as usize]))
-            >> 8) as u8;
-        let current_luma = ((77u16 * u16::from(current[base + R as usize])
-            + 150u16 * u16::from(current[base + G as usize])
-            + 29u16 * u16::from(current[base + B as usize]))
-            >> 8) as u8;
+        let prev_luma = scalar_packed_luma::<R, G, B>(prev, base);
+        let current_luma = scalar_packed_luma::<R, G, B>(current, base);
         sum += u64::from(current_luma.abs_diff(prev_luma));
         x += 1;
     }
@@ -1855,14 +1861,8 @@ unsafe fn sum_abs_diff_packed_luma_row_bpp4_avx2<const R: i8, const G: i8, const
     let mut sum = lanes[0].saturating_add(lanes[1]);
     while x < len {
         let base = x * 4;
-        let prev_luma = ((77u16 * u16::from(prev[base + R as usize])
-            + 150u16 * u16::from(prev[base + G as usize])
-            + 29u16 * u16::from(prev[base + B as usize]))
-            >> 8) as u8;
-        let current_luma = ((77u16 * u16::from(current[base + R as usize])
-            + 150u16 * u16::from(current[base + G as usize])
-            + 29u16 * u16::from(current[base + B as usize]))
-            >> 8) as u8;
+        let prev_luma = scalar_packed_luma::<R, G, B>(prev, base);
+        let current_luma = scalar_packed_luma::<R, G, B>(current, base);
         sum += u64::from(current_luma.abs_diff(prev_luma));
         x += 1;
     }
@@ -1909,14 +1909,8 @@ unsafe fn abs_diff_packed_luma_row_bpp3_ssse3<const R: i8, const G: i8, const B:
     }
     while x < len {
         let base = x * 3;
-        let prev_luma = ((77u16 * u16::from(prev[base + R as usize])
-            + 150u16 * u16::from(prev[base + G as usize])
-            + 29u16 * u16::from(prev[base + B as usize]))
-            >> 8) as u8;
-        let current_luma = ((77u16 * u16::from(current[base + R as usize])
-            + 150u16 * u16::from(current[base + G as usize])
-            + 29u16 * u16::from(current[base + B as usize]))
-            >> 8) as u8;
+        let prev_luma = scalar_packed_luma::<R, G, B>(prev, base);
+        let current_luma = scalar_packed_luma::<R, G, B>(current, base);
         dst[x] = current_luma.abs_diff(prev_luma);
         x += 1;
     }
@@ -1964,14 +1958,8 @@ unsafe fn abs_diff_packed_luma_row_bpp4_ssse3<const R: i8, const G: i8, const B:
     }
     while x < len {
         let base = x * 4;
-        let prev_luma = ((77u16 * u16::from(prev[base + R as usize])
-            + 150u16 * u16::from(prev[base + G as usize])
-            + 29u16 * u16::from(prev[base + B as usize]))
-            >> 8) as u8;
-        let current_luma = ((77u16 * u16::from(current[base + R as usize])
-            + 150u16 * u16::from(current[base + G as usize])
-            + 29u16 * u16::from(current[base + B as usize]))
-            >> 8) as u8;
+        let prev_luma = scalar_packed_luma::<R, G, B>(prev, base);
+        let current_luma = scalar_packed_luma::<R, G, B>(current, base);
         dst[x] = current_luma.abs_diff(prev_luma);
         x += 1;
     }
@@ -2012,14 +2000,8 @@ unsafe fn abs_diff_packed_luma_row_bpp4_avx2<const R: i8, const G: i8, const B: 
     }
     while x < len {
         let base = x * 4;
-        let prev_luma = ((77u16 * u16::from(prev[base + R as usize])
-            + 150u16 * u16::from(prev[base + G as usize])
-            + 29u16 * u16::from(prev[base + B as usize]))
-            >> 8) as u8;
-        let current_luma = ((77u16 * u16::from(current[base + R as usize])
-            + 150u16 * u16::from(current[base + G as usize])
-            + 29u16 * u16::from(current[base + B as usize]))
-            >> 8) as u8;
+        let prev_luma = scalar_packed_luma::<R, G, B>(prev, base);
+        let current_luma = scalar_packed_luma::<R, G, B>(current, base);
         dst[x] = current_luma.abs_diff(prev_luma);
         x += 1;
     }
@@ -2572,14 +2554,9 @@ fn packed_luma_difference_mask_row_tail<
     while x < len {
         let prev_base = x * PREV_BPP;
         let current_base = x * CURRENT_BPP;
-        let prev_luma = ((77u16 * u16::from(prev[prev_base + PREV_R as usize])
-            + 150u16 * u16::from(prev[prev_base + PREV_G as usize])
-            + 29u16 * u16::from(prev[prev_base + PREV_B as usize]))
-            >> 8) as u8;
-        let current_luma = ((77u16 * u16::from(current[current_base + CURRENT_R as usize])
-            + 150u16 * u16::from(current[current_base + CURRENT_G as usize])
-            + 29u16 * u16::from(current[current_base + CURRENT_B as usize]))
-            >> 8) as u8;
+        let prev_luma = scalar_packed_luma::<PREV_R, PREV_G, PREV_B>(prev, prev_base);
+        let current_luma =
+            scalar_packed_luma::<CURRENT_R, CURRENT_G, CURRENT_B>(current, current_base);
         let delta = match mode {
             LumaDifferenceMode::Absolute => current_luma.abs_diff(prev_luma),
             LumaDifferenceMode::CurrentBrighter => current_luma.saturating_sub(prev_luma),
@@ -2780,10 +2757,7 @@ unsafe fn packed_luma_row_bpp3_ssse3<const R: i8, const G: i8, const B: i8>(
     }
     while x < len {
         let base = x * 3;
-        dst[x] = ((77u16 * u16::from(src[base + R as usize])
-            + 150u16 * u16::from(src[base + G as usize])
-            + 29u16 * u16::from(src[base + B as usize]))
-            >> 8) as u8;
+        dst[x] = scalar_packed_luma::<R, G, B>(src, base);
         x += 1;
     }
 }
@@ -2821,9 +2795,7 @@ unsafe fn threshold_packed_luma_row_bpp3_ssse3<const R: i8, const G: i8, const B
     }
     while x < len {
         let base = x * 3;
-        let sum = 77u16 * u16::from(src[base + R as usize])
-            + 150u16 * u16::from(src[base + G as usize])
-            + 29u16 * u16::from(src[base + B as usize]);
+        let sum = scalar_packed_luma_sum::<R, G, B>(src, base);
         dst[x] = 0u8.wrapping_sub((sum >= (u16::from(level) << 8)) as u8);
         x += 1;
     }
@@ -2854,10 +2826,7 @@ unsafe fn packed_luma_row_bpp4_ssse3<const R: i8, const G: i8, const B: i8>(
     }
     while x < len {
         let base = x * 4;
-        dst[x] = ((77u16 * u16::from(src[base + R as usize])
-            + 150u16 * u16::from(src[base + G as usize])
-            + 29u16 * u16::from(src[base + B as usize]))
-            >> 8) as u8;
+        dst[x] = scalar_packed_luma::<R, G, B>(src, base);
         x += 1;
     }
 }
@@ -2888,10 +2857,7 @@ unsafe fn packed_luma_row_bpp4_avx2<const R: i8, const G: i8, const B: i8>(
     }
     while x < len {
         let base = x * 4;
-        dst[x] = ((77u16 * u16::from(src[base + R as usize])
-            + 150u16 * u16::from(src[base + G as usize])
-            + 29u16 * u16::from(src[base + B as usize]))
-            >> 8) as u8;
+        dst[x] = scalar_packed_luma::<R, G, B>(src, base);
         x += 1;
     }
 }
@@ -2920,9 +2886,7 @@ unsafe fn threshold_packed_luma_row_bpp4_ssse3<const R: i8, const G: i8, const B
     }
     while x < len {
         let base = x * 4;
-        let sum = 77u16 * u16::from(src[base + R as usize])
-            + 150u16 * u16::from(src[base + G as usize])
-            + 29u16 * u16::from(src[base + B as usize]);
+        let sum = scalar_packed_luma_sum::<R, G, B>(src, base);
         dst[x] = 0u8.wrapping_sub((sum >= (u16::from(level) << 8)) as u8);
         x += 1;
     }
@@ -2957,9 +2921,7 @@ unsafe fn threshold_packed_luma_row_bpp4_avx2<const R: i8, const G: i8, const B:
     }
     while x < len {
         let base = x * 4;
-        let sum = 77u16 * u16::from(src[base + R as usize])
-            + 150u16 * u16::from(src[base + G as usize])
-            + 29u16 * u16::from(src[base + B as usize]);
+        let sum = scalar_packed_luma_sum::<R, G, B>(src, base);
         dst[x] = 0u8.wrapping_sub((sum >= (u16::from(level) << 8)) as u8);
         x += 1;
     }
