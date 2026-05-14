@@ -145,7 +145,7 @@ pub(crate) fn remap_rows_window<F>(
     dst_window: RectI,
     interpolation: Interpolation,
     border: BorderMode,
-    mut map: F,
+    map: F,
 ) -> EidosResult<()>
 where
     F: FnMut(usize, usize) -> PointF,
@@ -153,6 +153,20 @@ where
     let dst_width = dst.descriptor().width as usize;
     let dst_height = dst.descriptor().height as usize;
     let window = validate_dst_window(dst_window, dst_width, dst_height)?;
+    remap_rows_validated_window(src, dst, window, interpolation, border, map)
+}
+
+pub(crate) fn remap_rows_validated_window<F>(
+    src: &eidos_core::FrameLease,
+    dst: &mut eidos_core::FrameLease,
+    window: RectI,
+    interpolation: Interpolation,
+    border: BorderMode,
+    mut map: F,
+) -> EidosResult<()>
+where
+    F: FnMut(usize, usize) -> PointF,
+{
     let format_class = validate_readable(src)?.format_class();
     let bpp = first_plane_bytes_per_pixel(format_class)?;
     let src_width = src.descriptor().width as usize;

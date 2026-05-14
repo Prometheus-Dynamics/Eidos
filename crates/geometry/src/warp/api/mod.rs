@@ -65,7 +65,7 @@ impl Remapper {
         let window_width = window.width as usize;
         let window_x = window.x as usize;
         let window_y = window.y as usize;
-        remap_rows_window(
+        remap_rows_validated_window(
             args.src,
             args.dst,
             window,
@@ -136,7 +136,7 @@ impl Remapper {
         let window_width = window.width as usize;
         let window_x = window.x as usize;
         let window_y = window.y as usize;
-        remap_rows_window(
+        remap_rows_validated_window(
             args.src,
             args.dst,
             window,
@@ -258,7 +258,7 @@ impl Remapper {
             dst_height,
         )?;
         match &args.plan.map {
-            PreparedRemapMap::Floating(points) => remap_rows_window(
+            PreparedRemapMap::Floating(points) => remap_rows_validated_window(
                 args.src,
                 args.dst,
                 window,
@@ -273,7 +273,7 @@ impl Remapper {
                     });
                 }
                 let scale = (1u32 << *scale_bits) as f32;
-                remap_rows_window(
+                remap_rows_validated_window(
                     args.src,
                     args.dst,
                     window,
@@ -288,7 +288,7 @@ impl Remapper {
                     },
                 )
             }
-            PreparedRemapMap::Affine(transform) => remap_rows_window(
+            PreparedRemapMap::Affine(transform) => remap_rows_validated_window(
                 args.src,
                 args.dst,
                 window,
@@ -301,7 +301,7 @@ impl Remapper {
                     })
                 },
             ),
-            PreparedRemapMap::Translation { dx, dy } => remap_rows_window(
+            PreparedRemapMap::Translation { dx, dy } => remap_rows_validated_window(
                 args.src,
                 args.dst,
                 window,
