@@ -176,6 +176,25 @@ fn absolute_roi_threshold_and_heatmap_trail_primitives_work() {
     let plane = diff.as_frame().planes().pop().expect("diff plane");
     assert_eq!(&plane.data()[0..4], &[0, 50, 70, 0]);
 
+    let mut roi_diff = heatmap(4, 2, 1);
+    AbsoluteDifference::new(eidos_frame::LumaPolicy::PreferNative)
+        .apply_roi(AbsoluteDifferenceRoiArgs {
+            prev: &prev,
+            current: &current,
+            dst: &mut roi_diff,
+            roi: eidos_frame::FrameRoi {
+                x: 2,
+                y: 0,
+                width: 2,
+                height: 2,
+            },
+        })
+        .expect("roi absolute difference");
+    let plane = roi_diff.as_frame().planes().pop().expect("roi diff plane");
+    assert_eq!(&plane.data()[0..4], &[0, 0, 70, 0]);
+    assert_eq!(plane.data()[4], 0xA5);
+    assert_eq!(&plane.data()[5..9], &[0, 0, 30, 0]);
+
     let mut roi_mask = motion_mask(4, 2, 0);
     FrameDifference::new(FrameDifferenceConfig {
         threshold: 20,

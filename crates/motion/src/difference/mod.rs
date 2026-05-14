@@ -1,9 +1,9 @@
 use crate::validation::validate_motion_dst;
 use crate::{
-    AbsoluteDifference, AbsoluteDifferenceArgs, EidosResult, FrameDifference, FrameDifferenceArgs,
-    FrameDifferenceConfig, FrameDifferenceRoiArgs, HeatMapFade, HeatMapFadeArgs, HeatMapFadeConfig,
-    MotionTrail, MotionTrailArgs, MotionTrailConfig, ThresholdDifference,
-    ThresholdDifferenceConfig,
+    AbsoluteDifference, AbsoluteDifferenceArgs, AbsoluteDifferenceRoiArgs, EidosResult,
+    FrameDifference, FrameDifferenceArgs, FrameDifferenceConfig, FrameDifferenceRoiArgs,
+    HeatMapFade, HeatMapFadeArgs, HeatMapFadeConfig, MotionTrail, MotionTrailArgs,
+    MotionTrailConfig, ThresholdDifference, ThresholdDifferenceConfig,
 };
 use eidos_core::{
     CvDimensions, CvInstrumentedOp, CvMetricsLevel, CvOperationId, CvOperationMetrics,

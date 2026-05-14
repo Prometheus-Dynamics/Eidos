@@ -56,6 +56,13 @@ pub struct AbsoluteDifferenceArgs<'a> {
     pub dst: &'a mut HeatMapFrame,
 }
 
+pub struct AbsoluteDifferenceRoiArgs<'a> {
+    pub prev: &'a FrameLease,
+    pub current: &'a FrameLease,
+    pub dst: &'a mut HeatMapFrame,
+    pub roi: FrameRoi,
+}
+
 pub struct AbsoluteDifference {
     pub(crate) luma_policy: LumaPolicy,
 }

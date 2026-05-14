@@ -85,6 +85,51 @@ pub(crate) fn write_abs_diff_rows(
     result
 }
 
+pub(crate) fn write_abs_diff_roi_rows(
+    prev: LumaRows<'_>,
+    current: LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    roi: eidos_frame::FrameRoi,
+) -> EidosResult<()> {
+    let x_end = roi.x.saturating_add(roi.width).min(prev.width() as u32) as usize;
+    let y_end = roi.y.saturating_add(roi.height).min(prev.len() as u32) as usize;
+    let x_start = roi.x.min(prev.width() as u32) as usize;
+    let y_start = roi.y.min(prev.len() as u32) as usize;
+    dst.for_each_row_mut(|_, mut row| {
+        row.data().fill(0);
+    });
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() || y < y_start || y >= y_end {
+            return;
+        }
+        let prev_row = match prev.row(y) {
+            Ok(row) => row,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        let current_row = match current.row(y) {
+            Ok(row) => row,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        for x in x_start..x_end {
+            dst_row.data()[x] = match (prev_row.value(x), current_row.value(x)) {
+                (Ok(prev), Ok(current)) => current.abs_diff(prev),
+                (Err(err), _) | (_, Err(err)) => {
+                    result = Err(err);
+                    return;
+                }
+            };
+        }
+    });
+    result
+}
+
 pub(crate) fn write_abs_diff_fast_row(
     prev_row: LumaRow<'_>,
     current_row: LumaRow<'_>,
