@@ -114,6 +114,7 @@ pub struct GrayscaleArithmeticArgs<'a> {
 
 pub struct GrayscaleArithmetic {
     pub(crate) config: GrayscaleArithmeticConfig,
+    pub(crate) metrics: eidos_core::CvMetricsState,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

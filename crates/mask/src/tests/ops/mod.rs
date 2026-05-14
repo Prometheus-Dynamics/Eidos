@@ -1,5 +1,5 @@
 use super::*;
-use eidos_core::MaskFrame;
+use eidos_core::{CvInstrumentedOp, CvMetricsLevel, CvPathKind, MaskFrame};
 use eidos_frame::FrameRoi;
 use eidos_test_fixtures::{FixtureFormat, FixturePattern, FixtureSize, FrameFixture};
 
@@ -198,6 +198,52 @@ fn grayscale_arithmetic_writes_raw_and_thresholded_mask_outputs() {
             .data(),
         &[0, 0, 255, 255]
     );
+}
+
+#[test]
+fn grayscale_arithmetic_metrics_report_pair_io_bytes() {
+    let lhs = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 2,
+    })
+    .format(FixtureFormat::Bgr3)
+    .pattern(FixturePattern::Solid(4))
+    .build()
+    .expect("lhs");
+    let rhs = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 2,
+    })
+    .format(FixtureFormat::Rgba)
+    .pattern(FixturePattern::Solid(2))
+    .build()
+    .expect("rhs");
+    let mut dst = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 2,
+    })
+    .build_mask()
+    .expect("dst");
+    let mut op = GrayscaleArithmetic::new(GrayscaleArithmeticConfig {
+        op: GrayscaleArithmeticOp::AbsDiff,
+        threshold: Some(1),
+    })
+    .with_metrics_level(CvMetricsLevel::Summary);
+
+    op.apply(GrayscaleArithmeticArgs {
+        lhs: &lhs,
+        rhs: &rhs,
+        dst: &mut dst,
+    })
+    .expect("grayscale arithmetic");
+
+    let metrics = op.metrics();
+    assert_eq!(metrics.selected_path, CvPathKind::DerivedLuma);
+    assert_eq!(metrics.counters.input_pixels_read, 12);
+    assert_eq!(metrics.counters.output_pixels_written, 6);
+    assert_eq!(metrics.counters.previous_input_bytes_read, 18);
+    assert_eq!(metrics.counters.input_bytes_read, 24);
+    assert_eq!(metrics.counters.output_bytes_written, 6);
 }
 
 #[test]

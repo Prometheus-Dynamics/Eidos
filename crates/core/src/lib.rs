@@ -464,6 +464,7 @@ impl CvOperationId {
         match self {
             Self::Unknown => "unknown",
             Self::MaskThresholdLuma => "mask.threshold_luma",
+            Self::MaskGrayscaleArithmetic => "mask.grayscale_arithmetic",
             Self::FilterBoxBlur => "filter.box_blur",
             Self::ColorToLuma => "color.to_luma",
             Self::MotionFrameDifference => "motion.frame_difference",
