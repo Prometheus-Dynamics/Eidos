@@ -38,38 +38,42 @@ impl ContourFinder {
         }
         if self.config.algorithm == ContourTraceAlgorithm::RasterBoundaryScan {
             self.trace_raster_boundary_scan(&mask_rows, width, height, pixels);
-            self.metrics.select_path(kernel.path_kind);
-            self.metrics.record_pixels(pixels as u64, 0);
-            self.metrics
-                .record_scratch_high_water(self.suzuki_abe_external_scratch_bytes());
-            self.metrics.finish(timer);
+            self.finish_contour_metrics(
+                timer,
+                kernel.path_kind,
+                pixels,
+                self.raster_boundary_scratch_bytes(),
+            );
             return Ok(&self.contours);
         }
         if self.config.algorithm == ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing {
             self.trace_suzuki_abe_external_borders(&mask_rows, width, height, pixels);
-            self.metrics.select_path(kernel.path_kind);
-            self.metrics.record_pixels(pixels as u64, 0);
-            self.metrics
-                .record_scratch_high_water(self.raster_boundary_scratch_bytes());
-            self.metrics.finish(timer);
+            self.finish_contour_metrics(
+                timer,
+                kernel.path_kind,
+                pixels,
+                self.suzuki_abe_external_scratch_bytes(),
+            );
             return Ok(&self.contours);
         }
         if self.config.algorithm == ContourTraceAlgorithm::SuzukiAbeCcompBorderFollowing {
             self.trace_suzuki_abe_ccomp_borders(&mask_rows, width, height, pixels);
-            self.metrics.select_path(kernel.path_kind);
-            self.metrics.record_pixels(pixels as u64, 0);
-            self.metrics
-                .record_scratch_high_water(self.suzuki_abe_ccomp_scratch_bytes());
-            self.metrics.finish(timer);
+            self.finish_contour_metrics(
+                timer,
+                kernel.path_kind,
+                pixels,
+                self.suzuki_abe_ccomp_scratch_bytes(),
+            );
             return Ok(&self.contours);
         }
         if self.config.external_only {
             self.trace_external_component_boundaries(&mask_rows, width, height, pixels);
-            self.metrics.select_path(kernel.path_kind);
-            self.metrics.record_pixels(pixels as u64, 0);
-            self.metrics
-                .record_scratch_high_water(self.external_component_scratch_bytes());
-            self.metrics.finish(timer);
+            self.finish_contour_metrics(
+                timer,
+                kernel.path_kind,
+                pixels,
+                self.external_component_scratch_bytes(),
+            );
             return Ok(&self.contours);
         }
         let mut use_tiny_labels = true;
@@ -145,10 +149,31 @@ impl ContourFinder {
             + self.queue.capacity() * size_of::<u32>()
             + self.marked_boundary_indices.capacity() * size_of::<u32>()
             + self.label_to_contour.capacity() * size_of::<Option<usize>>();
-        self.metrics.select_path(kernel.path_kind);
+        self.finish_contour_metrics(timer, kernel.path_kind, pixels, scratch_bytes);
+        Ok(&self.contours)
+    }
+
+    fn finish_contour_metrics(
+        &mut self,
+        timer: eidos_core::CvTimer,
+        path_kind: eidos_core::CvPathKind,
+        pixels: usize,
+        scratch_bytes: usize,
+    ) {
+        let contour_count = self.contours.items.len() as u64;
+        let hierarchy_nodes = self.hierarchy.len() as u64;
+        let points_emitted = self
+            .contours
+            .items
+            .iter()
+            .map(|contour| contour.points.len() as u64)
+            .sum();
+        self.metrics.select_path(path_kind);
         self.metrics.record_pixels(pixels as u64, 0);
+        self.metrics.record_output_items(contour_count);
+        self.metrics.record_hierarchy_nodes(hierarchy_nodes);
+        self.metrics.record_points_emitted(points_emitted);
         self.metrics.record_scratch_high_water(scratch_bytes);
         self.metrics.finish(timer);
-        Ok(&self.contours)
     }
 }

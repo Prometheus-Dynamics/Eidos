@@ -236,6 +236,38 @@ pub fn operation_metrics_markdown(metrics: &CvOperationMetrics) -> String {
         metrics.counters.output_bytes_written
     ));
     out.push_str(&format!(
+        "| Output items | {} |\n",
+        metrics.counters.output_items
+    ));
+    out.push_str(&format!(
+        "| Hierarchy nodes | {} |\n",
+        metrics.counters.hierarchy_nodes
+    ));
+    out.push_str(&format!(
+        "| Points emitted | {} |\n",
+        metrics.counters.points_emitted
+    ));
+    out.push_str(&format!(
+        "| Queue pushes | {} |\n",
+        metrics.counters.queue_pushes
+    ));
+    out.push_str(&format!(
+        "| Queue pops | {} |\n",
+        metrics.counters.queue_pops
+    ));
+    out.push_str(&format!(
+        "| Iterations | {} |\n",
+        metrics.counters.iterations
+    ));
+    out.push_str(&format!(
+        "| Skipped rows | {} |\n",
+        metrics.counters.skipped_rows
+    ));
+    out.push_str(&format!(
+        "| Changed pixels | {} |\n",
+        metrics.counters.changed_pixels
+    ));
+    out.push_str(&format!(
         "| Temporary bytes allocated | {} |\n",
         metrics.counters.temporary_bytes_allocated
     ));

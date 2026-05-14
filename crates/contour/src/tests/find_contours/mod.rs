@@ -531,6 +531,12 @@ fn contour_finder_metrics_report_native_path_and_scratch() {
     assert_eq!(finder.metrics().selected_path, CvPathKind::Native);
     assert_eq!(finder.metrics().input_format, Some(FourCc::R8));
     assert_eq!(finder.metrics().counters.input_pixels_read, 20);
+    assert_eq!(finder.metrics().counters.output_items, 1);
+    assert_eq!(finder.metrics().counters.hierarchy_nodes, 1);
+    assert_eq!(
+        finder.metrics().counters.points_emitted,
+        contours.items[0].points.len() as u64
+    );
     assert!(finder.metrics().counters.scratch_high_water_bytes > 0);
     assert_eq!(
         finder.metrics().events[0].kind,

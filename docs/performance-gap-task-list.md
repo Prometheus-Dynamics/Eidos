@@ -226,7 +226,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [x] Replace scratch maps with bitsets or compact labels where possible. Binary boundary/background state uses `MarkPlane` bitsets, scanline components use `LabelPlane` `u8/u16/u32`, and Suzuki-Abe CCOMP uses `u8 -> i16 -> i32` label fallback.
 - [ ] Add row-run bridge from mask connected components to contour candidates.
 - [ ] Add ROI-bounded contour extraction for masks with known foreground bounds. Suzuki-Abe CCOMP already crops to foreground bounds; external border following now has compact background run queues but still needs caller-supplied ROI support.
-- [ ] Add metrics for contours found, borders followed, pixels visited, and hierarchy nodes.
+- [x] Add metrics for contours found, borders followed, pixels visited, and hierarchy nodes. `CvOperationCounters` now includes reusable work counters, and `ContourFinder` records input pixels, output contour items, hierarchy nodes, and emitted contour points for every trace mode.
 - [ ] Add correctness fixtures against OpenCV for external, CCOMP, holes, touching components, and border-touching shapes.
 - [ ] Add contour draw handoff to draw span kernels.
 - [ ] Add reusable contour storage to avoid per-frame vector capacity churn.

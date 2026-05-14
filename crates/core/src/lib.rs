@@ -767,6 +767,14 @@ pub struct CvOperationCounters {
     pub previous_input_bytes_read: u64,
     pub model_bytes_read: u64,
     pub output_bytes_written: u64,
+    pub output_items: u64,
+    pub hierarchy_nodes: u64,
+    pub points_emitted: u64,
+    pub queue_pushes: u64,
+    pub queue_pops: u64,
+    pub iterations: u64,
+    pub skipped_rows: u64,
+    pub changed_pixels: u64,
     pub temporary_bytes_allocated: usize,
     pub output_bytes_allocated: usize,
     pub scratch_high_water_bytes: usize,
@@ -990,6 +998,58 @@ impl CvMetricsState {
         if self.level.records_summary() {
             self.metrics.counters.model_bytes_read =
                 self.metrics.counters.model_bytes_read.saturating_add(bytes);
+        }
+    }
+
+    pub fn record_output_items(&mut self, items: u64) {
+        if self.level.records_summary() {
+            self.metrics.counters.output_items =
+                self.metrics.counters.output_items.saturating_add(items);
+        }
+    }
+
+    pub fn record_hierarchy_nodes(&mut self, nodes: u64) {
+        if self.level.records_summary() {
+            self.metrics.counters.hierarchy_nodes =
+                self.metrics.counters.hierarchy_nodes.saturating_add(nodes);
+        }
+    }
+
+    pub fn record_points_emitted(&mut self, points: u64) {
+        if self.level.records_summary() {
+            self.metrics.counters.points_emitted =
+                self.metrics.counters.points_emitted.saturating_add(points);
+        }
+    }
+
+    pub fn record_queue_activity(&mut self, pushes: u64, pops: u64) {
+        if self.level.records_summary() {
+            self.metrics.counters.queue_pushes =
+                self.metrics.counters.queue_pushes.saturating_add(pushes);
+            self.metrics.counters.queue_pops =
+                self.metrics.counters.queue_pops.saturating_add(pops);
+        }
+    }
+
+    pub fn record_iteration_activity(
+        &mut self,
+        iterations: u64,
+        skipped_rows: u64,
+        changed_pixels: u64,
+    ) {
+        if self.level.records_summary() {
+            self.metrics.counters.iterations =
+                self.metrics.counters.iterations.saturating_add(iterations);
+            self.metrics.counters.skipped_rows = self
+                .metrics
+                .counters
+                .skipped_rows
+                .saturating_add(skipped_rows);
+            self.metrics.counters.changed_pixels = self
+                .metrics
+                .counters
+                .changed_pixels
+                .saturating_add(changed_pixels);
         }
     }
 
@@ -1639,6 +1699,11 @@ mod tests {
         state.record_io_bytes(16, 8);
         state.record_pair_input_bytes(4, 8);
         state.record_model_bytes(2);
+        state.record_output_items(3);
+        state.record_hierarchy_nodes(2);
+        state.record_points_emitted(9);
+        state.record_queue_activity(5, 4);
+        state.record_iteration_activity(7, 6, 5);
         state.record_stage_timing(1, 10);
         state.finish(timer);
 
@@ -1651,6 +1716,14 @@ mod tests {
         assert_eq!(metrics.counters.previous_input_bytes_read, 4);
         assert_eq!(metrics.counters.model_bytes_read, 2);
         assert_eq!(metrics.counters.output_bytes_written, 8);
+        assert_eq!(metrics.counters.output_items, 3);
+        assert_eq!(metrics.counters.hierarchy_nodes, 2);
+        assert_eq!(metrics.counters.points_emitted, 9);
+        assert_eq!(metrics.counters.queue_pushes, 5);
+        assert_eq!(metrics.counters.queue_pops, 4);
+        assert_eq!(metrics.counters.iterations, 7);
+        assert_eq!(metrics.counters.skipped_rows, 6);
+        assert_eq!(metrics.counters.changed_pixels, 5);
         assert!(metrics.stage_timings.is_empty());
         assert_eq!(metrics.events[0].kind, CvEventKind::SelectedNativePath);
         assert_eq!(metrics.events[1].kind, CvEventKind::SelectedBackend);
