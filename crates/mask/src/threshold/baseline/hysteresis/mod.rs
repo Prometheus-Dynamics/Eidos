@@ -99,13 +99,17 @@ fn hysteresis_threshold_rows_with_queue<Q: HysteresisQueue>(
     let propagation_start = std::time::Instant::now();
     if stride == width {
         for y in 0..height {
-            for x in 0..width {
-                let index = y * width + x;
-                if state[index] == STRONG {
-                    promote_weak_hysteresis_neighbors_contiguous_scan(
-                        state, queue, width, height, x, y, index,
-                    );
-                }
+            let row_start = y * width;
+            let mut next_x = 0usize;
+            while let Some(offset) =
+                next_hysteresis_strong(&state[row_start..row_start + width], next_x)
+            {
+                let x = next_x + offset;
+                let index = row_start + x;
+                promote_weak_hysteresis_neighbors_contiguous_scan(
+                    state, queue, width, height, x, y, index,
+                );
+                next_x = x + 1;
             }
         }
 
@@ -120,19 +124,22 @@ fn hysteresis_threshold_rows_with_queue<Q: HysteresisQueue>(
     } else {
         for y in 0..height {
             let row_start = y * stride;
-            for x in 0..width {
-                if state[row_start + x] == STRONG {
-                    promote_weak_hysteresis_neighbors_strided_scan(
-                        state,
-                        queue,
-                        width,
-                        height,
-                        stride,
-                        x,
-                        y,
-                        y * width + x,
-                    );
-                }
+            let mut next_x = 0usize;
+            while let Some(offset) =
+                next_hysteresis_strong(&state[row_start..row_start + width], next_x)
+            {
+                let x = next_x + offset;
+                promote_weak_hysteresis_neighbors_strided_scan(
+                    state,
+                    queue,
+                    width,
+                    height,
+                    stride,
+                    x,
+                    y,
+                    y * width + x,
+                );
+                next_x = x + 1;
             }
         }
 
@@ -163,6 +170,12 @@ fn hysteresis_threshold_rows_with_queue<Q: HysteresisQueue>(
     }
     diagnostics.finalize_time_ns = finalize_start.elapsed().as_nanos();
     Ok(diagnostics)
+}
+
+#[inline]
+fn next_hysteresis_strong(row: &[u8], start: usize) -> Option<usize> {
+    const STRONG: u8 = 2;
+    row.get(start..)?.iter().position(|value| *value == STRONG)
 }
 
 pub(crate) trait HysteresisQueue {
