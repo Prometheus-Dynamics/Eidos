@@ -22,6 +22,9 @@ pub(crate) fn mask_rows(
     if let ColorMaskConfig::RgbRange { min, max } = config {
         return mask_rgb_range_rows(*min, *max, channels, width, src, dst);
     }
+    if let ColorMaskConfig::RgbRanges(ranges) = config {
+        return mask_rgb_ranges_rows(ranges, channels, width, src, dst);
+    }
     let bpp = channels.bytes_per_pixel();
     let mut result = Ok(());
     dst.for_each_row_mut(|y, mut dst_row| {
@@ -93,6 +96,43 @@ fn mask_rgb_range_rows(
             } else {
                 0
             };
+        }
+    });
+    result
+}
+
+fn mask_rgb_ranges_rows(
+    ranges: &[(Rgb8, Rgb8)],
+    channels: PackedChannels,
+    width: usize,
+    src: eidos_core::VisibleRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+) -> EidosResult<()> {
+    let bpp = channels.bytes_per_pixel();
+    let (r_index, g_index, b_index) = rgb_offsets(channels);
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let Some(src_row) = src.row(y) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "color RGB ranges mask source row is outside frame data",
+            });
+            return;
+        };
+        for (pixel, dst) in src_row
+            .data()
+            .chunks_exact(bpp)
+            .zip(dst_row.data().iter_mut())
+            .take(width)
+        {
+            let rgb = Rgb8 {
+                r: pixel[r_index],
+                g: pixel[g_index],
+                b: pixel[b_index],
+            };
+            *dst = if rgb_matches_any(rgb, ranges) { 255 } else { 0 };
         }
     });
     result
@@ -334,9 +374,7 @@ pub(crate) fn color_matches(config: &ColorMaskConfig, rgba: Rgba8) -> bool {
     };
     match config {
         ColorMaskConfig::RgbRange { min, max } => rgb_matches(rgb, *min, *max),
-        ColorMaskConfig::RgbRanges(ranges) => {
-            ranges.iter().any(|(min, max)| rgb_matches(rgb, *min, *max))
-        }
+        ColorMaskConfig::RgbRanges(ranges) => rgb_matches_any(rgb, ranges),
         ColorMaskConfig::HsvRange(range) => hsv_matches(rgb_to_hsv(rgb.r, rgb.g, rgb.b), *range),
         ColorMaskConfig::HsvRanges(ranges) => {
             let hsv = rgb_to_hsv(rgb.r, rgb.g, rgb.b);
@@ -352,6 +390,10 @@ fn rgb_matches(rgb: Rgb8, min: Rgb8, max: Rgb8) -> bool {
     (min.r..=max.r).contains(&rgb.r)
         && (min.g..=max.g).contains(&rgb.g)
         && (min.b..=max.b).contains(&rgb.b)
+}
+
+fn rgb_matches_any(rgb: Rgb8, ranges: &[(Rgb8, Rgb8)]) -> bool {
+    ranges.iter().any(|(min, max)| rgb_matches(rgb, *min, *max))
 }
 
 fn hsv_matches((h, s, v): (f32, f32, f32), range: HsvRange) -> bool {
