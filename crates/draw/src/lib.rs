@@ -28,7 +28,8 @@ pub use types::{
     FrameOverlay, FrameOverlayArgs, GrayscaleDrawPolicy, HeatMapColorMap, HeatMapDrawArgs,
     HeatMapDrawer, HeatMapStyle, HudItem, HudLayout, HudValue, LabelMapDrawArgs, LabelMapDrawer,
     LabelMapStyle, LabelMapView, LabelText, MaskOverlay, MaskOverlayArgs, PoseAxesDrawArgs,
-    PoseAxesDrawer, PoseAxesStyle, PreparedDrawBatch, PreparedDrawBatchArgs, PrimitiveDrawer,
+    PoseAxesDrawer, PoseAxesStyle, PreparedDrawBatch, PreparedDrawBatchArgs,
+    PreparedFrameOverlayArgs, PreparedMaskOverlayArgs, PreparedOverlayWindow, PrimitiveDrawer,
     TextAnchor, TextExtent, TextRasterStrategy, TextStyle, anti_alias_policy, estimate_text_extent,
     grayscale_draw_policy,
 };

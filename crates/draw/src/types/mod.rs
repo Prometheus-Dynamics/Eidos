@@ -545,6 +545,40 @@ pub struct MaskOverlayArgs<'a> {
     pub mask: &'a MaskFrame,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PreparedOverlayWindow {
+    pub width: u32,
+    pub height: u32,
+}
+
+impl PreparedOverlayWindow {
+    pub fn new(width: u32, height: u32) -> Self {
+        Self { width, height }
+    }
+
+    pub fn from_mask(mask: &MaskFrame) -> Self {
+        let descriptor = mask.as_frame().descriptor();
+        Self {
+            width: descriptor.width,
+            height: descriptor.height,
+        }
+    }
+
+    pub fn from_overlay_frame(frame: &OverlayFrame) -> Self {
+        let descriptor = frame.as_frame().descriptor();
+        Self {
+            width: descriptor.width,
+            height: descriptor.height,
+        }
+    }
+}
+
+pub struct PreparedMaskOverlayArgs<'a> {
+    pub frame: &'a mut FrameLease,
+    pub mask: &'a MaskFrame,
+    pub window: PreparedOverlayWindow,
+}
+
 pub struct ContourDrawArgs<'a> {
     pub frame: &'a mut FrameLease,
     pub contours: &'a Contours,
@@ -590,6 +624,12 @@ pub struct LabelMapDrawArgs<'a> {
 pub struct FrameOverlayArgs<'a> {
     pub src: &'a OverlayFrame,
     pub dst: &'a mut FrameLease,
+}
+
+pub struct PreparedFrameOverlayArgs<'a> {
+    pub src: &'a OverlayFrame,
+    pub dst: &'a mut FrameLease,
+    pub window: PreparedOverlayWindow,
 }
 
 #[derive(Default)]

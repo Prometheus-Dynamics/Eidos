@@ -217,7 +217,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [x] Add fast opaque, transparent, and same-color span paths based on config, not input data inspection. Frame-owned span and mask row helpers skip transparent SourceOver/Additive config colors and use direct fill/copy paths for opaque SourceOver; draw span and frame overlay tests cover those config-driven paths.
 - [x] Add in-place review for overlay, draw contour, draw label map, and heat map. See `docs/in-place-capability-matrix.md` for draw target aliasing classifications.
 - [x] Add batch drawing API so repeated primitives amortize setup. `PreparedDrawBatch` owns static primitive lists and caches conservative per-primitive bounds once so repeated video-frame draws avoid per-frame bounds setup and can reuse the same validated batch.
-- [ ] Add clipping precompute for repeated overlays in video streams. Prepared primitive batches now precompute bounds and cull fully off-frame primitive draws; mask/frame overlay clipping still needs reusable ROI/window plans.
+- [x] Add clipping precompute for repeated overlays in video streams. Prepared primitive batches precompute bounds and cull fully off-frame primitive draws; mask/frame overlays now accept `PreparedOverlayWindow` so repeated video overlays can reuse validated source/destination dimensions instead of rebuilding the overlay window every call.
 
 ### `eidos-contour`
 

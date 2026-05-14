@@ -50,6 +50,68 @@ fn mask_overlay_draws_only_masked_pixels_with_blending() {
 }
 
 #[test]
+fn prepared_mask_overlay_window_matches_direct_overlay() {
+    let mut direct = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 1,
+    })
+    .format(FixtureFormat::Rgb3)
+    .build()
+    .expect("direct");
+    let mut prepared = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 1,
+    })
+    .format(FixtureFormat::Rgb3)
+    .build()
+    .expect("prepared");
+    direct
+        .visible_rows_mut(0)
+        .expect("direct rows")
+        .for_each_row_mut(|_, mut row| row.data().fill(100));
+    prepared
+        .visible_rows_mut(0)
+        .expect("prepared rows")
+        .for_each_row_mut(|_, mut row| row.data().fill(100));
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 1,
+    })
+    .build_mask()
+    .expect("mask");
+    mask.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("mask rows")
+        .for_each_row_mut(|_, mut row| row.data().copy_from_slice(&[0, 255]));
+
+    let config = DrawConfig {
+        blend: BlendMode::SourceOver,
+        ..DrawConfig::default()
+    };
+    let color = Rgba8 {
+        r: 200,
+        g: 0,
+        b: 0,
+        a: 128,
+    };
+    MaskOverlay::new(color, config)
+        .apply(MaskOverlayArgs {
+            frame: &mut direct,
+            mask: &mask,
+        })
+        .expect("direct overlay");
+    MaskOverlay::new(color, config)
+        .apply_prepared(PreparedMaskOverlayArgs {
+            frame: &mut prepared,
+            mask: &mask,
+            window: PreparedOverlayWindow::from_mask(&mask),
+        })
+        .expect("prepared overlay");
+
+    assert_eq!(prepared.planes()[0].data(), direct.planes()[0].data());
+}
+
+#[test]
 fn mask_overlay_uses_config_alpha_fast_paths() {
     let mut mask = FrameFixture::new(FixtureSize {
         width: 2,
@@ -338,6 +400,34 @@ fn frame_overlay_blend_modes_match_expected_mixed_layouts() {
         &additive_dst.planes().pop().expect("additive plane").data()[0..12],
         &[35, 23, 12, 255, 48, 36, 24, 255, 62, 49, 37, 255]
     );
+}
+
+#[test]
+fn prepared_frame_overlay_window_matches_direct_overlay() {
+    let src = OverlayFrame::try_from_frame(overlay_test_frame(FixtureFormat::Rgba))
+        .expect("overlay source");
+    let mut direct = overlay_test_frame(FixtureFormat::Bgr3);
+    let mut prepared = overlay_test_frame(FixtureFormat::Bgr3);
+    let config = DrawConfig {
+        blend: BlendMode::Additive,
+        ..DrawConfig::default()
+    };
+
+    FrameOverlay::new(config)
+        .apply(FrameOverlayArgs {
+            src: &src,
+            dst: &mut direct,
+        })
+        .expect("direct overlay");
+    FrameOverlay::new(config)
+        .apply_prepared(PreparedFrameOverlayArgs {
+            src: &src,
+            dst: &mut prepared,
+            window: PreparedOverlayWindow::from_overlay_frame(&src),
+        })
+        .expect("prepared overlay");
+
+    assert_eq!(prepared.planes()[0].data(), direct.planes()[0].data());
 }
 
 #[test]

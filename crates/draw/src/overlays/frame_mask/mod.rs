@@ -2,7 +2,8 @@ pub(crate) use crate::pixels::write_pixel;
 pub(crate) use crate::{
     BlendMode, DrawConfig, EidosResult, FrameOverlay, FrameOverlayArgs, HeatMapColorMap,
     HeatMapDrawArgs, HeatMapDrawer, HeatMapStyle, LabelMapDrawArgs, LabelMapDrawer, LabelMapStyle,
-    MaskOverlay, MaskOverlayArgs, Rgba8,
+    MaskOverlay, MaskOverlayArgs, PreparedFrameOverlayArgs, PreparedMaskOverlayArgs,
+    PreparedOverlayWindow, Rgba8,
 };
 pub(crate) use eidos_core::{EidosError, FourCc};
 pub(crate) use eidos_frame::{
@@ -17,21 +18,46 @@ impl MaskOverlay {
     }
 
     pub fn apply(&mut self, args: MaskOverlayArgs<'_>) -> EidosResult<()> {
-        eidos_frame::validate_same_dimensions(args.mask.as_frame(), args.frame)?;
-        eidos_frame::validate_mask_dst(args.mask)?;
-        let writable = validate_writable(args.frame)?;
+        let window = PreparedOverlayWindow::from_mask(args.mask);
+        self.apply_window(args.frame, args.mask, window)
+    }
+
+    pub fn apply_prepared(&mut self, args: PreparedMaskOverlayArgs<'_>) -> EidosResult<()> {
+        self.apply_window(args.frame, args.mask, args.window)
+    }
+
+    fn apply_window(
+        &mut self,
+        frame: &mut eidos_core::FrameLease,
+        mask: &eidos_core::MaskFrame,
+        window: PreparedOverlayWindow,
+    ) -> EidosResult<()> {
+        validate_window(
+            "mask overlay",
+            window,
+            mask.as_frame().descriptor().width,
+            mask.as_frame().descriptor().height,
+        )?;
+        validate_window(
+            "mask overlay",
+            window,
+            frame.descriptor().width,
+            frame.descriptor().height,
+        )?;
+        eidos_frame::validate_same_dimensions(mask.as_frame(), frame)?;
+        eidos_frame::validate_mask_dst(mask)?;
+        let writable = validate_writable(frame)?;
         let channels = match writable.format_class() {
             FrameFormatClass::PackedColor(channels) => channels,
             _ => {
                 return Err(EidosError::UnsupportedFormat {
-                    fourcc: args.frame.descriptor().fourcc,
+                    fourcc: frame.descriptor().fourcc,
                 });
             }
         };
-        let descriptor = args.frame.descriptor();
-        let width = descriptor.width as usize;
-        let mask_rows = args.mask.as_frame().visible_rows(0)?;
-        let mut frame_rows = args.frame.visible_rows_mut(0)?;
+        let width = window.width as usize;
+        let mask_rows = mask.as_frame().visible_rows(0)?;
+        let mut frame_rows = frame.visible_rows_mut(0)?;
         let mut result = Ok(());
         frame_rows.for_each_row_mut(|y, mut row| {
             if result.is_err() {
@@ -76,29 +102,56 @@ impl MaskOverlay {
         result
     }
 }
+
 impl FrameOverlay {
     pub fn new(config: DrawConfig) -> Self {
         Self { config }
     }
 
     pub fn apply(&mut self, args: FrameOverlayArgs<'_>) -> EidosResult<()> {
-        let src = args.src.as_frame();
-        eidos_frame::validate_same_dimensions(src, args.dst)?;
-        eidos_frame::validate_no_alias_if_required(src, args.dst)?;
+        let window = PreparedOverlayWindow::from_overlay_frame(args.src);
+        self.apply_window(args.src, args.dst, window)
+    }
+
+    pub fn apply_prepared(&mut self, args: PreparedFrameOverlayArgs<'_>) -> EidosResult<()> {
+        self.apply_window(args.src, args.dst, args.window)
+    }
+
+    fn apply_window(
+        &mut self,
+        src_overlay: &crate::OverlayFrame,
+        dst: &mut eidos_core::FrameLease,
+        window: PreparedOverlayWindow,
+    ) -> EidosResult<()> {
+        validate_window(
+            "frame overlay",
+            window,
+            src_overlay.as_frame().descriptor().width,
+            src_overlay.as_frame().descriptor().height,
+        )?;
+        validate_window(
+            "frame overlay",
+            window,
+            dst.descriptor().width,
+            dst.descriptor().height,
+        )?;
+        let src = src_overlay.as_frame();
+        eidos_frame::validate_same_dimensions(src, dst)?;
+        eidos_frame::validate_no_alias_if_required(src, dst)?;
 
         let src_source = packed_color_source(src)?;
         let src_channels = src_source.channels();
-        let dst_channels = match validate_writable(args.dst)?.format_class() {
+        let dst_channels = match validate_writable(dst)?.format_class() {
             FrameFormatClass::PackedColor(channels) => channels,
             _ => {
                 return Err(EidosError::UnsupportedFormat {
-                    fourcc: args.dst.descriptor().fourcc,
+                    fourcc: dst.descriptor().fourcc,
                 });
             }
         };
-        let width = args.dst.descriptor().width as usize;
+        let width = window.width as usize;
         let src_visible_rows = src.visible_rows(0)?;
-        let mut dst_rows = args.dst.visible_rows_mut(0)?;
+        let mut dst_rows = dst.visible_rows_mut(0)?;
         let mut result = Ok(());
         dst_rows.for_each_row_mut(|y, mut dst_row| {
             if result.is_err() {
@@ -121,6 +174,23 @@ impl FrameOverlay {
         });
         result
     }
+}
+
+fn validate_window(
+    operation: &'static str,
+    window: PreparedOverlayWindow,
+    width: u32,
+    height: u32,
+) -> EidosResult<()> {
+    if window.width != width || window.height != height {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: match operation {
+                "mask overlay" => "prepared mask overlay window does not match frame dimensions",
+                _ => "prepared frame overlay window does not match frame dimensions",
+            },
+        });
+    }
+    Ok(())
 }
 
 fn write_frame_overlay_row(
