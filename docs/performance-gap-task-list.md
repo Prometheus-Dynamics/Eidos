@@ -361,13 +361,13 @@ These are the largest OpenCV ratio gaps. The goal is to make packed formats resp
 - [x] Audit current `eidos-frame` packed luma row APIs and list every crate caller. See `docs/packed-luma-row-audit.md`.
 - [ ] Add scalar row kernels for fused `RGB3/BGR3/RG24/BG24/RGBA/BGRA/YUYV -> threshold`.
 - [x] Add scalar row kernels for fused two-input packed luma `absolute_difference`. `abs_diff_packed_luma_pair_row` now covers same-layout and mixed packed3/packed4 pairs, with same-layout dispatch preserving the existing x86 row.
-- [ ] Add scalar row kernels for fused two-input packed luma `threshold_difference`.
+- [x] Add scalar row kernels for fused two-input packed luma `threshold_difference`. `packed_luma_difference_mask_row` covers all packed3/packed4 layout pairs and is used by mask grayscale arithmetic thresholded `AbsDiff` and motion frame difference thresholded output.
 - [x] Add scalar row kernels for fused packed luma `sum_abs_diff` for scene scoring. `sum_abs_diff_packed_luma_pair_row` now covers same-layout and mixed packed3/packed4 pairs, with same-layout dispatch preserving the existing x86 row.
 - [ ] Split dispatch by format once before the hot loop; remove format checks inside row loops where present.
-- [ ] Add YUYV-specific luma extraction that loads only Y bytes.
+- [x] Add YUYV-specific luma extraction that loads only Y bytes. YUYV paths use frame-owned stride-2 luma rows for copy, threshold, arithmetic, and SAD, with odd-stride parity tests.
 - [ ] Add RGBA/BGRA-specific scalar loops that ignore alpha without branchy channel maps.
 - [ ] Add RGB/BGR 3-byte scalar loops with 2-pixel or 4-pixel unrolling.
-- [ ] Add exact rounding tests for each packed luma coefficient path.
+- [x] Add exact rounding tests for each packed luma coefficient path. Frame tests lock `packed_luma_sum`, truncate-vs-rounded luma helpers, packed threshold rows, packed pair absdiff, packed pair SAD, and packed threshold-difference rows against scalar oracles.
 
 ### X86 Packed Luma Kernels
 

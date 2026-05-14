@@ -17,6 +17,7 @@ shared improvement visible to all consumers.
 | `sum_abs_diff_packed_luma_pair_row` | All packed3/packed4 pair layouts, including mixed RGB/BGR/RGBA/BGRA pairs | Delegates same-layout pairs to `sum_abs_diff_packed_luma_row`; mixed pairs are scalar | `motion::scene_change` sum-only rows through `sum_abs_diff_luma_rows` |
 | `luma_row_pair_delta_stats` / histogram stats | Native, YUYV, same-layout packed, mixed packed3/packed4 pairs | Scalar packed-pair specialized loop | `motion::scene_change` score/report modes |
 | Packed luma histogram rows | `RGB3/RG24`, `BGR3/BG24`, `RGBA`, `BGRA` | Scalar | Frame luma histogram users, mask global threshold histogram paths through `LumaRows` |
+| Strided luma rows | YUYV luma bytes through stride-2 reads | SSE2/AVX2 for copy/threshold/arithmetic/SAD where available | YUYV threshold, frame difference, scene change, and grayscale arithmetic paths |
 
 ## Remaining Gaps
 
