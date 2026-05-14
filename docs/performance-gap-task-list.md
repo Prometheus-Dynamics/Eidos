@@ -359,14 +359,14 @@ These are the largest OpenCV ratio gaps. The goal is to make packed formats resp
 ### Shared Packed Luma Kernels
 
 - [x] Audit current `eidos-frame` packed luma row APIs and list every crate caller. See `docs/packed-luma-row-audit.md`.
-- [ ] Add scalar row kernels for fused `RGB3/BGR3/RG24/BG24/RGBA/BGRA/YUYV -> threshold`.
+- [x] Add scalar row kernels for fused `RGB3/BGR3/RG24/BG24/RGBA/BGRA/YUYV -> threshold`. `threshold_packed_luma_row` and `threshold_luma_strided_row` own the fused packed/YUYV paths and fixed threshold routes through them.
 - [x] Add scalar row kernels for fused two-input packed luma `absolute_difference`. `abs_diff_packed_luma_pair_row` now covers same-layout and mixed packed3/packed4 pairs, with same-layout dispatch preserving the existing x86 row.
 - [x] Add scalar row kernels for fused two-input packed luma `threshold_difference`. `packed_luma_difference_mask_row` covers all packed3/packed4 layout pairs and is used by mask grayscale arithmetic thresholded `AbsDiff` and motion frame difference thresholded output.
 - [x] Add scalar row kernels for fused packed luma `sum_abs_diff` for scene scoring. `sum_abs_diff_packed_luma_pair_row` now covers same-layout and mixed packed3/packed4 pairs, with same-layout dispatch preserving the existing x86 row.
 - [ ] Split dispatch by format once before the hot loop; remove format checks inside row loops where present.
 - [x] Add YUYV-specific luma extraction that loads only Y bytes. YUYV paths use frame-owned stride-2 luma rows for copy, threshold, arithmetic, and SAD, with odd-stride parity tests.
-- [ ] Add RGBA/BGRA-specific scalar loops that ignore alpha without branchy channel maps.
-- [ ] Add RGB/BGR 3-byte scalar loops with 2-pixel or 4-pixel unrolling.
+- [x] Add RGBA/BGRA-specific scalar loops that ignore alpha without branchy channel maps. Packed4 threshold and luma rows dispatch to const-offset layouts that never read alpha.
+- [x] Add RGB/BGR 3-byte scalar loops with 2-pixel or 4-pixel unrolling. Packed luma extraction and fused threshold scalar rows now use fixed-layout 4-pixel unrolled loops.
 - [x] Add exact rounding tests for each packed luma coefficient path. Frame tests lock `packed_luma_sum`, truncate-vs-rounded luma helpers, packed threshold rows, packed pair absdiff, packed pair SAD, and packed threshold-difference rows against scalar oracles.
 
 ### X86 Packed Luma Kernels
@@ -383,14 +383,14 @@ These are the largest OpenCV ratio gaps. The goal is to make packed formats resp
 
 ### Crate Routing
 
-- [ ] Route `mask::threshold` packed formats through fused packed threshold kernels.
+- [x] Route `mask::threshold` packed formats through fused packed threshold kernels. Fixed threshold dispatches packed rows through `eidos_frame::threshold_packed_luma_row` and YUYV through `threshold_luma_strided_row`.
 - [x] Route `mask::threshold_otsu` histogram collection through packed luma row kernels. Otsu builds histograms through frame-owned `build_luma_histogram_rows`, which routes packed layouts to packed luma histogram rows.
 - [x] Route `mask::threshold_triangle` histogram collection through packed luma row kernels. Triangle builds histograms through frame-owned `build_luma_histogram_rows`, which routes packed layouts to packed luma histogram rows.
 - [ ] Route `mask::apply_luma_arithmetic` packed formats through fused packed arithmetic kernels. Packed `AbsDiff` now routes through the frame-owned packed luma pair absdiff row; non-absdiff modes still need fused ownership.
 - [x] Route `motion::absolute_difference` packed formats through fused packed absdiff kernels. Raw packed absdiff now uses `abs_diff_packed_luma_pair_row` for same-layout and mixed packed3/packed4 pairs.
 - [x] Route `motion::scene_change` packed formats through fused packed SAD kernels. Sum-only rows use `sum_abs_diff_packed_luma_pair_row`, and score/report rows now use frame-owned packed-pair delta stats for same-layout and mixed packed3/packed4 pairs.
 - [x] Route `filter::blur_median` packed row-ring fill through shared packed luma kernels. Median/speckle derived-luma row cache now fills YUYV through `luma_strided_row` and packed RGB/BGR/RGBA/BGRA through `packed_luma_row`.
-- [ ] Route `filter::blur_gaussian`, DoG, unsharp, and high-boost packed row-ring fill through shared packed luma kernels. Gaussian and DoG now use frame-owned luma row helpers for packed/YUYV row fill; unsharp/high-boost adjustment blur-blend still needs the same cleanup.
+- [x] Route `filter::blur_gaussian`, DoG, unsharp, and high-boost packed row-ring fill through shared packed luma kernels. Gaussian and DoG now use frame-owned luma row helpers for packed/YUYV row fill; unsharp/high-boost validate `Luma8` and have no legal packed-input row-ring path.
 - [ ] Verify packed rows do not allocate or materialize full luma frames unless the caller explicitly asks for reuse.
 
 ## Mask Topology Runtime

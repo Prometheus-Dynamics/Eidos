@@ -2804,10 +2804,30 @@ fn threshold_packed_luma_row_layout<
 ) {
     let len = width.min(dst.len()).min(src.len() / BPP);
     let threshold_sum = u16::from(level) << 8;
-    for (pixel, dst) in src.chunks_exact(BPP).zip(dst.iter_mut()).take(len) {
-        let sum = packed_luma_sum(pixel[R], pixel[G], pixel[B]);
-        *dst = 0u8.wrapping_sub((sum >= threshold_sum) as u8);
+    let mut x = 0usize;
+    while x + 4 <= len {
+        threshold_packed_luma_pixel::<BPP, R, G, B>(threshold_sum, src, dst, x);
+        threshold_packed_luma_pixel::<BPP, R, G, B>(threshold_sum, src, dst, x + 1);
+        threshold_packed_luma_pixel::<BPP, R, G, B>(threshold_sum, src, dst, x + 2);
+        threshold_packed_luma_pixel::<BPP, R, G, B>(threshold_sum, src, dst, x + 3);
+        x += 4;
     }
+    while x < len {
+        threshold_packed_luma_pixel::<BPP, R, G, B>(threshold_sum, src, dst, x);
+        x += 1;
+    }
+}
+
+#[inline(always)]
+fn threshold_packed_luma_pixel<const BPP: usize, const R: usize, const G: usize, const B: usize>(
+    threshold_sum: u16,
+    src: &[u8],
+    dst: &mut [u8],
+    x: usize,
+) {
+    let offset = x * BPP;
+    let sum = packed_luma_sum(src[offset + R], src[offset + G], src[offset + B]);
+    dst[x] = 0u8.wrapping_sub((sum >= threshold_sum) as u8);
 }
 
 #[inline]
@@ -2857,9 +2877,28 @@ fn packed_luma_row_layout<const BPP: usize, const R: usize, const G: usize, cons
     dst: &mut [u8],
 ) {
     let len = width.min(dst.len()).min(src.len() / BPP);
-    for (pixel, dst) in src.chunks_exact(BPP).zip(dst.iter_mut()).take(len) {
-        *dst = packed_luma_rgb(pixel[R], pixel[G], pixel[B]);
+    let mut x = 0usize;
+    while x + 4 <= len {
+        packed_luma_pixel::<BPP, R, G, B>(src, dst, x);
+        packed_luma_pixel::<BPP, R, G, B>(src, dst, x + 1);
+        packed_luma_pixel::<BPP, R, G, B>(src, dst, x + 2);
+        packed_luma_pixel::<BPP, R, G, B>(src, dst, x + 3);
+        x += 4;
     }
+    while x < len {
+        packed_luma_pixel::<BPP, R, G, B>(src, dst, x);
+        x += 1;
+    }
+}
+
+#[inline(always)]
+fn packed_luma_pixel<const BPP: usize, const R: usize, const G: usize, const B: usize>(
+    src: &[u8],
+    dst: &mut [u8],
+    x: usize,
+) {
+    let offset = x * BPP;
+    dst[x] = packed_luma_rgb(src[offset + R], src[offset + G], src[offset + B]);
 }
 
 #[inline]
