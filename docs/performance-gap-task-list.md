@@ -514,7 +514,7 @@ Draw is not memory-heavy, but several rows are slow enough to break the 10 ms ta
 - [x] Hoist all radius-1 spatial weights to static constants. Common radius-1 disc bilateral now uses a static 257-entry side/center weight table instead of the old 768-entry square table layout, and non-common disc configs prepare the same compact layout. Focused 1080p rerun `metrics/current-bilateral-disc-weights-2026-05-14` stayed in the `6.0-6.4 ms` range with scratch unchanged.
 - [x] Precompute small range-weight tables only when table memory is below the scratch budget and benchmarks prove a win. The radius-1 disc path keeps the small 256-entry fixed range/spatial weights, but rejects the 256x256 weighted-sample pair table because `metrics/current-bilateral-no-pair-table-2026-05-14` improved random/camera 1080p rows from roughly `7.0-7.2 ms` to `6.1-6.4 ms` for most formats while keeping scratch unchanged.
 - [ ] Replace divides in the 3x3 accumulator with reciprocal/multiply when exact rounding is preserved.
-- [ ] Add row-cache reuse for packed input luma.
+- [x] Add row-cache reuse for packed input luma. Bilateral keeps a tagged three-row luma cache for YUYV/RGB/BGR/RGBA/BGRA sources, and YUYV row fill now routes through the shared `eidos_frame::luma_strided_row` helper. Focused rerun `metrics/current-bilateral-yuyv-row-helper-rerun-2026-05-14` keeps YUYV around `6.09-6.13 ms` with `5.66 KiB` scratch.
 - [ ] Add x86 accumulator prototype for native luma rows, but keep only if table/gather cost does not erase the win.
 - [ ] Add scalar unrolled radius-1 disc and square kernels as separate internal backends under the same public algorithm mode.
 - [ ] Target: reduce worst ratio from `1.70x` to under `1.5x` without increasing scratch.

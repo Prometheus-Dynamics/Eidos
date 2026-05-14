@@ -468,9 +468,7 @@ pub(crate) fn ensure_bilateral_luma_ring_row(
     let out = &mut luma_ring[slot * width..(slot + 1) * width];
     match row.kind() {
         LumaSourceKind::Yuyv => {
-            for (dst, pixel) in out.iter_mut().zip(row.data().chunks_exact(2)) {
-                *dst = pixel[0];
-            }
+            eidos_frame::luma_strided_row(2, width, row.data(), out);
         }
         LumaSourceKind::PackedColor(channels) => {
             eidos_frame::packed_luma_row(channels, width, row.data(), out);
