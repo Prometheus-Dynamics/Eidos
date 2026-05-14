@@ -316,7 +316,12 @@ fn bayer_bilinear_wide_rows_match_oracle_for_x86_chunked_paths() {
         FixtureFormat::BayerGbrg,
         FixtureFormat::BayerGrbg,
     ];
-    let layouts = [FixtureFormat::Rgb3, FixtureFormat::Bgr3];
+    let layouts = [
+        FixtureFormat::Rgb3,
+        FixtureFormat::Bgr3,
+        FixtureFormat::Rgba,
+        FixtureFormat::Bgra,
+    ];
 
     for pattern in patterns {
         for layout in layouts {

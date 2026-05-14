@@ -14,7 +14,7 @@ pub(super) fn demosaic_rggb_standard_row<const BGR: bool, const BPP: usize>(
     mut x: usize,
     even_row: bool,
 ) -> usize {
-    if BPP != 3 || !is_x86_feature_detected!("sse2") {
+    if (BPP != 3 && BPP != 4) || !is_x86_feature_detected!("sse2") {
         return x;
     }
     let end = width.saturating_sub(1);
@@ -23,7 +23,7 @@ pub(super) fn demosaic_rggb_standard_row<const BGR: bool, const BPP: usize>(
         // x - 1 through x + 16 inside each source row; destination writes cover
         // exactly the 16 pixels starting at x.
         unsafe {
-            demosaic_standard_chunk_16::<BGR>(top, center, bottom, dst, x, even_row, even_row);
+            demosaic_standard_chunk_16::<BGR, BPP>(top, center, bottom, dst, x, even_row, even_row);
         }
         x += 16;
     }
@@ -43,7 +43,7 @@ pub(super) fn demosaic_green_start_standard_row<
     mut x: usize,
     even_row: bool,
 ) -> usize {
-    if BPP != 3 || !is_x86_feature_detected!("sse2") {
+    if (BPP != 3 && BPP != 4) || !is_x86_feature_detected!("sse2") {
         return x;
     }
     let end = width.saturating_sub(1);
@@ -54,7 +54,7 @@ pub(super) fn demosaic_green_start_standard_row<
         // x - 1 through x + 16 inside each source row; destination writes cover
         // exactly the 16 pixels starting at x.
         unsafe {
-            demosaic_standard_chunk_16::<BGR>(
+            demosaic_standard_chunk_16::<BGR, BPP>(
                 top,
                 center,
                 bottom,
@@ -70,7 +70,7 @@ pub(super) fn demosaic_green_start_standard_row<
 }
 
 #[target_feature(enable = "sse2")]
-unsafe fn demosaic_standard_chunk_16<const BGR: bool>(
+unsafe fn demosaic_standard_chunk_16<const BGR: bool, const BPP: usize>(
     top: &[u8],
     center: &[u8],
     bottom: &[u8],
@@ -108,6 +108,11 @@ unsafe fn demosaic_standard_chunk_16<const BGR: bool>(
         (red, green, blue)
     };
 
+    if BPP == 4 {
+        store_4ch::<BGR>(dst, x * 4, red, green, blue);
+        return;
+    }
+
     let mut r = [0u8; 16];
     let mut g = [0u8; 16];
     let mut b = [0u8; 16];
@@ -128,6 +133,43 @@ unsafe fn demosaic_standard_chunk_16<const BGR: bool>(
             dst[offset + 2] = b[i];
         }
         offset += 3;
+    }
+}
+
+#[target_feature(enable = "sse2")]
+fn store_4ch<const BGR: bool>(
+    dst: &mut [u8],
+    offset: usize,
+    red: __m128i,
+    green: __m128i,
+    blue: __m128i,
+) {
+    let alpha = _mm_set1_epi8(-1);
+    let (first_a, first_b, second_a, second_b) = if BGR {
+        (
+            _mm_unpacklo_epi8(blue, green),
+            _mm_unpacklo_epi8(red, alpha),
+            _mm_unpackhi_epi8(blue, green),
+            _mm_unpackhi_epi8(red, alpha),
+        )
+    } else {
+        (
+            _mm_unpacklo_epi8(red, green),
+            _mm_unpacklo_epi8(blue, alpha),
+            _mm_unpackhi_epi8(red, green),
+            _mm_unpackhi_epi8(blue, alpha),
+        )
+    };
+
+    let p0 = _mm_unpacklo_epi16(first_a, first_b);
+    let p1 = _mm_unpackhi_epi16(first_a, first_b);
+    let p2 = _mm_unpacklo_epi16(second_a, second_b);
+    let p3 = _mm_unpackhi_epi16(second_a, second_b);
+    unsafe {
+        _mm_storeu_si128(dst.as_mut_ptr().add(offset).cast(), p0);
+        _mm_storeu_si128(dst.as_mut_ptr().add(offset + 16).cast(), p1);
+        _mm_storeu_si128(dst.as_mut_ptr().add(offset + 32).cast(), p2);
+        _mm_storeu_si128(dst.as_mut_ptr().add(offset + 48).cast(), p3);
     }
 }
 
