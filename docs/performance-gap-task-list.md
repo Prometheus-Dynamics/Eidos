@@ -137,7 +137,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [ ] Make `eidos-frame` the owner of all format-native row readers and writers.
 - [ ] Add a public-but-internal row-kernel module layout for scalar, x86, and future neon.
 - [ ] Add borrowed plane/row view helpers for packed, planar, and semi-planar formats.
-- [ ] Add exact luma coefficient documentation and tests against every caller's expected values.
+- [x] Add exact luma coefficient documentation and tests against every caller's expected values. `packed_luma_rgb`, `packed_luma_rgb_rounded`, and `packed_luma_sum` document the Rec.601 policies and have parity coverage.
 - [ ] Add shared row-pair kernels for two-frame operations.
 - [ ] Add shared row-ring fill from any supported input format.
 - [ ] Add stride/padding fuzz tests.

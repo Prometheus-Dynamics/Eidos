@@ -153,6 +153,8 @@ pub fn write_pixel_value(pixel: &mut [u8], channels: PackedChannels, value: Pixe
     }
 }
 
+/// Returns Rec.601 luma using the truncating fixed-point policy used by
+/// derived-luma CV paths.
 pub fn rgb8_luma(rgb: Rgb8) -> u8 {
     packed_luma_rgb(rgb.r, rgb.g, rgb.b)
 }
@@ -208,16 +210,25 @@ pub fn packed_rgb_offsets(channels: PackedChannels) -> (usize, usize, usize) {
     }
 }
 
+/// Returns Rec.601 luma using `(77r + 150g + 29b) >> 8`.
 #[inline(always)]
 pub fn packed_luma_rgb(r: u8, g: u8, b: u8) -> u8 {
     (packed_luma_sum(r, g, b) >> 8) as u8
 }
 
+/// Returns rounded Rec.601 luma using `(77r + 150g + 29b + 128) >> 8`.
+///
+/// Color conversion uses this policy where user-facing coefficient selection
+/// expects nearest integer rounding instead of the truncating CV row policy.
 #[inline(always)]
 pub fn packed_luma_rgb_rounded(r: u8, g: u8, b: u8) -> u8 {
     ((packed_luma_sum(r, g, b) + LUMA_ROUND_NEAREST) >> LUMA_SHIFT) as u8
 }
 
+/// Returns the unshifted Rec.601 weighted luma sum `77r + 150g + 29b`.
+///
+/// Threshold-style kernels use this to compare against `level << 8` without
+/// changing edge behavior through an intermediate rounded or truncated luma.
 #[inline(always)]
 pub fn packed_luma_sum(r: u8, g: u8, b: u8) -> u16 {
     LUMA_R[r as usize] + LUMA_G[g as usize] + LUMA_B[b as usize]
