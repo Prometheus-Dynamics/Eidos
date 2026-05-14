@@ -165,7 +165,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [ ] Replace ad hoc full-frame state buffers with scratch primitives where possible.
 - [ ] Add bitset-backed visited/candidate buffers for topology ops.
 - [ ] Add row-run representations for morphology reconstruction, fill holes, clear border, and connected components.
-- [ ] Add in-place support review for threshold, invert, combine, morphology, fill, and clear-border.
+- [x] Add in-place support review for threshold, invert, combine, morphology, fill, and clear-border. See `docs/in-place-capability-matrix.md` for mask operation aliasing classifications.
 - [ ] Add compact output modes for binary masks where callers do not need byte-per-pixel output.
 - [ ] Add operation metrics for queue pushes, queue pops, changed pixels, iterations, and skipped rows.
 - [ ] Add correctness fixtures for empty, full, single-pixel, checkerboard, thin-line, nested-hole, and noisy masks.
