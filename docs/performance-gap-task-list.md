@@ -329,9 +329,9 @@ These are broader catch-up tasks for every crate, including operations that are 
 
 ## Memory And CM5 Review
 
-- [ ] Estimate bytes read and written per pixel for each operation family.
-- [ ] Mark operations likely memory-bandwidth-bound versus compute-bound.
-- [ ] Add a CM5 target budget table for scratch, bandwidth, and expected FPS at 1080p.
+- [x] Estimate bytes read and written per pixel for each operation family. See `docs/cm5-memory-bandwidth-notes.md`.
+- [x] Mark operations likely memory-bandwidth-bound versus compute-bound. See `docs/cm5-memory-bandwidth-notes.md`.
+- [x] Add a CM5 target budget table for scratch, bandwidth, and expected FPS at 1080p. See `docs/cm5-memory-bandwidth-notes.md`.
 - [ ] Add "avoid full-frame scratch" alternatives for every operation above `100 KiB`.
 - [ ] Add row/tile streaming alternatives for every operation above `1 MiB`.
 - [ ] Add persistent scratch reuse examples for video pipelines.
@@ -567,7 +567,7 @@ Geometry is currently in good shape, but it still needs guardrails as accelerati
 - [x] Add per-crate markdown tables for "kept optimizations" and "rejected optimizations". See `docs/performance-optimization-decisions.md`.
 - [x] Add benchmark noise guard: rerun suspicious regressions before reverting or keeping. `testing/compare_metrics_runs.py` compares matching rows between focused metrics directories and flags time/scratch deltas large enough to justify a rerun before keep/reject decisions.
 - [x] Add `--operations` and `--formats` filters if not already available for focused reruns. `support_matrix` now supports `--operations`, `--formats`, `--format-set`, and `--path-kind`.
-- [ ] Add memory bandwidth notes for CM5: bytes read/written per pixel where easy to estimate.
+- [x] Add memory bandwidth notes for CM5: bytes read/written per pixel where easy to estimate. See `docs/cm5-memory-bandwidth-notes.md`.
 
 ## Suggested Execution Order
 
