@@ -193,7 +193,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [ ] Add packed input row-cache reuse across chained filters.
 - [x] Add in-place support review for filters where source dependency permits it. See `docs/in-place-capability-matrix.md` for local, separable, and combine-stage filter aliasing classifications.
 - [ ] Add x86 native and packed-row kernels for hot stencils before adding rayon.
-- [ ] Add scratch target per filter family: zero, row-ring only, or documented tile/hist state.
+- [x] Add scratch target per filter family: zero, row-ring only, or documented tile/hist state. See `docs/filter-scratch-targets.md`.
 
 ### `eidos-geometry` And `eidos-sampling`
 
