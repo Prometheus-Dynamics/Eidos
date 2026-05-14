@@ -221,11 +221,11 @@ These are broader catch-up tasks for every crate, including operations that are 
 
 ### `eidos-contour`
 
-- [ ] Keep Suzuki-Abe scalar for topology; accelerate scans, row occupancy, and scratch handling around it.
+- [x] Keep Suzuki-Abe scalar for topology; accelerate scans, row occupancy, and scratch handling around it. The current CCOMP path keeps border-number tracing and hierarchy construction scalar while using compact labels and ROI setup around it.
 - [ ] Consolidate contour input scans with mask row occupancy helpers.
-- [ ] Replace scratch maps with bitsets or compact labels where possible.
+- [x] Replace scratch maps with bitsets or compact labels where possible. Binary boundary/background state uses `MarkPlane` bitsets, scanline components use `LabelPlane` `u8/u16/u32`, and Suzuki-Abe CCOMP uses `u8 -> i16 -> i32` label fallback.
 - [ ] Add row-run bridge from mask connected components to contour candidates.
-- [ ] Add ROI-bounded contour extraction for masks with known foreground bounds.
+- [ ] Add ROI-bounded contour extraction for masks with known foreground bounds. Suzuki-Abe CCOMP already crops to foreground bounds; external border following still needs caller-supplied ROI support.
 - [ ] Add metrics for contours found, borders followed, pixels visited, and hierarchy nodes.
 - [ ] Add correctness fixtures against OpenCV for external, CCOMP, holes, touching components, and border-touching shapes.
 - [ ] Add contour draw handoff to draw span kernels.
@@ -440,7 +440,7 @@ Current memory pressure is mainly explicit scratch, not allocator churn.
 - [x] Identify which distance modes truly require `u32`/wide distance storage. L1 and chessboard only need capped `u8` storage for `R8` output semantics; L2 keeps wider row work buffers for squared-distance envelope math.
 - [x] Use `u16` or `u8` distance buffers when the output format and maximum distance permit it. L1 and chessboard now use capped `u8` storage; L2 already uses capped `u16` row work buffers.
 - [x] Reuse output as distance storage when the algorithm can safely write final distances in place. Contiguous L1/chessboard `R8` outputs use the destination plane as the distance buffer after alias validation.
-- [ ] Split L1/chessboard/L2 implementations so cheap modes do not inherit expensive scratch.
+- [x] Split L1/chessboard/L2 implementations so cheap modes do not inherit expensive scratch. L1/chessboard use capped byte storage and destination reuse where legal; L2 remains on the wider row-buffer path needed for squared-distance envelope math.
 - [ ] Add row-sliced passes where only previous/current/next rows are required.
 - [x] Add saturating-distance mode for `R8` outputs that stops tracking distances above `255` when exact output would clamp. L1/chessboard increments saturate at `255`; L2 capped row buffers clamp squared distances to the `R8` output cap.
 - [ ] Add x86 row min-plus helpers only after scalar storage width is reduced.
@@ -448,12 +448,12 @@ Current memory pressure is mainly explicit scratch, not allocator churn.
 
 ### Contour Suzuki-Abe
 
-- [ ] Document exact scratch buffers used by `suzuki_abe_external_border_following` and `suzuki_abe_ccomp_border_following`.
-- [ ] Replace full byte/label state with bitsets where only visited/border flags are needed.
-- [ ] Use smaller label widths when component count permits; fall back to wider labels only on overflow.
+- [x] Document exact scratch buffers used by `suzuki_abe_external_border_following` and `suzuki_abe_ccomp_border_following`. See `docs/contour-suzuki-abe-scratch.md`.
+- [x] Replace full byte/label state with bitsets where only visited/border flags are needed. External/background visited state uses `MarkPlane` bitsets; CCOMP retains label maps where Suzuki-Abe border numbering needs labels.
+- [x] Use smaller label widths when component count permits; fall back to wider labels only on overflow. CCOMP tries padded `u8`, then `i16`, then `i32`; scanline components use `LabelPlane` `u8/u16/u32`.
 - [ ] Reuse contour scratch across calls through caller-provided scratch objects.
-- [ ] Add ROI-bounded contour following for known mask bounds.
-- [ ] Keep hierarchy and border-number logic scalar and OpenCV-comparable.
+- [ ] Add ROI-bounded contour following for known mask bounds. CCOMP already crops to foreground bounds; external border following still needs a caller-provided ROI path.
+- [x] Keep hierarchy and border-number logic scalar and OpenCV-comparable. The Suzuki-Abe CCOMP implementation keeps scalar NBD parent/hole logic and only changes surrounding storage width/ROI selection.
 - [ ] Target: reduce CCOMP scratch from `4.46 MiB` toward under `1 MiB` without losing OpenCV hierarchy parity.
 
 ### Skeletonize Scratch
@@ -568,7 +568,7 @@ Geometry is currently in good shape, but it still needs guardrails as accelerati
 ## Suggested Execution Order
 
 1. [ ] Packed fused row kernels: threshold, absolute difference, scene change.
-2. [ ] Mask scratch audit: distance transform, hysteresis, skeletonize, Suzuki-Abe.
+2. [ ] Mask scratch audit: distance transform, hysteresis, skeletonize, Suzuki-Abe. Distance, hysteresis queue, skeletonize deletion marks, and Suzuki-Abe scratch buffers have concrete reductions documented; remaining work is row/tile state and caller scratch plumbing.
 3. [ ] Skeletonization active-frontier work.
 4. [ ] Draw overlay row kernels and mode-specific metrics.
 5. [ ] Packed median and DoG row-ring reuse.
