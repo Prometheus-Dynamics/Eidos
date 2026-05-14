@@ -1,4 +1,42 @@
 pub(crate) use super::*;
+use std::time::Instant;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct GaussianStageTimings {
+    enabled: bool,
+    pub(crate) horizontal_ns: u128,
+    pub(crate) vertical_output_ns: u128,
+}
+
+impl GaussianStageTimings {
+    pub(crate) fn new(enabled: bool) -> Self {
+        Self {
+            enabled,
+            ..Self::default()
+        }
+    }
+
+    fn start(&self) -> Option<Instant> {
+        self.enabled.then(Instant::now)
+    }
+
+    fn add_horizontal(&mut self, started: Option<Instant>) {
+        if let Some(started) = started {
+            self.horizontal_ns = self
+                .horizontal_ns
+                .saturating_add(started.elapsed().as_nanos());
+        }
+    }
+
+    fn add_vertical_output(&mut self, started: Option<Instant>) {
+        if let Some(started) = started {
+            self.vertical_output_ns = self
+                .vertical_output_ns
+                .saturating_add(started.elapsed().as_nanos());
+        }
+    }
+}
+
 pub(crate) fn validate_positive_sigma(value: f32, name: &'static str) -> EidosResult<()> {
     if value.is_finite() && value > 0.0 {
         Ok(())
@@ -18,6 +56,7 @@ pub(crate) fn gaussian_blur_rows(
     luma_ring: &mut Vec<u8>,
     luma_tags: &mut Vec<usize>,
     kernel: &mut Vec<u32>,
+    timings: &mut GaussianStageTimings,
 ) -> EidosResult<()> {
     if config.radius == 1 && config.border == BorderMode::Clamp {
         horizontal_tags.clear();
@@ -39,6 +78,7 @@ pub(crate) fn gaussian_blur_rows(
             horizontal_tags,
             luma_ring,
             luma_tags,
+            timings,
         );
     }
     let radius = config.radius as i32;
@@ -49,6 +89,7 @@ pub(crate) fn gaussian_blur_rows(
     let area = kernel_sum.saturating_mul(kernel_sum).max(1);
     vertical_sums.resize(width, 0);
     horizontal_sums.resize(width.saturating_mul(height), 0);
+    let stage = timings.start();
     for y in 0..height {
         gaussian_horizontal_sum_row(
             config.border,
@@ -62,11 +103,13 @@ pub(crate) fn gaussian_blur_rows(
             &mut horizontal_sums[y * width..(y + 1) * width],
         )?;
     }
+    timings.add_horizontal(stage);
     let mut result = Ok(());
     dst.for_each_row_mut(|y, mut dst_row| {
         if result.is_err() {
             return;
         }
+        let stage = timings.start();
         vertical_sums.fill(0);
         for yy in y as i32 - radius..=y as i32 + radius {
             let wy = kernel[(yy - (y as i32 - radius)) as usize];
@@ -109,6 +152,7 @@ pub(crate) fn gaussian_blur_rows(
         for (x, dst) in dst_row.data().iter_mut().enumerate().take(width) {
             *dst = ((vertical_sums[x] + area / 2) / area).min(255) as u8;
         }
+        timings.add_vertical_output(stage);
     });
     result
 }
@@ -120,6 +164,7 @@ pub(crate) fn gaussian_blur_rows_3x3_separable_clamp_u16(
     horizontal_tags: &mut [usize],
     luma_ring: &mut [u8],
     luma_tags: &mut [usize],
+    timings: &mut GaussianStageTimings,
 ) -> EidosResult<()> {
     let width = src.width();
     let height = src.len();
@@ -131,6 +176,7 @@ pub(crate) fn gaussian_blur_rows_3x3_separable_clamp_u16(
         let y0 = y.saturating_sub(1);
         let y1 = y;
         let y2 = (y + 1).min(height.saturating_sub(1));
+        let stage = timings.start();
         for yy in [y0, y1, y2] {
             if let Err(err) = ensure_gaussian_3tap_row_u16(
                 src,
@@ -145,6 +191,8 @@ pub(crate) fn gaussian_blur_rows_3x3_separable_clamp_u16(
                 return;
             }
         }
+        timings.add_horizontal(stage);
+        let stage = timings.start();
         let row0 = gaussian_3tap_ring_row_u16(horizontal_sums, width, y0, horizontal_tags.len());
         let row1 = gaussian_3tap_ring_row_u16(horizontal_sums, width, y1, horizontal_tags.len());
         let row2 = gaussian_3tap_ring_row_u16(horizontal_sums, width, y2, horizontal_tags.len());
@@ -157,6 +205,7 @@ pub(crate) fn gaussian_blur_rows_3x3_separable_clamp_u16(
             let sum = row0[x] + 2 * row1[x] + row2[x];
             *dst = ((sum + 8) >> 4) as u8;
         }
+        timings.add_vertical_output(stage);
     });
     result
 }

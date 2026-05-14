@@ -836,9 +836,10 @@ fn gaussian_blur_metrics_report_path_io_scratch_and_stages() {
         blur.scratch_capacity_bytes()
     );
     assert_eq!(metrics.events[0].kind, CvEventKind::SelectedNativePath);
-    assert_eq!(metrics.stage_timings.len(), 2);
+    assert_eq!(metrics.stage_timings.len(), 3);
     assert_eq!(metrics.stage_timings[0].stage_id, 1);
     assert_eq!(metrics.stage_timings[1].stage_id, 2);
+    assert_eq!(metrics.stage_timings[2].stage_id, 3);
 }
 
 #[test]

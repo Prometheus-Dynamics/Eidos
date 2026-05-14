@@ -1,5 +1,5 @@
 use super::*;
-use crate::blur::baseline::gaussian_blur_rows;
+use crate::blur::baseline::{GaussianStageTimings, gaussian_blur_rows};
 use std::time::Instant;
 impl GaussianBlur {
     pub fn new(config: BlurConfig) -> Self {
@@ -101,7 +101,7 @@ impl GaussianBlur {
                 reason: "Gaussian blur source luma shape and destination luma shape differ",
             });
         }
-        let rows_start = Instant::now();
+        let mut stage_timings = GaussianStageTimings::new(self.metrics_level().records_detailed());
         let result = gaussian_blur_rows(
             self.config,
             src_rows,
@@ -113,9 +113,12 @@ impl GaussianBlur {
             &mut self.luma_ring,
             &mut self.luma_tags,
             &mut self.kernel,
+            &mut stage_timings,
         );
         self.metrics
-            .record_stage_timing(2, rows_start.elapsed().as_nanos());
+            .record_stage_timing(2, stage_timings.horizontal_ns);
+        self.metrics
+            .record_stage_timing(3, stage_timings.vertical_output_ns);
         if result.is_ok() {
             let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
             self.metrics.record_pixels(pixels, pixels);
