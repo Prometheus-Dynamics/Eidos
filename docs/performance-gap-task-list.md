@@ -178,7 +178,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [ ] Add ROI support for motion operations when a caller tracks a region.
 - [x] Add in-place review for trail, heat map fade, background update, and highlight operations. See `docs/in-place-capability-matrix.md` for motion operation aliasing classifications.
 - [ ] Add persistent model/scratch objects for video streams.
-- [ ] Add mixed-format pair support audit; reject or specialize instead of generic slow conversion.
+- [x] Add mixed-format pair support audit; reject or specialize instead of generic slow conversion. See `docs/mixed-format-pair-audit.md`.
 - [x] Add metrics for bytes read from current, previous, and model frames separately. `CvOperationCounters` now exposes current/input, previous-input, model, and output-written byte counters for motion and other multi-source ops to fill.
 - [ ] Add x86 paths for common `RGBA/BGRA` highlight and overlay modes through draw/color shared rows.
 
