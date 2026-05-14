@@ -152,7 +152,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [ ] Consolidate channel swap, alpha handling, and mask apply with draw row primitives.
 - [ ] Add fixed-point paths for HSV/HSL/YCbCr where OpenCV parity tolerances allow it.
 - [ ] Add table-size budget for Lab and gamma-style transforms.
-- [ ] Add direct packed3 and packed4 paths for threshold_color, histograms, and stats.
+- [x] Add direct packed3 and packed4 paths for threshold_color, histograms, and stats. Single `RgbRange` masks now use a direct packed row path for packed3/packed4, and histogram/stats/percentile paths use frame-owned packed channel rows.
 - [x] Add row-level channel statistics shared with histogram and percentile operations. Packed channel histograms, joint histograms, stats, and percentiles now use frame-owned row helpers.
 - [x] Add specialized `RGBA -> RGB`, `RGB -> RGBA`, `BGRA -> BGR`, and `BGR -> BGRA` rows. Raw channel-copy conversion now routes alpha add/drop pairs through direct row loops instead of generic offset maps, with padded-output coverage for all four pairs.
 - [x] Add in-place support review for channel swap, alpha premultiply, color adjust, and LUT operations. See `docs/in-place-capability-matrix.md` for color operation aliasing classifications.

@@ -445,6 +445,51 @@ fn rgb_range_mask_supports_rgba_and_preserves_source_alpha() {
 }
 
 #[test]
+fn rgb_range_mask_reads_bgra_without_swap_buffer() {
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 1,
+    })
+    .format(FixtureFormat::Bgra)
+    .build()
+    .expect("frame");
+    fill_pixels(
+        &mut frame,
+        &[
+            Rgb8 {
+                r: 10,
+                g: 140,
+                b: 10,
+            },
+            Rgb8 {
+                r: 90,
+                g: 140,
+                b: 10,
+            },
+        ],
+    );
+    let mut dst = mask(2, 1, 2);
+
+    ColorMask::new(ColorMaskConfig::RgbRange {
+        min: Rgb8 { r: 0, g: 120, b: 0 },
+        max: Rgb8 {
+            r: 80,
+            g: 255,
+            b: 80,
+        },
+    })
+    .apply(ColorMaskArgs {
+        src: &frame,
+        dst: &mut dst,
+    })
+    .expect("mask");
+
+    let dst_plane = dst.as_frame().planes().pop().expect("mask plane");
+    assert_eq!(&dst_plane.data()[0..2], &[255, 0]);
+    assert_eq!(&dst_plane.data()[2..4], &[0xA5, 0xA5]);
+}
+
+#[test]
 fn rgb_range_mask_rejects_luma_source() {
     let frame = FrameFixture::new(FixtureSize {
         width: 1,

@@ -19,6 +19,9 @@ pub(crate) fn mask_rows(
     if let ColorMaskConfig::AlphaRange { min, max } = config {
         return mask_alpha_range_rows(*min, *max, channels, width, src, dst);
     }
+    if let ColorMaskConfig::RgbRange { min, max } = config {
+        return mask_rgb_range_rows(*min, *max, channels, width, src, dst);
+    }
     let bpp = channels.bytes_per_pixel();
     let mut result = Ok(());
     dst.for_each_row_mut(|y, mut dst_row| {
@@ -50,6 +53,46 @@ pub(crate) fn mask_rows(
             };
             let rgba = read_rgba8(pixel, channels);
             *dst = if color_matches(config, rgba) { 255 } else { 0 };
+        }
+    });
+    result
+}
+
+fn mask_rgb_range_rows(
+    min: Rgb8,
+    max: Rgb8,
+    channels: PackedChannels,
+    width: usize,
+    src: eidos_core::VisibleRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+) -> EidosResult<()> {
+    let bpp = channels.bytes_per_pixel();
+    let (r_index, g_index, b_index) = rgb_offsets(channels);
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let Some(src_row) = src.row(y) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "color RGB range mask source row is outside frame data",
+            });
+            return;
+        };
+        for (pixel, dst) in src_row
+            .data()
+            .chunks_exact(bpp)
+            .zip(dst_row.data().iter_mut())
+            .take(width)
+        {
+            *dst = if (min.r..=max.r).contains(&pixel[r_index])
+                && (min.g..=max.g).contains(&pixel[g_index])
+                && (min.b..=max.b).contains(&pixel[b_index])
+            {
+                255
+            } else {
+                0
+            };
         }
     });
     result
