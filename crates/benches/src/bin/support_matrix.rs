@@ -5,6 +5,7 @@ use eidos_benches::{
     support_matrix_rows, support_metrics_coverage_markdown, support_metrics_crate_markdowns,
     support_metrics_index_markdown,
 };
+use eidos_core::{CvPathKind, FourCc};
 use std::collections::BTreeSet;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -16,6 +17,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let metrics_dir = arg_value(&args, "--metrics-dir");
     let crate_filter = csv_filter(&args, &["--crates", "--crate"]);
     let operation_filter = csv_filter(&args, &["--operations", "--operation", "--ops", "--op"]);
+    let format_filter = format_filter(&args)?;
+    let path_kind_filter = path_kind_filter(&args)?;
     let progress = args.iter().any(|arg| arg == "--progress");
     let iterations = arg_value(&args, "--iterations")
         .and_then(|value| value.parse::<u64>().ok())
@@ -27,7 +30,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .and_then(|value| value.parse::<u32>().ok())
         .unwrap_or(48);
 
-    let rows = filter_rows(support_matrix_rows(), &crate_filter, &operation_filter);
+    let rows = filter_rows(
+        support_matrix_rows(),
+        &crate_filter,
+        &operation_filter,
+        &format_filter,
+        &path_kind_filter,
+    );
     let summary = operation_support_summary_markdown(&operation_support_summary(&rows));
     let should_print_matrix = matrix_out.is_none() && metrics_dir.is_none();
     if let Some(path) = summary_out {
@@ -94,6 +103,8 @@ fn filter_rows(
     rows: Vec<eidos_benches::SupportMatrixRow>,
     crate_filter: &Option<BTreeSet<String>>,
     operation_filter: &Option<BTreeSet<String>>,
+    format_filter: &Option<Vec<FourCc>>,
+    path_kind_filter: &Option<Vec<CvPathKind>>,
 ) -> Vec<eidos_benches::SupportMatrixRow> {
     rows.into_iter()
         .filter(|row| {
@@ -103,7 +114,147 @@ fn filter_rows(
                 && operation_filter
                     .as_ref()
                     .is_none_or(|filter| filter.contains(row.operation))
+                && format_filter.as_ref().is_none_or(|filter| {
+                    filter.contains(&row.input_format) && filter.contains(&row.output_format)
+                })
+                && path_kind_filter
+                    .as_ref()
+                    .is_none_or(|filter| filter.contains(&row.path_kind))
         })
+        .collect()
+}
+
+fn format_filter(args: &[String]) -> Result<Option<Vec<FourCc>>, Box<dyn std::error::Error>> {
+    let mut formats = Vec::new();
+    for value in arg_values(args, "--format-set") {
+        for part in value
+            .split(',')
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
+        {
+            let set = match normalize_arg(part).as_str() {
+                "commonvideo" => common_video_formats(),
+                "nativebest" => native_best_formats(),
+                _ => return Err(format!("invalid --format-set `{part}`").into()),
+            };
+            push_unique_formats(&mut formats, &set);
+        }
+    }
+    for value in arg_values(args, "--formats") {
+        for part in value
+            .split(',')
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
+        {
+            let format = parse_fourcc(part)?;
+            if !formats.contains(&format) {
+                formats.push(format);
+            }
+        }
+    }
+    Ok((!formats.is_empty()).then_some(formats))
+}
+
+fn path_kind_filter(
+    args: &[String],
+) -> Result<Option<Vec<CvPathKind>>, Box<dyn std::error::Error>> {
+    let mut kinds = Vec::new();
+    for name in ["--path-kind", "--path-kinds"] {
+        for value in arg_values(args, name) {
+            for part in value
+                .split(',')
+                .map(str::trim)
+                .filter(|part| !part.is_empty())
+            {
+                let kind = parse_path_kind(part)?;
+                if !kinds.contains(&kind) {
+                    kinds.push(kind);
+                }
+            }
+        }
+    }
+    if arg_values(args, "--format-set")
+        .iter()
+        .flat_map(|value| value.split(','))
+        .any(|part| normalize_arg(part) == "nativebest")
+        && !kinds.contains(&CvPathKind::Native)
+    {
+        kinds.push(CvPathKind::Native);
+    }
+    Ok((!kinds.is_empty()).then_some(kinds))
+}
+
+fn parse_fourcc(value: &str) -> Result<FourCc, Box<dyn std::error::Error>> {
+    let format = match normalize_arg(value).as_str() {
+        "r8" => FourCc::R8,
+        "grey" | "gray" => FourCc::GREY,
+        "nv12" => FourCc::NV12,
+        "yuyv" => FourCc::YUYV,
+        "rg24" | "rgb" => FourCc::RG24,
+        "rgb3" => FourCc::RGB3,
+        "bgr3" => FourCc::BGR3,
+        "bg24" | "bgr" => FourCc::BG24,
+        "rgba" => FourCc::RGBA,
+        "bgra" => FourCc::BGRA,
+        "rggb" => FourCc::RGGB,
+        "bggr" => FourCc::BGGR,
+        "gbrg" => FourCc::GBRG,
+        "grbg" => FourCc::GRBG,
+        _ => return Err(format!("invalid FourCC `{value}`").into()),
+    };
+    Ok(format)
+}
+
+fn parse_path_kind(value: &str) -> Result<CvPathKind, Box<dyn std::error::Error>> {
+    let kind = match normalize_arg(value).as_str() {
+        "native" => CvPathKind::Native,
+        "derivedluma" => CvPathKind::DerivedLuma,
+        "converted" => CvPathKind::Converted,
+        "materializedintermediate" => CvPathKind::MaterializedIntermediate,
+        "unsupported" => CvPathKind::Unsupported,
+        _ => return Err(format!("invalid path kind `{value}`").into()),
+    };
+    Ok(kind)
+}
+
+fn common_video_formats() -> Vec<FourCc> {
+    vec![
+        FourCc::R8,
+        FourCc::GREY,
+        FourCc::NV12,
+        FourCc::YUYV,
+        FourCc::RGBA,
+        FourCc::BGRA,
+    ]
+}
+
+fn native_best_formats() -> Vec<FourCc> {
+    vec![
+        FourCc::R8,
+        FourCc::GREY,
+        FourCc::NV12,
+        FourCc::RGBA,
+        FourCc::BGRA,
+        FourCc::RGGB,
+        FourCc::BGGR,
+        FourCc::GBRG,
+        FourCc::GRBG,
+    ]
+}
+
+fn push_unique_formats(dst: &mut Vec<FourCc>, src: &[FourCc]) {
+    for format in src {
+        if !dst.contains(format) {
+            dst.push(*format);
+        }
+    }
+}
+
+fn normalize_arg(value: &str) -> String {
+    value
+        .chars()
+        .filter(|ch| *ch != '_' && *ch != '-' && !ch.is_whitespace())
+        .flat_map(char::to_lowercase)
         .collect()
 }
 
@@ -111,6 +262,13 @@ fn arg_value(args: &[String], name: &str) -> Option<String> {
     args.windows(2)
         .find(|window| window[0] == name)
         .map(|window| window[1].clone())
+}
+
+fn arg_values(args: &[String], name: &str) -> Vec<String> {
+    args.windows(2)
+        .filter(|window| window[0] == name)
+        .map(|window| window[1].clone())
+        .collect()
 }
 
 fn default_metric_sizes() -> Vec<BenchFrameSize> {

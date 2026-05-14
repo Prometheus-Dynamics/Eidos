@@ -21,3 +21,6 @@ Add Docker, perf, soak, or hardware-specific suites only when they cover real be
 
 - `testing/compare_opencv_eidos.py` joins OpenCV quick-compare metrics with one or more Eidos support-matrix metrics directories.
 - `testing/summarize_metrics.py` summarizes an Eidos metrics directory, optionally including an OpenCV join, and reports the slowest rows, scratch-heavy rows, fixture summaries, and operation-level OpenCV ratios.
+- `cargo run -p eidos-benches --release --bin support_matrix -- --format-set common-video --metrics-dir metrics/current-common-video` runs only the common video-path formats: `R8`, `GREY`, `NV12`, `YUYV`, `RGBA`, and `BGRA`.
+- `cargo run -p eidos-benches --release --bin support_matrix -- --format-set native-best --metrics-dir metrics/current-native-best` runs native paths on the common best-case formats so algorithm gaps can be separated from packed-format tax.
+- `support_matrix` also accepts `--formats R8,GREY,NV12`, `--path-kind native,derived-luma`, `--operations ...`, and `--crates ...` for focused reruns.
