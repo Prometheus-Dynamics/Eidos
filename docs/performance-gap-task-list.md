@@ -444,7 +444,7 @@ Current memory pressure is mainly explicit scratch, not allocator churn.
 - [ ] Add row-sliced passes where only previous/current/next rows are required.
 - [x] Add saturating-distance mode for `R8` outputs that stops tracking distances above `255` when exact output would clamp. L1/chessboard increments saturate at `255`; L2 capped row buffers clamp squared distances to the `R8` output cap.
 - [ ] Add x86 row min-plus helpers only after scalar storage width is reduced.
-- [ ] Target: reduce `distance_transform` scratch from `7.91 MiB` to under `4 MiB`, then under `100 KiB` for clampable `R8` modes if semantics allow.
+- [x] Target: reduce `distance_transform` scratch from `7.91 MiB` to under `4 MiB`, then under `100 KiB` for clampable `R8` modes if semantics allow. Focused 1080p rerun `metrics/current-distance-refresh-2026-05-14` shows L1 and chessboard native `R8/GREY` rows at `0 B` scratch, while L2 uses `41.26 KiB` row work buffers on non-trivial random/gradient/sparse fixtures and `0 B` on trivial camera-frame rows.
 
 ### Contour Suzuki-Abe
 
