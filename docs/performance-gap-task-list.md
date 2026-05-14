@@ -187,6 +187,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [ ] Move every local-window operation onto shared row-ring primitives.
 - [ ] Split filter metrics into row-fill, horizontal pass, vertical pass, combine pass, and output write.
 - [x] Add Gaussian blur metrics as the first shared-blur breakdown step. `GaussianBlur` now reports selected path, input/output bytes, scratch high-water, and detailed stage timings for luma setup versus row execution, giving DoG/LoG/unsharp/high-boost follow-up work a measured baseline.
+- [x] Add bilateral metrics for path, scratch, and coarse stage timing. `BilateralFilter` now reports native versus derived-luma path choice, input/output bytes, scratch high-water, and detailed luma-setup versus row-execution timings so future accumulator and row-cache changes can be compared without guessing.
 - [ ] Consolidate Gaussian, DoG, unsharp, high-boost, and LoG shared blur components.
 - [ ] Add fused pipelines only when exact separate-pass scalar output is preserved.
 - [ ] Add fixed-kernel specializations for 3x3, 5x5, and common binomial kernels.

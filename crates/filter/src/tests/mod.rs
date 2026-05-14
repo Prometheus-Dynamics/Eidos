@@ -1061,6 +1061,87 @@ fn bilateral_filter_radius_one_matches_clamp_gaussian_oracle() {
 }
 
 #[test]
+fn bilateral_metrics_report_path_io_scratch_and_stages() {
+    let source = [
+        10, 30, 60, 90, 120, 20, 50, 200, 95, 130, 30, 45, 85, 110, 140, 25, 70, 100, 150, 180,
+    ];
+    let src = luma_src(5, 4, 2, &source);
+    let mut dst = luma_dst(5, 4, 3);
+    let config = BilateralConfig {
+        radius: 1,
+        spatial_sigma: 1.25,
+        range_sigma: 32.0,
+        border: BorderMode::Clamp,
+        spatial_support: BilateralSpatialSupport::Square,
+    };
+    let mut filter = BilateralFilter::new(config).with_metrics_level(CvMetricsLevel::Detailed);
+
+    filter
+        .apply(FrameToFrameArgs {
+            src: &src,
+            dst: &mut dst,
+        })
+        .expect("bilateral");
+
+    let metrics = filter.metrics();
+    assert_eq!(
+        metrics.operation_id,
+        eidos_core::CvOperationId::FilterBilateral
+    );
+    assert_eq!(metrics.selected_path, CvPathKind::Native);
+    assert_eq!(metrics.input_format, Some(FourCc::R8));
+    assert_eq!(metrics.output_format, Some(FourCc::R8));
+    assert_eq!(metrics.counters.input_pixels_read, 20);
+    assert_eq!(metrics.counters.output_pixels_written, 20);
+    assert_eq!(metrics.counters.input_bytes_read, 20);
+    assert_eq!(metrics.counters.output_bytes_written, 20);
+    assert_eq!(
+        metrics.counters.scratch_high_water_bytes,
+        filter.scratch_capacity_bytes()
+    );
+    assert_eq!(metrics.events[0].kind, CvEventKind::SelectedNativePath);
+    assert_eq!(metrics.stage_timings.len(), 2);
+    assert_eq!(metrics.stage_timings[0].stage_id, 1);
+    assert_eq!(metrics.stage_timings[1].stage_id, 2);
+}
+
+#[test]
+fn bilateral_rejects_derived_luma_when_native_path_required() {
+    let src = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 1,
+    })
+    .format(FixtureFormat::Bgr3)
+    .pattern(FixturePattern::Solid(255))
+    .build()
+    .expect("src");
+    let mut dst = luma_dst(2, 1, 1);
+    let mut filter = BilateralFilter::new(BilateralConfig {
+        radius: 1,
+        spatial_sigma: 1.0,
+        range_sigma: 32.0,
+        border: BorderMode::Clamp,
+        spatial_support: BilateralSpatialSupport::Square,
+    })
+    .with_metrics_level(CvMetricsLevel::Summary)
+    .with_path_policy(CvPathPolicy::RequireNative);
+
+    assert!(matches!(
+        filter.apply(FrameToFrameArgs {
+            src: &src,
+            dst: &mut dst,
+        }),
+        Err(EidosError::OperationFailed { .. })
+    ));
+    assert_eq!(filter.metrics().selected_path, CvPathKind::Unsupported);
+    assert_eq!(filter.metrics().counters.fallback_paths, 1);
+    assert_eq!(
+        filter.metrics().events[0].kind,
+        CvEventKind::PathRejectedByPolicy
+    );
+}
+
+#[test]
 fn bilateral_filter_radius_one_disc_support_matches_clamp_oracle() {
     let source = [
         10, 30, 60, 90, 120, 20, 50, 200, 95, 130, 30, 45, 85, 110, 140, 25, 70, 100, 150, 180,

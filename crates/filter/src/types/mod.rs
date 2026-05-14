@@ -183,6 +183,7 @@ pub struct BilateralFilter {
     pub(crate) fixed_weights: Vec<u32>,
     pub(crate) luma_ring: Vec<u8>,
     pub(crate) luma_tags: Vec<usize>,
+    pub(crate) metrics: CvMetricsState,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
