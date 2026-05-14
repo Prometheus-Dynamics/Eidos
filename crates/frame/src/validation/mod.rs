@@ -1,8 +1,8 @@
 use crate::{
     AlphaInfo, AlphaPolicy, ChromaPolicy, EidosError, EidosResult, FormatPolicy, FourCc,
     FrameBandwidthEstimate, FrameDescription, FrameFormatClass, FrameLease, FrameLeaseDescriptor,
-    FrameMutability, FrameResidency, FrameRoi, MaskFrame, OperationContext, RasterRole,
-    ReadableFrame, WritableFrame,
+    FrameMutability, FrameOutputAliasPolicy, FrameOutputAliasState, FrameResidency, FrameRoi,
+    MaskFrame, OperationContext, RasterRole, ReadableFrame, WritableFrame,
 };
 
 pub fn describe(frame: &FrameLease) -> FrameDescription<'_> {
@@ -320,11 +320,36 @@ pub fn map_frame_format_error(context: &OperationContext, err: EidosError) -> Ei
 }
 
 pub fn validate_no_alias_if_required(src: &FrameLease, dst: &FrameLease) -> EidosResult<()> {
+    validate_output_alias(src, dst, FrameOutputAliasPolicy::Disallow).map(|_| ())
+}
+
+pub fn output_alias_state(
+    src: &FrameLease,
+    dst: &FrameLease,
+) -> EidosResult<FrameOutputAliasState> {
     if src.may_alias(dst)? {
-        Err(EidosError::IncompatibleFrames {
-            reason: "source and destination frames alias but this operation requires separate storage",
-        })
+        Ok(FrameOutputAliasState::Aliased)
     } else {
-        Ok(())
+        Ok(FrameOutputAliasState::Separate)
     }
+}
+
+pub fn validate_output_alias(
+    src: &FrameLease,
+    dst: &FrameLease,
+    policy: FrameOutputAliasPolicy,
+) -> EidosResult<FrameOutputAliasState> {
+    let state = output_alias_state(src, dst)?;
+    if matches!(
+        (policy, state),
+        (
+            FrameOutputAliasPolicy::Disallow,
+            FrameOutputAliasState::Aliased
+        )
+    ) {
+        return Err(EidosError::IncompatibleFrames {
+            reason: "source and destination frames alias but this operation requires separate storage",
+        });
+    }
+    Ok(state)
 }

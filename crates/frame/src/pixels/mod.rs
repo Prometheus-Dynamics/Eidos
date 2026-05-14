@@ -1808,11 +1808,8 @@ pub fn source_over_packed4_row(
             return true;
         }
     }
-    #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
-    {
-        let _ = (width, src, dst);
-    }
-    false
+    source_over_packed4_row_scalar(width, src, dst);
+    true
 }
 
 pub fn median_3x3_u8_clamp_row(
@@ -2492,6 +2489,22 @@ fn grayscale_arithmetic_strided_row_scalar(
             Some(threshold) => 0u8.wrapping_sub((value >= threshold) as u8),
             None => value,
         };
+    }
+}
+
+fn source_over_packed4_row_scalar(width: usize, src: &[u8], dst: &mut [u8]) {
+    let len = width.min(src.len() / 4).min(dst.len() / 4);
+    for x in 0..len {
+        let offset = x * 4;
+        let alpha = u16::from(src[offset + 3]);
+        let inv = 255u16.saturating_sub(alpha);
+        for channel in 0..3 {
+            dst[offset + channel] = (((u16::from(src[offset + channel]) * alpha)
+                + (u16::from(dst[offset + channel]) * inv)
+                + 127)
+                / 255) as u8;
+        }
+        dst[offset + 3] = 255;
     }
 }
 

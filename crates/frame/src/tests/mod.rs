@@ -1945,6 +1945,111 @@ fn bandwidth_estimates_visible_bytes_by_format_class() {
 }
 
 #[test]
+fn output_alias_helpers_report_and_enforce_policy() {
+    let src = frame(FourCc::R8, 4, 2, 4);
+    let dst = frame(FourCc::R8, 4, 2, 4);
+    assert_eq!(
+        output_alias_state(&src, &dst).expect("alias state"),
+        FrameOutputAliasState::Separate
+    );
+    assert_eq!(
+        validate_output_alias(&src, &dst, FrameOutputAliasPolicy::Disallow).expect("alias policy"),
+        FrameOutputAliasState::Separate
+    );
+
+    let format = MediaFormat::new(
+        FourCc::R8,
+        Resolution::new(4, 2).expect("resolution"),
+        ColorSpace::Unknown,
+    );
+    let layouts = smallvec![PlaneLayout {
+        offset: 0,
+        len: 8,
+        stride: 4,
+    }];
+    let backing: Arc<dyn ExternalBacking> = Arc::new(GpuOnlyBacking);
+    let left =
+        FrameLease::from_external(FrameMeta::new(format, 0), layouts.clone(), backing.clone());
+    let right = FrameLease::from_external(FrameMeta::new(format, 0), layouts, backing);
+
+    assert_eq!(
+        output_alias_state(&left, &right).expect("shared backing aliases"),
+        FrameOutputAliasState::Aliased
+    );
+    assert_eq!(
+        validate_output_alias(&left, &right, FrameOutputAliasPolicy::Allow).expect("alias allowed"),
+        FrameOutputAliasState::Aliased
+    );
+    assert!(matches!(
+        validate_output_alias(&left, &right, FrameOutputAliasPolicy::Disallow),
+        Err(EidosError::IncompatibleFrames { .. })
+    ));
+}
+
+#[test]
+fn stride_padding_visible_rows_exclude_padding_for_single_plane_formats() {
+    let cases = [
+        (FourCc::R8, FrameFormatClass::Luma8),
+        (
+            FourCc::RG24,
+            FrameFormatClass::PackedColor(PackedChannels::Rgb),
+        ),
+        (
+            FourCc::BGR3,
+            FrameFormatClass::PackedColor(PackedChannels::Bgr),
+        ),
+        (
+            FourCc::RGBA,
+            FrameFormatClass::PackedColor(PackedChannels::Rgba),
+        ),
+        (
+            FourCc::BGRA,
+            FrameFormatClass::PackedColor(PackedChannels::Bgra),
+        ),
+        (FourCc::YUYV, FrameFormatClass::Yuyv),
+        (FourCc::RGGB, FrameFormatClass::Bayer(BayerPattern::Rggb)),
+    ];
+
+    for (fourcc, format_class) in cases {
+        for width in 1..=8 {
+            for height in 1..=4 {
+                let row_bytes = visible_row_bytes(width, format_class).expect("row bytes");
+                for padding in [0usize, 1, 3, 8] {
+                    let stride = row_bytes + padding;
+                    let mut frame = frame(fourcc, width, height, stride);
+                    frame.planes_mut().pop().expect("plane").data().fill(0xA5);
+
+                    let mut rows = frame.visible_rows_mut(0).expect("visible rows");
+                    assert_eq!(rows.row_bytes(), row_bytes);
+                    assert_eq!(rows.stride(), stride);
+                    rows.for_each_row_mut(|y, mut row| {
+                        assert_eq!(row.data().len(), row_bytes);
+                        for (x, value) in row.data().iter_mut().enumerate() {
+                            *value = (x as u8).wrapping_add((y as u8).wrapping_mul(17));
+                        }
+                    });
+                    drop(rows);
+
+                    let plane = frame.planes().pop().expect("plane");
+                    for y in 0..height as usize {
+                        let row_start = y * stride;
+                        let padding_start = row_start + row_bytes;
+                        let padding_end = row_start + stride;
+                        assert!(
+                            plane.data()[padding_start..padding_end]
+                                .iter()
+                                .all(|value| *value == 0xA5),
+                            "padding changed for {fourcc} width {width} height {height} padding {padding}"
+                        );
+                    }
+                    validate_frame_layout(&frame).expect("strided frame layout remains valid");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn creates_luma_source_for_packed_color_without_copy() {
     let frame = frame(FourCc::BGR3, 4, 2, 12);
     let source = luma_source(&frame, LumaPolicy::PreferNative).expect("luma source");

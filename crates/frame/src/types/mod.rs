@@ -154,6 +154,18 @@ impl FrameBandwidthEstimate {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrameOutputAliasPolicy {
+    Disallow,
+    Allow,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrameOutputAliasState {
+    Separate,
+    Aliased,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChromaSiting {
     None,
     CositedEven,
