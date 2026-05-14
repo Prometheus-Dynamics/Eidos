@@ -56,6 +56,7 @@ pub fn support_matrix_rows() -> Vec<SupportMatrixRow> {
         "suzuki_abe_ccomp_border_following",
         ContourFinder::supported_paths(),
     );
+    append_frame_catalog_paths(&mut rows);
     append_mask_catalog_paths(&mut rows);
     append_filter_catalog_paths(&mut rows);
     append_color_catalog_paths(&mut rows);

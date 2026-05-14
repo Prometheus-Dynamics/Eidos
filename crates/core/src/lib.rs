@@ -337,6 +337,7 @@ pub enum CvOperationId {
     DrawFrameOverlayReplace = 11_011,
     DrawFrameOverlaySourceOver = 11_012,
     DrawFrameOverlayAdditive = 11_013,
+    FrameLumaAccess = 12_000,
 }
 
 #[cfg(feature = "serde")]
@@ -479,6 +480,7 @@ impl<'de> Deserialize<'de> for CvOperationId {
             11_011 => Ok(Self::DrawFrameOverlayReplace),
             11_012 => Ok(Self::DrawFrameOverlaySourceOver),
             11_013 => Ok(Self::DrawFrameOverlayAdditive),
+            12_000 => Ok(Self::FrameLumaAccess),
             value => Err(serde::de::Error::custom(format!(
                 "unknown CvOperationId id {value}"
             ))),
@@ -506,6 +508,7 @@ impl CvOperationId {
             Self::DrawFrameOverlayReplace => "draw.frame_overlay.replace",
             Self::DrawFrameOverlaySourceOver => "draw.frame_overlay.source_over",
             Self::DrawFrameOverlayAdditive => "draw.frame_overlay.additive",
+            Self::FrameLumaAccess => "frame.luma_access",
             _ => "reserved",
         }
     }

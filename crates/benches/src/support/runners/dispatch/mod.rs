@@ -5,6 +5,7 @@ pub(crate) fn run_support_row(
     iterations: u64,
 ) -> Result<BenchReport, EidosError> {
     match (row.crate_name, row.operation) {
+        ("frame", _) => run_frame_catalog_row(row, size, iterations),
         ("mask", "threshold") => run_threshold_row(row, size, iterations),
         ("mask", _) => run_mask_catalog_row(row, size, iterations),
         ("filter", "blur_box") => run_box_blur_row(row, size, iterations),

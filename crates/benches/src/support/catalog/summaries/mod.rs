@@ -65,6 +65,7 @@ pub(crate) fn format_status(
 pub(crate) fn operation_support_catalog() -> Vec<OperationSupportSummary> {
     let mut summaries = Vec::new();
     for (crate_name, operation, native, costly) in [
+        ("frame", "luma_access", LUMA_NATIVE, LUMA_DERIVED),
         ("mask", "threshold", LUMA_NATIVE, LUMA_DERIVED),
         ("mask", "threshold_otsu", LUMA_NATIVE, LUMA_DERIVED),
         ("mask", "threshold_adaptive_mean", LUMA_NATIVE, LUMA_DERIVED),

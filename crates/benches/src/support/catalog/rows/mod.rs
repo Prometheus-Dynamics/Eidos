@@ -91,6 +91,34 @@ pub(crate) fn append_mask_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
     }
 }
 
+pub(crate) fn append_frame_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
+    for input_format in [
+        FourCc::R8,
+        FourCc::GREY,
+        FourCc::NV12,
+        FourCc::YUYV,
+        FourCc::RG24,
+        FourCc::RGB3,
+        FourCc::BGR3,
+        FourCc::BG24,
+        FourCc::RGBA,
+        FourCc::BGRA,
+    ] {
+        let path_kind = match input_format {
+            FourCc::R8 | FourCc::GREY | FourCc::NV12 => CvPathKind::Native,
+            _ => CvPathKind::DerivedLuma,
+        };
+        rows.push(synthetic_row(
+            "frame",
+            "luma_access",
+            CvOperationId::FrameLumaAccess,
+            input_format,
+            FourCc::R8,
+            path_kind,
+        ));
+    }
+}
+
 pub(crate) fn append_filter_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
     for (operation, native, costly) in [
         ("blur_gaussian", LUMA_NATIVE, LUMA_DERIVED),
@@ -609,7 +637,7 @@ pub(crate) fn synthetic_row(
         materializes_intermediate: false,
         expects_scratch: !matches!(
             operation,
-            "invert" | "copy" | "fill" | "combine" | "apply_sparse"
+            "luma_access" | "invert" | "copy" | "fill" | "combine" | "apply_sparse"
         ),
         benchmarkable: fixture_format_for_fourcc(input_format).is_some()
             && fixture_format_for_fourcc(output_format).is_some(),

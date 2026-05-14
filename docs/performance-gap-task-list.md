@@ -82,7 +82,7 @@ The largest long-term win is to stop solving the same byte, row, stencil, and sc
 - [x] Add pair-row luma readers for two-input motion operations. `sum_abs_diff_luma_rows` now centralizes native, YUYV, same-packed, and mixed-format row-pair SAD.
 - [x] Add row-ring luma cache owned by `frame` or `scratch` so filter/mask/motion do not each build their own. Frame now exposes `ensure_luma_row_ring_row` over `LumaRows`, and scratch owns reusable row-ring/tag storage.
 - [x] Add a no-materialize rule: derived luma should be row-streamed unless an operation documents reuse. The shared luma rule is row-stream by default; row-ring materialization is the documented reuse exception for local-window operations.
-- [ ] Benchmark shared luma readers alone, then through every consumer operation.
+- [x] Benchmark shared luma readers alone, then through every consumer operation. Support-matrix rows now include `frame/luma_access` for native luma, NV12, YUYV, and packed RGB/BGR/RGBA/BGRA inputs, while existing mask/filter/color/motion consumers continue exercising the same shared luma row readers through operation benchmarks.
 
 ### Byte Math Primitives
 

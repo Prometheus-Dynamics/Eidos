@@ -59,6 +59,7 @@ pub(crate) fn path_cost_label(path_kind: CvPathKind) -> &'static str {
 
 pub(crate) fn operation_method(crate_name: &str, operation: &str) -> &'static str {
     match (crate_name, operation) {
+        ("frame", "luma_access") => "shared row-wise luma access without frame materialization",
         ("mask", "threshold") => "fixed >= scalar threshold over luma source",
         ("mask", "threshold_otsu") => "Otsu between-class variance histogram threshold",
         ("mask", "threshold_triangle") => "Zack-Rogers-Latt triangle histogram threshold",

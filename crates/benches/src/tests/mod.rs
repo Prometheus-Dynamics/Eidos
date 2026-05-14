@@ -265,6 +265,14 @@ fn support_matrix_reports_declared_and_benchmarkable_paths() {
     assert!(rows.iter().any(|row| row.crate_name == "mask"
         && row.operation == "threshold"
         && row.path_kind == eidos_core::CvPathKind::Native));
+    assert!(rows.iter().any(|row| row.crate_name == "frame"
+        && row.operation == "luma_access"
+        && row.input_format == eidos_core::FourCc::NV12
+        && row.path_kind == eidos_core::CvPathKind::Native));
+    assert!(rows.iter().any(|row| row.crate_name == "frame"
+        && row.operation == "luma_access"
+        && row.input_format == eidos_core::FourCc::BGR3
+        && row.path_kind == eidos_core::CvPathKind::DerivedLuma));
     assert!(rows.iter().any(|row| row.crate_name == "color"
         && row.operation == "convert_to_luma"
         && row.path_kind == eidos_core::CvPathKind::Converted));
@@ -287,6 +295,7 @@ fn support_matrix_reports_declared_and_benchmarkable_paths() {
     assert!(markdown.contains("| geometry | resize_nearest |"));
     assert!(summary_markdown.contains("Legend: ✅ native/direct"));
     assert!(summary_markdown.contains("| mask | threshold |"));
+    assert!(summary_markdown.contains("| frame | luma_access |"));
     assert!(summary_markdown.contains("🟨"));
     assert!(summary_markdown.contains("❌"));
 }
