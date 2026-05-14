@@ -291,7 +291,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [ ] Add fixed-radius specializations for common windows.
 - [ ] Add packed luma row-ring fill to avoid repeated packed extraction.
 - [ ] Add x86 update rows for vertical/horizontal rolling sums.
-- [ ] Add correctness fixtures with borders and odd window sizes.
+- [x] Add correctness fixtures with borders and odd window sizes. Adaptive mean, Gaussian, Sauvola, and Niblack tests cover radius-three odd windows, border rows, padded destinations, native and packed/BGR luma inputs, and exact oracle comparisons.
 
 ### Region And Component Operations
 
