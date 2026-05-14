@@ -547,6 +547,8 @@ fn box_blur_metrics_report_native_path_destination_writes_and_scratch() {
     assert_eq!(metrics.output_format, Some(FourCc::R8));
     assert_eq!(metrics.counters.input_pixels_read, 25);
     assert_eq!(metrics.counters.output_pixels_written, 25);
+    assert_eq!(metrics.counters.input_bytes_read, 25);
+    assert_eq!(metrics.counters.output_bytes_written, 25);
     assert!(metrics.counters.scratch_high_water_bytes >= 40);
     assert_eq!(metrics.events[0].kind, CvEventKind::SelectedNativePath);
     assert!(

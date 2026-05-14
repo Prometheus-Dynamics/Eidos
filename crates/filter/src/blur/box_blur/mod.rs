@@ -82,6 +82,10 @@ impl BoxBlur {
             let scratch_bytes =
                 (self.vertical_sums.len() + self.horizontal_sums.len()) * size_of::<u32>();
             self.metrics.record_pixels(pixels, pixels);
+            self.metrics.record_io_bytes(
+                box_blur_input_bytes(kernel.input_format, descriptor.width, descriptor.height),
+                box_blur_output_bytes(descriptor.width, descriptor.height),
+            );
             self.metrics.record_scratch_high_water(scratch_bytes);
         }
         self.metrics.finish(timer);
@@ -179,6 +183,23 @@ fn box_blur_kernel(
         .ok_or(EidosError::UnsupportedFormat {
             fourcc: input_format,
         })
+}
+
+fn box_blur_input_bytes(input_format: FourCc, width: u32, height: u32) -> u64 {
+    let format = match input_format {
+        FourCc::R8 | FourCc::GREY | FourCc::NV12 => FrameFormatClass::Luma8,
+        FourCc::YUYV => FrameFormatClass::Yuyv,
+        FourCc::RG24 | FourCc::RGB3 | FourCc::BG24 | FourCc::BGR3 => {
+            FrameFormatClass::PackedColor(PackedChannels::Rgb)
+        }
+        FourCc::RGBA | FourCc::BGRA => FrameFormatClass::PackedColor(PackedChannels::Rgba),
+        _ => return 0,
+    };
+    visible_frame_bytes(width, height, format).unwrap_or(0) as u64
+}
+
+fn box_blur_output_bytes(width: u32, height: u32) -> u64 {
+    visible_frame_bytes(width, height, FrameFormatClass::Luma8).unwrap_or(0) as u64
 }
 
 const fn blur_path(
