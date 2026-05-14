@@ -498,6 +498,72 @@ pub enum Gradient3x3MagnitudeMode {
     Scharr,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BorderRowPolicy {
+    Clamp,
+    Constant(u8),
+    Reflect,
+    Replicate,
+    Skip,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BorderSample {
+    Index(usize),
+    Constant(u8),
+    Skip,
+}
+
+pub fn border_sample_1d(policy: BorderRowPolicy, coord: isize, len: usize) -> BorderSample {
+    if len == 0 {
+        return match policy {
+            BorderRowPolicy::Constant(value) => BorderSample::Constant(value),
+            BorderRowPolicy::Clamp
+            | BorderRowPolicy::Reflect
+            | BorderRowPolicy::Replicate
+            | BorderRowPolicy::Skip => BorderSample::Skip,
+        };
+    }
+    if (0..len as isize).contains(&coord) {
+        return BorderSample::Index(coord as usize);
+    }
+    match policy {
+        BorderRowPolicy::Clamp | BorderRowPolicy::Replicate => {
+            BorderSample::Index(coord.clamp(0, len.saturating_sub(1) as isize) as usize)
+        }
+        BorderRowPolicy::Constant(value) => BorderSample::Constant(value),
+        BorderRowPolicy::Reflect => BorderSample::Index(reflect_border_index(coord, len)),
+        BorderRowPolicy::Skip => BorderSample::Skip,
+    }
+}
+
+pub fn border_index_1d(policy: BorderRowPolicy, coord: isize, len: usize) -> Option<usize> {
+    match border_sample_1d(policy, coord, len) {
+        BorderSample::Index(index) => Some(index),
+        BorderSample::Constant(_) | BorderSample::Skip => None,
+    }
+}
+
+pub fn border_value_u8(policy: BorderRowPolicy, coord: isize, row: &[u8]) -> Option<u8> {
+    match border_sample_1d(policy, coord, row.len()) {
+        BorderSample::Index(index) => row.get(index).copied(),
+        BorderSample::Constant(value) => Some(value),
+        BorderSample::Skip => None,
+    }
+}
+
+fn reflect_border_index(coord: isize, len: usize) -> usize {
+    if len <= 1 {
+        return 0;
+    }
+    let period = (len as isize - 1) * 2;
+    let mut value = coord.rem_euclid(period);
+    if value >= len as isize {
+        value = period - value;
+    }
+    value as usize
+}
+
 #[inline(always)]
 pub fn packed_rgb_offsets(channels: PackedChannels) -> (usize, usize, usize) {
     match channels {

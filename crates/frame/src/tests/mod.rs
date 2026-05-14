@@ -454,6 +454,69 @@ fn gradient_3x3_magnitude_u8_clamp_row_matches_scalar_oracle_for_tail_widths() {
     }
 }
 
+#[test]
+fn border_row_policies_match_documented_coordinate_semantics() {
+    let row = [10u8, 20, 30, 40];
+    let coords = [-5isize, -2, -1, 0, 1, 2, 3, 4, 5, 8];
+
+    let clamp_expected = [0, 0, 0, 0, 1, 2, 3, 3, 3, 3];
+    for (coord, expected) in coords.into_iter().zip(clamp_expected) {
+        assert_eq!(
+            border_sample_1d(BorderRowPolicy::Clamp, coord, row.len()),
+            BorderSample::Index(expected),
+            "clamp coord {coord}"
+        );
+        assert_eq!(
+            border_sample_1d(BorderRowPolicy::Replicate, coord, row.len()),
+            BorderSample::Index(expected),
+            "replicate coord {coord}"
+        );
+    }
+
+    let reflect_expected = [1, 2, 1, 0, 1, 2, 3, 2, 1, 2];
+    for (coord, expected) in coords.into_iter().zip(reflect_expected) {
+        assert_eq!(
+            border_sample_1d(BorderRowPolicy::Reflect, coord, row.len()),
+            BorderSample::Index(expected),
+            "reflect coord {coord}"
+        );
+    }
+
+    for coord in [-2isize, -1, 4, 5] {
+        assert_eq!(
+            border_sample_1d(BorderRowPolicy::Constant(77), coord, row.len()),
+            BorderSample::Constant(77),
+            "constant coord {coord}"
+        );
+        assert_eq!(
+            border_sample_1d(BorderRowPolicy::Skip, coord, row.len()),
+            BorderSample::Skip,
+            "skip coord {coord}"
+        );
+    }
+    assert_eq!(
+        border_value_u8(BorderRowPolicy::Reflect, -1, &row),
+        Some(20)
+    );
+    assert_eq!(
+        border_value_u8(BorderRowPolicy::Constant(77), -1, &row),
+        Some(77)
+    );
+    assert_eq!(border_value_u8(BorderRowPolicy::Skip, -1, &row), None);
+    assert_eq!(
+        border_index_1d(BorderRowPolicy::Constant(77), -1, row.len()),
+        None
+    );
+    assert_eq!(
+        border_sample_1d(BorderRowPolicy::Clamp, 0, 0),
+        BorderSample::Skip
+    );
+    assert_eq!(
+        border_sample_1d(BorderRowPolicy::Constant(77), 0, 0),
+        BorderSample::Constant(77)
+    );
+}
+
 fn gradient_3x3_oracle(
     mode: Gradient3x3MagnitudeMode,
     row0: &[u8],

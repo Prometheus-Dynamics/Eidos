@@ -98,7 +98,7 @@ The largest long-term win is to stop solving the same byte, row, stencil, and sc
 ### Stencil And Row-Ring Primitives
 
 - [ ] Consolidate 3-row ring buffer management for Gaussian, median, edge, morphology, demosaic, and local statistics.
-- [ ] Add shared border-row policies: clamp, constant, reflect, replicate, and skip-border.
+- [x] Add shared border-row policies: clamp, constant, reflect, replicate, and skip-border. Frame owns scalar 1D border sample/index helpers for clamp, constant, reflect, replicate, and skip semantics with coordinate parity tests.
 - [ ] Add shared 3x3 neighborhood load helpers for scalar kernels.
 - [ ] Add shared x86 inner-row stencil helpers for 3x3 separable and non-separable kernels.
 - [ ] Add shared morphology min/max row kernels for mask and filter users.
