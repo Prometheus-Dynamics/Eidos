@@ -1,4 +1,4 @@
-use crate::{OverlayFrame, PointI, Quad, RectI, RotatedRect};
+use crate::{OverlayFrame, PointF, PointI, Quad, RectI, RotatedRect};
 use eidos_aruco::ArucoDetections;
 use eidos_calibration::{CameraCalibration, DevicePose};
 use eidos_contour::Contours;
@@ -92,6 +92,187 @@ pub enum DrawPrimitive {
         color: Rgba8,
         filled: bool,
     },
+}
+
+impl DrawPrimitive {
+    pub fn bounds(&self) -> RectI {
+        match self {
+            Self::Point { point, .. } => point_bounds(*point),
+            Self::Line { start, end, .. } => point_bounds2(*start, *end),
+            Self::Arrow {
+                start,
+                end,
+                head_len,
+                ..
+            } => point_bounds2(*start, *end).expanded(*head_len as i32),
+            Self::Vector {
+                start,
+                dx,
+                dy,
+                head_len,
+                ..
+            } => point_bounds2(
+                *start,
+                PointI {
+                    x: start.x.saturating_add(*dx),
+                    y: start.y.saturating_add(*dy),
+                },
+            )
+            .expanded(*head_len as i32),
+            Self::Rect { rect, .. } => *rect,
+            Self::Circle { center, radius, .. } => point_bounds(*center).expanded(*radius as i32),
+            Self::Ellipse {
+                center,
+                radius_x,
+                radius_y,
+                ..
+            } => RectI {
+                x: center.x.saturating_sub(*radius_x as i32),
+                y: center.y.saturating_sub(*radius_y as i32),
+                width: radius_x.saturating_mul(2).saturating_add(1),
+                height: radius_y.saturating_mul(2).saturating_add(1),
+            },
+            Self::Crosshair { center, arm, .. } => point_bounds(*center).expanded(*arm as i32),
+            Self::Keypoint { point, radius, .. } => point_bounds(*point).expanded(*radius as i32),
+            Self::Track {
+                previous,
+                current,
+                head_len,
+                ..
+            } => point_bounds2(*previous, *current).expanded(*head_len as i32),
+            Self::Frustum { corners, .. } => points_bounds(corners),
+            Self::Points { points, .. } => points_bounds(points),
+            Self::Polyline { points, .. } | Self::Polygon { points, .. } => points_bounds(points),
+            Self::Quad { quad, .. } => pointf_bounds(&quad.corners),
+            Self::RotatedRect { rect, .. } => pointf_bounds(&rect.corners()),
+        }
+    }
+}
+
+trait DrawBoundsExt {
+    fn expanded(self, radius: i32) -> Self;
+}
+
+impl DrawBoundsExt for RectI {
+    fn expanded(self, radius: i32) -> Self {
+        if self.is_empty() {
+            return self;
+        }
+        let radius = radius.max(0);
+        let twice = radius.saturating_mul(2) as u32;
+        Self {
+            x: self.x.saturating_sub(radius),
+            y: self.y.saturating_sub(radius),
+            width: self.width.saturating_add(twice),
+            height: self.height.saturating_add(twice),
+        }
+    }
+}
+
+fn point_bounds(point: PointI) -> RectI {
+    RectI {
+        x: point.x,
+        y: point.y,
+        width: 1,
+        height: 1,
+    }
+}
+
+fn point_bounds2(a: PointI, b: PointI) -> RectI {
+    let x0 = a.x.min(b.x);
+    let y0 = a.y.min(b.y);
+    let x1 = a.x.max(b.x);
+    let y1 = a.y.max(b.y);
+    RectI {
+        x: x0,
+        y: y0,
+        width: (x1 - x0) as u32 + 1,
+        height: (y1 - y0) as u32 + 1,
+    }
+}
+
+fn points_bounds(points: &[PointI]) -> RectI {
+    let Some(first) = points.first().copied() else {
+        return RectI {
+            x: 0,
+            y: 0,
+            width: 0,
+            height: 0,
+        };
+    };
+    let mut min_x = first.x;
+    let mut max_x = first.x;
+    let mut min_y = first.y;
+    let mut max_y = first.y;
+    for point in &points[1..] {
+        min_x = min_x.min(point.x);
+        max_x = max_x.max(point.x);
+        min_y = min_y.min(point.y);
+        max_y = max_y.max(point.y);
+    }
+    RectI {
+        x: min_x,
+        y: min_y,
+        width: (max_x - min_x) as u32 + 1,
+        height: (max_y - min_y) as u32 + 1,
+    }
+}
+
+fn pointf_bounds(points: &[PointF]) -> RectI {
+    let Some(first) = points.first().copied() else {
+        return RectI {
+            x: 0,
+            y: 0,
+            width: 0,
+            height: 0,
+        };
+    };
+    let mut min_x = first.x.floor() as i32;
+    let mut max_x = first.x.ceil() as i32;
+    let mut min_y = first.y.floor() as i32;
+    let mut max_y = first.y.ceil() as i32;
+    for point in &points[1..] {
+        min_x = min_x.min(point.x.floor() as i32);
+        max_x = max_x.max(point.x.ceil() as i32);
+        min_y = min_y.min(point.y.floor() as i32);
+        max_y = max_y.max(point.y.ceil() as i32);
+    }
+    RectI {
+        x: min_x,
+        y: min_y,
+        width: (max_x - min_x) as u32 + 1,
+        height: (max_y - min_y) as u32 + 1,
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PreparedDrawBatch {
+    primitives: Vec<DrawPrimitive>,
+    bounds: Vec<RectI>,
+}
+
+impl PreparedDrawBatch {
+    pub fn new(primitives: impl Into<Vec<DrawPrimitive>>) -> Self {
+        let primitives = primitives.into();
+        let bounds = primitives.iter().map(DrawPrimitive::bounds).collect();
+        Self { primitives, bounds }
+    }
+
+    pub fn primitives(&self) -> &[DrawPrimitive] {
+        &self.primitives
+    }
+
+    pub fn bounds(&self) -> &[RectI] {
+        &self.bounds
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.primitives.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.primitives.len()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -352,6 +533,11 @@ pub fn grayscale_draw_policy() -> GrayscaleDrawPolicy {
 pub struct DrawArgs<'a> {
     pub frame: &'a mut FrameLease,
     pub primitives: &'a [DrawPrimitive],
+}
+
+pub struct PreparedDrawBatchArgs<'a> {
+    pub frame: &'a mut FrameLease,
+    pub batch: &'a PreparedDrawBatch,
 }
 
 pub struct MaskOverlayArgs<'a> {

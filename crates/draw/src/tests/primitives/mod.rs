@@ -79,6 +79,92 @@ fn draws_point_with_bgra_channel_order_and_alpha() {
 }
 
 #[test]
+fn prepared_draw_batch_precomputes_primitive_bounds() {
+    let batch = PreparedDrawBatch::new(vec![
+        DrawPrimitive::Point {
+            point: PointI { x: 3, y: 4 },
+            color: Rgba8::RED,
+        },
+        DrawPrimitive::Circle {
+            center: PointI { x: 10, y: 12 },
+            radius: 3,
+            color: Rgba8::GREEN,
+            filled: false,
+        },
+    ]);
+
+    assert_eq!(batch.len(), 2);
+    assert_eq!(
+        batch.bounds()[0],
+        RectI {
+            x: 3,
+            y: 4,
+            width: 1,
+            height: 1,
+        }
+    );
+    assert_eq!(
+        batch.bounds()[1],
+        RectI {
+            x: 7,
+            y: 9,
+            width: 7,
+            height: 7,
+        }
+    );
+}
+
+#[test]
+fn prepared_draw_batch_matches_direct_draw_and_culls_offscreen_bounds() {
+    let primitives = vec![
+        DrawPrimitive::Rect {
+            rect: RectI {
+                x: 1,
+                y: 1,
+                width: 2,
+                height: 2,
+            },
+            color: Rgba8::RED,
+            filled: true,
+        },
+        DrawPrimitive::Point {
+            point: PointI { x: 200, y: 200 },
+            color: Rgba8::GREEN,
+        },
+    ];
+    let batch = PreparedDrawBatch::new(primitives.clone());
+    let mut direct = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 4,
+    })
+    .format(FixtureFormat::Rgba)
+    .build()
+    .expect("direct");
+    let mut prepared = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 4,
+    })
+    .format(FixtureFormat::Rgba)
+    .build()
+    .expect("prepared");
+
+    PrimitiveDrawer::new(DrawConfig::default())
+        .apply(DrawArgs {
+            frame: &mut direct,
+            primitives: &primitives,
+        })
+        .expect("direct draw");
+    PrimitiveDrawer::new(DrawConfig::default())
+        .apply_batch(PreparedDrawBatchArgs {
+            frame: &mut prepared,
+            batch: &batch,
+        })
+        .expect("prepared draw");
+
+    assert_eq!(prepared.planes()[0].data(), direct.planes()[0].data());
+}
+
+#[test]
 fn draws_clipped_rect_without_touching_padding() {
     let mut frame = FrameFixture::new(FixtureSize {
         width: 4,

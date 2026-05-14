@@ -4,7 +4,8 @@ pub(crate) use crate::raster::{
     draw_circle, draw_ellipse, draw_line, draw_point, draw_polygon, draw_polyline, draw_rect,
 };
 pub(crate) use crate::{
-    DrawArgs, DrawConfig, DrawPrimitive, EidosResult, PointF, PointI, PrimitiveDrawer, RectI, Rgba8,
+    DrawArgs, DrawConfig, DrawPrimitive, EidosResult, PointF, PointI, PreparedDrawBatchArgs,
+    PrimitiveDrawer, RectI, Rgba8,
 };
 pub(crate) use eidos_core::{EidosError, VisibleRowsMut};
 pub(crate) use eidos_frame::{FrameFormatClass, PackedChannels, validate_writable};
@@ -19,22 +20,60 @@ impl PrimitiveDrawer {
     }
 
     pub fn apply(&mut self, args: DrawArgs<'_>) -> EidosResult<()> {
-        let descriptor = args.frame.descriptor();
+        self.apply_primitives(args.frame, args.primitives, None)
+    }
+
+    pub fn apply_batch(&mut self, args: PreparedDrawBatchArgs<'_>) -> EidosResult<()> {
+        self.apply_primitives(
+            args.frame,
+            args.batch.primitives(),
+            Some(args.batch.bounds()),
+        )
+    }
+
+    fn apply_primitives(
+        &mut self,
+        frame: &mut eidos_core::FrameLease,
+        primitives: &[DrawPrimitive],
+        precomputed_bounds: Option<&[RectI]>,
+    ) -> EidosResult<()> {
+        if let Some(bounds) = precomputed_bounds {
+            debug_assert_eq!(primitives.len(), bounds.len());
+        }
+        let descriptor = frame.descriptor();
         let width = descriptor.width as i32;
         let height = descriptor.height as i32;
         let fourcc = descriptor.fourcc;
-        let writable = validate_writable(args.frame)?;
+        let frame_bounds = RectI {
+            x: 0,
+            y: 0,
+            width: descriptor.width,
+            height: descriptor.height,
+        };
+        let writable = validate_writable(frame)?;
         match writable.format_class() {
             FrameFormatClass::PackedColor(channels) => {
-                let mut rows = args.frame.visible_rows_mut(0)?;
-                for primitive in args.primitives {
+                let mut rows = frame.visible_rows_mut(0)?;
+                for (index, primitive) in primitives.iter().enumerate() {
+                    if precomputed_bounds
+                        .and_then(|bounds| bounds.get(index))
+                        .is_some_and(|bounds| !bounds.intersects(frame_bounds))
+                    {
+                        continue;
+                    }
                     self.draw_packed_primitive(&mut rows, channels, width, height, primitive)?;
                 }
                 Ok(())
             }
             FrameFormatClass::Luma8 => {
-                let mut rows = args.frame.visible_rows_mut(0)?;
-                for primitive in args.primitives {
+                let mut rows = frame.visible_rows_mut(0)?;
+                for (index, primitive) in primitives.iter().enumerate() {
+                    if precomputed_bounds
+                        .and_then(|bounds| bounds.get(index))
+                        .is_some_and(|bounds| !bounds.intersects(frame_bounds))
+                    {
+                        continue;
+                    }
                     self.draw_luma_primitive(&mut rows, width, height, primitive)?;
                 }
                 Ok(())
