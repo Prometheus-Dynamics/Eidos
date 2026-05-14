@@ -52,3 +52,25 @@ At `1920x1080` (`2,073,600` pixels):
 - Any operation above `1 MiB` scratch needs a row/tile/bitset/compact-label alternative listed before acceleration work.
 - For video paths, prefer caller-owned plans/scratch over per-frame allocation even when timing looks acceptable.
 - Compare bytes separately for current input, previous input, model state, and output writes; model traffic is often the hidden CM5 cost.
+
+## Full-Frame Scratch Alternatives
+
+Current `metrics/current` rows over `100 KiB` are concentrated in stateful mask, contour, and exact histogram operations. The table below lists the non-acceleration alternatives to try before adding more backend-specific code.
+
+| Operation Family | Current Pressure | Avoid Full-Frame Scratch Path | Row/Tile Streaming Path | Reuse Path |
+| --- | --- | --- | --- | --- |
+| `mask::distance_transform` L2 | Historic full-frame `7.91 MiB`; current L2 row buffers about `41.26 KiB` on non-trivial fixtures | Keep L1/chessboard on destination-backed `u8`; keep L2 on capped `u16` row work buffers | Process only current envelope rows; do not restore full-frame distance planes | Keep row buffers in operation scratch or caller scratch between video frames. |
+| `contour::suzuki_abe_ccomp_border_following` | Up to about `4.46 MiB` label/visited state | Use `u8 -> i16 -> i32` label fallback only when border numbering requires it | Crop to foreground bounds and scan row transitions before following borders | Add caller-provided contour scratch and reusable contour point storage. |
+| `mask::threshold_hysteresis` | About `4.00 MiB` on equal-row full-frame cases in old full matrix | Classify directly into destination; use compact `u16/u32` queues only for weak-pixel propagation | Queue spans or row runs of weak pixels instead of whole-frame state | Reuse threshold/luma row scratch when a pipeline performs threshold then hysteresis. |
+| `mask::skeletonize` iterative morphology | About `3.96 MiB` work masks | Replace full mark/work buffers with bitsets where the algorithm only needs binary state | Track active bounds, dirty rows, and candidate spans across iterations | Reuse eroded/current/deletion state between frames with identical dimensions. |
+| `mask::skeletonize_zhang_suen` | Scratch now smaller, but time dominates; candidate marks still matter | Keep compact deletion index buffers; avoid reviving active-candidate vectors that increased scratch | Add dirty-row/frontier metrics, then skip unchanged row ranges without changing predicates | Reuse deletion buffers and generation marks between sub-iterations and frames. |
+| `contour::connected_component_boundaries` | Around `2.0 MiB` label/state rows on dense/random fixtures | Use `LabelPlane` width fallback and row-run components | Emit boundary candidates from row runs instead of scanning full labels repeatedly | Share row-run/label scratch with contour and fill/region ops. |
+| `mask::prepare_watershed` | Around `2.02 MiB` state on non-trivial fixtures | Compact labels and queues; avoid separate full-frame visited maps | Tile or row-run frontiers for basins and borders | Reuse label/queue scratch from connected components when the pipeline permits. |
+| `color::joint_histogram` exact bins | `256 KiB` exact 256x256 bins | Use quantized NxN APIs when exact 256-bin pairs are not required | Stream rows directly into caller-owned bins | Prefer `calculate_into`/`calculate_quantized_into` in video loops. |
+
+Persistent scratch examples for video loops:
+
+- Keep one operation instance per stream and resolution when the API owns reusable scratch internally.
+- Prefer `*_into` APIs for histograms and stats so caller-owned buffers hold capacity across frames.
+- Pass a future caller scratch object through contour/mask pipelines once exposed, rather than letting each stage retain separate full-frame state.
+- Keep geometry remap maps as plan-owned data and update only when calibration or transform parameters change.

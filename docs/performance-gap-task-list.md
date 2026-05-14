@@ -332,9 +332,9 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [x] Estimate bytes read and written per pixel for each operation family. See `docs/cm5-memory-bandwidth-notes.md`.
 - [x] Mark operations likely memory-bandwidth-bound versus compute-bound. See `docs/cm5-memory-bandwidth-notes.md`.
 - [x] Add a CM5 target budget table for scratch, bandwidth, and expected FPS at 1080p. See `docs/cm5-memory-bandwidth-notes.md`.
-- [ ] Add "avoid full-frame scratch" alternatives for every operation above `100 KiB`.
-- [ ] Add row/tile streaming alternatives for every operation above `1 MiB`.
-- [ ] Add persistent scratch reuse examples for video pipelines.
+- [x] Add "avoid full-frame scratch" alternatives for every operation above `100 KiB`. See `docs/cm5-memory-bandwidth-notes.md`.
+- [x] Add row/tile streaming alternatives for every operation above `1 MiB`. See `docs/cm5-memory-bandwidth-notes.md`.
+- [x] Add persistent scratch reuse examples for video pipelines. See `docs/cm5-memory-bandwidth-notes.md`.
 - [ ] Add memory-pressure benchmarks that run representative operation chains, not only single ops.
 - [ ] Add RSS/high-water process memory capture for long video-like bench loops.
 - [ ] Add cache-warm and cold-cache benchmark modes.
