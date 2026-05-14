@@ -186,3 +186,96 @@ unsafe fn fill_linear_half_packed4_row_sse2(
     }
     x
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(width: usize, seed: usize) -> Vec<u8> {
+        (0..width)
+            .map(|x| ((x * seed + x / 3 * 17 + 11) & 0xff) as u8)
+            .collect()
+    }
+
+    #[test]
+    fn x86_linear_half_luma_row_matches_scalar_tail_widths() {
+        if !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
+            return;
+        }
+        for width in [0, 1, 2, 7, 8, 15, 16, 17, 31, 32, 33, 65] {
+            let dst_start = 2;
+            let base_x = 3;
+            let row0 = row(width + dst_start + base_x as usize + 32, 5);
+            let row1 = row(width + dst_start + base_x as usize + 32, 7);
+            let mut actual = vec![0x7f; width];
+            let mut expected = actual.clone();
+            let written = fill_linear_half_luma_row(&row0, &row1, &mut actual, dst_start, base_x);
+            for x in 0..written {
+                let sx = dst_start + x + base_x as usize;
+                let sum = u16::from(row0[sx])
+                    + u16::from(row0[sx + 1])
+                    + u16::from(row1[sx])
+                    + u16::from(row1[sx + 1]);
+                expected[x] = ((sum + 2) >> 2) as u8;
+            }
+            assert_eq!(actual, expected, "width {width}");
+        }
+    }
+
+    #[test]
+    fn x86_linear_fixed_luma_row_matches_scalar_tail_widths() {
+        if !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
+            return;
+        }
+        for width in [0, 1, 2, 3, 4, 5, 7, 8, 15, 16, 17, 31, 32, 33, 65] {
+            let dst_start = 1;
+            let base_x = 4;
+            let wx = 0.375f32;
+            let wy = 0.625f32;
+            let row0 = row(width + dst_start + base_x as usize + 32, 11);
+            let row1 = row(width + dst_start + base_x as usize + 32, 13);
+            let mut actual = vec![0x7f; width];
+            let mut expected = actual.clone();
+            let written =
+                fill_linear_fixed_luma_row(&row0, &row1, &mut actual, dst_start, base_x, wx, wy);
+            for x in 0..written {
+                let sx = dst_start + x + base_x as usize;
+                let top = f32::from(row0[sx]) * (1.0 - wx) + f32::from(row0[sx + 1]) * wx;
+                let bottom = f32::from(row1[sx]) * (1.0 - wx) + f32::from(row1[sx + 1]) * wx;
+                expected[x] = (top * (1.0 - wy) + bottom * wy + 0.5) as u8;
+            }
+            assert_eq!(actual, expected, "width {width}");
+        }
+    }
+
+    #[test]
+    fn x86_linear_half_packed4_row_matches_scalar_tail_widths() {
+        if !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
+            return;
+        }
+        for width in [0, 1, 2, 3, 4, 5, 7, 8, 15, 16, 17, 31, 32, 33, 65] {
+            let dst_start = 2;
+            let base_x = 3;
+            let source_pixels = width + dst_start + base_x as usize + 32;
+            let row0 = row(source_pixels * 4, 17);
+            let row1 = row(source_pixels * 4, 19);
+            let mut actual = vec![0x7f; width * 4];
+            let mut expected = actual.clone();
+            let written =
+                fill_linear_half_packed4_row(&row0, &row1, &mut actual, dst_start, base_x);
+            for x in 0..written {
+                let sx = dst_start + x + base_x as usize;
+                let src = sx * 4;
+                let dst = x * 4;
+                for channel in 0..4 {
+                    let sum = u16::from(row0[src + channel])
+                        + u16::from(row0[src + 4 + channel])
+                        + u16::from(row1[src + channel])
+                        + u16::from(row1[src + 4 + channel]);
+                    expected[dst + channel] = ((sum + 2) >> 2) as u8;
+                }
+            }
+            assert_eq!(actual, expected, "width {width}");
+        }
+    }
+}
