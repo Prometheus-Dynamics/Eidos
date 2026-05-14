@@ -1202,6 +1202,69 @@ fn binary_mask_bit_rows_match_lsb_first_oracle_for_tail_widths() {
 }
 
 #[test]
+fn prefix_sum_rows_match_exclusive_oracle_for_tail_widths() {
+    for width in [0usize, 1, 2, 7, 8, 9, 15, 16, 17, 31, 32, 33] {
+        let src: Vec<u8> = (0..width)
+            .map(|x| ((x * 23 + width * 7 + 5) & 0xff) as u8)
+            .collect();
+
+        let mut sums = vec![0xDEAD_BEEF; width + 4];
+        let total = prefix_sum_u8_row(width, &src, &mut sums).expect("prefix sum");
+        let mut expected_sum = 0u32;
+        assert_eq!(sums[0], 0, "sentinel width {width}");
+        for x in 0..width {
+            expected_sum += u32::from(src[x]);
+            assert_eq!(sums[x + 1], expected_sum, "prefix width {width}, x {x}");
+        }
+        assert_eq!(total, expected_sum, "total width {width}");
+        assert!(
+            sums[width + 1..].iter().all(|value| *value == 0xDEAD_BEEF),
+            "prefix touched tail width {width}"
+        );
+
+        let mut square_sums = vec![0xCAFE_BABE; width + 4];
+        sums.fill(0xDEAD_BEEF);
+        let (total, square_total) =
+            prefix_sum_u8_square_row(width, &src, &mut sums, &mut square_sums)
+                .expect("square prefix sum");
+        let mut expected_square_sum = 0u64;
+        expected_sum = 0;
+        assert_eq!(sums[0], 0, "square sentinel width {width}");
+        assert_eq!(square_sums[0], 0, "square-sum sentinel width {width}");
+        for x in 0..width {
+            let value = u32::from(src[x]);
+            expected_sum += value;
+            expected_square_sum += u64::from(value * value);
+            assert_eq!(
+                sums[x + 1],
+                expected_sum,
+                "square prefix width {width}, x {x}"
+            );
+            assert_eq!(
+                square_sums[x + 1],
+                expected_square_sum,
+                "square prefix width {width}, x {x}"
+            );
+        }
+        assert_eq!(total, expected_sum, "square total width {width}");
+        assert_eq!(
+            square_total, expected_square_sum,
+            "square total width {width}"
+        );
+        assert!(
+            sums[width + 1..].iter().all(|value| *value == 0xDEAD_BEEF),
+            "square prefix touched sum tail width {width}"
+        );
+        assert!(
+            square_sums[width + 1..]
+                .iter()
+                .all(|value| *value == 0xCAFE_BABE),
+            "square prefix touched squared tail width {width}"
+        );
+    }
+}
+
+#[test]
 fn mask_highlight_replace_packed_row_matches_scalar_oracle_for_tail_widths() {
     for channels in [
         PackedChannels::Rgb,

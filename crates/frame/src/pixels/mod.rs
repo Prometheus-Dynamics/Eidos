@@ -802,6 +802,68 @@ pub fn unpack_binary_mask_bits_row(width: usize, src: &[u8], dst: &mut [u8]) -> 
     Ok(width)
 }
 
+pub fn prefix_sum_u8_row(width: usize, src: &[u8], dst: &mut [u32]) -> EidosResult<u32> {
+    let src = src.get(..width).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "u8 prefix-sum source row is shorter than visible width",
+    })?;
+    let prefix_len = width
+        .checked_add(1)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "u8 prefix-sum row length overflowed",
+        })?;
+    let dst = dst
+        .get_mut(..prefix_len)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "u8 prefix-sum destination row is shorter than width plus sentinel",
+        })?;
+    let mut sum = 0u32;
+    dst[0] = 0;
+    for (x, value) in src.iter().copied().enumerate() {
+        sum = sum.saturating_add(u32::from(value));
+        dst[x + 1] = sum;
+    }
+    Ok(sum)
+}
+
+pub fn prefix_sum_u8_square_row(
+    width: usize,
+    src: &[u8],
+    sums: &mut [u32],
+    squared_sums: &mut [u64],
+) -> EidosResult<(u32, u64)> {
+    let src = src.get(..width).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "u8 square prefix-sum source row is shorter than visible width",
+    })?;
+    let prefix_len = width
+        .checked_add(1)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "u8 square prefix-sum row length overflowed",
+        })?;
+    let sums = sums
+        .get_mut(..prefix_len)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "u8 square prefix-sum destination row is shorter than width plus sentinel",
+        })?;
+    let squared_sums =
+        squared_sums
+            .get_mut(..prefix_len)
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "u8 square prefix-sum squared destination row is shorter than width plus sentinel",
+            })?;
+    let mut sum = 0u32;
+    let mut squared_sum = 0u64;
+    sums[0] = 0;
+    squared_sums[0] = 0;
+    for (x, value) in src.iter().copied().enumerate() {
+        let value_u32 = u32::from(value);
+        sum = sum.saturating_add(value_u32);
+        squared_sum = squared_sum.saturating_add(u64::from(value_u32 * value_u32));
+        sums[x + 1] = sum;
+        squared_sums[x + 1] = squared_sum;
+    }
+    Ok((sum, squared_sum))
+}
+
 pub fn luma_strided_row(stride: usize, width: usize, src: &[u8], dst: &mut [u8]) {
     if stride == 0 {
         return;

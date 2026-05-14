@@ -91,7 +91,7 @@ The largest long-term win is to stop solving the same byte, row, stencil, and sc
 - [ ] Add shared masked copy/select rows for draw overlay, mask apply, and color apply-mask. Frame owns sparse mask apply plus RGBA mask replace rows; color apply-mask still needs adoption.
 - [x] Add shared binary mask combine rows for mask ops and detector preprocessing. Mask combine now uses frame-owned scalar/x86 binary mask row kernels.
 - [x] Add shared bit-pack and bit-unpack rows for occupancy maps, visited maps, and compact masks. Frame owns scalar LSB-first byte-mask bit pack/unpack helpers with odd-width and tail-preservation tests.
-- [ ] Add shared prefix-sum row primitives for integral image, adaptive threshold, box blur, and local statistics.
+- [x] Add shared prefix-sum row primitives for integral image, adaptive threshold, box blur, and local statistics. Frame owns leading-zero exclusive `u8 -> u32` and `u8 -> (u32, u64 square)` row prefix helpers with odd-width and tail-preservation tests.
 - [ ] Add shared sliding-window row primitives for box filters, local mean, and variance.
 - [ ] Add x86 variants only after scalar ownership and exactness are locked.
 
