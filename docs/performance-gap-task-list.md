@@ -500,12 +500,12 @@ Draw is not memory-heavy, but several rows are slow enough to break the 10 ms ta
 
 ### Gaussian, DoG, Sharpen, High Boost
 
-- [ ] Ensure DoG does not run two complete blur pipelines when a fused blur/combine path preserves exact kernels.
-- [ ] Reuse row rings between the small and large Gaussian where possible.
+- [x] Ensure DoG does not run two complete blur pipelines when a fused blur/combine path preserves exact kernels. The radius-1/2 clamp path uses fixed small/large horizontal row rings and combines directly to the destination; focused 1080p x86 rerun `metrics/current-filter-dog-avx2-2026-05-14` shows native rows at roughly `553-610 us`, YUYV at `698-710 us`, and packed-derived RGB/BGR/RGBA/BGRA at roughly `830-900 us`.
+- [x] Reuse row rings between the small and large Gaussian where possible. DoG 1/2 computes the radius-1 and radius-2 horizontal rows together for rows needed by both kernels, with separate tagged rings only for the different vertical support sizes.
 - [x] Add x86 vertical combine rows for packed-luma Gaussian output. Radius-1 binomial Gaussian now dispatches the native/packed-luma horizontal and vertical combine rows through AVX2 when available, with SSE2/scalar fallback. Focused 1080p x86 rerun `metrics/current-filter-gaussian-avx2-final-2026-05-14` labels native rows as `x86-avx2` and shows native `R8/GREY/NV12` at roughly `179-203 us`, YUYV at `283-299 us`, and packed-derived RGB/BGR/RGBA/BGRA at roughly `436-506 us`.
 - [x] Add direct packed luma row fill for YUYV/RGBA/BGRA where missing. Radius-1 Gaussian uses direct YUYV luma sampling and cached frame-owned packed luma rows for RGB/BGR/RGBA/BGRA; the native/YUYV paths no longer allocate the packed-luma row ring.
 - [x] Add scalar fast path for common binomial kernels with fixed coefficients. Radius-1 clamp Gaussian uses the fixed `[1, 2, 1]` separable row-ring path, and DoG 1/2 uses fixed `[1, 2, 1]` plus `[1, 4, 6, 4, 1]` rings.
-- [ ] Add tests proving fused paths match separate-pass scalar output.
+- [x] Add tests proving fused paths match separate-pass scalar output. Existing tests `dog_radius_1_2_preserves_repeated_row_binomial_result` and `dog_radius_modes_match_full_frame_gaussian_oracles` cover the fused DoG 1/2 path against the full-frame Gaussian oracle.
 - [x] Target: keep Gaussian under `1.5x`; reduce DoG from `1.76x` to under `1.5x`. Gaussian is now under the optimized OpenCV rows from `metrics/current/opencv_vs_eidos.md` on the focused random/camera rerun: native rows are `0.38-0.44x` of the listed OpenCV baseline and packed-derived rows are roughly `0.76-0.88x`, with scratch `11.33 KiB` for native/YUYV and `16.95 KiB` for packed-derived row-cache paths.
 
 ### Bilateral
