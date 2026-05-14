@@ -676,6 +676,111 @@ pub fn luma_row_pair_delta_histogram_stats(
     })
 }
 
+pub fn build_luma_histogram_rows(
+    rows: LumaRows<'_>,
+    histogram: &mut [u32; 256],
+) -> EidosResult<()> {
+    histogram.fill(0);
+    let width = rows.width();
+    match rows.kind() {
+        LumaSourceKind::Native | LumaSourceKind::Nv12 => {
+            for y in 0..rows.len() {
+                let row = rows.row(y)?;
+                let data = row
+                    .data()
+                    .get(..width)
+                    .ok_or(EidosError::InvalidFrameDescriptor {
+                        reason: "native luma histogram row is shorter than visible width",
+                    })?;
+                accumulate_luma_histogram_slice(data.iter().copied(), histogram);
+            }
+        }
+        LumaSourceKind::Yuyv => {
+            let required = width
+                .checked_mul(2)
+                .ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "YUYV luma histogram row byte count overflowed",
+                })?;
+            for y in 0..rows.len() {
+                let row = rows.row(y)?;
+                let data =
+                    row.data()
+                        .get(..required)
+                        .ok_or(EidosError::InvalidFrameDescriptor {
+                            reason: "YUYV luma histogram row is shorter than visible width",
+                        })?;
+                accumulate_luma_histogram_slice(
+                    data.chunks_exact(2).map(|pixel| pixel[0]),
+                    histogram,
+                );
+            }
+        }
+        LumaSourceKind::PackedColor(channels) => {
+            let bpp = channels.bytes_per_pixel();
+            let required = width
+                .checked_mul(bpp)
+                .ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "packed luma histogram row byte count overflowed",
+                })?;
+            for y in 0..rows.len() {
+                let row = rows.row(y)?;
+                let data =
+                    row.data()
+                        .get(..required)
+                        .ok_or(EidosError::InvalidFrameDescriptor {
+                            reason: "packed luma histogram row is shorter than visible width",
+                        })?;
+                accumulate_packed_luma_histogram_row(channels, width, data, histogram);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn accumulate_luma_histogram_slice(values: impl Iterator<Item = u8>, histogram: &mut [u32; 256]) {
+    for value in values {
+        histogram[value as usize] = histogram[value as usize].saturating_add(1);
+    }
+}
+
+fn accumulate_packed_luma_histogram_row(
+    channels: PackedChannels,
+    width: usize,
+    row: &[u8],
+    histogram: &mut [u32; 256],
+) {
+    match channels {
+        PackedChannels::Rgb => {
+            accumulate_packed_luma_histogram_row_layout::<3, 0, 1, 2>(width, row, histogram)
+        }
+        PackedChannels::Bgr => {
+            accumulate_packed_luma_histogram_row_layout::<3, 2, 1, 0>(width, row, histogram)
+        }
+        PackedChannels::Rgba => {
+            accumulate_packed_luma_histogram_row_layout::<4, 0, 1, 2>(width, row, histogram)
+        }
+        PackedChannels::Bgra => {
+            accumulate_packed_luma_histogram_row_layout::<4, 2, 1, 0>(width, row, histogram)
+        }
+    }
+}
+
+fn accumulate_packed_luma_histogram_row_layout<
+    const BPP: usize,
+    const R: usize,
+    const G: usize,
+    const B: usize,
+>(
+    width: usize,
+    row: &[u8],
+    histogram: &mut [u32; 256],
+) {
+    for pixel in row.chunks_exact(BPP).take(width) {
+        let value = packed_luma_rgb(pixel[R], pixel[G], pixel[B]);
+        histogram[value as usize] = histogram[value as usize].saturating_add(1);
+    }
+}
+
 fn accumulate_luma_row_pair_delta_stats(
     prev: LumaRow<'_>,
     current: LumaRow<'_>,

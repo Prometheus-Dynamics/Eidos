@@ -67,7 +67,7 @@ The largest long-term win is to stop solving the same byte, row, stencil, and sc
 - [ ] Add shared row fill for `u8`, packed3, packed4, and arbitrary repeated pixel values.
 - [ ] Add shared row blend/write-mask helpers that draw, color, and motion can reuse.
 - [ ] Add shared row min/max scan helpers for contrast, normalization, thresholding, and statistics.
-- [ ] Add shared row histogram helpers for luma, channel, and small-bin histograms.
+- [ ] Add shared row histogram helpers for luma, channel, and small-bin histograms. Luma histograms and scene small-bin delta histograms are frame-owned; channel histograms still need to move.
 - [ ] Add shared row compare helpers: threshold, range threshold, equality mask, greater-than mask.
 - [ ] Add shared row pack/unpack helpers for `u8`, `u16`, and `i16` intermediate buffers.
 - [ ] Add parity tests for all shared helpers with padded strides and odd widths.

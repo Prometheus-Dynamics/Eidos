@@ -54,81 +54,8 @@ impl OtsuThreshold {
     }
 
     fn build_histogram(&mut self, rows: eidos_frame::LumaRows<'_>) -> EidosResult<()> {
-        build_histogram_rows(rows, &mut self.histogram)
+        eidos_frame::build_luma_histogram_rows(rows, &mut self.histogram)
     }
-}
-
-fn build_histogram_rows(
-    rows: eidos_frame::LumaRows<'_>,
-    histogram: &mut [u32; 256],
-) -> EidosResult<()> {
-    histogram.fill(0);
-    let width = rows.width();
-    match rows.kind() {
-        LumaSourceKind::Native | LumaSourceKind::Nv12 => {
-            for y in 0..rows.len() {
-                let row = rows.row(y)?;
-                for value in &row.data()[..width] {
-                    histogram[*value as usize] = histogram[*value as usize].saturating_add(1);
-                }
-            }
-        }
-        LumaSourceKind::Yuyv => {
-            for y in 0..rows.len() {
-                let row = rows.row(y)?;
-                for x in 0..width {
-                    let value = row.data()[x * 2];
-                    histogram[value as usize] = histogram[value as usize].saturating_add(1);
-                }
-            }
-        }
-        LumaSourceKind::PackedColor(channels) => {
-            for y in 0..rows.len() {
-                let row = rows.row(y)?;
-                build_packed_histogram_row(row.data(), width, channels, histogram);
-            }
-        }
-    }
-    Ok(())
-}
-
-fn build_packed_histogram_row(
-    row: &[u8],
-    width: usize,
-    channels: PackedChannels,
-    histogram: &mut [u32; 256],
-) {
-    match channels {
-        PackedChannels::Rgb => {
-            for pixel in row.chunks_exact(3).take(width) {
-                let value = packed_rgb_luma(pixel[0], pixel[1], pixel[2]);
-                histogram[value as usize] = histogram[value as usize].saturating_add(1);
-            }
-        }
-        PackedChannels::Bgr => {
-            for pixel in row.chunks_exact(3).take(width) {
-                let value = packed_rgb_luma(pixel[2], pixel[1], pixel[0]);
-                histogram[value as usize] = histogram[value as usize].saturating_add(1);
-            }
-        }
-        PackedChannels::Rgba => {
-            for pixel in row.chunks_exact(4).take(width) {
-                let value = packed_rgb_luma(pixel[0], pixel[1], pixel[2]);
-                histogram[value as usize] = histogram[value as usize].saturating_add(1);
-            }
-        }
-        PackedChannels::Bgra => {
-            for pixel in row.chunks_exact(4).take(width) {
-                let value = packed_rgb_luma(pixel[2], pixel[1], pixel[0]);
-                histogram[value as usize] = histogram[value as usize].saturating_add(1);
-            }
-        }
-    }
-}
-
-#[inline]
-fn packed_rgb_luma(r: u8, g: u8, b: u8) -> u8 {
-    eidos_frame::packed_luma_rgb(r, g, b)
 }
 
 impl Default for OtsuThreshold {
@@ -156,7 +83,7 @@ impl TriangleThreshold {
         validate_writable(args.dst.as_frame_mut())?;
 
         let source_rows = source.rows()?;
-        build_histogram_rows(source_rows, &mut self.histogram)?;
+        eidos_frame::build_luma_histogram_rows(source_rows, &mut self.histogram)?;
         let level = triangle_level(&self.histogram);
         let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
         threshold_luma_rows(level, source_rows, &mut dst_rows)?;

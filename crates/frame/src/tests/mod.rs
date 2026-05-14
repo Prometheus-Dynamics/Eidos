@@ -1443,6 +1443,41 @@ fn luma_row_pair_delta_stats_use_shared_layout_rules() {
 }
 
 #[test]
+fn luma_histogram_rows_use_shared_layout_rules() {
+    let mut bgr = frame(FourCc::BGR3, 3, 1, 12);
+    bgr.visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|_, mut row| {
+            row.data()
+                .copy_from_slice(&[3, 5, 7, 11, 13, 17, 19, 23, 29]);
+        });
+    let rows = luma_source(&bgr, LumaPolicy::PreferNative)
+        .expect("source")
+        .rows()
+        .expect("rows");
+    let mut histogram = [0u32; 256];
+    build_luma_histogram_rows(rows, &mut histogram).expect("histogram");
+    assert_eq!(histogram.iter().sum::<u32>(), 3);
+    assert_eq!(histogram[rgb8_luma(Rgb8 { r: 7, g: 5, b: 3 }) as usize], 1);
+    assert_eq!(
+        histogram[rgb8_luma(Rgb8 {
+            r: 17,
+            g: 13,
+            b: 11,
+        }) as usize],
+        1
+    );
+    assert_eq!(
+        histogram[rgb8_luma(Rgb8 {
+            r: 29,
+            g: 23,
+            b: 19,
+        }) as usize],
+        1
+    );
+}
+
+#[test]
 fn exposes_format_policy_for_chroma_and_alpha() {
     let rgba = frame(FourCc::RGBA, 2, 1, 8);
     let policy = format_policy(&rgba);
