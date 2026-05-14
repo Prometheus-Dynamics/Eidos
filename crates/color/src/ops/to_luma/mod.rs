@@ -81,6 +81,10 @@ impl ColorToLuma {
         if result.is_ok() {
             let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
             self.metrics.record_pixels(pixels, pixels);
+            self.metrics.record_io_bytes(
+                color_to_luma_input_bytes(kernel.input_format, descriptor.width, descriptor.height),
+                color_to_luma_output_bytes(descriptor.width, descriptor.height),
+            );
         }
         self.metrics.finish(timer);
         result
@@ -144,6 +148,10 @@ impl ColorToLuma {
         if result.is_ok() {
             let pixels = u64::from(args.roi.width) * u64::from(args.roi.height);
             self.metrics.record_pixels(pixels, pixels);
+            self.metrics.record_io_bytes(
+                color_to_luma_input_bytes(kernel.input_format, args.roi.width, args.roi.height),
+                color_to_luma_output_bytes(args.roi.width, args.roi.height),
+            );
         }
         self.metrics.finish(timer);
         result
@@ -242,6 +250,21 @@ fn color_to_luma_kernel(
         .ok_or(EidosError::UnsupportedFormat {
             fourcc: input_format,
         })
+}
+
+fn color_to_luma_input_bytes(input_format: FourCc, width: u32, height: u32) -> u64 {
+    let format = match input_format {
+        FourCc::RG24 | FourCc::RGB3 | FourCc::BG24 | FourCc::BGR3 => {
+            FrameFormatClass::PackedColor(PackedChannels::Rgb)
+        }
+        FourCc::RGBA | FourCc::BGRA => FrameFormatClass::PackedColor(PackedChannels::Rgba),
+        _ => return 0,
+    };
+    visible_frame_bytes(width, height, format).unwrap_or(0) as u64
+}
+
+fn color_to_luma_output_bytes(width: u32, height: u32) -> u64 {
+    visible_frame_bytes(width, height, FrameFormatClass::Luma8).unwrap_or(0) as u64
 }
 
 const fn color_to_luma_path(

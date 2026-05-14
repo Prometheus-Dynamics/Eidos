@@ -603,6 +603,8 @@ fn color_to_luma_metrics_report_conversion_roi_and_coefficients() {
     assert_eq!(metrics.roi_dimensions.expect("roi").width, 2);
     assert_eq!(metrics.counters.input_pixels_read, 2);
     assert_eq!(metrics.counters.output_pixels_written, 2);
+    assert_eq!(metrics.counters.input_bytes_read, 6);
+    assert_eq!(metrics.counters.output_bytes_written, 2);
     assert_eq!(metrics.counters.conversions, 1);
     assert!(
         metrics
