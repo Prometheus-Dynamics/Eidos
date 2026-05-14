@@ -340,6 +340,13 @@ fn support_matrix_benchmark_smoke_runs_all_current_runners() {
             .all(|report| report.report.measurement.iterations == 1)
     );
     assert!(markdown.contains("# Eidos Support Matrix Benchmarks"));
+    assert!(markdown.contains("| geometry | resize_nearest |"));
+    assert!(markdown.contains("| resize-nearest |"));
+    assert!(markdown.contains("| remap-nearest |"));
+    assert!(markdown.contains("| remap-linear |"));
+    assert!(markdown.contains("| affine-identity |"));
+    assert!(markdown.contains("| affine-translation-nearest |"));
+    assert!(markdown.contains("| affine-general-linear |"));
 }
 
 #[test]

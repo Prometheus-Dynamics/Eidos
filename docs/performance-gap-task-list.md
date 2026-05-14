@@ -549,7 +549,7 @@ Draw is not memory-heavy, but several rows are slow enough to break the 10 ms ta
 
 Geometry is currently in good shape, but it still needs guardrails as acceleration grows.
 
-- [ ] Add explicit metric tags for identity, translation, affine general, remap nearest, and remap linear.
+- [x] Add explicit metric tags for identity, translation, affine general, remap nearest, and remap linear. Support-matrix benchmark markdown now labels geometry rows as `resize-nearest`, `remap-nearest`, `remap-linear`, `affine-identity`, `affine-translation-nearest`, or `affine-general-linear`.
 - [ ] Add x86 RGB3/BGR3 bilinear rows if 3-byte packed remap remains slower than packed4.
 - [ ] Add scalar row-specialized affine paths for common scale-only and translation-only transforms.
 - [ ] Add ROI support to avoid full-frame warp when callers request subregions.

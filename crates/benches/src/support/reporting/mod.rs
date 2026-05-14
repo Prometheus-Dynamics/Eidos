@@ -650,7 +650,16 @@ pub(crate) fn operation_tag(row: &SupportMatrixRow) -> &'static str {
         "draw" => "draw",
         "color" => "color-math",
         "filter" => "stencil",
-        "geometry" | "sampling" | "calibration" => "region",
+        "geometry" => match row.operation {
+            "resize_nearest" => "resize-nearest",
+            "remap" => "remap-nearest",
+            "remap_linear" => "remap-linear",
+            "warp_affine_identity_copy" => "affine-identity",
+            "warp_affine_translation_nearest" => "affine-translation-nearest",
+            "warp_affine_linear" => "affine-general-linear",
+            _ => "region",
+        },
+        "sampling" | "calibration" => "region",
         "contour" | "detectors" | "aruco" => "region",
         "motion" => match row.operation {
             "difference"
