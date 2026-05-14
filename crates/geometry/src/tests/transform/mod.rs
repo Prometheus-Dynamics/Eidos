@@ -604,6 +604,36 @@ fn remapper_applies_fixed_point_grid_without_materializing_float_map() {
 }
 
 #[test]
+fn fixed_point_remapper_window_updates_only_requested_destination_region() {
+    let source = [1, 2, 3, 4, 11, 12, 13, 14, 21, 22, 23, 24];
+    let src = luma_frame(4, 3, 1, &source);
+    let mut dst = luma_frame(4, 3, 1, &[77; 12]);
+    let map =
+        FixedPointRemapGrid::new(2, 1, 8, vec![(512, 256), (768, 256)]).expect("fixed window map");
+
+    Remapper::new()
+        .apply_fixed_point_window(FixedPointRemapWindowArgs {
+            src: &src,
+            dst: &mut dst,
+            dst_window: RectI {
+                x: 1,
+                y: 1,
+                width: 2,
+                height: 1,
+            },
+            map: &map,
+            interpolation: Interpolation::Nearest,
+            border: BorderMode::Clamp,
+        })
+        .expect("fixed windowed remap");
+
+    assert_eq!(
+        visible_luma_bytes(&dst, 4, 3),
+        vec![77, 77, 77, 77, 77, 13, 14, 77, 77, 77, 77, 77]
+    );
+}
+
+#[test]
 fn prepared_remap_plan_reuses_compact_fixed_point_map_across_frames() {
     let source_a = [10, 30, 50, 70, 90, 110, 130, 150, 170];
     let source_b = [20, 40, 60, 80, 100, 120, 140, 160, 180];
@@ -641,6 +671,35 @@ fn prepared_remap_plan_reuses_compact_fixed_point_map_across_frames() {
 
     assert_eq!(visible_luma_bytes(&dst_a, 2, 2), vec![10, 40, 100, 130]);
     assert_eq!(visible_luma_bytes(&dst_b, 2, 2), vec![20, 50, 110, 140]);
+}
+
+#[test]
+fn prepared_remap_window_uses_full_plan_for_requested_destination_region() {
+    let source = [1, 2, 3, 4, 11, 12, 13, 14, 21, 22, 23, 24];
+    let src = luma_frame(4, 3, 1, &source);
+    let mut dst = luma_frame(4, 3, 1, &[77; 12]);
+    let plan = PreparedRemapPlan::from_translation(4, 3, 1.0, 0.0);
+
+    Remapper::new()
+        .apply_prepared_window(PreparedRemapWindowArgs {
+            src: &src,
+            dst: &mut dst,
+            dst_window: RectI {
+                x: 1,
+                y: 1,
+                width: 2,
+                height: 1,
+            },
+            plan: &plan,
+            interpolation: Interpolation::Nearest,
+            border: BorderMode::Clamp,
+        })
+        .expect("prepared windowed remap");
+
+    assert_eq!(
+        visible_luma_bytes(&dst, 4, 3),
+        vec![77, 77, 77, 77, 77, 13, 14, 77, 77, 77, 77, 77]
+    );
 }
 
 #[test]

@@ -199,7 +199,11 @@ where
     result
 }
 
-fn validate_dst_window(window: RectI, dst_width: usize, dst_height: usize) -> EidosResult<RectI> {
+pub(crate) fn validate_dst_window(
+    window: RectI,
+    dst_width: usize,
+    dst_height: usize,
+) -> EidosResult<RectI> {
     if window.x < 0
         || window.y < 0
         || window.width == 0

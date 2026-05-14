@@ -1,9 +1,10 @@
 pub(crate) use super::*;
 pub(crate) use crate::helpers::{first_plane_bytes_per_pixel, validate_compatible_format};
 pub(crate) use crate::{
-    EidosResult, FixedPointRemapArgs, FrameWarper, Interpolation, PointF, PreparedRemapArgs,
-    PreparedRemapMap, RectI, RemapArgs, RemapWindowArgs, Remapper, WarpAffineArgs,
-    WarpAffineWindowArgs, WarpPerspectiveArgs, WarpPerspectiveWindowArgs,
+    EidosResult, FixedPointRemapArgs, FixedPointRemapWindowArgs, FrameWarper, Interpolation,
+    PointF, PreparedRemapArgs, PreparedRemapMap, PreparedRemapWindowArgs, RectI, RemapArgs,
+    RemapWindowArgs, Remapper, WarpAffineArgs, WarpAffineWindowArgs, WarpPerspectiveArgs,
+    WarpPerspectiveWindowArgs,
 };
 pub(crate) use eidos_core::EidosError;
 pub(crate) use eidos_frame::{
@@ -48,23 +49,26 @@ impl Remapper {
 
     pub fn apply_window(&mut self, args: RemapWindowArgs<'_>) -> EidosResult<()> {
         validate_warp_frames(args.src, args.dst)?;
+        let dst_width = args.dst.descriptor().width as usize;
+        let dst_height = args.dst.descriptor().height as usize;
+        let window = validate_dst_window(args.dst_window, dst_width, dst_height)?;
         let expected = (args.dst_window.width as usize)
             .checked_mul(args.dst_window.height as usize)
             .ok_or(EidosError::InvalidFrameDescriptor {
                 reason: "windowed remap dimensions overflowed",
             })?;
-        if args.dst_window.width == 0 || args.dst_window.height == 0 || args.map.len() != expected {
+        if args.map.len() != expected {
             return Err(EidosError::IncompatibleFrames {
                 reason: "windowed remap map point count must match destination window dimensions",
             });
         }
-        let window_width = args.dst_window.width as usize;
-        let window_x = args.dst_window.x as usize;
-        let window_y = args.dst_window.y as usize;
+        let window_width = window.width as usize;
+        let window_x = window.x as usize;
+        let window_y = window.y as usize;
         remap_rows_window(
             args.src,
             args.dst,
-            args.dst_window,
+            window,
             args.interpolation,
             args.border,
             |x, y| args.map[(y - window_y) * window_width + (x - window_x)],
@@ -98,6 +102,48 @@ impl Remapper {
             args.border,
             |x, y| {
                 let point = args.map.points[y * dst_width + x];
+                PointF {
+                    x: point.0 as f32 / scale,
+                    y: point.1 as f32 / scale,
+                }
+            },
+        )
+    }
+
+    pub fn apply_fixed_point_window(
+        &mut self,
+        args: FixedPointRemapWindowArgs<'_>,
+    ) -> EidosResult<()> {
+        validate_warp_frames(args.src, args.dst)?;
+        let dst_width = args.dst.descriptor().width as usize;
+        let dst_height = args.dst.descriptor().height as usize;
+        let window = validate_dst_window(args.dst_window, dst_width, dst_height)?;
+        let expected = (window.width as usize)
+            .checked_mul(window.height as usize)
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "fixed-point windowed remap dimensions overflowed",
+            })?;
+        if args.map.width != window.width
+            || args.map.height != window.height
+            || args.map.points.len() != expected
+            || args.map.scale_bits > 24
+        {
+            return Err(EidosError::IncompatibleFrames {
+                reason: "fixed-point windowed remap map dimensions must match destination window",
+            });
+        }
+        let scale = (1u32 << args.map.scale_bits) as f32;
+        let window_width = window.width as usize;
+        let window_x = window.x as usize;
+        let window_y = window.y as usize;
+        remap_rows_window(
+            args.src,
+            args.dst,
+            window,
+            args.interpolation,
+            args.border,
+            |x, y| {
+                let point = args.map.points[(y - window_y) * window_width + (x - window_x)];
                 PointF {
                     x: point.0 as f32 / scale,
                     y: point.1 as f32 / scale,
@@ -196,6 +242,76 @@ impl Remapper {
                     },
                 )
             }
+        }
+    }
+
+    pub fn apply_prepared_window(&mut self, args: PreparedRemapWindowArgs<'_>) -> EidosResult<()> {
+        validate_warp_frames(args.src, args.dst)?;
+        let dst_width = args.dst.descriptor().width as usize;
+        let dst_height = args.dst.descriptor().height as usize;
+        let window = validate_dst_window(args.dst_window, dst_width, dst_height)?;
+        validate_prepared_plan_dimensions(
+            args.plan.width,
+            args.plan.height,
+            args.plan.point_count(),
+            dst_width,
+            dst_height,
+        )?;
+        match &args.plan.map {
+            PreparedRemapMap::Floating(points) => remap_rows_window(
+                args.src,
+                args.dst,
+                window,
+                args.interpolation,
+                args.border,
+                |x, y| points[y * dst_width + x],
+            ),
+            PreparedRemapMap::FixedPoint { scale_bits, points } => {
+                if *scale_bits > 24 {
+                    return Err(EidosError::IncompatibleFrames {
+                        reason: "prepared fixed-point remap scale is invalid",
+                    });
+                }
+                let scale = (1u32 << *scale_bits) as f32;
+                remap_rows_window(
+                    args.src,
+                    args.dst,
+                    window,
+                    args.interpolation,
+                    args.border,
+                    |x, y| {
+                        let point = points[y * dst_width + x];
+                        PointF {
+                            x: point.0 as f32 / scale,
+                            y: point.1 as f32 / scale,
+                        }
+                    },
+                )
+            }
+            PreparedRemapMap::Affine(transform) => remap_rows_window(
+                args.src,
+                args.dst,
+                window,
+                args.interpolation,
+                args.border,
+                |x, y| {
+                    transform.apply(PointF {
+                        x: x as f32,
+                        y: y as f32,
+                    })
+                },
+            ),
+            PreparedRemapMap::Translation { dx, dy } => remap_rows_window(
+                args.src,
+                args.dst,
+                window,
+                args.interpolation,
+                args.border,
+                |x, y| PointF {
+                    x: x as f32 + *dx,
+                    y: y as f32 + *dy,
+                },
+            ),
         }
     }
 }

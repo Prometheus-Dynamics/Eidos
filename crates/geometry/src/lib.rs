@@ -13,13 +13,14 @@ mod warp;
 pub use pixel::{sample_pixel, write_pixel};
 pub use types::{
     AffineTransform, CameraMapModel, CoordinateOrigin, CropArgs, FixedPointRemapArgs,
-    FixedPointRemapGrid, FlipArgs, FlipAxis, FrameCropper, FrameFlipper, FrameRotator, FrameWarper,
-    GeometryFormatPolicy, GeometryFormatSupport, InPlaceTransformPolicy, Interpolation,
-    LineSegment, MultiPlaneWritePolicy, NearestResizer, PerspectiveTransform, PointF, PointI,
-    PreparedRemapArgs, PreparedRemapMap, PreparedRemapPlan, Quad, RectF, RectI, RemapArgs,
-    RemapGrid, RemapWindowArgs, Remapper, ResizeArgs, ResizeRoiArgs, RoiDescriptor, RotateArgs,
-    RotatedRect, Rotation, Size, SizeF, UndistortArgs, WarpAffineArgs, WarpAffineWindowArgs,
-    WarpPerspectiveArgs, WarpPerspectiveWindowArgs,
+    FixedPointRemapGrid, FixedPointRemapWindowArgs, FlipArgs, FlipAxis, FrameCropper, FrameFlipper,
+    FrameRotator, FrameWarper, GeometryFormatPolicy, GeometryFormatSupport, InPlaceTransformPolicy,
+    Interpolation, LineSegment, MultiPlaneWritePolicy, NearestResizer, PerspectiveTransform,
+    PointF, PointI, PreparedRemapArgs, PreparedRemapMap, PreparedRemapPlan,
+    PreparedRemapWindowArgs, Quad, RectF, RectI, RemapArgs, RemapGrid, RemapWindowArgs, Remapper,
+    ResizeArgs, ResizeRoiArgs, RoiDescriptor, RotateArgs, RotatedRect, Rotation, Size, SizeF,
+    UndistortArgs, WarpAffineArgs, WarpAffineWindowArgs, WarpPerspectiveArgs,
+    WarpPerspectiveWindowArgs,
 };
 
 #[cfg(test)]

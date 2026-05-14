@@ -57,9 +57,27 @@ pub struct FixedPointRemapArgs<'a> {
     pub border: BorderMode,
 }
 
+pub struct FixedPointRemapWindowArgs<'a> {
+    pub src: &'a FrameLease,
+    pub dst: &'a mut FrameLease,
+    pub dst_window: RectI,
+    pub map: &'a FixedPointRemapGrid,
+    pub interpolation: Interpolation,
+    pub border: BorderMode,
+}
+
 pub struct PreparedRemapArgs<'a> {
     pub src: &'a FrameLease,
     pub dst: &'a mut FrameLease,
+    pub plan: &'a PreparedRemapPlan,
+    pub interpolation: Interpolation,
+    pub border: BorderMode,
+}
+
+pub struct PreparedRemapWindowArgs<'a> {
+    pub src: &'a FrameLease,
+    pub dst: &'a mut FrameLease,
+    pub dst_window: RectI,
     pub plan: &'a PreparedRemapPlan,
     pub interpolation: Interpolation,
     pub border: BorderMode,
