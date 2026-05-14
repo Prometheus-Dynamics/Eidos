@@ -259,11 +259,11 @@ These are broader catch-up tasks for every crate, including operations that are 
 
 ### `eidos-scratch`
 
-- [ ] Add named scratch arenas so metrics identify which buffer causes high-water use.
+- [x] Add named scratch arenas so metrics identify which buffer causes high-water use. Named scratch regions now report per-buffer type, live bytes, and retained capacity through `ScratchDiagnostics::named_region_details`.
 - [x] Add typed scratch helpers for row rings, bitsets, queues, labels, histograms, and maps. Scratch now has semantic helpers for row rings, bitset frames, compact deques, label buffers, zeroed `u32` histograms, and `u32` maps.
-- [ ] Add clear/reuse policies that avoid full-frame zeroing when generation counters are enough.
+- [x] Add clear/reuse policies that avoid full-frame zeroing when generation counters are enough. Scratch now exposes scoped reuse plus generation-mark buffers for repeated visited/candidate state.
 - [x] Add memory budget enforcement hooks for CM5-style constrained targets. Scratch now has checked named byte and `u32` reservations that reject capacity growth before exceeding a caller-provided budget.
-- [ ] Add per-operation scratch plan docs.
+- [x] Add per-operation scratch plan docs. See `docs/scratch-plan.md` for scratch policies, primitive selection rules, and operation-family adoption targets.
 
 ## Operation Family Reviews
 
