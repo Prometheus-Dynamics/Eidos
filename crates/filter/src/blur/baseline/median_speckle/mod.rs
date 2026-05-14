@@ -1,4 +1,7 @@
 pub(crate) use super::*;
+
+const MEDIAN_HISTOGRAM_SCAN_THRESHOLD: usize = 32;
+
 pub(crate) fn median_blur_rows(
     config: BlurConfig,
     src: LumaRows<'_>,
@@ -83,13 +86,12 @@ pub(crate) fn median_blur_rows_histogram(
                 }
             }
 
-            let mut seen = 0usize;
-            for (value, count) in histogram.iter().copied().enumerate() {
-                seen = seen.saturating_add(count as usize);
-                if seen > target_rank {
-                    *dst = value as u8;
-                    break;
-                }
+            let scan_histogram = touched_bins.len() >= MEDIAN_HISTOGRAM_SCAN_THRESHOLD;
+            if scan_histogram {
+                *dst = median_from_histogram(&histogram, target_rank);
+            } else {
+                touched_bins.sort_unstable();
+                *dst = median_from_touched_histogram(&histogram, touched_bins, target_rank);
             }
             for bin in touched_bins.iter().copied() {
                 histogram[bin as usize] = 0;
@@ -97,6 +99,32 @@ pub(crate) fn median_blur_rows_histogram(
         }
     });
     result
+}
+
+fn median_from_histogram(histogram: &[u32; 256], target_rank: usize) -> u8 {
+    let mut seen = 0usize;
+    for (value, count) in histogram.iter().copied().enumerate() {
+        seen = seen.saturating_add(count as usize);
+        if seen > target_rank {
+            return value as u8;
+        }
+    }
+    255
+}
+
+fn median_from_touched_histogram(
+    histogram: &[u32; 256],
+    touched_bins: &[u8],
+    target_rank: usize,
+) -> u8 {
+    let mut seen = 0usize;
+    for value in touched_bins.iter().copied() {
+        seen = seen.saturating_add(histogram[value as usize] as usize);
+        if seen > target_rank {
+            return value;
+        }
+    }
+    touched_bins.last().copied().unwrap_or(0)
 }
 
 pub(crate) fn local_filter_rows_3x3_clamp(
