@@ -17,7 +17,7 @@ Current reference run:
 - [ ] Keep scratch under `100 KiB` where the algorithm does not fundamentally require frame-scale state.
 - [ ] Keep per-frame temporary/output allocation at `0 B` in hot paths.
 - [ ] Preserve full fixture coverage; no algorithm may special-case fixture identity, value repetition, or synthetic data shape.
-- [ ] Record every keep/reject decision with before/after metrics and scratch deltas.
+- [x] Record every keep/reject decision with before/after metrics and scratch deltas. See `docs/performance-optimization-decisions.md`; it is now the keep/reject ledger and requires metric references plus scratch deltas before new rows are accepted.
 
 ## Current Main Gaps
 
