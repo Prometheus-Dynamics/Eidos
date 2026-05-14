@@ -614,6 +614,46 @@ fn checked_reservation_reports_capacity_limit_and_allows_growth() {
 }
 
 #[test]
+fn checked_named_reservations_enforce_capacity_budget() {
+    let mut scratch = Scratch::new();
+    scratch.named_bytes("existing", 16);
+    let capacity = scratch.capacity_bytes();
+
+    let err = scratch
+        .try_named_bytes("large", 128, Some(capacity + 64))
+        .expect_err("named byte cap");
+    assert!(matches!(
+        err,
+        ScratchRequestError::CapacityLimitExceeded { .. }
+    ));
+    assert_eq!(scratch.diagnostics().named_regions, 1);
+
+    assert_eq!(
+        scratch
+            .try_named_bytes("small", 16, Some(capacity + 32))
+            .expect("byte within cap")
+            .len(),
+        16
+    );
+
+    let err = scratch
+        .try_named_u32s("u32-large", 128, Some(scratch.capacity_bytes() + 64))
+        .expect_err("named u32 cap");
+    assert!(matches!(
+        err,
+        ScratchRequestError::CapacityLimitExceeded { .. }
+    ));
+
+    assert_eq!(
+        scratch
+            .try_named_u32s("u32-small", 4, Some(scratch.capacity_bytes() + 16))
+            .expect("u32 within cap")
+            .len(),
+        4
+    );
+}
+
+#[test]
 fn reset_diagnostics_reports_previous_lifecycle_and_keeps_capacity() {
     let mut scratch = Scratch::new();
     scratch.named_bytes("tmp", 32);

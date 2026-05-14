@@ -168,6 +168,44 @@ impl Scratch {
         region
     }
 
+    pub fn try_named_bytes(
+        &mut self,
+        name: impl Into<String>,
+        len: usize,
+        max_capacity_bytes: Option<usize>,
+    ) -> Result<&mut [u8], ScratchRequestError> {
+        let base_capacity = self.capacity_bytes();
+        let name = name.into();
+        let old_region_capacity = self.named.get(&name).map(Vec::capacity).unwrap_or(0);
+        let requested_capacity = old_region_capacity.max(len);
+        let requested_total = base_capacity - old_region_capacity + requested_capacity;
+        if let Some(max_capacity_bytes) = max_capacity_bytes {
+            if requested_total > max_capacity_bytes {
+                return Err(ScratchRequestError::CapacityLimitExceeded {
+                    requested_bytes: requested_total,
+                    max_capacity_bytes,
+                });
+            }
+        }
+        let region = self.named.entry(name).or_default();
+        if len > region.capacity() {
+            region
+                .try_reserve_exact(len - region.capacity())
+                .map_err(|_| ScratchRequestError::AllocationFailed {
+                    requested_bytes: len,
+                })?;
+        }
+        region.resize(len, 0);
+        let new_region_capacity = region.capacity();
+        if new_region_capacity > old_region_capacity {
+            self.growth_events = self.growth_events.saturating_add(1);
+            self.peak_capacity_bytes = self
+                .peak_capacity_bytes
+                .max(base_capacity - old_region_capacity + new_region_capacity);
+        }
+        Ok(region)
+    }
+
     pub fn named_bitset_frame(
         &mut self,
         name: impl Into<String>,
@@ -192,6 +230,44 @@ impl Scratch {
             );
         }
         region
+    }
+
+    pub fn try_named_u32s(
+        &mut self,
+        name: impl Into<String>,
+        len: usize,
+        max_capacity_bytes: Option<usize>,
+    ) -> Result<&mut [u32], ScratchRequestError> {
+        let base_capacity = self.capacity_bytes();
+        let name = name.into();
+        let old_region_capacity = self.named_u32.get(&name).map(Vec::capacity).unwrap_or(0);
+        let old_bytes = old_region_capacity * std::mem::size_of::<u32>();
+        let requested_capacity = old_region_capacity.max(len);
+        let requested_bytes = requested_capacity * std::mem::size_of::<u32>();
+        let requested_total = base_capacity - old_bytes + requested_bytes;
+        if let Some(max_capacity_bytes) = max_capacity_bytes {
+            if requested_total > max_capacity_bytes {
+                return Err(ScratchRequestError::CapacityLimitExceeded {
+                    requested_bytes: requested_total,
+                    max_capacity_bytes,
+                });
+            }
+        }
+        let region = self.named_u32.entry(name).or_default();
+        if len > region.capacity() {
+            region
+                .try_reserve_exact(len - region.capacity())
+                .map_err(|_| ScratchRequestError::AllocationFailed { requested_bytes })?;
+        }
+        region.resize(len, 0);
+        let new_region_capacity = region.capacity();
+        if new_region_capacity > old_region_capacity {
+            self.growth_events = self.growth_events.saturating_add(1);
+            self.peak_capacity_bytes = self
+                .peak_capacity_bytes
+                .max(base_capacity - old_bytes + new_region_capacity * std::mem::size_of::<u32>());
+        }
+        Ok(region)
     }
 
     pub fn named_u32_histogram(&mut self, name: impl Into<String>, bins: usize) -> &mut [u32] {
