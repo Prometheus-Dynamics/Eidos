@@ -31,7 +31,8 @@ This is the single active task list. Old planning, experiment, and metrics markd
 - [x] Large improvements were trusted without enough validation against broad fixtures and prior baselines.
   - Completed: refreshed a same-fixture OpenCV/Eidos comparison for the OpenCV quick-compare operation set after the recent regression fixes.
   - Proof: OpenCV report `/tmp/eidos-opencv-refresh/opencv-quick-1080p.md`; Eidos metrics `/tmp/eidos-opencv-refresh/eidos`; joined report `/tmp/eidos-opencv-refresh/opencv-vs-eidos.md`; summary `/tmp/eidos-opencv-refresh/summary.md`.
-- [ ] The hot-path dispatch for some derived-luma operations regressed without being caught immediately.
+- [x] The hot-path dispatch for some derived-luma operations regressed without being caught immediately.
+  - Completed: support-matrix backend-label tests now cover the previously fragile threshold, adaptive-threshold, grayscale-arithmetic, motion absolute/threshold difference, and scene-change rows in both default and x86-feature test builds.
 - [ ] Mask full-frame scratch growth was allowed into multiple operations without a shared memory budget.
 
 ## Immediate Regression Fixes
