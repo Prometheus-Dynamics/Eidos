@@ -5,6 +5,26 @@ use crate::{
     ObservationConsensus, ObservationPoint, StructuredObservation,
 };
 
+impl ConsensusResult {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn clear(&mut self) {
+        self.accepted.clear();
+        self.rejected.clear();
+    }
+}
+
+impl Default for ConsensusResult {
+    fn default() -> Self {
+        Self {
+            accepted: Vec::new(),
+            rejected: Vec::new(),
+        }
+    }
+}
+
 impl ObservationConsensus {
     pub fn new(config: ConsensusConfig) -> Self {
         Self {
@@ -42,6 +62,20 @@ impl ObservationConsensus {
     }
 
     pub fn update(&mut self, observations: &[StructuredObservation]) -> ConsensusResult {
+        self.push_frame(observations);
+        self.evaluate()
+    }
+
+    pub fn update_into(
+        &mut self,
+        observations: &[StructuredObservation],
+        result: &mut ConsensusResult,
+    ) {
+        self.push_frame(observations);
+        self.evaluate_into(result);
+    }
+
+    fn push_frame(&mut self, observations: &[StructuredObservation]) {
         if self.frames.len() == self.config.window_frames {
             let mut frame = self
                 .frames
@@ -57,10 +91,15 @@ impl ObservationConsensus {
         frame.clear();
         frame.extend_from_slice(observations);
         self.frames.push_back(frame);
-        self.evaluate()
     }
 
     pub fn evaluate(&self) -> ConsensusResult {
+        let mut result = ConsensusResult::default();
+        self.evaluate_into(&mut result);
+        result
+    }
+
+    pub fn evaluate_into(&self, result: &mut ConsensusResult) {
         let mut grouped: HashMap<u64, Vec<&StructuredObservation>> = HashMap::new();
         for frame in &self.frames {
             for observation in frame {
@@ -68,21 +107,21 @@ impl ObservationConsensus {
             }
         }
 
-        let mut accepted = Vec::new();
-        let mut rejected = Vec::new();
+        result.clear();
+        result.accepted.reserve(grouped.len());
+        result.rejected.reserve(grouped.len());
         for (id, observations) in grouped {
             match fuse_observations(self.config, id, &observations) {
-                Ok(observation) => accepted.push(observation),
-                Err(reason) => rejected.push(ConsensusRejectedObservation {
+                Ok(observation) => result.accepted.push(observation),
+                Err(reason) => result.rejected.push(ConsensusRejectedObservation {
                     id,
                     votes: observations.len(),
                     reason,
                 }),
             }
         }
-        accepted.sort_by_key(|observation| observation.id);
-        rejected.sort_by_key(|observation| observation.id);
-        ConsensusResult { accepted, rejected }
+        result.accepted.sort_by_key(|observation| observation.id);
+        result.rejected.sort_by_key(|observation| observation.id);
     }
 }
 

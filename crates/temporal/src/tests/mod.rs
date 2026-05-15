@@ -538,6 +538,47 @@ fn observation_consensus_reuses_frame_buffers_for_video_windows() {
 }
 
 #[test]
+fn observation_consensus_can_reuse_result_buffers() {
+    let mut consensus = ObservationConsensus::new(ConsensusConfig {
+        window_frames: 2,
+        min_votes: 1,
+        trim_fraction: 0.0,
+        outlier_distance: None,
+    });
+    let mut result = ConsensusResult {
+        accepted: Vec::with_capacity(4),
+        rejected: Vec::with_capacity(4),
+    };
+    let accepted_capacity = result.accepted.capacity();
+    let rejected_capacity = result.rejected.capacity();
+
+    consensus.update_into(
+        &[
+            observation_at(2, &[(2.0, 0.0)]),
+            observation_at(1, &[(1.0, 0.0)]),
+        ],
+        &mut result,
+    );
+
+    assert_eq!(result.accepted.capacity(), accepted_capacity);
+    assert_eq!(result.rejected.capacity(), rejected_capacity);
+    assert_eq!(
+        result
+            .accepted
+            .iter()
+            .map(|observation| observation.id)
+            .collect::<Vec<_>>(),
+        vec![1, 2]
+    );
+
+    consensus.evaluate_into(&mut result);
+
+    assert_eq!(result.accepted.capacity(), accepted_capacity);
+    assert_eq!(result.rejected.capacity(), rejected_capacity);
+    assert_eq!(result.accepted.len(), 2);
+}
+
+#[test]
 fn observation_consensus_uses_trimmed_mean_fusion() {
     let mut consensus = ObservationConsensus::new(ConsensusConfig {
         window_frames: 4,
