@@ -16,9 +16,10 @@ pub(crate) fn fill_polygon(
     };
     let y_start = min_y.max(0);
     let y_end = max_y.min(height.saturating_sub(1));
+    let mut intersections = Vec::with_capacity(points.len());
     for y in y_start..=y_end {
         let scan_y = y as f32 + 0.5;
-        let mut intersections = Vec::new();
+        intersections.clear();
         for index in 0..points.len() {
             let a = points[index];
             let b = points[(index + 1) % points.len()];
