@@ -237,6 +237,7 @@ pub(crate) fn run_mask_catalog_row(
                 let components = op.apply(ConnectedComponentsArgs { mask: &mask })?;
                 checksum = checksum.saturating_add(components.items.len() as u64);
             }
+            scratch_high_water_bytes = op.scratch_capacity_bytes();
         }
         "downscale" => {
             let mut op = MaskDownscale::new(MaskDownscaleConfig { factor: 2 });
@@ -263,7 +264,7 @@ pub(crate) fn run_mask_catalog_row(
                 op.apply(MaskInPlaceArgs { mask: &mut dst })?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
-            scratch_high_water_bytes = op.scratch_diagnostics().peak_capacity_bytes;
+            scratch_high_water_bytes = op.scratch_capacity_bytes();
         }
         "flood_fill_seeded" => {
             let mut op = SeededFloodFill::new(SeededFloodFillConfig { fill: 255 });

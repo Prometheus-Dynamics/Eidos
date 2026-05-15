@@ -598,6 +598,34 @@ pub(crate) struct BorderClearState {
     pub(crate) touches_border: Vec<bool>,
 }
 
+impl BorderClearState {
+    pub(crate) fn scratch_capacity_bytes(&self) -> usize {
+        self.runs
+            .capacity()
+            .saturating_mul(std::mem::size_of::<BorderRun>())
+            .saturating_add(
+                self.prev_row
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<BorderRun>()),
+            )
+            .saturating_add(
+                self.current_row
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<BorderRun>()),
+            )
+            .saturating_add(
+                self.parents
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<usize>()),
+            )
+            .saturating_add(
+                self.touches_border
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<bool>()),
+            )
+    }
+}
+
 pub struct BorderClear {
     pub(crate) scratch: Scratch,
     pub(crate) state: BorderClearState,

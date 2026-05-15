@@ -484,6 +484,13 @@ fn run_length_connected_components_reuses_work_buffers() {
     assert_eq!(components.current_runs.capacity(), capacities.2);
     assert_eq!(components.parent_labels.capacity(), capacities.3);
     assert_eq!(components.final_labels.capacity(), capacities.4);
+    assert!(
+        components.scratch_capacity_bytes()
+            >= components
+                .labels
+                .capacity()
+                .saturating_mul(std::mem::size_of::<u32>())
+    );
 }
 
 #[test]
