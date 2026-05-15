@@ -245,7 +245,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [x] Add reusable detector plan objects for camera/video streams. `PreparedArucoDetectorPlan` now pins config, dictionary metadata, and frame dimensions, creates reusable `ArucoDetector` instances, validates stream-frame compatibility, and applies the same detector across same-shape frames without rebuilding the pipeline.
 - [x] Add ROI support after candidate prediction/tracking. `ArucoDetector::apply_roi_with_report`, prepared-plan ROI dispatch, and `CandidateQuadFinder::apply_roi` now validate frame ROIs, limit contour/candidate extraction to the tracked region, and keep decoded quads in full-frame coordinates. Adaptive thresholding is still full-frame until a true adaptive ROI kernel lands.
 - [x] Consolidate bit-grid sampling with sampling/geometry kernels. See `docs/aruco-bit-grid-sampling-audit.md`; ArUco bit-grid sampling uses `eidos_sampling::sample_quad_point`, `eidos_sampling::sample_luma`, and `eidos_frame::luma_source`, keeping only marker-domain threshold/grid policy local.
-- [ ] Add vector Hamming helpers only if decode becomes hot after upstream wins.
+- [x] Add vector Hamming helpers only if decode becomes hot after upstream wins. Deferred by measurement: current ArUco metrics put `decode_quad` at roughly 450-480 ns per candidate with 0 B scratch, so vector Hamming is not a present bottleneck compared with sampling/preprocess/candidate extraction.
 - [x] Add correctness fixtures with known marker IDs and expected rejected candidates. ArUco detector tests now cover a known `Aruco4x4_50` marker ID and a marker-shaped all-white candidate that must produce one decode rejection with zero detections.
 
 ### `eidos-temporal`
