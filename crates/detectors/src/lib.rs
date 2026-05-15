@@ -14,10 +14,11 @@ mod pipeline;
 pub use pipeline::{
     ArucoDetectorComposition, BlobDetectorComposition, CalibrationTargetBoundary, CandidateSource,
     DetectorClassifier, DetectorCompositionBoundary, DetectorDecoder, DetectorPipelineReport,
-    DetectorStage, KeypointDetectorDecision, PatchSampler, ShapeDetectorComposition,
-    StageDiagnostic, StageTimer, StageTiming, TemplateDetectorDecision, aruco_detector_composition,
-    blob_detector_composition, calibration_target_boundaries, detector_composition_boundary,
-    keypoint_detector_decisions, shape_detector_composition, template_detector_decisions,
+    DetectorStage, DetectorSubstage, KeypointDetectorDecision, PatchSampler,
+    ShapeDetectorComposition, StageBreakdown, StageDiagnostic, StageTimer, StageTiming,
+    TemplateDetectorDecision, aruco_detector_composition, blob_detector_composition,
+    calibration_target_boundaries, detector_composition_boundary, keypoint_detector_decisions,
+    shape_detector_composition, template_detector_decisions,
 };
 
 #[cfg(test)]

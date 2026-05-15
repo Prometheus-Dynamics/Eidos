@@ -46,6 +46,24 @@ pub struct StageDiagnostic {
     pub reject_count: usize,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DetectorSubstage {
+    AdaptiveMeanThreshold,
+    ContourTrace,
+    CandidateFilter,
+    BitGridSampling,
+    DictionaryDecode,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StageBreakdown {
+    pub stage: DetectorStage,
+    pub substage: DetectorSubstage,
+    pub input_count: usize,
+    pub output_count: usize,
+    pub reject_count: usize,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StageTiming {
     pub stage: DetectorStage,
@@ -55,12 +73,17 @@ pub struct StageTiming {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DetectorPipelineReport {
     pub diagnostics: Vec<StageDiagnostic>,
+    pub breakdowns: Vec<StageBreakdown>,
     pub timings: Vec<StageTiming>,
 }
 
 impl DetectorPipelineReport {
     pub fn push_diagnostic(&mut self, diagnostic: StageDiagnostic) {
         self.diagnostics.push(diagnostic);
+    }
+
+    pub fn push_breakdown(&mut self, breakdown: StageBreakdown) {
+        self.breakdowns.push(breakdown);
     }
 
     pub fn push_timing(&mut self, timing: StageTiming) {
@@ -71,6 +94,12 @@ impl DetectorPipelineReport {
         self.diagnostics
             .iter()
             .find(|diagnostic| diagnostic.stage == stage)
+    }
+
+    pub fn substage(&self, substage: DetectorSubstage) -> Option<&StageBreakdown> {
+        self.breakdowns
+            .iter()
+            .find(|breakdown| breakdown.substage == substage)
     }
 }
 

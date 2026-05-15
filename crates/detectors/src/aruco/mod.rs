@@ -1,4 +1,7 @@
-use crate::{DetectorPipelineReport, DetectorStage, EidosResult, StageDiagnostic, StageTimer};
+use crate::{
+    DetectorPipelineReport, DetectorStage, DetectorSubstage, EidosResult, StageBreakdown,
+    StageDiagnostic, StageTimer,
+};
 use eidos_aruco::{
     ArucoDetections, ArucoDictionaryKind, ArucoQuad, ArucoQuads, DecodeQuadsArgs,
     QuadDetectionDecoder, dictionary,
@@ -78,6 +81,14 @@ pub struct CandidateQuadFinder {
     contours: ContourFinder,
     measurer: ContourMeasurer,
     quads: ArucoQuads,
+    last_report: CandidateQuadFinderReport,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CandidateQuadFinderReport {
+    pub contour_count: usize,
+    pub accepted_count: usize,
+    pub rejected_count: usize,
 }
 
 pub struct CandidateQuadFinderArgs<'a> {
@@ -134,6 +145,13 @@ impl ArucoDetector {
             dst: mask,
         })?;
         report.push_timing(timer.finish());
+        report.push_breakdown(StageBreakdown {
+            stage: DetectorStage::Preprocess,
+            substage: DetectorSubstage::AdaptiveMeanThreshold,
+            input_count: 1,
+            output_count: 1,
+            reject_count: 0,
+        });
         report.push_diagnostic(StageDiagnostic {
             stage: DetectorStage::Preprocess,
             input_count: 1,
@@ -142,9 +160,23 @@ impl ArucoDetector {
         });
 
         let timer = StageTimer::start(DetectorStage::CandidateSource);
-        let quads = self.quad_finder.apply(CandidateQuadFinderArgs { mask })?;
+        let (quads, quad_report) = self.quad_finder.apply(CandidateQuadFinderArgs { mask })?;
         let quad_count = quads.items.len();
         report.push_timing(timer.finish());
+        report.push_breakdown(StageBreakdown {
+            stage: DetectorStage::CandidateSource,
+            substage: DetectorSubstage::ContourTrace,
+            input_count: 1,
+            output_count: quad_report.contour_count,
+            reject_count: 0,
+        });
+        report.push_breakdown(StageBreakdown {
+            stage: DetectorStage::CandidateSource,
+            substage: DetectorSubstage::CandidateFilter,
+            input_count: quad_report.contour_count,
+            output_count: quad_report.accepted_count,
+            reject_count: quad_report.rejected_count,
+        });
         report.push_diagnostic(StageDiagnostic {
             stage: DetectorStage::CandidateSource,
             input_count: 1,
@@ -161,6 +193,20 @@ impl ArucoDetector {
             })?
             .clone();
         report.push_timing(timer.finish());
+        report.push_breakdown(StageBreakdown {
+            stage: DetectorStage::Decode,
+            substage: DetectorSubstage::BitGridSampling,
+            input_count: quad_count,
+            output_count: quad_count,
+            reject_count: 0,
+        });
+        report.push_breakdown(StageBreakdown {
+            stage: DetectorStage::Decode,
+            substage: DetectorSubstage::DictionaryDecode,
+            input_count: quad_count,
+            output_count: detections.items.len(),
+            reject_count: quad_count.saturating_sub(detections.items.len()),
+        });
         report.push_diagnostic(StageDiagnostic {
             stage: DetectorStage::Decode,
             input_count: quad_count,
@@ -223,13 +269,22 @@ impl CandidateQuadFinder {
             }),
             measurer: ContourMeasurer::new(),
             quads: ArucoQuads::default(),
+            last_report: CandidateQuadFinderReport::default(),
         }
     }
 
-    pub fn apply(&mut self, args: CandidateQuadFinderArgs<'_>) -> EidosResult<&ArucoQuads> {
+    pub fn apply(
+        &mut self,
+        args: CandidateQuadFinderArgs<'_>,
+    ) -> EidosResult<(&ArucoQuads, CandidateQuadFinderReport)> {
         let contours = self.contours.apply(ContourFinderArgs { mask: args.mask })?;
         let measurements = self.measurer.apply(contours);
         self.quads.items.clear();
+        self.last_report = CandidateQuadFinderReport {
+            contour_count: contours.items.len(),
+            accepted_count: 0,
+            rejected_count: 0,
+        };
         for (contour, measurement) in contours
             .items
             .iter()
@@ -239,14 +294,16 @@ impl CandidateQuadFinder {
                 || measurement.bounds.width < self.config.min_width
                 || measurement.bounds.height < self.config.min_height
             {
+                self.last_report.rejected_count = self.last_report.rejected_count.saturating_add(1);
                 continue;
             }
             let quad = quad_candidate(contour)
                 .map(|candidate| aruco_quad_from_points(candidate.quad.corners))
                 .unwrap_or_else(|| bounds_quad(measurement.bounds));
             self.quads.items.push(quad);
+            self.last_report.accepted_count = self.last_report.accepted_count.saturating_add(1);
         }
-        Ok(&self.quads)
+        Ok((&self.quads, self.last_report))
     }
 }
 
@@ -335,16 +392,20 @@ mod tests {
                 }
             });
 
-        let quads = CandidateQuadFinder::new(CandidateQuadFinderConfig {
+        let mut finder = CandidateQuadFinder::new(CandidateQuadFinderConfig {
             min_width: 4,
             min_height: 4,
             min_points: 4,
             contour_algorithm: ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing,
-        })
-        .apply(CandidateQuadFinderArgs { mask: &mask })
-        .expect("quads")
-        .clone();
+        });
+        let (quads, report) = finder
+            .apply(CandidateQuadFinderArgs { mask: &mask })
+            .expect("quads");
+        let quads = quads.clone();
 
+        assert_eq!(report.contour_count, 1);
+        assert_eq!(report.accepted_count, 1);
+        assert_eq!(report.rejected_count, 0);
         assert_eq!(
             quads.items,
             vec![ArucoQuad {
@@ -416,6 +477,46 @@ mod tests {
             1
         );
         assert_eq!(output.report.timings.len(), 3);
+        assert_eq!(
+            output
+                .report
+                .substage(DetectorSubstage::AdaptiveMeanThreshold)
+                .expect("threshold breakdown")
+                .output_count,
+            1
+        );
+        assert_eq!(
+            output
+                .report
+                .substage(DetectorSubstage::ContourTrace)
+                .expect("contour breakdown")
+                .output_count,
+            1
+        );
+        assert_eq!(
+            output
+                .report
+                .substage(DetectorSubstage::CandidateFilter)
+                .expect("candidate filter breakdown")
+                .output_count,
+            1
+        );
+        assert_eq!(
+            output
+                .report
+                .substage(DetectorSubstage::BitGridSampling)
+                .expect("bit sampling breakdown")
+                .input_count,
+            1
+        );
+        assert_eq!(
+            output
+                .report
+                .substage(DetectorSubstage::DictionaryDecode)
+                .expect("dictionary decode breakdown")
+                .output_count,
+            1
+        );
         assert!(
             output
                 .report

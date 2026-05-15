@@ -241,7 +241,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 ### `eidos-detectors` And `eidos-aruco`
 
 - [x] Ensure detector preprocessing reuses mask/filter/geometry accelerated paths instead of local copies. See `docs/detector-preprocessing-reuse-audit.md`; the current ArUco detector routes mask prep through `eidos-mask`, candidate contours/measurements through `eidos-contour`, and marker sampling/decode through `eidos-aruco` rather than owning duplicate CV kernels.
-- [ ] Add operation breakdown metrics: threshold, contour, candidate filter, warp, bit sampling, decode.
+- [x] Add operation breakdown metrics: threshold, contour, candidate filter, warp, bit sampling, decode. ArUco detector reports now expose substage breakdowns for adaptive mean threshold, Suzuki-Abe contour trace, candidate filtering, bit-grid sampling, and dictionary decode; warp/bit sampling are represented by the current quad bit-grid sampler until detector warps become a separate primitive stage.
 - [ ] Add reusable detector plan objects for camera/video streams.
 - [ ] Add ROI support after candidate prediction/tracking.
 - [ ] Consolidate bit-grid sampling with sampling/geometry kernels.
