@@ -353,7 +353,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [ ] Ensure each operation has a scalar reference path with direct tests.
 - [x] Ensure x86 backends cannot silently change algorithm mode. See `docs/backend-algorithm-guardrails.md`; backend modules are execution slots only, metrics expose backend selection, and scalar remains the named-mode oracle.
 - [ ] Add OpenCV parity tests where the algorithm is intended to match OpenCV behavior.
-- [ ] Add generated fixture images for visual sanity checks: threshold+contour, warp, draw overlay, demosaic, Lab/HSV round-trip.
+- [x] Add generated fixture images for visual sanity checks: threshold+contour, warp, draw overlay, demosaic, Lab/HSV round-trip. `cargo run -p eidos-examples --bin eidos_visual_sanity --no-default-features` now generates deterministic PNGs under `examples/output/visual-sanity/` and prints per-output checksums.
 - [ ] Add edge-case tests for odd widths, odd heights, one-row images, one-column images, empty masks, full masks, and border-touching shapes. Progress: hysteresis threshold now has expected-output coverage for one-row/one-column weak chains, empty/full odd masks, border-touching diagonal connectivity, and padded destination rows.
 - [x] Add expected-output edge-case coverage for filter local-window degenerate dimensions. Gaussian blur, local range, and median blur now compare one-row or one-column outputs against scalar clamp oracles instead of only checking that the kernels do not panic.
 - [x] Add expected-output edge-case coverage for mask topology and morphology degenerate inputs. Hole fill, border clear, and rectangular morphology now compare empty, full, one-row, and one-column masks against independent scalar oracles.

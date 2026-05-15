@@ -134,5 +134,9 @@ path = "eidos-mask/gradient_gate.rs"
 name = "eidos_detectors_aruco_pose"
 path = "eidos-detectors/aruco_pose.rs"
 
+[[bin]]
+name = "eidos_visual_sanity"
+path = "visual_sanity.rs"
+
 [lints]
 workspace = true
