@@ -5,7 +5,7 @@ use crate::{
     PoseAxesDrawArgs, PoseAxesDrawer, PoseAxesStyle, PrimitiveDrawer, RectI, Rgba8, TextAnchor,
 };
 use crate::{
-    primitive::draw_luma_line,
+    primitive::{RasterTarget, draw_arrow, draw_luma_line},
     raster::{draw_line, draw_rect},
 };
 use eidos_aruco::ArucoDetection2d;
@@ -231,11 +231,45 @@ impl FlowVectorDrawer {
     }
 
     pub fn apply(&mut self, args: FlowVectorDrawArgs<'_>) -> EidosResult<()> {
-        let primitives = self.observation_primitives(args.observations);
-        PrimitiveDrawer::new(self.config).apply(DrawArgs {
-            frame: args.frame,
-            primitives: &primitives,
-        })
+        let descriptor = args.frame.descriptor();
+        let width = descriptor.width as i32;
+        let height = descriptor.height as i32;
+        let fourcc = descriptor.fourcc;
+        let writable = validate_writable(args.frame)?;
+        match writable.format_class() {
+            FrameFormatClass::PackedColor(channels) => {
+                let mut rows = args.frame.visible_rows_mut(0)?;
+                let mut target = RasterTarget {
+                    rows: &mut rows,
+                    channels,
+                    width,
+                    height,
+                    config: self.config,
+                };
+                for observation in args.observations {
+                    let Some((start, end, color, head_len)) =
+                        flow_observation_arrow(*observation, self.style)
+                    else {
+                        continue;
+                    };
+                    draw_arrow(&mut target, start, end, color, head_len)?;
+                }
+                Ok(())
+            }
+            FrameFormatClass::Luma8 => {
+                let mut rows = args.frame.visible_rows_mut(0)?;
+                for observation in args.observations {
+                    let Some((start, end, color, _head_len)) =
+                        flow_observation_arrow(*observation, self.style)
+                    else {
+                        continue;
+                    };
+                    draw_luma_line(&mut rows, width, height, start, end, color, self.config)?;
+                }
+                Ok(())
+            }
+            _ => Err(EidosError::UnsupportedFormat { fourcc }),
+        }
     }
 }
 
@@ -474,12 +508,39 @@ fn flow_observation_primitive(
     flow_vector_primitive(observation.flow, color, style.scale, style.head_len)
 }
 
+fn flow_observation_arrow(
+    observation: SparseFlowObservation,
+    style: FlowVectorStyle,
+) -> Option<(PointI, PointI, Rgba8, u32)> {
+    let color = match observation.status {
+        SparseFlowStatus::Tracked => style.tracked_color,
+        _ if style.draw_rejected => style.rejected_color,
+        _ => return None,
+    };
+    flow_vector_arrow(observation.flow, color, style.scale, style.head_len)
+}
+
 fn flow_vector_primitive(
     flow: FlowVector,
     color: Rgba8,
     scale: f32,
     head_len: u32,
 ) -> Option<DrawPrimitive> {
+    let (start, end, color, head_len) = flow_vector_arrow(flow, color, scale, head_len)?;
+    Some(DrawPrimitive::Arrow {
+        start,
+        end,
+        color,
+        head_len,
+    })
+}
+
+fn flow_vector_arrow(
+    flow: FlowVector,
+    color: Rgba8,
+    scale: f32,
+    head_len: u32,
+) -> Option<(PointI, PointI, Rgba8, u32)> {
     if !flow.start.x.is_finite()
         || !flow.start.y.is_finite()
         || !flow.dx.is_finite()
@@ -496,10 +557,5 @@ fn flow_vector_primitive(
         x: (flow.start.x + flow.dx * scale).round() as i32,
         y: (flow.start.y + flow.dy * scale).round() as i32,
     };
-    Some(DrawPrimitive::Arrow {
-        start,
-        end,
-        color,
-        head_len,
-    })
+    Some((start, end, color, head_len))
 }
