@@ -485,6 +485,34 @@ fn observation_consensus_keeps_sliding_window_and_sorted_output() {
 }
 
 #[test]
+fn observation_consensus_reuses_frame_buffers_for_video_windows() {
+    let mut consensus = ObservationConsensus::new(ConsensusConfig {
+        window_frames: 2,
+        min_votes: 1,
+        trim_fraction: 0.0,
+        outlier_distance: None,
+    });
+
+    consensus.update(&[
+        observation_at(1, &[(0.0, 0.0)]),
+        observation_at(2, &[(2.0, 0.0)]),
+    ]);
+    consensus.update(&[observation_at(1, &[(1.0, 0.0)])]);
+    let initial_capacity = consensus.retained_observation_capacity();
+
+    consensus.update(&[observation_at(3, &[(3.0, 0.0)])]);
+    consensus.update(&[observation_at(4, &[(4.0, 0.0)])]);
+
+    assert_eq!(consensus.frame_count(), 2);
+    assert_eq!(consensus.retained_frame_buffer_count(), 2);
+    assert_eq!(consensus.retained_observation_capacity(), initial_capacity);
+    consensus.reset();
+    assert_eq!(consensus.frame_count(), 0);
+    assert_eq!(consensus.retained_frame_buffer_count(), 2);
+    assert_eq!(consensus.retained_observation_capacity(), initial_capacity);
+}
+
+#[test]
 fn observation_consensus_uses_trimmed_mean_fusion() {
     let mut consensus = ObservationConsensus::new(ConsensusConfig {
         window_frames: 4,

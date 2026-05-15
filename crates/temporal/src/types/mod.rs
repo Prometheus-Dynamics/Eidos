@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use eidos_aruco::ArucoDetection2d;
 #[cfg(feature = "serde")]
@@ -252,7 +252,8 @@ pub struct ConsensusResult {
 
 pub struct ObservationConsensus {
     pub(crate) config: ConsensusConfig,
-    pub(crate) frames: Vec<Vec<StructuredObservation>>,
+    pub(crate) frames: VecDeque<Vec<StructuredObservation>>,
+    pub(crate) spare_frames: Vec<Vec<StructuredObservation>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

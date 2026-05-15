@@ -9,7 +9,8 @@ impl ObservationConsensus {
     pub fn new(config: ConsensusConfig) -> Self {
         Self {
             config: normalized_consensus_config(config),
-            frames: Vec::new(),
+            frames: Default::default(),
+            spare_frames: Vec::new(),
         }
     }
 
@@ -18,18 +19,44 @@ impl ObservationConsensus {
     }
 
     pub fn reset(&mut self) {
-        self.frames.clear();
+        while let Some(mut frame) = self.frames.pop_front() {
+            frame.clear();
+            self.spare_frames.push(frame);
+        }
     }
 
     pub fn frame_count(&self) -> usize {
         self.frames.len()
     }
 
+    pub fn retained_frame_buffer_count(&self) -> usize {
+        self.frames.len().saturating_add(self.spare_frames.len())
+    }
+
+    pub fn retained_observation_capacity(&self) -> usize {
+        self.frames
+            .iter()
+            .chain(self.spare_frames.iter())
+            .map(Vec::capacity)
+            .sum()
+    }
+
     pub fn update(&mut self, observations: &[StructuredObservation]) -> ConsensusResult {
-        self.frames.push(observations.to_vec());
-        while self.frames.len() > self.config.window_frames {
-            self.frames.remove(0);
+        if self.frames.len() == self.config.window_frames {
+            let mut frame = self
+                .frames
+                .pop_front()
+                .expect("full consensus window should contain an oldest frame");
+            frame.clear();
+            self.spare_frames.push(frame);
         }
+        let mut frame = self
+            .spare_frames
+            .pop()
+            .unwrap_or_else(|| Vec::with_capacity(observations.len()));
+        frame.clear();
+        frame.extend_from_slice(observations);
+        self.frames.push_back(frame);
         self.evaluate()
     }
 
