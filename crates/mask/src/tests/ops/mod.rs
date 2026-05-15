@@ -2616,6 +2616,42 @@ fn zhang_suen_matches_oracle_on_topology_fixtures() {
 }
 
 #[test]
+fn zhang_suen_asymmetric_fixture_is_stride_independent() {
+    let width = 7usize;
+    let height = 6usize;
+    let source = [
+        0, 0, 255, 255, 0, 0, 0, //
+        0, 255, 255, 255, 255, 0, 0, //
+        0, 0, 255, 255, 255, 255, 0, //
+        0, 255, 255, 255, 0, 255, 0, //
+        0, 0, 255, 255, 255, 0, 0, //
+        0, 0, 0, 255, 0, 0, 0,
+    ];
+
+    let tight_src = mask_frame(width as u32, height as u32, 0, &source);
+    let padded_src = mask_frame(width as u32, height as u32, 3, &source);
+    let mut tight_dst = mask_frame(width as u32, height as u32, 0, &[0; 42]);
+    let mut padded_dst = mask_frame(width as u32, height as u32, 5, &[255; 42]);
+
+    Skeletonize::with_config(SkeletonizeConfig::zhang_suen())
+        .apply(MorphologyArgs {
+            src: &tight_src,
+            dst: &mut tight_dst,
+        })
+        .expect("tight Zhang-Suen skeletonize");
+    Skeletonize::with_config(SkeletonizeConfig::zhang_suen())
+        .apply(MorphologyArgs {
+            src: &padded_src,
+            dst: &mut padded_dst,
+        })
+        .expect("padded Zhang-Suen skeletonize");
+
+    let expected = zhang_suen_oracle(&source, width, height);
+    assert_eq!(visible_mask_bytes(&tight_dst, width, height), expected);
+    assert_eq!(visible_mask_bytes(&padded_dst, width, height), expected);
+}
+
+#[test]
 fn iterative_skeletonize_reuses_work_masks_between_frames() {
     let source = [
         0, 0, 0, 0, 0, 0, 255, 255, 255, 0, 0, 255, 255, 255, 0, 0, 255, 255, 255, 0, 0, 0, 0, 0, 0,

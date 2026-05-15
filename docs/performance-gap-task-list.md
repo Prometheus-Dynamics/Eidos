@@ -332,7 +332,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [ ] Add generation-marked visited buffers to avoid clearing.
 - [ ] Add bitset neighborhood helpers.
 - [x] Add metrics for iteration count, active pixels, skipped rows, and changed pixels. Core operation counters now expose active-pixel work beside iteration, skipped-row, and changed-pixel counters; skeletonize records active scan area for both iterative morphology and Zhang-Suen thinning, and metrics reports include the new field.
-- [ ] Add correctness tests that catch order-dependent topology differences.
+- [x] Add correctness tests that catch order-dependent topology differences. Zhang-Suen thinning now has an asymmetric tight-versus-padded stride test in addition to the topology fixture oracle suite, so scan/order behavior cannot depend on storage padding or stale destination contents.
 
 ## Memory And CM5 Review
 
