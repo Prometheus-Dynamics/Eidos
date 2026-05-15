@@ -311,6 +311,7 @@ pub struct ConnectedComponents {
     pub(crate) parent_labels: Vec<u32>,
     pub(crate) final_labels: Vec<u32>,
     pub(crate) filter_label_marks: Vec<u32>,
+    pub(crate) top_component_scratch: Vec<Component>,
     pub(crate) filter_generation: u32,
     pub(crate) components: Components,
     pub(crate) width: usize,

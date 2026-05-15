@@ -21,6 +21,7 @@ impl ConnectedComponents {
             parent_labels: Vec::new(),
             final_labels: Vec::new(),
             filter_label_marks: Vec::new(),
+            top_component_scratch: Vec::new(),
             filter_generation: 0,
             components: Components::default(),
             width: 0,
@@ -372,14 +373,16 @@ impl ConnectedComponents {
         n: usize,
         args: ComponentFilterArgs<'_>,
     ) -> EidosResult<()> {
-        let mut components = self.components.items.clone();
-        components.sort_by(|a, b| b.area.cmp(&a.area).then_with(|| a.label.cmp(&b.label)));
-        let keep: Vec<u32> = components
-            .into_iter()
-            .take(n)
-            .map(|component| component.label)
-            .collect();
-        self.keep_labels(&keep, args)
+        validate_mask_dst(args.mask)?;
+        validate_writable(args.mask.as_frame_mut())?;
+        let rows = args.mask.as_frame_mut().visible_rows_mut(0)?;
+        let width = rows.row_bytes();
+        let height = rows.len();
+        self.ensure_label_shape(width, height)?;
+        self.mark_top_n_labels(n);
+        let generation = self.filter_generation;
+        self.apply_filter_marks_to_rows(rows, width, true, generation);
+        Ok(())
     }
 
     pub fn label_at(&self, width: usize, x: usize, y: usize) -> Option<u32> {
@@ -396,12 +399,23 @@ impl ConnectedComponents {
     ) -> EidosResult<()> {
         validate_mask_dst(args.mask)?;
         validate_writable(args.mask.as_frame_mut())?;
-        let mut rows = args.mask.as_frame_mut().visible_rows_mut(0)?;
+        let rows = args.mask.as_frame_mut().visible_rows_mut(0)?;
         let width = rows.row_bytes();
         let height = rows.len();
         self.ensure_label_shape(width, height)?;
         self.mark_selected_labels(labels);
         let generation = self.filter_generation;
+        self.apply_filter_marks_to_rows(rows, width, keep_selected, generation);
+        Ok(())
+    }
+
+    fn apply_filter_marks_to_rows(
+        &self,
+        mut rows: eidos_core::VisibleRowsMut<'_>,
+        width: usize,
+        keep_selected: bool,
+        generation: u32,
+    ) {
         rows.for_each_row_mut(|y, mut row| {
             for (x, pixel) in row.data().iter_mut().enumerate().take(width) {
                 let label = self.labels[y * width + x];
@@ -421,7 +435,6 @@ impl ConnectedComponents {
                 }
             }
         });
-        Ok(())
     }
 
     fn ensure_label_shape(&self, width: usize, height: usize) -> EidosResult<()> {
@@ -470,6 +483,25 @@ impl ConnectedComponents {
         let generation = self.filter_generation;
         for label in labels.iter().copied().filter(|label| *label != 0) {
             if let Some(mark) = self.filter_label_marks.get_mut(label as usize) {
+                *mark = generation;
+            }
+        }
+    }
+
+    fn mark_top_n_labels(&mut self, n: usize) {
+        let max_label = self.max_component_label();
+        self.prepare_filter_marks(max_label);
+        if n == 0 {
+            return;
+        }
+        self.top_component_scratch.clear();
+        self.top_component_scratch
+            .extend(self.components.items.iter().copied());
+        self.top_component_scratch
+            .sort_by(|a, b| b.area.cmp(&a.area).then_with(|| a.label.cmp(&b.label)));
+        let generation = self.filter_generation;
+        for component in self.top_component_scratch.iter().take(n) {
+            if let Some(mark) = self.filter_label_marks.get_mut(component.label as usize) {
                 *mark = generation;
             }
         }

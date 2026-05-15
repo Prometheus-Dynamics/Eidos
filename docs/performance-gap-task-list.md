@@ -15,7 +15,7 @@ Current reference run:
 - [ ] Keep every comparable operation at or below `1.5x` optimized OpenCV where format and semantics are comparable.
 - [ ] Prefer `0 B` scratch for streaming operations.
 - [ ] Keep scratch under `100 KiB` where the algorithm does not fundamentally require frame-scale state.
-- [ ] Keep per-frame temporary/output allocation at `0 B` in hot paths. Progress: component filtering reuses generation-marked label maps, and component feature extraction reuses its moments buffer across frames.
+- [ ] Keep per-frame temporary/output allocation at `0 B` in hot paths. Progress: component filtering reuses generation-marked label maps, keep-top-N reuses retained component sort scratch, and component feature extraction reuses its moments buffer across frames.
 - [ ] Preserve full fixture coverage; no algorithm may special-case fixture identity, value repetition, or synthetic data shape.
 - [x] Record every keep/reject decision with before/after metrics and scratch deltas. See `docs/performance-optimization-decisions.md`; it is now the keep/reject ledger and requires metric references plus scratch deltas before new rows are accepted.
 
