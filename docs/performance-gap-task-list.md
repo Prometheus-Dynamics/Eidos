@@ -262,7 +262,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [ ] Add zero-copy frame wrapping where external buffers outlive the operation.
 - [ ] Add stride and alignment metadata preservation through IO.
 - [x] Add conversion-avoidance notes for camera/video ingest paths. See `docs/video-ingest-conversion-avoidance.md`.
-- [ ] Add metrics for decode output format and conversion materialization.
+- [x] Add metrics for decode output format and conversion materialization. PGM and PPM debug loaders now expose report-returning APIs with output FourCC/channel, encoded bytes read, decoded bytes written, allocated-output bytes, conversion count, and materialization count while the old frame-only loaders route through the measured path.
 
 ### `eidos-scratch`
 

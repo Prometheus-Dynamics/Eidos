@@ -338,6 +338,8 @@ pub enum CvOperationId {
     DrawFrameOverlaySourceOver = 11_012,
     DrawFrameOverlayAdditive = 11_013,
     FrameLumaAccess = 12_000,
+    IoPgmDecode = 13_000,
+    IoPpmDecode = 13_001,
 }
 
 #[cfg(feature = "serde")]
@@ -481,6 +483,8 @@ impl<'de> Deserialize<'de> for CvOperationId {
             11_012 => Ok(Self::DrawFrameOverlaySourceOver),
             11_013 => Ok(Self::DrawFrameOverlayAdditive),
             12_000 => Ok(Self::FrameLumaAccess),
+            13_000 => Ok(Self::IoPgmDecode),
+            13_001 => Ok(Self::IoPpmDecode),
             value => Err(serde::de::Error::custom(format!(
                 "unknown CvOperationId id {value}"
             ))),
@@ -509,6 +513,8 @@ impl CvOperationId {
             Self::DrawFrameOverlaySourceOver => "draw.frame_overlay.source_over",
             Self::DrawFrameOverlayAdditive => "draw.frame_overlay.additive",
             Self::FrameLumaAccess => "frame.luma_access",
+            Self::IoPgmDecode => "io.pgm_decode",
+            Self::IoPpmDecode => "io.ppm_decode",
             _ => "reserved",
         }
     }
@@ -927,6 +933,19 @@ impl CvMetricsState {
     ) -> CvTimer {
         self.reset();
         self.metrics.input_format = Some(input_format);
+        self.metrics.output_format = Some(output_format);
+        self.metrics.dimensions = Some(dimensions);
+        self.metrics.roi_dimensions = roi_dimensions;
+        CvTimer::start(self.level)
+    }
+
+    pub fn begin_output_only(
+        &mut self,
+        output_format: FourCc,
+        dimensions: CvDimensions,
+        roi_dimensions: Option<CvDimensions>,
+    ) -> CvTimer {
+        self.reset();
         self.metrics.output_format = Some(output_format);
         self.metrics.dimensions = Some(dimensions);
         self.metrics.roi_dimensions = roi_dimensions;

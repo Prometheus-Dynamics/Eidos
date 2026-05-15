@@ -189,37 +189,121 @@ pub fn write_debug_image_report(
 }
 
 pub fn load_pgm<P: AsRef<Path>>(args: LoadDebugImage<P>) -> EidosResult<FrameLease> {
+    load_pgm_with_report(args).map(|(frame, _)| frame)
+}
+
+pub fn load_pgm_with_report<P: AsRef<Path>>(
+    args: LoadDebugImage<P>,
+) -> EidosResult<(FrameLease, DebugImageLoadReport)> {
     let bytes = fs::read(args.path)?;
     let (header, pixels) = parse_pnm(&bytes, b"P5", 1)?;
     let resolution =
         Resolution::new(header.width, header.height).ok_or(EidosError::InvalidFrameDescriptor {
             reason: "PGM width and height must be non-zero",
         })?;
-    build_single_plane_frame(
+    let frame = build_single_plane_frame(
         FourCc::R8,
         resolution,
         ColorSpace::Unknown,
         args.timestamp,
         header.width as usize,
         pixels,
-    )
+    )?;
+    let metrics = decode_metrics(
+        CvOperationId::IoPgmDecode,
+        FourCc::R8,
+        header,
+        bytes.len(),
+        pixels.len(),
+    );
+    Ok((
+        frame,
+        DebugImageLoadReport {
+            schema_version: 1,
+            source_format: "PGM".to_owned(),
+            output_fourcc: trim_fourcc(FourCc::R8),
+            output_channels: "Y".to_owned(),
+            width: header.width,
+            height: header.height,
+            encoded_bytes_read: bytes.len(),
+            decoded_bytes_written: pixels.len(),
+            converted_channels: false,
+            materialized_intermediate: false,
+            metrics,
+        },
+    ))
 }
 
 pub fn load_ppm<P: AsRef<Path>>(args: LoadDebugImage<P>) -> EidosResult<FrameLease> {
+    load_ppm_with_report(args).map(|(frame, _)| frame)
+}
+
+pub fn load_ppm_with_report<P: AsRef<Path>>(
+    args: LoadDebugImage<P>,
+) -> EidosResult<(FrameLease, DebugImageLoadReport)> {
     let bytes = fs::read(args.path)?;
     let (header, pixels) = parse_pnm(&bytes, b"P6", 3)?;
     let resolution =
         Resolution::new(header.width, header.height).ok_or(EidosError::InvalidFrameDescriptor {
             reason: "PPM width and height must be non-zero",
         })?;
-    build_single_plane_frame(
+    let frame = build_single_plane_frame(
         FourCc::RGB3,
         resolution,
         ColorSpace::Srgb,
         args.timestamp,
         header.width as usize * 3,
         pixels,
-    )
+    )?;
+    let metrics = decode_metrics(
+        CvOperationId::IoPpmDecode,
+        FourCc::RGB3,
+        header,
+        bytes.len(),
+        pixels.len(),
+    );
+    Ok((
+        frame,
+        DebugImageLoadReport {
+            schema_version: 1,
+            source_format: "PPM".to_owned(),
+            output_fourcc: trim_fourcc(FourCc::RGB3),
+            output_channels: "RGB".to_owned(),
+            width: header.width,
+            height: header.height,
+            encoded_bytes_read: bytes.len(),
+            decoded_bytes_written: pixels.len(),
+            converted_channels: false,
+            materialized_intermediate: false,
+            metrics,
+        },
+    ))
+}
+
+fn decode_metrics(
+    operation_id: CvOperationId,
+    output_format: FourCc,
+    header: PnmHeader,
+    encoded_bytes: usize,
+    decoded_bytes: usize,
+) -> CvOperationMetrics {
+    let mut state = eidos_core::CvMetricsState::new(operation_id);
+    state.set_level(eidos_core::CvMetricsLevel::Summary);
+    let timer = state.begin_output_only(
+        output_format,
+        CvDimensions {
+            width: header.width,
+            height: header.height,
+        },
+        None,
+    );
+    state.select_path(CvPathKind::Native);
+    state.select_backend(CvBackendKind::Scalar);
+    state.record_pixels(0, u64::from(header.width) * u64::from(header.height));
+    state.record_io_bytes(encoded_bytes as u64, decoded_bytes as u64);
+    state.record_allocated_output(decoded_bytes);
+    state.finish(timer);
+    state.metrics().clone()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

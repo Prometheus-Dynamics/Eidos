@@ -888,6 +888,45 @@ pub(super) fn pgm_loader_reads_binary_luma_fixture() {
 }
 
 #[test]
+pub(super) fn pgm_loader_report_records_output_format_and_allocation() {
+    let path =
+        std::env::temp_dir().join(format!("eidos-load-pgm-report-{}.pgm", std::process::id()));
+    let bytes = b"P5\n2 2\n255\n\x01\x02\x03\x04";
+    fs::write(&path, bytes).expect("pgm");
+
+    let (frame, report) = load_pgm_with_report(LoadDebugImage {
+        path: &path,
+        timestamp: 55,
+    })
+    .expect("load pgm");
+
+    assert_eq!(frame.descriptor().fourcc, FourCc::R8);
+    assert_eq!(report.schema_version, 1);
+    assert_eq!(report.source_format, "PGM");
+    assert_eq!(report.output_fourcc, "R8");
+    assert_eq!(report.output_channels, "Y");
+    assert_eq!(report.width, 2);
+    assert_eq!(report.height, 2);
+    assert_eq!(report.encoded_bytes_read, bytes.len());
+    assert_eq!(report.decoded_bytes_written, 4);
+    assert!(!report.converted_channels);
+    assert!(!report.materialized_intermediate);
+    assert_eq!(report.metrics.operation_id, CvOperationId::IoPgmDecode);
+    assert_eq!(report.metrics.input_format, None);
+    assert_eq!(report.metrics.output_format, Some(FourCc::R8));
+    assert_eq!(report.metrics.selected_path, CvPathKind::Native);
+    assert_eq!(report.metrics.selected_backend, CvBackendKind::Scalar);
+    assert_eq!(report.metrics.output_storage, CvOutputStorage::Allocated);
+    assert_eq!(report.metrics.counters.input_bytes_read, bytes.len() as u64);
+    assert_eq!(report.metrics.counters.output_bytes_written, 4);
+    assert_eq!(report.metrics.counters.output_bytes_allocated, 4);
+    assert_eq!(report.metrics.counters.output_allocations, 1);
+    assert_eq!(report.metrics.counters.conversions, 0);
+    assert_eq!(report.metrics.counters.materializations, 0);
+    let _ = fs::remove_file(path);
+}
+
+#[test]
 pub(super) fn ppm_loader_reads_binary_rgb_fixture() {
     let path = std::env::temp_dir().join(format!("eidos-load-ppm-{}.ppm", std::process::id()));
     fs::write(&path, b"P6\n2 1\n255\n\x01\x02\x03\x04\x05\x06").expect("ppm");
@@ -901,6 +940,31 @@ pub(super) fn ppm_loader_reads_binary_rgb_fixture() {
     let plane = frame.planes().pop().expect("plane");
     assert_eq!(plane.stride(), 6);
     assert_eq!(plane.data(), &[1, 2, 3, 4, 5, 6]);
+    let _ = fs::remove_file(path);
+}
+
+#[test]
+pub(super) fn ppm_loader_report_records_rgb_decode_without_materialization() {
+    let path =
+        std::env::temp_dir().join(format!("eidos-load-ppm-report-{}.ppm", std::process::id()));
+    let bytes = b"P6\n2 1\n255\n\x01\x02\x03\x04\x05\x06";
+    fs::write(&path, bytes).expect("ppm");
+
+    let (_frame, report) = load_ppm_with_report(LoadDebugImage::new(&path)).expect("load ppm");
+
+    assert_eq!(report.source_format, "PPM");
+    assert_eq!(report.output_fourcc, "RGB3");
+    assert_eq!(report.output_channels, "RGB");
+    assert_eq!(report.encoded_bytes_read, bytes.len());
+    assert_eq!(report.decoded_bytes_written, 6);
+    assert_eq!(report.metrics.operation_id, CvOperationId::IoPpmDecode);
+    assert_eq!(report.metrics.input_format, None);
+    assert_eq!(report.metrics.output_format, Some(FourCc::RGB3));
+    assert_eq!(report.metrics.counters.input_bytes_read, bytes.len() as u64);
+    assert_eq!(report.metrics.counters.output_bytes_written, 6);
+    assert_eq!(report.metrics.counters.output_bytes_allocated, 6);
+    assert_eq!(report.metrics.counters.conversions, 0);
+    assert_eq!(report.metrics.counters.materializations, 0);
     let _ = fs::remove_file(path);
 }
 

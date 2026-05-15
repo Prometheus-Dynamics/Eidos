@@ -157,6 +157,21 @@ pub struct DebugImageWriteReport {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DebugImageLoadReport {
+    pub schema_version: u32,
+    pub source_format: String,
+    pub output_fourcc: String,
+    pub output_channels: String,
+    pub width: u32,
+    pub height: u32,
+    pub encoded_bytes_read: usize,
+    pub decoded_bytes_written: usize,
+    pub converted_channels: bool,
+    pub materialized_intermediate: bool,
+    pub metrics: CvOperationMetrics,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DebugBundleManifest {
     pub schema_version: u32,
     pub metadata_path: String,
