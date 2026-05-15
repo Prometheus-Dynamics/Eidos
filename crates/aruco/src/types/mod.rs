@@ -26,7 +26,7 @@ pub enum ArucoDictionaryKind {
     AprilTag36h10,
     AprilTag36h11,
 }
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ArucoQuad {
     pub corners: [PointI; 4],
 }
@@ -36,7 +36,7 @@ pub struct ArucoQuads {
     pub items: Vec<ArucoQuad>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ArucoDetection2d {
     pub id: u32,
     pub rotation: u8,
@@ -110,7 +110,7 @@ pub struct DictionaryLookupEntry {
     pub bytes: [u8; 7],
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CandidateQuad {
     pub quad: ArucoQuad,
     pub source_index: Option<usize>,

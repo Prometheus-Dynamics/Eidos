@@ -158,7 +158,7 @@ fn decode_quads_into(
             id: decoded.id,
             rotation: decoded.rotation,
             hamming_distance: decoded.hamming_distance,
-            quad: quad.clone(),
+            quad: *quad,
         });
     }
     Ok(())
