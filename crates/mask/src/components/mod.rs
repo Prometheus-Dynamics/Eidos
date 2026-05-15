@@ -108,10 +108,10 @@ impl ConnectedComponents {
             component_roi_rows(args.mask, args.roi)?;
         match self.algorithm {
             ConnectedComponentsAlgorithm::RunLength => {
-                self.apply_run_length_rows(&mask_rows[..], width, height, x_offset, y_offset)
+                self.apply_run_length_rows(&mask_rows, width, height, x_offset, y_offset)
             }
             ConnectedComponentsAlgorithm::FloodFill => {
-                self.apply_flood_fill_rows(&mask_rows[..], width, height, x_offset, y_offset)
+                self.apply_flood_fill_rows(&mask_rows, width, height, x_offset, y_offset)
             }
         }
     }
@@ -743,7 +743,7 @@ fn min_max_matches(value: u32, min: Option<u32>, max: Option<u32>) -> bool {
 fn component_roi_rows<'a>(
     mask: &'a eidos_core::MaskFrame,
     roi: eidos_frame::FrameRoi,
-) -> EidosResult<(Vec<&'a [u8]>, usize, usize, u32, u32)> {
+) -> EidosResult<(ComponentRoiRows<'a>, usize, usize, u32, u32)> {
     validate_mask_dst(mask)?;
     if roi.width == 0 || roi.height == 0 {
         return Err(EidosError::InvalidFrameDescriptor {
@@ -772,24 +772,26 @@ fn component_roi_rows<'a>(
     }
 
     let rows = frame.visible_rows(0)?;
-    let mut mask_rows = Vec::with_capacity(roi.height as usize);
     let start_x = roi.x as usize;
     let end_x = right as usize;
     for y in roi.y as usize..bottom as usize {
         let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
             reason: "component ROI row is outside frame data",
         })?;
-        let roi_row = row
-            .data()
+        row.data()
             .get(start_x..end_x)
             .ok_or(EidosError::InvalidFrameDescriptor {
                 reason: "component ROI row slice is outside frame data",
             })?;
-        mask_rows.push(roi_row);
     }
 
     Ok((
-        mask_rows,
+        ComponentRoiRows {
+            rows,
+            y_start: roi.y as usize,
+            start_x,
+            end_x,
+        },
         roi.width as usize,
         roi.height as usize,
         roi.x,
@@ -799,6 +801,25 @@ fn component_roi_rows<'a>(
 
 trait ComponentRowSource {
     fn row(&self, y: usize, reason: &'static str) -> EidosResult<&[u8]>;
+}
+
+struct ComponentRoiRows<'a> {
+    rows: eidos_core::VisibleRows<'a>,
+    y_start: usize,
+    start_x: usize,
+    end_x: usize,
+}
+
+impl ComponentRowSource for ComponentRoiRows<'_> {
+    fn row(&self, y: usize, reason: &'static str) -> EidosResult<&[u8]> {
+        let row = self
+            .rows
+            .row(self.y_start.saturating_add(y))
+            .ok_or(EidosError::InvalidFrameDescriptor { reason })?;
+        row.data()
+            .get(self.start_x..self.end_x)
+            .ok_or(EidosError::InvalidFrameDescriptor { reason })
+    }
 }
 
 impl ComponentRowSource for eidos_core::VisibleRows<'_> {
