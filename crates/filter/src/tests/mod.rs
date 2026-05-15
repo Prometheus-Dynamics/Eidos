@@ -1192,6 +1192,42 @@ fn bilateral_filter_radius_one_matches_clamp_gaussian_oracle() {
 }
 
 #[test]
+fn bilateral_filter_radius_one_unrolled_interior_row_matches_clamp_oracle() {
+    let width = 12usize;
+    let height = 3usize;
+    let source = [
+        10, 18, 26, 45, 90, 120, 160, 190, 210, 180, 96, 40, 20, 34, 80, 210, 75, 55, 200, 45, 225,
+        85, 60, 30, 15, 28, 50, 100, 130, 170, 205, 220, 190, 120, 70, 35,
+    ];
+    let src = luma_src(width as u32, height as u32, 1, &source);
+    let mut dst = luma_dst(width as u32, height as u32, 1);
+    let config = BilateralConfig {
+        radius: 1,
+        spatial_sigma: 1.25,
+        range_sigma: 32.0,
+        border: BorderMode::Clamp,
+        spatial_support: BilateralSpatialSupport::Square,
+    };
+
+    BilateralFilter::new(config)
+        .apply(FrameToFrameArgs {
+            src: &src,
+            dst: &mut dst,
+        })
+        .expect("bilateral");
+
+    let actual = visible_luma_bytes(dst.as_frame(), width, height);
+    let expected = bilateral_clamp_oracle(&source, width, height, config);
+    for (index, (&actual, &expected)) in actual.iter().zip(&expected).enumerate() {
+        assert!(
+            actual.abs_diff(expected) <= 1,
+            "unrolled bilateral pixel {index}: actual {actual}, expected {expected}"
+        );
+    }
+    assert_luma_padding(dst.as_frame(), width, height, 0xA5);
+}
+
+#[test]
 fn bilateral_metrics_report_path_io_scratch_and_stages() {
     let source = [
         10, 30, 60, 90, 120, 20, 50, 200, 95, 130, 30, 45, 85, 110, 140, 25, 70, 100, 150, 180,
