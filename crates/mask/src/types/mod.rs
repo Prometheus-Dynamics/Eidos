@@ -244,6 +244,8 @@ pub struct MorphologicalReconstructionArgs<'a> {
 
 pub struct MorphologicalReconstruction {
     pub(crate) connectivity: Connectivity,
+    pub(crate) current: Vec<u8>,
+    pub(crate) queue: Vec<usize>,
 }
 
 pub struct ConnectedComponentsArgs<'a> {

@@ -1120,6 +1120,45 @@ fn morphological_reconstruction_expands_marker_under_mask_connectivity() {
 }
 
 #[test]
+fn morphological_reconstruction_reuses_frontier_buffers_between_frames() {
+    let mut marker = mask_frame(4, 4, 0, &[0, 0, 0, 0, 0, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    let mut mask = mask_frame(
+        4,
+        4,
+        0,
+        &[0, 255, 0, 0, 255, 255, 255, 0, 0, 255, 0, 0, 0, 0, 0, 0],
+    );
+    let mut dst = mask_frame(4, 4, 0, &[0; 16]);
+    let mut reconstruction = MorphologicalReconstruction::new(Connectivity::Four);
+
+    reconstruction
+        .apply(MorphologicalReconstructionArgs {
+            marker: &marker,
+            mask: &mask,
+            dst: &mut dst,
+        })
+        .expect("first reconstruction");
+    let current_capacity = reconstruction.current.capacity();
+    let queue_capacity = reconstruction.queue.capacity();
+    assert!(current_capacity >= 16);
+    assert!(queue_capacity >= 4);
+
+    marker = mask_frame(4, 4, 0, &[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 0, 0, 0, 0, 0]);
+    mask = mask_frame(4, 4, 0, &[0; 16]);
+    reconstruction
+        .apply(MorphologicalReconstructionArgs {
+            marker: &marker,
+            mask: &mask,
+            dst: &mut dst,
+        })
+        .expect("second reconstruction");
+
+    assert_eq!(reconstruction.current.capacity(), current_capacity);
+    assert_eq!(reconstruction.queue.capacity(), queue_capacity);
+    assert_eq!(visible_mask_bytes(&dst, 4, 4), vec![0; 16]);
+}
+
+#[test]
 fn morphology_open_removes_isolated_pixel() {
     let mut src = FrameFixture::new(FixtureSize {
         width: 5,

@@ -4,12 +4,17 @@ pub(crate) fn reconstruct_mask_rows(
     mask: &MaskFrame,
     dst: &mut MaskFrame,
     connectivity: crate::Connectivity,
+    current: &mut Vec<u8>,
+    queue: &mut Vec<usize>,
 ) -> EidosResult<()> {
     let marker_rows = marker.as_frame().visible_rows(0)?;
     let mask_rows = mask.as_frame().visible_rows(0)?;
     let width = marker_rows.row_bytes();
     let height = marker_rows.len();
-    let mut current = vec![0u8; width.saturating_mul(height)];
+    let pixels = width.saturating_mul(height);
+    current.clear();
+    current.resize(pixels, 0);
+    queue.clear();
     for y in 0..height {
         let marker_row = marker_rows
             .row(y)
@@ -20,39 +25,39 @@ pub(crate) fn reconstruct_mask_rows(
             reason: "reconstruction mask row is outside mask data",
         })?;
         for x in 0..width {
-            current[y * width + x] = if marker_row.data()[x] != 0 && mask_row.data()[x] != 0 {
-                255
-            } else {
-                0
-            };
+            if marker_row.data()[x] != 0 && mask_row.data()[x] != 0 {
+                let index = y * width + x;
+                current[index] = 255;
+                queue.push(index);
+            }
         }
     }
 
-    let mut next = current.clone();
-    loop {
-        let mut changed = false;
-        for y in 0..height {
-            let mask_row = mask_rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
-                reason: "reconstruction mask row is outside mask data",
-            })?;
-            for x in 0..width {
-                let index = y * width + x;
-                if current[index] != 0 || mask_row.data()[x] == 0 {
-                    next[index] = current[index];
-                    continue;
-                }
-                let has_neighbor = reconstruction_neighbors(connectivity)
-                    .iter()
-                    .filter_map(|&(dx, dy)| offset_point(x, y, dx, dy, width, height))
-                    .any(|(xx, yy)| current[yy * width + xx] != 0);
-                next[index] = if has_neighbor { 255 } else { 0 };
-                changed |= next[index] != current[index];
+    let mut head = 0usize;
+    while head < queue.len() {
+        let index = queue[head];
+        head += 1;
+        let x = index % width;
+        let y = index / width;
+        for &(dx, dy) in reconstruction_neighbors(connectivity) {
+            let Some((xx, yy)) = offset_point(x, y, dx, dy, width, height) else {
+                continue;
+            };
+            let neighbor_index = yy * width + xx;
+            if current[neighbor_index] != 0 {
+                continue;
             }
+            let mask_row = mask_rows
+                .row(yy)
+                .ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "reconstruction mask row is outside mask data",
+                })?;
+            if mask_row.data()[xx] == 0 {
+                continue;
+            }
+            current[neighbor_index] = 255;
+            queue.push(neighbor_index);
         }
-        if !changed {
-            break;
-        }
-        current.copy_from_slice(&next);
     }
 
     let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;

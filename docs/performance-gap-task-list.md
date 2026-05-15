@@ -327,7 +327,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 
 ### Topology And Iterative Operations
 
-- [ ] Add active-set/frontier APIs shared by skeletonize, hysteresis, watershed, reconstruction, and flood fill.
+- [ ] Add active-set/frontier APIs shared by skeletonize, hysteresis, watershed, reconstruction, and flood fill. Progress: morphological reconstruction now uses a persistent operation-owned active frontier queue and reusable current-state buffer instead of allocating `current`/`next` vectors and repeatedly scanning stable pixels.
 - [ ] Add dirty-row and dirty-tile tracking.
 - [ ] Add generation-marked visited buffers to avoid clearing.
 - [ ] Add bitset neighborhood helpers.
