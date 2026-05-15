@@ -1164,7 +1164,7 @@ fn ycbcr_round_trip_paths_match_full_frame_packed_oracles() {
 }
 
 #[test]
-fn ycbcr_roi_conversions_match_full_frame_paths() {
+fn ycbcr_roi_conversions_match_oracles_without_touching_other_pixels() {
     let pixels = [
         Rgba8 {
             r: 255,
@@ -1192,13 +1192,6 @@ fn ycbcr_roi_conversions_match_full_frame_paths() {
         },
     ];
     let src = packed_frame(FixtureFormat::Rgba, 4, 1, 0, &pixels);
-    let mut full_ycbcr = FrameFixture::new(FixtureSize {
-        width: 4,
-        height: 1,
-    })
-    .format(FixtureFormat::Rgba)
-    .build()
-    .expect("full ycbcr");
     let mut roi_ycbcr = FrameFixture::new(FixtureSize {
         width: 4,
         height: 1,
@@ -1207,12 +1200,6 @@ fn ycbcr_roi_conversions_match_full_frame_paths() {
     .build()
     .expect("roi ycbcr");
 
-    RgbToYcbcrFrame::new()
-        .apply(ColorConvertArgs {
-            src: &src,
-            dst: &mut full_ycbcr,
-        })
-        .expect("full rgb to ycbcr");
     RgbToYcbcrFrame::new()
         .apply_roi(ColorConvertRoiArgs {
             src: &src,
@@ -1226,22 +1213,31 @@ fn ycbcr_roi_conversions_match_full_frame_paths() {
         })
         .expect("roi rgb to ycbcr");
 
-    let full_ycbcr_plane = full_ycbcr.planes().pop().expect("full ycbcr plane");
     let roi_ycbcr_plane = roi_ycbcr.planes().pop().expect("roi ycbcr plane");
+    let expected_ycbcr_left = rgb_to_ycbcr_oracle(pixels[1], FixtureFormat::Rgba);
+    let expected_ycbcr_right = rgb_to_ycbcr_oracle(pixels[2], FixtureFormat::Rgba);
     assert_eq!(&roi_ycbcr_plane.data()[0..4], &[0, 0, 0, 0]);
     assert_eq!(
         &roi_ycbcr_plane.data()[4..12],
-        &full_ycbcr_plane.data()[4..12]
+        &[
+            expected_ycbcr_left.r,
+            expected_ycbcr_left.g,
+            expected_ycbcr_left.b,
+            expected_ycbcr_left.a,
+            expected_ycbcr_right.r,
+            expected_ycbcr_right.g,
+            expected_ycbcr_right.b,
+            expected_ycbcr_right.a
+        ]
     );
     assert_eq!(&roi_ycbcr_plane.data()[12..16], &[0, 0, 0, 0]);
 
-    let mut full_rgb = FrameFixture::new(FixtureSize {
-        width: 4,
-        height: 1,
-    })
-    .format(FixtureFormat::Rgba)
-    .build()
-    .expect("full rgb");
+    let ycbcr_pixels = pixels
+        .iter()
+        .copied()
+        .map(|pixel| rgb_to_ycbcr_oracle(pixel, FixtureFormat::Rgba))
+        .collect::<Vec<_>>();
+    let ycbcr_src = packed_frame(FixtureFormat::Rgba, 4, 1, 0, &ycbcr_pixels);
     let mut roi_rgb = FrameFixture::new(FixtureSize {
         width: 4,
         height: 1,
@@ -1251,14 +1247,8 @@ fn ycbcr_roi_conversions_match_full_frame_paths() {
     .expect("roi rgb");
 
     YcbcrToRgbFrame::new()
-        .apply(ColorConvertArgs {
-            src: &full_ycbcr,
-            dst: &mut full_rgb,
-        })
-        .expect("full ycbcr to rgb");
-    YcbcrToRgbFrame::new()
         .apply_roi(ColorConvertRoiArgs {
-            src: &full_ycbcr,
+            src: &ycbcr_src,
             dst: &mut roi_rgb,
             roi: eidos_frame::FrameRoi {
                 x: 1,
@@ -1269,10 +1259,23 @@ fn ycbcr_roi_conversions_match_full_frame_paths() {
         })
         .expect("roi ycbcr to rgb");
 
-    let full_rgb_plane = full_rgb.planes().pop().expect("full rgb plane");
     let roi_rgb_plane = roi_rgb.planes().pop().expect("roi rgb plane");
+    let expected_rgb_left = ycbcr_to_rgb_oracle(expected_ycbcr_left);
+    let expected_rgb_right = ycbcr_to_rgb_oracle(expected_ycbcr_right);
     assert_eq!(&roi_rgb_plane.data()[0..4], &[0, 0, 0, 0]);
-    assert_eq!(&roi_rgb_plane.data()[4..12], &full_rgb_plane.data()[4..12]);
+    assert_eq!(
+        &roi_rgb_plane.data()[4..12],
+        &[
+            expected_rgb_left.r,
+            expected_rgb_left.g,
+            expected_rgb_left.b,
+            expected_rgb_left.a,
+            expected_rgb_right.r,
+            expected_rgb_right.g,
+            expected_rgb_right.b,
+            expected_rgb_right.a
+        ]
+    );
     assert_eq!(&roi_rgb_plane.data()[12..16], &[0, 0, 0, 0]);
 }
 
