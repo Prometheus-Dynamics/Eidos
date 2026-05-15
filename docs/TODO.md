@@ -256,6 +256,7 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Completed sub-task: support-matrix now has a Bayer bilinear backend-label regression test for 3-channel `x86-ssse3` and 4-channel `x86-sse2` reporting.
   - Completed sub-task: support-matrix now has fixed-threshold backend-label regression coverage for native luma `x86-avx2`/`x86-sse2`, packed RGB `x86-ssse3`, and YUYV `x86-avx2`/`x86-sse2` reporting.
   - Completed sub-task: support-matrix now has adaptive mean/Gaussian threshold backend-label regression coverage for native luma, YUYV, and packed RGB reporting.
+  - Completed sub-task: support-matrix now has derived-luma hot-path backend-label regression coverage for grayscale arithmetic and scene-change rows that previously hid dispatch mistakes.
 
 ## Metrics Discipline
 

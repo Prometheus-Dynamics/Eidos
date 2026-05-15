@@ -708,6 +708,57 @@ fn adaptive_threshold_support_reports_expected_x86_backend_labels() {
 }
 
 #[test]
+fn derived_luma_support_reports_expected_x86_backend_labels() {
+    let rows = support_matrix_rows();
+    let size = BenchFrameSize {
+        width: 16,
+        height: 16,
+    };
+    let expected_sse2 =
+        eidos_core::detected_x86_features().backend_label(eidos_core::X86Feature::Sse2);
+    let expected_ssse3 =
+        eidos_core::detected_x86_features().backend_label(eidos_core::X86Feature::Ssse3);
+    let cases = [
+        ("mask", "apply_luma_arithmetic", FourCc::R8, expected_sse2),
+        ("mask", "apply_luma_arithmetic", FourCc::YUYV, expected_sse2),
+        (
+            "mask",
+            "apply_luma_arithmetic",
+            FourCc::RGB3,
+            expected_ssse3,
+        ),
+        ("motion", "absolute_difference", FourCc::R8, expected_sse2),
+        ("motion", "scene_change", FourCc::R8, expected_sse2),
+        ("motion", "scene_change", FourCc::RGB3, expected_ssse3),
+    ];
+
+    for (crate_name, operation, input_format, expected_backend) in cases {
+        let rows = rows
+            .iter()
+            .filter(|row| {
+                row.crate_name == crate_name
+                    && row.operation == operation
+                    && row.input_format == input_format
+                    && row.output_format == FourCc::R8
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        assert_eq!(
+            rows.len(),
+            1,
+            "missing {crate_name}/{operation} {input_format:?}->R8 support row"
+        );
+        let reports = run_support_rows_benchmarks(&rows, size, 1).expect("support row");
+        let report = reports.first().expect("support report");
+        assert_eq!(
+            crate::support::backend_label(report),
+            expected_backend,
+            "{crate_name}/{operation} {input_format:?}->R8 backend label should track support reporting"
+        );
+    }
+}
+
+#[test]
 fn draw_support_matrix_rows_have_blend_specific_operation_ids() {
     let rows = support_matrix_rows();
 
