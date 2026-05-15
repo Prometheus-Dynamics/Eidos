@@ -280,6 +280,76 @@ fn mask_overlay_blend_modes_match_expected_packed_layouts() {
 }
 
 #[test]
+fn mask_overlay_preserves_padding_on_one_column_frames() {
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 1,
+        height: 4,
+    })
+    .format(FixtureFormat::Rgb3)
+    .stride_padding(2)
+    .build()
+    .expect("frame");
+    frame
+        .visible_rows_mut(0)
+        .expect("frame rows")
+        .for_each_row_mut(|y, mut row| {
+            row.data()[..3].copy_from_slice(match y {
+                0 => &[10, 20, 30],
+                1 => &[100, 80, 60],
+                2 => &[30, 40, 50],
+                _ => &[200, 220, 240],
+            });
+        });
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 1,
+        height: 4,
+    })
+    .stride_padding(3)
+    .build_mask()
+    .expect("mask");
+    mask.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("mask rows")
+        .for_each_row_mut(|y, mut row| {
+            row.data()[0] = if y == 1 || y == 3 { 255 } else { 0 };
+        });
+
+    MaskOverlay::new(
+        Rgba8 {
+            r: 200,
+            g: 0,
+            b: 40,
+            a: 128,
+        },
+        DrawConfig {
+            blend: BlendMode::SourceOver,
+            ..DrawConfig::default()
+        },
+    )
+    .apply(MaskOverlayArgs {
+        frame: &mut frame,
+        mask: &mask,
+    })
+    .expect("one-column mask overlay");
+
+    let expected_rows = [[10, 20, 30], [150, 40, 50], [30, 40, 50], [200, 110, 140]];
+    let plane = frame.planes().pop().expect("frame plane");
+    let stride = plane.stride();
+    for (y, expected) in expected_rows.iter().enumerate() {
+        assert_eq!(
+            &plane.data()[y * stride..y * stride + 3],
+            expected,
+            "row {y}"
+        );
+        assert_eq!(
+            &plane.data()[y * stride + 3..y * stride + stride],
+            &[0xA5; 2],
+            "row {y} padding"
+        );
+    }
+}
+
+#[test]
 fn frame_overlay_composites_into_caller_destination() {
     let mut src = FrameFixture::new(FixtureSize {
         width: 2,
