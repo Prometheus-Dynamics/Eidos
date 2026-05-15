@@ -163,26 +163,34 @@ impl ArucoDetections {
         }
         self.items
             .sort_by(|a, b| detection_area(b).total_cmp(&detection_area(a)));
-        let mut kept: Vec<ArucoDetection2d> = Vec::new();
-        'outer: for detection in self.items.drain(..) {
-            let (cx, cy) = detection_center(&detection);
-            for existing in &kept {
-                if existing.id != detection.id {
+        let mut kept_len = 0;
+        for read_index in 0..self.items.len() {
+            let (cx, cy) = detection_center(&self.items[read_index]);
+            let id = self.items[read_index].id;
+            let mut duplicate = false;
+            for existing in &self.items[..kept_len] {
+                if existing.id != id {
                     continue;
                 }
                 let (ex, ey) = detection_center(existing);
                 if (cx - ex).powi(2) + (cy - ey).powi(2) <= dist2 {
-                    continue 'outer;
+                    duplicate = true;
+                    break;
                 }
             }
-            kept.push(detection);
+            if duplicate {
+                continue;
+            }
+            if kept_len != read_index {
+                self.items.swap(kept_len, read_index);
+            }
+            kept_len += 1;
         }
-        kept.sort_by_key(|detection| detection.id);
-        self.items = kept;
+        self.items.truncate(kept_len);
+        self.items.sort_by_key(|detection| detection.id);
     }
 
     pub fn dedup_spatial(&mut self, config: SpatialMergeConfig) {
-        let mut kept: Vec<ArucoDetection2d> = Vec::new();
         let dist = config.center_dist_px.max(0.0);
         if dist <= 0.0 {
             return;
@@ -190,10 +198,12 @@ impl ArucoDetections {
         let dist2 = dist * dist;
         self.items
             .sort_by(|a, b| detection_area(b).total_cmp(&detection_area(a)));
-        'outer: for detection in self.items.drain(..) {
-            let (cx, cy) = detection_center(&detection);
-            let area = detection_area(&detection);
-            for existing in &kept {
+        let mut kept_len = 0;
+        for read_index in 0..self.items.len() {
+            let (cx, cy) = detection_center(&self.items[read_index]);
+            let area = detection_area(&self.items[read_index]);
+            let mut duplicate = false;
+            for existing in &self.items[..kept_len] {
                 let (ex, ey) = detection_center(existing);
                 if (cx - ex).powi(2) + (cy - ey).powi(2) > dist2 {
                     continue;
@@ -207,17 +217,24 @@ impl ArucoDetections {
                     continue;
                 }
                 if config.max_corner_dist_px > 0.0
-                    && quad_min_avg_corner_dist2(&detection.quad, &existing.quad)
+                    && quad_min_avg_corner_dist2(&self.items[read_index].quad, &existing.quad)
                         > config.max_corner_dist_px.powi(2)
                 {
                     continue;
                 }
-                continue 'outer;
+                duplicate = true;
+                break;
             }
-            kept.push(detection);
+            if duplicate {
+                continue;
+            }
+            if kept_len != read_index {
+                self.items.swap(kept_len, read_index);
+            }
+            kept_len += 1;
         }
-        kept.sort_by_key(|detection| detection.id);
-        self.items = kept;
+        self.items.truncate(kept_len);
+        self.items.sort_by_key(|detection| detection.id);
     }
 
     pub fn filter_area(&mut self, config: DetectionAreaFilterConfig) {
