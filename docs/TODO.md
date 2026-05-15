@@ -59,6 +59,8 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Proof: focused 1080p all-fixture before/after showed `0` time regressions and `0` scratch regressions; sparse GREY improved `889.46 us -> 704.79 us`, gradient GREY improved `1.23 ms -> 1.03 ms`, sparse R8 improved `788.19 us -> 706.09 us`.
   - Completed sub-task: component-only connected-components queries now use an explicit no-label-image API, and the benchmark uses it because it only consumes component metadata.
   - Proof: focused 1080p all-fixture rerun with `120` iterations showed `0` time regressions and `0` scratch regressions; connected-components rows dropped about `7.91-7.92 MiB` scratch and improved `12/14` rows, with worst runtime now `1.05 ms`.
+  - Completed sub-task: verified the current mask workspace reduction pass with focused unit coverage and the full `eidos-mask` test suite before committing.
+  - Proof: `cargo test -p eidos-mask connected_components_can_skip_label_image_for_component_only_queries`; `cargo test -p eidos-mask morphological_reconstruction_identical_marker_mask_uses_zero_scratch_copy`; `cargo test -p eidos-mask cleanup`; `cargo test -p eidos-mask distance_transform`; `cargo test -p eidos-mask components`; `cargo test -p eidos-mask`.
 
 - [ ] Attack shared failure class 3: frontier/active-set iteration.
   - Affected slow rows: `skeletonize`, `skeletonize_zhang_suen`, `threshold_hysteresis`, `reconstruct_morphology`, flood/cleanup paths.
@@ -112,6 +114,8 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Proof: focused 1080p all-fixture comparison had `0` regressions over `10%` and `50 us`; sparse GREY improved by `20.76%`, gradient GREY by `16.26%`, and sparse R8 by `10.42%`.
   - Completed sub-task: exposed `ConnectedComponents::apply_without_label_image` for component-only callers and changed the benchmark to use it instead of materializing an unused full-frame `u32` label image.
   - Proof: focused 1080p all-fixture comparison with `120` iterations had `0` regressions over `10%` and `50 us`; connected-components scratch dropped from roughly `7.92-8.51 MiB` to `10.05-613.78 KiB`, and worst runtime dropped to `1.05 ms`.
+  - Completed sub-task: committed the verified mask workspace reduction set, covering radius-1 neighborhood filters, bounded small-hole cleanup, run-length small-noise cleanup, no-label connected components, L2 distance-transform column scratch reduction, reconstruction identical-copy zero scratch, and iterative skeleton full-width erosion routing.
+  - Proof: full `eidos-mask` test suite passed with `127` tests before commit; `cargo fmt --check` passed.
   - Rejected sub-task: shrinking `ComponentRun` coordinates from `usize` to `u32` reduced `remove_small_noise` worst scratch from `613.80 KiB` to `356.80 KiB` but regressed fragmented/random runtime from `1.10 ms` to `1.32 ms`; do not use without a faster implementation.
   - Rejected sub-task: direct flood/run scan for `remove_small_noise` reduced scratch from `8.51 MiB` to `317.12 KiB` but regressed worst runtime from `3.94 ms` to `6.16 ms`; do not use that approach.
   - Rejected sub-task: ordered previous-row run windowing for connected components improved some fragmented cleanup rows but regressed sparse connected-components rows by up to `35.72%`; do not use this scan strategy without a no-regression sparse path.

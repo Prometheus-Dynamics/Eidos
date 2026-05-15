@@ -14,9 +14,14 @@ pub(crate) fn neighborhood_mask(
     if radius == 0 {
         return Ok(());
     }
+    let shape = mask.as_frame().plane_shape(0)?;
+    let width = shape.width;
+    let height = shape.height;
+    if radius == 1 {
+        integral.clear();
+        return neighborhood_mask_radius1_in_place(mask, width, height, config, majority, output);
+    }
     let rows = mask.as_frame().visible_rows(0)?;
-    let width = rows.row_bytes();
-    let height = rows.len();
     build_integral(rows, width, height, integral)?;
     output.clear();
     output.resize(width.saturating_mul(height), 0);
@@ -47,6 +52,143 @@ pub(crate) fn neighborhood_mask(
         row.data()[..width].copy_from_slice(&output[y * width..(y + 1) * width]);
     });
     Ok(())
+}
+
+fn neighborhood_mask_radius1_in_place(
+    mask: &mut MaskFrame,
+    width: usize,
+    height: usize,
+    config: NeighborhoodConfig,
+    majority: bool,
+    output: &mut Vec<u8>,
+) -> EidosResult<()> {
+    output.clear();
+    if width == 0 || height == 0 {
+        return Ok(());
+    }
+    let row_buffers = height.min(2);
+    output.resize(width.saturating_mul(row_buffers), 0);
+    let mut planes = mask.as_frame_mut().planes_mut();
+    let plane = planes
+        .get_mut(0)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "radius-1 neighborhood mask has no writable plane",
+        })?;
+    let stride = plane.stride();
+    let data = plane.data();
+    for y in 0..height {
+        let slot = y % row_buffers;
+        let out_start = slot * width;
+        {
+            let data_ref: &[u8] = data;
+            let prev = (y > 0).then(|| {
+                let start = (y - 1) * stride;
+                &data_ref[start..start + width]
+            });
+            let current_start = y * stride;
+            let current = &data_ref[current_start..current_start + width];
+            let next = (y + 1 < height).then(|| {
+                let start = (y + 1) * stride;
+                &data_ref[start..start + width]
+            });
+            let out = &mut output[out_start..out_start + width];
+            write_neighborhood_radius1_row(prev, current, next, out, majority, config);
+        }
+        if y > 0 {
+            let finished_slot = (y - 1) % row_buffers;
+            let src_start = finished_slot * width;
+            let dst_start = (y - 1) * stride;
+            data[dst_start..dst_start + width]
+                .copy_from_slice(&output[src_start..src_start + width]);
+        }
+    }
+    let finished_slot = (height - 1) % row_buffers;
+    let src_start = finished_slot * width;
+    let dst_start = (height - 1) * stride;
+    data[dst_start..dst_start + width].copy_from_slice(&output[src_start..src_start + width]);
+    Ok(())
+}
+
+fn write_neighborhood_radius1_row(
+    prev: Option<&[u8]>,
+    current: &[u8],
+    next: Option<&[u8]>,
+    out: &mut [u8],
+    majority: bool,
+    config: NeighborhoodConfig,
+) {
+    let width = current.len();
+    if width == 0 {
+        return;
+    }
+    let threshold = config.threshold.max(1);
+    for x in 0..width {
+        let sum = if x > 0 && x + 1 < width {
+            neighborhood_radius1_interior_sum(prev, current, next, x)
+        } else {
+            neighborhood_radius1_edge_sum(prev, current, next, x)
+        };
+        out[x] = if majority {
+            let threshold = if config.threshold == 0 {
+                (neighborhood_radius1_area(prev.is_some(), next.is_some(), x, width) / 2 + 1) as u32
+            } else {
+                config.threshold
+            };
+            if sum >= threshold { 255 } else { 0 }
+        } else if current[x] != 0 && sum <= threshold {
+            0
+        } else {
+            current[x]
+        };
+    }
+}
+
+#[inline]
+fn neighborhood_radius1_interior_sum(
+    prev: Option<&[u8]>,
+    current: &[u8],
+    next: Option<&[u8]>,
+    x: usize,
+) -> u32 {
+    row_triplet_sum(current, x)
+        + prev.map(|row| row_triplet_sum(row, x)).unwrap_or(0)
+        + next.map(|row| row_triplet_sum(row, x)).unwrap_or(0)
+}
+
+#[inline]
+fn row_triplet_sum(row: &[u8], x: usize) -> u32 {
+    u32::from(row[x - 1] != 0) + u32::from(row[x] != 0) + u32::from(row[x + 1] != 0)
+}
+
+fn neighborhood_radius1_edge_sum(
+    prev: Option<&[u8]>,
+    current: &[u8],
+    next: Option<&[u8]>,
+    x: usize,
+) -> u32 {
+    let x0 = x.saturating_sub(1);
+    let x1 = x.saturating_add(1).min(current.len().saturating_sub(1));
+    row_span_sum(current, x0, x1)
+        + prev.map(|row| row_span_sum(row, x0, x1)).unwrap_or(0)
+        + next.map(|row| row_span_sum(row, x0, x1)).unwrap_or(0)
+}
+
+fn row_span_sum(row: &[u8], x0: usize, x1: usize) -> u32 {
+    let mut sum = 0u32;
+    for value in &row[x0..=x1] {
+        sum += u32::from(*value != 0);
+    }
+    sum
+}
+
+#[inline]
+fn neighborhood_radius1_area(has_prev: bool, has_next: bool, x: usize, width: usize) -> usize {
+    let horizontal = if width == 1 || x == 0 || x + 1 == width {
+        width.min(2)
+    } else {
+        3
+    };
+    horizontal * (1 + usize::from(has_prev) + usize::from(has_next))
 }
 
 pub(crate) fn fill_mask_holes(mask: &mut MaskFrame, scratch: &mut Scratch) -> EidosResult<()> {

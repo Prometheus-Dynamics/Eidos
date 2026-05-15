@@ -763,6 +763,35 @@ fn connected_components_exports_u32_label_image() {
 }
 
 #[test]
+fn connected_components_can_skip_label_image_for_component_only_queries() {
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 3,
+    })
+    .build_mask()
+    .expect("mask");
+    mask.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            row.data()[0] = 255;
+            if y == 2 {
+                row.data()[3] = 255;
+            }
+        });
+
+    let mut components = ConnectedComponents::new();
+    let found = components
+        .apply_without_label_image(ConnectedComponentsArgs { mask: &mask })
+        .expect("components without labels");
+
+    assert_eq!(found.items.len(), 2);
+    assert!(components.labels().is_empty());
+    assert_eq!(components.diagnostics().label_bytes, 0);
+    assert_eq!(components.label_image().labels.len(), 0);
+}
+
+#[test]
 fn component_filter_removes_noise_in_place() {
     let mut mask = FrameFixture::new(FixtureSize {
         width: 5,

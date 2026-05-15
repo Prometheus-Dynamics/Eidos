@@ -243,6 +243,24 @@ impl ConnectedComponents {
         self.apply_run_length_rows(&rows, width, height, 0, 0)
     }
 
+    pub(crate) fn apply_run_length_without_label_image(
+        &mut self,
+        args: ConnectedComponentsArgs<'_>,
+    ) -> EidosResult<&Components> {
+        self.apply_without_label_image(args)
+    }
+
+    pub fn apply_without_label_image(
+        &mut self,
+        args: ConnectedComponentsArgs<'_>,
+    ) -> EidosResult<&Components> {
+        validate_mask_dst(args.mask)?;
+        let rows = args.mask.as_frame().visible_rows(0)?;
+        let width = rows.row_bytes();
+        let height = rows.len();
+        self.apply_run_length_rows_with_label_policy(&rows, width, height, 0, 0, false)
+    }
+
     fn apply_run_length_rows<R: ComponentRowSource + ?Sized>(
         &mut self,
         mask_rows: &R,
@@ -251,13 +269,31 @@ impl ConnectedComponents {
         x_offset: u32,
         y_offset: u32,
     ) -> EidosResult<&Components> {
+        self.apply_run_length_rows_with_label_policy(
+            mask_rows, width, height, x_offset, y_offset, true,
+        )
+    }
+
+    fn apply_run_length_rows_with_label_policy<R: ComponentRowSource + ?Sized>(
+        &mut self,
+        mask_rows: &R,
+        width: usize,
+        height: usize,
+        x_offset: u32,
+        y_offset: u32,
+        write_label_image: bool,
+    ) -> EidosResult<&Components> {
         let pixels = width
             .checked_mul(height)
             .ok_or(EidosError::InvalidFrameDescriptor {
                 reason: "component label buffer size overflowed",
             })?;
         self.labels.clear();
-        self.labels.resize(pixels, 0);
+        if write_label_image {
+            self.labels.resize(pixels, 0);
+        } else if self.labels.capacity() != 0 {
+            self.labels.shrink_to(0);
+        }
         self.components.items.clear();
         self.width = width;
         self.height = height;
@@ -345,8 +381,10 @@ impl ConnectedComponents {
                 .max_x
                 .max(x_offset.saturating_add(run.end_x as u32));
             component.max_y = component.max_y.max(y_offset.saturating_add(run.y as u32));
-            for x in run.start_x..=run.end_x {
-                self.labels[run.y * width + x] = final_label;
+            if write_label_image {
+                for x in run.start_x..=run.end_x {
+                    self.labels[run.y * width + x] = final_label;
+                }
             }
         }
 
@@ -355,7 +393,11 @@ impl ConnectedComponents {
             run_count: self.runs.len(),
             queue_high_water: 0,
             label_width_bits: 32,
-            label_bytes: self.labels.capacity().saturating_mul(size_of::<u32>()),
+            label_bytes: if write_label_image {
+                self.labels.capacity().saturating_mul(size_of::<u32>())
+            } else {
+                0
+            },
         };
         Ok(&self.components)
     }
@@ -422,6 +464,45 @@ impl ConnectedComponents {
         args: ComponentFilterArgs<'_>,
     ) -> EidosResult<()> {
         self.filter_mask_by_label_set(labels, false, args)
+    }
+
+    pub(crate) fn remove_run_spans_by_area_at_most(
+        &mut self,
+        max_area: u32,
+        args: ComponentFilterArgs<'_>,
+    ) -> EidosResult<()> {
+        validate_mask_dst(args.mask)?;
+        validate_writable(args.mask.as_frame_mut())?;
+        let shape = args.mask.as_frame().plane_shape(0)?;
+        if self.width != shape.width || self.height != shape.height {
+            return Err(EidosError::IncompatibleFrames {
+                reason: "component runs do not match mask shape",
+            });
+        }
+        let mut planes = args.mask.as_frame_mut().planes_mut();
+        let plane = planes
+            .get_mut(0)
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "component run area filter mask has no writable plane",
+            })?;
+        let stride = plane.stride();
+        let data = plane.data();
+        for run in self.runs.iter().copied() {
+            let root = find_label(&mut self.parent_labels, run.label) as usize;
+            let label = self.final_labels.get(root).copied().unwrap_or(0);
+            let remove = label == 0
+                || self
+                    .components
+                    .items
+                    .get(label.saturating_sub(1) as usize)
+                    .map(|component| component.area <= max_area)
+                    .unwrap_or(false);
+            if remove {
+                let row_start = run.y * stride;
+                data[row_start + run.start_x..=row_start + run.end_x].fill(0);
+            }
+        }
+        Ok(())
     }
 
     pub fn keep_top_n_by_area(

@@ -1374,6 +1374,28 @@ fn morphological_reconstruction_reuses_frontier_buffers_between_frames() {
 }
 
 #[test]
+fn morphological_reconstruction_identical_marker_mask_uses_zero_scratch_copy() {
+    let marker = mask_frame(4, 3, 0, &[0, 255, 0, 0, 255, 255, 255, 0, 0, 255, 0, 0]);
+    let mask = mask_frame(4, 3, 0, &[0, 255, 0, 0, 255, 255, 255, 0, 0, 255, 0, 0]);
+    let mut dst = mask_frame(4, 3, 0, &[0; 12]);
+    let mut reconstruction = MorphologicalReconstruction::new(Connectivity::Four);
+
+    reconstruction
+        .apply(MorphologicalReconstructionArgs {
+            marker: &marker,
+            mask: &mask,
+            dst: &mut dst,
+        })
+        .expect("reconstruction");
+
+    assert_eq!(
+        visible_mask_bytes(&dst, 4, 3),
+        vec![0, 255, 0, 0, 255, 255, 255, 0, 0, 255, 0, 0]
+    );
+    assert_eq!(reconstruction.scratch_capacity_bytes(), 0);
+}
+
+#[test]
 fn morphology_open_removes_isolated_pixel() {
     let mut src = FrameFixture::new(FixtureSize {
         width: 5,
@@ -1863,7 +1885,7 @@ fn neighborhood_filters_reuse_output_storage_between_frames() {
         majority.scratch_capacity_bytes(),
         integral_capacity * std::mem::size_of::<u32>() + output_capacity
     );
-    assert!(output_capacity >= 32);
+    assert_eq!(majority.output.len(), 16);
 
     let mut sparse = SparsePruner::new(NeighborhoodConfig {
         radius: 1,
@@ -1876,6 +1898,7 @@ fn neighborhood_filters_reuse_output_storage_between_frames() {
         sparse.scratch_capacity_bytes(),
         sparse.integral.capacity() * std::mem::size_of::<u32>() + sparse.output.capacity()
     );
+    assert_eq!(sparse.output.len(), 16);
 }
 
 #[test]
@@ -2631,15 +2654,16 @@ fn cleanup_removes_small_noise_and_small_holes() {
     let rows = noise.as_frame().visible_rows(0).expect("rows");
     assert_eq!(rows.row(0).unwrap().data(), &[0, 0, 0, 0, 0, 0]);
     assert_eq!(rows.row(1).unwrap().data(), &[0, 0, 0, 255, 255, 0]);
-    assert!(remove_noise.components.labels.capacity() >= 18);
-    assert!(remove_noise.selected_labels.capacity() >= 1);
+    assert_eq!(remove_noise.components.labels.capacity(), 0);
+    assert_eq!(remove_noise.components.diagnostics().label_bytes, 0);
+    assert_eq!(remove_noise.selected_labels.capacity(), 0);
     assert!(
         remove_noise.scratch_capacity_bytes()
             >= remove_noise
                 .components
-                .labels
+                .runs
                 .capacity()
-                .saturating_mul(std::mem::size_of::<u32>())
+                .saturating_mul(std::mem::size_of::<crate::types::ComponentRun>())
     );
 
     let mut holes = FrameFixture::new(FixtureSize {
@@ -2663,17 +2687,6 @@ fn cleanup_removes_small_noise_and_small_holes() {
     remove
         .apply(MaskInPlaceArgs { mask: &mut holes })
         .expect("remove holes");
-    let background_ptr = remove
-        .background
-        .as_ref()
-        .expect("background")
-        .as_frame()
-        .visible_rows(0)
-        .expect("background rows")
-        .row(0)
-        .expect("background row")
-        .data()
-        .as_ptr();
     let rows = holes.as_frame().visible_rows(0).expect("rows");
     assert_eq!(rows.row(2).unwrap().data()[2], 255);
     assert_eq!(rows.row(2).unwrap().data()[4], 0);
@@ -2698,30 +2711,11 @@ fn cleanup_removes_small_noise_and_small_holes() {
             mask: &mut next_holes,
         })
         .expect("remove next holes");
-    let reused_background_ptr = remove
-        .background
-        .as_ref()
-        .expect("background")
-        .as_frame()
-        .visible_rows(0)
-        .expect("background rows")
-        .row(0)
-        .expect("background row")
-        .data()
-        .as_ptr();
-    assert_eq!(background_ptr, reused_background_ptr);
-    assert!(remove.components.labels.capacity() >= 25);
-    assert!(remove.selected_labels.capacity() >= 1);
+    assert!(remove.background.is_none());
+    assert_eq!(remove.components.labels.capacity(), 0);
+    assert!(remove.selected_labels.capacity() <= 16);
     assert!(remove.scratch_diagnostics().named_regions >= 1);
-    assert!(
-        remove.scratch_capacity_bytes()
-            > remove.scratch_diagnostics().peak_capacity_bytes
-                + remove
-                    .components
-                    .labels
-                    .capacity()
-                    .saturating_mul(std::mem::size_of::<u32>())
-    );
+    assert!(remove.scratch_capacity_bytes() >= remove.scratch_diagnostics().peak_capacity_bytes);
 }
 
 #[test]
@@ -2930,6 +2924,38 @@ fn iterative_skeletonize_full_rectangle_matches_final_erosion_skeleton() {
             0, 0, 0, 0, 0, 0,
         ]
     );
+}
+
+#[test]
+fn iterative_skeletonize_full_width_sparse_band_matches_centerline() {
+    let width = 11usize;
+    let height = 9usize;
+    let mut source = vec![0; width * height];
+    for y in 3..=5 {
+        source[y * width..(y + 1) * width].fill(255);
+    }
+    let src = mask_frame(width as u32, height as u32, 0, &source);
+    let mut dst = mask_frame(width as u32, height as u32, 2, &vec![0; width * height]);
+
+    Skeletonize::new()
+        .apply(MorphologyArgs {
+            src: &src,
+            dst: &mut dst,
+        })
+        .expect("skeletonize");
+
+    let mut expected = vec![0; width * height];
+    expected[4 * width + 1..4 * width + width - 1].fill(255);
+    assert_eq!(visible_mask_bytes(&dst, width, height), expected);
+    let plane = dst.as_frame().planes().pop().expect("dst plane");
+    let stride = plane.stride();
+    for y in 0..height {
+        assert_eq!(
+            &plane.data()[y * stride + width..(y + 1) * stride],
+            &[0xA5; 2],
+            "row {y} padding"
+        );
+    }
 }
 
 #[test]

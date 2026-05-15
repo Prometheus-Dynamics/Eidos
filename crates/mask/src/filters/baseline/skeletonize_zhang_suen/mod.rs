@@ -207,19 +207,39 @@ pub(crate) fn skeleton_erode_rect3x3_bounded(
         let curr = curr.data();
         let next = next.data();
         let dst = dst_row.data();
-        for x in min_x..=max_x {
-            let eroded = prev[x - 1] != 0
-                && prev[x] != 0
-                && prev[x + 1] != 0
-                && curr[x - 1] != 0
-                && curr[x] != 0
-                && curr[x + 1] != 0
-                && next[x - 1] != 0
-                && next[x] != 0
-                && next[x + 1] != 0;
-            if eroded {
-                dst[x] = 255;
-                next_bounds.include(x, y);
+        if min_x == 1 && max_x == width - 2 {
+            dst[0] = 0;
+            dst[width - 1] = 0;
+            eidos_frame::binary_morphology_3x3_inner_row(
+                eidos_frame::BinaryMorphology3x3Mode::Erode,
+                prev,
+                curr,
+                next,
+                dst,
+            );
+            if let Some(first) = eidos_frame::first_nonzero_u8(&dst[1..width - 1]) {
+                let first = first + 1;
+                let last = eidos_frame::last_nonzero_u8(&dst[1..width - 1])
+                    .expect("bounded skeleton erosion row has a first foreground pixel")
+                    + 1;
+                next_bounds.include(first, y);
+                next_bounds.include(last, y);
+            }
+        } else {
+            for x in min_x..=max_x {
+                let eroded = prev[x - 1] != 0
+                    && prev[x] != 0
+                    && prev[x + 1] != 0
+                    && curr[x - 1] != 0
+                    && curr[x] != 0
+                    && curr[x + 1] != 0
+                    && next[x - 1] != 0
+                    && next[x] != 0
+                    && next[x + 1] != 0;
+                if eroded {
+                    dst[x] = 255;
+                    next_bounds.include(x, y);
+                }
             }
         }
     });

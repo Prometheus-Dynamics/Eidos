@@ -6,103 +6,325 @@ pub(crate) fn remove_small_noise(
     remove: &mut Vec<u32>,
 ) -> EidosResult<()> {
     remove.clear();
-    remove.extend(
-        components
-            .apply(ConnectedComponentsArgs { mask })?
-            .items
-            .iter()
-            .filter(|component| component.area <= config.max_area)
-            .map(|component| component.label),
-    );
-    components.remove_labels(remove, crate::ComponentFilterArgs { mask })
-}
-
-pub(crate) fn reusable_background_mask<'a>(
-    src: &MaskFrame,
-    background: &'a mut Option<MaskFrame>,
-) -> EidosResult<&'a mut MaskFrame> {
-    let src_descriptor = src.as_frame().descriptor();
-    let reuse = background
-        .as_ref()
-        .map(|mask| {
-            let descriptor = mask.as_frame().descriptor();
-            descriptor.width == src_descriptor.width
-                && descriptor.height == src_descriptor.height
-                && descriptor.fourcc == src_descriptor.fourcc
-        })
-        .unwrap_or(false);
-    if !reuse {
-        *background = Some(allocate_mask_like(eidos_frame::AllocateMaskLike {
-            src: src.as_frame(),
-            timestamp: src.as_frame().meta().timestamp,
-            stride_alignment: None,
-            plane_alignment: None,
-        })?);
+    if remove.capacity() != 0 {
+        remove.shrink_to(0);
     }
-    let background = background
-        .as_mut()
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "hole cleanup background mask was not allocated",
-        })?;
-    background.as_frame_mut().meta_mut().timestamp = src.as_frame().meta().timestamp;
-    copy_mask(src, background)?;
-    Ok(background)
+    components.apply_run_length_without_label_image(ConnectedComponentsArgs { mask })?;
+    components
+        .remove_run_spans_by_area_at_most(config.max_area, crate::ComponentFilterArgs { mask })
 }
 
 pub(crate) fn remove_small_holes(
     mask: &mut MaskFrame,
     config: AreaCleanupConfig,
     scratch: &mut Scratch,
-    border_state: &mut BorderClearState,
+    _border_state: &mut BorderClearState,
     background: &mut Option<MaskFrame>,
-    components: &mut ConnectedComponents,
-    remove: &mut Vec<u32>,
+    _components: &mut ConnectedComponents,
+    component_runs: &mut Vec<u32>,
 ) -> EidosResult<()> {
-    let background = reusable_background_mask(mask, background)?;
-    invert_binary_mask(background)?;
-    clear_border_components(background, scratch, border_state)?;
-    remove.clear();
-    remove.extend(
-        components
-            .apply(ConnectedComponentsArgs { mask: background })?
-            .items
-            .iter()
-            .filter(|component| component.area <= config.max_area)
-            .map(|component| component.label),
-    );
-    components.keep_labels(remove, crate::ComponentFilterArgs { mask: background })?;
-    apply_hole_mask(mask, background)?;
+    *background = None;
+    fill_small_holes_in_place(mask, config.max_area, scratch, component_runs)?;
     Ok(())
 }
 
-pub(crate) fn invert_binary_mask(mask: &mut MaskFrame) -> EidosResult<()> {
+fn fill_small_holes_in_place(
+    mask: &mut MaskFrame,
+    max_area: u32,
+    scratch: &mut Scratch,
+    component_runs: &mut Vec<u32>,
+) -> EidosResult<()> {
     validate_mask_dst(mask)?;
     validate_writable(mask.as_frame_mut())?;
     let width = mask.as_frame().plane_shape(0)?.width;
-    let mut rows = mask.as_frame_mut().visible_rows_mut(0)?;
-    rows.for_each_row_mut(|_, mut row| {
-        for value in &mut row.data()[..width] {
-            *value = if *value == 0 { 255 } else { 0 };
+    let height = mask.as_frame().plane_shape(0)?.height;
+    let pixels = width.saturating_mul(height);
+    validate_u32_queue_capacity(
+        pixels,
+        "small-hole scan queue exceeds u32 pixel index capacity",
+    )?;
+    let visited_bytes = flat_len(pixels);
+    let (visited, queue) =
+        scratch.named_bytes_and_u32_stack_buffer("small-hole-visited", visited_bytes);
+    visited.fill(0);
+    let mut planes = mask.as_frame_mut().planes_mut();
+    let plane = planes
+        .get_mut(0)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "small-hole mask has no writable plane",
+        })?;
+    let stride = plane.stride();
+    let data = plane.data();
+    let Some(bounds) = foreground_bounds(data, width, height, stride) else {
+        return Ok(());
+    };
+    for y in bounds.min_y..=bounds.max_y {
+        let row_start = y * stride;
+        let mut x = bounds.min_x;
+        while x <= bounds.max_x {
+            while x < width && data[row_start + x] != 0 {
+                x += 1;
+            }
+            if x > bounds.max_x {
+                break;
+            }
+            let index = y * width + x;
+            if flat_get(visited, index) {
+                x += 1;
+                while x <= bounds.max_x
+                    && data[row_start + x] == 0
+                    && flat_get(visited, y * width + x)
+                {
+                    x += 1;
+                }
+                continue;
+            }
+            let component = collect_background_component(
+                data,
+                width,
+                stride,
+                bounds,
+                visited,
+                queue,
+                component_runs,
+                x,
+                y,
+                max_area,
+            )?;
+            if !component.touches_border && component.area <= max_area {
+                write_component_runs_value(data, stride, width, component_runs, 255);
+            }
+            x += 1;
         }
-    });
+    }
     Ok(())
 }
 
-pub(crate) fn apply_hole_mask(mask: &mut MaskFrame, holes: &MaskFrame) -> EidosResult<()> {
-    validate_same_dimensions(mask.as_frame(), holes.as_frame())?;
-    let width = mask.as_frame().plane_shape(0)?.width;
-    let hole_rows = holes.as_frame().visible_rows(0)?;
-    let mut rows = mask.as_frame_mut().visible_rows_mut(0)?;
-    rows.for_each_row_mut(|y, mut row| {
-        if let Some(hole_row) = hole_rows.row(y) {
-            for x in 0..width {
-                if hole_row.data()[x] != 0 {
-                    row.data()[x] = 255;
-                }
-            }
+#[derive(Clone, Copy)]
+struct HoleScanBounds {
+    min_x: usize,
+    max_x: usize,
+    min_y: usize,
+    max_y: usize,
+}
+
+fn foreground_bounds(
+    data: &[u8],
+    width: usize,
+    height: usize,
+    stride: usize,
+) -> Option<HoleScanBounds> {
+    let mut min_x = width;
+    let mut max_x = 0usize;
+    let mut min_y = height;
+    let mut max_y = 0usize;
+    for y in 0..height {
+        let row = &data[y * stride..y * stride + width];
+        let Some(first) = eidos_frame::first_nonzero_u8(row) else {
+            continue;
+        };
+        let last = eidos_frame::last_nonzero_u8(row).unwrap_or(first);
+        min_x = min_x.min(first);
+        max_x = max_x.max(last);
+        min_y = min_y.min(y);
+        max_y = max_y.max(y);
+    }
+    (min_y != height).then_some(HoleScanBounds {
+        min_x,
+        max_x,
+        min_y,
+        max_y,
+    })
+}
+
+#[derive(Clone, Copy)]
+struct HoleComponent {
+    area: u32,
+    touches_border: bool,
+}
+
+fn collect_background_component(
+    data: &[u8],
+    width: usize,
+    stride: usize,
+    bounds: HoleScanBounds,
+    visited: &mut [u8],
+    queue: &mut Vec<u32>,
+    component_runs: &mut Vec<u32>,
+    x: usize,
+    y: usize,
+    max_area: u32,
+) -> EidosResult<HoleComponent> {
+    queue.clear();
+    component_runs.clear();
+    let mut component = HoleComponent {
+        area: 0,
+        touches_border: false,
+    };
+    enqueue_component_background_run(
+        data,
+        width,
+        stride,
+        bounds,
+        visited,
+        queue,
+        component_runs,
+        x,
+        y,
+        max_area,
+        &mut component,
+    )?;
+    while let (Some(end_x), Some(start_x), Some(y)) = (queue.pop(), queue.pop(), queue.pop()) {
+        let y = y as usize;
+        let start_x = start_x as usize;
+        let end_x = end_x as usize;
+        if y > bounds.min_y {
+            enqueue_component_background_runs_in_span(
+                data,
+                width,
+                stride,
+                bounds,
+                visited,
+                queue,
+                component_runs,
+                y - 1,
+                start_x,
+                end_x,
+                max_area,
+                &mut component,
+            )?;
         }
-    });
+        if y < bounds.max_y {
+            enqueue_component_background_runs_in_span(
+                data,
+                width,
+                stride,
+                bounds,
+                visited,
+                queue,
+                component_runs,
+                y + 1,
+                start_x,
+                end_x,
+                max_area,
+                &mut component,
+            )?;
+        }
+    }
+    Ok(component)
+}
+
+fn enqueue_component_background_runs_in_span(
+    data: &[u8],
+    width: usize,
+    stride: usize,
+    bounds: HoleScanBounds,
+    visited: &mut [u8],
+    queue: &mut Vec<u32>,
+    component_runs: &mut Vec<u32>,
+    y: usize,
+    left: usize,
+    right: usize,
+    max_area: u32,
+    component: &mut HoleComponent,
+) -> EidosResult<()> {
+    let row_start = y * stride;
+    let mut x = left;
+    let right = right.min(bounds.max_x);
+    while x <= right {
+        let index = y * width + x;
+        if !flat_get(visited, index) && data[row_start + x] == 0 {
+            enqueue_component_background_run(
+                data,
+                width,
+                stride,
+                bounds,
+                visited,
+                queue,
+                component_runs,
+                x,
+                y,
+                max_area,
+                component,
+            )?;
+        }
+        x += 1;
+    }
     Ok(())
+}
+
+fn enqueue_component_background_run(
+    data: &[u8],
+    width: usize,
+    stride: usize,
+    bounds: HoleScanBounds,
+    visited: &mut [u8],
+    queue: &mut Vec<u32>,
+    component_runs: &mut Vec<u32>,
+    x: usize,
+    y: usize,
+    max_area: u32,
+    component: &mut HoleComponent,
+) -> EidosResult<()> {
+    let index = y * width + x;
+    if flat_get(visited, index) {
+        return Ok(());
+    }
+    let data_row_offset = y * stride;
+    if data[data_row_offset + x] != 0 {
+        return Ok(());
+    }
+    let row_offset = y * width;
+    let mut start_x = x;
+    while start_x > bounds.min_x {
+        let next = start_x - 1;
+        let next_index = row_offset + next;
+        if flat_get(visited, next_index) || data[data_row_offset + next] != 0 {
+            break;
+        }
+        start_x = next;
+    }
+    let mut end_x = x;
+    while end_x < bounds.max_x {
+        let next = end_x + 1;
+        let next_index = row_offset + next;
+        if flat_get(visited, next_index) || data[data_row_offset + next] != 0 {
+            break;
+        }
+        end_x = next;
+    }
+    flat_set_range(visited, row_offset + start_x, row_offset + end_x);
+    queue.push(y as u32);
+    queue.push(start_x as u32);
+    queue.push(end_x as u32);
+    let run_area = end_x.saturating_sub(start_x).saturating_add(1) as u32;
+    component.area = component.area.saturating_add(run_area);
+    component.touches_border |=
+        y == bounds.min_y || y == bounds.max_y || start_x == bounds.min_x || end_x == bounds.max_x;
+    if component.area <= max_area {
+        component_runs.push(y as u32);
+        component_runs.push(start_x as u32);
+        component_runs.push(end_x as u32);
+    } else {
+        component_runs.clear();
+    }
+    Ok(())
+}
+
+fn write_component_runs_value(
+    data: &mut [u8],
+    stride: usize,
+    width: usize,
+    component_runs: &[u32],
+    value: u8,
+) {
+    for run in component_runs.chunks_exact(3) {
+        let y = run[0] as usize;
+        let start_x = run[1] as usize;
+        let end_x = (run[2] as usize).min(width.saturating_sub(1));
+        let row_start = y * stride;
+        data[row_start + start_x..=row_start + end_x].fill(value);
+    }
 }
 
 pub(crate) fn validate_u32_queue_capacity(pixels: usize, reason: &'static str) -> EidosResult<()> {

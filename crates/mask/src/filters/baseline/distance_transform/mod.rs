@@ -123,7 +123,7 @@ pub(crate) fn distance_transform_l2(
     }
     let work_len = width.max(height);
     let mut has_background = false;
-    let (row_output, row_input, envelope, starts) =
+    let (_row_output, row_input, envelope, starts) =
         scratch.l2_row_work_buffers("distance-transform-l2-capped", work_len);
     let mut dst_planes = dst.as_frame_mut().planes_mut();
     let Some(mut dst_plane) = dst_planes.pop() else {
@@ -147,19 +147,16 @@ pub(crate) fn distance_transform_l2(
     }
 
     for x in 0..width {
-        for y in 0..height {
-            row_input[y] = SQUARED_U8[dst_data[y * dst_stride + x] as usize];
-        }
-        squared_distance_transform_1d_capped_u16(
-            &row_input[..height],
-            &mut row_output[..height],
+        squared_distance_transform_strided_u8_to_u8(
+            dst_data,
+            dst_stride,
+            x,
+            height,
             &mut envelope[..height],
             &mut starts[..height.saturating_add(1)],
+            &mut row_input[..height],
             OUTPUT_CAP,
         );
-        for y in 0..height {
-            dst_data[y * dst_stride + x] = rounded_l2_distance_u8(row_output[y]);
-        }
     }
     Ok(())
 }
@@ -535,6 +532,75 @@ pub(crate) fn squared_distance_transform_1d_capped_u16(
     }
 }
 
+pub(crate) fn squared_distance_transform_strided_u8_to_u8(
+    data: &mut [u8],
+    stride: usize,
+    x: usize,
+    height: usize,
+    envelope: &mut [usize],
+    starts: &mut [i64],
+    costs: &mut [u32],
+    cap: u16,
+) {
+    if height == 0 {
+        return;
+    }
+    let cap_u32 = cap as u32;
+    let mut k = 0usize;
+    let mut has_candidate = false;
+
+    for q in 0..height {
+        let cost = SQUARED_U8[data[q * stride + x] as usize];
+        if cost >= cap_u32 {
+            continue;
+        }
+        if !has_candidate {
+            envelope[0] = q;
+            costs[0] = cost;
+            starts[0] = i64::MIN;
+            starts[1] = i64::MAX;
+            has_candidate = true;
+            continue;
+        }
+        let mut s = distance_start_values(cost, q, costs[k], envelope[k]);
+        while k > 0 && s <= starts[k] {
+            k -= 1;
+            s = distance_start_values(cost, q, costs[k], envelope[k]);
+        }
+        if s <= starts[k] {
+            envelope[0] = q;
+            costs[0] = cost;
+            starts[0] = i64::MIN;
+            starts[1] = i64::MAX;
+            k = 0;
+        } else {
+            k += 1;
+            envelope[k] = q;
+            costs[k] = cost;
+            starts[k] = s;
+            starts[k + 1] = i64::MAX;
+        }
+    }
+
+    if !has_candidate {
+        for y in 0..height {
+            data[y * stride + x] = 255;
+        }
+        return;
+    }
+
+    k = 0;
+    for q in 0..height {
+        while starts[k + 1] <= q as i64 {
+            k += 1;
+        }
+        let source = envelope[k];
+        let delta = q.abs_diff(source) as u32;
+        let distance = costs[k].saturating_add(delta.saturating_mul(delta));
+        data[q * stride + x] = rounded_l2_distance_u8(distance.min(cap_u32) as u16);
+    }
+}
+
 pub(crate) fn horizontal_binary_squared_distance_row_capped_u8(
     src: &[u8],
     width: usize,
@@ -581,10 +647,19 @@ pub(crate) fn capped_square_u8(distance: u16, cap: u8) -> u8 {
 }
 
 pub(crate) fn distance_start(input: &[u32], q: usize, source: usize) -> i64 {
+    distance_start_values(input[q], q, input[source], source)
+}
+
+pub(crate) fn distance_start_values(
+    q_value: u32,
+    q: usize,
+    source_value: u32,
+    source: usize,
+) -> i64 {
     let q_i = q as i64;
     let source_i = source as i64;
-    let q_value = input[q] as i64 + q_i * q_i;
-    let source_value = input[source] as i64 + source_i * source_i;
+    let q_value = q_value as i64 + q_i * q_i;
+    let source_value = source_value as i64 + source_i * source_i;
     let numerator = q_value - source_value;
     let denominator = 2 * (q_i - source_i);
     div_floor_i64(numerator, denominator) + 1
