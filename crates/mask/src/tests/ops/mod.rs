@@ -1948,6 +1948,27 @@ fn downscale_matches_block_average_oracles_for_factor_modes() {
 }
 
 #[test]
+fn downscale_preserves_padding_on_one_column_odd_factor_frames() {
+    let source = [9, 30, 60, 90, 120];
+    let src = mask_frame(1, 5, 3, &source);
+    let mut dst = mask_frame(1, 1, 4, &[0xA5]);
+
+    MaskDownscale::new(MaskDownscaleConfig { factor: 3 })
+        .apply(MaskDownscaleArgs {
+            src: &src,
+            dst: &mut dst,
+        })
+        .expect("downscale one-column odd factor");
+
+    assert_eq!(
+        visible_mask_bytes(&dst, 1, 1),
+        downscale_average_oracle(&source, 1, 5, 3)
+    );
+    let plane = dst.as_frame().planes().pop().expect("dst plane");
+    assert_eq!(&plane.data()[1..plane.stride()], &[0xA5; 4]);
+}
+
+#[test]
 fn seeded_flood_fill_replaces_connected_seed_region_only() {
     let mut mask = FrameFixture::new(FixtureSize {
         width: 5,
