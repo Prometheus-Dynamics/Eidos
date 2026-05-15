@@ -259,7 +259,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 ### `eidos-io`
 
 - [x] Ensure decode/encode paths can produce native formats directly when downstream ops prefer them. IO decode coverage now asserts PGM emits `R8`, PPM emits `RGB3`, and raw frame loads preserve the sidecar FourCC with native path metrics and zero conversions/materializations.
-- [ ] Add zero-copy frame wrapping where external buffers outlive the operation.
+- [x] Add zero-copy frame wrapping where external buffers outlive the operation. `wrap_raw_frame_buffer` now wraps caller-owned `Arc<[u8]>` raw buffers as read-only external `FrameLease`s when the buffer already matches the declared stride layout, records borrowed-output metrics, and rejects visible-only padded buffers that would require materialization.
 - [x] Add stride and alignment metadata preservation through IO. Raw frame load reports now record output stride, visible row bytes, per-row padding, padded-vs-visible input, bytes read, allocated output bytes, and native format-preserving metrics; fixture/raw sidecars continue to round-trip plane stride and offset metadata.
 - [x] Add conversion-avoidance notes for camera/video ingest paths. See `docs/video-ingest-conversion-avoidance.md`.
 - [x] Add metrics for decode output format and conversion materialization. PGM and PPM debug loaders now expose report-returning APIs with output FourCC/channel, encoded bytes read, decoded bytes written, allocated-output bytes, conversion count, and materialization count while the old frame-only loaders route through the measured path.

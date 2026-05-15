@@ -1,6 +1,7 @@
 use super::*;
 use eidos_frame::FrameRoi;
 use eidos_test_fixtures::{FixtureSize, FrameFixture};
+use std::sync::Arc;
 
 #[test]
 pub(super) fn metadata_report_includes_descriptor_fields() {
@@ -544,6 +545,61 @@ pub(super) fn io_decode_paths_emit_native_formats_without_conversion() {
         assert_eq!(metrics.counters.materializations, 0);
     }
     let _ = fs::remove_dir_all(base);
+}
+
+#[test]
+pub(super) fn raw_frame_zero_copy_wraps_external_stride_buffer() {
+    let data: Arc<[u8]> = Arc::from([1, 2, 9, 3, 4, 8]);
+    let spec = RawFrameSpec {
+        fourcc: "R8".to_owned(),
+        width: 2,
+        height: 2,
+        stride: 3,
+        timestamp: 123,
+    };
+
+    let (frame, report) = wrap_raw_frame_buffer(WrapRawFrameBuffer {
+        data: Arc::clone(&data),
+        spec: &spec,
+    })
+    .expect("wrap");
+
+    assert_eq!(Arc::strong_count(&data), 2);
+    assert_eq!(frame.meta().timestamp, 123);
+    assert_eq!(frame.descriptor().fourcc, FourCc::R8);
+    assert_eq!(frame.planes().pop().expect("plane").data(), data.as_ref());
+    assert_eq!(report.source_format, "external raw frame");
+    assert_eq!(report.output_stride, 3);
+    assert_eq!(report.visible_row_bytes, 2);
+    assert_eq!(report.padding_bytes_per_row, 1);
+    assert_eq!(report.bytes_read, 0);
+    assert_eq!(report.output_bytes_allocated, 0);
+    assert_eq!(report.metrics.output_storage, CvOutputStorage::Borrowed);
+    assert_eq!(report.metrics.counters.input_bytes_read, 6);
+    assert_eq!(report.metrics.counters.output_bytes_written, 0);
+    assert_eq!(report.metrics.counters.output_bytes_allocated, 0);
+    assert_eq!(report.metrics.counters.output_allocations, 0);
+    assert_eq!(report.metrics.counters.conversions, 0);
+    assert_eq!(report.metrics.counters.materializations, 0);
+}
+
+#[test]
+pub(super) fn raw_frame_zero_copy_rejects_visible_only_padded_buffer() {
+    let data: Arc<[u8]> = Arc::from([1, 2, 3, 4]);
+    let spec = RawFrameSpec {
+        fourcc: "R8".to_owned(),
+        width: 2,
+        height: 2,
+        stride: 3,
+        timestamp: 0,
+    };
+
+    let err = match wrap_raw_frame_buffer(WrapRawFrameBuffer { data, spec: &spec }) {
+        Ok(_) => panic!("visible-only padded input needs materialization"),
+        Err(err) => err,
+    };
+
+    assert!(matches!(err, EidosError::InvalidFrameDescriptor { .. }));
 }
 
 #[test]

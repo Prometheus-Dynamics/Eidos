@@ -13,10 +13,10 @@ use std::time::Instant;
 
 pub use styx::core::{
     buffer::{
-        BufferPool, FrameAllocation, FrameLease, FrameLeaseDescriptor, FrameMeta, FrameMutability,
-        FramePlaneDescriptor, FramePlaneShape, FrameResidency, FrameValidationError, Plane,
-        PlaneLayout, PlaneMut, VisibleRow, VisibleRowMut, VisibleRows, VisibleRowsMut,
-        plane_layout_from_dims, plane_layout_with_stride,
+        BufferPool, ExternalBacking, FrameAllocation, FrameLease, FrameLeaseDescriptor, FrameMeta,
+        FrameMutability, FramePlaneDescriptor, FramePlaneShape, FrameResidency,
+        FrameValidationError, Plane, PlaneLayout, PlaneMut, VisibleRow, VisibleRowMut, VisibleRows,
+        VisibleRowsMut, plane_layout_from_dims, plane_layout_with_stride,
     },
     format::{
         BitDepth, Channel, ChromaSubsampling, ColorSpace, FourCc, FrameLayoutInfo,

@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
 use eidos_core::{CvOperationMetrics, EidosError, FrameLease, RasterRole};
 use eidos_frame::FrameRoi;
@@ -91,6 +91,12 @@ pub struct RawFrameSpec {
 #[derive(Clone, Copy)]
 pub struct LoadRawFrame<'a, P: AsRef<Path>> {
     pub path: P,
+    pub spec: &'a RawFrameSpec,
+}
+
+#[derive(Clone)]
+pub struct WrapRawFrameBuffer<'a> {
+    pub data: Arc<[u8]>,
     pub spec: &'a RawFrameSpec,
 }
 

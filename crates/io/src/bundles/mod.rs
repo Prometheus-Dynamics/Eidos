@@ -124,6 +124,94 @@ pub fn load_raw_frame_with_report<P: AsRef<Path>>(
     Ok((frame, report))
 }
 
+pub fn wrap_raw_frame_buffer(
+    args: WrapRawFrameBuffer<'_>,
+) -> EidosResult<(FrameLease, RawFrameLoadReport)> {
+    let fourcc = parse_fourcc(&args.spec.fourcc)?;
+    let resolution = Resolution::new(args.spec.width, args.spec.height).ok_or(
+        EidosError::InvalidFrameDescriptor {
+            reason: "raw fixture width and height must be non-zero",
+        },
+    )?;
+    let format_class = FrameFormatClass::from_fourcc(fourcc);
+    let visible_stride = visible_row_bytes(args.spec.width, format_class)
+        .ok_or(EidosError::UnsupportedFormat { fourcc })?;
+    if args.spec.stride < visible_stride {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "raw fixture stride is smaller than visible row bytes",
+        });
+    }
+    let layout = plane_layout_with_stride(resolution.width, resolution.height, args.spec.stride);
+    if args.data.len() != layout.len {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "zero-copy raw frame buffer must include declared stride bytes",
+        });
+    }
+
+    let format = MediaFormat::new(fourcc, resolution, ColorSpace::Unknown);
+    let meta =
+        FrameMeta::new(format, args.spec.timestamp).with_mutability(FrameMutability::ReadOnly);
+    let backing: std::sync::Arc<dyn ExternalBacking> =
+        std::sync::Arc::new(RawFrameExternalBacking { data: args.data });
+    let frame = FrameLease::from_external(meta, smallvec::smallvec![layout], backing);
+    frame.validate_plane_layouts()?;
+
+    let mut state = eidos_core::CvMetricsState::new(CvOperationId::IoRawFrameDecode);
+    state.set_level(eidos_core::CvMetricsLevel::Summary);
+    let timer = state.begin(
+        fourcc,
+        fourcc,
+        CvDimensions {
+            width: args.spec.width,
+            height: args.spec.height,
+        },
+        None,
+    );
+    state.select_path(CvPathKind::Native);
+    state.select_backend(CvBackendKind::ScalarSpecialized);
+    state.record_pixels(
+        u64::from(args.spec.width) * u64::from(args.spec.height),
+        u64::from(args.spec.width) * u64::from(args.spec.height),
+    );
+    state.record_io_bytes(layout.len as u64, 0);
+    state.record_borrowed_output();
+    state.finish(timer);
+
+    let report = RawFrameLoadReport {
+        schema_version: 1,
+        source_format: "external raw frame".to_owned(),
+        output_fourcc: trim_fourcc(fourcc),
+        width: args.spec.width,
+        height: args.spec.height,
+        output_stride: args.spec.stride,
+        visible_row_bytes: visible_stride,
+        padding_bytes_per_row: args.spec.stride.saturating_sub(visible_stride),
+        input_includes_padding: true,
+        bytes_read: 0,
+        output_bytes_allocated: 0,
+        metrics: state.metrics().clone(),
+    };
+    Ok((frame, report))
+}
+
+struct RawFrameExternalBacking {
+    data: std::sync::Arc<[u8]>,
+}
+
+impl ExternalBacking for RawFrameExternalBacking {
+    fn plane_data(&self, index: usize) -> Option<&[u8]> {
+        (index == 0).then_some(self.data.as_ref())
+    }
+
+    fn backing_bytes(&self) -> Option<usize> {
+        Some(self.data.len())
+    }
+
+    fn backing_kind(&self) -> &'static str {
+        "eidos-io-raw-frame"
+    }
+}
+
 pub fn read_raw_frame_spec(path: impl AsRef<Path>) -> EidosResult<RawFrameSpec> {
     let file = File::open(path)?;
     serde_json::from_reader(file)
