@@ -470,6 +470,7 @@ Current memory pressure is mainly explicit scratch, not allocator churn.
 - [x] Replace full-frame mark buffers with compact state. Zhang-Suen no longer uses a full-frame deletion mark image; it stores delayed deletion marks as compact `u16` indices for frames up to `u16::MAX` pixels and falls back to `u32` indices only above that range, preserving the required delayed deletion semantics.
 - [x] Reuse active frontier storage between sub-iterations. Zhang-Suen deletion marks are retained and cleared across sub-iterations instead of reallocated.
 - [x] Store candidate rows as ranges or bitsets, not repeated pixel indices where possible. Zhang-Suen uses compact `u16` deletion indices for frames up to `u16::MAX` pixels, falls back to `u32` only above that, and now carries retained per-row dirty scan ranges between sub-iterations.
+- [x] Compact Zhang-Suen dirty row ranges to 32-bit coordinates. Focused scratch check `metrics/current-zhang-suen-u32-row-ranges-2026-05-14` reduced peak scratch from `77.75 KiB` to `60.88 KiB` while keeping the same dirty-row frontier semantics.
 - [ ] Target: reduce `skeletonize` scratch from `3.96 MiB` to under `1 MiB`, then test if under `100 KiB` is realistic for 1080p.
 
 ### Color Histogram Scratch

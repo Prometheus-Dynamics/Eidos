@@ -667,32 +667,40 @@ pub struct Skeletonize {
 
 #[derive(Clone, Copy)]
 pub(crate) struct ZhangSuenRowRange {
-    pub(crate) min_x: usize,
-    pub(crate) max_x: usize,
+    pub(crate) min_x: u32,
+    pub(crate) max_x: u32,
 }
 
 impl ZhangSuenRowRange {
     pub(crate) fn empty() -> Self {
         Self {
-            min_x: usize::MAX,
+            min_x: u32::MAX,
             max_x: 0,
         }
     }
 
     pub(crate) fn is_empty(self) -> bool {
-        self.min_x == usize::MAX
+        self.min_x == u32::MAX
     }
 
     pub(crate) fn include(&mut self, min_x: usize, max_x: usize) {
-        self.min_x = self.min_x.min(min_x);
-        self.max_x = self.max_x.max(max_x);
+        self.min_x = self.min_x.min(min_x as u32);
+        self.max_x = self.max_x.max(max_x as u32);
     }
 
     pub(crate) fn width(self) -> usize {
         if self.is_empty() {
             return 0;
         }
-        self.max_x.saturating_sub(self.min_x).saturating_add(1)
+        self.max_x.saturating_sub(self.min_x).saturating_add(1) as usize
+    }
+
+    pub(crate) fn min_x(self) -> usize {
+        self.min_x as usize
+    }
+
+    pub(crate) fn max_x(self) -> usize {
+        self.max_x as usize
     }
 }
 

@@ -803,8 +803,8 @@ impl<'a> ZhangSuenScanRows<'a> {
         }
         for y in bounds.min_y..=bounds.max_y {
             self.ranges[y] = ZhangSuenRowRange {
-                min_x: bounds.min_x,
-                max_x: bounds.max_x,
+                min_x: bounds.min_x as u32,
+                max_x: bounds.max_x as u32,
             };
             self.active_rows.push(y as u32);
         }
@@ -829,7 +829,7 @@ impl<'a> ZhangSuenScanRows<'a> {
                 self.ranges[row_index] = other_range;
                 self.active_rows.push(row);
             } else {
-                self.ranges[row_index].include(other_range.min_x, other_range.max_x);
+                self.ranges[row_index].include(other_range.min_x(), other_range.max_x());
             }
         }
     }
@@ -875,12 +875,12 @@ pub(crate) fn zhang_suen_subiteration_rows(
     let height = rows.ranges.len();
     for y in rows.active_rows.iter().copied().map(|row| row as usize) {
         let range = rows.ranges[y];
-        if range.is_empty() || range.min_x > range.max_x {
+        if range.is_empty() || range.min_x() > range.max_x() {
             continue;
         }
         let row_start = y * width;
-        let scan_start = row_start + range.min_x;
-        let scan_end = row_start + range.max_x + 1;
+        let scan_start = row_start + range.min_x();
+        let scan_end = row_start + range.max_x() + 1;
         let scan = &current[scan_start..scan_end];
         let Some(first_foreground) = eidos_frame::first_nonzero_u8(scan) else {
             continue;
@@ -888,8 +888,8 @@ pub(crate) fn zhang_suen_subiteration_rows(
         let Some(last_foreground) = eidos_frame::last_nonzero_u8(scan) else {
             continue;
         };
-        let x_start = range.min_x + first_foreground;
-        let x_end = range.min_x + last_foreground;
+        let x_start = range.min_x() + first_foreground;
+        let x_end = range.min_x() + last_foreground;
         for x in x_start..=x_end {
             let index = row_start + x;
             if current[index] == 0 {
