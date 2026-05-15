@@ -2,16 +2,22 @@ use super::baseline::*;
 
 impl GradientGate {
     pub fn new(config: GradientGateConfig) -> Self {
+        let radius = config.radius;
         Self {
             config,
             gray_mask: None,
             gradient: None,
+            morphology: Morphology::new(MorphologyConfig {
+                op: MorphologyOp::Gradient,
+                radius,
+            }),
         }
     }
 
     pub fn scratch_capacity_bytes(&self) -> usize {
         retained_mask_capacity_bytes(self.gray_mask.as_ref())
             .saturating_add(retained_mask_capacity_bytes(self.gradient.as_ref()))
+            .saturating_add(self.morphology.scratch_capacity_bytes())
     }
 
     pub fn apply(&mut self, args: GradientGateArgs<'_>) -> EidosResult<()> {
@@ -27,11 +33,7 @@ impl GradientGate {
             dst: gray_mask,
         })?;
         let gradient = reusable_mask_like(args.mask, &mut self.gradient)?;
-        Morphology::new(MorphologyConfig {
-            op: MorphologyOp::Gradient,
-            radius: self.config.radius,
-        })
-        .apply(MorphologyArgs {
+        self.morphology.apply(MorphologyArgs {
             src: gray_mask,
             dst: gradient,
         })?;

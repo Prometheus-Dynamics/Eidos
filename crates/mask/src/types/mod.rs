@@ -786,6 +786,7 @@ pub struct GradientGate {
     pub(crate) config: GradientGateConfig,
     pub(crate) gray_mask: Option<MaskFrame>,
     pub(crate) gradient: Option<MaskFrame>,
+    pub(crate) morphology: Morphology,
 }
 
 pub struct ThresholdLuma {

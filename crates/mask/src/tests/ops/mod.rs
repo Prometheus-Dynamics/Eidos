@@ -1336,7 +1336,7 @@ fn gradient_gate_reuses_work_masks_between_frames() {
     );
     let mut mask = mask_frame(4, 4, 0, &[255; 16]);
     let mut gate = GradientGate::new(GradientGateConfig {
-        radius: 1,
+        radius: 2,
         min_gradient: 8,
     });
 
@@ -1365,7 +1365,29 @@ fn gradient_gate_reuses_work_masks_between_frames() {
         .expect("gradient plane")
         .data()
         .as_ptr();
-    assert!(gate.scratch_capacity_bytes() >= 32);
+    let eroded_ptr = gate
+        .morphology
+        .temp_a
+        .as_ref()
+        .expect("eroded")
+        .as_frame()
+        .planes()
+        .pop()
+        .expect("eroded plane")
+        .data()
+        .as_ptr();
+    let dilated_ptr = gate
+        .morphology
+        .temp_b
+        .as_ref()
+        .expect("dilated")
+        .as_frame()
+        .planes()
+        .pop()
+        .expect("dilated plane")
+        .data()
+        .as_ptr();
+    assert!(gate.scratch_capacity_bytes() >= 64);
 
     let mut next_mask = mask_frame(4, 4, 0, &[255; 16]);
     gate.apply(GradientGateArgs {
@@ -1397,6 +1419,32 @@ fn gradient_gate_reuses_work_masks_between_frames() {
             .data()
             .as_ptr(),
         gradient_ptr
+    );
+    assert_eq!(
+        gate.morphology
+            .temp_a
+            .as_ref()
+            .expect("eroded")
+            .as_frame()
+            .planes()
+            .pop()
+            .expect("eroded plane")
+            .data()
+            .as_ptr(),
+        eroded_ptr
+    );
+    assert_eq!(
+        gate.morphology
+            .temp_b
+            .as_ref()
+            .expect("dilated")
+            .as_frame()
+            .planes()
+            .pop()
+            .expect("dilated plane")
+            .data()
+            .as_ptr(),
+        dilated_ptr
     );
 }
 

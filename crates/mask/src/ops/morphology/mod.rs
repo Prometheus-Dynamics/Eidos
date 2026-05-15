@@ -18,6 +18,16 @@ impl Morphology {
         self.config
     }
 
+    pub fn scratch_capacity_bytes(&self) -> usize {
+        retained_mask_capacity_bytes(self.temp_a.as_ref())
+            .saturating_add(retained_mask_capacity_bytes(self.temp_b.as_ref()))
+            .saturating_add(
+                self.kernel_offsets
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<(isize, isize)>()),
+            )
+    }
+
     pub fn apply_kernel(
         &mut self,
         args: MorphologyArgs<'_>,
@@ -172,4 +182,15 @@ fn reusable_temp_like<'a>(
         *slot = Some(allocate_temp_like(src)?);
     }
     Ok(slot.as_mut().expect("morphology temp allocated"))
+}
+
+fn retained_mask_capacity_bytes(mask: Option<&MaskFrame>) -> usize {
+    mask.map(|mask| {
+        mask.as_frame()
+            .planes()
+            .into_iter()
+            .map(|plane| plane.data().len())
+            .sum()
+    })
+    .unwrap_or(0)
 }
