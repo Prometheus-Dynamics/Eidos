@@ -18,12 +18,19 @@ pub fn predict_observation_into(
     prediction: &mut PredictedObservation,
 ) -> Result<(), PredictionError> {
     let config = normalized_prediction_config(config);
-    match config.mode {
+    let result = match config.mode {
         PredictionMode::ConstantPosition => predict_constant_position_into(history, prediction),
         PredictionMode::ConstantVelocity => {
             predict_constant_velocity_into(history, config, prediction)
         }
+    };
+    if result.is_err() {
+        prediction.observation.id = 0;
+        prediction.observation.confidence = 0.0;
+        prediction.observation.points.clear();
+        prediction.velocities.clear();
     }
+    result
 }
 
 pub fn kalman_filter_decision() -> PredictionError {

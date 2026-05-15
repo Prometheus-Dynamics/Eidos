@@ -769,6 +769,48 @@ fn prediction_can_reuse_output_buffers() {
 }
 
 #[test]
+fn prediction_error_clears_reused_output_without_reallocating() {
+    let history = vec![
+        observation_at(1, &[(0.0, 0.0)]),
+        observation_at(2, &[(1.0, 1.0)]),
+    ];
+    let mut predicted = PredictedObservation {
+        observation: StructuredObservation {
+            id: 99,
+            points: vec![
+                ObservationPoint { x: 8.0, y: 9.0 },
+                ObservationPoint { x: 10.0, y: 11.0 },
+            ],
+            confidence: 0.5,
+        },
+        velocities: vec![
+            ObservationVelocity { dx: 1.0, dy: 2.0 },
+            ObservationVelocity { dx: 3.0, dy: 4.0 },
+        ],
+    };
+    let point_capacity = predicted.observation.points.capacity();
+    let velocity_capacity = predicted.velocities.capacity();
+
+    let err = predict_observation_into(
+        &history,
+        PredictionConfig {
+            mode: PredictionMode::ConstantVelocity,
+            ..PredictionConfig::default()
+        },
+        &mut predicted,
+    )
+    .expect_err("mismatched ids should fail");
+
+    assert_eq!(err, PredictionError::MismatchedObservationIds);
+    assert_eq!(predicted.observation.id, 0);
+    assert_eq!(predicted.observation.confidence, 0.0);
+    assert!(predicted.observation.points.is_empty());
+    assert!(predicted.velocities.is_empty());
+    assert_eq!(predicted.observation.points.capacity(), point_capacity);
+    assert_eq!(predicted.velocities.capacity(), velocity_capacity);
+}
+
+#[test]
 fn prediction_normalizes_horizon_and_damping() {
     let history = vec![
         observation_at(1, &[(0.0, 0.0)]),
