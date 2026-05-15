@@ -244,7 +244,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [x] Add operation breakdown metrics: threshold, contour, candidate filter, warp, bit sampling, decode. ArUco detector reports now expose substage breakdowns for adaptive mean threshold, Suzuki-Abe contour trace, candidate filtering, bit-grid sampling, and dictionary decode; warp/bit sampling are represented by the current quad bit-grid sampler until detector warps become a separate primitive stage.
 - [x] Add reusable detector plan objects for camera/video streams. `PreparedArucoDetectorPlan` now pins config, dictionary metadata, and frame dimensions, creates reusable `ArucoDetector` instances, validates stream-frame compatibility, and applies the same detector across same-shape frames without rebuilding the pipeline.
 - [ ] Add ROI support after candidate prediction/tracking.
-- [ ] Consolidate bit-grid sampling with sampling/geometry kernels.
+- [x] Consolidate bit-grid sampling with sampling/geometry kernels. See `docs/aruco-bit-grid-sampling-audit.md`; ArUco bit-grid sampling uses `eidos_sampling::sample_quad_point`, `eidos_sampling::sample_luma`, and `eidos_frame::luma_source`, keeping only marker-domain threshold/grid policy local.
 - [ ] Add vector Hamming helpers only if decode becomes hot after upstream wins.
 - [x] Add correctness fixtures with known marker IDs and expected rejected candidates. ArUco detector tests now cover a known `Aruco4x4_50` marker ID and a marker-shaped all-white candidate that must produce one decode rejection with zero detections.
 
