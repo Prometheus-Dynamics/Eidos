@@ -3,6 +3,7 @@ use eidos_core::{
     CvEventKind, CvInstrumentedOp, CvMetricsLevel, CvPathKind, CvPathPolicy, EidosError, FourCc,
     FrameLease, MotionMask, Rgb8, cv_path_declaration,
 };
+use eidos_geometry::{PointF, RectI};
 use eidos_test_fixtures::{FixtureFormat, FixturePattern, FixtureSize, FrameFixture};
 
 #[test]
@@ -337,6 +338,153 @@ fn absolute_roi_threshold_and_heatmap_trail_primitives_work() {
         .expect("fade");
     let plane = trail.as_frame().planes().pop().expect("trail plane");
     assert_eq!(&plane.data()[0..8], &[0, 6, 6, 0, 0, 0, 6, 0]);
+}
+
+#[test]
+fn absolute_difference_matches_oracle_across_bench_fixture_patterns() {
+    let width = 17;
+    let height = 9;
+    let size = FixtureSize { width, height };
+    let patterns = [
+        (
+            "gradient",
+            FixturePattern::SubpixelGradient {
+                origin: 17,
+                x_step: 3,
+                y_step: 5,
+            },
+            FixturePattern::SubpixelGradient {
+                origin: 23,
+                x_step: 5,
+                y_step: 7,
+            },
+        ),
+        (
+            "random",
+            FixturePattern::DeterministicNoise {
+                seed: 0xE1D0_2026,
+                low: 0,
+                high: 255,
+            },
+            FixturePattern::DeterministicNoise {
+                seed: 0x51CE_2026,
+                low: 0,
+                high: 255,
+            },
+        ),
+        (
+            "sparse",
+            FixturePattern::SingleRect {
+                rect: RectI {
+                    x: 4,
+                    y: 2,
+                    width: 3,
+                    height: 2,
+                },
+                value: 255,
+                background: 0,
+            },
+            FixturePattern::SingleRect {
+                rect: RectI {
+                    x: 7,
+                    y: 4,
+                    width: 4,
+                    height: 3,
+                },
+                value: 192,
+                background: 8,
+            },
+        ),
+        (
+            "dense",
+            FixturePattern::Checkerboard {
+                tile: 3,
+                low: 16,
+                high: 240,
+            },
+            FixturePattern::Checkerboard {
+                tile: 3,
+                low: 240,
+                high: 16,
+            },
+        ),
+        (
+            "equal_rows",
+            FixturePattern::SubpixelGradient {
+                origin: 31,
+                x_step: 0,
+                y_step: 7,
+            },
+            FixturePattern::SubpixelGradient {
+                origin: 41,
+                x_step: 0,
+                y_step: 11,
+            },
+        ),
+        (
+            "flat",
+            FixturePattern::Solid(127),
+            FixturePattern::Solid(191),
+        ),
+        (
+            "camera_frame",
+            FixturePattern::BlurSpot {
+                center: PointF { x: 7.14, y: 3.42 },
+                radius: 7.65,
+                high: 224,
+                low: 24,
+            },
+            FixturePattern::BlurSpot {
+                center: PointF { x: 9.35, y: 5.22 },
+                radius: 6.25,
+                high: 208,
+                low: 32,
+            },
+        ),
+    ];
+
+    for (name, prev_pattern, current_pattern) in patterns {
+        let prev = FrameFixture::new(size)
+            .format(FixtureFormat::Bgr3)
+            .stride_padding(3)
+            .pattern(prev_pattern)
+            .build()
+            .expect("prev");
+        let current = FrameFixture::new(size)
+            .format(FixtureFormat::Bgr3)
+            .stride_padding(5)
+            .pattern(current_pattern)
+            .build()
+            .expect("current");
+        let prev_luma = visible_packed_luma_bytes(&prev, FixtureFormat::Bgr3, width, height);
+        let current_luma = visible_packed_luma_bytes(&current, FixtureFormat::Bgr3, width, height);
+        let expected = prev_luma
+            .iter()
+            .zip(&current_luma)
+            .map(|(prev, current)| current.abs_diff(*prev))
+            .collect::<Vec<_>>();
+        let mut dst = heatmap(width, height, 2);
+
+        AbsoluteDifference::new(eidos_frame::LumaPolicy::PreferNative)
+            .apply(AbsoluteDifferenceArgs {
+                prev: &prev,
+                current: &current,
+                dst: &mut dst,
+            })
+            .expect("absolute difference");
+
+        assert_eq!(
+            visible_luma_bytes(dst.as_frame(), width as usize, height as usize),
+            expected,
+            "fixture {name}"
+        );
+        let plane = dst.as_frame().planes().pop().expect("dst plane");
+        for y in 0..height as usize {
+            let padding = &plane.data()
+                [y * plane.stride() + width as usize..y * plane.stride() + plane.stride()];
+            assert_eq!(padding, &[0xA5; 2], "fixture {name} row {y} padding");
+        }
+    }
 }
 
 #[test]
@@ -739,6 +887,51 @@ fn visible_luma_bytes(frame: &FrameLease, width: usize, height: usize) -> Vec<u8
     for y in 0..height {
         let start = y * stride;
         out.extend_from_slice(&plane.data()[start..start + width]);
+    }
+    out
+}
+
+fn visible_packed_luma_bytes(
+    frame: &FrameLease,
+    format: FixtureFormat,
+    width: u32,
+    height: u32,
+) -> Vec<u8> {
+    let width = width as usize;
+    let height = height as usize;
+    let bpp = packed_bpp(format);
+    let plane = frame.planes().pop().expect("plane");
+    let stride = plane.stride();
+    let mut out = Vec::with_capacity(width.saturating_mul(height));
+    for y in 0..height {
+        for x in 0..width {
+            let offset = y * stride + x * bpp;
+            let data = plane.data();
+            let rgb = match format {
+                FixtureFormat::Rgb3 => Rgb8 {
+                    r: data[offset],
+                    g: data[offset + 1],
+                    b: data[offset + 2],
+                },
+                FixtureFormat::Bgr3 => Rgb8 {
+                    r: data[offset + 2],
+                    g: data[offset + 1],
+                    b: data[offset],
+                },
+                FixtureFormat::Rgba => Rgb8 {
+                    r: data[offset],
+                    g: data[offset + 1],
+                    b: data[offset + 2],
+                },
+                FixtureFormat::Bgra => Rgb8 {
+                    r: data[offset + 2],
+                    g: data[offset + 1],
+                    b: data[offset],
+                },
+                _ => panic!("unsupported packed test format"),
+            };
+            out.push(rec601_luma(rgb));
+        }
     }
     out
 }
