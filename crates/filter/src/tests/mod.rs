@@ -2686,6 +2686,54 @@ fn image_pyramid_builds_owned_luma_levels() {
 }
 
 #[test]
+fn image_pyramid_can_reuse_owned_levels_between_frames() {
+    let mut src = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 4,
+    })
+    .build()
+    .expect("src");
+    src.meta_mut().timestamp = 17;
+    src.visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            for x in 0..4 {
+                row.data()[x] = (x as u8).saturating_add((y as u8) * 10);
+            }
+        });
+    let mut pyramid = ImagePyramid::new(ImagePyramidConfig {
+        levels: 3,
+        border: BorderMode::Clamp,
+    });
+    let mut output = ImagePyramidOutput::default();
+
+    pyramid
+        .apply_into(FrameToOwnedPyramidArgs { src: &src }, &mut output)
+        .expect("first pyramid");
+    let level_ptrs: Vec<*const u8> = output
+        .levels
+        .iter()
+        .map(|level| level.as_frame().planes().pop().unwrap().data().as_ptr())
+        .collect();
+
+    src.meta_mut().timestamp = 44;
+    pyramid
+        .apply_into(FrameToOwnedPyramidArgs { src: &src }, &mut output)
+        .expect("second pyramid");
+
+    assert_eq!(output.levels.len(), 3);
+    assert_eq!(output.levels[0].as_frame().descriptor().timestamp, 44);
+    assert_eq!(
+        output
+            .levels
+            .iter()
+            .map(|level| level.as_frame().planes().pop().unwrap().data().as_ptr())
+            .collect::<Vec<_>>(),
+        level_ptrs
+    );
+}
+
+#[test]
 fn unsharp_mask_boosts_local_contrast_in_place() {
     let mut frame = LumaFrame::from_frame_unchecked(
         FrameFixture::new(FixtureSize {

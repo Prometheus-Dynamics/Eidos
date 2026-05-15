@@ -311,7 +311,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 
 ### Geometry-Like Sampling Operations
 
-- [ ] Share interpolation kernels across resize, remap, warp, aruco bit sampling, detector warps, and image pyramids. Progress: sampling patch extraction now routes owned and borrowed luma/color/subpixel/quad patch paths through the same fill kernels, and ArUco bit sampling exposes direct packed-byte sampling for detector decode.
+- [ ] Share interpolation kernels across resize, remap, warp, aruco bit sampling, detector warps, and image pyramids. Progress: sampling patch extraction now routes owned and borrowed luma/color/subpixel/quad patch paths through the same fill kernels, ArUco bit sampling exposes direct packed-byte sampling for detector decode, and image pyramids now have a borrowed-output `apply_into` path so repeated video frames can reuse level storage.
 - [x] Add fixed-point mapping plans for repeated video transforms. Geometry now has direct fixed-point remap execution plus `PreparedRemapPlan::from_fixed_point_grid`, so repeated video maps can stay in compact integer storage across frames without per-frame float-map materialization.
 - [x] Add common-case affine split: identity, translation, scale-only, rotation/shear/general. Runtime warp dispatch handles identity copy, integer nearest translation, fractional linear translation, and nearest axis-aligned scale/offset as direct first-plane paths; prepared remap plans now represent translation and general affine as compact transform maps instead of forcing full remap grids.
 - [ ] Add packed3 and packed4 interpolation rows.

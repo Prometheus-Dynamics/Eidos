@@ -19,6 +19,18 @@ impl ImagePyramid {
     }
 
     pub fn apply(&mut self, args: FrameToOwnedPyramidArgs<'_>) -> EidosResult<ImagePyramidOutput> {
+        let mut output = ImagePyramidOutput {
+            levels: Vec::with_capacity(self.config.levels),
+        };
+        self.apply_into(args, &mut output)?;
+        Ok(output)
+    }
+
+    pub fn apply_into(
+        &mut self,
+        args: FrameToOwnedPyramidArgs<'_>,
+        output: &mut ImagePyramidOutput,
+    ) -> EidosResult<()> {
         if self.config.levels == 0 {
             return Err(EidosError::InvalidFrameDescriptor {
                 reason: "image pyramid must request at least one level",
@@ -26,37 +38,62 @@ impl ImagePyramid {
         }
         let src = luma_source(args.src, LumaPolicy::PreferNative)?;
         let src_rows = src.rows()?;
-        let mut output = ImagePyramidOutput {
-            levels: Vec::with_capacity(self.config.levels),
-        };
-        let mut current = allocate_luma_frame(
+        ensure_luma_level(
+            output,
+            0,
             src_rows.width() as u32,
             src_rows.len() as u32,
             args.src.meta().timestamp,
         )?;
-        copy_luma_to_frame(src_rows, &mut current)?;
-        output.levels.push(current);
+        copy_luma_to_frame(src_rows, &mut output.levels[0])?;
 
         for level in 1..self.config.levels {
-            let prev = output
-                .levels
-                .get(level - 1)
-                .ok_or(EidosError::InvalidFrameDescriptor {
-                    reason: "image pyramid previous level is missing",
-                })?;
-            let prev_rows = prev.as_frame().visible_rows(0)?;
+            let prev_rows = output.levels[level - 1].as_frame().visible_rows(0)?;
             let width = (prev_rows.row_bytes() / 2).max(1);
             let height = (prev_rows.len() / 2).max(1);
-            let mut next =
-                allocate_luma_frame(width as u32, height as u32, args.src.meta().timestamp)?;
-            downsample_luma_level(prev.as_frame(), &mut next, self.config.border)?;
-            output.levels.push(next);
+            ensure_luma_level(
+                output,
+                level,
+                width as u32,
+                height as u32,
+                args.src.meta().timestamp,
+            )?;
+            let (previous_levels, current_and_after) = output.levels.split_at_mut(level);
+            let prev = &previous_levels[level - 1];
+            let next = &mut current_and_after[0];
+            downsample_luma_level(prev.as_frame(), next, self.config.border)?;
             if width == 1 && height == 1 {
+                output.levels.truncate(level + 1);
                 break;
             }
         }
-        Ok(output)
+        if output.levels.len() > self.config.levels {
+            output.levels.truncate(self.config.levels);
+        }
+        Ok(())
     }
+}
+
+fn ensure_luma_level(
+    output: &mut ImagePyramidOutput,
+    level: usize,
+    width: u32,
+    height: u32,
+    timestamp: u64,
+) -> EidosResult<()> {
+    if output.levels.len() <= level {
+        output
+            .levels
+            .push(allocate_luma_frame(width, height, timestamp)?);
+        return Ok(());
+    }
+    let descriptor = output.levels[level].as_frame().descriptor();
+    if descriptor.width != width || descriptor.height != height || descriptor.fourcc != FourCc::R8 {
+        output.levels[level] = allocate_luma_frame(width, height, timestamp)?;
+    } else {
+        output.levels[level].as_frame_mut().meta_mut().timestamp = timestamp;
+    }
+    Ok(())
 }
 
 fn allocate_luma_frame(width: u32, height: u32, timestamp: u64) -> EidosResult<LumaFrame> {
