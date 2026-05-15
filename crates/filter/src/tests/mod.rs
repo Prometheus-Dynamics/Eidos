@@ -2606,6 +2606,41 @@ fn lut_contrast_stretch_and_minmax_normalize_mutate_luma_in_place() {
         .expect("lut");
     let plane = frame.as_frame().planes().pop().expect("lut plane");
     assert_eq!(&plane.data()[0..4], &[255, 170, 85, 0]);
+    assert_eq!(&plane.data()[4..5], &[0xA5]);
+}
+
+#[test]
+fn apply_lut_preserves_padding_on_one_column_frames() {
+    let mut frame = LumaFrame::from_frame_unchecked(
+        FrameFixture::new(FixtureSize {
+            width: 1,
+            height: 4,
+        })
+        .stride_padding(2)
+        .build()
+        .expect("frame"),
+    );
+    frame
+        .as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| row.data()[0] = [0, 32, 128, 255][y]);
+
+    let mut table = [0u8; 256];
+    for (index, value) in table.iter_mut().enumerate() {
+        *value = index.saturating_mul(2).min(255) as u8;
+    }
+    ApplyLut::new(table)
+        .apply(LutArgs { frame: &mut frame })
+        .expect("lut");
+
+    let plane = frame.as_frame().planes().pop().expect("lut plane");
+    assert_eq!(
+        plane.data(),
+        &[
+            0, 0xA5, 0xA5, 64, 0xA5, 0xA5, 255, 0xA5, 0xA5, 255, 0xA5, 0xA5
+        ]
+    );
 }
 
 #[test]
