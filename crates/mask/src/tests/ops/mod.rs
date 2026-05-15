@@ -969,6 +969,48 @@ fn morphology_rect_oracle(
     }
 }
 
+fn neighborhood_oracle(
+    src: &[u8],
+    width: usize,
+    height: usize,
+    config: NeighborhoodConfig,
+    majority: bool,
+) -> Vec<u8> {
+    let radius = config.radius as usize;
+    if radius == 0 {
+        return src.to_vec();
+    }
+    let mut out = vec![0; width * height];
+    for y in 0..height {
+        for x in 0..width {
+            let x0 = x.saturating_sub(radius);
+            let y0 = y.saturating_sub(radius);
+            let x1 = x.saturating_add(radius).min(width.saturating_sub(1));
+            let y1 = y.saturating_add(radius).min(height.saturating_sub(1));
+            let mut sum = 0u32;
+            for ny in y0..=y1 {
+                for nx in x0..=x1 {
+                    sum += u32::from(src[ny * width + nx] != 0);
+                }
+            }
+            let current = src[y * width + x];
+            out[y * width + x] = if majority {
+                let threshold = if config.threshold == 0 {
+                    (((x1 - x0 + 1) * (y1 - y0 + 1)) / 2 + 1) as u32
+                } else {
+                    config.threshold
+                };
+                if sum >= threshold { 255 } else { 0 }
+            } else if current != 0 && sum <= config.threshold.max(1) {
+                0
+            } else {
+                current
+            };
+        }
+    }
+    out
+}
+
 fn erode_rect_oracle(src: &[u8], width: usize, height: usize, radius: usize) -> Vec<u8> {
     let mut out = vec![0; width * height];
     for y in 0..height {
@@ -1919,6 +1961,123 @@ fn neighborhood_filters_reuse_output_storage_between_frames() {
         sparse.integral.capacity() * std::mem::size_of::<u32>() + sparse.output.capacity()
     );
     assert_eq!(sparse.output.len(), 16);
+}
+
+#[test]
+fn neighborhood_filters_match_oracles_across_bench_fixture_patterns() {
+    let width = 16usize;
+    let height = 12usize;
+    let size = FixtureSize {
+        width: width as u32,
+        height: height as u32,
+    };
+    let patterns = [
+        (
+            "gradient",
+            FixturePattern::SubpixelGradient {
+                origin: 17,
+                x_step: 19,
+                y_step: 23,
+            },
+        ),
+        (
+            "random",
+            FixturePattern::DeterministicNoise {
+                seed: 0xE1D0_2026,
+                low: 0,
+                high: 255,
+            },
+        ),
+        (
+            "sparse",
+            FixturePattern::CalibrationGrid {
+                rows: 2,
+                cols: 2,
+                spacing: 5,
+                dot_radius: 1,
+                foreground: 255,
+                background: 0,
+            },
+        ),
+        (
+            "dense",
+            FixturePattern::Checkerboard {
+                tile: 2,
+                low: 0,
+                high: 255,
+            },
+        ),
+        (
+            "equal_rows",
+            FixturePattern::SubpixelGradient {
+                origin: 31,
+                x_step: 0,
+                y_step: 29,
+            },
+        ),
+        ("flat", FixturePattern::Solid(127)),
+        (
+            "camera_frame",
+            FixturePattern::HoughLines {
+                value: 220,
+                background: 24,
+            },
+        ),
+    ];
+    let majority_config = NeighborhoodConfig {
+        radius: 1,
+        threshold: 0,
+    };
+    let sparse_config = NeighborhoodConfig {
+        radius: 1,
+        threshold: 2,
+    };
+
+    for (pattern_name, pattern) in patterns {
+        let mut majority = FrameFixture::new(size)
+            .stride_padding(2)
+            .pattern(pattern)
+            .build_mask()
+            .expect("majority");
+        binarize_mask(&mut majority, 128);
+        let majority_source = visible_mask_bytes(&majority, width, height);
+        let expected_majority =
+            neighborhood_oracle(&majority_source, width, height, majority_config, true);
+
+        MajorityFilter::new(majority_config)
+            .apply(MaskInPlaceArgs {
+                mask: &mut majority,
+            })
+            .expect("majority");
+
+        assert_eq!(
+            visible_mask_bytes(&majority, width, height),
+            expected_majority,
+            "{pattern_name} majority"
+        );
+        assert_mask_padding(&majority, width, height, 2);
+
+        let mut sparse = FrameFixture::new(size)
+            .stride_padding(3)
+            .pattern(pattern)
+            .build_mask()
+            .expect("sparse");
+        binarize_mask(&mut sparse, 128);
+        let sparse_source = visible_mask_bytes(&sparse, width, height);
+        let expected_sparse =
+            neighborhood_oracle(&sparse_source, width, height, sparse_config, false);
+
+        SparsePruner::new(sparse_config)
+            .apply(MaskInPlaceArgs { mask: &mut sparse })
+            .expect("sparse");
+
+        assert_eq!(
+            visible_mask_bytes(&sparse, width, height),
+            expected_sparse,
+            "{pattern_name} sparse"
+        );
+        assert_mask_padding(&sparse, width, height, 3);
+    }
 }
 
 #[test]
