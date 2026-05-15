@@ -172,6 +172,22 @@ pub struct DebugImageLoadReport {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RawFrameLoadReport {
+    pub schema_version: u32,
+    pub source_format: String,
+    pub output_fourcc: String,
+    pub width: u32,
+    pub height: u32,
+    pub output_stride: usize,
+    pub visible_row_bytes: usize,
+    pub padding_bytes_per_row: usize,
+    pub input_includes_padding: bool,
+    pub bytes_read: usize,
+    pub output_bytes_allocated: usize,
+    pub metrics: CvOperationMetrics,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DebugBundleManifest {
     pub schema_version: u32,
     pub metadata_path: String,

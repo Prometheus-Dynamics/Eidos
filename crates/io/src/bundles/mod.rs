@@ -32,6 +32,12 @@ pub fn write_debug_bundle<P: AsRef<Path>>(
 }
 
 pub fn load_raw_frame<P: AsRef<Path>>(args: LoadRawFrame<'_, P>) -> EidosResult<FrameLease> {
+    load_raw_frame_with_report(args).map(|(frame, _)| frame)
+}
+
+pub fn load_raw_frame_with_report<P: AsRef<Path>>(
+    args: LoadRawFrame<'_, P>,
+) -> EidosResult<(FrameLease, RawFrameLoadReport)> {
     let fourcc = parse_fourcc(&args.spec.fourcc)?;
     let resolution = Resolution::new(args.spec.width, args.spec.height).ok_or(
         EidosError::InvalidFrameDescriptor {
@@ -54,6 +60,7 @@ pub fn load_raw_frame<P: AsRef<Path>>(args: LoadRawFrame<'_, P>) -> EidosResult<
             reason: "raw fixture byte length does not match spec",
         });
     }
+    let input_includes_padding = bytes.len() == expected_padded_len;
 
     let format = MediaFormat::new(fourcc, resolution, ColorSpace::Unknown);
     let layout = plane_layout_with_stride(resolution.width, resolution.height, args.spec.stride);
@@ -80,7 +87,41 @@ pub fn load_raw_frame<P: AsRef<Path>>(args: LoadRawFrame<'_, P>) -> EidosResult<
         }
     }
     frame.validate_plane_layouts()?;
-    Ok(frame)
+    let mut state = eidos_core::CvMetricsState::new(CvOperationId::IoRawFrameDecode);
+    state.set_level(eidos_core::CvMetricsLevel::Summary);
+    let timer = state.begin(
+        fourcc,
+        fourcc,
+        CvDimensions {
+            width: args.spec.width,
+            height: args.spec.height,
+        },
+        None,
+    );
+    state.select_path(CvPathKind::Native);
+    state.select_backend(CvBackendKind::Scalar);
+    state.record_pixels(
+        u64::from(args.spec.width) * u64::from(args.spec.height),
+        u64::from(args.spec.width) * u64::from(args.spec.height),
+    );
+    state.record_io_bytes(bytes.len() as u64, bytes.len() as u64);
+    state.record_allocated_output(layout.len);
+    state.finish(timer);
+    let report = RawFrameLoadReport {
+        schema_version: 1,
+        source_format: "raw frame".to_owned(),
+        output_fourcc: trim_fourcc(fourcc),
+        width: args.spec.width,
+        height: args.spec.height,
+        output_stride: args.spec.stride,
+        visible_row_bytes: visible_stride,
+        padding_bytes_per_row: args.spec.stride.saturating_sub(visible_stride),
+        input_includes_padding,
+        bytes_read: bytes.len(),
+        output_bytes_allocated: layout.len,
+        metrics: state.metrics().clone(),
+    };
+    Ok((frame, report))
 }
 
 pub fn read_raw_frame_spec(path: impl AsRef<Path>) -> EidosResult<RawFrameSpec> {

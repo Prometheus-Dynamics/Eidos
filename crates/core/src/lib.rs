@@ -340,6 +340,7 @@ pub enum CvOperationId {
     FrameLumaAccess = 12_000,
     IoPgmDecode = 13_000,
     IoPpmDecode = 13_001,
+    IoRawFrameDecode = 13_002,
 }
 
 #[cfg(feature = "serde")]
@@ -485,6 +486,7 @@ impl<'de> Deserialize<'de> for CvOperationId {
             12_000 => Ok(Self::FrameLumaAccess),
             13_000 => Ok(Self::IoPgmDecode),
             13_001 => Ok(Self::IoPpmDecode),
+            13_002 => Ok(Self::IoRawFrameDecode),
             value => Err(serde::de::Error::custom(format!(
                 "unknown CvOperationId id {value}"
             ))),
@@ -515,6 +517,7 @@ impl CvOperationId {
             Self::FrameLumaAccess => "frame.luma_access",
             Self::IoPgmDecode => "io.pgm_decode",
             Self::IoPpmDecode => "io.ppm_decode",
+            Self::IoRawFrameDecode => "io.raw_frame_decode",
             _ => "reserved",
         }
     }

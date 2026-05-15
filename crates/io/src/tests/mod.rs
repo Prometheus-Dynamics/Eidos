@@ -409,6 +409,48 @@ pub(super) fn raw_frame_load_reconstructs_visible_rows_with_padding() {
 }
 
 #[test]
+pub(super) fn raw_frame_load_report_preserves_stride_and_padding_metrics() {
+    let path = std::env::temp_dir().join(format!(
+        "eidos-raw-visible-report-{}.raw",
+        std::process::id()
+    ));
+    fs::write(&path, [1, 2, 3, 4]).expect("raw");
+    let spec = RawFrameSpec {
+        fourcc: "R8".to_owned(),
+        width: 2,
+        height: 2,
+        stride: 3,
+        timestamp: 99,
+    };
+
+    let (frame, report) = load_raw_frame_with_report(LoadRawFrame {
+        path: &path,
+        spec: &spec,
+    })
+    .expect("load");
+
+    assert_eq!(frame.planes().pop().expect("plane").stride(), 3);
+    assert_eq!(report.schema_version, 1);
+    assert_eq!(report.output_fourcc, "R8");
+    assert_eq!(report.output_stride, 3);
+    assert_eq!(report.visible_row_bytes, 2);
+    assert_eq!(report.padding_bytes_per_row, 1);
+    assert!(!report.input_includes_padding);
+    assert_eq!(report.bytes_read, 4);
+    assert_eq!(report.output_bytes_allocated, 6);
+    assert_eq!(report.metrics.operation_id, CvOperationId::IoRawFrameDecode);
+    assert_eq!(report.metrics.input_format, Some(FourCc::R8));
+    assert_eq!(report.metrics.output_format, Some(FourCc::R8));
+    assert_eq!(report.metrics.counters.input_bytes_read, 4);
+    assert_eq!(report.metrics.counters.output_bytes_written, 4);
+    assert_eq!(report.metrics.counters.output_bytes_allocated, 6);
+    assert_eq!(report.metrics.counters.output_allocations, 1);
+    assert_eq!(report.metrics.counters.conversions, 0);
+    assert_eq!(report.metrics.counters.materializations, 0);
+    let _ = fs::remove_file(path);
+}
+
+#[test]
 pub(super) fn raw_frame_load_accepts_full_stride_bytes() {
     let path = std::env::temp_dir().join(format!("eidos-raw-padded-{}.raw", std::process::id()));
     fs::write(&path, [1, 2, 9, 3, 4, 8]).expect("raw");
@@ -428,6 +470,35 @@ pub(super) fn raw_frame_load_accepts_full_stride_bytes() {
 
     let plane = frame.planes().pop().expect("plane");
     assert_eq!(plane.data(), &[1, 2, 9, 3, 4, 8]);
+    let _ = fs::remove_file(path);
+}
+
+#[test]
+pub(super) fn raw_frame_load_report_detects_padded_input() {
+    let path = std::env::temp_dir().join(format!(
+        "eidos-raw-padded-report-{}.raw",
+        std::process::id()
+    ));
+    fs::write(&path, [1, 2, 9, 3, 4, 8]).expect("raw");
+    let spec = RawFrameSpec {
+        fourcc: "R8".to_owned(),
+        width: 2,
+        height: 2,
+        stride: 3,
+        timestamp: 0,
+    };
+
+    let (_frame, report) = load_raw_frame_with_report(LoadRawFrame {
+        path: &path,
+        spec: &spec,
+    })
+    .expect("load");
+
+    assert!(report.input_includes_padding);
+    assert_eq!(report.bytes_read, 6);
+    assert_eq!(report.output_bytes_allocated, 6);
+    assert_eq!(report.metrics.counters.input_bytes_read, 6);
+    assert_eq!(report.metrics.counters.output_bytes_written, 6);
     let _ = fs::remove_file(path);
 }
 
