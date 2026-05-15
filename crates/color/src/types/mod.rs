@@ -279,8 +279,9 @@ pub struct ColorHistogramView<'a> {
     pub channels: &'a [[u32; 256]; 4],
 }
 
-#[derive(Default)]
-pub struct ColorHistogram;
+pub struct ColorHistogram {
+    pub(crate) channels: [[u32; 256]; 4],
+}
 
 pub struct JointHistogramArgs<'a> {
     pub src: &'a FrameLease,
@@ -343,8 +344,25 @@ pub struct ColorPercentiles {
     pub p90: [u8; 4],
 }
 
-#[derive(Default)]
-pub struct ColorPercentileStats;
+pub struct ColorPercentileStats {
+    pub(crate) histograms: [[u32; 256]; 4],
+}
+
+impl Default for ColorHistogram {
+    fn default() -> Self {
+        Self {
+            channels: [[0; 256]; 4],
+        }
+    }
+}
+
+impl Default for ColorPercentileStats {
+    fn default() -> Self {
+        Self {
+            histograms: [[0; 256]; 4],
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BayerColorPolicy {

@@ -209,6 +209,7 @@ pub(crate) fn run_color_catalog_row(
                 let result = op.calculate(ColorHistogramArgs { src: &src })?;
                 checksum = checksum.saturating_add(result.channels[0][0] as u64);
             }
+            scratch_high_water_bytes = op.scratch_capacity_bytes();
         }
         "joint_histogram" => {
             let mut op = JointHistogram::new();
@@ -234,6 +235,7 @@ pub(crate) fn run_color_catalog_row(
                 let result = op.calculate(ColorStatsArgs { src: &src })?;
                 checksum = checksum.saturating_add(result.p50[0] as u64);
             }
+            scratch_high_water_bytes = op.scratch_capacity_bytes();
         }
         "apply_mask" => {
             let mut op = MaskApplicator::new();

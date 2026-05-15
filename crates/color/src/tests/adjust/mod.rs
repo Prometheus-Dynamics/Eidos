@@ -1658,12 +1658,16 @@ fn color_histogram_stats_and_percentiles_match_full_frame_oracles() {
             }
         });
 
-    let histogram = ColorHistogram::new()
+    let mut owned_histogram = ColorHistogram::new();
+    let histogram_scratch = std::mem::size_of::<[[u32; 256]; 4]>();
+    assert_eq!(owned_histogram.scratch_capacity_bytes(), histogram_scratch);
+    let histogram = owned_histogram
         .calculate(ColorHistogramArgs { src: &frame })
         .expect("histogram");
     let expected_histogram = color_histogram_oracle(&pixels, 4);
     assert_eq!(histogram.channel_count, 4);
     assert_eq!(histogram.channels, expected_histogram);
+    assert_eq!(owned_histogram.scratch_capacity_bytes(), histogram_scratch);
 
     let mut reusable_histogram = [[7u32; 256]; 4];
     let mut color_histogram = ColorHistogram::new();
@@ -1712,10 +1716,13 @@ fn color_histogram_stats_and_percentiles_match_full_frame_oracles() {
         .expect("stats");
     assert_color_stats_eq(&stats, &color_stats_oracle(&pixels, 4));
 
-    let percentiles = ColorPercentileStats::new()
+    let mut percentile_stats = ColorPercentileStats::new();
+    assert_eq!(percentile_stats.scratch_capacity_bytes(), histogram_scratch);
+    let percentiles = percentile_stats
         .calculate(ColorStatsArgs { src: &frame })
         .expect("percentiles");
     assert_eq!(percentiles, color_percentiles_oracle(&pixels, 4));
+    assert_eq!(percentile_stats.scratch_capacity_bytes(), histogram_scratch);
 }
 
 #[test]

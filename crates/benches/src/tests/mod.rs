@@ -95,6 +95,23 @@ fn histogram_benchmark_rows_report_retained_scratch() {
             >= std::mem::size_of::<[u32; 256]>() + std::mem::size_of::<[u8; 256]>(),
         "filter::clahe should report retained histogram/table scratch"
     );
+
+    for operation in ["histogram_color", "measure_color_percentiles"] {
+        let row = rows
+            .iter()
+            .find(|row| {
+                row.crate_name == "color"
+                    && row.operation == operation
+                    && row.input_format == FourCc::BGR3
+            })
+            .unwrap_or_else(|| panic!("missing color::{operation} BGR3 support row"));
+        let report = crate::support::run_support_row(row, size, 1).expect("color support row");
+        assert_eq!(
+            report.measurement.scratch_high_water_bytes,
+            std::mem::size_of::<[[u32; 256]; 4]>(),
+            "color::{operation} should report retained histogram scratch"
+        );
+    }
 }
 
 #[test]

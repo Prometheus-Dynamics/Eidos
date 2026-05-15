@@ -4,18 +4,21 @@ use crate::types::{ColorHistogramView, JointHistogramView};
 
 impl ColorHistogram {
     pub fn new() -> Self {
-        Self
+        Self::default()
+    }
+
+    pub fn scratch_capacity_bytes(&self) -> usize {
+        std::mem::size_of_val(&self.channels)
     }
 
     pub fn calculate(&mut self, args: ColorHistogramArgs<'_>) -> EidosResult<ColorHistogramResult> {
-        let mut channels = [[0u32; 256]; 4];
         let channel_count = {
-            let view = self.calculate_into(args, &mut channels)?;
+            let view = calculate_color_histogram_into(args, &mut self.channels)?;
             view.channel_count
         };
         Ok(ColorHistogramResult {
             channel_count,
-            channels,
+            channels: self.channels,
         })
     }
 
@@ -24,23 +27,7 @@ impl ColorHistogram {
         args: ColorHistogramArgs<'_>,
         channels_out: &'a mut [[u32; 256]; 4],
     ) -> EidosResult<ColorHistogramView<'a>> {
-        let src = validate_readable(args.src)?;
-        let channels = match src.format_class() {
-            FrameFormatClass::PackedColor(channels) => channels,
-            _ => {
-                return Err(EidosError::UnsupportedFormat {
-                    fourcc: args.src.descriptor().fourcc,
-                });
-            }
-        };
-        let width = args.src.plane_shape(0)?.width;
-        let src_rows = args.src.visible_rows(0)?;
-        channels_out.fill([0; 256]);
-        histogram_rows(channels, width, src_rows, channels_out)?;
-        Ok(ColorHistogramView {
-            channel_count: channels.bytes_per_pixel(),
-            channels: channels_out,
-        })
+        calculate_color_histogram_into(args, channels_out)
     }
 
     pub fn calculate_roi(
@@ -64,6 +51,29 @@ impl ColorHistogram {
         histogram_roi(args.src, channels, args.roi, &mut result.channels)?;
         Ok(result)
     }
+}
+
+fn calculate_color_histogram_into<'a>(
+    args: ColorHistogramArgs<'_>,
+    channels_out: &'a mut [[u32; 256]; 4],
+) -> EidosResult<ColorHistogramView<'a>> {
+    let src = validate_readable(args.src)?;
+    let channels = match src.format_class() {
+        FrameFormatClass::PackedColor(channels) => channels,
+        _ => {
+            return Err(EidosError::UnsupportedFormat {
+                fourcc: args.src.descriptor().fourcc,
+            });
+        }
+    };
+    let width = args.src.plane_shape(0)?.width;
+    let src_rows = args.src.visible_rows(0)?;
+    channels_out.fill([0; 256]);
+    histogram_rows(channels, width, src_rows, channels_out)?;
+    Ok(ColorHistogramView {
+        channel_count: channels.bytes_per_pixel(),
+        channels: channels_out,
+    })
 }
 
 impl JointHistogram {

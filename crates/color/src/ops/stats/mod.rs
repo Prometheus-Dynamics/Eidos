@@ -62,7 +62,11 @@ impl ColorStats {
 
 impl ColorPercentileStats {
     pub fn new() -> Self {
-        Self
+        Self::default()
+    }
+
+    pub fn scratch_capacity_bytes(&self) -> usize {
+        std::mem::size_of_val(&self.histograms)
     }
 
     pub fn calculate(&mut self, args: ColorStatsArgs<'_>) -> EidosResult<ColorPercentiles> {
@@ -77,6 +81,6 @@ impl ColorPercentileStats {
         };
         let width = args.src.plane_shape(0)?.width;
         let src_rows = args.src.visible_rows(0)?;
-        percentile_rows(channels, width, src_rows)
+        percentile_rows(channels, width, src_rows, &mut self.histograms)
     }
 }

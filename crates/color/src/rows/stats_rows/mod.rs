@@ -77,10 +77,11 @@ pub(crate) fn percentile_rows(
     channels: PackedChannels,
     width: usize,
     src: eidos_core::VisibleRows<'_>,
+    histograms: &mut [[u32; 256]; 4],
 ) -> EidosResult<crate::ColorPercentiles> {
     let offsets = packed_channel_offsets(channels);
-    let mut histograms = [[0u32; 256]; 4];
-    let count = packed_channel_histogram_rows(channels, width, src, &mut histograms)?;
+    histograms.fill([0; 256]);
+    let count = packed_channel_histogram_rows(channels, width, src, histograms)?;
     let mut p50 = [0; 4];
     let mut p90 = [0; 4];
     for channel in 0..offsets.channel_count {
