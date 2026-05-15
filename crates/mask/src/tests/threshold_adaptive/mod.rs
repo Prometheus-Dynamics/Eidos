@@ -728,6 +728,73 @@ fn adaptive_gaussian_threshold_reads_bgr_luma_and_allocates_output() {
     assert_eq!(&plane.data()[0..2], &[255, 255]);
 }
 
+#[test]
+fn local_statistics_thresholds_one_column_native_match_oracles_and_preserve_padding() {
+    let width = 1usize;
+    let height = 7usize;
+    let values = [7, 29, 73, 111, 173, 211, 43];
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: width as u32,
+        height: height as u32,
+    })
+    .format(FixtureFormat::R8)
+    .stride_padding(4)
+    .pattern(FixturePattern::Zero)
+    .build()
+    .expect("frame");
+    frame
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            row.data()[0] = values[y];
+        });
+
+    for (name, mode, k_milli) in [
+        ("sauvola", LocalStatisticsOracleMode::Sauvola, 200),
+        ("niblack", LocalStatisticsOracleMode::Niblack, -200),
+    ] {
+        let mut mask = FrameFixture::new(FixtureSize {
+            width: width as u32,
+            height: height as u32,
+        })
+        .stride_padding(3)
+        .build_mask()
+        .expect("mask");
+
+        match mode {
+            LocalStatisticsOracleMode::Sauvola => {
+                SauvolaThreshold::new(LocalThresholdConfig { radius: 3, k_milli }).apply(
+                    ThresholdArgs {
+                        src: &frame,
+                        dst: &mut mask,
+                    },
+                )
+            }
+            LocalStatisticsOracleMode::Niblack => {
+                NiblackThreshold::new(LocalThresholdConfig { radius: 3, k_milli }).apply(
+                    ThresholdArgs {
+                        src: &frame,
+                        dst: &mut mask,
+                    },
+                )
+            }
+        }
+        .expect("local statistics threshold one-column");
+
+        let expected = local_statistics_threshold_oracle(&values, width, height, 3, k_milli, mode);
+        let plane = mask.as_frame().planes().pop().expect("mask plane");
+        let stride = plane.stride();
+        for y in 0..height {
+            assert_eq!(plane.data()[y * stride], expected[y], "{name} row {y}");
+            assert_eq!(
+                &plane.data()[y * stride + 1..y * stride + stride],
+                &[0xA5; 3],
+                "{name} row {y} padding"
+            );
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 enum LocalStatisticsOracleMode {
     Sauvola,
