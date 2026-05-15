@@ -514,9 +514,19 @@ fn remap_and_undistort_contracts_are_destination_required() {
 fn remap_grid_builds_from_affine_transform() {
     let grid =
         RemapGrid::from_affine(2, 2, AffineTransform::translation(10.0, 20.0)).expect("grid");
+    let mut reusable_points = Vec::with_capacity(8);
+    RemapGrid::fill_points_from_affine(
+        2,
+        2,
+        AffineTransform::translation(10.0, 20.0),
+        &mut reusable_points,
+    )
+    .expect("reusable points");
 
     assert_eq!(grid.width, 2);
     assert_eq!(grid.height, 2);
+    assert_eq!(reusable_points, grid.points);
+    assert!(reusable_points.capacity() >= 8);
     assert_eq!(
         grid.point(0, 0).expect("point"),
         PointF { x: 10.0, y: 20.0 }
@@ -560,7 +570,13 @@ fn geometry_policies_and_fixed_point_maps_are_explicit() {
     );
 
     let fixed = FixedPointRemapGrid::new(1, 1, 8, vec![(384, 640)]).expect("fixed");
+    let mut reusable_points = Vec::with_capacity(4);
+    fixed
+        .fill_points(&mut reusable_points)
+        .expect("fixed points");
     assert_eq!(fixed.point(0, 0).unwrap(), PointF { x: 1.5, y: 2.5 });
+    assert_eq!(reusable_points, vec![PointF { x: 1.5, y: 2.5 }]);
+    assert!(reusable_points.capacity() >= 4);
     assert_eq!(
         fixed.to_remap_grid().unwrap().point(0, 0).unwrap(),
         PointF { x: 1.5, y: 2.5 }

@@ -69,6 +69,15 @@ impl RemapGrid {
         Self::from_fn(width, height, |point| Some(transform.apply(point)))
     }
 
+    pub fn fill_points_from_affine(
+        width: u32,
+        height: u32,
+        transform: AffineTransform,
+        points: &mut Vec<PointF>,
+    ) -> EidosResult<()> {
+        Self::fill_points_from_fn(width, height, points, |point| Some(transform.apply(point)))
+    }
+
     pub fn from_affine_with_origin(
         width: u32,
         height: u32,
@@ -76,6 +85,26 @@ impl RemapGrid {
         transform: AffineTransform,
     ) -> EidosResult<Self> {
         Self::from_fn(width, height, |point| {
+            let local = PointF {
+                x: point.x + origin.dst.x,
+                y: point.y + origin.dst.y,
+            };
+            let mapped = transform.apply(local);
+            Some(PointF {
+                x: mapped.x - origin.src.x,
+                y: mapped.y - origin.src.y,
+            })
+        })
+    }
+
+    pub fn fill_points_from_affine_with_origin(
+        width: u32,
+        height: u32,
+        origin: CoordinateOrigin,
+        transform: AffineTransform,
+        points: &mut Vec<PointF>,
+    ) -> EidosResult<()> {
+        Self::fill_points_from_fn(width, height, points, |point| {
             let local = PointF {
                 x: point.x + origin.dst.x,
                 y: point.y + origin.dst.y,
@@ -96,6 +125,15 @@ impl RemapGrid {
         Self::from_fn(width, height, |point| transform.apply(point))
     }
 
+    pub fn fill_points_from_perspective(
+        width: u32,
+        height: u32,
+        transform: PerspectiveTransform,
+        points: &mut Vec<PointF>,
+    ) -> EidosResult<()> {
+        Self::fill_points_from_fn(width, height, points, |point| transform.apply(point))
+    }
+
     pub fn from_perspective_with_origin(
         width: u32,
         height: u32,
@@ -103,6 +141,25 @@ impl RemapGrid {
         transform: PerspectiveTransform,
     ) -> EidosResult<Self> {
         Self::from_fn(width, height, |point| {
+            let local = PointF {
+                x: point.x + origin.dst.x,
+                y: point.y + origin.dst.y,
+            };
+            transform.apply(local).map(|mapped| PointF {
+                x: mapped.x - origin.src.x,
+                y: mapped.y - origin.src.y,
+            })
+        })
+    }
+
+    pub fn fill_points_from_perspective_with_origin(
+        width: u32,
+        height: u32,
+        origin: CoordinateOrigin,
+        transform: PerspectiveTransform,
+        points: &mut Vec<PointF>,
+    ) -> EidosResult<()> {
+        Self::fill_points_from_fn(width, height, points, |point| {
             let local = PointF {
                 x: point.x + origin.dst.x,
                 y: point.y + origin.dst.y,
@@ -122,6 +179,15 @@ impl RemapGrid {
         Self::from_fn(width, height, |point| model.map_pixel(point))
     }
 
+    pub fn fill_points_from_camera_model<M: CameraMapModel>(
+        width: u32,
+        height: u32,
+        model: &M,
+        points: &mut Vec<PointF>,
+    ) -> EidosResult<()> {
+        Self::fill_points_from_fn(width, height, points, |point| model.map_pixel(point))
+    }
+
     pub fn point(&self, x: usize, y: usize) -> EidosResult<PointF> {
         if x >= self.width as usize || y >= self.height as usize {
             return Err(EidosError::InvalidFrameDescriptor {
@@ -131,22 +197,35 @@ impl RemapGrid {
         Ok(self.points[y * self.width as usize + x])
     }
 
-    fn from_fn<F>(width: u32, height: u32, mut map: F) -> EidosResult<Self>
+    fn from_fn<F>(width: u32, height: u32, map: F) -> EidosResult<Self>
     where
         F: FnMut(PointF) -> Option<PointF>,
     {
-        let count = (width as usize).checked_mul(height as usize).ok_or(
-            EidosError::InvalidFrameDescriptor {
-                reason: "remap grid dimensions overflowed",
-            },
-        )?;
+        let count = remap_point_count(width, height)?;
         let mut points = Vec::with_capacity(count);
+        Self::fill_points_from_fn(width, height, &mut points, map)?;
+        Self::new(width, height, points)
+    }
+
+    fn fill_points_from_fn<F>(
+        width: u32,
+        height: u32,
+        points: &mut Vec<PointF>,
+        mut map: F,
+    ) -> EidosResult<()>
+    where
+        F: FnMut(PointF) -> Option<PointF>,
+    {
+        let count = remap_point_count(width, height)?;
+        points.clear();
+        points.reserve(count.saturating_sub(points.capacity()));
         for y in 0..height {
             for x in 0..width {
                 let Some(point) = map(PointF {
                     x: x as f32,
                     y: y as f32,
                 }) else {
+                    points.clear();
                     return Err(EidosError::InvalidFrameDescriptor {
                         reason: "remap grid transform produced an unmappable point",
                     });
@@ -154,7 +233,7 @@ impl RemapGrid {
                 points.push(point);
             }
         }
-        Self::new(width, height, points)
+        Ok(())
     }
 }
 
@@ -199,13 +278,30 @@ impl FixedPointRemapGrid {
 
     pub fn to_remap_grid(&self) -> EidosResult<RemapGrid> {
         let mut points = Vec::with_capacity(self.points.len());
-        for y in 0..self.height as usize {
-            for x in 0..self.width as usize {
-                points.push(self.point(x, y)?);
-            }
-        }
+        self.fill_points(&mut points)?;
         RemapGrid::new(self.width, self.height, points)
     }
+
+    pub fn fill_points(&self, points: &mut Vec<PointF>) -> EidosResult<()> {
+        points.clear();
+        points.reserve(self.points.len().saturating_sub(points.capacity()));
+        let scale = (1u32 << self.scale_bits) as f32;
+        for point in &self.points {
+            points.push(PointF {
+                x: point.0 as f32 / scale,
+                y: point.1 as f32 / scale,
+            });
+        }
+        Ok(())
+    }
+}
+
+fn remap_point_count(width: u32, height: u32) -> EidosResult<usize> {
+    (width as usize)
+        .checked_mul(height as usize)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "remap grid dimensions overflowed",
+        })
 }
 
 impl PreparedRemapPlan {
