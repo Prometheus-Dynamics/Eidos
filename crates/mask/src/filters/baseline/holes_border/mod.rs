@@ -70,7 +70,7 @@ pub(crate) fn fill_mask_holes(mask: &mut MaskFrame, scratch: &mut Scratch) -> Ei
         return Ok(());
     }
 
-    let visited_bytes = pixels.saturating_add(7) / 8;
+    let visited_bytes = flat_len(pixels);
     let (visited, queue) =
         scratch.named_bytes_and_u32_stack_buffer("hole-fill-visited", visited_bytes);
     visited.fill(0);
@@ -116,7 +116,7 @@ pub(crate) fn fill_mask_holes(mask: &mut MaskFrame, scratch: &mut Scratch) -> Ei
     rows_mut.for_each_row_mut(|y, mut row| {
         for x in 0..width {
             let index = y * width + x;
-            if row.data()[x] == 0 && !visited_bit(visited, index) {
+            if row.data()[x] == 0 && !flat_get(visited, index) {
                 row.data()[x] = 255;
             }
         }
@@ -176,7 +176,7 @@ pub(crate) fn enqueue_background_runs_in_span(
     let mut x = start_x;
     while x <= end_x {
         let index = y * width + x;
-        if !visited_bit(visited, index) && row.data()[x] == 0 {
+        if !flat_get(visited, index) && row.data()[x] == 0 {
             enqueue_background_run(rows, width, visited, queue, x, y)?;
         }
         x += 1;
@@ -193,7 +193,7 @@ pub(crate) fn enqueue_background_run(
     y: usize,
 ) -> EidosResult<()> {
     let index = y * width + x;
-    if visited_bit(visited, index) {
+    if flat_get(visited, index) {
         return Ok(());
     }
     let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
@@ -207,7 +207,7 @@ pub(crate) fn enqueue_background_run(
     while start_x > 0 {
         let next = start_x - 1;
         let next_index = y * width + next;
-        if visited_bit(visited, next_index) || row.data()[next] != 0 {
+        if flat_get(visited, next_index) || row.data()[next] != 0 {
             break;
         }
         start_x = next;
@@ -217,45 +217,18 @@ pub(crate) fn enqueue_background_run(
     while end_x + 1 < width {
         let next = end_x + 1;
         let next_index = y * width + next;
-        if visited_bit(visited, next_index) || row.data()[next] != 0 {
+        if flat_get(visited, next_index) || row.data()[next] != 0 {
             break;
         }
         end_x = next;
     }
 
     let row_offset = y * width;
-    set_visited_range(visited, row_offset + start_x, row_offset + end_x);
+    flat_set_range(visited, row_offset + start_x, row_offset + end_x);
     queue.push(y as u32);
     queue.push(start_x as u32);
     queue.push(end_x as u32);
     Ok(())
-}
-
-#[inline]
-pub(crate) fn visited_bit(visited: &[u8], index: usize) -> bool {
-    let byte = visited[index >> 3];
-    let mask = 1u8 << (index & 7);
-    byte & mask != 0
-}
-
-#[inline]
-pub(crate) fn set_visited_range(visited: &mut [u8], start: usize, end: usize) {
-    debug_assert!(start <= end);
-    let start_byte = start >> 3;
-    let end_byte = end >> 3;
-    let start_bit = start & 7;
-    let end_bit = end & 7;
-    if start_byte == end_byte {
-        let start_mask = u8::MAX << start_bit;
-        let end_mask = u8::MAX >> (7 - end_bit);
-        visited[start_byte] |= start_mask & end_mask;
-        return;
-    }
-    visited[start_byte] |= u8::MAX << start_bit;
-    if start_byte + 1 < end_byte {
-        visited[start_byte + 1..end_byte].fill(u8::MAX);
-    }
-    visited[end_byte] |= u8::MAX >> (7 - end_bit);
 }
 
 pub(crate) fn clear_border_components(

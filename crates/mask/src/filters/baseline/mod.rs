@@ -1,4 +1,6 @@
 pub(in crate::filters) use super::*;
+mod bitset;
+pub(crate) use bitset::*;
 mod holes_border;
 pub(crate) use holes_border::*;
 mod flood_fill;

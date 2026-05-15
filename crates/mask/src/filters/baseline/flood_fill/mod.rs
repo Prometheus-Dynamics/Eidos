@@ -175,11 +175,11 @@ pub(crate) fn seeded_flood_fill_output(
     }
     let pixels = width.saturating_mul(height);
     validate_u32_queue_capacity(pixels, "flood fill queue exceeds u32 pixel index capacity")?;
-    let visited_len = flood_bitset_len(width, height);
+    let visited_len = row_len(width, height);
     let (visited, queue) = scratch
         .named_bytes_and_u32_stack_buffer("seeded-flood-fill-output-visited-bitset", visited_len);
     visited.fill(0);
-    let stride = flood_bitset_stride(width);
+    let stride = row_stride(width);
     let mut filled = 0u32;
     if enqueue_matching_mask_bitset(
         rows, width, visited, stride, queue, seed_x, seed_y, target_on,
@@ -241,11 +241,11 @@ pub(crate) fn tolerance_luma_flood_fill(
         pixels,
         "luma flood fill queue exceeds u32 pixel index capacity",
     )?;
-    let visited_len = flood_bitset_len(width, height);
+    let visited_len = row_len(width, height);
     let (visited, queue) =
         scratch.named_bytes_and_u32_stack_buffer("luma-flood-fill-visited-bitset", visited_len);
     visited.fill(0);
-    let stride = flood_bitset_stride(width);
+    let stride = row_stride(width);
     let mut filled = 0u32;
     if enqueue_matching_luma_bitset(
         rows,
@@ -547,7 +547,7 @@ pub(crate) fn flood_mask_region_to_bitset(
 
             while left > 0 {
                 let next = left - 1;
-                if flood_bitset_get(visited, bitset_stride, next, y) {
+                if row_get(visited, bitset_stride, next, y) {
                     left = next;
                 } else if mark_matching_mask_bitset_row(
                     src_data,
@@ -566,7 +566,7 @@ pub(crate) fn flood_mask_region_to_bitset(
 
             while right + 1 < width {
                 let next = right + 1;
-                if flood_bitset_get(visited, bitset_stride, next, y) {
+                if row_get(visited, bitset_stride, next, y) {
                     right = next;
                 } else if mark_matching_mask_bitset_row(
                     src_data,
@@ -638,7 +638,7 @@ pub(crate) fn flood_luma_region_to_bitset(
 
             while left > 0 {
                 let next = left - 1;
-                if flood_bitset_get(visited, bitset_stride, next, y) {
+                if row_get(visited, bitset_stride, next, y) {
                     left = next;
                 } else if mark_matching_luma_bitset_row(
                     row,
@@ -658,7 +658,7 @@ pub(crate) fn flood_luma_region_to_bitset(
 
             while right + 1 < width {
                 let next = right + 1;
-                if flood_bitset_get(visited, bitset_stride, next, y) {
+                if row_get(visited, bitset_stride, next, y) {
                     right = next;
                 } else if mark_matching_luma_bitset_row(
                     row,
@@ -723,7 +723,7 @@ pub(crate) fn write_flood_output_from_mask_bitset(
     let mut rows = dst.as_frame_mut().visible_rows_mut(0)?;
     rows.for_each_row_mut(|y, mut row| {
         for x in 0..width {
-            row.data()[x] = if !flood_bitset_get(visited, bitset_stride, x, y) {
+            row.data()[x] = if !row_get(visited, bitset_stride, x, y) {
                 0
             } else {
                 match mode {
@@ -770,7 +770,7 @@ pub(crate) fn write_flood_output_from_luma_bitset(
             }
         };
         for x in 0..width {
-            row.data()[x] = if !flood_bitset_get(visited, bitset_stride, x, y) {
+            row.data()[x] = if !row_get(visited, bitset_stride, x, y) {
                 0
             } else {
                 match mode {
@@ -801,7 +801,7 @@ fn enqueue_matching_mask_bitset(
     y: usize,
     target_on: bool,
 ) -> EidosResult<bool> {
-    if flood_bitset_get(visited, bitset_stride, x, y) {
+    if row_get(visited, bitset_stride, x, y) {
         return Ok(false);
     }
     let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
@@ -826,7 +826,7 @@ fn enqueue_matching_luma_bitset(
     seed_value: u8,
     tolerance: u8,
 ) -> EidosResult<bool> {
-    if flood_bitset_get(visited, bitset_stride, x, y) {
+    if row_get(visited, bitset_stride, x, y) {
         return Ok(false);
     }
     let row = rows.row(y)?;
@@ -860,7 +860,7 @@ fn enqueue_mask_neighbor_runs_bitset(
             filled = filled.saturating_add(1);
             x += 1;
             while x <= right {
-                if flood_bitset_get(visited, bitset_stride, x, y) {
+                if row_get(visited, bitset_stride, x, y) {
                     x += 1;
                     continue;
                 }
@@ -899,7 +899,7 @@ fn enqueue_luma_neighbor_runs_bitset(
             filled = filled.saturating_add(1);
             x += 1;
             while x <= right {
-                if flood_bitset_get(visited, bitset_stride, x, y) {
+                if row_get(visited, bitset_stride, x, y) {
                     x += 1;
                     continue;
                 }
@@ -933,11 +933,11 @@ fn mark_matching_mask_bitset_row(
     y: usize,
     target_on: bool,
 ) -> bool {
-    if flood_bitset_get(visited, bitset_stride, x, y) {
+    if row_get(visited, bitset_stride, x, y) {
         return false;
     }
     if (src_row[x] != 0) == target_on {
-        flood_bitset_set(visited, bitset_stride, x, y);
+        row_set(visited, bitset_stride, x, y);
         return true;
     }
     false
@@ -953,34 +953,12 @@ fn mark_matching_luma_bitset_row(
     seed_value: u8,
     tolerance: u8,
 ) -> bool {
-    if flood_bitset_get(visited, bitset_stride, x, y) {
+    if row_get(visited, bitset_stride, x, y) {
         return false;
     }
     if luma_row_value(row, x).abs_diff(seed_value) <= tolerance {
-        flood_bitset_set(visited, bitset_stride, x, y);
+        row_set(visited, bitset_stride, x, y);
         return true;
     }
     false
-}
-
-#[inline(always)]
-fn flood_bitset_stride(width: usize) -> usize {
-    width.saturating_add(7) / 8
-}
-
-#[inline(always)]
-fn flood_bitset_len(width: usize, height: usize) -> usize {
-    flood_bitset_stride(width).saturating_mul(height)
-}
-
-#[inline(always)]
-fn flood_bitset_get(visited: &[u8], bitset_stride: usize, x: usize, y: usize) -> bool {
-    let index = y * bitset_stride + (x >> 3);
-    (visited[index] & (1u8 << (x & 7))) != 0
-}
-
-#[inline(always)]
-fn flood_bitset_set(visited: &mut [u8], bitset_stride: usize, x: usize, y: usize) {
-    let index = y * bitset_stride + (x >> 3);
-    visited[index] |= 1u8 << (x & 7);
 }
