@@ -582,7 +582,7 @@ Geometry is currently in good shape, but it still needs guardrails as accelerati
 
 ## Suggested Execution Order
 
-1. [ ] Packed fused row kernels: threshold, absolute difference, scene change.
+1. [x] Packed fused row kernels: threshold, absolute difference, scene change. Fixed threshold, absdiff, thresholded diff, and scene-change SAD now route packed formats through shared fused scalar/x86 row kernels; see the packed-luma section for per-operation coverage.
 2. [ ] Mask scratch audit: distance transform, hysteresis, skeletonize, Suzuki-Abe. Distance, hysteresis queue, skeletonize deletion marks, and Suzuki-Abe scratch buffers have concrete reductions documented; remaining work is row/tile state and caller scratch plumbing.
 3. [ ] Skeletonization active-frontier work.
 4. [ ] Draw overlay row kernels and mode-specific metrics.
