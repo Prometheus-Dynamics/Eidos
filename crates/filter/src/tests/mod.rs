@@ -2226,6 +2226,57 @@ fn non_max_suppression_matches_orientation_sector_oracle() {
 }
 
 #[test]
+fn non_max_suppression_unrolled_interior_row_matches_oracle() {
+    let width = 12usize;
+    let height = 3usize;
+    let magnitude_values = [
+        0, 20, 30, 40, 50, 60, 70, 80, 90, 80, 70, 0, 10, 40, 90, 30, 120, 20, 130, 40, 140, 30,
+        150, 10, 0, 25, 35, 45, 55, 65, 75, 85, 95, 85, 75, 0,
+    ];
+    let orientation_values = [
+        0, 0, 32, 64, 96, 128, 160, 192, 224, 16, 48, 0, 0, 32, 64, 96, 128, 160, 192, 224, 16, 48,
+        80, 0, 0, 96, 64, 32, 0, 224, 192, 160, 128, 96, 64, 0,
+    ];
+    let mut magnitude = edge_dst(width as u32, height as u32, 1);
+    let mut orientation = luma_dst(width as u32, height as u32, 1);
+    {
+        let mut rows = magnitude
+            .as_frame_mut()
+            .visible_rows_mut(0)
+            .expect("mag rows");
+        rows.for_each_row_mut(|y, mut row| {
+            let start = y * width;
+            row.data()[0..width].copy_from_slice(&magnitude_values[start..start + width]);
+        });
+    }
+    {
+        let mut rows = orientation
+            .as_frame_mut()
+            .visible_rows_mut(0)
+            .expect("orientation rows");
+        rows.for_each_row_mut(|y, mut row| {
+            let start = y * width;
+            row.data()[0..width].copy_from_slice(&orientation_values[start..start + width]);
+        });
+    }
+    let mut dst = edge_dst(width as u32, height as u32, 1);
+
+    NonMaxSuppression::new(NonMaxSuppressionConfig { threshold: 25 })
+        .apply(EdgeToEdgeArgs {
+            magnitude: &magnitude,
+            orientation: &orientation,
+            dst: &mut dst,
+        })
+        .expect("nms");
+
+    assert_eq!(
+        visible_luma_bytes(dst.as_frame(), width, height),
+        non_max_suppression_oracle(&magnitude_values, &orientation_values, width, height, 25)
+    );
+    assert_luma_padding(dst.as_frame(), width, height, 0xA5);
+}
+
+#[test]
 fn non_max_suppression_matches_degenerate_orientation_oracles() {
     let cases: &[(usize, usize, &[u8], &[u8], usize)] = &[
         (5, 1, &[0, 90, 140, 90, 0], &[0, 32, 64, 96, 128], 3),
