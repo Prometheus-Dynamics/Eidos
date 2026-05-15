@@ -136,7 +136,9 @@ impl ComponentLabelDrawer {
         primitives: &mut Vec<DrawPrimitive>,
     ) {
         primitives.clear();
-        primitives.reserve(components.items.len().saturating_sub(primitives.capacity()));
+        if primitives.capacity() < components.items.len() {
+            primitives.reserve(components.items.len());
+        }
         primitives.extend(
             components
                 .items
@@ -157,7 +159,9 @@ impl ComponentLabelDrawer {
 
     pub fn component_labels_into(&self, components: &Components, labels: &mut Vec<LabelText>) {
         labels.clear();
-        labels.reserve(components.items.len().saturating_sub(labels.capacity()));
+        if labels.capacity() < components.items.len() {
+            labels.reserve(components.items.len());
+        }
         labels.extend(
             components
                 .items
@@ -300,7 +304,9 @@ impl FlowVectorDrawer {
         primitives: &mut Vec<DrawPrimitive>,
     ) {
         primitives.clear();
-        primitives.reserve(observations.len().saturating_sub(primitives.capacity()));
+        if primitives.capacity() < observations.len() {
+            primitives.reserve(observations.len());
+        }
         primitives.extend(
             observations
                 .iter()
@@ -507,7 +513,9 @@ fn pose_axes_primitives_into(
     let Some((origin, axes)) = pose_axes_segments(pose, calibration, style) else {
         return;
     };
-    primitives.reserve(3usize.saturating_sub(primitives.capacity()));
+    if primitives.capacity() < 3 {
+        primitives.reserve(3);
+    }
     primitives.extend(axes.into_iter().filter_map(|(end, color)| {
         end.map(|end| DrawPrimitive::Arrow {
             start: origin,

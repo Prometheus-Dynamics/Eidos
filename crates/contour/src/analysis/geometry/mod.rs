@@ -90,7 +90,9 @@ pub fn convex_hull_into(
         return;
     }
 
-    output.reserve(scratch.sorted.len().saturating_sub(output.capacity()));
+    if output.capacity() < scratch.sorted.len() {
+        output.reserve(scratch.sorted.len());
+    }
     for point in &scratch.sorted {
         while output.len() >= 2
             && cross(output[output.len() - 2], output[output.len() - 1], *point) <= 0
@@ -168,9 +170,9 @@ pub fn convexity_defects_into(
     if hull_points.len() < 3 || contour.points.len() <= hull_points.len() {
         return;
     }
-    defects
-        .items
-        .reserve(hull_points.len().saturating_sub(defects.items.capacity()));
+    if defects.items.capacity() < hull_points.len() {
+        defects.items.reserve(hull_points.len());
+    }
     for i in 0..hull_points.len() {
         let start = hull_points[i];
         let end = hull_points[(i + 1) % hull_points.len()];

@@ -218,7 +218,9 @@ impl RemapGrid {
     {
         let count = remap_point_count(width, height)?;
         points.clear();
-        points.reserve(count.saturating_sub(points.capacity()));
+        if points.capacity() < count {
+            points.reserve(count);
+        }
         for y in 0..height {
             for x in 0..width {
                 let Some(point) = map(PointF {
@@ -284,7 +286,9 @@ impl FixedPointRemapGrid {
 
     pub fn fill_points(&self, points: &mut Vec<PointF>) -> EidosResult<()> {
         points.clear();
-        points.reserve(self.points.len().saturating_sub(points.capacity()));
+        if points.capacity() < self.points.len() {
+            points.reserve(self.points.len());
+        }
         let scale = (1u32 << self.scale_bits) as f32;
         for point in &self.points {
             points.push(PointF {

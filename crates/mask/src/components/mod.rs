@@ -72,9 +72,9 @@ impl ConnectedComponents {
         image.width = self.width as u32;
         image.height = self.height as u32;
         image.labels.clear();
-        image
-            .labels
-            .reserve(self.labels.len().saturating_sub(image.labels.capacity()));
+        if image.labels.capacity() < self.labels.len() {
+            image.labels.reserve(self.labels.len());
+        }
         image.labels.extend_from_slice(&self.labels);
     }
 

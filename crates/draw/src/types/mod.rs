@@ -266,7 +266,9 @@ impl PreparedDrawBatch {
 
     pub fn fill_bounds_for(primitives: &[DrawPrimitive], bounds: &mut Vec<RectI>) {
         bounds.clear();
-        bounds.reserve(primitives.len().saturating_sub(bounds.capacity()));
+        if bounds.capacity() < primitives.len() {
+            bounds.reserve(primitives.len());
+        }
         bounds.extend(primitives.iter().map(DrawPrimitive::bounds));
     }
 
@@ -447,7 +449,9 @@ impl HudLayout {
 
     pub fn labels_for_into(&self, items: &[HudItem], labels: &mut Vec<LabelText>) {
         labels.clear();
-        labels.reserve(items.len().saturating_sub(labels.capacity()));
+        if labels.capacity() < items.len() {
+            labels.reserve(items.len());
+        }
         let style = self.style.normalized();
         let line_step = estimate_text_extent("M", style)
             .height
