@@ -150,6 +150,7 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Current last-known worst ratio: about 1.64x slower than OpenCV.
   - Fresh proof: same-fixture 1080p comparison against optimized single-thread OpenCV now shows worst ratio `1.52x`, with 6 of 168 Bayer rows over `1.50x`; all Bayer rows use `0 B` scratch.
   - Refreshed Eidos-only baseline: 1080p all-fixture run with `60` iterations at `/tmp/eidos-bayer-current` shows standard 4-channel output around `0.62-0.68 ms`, standard 3-channel output around `0.96-1.05 ms`, and `0 B` scratch across rows.
+  - Completed measurement: refreshed the current Bayer bilinear 1080p all-fixture baseline with `80` iterations at `/tmp/eidos-bayer-pass-before`; current run remains `0 B` scratch, with 4-channel rows generally faster than 3-channel rows and worst rows still in the 3-channel SSSE3 store path.
   - Completed sub-task: support-matrix backend reporting now labels standard Bayer 3-channel output as `x86-ssse3` and 4-channel output as `x86-sse2`, matching the actual row path used by the kernel.
   - This is a real algorithm/kernel gap, not a packed-luma conversion artifact.
   - Fix direction: row-pair algebra reduction, cleaner edge/interior split, less per-pixel indexing, and tighter output stores while preserving bilinear 3x3 semantics.
