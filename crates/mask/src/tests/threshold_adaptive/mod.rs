@@ -369,6 +369,57 @@ fn adaptive_mean_radius3_wide_native_matches_oracle() {
 }
 
 #[test]
+fn adaptive_mean_radius3_one_column_native_matches_oracle_and_preserves_padding() {
+    let width = 1usize;
+    let height = 9usize;
+    let values = [3, 19, 47, 83, 127, 181, 211, 239, 17];
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: width as u32,
+        height: height as u32,
+    })
+    .format(FixtureFormat::R8)
+    .stride_padding(4)
+    .pattern(FixturePattern::Solid(0))
+    .build()
+    .expect("frame");
+    frame
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            row.data()[0] = values[y];
+        });
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: width as u32,
+        height: height as u32,
+    })
+    .stride_padding(3)
+    .build_mask()
+    .expect("mask");
+
+    AdaptiveMeanThreshold::new(AdaptiveThresholdConfig {
+        radius: 3,
+        offset: 5,
+    })
+    .apply(ThresholdArgs {
+        src: &frame,
+        dst: &mut mask,
+    })
+    .expect("adaptive threshold one-column");
+
+    let expected = adaptive_mean_radius3_oracle(&values, width, height, 5);
+    let plane = mask.as_frame().planes().pop().expect("mask plane");
+    let stride = plane.stride();
+    for y in 0..height {
+        assert_eq!(plane.data()[y * stride], expected[y], "row {y}");
+        assert_eq!(
+            &plane.data()[y * stride + 1..y * stride + stride],
+            &[0xA5; 3],
+            "row {y} padding"
+        );
+    }
+}
+
+#[test]
 fn adaptive_gaussian_threshold_uses_weighted_local_window() {
     let mut frame = FrameFixture::new(FixtureSize {
         width: 3,
