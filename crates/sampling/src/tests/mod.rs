@@ -611,6 +611,78 @@ pub(super) fn borrowed_subpixel_patches_reject_wrong_buffer_lengths_without_touc
 }
 
 #[test]
+pub(super) fn borrowed_quad_patches_reject_wrong_buffer_lengths_without_touching_outputs() {
+    let quad = SampleQuad {
+        corners: [
+            SamplePoint { x: 0.0, y: 0.0 },
+            SamplePoint { x: 3.0, y: 0.0 },
+            SamplePoint { x: 3.0, y: 2.0 },
+            SamplePoint { x: 0.0, y: 2.0 },
+        ],
+    };
+
+    let luma_rows = luma_rows(FixturePattern::HorizontalGradient);
+    let mut luma_dst = [0xA5; 3];
+    let luma_err = fill_quad_luma_patch(
+        BorderMode::Clamp,
+        luma_rows,
+        SampleSize {
+            width: 4,
+            height: 3,
+        },
+        quad,
+        SampleSize {
+            width: 2,
+            height: 2,
+        },
+        &mut luma_dst,
+    )
+    .expect_err("wrong borrowed quad luma patch buffer length should fail");
+
+    assert!(matches!(
+        luma_err,
+        EidosError::InvalidFrameDescriptor { .. }
+    ));
+    assert_eq!(luma_dst, [0xA5; 3]);
+
+    let frame = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 3,
+    })
+    .format(FixtureFormat::Rgba)
+    .pattern(FixturePattern::HorizontalGradient)
+    .build()
+    .expect("frame");
+    let color_rows = packed_color_source(&frame)
+        .expect("packed")
+        .rows()
+        .expect("rows");
+    let stale = PixelValue::rgba(9, 8, 7, 6);
+    let mut color_dst = vec![stale];
+    let color_err = fill_quad_color_patch(
+        BorderMode::Clamp,
+        color_rows,
+        SampleSize {
+            width: 4,
+            height: 3,
+        },
+        quad,
+        SampleSize {
+            width: 2,
+            height: 1,
+        },
+        &mut color_dst,
+    )
+    .expect_err("wrong borrowed quad color patch buffer length should fail");
+
+    assert!(matches!(
+        color_err,
+        EidosError::InvalidFrameDescriptor { .. }
+    ));
+    assert_eq!(color_dst, vec![stale]);
+}
+
+#[test]
 pub(super) fn sample_packed_color_returns_shared_pixel_types() {
     let frame = FrameFixture::new(FixtureSize {
         width: 3,
