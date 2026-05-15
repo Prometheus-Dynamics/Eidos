@@ -1,8 +1,4 @@
 use super::*;
-pub(super) fn mean_u8(values: &[u8]) -> u8 {
-    let sum: u32 = values.iter().map(|value| *value as u32).sum();
-    ((sum + values.len() as u32 / 2) / values.len().max(1) as u32).min(255) as u8
-}
 
 pub(super) fn lerp_pixel(a: PixelValue, b: PixelValue, t: f32) -> PixelValue {
     let alpha = match (a.a, b.a) {

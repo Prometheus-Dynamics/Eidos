@@ -84,30 +84,52 @@ pub fn sample_cell_luma(
     cell: SampleSize,
 ) -> EidosResult<u8> {
     validate_patch_size(cell)?;
-    let mut values = Vec::with_capacity(cell.width * cell.height);
+    let len = cell.width * cell.height;
+    let center_index = len / 2;
+    let mut sum = 0u32;
+    let mut majority_count = 0usize;
+    let mut min_value = u8::MAX;
+    let mut max_value = u8::MIN;
+    let mut center_value = 0u8;
+    let threshold = match mode {
+        CellSamplerMode::Majority { threshold } => threshold,
+        _ => 0,
+    };
+    let mut index = 0usize;
     for yy in 0..cell.height {
         for xx in 0..cell.width {
-            values.push(sample_luma(
+            let value = sample_luma(
                 border,
                 src,
                 source.width,
                 source.height,
                 origin.x + xx as i32,
                 origin.y + yy as i32,
-            )?);
+            )?;
+            sum += value as u32;
+            if value >= threshold {
+                majority_count += 1;
+            }
+            min_value = min_value.min(value);
+            max_value = max_value.max(value);
+            if index == center_index {
+                center_value = value;
+            }
+            index += 1;
         }
     }
+    let mean = ((sum + len as u32 / 2) / len.max(1) as u32).min(255) as u8;
     Ok(match mode {
-        CellSamplerMode::Mean => mean_u8(&values),
+        CellSamplerMode::Mean => mean,
         CellSamplerMode::Majority { threshold } => {
-            let count = values.iter().filter(|value| **value >= threshold).count();
-            if count * 2 >= values.len() { 255 } else { 0 }
+            let _ = threshold;
+            if majority_count * 2 >= len { 255 } else { 0 }
         }
-        CellSamplerMode::Min => *values.iter().min().unwrap_or(&0),
-        CellSamplerMode::Max => *values.iter().max().unwrap_or(&0),
+        CellSamplerMode::Min => min_value,
+        CellSamplerMode::Max => max_value,
         CellSamplerMode::AdaptiveThreshold { offset } => {
-            let mean = mean_u8(&values) as i16;
-            let center = values[values.len() / 2] as i16;
+            let mean = mean as i16;
+            let center = center_value as i16;
             if center >= mean.saturating_sub(offset) {
                 255
             } else {
