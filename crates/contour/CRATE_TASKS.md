@@ -8,7 +8,7 @@ Contour crate. This crate owns mask-to-contour extraction, contour hierarchy, po
 - [x] Own contour measurement, filtering, and simplification.
 - [x] Own generic quad/candidate shape extraction for detectors.
 - [x] Own convex and enclosing primitive measurements.
-- [ ] Keep frame sampling and marker decoding out of this crate.
+- [x] Keep frame sampling and marker decoding out of this crate.
 
 ## CV Method Ownership
 
@@ -31,19 +31,19 @@ Contour crate. This crate owns mask-to-contour extraction, contour hierarchy, po
     - [x] Raw point-set moments through third order
   - [x] Hu moments
     - [x] Seven invariant moments from normalized central moments
-  - [ ] Circularity/solidity/extent/eccentricity
-  - [ ] Orientation/major-minor axis
+  - [x] Circularity/solidity/extent/eccentricity
+  - [x] Orientation/major-minor axis
   - [ ] Benchmark/regression coverage
 - [x] Contour filtering
   - [x] Bounds/point count
   - [x] Area/perimeter
   - [x] Largest contour selection by area/point count/bounds
   - [x] Convexity
-  - [ ] Aspect ratio
+  - [x] Aspect ratio
   - [ ] Hierarchy/hole policy
   - [ ] Shape descriptor predicates
-  - [ ] Stable ranking and top-N selection
-  - [ ] Custom metric hook
+  - [x] Stable ranking and top-N selection
+  - [x] Custom metric hook
   - [ ] Benchmark/regression coverage
 - [x] Polygon approximation
   - [x] Douglas-Peucker
@@ -88,5 +88,5 @@ Contour crate. This crate owns mask-to-contour extraction, contour hierarchy, po
 ## Format Targets
 
 - [x] Input: R8/GREY `MaskFrame`
-- [ ] Optional binary threshold view over luma sources stays a detector/filter composition, not contour-owned.
-- [ ] Output structs must be independent of ArUco and reusable by any detector.
+- [x] Optional binary threshold view over luma sources stays a detector/filter composition, not contour-owned.
+- [x] Output structs must be independent of ArUco and reusable by any detector.
