@@ -307,6 +307,7 @@ version = "1.0.0"
 dependencies = [
  "eidos-core",
  "eidos-frame",
+ "eidos-geometry",
  "eidos-scratch",
  "eidos-test-fixtures",
 ]
@@ -317,6 +318,7 @@ version = "1.0.0"
 dependencies = [
  "eidos-core",
  "eidos-frame",
+ "eidos-geometry",
  "eidos-mask",
  "eidos-test-fixtures",
 ]
