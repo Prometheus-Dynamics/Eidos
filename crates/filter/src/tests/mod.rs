@@ -2294,6 +2294,42 @@ fn dog_radius_modes_match_full_frame_gaussian_oracles() {
 }
 
 #[test]
+fn dog_radius_modes_match_one_column_oracles_without_touching_padding() {
+    let source = [8, 49, 200, 83, 17];
+    let src = luma_src(1, 5, 2, &source);
+
+    for (small_radius, large_radius) in [(0, 1), (1, 2)] {
+        let mut dst = luma_dst(1, 5, 3);
+        DifferenceOfGaussians::new(DifferenceOfGaussiansConfig {
+            small_radius,
+            large_radius,
+            border: BorderMode::Clamp,
+        })
+        .apply(FrameToFrameArgs {
+            src: &src,
+            dst: &mut dst,
+        })
+        .expect("one-column dog");
+
+        assert_eq!(
+            visible_luma_bytes(dst.as_frame(), 1, 5),
+            dog_clamp_oracle(&source, 1, 5, small_radius as usize, large_radius as usize),
+            "DoG radius {small_radius}/{large_radius}"
+        );
+
+        let plane = dst.as_frame().planes().pop().expect("dst plane");
+        let stride = plane.stride();
+        for y in 0..5 {
+            assert_eq!(
+                &plane.data()[y * stride + 1..y * stride + stride],
+                &[0xA5; 3],
+                "DoG radius {small_radius}/{large_radius} row {y} padding"
+            );
+        }
+    }
+}
+
+#[test]
 fn scharr_edge_config_writes_edges() {
     let src = FrameFixture::new(FixtureSize {
         width: 4,
@@ -2928,6 +2964,33 @@ fn common_unsharp_mask_uses_linear_blend_without_full_frame_scratch() {
 }
 
 #[test]
+fn unsharp_mask_matches_one_column_oracle_without_touching_padding() {
+    let source = [20, 120, 40, 220, 60];
+    let mut frame = luma_frame(1, 5, 3, &source);
+
+    UnsharpMask::new(UnsharpMaskConfig {
+        radius: 1,
+        amount: 0.75,
+        border: BorderMode::Clamp,
+    })
+    .apply(LumaInPlaceArgs { frame: &mut frame })
+    .expect("one-column unsharp");
+
+    assert_eq!(
+        visible_luma_bytes(frame.as_frame(), 1, 5),
+        unsharp_oracle(&source, 1, 5, 1, 0.75)
+    );
+    let plane = frame.as_frame().planes().pop().expect("unsharp plane");
+    let stride = plane.stride();
+    for y in 0..5 {
+        assert_eq!(
+            &plane.data()[y * stride + 1..y * stride + stride],
+            &[0xA5; 3]
+        );
+    }
+}
+
+#[test]
 fn unsharp_metrics_report_in_place_io_scratch_and_stages() {
     let source = [
         20, 24, 35, 40, 50, 22, 120, 60, 42, 55, 25, 64, 200, 70, 58, 30, 45, 66, 80, 95,
@@ -3053,6 +3116,33 @@ fn common_high_boost_uses_linear_blend_without_full_frame_scratch() {
             "boost {boost}"
         );
         assert!(sharpen.scratch_capacity_bytes() < 256 * 256);
+    }
+}
+
+#[test]
+fn high_boost_sharpen_matches_one_column_oracle_without_touching_padding() {
+    let source = [20, 120, 40, 220, 60];
+    let mut frame = luma_frame(1, 5, 3, &source);
+
+    HighBoostSharpen::new(HighBoostConfig {
+        radius: 1,
+        boost: 1.6,
+        border: BorderMode::Clamp,
+    })
+    .apply(LumaInPlaceArgs { frame: &mut frame })
+    .expect("one-column high boost");
+
+    assert_eq!(
+        visible_luma_bytes(frame.as_frame(), 1, 5),
+        high_boost_oracle(&source, 1, 5, 1, 1.6)
+    );
+    let plane = frame.as_frame().planes().pop().expect("high boost plane");
+    let stride = plane.stride();
+    for y in 0..5 {
+        assert_eq!(
+            &plane.data()[y * stride + 1..y * stride + stride],
+            &[0xA5; 3]
+        );
     }
 }
 
