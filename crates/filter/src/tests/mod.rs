@@ -57,6 +57,18 @@ fn visible_luma_bytes(frame: &FrameLease, width: usize, height: usize) -> Vec<u8
     out
 }
 
+fn assert_luma_padding(frame: &FrameLease, width: usize, height: usize, expected: u8) {
+    let plane = frame.planes().pop().expect("plane");
+    let stride = plane.stride();
+    for y in 0..height {
+        let padding = &plane.data()[y * stride + width..(y + 1) * stride];
+        assert!(
+            padding.iter().all(|&value| value == expected),
+            "row {y} padding changed: {padding:?}"
+        );
+    }
+}
+
 fn box_blur_oracle(
     src: &[u8],
     width: usize,
@@ -2211,6 +2223,55 @@ fn non_max_suppression_matches_orientation_sector_oracle() {
         visible_luma_bytes(dst.as_frame(), 5, 4),
         non_max_suppression_oracle(&magnitude_values, &orientation_values, 5, 4, 20)
     );
+}
+
+#[test]
+fn non_max_suppression_matches_degenerate_orientation_oracles() {
+    let cases: &[(usize, usize, &[u8], &[u8], usize)] = &[
+        (5, 1, &[0, 90, 140, 90, 0], &[0, 32, 64, 96, 128], 3),
+        (1, 5, &[0, 90, 140, 90, 0], &[0, 32, 64, 96, 128], 2),
+    ];
+
+    for &(width, height, magnitude_values, orientation_values, padding) in cases {
+        let mut magnitude = edge_dst(width as u32, height as u32, padding);
+        let mut orientation = luma_dst(width as u32, height as u32, padding);
+        {
+            let mut rows = magnitude
+                .as_frame_mut()
+                .visible_rows_mut(0)
+                .expect("mag rows");
+            rows.for_each_row_mut(|y, mut row| {
+                let start = y * width;
+                row.data()[0..width].copy_from_slice(&magnitude_values[start..start + width]);
+            });
+        }
+        {
+            let mut rows = orientation
+                .as_frame_mut()
+                .visible_rows_mut(0)
+                .expect("orientation rows");
+            rows.for_each_row_mut(|y, mut row| {
+                let start = y * width;
+                row.data()[0..width].copy_from_slice(&orientation_values[start..start + width]);
+            });
+        }
+        let mut dst = edge_dst(width as u32, height as u32, padding);
+
+        NonMaxSuppression::new(NonMaxSuppressionConfig { threshold: 20 })
+            .apply(EdgeToEdgeArgs {
+                magnitude: &magnitude,
+                orientation: &orientation,
+                dst: &mut dst,
+            })
+            .expect("nms");
+
+        assert_eq!(
+            visible_luma_bytes(dst.as_frame(), width, height),
+            non_max_suppression_oracle(magnitude_values, orientation_values, width, height, 20),
+            "width={width} height={height}"
+        );
+        assert_luma_padding(dst.as_frame(), width, height, 0xA5);
+    }
 }
 
 #[test]
