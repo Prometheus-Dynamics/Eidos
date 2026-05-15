@@ -604,6 +604,57 @@ fn adaptive_gaussian_radius_three_wide_native_matches_binomial_oracle() {
 }
 
 #[test]
+fn adaptive_gaussian_radius_three_one_column_native_matches_oracle_and_preserves_padding() {
+    let width = 1usize;
+    let height = 9usize;
+    let values = [5, 23, 41, 67, 101, 149, 197, 229, 13];
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: width as u32,
+        height: height as u32,
+    })
+    .format(FixtureFormat::R8)
+    .stride_padding(4)
+    .pattern(FixturePattern::Zero)
+    .build()
+    .expect("frame");
+    frame
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            row.data()[0] = values[y];
+        });
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: width as u32,
+        height: height as u32,
+    })
+    .stride_padding(3)
+    .build_mask()
+    .expect("mask");
+
+    AdaptiveGaussianThreshold::new(AdaptiveThresholdConfig {
+        radius: 3,
+        offset: 5,
+    })
+    .apply(ThresholdArgs {
+        src: &frame,
+        dst: &mut mask,
+    })
+    .expect("adaptive Gaussian threshold one-column");
+
+    let expected = adaptive_gaussian_radius3_oracle(&values, width, height, 5);
+    let plane = mask.as_frame().planes().pop().expect("mask plane");
+    let stride = plane.stride();
+    for y in 0..height {
+        assert_eq!(plane.data()[y * stride], expected[y], "row {y}");
+        assert_eq!(
+            &plane.data()[y * stride + 1..y * stride + stride],
+            &[0xA5; 3],
+            "row {y} padding"
+        );
+    }
+}
+
+#[test]
 fn adaptive_gaussian_equal_rows_still_matches_binomial_oracle() {
     let row = [7, 23, 41, 67, 89, 113, 149, 173, 211];
     let mut values = Vec::with_capacity(row.len() * 9);
