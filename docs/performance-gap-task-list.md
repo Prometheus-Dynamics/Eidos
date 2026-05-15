@@ -586,7 +586,7 @@ Geometry is currently in good shape, but it still needs guardrails as accelerati
 2. [ ] Mask scratch audit: distance transform, hysteresis, skeletonize, Suzuki-Abe. Distance, hysteresis queue, skeletonize deletion marks, and Suzuki-Abe scratch buffers have concrete reductions documented; remaining work is row/tile state and caller scratch plumbing.
 3. [ ] Skeletonization active-frontier work.
 4. [ ] Draw overlay row kernels and mode-specific metrics.
-5. [ ] Packed median and DoG row-ring reuse.
+5. [x] Packed median and DoG row-ring reuse. Packed median uses frame-owned packed-luma row fill in its row cache, and DoG radius-1/2 uses reusable row rings with fused combine instead of full duplicate blur outputs.
 6. [x] Bayer 3-channel store cleanup. Focused 1080p rerun: `metrics/current-bayer-refresh-2026-05-14`; current rows are already inside the target band, so no semantic-risky rewrite is justified for this pass.
 7. [ ] Bilateral radius-1 scalar/x86 accumulator trials.
 8. [ ] Color HSV/Lab correctness lock and fixed-point/table experiments.
