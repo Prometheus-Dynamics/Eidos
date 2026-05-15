@@ -238,6 +238,21 @@ pub(super) fn roi_area_grid_and_cell_sampling_cover_luma_primitives() {
             SamplePoint { x: 13.0, y: 22.0 }
         ]
     );
+    let mut reused = Vec::with_capacity(4);
+    let capacity = reused.capacity();
+    sample_grid_cell_centers_into(
+        GridSampler {
+            origin: SamplePoint { x: 10.0, y: 20.0 },
+            step_x: 2.0,
+            step_y: 4.0,
+            cells_x: 2,
+            cells_y: 1,
+        },
+        &mut reused,
+    )
+    .unwrap();
+    assert_eq!(reused.capacity(), capacity);
+    assert_eq!(reused, grid);
 }
 
 #[test]

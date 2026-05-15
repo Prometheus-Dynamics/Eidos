@@ -1,5 +1,30 @@
 use super::*;
 pub fn sample_grid_cell_centers(grid: GridSampler) -> EidosResult<Vec<SamplePoint>> {
+    validate_grid_sampler(grid)?;
+    let mut points = Vec::with_capacity(grid.cells_x * grid.cells_y);
+    sample_grid_cell_centers_into(grid, &mut points)?;
+    Ok(points)
+}
+
+pub fn sample_grid_cell_centers_into(
+    grid: GridSampler,
+    points: &mut Vec<SamplePoint>,
+) -> EidosResult<()> {
+    validate_grid_sampler(grid)?;
+    points.clear();
+    points.reserve(grid.cells_x * grid.cells_y);
+    for y in 0..grid.cells_y {
+        for x in 0..grid.cells_x {
+            points.push(SamplePoint {
+                x: grid.origin.x + (x as f32 + 0.5) * grid.step_x,
+                y: grid.origin.y + (y as f32 + 0.5) * grid.step_y,
+            });
+        }
+    }
+    Ok(())
+}
+
+fn validate_grid_sampler(grid: GridSampler) -> EidosResult<()> {
     if grid.cells_x == 0
         || grid.cells_y == 0
         || !grid.step_x.is_finite()
@@ -9,16 +34,12 @@ pub fn sample_grid_cell_centers(grid: GridSampler) -> EidosResult<Vec<SamplePoin
             reason: "grid sampler dimensions and steps must be valid",
         });
     }
-    let mut points = Vec::with_capacity(grid.cells_x * grid.cells_y);
-    for y in 0..grid.cells_y {
-        for x in 0..grid.cells_x {
-            points.push(SamplePoint {
-                x: grid.origin.x + (x as f32 + 0.5) * grid.step_x,
-                y: grid.origin.y + (y as f32 + 0.5) * grid.step_y,
-            });
-        }
-    }
-    Ok(points)
+    grid.cells_x
+        .checked_mul(grid.cells_y)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "grid sampler point count overflowed",
+        })?;
+    Ok(())
 }
 
 pub(super) fn validate_patch_size(size: SampleSize) -> EidosResult<()> {
