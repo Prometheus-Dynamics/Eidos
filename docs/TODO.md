@@ -262,6 +262,7 @@ This is the single active task list. Old planning, experiment, and metrics markd
 - [ ] Add or verify expected-output tests for every operation touched by performance work.
   - Completed sub-task: iterative morphology skeletonization full-width bounded erosion path now has a direct expected-output regression test.
   - Completed sub-task: CLAHE's exact 8x8 fast tile path now has a direct expected-output regression test for unclipped tile-local equalization.
+  - Completed sub-task: CLAHE now has an independent tile/table oracle over bench-suite fixture shapes, covering exact 8x8 fast tiles, partial edge tiles, R8/GREY outputs, and padding preservation.
   - Completed sub-task: non-max suppression's 8-wide interior-row fast path now has a direct expected-output regression test against the sector oracle.
   - Completed sub-task: bilateral radius-1 square 8-wide interior-row path now has a direct expected-output regression test against the clamp oracle.
 - [ ] Compare OpenCV-matched algorithms against OpenCV outputs where algorithm semantics match.
@@ -270,8 +271,10 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Completed sub-task: packed-luma absolute difference now has an expected-output oracle over the same bench-suite fixture shapes, covering derived-luma motion heatmap output and padding preservation.
   - Completed sub-task: hysteresis threshold now has an expected-output oracle over the same bench-suite fixture shapes, covering 8-connected weak-to-strong promotion and padding preservation.
   - Completed sub-task: Bayer bilinear demosaic now has expected-output oracle coverage over bench-suite fixture shapes, all Bayer patterns, and RGB/BGRA output layouts.
+  - Completed sub-task: CLAHE now has expected-output oracle coverage over bench-suite fixture shapes, R8/GREY formats, clip redistribution, and partial edge tiles.
   - Proof: `cargo test -p eidos-mask hysteresis_threshold_matches_oracle_across_bench_fixture_patterns`; `cargo test -p eidos-mask threshold_adaptive`; `cargo fmt --check`.
   - Proof: `cargo test -p eidos-color bayer_bilinear_matches_oracle_across_bench_fixture_patterns`; `cargo test -p eidos-color bayer_bilinear`.
+  - Proof: `cargo test -p eidos-filter clahe`; `cargo fmt --check`.
 - [ ] Add regression tests for operation dispatch so x86/scalar fast paths cannot silently stop being used.
   - Completed sub-task: support-matrix now has a Bayer bilinear backend-label regression test for 3-channel `x86-ssse3` and 4-channel `x86-sse2` reporting.
   - Completed sub-task: support-matrix now has fixed-threshold backend-label regression coverage for native luma `x86-avx2`/`x86-sse2`, packed RGB `x86-ssse3`, and YUYV `x86-avx2`/`x86-sse2` reporting.

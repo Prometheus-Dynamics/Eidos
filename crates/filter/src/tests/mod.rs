@@ -348,6 +348,112 @@ fn nms_neighbors_oracle(
     }
 }
 
+fn clahe_oracle(
+    src: &[u8],
+    width: usize,
+    height: usize,
+    tile_width: usize,
+    tile_height: usize,
+    clip_limit: u32,
+) -> Vec<u8> {
+    let mut dst = src.to_vec();
+    let tiles_x = width.div_ceil(tile_width);
+    let tiles_y = height.div_ceil(tile_height);
+    for tile_y in 0..tiles_y {
+        for tile_x in 0..tiles_x {
+            let x0 = tile_x * tile_width;
+            let y0 = tile_y * tile_height;
+            let x1 = x0.saturating_add(tile_width).min(width);
+            let y1 = y0.saturating_add(tile_height).min(height);
+            let mut histogram = [0u32; 256];
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    histogram[src[y * width + x] as usize] += 1;
+                }
+            }
+            let table = clahe_oracle_table(&histogram, clip_limit);
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let offset = y * width + x;
+                    dst[offset] = table[src[offset] as usize];
+                }
+            }
+        }
+    }
+    dst
+}
+
+fn clahe_oracle_table(histogram: &[u32; 256], clip_limit: u32) -> [u8; 256] {
+    let total: u32 = histogram.iter().sum();
+    if total == 0 {
+        return [0; 256];
+    }
+    let mut excess = 0u32;
+    for count in histogram.iter().copied() {
+        if clip_limit != 0 && count > clip_limit {
+            excess = excess.saturating_add(count - clip_limit);
+        }
+    }
+    let add_each = excess / 256;
+    let remainder = excess % 256;
+    let cdf_min = if add_each > 0 || remainder > 0 {
+        add_each + u32::from(remainder > 0)
+    } else {
+        histogram
+            .iter()
+            .copied()
+            .find(|count| *count != 0)
+            .unwrap_or(0)
+    };
+    let mut table = [0u8; 256];
+    if cdf_min == total {
+        for (bin, value) in table.iter_mut().enumerate() {
+            *value = bin as u8;
+        }
+        return table;
+    }
+
+    let mut cdf = 0u32;
+    let mut previous_bin = 0usize;
+    for (bin, count) in histogram.iter().copied().enumerate() {
+        if count == 0 {
+            continue;
+        }
+        cdf = cdf.saturating_add(clahe_oracle_redistributed_cdf(
+            add_each,
+            remainder,
+            previous_bin,
+            bin,
+        ));
+        let clipped = if clip_limit == 0 {
+            count
+        } else {
+            count.min(clip_limit)
+        };
+        cdf = cdf
+            .saturating_add(clipped)
+            .saturating_add(add_each)
+            .saturating_add(u32::from((bin as u32) < remainder));
+        let numerator = u64::from(cdf.saturating_sub(cdf_min)).saturating_mul(255);
+        let denominator = u64::from(total - cdf_min);
+        table[bin] = ((numerator + denominator / 2) / denominator).min(255) as u8;
+        previous_bin = bin + 1;
+    }
+    table
+}
+
+fn clahe_oracle_redistributed_cdf(add_each: u32, remainder: u32, start: usize, end: usize) -> u32 {
+    if end <= start {
+        return 0;
+    }
+    let len = (end - start) as u32;
+    let remainder_before_end = remainder.min(end as u32);
+    let remainder_before_start = remainder.min(start as u32);
+    add_each
+        .saturating_mul(len)
+        .saturating_add(remainder_before_end.saturating_sub(remainder_before_start))
+}
+
 fn edge_kernel_oracle(src: &[u8], width: usize, height: usize, kernel: EdgeKernel) -> Vec<u8> {
     let mut out = vec![0; width * height];
     for y in 0..height {
@@ -2671,6 +2777,109 @@ fn clahe_exact_8x8_tile_matches_expected_equalization() {
     for (index, actual) in plane.data()[0..64].iter().copied().enumerate() {
         let expected = ((index as u64 * 255 + 31) / 63) as u8;
         assert_eq!(actual, expected, "equalized value at index {index}");
+    }
+}
+
+#[test]
+fn clahe_matches_oracle_across_bench_fixture_patterns() {
+    let width = 17usize;
+    let height = 10usize;
+    let tile_width = 8usize;
+    let tile_height = 8usize;
+    let clip_limit = 4u32;
+    let size = FixtureSize {
+        width: width as u32,
+        height: height as u32,
+    };
+    let patterns = [
+        (
+            "gradient",
+            FixturePattern::SubpixelGradient {
+                origin: 17,
+                x_step: 3,
+                y_step: 5,
+            },
+        ),
+        (
+            "random",
+            FixturePattern::DeterministicNoise {
+                seed: 0xE1D0_2026,
+                low: 0,
+                high: 255,
+            },
+        ),
+        (
+            "sparse",
+            FixturePattern::CalibrationGrid {
+                rows: 1,
+                cols: 2,
+                spacing: 5,
+                dot_radius: 1,
+                foreground: 255,
+                background: 0,
+            },
+        ),
+        (
+            "dense",
+            FixturePattern::Checkerboard {
+                tile: 3,
+                low: 16,
+                high: 240,
+            },
+        ),
+        (
+            "equal_rows",
+            FixturePattern::SubpixelGradient {
+                origin: 31,
+                x_step: 0,
+                y_step: 7,
+            },
+        ),
+        ("flat", FixturePattern::Solid(127)),
+        (
+            "camera_frame",
+            FixturePattern::HoughLines {
+                value: 220,
+                background: 24,
+            },
+        ),
+    ];
+    let formats = [FixtureFormat::R8, FixtureFormat::Grey];
+
+    for (name, pattern) in patterns {
+        for format in formats {
+            let frame = FrameFixture::new(size)
+                .format(format)
+                .stride_padding(3)
+                .pattern(pattern)
+                .build()
+                .expect("frame");
+            let original = visible_luma_bytes(&frame, width, height);
+            let expected = clahe_oracle(
+                &original,
+                width,
+                height,
+                tile_width,
+                tile_height,
+                clip_limit,
+            );
+            let mut frame = LumaFrame::from_frame_unchecked(frame);
+
+            Clahe::new(ClaheConfig {
+                tile_width: tile_width as u32,
+                tile_height: tile_height as u32,
+                clip_limit,
+            })
+            .apply(LumaInPlaceArgs { frame: &mut frame })
+            .expect("clahe");
+
+            assert_eq!(
+                visible_luma_bytes(frame.as_frame(), width, height),
+                expected,
+                "{name} {format:?}"
+            );
+            assert_luma_padding(frame.as_frame(), width, height, 0xA5);
+        }
     }
 }
 
