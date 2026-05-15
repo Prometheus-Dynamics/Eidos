@@ -299,6 +299,19 @@ pub struct PredictedObservation {
     pub velocities: Vec<ObservationVelocity>,
 }
 
+impl Default for PredictedObservation {
+    fn default() -> Self {
+        Self {
+            observation: StructuredObservation {
+                id: 0,
+                points: Vec::new(),
+                confidence: 0.0,
+            },
+            velocities: Vec::new(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub enum PredictionError {

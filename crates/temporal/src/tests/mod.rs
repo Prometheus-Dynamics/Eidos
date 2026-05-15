@@ -709,6 +709,66 @@ fn prediction_constant_velocity_projects_points_forward() {
 }
 
 #[test]
+fn prediction_can_reuse_output_buffers() {
+    let history = vec![
+        observation_at(1, &[(0.0, 1.0), (4.0, 5.0)]),
+        observation_at(1, &[(2.0, 4.0), (8.0, 11.0)]).with_confidence(0.8),
+    ];
+    let mut predicted = PredictedObservation {
+        observation: StructuredObservation {
+            id: 0,
+            points: Vec::with_capacity(4),
+            confidence: 0.0,
+        },
+        velocities: Vec::with_capacity(4),
+    };
+    let point_capacity = predicted.observation.points.capacity();
+    let velocity_capacity = predicted.velocities.capacity();
+
+    predict_observation_into(
+        &history,
+        PredictionConfig {
+            mode: PredictionMode::ConstantVelocity,
+            horizon_frames: 2.0,
+            velocity_damping: 0.5,
+        },
+        &mut predicted,
+    )
+    .expect("prediction");
+
+    assert_eq!(predicted.observation.points.capacity(), point_capacity);
+    assert_eq!(predicted.velocities.capacity(), velocity_capacity);
+    assert_eq!(
+        predicted.observation.points,
+        vec![
+            ObservationPoint { x: 4.0, y: 7.0 },
+            ObservationPoint { x: 12.0, y: 17.0 },
+        ]
+    );
+
+    predict_observation_into(
+        &history,
+        PredictionConfig {
+            mode: PredictionMode::ConstantPosition,
+            ..PredictionConfig::default()
+        },
+        &mut predicted,
+    )
+    .expect("prediction");
+
+    assert_eq!(predicted.observation.points.capacity(), point_capacity);
+    assert_eq!(predicted.velocities.capacity(), velocity_capacity);
+    assert_eq!(predicted.observation, history[1]);
+    assert_eq!(
+        predicted.velocities,
+        vec![
+            ObservationVelocity::default(),
+            ObservationVelocity::default(),
+        ]
+    );
+}
+
+#[test]
 fn prediction_normalizes_horizon_and_damping() {
     let history = vec![
         observation_at(1, &[(0.0, 0.0)]),
