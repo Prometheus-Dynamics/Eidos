@@ -80,7 +80,7 @@ fn draws_point_with_bgra_channel_order_and_alpha() {
 
 #[test]
 fn prepared_draw_batch_precomputes_primitive_bounds() {
-    let batch = PreparedDrawBatch::new(vec![
+    let primitives = vec![
         DrawPrimitive::Point {
             point: PointI { x: 3, y: 4 },
             color: Rgba8::RED,
@@ -91,9 +91,14 @@ fn prepared_draw_batch_precomputes_primitive_bounds() {
             color: Rgba8::GREEN,
             filled: false,
         },
-    ]);
+    ];
+    let batch = PreparedDrawBatch::new(primitives.clone());
+    let mut reused_bounds = Vec::with_capacity(4);
+    PreparedDrawBatch::fill_bounds_for(&primitives, &mut reused_bounds);
 
     assert_eq!(batch.len(), 2);
+    assert_eq!(reused_bounds, batch.bounds());
+    assert!(reused_bounds.capacity() >= 4);
     assert_eq!(
         batch.bounds()[0],
         RectI {
@@ -110,6 +115,46 @@ fn prepared_draw_batch_precomputes_primitive_bounds() {
             y: 9,
             width: 7,
             height: 7,
+        }
+    );
+}
+
+#[test]
+fn prepared_draw_batch_replace_reuses_bounds_capacity() {
+    let mut batch = PreparedDrawBatch::new(vec![
+        DrawPrimitive::Point {
+            point: PointI { x: 3, y: 4 },
+            color: Rgba8::RED,
+        },
+        DrawPrimitive::Circle {
+            center: PointI { x: 10, y: 12 },
+            radius: 3,
+            color: Rgba8::GREEN,
+            filled: false,
+        },
+    ]);
+    let old_capacity = batch.bounds_capacity();
+
+    batch.replace(vec![DrawPrimitive::Rect {
+        rect: RectI {
+            x: 1,
+            y: 2,
+            width: 3,
+            height: 4,
+        },
+        color: Rgba8::BLUE,
+        filled: true,
+    }]);
+
+    assert_eq!(batch.len(), 1);
+    assert!(batch.bounds_capacity() >= old_capacity);
+    assert_eq!(
+        batch.bounds()[0],
+        RectI {
+            x: 1,
+            y: 2,
+            width: 3,
+            height: 4,
         }
     );
 }

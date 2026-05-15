@@ -254,8 +254,20 @@ pub struct PreparedDrawBatch {
 impl PreparedDrawBatch {
     pub fn new(primitives: impl Into<Vec<DrawPrimitive>>) -> Self {
         let primitives = primitives.into();
-        let bounds = primitives.iter().map(DrawPrimitive::bounds).collect();
+        let mut bounds = Vec::with_capacity(primitives.len());
+        Self::fill_bounds_for(&primitives, &mut bounds);
         Self { primitives, bounds }
+    }
+
+    pub fn replace(&mut self, primitives: impl Into<Vec<DrawPrimitive>>) {
+        self.primitives = primitives.into();
+        Self::fill_bounds_for(&self.primitives, &mut self.bounds);
+    }
+
+    pub fn fill_bounds_for(primitives: &[DrawPrimitive], bounds: &mut Vec<RectI>) {
+        bounds.clear();
+        bounds.reserve(primitives.len().saturating_sub(bounds.capacity()));
+        bounds.extend(primitives.iter().map(DrawPrimitive::bounds));
     }
 
     pub fn primitives(&self) -> &[DrawPrimitive] {
@@ -264,6 +276,10 @@ impl PreparedDrawBatch {
 
     pub fn bounds(&self) -> &[RectI] {
         &self.bounds
+    }
+
+    pub fn bounds_capacity(&self) -> usize {
+        self.bounds.capacity()
     }
 
     pub fn is_empty(&self) -> bool {
