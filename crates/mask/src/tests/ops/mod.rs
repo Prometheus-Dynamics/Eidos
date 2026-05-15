@@ -49,6 +49,41 @@ fn combines_masks_without_touching_padding() {
 }
 
 #[test]
+fn combine_modes_preserve_padding_on_one_column_frames() {
+    let lhs = mask_frame(1, 5, 2, &[0, 255, 255, 0, 128]);
+    let rhs = mask_frame(1, 5, 3, &[0, 0, 255, 255, 64]);
+    let cases = [
+        (MaskCombineOp::And, vec![0, 0, 255, 0, 255]),
+        (MaskCombineOp::Or, vec![0, 255, 255, 255, 255]),
+        (MaskCombineOp::Xor, vec![0, 255, 0, 255, 0]),
+        (MaskCombineOp::Subtract, vec![0, 255, 0, 0, 0]),
+        (MaskCombineOp::Replace, vec![0, 255, 255, 0, 255]),
+    ];
+
+    for (op, expected) in cases {
+        let mut dst = mask_frame(1, 5, 2, &[0xA5; 5]);
+        MaskCombine::new(op)
+            .apply(MaskCombineArgs {
+                lhs: &lhs,
+                rhs: &rhs,
+                dst: &mut dst,
+            })
+            .expect("combine");
+
+        assert_eq!(visible_mask_bytes(&dst, 1, 5), expected, "op {op:?}");
+        let plane = dst.as_frame().planes().pop().expect("dst plane");
+        let stride = plane.stride();
+        for y in 0..5 {
+            assert_eq!(
+                &plane.data()[y * stride + 1..y * stride + stride],
+                &[0xA5; 2],
+                "op {op:?} row {y}"
+            );
+        }
+    }
+}
+
+#[test]
 fn invert_copy_and_fill_preserve_padding_on_degenerate_rows() {
     let mut one_row = FrameFixture::new(FixtureSize {
         width: 5,
