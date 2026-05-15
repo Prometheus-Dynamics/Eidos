@@ -302,6 +302,8 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Completed sub-task: support-matrix now reports and tests packed-RGB motion absolute/threshold difference backend labels instead of leaving those derived-luma rows unlabeled.
   - Completed sub-task: support-matrix now has Gaussian-family filter backend-label regression coverage for native luma rows.
   - Proof: `cargo test -p eidos-benches gaussian_family_support_reports_expected_x86_backend_labels`; `cargo fmt --check`.
+  - Completed sub-task: support-matrix now has Suzuki-Abe contour scan backend-label regression coverage for external and CCOMP border-following rows.
+  - Proof: `cargo test -p eidos-benches suzuki_abe_support_reports_expected_scan_backend_labels`; `cargo fmt --check`.
 
 ## Metrics Discipline
 

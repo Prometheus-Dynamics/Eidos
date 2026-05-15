@@ -813,6 +813,50 @@ fn gaussian_family_support_reports_expected_x86_backend_labels() {
 }
 
 #[test]
+fn suzuki_abe_support_reports_expected_scan_backend_labels() {
+    let rows = support_matrix_rows();
+    let size = BenchFrameSize {
+        width: 16,
+        height: 16,
+    };
+    let expected_backend =
+        if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
+            "x86-sse2-scan"
+        } else {
+            "scalar"
+        };
+    let cases = [
+        "suzuki_abe_external_border_following",
+        "suzuki_abe_ccomp_border_following",
+    ];
+
+    for operation in cases {
+        let rows = rows
+            .iter()
+            .filter(|row| {
+                row.crate_name == "contour"
+                    && row.operation == operation
+                    && row.input_format == FourCc::R8
+                    && row.output_format == FourCc::R8
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        assert_eq!(
+            rows.len(),
+            1,
+            "missing contour/{operation} R8->R8 support row"
+        );
+        let reports = run_support_rows_benchmarks(&rows, size, 1).expect("support row");
+        let report = reports.first().expect("support report");
+        assert_eq!(
+            crate::support::backend_label(report),
+            expected_backend,
+            "contour/{operation} R8->R8 backend label should track the active scan row path"
+        );
+    }
+}
+
+#[test]
 fn draw_support_matrix_rows_have_blend_specific_operation_ids() {
     let rows = support_matrix_rows();
 
