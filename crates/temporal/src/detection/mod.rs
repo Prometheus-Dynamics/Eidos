@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use crate::{DetectionSmoother, DetectionTrack, SmoothingConfig};
 use eidos_aruco::{ArucoDetection2d, ArucoDetections};
@@ -8,6 +8,7 @@ impl DetectionSmoother {
         Self {
             config: normalized_config(config),
             tracks: HashMap::new(),
+            seen_ids: Default::default(),
         }
     }
 
@@ -17,6 +18,7 @@ impl DetectionSmoother {
 
     pub fn reset(&mut self) {
         self.tracks.clear();
+        self.seen_ids.clear();
     }
 
     pub fn track(&self, id: u32) -> Option<&DetectionTrack> {
@@ -32,9 +34,10 @@ impl DetectionSmoother {
     }
 
     fn apply_at(&mut self, detections: &mut ArucoDetections, frame_index: Option<u64>) {
-        let mut seen = HashSet::with_capacity(detections.items.len());
+        self.seen_ids.clear();
+        self.seen_ids.reserve(detections.items.len());
         for detection in &mut detections.items {
-            seen.insert(detection.id);
+            self.seen_ids.insert(detection.id);
             match self.tracks.get_mut(&detection.id) {
                 Some(track) => {
                     if !should_reset_track(self.config, &track.detection, detection) {
@@ -57,8 +60,9 @@ impl DetectionSmoother {
             }
         }
 
+        let seen_ids = &self.seen_ids;
         self.tracks.retain(|id, track| {
-            if seen.contains(id) {
+            if seen_ids.contains(id) {
                 return true;
             }
             track.missing_frames = track.missing_frames.saturating_add(1);

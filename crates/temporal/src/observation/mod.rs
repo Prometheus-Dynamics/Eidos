@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use crate::{
     ConfidenceWeightedSmoothingConfig, ObservationPoint, ObservationSmoother,
     ObservationSmoothingConfig, ObservationTrack, StructuredObservation, TemporalObservation,
@@ -60,6 +58,7 @@ impl ObservationSmoother {
         Self {
             config: normalized_observation_config(config),
             tracks: Default::default(),
+            seen_ids: Default::default(),
         }
     }
 
@@ -69,6 +68,7 @@ impl ObservationSmoother {
 
     pub fn reset(&mut self) {
         self.tracks.clear();
+        self.seen_ids.clear();
     }
 
     pub fn track(&self, id: u64) -> Option<&ObservationTrack> {
@@ -88,9 +88,10 @@ impl ObservationSmoother {
     }
 
     fn apply_at(&mut self, observations: &mut [StructuredObservation], frame_index: Option<u64>) {
-        let mut seen = HashSet::with_capacity(observations.len());
+        self.seen_ids.clear();
+        self.seen_ids.reserve(observations.len());
         for observation in observations.iter_mut() {
-            seen.insert(observation.id);
+            self.seen_ids.insert(observation.id);
             match self.tracks.get_mut(&observation.id) {
                 Some(track) => {
                     if !should_reset_observation_track(self.config, &track.observation, observation)
@@ -114,8 +115,9 @@ impl ObservationSmoother {
             }
         }
 
+        let seen_ids = &self.seen_ids;
         self.tracks.retain(|id, track| {
-            if seen.contains(id) {
+            if seen_ids.contains(id) {
                 return true;
             }
             track.missing_frames = track.missing_frames.saturating_add(1);

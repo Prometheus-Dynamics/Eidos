@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use crate::{
     PoseObservation, PoseObservationSmoother, PoseObservationTrack, PoseSmoothingConfig,
     RotationSmoothingConfig,
@@ -38,11 +36,13 @@ impl PoseObservationSmoother {
             config,
             max_missing_frames,
             tracks: Default::default(),
+            seen_ids: Default::default(),
         }
     }
 
     pub fn reset(&mut self) {
         self.tracks.clear();
+        self.seen_ids.clear();
     }
 
     pub fn track(&self, id: u64) -> Option<&PoseObservationTrack> {
@@ -58,9 +58,10 @@ impl PoseObservationSmoother {
     }
 
     fn apply_at(&mut self, observations: &mut [PoseObservation], frame_index: Option<u64>) {
-        let mut seen = HashSet::with_capacity(observations.len());
+        self.seen_ids.clear();
+        self.seen_ids.reserve(observations.len());
         for observation in observations.iter_mut() {
-            seen.insert(observation.id);
+            self.seen_ids.insert(observation.id);
             match self.tracks.get_mut(&observation.id) {
                 Some(track) => {
                     smooth_pose_observation(self.config, &track.observation, observation);
@@ -80,8 +81,9 @@ impl PoseObservationSmoother {
                 }
             }
         }
+        let seen_ids = &self.seen_ids;
         self.tracks.retain(|id, track| {
-            if seen.contains(id) {
+            if seen_ids.contains(id) {
                 return true;
             }
             track.missing_frames = track.missing_frames.saturating_add(1);
