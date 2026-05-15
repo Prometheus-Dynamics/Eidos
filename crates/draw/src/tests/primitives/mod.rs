@@ -282,6 +282,59 @@ fn draws_clipped_diagonal_line() {
 }
 
 #[test]
+fn draws_one_column_line_and_rect_without_touching_padding() {
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 1,
+        height: 5,
+    })
+    .format(FixtureFormat::Rgb3)
+    .stride_padding(2)
+    .build()
+    .expect("frame");
+
+    PrimitiveDrawer::new(DrawConfig::default())
+        .apply(DrawArgs {
+            frame: &mut frame,
+            primitives: &[
+                DrawPrimitive::Line {
+                    start: PointI { x: 0, y: -2 },
+                    end: PointI { x: 0, y: 6 },
+                    color: Rgba8::RED,
+                },
+                DrawPrimitive::Rect {
+                    rect: RectI {
+                        x: 0,
+                        y: 1,
+                        width: 1,
+                        height: 3,
+                    },
+                    color: Rgba8::GREEN,
+                    filled: true,
+                },
+            ],
+        })
+        .expect("one-column draw");
+
+    let plane = frame.planes().pop().expect("plane");
+    let stride = plane.stride();
+    let expected_rows = [
+        [255, 0, 0],
+        [0, 255, 0],
+        [0, 255, 0],
+        [0, 255, 0],
+        [255, 0, 0],
+    ];
+    for (y, expected) in expected_rows.iter().enumerate() {
+        assert_eq!(&plane.data()[y * stride..y * stride + 3], expected);
+        assert_eq!(
+            &plane.data()[y * stride + 3..y * stride + stride],
+            &[0xA5, 0xA5],
+            "row {y} padding"
+        );
+    }
+}
+
+#[test]
 fn clips_lines_at_every_frame_edge() {
     let mut frame = FrameFixture::new(FixtureSize {
         width: 3,
