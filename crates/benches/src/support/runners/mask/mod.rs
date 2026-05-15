@@ -230,6 +230,7 @@ pub(crate) fn run_mask_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
+            scratch_high_water_bytes = op.scratch_capacity_bytes();
         }
         "connected_components" => {
             let mut op = ConnectedComponents::new();

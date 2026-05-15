@@ -1262,6 +1262,10 @@ fn morphological_reconstruction_reuses_frontier_buffers_between_frames() {
     let queue_capacity = reconstruction.queue.capacity();
     assert!(current_capacity >= 16);
     assert!(queue_capacity >= 4);
+    assert_eq!(
+        reconstruction.scratch_capacity_bytes(),
+        current_capacity + queue_capacity * std::mem::size_of::<u32>()
+    );
 
     marker = mask_frame(4, 4, 0, &[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 0, 0, 0, 0, 0]);
     mask = mask_frame(4, 4, 0, &[0; 16]);

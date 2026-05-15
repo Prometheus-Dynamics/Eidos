@@ -13,6 +13,14 @@ impl MorphologicalReconstruction {
         self.connectivity
     }
 
+    pub fn scratch_capacity_bytes(&self) -> usize {
+        self.current.capacity().saturating_add(
+            self.queue
+                .capacity()
+                .saturating_mul(std::mem::size_of::<u32>()),
+        )
+    }
+
     pub fn apply(&mut self, args: MorphologicalReconstructionArgs<'_>) -> EidosResult<()> {
         validate_mask_dst(args.marker)?;
         validate_mask_dst(args.mask)?;

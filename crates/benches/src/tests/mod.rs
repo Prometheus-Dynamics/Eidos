@@ -172,7 +172,11 @@ fn topology_benchmark_rows_report_retained_scratch() {
         height: 8,
     };
 
-    for operation in ["connected_components", "clear_border"] {
+    for operation in [
+        "reconstruct_morphology",
+        "connected_components",
+        "clear_border",
+    ] {
         let row = rows
             .iter()
             .find(|row| {
