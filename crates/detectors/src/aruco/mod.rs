@@ -103,10 +103,77 @@ pub struct ArucoDetector {
     mask: Option<MaskFrame>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PreparedArucoDetectorPlan {
+    config: ArucoDetectorConfig,
+    width: u32,
+    height: u32,
+    marker_size: u8,
+    max_correction_bits: u8,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ArucoDetectorOutput {
     pub detections: ArucoDetections,
     pub report: DetectorPipelineReport,
+}
+
+impl PreparedArucoDetectorPlan {
+    pub fn new(config: ArucoDetectorConfig, width: u32, height: u32) -> EidosResult<Self> {
+        if width == 0 || height == 0 {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "prepared ArUco detector plan dimensions must be non-zero",
+            });
+        }
+        let dictionary = dictionary(config.dictionary);
+        Ok(Self {
+            config,
+            width,
+            height,
+            marker_size: dictionary.marker_size,
+            max_correction_bits: config.max_correction_bits,
+        })
+    }
+
+    pub fn config(&self) -> ArucoDetectorConfig {
+        self.config
+    }
+
+    pub fn marker_size(&self) -> u8 {
+        self.marker_size
+    }
+
+    pub fn max_correction_bits(&self) -> u8 {
+        self.max_correction_bits
+    }
+
+    pub fn detector(&self) -> ArucoDetector {
+        ArucoDetector::new(self.config)
+    }
+
+    pub fn ensure_compatible(&self, frame: &FrameLease) -> EidosResult<()> {
+        let descriptor = frame.descriptor();
+        if descriptor.width != self.width || descriptor.height != self.height {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "frame dimensions do not match prepared ArUco detector plan",
+            });
+        }
+        Ok(())
+    }
+
+    pub fn apply_with_report(
+        &self,
+        detector: &mut ArucoDetector,
+        frame: &FrameLease,
+    ) -> EidosResult<ArucoDetectorOutput> {
+        self.ensure_compatible(frame)?;
+        if detector.config() != self.config {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "detector config does not match prepared ArUco detector plan",
+            });
+        }
+        detector.apply_with_report(frame)
+    }
 }
 
 impl ArucoDetector {
@@ -570,5 +637,77 @@ mod tests {
         assert_eq!(dictionary.input_count, 1);
         assert_eq!(dictionary.output_count, 0);
         assert_eq!(dictionary.reject_count, 1);
+    }
+
+    #[test]
+    fn prepared_aruco_detector_plan_reuses_detector_for_same_shape_frames() {
+        let config = ArucoDetectorConfig {
+            dictionary: ArucoDictionaryKind::Aruco4x4_50,
+            max_correction_bits: dictionary(ArucoDictionaryKind::Aruco4x4_50).max_correction_bits,
+            mask: ArucoMaskPrepConfig {
+                adaptive: AdaptiveThresholdConfig {
+                    radius: 0,
+                    offset: 0,
+                },
+            },
+            quads: CandidateQuadFinderConfig {
+                min_width: 4,
+                min_height: 4,
+                min_points: 4,
+                contour_algorithm: ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing,
+            },
+        };
+        let plan = PreparedArucoDetectorPlan::new(config, 4, 4).expect("plan");
+        let mut detector = plan.detector();
+        let first = FrameFixture::new(FixtureSize {
+            width: 4,
+            height: 4,
+        })
+        .known_marker(KnownMarkerDictionary::Aruco4x4_50, 22, 0)
+        .build()
+        .expect("first frame");
+        let second = FrameFixture::new(FixtureSize {
+            width: 4,
+            height: 4,
+        })
+        .known_marker(KnownMarkerDictionary::Aruco4x4_50, 22, 0)
+        .build()
+        .expect("second frame");
+
+        let first_output = plan
+            .apply_with_report(&mut detector, &first)
+            .expect("first detect");
+        let second_output = plan
+            .apply_with_report(&mut detector, &second)
+            .expect("second detect");
+
+        assert_eq!(plan.marker_size(), 4);
+        assert_eq!(first_output.detections.items[0].id, 22);
+        assert_eq!(second_output.detections.items[0].id, 22);
+    }
+
+    #[test]
+    fn prepared_aruco_detector_plan_rejects_shape_or_config_mismatch() {
+        let config = ArucoDetectorConfig::default();
+        let plan = PreparedArucoDetectorPlan::new(config, 4, 4).expect("plan");
+        let wrong_shape = FrameFixture::new(FixtureSize {
+            width: 5,
+            height: 4,
+        })
+        .build()
+        .expect("wrong shape");
+        let mut wrong_detector = ArucoDetector::new(ArucoDetectorConfig {
+            max_correction_bits: 0,
+            ..config
+        });
+
+        assert!(plan.ensure_compatible(&wrong_shape).is_err());
+        let frame = FrameFixture::new(FixtureSize {
+            width: 4,
+            height: 4,
+        })
+        .build()
+        .expect("frame");
+        assert!(plan.apply_with_report(&mut wrong_detector, &frame).is_err());
     }
 }
