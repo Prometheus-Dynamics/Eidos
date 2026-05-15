@@ -22,8 +22,8 @@ Fixture crate. This crate owns deterministic synthetic `FrameLease` builders, pa
   - [x] Writable/read-only
   - [x] Unsupported compressed descriptors
   - [x] Non-host-readable residency negative fixtures
-  - [ ] High-bit-depth fixtures
-  - [ ] Bayer fixtures
+  - [x] High-bit-depth fixtures
+  - [x] Bayer fixtures
 - [x] Pattern generators
   - [x] Solid
   - [x] Horizontal gradient
@@ -54,4 +54,4 @@ Fixture crate. This crate owns deterministic synthetic `FrameLease` builders, pa
 
 ## Coverage Rule
 
-- [ ] A crate should not mark a new format/method complete until this crate can build a deterministic input for it.
+- [ ] A crate should not mark a new format/method complete until this crate can build a deterministic input for it. Progress: high-bit-depth luma/depth/48-bit color and all four Bayer mosaic fixtures now have deterministic builder coverage.

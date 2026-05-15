@@ -1,6 +1,9 @@
 use super::*;
 use eidos_core::{FourCc, FrameMutability, MaskFrame};
-use eidos_frame::{FrameFormatClass, FrameRoi, LumaPolicy, luma_source, roi_view};
+use eidos_frame::{
+    BayerPattern, BayerSampleColor, FrameFormatClass, FrameRoi, LumaPolicy, bayer_source,
+    luma_source, roi_view,
+};
 use eidos_geometry::{PointF, PointI, RectI};
 
 #[test]
@@ -188,6 +191,108 @@ fn builds_high_bit_depth_and_bayer_format_fixtures() {
     .build()
     .expect("bayer");
     assert_eq!(bayer.descriptor().fourcc, FourCc::GRBG);
+}
+
+#[test]
+fn high_bit_depth_fixtures_cover_luma_depth_and_48bit_color() {
+    let r16 = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 1,
+    })
+    .format(FixtureFormat::R16)
+    .pattern(FixturePattern::HorizontalGradient)
+    .build()
+    .expect("r16");
+    assert_eq!(r16.planes().pop().expect("plane").data(), &[0, 0, 1, 1]);
+
+    let depth = FrameFixture::new(FixtureSize {
+        width: 2,
+        height: 1,
+    })
+    .format(FixtureFormat::DepthF32)
+    .pattern(FixturePattern::HorizontalGradient)
+    .build()
+    .expect("depth");
+    let depth_plane = depth.planes().pop().expect("plane");
+    assert_eq!(
+        f32::from_le_bytes(depth_plane.data()[0..4].try_into().expect("first f32")),
+        0.0
+    );
+    assert_eq!(
+        f32::from_le_bytes(depth_plane.data()[4..8].try_into().expect("second f32")),
+        1.0 / 255.0
+    );
+
+    for format in [FixtureFormat::Rgb48, FixtureFormat::Bgr48] {
+        let frame = FrameFixture::new(FixtureSize {
+            width: 2,
+            height: 1,
+        })
+        .format(format)
+        .pattern(FixturePattern::HorizontalGradient)
+        .build()
+        .expect("48-bit color");
+        assert_eq!(
+            frame.planes().pop().expect("plane").data(),
+            &[0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1],
+            "format {format:?}"
+        );
+    }
+}
+
+#[test]
+fn bayer_fixtures_cover_all_mosaic_patterns() {
+    let cases = [
+        (
+            FixtureFormat::BayerRggb,
+            FourCc::RGGB,
+            BayerPattern::Rggb,
+            [BayerSampleColor::Red, BayerSampleColor::Green],
+        ),
+        (
+            FixtureFormat::BayerBggr,
+            FourCc::BGGR,
+            BayerPattern::Bggr,
+            [BayerSampleColor::Blue, BayerSampleColor::Green],
+        ),
+        (
+            FixtureFormat::BayerGbrg,
+            FourCc::GBRG,
+            BayerPattern::Gbrg,
+            [BayerSampleColor::Green, BayerSampleColor::Blue],
+        ),
+        (
+            FixtureFormat::BayerGrbg,
+            FourCc::GRBG,
+            BayerPattern::Grbg,
+            [BayerSampleColor::Green, BayerSampleColor::Red],
+        ),
+    ];
+
+    for (format, fourcc, pattern, first_row_colors) in cases {
+        let frame = FrameFixture::new(FixtureSize {
+            width: 4,
+            height: 2,
+        })
+        .format(format)
+        .stride_padding(2)
+        .pattern(FixturePattern::HorizontalGradient)
+        .build()
+        .expect("bayer");
+
+        assert_eq!(frame.descriptor().fourcc, fourcc);
+        let source = bayer_source(&frame).expect("bayer source");
+        let rows = source.rows().expect("bayer rows");
+        assert_eq!(rows.info().pattern, pattern);
+        assert_eq!(rows.info().bytes_per_sample, 1);
+        let row0 = rows.row(0).expect("row 0");
+        assert_eq!(row0.value(0).expect("x0"), 0);
+        assert_eq!(row0.value(3).expect("x3"), 3);
+        assert_eq!(row0.sample_color(0).expect("color 0"), first_row_colors[0]);
+        assert_eq!(row0.sample_color(1).expect("color 1"), first_row_colors[1]);
+        let plane = frame.planes().pop().expect("plane");
+        assert_eq!(&plane.data()[4..6], &[0xA5, 0xA5], "format {format:?}");
+    }
 }
 
 #[test]
