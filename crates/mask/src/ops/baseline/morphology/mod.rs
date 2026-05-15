@@ -231,7 +231,7 @@ pub(crate) fn morphology_gradient_generic(
 pub(crate) fn morphology_kernel_single(
     src: &MaskFrame,
     dst: &mut MaskFrame,
-    kernel: &MorphologyKernel,
+    offsets: &[(isize, isize)],
     dilate: bool,
 ) -> EidosResult<()> {
     let src_rows = src.as_frame().visible_rows(0)?;
@@ -243,7 +243,6 @@ pub(crate) fn morphology_kernel_single(
     }
     let height = src_rows.len();
     let width = src_rows.row_bytes();
-    let offsets = kernel_offsets(kernel)?;
     let mut result = Ok(());
     dst_rows.for_each_row_mut(|y, mut dst_row| {
         if result.is_err() {

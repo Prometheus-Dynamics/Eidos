@@ -209,6 +209,8 @@ pub struct Morphology {
     pub(crate) config: MorphologyConfig,
     pub(crate) temp_a: Option<MaskFrame>,
     pub(crate) temp_b: Option<MaskFrame>,
+    pub(crate) kernel_offsets: Vec<(isize, isize)>,
+    pub(crate) kernel_offsets_source: Option<MorphologyKernel>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

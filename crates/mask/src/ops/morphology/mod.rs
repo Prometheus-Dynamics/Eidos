@@ -1,6 +1,7 @@
 use super::*;
 use crate::ops::baseline::{
-    allocate_temp_like, morphology_gradient_rect3x3, morphology_kernel_single, morphology_single,
+    allocate_temp_like, kernel_offsets, morphology_gradient_rect3x3, morphology_kernel_single,
+    morphology_single,
 };
 impl Morphology {
     pub fn new(config: MorphologyConfig) -> Self {
@@ -8,6 +9,8 @@ impl Morphology {
             config,
             temp_a: None,
             temp_b: None,
+            kernel_offsets: Vec::new(),
+            kernel_offsets_source: None,
         }
     }
 
@@ -25,23 +28,24 @@ impl Morphology {
         validate_same_dimensions(args.src.as_frame(), args.dst.as_frame())?;
         validate_no_alias_if_required(args.src.as_frame(), args.dst.as_frame())?;
         validate_writable(args.dst.as_frame_mut())?;
+        self.refresh_kernel_offsets(&config.kernel)?;
 
         match config.op {
             MorphologyOp::Erode => {
-                morphology_kernel_single(args.src, args.dst, &config.kernel, false)
+                morphology_kernel_single(args.src, args.dst, &self.kernel_offsets, false)
             }
             MorphologyOp::Dilate => {
-                morphology_kernel_single(args.src, args.dst, &config.kernel, true)
+                morphology_kernel_single(args.src, args.dst, &self.kernel_offsets, true)
             }
             MorphologyOp::Open => {
                 let tmp = reusable_temp_like(&mut self.temp_a, args.src)?;
-                morphology_kernel_single(args.src, tmp, &config.kernel, false)?;
-                morphology_kernel_single(tmp, args.dst, &config.kernel, true)
+                morphology_kernel_single(args.src, tmp, &self.kernel_offsets, false)?;
+                morphology_kernel_single(tmp, args.dst, &self.kernel_offsets, true)
             }
             MorphologyOp::Close => {
                 let tmp = reusable_temp_like(&mut self.temp_a, args.src)?;
-                morphology_kernel_single(args.src, tmp, &config.kernel, true)?;
-                morphology_kernel_single(tmp, args.dst, &config.kernel, false)
+                morphology_kernel_single(args.src, tmp, &self.kernel_offsets, true)?;
+                morphology_kernel_single(tmp, args.dst, &self.kernel_offsets, false)
             }
             MorphologyOp::Gradient => {
                 if matches!(config.kernel, MorphologyKernel::Rect { radius: 1 }) {
@@ -49,8 +53,8 @@ impl Morphology {
                 }
                 let eroded = reusable_temp_like(&mut self.temp_a, args.src)?;
                 let dilated = reusable_temp_like(&mut self.temp_b, args.src)?;
-                morphology_kernel_single(args.src, eroded, &config.kernel, false)?;
-                morphology_kernel_single(args.src, dilated, &config.kernel, true)?;
+                morphology_kernel_single(args.src, eroded, &self.kernel_offsets, false)?;
+                morphology_kernel_single(args.src, dilated, &self.kernel_offsets, true)?;
                 MaskCombine::new(MaskCombineOp::Subtract).apply(MaskCombineArgs {
                     lhs: dilated,
                     rhs: eroded,
@@ -60,8 +64,8 @@ impl Morphology {
             MorphologyOp::TopHat => {
                 let eroded = reusable_temp_like(&mut self.temp_a, args.src)?;
                 let opened = reusable_temp_like(&mut self.temp_b, args.src)?;
-                morphology_kernel_single(args.src, eroded, &config.kernel, false)?;
-                morphology_kernel_single(eroded, opened, &config.kernel, true)?;
+                morphology_kernel_single(args.src, eroded, &self.kernel_offsets, false)?;
+                morphology_kernel_single(eroded, opened, &self.kernel_offsets, true)?;
                 MaskCombine::new(MaskCombineOp::Subtract).apply(MaskCombineArgs {
                     lhs: args.src,
                     rhs: opened,
@@ -71,8 +75,8 @@ impl Morphology {
             MorphologyOp::BlackHat => {
                 let dilated = reusable_temp_like(&mut self.temp_a, args.src)?;
                 let closed = reusable_temp_like(&mut self.temp_b, args.src)?;
-                morphology_kernel_single(args.src, dilated, &config.kernel, true)?;
-                morphology_kernel_single(dilated, closed, &config.kernel, false)?;
+                morphology_kernel_single(args.src, dilated, &self.kernel_offsets, true)?;
+                morphology_kernel_single(dilated, closed, &self.kernel_offsets, false)?;
                 MaskCombine::new(MaskCombineOp::Subtract).apply(MaskCombineArgs {
                     lhs: closed,
                     rhs: args.src,
@@ -80,6 +84,14 @@ impl Morphology {
                 })
             }
         }
+    }
+
+    fn refresh_kernel_offsets(&mut self, kernel: &MorphologyKernel) -> EidosResult<()> {
+        if self.kernel_offsets_source.as_ref() != Some(kernel) {
+            self.kernel_offsets = kernel_offsets(kernel)?;
+            self.kernel_offsets_source = Some(kernel.clone());
+        }
+        Ok(())
     }
 
     pub fn apply(&mut self, args: MorphologyArgs<'_>) -> EidosResult<()> {
