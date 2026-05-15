@@ -63,11 +63,19 @@ impl ConnectedComponents {
     }
 
     pub fn label_image(&self) -> LabelImage {
-        LabelImage {
-            width: self.width as u32,
-            height: self.height as u32,
-            labels: self.labels.clone(),
-        }
+        let mut image = LabelImage::default();
+        self.label_image_into(&mut image);
+        image
+    }
+
+    pub fn label_image_into(&self, image: &mut LabelImage) {
+        image.width = self.width as u32;
+        image.height = self.height as u32;
+        image.labels.clear();
+        image
+            .labels
+            .reserve(self.labels.len().saturating_sub(image.labels.capacity()));
+        image.labels.extend_from_slice(&self.labels);
     }
 
     pub fn diagnostics(&self) -> ConnectedComponentsDiagnostics {

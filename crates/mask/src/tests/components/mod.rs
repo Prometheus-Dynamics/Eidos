@@ -740,11 +740,19 @@ fn connected_components_exports_u32_label_image() {
     let format = components.label_image_format();
     assert_eq!(format.storage, LabelStorage::U32);
     let labels = components.label_image();
+    let mut reused_labels = LabelImage {
+        width: 0,
+        height: 0,
+        labels: Vec::with_capacity(16),
+    };
+    components.label_image_into(&mut reused_labels);
     assert_eq!(labels.width, 4);
     assert_eq!(labels.height, 2);
     assert_eq!(labels.labels.len(), 8);
     assert_eq!(labels.labels[0], 1);
     assert_eq!(labels.labels[3], 2);
+    assert_eq!(reused_labels, labels);
+    assert!(reused_labels.labels.capacity() >= 16);
 }
 
 #[test]
