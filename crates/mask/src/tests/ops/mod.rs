@@ -466,6 +466,34 @@ fn grayscale_arithmetic_packed_absdiff_threshold_matches_ge_semantics() {
 }
 
 #[test]
+fn grayscale_arithmetic_preserves_padding_on_one_column_frames() {
+    let lhs = mask_frame(1, 5, 2, &[10, 250, 40, 0, 128]);
+    let rhs = mask_frame(1, 5, 3, &[20, 10, 100, 4, 200]);
+    let mut dst = mask_frame(1, 5, 2, &[0xA5; 5]);
+
+    GrayscaleArithmetic::new(GrayscaleArithmeticConfig {
+        op: GrayscaleArithmeticOp::SaturatingSubtract,
+        threshold: None,
+    })
+    .apply(GrayscaleArithmeticArgs {
+        lhs: lhs.as_frame(),
+        rhs: rhs.as_frame(),
+        dst: &mut dst,
+    })
+    .expect("one-column grayscale arithmetic");
+
+    let plane = dst.as_frame().planes().pop().expect("dst plane");
+    let stride = plane.stride();
+    assert_eq!(visible_mask_bytes(&dst, 1, 5), vec![0, 240, 0, 0, 0]);
+    for y in 0..5 {
+        assert_eq!(
+            &plane.data()[y * stride + 1..y * stride + stride],
+            &[0xA5; 2]
+        );
+    }
+}
+
+#[test]
 fn morphology_erodes_and_dilates_padded_masks() {
     let src = FrameFixture::new(FixtureSize {
         width: 5,
