@@ -2,8 +2,6 @@ mod api;
 pub(crate) use api::*;
 mod segments;
 pub(crate) use segments::*;
-mod points;
-pub(crate) use points::*;
 mod luma;
 pub(crate) use luma::*;
 mod target_arrow;

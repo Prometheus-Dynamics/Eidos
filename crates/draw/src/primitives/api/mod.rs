@@ -390,20 +390,271 @@ impl PrimitiveDrawer {
         height: i32,
         primitive: &DrawPrimitive,
     ) -> EidosResult<()> {
-        for segment in primitive_segments(primitive) {
-            draw_luma_line(
-                rows,
-                width,
-                height,
-                segment.0,
-                segment.1,
-                segment.2,
-                self.config,
-            )?;
-        }
-        for point in primitive_points(primitive) {
-            draw_luma_point(rows, width, height, point.0, point.1, self.config)?;
+        match primitive {
+            DrawPrimitive::Point { point, color } => {
+                draw_luma_point(rows, width, height, *point, *color, self.config)?;
+            }
+            DrawPrimitive::Line { start, end, color }
+            | DrawPrimitive::Arrow {
+                start, end, color, ..
+            } => {
+                draw_luma_line(rows, width, height, *start, *end, *color, self.config)?;
+            }
+            DrawPrimitive::Vector {
+                start,
+                dx,
+                dy,
+                color,
+                ..
+            } => {
+                draw_luma_line(
+                    rows,
+                    width,
+                    height,
+                    *start,
+                    PointI {
+                        x: start.x.saturating_add(*dx),
+                        y: start.y.saturating_add(*dy),
+                    },
+                    *color,
+                    self.config,
+                )?;
+            }
+            DrawPrimitive::Rect { rect, color, .. } => {
+                draw_luma_rect_outline(rows, width, height, *rect, *color, self.config)?;
+            }
+            DrawPrimitive::Circle {
+                center,
+                radius,
+                color,
+                ..
+            } => {
+                draw_luma_circle_outline(
+                    rows,
+                    width,
+                    height,
+                    *center,
+                    *radius,
+                    *color,
+                    self.config,
+                )?;
+            }
+            DrawPrimitive::Ellipse { .. } => {}
+            DrawPrimitive::Crosshair { center, arm, color } => {
+                let arm = *arm as i32;
+                draw_luma_line(
+                    rows,
+                    width,
+                    height,
+                    PointI {
+                        x: center.x.saturating_sub(arm),
+                        y: center.y,
+                    },
+                    PointI {
+                        x: center.x.saturating_add(arm),
+                        y: center.y,
+                    },
+                    *color,
+                    self.config,
+                )?;
+                draw_luma_line(
+                    rows,
+                    width,
+                    height,
+                    PointI {
+                        x: center.x,
+                        y: center.y.saturating_sub(arm),
+                    },
+                    PointI {
+                        x: center.x,
+                        y: center.y.saturating_add(arm),
+                    },
+                    *color,
+                    self.config,
+                )?;
+            }
+            DrawPrimitive::Keypoint {
+                point,
+                radius,
+                color,
+            } => {
+                let arm = *radius as i32;
+                draw_luma_point(rows, width, height, *point, *color, self.config)?;
+                draw_luma_point(
+                    rows,
+                    width,
+                    height,
+                    PointI {
+                        x: point.x.saturating_sub(arm),
+                        y: point.y,
+                    },
+                    *color,
+                    self.config,
+                )?;
+                draw_luma_point(
+                    rows,
+                    width,
+                    height,
+                    PointI {
+                        x: point.x.saturating_add(arm),
+                        y: point.y,
+                    },
+                    *color,
+                    self.config,
+                )?;
+                draw_luma_point(
+                    rows,
+                    width,
+                    height,
+                    PointI {
+                        x: point.x,
+                        y: point.y.saturating_sub(arm),
+                    },
+                    *color,
+                    self.config,
+                )?;
+                draw_luma_point(
+                    rows,
+                    width,
+                    height,
+                    PointI {
+                        x: point.x,
+                        y: point.y.saturating_add(arm),
+                    },
+                    *color,
+                    self.config,
+                )?;
+            }
+            DrawPrimitive::Track {
+                previous,
+                current,
+                color,
+                ..
+            } => {
+                draw_luma_line(
+                    rows,
+                    width,
+                    height,
+                    *previous,
+                    *current,
+                    *color,
+                    self.config,
+                )?;
+            }
+            DrawPrimitive::Frustum { corners, color } => {
+                for (start, end) in frustum_edges(corners) {
+                    draw_luma_line(rows, width, height, start, end, *color, self.config)?;
+                }
+            }
+            DrawPrimitive::Points { points, color } => {
+                for point in points {
+                    draw_luma_point(rows, width, height, *point, *color, self.config)?;
+                }
+            }
+            DrawPrimitive::Polyline {
+                points,
+                closed,
+                color,
+            } => {
+                draw_luma_polyline(rows, width, height, points, *closed, *color, self.config)?;
+            }
+            DrawPrimitive::Polygon { points, color, .. } => {
+                draw_luma_polyline(rows, width, height, points, true, *color, self.config)?;
+            }
+            DrawPrimitive::Quad { quad, color, .. } => {
+                let points = quad.corners.map(point_f_to_i);
+                draw_luma_polyline(rows, width, height, &points, true, *color, self.config)?;
+            }
+            DrawPrimitive::RotatedRect { rect, color, .. } => {
+                let points = rect.corners().map(point_f_to_i);
+                draw_luma_polyline(rows, width, height, &points, true, *color, self.config)?;
+            }
         }
         Ok(())
     }
+}
+
+fn draw_luma_polyline(
+    rows: &mut VisibleRowsMut<'_>,
+    width: i32,
+    height: i32,
+    points: &[PointI],
+    closed: bool,
+    color: Rgba8,
+    config: DrawConfig,
+) -> EidosResult<()> {
+    if points.len() < 2 {
+        return Ok(());
+    }
+    for segment in points.windows(2) {
+        draw_luma_line(rows, width, height, segment[0], segment[1], color, config)?;
+    }
+    if closed {
+        draw_luma_line(
+            rows,
+            width,
+            height,
+            *points.last().expect("points is non-empty"),
+            points[0],
+            color,
+            config,
+        )?;
+    }
+    Ok(())
+}
+
+fn draw_luma_rect_outline(
+    rows: &mut VisibleRowsMut<'_>,
+    width: i32,
+    height: i32,
+    rect: RectI,
+    color: Rgba8,
+    config: DrawConfig,
+) -> EidosResult<()> {
+    if rect.width == 0 || rect.height == 0 {
+        return Ok(());
+    }
+    let x0 = rect.x;
+    let y0 = rect.y;
+    let x1 = rect.x.saturating_add(rect.width as i32).saturating_sub(1);
+    let y1 = rect.y.saturating_add(rect.height as i32).saturating_sub(1);
+    draw_luma_polyline(
+        rows,
+        width,
+        height,
+        &[
+            PointI { x: x0, y: y0 },
+            PointI { x: x1, y: y0 },
+            PointI { x: x1, y: y1 },
+            PointI { x: x0, y: y1 },
+        ],
+        true,
+        color,
+        config,
+    )
+}
+
+fn draw_luma_circle_outline(
+    rows: &mut VisibleRowsMut<'_>,
+    width: i32,
+    height: i32,
+    center: PointI,
+    radius: u32,
+    color: Rgba8,
+    config: DrawConfig,
+) -> EidosResult<()> {
+    let radius = radius as i32;
+    let radius_sq = radius.saturating_mul(radius);
+    let inner_sq = (radius - 1).max(0).saturating_mul((radius - 1).max(0));
+    for y in center.y - radius..=center.y + radius {
+        for x in center.x - radius..=center.x + radius {
+            let dx = x - center.x;
+            let dy = y - center.y;
+            let d2 = dx.saturating_mul(dx).saturating_add(dy.saturating_mul(dy));
+            if d2 <= radius_sq && d2 >= inner_sq {
+                draw_luma_point(rows, width, height, PointI { x, y }, color, config)?;
+            }
+        }
+    }
+    Ok(())
 }
