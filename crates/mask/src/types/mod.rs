@@ -435,6 +435,13 @@ pub struct SeededFloodFillArgs<'a> {
     pub seed_y: u32,
 }
 
+pub struct SeededFloodFillRoiArgs<'a> {
+    pub mask: &'a mut MaskFrame,
+    pub seed_x: u32,
+    pub seed_y: u32,
+    pub roi: FrameRoi,
+}
+
 pub struct FloodFillOutputArgs<'a> {
     pub src: &'a MaskFrame,
     pub dst: &'a mut MaskFrame,

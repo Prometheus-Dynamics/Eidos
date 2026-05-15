@@ -1599,6 +1599,62 @@ fn seeded_flood_fill_can_fill_background_region() {
 }
 
 #[test]
+fn seeded_flood_fill_roi_limits_connected_region_to_window() {
+    let source = [255; 15];
+    let mut mask = mask_frame(5, 3, 1, &source);
+
+    let mut flood = SeededFloodFill::new(SeededFloodFillConfig { fill: 0 });
+    let filled = flood
+        .apply_roi(SeededFloodFillRoiArgs {
+            mask: &mut mask,
+            seed_x: 2,
+            seed_y: 1,
+            roi: FrameRoi {
+                x: 1,
+                y: 1,
+                width: 3,
+                height: 1,
+            },
+        })
+        .expect("roi flood fill");
+
+    assert_eq!(filled, 3);
+    assert_eq!(
+        visible_mask_bytes(&mask, 5, 3),
+        vec![
+            255, 255, 255, 255, 255, 255, 0, 0, 0, 255, 255, 255, 255, 255, 255,
+        ]
+    );
+    assert_eq!(flood.diagnostics().filled_pixels, 3);
+}
+
+#[test]
+fn seeded_flood_fill_roi_rejects_seed_outside_window() {
+    let source = [255; 9];
+    let mut mask = mask_frame(3, 3, 0, &source);
+
+    let result =
+        SeededFloodFill::new(SeededFloodFillConfig { fill: 0 }).apply_roi(SeededFloodFillRoiArgs {
+            mask: &mut mask,
+            seed_x: 0,
+            seed_y: 0,
+            roi: FrameRoi {
+                x: 1,
+                y: 1,
+                width: 1,
+                height: 1,
+            },
+        });
+
+    assert!(matches!(
+        result,
+        Err(EidosError::InvalidFrameDescriptor {
+            reason: "flood fill seed is outside ROI bounds",
+        })
+    ));
+}
+
+#[test]
 fn seeded_flood_fill_matches_full_mask_four_connected_oracle() {
     let source = [
         255, 255, 0, 0, 255, 0, 0, 255, 0, 255, 255, 0, 255, 0, 0, 0, 255, 0, 255, 255, 0, 255, 0,

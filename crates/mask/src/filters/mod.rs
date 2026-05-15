@@ -5,9 +5,10 @@ use crate::{
     GradientGateConfig, HoleFill, LumaFloodFillArgs, LumaFloodFillConfig, MajorityFilter,
     MaskDownscale, MaskDownscaleArgs, MaskDownscaleConfig, MaskInPlaceArgs, Morphology,
     MorphologyArgs, MorphologyConfig, MorphologyOp, NeighborhoodConfig, RemoveSmallHoles,
-    RemoveSmallNoise, SeededFloodFill, SeededFloodFillArgs, SeededFloodFillConfig, Skeletonize,
-    SkeletonizeAlgorithm, SkeletonizeConfig, SparsePruner, ThresholdArgs, ThresholdConfig,
-    ThresholdLuma, ToleranceLumaFloodFill, WatershedPrep, WatershedPrepConfig,
+    RemoveSmallNoise, SeededFloodFill, SeededFloodFillArgs, SeededFloodFillConfig,
+    SeededFloodFillRoiArgs, Skeletonize, SkeletonizeAlgorithm, SkeletonizeConfig, SparsePruner,
+    ThresholdArgs, ThresholdConfig, ThresholdLuma, ToleranceLumaFloodFill, WatershedPrep,
+    WatershedPrepConfig,
 };
 use eidos_core::{
     CvBackendKind, CvDimensions, CvInstrumentedOp, CvMetricsLevel, CvOperationId,
@@ -15,7 +16,7 @@ use eidos_core::{
 };
 use eidos_core::{EidosError, MaskFrame};
 use eidos_frame::{
-    FrameFormatClass, LumaPolicy, allocate_mask_like, luma_source, validate_mask_dst,
+    FrameFormatClass, LumaPolicy, allocate_mask_like, luma_source, roi_view, validate_mask_dst,
     validate_no_alias_if_required, validate_same_dimensions, validate_writable,
     visible_frame_bytes,
 };

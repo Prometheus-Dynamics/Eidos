@@ -33,6 +33,19 @@ impl SeededFloodFill {
         Ok(stats.filled_pixels)
     }
 
+    pub fn apply_roi(&mut self, args: SeededFloodFillRoiArgs<'_>) -> EidosResult<u32> {
+        let stats = seeded_flood_fill_roi(
+            args.mask,
+            args.seed_x,
+            args.seed_y,
+            args.roi,
+            self.config.fill,
+            &mut self.scratch,
+        )?;
+        self.diagnostics = stats.into();
+        Ok(stats.filled_pixels)
+    }
+
     pub fn apply_output(
         &mut self,
         mode: FloodFillOutputMode,

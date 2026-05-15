@@ -29,9 +29,10 @@ pub use types::{
     MorphologyArgs, MorphologyConfig, MorphologyKernel, MorphologyKernelConfig, MorphologyOp,
     NeighborhoodConfig, NiblackThreshold, OtsuThresholdArgs, RemoveSmallHoles, RemoveSmallNoise,
     RoiThresholdArgs, SauvolaThreshold, SeededFloodFill, SeededFloodFillArgs,
-    SeededFloodFillConfig, Skeletonize, SkeletonizeAlgorithm, SkeletonizeConfig, SparsePruner,
-    ThresholdArgs, ThresholdConfig, ThresholdLuma, ThresholdOutputArgs, ToleranceLumaFloodFill,
-    TriangleThreshold, WatershedPrep, WatershedPrepAlgorithm, WatershedPrepConfig,
+    SeededFloodFillConfig, SeededFloodFillRoiArgs, Skeletonize, SkeletonizeAlgorithm,
+    SkeletonizeConfig, SparsePruner, ThresholdArgs, ThresholdConfig, ThresholdLuma,
+    ThresholdOutputArgs, ToleranceLumaFloodFill, TriangleThreshold, WatershedPrep,
+    WatershedPrepAlgorithm, WatershedPrepConfig,
 };
 
 #[cfg(test)]

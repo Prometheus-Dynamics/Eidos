@@ -21,16 +21,39 @@ pub(crate) fn seeded_flood_fill(
     fill: u8,
     scratch: &mut Scratch,
 ) -> EidosResult<FloodFillRunStats> {
+    let descriptor = mask.as_frame().descriptor();
+    let roi = eidos_frame::FrameRoi {
+        x: 0,
+        y: 0,
+        width: descriptor.width,
+        height: descriptor.height,
+    };
+    seeded_flood_fill_roi(mask, seed_x, seed_y, roi, fill, scratch)
+}
+
+pub(crate) fn seeded_flood_fill_roi(
+    mask: &mut MaskFrame,
+    seed_x: u32,
+    seed_y: u32,
+    roi: eidos_frame::FrameRoi,
+    fill: u8,
+    scratch: &mut Scratch,
+) -> EidosResult<FloodFillRunStats> {
     validate_mask_dst(mask)?;
     validate_writable(mask.as_frame_mut())?;
+    let _ = roi_view(mask.as_frame(), roi)?;
     let rows = mask.as_frame().visible_rows(0)?;
     let width = rows.row_bytes();
     let height = rows.len();
     let seed_x = seed_x as usize;
     let seed_y = seed_y as usize;
-    if seed_x >= width || seed_y >= height {
+    let x_min = roi.x as usize;
+    let y_min = roi.y as usize;
+    let x_end = roi.x.saturating_add(roi.width) as usize;
+    let y_end = roi.y.saturating_add(roi.height) as usize;
+    if seed_x < x_min || seed_x >= x_end || seed_y < y_min || seed_y >= y_end {
         return Err(EidosError::InvalidFrameDescriptor {
-            reason: "flood fill seed is outside mask bounds",
+            reason: "flood fill seed is outside ROI bounds",
         });
     }
     let seed_row = rows.row(seed_y).ok_or(EidosError::InvalidFrameDescriptor {
@@ -65,20 +88,20 @@ pub(crate) fn seeded_flood_fill(
         let mut right = left;
         let y = index / width;
 
-        while left > 0
+        while left > x_min
             && mark_matching_mask_in_place(data, stride, left - 1, y, target_on, fill_value)
         {
             left -= 1;
             filled = filled.saturating_add(1);
         }
-        while right + 1 < width
+        while right + 1 < x_end
             && mark_matching_mask_in_place(data, stride, right + 1, y, target_on, fill_value)
         {
             right += 1;
             filled = filled.saturating_add(1);
         }
 
-        if y > 0 {
+        if y > y_min {
             filled = filled.saturating_add(enqueue_mask_neighbor_runs_in_place(
                 data,
                 width,
@@ -91,7 +114,7 @@ pub(crate) fn seeded_flood_fill(
                 fill_value,
             ));
         }
-        if y + 1 < height {
+        if y + 1 < y_end {
             filled = filled.saturating_add(enqueue_mask_neighbor_runs_in_place(
                 data,
                 width,
