@@ -821,6 +821,51 @@ fn derived_luma_support_reports_expected_x86_backend_labels() {
 }
 
 #[test]
+fn mask_native_support_reports_expected_backend_labels() {
+    let rows = support_matrix_rows();
+    let size = BenchFrameSize {
+        width: 16,
+        height: 16,
+    };
+    let expected_sse2 =
+        eidos_core::detected_x86_features().backend_label(eidos_core::X86Feature::Sse2);
+    let expected_ssse3 =
+        eidos_core::detected_x86_features().backend_label(eidos_core::X86Feature::Ssse3);
+    let cases = [
+        ("invert", FourCc::R8, FourCc::R8, expected_sse2),
+        ("combine", FourCc::R8, FourCc::R8, expected_sse2),
+        ("morphology", FourCc::R8, FourCc::R8, expected_sse2),
+        ("apply_sparse", FourCc::R8, FourCc::R8, expected_sse2),
+        ("downscale", FourCc::R8, FourCc::R8, expected_ssse3),
+    ];
+
+    for (operation, input_format, output_format, expected_backend) in cases {
+        let rows = rows
+            .iter()
+            .filter(|row| {
+                row.crate_name == "mask"
+                    && row.operation == operation
+                    && row.input_format == input_format
+                    && row.output_format == output_format
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        assert_eq!(
+            rows.len(),
+            1,
+            "missing mask/{operation} {input_format:?}->{output_format:?} support row"
+        );
+        let reports = run_support_rows_benchmarks(&rows, size, 1).expect("support row");
+        let report = reports.first().expect("support report");
+        assert_eq!(
+            crate::support::backend_label(report),
+            expected_backend,
+            "mask/{operation} {input_format:?}->{output_format:?} backend label should track support reporting"
+        );
+    }
+}
+
+#[test]
 fn gaussian_family_support_reports_expected_x86_backend_labels() {
     let rows = support_matrix_rows();
     let size = BenchFrameSize {
