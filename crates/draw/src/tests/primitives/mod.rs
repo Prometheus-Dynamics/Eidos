@@ -1156,6 +1156,26 @@ fn rejects_read_only_compressed_and_gpu_only_frames_for_drawing() {
         .expect_err("compressed frame should fail");
     assert!(matches!(err, EidosError::FrameNotReadable { .. }));
 
+    for format in [FixtureFormat::Nv12, FixtureFormat::Yuyv] {
+        let mut frame = FrameFixture::new(FixtureSize {
+            width: 2,
+            height: 2,
+        })
+        .format(format)
+        .build()
+        .expect("non-packed frame");
+        let err = PrimitiveDrawer::new(DrawConfig::default())
+            .apply(DrawArgs {
+                frame: &mut frame,
+                primitives: &[DrawPrimitive::Point {
+                    point: PointI { x: 0, y: 0 },
+                    color: Rgba8::GREEN,
+                }],
+            })
+            .expect_err("non-packed frame should not be converted for drawing");
+        assert!(matches!(err, EidosError::UnsupportedFormat { .. }));
+    }
+
     let mut gpu_only = FrameFixture::new(FixtureSize {
         width: 1,
         height: 1,

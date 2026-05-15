@@ -7,7 +7,7 @@ Draw crate. This crate owns visual annotation, overlays, raster primitives, debu
 - [x] Own primitive drawing over packed-color frames.
 - [x] Own mask/contour/detection overlay adapters.
 - [x] Add text/HUD and richer debug visualization.
-- [ ] Keep mask generation, contour extraction, and detector logic out of draw.
+- [x] Keep mask generation, contour extraction, and detector logic out of draw.
 
 ## CV/Visualization Method Ownership
 
@@ -35,14 +35,14 @@ Draw crate. This crate owns visual annotation, overlays, raster primitives, debu
     - [x] Vector delta primitive
     - [x] Arrowhead rasterization
     - [x] Clipped drawing through line rasterizer
-  - [ ] Anti-aliased line/circle decision
+  - [x] Anti-aliased line/circle decision
   - [ ] Benchmark/regression coverage
 - [x] Blend and pixel write
   - [x] Replace
   - [x] Source-over
   - [x] Formats: RGB/BGR/RGBA/BGRA
   - [ ] Alpha premultiply policy
-  - [ ] Saturating/additive blend
+  - [x] Saturating/additive blend
   - [ ] Benchmark/regression coverage
 - [x] Structured overlays
   - [x] Mask overlay
@@ -85,6 +85,6 @@ Draw crate. This crate owns visual annotation, overlays, raster primitives, debu
 ## Format Targets
 
 - [x] RGB/BGR/RGBA/BGRA output
-- [ ] R8/GREY drawing decision
+- [x] R8/GREY drawing decision
 - [x] HeatMapFrame colorize path
-- [ ] No hidden conversion for non-packed formats
+- [x] No hidden conversion for non-packed formats
