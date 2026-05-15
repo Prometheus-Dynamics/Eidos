@@ -150,9 +150,15 @@ fn fuse_observations(
     {
         return Err(ConsensusRejectReason::MismatchedPointCount);
     }
+    if config.outlier_distance.is_none() && config.trim_fraction == 0.0 {
+        return Ok(mean_observation(id, observations, point_count));
+    }
     let inliers = inlier_observations(config, observations, point_count);
     if inliers.len() < config.min_votes {
         return Err(ConsensusRejectReason::OutlierRejected);
+    }
+    if config.trim_fraction == 0.0 {
+        return Ok(mean_observation(id, &inliers, point_count));
     }
 
     let mut points = Vec::with_capacity(point_count);
@@ -182,6 +188,37 @@ fn fuse_observations(
         points,
         confidence,
     })
+}
+
+fn mean_observation(
+    id: u64,
+    observations: &[&StructuredObservation],
+    point_count: usize,
+) -> StructuredObservation {
+    let observation_count = observations.len() as f32;
+    let mut points = Vec::with_capacity(point_count);
+    for point_index in 0..point_count {
+        let mut x_sum = 0.0;
+        let mut y_sum = 0.0;
+        for observation in observations {
+            x_sum += observation.points[point_index].x;
+            y_sum += observation.points[point_index].y;
+        }
+        points.push(ObservationPoint {
+            x: x_sum / observation_count,
+            y: y_sum / observation_count,
+        });
+    }
+    let confidence = observations
+        .iter()
+        .map(|observation| observation.confidence)
+        .sum::<f32>()
+        / observation_count;
+    StructuredObservation {
+        id,
+        points,
+        confidence,
+    }
 }
 
 fn inlier_observations<'a>(
