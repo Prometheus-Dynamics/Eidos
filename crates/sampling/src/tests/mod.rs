@@ -484,6 +484,30 @@ pub(super) fn patch_extraction_rejects_empty_output_size() {
 }
 
 #[test]
+pub(super) fn borrowed_luma_patch_rejects_wrong_buffer_length_without_touching_output() {
+    let rows = luma_rows(FixturePattern::HorizontalGradient);
+    let mut dst = [0xA5; 3];
+    let err = fill_luma_patch(
+        BorderMode::Clamp,
+        rows,
+        SampleSize {
+            width: 4,
+            height: 3,
+        },
+        PatchOrigin { x: 0, y: 0 },
+        SampleSize {
+            width: 2,
+            height: 2,
+        },
+        &mut dst,
+    )
+    .expect_err("wrong borrowed patch buffer length should fail");
+
+    assert!(matches!(err, EidosError::InvalidFrameDescriptor { .. }));
+    assert_eq!(dst, [0xA5; 3]);
+}
+
+#[test]
 pub(super) fn sample_packed_color_returns_shared_pixel_types() {
     let frame = FrameFixture::new(FixtureSize {
         width: 3,
