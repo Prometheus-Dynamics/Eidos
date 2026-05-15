@@ -513,6 +513,12 @@ pub(crate) fn backend_label(report: &SupportBenchmarkReport) -> &'static str {
         {
             detected_x86_backend(X86Feature::Sse41)
         }
+        ("color", "bayer_demosaic_bilinear_3x3_to_rgb") if is_three_channel_packed(output) => {
+            detected_x86_backend(X86Feature::Ssse3)
+        }
+        ("color", "bayer_demosaic_bilinear_3x3_to_rgb") if is_four_channel_packed(output) => {
+            detected_x86_backend(X86Feature::Sse2)
+        }
         ("mask", "threshold") if is_luma_native(input) => detected_x86_backend(X86Feature::Sse2),
         ("mask", "threshold") if is_rgb_packed(input) => detected_x86_backend(X86Feature::Ssse3),
         ("mask", "threshold") if input == FourCc::YUYV => detected_x86_backend(X86Feature::Sse2),

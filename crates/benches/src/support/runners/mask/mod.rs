@@ -236,7 +236,8 @@ pub(crate) fn run_mask_catalog_row(
         "connected_components" => {
             let mut op = ConnectedComponents::new();
             for _ in 0..iterations {
-                let components = op.apply(ConnectedComponentsArgs { mask: &mask })?;
+                let components =
+                    op.apply_without_label_image(ConnectedComponentsArgs { mask: &mask })?;
                 checksum = checksum.saturating_add(components.items.len() as u64);
             }
             scratch_high_water_bytes = op.scratch_capacity_bytes();
