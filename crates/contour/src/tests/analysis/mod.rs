@@ -88,6 +88,9 @@ fn convex_hull_and_convexity_ignore_interior_points() {
     };
 
     let hull = convex_hull(&contour);
+    let mut scratch = ConvexHullScratch::default();
+    let mut reused_points = Vec::with_capacity(8);
+    convex_hull_into(&contour, &mut scratch, &mut reused_points);
 
     assert_eq!(
         hull.points,
@@ -98,6 +101,8 @@ fn convex_hull_and_convexity_ignore_interior_points() {
             PointI { x: 0, y: 2 },
         ]
     );
+    assert_eq!(reused_points, hull.points);
+    assert!(reused_points.capacity() >= 8);
     assert!(!is_convex(&contour));
     assert!(is_convex(&Contour {
         points: hull.points.clone()

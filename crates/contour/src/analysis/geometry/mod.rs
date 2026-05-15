@@ -1,6 +1,12 @@
 use super::baseline::*;
 use super::*;
 
+#[derive(Default)]
+pub struct ConvexHullScratch {
+    sorted: Vec<PointI>,
+    upper: Vec<PointI>,
+}
+
 pub fn analyze_contour(contour: &Contour) -> ContourAnalysis {
     let measurement = measure_contour(contour);
     let area = polygon_area(&contour.points);
@@ -57,35 +63,66 @@ pub fn classify_polygon_len(len: usize) -> PolygonShape {
 }
 
 pub fn convex_hull(contour: &Contour) -> ConvexHull {
-    let mut points = contour.points.clone();
-    points.sort_by_key(|point| (point.x, point.y));
-    points.dedup();
-    if points.len() <= 1 {
-        return ConvexHull { points };
+    let mut scratch = ConvexHullScratch::default();
+    let mut points = Vec::with_capacity(contour.points.len());
+    convex_hull_into(contour, &mut scratch, &mut points);
+    ConvexHull { points }
+}
+
+pub fn convex_hull_into(
+    contour: &Contour,
+    scratch: &mut ConvexHullScratch,
+    output: &mut Vec<PointI>,
+) {
+    output.clear();
+    scratch.sorted.clear();
+    scratch.sorted.reserve(
+        contour
+            .points
+            .len()
+            .saturating_sub(scratch.sorted.capacity()),
+    );
+    scratch.sorted.extend_from_slice(&contour.points);
+    scratch.sorted.sort_by_key(|point| (point.x, point.y));
+    scratch.sorted.dedup();
+    if scratch.sorted.len() <= 1 {
+        output.extend_from_slice(&scratch.sorted);
+        return;
     }
 
-    let mut lower = Vec::with_capacity(points.len());
-    for point in &points {
-        while lower.len() >= 2 && cross(lower[lower.len() - 2], lower[lower.len() - 1], *point) <= 0
+    output.reserve(scratch.sorted.len().saturating_sub(output.capacity()));
+    for point in &scratch.sorted {
+        while output.len() >= 2
+            && cross(output[output.len() - 2], output[output.len() - 1], *point) <= 0
         {
-            lower.pop();
+            output.pop();
         }
-        lower.push(*point);
+        output.push(*point);
     }
 
-    let mut upper = Vec::with_capacity(points.len());
-    for point in points.iter().rev() {
-        while upper.len() >= 2 && cross(upper[upper.len() - 2], upper[upper.len() - 1], *point) <= 0
+    scratch.upper.clear();
+    scratch.upper.reserve(
+        scratch
+            .sorted
+            .len()
+            .saturating_sub(scratch.upper.capacity()),
+    );
+    for point in scratch.sorted.iter().rev() {
+        while scratch.upper.len() >= 2
+            && cross(
+                scratch.upper[scratch.upper.len() - 2],
+                scratch.upper[scratch.upper.len() - 1],
+                *point,
+            ) <= 0
         {
-            upper.pop();
+            scratch.upper.pop();
         }
-        upper.push(*point);
+        scratch.upper.push(*point);
     }
 
-    lower.pop();
-    upper.pop();
-    lower.extend(upper);
-    ConvexHull { points: lower }
+    output.pop();
+    scratch.upper.pop();
+    output.extend_from_slice(&scratch.upper);
 }
 
 pub fn is_convex(contour: &Contour) -> bool {
