@@ -1449,6 +1449,37 @@ fn gradient_gate_reuses_work_masks_between_frames() {
 }
 
 #[test]
+fn gradient_gate_applies_thresholded_local_gradient_mask() {
+    let gray = mask_frame(
+        5,
+        5,
+        0,
+        &[
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        ],
+    );
+    let mut mask = mask_frame(5, 5, 0, &[255; 25]);
+
+    GradientGate::new(GradientGateConfig {
+        radius: 1,
+        min_gradient: 8,
+    })
+    .apply(GradientGateArgs {
+        mask: &mut mask,
+        gray: gray.as_frame(),
+    })
+    .expect("gradient gate");
+
+    assert_eq!(
+        visible_mask_bytes(&mask, 5, 5),
+        vec![
+            255, 255, 255, 255, 255, 255, 0, 0, 0, 255, 255, 0, 0, 0, 255, 255, 0, 0, 0, 255, 255,
+            255, 255, 255, 255,
+        ]
+    );
+}
+
+#[test]
 fn hole_fill_fills_enclosed_zero_regions_without_touching_border_background() {
     let mut mask = FrameFixture::new(FixtureSize {
         width: 5,
