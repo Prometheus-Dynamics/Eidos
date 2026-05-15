@@ -1830,6 +1830,21 @@ pub fn grayscale_arithmetic_packed_luma_pair_row(
         dst[..len].fill(255);
         return;
     }
+    if mode == GrayscaleArithmeticMode::AbsDiff
+        && let Some(threshold) = threshold
+    {
+        packed_luma_difference_mask_row(
+            lhs_channels,
+            rhs_channels,
+            width,
+            LumaDifferenceMode::Absolute,
+            threshold - 1,
+            lhs,
+            rhs,
+            dst,
+        );
+        return;
+    }
     if mode == GrayscaleArithmeticMode::AbsDiff && threshold.is_none() {
         abs_diff_packed_luma_pair_row(lhs_channels, rhs_channels, width, lhs, rhs, dst);
         return;

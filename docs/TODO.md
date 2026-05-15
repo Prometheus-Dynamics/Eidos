@@ -41,6 +41,8 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Affected regressions/gaps: `mask::apply_luma_arithmetic`, `motion::absolute_difference`, `motion::scene_change`, `mask::threshold`.
   - Common thread: packed color and YUYV inputs become luma during the operation; if that conversion is generic, repeated, or not fused with the operation, OpenCV wins by a large margin.
   - Fix direction: one shared row layer for packed-pair luma, packed-threshold luma, packed-absdiff luma, and packed-luma reductions; every caller should use it directly instead of rebuilding luma access in its own loop.
+  - Completed sub-task: thresholded packed-luma absolute difference now routes through the shared packed-luma difference mask row while preserving `>= threshold` semantics.
+  - Proof: `cargo test -p eidos-frame grayscale_arithmetic_packed_luma_pair_row_matches_scalar_oracle_for_layout_pairs`; `cargo test -p eidos-mask grayscale_arithmetic`; `cargo fmt --check`.
 
 - [ ] Attack shared failure class 2: full-frame mask workspace.
   - Affected regressions/offenders: `reconstruct_morphology`, `remove_small_holes`, `filter_majority`, `prune_sparse`, `connected_components`, `remove_small_noise`, contour connected-component mode.
