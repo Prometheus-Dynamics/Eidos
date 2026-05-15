@@ -1,8 +1,10 @@
 pub(crate) use super::*;
+use crate::types::HitOrMissOffset;
 pub(crate) fn hit_or_miss_rows(
     src: &MaskFrame,
     dst: &mut MaskFrame,
     kernel: &HitOrMissKernel,
+    offsets: &[HitOrMissOffset],
 ) -> EidosResult<()> {
     validate_hit_or_miss_kernel(kernel)?;
     let rows = src.as_frame().visible_rows(0)?;
@@ -12,7 +14,6 @@ pub(crate) fn hit_or_miss_rows(
         let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
         return hit_or_miss_3x3_rows(rows, &mut dst_rows, kernel);
     }
-    let offsets = hit_or_miss_offsets(kernel);
     let x_start = kernel.anchor_x.min(width);
     let x_end = width.saturating_sub(kernel.width - kernel.anchor_x - 1);
     let y_start = kernel.anchor_y.min(height);
@@ -26,7 +27,7 @@ pub(crate) fn hit_or_miss_rows(
         let dst = dst_row.data();
         for (x, dst) in dst.iter_mut().enumerate().take(width) {
             if x >= x_start && x < x_end && y >= y_start && y < y_end {
-                match hit_or_miss_offset_value(rows, x, y, &offsets) {
+                match hit_or_miss_offset_value(rows, x, y, offsets) {
                     Ok(value) => {
                         *dst = value;
                         continue;
@@ -156,15 +157,16 @@ pub(crate) fn hit_or_miss_3x3_mask_matches(
     (samples & foreground) == foreground && (samples & background) == 0
 }
 
-#[derive(Clone, Copy)]
-pub(crate) struct HitOrMissOffset {
-    dx: isize,
-    dy: isize,
-    expected: HitOrMissValue,
-}
-
 pub(crate) fn hit_or_miss_offsets(kernel: &HitOrMissKernel) -> Vec<HitOrMissOffset> {
     let mut offsets = Vec::new();
+    if kernel.width == 0
+        || kernel.height == 0
+        || kernel.anchor_x >= kernel.width
+        || kernel.anchor_y >= kernel.height
+        || kernel.values.len() != kernel.width.saturating_mul(kernel.height)
+    {
+        return offsets;
+    }
     for ky in 0..kernel.height {
         for kx in 0..kernel.width {
             let expected = kernel.values[ky * kernel.width + kx];

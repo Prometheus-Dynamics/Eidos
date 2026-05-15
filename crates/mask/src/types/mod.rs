@@ -234,6 +234,14 @@ pub struct HitOrMissArgs<'a> {
 
 pub struct HitOrMiss {
     pub(crate) kernel: HitOrMissKernel,
+    pub(crate) offsets: Vec<HitOrMissOffset>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct HitOrMissOffset {
+    pub(crate) dx: isize,
+    pub(crate) dy: isize,
+    pub(crate) expected: HitOrMissValue,
 }
 
 pub struct MorphologicalReconstructionArgs<'a> {

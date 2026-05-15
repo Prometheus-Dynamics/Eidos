@@ -1,5 +1,5 @@
 use super::*;
-use crate::ops::baseline::hit_or_miss_rows;
+use crate::ops::baseline::{hit_or_miss_offsets, hit_or_miss_rows};
 impl HitOrMissKernel {
     pub fn new(
         width: usize,
@@ -20,7 +20,8 @@ impl HitOrMissKernel {
 
 impl HitOrMiss {
     pub fn new(kernel: HitOrMissKernel) -> Self {
-        Self { kernel }
+        let offsets = hit_or_miss_offsets(&kernel);
+        Self { kernel, offsets }
     }
 
     pub fn kernel(&self) -> &HitOrMissKernel {
@@ -33,6 +34,6 @@ impl HitOrMiss {
         validate_same_dimensions(args.src.as_frame(), args.dst.as_frame())?;
         validate_no_alias_if_required(args.src.as_frame(), args.dst.as_frame())?;
         validate_writable(args.dst.as_frame_mut())?;
-        hit_or_miss_rows(args.src, args.dst, &self.kernel)
+        hit_or_miss_rows(args.src, args.dst, &self.kernel, &self.offsets)
     }
 }
