@@ -365,6 +365,105 @@ fn bayer_bilinear_wide_rows_match_oracle_for_x86_chunked_paths() {
 }
 
 #[test]
+fn bayer_bilinear_matches_oracle_across_bench_fixture_patterns() {
+    let width = 19usize;
+    let height = 11usize;
+    let size = FixtureSize {
+        width: width as u32,
+        height: height as u32,
+    };
+    let patterns = [
+        (
+            "gradient",
+            FixturePattern::SubpixelGradient {
+                origin: 17,
+                x_step: 3,
+                y_step: 5,
+            },
+        ),
+        (
+            "random",
+            FixturePattern::DeterministicNoise {
+                seed: 0xE1D0_2026,
+                low: 0,
+                high: 255,
+            },
+        ),
+        (
+            "sparse",
+            FixturePattern::CalibrationGrid {
+                rows: 1,
+                cols: 2,
+                spacing: 5,
+                dot_radius: 1,
+                foreground: 255,
+                background: 0,
+            },
+        ),
+        (
+            "dense",
+            FixturePattern::Checkerboard {
+                tile: 3,
+                low: 16,
+                high: 240,
+            },
+        ),
+        (
+            "equal_rows",
+            FixturePattern::SubpixelGradient {
+                origin: 31,
+                x_step: 0,
+                y_step: 7,
+            },
+        ),
+        ("flat", FixturePattern::Solid(127)),
+        (
+            "camera_frame",
+            FixturePattern::HoughLines {
+                value: 220,
+                background: 24,
+            },
+        ),
+    ];
+    let bayer_formats = [
+        FixtureFormat::BayerRggb,
+        FixtureFormat::BayerBggr,
+        FixtureFormat::BayerGbrg,
+        FixtureFormat::BayerGrbg,
+    ];
+    let layouts = [FixtureFormat::Rgb3, FixtureFormat::Bgra];
+
+    for (name, pattern) in patterns {
+        for bayer_format in bayer_formats {
+            for layout in layouts {
+                let bayer = FrameFixture::new(size)
+                    .format(bayer_format)
+                    .stride_padding(3)
+                    .pattern(pattern)
+                    .build()
+                    .expect("bayer");
+                let source = visible_plane_bytes(&bayer, width, height);
+                let expected = bayer_bilinear_oracle(&source, width, height, bayer_format, layout);
+                let mut rgb = FrameFixture::new(size).format(layout).build().expect("rgb");
+
+                BayerDemosaicToRgb::new_with_algorithm(BayerDemosaicAlgorithm::Bilinear3x3)
+                    .apply(ColorConvertArgs {
+                        src: &bayer,
+                        dst: &mut rgb,
+                    })
+                    .expect("demosaic");
+
+                assert_eq!(
+                    rgb.planes().pop().expect("rgb").data(),
+                    expected.as_slice(),
+                    "{name} {bayer_format:?} {layout:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn color_to_luma_supports_coefficients_and_roi() {
     let mut src = FrameFixture::new(FixtureSize {
         width: 3,
@@ -551,6 +650,16 @@ fn channel_or_measured(
     } else {
         rounded_average(sum, count)
     }
+}
+
+fn visible_plane_bytes(frame: &eidos_core::FrameLease, width: usize, height: usize) -> Vec<u8> {
+    let plane = frame.planes().pop().expect("plane");
+    let mut out = Vec::with_capacity(width.saturating_mul(height));
+    for y in 0..height {
+        let start = y * plane.stride();
+        out.extend_from_slice(&plane.data()[start..start + width]);
+    }
+    out
 }
 
 #[test]
