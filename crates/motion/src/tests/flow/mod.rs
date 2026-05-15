@@ -285,6 +285,41 @@ fn sparse_lucas_kanade_plan_rejects_invalid_config() {
 }
 
 #[test]
+fn dense_block_matching_plan_rejects_invalid_config() {
+    let prev = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 4,
+    })
+    .build()
+    .expect("prev");
+    let current = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 4,
+    })
+    .build()
+    .expect("current");
+
+    for config in [
+        DenseBlockMatchingConfig {
+            block_radius: 0,
+            ..DenseBlockMatchingConfig::default()
+        },
+        DenseBlockMatchingConfig {
+            search_radius: 0,
+            ..DenseBlockMatchingConfig::default()
+        },
+        DenseBlockMatchingConfig {
+            stride: 0,
+            ..DenseBlockMatchingConfig::default()
+        },
+    ] {
+        let err = plan_dense_block_matching(&prev, &current, config)
+            .expect_err("invalid dense config should fail");
+        assert!(matches!(err, EidosError::InvalidFrameDescriptor { .. }));
+    }
+}
+
+#[test]
 fn sparse_lucas_kanade_plan_rejects_bad_points_and_frames() {
     let prev = FrameFixture::new(FixtureSize {
         width: 4,
