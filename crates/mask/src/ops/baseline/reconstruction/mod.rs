@@ -5,13 +5,18 @@ pub(crate) fn reconstruct_mask_rows(
     dst: &mut MaskFrame,
     connectivity: crate::Connectivity,
     current: &mut Vec<u8>,
-    queue: &mut Vec<usize>,
+    queue: &mut Vec<u32>,
 ) -> EidosResult<()> {
     let marker_rows = marker.as_frame().visible_rows(0)?;
     let mask_rows = mask.as_frame().visible_rows(0)?;
     let width = marker_rows.row_bytes();
     let height = marker_rows.len();
     let pixels = width.saturating_mul(height);
+    if pixels > u32::MAX as usize {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "reconstruction frontier exceeds u32 pixel index capacity",
+        });
+    }
     current.clear();
     current.resize(pixels, 0);
     queue.clear();
@@ -28,14 +33,14 @@ pub(crate) fn reconstruct_mask_rows(
             if marker_row.data()[x] != 0 && mask_row.data()[x] != 0 {
                 let index = y * width + x;
                 current[index] = 255;
-                queue.push(index);
+                queue.push(index as u32);
             }
         }
     }
 
     let mut head = 0usize;
     while head < queue.len() {
-        let index = queue[head];
+        let index = queue[head] as usize;
         head += 1;
         let x = index % width;
         let y = index / width;
@@ -56,7 +61,7 @@ pub(crate) fn reconstruct_mask_rows(
                 continue;
             }
             current[neighbor_index] = 255;
-            queue.push(neighbor_index);
+            queue.push(neighbor_index as u32);
         }
     }
 

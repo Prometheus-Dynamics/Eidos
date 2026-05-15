@@ -327,7 +327,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 
 ### Topology And Iterative Operations
 
-- [x] Add active-set/frontier APIs shared by skeletonize, hysteresis, watershed, reconstruction, and flood fill. `eidos-scratch` now exposes `ActiveFrontierMut` over the reusable compact `u32` deque so topology operations can share push/pop/frontier semantics instead of each naming raw queues differently; morphological reconstruction already uses a persistent operation-owned active frontier queue and reusable current-state buffer instead of allocating `current`/`next` vectors and repeatedly scanning stable pixels.
+- [x] Add active-set/frontier APIs shared by skeletonize, hysteresis, watershed, reconstruction, and flood fill. `eidos-scratch` now exposes `ActiveFrontierMut` over the reusable compact `u32` deque so topology operations can share push/pop/frontier semantics instead of each naming raw queues differently; morphological reconstruction uses a persistent operation-owned `u32` active frontier queue and reusable current-state buffer instead of allocating `current`/`next` vectors and repeatedly scanning stable pixels.
 - [ ] Add dirty-row and dirty-tile tracking.
 - [ ] Add generation-marked visited buffers to avoid clearing. Progress: connected-component filtering, keep-labels, remove-labels, and keep-top-N now reuse an operation-owned generation-marked label map instead of allocating per-call keep vectors or hash sets.
 - [x] Add bitset neighborhood helpers. Flood fill and hole fill now share baseline row/flat bitset stride, get/set, and range-set helpers instead of keeping local duplicate visited-state primitives.
