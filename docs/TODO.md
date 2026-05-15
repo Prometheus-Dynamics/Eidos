@@ -10,6 +10,7 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Current pass check: `python testing/compare_metrics_runs.py --old metrics/current --new metrics/current --limit 20 --min-time-pct 10 --min-time-ms 0.05 --min-scratch-kib 100 --fail-on-regressions` passed with `0` time regressions and `0` scratch regressions over `196` matched mask rows.
   - Current pass check after fixture-oracle coverage pass: the same regression guard passed with `0` time regressions and `0` scratch regressions over `196` matched mask rows.
   - Current pass check after backend-label guard pass: the same regression guard passed with `0` time regressions and `0` scratch regressions over `196` matched mask rows.
+  - Current pass check after packed-color/geometry backend-label guard pass: the same regression guard passed with `0` time regressions and `0` scratch regressions over `196` matched mask rows.
   - Caveat: `metrics/current` currently contains mask metrics only, so keep this open until full-crate current metrics are promoted.
 - [x] Treat any regression over 10% and 50 us as a blocker unless it is explicitly accepted with data.
   - Completed: focused comparison tooling fails by default on regressions over `10%` and `50 us`; rejected experiments are recorded with measured deltas.
