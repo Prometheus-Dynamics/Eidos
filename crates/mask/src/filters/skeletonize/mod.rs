@@ -13,6 +13,10 @@ impl Skeletonize {
             zhang_suen_current: Vec::new(),
             zhang_suen_marks_u16: Vec::new(),
             zhang_suen_marks_u32: Vec::new(),
+            zhang_suen_scan_a: Vec::new(),
+            zhang_suen_scan_b: Vec::new(),
+            zhang_suen_active_a: Vec::new(),
+            zhang_suen_active_b: Vec::new(),
         }
     }
 
@@ -45,6 +49,26 @@ impl Skeletonize {
             )
             .saturating_add(
                 self.zhang_suen_marks_u32
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<u32>()),
+            )
+            .saturating_add(
+                self.zhang_suen_scan_a
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<ZhangSuenRowRange>()),
+            )
+            .saturating_add(
+                self.zhang_suen_scan_b
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<ZhangSuenRowRange>()),
+            )
+            .saturating_add(
+                self.zhang_suen_active_a
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<u32>()),
+            )
+            .saturating_add(
+                self.zhang_suen_active_b
                     .capacity()
                     .saturating_mul(std::mem::size_of::<u32>()),
             )
@@ -181,6 +205,10 @@ impl Skeletonize {
             &mut self.zhang_suen_current,
             &mut self.zhang_suen_marks_u16,
             &mut self.zhang_suen_marks_u32,
+            &mut self.zhang_suen_scan_a,
+            &mut self.zhang_suen_scan_b,
+            &mut self.zhang_suen_active_a,
+            &mut self.zhang_suen_active_b,
         )
     }
 }

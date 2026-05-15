@@ -536,6 +536,10 @@ pub(crate) fn zhang_suen_thinning(
     current: &mut Vec<u8>,
     marks_u16: &mut Vec<u16>,
     marks_u32: &mut Vec<u32>,
+    scan_a: &mut Vec<ZhangSuenRowRange>,
+    scan_b: &mut Vec<ZhangSuenRowRange>,
+    active_a: &mut Vec<u32>,
+    active_b: &mut Vec<u32>,
 ) -> EidosResult<SkeletonizeStats> {
     let rows = src.as_frame().visible_rows(0)?;
     let width = rows.row_bytes();
@@ -550,9 +554,13 @@ pub(crate) fn zhang_suen_thinning(
         current.clear();
         current.shrink_to_fit();
         if pixels <= u16::MAX as usize {
-            return zhang_suen_thinning_contiguous(rows, width, height, dst_state, marks_u16);
+            return zhang_suen_thinning_contiguous(
+                rows, width, height, dst_state, marks_u16, scan_a, scan_b, active_a, active_b,
+            );
         }
-        return zhang_suen_thinning_contiguous(rows, width, height, dst_state, marks_u32);
+        return zhang_suen_thinning_contiguous(
+            rows, width, height, dst_state, marks_u32, scan_a, scan_b, active_a, active_b,
+        );
     }
 
     if current.len() != pixels {
@@ -573,11 +581,15 @@ pub(crate) fn zhang_suen_thinning(
     }
 
     if pixels <= u16::MAX as usize {
-        let stats = zhang_suen_thin_current(current, marks_u16, width, height, active);
+        let stats = zhang_suen_thin_current(
+            current, marks_u16, width, height, active, scan_a, scan_b, active_a, active_b,
+        );
         write_zhang_suen_output(dst, current, width)?;
         return Ok(stats);
     } else {
-        let stats = zhang_suen_thin_current(current, marks_u32, width, height, active);
+        let stats = zhang_suen_thin_current(
+            current, marks_u32, width, height, active, scan_a, scan_b, active_a, active_b,
+        );
         write_zhang_suen_output(dst, current, width)?;
         return Ok(stats);
     }
@@ -589,6 +601,10 @@ pub(crate) fn zhang_suen_thinning_contiguous(
     height: usize,
     current: &mut [u8],
     marks: &mut impl ZhangSuenMarkBuffer,
+    scan_a: &mut Vec<ZhangSuenRowRange>,
+    scan_b: &mut Vec<ZhangSuenRowRange>,
+    active_a: &mut Vec<u32>,
+    active_b: &mut Vec<u32>,
 ) -> EidosResult<SkeletonizeStats> {
     if current.len() < width.saturating_mul(height) {
         return Err(EidosError::InvalidFrameDescriptor {
@@ -610,7 +626,9 @@ pub(crate) fn zhang_suen_thinning_contiguous(
         }
     }
 
-    let stats = zhang_suen_thin_current(current, marks, width, height, active);
+    let stats = zhang_suen_thin_current(
+        current, marks, width, height, active, scan_a, scan_b, active_a, active_b,
+    );
 
     for value in &mut current[..width.saturating_mul(height)] {
         *value = if *value != 0 { 255 } else { 0 };
@@ -634,25 +652,42 @@ pub(crate) fn zhang_suen_thin_current(
     width: usize,
     height: usize,
     active: ScanBounds,
+    scan_a: &mut Vec<ZhangSuenRowRange>,
+    scan_b: &mut Vec<ZhangSuenRowRange>,
+    active_a: &mut Vec<u32>,
+    active_b: &mut Vec<u32>,
 ) -> SkeletonizeStats {
     let mut stats = SkeletonizeStats::default();
     if width >= 3 && height >= 3 && !active.is_empty() {
-        let mut first_bounds = active.expanded(width, height);
+        let mut first_rows = ZhangSuenScanRows::new(scan_a, active_a, height);
+        let mut second_rows = ZhangSuenScanRows::new(scan_b, active_b, height);
+        first_rows.set_from_bounds(active.expanded(width, height));
         loop {
-            let skipped_before = height.saturating_sub(first_bounds.height()) as u64;
+            let skipped_before = height.saturating_sub(first_rows.active_len()) as u64;
+            stats.active_pixels = stats.active_pixels.saturating_add(first_rows.area() as u64);
+            let first_changed = zhang_suen_subiteration_rows(
+                current,
+                marks,
+                width,
+                &first_rows,
+                false,
+                &mut second_rows,
+            );
+            if first_changed.is_none() {
+                second_rows.copy_from(&first_rows);
+            }
+            let skipped_between = height.saturating_sub(second_rows.active_len()) as u64;
             stats.active_pixels = stats
                 .active_pixels
-                .saturating_add(first_bounds.area() as u64);
-            let first_changed = zhang_suen_subiteration(current, marks, width, first_bounds, false);
-            let second_scan_bounds = first_changed
-                .map(|changed| changed.bounds)
-                .unwrap_or(first_bounds);
-            let skipped_between = height.saturating_sub(second_scan_bounds.height()) as u64;
-            stats.active_pixels = stats
-                .active_pixels
-                .saturating_add(second_scan_bounds.area() as u64);
-            let second_changed =
-                zhang_suen_subiteration(current, marks, width, second_scan_bounds, true);
+                .saturating_add(second_rows.area() as u64);
+            let second_changed = zhang_suen_subiteration_rows(
+                current,
+                marks,
+                width,
+                &second_rows,
+                true,
+                &mut first_rows,
+            );
             stats.iterations = stats.iterations.saturating_add(1);
             stats.skipped_rows = stats
                 .skipped_rows
@@ -667,18 +702,14 @@ pub(crate) fn zhang_suen_thin_current(
                             .unwrap_or(0),
                     ),
             );
-            let next_bounds = match (first_changed, second_changed) {
-                (Some(first), Some(second)) => {
-                    Some(first.bounds.union(second.bounds).expanded(width, height))
-                }
-                (Some(first), None) => Some(first.bounds.expanded(width, height)),
-                (None, Some(second)) => Some(second.bounds.expanded(width, height)),
-                (None, None) => None,
-            };
-            let Some(next_bounds) = next_bounds else {
+            if first_changed.is_none() && second_changed.is_none() {
                 break;
-            };
-            first_bounds = next_bounds;
+            }
+            if second_changed.is_some() {
+                first_rows.merge_from(&second_rows);
+            } else if first_changed.is_some() {
+                first_rows.copy_from(&second_rows);
+            }
         }
     }
     stats
@@ -724,62 +755,132 @@ impl ScanBounds {
             max_y: self.max_y.saturating_add(1).min(height.saturating_sub(2)),
         }
     }
+}
 
-    fn height(self) -> usize {
-        if self.is_empty() {
-            return 0;
+pub(crate) struct ZhangSuenScanRows<'a> {
+    ranges: &'a mut Vec<ZhangSuenRowRange>,
+    active_rows: &'a mut Vec<u32>,
+}
+
+impl<'a> ZhangSuenScanRows<'a> {
+    fn new(
+        ranges: &'a mut Vec<ZhangSuenRowRange>,
+        active_rows: &'a mut Vec<u32>,
+        height: usize,
+    ) -> Self {
+        if ranges.len() < height {
+            ranges.resize(height, ZhangSuenRowRange::empty());
         }
-        self.max_y.saturating_sub(self.min_y).saturating_add(1)
+        let mut rows = Self {
+            ranges,
+            active_rows,
+        };
+        rows.clear();
+        rows
     }
 
-    fn area(self) -> usize {
-        if self.is_empty() {
-            return 0;
+    fn clear(&mut self) {
+        for row in self.active_rows.drain(..) {
+            self.ranges[row as usize] = ZhangSuenRowRange::empty();
         }
-        self.max_x
-            .saturating_sub(self.min_x)
-            .saturating_add(1)
-            .saturating_mul(self.height())
     }
 
-    fn union(self, other: Self) -> Self {
-        if self.is_empty() {
-            return other;
+    fn active_len(&self) -> usize {
+        self.active_rows.len()
+    }
+
+    fn area(&self) -> usize {
+        self.active_rows
+            .iter()
+            .map(|row| self.ranges[*row as usize].width())
+            .sum()
+    }
+
+    fn set_from_bounds(&mut self, bounds: ScanBounds) {
+        self.clear();
+        if bounds.is_empty() || bounds.min_x > bounds.max_x || bounds.min_y > bounds.max_y {
+            return;
         }
-        if other.is_empty() {
-            return self;
+        for y in bounds.min_y..=bounds.max_y {
+            self.ranges[y] = ZhangSuenRowRange {
+                min_x: bounds.min_x,
+                max_x: bounds.max_x,
+            };
+            self.active_rows.push(y as u32);
         }
-        Self {
-            min_x: self.min_x.min(other.min_x),
-            min_y: self.min_y.min(other.min_y),
-            max_x: self.max_x.max(other.max_x),
-            max_y: self.max_y.max(other.max_y),
+    }
+
+    fn copy_from(&mut self, other: &ZhangSuenScanRows<'_>) {
+        self.clear();
+        self.active_rows.reserve(other.active_rows.len());
+        for row in other.active_rows.iter().copied() {
+            let row_index = row as usize;
+            self.ranges[row_index] = other.ranges[row_index];
+            self.active_rows.push(row);
+        }
+    }
+
+    fn merge_from(&mut self, other: &ZhangSuenScanRows<'_>) {
+        self.active_rows.reserve(other.active_rows.len());
+        for row in other.active_rows.iter().copied() {
+            let row_index = row as usize;
+            let other_range = other.ranges[row_index];
+            if self.ranges[row_index].is_empty() {
+                self.ranges[row_index] = other_range;
+                self.active_rows.push(row);
+            } else {
+                self.ranges[row_index].include(other_range.min_x, other_range.max_x);
+            }
+        }
+    }
+
+    fn include_expanded_pixel(&mut self, x: usize, y: usize, width: usize, height: usize) {
+        if width < 3 || height < 3 {
+            return;
+        }
+        let min_y = y.saturating_sub(1).max(1);
+        let max_y = y.saturating_add(1).min(height.saturating_sub(2));
+        let min_x = x.saturating_sub(1).max(1);
+        let max_x = x.saturating_add(1).min(width.saturating_sub(2));
+        if min_x > max_x || min_y > max_y {
+            return;
+        }
+        for yy in min_y..=max_y {
+            if self.ranges[yy].is_empty() {
+                self.active_rows.push(yy as u32);
+            }
+            self.ranges[yy].include(min_x, max_x);
         }
     }
 }
 
 #[derive(Clone, Copy)]
 pub(crate) struct ZhangSuenChanged {
-    bounds: ScanBounds,
     changed_pixels: usize,
 }
 
-pub(crate) fn zhang_suen_subiteration(
+pub(crate) fn zhang_suen_subiteration_rows(
     current: &mut [u8],
     marks: &mut impl ZhangSuenMarkBuffer,
     width: usize,
-    bounds: ScanBounds,
+    rows: &ZhangSuenScanRows<'_>,
     second: bool,
+    changed_rows: &mut ZhangSuenScanRows<'_>,
 ) -> Option<ZhangSuenChanged> {
     marks.clear();
-    if bounds.is_empty() || bounds.min_x > bounds.max_x || bounds.min_y > bounds.max_y {
+    changed_rows.clear();
+    if rows.active_rows.is_empty() {
         return None;
     }
-    let mut changed_bounds = ScanBounds::empty();
-    for y in bounds.min_y..=bounds.max_y {
+    let height = rows.ranges.len();
+    for y in rows.active_rows.iter().copied().map(|row| row as usize) {
+        let range = rows.ranges[y];
+        if range.is_empty() || range.min_x > range.max_x {
+            continue;
+        }
         let row_start = y * width;
-        let scan_start = row_start + bounds.min_x;
-        let scan_end = row_start + bounds.max_x + 1;
+        let scan_start = row_start + range.min_x;
+        let scan_end = row_start + range.max_x + 1;
         let scan = &current[scan_start..scan_end];
         let Some(first_foreground) = eidos_frame::first_nonzero_u8(scan) else {
             continue;
@@ -787,10 +888,10 @@ pub(crate) fn zhang_suen_subiteration(
         let Some(last_foreground) = eidos_frame::last_nonzero_u8(scan) else {
             continue;
         };
-        let x_start = bounds.min_x + first_foreground;
-        let x_end = bounds.min_x + last_foreground;
+        let x_start = range.min_x + first_foreground;
+        let x_end = range.min_x + last_foreground;
         for x in x_start..=x_end {
-            let index = y * width + x;
+            let index = row_start + x;
             if current[index] == 0 {
                 continue;
             }
@@ -824,19 +925,17 @@ pub(crate) fn zhang_suen_subiteration(
             };
             if should_delete {
                 marks.push_mark(index);
-                changed_bounds.include(x, y);
             }
         }
     }
     let changed_pixels = marks.len();
     for mark_index in 0..changed_pixels {
-        current[marks.mark_at(mark_index)] = 0;
+        let index = marks.mark_at(mark_index);
+        current[index] = 0;
+        changed_rows.include_expanded_pixel(index % width, index / width, width, height);
     }
     marks.clear();
-    (changed_pixels != 0).then_some(ZhangSuenChanged {
-        bounds: changed_bounds,
-        changed_pixels,
-    })
+    (changed_pixels != 0).then_some(ZhangSuenChanged { changed_pixels })
 }
 
 pub(crate) trait ZhangSuenMarkBuffer {

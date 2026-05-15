@@ -659,6 +659,41 @@ pub struct Skeletonize {
     pub(crate) zhang_suen_current: Vec<u8>,
     pub(crate) zhang_suen_marks_u16: Vec<u16>,
     pub(crate) zhang_suen_marks_u32: Vec<u32>,
+    pub(crate) zhang_suen_scan_a: Vec<ZhangSuenRowRange>,
+    pub(crate) zhang_suen_scan_b: Vec<ZhangSuenRowRange>,
+    pub(crate) zhang_suen_active_a: Vec<u32>,
+    pub(crate) zhang_suen_active_b: Vec<u32>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct ZhangSuenRowRange {
+    pub(crate) min_x: usize,
+    pub(crate) max_x: usize,
+}
+
+impl ZhangSuenRowRange {
+    pub(crate) fn empty() -> Self {
+        Self {
+            min_x: usize::MAX,
+            max_x: 0,
+        }
+    }
+
+    pub(crate) fn is_empty(self) -> bool {
+        self.min_x == usize::MAX
+    }
+
+    pub(crate) fn include(&mut self, min_x: usize, max_x: usize) {
+        self.min_x = self.min_x.min(min_x);
+        self.max_x = self.max_x.max(max_x);
+    }
+
+    pub(crate) fn width(self) -> usize {
+        if self.is_empty() {
+            return 0;
+        }
+        self.max_x.saturating_sub(self.min_x).saturating_add(1)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

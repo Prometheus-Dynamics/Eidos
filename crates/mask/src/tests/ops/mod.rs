@@ -2572,7 +2572,8 @@ fn skeletonize_algorithm_modes_are_named_and_preserve_thin_crosses() {
         })
         .expect("contiguous Zhang-Suen skeletonize");
     assert_eq!(visible_mask_bytes(&contiguous_dst, 5, 5), source);
-    assert!(contiguous_skeletonize.scratch_capacity_bytes() < source.len());
+    assert_eq!(contiguous_skeletonize.zhang_suen_current.capacity(), 0);
+    assert!(contiguous_skeletonize.scratch_capacity_bytes() < 1024);
 
     let thick_source = [
         0, 0, 0, 0, 0, //

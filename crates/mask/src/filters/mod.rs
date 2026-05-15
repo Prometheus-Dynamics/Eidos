@@ -1,3 +1,4 @@
+use crate::types::ZhangSuenRowRange;
 use crate::{
     AreaCleanupConfig, BorderClear, ConnectedComponents, ConnectedComponentsArgs,
     DistanceLabelPolicy, DistanceMetric, DistanceTransform, DistanceTransformArgs, EidosResult,
