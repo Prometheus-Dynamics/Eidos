@@ -361,6 +361,16 @@ fn shape_patterns_cover_lines_circles_polygons_blur_and_hough_inputs() {
     .expect("hough");
     assert_mask_pixel(&hough, 8, 8, 255);
     assert_mask_pixel(&hough, 23, 3, 255);
+
+    let calibration = FrameFixture::new(FixtureSize {
+        width: 16,
+        height: 16,
+    })
+    .calibration_grid(1, 1, 6, 2)
+    .build()
+    .expect("calibration grid");
+    assert_mask_pixel(&calibration, 6, 6, 255);
+    assert_mask_pixel(&calibration, 0, 0, 0);
 }
 
 #[test]
