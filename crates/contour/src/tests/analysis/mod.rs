@@ -122,6 +122,17 @@ fn convexity_defects_report_concave_depth() {
     };
 
     let defects = convexity_defects(&contour);
+    let mut scratch = ConvexHullScratch::default();
+    let mut hull_points = Vec::with_capacity(8);
+    let mut reused_defects = ConvexityDefects {
+        items: Vec::with_capacity(8),
+    };
+    convexity_defects_into(
+        &contour,
+        &mut scratch,
+        &mut hull_points,
+        &mut reused_defects,
+    );
 
     assert!(
         defects
@@ -129,6 +140,9 @@ fn convexity_defects_report_concave_depth() {
             .iter()
             .any(|defect| { defect.farthest == PointI { x: 2, y: 1 } && defect.depth > 1.0 })
     );
+    assert_eq!(reused_defects, defects);
+    assert!(hull_points.capacity() >= 8);
+    assert!(reused_defects.items.capacity() >= 8);
 }
 
 #[test]

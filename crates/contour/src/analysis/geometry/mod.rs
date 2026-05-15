@@ -150,18 +150,34 @@ pub fn is_convex(contour: &Contour) -> bool {
 }
 
 pub fn convexity_defects(contour: &Contour) -> ConvexityDefects {
-    let hull = convex_hull(contour);
-    if hull.points.len() < 3 || contour.points.len() <= hull.points.len() {
-        return ConvexityDefects::default();
+    let mut scratch = ConvexHullScratch::default();
+    let mut hull_points = Vec::with_capacity(contour.points.len());
+    let mut defects = ConvexityDefects::default();
+    convexity_defects_into(contour, &mut scratch, &mut hull_points, &mut defects);
+    defects
+}
+
+pub fn convexity_defects_into(
+    contour: &Contour,
+    scratch: &mut ConvexHullScratch,
+    hull_points: &mut Vec<PointI>,
+    defects: &mut ConvexityDefects,
+) {
+    convex_hull_into(contour, scratch, hull_points);
+    defects.items.clear();
+    if hull_points.len() < 3 || contour.points.len() <= hull_points.len() {
+        return;
     }
-    let mut items = Vec::new();
-    for i in 0..hull.points.len() {
-        let start = hull.points[i];
-        let end = hull.points[(i + 1) % hull.points.len()];
+    defects
+        .items
+        .reserve(hull_points.len().saturating_sub(defects.items.capacity()));
+    for i in 0..hull_points.len() {
+        let start = hull_points[i];
+        let end = hull_points[(i + 1) % hull_points.len()];
         let mut farthest = start;
         let mut depth = 0.0f32;
         for point in &contour.points {
-            if hull.points.contains(point) {
+            if hull_points.contains(point) {
                 continue;
             }
             let distance = perpendicular_distance(*point, start, end);
@@ -171,7 +187,7 @@ pub fn convexity_defects(contour: &Contour) -> ConvexityDefects {
             }
         }
         if depth > f32::EPSILON {
-            items.push(ConvexityDefect {
+            defects.items.push(ConvexityDefect {
                 start,
                 end,
                 farthest,
@@ -179,7 +195,6 @@ pub fn convexity_defects(contour: &Contour) -> ConvexityDefects {
             });
         }
     }
-    ConvexityDefects { items }
 }
 
 pub fn min_area_rect(contour: &Contour) -> Option<RotatedRect> {
