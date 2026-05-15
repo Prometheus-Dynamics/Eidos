@@ -114,12 +114,16 @@ impl ScalarBilateral3x3 {
     ) {
         let end = dst.len().saturating_sub(1);
         let mut x = 1usize;
-        while x + 3 < end {
+        while x + 7 < end {
             dst[x] = Self::disc_interior(a, b, c, x, side_weights, center_weight);
             dst[x + 1] = Self::disc_interior(a, b, c, x + 1, side_weights, center_weight);
             dst[x + 2] = Self::disc_interior(a, b, c, x + 2, side_weights, center_weight);
             dst[x + 3] = Self::disc_interior(a, b, c, x + 3, side_weights, center_weight);
-            x += 4;
+            dst[x + 4] = Self::disc_interior(a, b, c, x + 4, side_weights, center_weight);
+            dst[x + 5] = Self::disc_interior(a, b, c, x + 5, side_weights, center_weight);
+            dst[x + 6] = Self::disc_interior(a, b, c, x + 6, side_weights, center_weight);
+            dst[x + 7] = Self::disc_interior(a, b, c, x + 7, side_weights, center_weight);
+            x += 8;
         }
         while x < end {
             dst[x] = Self::disc_interior(a, b, c, x, side_weights, center_weight);
@@ -139,7 +143,7 @@ impl ScalarBilateral3x3 {
     ) {
         let end = dst.len().saturating_sub(1);
         let mut x = 1usize;
-        while x + 3 < end {
+        while x + 7 < end {
             dst[x] = Self::square_interior(a, b, c, x, corner_weights, side_weights, center_weight);
             dst[x + 1] =
                 Self::square_interior(a, b, c, x + 1, corner_weights, side_weights, center_weight);
@@ -147,7 +151,15 @@ impl ScalarBilateral3x3 {
                 Self::square_interior(a, b, c, x + 2, corner_weights, side_weights, center_weight);
             dst[x + 3] =
                 Self::square_interior(a, b, c, x + 3, corner_weights, side_weights, center_weight);
-            x += 4;
+            dst[x + 4] =
+                Self::square_interior(a, b, c, x + 4, corner_weights, side_weights, center_weight);
+            dst[x + 5] =
+                Self::square_interior(a, b, c, x + 5, corner_weights, side_weights, center_weight);
+            dst[x + 6] =
+                Self::square_interior(a, b, c, x + 6, corner_weights, side_weights, center_weight);
+            dst[x + 7] =
+                Self::square_interior(a, b, c, x + 7, corner_weights, side_weights, center_weight);
+            x += 8;
         }
         while x < end {
             dst[x] = Self::square_interior(a, b, c, x, corner_weights, side_weights, center_weight);

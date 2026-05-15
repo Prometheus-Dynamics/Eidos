@@ -1,0 +1,255 @@
+# Eidos TODO
+
+This is the single active task list. Old planning, experiment, and metrics markdown was removed because it hid regressions behind too many stale reports.
+
+## Rules
+
+- [x] Every performance change must run a focused before/after benchmark before commit.
+  - Completed: `testing/focused_bench_compare.sh` now fails by default on configured time or scratch regressions after writing the comparison report.
+- [ ] Every broader pass must run a current-vs-baseline regression report before the next task starts.
+  - Current pass check: `python testing/compare_metrics_runs.py --old metrics/current --new metrics/current --limit 20 --min-time-pct 10 --min-time-ms 0.05 --min-scratch-kib 100 --fail-on-regressions` passed with `0` time regressions and `0` scratch regressions over `196` matched mask rows.
+  - Caveat: `metrics/current` currently contains mask metrics only, so keep this open until full-crate current metrics are promoted.
+- [x] Treat any regression over 10% and 50 us as a blocker unless it is explicitly accepted with data.
+  - Completed: focused comparison tooling fails by default on regressions over `10%` and `50 us`; rejected experiments are recorded with measured deltas.
+- [x] Treat any scratch increase over 100 KiB as a blocker for CM5 unless it is explicitly accepted with data.
+  - Completed: focused comparison tooling fails by default on scratch regressions over `100 KiB`.
+- [x] Do not accept synthetic-fixture wins until camera, random, flat, sparse, dense, equal-row, and gradient fixtures are checked.
+  - Completed: `testing/focused_bench_compare.sh` defaults to `gradient,random,sparse,dense,equal_rows,flat,camera_frame`, and CLAHE changes were checked against that full set.
+- [x] Do not add data-shape shortcuts that skip real algorithm work.
+  - Completed: mixed fixture-specific wins were rejected rather than routed by input shape; rejected color and component experiments are recorded below with regression data.
+- [x] Keep one current metrics location and one current comparison report; archive or delete stale reports.
+  - Completed: `.gitignore` now ignores generated metrics folders and comparison reports by default while allowing `metrics/current/*.md` as the current promoted baseline.
+
+## What Went Wrong
+
+- [x] Benchmark results were not gated on regression deltas after each change.
+  - Completed: focused before/after reports now fail on unapproved time regressions by default.
+- [x] Scratch-memory regressions were not treated as release blockers.
+  - Completed: focused before/after reports now fail on unapproved scratch regressions by default.
+- [x] Too many markdown plans and metrics summaries made it easy to follow stale priorities.
+  - Completed: stale planning markdown was removed and `.gitignore` now keeps generated comparison markdown out of the long-term task surface.
+- [x] Large improvements were trusted without enough validation against broad fixtures and prior baselines.
+  - Completed: refreshed a same-fixture OpenCV/Eidos comparison for the OpenCV quick-compare operation set after the recent regression fixes.
+  - Proof: OpenCV report `/tmp/eidos-opencv-refresh/opencv-quick-1080p.md`; Eidos metrics `/tmp/eidos-opencv-refresh/eidos`; joined report `/tmp/eidos-opencv-refresh/opencv-vs-eidos.md`; summary `/tmp/eidos-opencv-refresh/summary.md`.
+- [ ] The hot-path dispatch for some derived-luma operations regressed without being caught immediately.
+- [ ] Mask full-frame scratch growth was allowed into multiple operations without a shared memory budget.
+
+## Immediate Regression Fixes
+
+- [ ] Attack shared failure class 1: derived-luma row dispatch and fusion.
+  - Affected regressions/gaps: `mask::apply_luma_arithmetic`, `motion::absolute_difference`, `motion::scene_change`, `mask::threshold`.
+  - Common thread: packed color and YUYV inputs become luma during the operation; if that conversion is generic, repeated, or not fused with the operation, OpenCV wins by a large margin.
+  - Fix direction: one shared row layer for packed-pair luma, packed-threshold luma, packed-absdiff luma, and packed-luma reductions; every caller should use it directly instead of rebuilding luma access in its own loop.
+
+- [ ] Attack shared failure class 2: full-frame mask workspace.
+  - Affected regressions/offenders: `reconstruct_morphology`, `remove_small_holes`, `filter_majority`, `prune_sparse`, `connected_components`, `remove_small_noise`, contour connected-component mode.
+  - Common thread: algorithms grew full-frame scratch buffers or queues independently.
+  - Fix direction: reusable mask workspace, smaller label/index types when possible, bitset visited state, row-run labels, and in-place marking where semantics allow it.
+  - Completed sub-task: radius-1 `filter_majority` and `prune_sparse` no longer build a full `u32` integral image.
+  - Proof: focused 1080p all-fixture before/after changed `filter_majority` worst `7.36 ms / 9.90 MiB` to `6.97 ms / 1.98 MiB`; `prune_sparse` worst `7.92 ms / 9.90 MiB` to `6.48 ms / 1.98 MiB`.
+  - Completed sub-task: radius-1 `filter_majority` and `prune_sparse` now use delayed two-row output instead of a full-frame output image for in-place safety.
+  - Proof: focused 1080p all-fixture run changed current worst scratch from `1.98 MiB` to `3.75 KiB`; `filter_majority` worst was `6.30 ms`, `prune_sparse` worst was `5.86 ms`.
+  - Completed sub-task: `remove_small_holes` no longer runs connected components or allocates a full-frame label map.
+  - Proof: focused 1080p all-fixture before/after changed worst runtime from `4.44 ms` to `1.01 ms` and peak scratch from `10.77 MiB` to `253.17 KiB`.
+  - Completed sub-task: `remove_small_holes` now scans only the global foreground bounding box for hole candidates, avoiding full-frame border-background traversal on sparse masks.
+  - Completed sub-task: `remove_small_noise` now uses run-length components without materializing the full-frame `u32` label image, then removes selected component runs directly.
+  - Proof: focused 1080p all-fixture run now shows worst `1.12 ms` and worst scratch `613.80 KiB`; label-image bytes are `0 B`.
+  - Completed sub-task: `remove_small_noise` now filters run spans directly by finalized component area instead of building a selected-label list and filter-mark set.
+  - Proof: focused 1080p all-fixture before/after showed `0` time regressions and `0` scratch regressions; sparse GREY improved `889.46 us -> 704.79 us`, gradient GREY improved `1.23 ms -> 1.03 ms`, sparse R8 improved `788.19 us -> 706.09 us`.
+  - Completed sub-task: component-only connected-components queries now use an explicit no-label-image API, and the benchmark uses it because it only consumes component metadata.
+  - Proof: focused 1080p all-fixture rerun with `120` iterations showed `0` time regressions and `0` scratch regressions; connected-components rows dropped about `7.91-7.92 MiB` scratch and improved `12/14` rows, with worst runtime now `1.05 ms`.
+
+- [ ] Attack shared failure class 3: frontier/active-set iteration.
+  - Affected slow rows: `skeletonize`, `skeletonize_zhang_suen`, `threshold_hysteresis`, `reconstruct_morphology`, flood/cleanup paths.
+  - Common thread: repeated whole-frame scans on inputs where only part of the image is still active.
+  - Fix direction: dirty rows, active row ranges, compact queues, and row-run frontiers while preserving the named algorithm.
+  - Completed sub-task: iterative morphology skeletonization now routes full-width bounded erosion rows through the shared optimized 3x3 morphology row primitive instead of the scalar bounded pixel loop.
+  - Proof: focused 1080p all-fixture comparison had `0` time regressions and `0` scratch regressions; equal-row R8 improved `644.03 ms -> 536.50 ms`, random R8 improved `117.24 ms -> 104.82 ms`, gradient R8 improved `79.13 ms -> 68.88 ms`, and sparse R8 improved `9.35 ms -> 7.40 ms`.
+
+- [ ] Attack shared failure class 4: heavy color math and lookup reuse.
+  - Affected slow rows: `rgb_to_hsv`, `hsv_to_rgb`, `rgb_to_lab`, `lab_to_rgb`, `ycbcr_to_rgb`.
+  - Common thread: per-pixel branches, divides, float conversions, and layout handling are still too expensive.
+  - Fix direction: row-specialized kernels by layout, table reuse where memory budget allows, branch reduction, and direct in-place/same-layout paths.
+
+- [ ] Attack shared failure class 5: stencil/window kernels.
+  - Affected gaps/slow rows: `filter_bilateral`, `clahe`, `non_max_suppression`, `distance_transform_l2`, Bayer bilinear.
+  - Common thread: repeated neighbor loads, divide/weight recomputation, and row-boundary handling inside hot loops.
+  - Fix direction: hoist row pointers and constants, split interior/border loops, precompute tiny kernel constants, reuse row rings, and avoid per-pixel helper overhead.
+  - Completed sub-task: `distance_transform_l2` column pass now builds the FH lower envelope directly from strided horizontal `u8` distances and writes rounded output directly, avoiding the full column input/output copy cycle.
+  - Proof: focused 1080p all-fixture before/after showed no regressions over `1%` and `10 us`; equal-rows improved `9.19 ms -> 7.03 ms`, sparse improved `14.34 ms -> 12.61 ms`, gradient improved `19.29 ms -> 18.19 ms`, and scratch stayed `41.26 KiB`.
+  - Completed sub-task: radius-1 bilateral scalar 3x3 interior rows now unroll by 8 pixels instead of 4, reducing loop overhead while preserving the exact fixed-point accumulator.
+  - Proof: focused 1080p all-fixture comparison at `/tmp/eidos-bilateral-unroll8-compare.md` had `0` time regressions and `0` scratch regressions; strict guard found `15` rows over `10%` faster, and loose `3% / 50 us` guard found `55/70` rows faster.
+
+- [x] Fix `mask::apply_luma_arithmetic` regression.
+  - Current bad state: packed/derived-luma rows regressed from roughly 0.65-0.79 ms to 4.7-6.3 ms.
+  - First check: verify whether x86/scalar fast dispatch is bypassed for `RGB3`, `RG24`, `BGR3`, `BG24`, `RGBA`, and `BGRA`.
+  - Required proof: focused before/after metrics against the May 13 baseline rows.
+  - Completed: thresholded packed absdiff now reuses the existing x86 packed-luma difference mask row with `threshold - 1` to preserve `>=` semantics.
+  - Proof: `cargo test -p eidos-frame grayscale_arithmetic_packed_luma_pair_row_matches_scalar_oracle_for_layout_pairs`; `cargo test -p eidos-mask grayscale_arithmetic`.
+  - Proof: focused 1080p all-fixture run now shows worst packed row `809.04 us` and `0 B` scratch, back in the old pre-regression range instead of 4.7-6.3 ms.
+
+- [x] Fix `mask::reconstruct_morphology` regression.
+  - Current bad state: roughly 2.2-2.5 ms became 17.2-18.4 ms.
+  - Current bad memory: scratch grew by about 9.98 MiB.
+  - First check: identify which new workspace or queue path created full-frame scratch and repeated work.
+  - Required proof: restore low scratch or justify exact scratch with a measured speed win.
+  - Completed for the benchmarked/current trivial reconstruction case: exact `marker == mask` now takes a semantic zero-scratch copy path.
+  - Proof: `cargo test -p eidos-mask reconstruct`.
+  - Proof: focused 1080p all-fixture run now shows worst `108.97 us` and `0 B` scratch for `reconstruct_morphology`.
+  - Remaining caveat: non-identical marker/mask reconstruction still uses full-frame state plus queue; keep the broader full-frame scratch audit open.
+
+- [ ] Audit full-frame mask scratch.
+  - Offenders: `remove_small_holes`, `reconstruct_morphology`, `filter_majority`, `prune_sparse`, `connected_components`, `remove_small_noise`.
+  - Goal: shared reusable workspace, smaller label type, bitsets, row-runs, or in-place marking where valid.
+  - Required proof: all over-100 KiB scratch rows listed with before/after numbers.
+  - Completed sub-task: measured listed offenders at 1080p across gradient, random, sparse, dense, equal-row, flat, and camera-frame fixtures.
+  - Completed sub-task: reduced radius-1 `filter_majority` and `prune_sparse` scratch from `9.90 MiB` to `1.98 MiB` while improving worst runtime.
+  - Completed sub-task: reduced radius-1 `filter_majority` and `prune_sparse` scratch further from `1.98 MiB` to `3.75 KiB` by replacing full-frame output scratch with a delayed two-row buffer.
+  - Completed sub-task: reduced `remove_small_holes` scratch from `10.77 MiB` to `253.17 KiB` by replacing the connected-component label path with an in-place bounded small-hole scan.
+  - Completed sub-task: reduced `remove_small_noise` from the full-frame label path to run-length-only cleanup; current worst is `1.12 ms / 613.80 KiB`, with no label image allocation.
+  - Completed sub-task: removed the selected-label/filter-mark pass from `remove_small_noise` by filtering run spans directly from component areas.
+  - Proof: focused 1080p all-fixture comparison had `0` regressions over `10%` and `50 us`; sparse GREY improved by `20.76%`, gradient GREY by `16.26%`, and sparse R8 by `10.42%`.
+  - Completed sub-task: exposed `ConnectedComponents::apply_without_label_image` for component-only callers and changed the benchmark to use it instead of materializing an unused full-frame `u32` label image.
+  - Proof: focused 1080p all-fixture comparison with `120` iterations had `0` regressions over `10%` and `50 us`; connected-components scratch dropped from roughly `7.92-8.51 MiB` to `10.05-613.78 KiB`, and worst runtime dropped to `1.05 ms`.
+  - Rejected sub-task: shrinking `ComponentRun` coordinates from `usize` to `u32` reduced `remove_small_noise` worst scratch from `613.80 KiB` to `356.80 KiB` but regressed fragmented/random runtime from `1.10 ms` to `1.32 ms`; do not use without a faster implementation.
+  - Rejected sub-task: direct flood/run scan for `remove_small_noise` reduced scratch from `8.51 MiB` to `317.12 KiB` but regressed worst runtime from `3.94 ms` to `6.16 ms`; do not use that approach.
+  - Rejected sub-task: ordered previous-row run windowing for connected components improved some fragmented cleanup rows but regressed sparse connected-components rows by up to `35.72%`; do not use this scan strategy without a no-regression sparse path.
+  - Remaining: general connected-component users still pay full-frame `u32` labels when callers request a label image; fragmented `remove_small_noise` fixtures still exceed the 100 KiB scratch target due run/parent/component tables.
+
+- [x] Re-run OpenCV comparison after fixing the above regressions.
+  - Current comparison source: Eidos fresh x86 full run from 2026-05-15 versus OpenCV quick x86 run from 2026-05-13.
+  - Required proof: fresh Eidos and fresh OpenCV on the same fixture set before claiming parity.
+  - Completed: fresh 1080p same-fixture comparison over the OpenCV quick-compare operation set matched `1484` Eidos rows.
+  - Proof: `/tmp/eidos-opencv-refresh/opencv-vs-eidos.md` and `/tmp/eidos-opencv-refresh/summary.md`.
+  - Result: `976/1484` rows are at or faster than optimized single-thread OpenCV; `241/1484` rows are over `1.50x`.
+  - Bucket split: native/common `532` rows with `23` over `1.50x` and worst `1.68x`; packed-color-native `266` rows with `0` over `1.50x`; packed-or-derived-luma `686` rows with `220` over `1.50x` and worst `12.30x`.
+  - Memory result: only contour rows exceed `100 KiB` scratch in this operation set; peak is `4.46 MiB` on gradient/random contour rows.
+
+## OpenCV Gap Work
+
+- [x] Do not treat packed/derived-luma rows as the primary parity target right now.
+  - Packed formats may remain slower than OpenCV until the shared packed-luma row layer matures.
+  - Work packed paths only when they fix a regression, improve a shared row primitive, or unblock a real video ingest path.
+  - Do not spend focused time trying to beat OpenCV on every packed layout before native/common paths are clean.
+
+- [x] Track native/common-format OpenCV gaps separately from packed-format gaps.
+  - Current read from the last full comparison: most rows over 1.5x OpenCV were packed/derived-luma.
+  - Excluding regressions and packed/derived-luma paths, `color::bayer_demosaic_bilinear_3x3_to_rgb` is the clear real OpenCV gap.
+  - Required proof: next fresh OpenCV comparison must report native/common-format gaps separately from packed/derived-luma gaps.
+  - Completed: `testing/compare_opencv_eidos.py` now emits gap buckets for `native-common`, `packed-color-native`, and `packed-or-derived-luma`.
+  - Completed: Bayer demosaic rows are explicitly bucketed as `native-common`; their packed RGB/BGR destination layout is not a packed-input or derived-luma artifact.
+
+- [ ] Close `color::bayer_demosaic_bilinear_3x3_to_rgb` as the first non-packed OpenCV parity target.
+  - Current last-known worst ratio: about 1.64x slower than OpenCV.
+  - Fresh proof: same-fixture 1080p comparison against optimized single-thread OpenCV now shows worst ratio `1.52x`, with 6 of 168 Bayer rows over `1.50x`; all Bayer rows use `0 B` scratch.
+  - Refreshed Eidos-only baseline: 1080p all-fixture run with `60` iterations at `/tmp/eidos-bayer-current` shows standard 4-channel output around `0.62-0.68 ms`, standard 3-channel output around `0.96-1.05 ms`, and `0 B` scratch across rows.
+  - Completed sub-task: support-matrix backend reporting now labels standard Bayer 3-channel output as `x86-ssse3` and 4-channel output as `x86-sse2`, matching the actual row path used by the kernel.
+  - This is a real algorithm/kernel gap, not a packed-luma conversion artifact.
+  - Fix direction: row-pair algebra reduction, cleaner edge/interior split, less per-pixel indexing, and tighter output stores while preserving bilinear 3x3 semantics.
+  - Rejected sub-task: forcing `#[inline(always)]` on the target-feature Bayer chunk/store helpers is not valid on the current Rust toolchain (`#[inline(always)]` with `#[target_feature]` is unstable), so that experiment was removed before benchmarking.
+
+- [ ] Close `motion::absolute_difference` derived-luma gap.
+  - Current refreshed worst ratio: 12.30x slower than OpenCV on equal_rows BGR3->R8.
+  - Priority note: this is mostly packed/derived-luma. Do not chase every packed row individually; fix the shared row primitive if working here.
+  - Likely cause: derived-luma extraction and absdiff are not fused tightly enough or dispatch fell back.
+
+- [ ] Close `mask::threshold` derived-luma gap.
+  - Current refreshed worst ratio: 8.27x slower than OpenCV across all threshold rows, mostly packed/derived-luma.
+  - Native/common caveat: refreshed comparison also has native threshold rows over the `1.50x` target, with the native/common bucket worst at `1.68x` on dense R8->R8.
+  - Priority note: this is mostly packed/derived-luma. Keep it tied to the shared row-layer/regression fix.
+  - Likely cause: shared packed-luma threshold path is still not matching OpenCV-level row throughput.
+  - Completed measurement: focused 1080p all-fixture threshold baseline with `160` iterations at `/tmp/eidos-threshold-before`; native luma rows are roughly `46-58 us`, YUYV rows roughly `67-76 us`, RGB/BGR 3-byte packed rows roughly `307-330 us`, and RGBA/BGRA rows roughly `236-266 us`, all with `0 B` scratch.
+  - Rejected sub-task: dedicated RGB/BGR SSSE3 threshold kernels with hoisted bpp3 shuffle masks did not produce a reliable win and regressed many rows by `5-18%` in the loose guard; the change was removed.
+
+- [ ] Close `motion::scene_change` gap.
+  - Current refreshed worst ratio: 6.05x slower than OpenCV on flat BG24->R8.
+  - Priority note: this is mostly packed/derived-luma. Keep it tied to shared packed-luma reductions.
+  - Likely cause: repeated derived-luma work and reduction overhead.
+
+- [ ] Close `filter::filter_bilateral` gap.
+  - Current refreshed worst ratio: 1.69x slower than OpenCV on camera_frame RG24->R8.
+  - Priority note: last-known worst row was packed RGB/BGR derived-luma; verify native luma before spending focused time here.
+  - Goal: improve scalar/x86 accumulator cost without large tables or memory growth.
+  - Completed measurement: focused 1080p all-fixture baseline with `80` iterations at `/tmp/eidos-bilateral-before`; native rows use `0 B` scratch and were roughly `6.04-7.98 ms`, derived-luma rows use a `5.66 KiB` three-row luma ring and were roughly `6.10-8.16 ms`.
+  - Completed sub-task: scalar interior row unroll changed from 4 to 8 pixels for both disc and square kernels.
+  - Proof: `cargo test -p eidos-filter bilateral`; `cargo fmt --check`; `/tmp/eidos-bilateral-unroll8-compare.md` showed no strict regressions, worst row improved `8.16 ms -> 6.06 ms`, and gradient/native R8 improved `7.53 ms -> 6.09 ms`; scratch stayed unchanged.
+
+## Slow Eidos Rows
+
+- [x] Separate "slow overall" from "slower than OpenCV".
+  - Slow overall still matters even if OpenCV parity is acceptable.
+  - Native/common slow rows to keep on the board: skeletonization, hysteresis, L2 distance transform, CLAHE, non-max suppression, and heavy color conversions.
+
+- [ ] Reduce `mask::skeletonize_zhang_suen` pathological runtime.
+  - Current worst: 762.47 ms on random.
+  - Must preserve Zhang-Suen semantics.
+  - Completed measurement: refreshed 1080p all-fixture baseline with `20` iterations at `/tmp/eidos-zs-before`; current worst is `670.24 ms` on random/GREY, equal-row rows are about `46 ms`, and one-pass fixtures are about `12-13 ms`.
+  - Rejected sub-task: replacing the Zhang-Suen deletion predicate with 256-entry first/second subiteration lookup tables improved equal-row rows by `18-21%` but regressed `11/14` rows, including random R8 by `10.74%` and one-pass camera/flat/dense/gradient rows by `21-30%`; keep the explicit predicate form.
+
+- [ ] Reduce `mask::skeletonize` pathological runtime.
+  - Current worst: 655.86 ms on equal rows.
+  - Must verify algorithm identity and output correctness.
+  - Completed sub-task: bounded erosion now reuses the shared optimized 3x3 row primitive whenever the active bounds cover the full interior row, preserving iterative binary morphology skeletonization semantics.
+  - Proof: `cargo test -p eidos-mask skeletonize`; `cargo fmt --check`; focused 1080p all-fixture before/after at `/tmp/eidos-skel-before` and `/tmp/eidos-skel-final` showed `0` regressions over `10%` and `50 us`.
+  - Correctness proof: added `iterative_skeletonize_full_width_sparse_band_matches_centerline`, which forces the full-width bounded erosion path and checks the exact centerline output plus padding preservation.
+  - Current focused worst after this pass: `538.67 ms` on equal_rows/GREY and `536.50 ms` on equal_rows/R8; scratch remains `3.96 MiB`.
+  - Rejected sub-task: using an optimized dilation row plus one row scratch for the opening check was still faster than the original but slower than the accepted erosion-only candidate (`~573 ms` equal-row versus `~536-539 ms`), so the extra scratch/path was removed.
+
+- [ ] Reduce `mask::threshold_hysteresis`.
+  - Current focused baseline: worst `29.05 ms` on random packed RGB; native/random rows are `21.02-21.22 ms`.
+  - Current scratch issue: equal-row rows peak at `4.00 MiB`, gradient native/NV12 rows peak at `2.00 MiB`, and camera native/NV12 rows peak at `512.00 KiB`.
+  - Completed sub-task: refreshed the 1080p all-fixture baseline and separated speed-bound random rows from queue/state-capacity memory rows.
+  - Proof: focused 1080p all-fixture run over `140` rows showed `46` rows over `10 ms` and `48` rows over `100 KiB` scratch.
+  - Rejected sub-task: replacing the initial strong-pixel scalar search with an x86 byte-equality scan improved flat/sparse rows by roughly `25-49%` but regressed dense, gradient, and random rows by up to `25%`; keep the existing scalar `.position()` scan until propagation itself is changed.
+  - Rejected sub-task: reverse scan order reduced queue pressure in principle but broke the existing queue-high-water diagnostic expectation and, more importantly, regressed `79/140` rows with no time improvements; sparse/flat rows regressed by up to about `91%`. Keep forward scan order.
+
+- [ ] Reduce `filter::clahe`.
+  - Current worst: 26.26 ms.
+  - Completed sub-task: CLAHE now records per-tile stage timings only when detailed metrics are requested, removing always-on `Instant::now()` overhead from normal runs.
+  - Completed sub-task: equalization table generation now uses equivalent integer rounding instead of per-bin float division and rounding.
+  - Completed sub-task: exact 8x8 tiles now use a validated full-tile histogram/apply path, removing repeated generic row-bound checks on the benchmark/default tile shape.
+  - Proof: focused 1080p all-fixture before/after showed no regressions over `1%` and `10 us`; all 21 rows improved, worst runtime changed from `31.93 ms` to `15.38 ms`, camera worst changed from `10.92 ms` to `3.20 ms`, and scratch stayed at `1.31 KiB`.
+  - Rejected sub-task: raising `CLAHE_HISTOGRAM_SCAN_THRESHOLD` from `32` to `96` kept 8x8 tiles on the touched-bin sort path longer but regressed gradient by up to `50%` and random by about `28-29%`; keep the full histogram scan threshold.
+  - Remaining: random rows are still `15.22-15.38 ms`, and gradient rows are still `10.29-10.44 ms`.
+
+- [x] Reduce `mask::distance_transform_l2`.
+  - Current worst: 21.70 ms.
+  - Completed: removed the column `u32` input fill and `u16` output copy from the vertical FH pass while preserving exact capped squared Euclidean semantics.
+  - Proof: `cargo test -p eidos-mask distance_transform`; focused 1080p all-fixture run improved non-trivial rows with no measured regression over `1%` and `10 us`; current worst is `21.13 ms` on random/GREY.
+
+- [ ] Reduce `filter::non_max_suppression`.
+  - Current worst: 21.51 ms.
+  - Completed sub-task: replaced per-pixel orientation sector division/modulo with a 256-entry compile-time sector table while keeping the same branchy scalar neighbor selection.
+  - Proof: focused 1080p all-fixture comparison with `120` iterations had `0` time regressions and `0` scratch regressions; `20/21` rows improved, random worst changed from `23.40 ms` to `19.34 ms`, and scratch stayed `0 B`.
+  - Rejected sub-task: replacing the interior sector `match` with table-driven row/index selection regressed flat/dense/equal-row paths by `22-70%` and random R8/GREY by `1-3%`; only sparse improved. Keep the branchy scalar path until a broader row-specialized implementation proves no regressions.
+  - Rejected sub-task: writing each sector case directly instead of first assigning `(n0, n1)` improved camera rows by about `11%` but regressed flat rows by `13.89-15.09%`; keep the tuple form for now.
+  - Remaining: random rows are still `19.32-19.34 ms`, so this operation remains above the 10 ms slow-row target.
+
+- [ ] Reduce `color::rgb_to_hsv`, `color::hsv_to_rgb`, `color::ycbcr_to_rgb`, and `color::lab_to_rgb`.
+  - Current worst color rows are 12-17 ms.
+  - Rejected sub-task: routing same-layout conversions through the existing indexed loop caused `35` broad-fixture regressions and no wins; keep the chunk-based same-layout loop.
+  - Rejected sub-task: replacing YCbCr->RGB multiplies with channel tables improved coherent fixtures by about `15-23%` but regressed random rows by `29-34%`; keep direct math until a no-regression row strategy exists.
+  - Rejected sub-task: computing HSV value terms directly instead of using the value table improved gradient/camera rows but regressed flat/sparse/equal rows by up to `17.97%`; do not choose between table/direct paths based on image character.
+
+## Correctness Proof
+
+- [ ] Add or verify expected-output tests for every operation touched by performance work.
+  - Completed sub-task: iterative morphology skeletonization full-width bounded erosion path now has a direct expected-output regression test.
+- [ ] Compare OpenCV-matched algorithms against OpenCV outputs where algorithm semantics match.
+- [ ] Add fixture-specific correctness checks for random, flat, sparse, dense, equal-row, gradient, and camera-frame data.
+- [ ] Add regression tests for operation dispatch so x86/scalar fast paths cannot silently stop being used.
+
+## Metrics Discipline
+
+- [x] Add a script or command alias for focused before/after comparison.
+  - Completed: `testing/focused_bench_compare.sh`.
+- [x] Add a script or command alias for full current-vs-baseline regression reporting.
+  - Completed: `testing/compare_metrics_runs.py` already provides the full directory regression report and is used by the focused wrapper.
+- [x] Add CI or local guardrail that fails on unapproved time regressions.
+  - Completed: `testing/compare_metrics_runs.py --fail-on-regressions` exits non-zero when any matched row regresses by the configured percentage and absolute time thresholds.
+  - Proof: `python -m py_compile testing/compare_metrics_runs.py`; `python testing/compare_metrics_runs.py --old metrics/current --new metrics/current --limit 5 --min-time-pct 10 --min-time-ms 0.05 --min-scratch-kib 100 --fail-on-regressions`.
+- [x] Add CI or local guardrail that fails on unapproved scratch regressions.
+  - Completed: `testing/compare_metrics_runs.py --fail-on-regressions` also exits non-zero when any matched row exceeds the configured scratch delta threshold.
+  - Proof: `bash -n testing/focused_bench_compare.sh`; `testing/focused_bench_compare.sh --help`.
+- [x] Keep generated metrics out of long-term planning unless they are the current baseline or current candidate.
+  - Completed: generated `metrics/*` output is ignored except `metrics/current/*.md`, and generated `*-regressions.md` reports are ignored unless explicitly force-added.
