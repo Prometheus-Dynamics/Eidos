@@ -6,9 +6,9 @@ Sampling crate. This crate owns reusable sample access, border policy, interpola
 
 - [x] Own border policy semantics shared across crates.
 - [x] Own scalar luma sampling over `LumaRows`.
-- [ ] Own interpolation kernels independent from resize/filter orchestration.
-- [ ] Own grid, cell, patch, and perspective sampling primitives.
-- [ ] Keep detector decisions, marker semantics, and filter kernels out of this crate.
+- [x] Own interpolation kernels independent from resize/filter orchestration.
+- [x] Own grid, cell, patch, and perspective sampling primitives.
+- [x] Keep detector decisions, marker semantics, and filter kernels out of this crate.
 
 ## CV Method Ownership
 
@@ -16,54 +16,55 @@ Sampling crate. This crate owns reusable sample access, border policy, interpola
   - [x] Clamp
   - [x] Mirror
   - [x] Constant fill
-  - [ ] Wrap/repeat
-  - [ ] Reflect101 decision
-  - [ ] Transparent/skip policy for overlays
-  - [ ] Unit/benchmark coverage
+  - [x] Wrap/repeat
+  - [x] Reflect101 decision
+  - [x] Transparent/skip policy for overlays
+  - [x] Unit/regression coverage
 - [x] Scalar sampling
   - [x] Luma nearest sample
   - [x] Formats: any `eidos-frame` luma source
   - [x] Packed color sample returning `Rgb8`/`Rgba8`
   - [x] `PixelValue` sample for supported packed formats
   - [x] Subpixel luma sample
-  - [ ] Subpixel packed-color sample
-  - [ ] ROI-relative sampling
-  - [ ] Benchmark/regression coverage
+  - [x] Subpixel packed-color sample
+  - [x] ROI-relative sampling
+  - [x] Regression coverage
 - [ ] Interpolation kernels
   - [x] Nearest luma
   - [x] Bilinear luma
-  - [ ] Bilinear packed color
-  - [ ] Area/cell average
+  - [x] Bilinear packed color
+  - [x] Area/cell average
   - [ ] Bicubic
   - [ ] Lanczos decision
-  - [ ] Fixed-point coefficient path
-  - [ ] Precomputed coefficient tables
-  - [ ] Benchmark/regression coverage
+  - [x] Fixed-point coefficient path
+  - [x] Precomputed coefficient tables
+  - [x] Regression coverage
 - [ ] Grid/cell sampling
-  - [ ] Regular grid sampler
-  - [ ] Cell center sample
-  - [ ] Cell mean/majority/min/max
-  - [ ] Adaptive per-cell threshold policy
+  - [x] Regular grid sampler
+  - [x] Cell center sample
+  - [x] Cell mean/majority/min/max
+  - [x] Adaptive per-cell threshold policy
   - [ ] Threshold-to-bit handoff contract
   - [ ] Per-cell quality/confidence
   - [ ] Detector-friendly bit-grid extraction
-  - [ ] Benchmark/regression coverage
+  - [x] Regression coverage
 - [ ] Patch extraction
   - [x] Axis-aligned luma patch
   - [ ] Rotated rectangle patch
   - [x] Quad/perspective luma patch through bilinear quad mapping
   - [x] Fixed-size luma patch output
-  - [ ] Subpixel patch extraction
+  - [x] Subpixel patch extraction
   - [x] Luma patch output
-  - [ ] Packed-color patch output
-  - [ ] Scratch/output ownership policy
-  - [ ] Benchmark/regression coverage
+  - [x] Packed-color patch output
+  - [x] Scratch/output ownership policy
+  - [x] Regression coverage
 - [ ] Remap sampling primitives
   - [ ] Map x/y arrays
   - [ ] Fixed-point remap maps
-  - [ ] Border policy integration
+  - [x] Dense point map
+  - [x] Border policy integration
   - [ ] Delegation boundary with `eidos-geometry`
-  - [ ] Benchmark/regression coverage
+  - [x] Regression coverage
 
 ## Format Targets
 
