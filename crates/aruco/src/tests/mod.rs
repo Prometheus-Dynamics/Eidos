@@ -503,6 +503,64 @@ fn merge_by_id_can_reuse_detection_output() {
     assert_eq!(reused.items[1].quad, large);
 }
 
+#[test]
+fn aruco_empty_merge_filter_and_select_paths_clear_reused_outputs() {
+    let mut reused_quads = ArucoQuads {
+        items: vec![unit_quad_4x4()],
+    };
+    ArucoQuads::merge_spatial_into(
+        &[],
+        SpatialMergeConfig {
+            center_dist_px: 2.0,
+            min_area_ratio: 0.0,
+            max_corner_dist_px: 0.0,
+        },
+        &mut reused_quads,
+    );
+    assert!(reused_quads.items.is_empty());
+
+    let mut reused_detections = ArucoDetections {
+        items: vec![ArucoDetection2d {
+            id: 7,
+            rotation: 0,
+            hamming_distance: 0,
+            quad: unit_quad_4x4(),
+        }],
+    };
+    ArucoDetections::merge_by_id_into(&[], &mut reused_detections);
+    assert!(reused_detections.items.is_empty());
+
+    reused_detections.items.push(ArucoDetection2d {
+        id: 4,
+        rotation: 0,
+        hamming_distance: 0,
+        quad: unit_quad_4x4(),
+    });
+    reused_detections.filter_ids(DetectionIdFilterConfig {
+        min_id: Some(10),
+        max_id: None,
+    });
+    assert!(reused_detections.items.is_empty());
+    assert_eq!(
+        reused_detections.select_one(DetectionSelectMode::Largest),
+        None
+    );
+
+    reused_detections.items.push(ArucoDetection2d {
+        id: 9,
+        rotation: 0,
+        hamming_distance: 0,
+        quad: unit_quad_4x4(),
+    });
+    reused_detections.filter_area(DetectionAreaFilterConfig {
+        min_area: 100.0,
+        max_area: None,
+        suppress_nested: false,
+        nested_area_ratio_max: 0.0,
+    });
+    assert!(reused_detections.items.is_empty());
+}
+
 fn unit_quad_4x4() -> ArucoQuad {
     ArucoQuad {
         corners: [
