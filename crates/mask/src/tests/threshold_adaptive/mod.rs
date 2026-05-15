@@ -1,4 +1,6 @@
 use super::*;
+use eidos_core::{FrameLease, MaskFrame};
+use eidos_geometry::{PointF, RectI};
 use eidos_test_fixtures::{FixtureFormat, FixturePattern, FixtureSize, FrameFixture};
 
 #[test]
@@ -1158,6 +1160,110 @@ fn hysteresis_threshold_has_expected_outputs_for_degenerate_shapes() {
 }
 
 #[test]
+fn hysteresis_threshold_matches_oracle_across_bench_fixture_patterns() {
+    let width = 17usize;
+    let height = 9usize;
+    let size = FixtureSize {
+        width: width as u32,
+        height: height as u32,
+    };
+    let patterns = [
+        (
+            "gradient",
+            FixturePattern::SubpixelGradient {
+                origin: 17,
+                x_step: 3,
+                y_step: 5,
+            },
+        ),
+        (
+            "random",
+            FixturePattern::DeterministicNoise {
+                seed: 0xE1D0_2026,
+                low: 0,
+                high: 255,
+            },
+        ),
+        (
+            "sparse",
+            FixturePattern::SingleRect {
+                rect: RectI {
+                    x: 4,
+                    y: 2,
+                    width: 3,
+                    height: 2,
+                },
+                value: 255,
+                background: 0,
+            },
+        ),
+        (
+            "dense",
+            FixturePattern::Checkerboard {
+                tile: 3,
+                low: 16,
+                high: 240,
+            },
+        ),
+        (
+            "equal_rows",
+            FixturePattern::SubpixelGradient {
+                origin: 31,
+                x_step: 0,
+                y_step: 7,
+            },
+        ),
+        ("flat", FixturePattern::Solid(127)),
+        (
+            "camera_frame",
+            FixturePattern::BlurSpot {
+                center: PointF { x: 7.14, y: 3.42 },
+                radius: 7.65,
+                high: 224,
+                low: 24,
+            },
+        ),
+    ];
+
+    for (name, pattern) in patterns {
+        let frame = FrameFixture::new(size)
+            .format(FixtureFormat::R8)
+            .stride_padding(3)
+            .pattern(pattern)
+            .build()
+            .expect("frame");
+        let expected = hysteresis_threshold_oracle(
+            &visible_frame_bytes(&frame, width, height),
+            width,
+            height,
+            64,
+            128,
+        );
+        let mut mask = FrameFixture::new(size)
+            .stride_padding(2)
+            .build_mask()
+            .expect("mask");
+
+        HysteresisThreshold::new(HysteresisThresholdConfig { low: 64, high: 128 })
+            .apply(ThresholdArgs {
+                src: &frame,
+                dst: &mut mask,
+            })
+            .expect("hysteresis threshold");
+
+        assert_eq!(visible_mask_bytes(&mask, width, height), expected, "{name}");
+        let plane = mask.as_frame().planes().pop().expect("mask plane");
+        for y in 0..height {
+            let row_padding = &plane.data()[y * plane.stride() + width..(y + 1) * plane.stride()];
+            assert!(
+                row_padding.iter().all(|value| *value == 0xA5),
+                "{name} padding changed"
+            );
+        }
+    }
+}
+
+#[test]
 fn invert_mask_mutates_visible_rows_only() {
     let mut mask = FrameFixture::new(FixtureSize {
         width: 4,
@@ -1471,4 +1577,75 @@ fn adaptive_thresholds_retain_local_scratch_across_frame_sizes() {
         gaussian.scratch_diagnostics().capacity_bytes,
         gaussian_capacity
     );
+}
+
+fn hysteresis_threshold_oracle(
+    source: &[u8],
+    width: usize,
+    height: usize,
+    low: u8,
+    high: u8,
+) -> Vec<u8> {
+    let mut state = source
+        .iter()
+        .map(|value| {
+            if *value >= high {
+                2u8
+            } else if *value >= low {
+                1u8
+            } else {
+                0u8
+            }
+        })
+        .collect::<Vec<_>>();
+    let mut queue = Vec::new();
+    for (index, value) in state.iter().enumerate() {
+        if *value == 2 {
+            queue.push(index);
+        }
+    }
+    let mut head = 0usize;
+    while head < queue.len() {
+        let index = queue[head];
+        head += 1;
+        let x = index % width;
+        let y = index / width;
+        let y_min = y.saturating_sub(1);
+        let y_max = y.saturating_add(1).min(height.saturating_sub(1));
+        let x_min = x.saturating_sub(1);
+        let x_max = x.saturating_add(1).min(width.saturating_sub(1));
+        for yy in y_min..=y_max {
+            for xx in x_min..=x_max {
+                let neighbor = yy * width + xx;
+                if state[neighbor] == 1 {
+                    state[neighbor] = 2;
+                    queue.push(neighbor);
+                }
+            }
+        }
+    }
+    state
+        .into_iter()
+        .map(|value| if value == 2 { 255 } else { 0 })
+        .collect()
+}
+
+fn visible_frame_bytes(frame: &FrameLease, width: usize, height: usize) -> Vec<u8> {
+    let plane = frame.planes().pop().expect("plane");
+    let mut out = Vec::with_capacity(width.saturating_mul(height));
+    for y in 0..height {
+        let start = y * plane.stride();
+        out.extend_from_slice(&plane.data()[start..start + width]);
+    }
+    out
+}
+
+fn visible_mask_bytes(mask: &MaskFrame, width: usize, height: usize) -> Vec<u8> {
+    let plane = mask.as_frame().planes().pop().expect("plane");
+    let mut out = Vec::with_capacity(width.saturating_mul(height));
+    for y in 0..height {
+        let start = y * plane.stride();
+        out.extend_from_slice(&plane.data()[start..start + width]);
+    }
+    out
 }
