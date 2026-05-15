@@ -296,6 +296,49 @@ fn thresholds_padded_native_luma_rows() {
 }
 
 #[test]
+fn thresholds_one_column_native_luma_rows_without_touching_padding() {
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 1,
+        height: 5,
+    })
+    .stride_padding(3)
+    .build()
+    .expect("frame");
+    frame
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            row.data()[0] = [0, 50, 51, 200, 49][y];
+        });
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 1,
+        height: 5,
+    })
+    .stride_padding(2)
+    .build_mask()
+    .expect("mask");
+
+    ThresholdLuma::new(ThresholdConfig { level: 50 })
+        .apply(ThresholdArgs {
+            src: &frame,
+            dst: &mut mask,
+        })
+        .expect("threshold one-column");
+
+    let expected = [0, 255, 255, 255, 0];
+    let plane = mask.as_frame().planes().pop().expect("mask plane");
+    let stride = plane.stride();
+    for (y, &expected) in expected.iter().enumerate() {
+        assert_eq!(plane.data()[y * stride], expected, "row {y}");
+        assert_eq!(
+            &plane.data()[y * stride + 1..y * stride + stride],
+            &[0xA5; 2],
+            "row {y} padding"
+        );
+    }
+}
+
+#[test]
 fn thresholds_yuyv_luma_without_unpacking() {
     let frame = FrameFixture::new(FixtureSize {
         width: 3,
