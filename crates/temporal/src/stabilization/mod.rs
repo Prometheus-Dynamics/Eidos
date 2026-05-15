@@ -26,7 +26,17 @@ impl TrackStabilizer {
     }
 
     pub fn update(&mut self, observations: &[StructuredObservation]) -> Vec<StabilizedTrack> {
-        self.update_at(observations, None)
+        let mut tracks = Vec::with_capacity(self.tracks.len().max(observations.len()));
+        self.update_at_into(observations, None, &mut tracks);
+        tracks
+    }
+
+    pub fn update_into(
+        &mut self,
+        observations: &[StructuredObservation],
+        tracks: &mut Vec<StabilizedTrack>,
+    ) {
+        self.update_at_into(observations, None, tracks);
     }
 
     pub fn update_for_frame(
@@ -34,14 +44,26 @@ impl TrackStabilizer {
         observations: &[StructuredObservation],
         frame_index: u64,
     ) -> Vec<StabilizedTrack> {
-        self.update_at(observations, Some(frame_index))
+        let mut tracks = Vec::with_capacity(self.tracks.len().max(observations.len()));
+        self.update_at_into(observations, Some(frame_index), &mut tracks);
+        tracks
     }
 
-    fn update_at(
+    pub fn update_for_frame_into(
+        &mut self,
+        observations: &[StructuredObservation],
+        frame_index: u64,
+        tracks: &mut Vec<StabilizedTrack>,
+    ) {
+        self.update_at_into(observations, Some(frame_index), tracks);
+    }
+
+    fn update_at_into(
         &mut self,
         observations: &[StructuredObservation],
         frame_index: Option<u64>,
-    ) -> Vec<StabilizedTrack> {
+        output: &mut Vec<StabilizedTrack>,
+    ) {
         self.seen_ids.clear();
         self.seen_ids.reserve(observations.len());
         for observation in observations {
@@ -71,9 +93,10 @@ impl TrackStabilizer {
         self.tracks.retain(|_, track| {
             track.missing_frames <= self.config.max_missing_frames && track.quality > 0.0
         });
-        let mut tracks: Vec<_> = self.tracks.values().cloned().collect();
-        tracks.sort_by_key(|track| track.id);
-        tracks
+        output.clear();
+        output.reserve(self.tracks.len());
+        output.extend(self.tracks.values().cloned());
+        output.sort_by_key(|track| track.id);
     }
 }
 

@@ -361,6 +361,31 @@ fn track_stabilizer_keeps_sorted_output_and_frame_indices() {
 }
 
 #[test]
+fn track_stabilizer_can_reuse_output_buffer() {
+    let mut stabilizer = TrackStabilizer::new(TrackStabilizationConfig::default());
+    let observations = vec![
+        observation_at(9, &[(0.0, 0.0)]),
+        observation_at(3, &[(0.0, 0.0)]),
+    ];
+    let mut tracks = Vec::with_capacity(4);
+    let original_capacity = tracks.capacity();
+
+    stabilizer.update_for_frame_into(&observations, 44, &mut tracks);
+
+    assert_eq!(tracks.capacity(), original_capacity);
+    assert_eq!(tracks[0].id, 3);
+    assert_eq!(tracks[1].id, 9);
+    assert_eq!(tracks[0].first_seen_frame, Some(44));
+    assert_eq!(tracks[0].last_seen_frame, Some(44));
+
+    stabilizer.update_into(&[], &mut tracks);
+
+    assert_eq!(tracks.capacity(), original_capacity);
+    assert_eq!(tracks.len(), 2);
+    assert_eq!(tracks[0].lifecycle, TrackLifecycle::Lost);
+}
+
+#[test]
 fn track_stabilizer_association_gate_resets_same_id_track() {
     let mut stabilizer = TrackStabilizer::new(TrackStabilizationConfig {
         min_confirmed_observations: 2,
