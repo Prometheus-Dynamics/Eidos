@@ -2338,12 +2338,23 @@ fn cleanup_removes_small_noise_and_small_holes() {
                 row.data()[3..=4].fill(255);
             }
         });
-    RemoveSmallNoise::new(AreaCleanupConfig { max_area: 1 })
+    let mut remove_noise = RemoveSmallNoise::new(AreaCleanupConfig { max_area: 1 });
+    remove_noise
         .apply(MaskInPlaceArgs { mask: &mut noise })
         .expect("remove noise");
     let rows = noise.as_frame().visible_rows(0).expect("rows");
     assert_eq!(rows.row(0).unwrap().data(), &[0, 0, 0, 0, 0, 0]);
     assert_eq!(rows.row(1).unwrap().data(), &[0, 0, 0, 255, 255, 0]);
+    assert!(remove_noise.components.labels.capacity() >= 18);
+    assert!(remove_noise.selected_labels.capacity() >= 1);
+    assert!(
+        remove_noise.scratch_capacity_bytes()
+            >= remove_noise
+                .components
+                .labels
+                .capacity()
+                .saturating_mul(std::mem::size_of::<u32>())
+    );
 
     let mut holes = FrameFixture::new(FixtureSize {
         width: 5,
@@ -2416,6 +2427,15 @@ fn cleanup_removes_small_noise_and_small_holes() {
     assert!(remove.components.labels.capacity() >= 25);
     assert!(remove.selected_labels.capacity() >= 1);
     assert!(remove.scratch_diagnostics().named_regions >= 1);
+    assert!(
+        remove.scratch_capacity_bytes()
+            > remove.scratch_diagnostics().peak_capacity_bytes
+                + remove
+                    .components
+                    .labels
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<u32>())
+    );
 }
 
 #[test]

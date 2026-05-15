@@ -321,6 +321,7 @@ pub(crate) fn run_mask_catalog_row(
                 op.apply(MaskInPlaceArgs { mask: &mut dst })?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
+            scratch_high_water_bytes = op.scratch_capacity_bytes();
         }
         "remove_small_holes" => {
             let mut op = RemoveSmallHoles::new(AreaCleanupConfig { max_area: 16 });
@@ -328,7 +329,7 @@ pub(crate) fn run_mask_catalog_row(
                 op.apply(MaskInPlaceArgs { mask: &mut dst })?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
-            scratch_high_water_bytes = op.scratch_diagnostics().peak_capacity_bytes;
+            scratch_high_water_bytes = op.scratch_capacity_bytes();
         }
         "prepare_watershed" => {
             let mut op = WatershedPrep::new(WatershedPrepConfig::exact_l2(3));

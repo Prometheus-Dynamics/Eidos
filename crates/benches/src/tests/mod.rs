@@ -140,6 +140,31 @@ fn neighborhood_benchmark_rows_report_retained_scratch() {
 }
 
 #[test]
+fn cleanup_benchmark_rows_report_retained_scratch() {
+    let rows = support_matrix_rows();
+    let size = BenchFrameSize {
+        width: 16,
+        height: 8,
+    };
+
+    for operation in ["remove_small_noise", "remove_small_holes"] {
+        let row = rows
+            .iter()
+            .find(|row| {
+                row.crate_name == "mask"
+                    && row.operation == operation
+                    && row.input_format == FourCc::R8
+            })
+            .unwrap_or_else(|| panic!("missing mask::{operation} R8 support row"));
+        let report = crate::support::run_support_row(row, size, 1).expect("mask support row");
+        assert!(
+            report.measurement.scratch_high_water_bytes >= size.pixels(),
+            "mask::{operation} should report retained component/background scratch"
+        );
+    }
+}
+
+#[test]
 fn deterministic_fixture_helper_builds_shared_inputs() {
     let frame = deterministic_frame_fixture(BenchFrameSize::VGA, FixtureFormat::Bgr3, 4)
         .build()

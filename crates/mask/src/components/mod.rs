@@ -82,6 +82,54 @@ impl ConnectedComponents {
         self.diagnostics
     }
 
+    pub fn scratch_capacity_bytes(&self) -> usize {
+        self.labels
+            .capacity()
+            .saturating_mul(size_of::<u32>())
+            .saturating_add(self.queue.capacity().saturating_mul(size_of::<usize>()))
+            .saturating_add(
+                self.runs
+                    .capacity()
+                    .saturating_mul(size_of::<ComponentRun>()),
+            )
+            .saturating_add(
+                self.previous_runs
+                    .capacity()
+                    .saturating_mul(size_of::<ComponentRun>()),
+            )
+            .saturating_add(
+                self.current_runs
+                    .capacity()
+                    .saturating_mul(size_of::<ComponentRun>()),
+            )
+            .saturating_add(
+                self.parent_labels
+                    .capacity()
+                    .saturating_mul(size_of::<u32>()),
+            )
+            .saturating_add(
+                self.final_labels
+                    .capacity()
+                    .saturating_mul(size_of::<u32>()),
+            )
+            .saturating_add(
+                self.filter_label_marks
+                    .capacity()
+                    .saturating_mul(size_of::<u32>()),
+            )
+            .saturating_add(
+                self.top_component_scratch
+                    .capacity()
+                    .saturating_mul(size_of::<Component>()),
+            )
+            .saturating_add(
+                self.components
+                    .items
+                    .capacity()
+                    .saturating_mul(size_of::<Component>()),
+            )
+    }
+
     pub fn components(&self) -> &Components {
         &self.components
     }
