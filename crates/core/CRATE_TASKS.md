@@ -31,8 +31,8 @@ Core crate. This crate owns shared contracts: Styx frame re-exports, semantic ra
   - [x] `Rgb8`
   - [x] `Rgba8`
   - [x] `PixelValue`
-  - [ ] High-bit-depth pixel value decision
-  - [ ] Normalized float color value decision
+  - [x] High-bit-depth pixel value decision
+  - [x] Normalized float color value decision
   - [ ] Serde audit for value types
 - [x] Error model
   - [x] Unsupported format
@@ -41,8 +41,8 @@ Core crate. This crate owns shared contracts: Styx frame re-exports, semantic ra
   - [x] Incompatible frames
   - [x] Invalid raster role
   - [x] Invalid descriptor/layout
-  - [ ] Allocation-specific error detail
-  - [ ] Operation context wrapper
+  - [x] Allocation-specific error detail
+  - [x] Operation context wrapper
 
 ## Not Owned Here
 

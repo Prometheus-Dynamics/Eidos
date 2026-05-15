@@ -1740,6 +1740,32 @@ mod tests {
     }
 
     #[test]
+    fn high_bit_depth_values_and_allocation_requests_are_contract_types() {
+        assert_eq!(HighBitDepthValue::Luma16(1024).channels(), 1);
+        assert_eq!(HighBitDepthValue::DepthF32(0.5).channels(), 1);
+        assert_eq!(HighBitDepthValue::Rgb16 { r: 1, g: 2, b: 3 }.channels(), 3);
+        assert_eq!(HighBitDepthValue::Bgr16 { b: 1, g: 2, r: 3 }.channels(), 3);
+
+        let err = EidosError::from(AllocationRequest {
+            owner: "eidos-mask".to_string(),
+            name: "labels".to_string(),
+            element_type: "u32".to_string(),
+            elements: 32,
+            bytes: 128,
+        });
+        assert!(matches!(
+            err,
+            EidosError::AllocationFailed {
+                owner,
+                name,
+                element_type,
+                elements: 32,
+                bytes: 128,
+            } if owner == "eidos-mask" && name == "labels" && element_type == "u32"
+        ));
+    }
+
+    #[test]
     fn operation_context_builds_stable_labels() {
         let context = OperationContext::new("eidos-mask", "threshold").with_stage("prepare");
         assert_eq!(context.label(), "eidos-mask::threshold::prepare");
