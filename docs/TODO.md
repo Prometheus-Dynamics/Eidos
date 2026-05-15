@@ -226,8 +226,8 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Rejected sub-task: no-strong early exit is semantically valid and improved flat rows by up to `50.64%`, but it failed the full fixture guard with `22/140` time regressions; `/tmp/eidos-hysteresis-no-strong-after-regressions.md` showed camera BGRA->R8 `4.08 ms -> 5.30 ms`, dense BGR3->R8 `9.22 ms -> 11.94 ms`, and dense YUYV->R8 `7.09 ms -> 9.17 ms`. The change was removed.
 
 - [ ] Reduce `filter::clahe`.
-  - Current worst: 26.26 ms.
-  - Deployment target note: 1080p ArUco preprocessing makes CLAHE a first-class blocker, not a secondary filter. Current refreshed camera-frame timing is still about `2.98-3.15 ms`, which is too high for the CM5 target path; random/gradient remain `10.60-15.40 ms`. Keep scratch near the current `1.26-1.31 KiB`.
+  - Current worst: 16.48 ms on random R8 after the small-total equalization lookup pass.
+  - Deployment target note: 1080p ArUco preprocessing makes CLAHE a first-class blocker, not a secondary filter. Current refreshed camera-frame timing is still about `2.88-3.01 ms`, which is too high for the CM5 target path; random remains `15.46-16.48 ms` and gradient remains `10.49-11.74 ms`. Keep scratch near the current `1.26-1.31 KiB`.
   - New target: camera-frame 1080p CLAHE should get below `1 ms` before NEON/Rayon work; random/gradient should move materially toward sub-10 ms without increasing scratch above `100 KiB`.
   - Completed sub-task: CLAHE now records per-tile stage timings only when detailed metrics are requested, removing always-on `Instant::now()` overhead from normal runs.
   - Completed sub-task: equalization table generation now uses equivalent integer rounding instead of per-bin float division and rounding.
@@ -274,6 +274,7 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Completed sub-task: iterative morphology skeletonization full-width bounded erosion path now has a direct expected-output regression test.
   - Completed sub-task: CLAHE's exact 8x8 fast tile path now has a direct expected-output regression test for unclipped tile-local equalization.
   - Completed sub-task: CLAHE now has an independent tile/table oracle over bench-suite fixture shapes, covering exact 8x8 fast tiles, partial edge tiles, R8/GREY outputs, and padding preservation.
+  - Completed sub-task: CLAHE's small-total equalization lookup is covered by the same independent tile/table oracle because it preserves the existing rounded CDF formula for 8x8 tiles.
   - Completed sub-task: non-max suppression's 8-wide interior-row fast path now has a direct expected-output regression test against the sector oracle.
   - Completed sub-task: non-max suppression now has expected-output oracle coverage over bench-suite magnitude fixture shapes with an independent deterministic orientation field.
   - Completed sub-task: bilateral radius-1 square 8-wide interior-row path now has a direct expected-output regression test against the clamp oracle.
