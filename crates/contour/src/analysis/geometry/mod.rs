@@ -269,20 +269,19 @@ pub fn enclosing_circle(contour: &Contour) -> Option<EnclosingCircle> {
 
 pub fn quad_candidate(contour: &Contour) -> Option<QuadCandidate> {
     let hull = convex_hull(contour);
-    if hull.points.len() != 4 {
+    quad_candidate_from_hull_points(&hull.points)
+}
+
+fn quad_candidate_from_hull_points(points: &[PointI]) -> Option<QuadCandidate> {
+    if points.len() != 4 {
         return None;
     }
-    let area = polygon_area(&hull.points);
+    let area = polygon_area(points);
     if area <= f32::EPSILON {
         return None;
     }
-    let perimeter = polygon_perimeter(&hull.points, true);
-    let quad = Quad::from_points_i([
-        hull.points[0],
-        hull.points[1],
-        hull.points[2],
-        hull.points[3],
-    ]);
+    let perimeter = polygon_perimeter(points, true);
+    let quad = Quad::from_points_i([points[0], points[1], points[2], points[3]]);
     let bounds = quad.bounds();
     let extent = if bounds.width <= 0.0 || bounds.height <= 0.0 {
         0.0
@@ -376,9 +375,7 @@ pub fn extract_quad_candidate(contour: &Contour, config: QuadExtractionConfig) -
             rejection: Some(QuadRejectionReason::NotFourHullPoints),
         };
     }
-    let Some(candidate) = quad_candidate(&Contour {
-        points: hull.points.clone(),
-    }) else {
+    let Some(candidate) = quad_candidate_from_hull_points(&hull.points) else {
         return QuadExtraction {
             candidate: None,
             rejection: Some(QuadRejectionReason::DegenerateArea),
