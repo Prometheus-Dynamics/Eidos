@@ -907,6 +907,76 @@ fn suzuki_abe_support_reports_expected_scan_backend_labels() {
 }
 
 #[test]
+fn geometry_support_reports_expected_backend_labels() {
+    let rows = support_matrix_rows();
+    let size = BenchFrameSize {
+        width: 16,
+        height: 16,
+    };
+    let expected_sse2 =
+        eidos_core::detected_x86_features().backend_label(eidos_core::X86Feature::Sse2);
+    let cases = [
+        (
+            "warp_affine_identity_copy",
+            FourCc::R8,
+            FourCc::R8,
+            "row-copy",
+        ),
+        (
+            "warp_affine_translation_nearest",
+            FourCc::R8,
+            FourCc::R8,
+            expected_sse2,
+        ),
+        (
+            "warp_affine_translation_nearest",
+            FourCc::RGB3,
+            FourCc::RGB3,
+            "row-copy",
+        ),
+        ("warp_affine_linear", FourCc::R8, FourCc::R8, expected_sse2),
+        (
+            "warp_affine_linear",
+            FourCc::RGB3,
+            FourCc::RGB3,
+            "scalar-halfpixel-row",
+        ),
+        ("remap_linear", FourCc::RGBA, FourCc::RGBA, expected_sse2),
+        (
+            "remap_linear",
+            FourCc::RGB3,
+            FourCc::RGB3,
+            "scalar-halfpixel-row",
+        ),
+    ];
+
+    for (operation, input_format, output_format, expected_backend) in cases {
+        let rows = rows
+            .iter()
+            .filter(|row| {
+                row.crate_name == "geometry"
+                    && row.operation == operation
+                    && row.input_format == input_format
+                    && row.output_format == output_format
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        assert_eq!(
+            rows.len(),
+            1,
+            "missing geometry/{operation} {input_format:?}->{output_format:?} support row"
+        );
+        let reports = run_support_rows_benchmarks(&rows, size, 1).expect("support row");
+        let report = reports.first().expect("support report");
+        assert_eq!(
+            crate::support::backend_label(report),
+            expected_backend,
+            "geometry/{operation} {input_format:?}->{output_format:?} backend label should track support reporting"
+        );
+    }
+}
+
+#[test]
 fn draw_support_matrix_rows_have_blend_specific_operation_ids() {
     let rows = support_matrix_rows();
 

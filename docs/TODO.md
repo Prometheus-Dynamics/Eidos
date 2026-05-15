@@ -307,6 +307,8 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Proof: `cargo test -p eidos-benches suzuki_abe_support_reports_expected_scan_backend_labels`; `cargo fmt --check`.
   - Completed sub-task: support-matrix now has packed-color backend-label regression coverage for luma conversion, channel swap, alpha premultiply, and RGB/YCbCr transforms.
   - Proof: `cargo test -p eidos-benches color_packed_support_reports_expected_x86_backend_labels`; `cargo fmt --check`.
+  - Completed sub-task: support-matrix now has geometry warp/remap backend-label regression coverage for row-copy, x86-SSE2, and scalar half-pixel row paths.
+  - Proof: `cargo test -p eidos-benches geometry_support_reports_expected_backend_labels`; `cargo fmt --check`.
 
 ## Metrics Discipline
 
