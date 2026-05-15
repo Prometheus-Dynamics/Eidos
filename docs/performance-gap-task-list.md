@@ -319,7 +319,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 
 ### Color And Pixel-Format Operations
 
-- [ ] Share channel maps and layout descriptors across color, frame, draw, and IO.
+- [x] Share channel maps and layout descriptors across color, frame, draw, and IO. See `docs/packed-layout-and-histogram-audit.md`; `eidos-frame` owns `PackedChannels`, packed channel offsets, packed RGB offsets, and packed color row/view/sink types used by color, draw, mask, motion, and IO-facing row paths.
 - [ ] Add direct native paths for every common camera/video format: `NV12`, `YUYV`, `R8`, `GREY`, `RGBA`, `BGRA`.
 - [x] Add explicit slow-path labels when an operation is forced through derived luma or conversion. Support-matrix benchmark and crate metrics markdown now include `Path Cost` labels such as `native`, `slow-derived-luma`, `slow-converted`, and `slow-materialized`.
 - [x] Add plan objects for repeated conversions in video streams. `PreparedColorConvertPlan` covers repeated packed colorspace conversions and validates algorithm/layout/dimensions before dispatch; see `docs/color-conversion-plan-audit.md`.
@@ -372,7 +372,7 @@ These are the largest OpenCV ratio gaps. The goal is to make packed formats resp
 - [x] Add scalar row kernels for fused two-input packed luma `absolute_difference`. `abs_diff_packed_luma_pair_row` now covers same-layout and mixed packed3/packed4 pairs, with same-layout dispatch preserving the existing x86 row.
 - [x] Add scalar row kernels for fused two-input packed luma `threshold_difference`. `packed_luma_difference_mask_row` covers all packed3/packed4 layout pairs and is used by mask grayscale arithmetic thresholded `AbsDiff` and motion frame difference thresholded output.
 - [x] Add scalar row kernels for fused packed luma `sum_abs_diff` for scene scoring. `sum_abs_diff_packed_luma_pair_row` now covers same-layout and mixed packed3/packed4 pairs, with same-layout dispatch preserving the existing x86 row.
-- [ ] Split dispatch by format once before the hot loop; remove format checks inside row loops where present.
+- [x] Split dispatch by format once before the hot loop; remove format checks inside row loops where present. See `docs/packed-layout-and-histogram-audit.md`; packed luma threshold, luma extraction, absdiff, SAD, and threshold-state rows select `PackedChannels` layouts before entering const-generic scalar/x86 loops.
 - [x] Add YUYV-specific luma extraction that loads only Y bytes. YUYV paths use frame-owned stride-2 luma rows for copy, threshold, arithmetic, and SAD, with odd-stride parity tests.
 - [x] Add RGBA/BGRA-specific scalar loops that ignore alpha without branchy channel maps. Packed4 threshold and luma rows dispatch to const-offset layouts that never read alpha.
 - [x] Add RGB/BGR 3-byte scalar loops with 2-pixel or 4-pixel unrolling. Packed luma extraction and fused threshold scalar rows now use fixed-layout 4-pixel unrolled loops.
@@ -478,7 +478,7 @@ Current memory pressure is mainly explicit scratch, not allocator churn.
 - [x] Support smaller bin configurations without always allocating the maximum histogram. `JointHistogram::calculate_quantized` returns owned NxN bins and `calculate_quantized_into` accepts caller-owned NxN bins for explicit quantized histograms; exact 256x256 remains the default.
 - [x] Reuse caller-provided histogram buffers for video streams. `ColorHistogram::calculate_into` and `JointHistogram::calculate_into` accept caller-owned storage and return borrowed views, while the existing owned-result APIs remain available. The support-matrix `joint_histogram` runner now uses `calculate_into` with one reusable exact bin buffer outside the iteration loop, so the benchmark no longer models repeated owned-result allocation; focused rerun `metrics/current-color-joint-reuse-bins-2026-05-14` still reports the real `256 KiB` exact-bin high-water.
 - [x] Add packed channel histogram kernels for RGBA/BGRA that avoid channel extraction materialization. Color histograms, joint histograms, stats, and percentiles route through frame-owned packed channel row helpers.
-- [ ] Target: reduce default scratch from `256 KiB` when fewer bins/channels are requested.
+- [x] Target: reduce default scratch from `256 KiB` when fewer bins/channels are requested. See `docs/packed-layout-and-histogram-audit.md`; exact joint histograms keep the required `256 KiB` result shape, while `calculate_quantized`/`calculate_quantized_into` use `bins_per_channel^2` storage and `calculate_into` avoids repeated owned-result allocation for video loops.
 
 ## Draw Throughput
 
