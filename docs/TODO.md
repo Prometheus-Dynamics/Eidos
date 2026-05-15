@@ -230,8 +230,10 @@ This is the single active task list. Old planning, experiment, and metrics markd
 
 - [ ] Reduce `color::rgb_to_hsv`, `color::hsv_to_rgb`, `color::ycbcr_to_rgb`, and `color::lab_to_rgb`.
   - Current worst color rows are 12-17 ms.
+  - Completed measurement: refreshed 1080p all-fixture baseline for the slow conversion group with `80` iterations at `/tmp/eidos-color-slow-before`; worst rows are `rgb_to_hsv` random at `16.98 ms`, `hsv_to_rgb` random at `15.38 ms`, `ycbcr_to_rgb` random at `12.85 ms`, and `lab_to_rgb` random at `11.03 ms`, all with `0 B` scratch.
   - Rejected sub-task: routing same-layout conversions through the existing indexed loop caused `35` broad-fixture regressions and no wins; keep the chunk-based same-layout loop.
   - Rejected sub-task: replacing YCbCr->RGB multiplies with channel tables improved coherent fixtures by about `15-23%` but regressed random rows by `29-34%`; keep direct math until a no-regression row strategy exists.
+  - Rejected sub-task: dedicated same-layout 3-byte `ycbcr_to_rgb` indexed loops plus inlining regressed `13` rows over `10%`, including camera/gradient/sparse same-layout rows by `10-16%`; mixed-layout wins were not enough, so the change was removed.
   - Rejected sub-task: computing HSV value terms directly instead of using the value table improved gradient/camera rows but regressed flat/sparse/equal rows by up to `17.97%`; do not choose between table/direct paths based on image character.
 
 ## Correctness Proof
