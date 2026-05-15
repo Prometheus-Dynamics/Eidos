@@ -216,6 +216,28 @@ fn gradient_gate_benchmark_row_reports_retained_work_masks() {
 }
 
 #[test]
+fn morphology_benchmark_row_reports_retained_temp_mask() {
+    let rows = support_matrix_rows();
+    let size = BenchFrameSize {
+        width: 16,
+        height: 8,
+    };
+    let row = rows
+        .iter()
+        .find(|row| {
+            row.crate_name == "mask"
+                && row.operation == "morphology"
+                && row.input_format == FourCc::R8
+        })
+        .expect("missing mask::morphology R8 support row");
+    let report = crate::support::run_support_row(row, size, 1).expect("mask support row");
+    assert!(
+        report.measurement.scratch_high_water_bytes >= size.pixels(),
+        "mask::morphology should report retained temp-mask scratch"
+    );
+}
+
+#[test]
 fn deterministic_fixture_helper_builds_shared_inputs() {
     let frame = deterministic_frame_fixture(BenchFrameSize::VGA, FixtureFormat::Bgr3, 4)
         .build()
