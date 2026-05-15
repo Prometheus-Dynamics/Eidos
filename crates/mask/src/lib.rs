@@ -13,8 +13,8 @@ pub use threshold::OtsuThreshold;
 pub use types::{
     AdaptiveGaussianThreshold, AdaptiveMeanThreshold, AdaptiveThresholdConfig, AreaCleanupConfig,
     BorderClear, Component, ComponentFeature, ComponentFeatures, ComponentFilterArgs,
-    ComponentFilterConfig, ComponentMoments, ComponentNormalizedMoments, Components,
-    ConnectedComponents, ConnectedComponentsAlgorithm, ConnectedComponentsArgs,
+    ComponentFilterConfig, ComponentMoments, ComponentNormalizedMoments, ComponentRunSpan,
+    Components, ConnectedComponents, ConnectedComponentsAlgorithm, ConnectedComponentsArgs,
     ConnectedComponentsDiagnostics, ConnectedComponentsRoiArgs, Connectivity, DistanceLabelPolicy,
     DistanceMetric, DistanceTransform, DistanceTransformArgs, FloodFillDiagnostics,
     FloodFillOutputArgs, FloodFillOutputMode, GradientGate, GradientGateArgs, GradientGateConfig,

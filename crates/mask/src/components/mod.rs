@@ -1,10 +1,10 @@
 use crate::types::ComponentRun;
 use crate::{
     Component, ComponentFeature, ComponentFeatures, ComponentFilterArgs, ComponentFilterConfig,
-    ComponentMoments, ComponentNormalizedMoments, Components, ConnectedComponents,
-    ConnectedComponentsAlgorithm, ConnectedComponentsArgs, ConnectedComponentsDiagnostics,
-    ConnectedComponentsRoiArgs, Connectivity, EidosResult, LabelImage, LabelImageFormat,
-    LabelStorage,
+    ComponentMoments, ComponentNormalizedMoments, ComponentRunSpan, Components,
+    ConnectedComponents, ConnectedComponentsAlgorithm, ConnectedComponentsArgs,
+    ConnectedComponentsDiagnostics, ConnectedComponentsRoiArgs, Connectivity, EidosResult,
+    LabelImage, LabelImageFormat, LabelStorage,
 };
 use eidos_core::EidosError;
 use eidos_frame::{validate_mask_dst, validate_writable};
@@ -70,6 +70,28 @@ impl ConnectedComponents {
 
     pub fn diagnostics(&self) -> ConnectedComponentsDiagnostics {
         self.diagnostics
+    }
+
+    pub fn components(&self) -> &Components {
+        &self.components
+    }
+
+    pub fn run_spans(&self) -> impl Iterator<Item = ComponentRunSpan> + '_ {
+        self.runs.iter().filter_map(|run| {
+            let label = self
+                .labels
+                .get(run.y.checked_mul(self.width)?.checked_add(run.start_x)?)
+                .copied()?;
+            if label == 0 {
+                return None;
+            }
+            Some(ComponentRunSpan {
+                y: self.origin_y.saturating_add(run.y as u32),
+                start_x: self.origin_x.saturating_add(run.start_x as u32),
+                end_x: self.origin_x.saturating_add(run.end_x as u32),
+                label,
+            })
+        })
     }
 
     pub fn apply(&mut self, args: ConnectedComponentsArgs<'_>) -> EidosResult<&Components> {

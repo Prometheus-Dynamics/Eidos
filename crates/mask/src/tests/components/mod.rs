@@ -66,6 +66,64 @@ fn connected_components_labels_single_rectangle() {
 }
 
 #[test]
+fn connected_components_exposes_finalized_run_spans_for_candidate_bridges() {
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 7,
+        height: 5,
+    })
+    .build_mask()
+    .expect("mask");
+    mask.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            if (1..=3).contains(&y) {
+                row.data()[1..=2].fill(255);
+            }
+            if y == 2 {
+                row.data()[4..=5].fill(255);
+            }
+        });
+    let mut components = ConnectedComponents::new();
+
+    components
+        .apply(ConnectedComponentsArgs { mask: &mask })
+        .expect("components");
+    let spans = components.run_spans().collect::<Vec<_>>();
+
+    assert_eq!(
+        spans,
+        vec![
+            ComponentRunSpan {
+                y: 1,
+                start_x: 1,
+                end_x: 2,
+                label: 1,
+            },
+            ComponentRunSpan {
+                y: 2,
+                start_x: 1,
+                end_x: 2,
+                label: 1,
+            },
+            ComponentRunSpan {
+                y: 2,
+                start_x: 4,
+                end_x: 5,
+                label: 2,
+            },
+            ComponentRunSpan {
+                y: 3,
+                start_x: 1,
+                end_x: 2,
+                label: 1,
+            },
+        ]
+    );
+    assert_eq!(components.components().items.len(), 2);
+}
+
+#[test]
 fn connected_components_assigns_stable_labels_to_separate_blobs() {
     let mut mask = FrameFixture::new(FixtureSize {
         width: 6,

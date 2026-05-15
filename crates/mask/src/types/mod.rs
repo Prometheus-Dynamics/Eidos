@@ -318,6 +318,14 @@ pub struct ConnectedComponents {
     pub(crate) diagnostics: ConnectedComponentsDiagnostics,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ComponentRunSpan {
+    pub y: u32,
+    pub start_x: u32,
+    pub end_x: u32,
+    pub label: u32,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ConnectedComponentsDiagnostics {
     pub component_count: usize,
