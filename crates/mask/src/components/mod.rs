@@ -8,7 +8,6 @@ use crate::{
 };
 use eidos_core::EidosError;
 use eidos_frame::{validate_mask_dst, validate_writable};
-use std::collections::HashSet;
 use std::mem::size_of;
 
 impl ConnectedComponents {
@@ -352,15 +351,27 @@ impl ConnectedComponents {
         Ok(())
     }
 
-    pub fn keep_labels(&self, labels: &[u32], args: ComponentFilterArgs<'_>) -> EidosResult<()> {
+    pub fn keep_labels(
+        &mut self,
+        labels: &[u32],
+        args: ComponentFilterArgs<'_>,
+    ) -> EidosResult<()> {
         self.filter_mask_by_label_set(labels, true, args)
     }
 
-    pub fn remove_labels(&self, labels: &[u32], args: ComponentFilterArgs<'_>) -> EidosResult<()> {
+    pub fn remove_labels(
+        &mut self,
+        labels: &[u32],
+        args: ComponentFilterArgs<'_>,
+    ) -> EidosResult<()> {
         self.filter_mask_by_label_set(labels, false, args)
     }
 
-    pub fn keep_top_n_by_area(&self, n: usize, args: ComponentFilterArgs<'_>) -> EidosResult<()> {
+    pub fn keep_top_n_by_area(
+        &mut self,
+        n: usize,
+        args: ComponentFilterArgs<'_>,
+    ) -> EidosResult<()> {
         let mut components = self.components.items.clone();
         components.sort_by(|a, b| b.area.cmp(&a.area).then_with(|| a.label.cmp(&b.label)));
         let keep: Vec<u32> = components
@@ -378,22 +389,28 @@ impl ConnectedComponents {
     }
 
     fn filter_mask_by_label_set(
-        &self,
+        &mut self,
         labels: &[u32],
         keep_selected: bool,
         args: ComponentFilterArgs<'_>,
     ) -> EidosResult<()> {
         validate_mask_dst(args.mask)?;
         validate_writable(args.mask.as_frame_mut())?;
-        let selected: HashSet<u32> = labels.iter().copied().filter(|label| *label != 0).collect();
         let mut rows = args.mask.as_frame_mut().visible_rows_mut(0)?;
         let width = rows.row_bytes();
         let height = rows.len();
         self.ensure_label_shape(width, height)?;
+        self.mark_selected_labels(labels);
+        let generation = self.filter_generation;
         rows.for_each_row_mut(|y, mut row| {
             for (x, pixel) in row.data().iter_mut().enumerate().take(width) {
                 let label = self.labels[y * width + x];
-                let is_selected = selected.contains(&label);
+                let is_selected = self
+                    .filter_label_marks
+                    .get(label as usize)
+                    .copied()
+                    .unwrap_or(0)
+                    == generation;
                 let keep = if keep_selected {
                     is_selected
                 } else {
@@ -438,6 +455,23 @@ impl ConnectedComponents {
         if self.filter_generation == 0 {
             self.filter_label_marks.fill(0);
             self.filter_generation = 1;
+        }
+    }
+
+    fn mark_selected_labels(&mut self, labels: &[u32]) {
+        let max_label = labels
+            .iter()
+            .copied()
+            .map(|label| label as usize)
+            .max()
+            .unwrap_or(0)
+            .max(self.max_component_label());
+        self.prepare_filter_marks(max_label);
+        let generation = self.filter_generation;
+        for label in labels.iter().copied().filter(|label| *label != 0) {
+            if let Some(mark) = self.filter_label_marks.get_mut(label as usize) {
+                *mark = generation;
+            }
         }
     }
 
