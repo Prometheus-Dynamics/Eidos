@@ -1890,6 +1890,46 @@ fn named_edge_kernels_match_full_frame_oracles() {
 }
 
 #[test]
+fn named_edge_kernels_match_one_column_oracles_without_touching_padding() {
+    let source = [9, 80, 12, 200, 33];
+    let src = luma_src(1, 5, 2, &source);
+
+    for config in [
+        EdgeConfig::sobel(),
+        EdgeConfig::scharr(),
+        EdgeConfig::prewitt(),
+        EdgeConfig::laplacian(),
+        EdgeConfig::roberts(),
+    ] {
+        let mut dst = edge_dst(1, 5, 3);
+        EdgeLuma::new(config)
+            .apply(EdgeArgs {
+                src: &src,
+                dst: &mut dst,
+            })
+            .expect("one-column edge luma");
+
+        assert_eq!(
+            visible_luma_bytes(dst.as_frame(), 1, 5),
+            edge_kernel_oracle(&source, 1, 5, config.kernel),
+            "kernel {:?}",
+            config.kernel
+        );
+
+        let plane = dst.as_frame().planes().pop().expect("dst plane");
+        let stride = plane.stride();
+        for y in 0..5 {
+            assert_eq!(
+                &plane.data()[y * stride + 1..y * stride + stride],
+                &[0xA5; 3],
+                "kernel {:?} row {y} padding",
+                config.kernel
+            );
+        }
+    }
+}
+
+#[test]
 fn dog_log_and_non_max_suppression_write_edge_primitives() {
     let mut src = FrameFixture::new(FixtureSize {
         width: 5,
