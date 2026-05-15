@@ -160,6 +160,30 @@ fn prepared_draw_batch_replace_reuses_bounds_capacity() {
 }
 
 #[test]
+fn prepared_draw_batch_empty_replace_clears_bounds_without_dropping_capacity() {
+    let mut batch = PreparedDrawBatch::new(vec![
+        DrawPrimitive::Point {
+            point: PointI { x: 3, y: 4 },
+            color: Rgba8::RED,
+        },
+        DrawPrimitive::Circle {
+            center: PointI { x: 10, y: 12 },
+            radius: 3,
+            color: Rgba8::GREEN,
+            filled: false,
+        },
+    ]);
+    let old_capacity = batch.bounds_capacity();
+
+    batch.replace(Vec::<DrawPrimitive>::new());
+
+    assert_eq!(batch.len(), 0);
+    assert!(batch.primitives().is_empty());
+    assert!(batch.bounds().is_empty());
+    assert!(batch.bounds_capacity() >= old_capacity);
+}
+
+#[test]
 fn prepared_draw_batch_matches_direct_draw_and_culls_offscreen_bounds() {
     let primitives = vec![
         DrawPrimitive::Rect {
