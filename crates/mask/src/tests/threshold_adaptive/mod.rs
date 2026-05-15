@@ -1239,6 +1239,71 @@ fn otsu_tracks_histogram_and_can_allocate_output() {
 }
 
 #[test]
+fn histogram_thresholds_one_column_native_preserve_padding() {
+    for (name, values, expected, threshold) in [
+        ("otsu", [0, 0, 255, 255, 255], [0, 0, 255, 255, 255], "otsu"),
+        (
+            "triangle",
+            [20, 20, 20, 20, 220],
+            [0, 0, 0, 0, 255],
+            "triangle",
+        ),
+    ] {
+        let height = values.len();
+        let mut frame = FrameFixture::new(FixtureSize {
+            width: 1,
+            height: height as u32,
+        })
+        .format(FixtureFormat::R8)
+        .stride_padding(3)
+        .pattern(FixturePattern::Zero)
+        .build()
+        .expect("frame");
+        frame
+            .visible_rows_mut(0)
+            .expect("rows")
+            .for_each_row_mut(|y, mut row| {
+                row.data()[0] = values[y];
+            });
+        let mut mask = FrameFixture::new(FixtureSize {
+            width: 1,
+            height: height as u32,
+        })
+        .stride_padding(2)
+        .build_mask()
+        .expect("mask");
+
+        let level = match threshold {
+            "otsu" => OtsuThreshold::new()
+                .apply(OtsuThresholdArgs {
+                    src: &frame,
+                    dst: &mut mask,
+                })
+                .expect("otsu"),
+            "triangle" => TriangleThreshold::new()
+                .apply(OtsuThresholdArgs {
+                    src: &frame,
+                    dst: &mut mask,
+                })
+                .expect("triangle"),
+            _ => unreachable!(),
+        };
+
+        assert!(level > 0, "{name} level");
+        let plane = mask.as_frame().planes().pop().expect("mask plane");
+        let stride = plane.stride();
+        for y in 0..height {
+            assert_eq!(plane.data()[y * stride], expected[y], "{name} row {y}");
+            assert_eq!(
+                &plane.data()[y * stride + 1..y * stride + stride],
+                &[0xA5; 2],
+                "{name} row {y} padding"
+            );
+        }
+    }
+}
+
+#[test]
 fn triangle_threshold_handles_skewed_histogram() {
     let mut frame = FrameFixture::new(FixtureSize {
         width: 8,
