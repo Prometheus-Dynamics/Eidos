@@ -424,6 +424,47 @@ pub(super) fn dense_bilinear_luma_remap_fills_borrowed_output() {
 }
 
 #[test]
+pub(super) fn dense_luma_remap_rejects_wrong_output_length_without_touching_output() {
+    let rows = luma_rows(FixturePattern::HorizontalGradient);
+    let map = DenseRemapMap::new(
+        3,
+        1,
+        vec![
+            RemapPoint { x: 0.0, y: 0.0 },
+            RemapPoint { x: 2.0, y: 0.0 },
+            RemapPoint { x: 1.0, y: 0.0 },
+        ],
+    )
+    .unwrap();
+    let source = SampleSize {
+        width: 4,
+        height: 3,
+    };
+
+    let mut nearest_dst = [0xA5; 2];
+    let nearest_err =
+        fill_luma_remap_nearest(BorderMode::Clamp, rows, source, &map, &mut nearest_dst)
+            .expect_err("wrong nearest remap output length should fail");
+
+    assert!(matches!(
+        nearest_err,
+        EidosError::InvalidFrameDescriptor { .. }
+    ));
+    assert_eq!(nearest_dst, [0xA5; 2]);
+
+    let mut bilinear_dst = [0x5A; 2];
+    let bilinear_err =
+        fill_luma_remap_bilinear(BorderMode::Clamp, rows, source, &map, &mut bilinear_dst)
+            .expect_err("wrong bilinear remap output length should fail");
+
+    assert!(matches!(
+        bilinear_err,
+        EidosError::InvalidFrameDescriptor { .. }
+    ));
+    assert_eq!(bilinear_dst, [0x5A; 2]);
+}
+
+#[test]
 pub(super) fn dense_bilinear_luma_remap_matches_oracle_across_vector_width() {
     let frame = FrameFixture::new(FixtureSize {
         width: 20,
