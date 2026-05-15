@@ -784,6 +784,7 @@ pub struct GradientGateArgs<'a> {
 
 pub struct GradientGate {
     pub(crate) config: GradientGateConfig,
+    pub(crate) gray_mask: Option<MaskFrame>,
     pub(crate) gradient: Option<MaskFrame>,
 }
 

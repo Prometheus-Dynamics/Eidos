@@ -1327,6 +1327,80 @@ fn morphology_open_removes_isolated_pixel() {
 }
 
 #[test]
+fn gradient_gate_reuses_work_masks_between_frames() {
+    let gray = mask_frame(
+        4,
+        4,
+        0,
+        &[0, 0, 0, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 0, 0, 0],
+    );
+    let mut mask = mask_frame(4, 4, 0, &[255; 16]);
+    let mut gate = GradientGate::new(GradientGateConfig {
+        radius: 1,
+        min_gradient: 8,
+    });
+
+    gate.apply(GradientGateArgs {
+        mask: &mut mask,
+        gray: gray.as_frame(),
+    })
+    .expect("gradient gate");
+    let gray_ptr = gate
+        .gray_mask
+        .as_ref()
+        .expect("gray mask")
+        .as_frame()
+        .planes()
+        .pop()
+        .expect("gray plane")
+        .data()
+        .as_ptr();
+    let gradient_ptr = gate
+        .gradient
+        .as_ref()
+        .expect("gradient")
+        .as_frame()
+        .planes()
+        .pop()
+        .expect("gradient plane")
+        .data()
+        .as_ptr();
+    assert!(gate.scratch_capacity_bytes() >= 32);
+
+    let mut next_mask = mask_frame(4, 4, 0, &[255; 16]);
+    gate.apply(GradientGateArgs {
+        mask: &mut next_mask,
+        gray: gray.as_frame(),
+    })
+    .expect("second gradient gate");
+
+    assert_eq!(
+        gate.gray_mask
+            .as_ref()
+            .expect("gray mask")
+            .as_frame()
+            .planes()
+            .pop()
+            .expect("gray plane")
+            .data()
+            .as_ptr(),
+        gray_ptr
+    );
+    assert_eq!(
+        gate.gradient
+            .as_ref()
+            .expect("gradient")
+            .as_frame()
+            .planes()
+            .pop()
+            .expect("gradient plane")
+            .data()
+            .as_ptr(),
+        gradient_ptr
+    );
+}
+
+#[test]
 fn hole_fill_fills_enclosed_zero_regions_without_touching_border_background() {
     let mut mask = FrameFixture::new(FixtureSize {
         width: 5,

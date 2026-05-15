@@ -4,8 +4,14 @@ impl GradientGate {
     pub fn new(config: GradientGateConfig) -> Self {
         Self {
             config,
+            gray_mask: None,
             gradient: None,
         }
+    }
+
+    pub fn scratch_capacity_bytes(&self) -> usize {
+        retained_mask_capacity_bytes(self.gray_mask.as_ref())
+            .saturating_add(retained_mask_capacity_bytes(self.gradient.as_ref()))
     }
 
     pub fn apply(&mut self, args: GradientGateArgs<'_>) -> EidosResult<()> {
@@ -15,32 +21,61 @@ impl GradientGate {
         validate_mask_dst(args.mask)?;
         validate_same_dimensions(args.gray, args.mask.as_frame())?;
         validate_writable(args.mask.as_frame_mut())?;
-        let mut gray_mask = allocate_mask_like(eidos_frame::AllocateMaskLike {
-            src: args.mask.as_frame(),
-            timestamp: args.mask.as_frame().meta().timestamp,
-            stride_alignment: None,
-            plane_alignment: None,
-        })?;
+        let gray_mask = reusable_mask_like(args.mask, &mut self.gray_mask)?;
         ThresholdLuma::new(ThresholdConfig { level: 0 }).apply(ThresholdArgs {
             src: args.gray,
-            dst: &mut gray_mask,
+            dst: gray_mask,
         })?;
-        let mut gradient = allocate_mask_like(eidos_frame::AllocateMaskLike {
-            src: args.mask.as_frame(),
-            timestamp: args.mask.as_frame().meta().timestamp,
-            stride_alignment: None,
-            plane_alignment: None,
-        })?;
+        let gradient = reusable_mask_like(args.mask, &mut self.gradient)?;
         Morphology::new(MorphologyConfig {
             op: MorphologyOp::Gradient,
             radius: self.config.radius,
         })
         .apply(MorphologyArgs {
-            src: &gray_mask,
-            dst: &mut gradient,
+            src: gray_mask,
+            dst: gradient,
         })?;
-        gate_mask_by_gradient(args.mask, &gradient, self.config.min_gradient)?;
-        self.gradient = Some(gradient);
+        gate_mask_by_gradient(args.mask, gradient, self.config.min_gradient)?;
         Ok(())
     }
+}
+
+fn reusable_mask_like<'a>(
+    src: &MaskFrame,
+    slot: &'a mut Option<MaskFrame>,
+) -> EidosResult<&'a mut MaskFrame> {
+    let src_descriptor = src.as_frame().descriptor();
+    let reuse = slot
+        .as_ref()
+        .map(|mask| {
+            let descriptor = mask.as_frame().descriptor();
+            descriptor.width == src_descriptor.width
+                && descriptor.height == src_descriptor.height
+                && descriptor.fourcc == src_descriptor.fourcc
+        })
+        .unwrap_or(false);
+    if !reuse {
+        *slot = Some(allocate_mask_like(eidos_frame::AllocateMaskLike {
+            src: src.as_frame(),
+            timestamp: src.as_frame().meta().timestamp,
+            stride_alignment: None,
+            plane_alignment: None,
+        })?);
+    }
+    let mask = slot.as_mut().ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "gradient gate work mask was not allocated",
+    })?;
+    mask.as_frame_mut().meta_mut().timestamp = src.as_frame().meta().timestamp;
+    Ok(mask)
+}
+
+fn retained_mask_capacity_bytes(mask: Option<&MaskFrame>) -> usize {
+    mask.map(|mask| {
+        mask.as_frame()
+            .planes()
+            .into_iter()
+            .map(|plane| plane.data().len())
+            .sum()
+    })
+    .unwrap_or(0)
 }
