@@ -120,6 +120,73 @@ pub(super) fn extract_luma_patch_samples_axis_aligned_region() {
 }
 
 #[test]
+pub(super) fn extract_luma_patch_handles_one_column_padded_sources() {
+    let values = [5, 20, 40, 80, 160];
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 1,
+        height: 5,
+    })
+    .format(FixtureFormat::R8)
+    .stride_padding(3)
+    .pattern(FixturePattern::Zero)
+    .build()
+    .expect("frame");
+    frame
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            row.data()[0] = values[y];
+        });
+    let rows = luma_source(&frame, LumaPolicy::PreferNative)
+        .expect("luma")
+        .rows()
+        .expect("rows");
+
+    assert_eq!(
+        sample_luma(BorderMode::Clamp, rows, 1, 5, -1, 3).unwrap(),
+        80
+    );
+    assert_eq!(
+        sample_luma_bilinear(BorderMode::Clamp, rows, 1, 5, 0.0, 2.5).unwrap(),
+        60
+    );
+
+    let patch = extract_luma_patch(
+        BorderMode::Clamp,
+        rows,
+        SampleSize {
+            width: 1,
+            height: 5,
+        },
+        PatchOrigin { x: 0, y: 1 },
+        SampleSize {
+            width: 1,
+            height: 3,
+        },
+    )
+    .unwrap();
+    assert_eq!(patch.pixels, vec![20, 40, 80]);
+
+    let mut borrowed = [0u8; 3];
+    fill_luma_patch(
+        BorderMode::Clamp,
+        rows,
+        SampleSize {
+            width: 1,
+            height: 5,
+        },
+        PatchOrigin { x: 0, y: 1 },
+        SampleSize {
+            width: 1,
+            height: 3,
+        },
+        &mut borrowed,
+    )
+    .unwrap();
+    assert_eq!(borrowed, [20, 40, 80]);
+}
+
+#[test]
 pub(super) fn extract_quad_luma_patch_samples_cell_centers() {
     let rows = luma_rows(FixturePattern::HorizontalGradient);
     let quad = SampleQuad {
