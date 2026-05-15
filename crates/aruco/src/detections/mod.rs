@@ -4,10 +4,24 @@ use crate::geometry::{
 };
 use crate::{
     ArucoDetection2d, ArucoDetections, ArucoQuads, DetectionAreaFilterConfig,
-    DetectionIdFilterConfig, DetectionSelectMode, SpatialMergeConfig,
+    DetectionIdFilterConfig, DetectionSelectMode, SpatialMergeConfig, SpatialMergeScratch,
 };
 use eidos_geometry::PointI;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
+
+fn prepare_spatial_scratch(scratch: &mut SpatialMergeScratch, total: usize) {
+    scratch.centers.clear();
+    if scratch.centers.capacity() < total {
+        scratch.centers.reserve(total);
+    }
+    scratch.areas.clear();
+    if scratch.areas.capacity() < total {
+        scratch.areas.reserve(total);
+    }
+    for indices in scratch.grid.values_mut() {
+        indices.clear();
+    }
+}
 
 impl ArucoQuads {
     pub fn scale(&mut self, factor: f32, invert: bool) {
@@ -41,11 +55,21 @@ impl ArucoQuads {
         config: SpatialMergeConfig,
         merged: &mut ArucoQuads,
     ) {
+        let mut scratch = SpatialMergeScratch::default();
+        Self::merge_spatial_with_scratch(sources, config, merged, &mut scratch);
+    }
+
+    pub fn merge_spatial_with_scratch(
+        sources: &[&ArucoQuads],
+        config: SpatialMergeConfig,
+        merged: &mut ArucoQuads,
+        scratch: &mut SpatialMergeScratch,
+    ) {
         let total: usize = sources.iter().map(|source| source.items.len()).sum();
         merged.items.clear();
-        merged
-            .items
-            .reserve(total.saturating_sub(merged.items.capacity()));
+        if merged.items.capacity() < total {
+            merged.items.reserve(total);
+        }
         let dist = config.center_dist_px.max(0.0);
         if dist <= 0.0 {
             for source in sources {
@@ -58,9 +82,7 @@ impl ArucoQuads {
         let cell_size = dist.max(1.0);
         let max_corner_dist2 = config.max_corner_dist_px.max(0.0).powi(2);
         let min_area_ratio = config.min_area_ratio.clamp(0.0, 1.0);
-        let mut centers: Vec<(f32, f32)> = Vec::with_capacity(total);
-        let mut areas: Vec<f32> = Vec::with_capacity(total);
-        let mut grid: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
+        prepare_spatial_scratch(scratch, total);
 
         for quad in sources
             .iter()
@@ -74,17 +96,19 @@ impl ArucoQuads {
 
             'cells: for yy in gy - 1..=gy + 1 {
                 for xx in gx - 1..=gx + 1 {
-                    let Some(indices) = grid.get(&(xx, yy)) else {
+                    let Some(indices) = scratch.grid.get(&(xx, yy)) else {
                         continue;
                     };
                     for &idx in indices {
-                        let (px, py) = centers[idx];
+                        let (px, py) = scratch.centers[idx];
                         if (cx - px).powi(2) + (cy - py).powi(2) > dist2 {
                             continue;
                         }
                         if min_area_ratio > 0.0 {
-                            let larger = area.max(areas[idx]);
-                            if larger > 0.0 && area.min(areas[idx]) / larger < min_area_ratio {
+                            let larger = area.max(scratch.areas[idx]);
+                            if larger > 0.0
+                                && area.min(scratch.areas[idx]) / larger < min_area_ratio
+                            {
                                 continue;
                             }
                         }
@@ -101,19 +125,19 @@ impl ArucoQuads {
             }
 
             if let Some(idx) = duplicate {
-                if area > areas[idx] {
+                if area > scratch.areas[idx] {
                     merged.items[idx] = quad;
-                    centers[idx] = (cx, cy);
-                    areas[idx] = area;
+                    scratch.centers[idx] = (cx, cy);
+                    scratch.areas[idx] = area;
                 }
                 continue;
             }
 
             let idx = merged.items.len();
             merged.items.push(quad);
-            centers.push((cx, cy));
-            areas.push(area);
-            grid.entry((gx, gy)).or_default().push(idx);
+            scratch.centers.push((cx, cy));
+            scratch.areas.push(area);
+            scratch.grid.entry((gx, gy)).or_default().push(idx);
         }
     }
 }
@@ -159,9 +183,9 @@ impl ArucoDetections {
             }
         }
         merged_output.items.clear();
-        merged_output
-            .items
-            .reserve(merged.len().saturating_sub(merged_output.items.capacity()));
+        if merged_output.items.capacity() < merged.len() {
+            merged_output.items.reserve(merged.len());
+        }
         merged_output.items.extend(merged.into_values());
     }
 
@@ -176,15 +200,25 @@ impl ArucoDetections {
         config: SpatialMergeConfig,
         merged: &mut ArucoDetections,
     ) {
+        let mut scratch = SpatialMergeScratch::default();
+        Self::merge_spatial_with_scratch(sources, config, merged, &mut scratch);
+    }
+
+    pub fn merge_spatial_with_scratch(
+        sources: &[&ArucoDetections],
+        config: SpatialMergeConfig,
+        merged: &mut ArucoDetections,
+        scratch: &mut SpatialMergeScratch,
+    ) {
         let total: usize = sources.iter().map(|source| source.items.len()).sum();
         merged.items.clear();
-        merged
-            .items
-            .reserve(total.saturating_sub(merged.items.capacity()));
+        if merged.items.capacity() < total {
+            merged.items.reserve(total);
+        }
         for source in sources {
             merged.items.extend(source.items.iter().cloned());
         }
-        merged.dedup_spatial(config);
+        merged.dedup_spatial_with_scratch(config, scratch);
     }
 
     pub fn dedup_by_id_center(&mut self, center_dist_px: f32) {
@@ -222,39 +256,64 @@ impl ArucoDetections {
     }
 
     pub fn dedup_spatial(&mut self, config: SpatialMergeConfig) {
+        let mut scratch = SpatialMergeScratch::default();
+        self.dedup_spatial_with_scratch(config, &mut scratch);
+    }
+
+    pub fn dedup_spatial_with_scratch(
+        &mut self,
+        config: SpatialMergeConfig,
+        scratch: &mut SpatialMergeScratch,
+    ) {
         let dist = config.center_dist_px.max(0.0);
         if dist <= 0.0 {
             return;
         }
         let dist2 = dist * dist;
+        let cell_size = dist.max(1.0);
+        let max_corner_dist2 = config.max_corner_dist_px.max(0.0).powi(2);
+        let min_area_ratio = config.min_area_ratio.clamp(0.0, 1.0);
         self.items
             .sort_by(|a, b| detection_area(b).total_cmp(&detection_area(a)));
+        prepare_spatial_scratch(scratch, self.items.len());
         let mut kept_len = 0;
         for read_index in 0..self.items.len() {
             let (cx, cy) = detection_center(&self.items[read_index]);
             let area = detection_area(&self.items[read_index]);
+            let gx = (cx / cell_size).floor() as i32;
+            let gy = (cy / cell_size).floor() as i32;
             let mut duplicate = false;
-            for existing in &self.items[..kept_len] {
-                let (ex, ey) = detection_center(existing);
-                if (cx - ex).powi(2) + (cy - ey).powi(2) > dist2 {
-                    continue;
+
+            'cells: for yy in gy - 1..=gy + 1 {
+                for xx in gx - 1..=gx + 1 {
+                    let Some(indices) = scratch.grid.get(&(xx, yy)) else {
+                        continue;
+                    };
+                    for &idx in indices {
+                        let (ex, ey) = scratch.centers[idx];
+                        if (cx - ex).powi(2) + (cy - ey).powi(2) > dist2 {
+                            continue;
+                        }
+                        let existing_area = scratch.areas[idx];
+                        let larger = area.max(existing_area);
+                        if min_area_ratio > 0.0
+                            && larger > 0.0
+                            && area.min(existing_area) / larger < min_area_ratio
+                        {
+                            continue;
+                        }
+                        if max_corner_dist2 > 0.0
+                            && quad_min_avg_corner_dist2(
+                                &self.items[read_index].quad,
+                                &self.items[idx].quad,
+                            ) > max_corner_dist2
+                        {
+                            continue;
+                        }
+                        duplicate = true;
+                        break 'cells;
+                    }
                 }
-                let existing_area = detection_area(existing);
-                let larger = area.max(existing_area);
-                if config.min_area_ratio > 0.0
-                    && larger > 0.0
-                    && area.min(existing_area) / larger < config.min_area_ratio
-                {
-                    continue;
-                }
-                if config.max_corner_dist_px > 0.0
-                    && quad_min_avg_corner_dist2(&self.items[read_index].quad, &existing.quad)
-                        > config.max_corner_dist_px.powi(2)
-                {
-                    continue;
-                }
-                duplicate = true;
-                break;
             }
             if duplicate {
                 continue;
@@ -262,6 +321,9 @@ impl ArucoDetections {
             if kept_len != read_index {
                 self.items.swap(kept_len, read_index);
             }
+            scratch.centers.push((cx, cy));
+            scratch.areas.push(area);
+            scratch.grid.entry((gx, gy)).or_default().push(kept_len);
             kept_len += 1;
         }
         self.items.truncate(kept_len);

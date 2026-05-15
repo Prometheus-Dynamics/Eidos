@@ -29,7 +29,7 @@ pub use types::{
     ArucoMarker, ArucoQuad, ArucoQuads, CandidateQuad, CorrectionPolicy, DecodedMarkerHandoff,
     DetectionAreaFilterConfig, DetectionIdFilterConfig, DetectionSelectMode, DictionaryCollision,
     DictionaryLookupEntry, DictionaryLookupTable, DictionaryValidationReport, MarkerMetadata,
-    RejectedCandidate, SampledGrid, SpatialMergeConfig,
+    RejectedCandidate, SampledGrid, SpatialMergeConfig, SpatialMergeScratch,
 };
 
 #[cfg(test)]

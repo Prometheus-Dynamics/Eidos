@@ -376,6 +376,41 @@ fn spatial_merge_can_reuse_quad_and_detection_outputs() {
 }
 
 #[test]
+fn spatial_merge_can_reuse_side_scratch() {
+    let mut source = ArucoQuads::default();
+    for i in 0..8 {
+        let x = i * 10;
+        source.items.push(ArucoQuad {
+            corners: [
+                PointI { x, y: 0 },
+                PointI { x: x + 3, y: 0 },
+                PointI { x: x + 3, y: 3 },
+                PointI { x, y: 3 },
+            ],
+        });
+    }
+    let config = SpatialMergeConfig {
+        center_dist_px: 2.0,
+        min_area_ratio: 0.0,
+        max_corner_dist_px: 0.0,
+    };
+    let mut out = ArucoQuads::default();
+    let mut scratch = SpatialMergeScratch::default();
+    ArucoQuads::merge_spatial_with_scratch(&[&source], config, &mut out, &mut scratch);
+    let centers_capacity = scratch.centers.capacity();
+    let areas_capacity = scratch.areas.capacity();
+    let grid_capacity = scratch.grid.capacity();
+
+    out.items.clear();
+    ArucoQuads::merge_spatial_with_scratch(&[&source], config, &mut out, &mut scratch);
+
+    assert_eq!(out.items, source.items);
+    assert_eq!(scratch.centers.capacity(), centers_capacity);
+    assert_eq!(scratch.areas.capacity(), areas_capacity);
+    assert_eq!(scratch.grid.capacity(), grid_capacity);
+}
+
+#[test]
 fn merge_by_id_can_reuse_detection_output() {
     let small = unit_quad_4x4();
     let large = ArucoQuad {

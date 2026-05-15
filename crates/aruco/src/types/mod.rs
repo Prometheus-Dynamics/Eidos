@@ -1,4 +1,5 @@
 use crate::PointI;
+use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ArucoDictionaryKind {
@@ -144,6 +145,13 @@ pub struct SpatialMergeConfig {
     pub center_dist_px: f32,
     pub min_area_ratio: f32,
     pub max_corner_dist_px: f32,
+}
+
+#[derive(Debug, Default)]
+pub struct SpatialMergeScratch {
+    pub(crate) centers: Vec<(f32, f32)>,
+    pub(crate) areas: Vec<f32>,
+    pub(crate) grid: HashMap<(i32, i32), Vec<usize>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
