@@ -636,6 +636,78 @@ fn threshold_support_reports_expected_backend_labels() {
 }
 
 #[test]
+fn adaptive_threshold_support_reports_expected_x86_backend_labels() {
+    let rows = support_matrix_rows();
+    let size = BenchFrameSize {
+        width: 16,
+        height: 16,
+    };
+    let expected_luma = eidos_core::detected_x86_features()
+        .backend_label_with_fallback(eidos_core::X86Feature::Avx2, eidos_core::X86Feature::Sse2);
+    let expected_rgb = eidos_core::detected_x86_features()
+        .backend_label_with_fallback(eidos_core::X86Feature::Avx2, eidos_core::X86Feature::Ssse3);
+    let expected_ssse3 =
+        eidos_core::detected_x86_features().backend_label(eidos_core::X86Feature::Ssse3);
+    let cases = [
+        (
+            "threshold_adaptive_mean",
+            FourCc::R8,
+            FourCc::R8,
+            expected_luma,
+        ),
+        (
+            "threshold_adaptive_mean",
+            FourCc::YUYV,
+            FourCc::R8,
+            expected_luma,
+        ),
+        (
+            "threshold_adaptive_mean",
+            FourCc::RGB3,
+            FourCc::R8,
+            expected_rgb,
+        ),
+        (
+            "threshold_adaptive_gaussian",
+            FourCc::R8,
+            FourCc::R8,
+            expected_luma,
+        ),
+        (
+            "threshold_adaptive_gaussian",
+            FourCc::RGB3,
+            FourCc::R8,
+            expected_ssse3,
+        ),
+    ];
+
+    for (operation, input_format, output_format, expected_backend) in cases {
+        let rows = rows
+            .iter()
+            .filter(|row| {
+                row.crate_name == "mask"
+                    && row.operation == operation
+                    && row.input_format == input_format
+                    && row.output_format == output_format
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        assert_eq!(
+            rows.len(),
+            1,
+            "missing {operation} {input_format:?}->{output_format:?} support row"
+        );
+        let reports = run_support_rows_benchmarks(&rows, size, 1).expect("support row");
+        let report = reports.first().expect("support report");
+        assert_eq!(
+            crate::support::backend_label(report),
+            expected_backend,
+            "{operation} {input_format:?}->{output_format:?} backend label should track support reporting"
+        );
+    }
+}
+
+#[test]
 fn draw_support_matrix_rows_have_blend_specific_operation_ids() {
     let rows = support_matrix_rows();
 
