@@ -644,6 +644,48 @@ fn remap_grid_builds_from_affine_transform() {
 }
 
 #[test]
+fn remap_grid_reuses_output_capacity_after_unmappable_perspective() {
+    let unmappable_first_point =
+        PerspectiveTransform::new([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]]);
+    let mut reusable_points = Vec::with_capacity(8);
+    reusable_points.push(PointF { x: 99.0, y: 99.0 });
+
+    let err =
+        RemapGrid::fill_points_from_perspective(2, 2, unmappable_first_point, &mut reusable_points)
+            .expect_err("unmappable perspective point should fail");
+
+    assert!(matches!(err, EidosError::InvalidFrameDescriptor { .. }));
+    assert!(reusable_points.is_empty());
+    assert!(reusable_points.capacity() >= 8);
+}
+
+#[test]
+fn remap_grid_reuses_output_capacity_after_unmappable_camera_model() {
+    struct RejectSecondPixel;
+
+    impl CameraMapModel for RejectSecondPixel {
+        fn map_pixel(&self, dst: PointF) -> Option<PointF> {
+            if dst.x >= 1.0 && dst.y == 0.0 {
+                None
+            } else {
+                Some(dst)
+            }
+        }
+    }
+
+    let mut reusable_points = Vec::with_capacity(8);
+    reusable_points.push(PointF { x: 99.0, y: 99.0 });
+
+    let err =
+        RemapGrid::fill_points_from_camera_model(2, 2, &RejectSecondPixel, &mut reusable_points)
+            .expect_err("unmappable camera point should fail");
+
+    assert!(matches!(err, EidosError::InvalidFrameDescriptor { .. }));
+    assert!(reusable_points.is_empty());
+    assert!(reusable_points.capacity() >= 8);
+}
+
+#[test]
 fn geometry_policies_and_fixed_point_maps_are_explicit() {
     assert_eq!(
         Interpolation::Cubic.sampling_kernel(),
