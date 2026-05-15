@@ -3,9 +3,10 @@ use eidos_test_fixtures::{FixtureFormat, FixturePattern, FixtureSize, FrameFixtu
 
 use eidos_core::{
     CvEventKind, CvInstrumentedOp, CvMetricsLevel, CvOutputStorage, CvPathKind, CvPathPolicy,
-    EidosError, FourCc, MaskFrame, cv_path_declaration, set_global_metrics_level,
+    EidosError, FourCc, FrameLease, MaskFrame, cv_path_declaration, set_global_metrics_level,
 };
 use eidos_frame::FrameRoi;
+use eidos_geometry::{PointF, RectI};
 
 #[test]
 fn thresholds_native_luma_into_mask() {
@@ -32,6 +33,106 @@ fn thresholds_native_luma_into_mask() {
 
     let plane = mask.as_frame().planes().pop().expect("mask plane");
     assert_eq!(&plane.data()[0..4], &[0, 0, 255, 255]);
+}
+
+#[test]
+fn fixed_threshold_matches_oracle_across_bench_fixture_patterns() {
+    let width = 17;
+    let height = 9;
+    let size = FixtureSize { width, height };
+    let patterns = [
+        (
+            "gradient",
+            FixturePattern::SubpixelGradient {
+                origin: 17,
+                x_step: 3,
+                y_step: 5,
+            },
+        ),
+        (
+            "random",
+            FixturePattern::DeterministicNoise {
+                seed: 0xE1D0_2026,
+                low: 0,
+                high: 255,
+            },
+        ),
+        (
+            "sparse",
+            FixturePattern::SingleRect {
+                rect: RectI {
+                    x: 4,
+                    y: 2,
+                    width: 3,
+                    height: 2,
+                },
+                value: 255,
+                background: 0,
+            },
+        ),
+        (
+            "dense",
+            FixturePattern::Checkerboard {
+                tile: 3,
+                low: 16,
+                high: 240,
+            },
+        ),
+        (
+            "equal_rows",
+            FixturePattern::SubpixelGradient {
+                origin: 31,
+                x_step: 0,
+                y_step: 7,
+            },
+        ),
+        ("flat", FixturePattern::Solid(127)),
+        (
+            "camera_frame",
+            FixturePattern::BlurSpot {
+                center: PointF { x: 7.14, y: 3.42 },
+                radius: 7.65,
+                high: 224,
+                low: 24,
+            },
+        ),
+    ];
+
+    for (name, pattern) in patterns {
+        let frame = FrameFixture::new(size)
+            .format(FixtureFormat::R8)
+            .stride_padding(3)
+            .pattern(pattern)
+            .build()
+            .expect("frame");
+        let expected = visible_frame_bytes(&frame, width as usize, height as usize)
+            .into_iter()
+            .map(|value| if value >= 128 { 255 } else { 0 })
+            .collect::<Vec<_>>();
+        let mut mask = FrameFixture::new(size)
+            .stride_padding(2)
+            .build_mask()
+            .expect("mask");
+
+        ThresholdLuma::new(ThresholdConfig { level: 128 })
+            .apply(ThresholdArgs {
+                src: &frame,
+                dst: &mut mask,
+            })
+            .expect("threshold");
+
+        assert_eq!(
+            visible_mask_bytes(&mask, width as usize, height as usize),
+            expected,
+            "fixture {name}"
+        );
+        let plane = mask.as_frame().planes().pop().expect("mask plane");
+        for y in 0..height as usize {
+            let padding = &plane.data()
+                [y * plane.stride() + width as usize..y * plane.stride() + plane.stride()];
+            assert_eq!(padding, &[0xA5; 2], "fixture {name} row {y} padding");
+        }
+    }
 }
 
 #[test]
@@ -599,4 +700,24 @@ fn threshold_output_policy_accepts_grey_borrowed_mask() {
         op.metrics().events.last().expect("event").kind,
         CvEventKind::BorrowedOutput
     );
+}
+
+fn visible_frame_bytes(frame: &FrameLease, width: usize, height: usize) -> Vec<u8> {
+    let plane = frame.planes().pop().expect("plane");
+    let mut out = Vec::with_capacity(width.saturating_mul(height));
+    for y in 0..height {
+        let start = y * plane.stride();
+        out.extend_from_slice(&plane.data()[start..start + width]);
+    }
+    out
+}
+
+fn visible_mask_bytes(mask: &MaskFrame, width: usize, height: usize) -> Vec<u8> {
+    let plane = mask.as_frame().planes().pop().expect("plane");
+    let mut out = Vec::with_capacity(width.saturating_mul(height));
+    for y in 0..height {
+        let start = y * plane.stride();
+        out.extend_from_slice(&plane.data()[start..start + width]);
+    }
+    out
 }

@@ -253,6 +253,7 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Completed sub-task: bilateral radius-1 square 8-wide interior-row path now has a direct expected-output regression test against the clamp oracle.
 - [ ] Compare OpenCV-matched algorithms against OpenCV outputs where algorithm semantics match.
 - [ ] Add fixture-specific correctness checks for random, flat, sparse, dense, equal-row, gradient, and camera-frame data.
+  - Completed sub-task: fixed luma threshold now has an expected-output oracle over the bench-suite fixture shapes: gradient, random, sparse, dense, equal-row, flat, and camera-frame-like blur spot.
 - [ ] Add regression tests for operation dispatch so x86/scalar fast paths cannot silently stop being used.
   - Completed sub-task: support-matrix now has a Bayer bilinear backend-label regression test for 3-channel `x86-ssse3` and 4-channel `x86-sse2` reporting.
   - Completed sub-task: support-matrix now has fixed-threshold backend-label regression coverage for native luma `x86-avx2`/`x86-sse2`, packed RGB `x86-ssse3`, and YUYV `x86-avx2`/`x86-sse2` reporting.

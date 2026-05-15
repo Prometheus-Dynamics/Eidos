@@ -14,6 +14,7 @@ eidos-frame.workspace = true
 eidos-scratch.workspace = true
 
 [dev-dependencies]
+eidos-geometry.workspace = true
 eidos-test-fixtures.workspace = true
 
 [features]
