@@ -7,7 +7,7 @@ Frame crate. This crate owns FrameLease validation, format classification, luma/
 - [x] Own readable/writable frame validation.
 - [x] Own first-class format classification and row access.
 - [x] Own shared packed-pixel helper functions.
-- [ ] Add plane-aware views for more formats without adding algorithm semantics.
+- [x] Add plane-aware views for more formats without adding algorithm semantics.
 - [ ] Keep CV kernels in operation crates.
 
 ## Support Surface
@@ -27,21 +27,21 @@ Frame crate. This crate owns FrameLease validation, format classification, luma/
     - [x] Expose raw Bayer row/sample reads without demosaic semantics
     - [x] Expose per-sample mosaic color metadata
     - [x] Keep Bayer out of first-cut 8-bit luma/color operations
-  - [ ] Explicit color-space/chroma policy helpers
+  - [x] Explicit color-space/chroma policy helpers
 - [x] Validation
   - [x] Host-readable checks
   - [x] Writable/mutability checks
   - [x] Plane count/layout checks
   - [x] Same-dim/no-alias helpers
-  - [ ] ROI/plane alignment checks for subsampled formats
+  - [x] ROI/plane alignment checks for subsampled formats
   - [x] Better operation-context error labels
 - [x] Luma access
   - [x] Native R8/GREY rows
   - [x] Packed color weighted luma
   - [x] NV12/YUYV luma rows
   - [ ] High-bit-depth luma policy
-  - [ ] ROI luma rows for subsampled formats
-  - [ ] Benchmark/regression coverage
+  - [x] ROI luma rows for subsampled formats
+  - [x] Regression coverage
 - [x] Packed color access
   - [x] Packed color rows
   - [x] `Rgb8`/`Rgba8` read/write helpers
@@ -50,14 +50,14 @@ Frame crate. This crate owns FrameLease validation, format classification, luma/
   - [x] Mutable packed-color row views
   - [x] Packed color ROI row views
   - [x] Chroma sample access helpers for NV12/YUYV
-  - [ ] Alpha policy helpers
-  - [ ] Benchmark/regression coverage
+  - [x] Alpha policy helpers
+  - [x] Regression coverage
 - [x] ROI and output helpers
   - [x] Metadata ROI view
   - [x] Luma ROI rows
   - [x] Borrowed/allocated output helper
   - [x] Packed-color ROI rows
-  - [ ] Multi-plane ROI views
+  - [x] Multi-plane ROI views
   - [ ] Output pool policy helpers
 
 ## Not Owned Here

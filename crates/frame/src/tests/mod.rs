@@ -3619,7 +3619,7 @@ fn roi_luma_view_reads_subsampled_luma_without_touching_chroma() {
 
 #[test]
 fn aligned_roi_view_rejects_subsampled_chroma_misalignment() {
-    let frame = FrameLease::allocate_host_owned(
+    let nv12 = FrameLease::allocate_host_owned(
         MediaFormat::new(
             FourCc::NV12,
             Resolution::new(4, 4).expect("resolution"),
@@ -3630,7 +3630,7 @@ fn aligned_roi_view_rejects_subsampled_chroma_misalignment() {
     .expect("nv12");
 
     let err = match aligned_roi_view(
-        &frame,
+        &nv12,
         FrameRoi {
             x: 1,
             y: 0,
@@ -3639,6 +3639,21 @@ fn aligned_roi_view_rejects_subsampled_chroma_misalignment() {
         },
     ) {
         Ok(_) => panic!("misaligned ROI"),
+        Err(err) => err,
+    };
+    assert!(matches!(err, EidosError::InvalidFrameDescriptor { .. }));
+
+    let yuyv = frame(FourCc::YUYV, 4, 2, 8);
+    let err = match aligned_roi_view(
+        &yuyv,
+        FrameRoi {
+            x: 0,
+            y: 0,
+            width: 3,
+            height: 2,
+        },
+    ) {
+        Ok(_) => panic!("YUYV ROI width must preserve chroma macropixels"),
         Err(err) => err,
     };
     assert!(matches!(err, EidosError::InvalidFrameDescriptor { .. }));
