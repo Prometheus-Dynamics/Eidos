@@ -909,6 +909,86 @@ fn hysteresis_threshold_clears_reused_destination_state() {
 }
 
 #[test]
+fn hysteresis_threshold_has_expected_outputs_for_degenerate_shapes() {
+    for (name, width, height, values, expected) in [
+        (
+            "one row connected weak run",
+            5usize,
+            1usize,
+            vec![0, 80, 90, 200, 80],
+            vec![0, 255, 255, 255, 255],
+        ),
+        (
+            "one column connected weak run",
+            1,
+            5,
+            vec![0, 80, 90, 200, 80],
+            vec![0, 255, 255, 255, 255],
+        ),
+        ("empty odd mask", 5, 3, vec![0; 15], vec![0; 15]),
+        ("full odd mask", 5, 3, vec![255; 15], vec![255; 15]),
+        (
+            "border touching diagonal weak chain",
+            3,
+            3,
+            vec![
+                200, 80, 0, //
+                0, 80, 0, //
+                0, 0, 80,
+            ],
+            vec![
+                255, 255, 0, //
+                0, 255, 0, //
+                0, 0, 255,
+            ],
+        ),
+    ] {
+        let mut frame = FrameFixture::new(FixtureSize {
+            width: width as u32,
+            height: height as u32,
+        })
+        .build()
+        .expect("frame");
+        frame
+            .visible_rows_mut(0)
+            .expect("rows")
+            .for_each_row_mut(|y, mut row| {
+                let start = y * width;
+                row.data().copy_from_slice(&values[start..start + width]);
+            });
+
+        let mut mask = FrameFixture::new(FixtureSize {
+            width: width as u32,
+            height: height as u32,
+        })
+        .stride_padding(2)
+        .build_mask()
+        .expect("mask");
+
+        HysteresisThreshold::new(HysteresisThresholdConfig { low: 64, high: 128 })
+            .apply(ThresholdArgs {
+                src: &frame,
+                dst: &mut mask,
+            })
+            .expect("hysteresis threshold");
+
+        let plane = mask.as_frame().planes().pop().expect("mask plane");
+        let stride = plane.stride();
+        let mut actual = Vec::with_capacity(width * height);
+        for y in 0..height {
+            actual.extend_from_slice(&plane.data()[y * stride..y * stride + width]);
+            assert!(
+                plane.data()[y * stride + width..(y + 1) * stride]
+                    .iter()
+                    .all(|value| *value == 0xA5),
+                "{name} padding changed"
+            );
+        }
+        assert_eq!(actual, expected, "{name}");
+    }
+}
+
+#[test]
 fn invert_mask_mutates_visible_rows_only() {
     let mut mask = FrameFixture::new(FixtureSize {
         width: 4,
