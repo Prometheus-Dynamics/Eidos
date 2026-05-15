@@ -214,6 +214,7 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Rejected sub-task: reverse scan order reduced queue pressure in principle but broke the existing queue-high-water diagnostic expectation and, more importantly, regressed `79/140` rows with no time improvements; sparse/flat rows regressed by up to about `91%`. Keep forward scan order.
   - Rejected sub-task: folding weak/strong diagnostic counts into classification removed the separate state-count scan and improved `76/140` rows, but it regressed `14` gradient rows over the guard threshold, with worst BGRA `10.65 ms -> 15.70 ms`; keep the simpler post-classification count scan until classification/projection can be improved without gradient regressions.
   - Proof: failed focused comparison at `/tmp/eidos-hysteresis-counts-after-regressions.md`; x86/classification correctness still passed, but the change was reverted.
+  - Rejected sub-task: no-strong early exit is semantically valid and improved flat rows by up to `50.64%`, but it failed the full fixture guard with `22/140` time regressions; `/tmp/eidos-hysteresis-no-strong-after-regressions.md` showed camera BGRA->R8 `4.08 ms -> 5.30 ms`, dense BGR3->R8 `9.22 ms -> 11.94 ms`, and dense YUYV->R8 `7.09 ms -> 9.17 ms`. The change was removed.
 
 - [ ] Reduce `filter::clahe`.
   - Current worst: 26.26 ms.
