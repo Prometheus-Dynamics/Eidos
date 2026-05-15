@@ -588,7 +588,7 @@ Geometry is currently in good shape, but it still needs guardrails as accelerati
 4. [ ] Draw overlay row kernels and mode-specific metrics.
 5. [x] Packed median and DoG row-ring reuse. Packed median uses frame-owned packed-luma row fill in its row cache, and DoG radius-1/2 uses reusable row rings with fused combine instead of full duplicate blur outputs.
 6. [x] Bayer 3-channel store cleanup. Focused 1080p rerun: `metrics/current-bayer-refresh-2026-05-14`; current rows are already inside the target band, so no semantic-risky rewrite is justified for this pass.
-7. [ ] Bilateral radius-1 scalar/x86 accumulator trials.
+7. [x] Bilateral radius-1 scalar accumulator trials. Radius-1 disc and square paths now use explicit `ScalarBilateral3x3` accumulator backends with compact fixed-weight storage; the remaining x86 accumulator prototype stays tracked separately until it proves an output-exact win.
 8. [ ] Color HSV/Lab correctness lock and fixed-point/table experiments.
 9. [ ] Full rebench and OpenCV comparison.
 10. [ ] Update this checklist with keep/reject results and next bottlenecks.
