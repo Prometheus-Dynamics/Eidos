@@ -804,7 +804,21 @@ fn rgb_to_hsv_drops_alpha_for_rgba_to_rgb_output() {
 }
 
 #[test]
-fn rgb_to_hsv_roi_uses_same_encoded_output_as_full_frame() {
+fn rgb_to_hsv_roi_matches_encoded_oracle_without_touching_other_pixels() {
+    let pixels = [
+        Rgb8 { r: 255, g: 0, b: 0 },
+        Rgb8 {
+            r: 200,
+            g: 100,
+            b: 50,
+        },
+        Rgb8 {
+            r: 40,
+            g: 120,
+            b: 200,
+        },
+        Rgb8 { r: 0, g: 255, b: 0 },
+    ];
     let mut src = FrameFixture::new(FixtureSize {
         width: 4,
         height: 1,
@@ -812,30 +826,7 @@ fn rgb_to_hsv_roi_uses_same_encoded_output_as_full_frame() {
     .format(FixtureFormat::Rgba)
     .build()
     .expect("src");
-    fill_pixels(
-        &mut src,
-        &[
-            Rgb8 { r: 255, g: 0, b: 0 },
-            Rgb8 {
-                r: 200,
-                g: 100,
-                b: 50,
-            },
-            Rgb8 {
-                r: 40,
-                g: 120,
-                b: 200,
-            },
-            Rgb8 { r: 0, g: 255, b: 0 },
-        ],
-    );
-    let mut full = FrameFixture::new(FixtureSize {
-        width: 4,
-        height: 1,
-    })
-    .format(FixtureFormat::Rgba)
-    .build()
-    .expect("full");
+    fill_pixels(&mut src, &pixels);
     let mut roi = FrameFixture::new(FixtureSize {
         width: 4,
         height: 1,
@@ -844,12 +835,6 @@ fn rgb_to_hsv_roi_uses_same_encoded_output_as_full_frame() {
     .build()
     .expect("roi");
 
-    RgbToHsvFrame::new()
-        .apply(ColorConvertArgs {
-            src: &src,
-            dst: &mut full,
-        })
-        .expect("full hsv");
     RgbToHsvFrame::new()
         .apply_roi(ColorConvertRoiArgs {
             src: &src,
@@ -863,10 +848,23 @@ fn rgb_to_hsv_roi_uses_same_encoded_output_as_full_frame() {
         })
         .expect("roi hsv");
 
-    let full_plane = full.planes().pop().expect("full plane");
     let roi_plane = roi.planes().pop().expect("roi plane");
+    let expected_left = crate::rows::rgb_to_encoded_hsv(pixels[1]);
+    let expected_right = crate::rows::rgb_to_encoded_hsv(pixels[2]);
     assert_eq!(&roi_plane.data()[0..4], &[0, 0, 0, 0]);
-    assert_eq!(&roi_plane.data()[4..12], &full_plane.data()[4..12]);
+    assert_eq!(
+        &roi_plane.data()[4..12],
+        &[
+            expected_left.r,
+            expected_left.g,
+            expected_left.b,
+            77,
+            expected_right.r,
+            expected_right.g,
+            expected_right.b,
+            77
+        ]
+    );
     assert_eq!(&roi_plane.data()[12..16], &[0, 0, 0, 0]);
 }
 
@@ -906,7 +904,21 @@ fn hsv_to_rgb_converts_encoded_hsv_frame() {
 }
 
 #[test]
-fn hsv_to_rgb_roi_matches_full_frame_path() {
+fn hsv_to_rgb_roi_matches_encoded_oracle_without_touching_other_pixels() {
+    let pixels = [
+        Rgb8 { r: 255, g: 0, b: 0 },
+        Rgb8 {
+            r: 200,
+            g: 100,
+            b: 50,
+        },
+        Rgb8 {
+            r: 40,
+            g: 120,
+            b: 200,
+        },
+        Rgb8 { r: 0, g: 255, b: 0 },
+    ];
     let mut rgb_src = FrameFixture::new(FixtureSize {
         width: 4,
         height: 1,
@@ -914,23 +926,7 @@ fn hsv_to_rgb_roi_matches_full_frame_path() {
     .format(FixtureFormat::Rgba)
     .build()
     .expect("rgb src");
-    fill_pixels(
-        &mut rgb_src,
-        &[
-            Rgb8 { r: 255, g: 0, b: 0 },
-            Rgb8 {
-                r: 200,
-                g: 100,
-                b: 50,
-            },
-            Rgb8 {
-                r: 40,
-                g: 120,
-                b: 200,
-            },
-            Rgb8 { r: 0, g: 255, b: 0 },
-        ],
-    );
+    fill_pixels(&mut rgb_src, &pixels);
     let mut hsv_src = FrameFixture::new(FixtureSize {
         width: 4,
         height: 1,
@@ -938,13 +934,6 @@ fn hsv_to_rgb_roi_matches_full_frame_path() {
     .format(FixtureFormat::Rgba)
     .build()
     .expect("hsv src");
-    let mut full = FrameFixture::new(FixtureSize {
-        width: 4,
-        height: 1,
-    })
-    .format(FixtureFormat::Rgba)
-    .build()
-    .expect("full");
     let mut roi = FrameFixture::new(FixtureSize {
         width: 4,
         height: 1,
@@ -960,12 +949,6 @@ fn hsv_to_rgb_roi_matches_full_frame_path() {
         })
         .expect("rgb to hsv");
     HsvToRgbFrame::new()
-        .apply(ColorConvertArgs {
-            src: &hsv_src,
-            dst: &mut full,
-        })
-        .expect("full hsv to rgb");
-    HsvToRgbFrame::new()
         .apply_roi(ColorConvertRoiArgs {
             src: &hsv_src,
             dst: &mut roi,
@@ -978,10 +961,25 @@ fn hsv_to_rgb_roi_matches_full_frame_path() {
         })
         .expect("roi hsv to rgb");
 
-    let full_plane = full.planes().pop().expect("full plane");
     let roi_plane = roi.planes().pop().expect("roi plane");
+    let hsv_left = crate::rows::rgb_to_encoded_hsv(pixels[1]);
+    let hsv_right = crate::rows::rgb_to_encoded_hsv(pixels[2]);
+    let expected_left = crate::rows::encoded_hsv_to_rgb(hsv_left.r, hsv_left.g, hsv_left.b);
+    let expected_right = crate::rows::encoded_hsv_to_rgb(hsv_right.r, hsv_right.g, hsv_right.b);
     assert_eq!(&roi_plane.data()[0..4], &[0, 0, 0, 0]);
-    assert_eq!(&roi_plane.data()[4..12], &full_plane.data()[4..12]);
+    assert_eq!(
+        &roi_plane.data()[4..12],
+        &[
+            expected_left.r,
+            expected_left.g,
+            expected_left.b,
+            77,
+            expected_right.r,
+            expected_right.g,
+            expected_right.b,
+            77
+        ]
+    );
     assert_eq!(&roi_plane.data()[12..16], &[0, 0, 0, 0]);
 }
 
