@@ -186,6 +186,31 @@ impl PreparedArucoDetectorPlan {
         detector.apply_with_report(frame)
     }
 
+    pub fn apply_into(
+        &self,
+        detector: &mut ArucoDetector,
+        frame: &FrameLease,
+        detections: &mut ArucoDetections,
+    ) -> EidosResult<()> {
+        self.apply_into_with_report(detector, frame, detections)
+            .map(|_| ())
+    }
+
+    pub fn apply_into_with_report(
+        &self,
+        detector: &mut ArucoDetector,
+        frame: &FrameLease,
+        detections: &mut ArucoDetections,
+    ) -> EidosResult<DetectorPipelineReport> {
+        self.ensure_compatible(frame)?;
+        if detector.config() != self.config {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "detector config does not match prepared ArUco detector plan",
+            });
+        }
+        detector.apply_into_with_report(frame, detections)
+    }
+
     pub fn apply_roi_with_report(
         &self,
         detector: &mut ArucoDetector,
@@ -198,6 +223,31 @@ impl PreparedArucoDetectorPlan {
             });
         }
         detector.apply_roi_with_report(args)
+    }
+
+    pub fn apply_roi_into(
+        &self,
+        detector: &mut ArucoDetector,
+        args: ArucoDetectorRoiArgs<'_>,
+        detections: &mut ArucoDetections,
+    ) -> EidosResult<()> {
+        self.apply_roi_into_with_report(detector, args, detections)
+            .map(|_| ())
+    }
+
+    pub fn apply_roi_into_with_report(
+        &self,
+        detector: &mut ArucoDetector,
+        args: ArucoDetectorRoiArgs<'_>,
+        detections: &mut ArucoDetections,
+    ) -> EidosResult<DetectorPipelineReport> {
+        self.ensure_compatible(args.frame)?;
+        if detector.config() != self.config {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "detector config does not match prepared ArUco detector plan",
+            });
+        }
+        detector.apply_roi_into_with_report(args, detections)
     }
 }
 
@@ -997,6 +1047,54 @@ mod tests {
         assert_eq!(plan.marker_size(), 4);
         assert_eq!(first_output.detections.items[0].id, 22);
         assert_eq!(second_output.detections.items[0].id, 22);
+    }
+
+    #[test]
+    fn prepared_aruco_detector_plan_can_reuse_detection_output() {
+        let config = ArucoDetectorConfig {
+            dictionary: ArucoDictionaryKind::Aruco4x4_50,
+            max_correction_bits: dictionary(ArucoDictionaryKind::Aruco4x4_50).max_correction_bits,
+            mask: ArucoMaskPrepConfig {
+                adaptive: AdaptiveThresholdConfig {
+                    radius: 0,
+                    offset: 0,
+                },
+            },
+            quads: CandidateQuadFinderConfig {
+                min_width: 4,
+                min_height: 4,
+                min_points: 4,
+                contour_algorithm: ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing,
+            },
+        };
+        let plan = PreparedArucoDetectorPlan::new(config, 4, 4).expect("plan");
+        let mut detector = plan.detector();
+        let frame = FrameFixture::new(FixtureSize {
+            width: 4,
+            height: 4,
+        })
+        .known_marker(KnownMarkerDictionary::Aruco4x4_50, 22, 0)
+        .build()
+        .expect("frame");
+        let mut detections = ArucoDetections {
+            items: Vec::with_capacity(4),
+        };
+        let capacity = detections.items.capacity();
+
+        let report = plan
+            .apply_into_with_report(&mut detector, &frame, &mut detections)
+            .expect("detect into");
+
+        assert_eq!(detections.items.len(), 1);
+        assert_eq!(detections.items[0].id, 22);
+        assert_eq!(detections.items.capacity(), capacity);
+        assert_eq!(
+            report
+                .stage(DetectorStage::Output)
+                .expect("output diagnostic")
+                .output_count,
+            1
+        );
     }
 
     #[test]
