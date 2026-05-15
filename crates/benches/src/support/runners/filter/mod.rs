@@ -311,6 +311,7 @@ pub(crate) fn run_filter_catalog_row(
                 op.apply(LumaInPlaceArgs { frame: &mut luma })?;
                 checksum = checksum.saturating_add(luma.as_frame().descriptor().width as u64);
             }
+            scratch_high_water_bytes = op.scratch_capacity_bytes();
         }
         "unsharp_mask" => {
             let mut op = UnsharpMask::new(UnsharpMaskConfig {
@@ -346,6 +347,7 @@ pub(crate) fn run_filter_catalog_row(
                 op.apply(LumaInPlaceArgs { frame: &mut luma })?;
                 checksum = checksum.saturating_add(luma.as_frame().descriptor().width as u64);
             }
+            scratch_high_water_bytes = op.scratch_capacity_bytes();
         }
         _ => {
             return Err(EidosError::OperationFailed {

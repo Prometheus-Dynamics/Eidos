@@ -47,6 +47,57 @@ fn scratch_reuse_observation_exposes_growth_difference() {
 }
 
 #[test]
+fn histogram_benchmark_rows_report_retained_scratch() {
+    let rows = support_matrix_rows();
+    let size = BenchFrameSize {
+        width: 16,
+        height: 16,
+    };
+    let cases = [
+        ("mask", "threshold_otsu", std::mem::size_of::<[u32; 256]>()),
+        (
+            "mask",
+            "threshold_triangle",
+            std::mem::size_of::<[u32; 256]>(),
+        ),
+        (
+            "filter",
+            "equalize_histogram",
+            std::mem::size_of::<[u32; 256]>() + std::mem::size_of::<[u8; 256]>(),
+        ),
+    ];
+
+    for (crate_name, operation, expected_scratch) in cases {
+        let row = rows
+            .iter()
+            .find(|row| {
+                row.crate_name == crate_name
+                    && row.operation == operation
+                    && row.input_format == FourCc::R8
+            })
+            .unwrap_or_else(|| panic!("missing {crate_name}::{operation} R8 support row"));
+        let report = crate::support::run_support_row(row, size, 1).expect("support row");
+        assert_eq!(
+            report.measurement.scratch_high_water_bytes, expected_scratch,
+            "{crate_name}::{operation} should report retained histogram scratch"
+        );
+    }
+
+    let clahe = rows
+        .iter()
+        .find(|row| {
+            row.crate_name == "filter" && row.operation == "clahe" && row.input_format == FourCc::R8
+        })
+        .expect("missing filter::clahe R8 support row");
+    let report = crate::support::run_support_row(clahe, size, 1).expect("clahe support row");
+    assert!(
+        report.measurement.scratch_high_water_bytes
+            >= std::mem::size_of::<[u32; 256]>() + std::mem::size_of::<[u8; 256]>(),
+        "filter::clahe should report retained histogram/table scratch"
+    );
+}
+
+#[test]
 fn deterministic_fixture_helper_builds_shared_inputs() {
     let frame = deterministic_frame_fixture(BenchFrameSize::VGA, FixtureFormat::Bgr3, 4)
         .build()

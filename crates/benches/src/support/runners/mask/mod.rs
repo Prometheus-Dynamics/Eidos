@@ -69,6 +69,7 @@ pub(crate) fn run_mask_catalog_row(
                     dst: &mut dst,
                 })? as u64);
             }
+            scratch_high_water_bytes = op.scratch_capacity_bytes();
         }
         "threshold_triangle" => {
             let mut op = TriangleThreshold::new();
@@ -78,6 +79,7 @@ pub(crate) fn run_mask_catalog_row(
                     dst: &mut dst,
                 })? as u64);
             }
+            scratch_high_water_bytes = op.scratch_capacity_bytes();
         }
         "threshold_adaptive_mean" => {
             let mut op = AdaptiveMeanThreshold::new(AdaptiveThresholdConfig {
