@@ -1546,6 +1546,41 @@ fn local_filters_match_full_frame_clamp_oracles() {
 }
 
 #[test]
+fn generic_local_min_max_mean_range_stream_without_window_scratch() {
+    let source = [
+        5, 30, 80, 120, 160, 20, 45, 90, 140, 180, 15, 60, 110, 150, 210, 35, 70, 100, 170, 220,
+    ];
+    let src = luma_src(5, 4, 2, &source);
+
+    for mode in [
+        LocalFilterMode::Min,
+        LocalFilterMode::Max,
+        LocalFilterMode::Mean,
+        LocalFilterMode::Range,
+    ] {
+        let mut dst = luma_dst(5, 4, 3);
+        let mut filter = LocalFilter::new(LocalFilterConfig {
+            radius: 2,
+            mode,
+            border: BorderMode::Clamp,
+        });
+        filter
+            .apply(FrameToFrameArgs {
+                src: &src,
+                dst: &mut dst,
+            })
+            .expect("local filter");
+
+        assert_eq!(
+            visible_luma_bytes(dst.as_frame(), 5, 4),
+            local_filter_clamp_oracle(&source, 5, 4, 2, mode),
+            "mode {mode:?}"
+        );
+        assert_eq!(filter.scratch_capacity_pixels(), 0);
+    }
+}
+
+#[test]
 fn local_window_filters_match_oracles_for_one_row_and_one_column() {
     let one_row = [9, 80, 12, 200, 33];
     let row_src = luma_src(5, 1, 2, &one_row);

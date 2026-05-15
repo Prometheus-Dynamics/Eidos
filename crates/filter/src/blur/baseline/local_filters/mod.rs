@@ -12,6 +12,15 @@ pub(crate) fn local_filter_rows(
     let radius = config.radius as i32;
     let width = src.width();
     let height = src.len();
+    match config.mode {
+        LocalFilterMode::Min
+        | LocalFilterMode::Max
+        | LocalFilterMode::Mean
+        | LocalFilterMode::Range => {
+            return local_filter_rows_direct(config, src, dst, radius, width, height);
+        }
+        LocalFilterMode::Median | LocalFilterMode::Rank { .. } => {}
+    }
     let diameter = config.radius.saturating_mul(2).saturating_add(1) as usize;
     window.reserve(diameter.saturating_mul(diameter));
     let mut result = Ok(());
@@ -33,6 +42,52 @@ pub(crate) fn local_filter_rows(
                 }
             }
             *dst = local_filter_value(config.mode, window);
+        }
+    });
+    result
+}
+
+fn local_filter_rows_direct(
+    config: LocalFilterConfig,
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    radius: i32,
+    width: usize,
+    height: usize,
+) -> EidosResult<()> {
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        for (x, dst) in dst_row.data().iter_mut().enumerate().take(width) {
+            let mut min = u8::MAX;
+            let mut max = u8::MIN;
+            let mut sum = 0u32;
+            let mut count = 0u32;
+            for yy in y as i32 - radius..=y as i32 + radius {
+                for xx in x as i32 - radius..=x as i32 + radius {
+                    match sample_luma(config.border, src, width, height, xx, yy) {
+                        Ok(value) => {
+                            min = min.min(value);
+                            max = max.max(value);
+                            sum += u32::from(value);
+                            count += 1;
+                        }
+                        Err(err) => {
+                            result = Err(err);
+                            return;
+                        }
+                    }
+                }
+            }
+            *dst = match config.mode {
+                LocalFilterMode::Min => min,
+                LocalFilterMode::Max => max,
+                LocalFilterMode::Mean => ((sum + count / 2) / count.max(1)).min(255) as u8,
+                LocalFilterMode::Range => max.saturating_sub(min),
+                LocalFilterMode::Median | LocalFilterMode::Rank { .. } => unreachable!(),
+            };
         }
     });
     result
