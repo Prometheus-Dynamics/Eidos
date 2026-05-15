@@ -1,5 +1,5 @@
 use super::*;
-use eidos_core::{CvBackendKind, X86Feature};
+use eidos_core::{CvBackendKind, CvEventKind, X86Feature};
 
 const DEFAULT_COLD_EVICTION_BYTES: usize = 64 * 1024 * 1024;
 
@@ -397,16 +397,17 @@ pub fn support_metrics_crate_markdown(
     let mut out = String::new();
     out.push_str(&format!("# Eidos {} Metrics\n\n", crate_name));
     out.push_str("Rows are grouped by fixture, operation, format path, resolution, and output. `ns/px` and `MP/s` use the source frame pixel count so downscale-like operations remain comparable by input size.\n\n");
-    out.push_str("| Fixture | Operation | Method | Tag | Input | Output | Declared Path | Path Cost | Metrics Path | Backend | Size | Iterations | Time/iter | ns/px | MP/s | Total op time | Declared Reads/px | Declared Writes/px | Input Read | Prev Read | Model Read | Model Footprint | Output Written | Output Items | Hierarchy Nodes | Points Emitted | Queue Pushes | Queue Pops | Op Iterations | Active Pixels | Skipped Rows | Changed Pixels | Scratch | Scratch Class | Scratch B/px | Temp Alloc | Output Alloc | Output Allocs | Conversions | Metrics Materializes | Declared Materializes |\n");
-    out.push_str("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |\n");
+    out.push_str("| Fixture | Operation | Method | Tag | Input | Output | Declared Path | Path Cost | Metrics Path | Backend | Size | Iterations | Time/iter | ns/px | MP/s | Total op time | Declared Reads/px | Declared Writes/px | Input Read | Prev Read | Model Read | Model Footprint | Output Written | Output Items | Hierarchy Nodes | Label Bits | Label Bytes | Points Emitted | Queue Pushes | Queue Pops | Op Iterations | Active Pixels | Skipped Rows | Changed Pixels | Scratch | Scratch Class | Scratch B/px | Temp Alloc | Output Alloc | Output Allocs | Conversions | Metrics Materializes | Declared Materializes |\n");
+    out.push_str("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |\n");
     for report in crate_reports {
         let pixels = u128::from(report.report.scenario.size.width)
             .saturating_mul(u128::from(report.report.scenario.size.height))
             .max(1);
         let ns_per_px = report.report.measurement.ns_per_iter() / pixels;
         let counters = metrics_counters(report);
+        let (label_bits, label_bytes) = metrics_label_storage(report);
         out.push_str(&format!(
-            "| {} | {} | {} | {} | {} | {} | {:?} | {} | {} | {} | {}x{} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+            "| {} | {} | {} | {} | {} | {} | {:?} | {} | {} | {} | {}x{} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
             report.input_fixture.label(),
             report.row.operation,
             operation_method(report.row.crate_name, report.row.operation),
@@ -433,6 +434,12 @@ pub fn support_metrics_crate_markdown(
             bytes_label(counters.output_bytes_written as usize),
             counters.output_items,
             counters.hierarchy_nodes,
+            label_bits
+                .map(|bits| bits.to_string())
+                .unwrap_or_else(|| "-".to_string()),
+            label_bytes
+                .map(bytes_label)
+                .unwrap_or_else(|| "-".to_string()),
             counters.points_emitted,
             counters.queue_pushes,
             counters.queue_pops,
@@ -461,6 +468,23 @@ pub(crate) fn metrics_counters(report: &SupportBenchmarkReport) -> eidos_core::C
         .as_ref()
         .map(|metrics| metrics.counters)
         .unwrap_or_default()
+}
+
+pub(crate) fn metrics_label_storage(
+    report: &SupportBenchmarkReport,
+) -> (Option<u32>, Option<usize>) {
+    report
+        .report
+        .operation_metrics
+        .as_ref()
+        .and_then(|metrics| {
+            metrics
+                .events
+                .iter()
+                .find(|event| event.kind == CvEventKind::SelectedLabelStorage)
+        })
+        .map(|event| (Some(event.a), Some(event.b as usize)))
+        .unwrap_or((None, None))
 }
 
 pub(crate) fn backend_label(report: &SupportBenchmarkReport) -> &'static str {
