@@ -1,8 +1,8 @@
 use crate::{
     ComponentLabelDrawArgs, ComponentLabelDrawer, ComponentLabelStyle, ContourDrawArgs,
-    ContourDrawer, DetectionDrawArgs, DetectionDrawer, DrawArgs, DrawConfig, DrawPrimitive,
-    EidosResult, FlowVectorDrawArgs, FlowVectorDrawer, FlowVectorStyle, LabelText, PointI,
-    PoseAxesDrawArgs, PoseAxesDrawer, PoseAxesStyle, PrimitiveDrawer, RectI, Rgba8, TextAnchor,
+    ContourDrawer, DetectionDrawArgs, DetectionDrawer, DrawConfig, DrawPrimitive, EidosResult,
+    FlowVectorDrawArgs, FlowVectorDrawer, FlowVectorStyle, LabelText, PointI, PoseAxesDrawArgs,
+    PoseAxesDrawer, PoseAxesStyle, RectI, Rgba8, TextAnchor,
 };
 use crate::{
     primitive::{RasterTarget, draw_arrow, draw_luma_line},
@@ -203,11 +203,43 @@ impl PoseAxesDrawer {
     }
 
     pub fn apply(&mut self, args: PoseAxesDrawArgs<'_>) -> EidosResult<()> {
-        let primitives = self.axes_primitives(args.pose, args.calibration);
-        PrimitiveDrawer::new(self.config).apply(DrawArgs {
-            frame: args.frame,
-            primitives: &primitives,
-        })
+        let Some((origin, axes)) = pose_axes_segments(args.pose, args.calibration, self.style)
+        else {
+            return Ok(());
+        };
+        let descriptor = args.frame.descriptor();
+        let width = descriptor.width as i32;
+        let height = descriptor.height as i32;
+        let fourcc = descriptor.fourcc;
+        let writable = validate_writable(args.frame)?;
+        match writable.format_class() {
+            FrameFormatClass::PackedColor(channels) => {
+                let mut rows = args.frame.visible_rows_mut(0)?;
+                let mut target = RasterTarget {
+                    rows: &mut rows,
+                    channels,
+                    width,
+                    height,
+                    config: self.config,
+                };
+                for (end, color) in axes {
+                    if let Some(end) = end {
+                        draw_arrow(&mut target, origin, end, color, self.style.head_len)?;
+                    }
+                }
+                Ok(())
+            }
+            FrameFormatClass::Luma8 => {
+                let mut rows = args.frame.visible_rows_mut(0)?;
+                for (end, color) in axes {
+                    if let Some(end) = end {
+                        draw_luma_line(&mut rows, width, height, origin, end, color, self.config)?;
+                    }
+                }
+                Ok(())
+            }
+            _ => Err(EidosError::UnsupportedFormat { fourcc }),
+        }
     }
 }
 
@@ -424,9 +456,27 @@ fn pose_axes_primitives(
     calibration: CameraCalibration,
     style: PoseAxesStyle,
 ) -> Vec<DrawPrimitive> {
-    let Some(origin) = project_pose_point(pose, calibration, Point3::default()) else {
+    let Some((origin, axes)) = pose_axes_segments(pose, calibration, style) else {
         return Vec::new();
     };
+    axes.into_iter()
+        .filter_map(|(end, color)| {
+            end.map(|end| DrawPrimitive::Arrow {
+                start: origin,
+                end,
+                color,
+                head_len: style.head_len,
+            })
+        })
+        .collect()
+}
+
+fn pose_axes_segments(
+    pose: DevicePose,
+    calibration: CameraCalibration,
+    style: PoseAxesStyle,
+) -> Option<(PointI, [(Option<PointI>, Rgba8); 3])> {
+    let origin = project_pose_point(pose, calibration, Point3::default())?;
     let axes = [
         (
             Point3 {
@@ -453,17 +503,10 @@ fn pose_axes_primitives(
             style.z_color,
         ),
     ];
-
-    axes.into_iter()
-        .filter_map(|(point, color)| {
-            project_pose_point(pose, calibration, point).map(|end| DrawPrimitive::Arrow {
-                start: origin,
-                end,
-                color,
-                head_len: style.head_len,
-            })
-        })
-        .collect()
+    Some((
+        origin,
+        axes.map(|(point, color)| (project_pose_point(pose, calibration, point), color)),
+    ))
 }
 
 fn project_pose_point(
