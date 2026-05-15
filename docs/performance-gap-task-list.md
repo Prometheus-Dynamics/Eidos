@@ -15,7 +15,7 @@ Current reference run:
 - [ ] Keep every comparable operation at or below `1.5x` optimized OpenCV where format and semantics are comparable.
 - [ ] Prefer `0 B` scratch for streaming operations.
 - [ ] Keep scratch under `100 KiB` where the algorithm does not fundamentally require frame-scale state.
-- [ ] Keep per-frame temporary/output allocation at `0 B` in hot paths. Progress: component filtering reuses generation-marked label maps, keep-top-N reuses retained component sort scratch, and component feature extraction reuses its moments buffer across frames.
+- [ ] Keep per-frame temporary/output allocation at `0 B` in hot paths. Progress: component filtering reuses generation-marked label maps, keep-top-N reuses retained component sort scratch, component feature extraction reuses its moments buffer, and color ROI/masked/weighted stats plus ROI histograms aggregate rows directly instead of materializing selected pixels.
 - [ ] Preserve full fixture coverage; no algorithm may special-case fixture identity, value repetition, or synthetic data shape.
 - [x] Record every keep/reject decision with before/after metrics and scratch deltas. See `docs/performance-optimization-decisions.md`; it is now the keep/reject ledger and requires metric references plus scratch deltas before new rows are accepted.
 
@@ -284,7 +284,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 
 ### Histogram And Statistics Operations
 
-- [ ] Share histogram buffers and update kernels across Otsu, Triangle, equalize, CLAHE, color histograms, percentiles, and stats.
+- [ ] Share histogram buffers and update kernels across Otsu, Triangle, equalize, CLAHE, color histograms, percentiles, and stats. Progress: color ROI histograms now update bins directly from packed rows without materializing ROI pixels first.
 - [x] Support smaller bin counts without maximum scratch. Joint histograms now expose owned and caller-buffer quantized NxN paths; exact 256x256 remains the default.
 - [x] Add packed channel histogram paths for color stats. Color histogram, joint histogram, percentile, and stats operations use frame-owned packed channel row helpers.
 - [ ] Add per-tile histogram reuse for CLAHE and local thresholding.

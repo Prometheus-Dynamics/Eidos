@@ -51,14 +51,16 @@ pub(crate) fn mask_packed_roi(
     result
 }
 
-pub(crate) fn collect_roi_pixels(
+pub(crate) fn histogram_roi(
     src: &eidos_core::FrameLease,
     channels: PackedChannels,
     roi: FrameRoi,
-) -> EidosResult<Vec<Rgba8>> {
+    histograms: &mut [[u32; 256]; 4],
+) -> EidosResult<u64> {
     let bpp = channels.bytes_per_pixel();
+    let offsets = eidos_frame::packed_channel_offsets(channels);
     let rows = src.visible_rows(0)?;
-    let mut pixels = Vec::with_capacity((roi.width as usize) * (roi.height as usize));
+    let mut count = 0u64;
     for y in roi.y as usize..(roi.y + roi.height) as usize {
         let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
             reason: "color ROI row is outside frame data",
@@ -71,22 +73,59 @@ pub(crate) fn collect_roi_pixels(
                     .ok_or(EidosError::InvalidFrameDescriptor {
                         reason: "color ROI pixel is outside frame data",
                     })?;
-            pixels.push(read_rgba8(pixel, channels));
+            let values = [
+                pixel[offsets.r],
+                pixel[offsets.g],
+                pixel[offsets.b],
+                offsets.a.map(|offset| pixel[offset]).unwrap_or(255),
+            ];
+            for channel in 0..offsets.channel_count {
+                histograms[channel][values[channel] as usize] =
+                    histograms[channel][values[channel] as usize].saturating_add(1);
+            }
+            count = count.saturating_add(1);
         }
     }
-    Ok(pixels)
+    Ok(count)
 }
 
-pub(crate) fn collect_masked_pixels(
+pub(crate) fn stats_roi(
+    src: &eidos_core::FrameLease,
+    channels: PackedChannels,
+    roi: FrameRoi,
+) -> EidosResult<ColorStatsResult> {
+    let bpp = channels.bytes_per_pixel();
+    let offsets = eidos_frame::packed_channel_offsets(channels);
+    let rows = src.visible_rows(0)?;
+    let mut stats = ColorStatsAccumulator::new(offsets.channel_count);
+    for y in roi.y as usize..(roi.y + roi.height) as usize {
+        let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "color ROI row is outside frame data",
+        })?;
+        for x in roi.x as usize..(roi.x + roi.width) as usize {
+            let start = x * bpp;
+            let pixel =
+                row.data()
+                    .get(start..start + bpp)
+                    .ok_or(EidosError::InvalidFrameDescriptor {
+                        reason: "color ROI pixel is outside frame data",
+                    })?;
+            stats.add_rgba(read_rgba8(pixel, channels));
+        }
+    }
+    Ok(stats.finish())
+}
+
+pub(crate) fn stats_masked(
     src: &eidos_core::FrameLease,
     channels: PackedChannels,
     mask: &eidos_core::MaskFrame,
-) -> EidosResult<Vec<Rgba8>> {
+) -> EidosResult<ColorStatsResult> {
     let bpp = channels.bytes_per_pixel();
     let width = src.plane_shape(0)?.width;
     let src_rows = src.visible_rows(0)?;
     let mask_rows = mask.as_frame().visible_rows(0)?;
-    let mut pixels = Vec::new();
+    let mut stats = ColorStatsAccumulator::new(channels.bytes_per_pixel());
     for y in 0..src_rows.len() {
         let src_row = src_rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
             reason: "masked color row is outside frame data",
@@ -99,7 +138,7 @@ pub(crate) fn collect_masked_pixels(
                 continue;
             }
             let start = x * bpp;
-            pixels.push(read_rgba8(
+            stats.add_rgba(read_rgba8(
                 src_row.data().get(start..start + bpp).ok_or(
                     EidosError::InvalidFrameDescriptor {
                         reason: "masked color pixel is outside frame data",
@@ -109,47 +148,89 @@ pub(crate) fn collect_masked_pixels(
             ));
         }
     }
-    Ok(pixels)
+    Ok(stats.finish())
 }
 
-pub(crate) fn stats_from_rgba(
-    channel_count: usize,
-    pixels: &[Rgba8],
+pub(crate) fn stats_from_weighted_samples(
+    samples: &[WeightedColorSample],
 ) -> EidosResult<ColorStatsResult> {
-    let mut count = 0u64;
-    let mut sum = [0u64; 4];
-    let mut sum_sq = [0u64; 4];
-    let mut min = [u8::MAX; 4];
-    let mut max = [u8::MIN; 4];
-    for pixel in pixels {
-        count += 1;
+    let mut stats = ColorStatsAccumulator::new(3);
+    for sample in samples {
+        stats.add_weighted_rgba(
+            Rgba8 {
+                r: sample.rgb.r,
+                g: sample.rgb.g,
+                b: sample.rgb.b,
+                a: 255,
+            },
+            sample.weight as u64,
+        );
+    }
+    Ok(stats.finish())
+}
+
+struct ColorStatsAccumulator {
+    channel_count: usize,
+    count: u64,
+    sum: [u64; 4],
+    sum_sq: [u64; 4],
+    min: [u8; 4],
+    max: [u8; 4],
+}
+
+impl ColorStatsAccumulator {
+    fn new(channel_count: usize) -> Self {
+        Self {
+            channel_count,
+            count: 0,
+            sum: [0; 4],
+            sum_sq: [0; 4],
+            min: [u8::MAX; 4],
+            max: [u8::MIN; 4],
+        }
+    }
+
+    fn add_rgba(&mut self, pixel: Rgba8) {
+        self.add_weighted_rgba(pixel, 1);
+    }
+
+    fn add_weighted_rgba(&mut self, pixel: Rgba8, weight: u64) {
+        if weight == 0 {
+            return;
+        }
+        self.count = self.count.saturating_add(weight);
         for (channel, value) in [pixel.r, pixel.g, pixel.b, pixel.a]
             .iter()
             .enumerate()
-            .take(channel_count)
+            .take(self.channel_count)
         {
-            sum[channel] += *value as u64;
-            sum_sq[channel] += (*value as u64) * (*value as u64);
-            min[channel] = min[channel].min(*value);
-            max[channel] = max[channel].max(*value);
+            let value = *value;
+            self.sum[channel] = self.sum[channel].saturating_add((value as u64) * weight);
+            self.sum_sq[channel] =
+                self.sum_sq[channel].saturating_add((value as u64) * (value as u64) * weight);
+            self.min[channel] = self.min[channel].min(value);
+            self.max[channel] = self.max[channel].max(value);
         }
     }
-    if count == 0 {
-        min = [0; 4];
+
+    fn finish(mut self) -> ColorStatsResult {
+        if self.count == 0 {
+            self.min = [0; 4];
+        }
+        let mut mean = [0.0; 4];
+        let mut stddev = [0.0; 4];
+        for channel in 0..self.channel_count {
+            mean[channel] = self.sum[channel] as f64 / self.count.max(1) as f64;
+            let mean_sq = self.sum_sq[channel] as f64 / self.count.max(1) as f64;
+            stddev[channel] = (mean_sq - mean[channel] * mean[channel]).max(0.0).sqrt();
+        }
+        ColorStatsResult {
+            channel_count: self.channel_count,
+            count: self.count,
+            mean,
+            stddev,
+            min: self.min,
+            max: self.max,
+        }
     }
-    let mut mean = [0.0; 4];
-    let mut stddev = [0.0; 4];
-    for channel in 0..channel_count {
-        mean[channel] = sum[channel] as f64 / count.max(1) as f64;
-        let mean_sq = sum_sq[channel] as f64 / count.max(1) as f64;
-        stddev[channel] = (mean_sq - mean[channel] * mean[channel]).max(0.0).sqrt();
-    }
-    Ok(ColorStatsResult {
-        channel_count,
-        count,
-        mean,
-        stddev,
-        min,
-        max,
-    })
 }

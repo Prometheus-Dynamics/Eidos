@@ -1,7 +1,5 @@
 use super::*;
-use crate::ops::baseline::{
-    collect_masked_pixels, collect_roi_pixels, stats_from_rgba, validate_roi,
-};
+use crate::ops::baseline::{stats_from_weighted_samples, stats_masked, stats_roi, validate_roi};
 impl ColorStats {
     pub fn new() -> Self {
         Self
@@ -33,10 +31,7 @@ impl ColorStats {
             }
         };
         validate_roi(args.src, args.roi)?;
-        stats_from_rgba(
-            channels.bytes_per_pixel(),
-            &collect_roi_pixels(args.src, channels, args.roi)?,
-        )
+        stats_roi(args.src, channels, args.roi)
     }
 
     pub fn calculate_masked(
@@ -54,26 +49,14 @@ impl ColorStats {
         };
         validate_same_dimensions(args.src, args.mask.as_frame())?;
         validate_mask_dst(args.mask)?;
-        let pixels = collect_masked_pixels(args.src, channels, args.mask)?;
-        stats_from_rgba(channels.bytes_per_pixel(), &pixels)
+        stats_masked(args.src, channels, args.mask)
     }
 
     pub fn calculate_weighted(
         &mut self,
         samples: &[WeightedColorSample],
     ) -> EidosResult<ColorStatsResult> {
-        let mut expanded = Vec::new();
-        for sample in samples {
-            for _ in 0..sample.weight {
-                expanded.push(Rgba8 {
-                    r: sample.rgb.r,
-                    g: sample.rgb.g,
-                    b: sample.rgb.b,
-                    a: 255,
-                });
-            }
-        }
-        stats_from_rgba(3, &expanded)
+        stats_from_weighted_samples(samples)
     }
 }
 

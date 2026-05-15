@@ -1,5 +1,5 @@
 use super::*;
-use crate::ops::baseline::{collect_roi_pixels, validate_roi};
+use crate::ops::baseline::{histogram_roi, validate_roi};
 use crate::types::{ColorHistogramView, JointHistogramView};
 
 impl ColorHistogram {
@@ -61,16 +61,7 @@ impl ColorHistogram {
             channel_count: channels.bytes_per_pixel(),
             channels: [[0; 256]; 4],
         };
-        let pixels = collect_roi_pixels(args.src, channels, args.roi)?;
-        for rgba in pixels {
-            for (channel, value) in [rgba.r, rgba.g, rgba.b, rgba.a]
-                .iter()
-                .enumerate()
-                .take(result.channel_count)
-            {
-                result.channels[channel][*value as usize] += 1;
-            }
-        }
+        histogram_roi(args.src, channels, args.roi, &mut result.channels)?;
         Ok(result)
     }
 }
