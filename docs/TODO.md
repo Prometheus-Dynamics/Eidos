@@ -155,6 +155,7 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Fix direction: row-pair algebra reduction, cleaner edge/interior split, less per-pixel indexing, and tighter output stores while preserving bilinear 3x3 semantics.
   - Rejected sub-task: forcing `#[inline(always)]` on the target-feature Bayer chunk/store helpers is not valid on the current Rust toolchain (`#[inline(always)]` with `#[target_feature]` is unstable), so that experiment was removed before benchmarking.
   - Rejected sub-task: hoisting x86 feature detection out of the per-row standard Bayer path regressed `123/168` rows with no wins; `/tmp/eidos-bayer-hoist-compare.md` showed camera BGGR->BGR3 `982.30 us -> 1.57 ms` and equal_rows GRBG->BGR3 `1.00 ms -> 1.58 ms`. Keep the existing row-local x86 dispatch shape until a no-regression row-kernel change is proven.
+  - Rejected sub-task: inlining the SSSE3 3-channel shuffle/store helper inside the chunk store improved many rows but failed the no-regression guard with `6/168` time regressions; `/tmp/eidos-bayer-store-inline-after-regressions.md` showed equal_rows BGGR->RG24 `1.15 ms -> 1.54 ms` and camera GRBG->RGB3 `1.16 ms -> 1.50 ms`. The kernel change was removed.
 
 - [ ] Close `motion::absolute_difference` derived-luma gap.
   - Current refreshed worst ratio: 12.30x slower than OpenCV on equal_rows BGR3->R8.
