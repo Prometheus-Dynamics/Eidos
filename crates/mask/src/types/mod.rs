@@ -655,7 +655,6 @@ pub struct Skeletonize {
     pub(crate) config: SkeletonizeConfig,
     pub(crate) metrics: CvMetricsState,
     pub(crate) eroded: Option<MaskFrame>,
-    pub(crate) opened: Option<MaskFrame>,
     pub(crate) next: Option<MaskFrame>,
     pub(crate) zhang_suen_current: Vec<u8>,
     pub(crate) zhang_suen_marks_u16: Vec<u16>,

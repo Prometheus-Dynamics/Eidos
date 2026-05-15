@@ -9,7 +9,6 @@ impl Skeletonize {
             config,
             metrics: eidos_core::CvMetricsState::new(CvOperationId::MaskSkeletonize),
             eroded: None,
-            opened: None,
             next: None,
             zhang_suen_current: Vec::new(),
             zhang_suen_marks_u16: Vec::new(),
@@ -37,7 +36,6 @@ impl Skeletonize {
 
     pub fn scratch_capacity_bytes(&self) -> usize {
         mask_storage_bytes(self.eroded.as_ref())
-            .saturating_add(mask_storage_bytes(self.opened.as_ref()))
             .saturating_add(mask_storage_bytes(self.next.as_ref()))
             .saturating_add(self.zhang_suen_current.capacity())
             .saturating_add(
@@ -121,7 +119,6 @@ impl Skeletonize {
         }
         ensure_reusable_mask_like(args.src, &mut self.eroded)?;
         copy_mask(args.src, self.eroded.as_mut().expect("eroded"))?;
-        self.opened = None;
         ensure_reusable_mask_like(args.src, &mut self.next)?;
         zero_mask(self.next.as_mut().expect("next"))?;
         let mut current_bounds = mask_foreground_bounds(self.eroded.as_ref().expect("eroded"))?;
