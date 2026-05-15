@@ -224,7 +224,9 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Rejected sub-task: replacing the touched-bin 8x8 path with a fixed 256-bin local histogram scan avoided shared scratch but regressed every row; focused comparison at `/tmp/eidos-clahe-scan-compare.md` showed camera R8 `3.09 ms -> 12.63 ms`, random R8 `15.01 ms -> 20.46 ms`, and no time improvements. Keep the touched-bin path.
   - Completed sub-task: exact 8x8 histogram rows now use an unrolled touched-bin accumulator while keeping the existing table/apply path.
   - Proof: `cargo test -p eidos-filter clahe`; focused comparison at `/tmp/eidos-clahe-hist-unroll-compare.md` showed `0` strict regressions and `0` scratch regressions; loose guard showed `11` improvements and `0` regressions, gradient worst moved `10.76 ms -> 9.77 ms`, camera worst moved to `3.05 ms`, and scratch stayed `1.31 KiB`.
-  - Remaining: random rows are still `14.74-14.88 ms`.
+  - Completed sub-task: exact 8x8 table application now uses explicit eight-byte table lookups instead of the generic tiny destination loop.
+  - Proof: `cargo test -p eidos-filter clahe`; focused 1080p all-fixture comparison from `/tmp/eidos-clahe-before-1778885609` to `/tmp/eidos-clahe-apply8-after` had `0` time regressions, `0` scratch regressions, and `5` guarded improvements; gradient NV12 improved `15.53 ms -> 11.82 ms`, random R8 improved `19.35 ms -> 17.28 ms`, and scratch stayed at `1.26-1.31 KiB`.
+  - Remaining: current random rows are still `17.28-18.60 ms`; camera rows are still `3.36-3.38 ms`, so CLAHE remains open for the ArUco preprocessing target.
 
 - [x] Reduce `mask::distance_transform_l2`.
   - Current worst: 21.70 ms.

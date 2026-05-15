@@ -512,9 +512,20 @@ fn apply_tile_table_8x8(
     }
     for y in y0..y0 + 8 {
         let start = y * stride + x0;
-        for value in &mut data[start..start + 8] {
-            *value = table[*value as usize];
-        }
+        apply_table_row_8(&mut data[start..start + 8], table);
     }
     Ok(())
+}
+
+#[inline(always)]
+fn apply_table_row_8(row: &mut [u8], table: &[u8; 256]) {
+    debug_assert_eq!(row.len(), 8);
+    row[0] = table[row[0] as usize];
+    row[1] = table[row[1] as usize];
+    row[2] = table[row[2] as usize];
+    row[3] = table[row[3] as usize];
+    row[4] = table[row[4] as usize];
+    row[5] = table[row[5] as usize];
+    row[6] = table[row[6] as usize];
+    row[7] = table[row[7] as usize];
 }
