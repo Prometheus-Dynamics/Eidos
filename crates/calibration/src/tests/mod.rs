@@ -65,6 +65,78 @@ fn estimates_homography_from_more_than_four_point_pairs() {
 }
 
 #[test]
+fn homography_degeneracy_audit_rejects_underconstrained_and_collinear_pairs() {
+    let too_few = [
+        CalibrationPointPair {
+            object: Point2 { x: 0.0, y: 0.0 },
+            image: Point2 { x: 10.0, y: 20.0 },
+        },
+        CalibrationPointPair {
+            object: Point2 { x: 1.0, y: 0.0 },
+            image: Point2 { x: 12.0, y: 20.0 },
+        },
+        CalibrationPointPair {
+            object: Point2 { x: 2.0, y: 0.0 },
+            image: Point2 { x: 14.0, y: 20.0 },
+        },
+    ];
+    let too_few_report = audit_homography_degeneracy(&too_few);
+    assert_eq!(
+        too_few_report,
+        HomographyDegeneracyReport {
+            point_count: 3,
+            has_enough_points: false,
+            object_area: 0.0,
+            image_area: 0.0,
+            is_degenerate: true,
+        }
+    );
+    assert_eq!(estimate_homography_normalized(&too_few), None);
+    assert_eq!(
+        estimate_homography_ransac(&too_few, HomographyRansacConfig::default()),
+        None
+    );
+
+    let collinear = [
+        CalibrationPointPair {
+            object: Point2 { x: 0.0, y: 0.0 },
+            image: Point2 { x: 10.0, y: 20.0 },
+        },
+        CalibrationPointPair {
+            object: Point2 { x: 1.0, y: 0.0 },
+            image: Point2 { x: 12.0, y: 20.0 },
+        },
+        CalibrationPointPair {
+            object: Point2 { x: 2.0, y: 0.0 },
+            image: Point2 { x: 14.0, y: 20.0 },
+        },
+        CalibrationPointPair {
+            object: Point2 { x: 3.0, y: 0.0 },
+            image: Point2 { x: 16.0, y: 20.0 },
+        },
+    ];
+    let collinear_report = audit_homography_degeneracy(&collinear);
+    assert!(collinear_report.has_enough_points);
+    assert_eq!(collinear_report.object_area, 0.0);
+    assert_eq!(collinear_report.image_area, 0.0);
+    assert!(collinear_report.is_degenerate);
+    assert_eq!(estimate_homography_normalized(&collinear), None);
+}
+
+#[test]
+fn apply_homography_and_decompose_reject_non_finite_degenerate_cases() {
+    let zero_w = Homography3 {
+        m: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 0.0]],
+    };
+    assert_eq!(apply_homography(zero_w, Point2 { x: 1.0, y: 2.0 }), None);
+
+    let non_finite = Homography3 {
+        m: [[1.0, 0.0, f64::INFINITY], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+    };
+    assert_eq!(decompose_homography(non_finite), None);
+}
+
+#[test]
 fn ransac_homography_rejects_outlier_pair() {
     let pairs = [
         CalibrationPointPair {
