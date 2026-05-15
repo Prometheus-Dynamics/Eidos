@@ -161,6 +161,53 @@ fn component_labels_can_hide_area() {
 }
 
 #[test]
+fn draw_adapter_reuse_helpers_clear_outputs_for_empty_inputs() {
+    let components = Components::default();
+    let component_drawer =
+        ComponentLabelDrawer::new(ComponentLabelStyle::default(), DrawConfig::default());
+    let mut labels = vec![LabelText {
+        text: "stale".to_owned(),
+        position: PointI { x: 9, y: 9 },
+        anchor: TextAnchor::TopLeft,
+        style: TextStyle::default(),
+    }];
+    let labels_capacity = labels.capacity();
+    let mut component_primitives = vec![DrawPrimitive::Rect {
+        rect: RectI {
+            x: 1,
+            y: 1,
+            width: 2,
+            height: 2,
+        },
+        color: Rgba8::RED,
+        filled: false,
+    }];
+    let component_capacity = component_primitives.capacity();
+
+    component_drawer.component_labels_into(&components, &mut labels);
+    component_drawer.component_primitives_into(&components, &mut component_primitives);
+
+    assert!(labels.is_empty());
+    assert!(labels.capacity() >= labels_capacity);
+    assert!(component_primitives.is_empty());
+    assert!(component_primitives.capacity() >= component_capacity);
+
+    let flow_drawer = FlowVectorDrawer::new(FlowVectorStyle::default(), DrawConfig::default());
+    let mut flow_primitives = vec![DrawPrimitive::Arrow {
+        start: PointI { x: 0, y: 0 },
+        end: PointI { x: 1, y: 1 },
+        color: Rgba8::GREEN,
+        head_len: 1,
+    }];
+    let flow_capacity = flow_primitives.capacity();
+
+    flow_drawer.observation_primitives_into(&[], &mut flow_primitives);
+
+    assert!(flow_primitives.is_empty());
+    assert!(flow_primitives.capacity() >= flow_capacity);
+}
+
+#[test]
 fn pose_axes_drawer_projects_pose_axes_to_arrows() {
     let calibration = CameraCalibration {
         intrinsics: CameraIntrinsics::new(10.0, 10.0, 2.0, 2.0),
