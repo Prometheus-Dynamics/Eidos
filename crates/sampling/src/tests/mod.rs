@@ -595,6 +595,104 @@ pub(super) fn sample_packed_color_returns_shared_pixel_types() {
 }
 
 #[test]
+pub(super) fn sample_packed_color_handles_one_column_padded_sources() {
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 1,
+        height: 5,
+    })
+    .format(FixtureFormat::Rgba)
+    .stride_padding(3)
+    .build()
+    .expect("frame");
+    let pixels = [
+        [10, 20, 30, 40],
+        [30, 40, 50, 60],
+        [50, 60, 70, 80],
+        [100, 110, 120, 130],
+        [200, 210, 220, 230],
+    ];
+    frame
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| row.data().copy_from_slice(&pixels[y]));
+    let rows = packed_color_source(&frame)
+        .expect("packed")
+        .rows()
+        .expect("rows");
+
+    assert_eq!(
+        sample_rgb8(BorderMode::Clamp, rows, 1, 5, -1, 3).unwrap(),
+        Rgb8 {
+            r: 100,
+            g: 110,
+            b: 120
+        }
+    );
+    assert_eq!(
+        sample_rgba8(BorderMode::Clamp, rows, 1, 5, 0, 4).unwrap(),
+        Rgba8 {
+            r: 200,
+            g: 210,
+            b: 220,
+            a: 230
+        }
+    );
+    assert_eq!(
+        sample_pixel_value_bilinear(BorderMode::Clamp, rows, 1, 5, 0.0, 2.5).unwrap(),
+        PixelValue::rgba(75, 85, 95, 105)
+    );
+
+    let patch = extract_color_patch(
+        BorderMode::Clamp,
+        rows,
+        SampleSize {
+            width: 1,
+            height: 5,
+        },
+        PatchOrigin { x: 0, y: 1 },
+        SampleSize {
+            width: 1,
+            height: 3,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        patch.pixels,
+        vec![
+            PixelValue::rgba(30, 40, 50, 60),
+            PixelValue::rgba(50, 60, 70, 80),
+            PixelValue::rgba(100, 110, 120, 130),
+        ]
+    );
+
+    let mut borrowed = vec![PixelValue::luma(0); 2];
+    fill_color_patch_subpixel(
+        BorderMode::Clamp,
+        rows,
+        SampleSize {
+            width: 1,
+            height: 5,
+        },
+        SamplePoint { x: 0.0, y: 1.5 },
+        1.0,
+        1.0,
+        SampleSize {
+            width: 1,
+            height: 2,
+        },
+        &mut borrowed,
+    )
+    .unwrap();
+    assert_eq!(
+        borrowed,
+        vec![
+            PixelValue::rgba(40, 50, 60, 70),
+            PixelValue::rgba(75, 85, 95, 105),
+        ]
+    );
+}
+
+#[test]
 pub(super) fn packed_patch_extraction_covers_rgb_bgr_rgba_and_bgra_formats() {
     for (format, expected) in [
         (FixtureFormat::Rgb3, PixelValue::rgb(0, 1, 2)),
