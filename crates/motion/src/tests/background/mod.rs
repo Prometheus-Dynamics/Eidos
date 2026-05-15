@@ -575,6 +575,123 @@ fn running_variance_background_matches_full_frame_oracle_for_sigma_and_update_po
 }
 
 #[test]
+fn running_background_models_match_one_column_oracles_without_touching_padding() {
+    let first_values = [10, 40, 80, 120, 200];
+    let second_values = [12, 80, 50, 180, 160];
+    let third_values = [30, 75, 100, 160, 210];
+    let first = grey_frame(1, 5, 3, &first_values);
+    let second = grey_frame(1, 5, 3, &second_values);
+    let third = grey_frame(1, 5, 3, &third_values);
+
+    let average_config = RunningAverageBackgroundConfig {
+        alpha: 0.25,
+        threshold: 25,
+        update_policy: BackgroundUpdatePolicy::AdaptAlways,
+        ..RunningAverageBackgroundConfig::default()
+    };
+    let mut average = RunningAverageBackground::new(average_config);
+    let mut average_dst = motion_mask(1, 5, 2);
+    let mut expected_average_model: Vec<f32> =
+        first_values.iter().map(|&value| f32::from(value)).collect();
+
+    average
+        .apply(RunningAverageBackgroundArgs {
+            frame: &first,
+            dst: &mut average_dst,
+        })
+        .expect("average initialize");
+    assert_eq!(visible_mask_pixels(&average_dst, 1, 5), vec![0; 5]);
+    assert_mask_padding(&average_dst, 1, 5, 2);
+
+    let expected_average_second =
+        running_average_oracle_step(average_config, &mut expected_average_model, &second_values);
+    average
+        .apply(RunningAverageBackgroundArgs {
+            frame: &second,
+            dst: &mut average_dst,
+        })
+        .expect("average second");
+    assert_eq!(
+        visible_mask_pixels(&average_dst, 1, 5),
+        expected_average_second
+    );
+    assert_mask_padding(&average_dst, 1, 5, 2);
+
+    let expected_average_third =
+        running_average_oracle_step(average_config, &mut expected_average_model, &third_values);
+    average
+        .apply(RunningAverageBackgroundArgs {
+            frame: &third,
+            dst: &mut average_dst,
+        })
+        .expect("average third");
+    assert_eq!(
+        visible_mask_pixels(&average_dst, 1, 5),
+        expected_average_third
+    );
+    assert_mask_padding(&average_dst, 1, 5, 2);
+
+    let variance_config = RunningVarianceBackgroundConfig {
+        alpha: 0.5,
+        variance_alpha: 0.25,
+        threshold: 18,
+        sigma_threshold: 2.0,
+        initial_variance: 36.0,
+        update_policy: BackgroundUpdatePolicy::AdaptAlways,
+        ..RunningVarianceBackgroundConfig::default()
+    };
+    let mut variance = RunningVarianceBackground::new(variance_config);
+    let mut variance_dst = motion_mask(1, 5, 2);
+    let mut expected_mean: Vec<f32> = first_values.iter().map(|&value| f32::from(value)).collect();
+    let mut expected_variance = vec![variance_config.initial_variance; first_values.len()];
+
+    variance
+        .apply(RunningVarianceBackgroundArgs {
+            frame: &first,
+            dst: &mut variance_dst,
+        })
+        .expect("variance initialize");
+    assert_eq!(visible_mask_pixels(&variance_dst, 1, 5), vec![0; 5]);
+    assert_mask_padding(&variance_dst, 1, 5, 2);
+
+    let expected_variance_second = running_variance_oracle_step(
+        variance_config,
+        &mut expected_mean,
+        &mut expected_variance,
+        &second_values,
+    );
+    variance
+        .apply(RunningVarianceBackgroundArgs {
+            frame: &second,
+            dst: &mut variance_dst,
+        })
+        .expect("variance second");
+    assert_eq!(
+        visible_mask_pixels(&variance_dst, 1, 5),
+        expected_variance_second
+    );
+    assert_mask_padding(&variance_dst, 1, 5, 2);
+
+    let expected_variance_third = running_variance_oracle_step(
+        variance_config,
+        &mut expected_mean,
+        &mut expected_variance,
+        &third_values,
+    );
+    variance
+        .apply(RunningVarianceBackgroundArgs {
+            frame: &third,
+            dst: &mut variance_dst,
+        })
+        .expect("variance third");
+    assert_eq!(
+        visible_mask_pixels(&variance_dst, 1, 5),
+        expected_variance_third
+    );
+    assert_mask_padding(&variance_dst, 1, 5, 2);
+}
+
+#[test]
 fn running_variance_background_reads_first_class_luma_sources() {
     for format in [
         FixtureFormat::Rgb3,
@@ -752,6 +869,19 @@ fn visible_mask_pixels(mask: &MotionMask, width: usize, height: usize) -> Vec<u8
         out.extend_from_slice(&plane.data()[y * stride..y * stride + width]);
     }
     out
+}
+
+fn assert_mask_padding(mask: &MotionMask, width: usize, height: usize, padding: usize) {
+    let frame = mask.as_frame();
+    let plane = frame.planes().pop().expect("plane");
+    let stride = plane.stride();
+    for y in 0..height {
+        assert_eq!(
+            &plane.data()[y * stride + width..y * stride + width + padding],
+            vec![0xA5; padding].as_slice(),
+            "padding row {y}"
+        );
+    }
 }
 
 fn running_average_oracle_step(
