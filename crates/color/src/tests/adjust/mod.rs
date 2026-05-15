@@ -245,6 +245,58 @@ fn channel_swap_uses_direct_alpha_add_and_drop_rows() {
 }
 
 #[test]
+fn channel_swap_matches_expected_odd_and_degenerate_shapes() {
+    let pixels = [
+        Rgba8 {
+            r: 1,
+            g: 2,
+            b: 3,
+            a: 4,
+        },
+        Rgba8 {
+            r: 10,
+            g: 20,
+            b: 30,
+            a: 40,
+        },
+        Rgba8 {
+            r: 100,
+            g: 110,
+            b: 120,
+            a: 130,
+        },
+    ];
+    for (width, height) in [(3, 1), (1, 3)] {
+        let src = packed_frame(FixtureFormat::Rgba, width, height, 2, &pixels);
+        let mut dst = FrameFixture::new(FixtureSize { width, height })
+            .format(FixtureFormat::Bgra)
+            .stride_padding(3)
+            .build()
+            .expect("dst");
+
+        ChannelSwap::new()
+            .apply(ColorConvertArgs {
+                src: &src,
+                dst: &mut dst,
+            })
+            .expect("channel swap");
+
+        assert_eq!(
+            visible_packed_pixels(&dst, FixtureFormat::Bgra, width as usize, height as usize),
+            pixels,
+            "{width}x{height}"
+        );
+        assert_row_padding(
+            &dst,
+            width as usize,
+            height as usize,
+            packed_bpp(FixtureFormat::Bgra),
+            3,
+        );
+    }
+}
+
+#[test]
 fn in_place_channel_swap_and_alpha_helpers_mutate_supported_layouts() {
     let mut frame = FrameFixture::new(FixtureSize {
         width: 1,
@@ -349,6 +401,68 @@ fn alpha_premultiply_and_unpremultiply_match_edge_value_oracles() {
 
         let plane = frame.planes().pop().expect("plane");
         assert_eq!(&plane.data()[4 * packed_bpp(format)..], &[0xA5, 0xA5]);
+    }
+}
+
+#[test]
+fn alpha_helpers_match_expected_odd_and_degenerate_shapes() {
+    let pixels = [
+        Rgba8 {
+            r: 255,
+            g: 128,
+            b: 64,
+            a: 32,
+        },
+        Rgba8 {
+            r: 32,
+            g: 128,
+            b: 255,
+            a: 96,
+        },
+        Rgba8 {
+            r: 200,
+            g: 100,
+            b: 50,
+            a: 192,
+        },
+    ];
+    for (format, width, height) in [(FixtureFormat::Rgba, 3, 1), (FixtureFormat::Bgra, 1, 3)] {
+        let mut frame = packed_frame(format, width, height, 3, &pixels);
+        AlphaPremultiply::new()
+            .apply(ColorAdjustArgs { frame: &mut frame })
+            .expect("premultiply");
+        let premultiplied = pixels
+            .iter()
+            .copied()
+            .map(alpha_premultiply_oracle)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            visible_packed_pixels(&frame, format, width as usize, height as usize),
+            premultiplied,
+            "premultiply {format:?} {width}x{height}"
+        );
+
+        AlphaUnpremultiply::new()
+            .apply(ColorAdjustArgs { frame: &mut frame })
+            .expect("unpremultiply");
+        let unpremultiplied = premultiplied
+            .iter()
+            .copied()
+            .map(alpha_unpremultiply_oracle)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            visible_packed_pixels(&frame, format, width as usize, height as usize),
+            unpremultiplied,
+            "unpremultiply {format:?} {width}x{height}"
+        );
+
+        assert_row_padding(
+            &frame,
+            width as usize,
+            height as usize,
+            packed_bpp(format),
+            3,
+        );
     }
 }
 
@@ -1877,6 +1991,26 @@ fn visible_packed_pixels(
         }
     }
     out
+}
+
+fn assert_row_padding(
+    frame: &FrameLease,
+    width: usize,
+    height: usize,
+    bytes_per_pixel: usize,
+    padding: usize,
+) {
+    let shape = frame.plane_shape(0).expect("shape");
+    let plane = frame.planes().pop().expect("plane");
+    let visible = width * bytes_per_pixel;
+    for y in 0..height {
+        let start = y * shape.stride + visible;
+        assert_eq!(
+            &plane.data()[start..start + padding],
+            vec![0xA5; padding].as_slice(),
+            "padding row {y}"
+        );
+    }
 }
 
 fn encode_packed_pixel(format: FixtureFormat, pixel: Rgba8, dst: &mut [u8]) {
