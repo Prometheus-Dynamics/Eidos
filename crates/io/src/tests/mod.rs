@@ -503,6 +503,50 @@ pub(super) fn raw_frame_load_report_detects_padded_input() {
 }
 
 #[test]
+pub(super) fn io_decode_paths_emit_native_formats_without_conversion() {
+    let base = std::env::temp_dir().join(format!("eidos-native-decode-{}", std::process::id()));
+    fs::create_dir_all(&base).expect("dir");
+    let pgm_path = base.join("fixture.pgm");
+    let ppm_path = base.join("fixture.ppm");
+    let raw_path = base.join("fixture.raw");
+    fs::write(&pgm_path, b"P5\n1 1\n255\n\x07").expect("pgm");
+    fs::write(&ppm_path, b"P6\n1 1\n255\n\x01\x02\x03").expect("ppm");
+    fs::write(&raw_path, [9u8]).expect("raw");
+    let raw_spec = RawFrameSpec {
+        fourcc: "R8".to_owned(),
+        width: 1,
+        height: 1,
+        stride: 1,
+        timestamp: 0,
+    };
+
+    let (pgm, pgm_report) = load_pgm_with_report(LoadDebugImage::new(&pgm_path)).expect("pgm");
+    let (ppm, ppm_report) = load_ppm_with_report(LoadDebugImage::new(&ppm_path)).expect("ppm");
+    let (raw, raw_report) = load_raw_frame_with_report(LoadRawFrame {
+        path: &raw_path,
+        spec: &raw_spec,
+    })
+    .expect("raw");
+
+    assert_eq!(pgm.descriptor().fourcc, FourCc::R8);
+    assert_eq!(pgm_report.metrics.output_format, Some(FourCc::R8));
+    assert_eq!(ppm.descriptor().fourcc, FourCc::RGB3);
+    assert_eq!(ppm_report.metrics.output_format, Some(FourCc::RGB3));
+    assert_eq!(raw.descriptor().fourcc, FourCc::R8);
+    assert_eq!(raw_report.metrics.output_format, Some(FourCc::R8));
+    for metrics in [
+        &pgm_report.metrics,
+        &ppm_report.metrics,
+        &raw_report.metrics,
+    ] {
+        assert_eq!(metrics.selected_path, CvPathKind::Native);
+        assert_eq!(metrics.counters.conversions, 0);
+        assert_eq!(metrics.counters.materializations, 0);
+    }
+    let _ = fs::remove_dir_all(base);
+}
+
+#[test]
 pub(super) fn raw_frame_load_rejects_mismatched_length() {
     let path = std::env::temp_dir().join(format!("eidos-raw-short-{}.raw", std::process::id()));
     fs::write(&path, [1, 2, 3]).expect("raw");
