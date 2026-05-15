@@ -424,14 +424,20 @@ impl HudItem {
 
 impl HudLayout {
     pub fn labels_for(&self, items: &[HudItem]) -> Vec<LabelText> {
+        let mut labels = Vec::with_capacity(items.len());
+        self.labels_for_into(items, &mut labels);
+        labels
+    }
+
+    pub fn labels_for_into(&self, items: &[HudItem], labels: &mut Vec<LabelText>) {
+        labels.clear();
+        labels.reserve(items.len().saturating_sub(labels.capacity()));
         let style = self.style.normalized();
         let line_step = estimate_text_extent("M", style)
             .height
             .saturating_add(self.line_gap) as i32;
-        items
-            .iter()
-            .enumerate()
-            .map(|(index, item)| LabelText {
+        labels.extend(items.iter().enumerate().map(|(index, item)| {
+            LabelText {
                 text: item.display_text(),
                 position: PointI {
                     x: self.origin.x,
@@ -442,8 +448,8 @@ impl HudLayout {
                 },
                 anchor: self.anchor,
                 style,
-            })
-            .collect()
+            }
+        }));
     }
 }
 

@@ -47,7 +47,7 @@ fn formats_hud_numeric_items_into_label_lines() {
         line_gap: 1,
         ..HudLayout::default()
     };
-    let labels = layout.labels_for(&[
+    let items = [
         HudItem::new("frames", HudValue::U64(42)),
         HudItem::new(
             "fps",
@@ -56,9 +56,14 @@ fn formats_hud_numeric_items_into_label_lines() {
                 decimals: 1,
             },
         ),
-    ]);
+    ];
+    let labels = layout.labels_for(&items);
+    let mut reused_labels = Vec::with_capacity(4);
+    layout.labels_for_into(&items, &mut reused_labels);
 
     assert_eq!(labels.len(), 2);
+    assert_eq!(reused_labels, labels);
+    assert!(reused_labels.capacity() >= 4);
     assert_eq!(labels[0].text, "frames: 42");
     assert_eq!(labels[0].position, PointI { x: 2, y: 3 });
     assert_eq!(labels[1].text, "fps: 30.0");
