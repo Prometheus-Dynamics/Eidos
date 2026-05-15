@@ -825,7 +825,25 @@ fn encoded_lab_paths_track_exact_lab_math() {
 }
 
 #[test]
-fn rgb_to_lab_roi_uses_same_encoded_output_as_full_frame() {
+fn rgb_to_lab_roi_matches_encoded_oracle_without_touching_other_pixels() {
+    let pixels = [
+        Rgb8 { r: 0, g: 0, b: 0 },
+        Rgb8 {
+            r: 24,
+            g: 180,
+            b: 96,
+        },
+        Rgb8 {
+            r: 120,
+            g: 80,
+            b: 200,
+        },
+        Rgb8 {
+            r: 255,
+            g: 255,
+            b: 255,
+        },
+    ];
     let mut src = FrameFixture::new(FixtureSize {
         width: 4,
         height: 1,
@@ -833,34 +851,7 @@ fn rgb_to_lab_roi_uses_same_encoded_output_as_full_frame() {
     .format(FixtureFormat::Rgba)
     .build()
     .expect("src");
-    fill_pixels(
-        &mut src,
-        &[
-            Rgb8 { r: 0, g: 0, b: 0 },
-            Rgb8 {
-                r: 24,
-                g: 180,
-                b: 96,
-            },
-            Rgb8 {
-                r: 120,
-                g: 80,
-                b: 200,
-            },
-            Rgb8 {
-                r: 255,
-                g: 255,
-                b: 255,
-            },
-        ],
-    );
-    let mut full = FrameFixture::new(FixtureSize {
-        width: 4,
-        height: 1,
-    })
-    .format(FixtureFormat::Rgba)
-    .build()
-    .expect("full");
+    fill_pixels(&mut src, &pixels);
     let mut roi = FrameFixture::new(FixtureSize {
         width: 4,
         height: 1,
@@ -869,12 +860,6 @@ fn rgb_to_lab_roi_uses_same_encoded_output_as_full_frame() {
     .build()
     .expect("roi");
 
-    RgbToLabFrame::new()
-        .apply(ColorConvertArgs {
-            src: &src,
-            dst: &mut full,
-        })
-        .expect("full lab");
     RgbToLabFrame::new()
         .apply_roi(ColorConvertRoiArgs {
             src: &src,
@@ -888,10 +873,23 @@ fn rgb_to_lab_roi_uses_same_encoded_output_as_full_frame() {
         })
         .expect("roi lab");
 
-    let full_plane = full.planes().pop().expect("full plane");
     let roi_plane = roi.planes().pop().expect("roi plane");
+    let expected_left = crate::rows::rgb_to_encoded_lab(pixels[1]);
+    let expected_right = crate::rows::rgb_to_encoded_lab(pixels[2]);
     assert_eq!(&roi_plane.data()[0..4], &[0, 0, 0, 0]);
-    assert_eq!(&roi_plane.data()[4..12], &full_plane.data()[4..12]);
+    assert_eq!(
+        &roi_plane.data()[4..12],
+        &[
+            expected_left.r,
+            expected_left.g,
+            expected_left.b,
+            77,
+            expected_right.r,
+            expected_right.g,
+            expected_right.b,
+            77
+        ]
+    );
     assert_eq!(&roi_plane.data()[12..16], &[0, 0, 0, 0]);
 }
 

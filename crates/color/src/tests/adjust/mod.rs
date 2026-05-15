@@ -1280,49 +1280,51 @@ fn ycbcr_roi_conversions_match_oracles_without_touching_other_pixels() {
 }
 
 #[test]
-fn lab_to_rgb_roi_matches_full_frame_path() {
-    let mut rgb_src = FrameFixture::new(FixtureSize {
-        width: 4,
-        height: 1,
-    })
-    .format(FixtureFormat::Rgba)
-    .build()
-    .expect("rgb src");
-    fill_pixels(
-        &mut rgb_src,
-        &[
-            Rgb8 { r: 0, g: 0, b: 0 },
-            Rgb8 {
-                r: 24,
-                g: 180,
-                b: 96,
-            },
-            Rgb8 {
-                r: 120,
-                g: 80,
-                b: 200,
-            },
-            Rgb8 {
-                r: 255,
-                g: 255,
-                b: 255,
-            },
-        ],
-    );
-    let mut lab_src = FrameFixture::new(FixtureSize {
-        width: 4,
-        height: 1,
-    })
-    .format(FixtureFormat::Rgba)
-    .build()
-    .expect("lab src");
-    let mut full = FrameFixture::new(FixtureSize {
-        width: 4,
-        height: 1,
-    })
-    .format(FixtureFormat::Rgba)
-    .build()
-    .expect("full");
+fn lab_to_rgb_roi_matches_encoded_oracle_without_touching_other_pixels() {
+    let rgb_pixels = [
+        Rgba8 {
+            r: 0,
+            g: 0,
+            b: 0,
+            a: 77,
+        },
+        Rgba8 {
+            r: 24,
+            g: 180,
+            b: 96,
+            a: 77,
+        },
+        Rgba8 {
+            r: 120,
+            g: 80,
+            b: 200,
+            a: 77,
+        },
+        Rgba8 {
+            r: 255,
+            g: 255,
+            b: 255,
+            a: 77,
+        },
+    ];
+    let lab_pixels = rgb_pixels
+        .iter()
+        .copied()
+        .map(|pixel| {
+            let lab = crate::rows::rgb_to_encoded_lab(Rgb8 {
+                r: pixel.r,
+                g: pixel.g,
+                b: pixel.b,
+            });
+            Rgba8 {
+                r: lab.r,
+                g: lab.g,
+                b: lab.b,
+                a: pixel.a,
+            }
+        })
+        .collect::<Vec<_>>();
+    let lab_src = packed_frame(FixtureFormat::Rgba, 4, 1, 0, &lab_pixels);
     let mut roi = FrameFixture::new(FixtureSize {
         width: 4,
         height: 1,
@@ -1331,18 +1333,6 @@ fn lab_to_rgb_roi_matches_full_frame_path() {
     .build()
     .expect("roi");
 
-    RgbToLabFrame::new()
-        .apply(ColorConvertArgs {
-            src: &rgb_src,
-            dst: &mut lab_src,
-        })
-        .expect("rgb to lab");
-    LabToRgbFrame::new()
-        .apply(ColorConvertArgs {
-            src: &lab_src,
-            dst: &mut full,
-        })
-        .expect("full lab to rgb");
     LabToRgbFrame::new()
         .apply_roi(ColorConvertRoiArgs {
             src: &lab_src,
@@ -1356,10 +1346,25 @@ fn lab_to_rgb_roi_matches_full_frame_path() {
         })
         .expect("roi lab to rgb");
 
-    let full_plane = full.planes().pop().expect("full plane");
     let roi_plane = roi.planes().pop().expect("roi plane");
+    let expected_left =
+        crate::rows::encoded_lab_to_rgb8(lab_pixels[1].r, lab_pixels[1].g, lab_pixels[1].b);
+    let expected_right =
+        crate::rows::encoded_lab_to_rgb8(lab_pixels[2].r, lab_pixels[2].g, lab_pixels[2].b);
     assert_eq!(&roi_plane.data()[0..4], &[0, 0, 0, 0]);
-    assert_eq!(&roi_plane.data()[4..12], &full_plane.data()[4..12]);
+    assert_eq!(
+        &roi_plane.data()[4..12],
+        &[
+            expected_left.r,
+            expected_left.g,
+            expected_left.b,
+            lab_pixels[1].a,
+            expected_right.r,
+            expected_right.g,
+            expected_right.b,
+            lab_pixels[2].a
+        ]
+    );
     assert_eq!(&roi_plane.data()[12..16], &[0, 0, 0, 0]);
 }
 
