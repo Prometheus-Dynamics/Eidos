@@ -271,6 +271,44 @@ fn quad_detection_decoder_returns_structured_detection() {
 }
 
 #[test]
+fn quad_detection_decoder_clears_reused_output_when_candidate_rejects() {
+    let dict = dictionary(ArucoDictionaryKind::Aruco4x4_50);
+    let mut grid = BitGrid::from_marker(dict, 22, 0).expect("grid");
+    grid.bits[0] = !grid.bits[0];
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 4,
+    })
+    .stride_padding(2)
+    .build()
+    .expect("frame");
+    write_grid_to_frame(&mut frame, &grid);
+    let quads = ArucoQuads {
+        items: vec![unit_quad_4x4()],
+    };
+    let mut output = ArucoDetections {
+        items: vec![ArucoDetection2d {
+            id: 99,
+            rotation: 0,
+            hamming_distance: 0,
+            quad: unit_quad_4x4(),
+        }],
+    };
+
+    QuadDetectionDecoder::new(dict, 0)
+        .apply_into(
+            DecodeQuadsArgs {
+                frame: &frame,
+                quads: &quads,
+            },
+            &mut output,
+        )
+        .expect("decode into reused output");
+
+    assert!(output.items.is_empty());
+}
+
+#[test]
 fn tag_pose_estimator_consumes_detections_calibration_and_tag_size() {
     let detections = ArucoDetections {
         items: vec![ArucoDetection2d {
