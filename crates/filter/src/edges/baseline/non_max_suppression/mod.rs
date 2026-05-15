@@ -131,20 +131,39 @@ pub(crate) fn non_max_suppression_rows_interior(
         if result.is_err() {
             return;
         }
-        for x in 1..width - 1 {
-            let value = curr[x];
-            if value < threshold {
-                dst[x] = 0;
-                continue;
-            }
-            let sector = ((ori[x] as u16 + 16) / 32) & 3;
-            let (n0, n1) = match sector {
-                0 => (curr[x - 1], curr[x + 1]),
-                1 => (prev[x + 1], next[x - 1]),
-                2 => (prev[x], next[x]),
-                _ => (prev[x - 1], next[x + 1]),
-            };
-            dst[x] = if value >= n0 && value >= n1 { value } else { 0 };
+        let mut x = 1usize;
+        macro_rules! suppress_one {
+            ($x:expr) => {{
+                let idx = $x;
+                let value = curr[idx];
+                if value < threshold {
+                    dst[idx] = 0;
+                } else {
+                    let sector = nms_sector(ori[idx]);
+                    let (n0, n1) = match sector {
+                        0 => (curr[idx - 1], curr[idx + 1]),
+                        1 => (prev[idx + 1], next[idx - 1]),
+                        2 => (prev[idx], next[idx]),
+                        _ => (prev[idx - 1], next[idx + 1]),
+                    };
+                    dst[idx] = if value >= n0 && value >= n1 { value } else { 0 };
+                }
+            }};
+        }
+        while x + 7 < width - 1 {
+            suppress_one!(x);
+            suppress_one!(x + 1);
+            suppress_one!(x + 2);
+            suppress_one!(x + 3);
+            suppress_one!(x + 4);
+            suppress_one!(x + 5);
+            suppress_one!(x + 6);
+            suppress_one!(x + 7);
+            x += 8;
+        }
+        while x < width - 1 {
+            suppress_one!(x);
+            x += 1;
         }
         let x = width - 1;
         dst[x] = non_max_suppression_pixel(mag_rows, ori, width, height, threshold, x, y)
@@ -193,7 +212,7 @@ pub(crate) fn nms_neighbors(
     width: usize,
     height: usize,
 ) -> ((usize, usize), (usize, usize)) {
-    let sector = ((orientation as u16 + 16) / 32) % 4;
+    let sector = nms_sector(orientation);
     let left = x.saturating_sub(1);
     let right = x.saturating_add(1).min(width.saturating_sub(1));
     let up = y.saturating_sub(1);
@@ -204,4 +223,20 @@ pub(crate) fn nms_neighbors(
         2 => ((x, up), (x, down)),
         _ => ((left, up), (right, down)),
     }
+}
+
+#[inline]
+fn nms_sector(orientation: u8) -> u8 {
+    const SECTORS: [u8; 256] = build_nms_sector_table();
+    SECTORS[orientation as usize]
+}
+
+const fn build_nms_sector_table() -> [u8; 256] {
+    let mut sectors = [0u8; 256];
+    let mut value = 0usize;
+    while value < 256 {
+        sectors[value] = (((value as u16 + 16) / 32) & 3) as u8;
+        value += 1;
+    }
+    sectors
 }

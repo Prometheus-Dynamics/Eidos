@@ -221,9 +221,12 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Current worst: 21.51 ms.
   - Completed sub-task: replaced per-pixel orientation sector division/modulo with a 256-entry compile-time sector table while keeping the same branchy scalar neighbor selection.
   - Proof: focused 1080p all-fixture comparison with `120` iterations had `0` time regressions and `0` scratch regressions; `20/21` rows improved, random worst changed from `23.40 ms` to `19.34 ms`, and scratch stayed `0 B`.
+  - Completed sub-task: interior rows now unroll the exact scalar sector-table body by 8 pixels, preserving the same threshold branch, sector mapping, and neighbor comparisons.
+  - Proof: focused 1080p all-fixture comparison at `/tmp/eidos-nms-unroll8-compare.md` had `0` time regressions and `0` scratch regressions; strict guard found `15` rows over `10%` faster, worst random row improved `21.21 ms -> 19.80 ms`, and non-random rows are now `1.13-3.83 ms` with `0 B` scratch.
+  - Proof: comparing the 8-wide candidate against the 4-wide candidate at `/tmp/eidos-nms-unroll4-vs-8.md` had `0` regressions over `3%` and `50 us`, so 8-wide was kept.
   - Rejected sub-task: replacing the interior sector `match` with table-driven row/index selection regressed flat/dense/equal-row paths by `22-70%` and random R8/GREY by `1-3%`; only sparse improved. Keep the branchy scalar path until a broader row-specialized implementation proves no regressions.
   - Rejected sub-task: writing each sector case directly instead of first assigning `(n0, n1)` improved camera rows by about `11%` but regressed flat rows by `13.89-15.09%`; keep the tuple form for now.
-  - Remaining: random rows are still `19.32-19.34 ms`, so this operation remains above the 10 ms slow-row target.
+  - Remaining: random rows are still `19.60-19.80 ms`, so this operation remains above the 10 ms slow-row target.
 
 - [ ] Reduce `color::rgb_to_hsv`, `color::hsv_to_rgb`, `color::ycbcr_to_rgb`, and `color::lab_to_rgb`.
   - Current worst color rows are 12-17 ms.
