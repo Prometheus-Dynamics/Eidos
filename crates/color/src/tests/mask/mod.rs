@@ -553,6 +553,62 @@ fn color_to_luma_writes_luma_frame_without_touching_padding() {
 }
 
 #[test]
+fn color_to_luma_preserves_padding_on_one_column_packed_rows() {
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 1,
+        height: 4,
+    })
+    .format(FixtureFormat::Bgra)
+    .stride_padding(3)
+    .build()
+    .expect("frame");
+    frame
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            let rgb = match y {
+                0 => Rgb8 { r: 255, g: 0, b: 0 },
+                1 => Rgb8 { r: 0, g: 255, b: 0 },
+                2 => Rgb8 { r: 0, g: 0, b: 255 },
+                _ => Rgb8 {
+                    r: 255,
+                    g: 255,
+                    b: 255,
+                },
+            };
+            row.data()[..4].copy_from_slice(&[rgb.b, rgb.g, rgb.r, 77]);
+        });
+    let mut dst = LumaFrame::try_from_frame(
+        FrameFixture::new(FixtureSize {
+            width: 1,
+            height: 4,
+        })
+        .stride_padding(2)
+        .build()
+        .expect("luma"),
+    )
+    .expect("luma wrapper");
+
+    ColorToLuma::new()
+        .apply(ColorToLumaArgs {
+            src: &frame,
+            dst: &mut dst,
+        })
+        .expect("one-column luma conversion");
+
+    let plane = dst.as_frame().planes().pop().expect("plane");
+    let stride = plane.stride();
+    for (y, expected) in [76, 149, 28, 255].iter().enumerate() {
+        assert_eq!(plane.data()[y * stride], *expected, "row {y}");
+        assert_eq!(
+            &plane.data()[y * stride + 1..y * stride + stride],
+            &[0xA5; 2],
+            "row {y} padding"
+        );
+    }
+}
+
+#[test]
 fn color_mask_output_is_accepted_by_contour_api() {
     let mut frame = FrameFixture::new(FixtureSize {
         width: 3,
