@@ -159,8 +159,35 @@ pub(crate) fn blend_gaussian_3x3_clamp_linear_in_place(
 
 #[derive(Clone, Copy)]
 pub(crate) enum GaussianBlendLinearMode {
+    UnsharpAmount050,
     UnsharpAmount075,
+    UnsharpAmount100,
     HighBoost15,
+    HighBoost20,
+}
+
+impl GaussianBlendLinearMode {
+    pub(crate) fn unsharp_amount(amount: f32) -> Option<Self> {
+        if amount == 0.5 {
+            Some(Self::UnsharpAmount050)
+        } else if amount == 0.75 {
+            Some(Self::UnsharpAmount075)
+        } else if amount == 1.0 {
+            Some(Self::UnsharpAmount100)
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn high_boost(boost: f32) -> Option<Self> {
+        if boost == 1.5 {
+            Some(Self::HighBoost15)
+        } else if boost == 2.0 {
+            Some(Self::HighBoost20)
+        } else {
+            None
+        }
+    }
 }
 
 pub(crate) fn blend_gaussian_3x3_linear_row(
@@ -197,10 +224,20 @@ pub(crate) fn blend_gaussian_linear_value(
     mode: GaussianBlendLinearMode,
 ) -> u8 {
     let value = match mode {
+        GaussianBlendLinearMode::UnsharpAmount050 => {
+            // original + (original - blurred) * 0.5, rounded then clamped.
+            let n = 3 * i32::from(original) - i32::from(blurred);
+            if n <= 0 { 0 } else { ((n + 1) >> 1).min(255) }
+        }
         GaussianBlendLinearMode::UnsharpAmount075 => {
             // original + (original - blurred) * 0.75, rounded then clamped.
             let n = 7 * i32::from(original) - 3 * i32::from(blurred);
             if n <= 0 { 0 } else { ((n + 2) >> 2).min(255) }
+        }
+        GaussianBlendLinearMode::UnsharpAmount100 | GaussianBlendLinearMode::HighBoost20 => {
+            // original + (original - blurred), equivalent to high-boost 2.0.
+            let n = 2 * i32::from(original) - i32::from(blurred);
+            n.clamp(0, 255)
         }
         GaussianBlendLinearMode::HighBoost15 => {
             // original * 1.5 - blurred * 0.5, rounded then clamped.

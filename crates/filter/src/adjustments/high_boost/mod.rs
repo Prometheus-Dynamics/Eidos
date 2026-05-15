@@ -63,14 +63,12 @@ impl HighBoostSharpen {
         }
         let boost = self.config.boost;
         let blur_weight = boost - 1.0;
-        if self.config.radius == 1 && self.config.border == crate::BorderMode::Clamp && boost == 1.5
+        if self.config.radius == 1
+            && self.config.border == crate::BorderMode::Clamp
+            && let Some(mode) = GaussianBlendLinearMode::high_boost(boost)
         {
             let blend_start = Instant::now();
-            blend_gaussian_3x3_clamp_linear_in_place(
-                args.frame,
-                &mut self.horizontal_sums,
-                GaussianBlendLinearMode::HighBoost15,
-            )?;
+            blend_gaussian_3x3_clamp_linear_in_place(args.frame, &mut self.horizontal_sums, mode)?;
             self.metrics
                 .record_stage_timing(3, blend_start.elapsed().as_nanos());
             self.record_successful_metrics(descriptor.width, descriptor.height);

@@ -57,12 +57,21 @@ unsafe fn blend_gaussian_3x3_linear_row_sse2(
             4,
         );
         let value = match mode {
+            GaussianBlendLinearMode::UnsharpAmount050 => {
+                let three_original = _mm_add_epi16(_mm_slli_epi16(original, 1), original);
+                let n = _mm_add_epi16(three_original, _mm_sub_epi16_zero(blur));
+                _mm_srai_epi16(_mm_add_epi16(_mm_max_epi16(n, zero), _mm_set1_epi16(1)), 1)
+            }
             GaussianBlendLinearMode::UnsharpAmount075 => {
                 let seven_original =
                     _mm_add_epi16(_mm_slli_epi16(original, 3), _mm_sub_epi16_zero(original));
                 let three_blur = _mm_add_epi16(_mm_slli_epi16(blur, 1), blur);
                 let n = _mm_add_epi16(seven_original, _mm_sub_epi16_zero(three_blur));
                 _mm_srai_epi16(_mm_add_epi16(_mm_max_epi16(n, zero), _mm_set1_epi16(2)), 2)
+            }
+            GaussianBlendLinearMode::UnsharpAmount100 | GaussianBlendLinearMode::HighBoost20 => {
+                let two_original = _mm_slli_epi16(original, 1);
+                _mm_max_epi16(_mm_add_epi16(two_original, _mm_sub_epi16_zero(blur)), zero)
             }
             GaussianBlendLinearMode::HighBoost15 => {
                 let three_original = _mm_add_epi16(_mm_slli_epi16(original, 1), original);
@@ -109,8 +118,11 @@ mod tests {
             return;
         }
         for mode in [
+            GaussianBlendLinearMode::UnsharpAmount050,
             GaussianBlendLinearMode::UnsharpAmount075,
+            GaussianBlendLinearMode::UnsharpAmount100,
             GaussianBlendLinearMode::HighBoost15,
+            GaussianBlendLinearMode::HighBoost20,
         ] {
             for width in [0, 1, 2, 7, 8, 9, 15, 16, 17, 31, 32, 33, 65] {
                 let mut actual = row(width);

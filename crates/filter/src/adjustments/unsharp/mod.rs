@@ -58,14 +58,10 @@ impl UnsharpMask {
         let amount = self.config.amount.max(0.0);
         if self.config.radius == 1
             && self.config.border == crate::BorderMode::Clamp
-            && amount == 0.75
+            && let Some(mode) = GaussianBlendLinearMode::unsharp_amount(amount)
         {
             let blend_start = Instant::now();
-            blend_gaussian_3x3_clamp_linear_in_place(
-                args.frame,
-                &mut self.horizontal_sums,
-                GaussianBlendLinearMode::UnsharpAmount075,
-            )?;
+            blend_gaussian_3x3_clamp_linear_in_place(args.frame, &mut self.horizontal_sums, mode)?;
             self.metrics
                 .record_stage_timing(3, blend_start.elapsed().as_nanos());
             self.record_successful_metrics(descriptor.width, descriptor.height);
