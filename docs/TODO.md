@@ -210,6 +210,8 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Proof: focused 1080p all-fixture run over `140` rows showed `46` rows over `10 ms` and `48` rows over `100 KiB` scratch.
   - Rejected sub-task: replacing the initial strong-pixel scalar search with an x86 byte-equality scan improved flat/sparse rows by roughly `25-49%` but regressed dense, gradient, and random rows by up to `25%`; keep the existing scalar `.position()` scan until propagation itself is changed.
   - Rejected sub-task: reverse scan order reduced queue pressure in principle but broke the existing queue-high-water diagnostic expectation and, more importantly, regressed `79/140` rows with no time improvements; sparse/flat rows regressed by up to about `91%`. Keep forward scan order.
+  - Rejected sub-task: folding weak/strong diagnostic counts into classification removed the separate state-count scan and improved `76/140` rows, but it regressed `14` gradient rows over the guard threshold, with worst BGRA `10.65 ms -> 15.70 ms`; keep the simpler post-classification count scan until classification/projection can be improved without gradient regressions.
+  - Proof: failed focused comparison at `/tmp/eidos-hysteresis-counts-after-regressions.md`; x86/classification correctness still passed, but the change was reverted.
 
 - [ ] Reduce `filter::clahe`.
   - Current worst: 26.26 ms.
