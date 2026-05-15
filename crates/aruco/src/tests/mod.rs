@@ -314,6 +314,67 @@ fn tag_pose_estimator_consumes_detections_calibration_and_tag_size() {
     assert_eq!(projected, detections.items[0].quad);
 }
 
+#[test]
+fn spatial_merge_can_reuse_quad_and_detection_outputs() {
+    let quad_a = unit_quad_4x4();
+    let quad_b = ArucoQuad {
+        corners: [
+            PointI { x: 1, y: 0 },
+            PointI { x: 4, y: 0 },
+            PointI { x: 4, y: 3 },
+            PointI { x: 1, y: 3 },
+        ],
+    };
+    let source_a = ArucoQuads {
+        items: vec![quad_a.clone()],
+    };
+    let source_b = ArucoQuads {
+        items: vec![quad_b.clone()],
+    };
+    let config = SpatialMergeConfig {
+        center_dist_px: 2.0,
+        min_area_ratio: 0.0,
+        max_corner_dist_px: 0.0,
+    };
+    let owned_quads = ArucoQuads::merge_spatial(&[&source_a, &source_b], config);
+    let mut reused_quads = ArucoQuads {
+        items: Vec::with_capacity(4),
+    };
+    ArucoQuads::merge_spatial_into(&[&source_a, &source_b], config, &mut reused_quads);
+
+    assert_eq!(reused_quads, owned_quads);
+    assert!(reused_quads.items.capacity() >= 4);
+
+    let detections_a = ArucoDetections {
+        items: vec![ArucoDetection2d {
+            id: 7,
+            rotation: 0,
+            hamming_distance: 0,
+            quad: quad_a,
+        }],
+    };
+    let detections_b = ArucoDetections {
+        items: vec![ArucoDetection2d {
+            id: 8,
+            rotation: 0,
+            hamming_distance: 0,
+            quad: quad_b,
+        }],
+    };
+    let owned_detections = ArucoDetections::merge_spatial(&[&detections_a, &detections_b], config);
+    let mut reused_detections = ArucoDetections {
+        items: Vec::with_capacity(4),
+    };
+    ArucoDetections::merge_spatial_into(
+        &[&detections_a, &detections_b],
+        config,
+        &mut reused_detections,
+    );
+
+    assert_eq!(reused_detections, owned_detections);
+    assert!(reused_detections.items.capacity() >= 4);
+}
+
 fn unit_quad_4x4() -> ArucoQuad {
     ArucoQuad {
         corners: [

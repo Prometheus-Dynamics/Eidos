@@ -3,7 +3,7 @@ use crate::geometry::{
     quad_center, quad_min_avg_corner_dist2, scale_quad_in_place, suppress_nested_detections,
 };
 use crate::{
-    ArucoDetection2d, ArucoDetections, ArucoQuad, ArucoQuads, DetectionAreaFilterConfig,
+    ArucoDetection2d, ArucoDetections, ArucoQuads, DetectionAreaFilterConfig,
     DetectionIdFilterConfig, DetectionSelectMode, SpatialMergeConfig,
 };
 use eidos_geometry::PointI;
@@ -31,14 +31,27 @@ impl ArucoQuads {
     }
 
     pub fn merge_spatial(sources: &[&ArucoQuads], config: SpatialMergeConfig) -> Self {
-        let total = sources.iter().map(|source| source.items.len()).sum();
-        let mut out = Vec::<ArucoQuad>::with_capacity(total);
+        let mut merged = Self::default();
+        Self::merge_spatial_into(sources, config, &mut merged);
+        merged
+    }
+
+    pub fn merge_spatial_into(
+        sources: &[&ArucoQuads],
+        config: SpatialMergeConfig,
+        merged: &mut ArucoQuads,
+    ) {
+        let total: usize = sources.iter().map(|source| source.items.len()).sum();
+        merged.items.clear();
+        merged
+            .items
+            .reserve(total.saturating_sub(merged.items.capacity()));
         let dist = config.center_dist_px.max(0.0);
         if dist <= 0.0 {
             for source in sources {
-                out.extend(source.items.iter().cloned());
+                merged.items.extend(source.items.iter().cloned());
             }
-            return Self { items: out };
+            return;
         }
 
         let dist2 = dist * dist;
@@ -76,7 +89,8 @@ impl ArucoQuads {
                             }
                         }
                         if max_corner_dist2 > 0.0
-                            && quad_min_avg_corner_dist2(&quad, &out[idx]) > max_corner_dist2
+                            && quad_min_avg_corner_dist2(&quad, &merged.items[idx])
+                                > max_corner_dist2
                         {
                             continue;
                         }
@@ -88,21 +102,19 @@ impl ArucoQuads {
 
             if let Some(idx) = duplicate {
                 if area > areas[idx] {
-                    out[idx] = quad;
+                    merged.items[idx] = quad;
                     centers[idx] = (cx, cy);
                     areas[idx] = area;
                 }
                 continue;
             }
 
-            let idx = out.len();
-            out.push(quad);
+            let idx = merged.items.len();
+            merged.items.push(quad);
             centers.push((cx, cy));
             areas.push(area);
             grid.entry((gx, gy)).or_default().push(idx);
         }
-
-        Self { items: out }
     }
 }
 
@@ -146,14 +158,25 @@ impl ArucoDetections {
     }
 
     pub fn merge_spatial(sources: &[&ArucoDetections], config: SpatialMergeConfig) -> Self {
-        let mut out = Self {
-            items: sources
-                .iter()
-                .flat_map(|source| source.items.iter().cloned())
-                .collect(),
-        };
-        out.dedup_spatial(config);
-        out
+        let mut merged = Self::default();
+        Self::merge_spatial_into(sources, config, &mut merged);
+        merged
+    }
+
+    pub fn merge_spatial_into(
+        sources: &[&ArucoDetections],
+        config: SpatialMergeConfig,
+        merged: &mut ArucoDetections,
+    ) {
+        let total: usize = sources.iter().map(|source| source.items.len()).sum();
+        merged.items.clear();
+        merged
+            .items
+            .reserve(total.saturating_sub(merged.items.capacity()));
+        for source in sources {
+            merged.items.extend(source.items.iter().cloned());
+        }
+        merged.dedup_spatial(config);
     }
 
     pub fn dedup_by_id_center(&mut self, center_dist_px: f32) {
