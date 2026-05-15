@@ -300,10 +300,29 @@ fn ranking_top_n_and_custom_metric_select_expected_contours() {
         select_top_n(&contours, LargestContourMetric::Area, 2).indices,
         vec![1, 0]
     );
+    let mut reusable_rankings = ContourRankings {
+        indices: Vec::with_capacity(8),
+    };
+    select_top_n_into(
+        &contours,
+        LargestContourMetric::Area,
+        2,
+        &mut reusable_rankings,
+    );
+    assert_eq!(reusable_rankings.indices, vec![1, 0]);
+    assert!(reusable_rankings.indices.capacity() >= 8);
     assert_eq!(
         select_top_n_by(&contours, 1, |contour| contour.points.len() as f32).indices,
         vec![0]
     );
+    select_top_n_by_into(
+        &contours,
+        1,
+        |contour: &Contour| contour.points.len() as f32,
+        &mut reusable_rankings,
+    );
+    assert_eq!(reusable_rankings.indices, vec![0]);
+    assert!(reusable_rankings.indices.capacity() >= 8);
 
     let mut ranker = ContourRanker::new(ContourRankConfig {
         metric: LargestContourMetric::BoundsArea,

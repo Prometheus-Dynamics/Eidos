@@ -13,7 +13,7 @@ pub use analysis::{
     convex_hull_into, convexity_defects, enclosing_circle, extract_quad_candidate, is_convex,
     match_contour_shapes, match_hu_moments, min_area_rect, minimum_enclosing_triangle_policy,
     polygon_area, polygon_perimeter, quad_candidate, rotated_rects_intersect, select_top_n,
-    select_top_n_by, subpixel_refinement_policy,
+    select_top_n_by, select_top_n_by_into, select_top_n_into, subpixel_refinement_policy,
 };
 pub use types::{
     Contour, ContourAnalysis, ContourConnectivity, ContourFilter, ContourFilterConfig,

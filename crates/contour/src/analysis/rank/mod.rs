@@ -61,16 +61,59 @@ pub fn select_top_n(
     ranker.apply(contours).clone()
 }
 
+pub fn select_top_n_into(
+    contours: &Contours,
+    metric: LargestContourMetric,
+    count: usize,
+    rankings: &mut ContourRankings,
+) {
+    rankings.indices.clear();
+    rankings.indices.reserve(
+        contours
+            .items
+            .len()
+            .saturating_sub(rankings.indices.capacity()),
+    );
+    rankings.indices.extend(0..contours.items.len());
+    rankings.indices.sort_by(|left, right| {
+        metric_value(metric, &contours.items[*right])
+            .partial_cmp(&metric_value(metric, &contours.items[*left]))
+            .unwrap_or(Ordering::Equal)
+    });
+    rankings.indices.truncate(count);
+}
+
 pub fn select_top_n_by<F>(contours: &Contours, count: usize, mut score: F) -> ContourRankings
 where
     F: FnMut(&Contour) -> f32,
 {
-    let mut indices: Vec<usize> = (0..contours.items.len()).collect();
-    indices.sort_by(|left, right| {
+    let mut rankings = ContourRankings {
+        indices: Vec::with_capacity(contours.items.len()),
+    };
+    select_top_n_by_into(contours, count, &mut score, &mut rankings);
+    rankings
+}
+
+pub fn select_top_n_by_into<F>(
+    contours: &Contours,
+    count: usize,
+    mut score: F,
+    rankings: &mut ContourRankings,
+) where
+    F: FnMut(&Contour) -> f32,
+{
+    rankings.indices.clear();
+    rankings.indices.reserve(
+        contours
+            .items
+            .len()
+            .saturating_sub(rankings.indices.capacity()),
+    );
+    rankings.indices.extend(0..contours.items.len());
+    rankings.indices.sort_by(|left, right| {
         score(&contours.items[*right])
             .partial_cmp(&score(&contours.items[*left]))
             .unwrap_or(Ordering::Equal)
     });
-    indices.truncate(count);
-    ContourRankings { indices }
+    rankings.indices.truncate(count);
 }

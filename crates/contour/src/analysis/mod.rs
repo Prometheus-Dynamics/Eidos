@@ -21,5 +21,5 @@ mod simplify;
 pub use geometry::*;
 pub use hierarchy::*;
 pub use policies::*;
-pub use rank::{select_top_n, select_top_n_by};
+pub use rank::{select_top_n, select_top_n_by, select_top_n_by_into, select_top_n_into};
 pub use shape_match::*;
