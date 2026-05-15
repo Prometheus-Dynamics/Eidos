@@ -128,6 +128,59 @@ fn motion_regions_match_full_mask_four_connected_oracle() {
 }
 
 #[test]
+fn motion_summary_and_regions_match_one_column_oracles_without_touching_padding() {
+    let mut mask = motion_mask(1, 5, 3);
+    mask.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            row.data()[0] = match y {
+                0 => 30,
+                1 => 0,
+                2 => 200,
+                3 => 160,
+                4 => 0,
+                _ => unreachable!(),
+            };
+        });
+
+    let summary = summarize_motion_energy(&mask).expect("summary");
+    assert_eq!(summary.width, 1);
+    assert_eq!(summary.height, 5);
+    assert_eq!(summary.total_pixels, 5);
+    assert_eq!(summary.active_pixels, 3);
+    assert_eq!(summary.energy_sum, 390);
+    assert_eq!(
+        summary.bounds,
+        Some(MotionBounds {
+            min_x: 0,
+            min_y: 0,
+            max_x: 0,
+            max_y: 3,
+        })
+    );
+    assert!((summary.active_fraction - 0.6).abs() < 1e-6);
+    assert!((summary.mean_energy - (390.0 / (5.0 * 255.0))).abs() < 1e-6);
+    let (cx, cy) = summary.centroid.expect("centroid");
+    assert_eq!(cx, 0.0);
+    assert!((cy - ((400.0 + 480.0) / 390.0)).abs() < 1e-6);
+
+    let mut actual = motion_regions(&mask).expect("regions").items;
+    actual.sort_by_key(component_sort_key);
+    assert_eq!(actual, four_connected_motion_components(&mask));
+
+    let plane = mask.as_frame().planes().pop().expect("plane");
+    let stride = plane.stride();
+    for y in 0..5 {
+        assert_eq!(
+            &plane.data()[y * stride + 1..y * stride + 4],
+            &[0xA5, 0xA5, 0xA5],
+            "padding row {y}"
+        );
+    }
+}
+
+#[test]
 fn motion_regions_into_reuses_video_loop_workspace() {
     let mut mask = motion_mask(7, 5, 3);
     mask.as_frame_mut()
