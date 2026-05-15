@@ -107,6 +107,7 @@ impl Clahe {
         };
         let stride = plane.stride();
         let data = plane.data();
+        let collect_stage_timings = self.metrics.level().records_detailed();
         let mut stage_timings = ClaheStageTimings::default();
 
         for tile_y in 0..tiles_y {
@@ -115,37 +116,59 @@ impl Clahe {
                 let y0 = tile_y * tile_height;
                 let x1 = x0.saturating_add(tile_width).min(width);
                 let y1 = y0.saturating_add(tile_height).min(height);
-                let stage = Instant::now();
-                build_tile_histogram(
-                    &data[..],
-                    stride,
-                    x0,
-                    y0,
-                    x1,
-                    y1,
-                    &mut self.histogram,
-                    &mut self.touched_bins,
-                )?;
-                stage_timings.histogram_ns = stage_timings
-                    .histogram_ns
-                    .saturating_add(stage.elapsed().as_nanos());
+                let stage = collect_stage_timings.then(Instant::now);
+                if x1 - x0 == 8 && y1 - y0 == 8 {
+                    build_tile_histogram_8x8(
+                        &data[..],
+                        stride,
+                        x0,
+                        y0,
+                        &mut self.histogram,
+                        &mut self.touched_bins,
+                    )?;
+                } else {
+                    build_tile_histogram(
+                        &data[..],
+                        stride,
+                        x0,
+                        y0,
+                        x1,
+                        y1,
+                        &mut self.histogram,
+                        &mut self.touched_bins,
+                    )?;
+                }
+                if let Some(stage) = stage {
+                    stage_timings.histogram_ns = stage_timings
+                        .histogram_ns
+                        .saturating_add(stage.elapsed().as_nanos());
+                }
                 build_touched_equalize_table(
                     &self.histogram,
                     &mut self.touched_bins,
                     self.config.clip_limit,
                     &mut self.table,
                     &mut stage_timings,
+                    collect_stage_timings,
                 );
-                let stage = Instant::now();
-                apply_tile_table(data, stride, x0, y0, x1, y1, &self.table)?;
-                stage_timings.output_ns = stage_timings
-                    .output_ns
-                    .saturating_add(stage.elapsed().as_nanos());
-                let stage = Instant::now();
+                let stage = collect_stage_timings.then(Instant::now);
+                if x1 - x0 == 8 && y1 - y0 == 8 {
+                    apply_tile_table_8x8(data, stride, x0, y0, &self.table)?;
+                } else {
+                    apply_tile_table(data, stride, x0, y0, x1, y1, &self.table)?;
+                }
+                if let Some(stage) = stage {
+                    stage_timings.output_ns = stage_timings
+                        .output_ns
+                        .saturating_add(stage.elapsed().as_nanos());
+                }
+                let stage = collect_stage_timings.then(Instant::now);
                 clear_touched_histogram(&mut self.histogram, &self.touched_bins);
-                stage_timings.clear_ns = stage_timings
-                    .clear_ns
-                    .saturating_add(stage.elapsed().as_nanos());
+                if let Some(stage) = stage {
+                    stage_timings.clear_ns = stage_timings
+                        .clear_ns
+                        .saturating_add(stage.elapsed().as_nanos());
+                }
             }
         }
         let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
@@ -199,6 +222,32 @@ impl CvInstrumentedOp for Clahe {
     }
 }
 
+fn build_tile_histogram_8x8(
+    data: &[u8],
+    stride: usize,
+    x0: usize,
+    y0: usize,
+    histogram: &mut [u32; 256],
+    touched_bins: &mut Vec<u8>,
+) -> EidosResult<()> {
+    let end = y0
+        .saturating_add(7)
+        .saturating_mul(stride)
+        .saturating_add(x0)
+        .saturating_add(8);
+    if end > data.len() {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "CLAHE 8x8 tile source is outside frame data",
+        });
+    }
+    touched_bins.clear();
+    for y in y0..y0 + 8 {
+        let start = y * stride + x0;
+        accumulate_histogram_row_8(&data[start..start + 8], histogram, touched_bins);
+    }
+    Ok(())
+}
+
 fn build_tile_histogram(
     data: &[u8],
     stride: usize,
@@ -217,15 +266,38 @@ fn build_tile_histogram(
                 .ok_or(EidosError::InvalidFrameDescriptor {
                     reason: "CLAHE tile source row is outside frame data",
                 })?;
-        for value in &row[x0..x1] {
-            let count = &mut histogram[*value as usize];
-            if *count == 0 {
-                touched_bins.push(*value);
-            }
-            *count = count.saturating_add(1);
-        }
+        accumulate_histogram_row(&row[x0..x1], histogram, touched_bins);
     }
     Ok(())
+}
+
+#[inline(always)]
+fn accumulate_histogram_row(row: &[u8], histogram: &mut [u32; 256], touched_bins: &mut Vec<u8>) {
+    for value in row {
+        touch_histogram_bin(*value, histogram, touched_bins);
+    }
+}
+
+#[inline(always)]
+fn accumulate_histogram_row_8(row: &[u8], histogram: &mut [u32; 256], touched_bins: &mut Vec<u8>) {
+    debug_assert_eq!(row.len(), 8);
+    touch_histogram_bin(row[0], histogram, touched_bins);
+    touch_histogram_bin(row[1], histogram, touched_bins);
+    touch_histogram_bin(row[2], histogram, touched_bins);
+    touch_histogram_bin(row[3], histogram, touched_bins);
+    touch_histogram_bin(row[4], histogram, touched_bins);
+    touch_histogram_bin(row[5], histogram, touched_bins);
+    touch_histogram_bin(row[6], histogram, touched_bins);
+    touch_histogram_bin(row[7], histogram, touched_bins);
+}
+
+#[inline(always)]
+fn touch_histogram_bin(value: u8, histogram: &mut [u32; 256], touched_bins: &mut Vec<u8>) {
+    let count = &mut histogram[value as usize];
+    if *count == 0 {
+        touched_bins.push(value);
+    }
+    *count = count.saturating_add(1);
 }
 
 fn build_touched_equalize_table(
@@ -234,11 +306,12 @@ fn build_touched_equalize_table(
     clip_limit: u32,
     table: &mut [u8; 256],
     timings: &mut ClaheStageTimings,
+    collect_stage_timings: bool,
 ) {
     if touched_bins.is_empty() {
         return;
     }
-    let stage = Instant::now();
+    let stage = collect_stage_timings.then(Instant::now);
     let scan_histogram = touched_bins.len() >= CLAHE_HISTOGRAM_SCAN_THRESHOLD;
     if !scan_histogram {
         touched_bins.sort_unstable();
@@ -248,7 +321,9 @@ fn build_touched_equalize_table(
         .map(|bin| histogram[*bin as usize])
         .sum();
     if total == 0 {
-        timings.clip_ns = timings.clip_ns.saturating_add(stage.elapsed().as_nanos());
+        if let Some(stage) = stage {
+            timings.clip_ns = timings.clip_ns.saturating_add(stage.elapsed().as_nanos());
+        }
         return;
     }
 
@@ -280,20 +355,24 @@ fn build_touched_equalize_table(
     } else {
         histogram[touched_bins[0] as usize]
     };
-    timings.clip_ns = timings.clip_ns.saturating_add(stage.elapsed().as_nanos());
+    if let Some(stage) = stage {
+        timings.clip_ns = timings.clip_ns.saturating_add(stage.elapsed().as_nanos());
+    }
 
     if cdf_min == total {
-        let stage = Instant::now();
+        let stage = collect_stage_timings.then(Instant::now);
         for bin in touched_bins.iter().copied() {
             table[bin as usize] = bin;
         }
-        timings.redistribute_ns = timings
-            .redistribute_ns
-            .saturating_add(stage.elapsed().as_nanos());
+        if let Some(stage) = stage {
+            timings.redistribute_ns = timings
+                .redistribute_ns
+                .saturating_add(stage.elapsed().as_nanos());
+        }
         return;
     }
 
-    let stage = Instant::now();
+    let stage = collect_stage_timings.then(Instant::now);
     let mut cdf = 0u32;
     let mut previous_bin = 0usize;
     if scan_histogram {
@@ -330,9 +409,11 @@ fn build_touched_equalize_table(
             );
         }
     }
-    timings.redistribute_ns = timings
-        .redistribute_ns
-        .saturating_add(stage.elapsed().as_nanos());
+    if let Some(stage) = stage {
+        timings.redistribute_ns = timings
+            .redistribute_ns
+            .saturating_add(stage.elapsed().as_nanos());
+    }
 
     debug_assert_eq!(clipped_sum.saturating_add(excess), total);
 }
@@ -365,8 +446,9 @@ fn write_equalized_bin(
         .saturating_add(count)
         .saturating_add(add_each)
         .saturating_add(u32::from((bin_index as u32) < remainder));
-    let value = ((cdf.saturating_sub(cdf_min)) as f32 / (total - cdf_min) as f32) * 255.0;
-    table[bin_index] = value.round().clamp(0.0, 255.0) as u8;
+    let numerator = u64::from(cdf.saturating_sub(cdf_min)).saturating_mul(255);
+    let denominator = u64::from(total - cdf_min);
+    table[bin_index] = ((numerator + denominator / 2) / denominator).min(255) as u8;
     *previous_bin = bin_index + 1;
 }
 
@@ -405,6 +487,32 @@ fn apply_tile_table(
             },
         )?;
         for value in &mut row[x0..x1] {
+            *value = table[*value as usize];
+        }
+    }
+    Ok(())
+}
+
+fn apply_tile_table_8x8(
+    data: &mut [u8],
+    stride: usize,
+    x0: usize,
+    y0: usize,
+    table: &[u8; 256],
+) -> EidosResult<()> {
+    let end = y0
+        .saturating_add(7)
+        .saturating_mul(stride)
+        .saturating_add(x0)
+        .saturating_add(8);
+    if end > data.len() {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "CLAHE 8x8 tile destination is outside frame data",
+        });
+    }
+    for y in y0..y0 + 8 {
+        let start = y * stride + x0;
+        for value in &mut data[start..start + 8] {
             *value = table[*value as usize];
         }
     }

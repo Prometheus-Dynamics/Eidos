@@ -205,12 +205,18 @@ This is the single active task list. Old planning, experiment, and metrics markd
 
 - [ ] Reduce `filter::clahe`.
   - Current worst: 26.26 ms.
+  - Deployment target note: 1080p ArUco preprocessing makes CLAHE a first-class blocker, not a secondary filter. Current refreshed camera-frame timing is still about `2.98-3.15 ms`, which is too high for the CM5 target path; random/gradient remain `10.60-15.40 ms`. Keep scratch near the current `1.26-1.31 KiB`.
+  - New target: camera-frame 1080p CLAHE should get below `1 ms` before NEON/Rayon work; random/gradient should move materially toward sub-10 ms without increasing scratch above `100 KiB`.
   - Completed sub-task: CLAHE now records per-tile stage timings only when detailed metrics are requested, removing always-on `Instant::now()` overhead from normal runs.
   - Completed sub-task: equalization table generation now uses equivalent integer rounding instead of per-bin float division and rounding.
   - Completed sub-task: exact 8x8 tiles now use a validated full-tile histogram/apply path, removing repeated generic row-bound checks on the benchmark/default tile shape.
   - Proof: focused 1080p all-fixture before/after showed no regressions over `1%` and `10 us`; all 21 rows improved, worst runtime changed from `31.93 ms` to `15.38 ms`, camera worst changed from `10.92 ms` to `3.20 ms`, and scratch stayed at `1.31 KiB`.
   - Rejected sub-task: raising `CLAHE_HISTOGRAM_SCAN_THRESHOLD` from `32` to `96` kept 8x8 tiles on the touched-bin sort path longer but regressed gradient by up to `50%` and random by about `28-29%`; keep the full histogram scan threshold.
-  - Remaining: random rows are still `15.22-15.38 ms`, and gradient rows are still `10.29-10.44 ms`.
+  - Rejected sub-task: skipping the output write when an 8x8 tile's equalization table is provably identity preserved semantics but regressed the normal low-entropy/camera path; focused comparison at `/tmp/eidos-clahe-identity-compare.md` showed `5` strict regressions, including sparse R8 `2.62 ms -> 2.95 ms` and camera R8 `3.09 ms -> 3.23 ms`, with only one loose gradient/NV12 win.
+  - Rejected sub-task: replacing the touched-bin 8x8 path with a fixed 256-bin local histogram scan avoided shared scratch but regressed every row; focused comparison at `/tmp/eidos-clahe-scan-compare.md` showed camera R8 `3.09 ms -> 12.63 ms`, random R8 `15.01 ms -> 20.46 ms`, and no time improvements. Keep the touched-bin path.
+  - Completed sub-task: exact 8x8 histogram rows now use an unrolled touched-bin accumulator while keeping the existing table/apply path.
+  - Proof: `cargo test -p eidos-filter clahe`; focused comparison at `/tmp/eidos-clahe-hist-unroll-compare.md` showed `0` strict regressions and `0` scratch regressions; loose guard showed `11` improvements and `0` regressions, gradient worst moved `10.76 ms -> 9.77 ms`, camera worst moved to `3.05 ms`, and scratch stayed `1.31 KiB`.
+  - Remaining: random rows are still `14.74-14.88 ms`.
 
 - [x] Reduce `mask::distance_transform_l2`.
   - Current worst: 21.70 ms.
