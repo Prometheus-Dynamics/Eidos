@@ -210,6 +210,34 @@ fn mask_copy_fill_and_sparse_apply_support_roi_workflows() {
 }
 
 #[test]
+fn sparse_apply_preserves_padding_on_one_column_frames() {
+    let src = mask_frame(1, 5, 2, &[0, 255, 128, 0, 255]);
+    let mut dst = mask_frame(1, 5, 3, &[0xA5; 5]);
+
+    let changed = MaskSparseApply::new()
+        .apply(MaskSparseApplyArgs {
+            src: &src,
+            dst: &mut dst,
+            value: 7,
+        })
+        .expect("sparse apply one-column");
+
+    assert_eq!(changed, 3);
+    assert_eq!(
+        visible_mask_bytes(&dst, 1, 5),
+        vec![0xA5, 255, 255, 0xA5, 255]
+    );
+    let plane = dst.as_frame().planes().pop().expect("dst plane");
+    let stride = plane.stride();
+    for y in 0..5 {
+        assert_eq!(
+            &plane.data()[y * stride + 1..y * stride + stride],
+            &[0xA5; 3]
+        );
+    }
+}
+
+#[test]
 fn grayscale_arithmetic_writes_raw_and_thresholded_mask_outputs() {
     let lhs = FrameFixture::new(FixtureSize {
         width: 4,
