@@ -19,6 +19,7 @@ This file is the per-crate keep/reject ledger for performance work. Each row mus
 | Keep | Packed luma benchmark coverage across fixtures | Focused packed-luma pass noted in task list | No rows exceeded `10 ms` or `100 KiB` on the focused 640x360 random/flat/dense/camera pass | Depends on operation | Coverage prevents keeping data-shape-specific shortcuts. |
 | Keep | Distance transform scratch reduction status | `metrics/current-distance-refresh-2026-05-14` | L1 and chessboard native `R8/GREY` rows report `0 B`; L2 uses row work buffers on non-trivial fixtures | L2 about `41.26 KiB` on non-trivial rows | Stays below the `100 KiB` target for clampable native rows. |
 | Reject | Zhang-Suen neighbor deletion LUT | `metrics/current-zhang-suen-lut-2026-05-14` | Random regressed from roughly `1369 ms` to `1556-1572 ms`; equal rows from roughly `512 ms` to `671 ms` | No useful scratch win | Preserve exact predicates, but focus next on reducing candidate rows/pixels. |
+| Reject | Zhang-Suen index-arithmetic cleanup | `metrics/current-zhang-suen-index-arith-x86-2026-05-14` | Did not prove a win on the focused same-fixture rerun; 1080p random was roughly `2.02-2.03 s`, equal rows `717-727 ms`, and camera/sparse/dense `16-17 ms` | Scratch unchanged at `0-32 KiB` | Reverted; the next Zhang-Suen work needs fewer candidate pixels or row/frontier state, not only local index reshaping. |
 
 ## `eidos-filter`
 

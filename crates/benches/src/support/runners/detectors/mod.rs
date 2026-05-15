@@ -28,11 +28,9 @@ pub(crate) fn run_detector_catalog_row(
                 eidos_detectors::aruco::CandidateQuadFinderConfig::default(),
             );
             for _ in 0..iterations {
-                checksum = checksum.saturating_add(
-                    op.apply(eidos_detectors::aruco::CandidateQuadFinderArgs { mask: &mask })?
-                        .items
-                        .len() as u64,
-                );
+                let (quads, _) =
+                    op.apply(eidos_detectors::aruco::CandidateQuadFinderArgs { mask: &mask })?;
+                checksum = checksum.saturating_add(quads.items.len() as u64);
             }
         }
         "detect_aruco" | "run_pipeline" => {
