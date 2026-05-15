@@ -456,6 +456,77 @@ fn rotate_flip_and_crop_luma_match_full_frame_oracles() {
 }
 
 #[test]
+fn rotate_flip_and_crop_luma_match_one_column_oracles_without_touching_padding() {
+    let source = [4, 30, 80, 150, 220];
+    let src = luma_frame(1, 5, 2, &source);
+
+    for (rotation, dst_width, dst_height) in [
+        (Rotation::Rotate90, 5, 1),
+        (Rotation::Rotate180, 1, 5),
+        (Rotation::Rotate270, 5, 1),
+    ] {
+        let mut dst = luma_frame(
+            dst_width as u32,
+            dst_height as u32,
+            3,
+            &vec![0; dst_width * dst_height],
+        );
+        FrameRotator::new()
+            .apply(RotateArgs {
+                src: &src,
+                dst: &mut dst,
+                rotation,
+            })
+            .expect("one-column rotate");
+
+        assert_eq!(
+            visible_luma_bytes(&dst, dst_width, dst_height),
+            rotate_luma_oracle(&source, 1, 5, rotation),
+            "rotation {rotation:?}"
+        );
+        assert_padding_bytes(&dst, dst_width, dst_height, 3);
+    }
+
+    for axis in [FlipAxis::Horizontal, FlipAxis::Vertical, FlipAxis::Both] {
+        let mut dst = luma_frame(1, 5, 3, &[0; 5]);
+        FrameFlipper::new()
+            .apply(FlipArgs {
+                src: &src,
+                dst: &mut dst,
+                axis,
+            })
+            .expect("one-column flip");
+
+        assert_eq!(
+            visible_luma_bytes(&dst, 1, 5),
+            flip_luma_oracle(&source, 1, 5, axis),
+            "axis {axis:?}"
+        );
+        assert_padding_bytes(&dst, 1, 5, 3);
+    }
+
+    let rect = RectI {
+        x: 0,
+        y: 1,
+        width: 1,
+        height: 3,
+    };
+    let mut crop = luma_frame(1, 3, 3, &[0; 3]);
+    FrameCropper::new()
+        .apply(CropArgs {
+            src: &src,
+            dst: &mut crop,
+            rect,
+        })
+        .expect("one-column crop");
+    assert_eq!(
+        visible_luma_bytes(&crop, 1, 3),
+        crop_luma_oracle(&source, 1, rect)
+    );
+    assert_padding_bytes(&crop, 1, 3, 3);
+}
+
+#[test]
 fn rotate_preserves_packed_pixel_channel_groups() {
     let mut src = FrameFixture::new(FixtureSize {
         width: 2,
