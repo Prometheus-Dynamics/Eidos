@@ -544,6 +544,73 @@ pub(super) fn borrowed_color_patch_rejects_wrong_buffer_length_without_touching_
 }
 
 #[test]
+pub(super) fn borrowed_subpixel_patches_reject_wrong_buffer_lengths_without_touching_outputs() {
+    let luma_rows = luma_rows(FixturePattern::HorizontalGradient);
+    let mut luma_dst = [0xA5; 3];
+    let luma_err = fill_luma_patch_subpixel(
+        BorderMode::Clamp,
+        luma_rows,
+        SampleSize {
+            width: 4,
+            height: 3,
+        },
+        SamplePoint { x: 0.0, y: 0.0 },
+        1.0,
+        1.0,
+        SampleSize {
+            width: 2,
+            height: 2,
+        },
+        &mut luma_dst,
+    )
+    .expect_err("wrong borrowed subpixel patch buffer length should fail");
+
+    assert!(matches!(
+        luma_err,
+        EidosError::InvalidFrameDescriptor { .. }
+    ));
+    assert_eq!(luma_dst, [0xA5; 3]);
+
+    let frame = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 2,
+    })
+    .format(FixtureFormat::Rgba)
+    .pattern(FixturePattern::HorizontalGradient)
+    .build()
+    .expect("frame");
+    let color_rows = packed_color_source(&frame)
+        .expect("packed")
+        .rows()
+        .expect("rows");
+    let stale = PixelValue::rgba(9, 8, 7, 6);
+    let mut color_dst = vec![stale];
+    let color_err = fill_color_patch_subpixel(
+        BorderMode::Clamp,
+        color_rows,
+        SampleSize {
+            width: 3,
+            height: 2,
+        },
+        SamplePoint { x: 0.0, y: 0.0 },
+        1.0,
+        1.0,
+        SampleSize {
+            width: 2,
+            height: 1,
+        },
+        &mut color_dst,
+    )
+    .expect_err("wrong borrowed subpixel color patch buffer length should fail");
+
+    assert!(matches!(
+        color_err,
+        EidosError::InvalidFrameDescriptor { .. }
+    ));
+    assert_eq!(color_dst, vec![stale]);
+}
+
+#[test]
 pub(super) fn sample_packed_color_returns_shared_pixel_types() {
     let frame = FrameFixture::new(FixtureSize {
         width: 3,
