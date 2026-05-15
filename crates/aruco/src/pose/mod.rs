@@ -65,14 +65,20 @@ pub fn estimate_tag_homography(
         return None;
     }
     let half = f64::from(tag_size_meters) * 0.5;
-    let object = [
+    let objects = [
         Point2 { x: -half, y: -half },
         Point2 { x: half, y: -half },
         Point2 { x: half, y: half },
         Point2 { x: -half, y: half },
     ];
-    let mut pairs = Vec::with_capacity(4);
-    for (object, corner) in object.into_iter().zip(detection.quad.corners) {
+    let mut pairs = [CalibrationPointPair {
+        object: Point2 { x: 0.0, y: 0.0 },
+        image: Point2 { x: 0.0, y: 0.0 },
+    }; 4];
+    for (pair, (object, corner)) in pairs
+        .iter_mut()
+        .zip(objects.into_iter().zip(detection.quad.corners))
+    {
         let normalized = undistort_iter(
             calibration.intrinsics.normalize(PixelCoordinate {
                 u: f64::from(corner.x),
@@ -82,10 +88,10 @@ pub fn estimate_tag_homography(
             calibration.lens_model,
             calibration.undistort_iters,
         );
-        pairs.push(CalibrationPointPair {
+        *pair = CalibrationPointPair {
             object,
             image: normalized,
-        });
+        };
     }
     estimate_homography(&pairs)
 }
