@@ -72,16 +72,43 @@ impl DetectionDrawer {
     }
 
     pub fn apply(&mut self, args: DetectionDrawArgs<'_>) -> EidosResult<()> {
-        let primitives = args
-            .detections
-            .items
-            .iter()
-            .flat_map(|detection| detection_primitives(detection, self.color))
-            .collect::<Vec<_>>();
-        PrimitiveDrawer::new(self.config).apply(DrawArgs {
-            frame: args.frame,
-            primitives: &primitives,
-        })
+        let descriptor = args.frame.descriptor();
+        let width = descriptor.width as i32;
+        let height = descriptor.height as i32;
+        let fourcc = descriptor.fourcc;
+        let writable = validate_writable(args.frame)?;
+        match writable.format_class() {
+            FrameFormatClass::PackedColor(channels) => {
+                let mut rows = args.frame.visible_rows_mut(0)?;
+                for detection in &args.detections.items {
+                    draw_detection_edges(
+                        &mut rows,
+                        channels,
+                        width,
+                        height,
+                        detection,
+                        self.color,
+                        self.config,
+                    )?;
+                }
+                Ok(())
+            }
+            FrameFormatClass::Luma8 => {
+                let mut rows = args.frame.visible_rows_mut(0)?;
+                for detection in &args.detections.items {
+                    draw_luma_detection_edges(
+                        &mut rows,
+                        width,
+                        height,
+                        detection,
+                        self.color,
+                        self.config,
+                    )?;
+                }
+                Ok(())
+            }
+            _ => Err(EidosError::UnsupportedFormat { fourcc }),
+        }
     }
 }
 
@@ -178,30 +205,52 @@ impl FlowVectorDrawer {
     }
 }
 
-fn detection_primitives(detection: &ArucoDetection2d, color: Rgba8) -> [DrawPrimitive; 4] {
+fn draw_detection_edges(
+    rows: &mut eidos_core::VisibleRowsMut<'_>,
+    channels: eidos_frame::PackedChannels,
+    width: i32,
+    height: i32,
+    detection: &ArucoDetection2d,
+    color: Rgba8,
+    config: DrawConfig,
+) -> EidosResult<()> {
     let corners = detection.quad.corners;
-    [
-        DrawPrimitive::Line {
-            start: corners[0],
-            end: corners[1],
+    for index in 0..4 {
+        draw_line(
+            rows,
+            channels,
+            width,
+            height,
+            corners[index],
+            corners[(index + 1) & 3],
             color,
-        },
-        DrawPrimitive::Line {
-            start: corners[1],
-            end: corners[2],
+            config,
+        )?;
+    }
+    Ok(())
+}
+
+fn draw_luma_detection_edges(
+    rows: &mut eidos_core::VisibleRowsMut<'_>,
+    width: i32,
+    height: i32,
+    detection: &ArucoDetection2d,
+    color: Rgba8,
+    config: DrawConfig,
+) -> EidosResult<()> {
+    let corners = detection.quad.corners;
+    for index in 0..4 {
+        draw_luma_line(
+            rows,
+            width,
+            height,
+            corners[index],
+            corners[(index + 1) & 3],
             color,
-        },
-        DrawPrimitive::Line {
-            start: corners[2],
-            end: corners[3],
-            color,
-        },
-        DrawPrimitive::Line {
-            start: corners[3],
-            end: corners[0],
-            color,
-        },
-    ]
+            config,
+        )?;
+    }
+    Ok(())
 }
 
 fn component_rect(component: Component) -> RectI {
