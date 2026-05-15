@@ -87,6 +87,72 @@ fn contour_finder_extracts_rectangle_boundary_on_padded_mask() {
 }
 
 #[test]
+fn contour_finder_handles_one_column_vertical_run_on_padded_mask() {
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 1,
+        height: 5,
+    })
+    .stride_padding(3)
+    .build_mask()
+    .expect("mask");
+    mask.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            if (1..=3).contains(&y) {
+                row.data()[0] = 255;
+            }
+        });
+
+    for algorithm in [
+        ContourTraceAlgorithm::ConnectedComponentBoundary,
+        ContourTraceAlgorithm::RasterBoundaryScan,
+        ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing,
+        ContourTraceAlgorithm::SuzukiAbeCcompBorderFollowing,
+    ] {
+        let mut finder = ContourFinder::new(ContourFinderConfig {
+            algorithm,
+            ..ContourFinderConfig::default()
+        });
+        let contours = finder
+            .apply(ContourFinderArgs { mask: &mask })
+            .expect("contours")
+            .clone();
+        let measurements = ContourMeasurer::new().apply(&contours).clone();
+
+        assert_eq!(contours.items.len(), 1, "{algorithm:?}");
+        assert_eq!(
+            measurements.items[0].bounds,
+            RectI {
+                x: 0,
+                y: 1,
+                width: 1,
+                height: 3,
+            },
+            "{algorithm:?}"
+        );
+        let expected_point_count = match algorithm {
+            ContourTraceAlgorithm::SuzukiAbeCcompBorderFollowing => 4,
+            _ => 3,
+        };
+        assert_eq!(
+            measurements.items[0].point_count, expected_point_count,
+            "{algorithm:?}"
+        );
+    }
+
+    let plane = mask.as_frame().planes().pop().expect("plane");
+    let stride = plane.stride();
+    for y in 0..5 {
+        assert_eq!(
+            &plane.data()[y * stride + 1..y * stride + 4],
+            &[0xA5, 0xA5, 0xA5],
+            "padding row {y}"
+        );
+    }
+}
+
+#[test]
 fn contour_finder_roi_bounds_scan_and_offsets_points() {
     let mut mask = FrameFixture::new(FixtureSize {
         width: 9,
