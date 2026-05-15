@@ -7,10 +7,11 @@ use eidos_aruco::{
     QuadDetectionDecoder, dictionary,
 };
 use eidos_contour::{
-    ContourFinder, ContourFinderArgs, ContourFinderConfig, ContourMeasurer, ContourTraceAlgorithm,
-    PointF, PointI, RectI, quad_candidate,
+    ContourFinder, ContourFinderArgs, ContourFinderConfig, ContourFinderRoiArgs, ContourMeasurer,
+    ContourTraceAlgorithm, PointF, PointI, RectI, quad_candidate,
 };
 use eidos_core::{ColorSpace, EidosError, FourCc, FrameLease, MaskFrame, MediaFormat};
+use eidos_frame::FrameRoi;
 use eidos_mask::{AdaptiveMeanThreshold, AdaptiveThresholdConfig, ThresholdArgs};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,6 +96,11 @@ pub struct CandidateQuadFinderArgs<'a> {
     pub mask: &'a MaskFrame,
 }
 
+pub struct CandidateQuadFinderRoiArgs<'a> {
+    pub mask: &'a MaskFrame,
+    pub roi: FrameRoi,
+}
+
 pub struct ArucoDetector {
     config: ArucoDetectorConfig,
     mask_prep: ArucoMaskPrep,
@@ -116,6 +122,11 @@ pub struct PreparedArucoDetectorPlan {
 pub struct ArucoDetectorOutput {
     pub detections: ArucoDetections,
     pub report: DetectorPipelineReport,
+}
+
+pub struct ArucoDetectorRoiArgs<'a> {
+    pub frame: &'a FrameLease,
+    pub roi: FrameRoi,
 }
 
 impl PreparedArucoDetectorPlan {
@@ -174,6 +185,20 @@ impl PreparedArucoDetectorPlan {
         }
         detector.apply_with_report(frame)
     }
+
+    pub fn apply_roi_with_report(
+        &self,
+        detector: &mut ArucoDetector,
+        args: ArucoDetectorRoiArgs<'_>,
+    ) -> EidosResult<ArucoDetectorOutput> {
+        self.ensure_compatible(args.frame)?;
+        if detector.config() != self.config {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "detector config does not match prepared ArUco detector plan",
+            });
+        }
+        detector.apply_roi_with_report(args)
+    }
 }
 
 impl ArucoDetector {
@@ -197,6 +222,26 @@ impl ArucoDetector {
     }
 
     pub fn apply_with_report(&mut self, frame: &FrameLease) -> EidosResult<ArucoDetectorOutput> {
+        self.apply_inner(frame, None)
+    }
+
+    pub fn apply_roi(&mut self, args: ArucoDetectorRoiArgs<'_>) -> EidosResult<ArucoDetections> {
+        Ok(self.apply_roi_with_report(args)?.detections)
+    }
+
+    pub fn apply_roi_with_report(
+        &mut self,
+        args: ArucoDetectorRoiArgs<'_>,
+    ) -> EidosResult<ArucoDetectorOutput> {
+        validate_detector_roi(args.frame, args.roi)?;
+        self.apply_inner(args.frame, Some(args.roi))
+    }
+
+    fn apply_inner(
+        &mut self,
+        frame: &FrameLease,
+        candidate_roi: Option<FrameRoi>,
+    ) -> EidosResult<ArucoDetectorOutput> {
         let mut report = DetectorPipelineReport::default();
         ensure_mask(&mut self.mask, frame)?;
         let mask = self
@@ -227,7 +272,12 @@ impl ArucoDetector {
         });
 
         let timer = StageTimer::start(DetectorStage::CandidateSource);
-        let (quads, quad_report) = self.quad_finder.apply(CandidateQuadFinderArgs { mask })?;
+        let (quads, quad_report) = if let Some(roi) = candidate_roi {
+            self.quad_finder
+                .apply_roi(CandidateQuadFinderRoiArgs { mask, roi })?
+        } else {
+            self.quad_finder.apply(CandidateQuadFinderArgs { mask })?
+        };
         let quad_count = quads.items.len();
         report.push_timing(timer.finish());
         report.push_breakdown(StageBreakdown {
@@ -291,6 +341,10 @@ impl ArucoDetector {
     }
 }
 
+fn validate_detector_roi(frame: &FrameLease, roi: FrameRoi) -> EidosResult<()> {
+    eidos_frame::roi_view(frame, roi).map(|_| ())
+}
+
 fn ensure_mask(mask: &mut Option<MaskFrame>, frame: &FrameLease) -> EidosResult<()> {
     let descriptor = frame.descriptor();
     let needs_alloc = mask.as_ref().is_none_or(|mask| {
@@ -345,33 +399,66 @@ impl CandidateQuadFinder {
         args: CandidateQuadFinderArgs<'_>,
     ) -> EidosResult<(&ArucoQuads, CandidateQuadFinderReport)> {
         let contours = self.contours.apply(ContourFinderArgs { mask: args.mask })?;
-        let measurements = self.measurer.apply(contours);
-        self.quads.items.clear();
-        self.last_report = CandidateQuadFinderReport {
-            contour_count: contours.items.len(),
-            accepted_count: 0,
-            rejected_count: 0,
-        };
-        for (contour, measurement) in contours
-            .items
-            .iter()
-            .zip(measurements.items.iter().copied())
-        {
-            if measurement.point_count < self.config.min_points
-                || measurement.bounds.width < self.config.min_width
-                || measurement.bounds.height < self.config.min_height
-            {
-                self.last_report.rejected_count = self.last_report.rejected_count.saturating_add(1);
-                continue;
-            }
-            let quad = quad_candidate(contour)
-                .map(|candidate| aruco_quad_from_points(candidate.quad.corners))
-                .unwrap_or_else(|| bounds_quad(measurement.bounds));
-            self.quads.items.push(quad);
-            self.last_report.accepted_count = self.last_report.accepted_count.saturating_add(1);
-        }
-        Ok((&self.quads, self.last_report))
+        apply_candidate_contours(
+            self.config,
+            &mut self.measurer,
+            &mut self.quads,
+            &mut self.last_report,
+            contours,
+        )
     }
+
+    pub fn apply_roi(
+        &mut self,
+        args: CandidateQuadFinderRoiArgs<'_>,
+    ) -> EidosResult<(&ArucoQuads, CandidateQuadFinderReport)> {
+        let contours = self.contours.apply_roi(ContourFinderRoiArgs {
+            mask: args.mask,
+            roi: args.roi,
+        })?;
+        apply_candidate_contours(
+            self.config,
+            &mut self.measurer,
+            &mut self.quads,
+            &mut self.last_report,
+            contours,
+        )
+    }
+}
+
+fn apply_candidate_contours<'a>(
+    config: CandidateQuadFinderConfig,
+    measurer: &mut ContourMeasurer,
+    quads: &'a mut ArucoQuads,
+    last_report: &mut CandidateQuadFinderReport,
+    contours: &eidos_contour::Contours,
+) -> EidosResult<(&'a ArucoQuads, CandidateQuadFinderReport)> {
+    let measurements = measurer.apply(contours);
+    quads.items.clear();
+    *last_report = CandidateQuadFinderReport {
+        contour_count: contours.items.len(),
+        accepted_count: 0,
+        rejected_count: 0,
+    };
+    for (contour, measurement) in contours
+        .items
+        .iter()
+        .zip(measurements.items.iter().copied())
+    {
+        if measurement.point_count < config.min_points
+            || measurement.bounds.width < config.min_width
+            || measurement.bounds.height < config.min_height
+        {
+            last_report.rejected_count = last_report.rejected_count.saturating_add(1);
+            continue;
+        }
+        let quad = quad_candidate(contour)
+            .map(|candidate| aruco_quad_from_points(candidate.quad.corners))
+            .unwrap_or_else(|| bounds_quad(measurement.bounds));
+        quads.items.push(quad);
+        last_report.accepted_count = last_report.accepted_count.saturating_add(1);
+    }
+    Ok((quads, *last_report))
 }
 
 fn aruco_quad_from_points(points: [PointF; 4]) -> ArucoQuad {
@@ -487,6 +574,62 @@ mod tests {
     }
 
     #[test]
+    fn candidate_quad_finder_limits_scan_to_roi_and_offsets_quads() {
+        let mut mask = FrameFixture::new(FixtureSize {
+            width: 10,
+            height: 8,
+        })
+        .stride_padding(2)
+        .build_mask()
+        .expect("mask");
+        mask.as_frame_mut()
+            .visible_rows_mut(0)
+            .expect("rows")
+            .for_each_row_mut(|y, mut row| {
+                if (2..=5).contains(&y) {
+                    row.data()[3..=6].fill(255);
+                }
+                if (1..=4).contains(&y) {
+                    row.data()[0..=3].fill(255);
+                }
+            });
+
+        let mut finder = CandidateQuadFinder::new(CandidateQuadFinderConfig {
+            min_width: 4,
+            min_height: 4,
+            min_points: 4,
+            contour_algorithm: ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing,
+        });
+        let (quads, report) = finder
+            .apply_roi(CandidateQuadFinderRoiArgs {
+                mask: &mask,
+                roi: FrameRoi {
+                    x: 3,
+                    y: 2,
+                    width: 4,
+                    height: 4,
+                },
+            })
+            .expect("roi quads");
+        let quads = quads.clone();
+
+        assert_eq!(report.contour_count, 1);
+        assert_eq!(report.accepted_count, 1);
+        assert_eq!(report.rejected_count, 0);
+        assert_eq!(
+            quads.items,
+            vec![ArucoQuad {
+                corners: [
+                    PointI { x: 3, y: 2 },
+                    PointI { x: 6, y: 2 },
+                    PointI { x: 6, y: 5 },
+                    PointI { x: 3, y: 5 },
+                ],
+            }]
+        );
+    }
+
+    #[test]
     fn full_detector_runs_pipeline() {
         let dict = dictionary(ArucoDictionaryKind::Aruco4x4_50);
         let frame = FrameFixture::new(FixtureSize {
@@ -591,6 +734,81 @@ mod tests {
                 .iter()
                 .any(|timing| timing.stage == DetectorStage::Preprocess)
         );
+    }
+
+    #[test]
+    fn full_detector_accepts_candidate_roi() {
+        let dict = dictionary(ArucoDictionaryKind::Aruco4x4_50);
+        let frame = FrameFixture::new(FixtureSize {
+            width: 4,
+            height: 4,
+        })
+        .known_marker(KnownMarkerDictionary::Aruco4x4_50, 22, 0)
+        .build()
+        .expect("frame");
+
+        let output = ArucoDetector::new(ArucoDetectorConfig {
+            dictionary: ArucoDictionaryKind::Aruco4x4_50,
+            max_correction_bits: dict.max_correction_bits,
+            mask: ArucoMaskPrepConfig {
+                adaptive: AdaptiveThresholdConfig {
+                    radius: 0,
+                    offset: 0,
+                },
+            },
+            quads: CandidateQuadFinderConfig {
+                min_width: 4,
+                min_height: 4,
+                min_points: 4,
+                contour_algorithm: ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing,
+            },
+        })
+        .apply_roi_with_report(ArucoDetectorRoiArgs {
+            frame: &frame,
+            roi: FrameRoi {
+                x: 0,
+                y: 0,
+                width: 4,
+                height: 4,
+            },
+        })
+        .expect("detect");
+
+        assert_eq!(output.detections.items.len(), 1);
+        assert_eq!(output.detections.items[0].id, 22);
+        assert_eq!(
+            output
+                .report
+                .substage(DetectorSubstage::ContourTrace)
+                .expect("contour breakdown")
+                .output_count,
+            1
+        );
+    }
+
+    #[test]
+    fn full_detector_rejects_candidate_roi_outside_frame() {
+        let frame = FrameFixture::new(FixtureSize {
+            width: 4,
+            height: 4,
+        })
+        .build()
+        .expect("frame");
+
+        let mut detector = ArucoDetector::new(ArucoDetectorConfig::default());
+        let err = detector
+            .apply_roi_with_report(ArucoDetectorRoiArgs {
+                frame: &frame,
+                roi: FrameRoi {
+                    x: 3,
+                    y: 0,
+                    width: 2,
+                    height: 4,
+                },
+            })
+            .expect_err("roi should be rejected");
+
+        assert!(matches!(err, EidosError::IncompatibleFrames { .. }));
     }
 
     #[test]
