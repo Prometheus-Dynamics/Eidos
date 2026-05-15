@@ -1063,6 +1063,10 @@ fn otsu_tracks_histogram_and_can_allocate_output() {
     assert_eq!(mask.as_frame().descriptor().timestamp, 55);
     assert!(level > 0);
     assert_eq!(otsu.histogram().iter().sum::<u32>(), 4);
+    assert_eq!(
+        otsu.scratch_capacity_bytes(),
+        std::mem::size_of::<[u32; 256]>()
+    );
 }
 
 #[test]
@@ -1088,7 +1092,8 @@ fn triangle_threshold_handles_skewed_histogram() {
     .build_mask()
     .expect("mask");
 
-    let level = TriangleThreshold::new()
+    let mut triangle = TriangleThreshold::new();
+    let level = triangle
         .apply(OtsuThresholdArgs {
             src: &frame,
             dst: &mut mask,
@@ -1097,7 +1102,66 @@ fn triangle_threshold_handles_skewed_histogram() {
 
     assert!(level >= 20);
     assert_eq!(
+        triangle.scratch_capacity_bytes(),
+        std::mem::size_of::<[u32; 256]>()
+    );
+    assert_eq!(
         mask.as_frame().planes().pop().unwrap().data(),
         &[0, 0, 0, 0, 0, 0, 255, 255]
     );
+}
+
+#[test]
+fn histogram_thresholds_keep_fixed_scratch_capacity_across_frames() {
+    let first = FrameFixture::new(FixtureSize {
+        width: 8,
+        height: 1,
+    })
+    .pattern(FixturePattern::HorizontalGradient)
+    .build()
+    .expect("first");
+    let second = FrameFixture::new(FixtureSize {
+        width: 8,
+        height: 1,
+    })
+    .pattern(FixturePattern::Solid(17))
+    .build()
+    .expect("second");
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 8,
+        height: 1,
+    })
+    .build_mask()
+    .expect("mask");
+    let fixed_capacity = std::mem::size_of::<[u32; 256]>();
+    let mut otsu = OtsuThreshold::new();
+    let mut triangle = TriangleThreshold::new();
+
+    otsu.apply(OtsuThresholdArgs {
+        src: &first,
+        dst: &mut mask,
+    })
+    .expect("otsu first");
+    assert_eq!(otsu.scratch_capacity_bytes(), fixed_capacity);
+    otsu.apply(OtsuThresholdArgs {
+        src: &second,
+        dst: &mut mask,
+    })
+    .expect("otsu second");
+    assert_eq!(otsu.scratch_capacity_bytes(), fixed_capacity);
+
+    triangle
+        .apply(OtsuThresholdArgs {
+            src: &first,
+            dst: &mut mask,
+        })
+        .expect("triangle first");
+    assert_eq!(triangle.scratch_capacity_bytes(), fixed_capacity);
+    triangle
+        .apply(OtsuThresholdArgs {
+            src: &second,
+            dst: &mut mask,
+        })
+        .expect("triangle second");
+    assert_eq!(triangle.scratch_capacity_bytes(), fixed_capacity);
 }

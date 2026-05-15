@@ -2528,6 +2528,40 @@ fn gamma_and_equalize_mutate_luma_in_place() {
 }
 
 #[test]
+fn equalize_histogram_reports_fixed_scratch_capacity_across_frames() {
+    let mut first = LumaFrame::from_frame_unchecked(
+        FrameFixture::new(FixtureSize {
+            width: 8,
+            height: 1,
+        })
+        .pattern(FixturePattern::HorizontalGradient)
+        .build()
+        .expect("first"),
+    );
+    let mut second = LumaFrame::from_frame_unchecked(
+        FrameFixture::new(FixtureSize {
+            width: 8,
+            height: 1,
+        })
+        .pattern(FixturePattern::Solid(17))
+        .build()
+        .expect("second"),
+    );
+    let mut equalize = EqualizeHistogram::new();
+    let fixed_capacity = std::mem::size_of::<[u32; 256]>() + std::mem::size_of::<[u8; 256]>();
+    assert_eq!(equalize.scratch_capacity_bytes(), fixed_capacity);
+
+    equalize
+        .apply(LumaInPlaceArgs { frame: &mut first })
+        .expect("first equalize");
+    assert_eq!(equalize.scratch_capacity_bytes(), fixed_capacity);
+    equalize
+        .apply(LumaInPlaceArgs { frame: &mut second })
+        .expect("second equalize");
+    assert_eq!(equalize.scratch_capacity_bytes(), fixed_capacity);
+}
+
+#[test]
 fn lut_contrast_stretch_and_minmax_normalize_mutate_luma_in_place() {
     let mut frame = LumaFrame::from_frame_unchecked(
         FrameFixture::new(FixtureSize {

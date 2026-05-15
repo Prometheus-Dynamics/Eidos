@@ -16,6 +16,10 @@ impl OtsuThreshold {
         &self.histogram
     }
 
+    pub fn scratch_capacity_bytes(&self) -> usize {
+        std::mem::size_of_val(&self.histogram)
+    }
+
     pub fn apply(&mut self, args: OtsuThresholdArgs<'_>) -> EidosResult<u8> {
         let source = luma_source(args.src, LumaPolicy::PreferNative)?;
         validate_same_dimensions(args.src, args.dst.as_frame())?;
@@ -73,6 +77,10 @@ impl TriangleThreshold {
 
     pub fn histogram(&self) -> &[u32; 256] {
         &self.histogram
+    }
+
+    pub fn scratch_capacity_bytes(&self) -> usize {
+        std::mem::size_of_val(&self.histogram)
     }
 
     pub fn apply(&mut self, args: OtsuThresholdArgs<'_>) -> EidosResult<u8> {
