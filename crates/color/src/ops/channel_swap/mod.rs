@@ -29,11 +29,10 @@ impl InPlaceChannelSwap {
                 });
             }
         };
-        let width = args.frame.plane_shape(0)?.width;
         let bpp = channels.bytes_per_pixel();
         let mut rows = args.frame.visible_rows_mut(0)?;
         rows.for_each_row_mut(|_, mut row| {
-            for pixel in row.data().chunks_exact_mut(bpp).take(width) {
+            for pixel in row.data().chunks_exact_mut(bpp) {
                 pixel.swap(0, 2);
             }
         });
