@@ -162,9 +162,7 @@ pub fn saturating_sub_constant_u8_row(width: usize, row: &mut [u8], value: u8) {
     let start = x86::saturating_sub_constant_u8_row(&mut row[..len], value);
     #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
     let start = 0usize;
-    for value_ref in &mut row[start..len] {
-        *value_ref = value_ref.saturating_sub(value);
-    }
+    saturating_sub_constant_u8_row_scalar(&mut row[start..len], value);
 }
 
 pub fn masked_saturating_add_else_sub_u8_row(
@@ -187,13 +185,12 @@ pub fn masked_saturating_add_else_sub_u8_row(
     );
     #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
     let start = 0usize;
-    for x in start..len {
-        if mask[x] != 0 {
-            row[x] = row[x].saturating_add(add_value);
-        } else {
-            row[x] = row[x].saturating_sub(sub_value);
-        }
-    }
+    masked_saturating_add_else_sub_u8_row_scalar(
+        &mask[start..len],
+        &mut row[start..len],
+        add_value,
+        sub_value,
+    );
 }
 
 #[inline(always)]
@@ -1894,9 +1891,7 @@ pub fn invert_mask_row(row: &mut [u8]) {
             return;
         }
     }
-    for byte in row {
-        *byte = 255u8.saturating_sub(*byte);
-    }
+    invert_mask_row_scalar(row);
 }
 
 pub fn gate_mask_by_threshold_row(mask: &mut [u8], gradient: &[u8], min_gradient: u8) {
@@ -3667,6 +3662,106 @@ fn sparse_apply_mask_row_scalar(src: &[u8], dst: &mut [u8], value: u8) -> u32 {
         }
     }
     changed
+}
+
+#[inline]
+fn saturating_sub_constant_u8_row_scalar(row: &mut [u8], value: u8) {
+    let mut chunks = row.chunks_exact_mut(8);
+    for chunk in &mut chunks {
+        chunk[0] = chunk[0].saturating_sub(value);
+        chunk[1] = chunk[1].saturating_sub(value);
+        chunk[2] = chunk[2].saturating_sub(value);
+        chunk[3] = chunk[3].saturating_sub(value);
+        chunk[4] = chunk[4].saturating_sub(value);
+        chunk[5] = chunk[5].saturating_sub(value);
+        chunk[6] = chunk[6].saturating_sub(value);
+        chunk[7] = chunk[7].saturating_sub(value);
+    }
+    for value_ref in chunks.into_remainder() {
+        *value_ref = value_ref.saturating_sub(value);
+    }
+}
+
+#[inline]
+fn masked_saturating_add_else_sub_u8_row_scalar(
+    mask: &[u8],
+    row: &mut [u8],
+    add_value: u8,
+    sub_value: u8,
+) {
+    let mut mask_chunks = mask.chunks_exact(8);
+    let mut row_chunks = row.chunks_exact_mut(8);
+    for (mask, row) in mask_chunks.by_ref().zip(row_chunks.by_ref()) {
+        row[0] = if mask[0] != 0 {
+            row[0].saturating_add(add_value)
+        } else {
+            row[0].saturating_sub(sub_value)
+        };
+        row[1] = if mask[1] != 0 {
+            row[1].saturating_add(add_value)
+        } else {
+            row[1].saturating_sub(sub_value)
+        };
+        row[2] = if mask[2] != 0 {
+            row[2].saturating_add(add_value)
+        } else {
+            row[2].saturating_sub(sub_value)
+        };
+        row[3] = if mask[3] != 0 {
+            row[3].saturating_add(add_value)
+        } else {
+            row[3].saturating_sub(sub_value)
+        };
+        row[4] = if mask[4] != 0 {
+            row[4].saturating_add(add_value)
+        } else {
+            row[4].saturating_sub(sub_value)
+        };
+        row[5] = if mask[5] != 0 {
+            row[5].saturating_add(add_value)
+        } else {
+            row[5].saturating_sub(sub_value)
+        };
+        row[6] = if mask[6] != 0 {
+            row[6].saturating_add(add_value)
+        } else {
+            row[6].saturating_sub(sub_value)
+        };
+        row[7] = if mask[7] != 0 {
+            row[7].saturating_add(add_value)
+        } else {
+            row[7].saturating_sub(sub_value)
+        };
+    }
+    for (mask, row) in mask_chunks
+        .remainder()
+        .iter()
+        .zip(row_chunks.into_remainder())
+    {
+        if *mask != 0 {
+            *row = row.saturating_add(add_value);
+        } else {
+            *row = row.saturating_sub(sub_value);
+        }
+    }
+}
+
+#[inline]
+fn invert_mask_row_scalar(row: &mut [u8]) {
+    let mut chunks = row.chunks_exact_mut(8);
+    for chunk in &mut chunks {
+        chunk[0] = 255u8.saturating_sub(chunk[0]);
+        chunk[1] = 255u8.saturating_sub(chunk[1]);
+        chunk[2] = 255u8.saturating_sub(chunk[2]);
+        chunk[3] = 255u8.saturating_sub(chunk[3]);
+        chunk[4] = 255u8.saturating_sub(chunk[4]);
+        chunk[5] = 255u8.saturating_sub(chunk[5]);
+        chunk[6] = 255u8.saturating_sub(chunk[6]);
+        chunk[7] = 255u8.saturating_sub(chunk[7]);
+    }
+    for byte in chunks.into_remainder() {
+        *byte = 255u8.saturating_sub(*byte);
+    }
 }
 
 #[inline]

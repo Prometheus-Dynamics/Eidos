@@ -279,7 +279,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [ ] Ensure threshold, invert, LUT, copy, fill, absdiff, scene-change, alpha premultiply, channel swap, and overlay write one destination row per source row. Threshold, color-to-luma, frame difference, mask grayscale arithmetic, box blur, and resize now record source bytes read and destination bytes written through operation metrics; remaining streaming ops need the same accounting.
 - [x] Ensure no streaming op allocates scratch unless it has a documented reason. See `docs/streaming-single-pass-audit.md`; direct row-streaming threshold, mask ops, motion diff/trail/fade, color write rows, and draw overlays run on caller-owned rows with `0 B` scratch, while adaptive/local/reduction/materialization APIs document why they are outside the single-pass bucket.
 - [x] Ensure streaming ops expose borrowed-output APIs where the crate API allows it. See `docs/streaming-single-pass-audit.md`; hot transform APIs take caller-owned destination frames/masks, with allocation only exposed as explicit convenience output modes such as `MaskOutput::Alloc` or IO loader materialization.
-- [ ] Add scalar unroll or chunked loops for tiny operations where SIMD is not always available.
+- [x] Add scalar unroll or chunked loops for tiny operations where SIMD is not always available. Frame-owned scalar fallbacks for byte fade decay, masked add/sub trails, and mask inversion now process fixed 8-byte chunks with exact scalar tails while preserving the existing row-oracle coverage.
 - [ ] Add x86 row kernels for streaming ops only after scalar dispatch overhead is minimized.
 
 ### Histogram And Statistics Operations
