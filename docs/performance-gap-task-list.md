@@ -356,6 +356,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [ ] Add generated fixture images for visual sanity checks: threshold+contour, warp, draw overlay, demosaic, Lab/HSV round-trip.
 - [ ] Add edge-case tests for odd widths, odd heights, one-row images, one-column images, empty masks, full masks, and border-touching shapes.
 - [x] Add expected-output edge-case coverage for filter local-window degenerate dimensions. Gaussian blur, local range, and median blur now compare one-row or one-column outputs against scalar clamp oracles instead of only checking that the kernels do not panic.
+- [x] Add expected-output edge-case coverage for mask topology and morphology degenerate inputs. Hole fill, border clear, and rectangular morphology now compare empty, full, one-row, and one-column masks against independent scalar oracles.
 - [ ] Add "expected output" tests, not only "does not crash" tests, for every operation family.
 - [x] Add tolerance documentation for every lossy conversion or interpolation path. See `docs/color-conversion-tolerances.md` and `docs/lossy-operation-tolerances.md`; accelerated lossy paths must match scalar/oracle byte output unless the public mode names a different rounding policy.
 - [x] Add a review pass for operation names that hide algorithm details or use vague names like "finder" or "extractor". See `docs/operation-naming-audit.md`; support-matrix tests now fail if a catalog row falls back to `not benchmarked` instead of an explicit method description.

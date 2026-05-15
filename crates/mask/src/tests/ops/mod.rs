@@ -1361,6 +1361,67 @@ fn border_clear_matches_full_mask_four_connected_oracle() {
 }
 
 #[test]
+fn mask_topology_and_morphology_edge_cases_match_oracles() {
+    let empty = [0; 12];
+    let mut empty_holes = mask_frame(4, 3, 2, &empty);
+    HoleFill::new()
+        .apply(MaskInPlaceArgs {
+            mask: &mut empty_holes,
+        })
+        .expect("empty hole fill");
+    assert_eq!(
+        visible_mask_bytes(&empty_holes, 4, 3),
+        hole_fill_oracle(&empty, 4, 3)
+    );
+
+    let full = [255; 12];
+    let mut full_clear = mask_frame(4, 3, 2, &full);
+    BorderClear::new()
+        .apply(MaskInPlaceArgs {
+            mask: &mut full_clear,
+        })
+        .expect("full border clear");
+    assert_eq!(
+        visible_mask_bytes(&full_clear, 4, 3),
+        border_clear_oracle(&full, 4, 3)
+    );
+
+    let one_row = [0, 255, 0, 255, 255];
+    let row_src = mask_frame(5, 1, 2, &one_row);
+    for op in [MorphologyOp::Dilate, MorphologyOp::Erode] {
+        let mut dst = mask_frame(5, 1, 1, &[0; 5]);
+        Morphology::new(MorphologyConfig { op, radius: 1 })
+            .apply(MorphologyArgs {
+                src: &row_src,
+                dst: &mut dst,
+            })
+            .expect("one-row morphology");
+        assert_eq!(
+            visible_mask_bytes(&dst, 5, 1),
+            morphology_rect_oracle(&one_row, 5, 1, op, 1),
+            "one-row {op:?}"
+        );
+    }
+
+    let one_column = [0, 255, 0, 255, 255];
+    let column_src = mask_frame(1, 5, 2, &one_column);
+    for op in [MorphologyOp::Dilate, MorphologyOp::Erode] {
+        let mut dst = mask_frame(1, 5, 1, &[0; 5]);
+        Morphology::new(MorphologyConfig { op, radius: 1 })
+            .apply(MorphologyArgs {
+                src: &column_src,
+                dst: &mut dst,
+            })
+            .expect("one-column morphology");
+        assert_eq!(
+            visible_mask_bytes(&dst, 1, 5),
+            morphology_rect_oracle(&one_column, 1, 5, op, 1),
+            "one-column {op:?}"
+        );
+    }
+}
+
+#[test]
 fn neighborhood_filters_reuse_output_storage_between_frames() {
     let mut mask = FrameFixture::new(FixtureSize {
         width: 8,
