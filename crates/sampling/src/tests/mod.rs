@@ -508,6 +508,42 @@ pub(super) fn borrowed_luma_patch_rejects_wrong_buffer_length_without_touching_o
 }
 
 #[test]
+pub(super) fn borrowed_color_patch_rejects_wrong_buffer_length_without_touching_output() {
+    let frame = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 2,
+    })
+    .format(FixtureFormat::Rgba)
+    .pattern(FixturePattern::HorizontalGradient)
+    .build()
+    .expect("frame");
+    let rows = packed_color_source(&frame)
+        .expect("packed")
+        .rows()
+        .expect("rows");
+    let stale = PixelValue::rgba(9, 8, 7, 6);
+    let mut dst = vec![stale];
+    let err = fill_color_patch(
+        BorderMode::Clamp,
+        rows,
+        SampleSize {
+            width: 3,
+            height: 2,
+        },
+        PatchOrigin { x: 0, y: 0 },
+        SampleSize {
+            width: 2,
+            height: 1,
+        },
+        &mut dst,
+    )
+    .expect_err("wrong borrowed color patch buffer length should fail");
+
+    assert!(matches!(err, EidosError::InvalidFrameDescriptor { .. }));
+    assert_eq!(dst, vec![stale]);
+}
+
+#[test]
 pub(super) fn sample_packed_color_returns_shared_pixel_types() {
     let frame = FrameFixture::new(FixtureSize {
         width: 3,
