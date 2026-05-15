@@ -977,6 +977,122 @@ fn geometry_support_reports_expected_backend_labels() {
 }
 
 #[test]
+fn draw_motion_filter_sampling_support_reports_expected_backend_labels() {
+    let rows = support_matrix_rows();
+    let size = BenchFrameSize {
+        width: 16,
+        height: 16,
+    };
+    let expected_sse2 =
+        eidos_core::detected_x86_features().backend_label(eidos_core::X86Feature::Sse2);
+    let expected_ssse3 =
+        eidos_core::detected_x86_features().backend_label(eidos_core::X86Feature::Ssse3);
+    let expected_edge_packed = {
+        let features = eidos_core::detected_x86_features();
+        if features.supports(eidos_core::X86Feature::Sse2)
+            && features.supports(eidos_core::X86Feature::Ssse3)
+        {
+            "x86-sse2+ssse3"
+        } else if features.supports(eidos_core::X86Feature::Sse2) {
+            "x86-sse2"
+        } else {
+            "scalar"
+        }
+    };
+    let cases = [
+        (
+            "draw",
+            "draw_primitives",
+            FourCc::RGBA,
+            FourCc::RGBA,
+            expected_sse2,
+        ),
+        (
+            "draw",
+            "draw_contours",
+            FourCc::RGBA,
+            FourCc::RGBA,
+            expected_sse2,
+        ),
+        (
+            "draw",
+            "overlay_mask_replace",
+            FourCc::RGBA,
+            FourCc::RGBA,
+            expected_ssse3,
+        ),
+        (
+            "draw",
+            "overlay_frame_source_over",
+            FourCc::RGBA,
+            FourCc::RGBA,
+            expected_ssse3,
+        ),
+        (
+            "motion",
+            "highlight_motion",
+            FourCc::RGBA,
+            FourCc::RGBA,
+            expected_ssse3,
+        ),
+        (
+            "motion",
+            "running_variance_background",
+            FourCc::R8,
+            FourCc::R8,
+            "scalar-specialized",
+        ),
+        (
+            "filter",
+            "blur_median",
+            FourCc::R8,
+            FourCc::R8,
+            expected_sse2,
+        ),
+        ("filter", "edge_luma", FourCc::R8, FourCc::R8, expected_sse2),
+        (
+            "filter",
+            "sobel_edges",
+            FourCc::RGB3,
+            FourCc::R8,
+            expected_edge_packed,
+        ),
+        (
+            "sampling",
+            "sample_remap_linear",
+            FourCc::R8,
+            FourCc::R8,
+            expected_sse2,
+        ),
+    ];
+
+    for (crate_name, operation, input_format, output_format, expected_backend) in cases {
+        let rows = rows
+            .iter()
+            .filter(|row| {
+                row.crate_name == crate_name
+                    && row.operation == operation
+                    && row.input_format == input_format
+                    && row.output_format == output_format
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        assert_eq!(
+            rows.len(),
+            1,
+            "missing {crate_name}/{operation} {input_format:?}->{output_format:?} support row"
+        );
+        let reports = run_support_rows_benchmarks(&rows, size, 1).expect("support row");
+        let report = reports.first().expect("support report");
+        assert_eq!(
+            crate::support::backend_label(report),
+            expected_backend,
+            "{crate_name}/{operation} {input_format:?}->{output_format:?} backend label should track support reporting"
+        );
+    }
+}
+
+#[test]
 fn draw_support_matrix_rows_have_blend_specific_operation_ids() {
     let rows = support_matrix_rows();
 
