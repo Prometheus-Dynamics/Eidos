@@ -293,7 +293,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 
 ### Local Statistics And Adaptive Thresholds
 
-- [ ] Share integral-image or sliding-window engines across adaptive mean, Niblack, Sauvola, local filters, and box blur. Progress: majority and sparse-prune neighborhood filters now expose retained integral/output buffer capacity so their current integral-image memory pressure is visible before engine consolidation; area-cleanup component state is also visible in metrics before row-run/shared-scratch consolidation.
+- [ ] Share integral-image or sliding-window engines across adaptive mean, Niblack, Sauvola, local filters, and box blur. Progress: majority and sparse-prune neighborhood filters now expose retained integral/output buffer capacity so their current integral-image memory pressure is visible before engine consolidation; area-cleanup component state is also visible in metrics before row-run/shared-scratch consolidation, and adaptive mean/Gaussian thresholds now have retained local scratch coverage across large-to-small video frame sequences.
 - [ ] Add row-ring local sum and sum-square buffers sized by window radius, not full frame.
 - [ ] Add fixed-radius specializations for common windows.
 - [ ] Add packed luma row-ring fill to avoid repeated packed extraction.

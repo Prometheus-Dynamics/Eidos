@@ -1399,3 +1399,76 @@ fn histogram_thresholds_keep_fixed_scratch_capacity_across_frames() {
         .expect("triangle second");
     assert_eq!(triangle.scratch_capacity_bytes(), fixed_capacity);
 }
+
+#[test]
+fn adaptive_thresholds_retain_local_scratch_across_frame_sizes() {
+    let large = FrameFixture::new(FixtureSize {
+        width: 13,
+        height: 7,
+    })
+    .format(FixtureFormat::Bgr3)
+    .pattern(FixturePattern::HorizontalGradient)
+    .build()
+    .expect("large");
+    let small = FrameFixture::new(FixtureSize {
+        width: 5,
+        height: 3,
+    })
+    .format(FixtureFormat::Bgr3)
+    .pattern(FixturePattern::Solid(64))
+    .build()
+    .expect("small");
+    let mut large_mask = FrameFixture::new(FixtureSize {
+        width: 13,
+        height: 7,
+    })
+    .build_mask()
+    .expect("large mask");
+    let mut small_mask = FrameFixture::new(FixtureSize {
+        width: 5,
+        height: 3,
+    })
+    .build_mask()
+    .expect("small mask");
+
+    let mut mean = AdaptiveMeanThreshold::new(AdaptiveThresholdConfig {
+        radius: 3,
+        offset: 2,
+    });
+    mean.apply(ThresholdArgs {
+        src: &large,
+        dst: &mut large_mask,
+    })
+    .expect("mean large");
+    let mean_capacity = mean.scratch_diagnostics().capacity_bytes;
+    assert!(mean_capacity > 0);
+    mean.apply(ThresholdArgs {
+        src: &small,
+        dst: &mut small_mask,
+    })
+    .expect("mean small");
+    assert_eq!(mean.scratch_diagnostics().capacity_bytes, mean_capacity);
+
+    let mut gaussian = AdaptiveGaussianThreshold::new(AdaptiveThresholdConfig {
+        radius: 3,
+        offset: 2,
+    });
+    gaussian
+        .apply(ThresholdArgs {
+            src: &large,
+            dst: &mut large_mask,
+        })
+        .expect("gaussian large");
+    let gaussian_capacity = gaussian.scratch_diagnostics().capacity_bytes;
+    assert!(gaussian_capacity > 0);
+    gaussian
+        .apply(ThresholdArgs {
+            src: &small,
+            dst: &mut small_mask,
+        })
+        .expect("gaussian small");
+    assert_eq!(
+        gaussian.scratch_diagnostics().capacity_bytes,
+        gaussian_capacity
+    );
+}
