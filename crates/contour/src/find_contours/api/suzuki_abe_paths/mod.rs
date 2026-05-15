@@ -34,6 +34,10 @@ impl ContourFinder {
                 {
                     let contour = self.trace_moore_external_border(mask_rows, width, height, x, y);
                     if !contour.points.is_empty() {
+                        self.borders_followed = self.borders_followed.saturating_add(1);
+                        self.border_pixels_visited = self
+                            .border_pixels_visited
+                            .saturating_add(contour.points.len() as u64);
                         self.contours.items.push(contour);
                         self.hierarchy.push(ContourHierarchyEntry::default());
                     }
@@ -186,6 +190,10 @@ impl ContourFinder {
                         neighbor_y,
                         nbd,
                     );
+                    self.borders_followed = self.borders_followed.saturating_add(1);
+                    self.border_pixels_visited = self
+                        .border_pixels_visited
+                        .saturating_add(contour.points.len() as u64);
 
                     let contour_index = if !self.config.external_only || !is_hole {
                         if contour.points.is_empty() {
@@ -477,6 +485,10 @@ impl ContourFinder {
             neighbor_y,
             nbd,
         );
+        self.borders_followed = self.borders_followed.saturating_add(1);
+        self.border_pixels_visited = self
+            .border_pixels_visited
+            .saturating_add(contour.points.len() as u64);
 
         let contour_index = if !self.config.external_only || !is_hole {
             if contour.points.is_empty() {
@@ -657,6 +669,10 @@ impl ContourFinder {
             neighbor_y,
             nbd,
         );
+        self.borders_followed = self.borders_followed.saturating_add(1);
+        self.border_pixels_visited = self
+            .border_pixels_visited
+            .saturating_add(contour.points.len() as u64);
 
         let contour_index = if !self.config.external_only || !is_hole {
             if contour.points.is_empty() {

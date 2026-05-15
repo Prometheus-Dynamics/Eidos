@@ -29,6 +29,8 @@ impl ContourFinder {
             suzuki_background_runs_u32: Vec::new(),
             suzuki_selected_label_width_bits: 0,
             suzuki_selected_label_bytes: 0,
+            borders_followed: 0,
+            border_pixels_visited: 0,
             marked_boundary_indices: Vec::new(),
             label_to_contour: Vec::new(),
             point_buffers: Vec::new(),

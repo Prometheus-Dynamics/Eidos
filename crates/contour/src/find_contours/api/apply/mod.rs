@@ -110,6 +110,8 @@ impl ContourFinder {
             });
         }
         self.hierarchy.clear();
+        self.borders_followed = 0;
+        self.border_pixels_visited = 0;
         for contour in self.contours.items.drain(..) {
             self.point_buffers.push(contour.points);
         }
@@ -250,6 +252,8 @@ impl ContourFinder {
         self.metrics.record_output_items(contour_count);
         self.metrics.record_hierarchy_nodes(hierarchy_nodes);
         self.metrics.record_points_emitted(points_emitted);
+        self.metrics
+            .record_border_tracing(self.borders_followed, self.border_pixels_visited);
         self.metrics.record_scratch_high_water(scratch_bytes);
         if self.config.algorithm == ContourTraceAlgorithm::SuzukiAbeCcompBorderFollowing
             && self.suzuki_selected_label_width_bits != 0

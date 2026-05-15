@@ -683,6 +683,10 @@ fn suzuki_abe_ccomp_border_following_falls_back_after_byte_label_budget() {
     assert!(contours.items.len() > 127);
     assert_eq!(finder.hierarchy().len(), contours.items.len());
     assert!(finder.hierarchy().iter().all(|entry| !entry.is_hole));
+    assert!(finder.metrics().counters.borders_followed >= contours.items.len() as u64);
+    assert!(
+        finder.metrics().counters.border_pixels_visited >= finder.metrics().counters.points_emitted
+    );
     assert!(finder.metrics().events.iter().any(|event| {
         event.kind == CvEventKind::SelectedLabelStorage && event.a == 16 && event.b > 0
     }));
@@ -716,6 +720,10 @@ fn suzuki_abe_ccomp_reports_byte_label_storage_metrics() {
         .clone();
 
     assert!(!contours.items.is_empty());
+    assert!(finder.metrics().counters.borders_followed >= contours.items.len() as u64);
+    assert!(
+        finder.metrics().counters.border_pixels_visited >= finder.metrics().counters.points_emitted
+    );
     assert!(finder.metrics().events.iter().any(|event| {
         event.kind == CvEventKind::SelectedLabelStorage && event.a == 8 && event.b > 0
     }));

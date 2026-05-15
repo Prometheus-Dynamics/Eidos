@@ -64,8 +64,7 @@ capacity, because those points are operation output rather than temporary state.
   known.
 - Selected label width and retained label bytes are now recorded through the
   `SelectedLabelStorage` metrics event for CCOMP runs. Contour count, hierarchy
-  nodes, emitted points, input pixels, and scratch high-water are already
-  reported through operation counters. Remaining metric gaps are explicit border
-  follow counts and visited-pixel counts.
+  nodes, emitted points, followed borders, visited border pixels, input pixels,
+  and scratch high-water are reported through operation counters.
 - Consider generation-marked bitsets if clearing `MarkPlane` buffers shows up as
   a measurable cost in video-like benches.

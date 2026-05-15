@@ -821,6 +821,8 @@ pub struct CvOperationCounters {
     pub output_items: u64,
     pub hierarchy_nodes: u64,
     pub points_emitted: u64,
+    pub borders_followed: u64,
+    pub border_pixels_visited: u64,
     pub queue_pushes: u64,
     pub queue_pops: u64,
     pub iterations: u64,
@@ -1091,6 +1093,21 @@ impl CvMetricsState {
         if self.level.records_summary() {
             self.metrics.counters.points_emitted =
                 self.metrics.counters.points_emitted.saturating_add(points);
+        }
+    }
+
+    pub fn record_border_tracing(&mut self, borders: u64, pixels_visited: u64) {
+        if self.level.records_summary() {
+            self.metrics.counters.borders_followed = self
+                .metrics
+                .counters
+                .borders_followed
+                .saturating_add(borders);
+            self.metrics.counters.border_pixels_visited = self
+                .metrics
+                .counters
+                .border_pixels_visited
+                .saturating_add(pixels_visited);
         }
     }
 
@@ -1791,6 +1808,7 @@ mod tests {
         state.record_output_items(3);
         state.record_hierarchy_nodes(2);
         state.record_points_emitted(9);
+        state.record_border_tracing(4, 11);
         state.record_queue_activity(5, 4);
         state.record_iteration_activity(7, 12, 6, 5);
         state.record_stage_timing(1, 10);
@@ -1809,6 +1827,8 @@ mod tests {
         assert_eq!(metrics.counters.output_items, 3);
         assert_eq!(metrics.counters.hierarchy_nodes, 2);
         assert_eq!(metrics.counters.points_emitted, 9);
+        assert_eq!(metrics.counters.borders_followed, 4);
+        assert_eq!(metrics.counters.border_pixels_visited, 11);
         assert_eq!(metrics.counters.queue_pushes, 5);
         assert_eq!(metrics.counters.queue_pops, 4);
         assert_eq!(metrics.counters.iterations, 7);
