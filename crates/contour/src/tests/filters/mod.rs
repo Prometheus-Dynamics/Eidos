@@ -81,6 +81,35 @@ fn largest_contour_selects_by_metric() {
 }
 
 #[test]
+fn empty_contour_sets_keep_filter_rank_and_largest_selection_well_defined() {
+    let mut empty = Contours::default();
+    ContourFilter::new(ContourFilterConfig {
+        min_points: Some(1),
+        ..ContourFilterConfig::default()
+    })
+    .apply(&mut empty);
+    assert!(empty.items.is_empty());
+
+    assert!(
+        LargestContour::new(LargestContourMetric::PointCount)
+            .apply(&empty)
+            .is_none()
+    );
+    assert!(
+        select_top_n(&empty, LargestContourMetric::PointCount, 4)
+            .indices
+            .is_empty()
+    );
+
+    let mut reusable = ContourRankings {
+        indices: Vec::with_capacity(8),
+    };
+    select_top_n_into(&empty, LargestContourMetric::BoundsArea, 4, &mut reusable);
+    assert!(reusable.indices.is_empty());
+    assert!(reusable.indices.capacity() >= 8);
+}
+
+#[test]
 fn simplifier_preserves_endpoints_and_respects_epsilon() {
     let mut contours = Contours {
         items: vec![Contour {

@@ -41,6 +41,30 @@ fn analysis_matches_independent_concave_polygon_oracle() {
 }
 
 #[test]
+fn analysis_matches_degenerate_oracles_for_empty_point_and_line_contours() {
+    let cases = [
+        Contour { points: vec![] },
+        Contour {
+            points: vec![PointI { x: 3, y: -2 }],
+        },
+        Contour {
+            points: vec![PointI { x: -1, y: 4 }, PointI { x: 2, y: 4 }],
+        },
+    ];
+
+    for contour in cases {
+        let actual = analyze_contour(&contour);
+        let expected = contour_analysis_oracle(&contour.points);
+
+        assert_eq!(actual.bounds, expected.bounds);
+        assert_eq!(actual.point_count, expected.point_count);
+        assert_eq!(actual.area, expected.area);
+        assert_eq!(actual.perimeter, expected.perimeter);
+        assert_eq!(actual.shape, expected.shape);
+    }
+}
+
+#[test]
 fn contour_filter_can_use_area_perimeter_and_vertices() {
     let mut contours = Contours {
         items: vec![
@@ -107,6 +131,44 @@ fn convex_hull_and_convexity_ignore_interior_points() {
     assert!(is_convex(&Contour {
         points: hull.points.clone()
     }));
+}
+
+#[test]
+fn convex_hull_handles_empty_single_and_duplicate_points_without_extra_vertices() {
+    let empty = Contour { points: vec![] };
+    assert!(convex_hull(&empty).points.is_empty());
+    assert_eq!(min_area_rect(&empty), None);
+    assert_eq!(enclosing_circle(&empty), None);
+
+    let single = Contour {
+        points: vec![PointI { x: 4, y: -3 }],
+    };
+    assert_eq!(convex_hull(&single).points, single.points);
+    let rect = min_area_rect(&single).expect("single rect");
+    assert_eq!(rect.center, PointF { x: 4.0, y: -3.0 });
+    assert_eq!(rect.size.width, 0.0);
+    assert_eq!(rect.size.height, 0.0);
+    let circle = enclosing_circle(&single).expect("single circle");
+    assert_eq!(circle.center, PointF { x: 4.0, y: -3.0 });
+    assert_eq!(circle.radius, 0.0);
+
+    let duplicates = Contour {
+        points: vec![
+            PointI { x: 0, y: 0 },
+            PointI { x: 2, y: 0 },
+            PointI { x: 2, y: 0 },
+            PointI { x: 0, y: 2 },
+            PointI { x: 0, y: 2 },
+        ],
+    };
+    assert_eq!(
+        convex_hull(&duplicates).points,
+        vec![
+            PointI { x: 0, y: 0 },
+            PointI { x: 2, y: 0 },
+            PointI { x: 0, y: 2 },
+        ]
+    );
 }
 
 #[test]
