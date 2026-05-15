@@ -2315,14 +2315,30 @@ fn tolerance_luma_flood_fill_uses_frame_luma_policy() {
             .data(),
         &[0, 1, 2, 0, 0]
     );
-    assert_eq!(
-        MaskLumaFormatPolicy::for_fourcc(eidos_core::FourCc::RGGB),
-        MaskLumaFormatPolicy::UnsupportedBayer
-    );
-    assert_eq!(
-        MaskLumaFormatPolicy::for_fourcc(eidos_core::FourCc::R16),
-        MaskLumaFormatPolicy::UnsupportedHighBitDepth
-    );
+    for fourcc in [
+        eidos_core::FourCc::RGGB,
+        eidos_core::FourCc::BGGR,
+        eidos_core::FourCc::GBRG,
+        eidos_core::FourCc::GRBG,
+    ] {
+        assert_eq!(
+            MaskLumaFormatPolicy::for_fourcc(fourcc),
+            MaskLumaFormatPolicy::UnsupportedBayer,
+            "{fourcc:?}"
+        );
+    }
+    for fourcc in [
+        eidos_core::FourCc::R16,
+        eidos_core::FourCc::D32F,
+        eidos_core::FourCc::RG48,
+        eidos_core::FourCc::BG48,
+    ] {
+        assert_eq!(
+            MaskLumaFormatPolicy::for_fourcc(fourcc),
+            MaskLumaFormatPolicy::UnsupportedHighBitDepth,
+            "{fourcc:?}"
+        );
+    }
     assert_eq!(
         MaskLumaFormatPolicy::for_fourcc(eidos_core::FourCc::BGR3),
         MaskLumaFormatPolicy::SupportedLumaAccess

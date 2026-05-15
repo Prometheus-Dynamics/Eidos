@@ -106,5 +106,5 @@ Mask crate. This crate owns binary/gray mask generation and mask algorithms: thr
 
 - [x] Destination: R8/GREY `MaskFrame`
 - [x] Sources: R8/GREY, RGB/BGR/RGBA/BGRA, NV12/YUYV through luma access
-- [ ] Bayer/high-bit-depth luma policy
+- [x] Bayer/high-bit-depth luma policy
 - [x] Label output storage type decision
