@@ -604,6 +604,41 @@ fn triangulate_point_recovers_rectified_stereo_point() {
 }
 
 #[test]
+fn triangulate_points_recovers_ordered_rectified_stereo_points() {
+    let left_projection = ProjectionMatrix3x4::new([
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ]);
+    let right_projection = ProjectionMatrix3x4::new([
+        [1.0, 0.0, 0.0, -1.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ]);
+
+    let result = triangulate_points(
+        left_projection,
+        right_projection,
+        &[Point2 { x: 0.25, y: 0.5 }, Point2 { x: -0.25, y: 0.25 }],
+        &[Point2 { x: -0.25, y: 0.5 }, Point2 { x: -0.5, y: 0.25 }],
+    )
+    .expect("triangulated points");
+
+    assert_eq!(result.len(), 2);
+    assert_close(result[0].point.x, 0.5);
+    assert_close(result[0].point.y, 1.0);
+    assert_close(result[0].point.z, 2.0);
+    assert_close(result[1].point.x, -1.0);
+    assert_close(result[1].point.y, 1.0);
+    assert_close(result[1].point.z, 4.0);
+    assert!(
+        result
+            .iter()
+            .all(|point| point.mean_reprojection_error < 1e-12)
+    );
+}
+
+#[test]
 fn triangulate_points_validates_pair_count() {
     let projection = ProjectionMatrix3x4::new([
         [1.0, 0.0, 0.0, 0.0],
