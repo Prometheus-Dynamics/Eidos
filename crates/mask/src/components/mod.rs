@@ -616,14 +616,16 @@ impl ComponentFeatures {
             .map(|component| component.label as usize)
             .max()
             .unwrap_or(0);
-        let mut moments = vec![ComponentMoments::default(); max_label + 1];
+        self.moments.clear();
+        self.moments
+            .resize(max_label.saturating_add(1), ComponentMoments::default());
         for y in 0..components.height {
             for x in 0..components.width {
                 let label = components.labels[y * components.width + x] as usize;
                 if label != 0 && label <= max_label {
                     let x = components.origin_x as u64 + x as u64;
                     let y = components.origin_y as u64 + y as u64;
-                    let item = &mut moments[label];
+                    let item = &mut self.moments[label];
                     item.m00 = item.m00.saturating_add(1);
                     item.m10 = item.m10.saturating_add(x);
                     item.m01 = item.m01.saturating_add(y);
@@ -640,7 +642,7 @@ impl ComponentFeatures {
                 .iter()
                 .copied()
                 .filter(|component| component.area >= min_area)
-                .map(|component| component_feature_from_component(component, &moments)),
+                .map(|component| component_feature_from_component(component, &self.moments)),
         );
         &self.features
     }

@@ -385,6 +385,7 @@ pub struct ComponentFeature {
 #[derive(Default)]
 pub struct ComponentFeatures {
     pub(crate) features: Vec<ComponentFeature>,
+    pub(crate) moments: Vec<ComponentMoments>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
