@@ -258,6 +258,7 @@ pub struct ObservationConsensus {
     pub(crate) config: ConsensusConfig,
     pub(crate) frames: VecDeque<Vec<StructuredObservation>>,
     pub(crate) spare_frames: Vec<Vec<StructuredObservation>>,
+    pub(crate) grouped_indices: HashMap<u64, Vec<(usize, usize)>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

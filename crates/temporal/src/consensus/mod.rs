@@ -31,6 +31,7 @@ impl ObservationConsensus {
             config: normalized_consensus_config(config),
             frames: Default::default(),
             spare_frames: Vec::new(),
+            grouped_indices: HashMap::new(),
         }
     }
 
@@ -43,6 +44,7 @@ impl ObservationConsensus {
             frame.clear();
             self.spare_frames.push(frame);
         }
+        self.grouped_indices.clear();
     }
 
     pub fn frame_count(&self) -> usize {
@@ -63,7 +65,9 @@ impl ObservationConsensus {
 
     pub fn update(&mut self, observations: &[StructuredObservation]) -> ConsensusResult {
         self.push_frame(observations);
-        self.evaluate()
+        let mut result = ConsensusResult::default();
+        self.evaluate_into_reusing_groups(&mut result);
+        result
     }
 
     pub fn update_into(
@@ -72,7 +76,7 @@ impl ObservationConsensus {
         result: &mut ConsensusResult,
     ) {
         self.push_frame(observations);
-        self.evaluate_into(result);
+        self.evaluate_into_reusing_groups(result);
     }
 
     fn push_frame(&mut self, observations: &[StructuredObservation]) {
@@ -111,6 +115,47 @@ impl ObservationConsensus {
         result.accepted.reserve(grouped.len());
         result.rejected.reserve(grouped.len());
         for (id, observations) in grouped {
+            match fuse_observations(self.config, id, &observations) {
+                Ok(observation) => result.accepted.push(observation),
+                Err(reason) => result.rejected.push(ConsensusRejectedObservation {
+                    id,
+                    votes: observations.len(),
+                    reason,
+                }),
+            }
+        }
+        result.accepted.sort_by_key(|observation| observation.id);
+        result.rejected.sort_by_key(|observation| observation.id);
+    }
+
+    fn evaluate_into_reusing_groups(&mut self, result: &mut ConsensusResult) {
+        for observations in self.grouped_indices.values_mut() {
+            observations.clear();
+        }
+        for (frame_index, frame) in self.frames.iter().enumerate() {
+            for (observation_index, observation) in frame.iter().enumerate() {
+                self.grouped_indices
+                    .entry(observation.id)
+                    .or_default()
+                    .push((frame_index, observation_index));
+            }
+        }
+        self.grouped_indices
+            .retain(|_, observations| !observations.is_empty());
+
+        result.clear();
+        result.accepted.reserve(self.grouped_indices.len());
+        result.rejected.reserve(self.grouped_indices.len());
+        let mut observations = Vec::new();
+        for (&id, indices) in &self.grouped_indices {
+            if indices.is_empty() {
+                continue;
+            }
+            observations.clear();
+            observations.reserve(indices.len());
+            for &(frame_index, observation_index) in indices {
+                observations.push(&self.frames[frame_index][observation_index]);
+            }
             match fuse_observations(self.config, id, &observations) {
                 Ok(observation) => result.accepted.push(observation),
                 Err(reason) => result.rejected.push(ConsensusRejectedObservation {
