@@ -627,6 +627,56 @@ pub(super) fn raw_frame_load_rejects_mismatched_length() {
 }
 
 #[test]
+pub(super) fn raw_frame_load_rejects_zero_dimensions_and_too_small_stride() {
+    let path = std::env::temp_dir().join(format!("eidos-raw-invalid-{}.raw", std::process::id()));
+    fs::write(&path, [1, 2, 3, 4]).expect("raw");
+
+    let zero_width = RawFrameSpec {
+        fourcc: "R8".to_owned(),
+        width: 0,
+        height: 2,
+        stride: 2,
+        timestamp: 0,
+    };
+    let err = match load_raw_frame(LoadRawFrame {
+        path: &path,
+        spec: &zero_width,
+    }) {
+        Ok(_) => panic!("zero-width raw should fail"),
+        Err(err) => err,
+    };
+    assert!(matches!(err, EidosError::InvalidFrameDescriptor { .. }));
+
+    let too_small_stride = RawFrameSpec {
+        fourcc: "RGB3".to_owned(),
+        width: 2,
+        height: 1,
+        stride: 5,
+        timestamp: 0,
+    };
+    let err = match load_raw_frame(LoadRawFrame {
+        path: &path,
+        spec: &too_small_stride,
+    }) {
+        Ok(_) => panic!("stride smaller than visible row should fail"),
+        Err(err) => err,
+    };
+    assert!(matches!(err, EidosError::InvalidFrameDescriptor { .. }));
+
+    let data: Arc<[u8]> = Arc::from([1, 2, 3, 4]);
+    let err = match wrap_raw_frame_buffer(WrapRawFrameBuffer {
+        data,
+        spec: &too_small_stride,
+    }) {
+        Ok(_) => panic!("zero-copy stride smaller than visible row should fail"),
+        Err(err) => err,
+    };
+    assert!(matches!(err, EidosError::InvalidFrameDescriptor { .. }));
+
+    let _ = fs::remove_file(path);
+}
+
+#[test]
 pub(super) fn raw_frame_spec_sidecar_round_trips_json() {
     let path = std::env::temp_dir().join(format!("eidos-raw-spec-{}.json", std::process::id()));
     let spec = RawFrameSpec {
@@ -812,6 +862,87 @@ pub(super) fn fixture_bundle_rejects_unsupported_schema() {
     };
 
     assert!(matches!(err, EidosError::InvalidFrameDescriptor { .. }));
+    let _ = fs::remove_dir_all(base);
+}
+
+#[test]
+pub(super) fn fixture_bundle_rejects_empty_planes_non_contiguous_indices_and_bad_lengths() {
+    let base = std::env::temp_dir().join(format!("eidos-fixture-invalid-{}", std::process::id()));
+    fs::create_dir_all(base.join("planes")).expect("dir");
+
+    write_fixture_bundle_manifest(
+        base.join("manifest.json"),
+        &FixtureBundleManifest {
+            schema_version: 1,
+            fourcc: "R8".to_owned(),
+            width: 1,
+            height: 1,
+            timestamp: 0,
+            raw_plane_directory: "planes".to_owned(),
+            include_padding: true,
+            planes: vec![],
+        },
+    )
+    .expect("empty manifest");
+    let err = match load_fixture_bundle(LoadFixtureBundle { directory: &base }) {
+        Ok(_) => panic!("empty fixture planes should fail"),
+        Err(err) => err,
+    };
+    assert!(matches!(err, EidosError::InvalidFrameDescriptor { .. }));
+
+    write_fixture_bundle_manifest(
+        base.join("manifest.json"),
+        &FixtureBundleManifest {
+            schema_version: 1,
+            fourcc: "R8".to_owned(),
+            width: 1,
+            height: 1,
+            timestamp: 0,
+            raw_plane_directory: "planes".to_owned(),
+            include_padding: true,
+            planes: vec![FixturePlaneManifest {
+                index: 1,
+                path: "planes/plane-1.raw".to_owned(),
+                offset: 0,
+                len: 1,
+                stride: 1,
+            }],
+        },
+    )
+    .expect("non-contiguous manifest");
+    let err = match load_fixture_bundle(LoadFixtureBundle { directory: &base }) {
+        Ok(_) => panic!("non-contiguous plane index should fail"),
+        Err(err) => err,
+    };
+    assert!(matches!(err, EidosError::InvalidFrameDescriptor { .. }));
+
+    fs::write(base.join("planes").join("plane-0.raw"), [1, 2]).expect("bad raw");
+    write_fixture_bundle_manifest(
+        base.join("manifest.json"),
+        &FixtureBundleManifest {
+            schema_version: 1,
+            fourcc: "R8".to_owned(),
+            width: 1,
+            height: 1,
+            timestamp: 0,
+            raw_plane_directory: "planes".to_owned(),
+            include_padding: true,
+            planes: vec![FixturePlaneManifest {
+                index: 0,
+                path: "planes/plane-0.raw".to_owned(),
+                offset: 0,
+                len: 1,
+                stride: 1,
+            }],
+        },
+    )
+    .expect("bad-length manifest");
+    let err = match load_fixture_bundle(LoadFixtureBundle { directory: &base }) {
+        Ok(_) => panic!("bad fixture plane length should fail"),
+        Err(err) => err,
+    };
+    assert!(matches!(err, EidosError::InvalidFrameDescriptor { .. }));
+
     let _ = fs::remove_dir_all(base);
 }
 
