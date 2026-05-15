@@ -13,6 +13,7 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Current pass check after packed-color/geometry backend-label guard pass: the same regression guard passed with `0` time regressions and `0` scratch regressions over `196` matched mask rows.
   - Current pass check after draw/motion/filter/sampling backend-label guard pass: the same regression guard passed with `0` time regressions and `0` scratch regressions over `196` matched mask rows.
   - Current pass check after native-mask backend-label guard pass: the same regression guard passed with `0` time regressions and `0` scratch regressions over `196` matched mask rows.
+  - Current pass check after ArUco detector backend-label guard pass: the same regression guard passed with `0` time regressions and `0` scratch regressions over `196` matched mask rows.
   - Caveat: `metrics/current` currently contains mask metrics only, so keep this open until full-crate current metrics are promoted.
 - [x] Treat any regression over 10% and 50 us as a blocker unless it is explicitly accepted with data.
   - Completed: focused comparison tooling fails by default on regressions over `10%` and `50 us`; rejected experiments are recorded with measured deltas.
@@ -298,7 +299,7 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Proof: `cargo test -p eidos-mask cleanup_area_thresholds`; `cargo fmt --check`.
   - Proof: `cargo test -p eidos-mask neighborhood_filters`; `cargo fmt --check`.
   - Proof: `cargo test -p eidos-mask connected_components_without_label_image`; `cargo fmt --check`.
-- [ ] Add regression tests for operation dispatch so x86/scalar fast paths cannot silently stop being used.
+- [x] Add regression tests for operation dispatch so x86/scalar fast paths cannot silently stop being used.
   - Completed sub-task: support-matrix now has a Bayer bilinear backend-label regression test for 3-channel `x86-ssse3` and 4-channel `x86-sse2` reporting.
   - Completed sub-task: support-matrix now has fixed-threshold backend-label regression coverage for native luma `x86-avx2`/`x86-sse2`, packed RGB `x86-ssse3`, and YUYV `x86-avx2`/`x86-sse2` reporting.
   - Completed sub-task: support-matrix now has adaptive mean/Gaussian threshold backend-label regression coverage for native luma, YUYV, and packed RGB reporting.
@@ -316,6 +317,8 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Proof: `cargo test -p eidos-benches geometry_support_reports_expected_backend_labels`; `cargo fmt --check`.
   - Completed sub-task: support-matrix now has draw, motion, edge-filter, median-filter, and sampling backend-label regression coverage for the remaining explicit x86/scalar reporting branches.
   - Proof: `cargo test -p eidos-benches draw_motion_filter_sampling_support_reports_expected_backend_labels`; `cargo fmt --check`.
+  - Completed sub-task: support-matrix now has ArUco detector and decoder backend-label regression coverage for upstream-mask, scan, contour pipeline, and scalar decoder labels.
+  - Proof: `cargo test -p eidos-benches aruco_detector_support_reports_expected_backend_labels`; `cargo fmt --check`.
 
 ## Metrics Discipline
 

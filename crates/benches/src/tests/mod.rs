@@ -1138,6 +1138,78 @@ fn draw_motion_filter_sampling_support_reports_expected_backend_labels() {
 }
 
 #[test]
+fn aruco_detector_support_reports_expected_backend_labels() {
+    let rows = support_matrix_rows();
+    let size = BenchFrameSize {
+        width: 16,
+        height: 16,
+    };
+    let expected_scan =
+        if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
+            "x86-sse2-scan"
+        } else {
+            "scalar"
+        };
+    let cases = [
+        (
+            "detectors",
+            "aruco_mask_prep",
+            FourCc::R8,
+            FourCc::R8,
+            "upstream-mask",
+        ),
+        (
+            "detectors",
+            "find_candidate_quads",
+            FourCc::R8,
+            FourCc::R8,
+            expected_scan,
+        ),
+        (
+            "detectors",
+            "detect_aruco",
+            FourCc::RGBA,
+            FourCc::RGBA,
+            "upstream-mask+contour",
+        ),
+        ("aruco", "sample_bit_grid", FourCc::R8, FourCc::R8, "scalar"),
+        (
+            "aruco",
+            "detect_and_decode_quads",
+            FourCc::R8,
+            FourCc::R8,
+            "scalar",
+        ),
+        ("aruco", "decode_quad", FourCc::R8, FourCc::R8, "scalar"),
+    ];
+
+    for (crate_name, operation, input_format, output_format, expected_backend) in cases {
+        let rows = rows
+            .iter()
+            .filter(|row| {
+                row.crate_name == crate_name
+                    && row.operation == operation
+                    && row.input_format == input_format
+                    && row.output_format == output_format
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        assert_eq!(
+            rows.len(),
+            1,
+            "missing {crate_name}/{operation} {input_format:?}->{output_format:?} support row"
+        );
+        let reports = run_support_rows_benchmarks(&rows, size, 1).expect("support row");
+        let report = reports.first().expect("support report");
+        assert_eq!(
+            crate::support::backend_label(report),
+            expected_backend,
+            "{crate_name}/{operation} {input_format:?}->{output_format:?} backend label should track support reporting"
+        );
+    }
+}
+
+#[test]
 fn draw_support_matrix_rows_have_blend_specific_operation_ids() {
     let rows = support_matrix_rows();
 
