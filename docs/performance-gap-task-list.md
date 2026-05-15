@@ -162,7 +162,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [x] Classify every operation as streaming, local-window, topology, region, or distance/state. See `docs/mask-operation-classes.md` for the operation-by-operation taxonomy and optimization direction.
 - [x] Move streaming mask ops onto shared byte row kernels. Threshold, invert, combine, grayscale arithmetic, sparse apply, copy, and fill route through `eidos-frame` row helpers; histogram/reduction thresholds use frame-owned histogram rows plus the shared threshold write pass. See `docs/mask-streaming-row-kernel-audit.md`.
 - [ ] Move all packed-derived mask ops onto shared packed luma fused kernels.
-- [ ] Replace ad hoc full-frame state buffers with scratch primitives where possible.
+- [ ] Replace ad hoc full-frame state buffers with scratch primitives where possible. Progress: majority and sparse-prune neighborhood filters now expose retained integral/output buffer capacity and support-matrix rows report that scratch instead of treating it as `0 B`.
 - [ ] Add bitset-backed visited/candidate buffers for topology ops.
 - [ ] Add row-run representations for morphology reconstruction, fill holes, clear border, and connected components.
 - [x] Add in-place support review for threshold, invert, combine, morphology, fill, and clear-border. See `docs/in-place-capability-matrix.md` for mask operation aliasing classifications.
@@ -293,7 +293,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 
 ### Local Statistics And Adaptive Thresholds
 
-- [ ] Share integral-image or sliding-window engines across adaptive mean, Niblack, Sauvola, local filters, and box blur.
+- [ ] Share integral-image or sliding-window engines across adaptive mean, Niblack, Sauvola, local filters, and box blur. Progress: majority and sparse-prune neighborhood filters now expose retained integral/output buffer capacity so their current integral-image memory pressure is visible before engine consolidation.
 - [ ] Add row-ring local sum and sum-square buffers sized by window radius, not full frame.
 - [ ] Add fixed-radius specializations for common windows.
 - [ ] Add packed luma row-ring fill to avoid repeated packed extraction.

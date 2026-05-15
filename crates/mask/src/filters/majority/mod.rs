@@ -18,6 +18,13 @@ impl MajorityFilter {
             &mut self.output,
         )
     }
+
+    pub fn scratch_capacity_bytes(&self) -> usize {
+        self.integral
+            .capacity()
+            .saturating_mul(std::mem::size_of::<u32>())
+            .saturating_add(self.output.capacity())
+    }
 }
 
 impl SparsePruner {
@@ -37,5 +44,12 @@ impl SparsePruner {
             &mut self.integral,
             &mut self.output,
         )
+    }
+
+    pub fn scratch_capacity_bytes(&self) -> usize {
+        self.integral
+            .capacity()
+            .saturating_mul(std::mem::size_of::<u32>())
+            .saturating_add(self.output.capacity())
     }
 }

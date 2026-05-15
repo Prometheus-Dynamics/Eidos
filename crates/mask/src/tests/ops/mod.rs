@@ -1610,7 +1610,23 @@ fn neighborhood_filters_reuse_output_storage_between_frames() {
 
     assert_eq!(majority.integral.capacity(), integral_capacity);
     assert_eq!(majority.output.capacity(), output_capacity);
+    assert_eq!(
+        majority.scratch_capacity_bytes(),
+        integral_capacity * std::mem::size_of::<u32>() + output_capacity
+    );
     assert!(output_capacity >= 32);
+
+    let mut sparse = SparsePruner::new(NeighborhoodConfig {
+        radius: 1,
+        threshold: 2,
+    });
+    sparse
+        .apply(MaskInPlaceArgs { mask: &mut mask })
+        .expect("sparse pruner");
+    assert_eq!(
+        sparse.scratch_capacity_bytes(),
+        sparse.integral.capacity() * std::mem::size_of::<u32>() + sparse.output.capacity()
+    );
 }
 
 #[test]

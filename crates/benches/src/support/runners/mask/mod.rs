@@ -350,6 +350,7 @@ pub(crate) fn run_mask_catalog_row(
                 op.apply(MaskInPlaceArgs { mask: &mut dst })?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
+            scratch_high_water_bytes = op.scratch_capacity_bytes();
         }
         "prune_sparse" => {
             let mut op = SparsePruner::new(NeighborhoodConfig {
@@ -360,6 +361,7 @@ pub(crate) fn run_mask_catalog_row(
                 op.apply(MaskInPlaceArgs { mask: &mut dst })?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
+            scratch_high_water_bytes = op.scratch_capacity_bytes();
         }
         "skeletonize" => {
             let mut op = Skeletonize::with_config(SkeletonizeConfig::iterative_morphology())
