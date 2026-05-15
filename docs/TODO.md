@@ -14,6 +14,7 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Current pass check after draw/motion/filter/sampling backend-label guard pass: the same regression guard passed with `0` time regressions and `0` scratch regressions over `196` matched mask rows.
   - Current pass check after native-mask backend-label guard pass: the same regression guard passed with `0` time regressions and `0` scratch regressions over `196` matched mask rows.
   - Current pass check after ArUco detector backend-label guard pass: the same regression guard passed with `0` time regressions and `0` scratch regressions over `196` matched mask rows.
+  - Current pass check after CLAHE small equalization lookup pass: the same regression guard passed with `0` time regressions and `0` scratch regressions over `196` matched mask rows.
   - Caveat: `metrics/current` currently contains mask metrics only, so keep this open until full-crate current metrics are promoted.
 - [x] Treat any regression over 10% and 50 us as a blocker unless it is explicitly accepted with data.
   - Completed: focused comparison tooling fails by default on regressions over `10%` and `50 us`; rejected experiments are recorded with measured deltas.
@@ -90,6 +91,8 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Proof: focused 1080p all-fixture before/after showed no regressions over `1%` and `10 us`; equal-rows improved `9.19 ms -> 7.03 ms`, sparse improved `14.34 ms -> 12.61 ms`, gradient improved `19.29 ms -> 18.19 ms`, and scratch stayed `41.26 KiB`.
   - Completed sub-task: radius-1 bilateral scalar 3x3 interior rows now unroll by 8 pixels instead of 4, reducing loop overhead while preserving the exact fixed-point accumulator.
   - Proof: focused 1080p all-fixture comparison at `/tmp/eidos-bilateral-unroll8-compare.md` had `0` time regressions and `0` scratch regressions; strict guard found `15` rows over `10%` faster, and loose `3% / 50 us` guard found `55/70` rows faster.
+  - Completed sub-task: CLAHE now uses a tiny static equalization lookup for tile totals up to 64 pixels, removing per-bin runtime division from the common 8x8 tile path without changing tile-local equalization semantics or scratch usage.
+  - Proof: `cargo test -p eidos-filter clahe`; focused 1080p all-fixture comparison from `/tmp/eidos-clahe-release-baseline` to `/tmp/eidos-clahe-small-eq-after` had `0` time regressions, `0` scratch regressions, and `15/21` guarded improvements.
 
 - [x] Fix `mask::apply_luma_arithmetic` regression.
   - Current bad state: packed/derived-luma rows regressed from roughly 0.65-0.79 ms to 4.7-6.3 ms.
@@ -237,7 +240,9 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Proof: `cargo test -p eidos-filter clahe`; focused comparison at `/tmp/eidos-clahe-hist-unroll-compare.md` showed `0` strict regressions and `0` scratch regressions; loose guard showed `11` improvements and `0` regressions, gradient worst moved `10.76 ms -> 9.77 ms`, camera worst moved to `3.05 ms`, and scratch stayed `1.31 KiB`.
   - Completed sub-task: exact 8x8 table application now uses explicit eight-byte table lookups instead of the generic tiny destination loop.
   - Proof: `cargo test -p eidos-filter clahe`; focused 1080p all-fixture comparison from `/tmp/eidos-clahe-before-1778885609` to `/tmp/eidos-clahe-apply8-after` had `0` time regressions, `0` scratch regressions, and `5` guarded improvements; gradient NV12 improved `15.53 ms -> 11.82 ms`, random R8 improved `19.35 ms -> 17.28 ms`, and scratch stayed at `1.26-1.31 KiB`.
-  - Remaining: current random rows are still `17.28-18.60 ms`; camera rows are still `3.36-3.38 ms`, so CLAHE remains open for the ArUco preprocessing target.
+  - Completed sub-task: 8x8 CLAHE table generation now uses a static small-total equalization lookup instead of runtime division for tile totals up to 64 pixels.
+  - Proof: `cargo test -p eidos-filter clahe`; focused 1080p all-fixture comparison from `/tmp/eidos-clahe-release-baseline` to `/tmp/eidos-clahe-small-eq-after` had `0` time regressions and `0` scratch regressions; camera R8 improved `3.42 ms -> 2.88 ms`, camera GREY improved `3.72 ms -> 2.92 ms`, random GREY improved `18.20 ms -> 15.56 ms`, and gradient GREY improved `13.51 ms -> 10.49 ms`.
+  - Remaining: current random rows are still `15.46-16.48 ms`; camera rows are still `2.88-3.01 ms`, so CLAHE remains open for the ArUco preprocessing target.
 
 - [x] Reduce `mask::distance_transform_l2`.
   - Current worst: 21.70 ms.

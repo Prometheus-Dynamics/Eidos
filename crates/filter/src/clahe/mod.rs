@@ -8,6 +8,9 @@ use eidos_frame::validate_writable;
 use std::time::Instant;
 
 const CLAHE_HISTOGRAM_SCAN_THRESHOLD: usize = 32;
+const CLAHE_SMALL_TOTAL_MAX: usize = 64;
+const CLAHE_SMALL_EQUALIZE_TABLE: [[u8; CLAHE_SMALL_TOTAL_MAX + 1]; CLAHE_SMALL_TOTAL_MAX + 1] =
+    build_small_equalize_table();
 const CLAHE_PATHS: &[CvPathDeclaration] = &[clahe_path(FourCc::R8), clahe_path(FourCc::GREY)];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -446,10 +449,34 @@ fn write_equalized_bin(
         .saturating_add(count)
         .saturating_add(add_each)
         .saturating_add(u32::from((bin_index as u32) < remainder));
-    let numerator = u64::from(cdf.saturating_sub(cdf_min)).saturating_mul(255);
-    let denominator = u64::from(total - cdf_min);
-    table[bin_index] = ((numerator + denominator / 2) / denominator).min(255) as u8;
+    table[bin_index] = equalized_value(cdf.saturating_sub(cdf_min), total - cdf_min);
     *previous_bin = bin_index + 1;
+}
+
+const fn build_small_equalize_table() -> [[u8; CLAHE_SMALL_TOTAL_MAX + 1]; CLAHE_SMALL_TOTAL_MAX + 1]
+{
+    let mut table = [[0u8; CLAHE_SMALL_TOTAL_MAX + 1]; CLAHE_SMALL_TOTAL_MAX + 1];
+    let mut denominator = 1usize;
+    while denominator <= CLAHE_SMALL_TOTAL_MAX {
+        let mut delta = 0usize;
+        while delta <= CLAHE_SMALL_TOTAL_MAX {
+            let numerator = delta * 255;
+            table[denominator][delta] = ((numerator + denominator / 2) / denominator) as u8;
+            delta += 1;
+        }
+        denominator += 1;
+    }
+    table
+}
+
+#[inline(always)]
+fn equalized_value(delta: u32, denominator: u32) -> u8 {
+    if denominator as usize <= CLAHE_SMALL_TOTAL_MAX && delta as usize <= CLAHE_SMALL_TOTAL_MAX {
+        return CLAHE_SMALL_EQUALIZE_TABLE[denominator as usize][delta as usize];
+    }
+    let numerator = u64::from(delta).saturating_mul(255);
+    let denominator = u64::from(denominator);
+    ((numerator + denominator / 2) / denominator).min(255) as u8
 }
 
 fn redistributed_cdf(add_each: u32, remainder: u32, start: usize, end: usize) -> u32 {
