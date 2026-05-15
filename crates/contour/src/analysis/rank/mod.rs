@@ -31,6 +31,9 @@ impl ContourRanker {
     pub fn apply(&mut self, contours: &Contours) -> &ContourRankings {
         let config = self.config;
         self.rankings.indices.clear();
+        if self.rankings.indices.capacity() < contours.items.len() {
+            self.rankings.indices.reserve(contours.items.len());
+        }
         self.rankings.indices.extend(0..contours.items.len());
         self.rankings.indices.sort_by(|left, right| {
             let ordering = metric_value(config.metric, &contours.items[*left])
@@ -68,12 +71,9 @@ pub fn select_top_n_into(
     rankings: &mut ContourRankings,
 ) {
     rankings.indices.clear();
-    rankings.indices.reserve(
-        contours
-            .items
-            .len()
-            .saturating_sub(rankings.indices.capacity()),
-    );
+    if rankings.indices.capacity() < contours.items.len() {
+        rankings.indices.reserve(contours.items.len());
+    }
     rankings.indices.extend(0..contours.items.len());
     rankings.indices.sort_by(|left, right| {
         metric_value(metric, &contours.items[*right])
@@ -103,12 +103,9 @@ pub fn select_top_n_by_into<F>(
     F: FnMut(&Contour) -> f32,
 {
     rankings.indices.clear();
-    rankings.indices.reserve(
-        contours
-            .items
-            .len()
-            .saturating_sub(rankings.indices.capacity()),
-    );
+    if rankings.indices.capacity() < contours.items.len() {
+        rankings.indices.reserve(contours.items.len());
+    }
     rankings.indices.extend(0..contours.items.len());
     rankings.indices.sort_by(|left, right| {
         score(&contours.items[*right])

@@ -12,7 +12,10 @@ pub fn sample_grid_cell_centers_into(
 ) -> EidosResult<()> {
     validate_grid_sampler(grid)?;
     points.clear();
-    points.reserve(grid.cells_x * grid.cells_y);
+    let count = grid.cells_x * grid.cells_y;
+    if points.capacity() < count {
+        points.reserve(count);
+    }
     for y in 0..grid.cells_y {
         for x in 0..grid.cells_x {
             points.push(SamplePoint {
