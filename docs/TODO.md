@@ -266,6 +266,7 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Completed sub-task: non-max suppression's 8-wide interior-row fast path now has a direct expected-output regression test against the sector oracle.
   - Completed sub-task: non-max suppression now has expected-output oracle coverage over bench-suite magnitude fixture shapes with an independent deterministic orientation field.
   - Completed sub-task: bilateral radius-1 square 8-wide interior-row path now has a direct expected-output regression test against the clamp oracle.
+  - Completed sub-task: bilateral radius-1 square/disc paths now have expected-output oracle coverage over bench-suite fixture shapes with padding preservation.
 - [ ] Compare OpenCV-matched algorithms against OpenCV outputs where algorithm semantics match.
 - [ ] Add fixture-specific correctness checks for random, flat, sparse, dense, equal-row, gradient, and camera-frame data.
   - Completed sub-task: fixed luma threshold now has an expected-output oracle over the bench-suite fixture shapes: gradient, random, sparse, dense, equal-row, flat, and camera-frame-like blur spot.
@@ -274,10 +275,12 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Completed sub-task: Bayer bilinear demosaic now has expected-output oracle coverage over bench-suite fixture shapes, all Bayer patterns, and RGB/BGRA output layouts.
   - Completed sub-task: CLAHE now has expected-output oracle coverage over bench-suite fixture shapes, R8/GREY formats, clip redistribution, and partial edge tiles.
   - Completed sub-task: non-max suppression now has expected-output oracle coverage over bench-suite fixture shapes and all orientation sectors.
+  - Completed sub-task: bilateral radius-1 square/disc filtering now has expected-output oracle coverage over bench-suite fixture shapes.
   - Proof: `cargo test -p eidos-mask hysteresis_threshold_matches_oracle_across_bench_fixture_patterns`; `cargo test -p eidos-mask threshold_adaptive`; `cargo fmt --check`.
   - Proof: `cargo test -p eidos-color bayer_bilinear_matches_oracle_across_bench_fixture_patterns`; `cargo test -p eidos-color bayer_bilinear`.
   - Proof: `cargo test -p eidos-filter clahe`; `cargo fmt --check`.
   - Proof: `cargo test -p eidos-filter non_max_suppression`; `cargo fmt --check`.
+  - Proof: `cargo test -p eidos-filter bilateral`; `cargo fmt --check`.
 - [ ] Add regression tests for operation dispatch so x86/scalar fast paths cannot silently stop being used.
   - Completed sub-task: support-matrix now has a Bayer bilinear backend-label regression test for 3-channel `x86-ssse3` and 4-channel `x86-sse2` reporting.
   - Completed sub-task: support-matrix now has fixed-threshold backend-label regression coverage for native luma `x86-avx2`/`x86-sse2`, packed RGB `x86-ssse3`, and YUYV `x86-avx2`/`x86-sse2` reporting.

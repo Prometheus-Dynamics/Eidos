@@ -1334,6 +1334,120 @@ fn bilateral_filter_radius_one_unrolled_interior_row_matches_clamp_oracle() {
 }
 
 #[test]
+fn bilateral_filter_matches_oracle_across_bench_fixture_patterns() {
+    let width = 17usize;
+    let height = 9usize;
+    let size = FixtureSize {
+        width: width as u32,
+        height: height as u32,
+    };
+    let patterns = [
+        (
+            "gradient",
+            FixturePattern::SubpixelGradient {
+                origin: 17,
+                x_step: 3,
+                y_step: 5,
+            },
+        ),
+        (
+            "random",
+            FixturePattern::DeterministicNoise {
+                seed: 0xE1D0_2026,
+                low: 0,
+                high: 255,
+            },
+        ),
+        (
+            "sparse",
+            FixturePattern::CalibrationGrid {
+                rows: 1,
+                cols: 2,
+                spacing: 5,
+                dot_radius: 1,
+                foreground: 255,
+                background: 0,
+            },
+        ),
+        (
+            "dense",
+            FixturePattern::Checkerboard {
+                tile: 3,
+                low: 16,
+                high: 240,
+            },
+        ),
+        (
+            "equal_rows",
+            FixturePattern::SubpixelGradient {
+                origin: 31,
+                x_step: 0,
+                y_step: 7,
+            },
+        ),
+        ("flat", FixturePattern::Solid(127)),
+        (
+            "camera_frame",
+            FixturePattern::HoughLines {
+                value: 220,
+                background: 24,
+            },
+        ),
+    ];
+    let configs = [
+        (
+            "square",
+            BilateralConfig {
+                radius: 1,
+                spatial_sigma: 1.25,
+                range_sigma: 32.0,
+                border: BorderMode::Clamp,
+                spatial_support: BilateralSpatialSupport::Square,
+            },
+        ),
+        (
+            "disc",
+            BilateralConfig {
+                radius: 1,
+                spatial_sigma: 1.25,
+                range_sigma: 32.0,
+                border: BorderMode::Clamp,
+                spatial_support: BilateralSpatialSupport::Disc,
+            },
+        ),
+    ];
+
+    for (pattern_name, pattern) in patterns {
+        for (support_name, config) in configs {
+            let src = FrameFixture::new(size)
+                .stride_padding(2)
+                .pattern(pattern)
+                .build()
+                .expect("src");
+            let source = visible_luma_bytes(&src, width, height);
+            let expected = bilateral_clamp_oracle(&source, width, height, config);
+            let mut dst = luma_dst(width as u32, height as u32, 3);
+
+            BilateralFilter::new(config)
+                .apply(FrameToFrameArgs {
+                    src: &src,
+                    dst: &mut dst,
+                })
+                .expect("bilateral");
+
+            let actual = visible_luma_bytes(dst.as_frame(), width, height);
+            for (index, (&actual, &expected)) in actual.iter().zip(&expected).enumerate() {
+                assert!(
+                    actual.abs_diff(expected) <= 1,
+                    "{pattern_name} {support_name} bilateral pixel {index}: actual {actual}, expected {expected}"
+                );
+            }
+            assert_luma_padding(dst.as_frame(), width, height, 0xA5);
+        }
+    }
+}
+
+#[test]
 fn bilateral_metrics_report_path_io_scratch_and_stages() {
     let source = [
         10, 30, 60, 90, 120, 20, 50, 200, 95, 130, 30, 45, 85, 110, 140, 25, 70, 100, 150, 180,
