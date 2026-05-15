@@ -1,7 +1,7 @@
 use crate::{
-    BitsetFrameMut, CompactIndexDequeMut, GenerationMarksMut, LabelBufferMut, PyramidSpec,
-    RowRingSpec, RowRun, Scratch, ScratchDiagnostics, ScratchRegionDiagnostics, ScratchRequest,
-    ScratchRequestError, bitset_frame_len_bytes,
+    ActiveFrontierMut, BitsetFrameMut, CompactIndexDequeMut, GenerationMarksMut, LabelBufferMut,
+    PyramidSpec, RowRingSpec, RowRun, Scratch, ScratchDiagnostics, ScratchRegionDiagnostics,
+    ScratchRequest, ScratchRequestError, bitset_frame_len_bytes,
 };
 
 impl Scratch {
@@ -765,6 +765,10 @@ impl Scratch {
     pub fn named_u32_deque(&mut self, name: impl Into<String>) -> CompactIndexDequeMut<'_> {
         let region = self.named_u32_deques.entry(name.into()).or_default();
         CompactIndexDequeMut::new(region)
+    }
+
+    pub fn active_frontier_u32(&mut self, name: impl Into<String>) -> ActiveFrontierMut<'_> {
+        ActiveFrontierMut::new(self.named_u32_deque(name))
     }
 
     pub fn named_generation_marks(

@@ -367,6 +367,39 @@ fn named_u32_deque_reuses_compact_index_queue_storage() {
 }
 
 #[test]
+fn active_frontier_reuses_compact_index_queue_storage() {
+    let mut scratch = Scratch::new();
+    {
+        let mut frontier = scratch.active_frontier_u32("zhang-suen-frontier");
+        assert!(frontier.is_empty());
+        frontier.push_pixel_index(4);
+        frontier.push_pixel_index(8);
+        frontier.push_priority_pixel_index(2);
+        assert_eq!(frontier.len(), 3);
+        assert_eq!(frontier.pop_pixel_index(), Some(2));
+        assert_eq!(frontier.pop_back_pixel_index(), Some(8));
+        assert_eq!(frontier.pop_pixel_index(), Some(4));
+        assert_eq!(frontier.pop_pixel_index(), None);
+        frontier.push_pixel_index(16);
+    }
+    let capacity = scratch.capacity_bytes();
+    assert_eq!(scratch.live_bytes(), std::mem::size_of::<u32>());
+
+    scratch.clear();
+
+    assert_eq!(scratch.live_bytes(), 0);
+    assert_eq!(scratch.capacity_bytes(), capacity);
+    {
+        let mut frontier = scratch.active_frontier_u32("zhang-suen-frontier");
+        assert!(frontier.is_empty());
+        assert!(frontier.capacity() >= 1);
+        frontier.push_pixel_index(32);
+        assert_eq!(frontier.pop_pixel_index(), Some(32));
+    }
+    assert_eq!(scratch.diagnostics().named_regions, 1);
+}
+
+#[test]
 fn named_generation_marks_avoid_clearing_between_passes() {
     let mut scratch = Scratch::new();
     {
@@ -636,6 +669,11 @@ fn named_method_helpers_share_standard_regions() {
     assert_eq!(scratch.union_find_ranks_u8(6).len(), 6);
     assert_eq!(scratch.graph_edges_usize(6).len(), 6);
     assert_eq!(scratch.graph_search_frontier_usize(5).len(), 5);
+    assert!(
+        scratch
+            .active_frontier_u32("__active_frontier_u32")
+            .is_empty()
+    );
     assert_eq!(
         scratch
             .sliding_row_cache_u8(RowRingSpec { rows: 2, width: 7 })

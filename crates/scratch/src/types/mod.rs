@@ -453,6 +453,48 @@ impl<'a> CompactIndexDequeMut<'a> {
     }
 }
 
+pub struct ActiveFrontierMut<'a> {
+    queue: CompactIndexDequeMut<'a>,
+}
+
+impl<'a> ActiveFrontierMut<'a> {
+    pub(crate) fn new(queue: CompactIndexDequeMut<'a>) -> Self {
+        Self { queue }
+    }
+
+    pub fn len(&self) -> usize {
+        self.queue.len()
+    }
+
+    pub fn capacity(&self) -> usize {
+        self.queue.capacity()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.queue.is_empty()
+    }
+
+    pub fn clear(&mut self) {
+        self.queue.clear();
+    }
+
+    pub fn push_pixel_index(&mut self, index: u32) {
+        self.queue.push_back(index);
+    }
+
+    pub fn push_priority_pixel_index(&mut self, index: u32) {
+        self.queue.push_front(index);
+    }
+
+    pub fn pop_pixel_index(&mut self) -> Option<u32> {
+        self.queue.pop_front()
+    }
+
+    pub fn pop_back_pixel_index(&mut self) -> Option<u32> {
+        self.queue.pop_back()
+    }
+}
+
 pub struct GenerationMarksMut<'a> {
     generation: u32,
     marks: &'a mut [u32],
