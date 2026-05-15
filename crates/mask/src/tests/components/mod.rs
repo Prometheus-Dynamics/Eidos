@@ -1,7 +1,7 @@
 use super::*;
 use eidos_core::MaskFrame;
 use eidos_frame::FrameRoi;
-use eidos_test_fixtures::{FixtureSize, FrameFixture};
+use eidos_test_fixtures::{FixturePattern, FixtureSize, FrameFixture};
 use std::collections::VecDeque;
 
 #[test]
@@ -297,6 +297,28 @@ fn mask_frame(width: u32, height: u32, stride_padding: usize, pixels: &[u8]) -> 
         }
     }
     mask
+}
+
+fn visible_mask_bytes(mask: &MaskFrame, width: usize, height: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(width * height);
+    let plane = mask.as_frame().planes().pop().expect("plane");
+    let stride = plane.stride();
+    for y in 0..height {
+        let start = y * stride;
+        out.extend_from_slice(&plane.data()[start..start + width]);
+    }
+    out
+}
+
+fn binarize_mask(mask: &mut MaskFrame, threshold: u8) {
+    mask.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|_, mut row| {
+            for byte in row.data() {
+                *byte = if *byte >= threshold { 255 } else { 0 };
+            }
+        });
 }
 
 fn connected_components_oracle(
@@ -789,6 +811,103 @@ fn connected_components_can_skip_label_image_for_component_only_queries() {
     assert!(components.labels().is_empty());
     assert_eq!(components.diagnostics().label_bytes, 0);
     assert_eq!(components.label_image().labels.len(), 0);
+}
+
+#[test]
+fn connected_components_without_label_image_matches_oracle_across_bench_fixture_patterns() {
+    let width = 16usize;
+    let height = 12usize;
+    let size = FixtureSize {
+        width: width as u32,
+        height: height as u32,
+    };
+    let patterns = [
+        (
+            "gradient",
+            FixturePattern::SubpixelGradient {
+                origin: 17,
+                x_step: 19,
+                y_step: 23,
+            },
+        ),
+        (
+            "random",
+            FixturePattern::DeterministicNoise {
+                seed: 0xE1D0_2026,
+                low: 0,
+                high: 255,
+            },
+        ),
+        (
+            "sparse",
+            FixturePattern::CalibrationGrid {
+                rows: 2,
+                cols: 2,
+                spacing: 5,
+                dot_radius: 1,
+                foreground: 255,
+                background: 0,
+            },
+        ),
+        (
+            "dense",
+            FixturePattern::Checkerboard {
+                tile: 2,
+                low: 0,
+                high: 255,
+            },
+        ),
+        (
+            "equal_rows",
+            FixturePattern::SubpixelGradient {
+                origin: 31,
+                x_step: 0,
+                y_step: 29,
+            },
+        ),
+        ("flat", FixturePattern::Solid(127)),
+        (
+            "camera_frame",
+            FixturePattern::HoughLines {
+                value: 220,
+                background: 24,
+            },
+        ),
+    ];
+
+    for (pattern_name, pattern) in patterns {
+        let mut mask = FrameFixture::new(size)
+            .stride_padding(3)
+            .pattern(pattern)
+            .build_mask()
+            .expect("mask");
+        binarize_mask(&mut mask, 128);
+        let source = visible_mask_bytes(&mask, width, height);
+
+        for connectivity in [Connectivity::Four, Connectivity::Eight] {
+            let (expected_components, _) =
+                connected_components_oracle(&source, width, height, connectivity);
+            let mut components = ConnectedComponents::with_connectivity(connectivity);
+            let found = components
+                .apply_without_label_image(ConnectedComponentsArgs { mask: &mask })
+                .expect("components without labels")
+                .clone();
+
+            assert_eq!(
+                found.items, expected_components,
+                "{pattern_name} {connectivity:?}"
+            );
+            assert!(
+                components.labels().is_empty(),
+                "{pattern_name} {connectivity:?}"
+            );
+            assert_eq!(
+                components.diagnostics().label_bytes,
+                0,
+                "{pattern_name} {connectivity:?}"
+            );
+        }
+    }
 }
 
 #[test]
