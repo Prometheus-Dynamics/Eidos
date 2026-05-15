@@ -140,6 +140,12 @@ impl ArucoDetections {
     }
 
     pub fn merge_by_id(sources: &[&ArucoDetections]) -> Self {
+        let mut merged = Self::default();
+        Self::merge_by_id_into(sources, &mut merged);
+        merged
+    }
+
+    pub fn merge_by_id_into(sources: &[&ArucoDetections], merged_output: &mut ArucoDetections) {
         let mut merged = BTreeMap::<u32, ArucoDetection2d>::new();
         for detection in sources
             .iter()
@@ -152,9 +158,11 @@ impl ArucoDetections {
                 }
             }
         }
-        Self {
-            items: merged.into_values().collect(),
-        }
+        merged_output.items.clear();
+        merged_output
+            .items
+            .reserve(merged.len().saturating_sub(merged_output.items.capacity()));
+        merged_output.items.extend(merged.into_values());
     }
 
     pub fn merge_spatial(sources: &[&ArucoDetections], config: SpatialMergeConfig) -> Self {

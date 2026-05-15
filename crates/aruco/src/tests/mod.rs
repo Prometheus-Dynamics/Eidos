@@ -375,6 +375,61 @@ fn spatial_merge_can_reuse_quad_and_detection_outputs() {
     assert!(reused_detections.items.capacity() >= 4);
 }
 
+#[test]
+fn merge_by_id_can_reuse_detection_output() {
+    let small = unit_quad_4x4();
+    let large = ArucoQuad {
+        corners: [
+            PointI { x: 0, y: 0 },
+            PointI { x: 5, y: 0 },
+            PointI { x: 5, y: 5 },
+            PointI { x: 0, y: 5 },
+        ],
+    };
+    let source_a = ArucoDetections {
+        items: vec![
+            ArucoDetection2d {
+                id: 8,
+                rotation: 0,
+                hamming_distance: 0,
+                quad: small.clone(),
+            },
+            ArucoDetection2d {
+                id: 3,
+                rotation: 0,
+                hamming_distance: 0,
+                quad: small,
+            },
+        ],
+    };
+    let source_b = ArucoDetections {
+        items: vec![ArucoDetection2d {
+            id: 8,
+            rotation: 0,
+            hamming_distance: 0,
+            quad: large.clone(),
+        }],
+    };
+
+    let owned = ArucoDetections::merge_by_id(&[&source_a, &source_b]);
+    let mut reused = ArucoDetections {
+        items: Vec::with_capacity(8),
+    };
+    ArucoDetections::merge_by_id_into(&[&source_a, &source_b], &mut reused);
+
+    assert_eq!(reused, owned);
+    assert!(reused.items.capacity() >= 8);
+    assert_eq!(
+        reused
+            .items
+            .iter()
+            .map(|detection| detection.id)
+            .collect::<Vec<_>>(),
+        vec![3, 8]
+    );
+    assert_eq!(reused.items[1].quad, large);
+}
+
 fn unit_quad_4x4() -> ArucoQuad {
     ArucoQuad {
         corners: [
