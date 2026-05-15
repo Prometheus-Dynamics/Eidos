@@ -100,6 +100,101 @@ fn dense_block_matching_plan_and_flow_magnitude_helpers_are_explicit() {
 }
 
 #[test]
+fn flow_plans_accept_one_column_and_one_row_luma_sources() {
+    let column_prev = FrameFixture::new(FixtureSize {
+        width: 1,
+        height: 5,
+    })
+    .stride_padding(3)
+    .build()
+    .expect("column prev");
+    let column_current = FrameFixture::new(FixtureSize {
+        width: 1,
+        height: 5,
+    })
+    .stride_padding(3)
+    .build()
+    .expect("column current");
+    let column_points = [
+        MotionPoint { x: 0.0, y: 0.0 },
+        MotionPoint { x: 0.0, y: 4.0 },
+    ];
+
+    let sparse = plan_sparse_lucas_kanade(
+        SparseLucasKanadeArgs {
+            prev: &column_prev,
+            current: &column_current,
+            points: &column_points,
+        },
+        SparseLucasKanadeConfig::default(),
+    )
+    .expect("one-column sparse plan");
+    assert_eq!(sparse.width, 1);
+    assert_eq!(sparse.height, 5);
+    assert_eq!(sparse.point_count, 2);
+
+    let dense = plan_dense_block_matching(
+        &column_prev,
+        &column_current,
+        DenseBlockMatchingConfig {
+            stride: 2,
+            ..DenseBlockMatchingConfig::default()
+        },
+    )
+    .expect("one-column dense plan");
+    assert_eq!(dense.width, 1);
+    assert_eq!(dense.height, 5);
+    assert_eq!(dense.grid_width, 1);
+    assert_eq!(dense.grid_height, 3);
+
+    let row_prev = FrameFixture::new(FixtureSize {
+        width: 5,
+        height: 1,
+    })
+    .stride_padding(2)
+    .build()
+    .expect("row prev");
+    let row_current = FrameFixture::new(FixtureSize {
+        width: 5,
+        height: 1,
+    })
+    .stride_padding(2)
+    .build()
+    .expect("row current");
+    let row_points = [
+        MotionPoint { x: 0.0, y: 0.0 },
+        MotionPoint { x: 4.0, y: 0.0 },
+    ];
+
+    let sparse = plan_sparse_lucas_kanade(
+        SparseLucasKanadeArgs {
+            prev: &row_prev,
+            current: &row_current,
+            points: &row_points,
+        },
+        SparseLucasKanadeConfig::default(),
+    )
+    .expect("one-row sparse plan");
+    assert_eq!(sparse.width, 5);
+    assert_eq!(sparse.height, 1);
+    assert_eq!(sparse.point_count, 2);
+
+    let dense = plan_dense_block_matching(
+        &row_prev,
+        &row_current,
+        DenseBlockMatchingConfig {
+            stride: 2,
+            ..DenseBlockMatchingConfig::default()
+        },
+    )
+    .expect("one-row dense plan");
+    assert_eq!(dense.width, 5);
+    assert_eq!(dense.height, 1);
+    assert_eq!(dense.grid_width, 3);
+    assert_eq!(dense.grid_height, 1);
+}
+
+#[test]
 fn sparse_lucas_kanade_plan_reads_first_class_luma_sources() {
     for format in [
         FixtureFormat::Rgb3,
