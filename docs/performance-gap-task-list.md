@@ -585,7 +585,7 @@ Geometry is currently in good shape, but it still needs guardrails as accelerati
 1. [x] Packed fused row kernels: threshold, absolute difference, scene change. Fixed threshold, absdiff, thresholded diff, and scene-change SAD now route packed formats through shared fused scalar/x86 row kernels; see the packed-luma section for per-operation coverage.
 2. [ ] Mask scratch audit: distance transform, hysteresis, skeletonize, Suzuki-Abe. Distance, hysteresis queue, skeletonize deletion marks, and Suzuki-Abe scratch buffers have concrete reductions documented; remaining work is row/tile state and caller scratch plumbing.
 3. [ ] Skeletonization active-frontier work.
-4. [ ] Draw overlay row kernels and mode-specific metrics.
+4. [x] Draw overlay row kernels and mode-specific metrics. Frame/mask overlays now have mode-specific benchmark rows, prepared overlay windows, frame-owned packed row kernels, x86 packed4 SourceOver/Additive/Replace coverage where applicable, and current focused runs are below the original 10 ms target.
 5. [x] Packed median and DoG row-ring reuse. Packed median uses frame-owned packed-luma row fill in its row cache, and DoG radius-1/2 uses reusable row rings with fused combine instead of full duplicate blur outputs.
 6. [x] Bayer 3-channel store cleanup. Focused 1080p rerun: `metrics/current-bayer-refresh-2026-05-14`; current rows are already inside the target band, so no semantic-risky rewrite is justified for this pass.
 7. [x] Bilateral radius-1 scalar accumulator trials. Radius-1 disc and square paths now use explicit `ScalarBilateral3x3` accumulator backends with compact fixed-weight storage; the remaining x86 accumulator prototype stays tracked separately until it proves an output-exact win.
