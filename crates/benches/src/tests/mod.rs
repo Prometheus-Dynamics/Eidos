@@ -771,6 +771,48 @@ fn derived_luma_support_reports_expected_x86_backend_labels() {
 }
 
 #[test]
+fn gaussian_family_support_reports_expected_x86_backend_labels() {
+    let rows = support_matrix_rows();
+    let size = BenchFrameSize {
+        width: 16,
+        height: 16,
+    };
+    let expected_backend = eidos_core::detected_x86_features()
+        .backend_label_with_fallback(eidos_core::X86Feature::Avx2, eidos_core::X86Feature::Sse2);
+    let cases = [
+        "blur_gaussian",
+        "difference_of_gaussians",
+        "unsharp_mask",
+        "high_boost_sharpen",
+    ];
+
+    for operation in cases {
+        let rows = rows
+            .iter()
+            .filter(|row| {
+                row.crate_name == "filter"
+                    && row.operation == operation
+                    && row.input_format == FourCc::R8
+                    && row.output_format == FourCc::R8
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        assert_eq!(
+            rows.len(),
+            1,
+            "missing filter/{operation} R8->R8 support row"
+        );
+        let reports = run_support_rows_benchmarks(&rows, size, 1).expect("support row");
+        let report = reports.first().expect("support report");
+        assert_eq!(
+            crate::support::backend_label(report),
+            expected_backend,
+            "filter/{operation} R8->R8 backend label should track the active Gaussian row path"
+        );
+    }
+}
+
+#[test]
 fn draw_support_matrix_rows_have_blend_specific_operation_ids() {
     let rows = support_matrix_rows();
 

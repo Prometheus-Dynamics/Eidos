@@ -300,6 +300,8 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Completed sub-task: support-matrix now has adaptive mean/Gaussian threshold backend-label regression coverage for native luma, YUYV, and packed RGB reporting.
   - Completed sub-task: support-matrix now has derived-luma hot-path backend-label regression coverage for grayscale arithmetic and scene-change rows that previously hid dispatch mistakes.
   - Completed sub-task: support-matrix now reports and tests packed-RGB motion absolute/threshold difference backend labels instead of leaving those derived-luma rows unlabeled.
+  - Completed sub-task: support-matrix now has Gaussian-family filter backend-label regression coverage for native luma rows.
+  - Proof: `cargo test -p eidos-benches gaussian_family_support_reports_expected_x86_backend_labels`; `cargo fmt --check`.
 
 ## Metrics Discipline
 
