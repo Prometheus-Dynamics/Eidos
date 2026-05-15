@@ -55,19 +55,8 @@ pub fn extract_luma_patch(
     patch: SampleSize,
 ) -> EidosResult<LumaPatch> {
     validate_patch_size(patch)?;
-    let mut pixels = Vec::with_capacity(patch.width * patch.height);
-    for yy in 0..patch.height {
-        for xx in 0..patch.width {
-            pixels.push(sample_luma(
-                border,
-                src,
-                source.width,
-                source.height,
-                origin.x.saturating_add(xx as i32),
-                origin.y.saturating_add(yy as i32),
-            )?);
-        }
-    }
+    let mut pixels = vec![0; patch.width.saturating_mul(patch.height)];
+    fill_luma_patch(border, src, source, origin, patch, &mut pixels)?;
     Ok(LumaPatch {
         width: patch.width,
         height: patch.height,
@@ -114,24 +103,53 @@ pub fn extract_luma_patch_subpixel(
     patch: SampleSize,
 ) -> EidosResult<LumaPatch> {
     validate_patch_size(patch)?;
-    let mut pixels = Vec::with_capacity(patch.width * patch.height);
+    let mut pixels = vec![0; patch.width.saturating_mul(patch.height)];
+    fill_luma_patch_subpixel(
+        border,
+        src,
+        source,
+        origin,
+        step_x,
+        step_y,
+        patch,
+        &mut pixels,
+    )?;
+    Ok(LumaPatch {
+        width: patch.width,
+        height: patch.height,
+        pixels,
+    })
+}
+
+pub fn fill_luma_patch_subpixel(
+    border: BorderMode,
+    src: LumaRows<'_>,
+    source: SampleSize,
+    origin: SamplePoint,
+    step_x: f32,
+    step_y: f32,
+    patch: SampleSize,
+    dst: &mut [u8],
+) -> EidosResult<()> {
+    validate_patch_size(patch)?;
+    if dst.len() != patch.width.saturating_mul(patch.height) {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "borrowed subpixel patch buffer length must match patch dimensions",
+        });
+    }
     for yy in 0..patch.height {
         for xx in 0..patch.width {
-            pixels.push(sample_luma_bilinear(
+            dst[yy * patch.width + xx] = sample_luma_bilinear(
                 border,
                 src,
                 source.width,
                 source.height,
                 origin.x + xx as f32 * step_x,
                 origin.y + yy as f32 * step_y,
-            )?);
+            )?;
         }
     }
-    Ok(LumaPatch {
-        width: patch.width,
-        height: patch.height,
-        pixels,
-    })
+    Ok(())
 }
 
 pub fn fill_luma_remap_nearest(

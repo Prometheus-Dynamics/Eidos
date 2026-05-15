@@ -469,6 +469,47 @@ pub(super) fn sample_packed_color_returns_shared_pixel_types() {
     )
     .unwrap();
     assert_eq!(subpixel.pixels, vec![PixelValue::rgba(2, 3, 4, 5)]);
+
+    let mut borrowed_color = vec![PixelValue::luma(0); 2];
+    fill_color_patch(
+        BorderMode::Clamp,
+        rows,
+        SampleSize {
+            width: 3,
+            height: 2,
+        },
+        PatchOrigin { x: 0, y: 0 },
+        SampleSize {
+            width: 2,
+            height: 1,
+        },
+        &mut borrowed_color,
+    )
+    .unwrap();
+    assert_eq!(
+        borrowed_color,
+        vec![PixelValue::rgba(0, 1, 2, 3), PixelValue::rgba(4, 5, 6, 7)]
+    );
+
+    let mut borrowed_subpixel = vec![PixelValue::luma(0); 1];
+    fill_color_patch_subpixel(
+        BorderMode::Clamp,
+        rows,
+        SampleSize {
+            width: 3,
+            height: 2,
+        },
+        SamplePoint { x: 0.5, y: 0.0 },
+        1.0,
+        1.0,
+        SampleSize {
+            width: 1,
+            height: 1,
+        },
+        &mut borrowed_subpixel,
+    )
+    .unwrap();
+    assert_eq!(borrowed_subpixel, subpixel.pixels);
 }
 
 #[test]
@@ -552,6 +593,24 @@ pub(super) fn quad_color_patch_samples_packed_color_cell_centers() {
         patch.pixels,
         vec![PixelValue::rgba(2, 3, 4, 5), PixelValue::rgba(6, 7, 8, 9)]
     );
+
+    let mut borrowed = vec![PixelValue::luma(0); 2];
+    fill_quad_color_patch(
+        BorderMode::Clamp,
+        rows,
+        SampleSize {
+            width: 3,
+            height: 2,
+        },
+        quad,
+        SampleSize {
+            width: 2,
+            height: 1,
+        },
+        &mut borrowed,
+    )
+    .unwrap();
+    assert_eq!(borrowed, patch.pixels);
 }
 
 #[test]

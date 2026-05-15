@@ -73,19 +73,8 @@ pub fn extract_color_patch(
     patch: SampleSize,
 ) -> EidosResult<ColorPatch> {
     validate_patch_size(patch)?;
-    let mut pixels = Vec::with_capacity(patch.width * patch.height);
-    for yy in 0..patch.height {
-        for xx in 0..patch.width {
-            pixels.push(sample_pixel_value(
-                border,
-                src,
-                source.width,
-                source.height,
-                origin.x + xx as i32,
-                origin.y + yy as i32,
-            )?);
-        }
-    }
+    let mut pixels = vec![PixelValue::luma(0); patch.width.saturating_mul(patch.height)];
+    fill_color_patch(border, src, source, origin, patch, &mut pixels)?;
     Ok(ColorPatch {
         width: patch.width,
         height: patch.height,
@@ -103,24 +92,82 @@ pub fn extract_color_patch_subpixel(
     patch: SampleSize,
 ) -> EidosResult<ColorPatch> {
     validate_patch_size(patch)?;
-    let mut pixels = Vec::with_capacity(patch.width * patch.height);
+    let mut pixels = vec![PixelValue::luma(0); patch.width.saturating_mul(patch.height)];
+    fill_color_patch_subpixel(
+        border,
+        src,
+        source,
+        origin,
+        step_x,
+        step_y,
+        patch,
+        &mut pixels,
+    )?;
+    Ok(ColorPatch {
+        width: patch.width,
+        height: patch.height,
+        pixels,
+    })
+}
+
+pub fn fill_color_patch(
+    border: BorderMode,
+    src: PackedColorRows<'_>,
+    source: SampleSize,
+    origin: PatchOrigin,
+    patch: SampleSize,
+    dst: &mut [PixelValue],
+) -> EidosResult<()> {
+    validate_patch_size(patch)?;
+    if dst.len() != patch.width.saturating_mul(patch.height) {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "borrowed color patch buffer length must match patch dimensions",
+        });
+    }
     for yy in 0..patch.height {
         for xx in 0..patch.width {
-            pixels.push(sample_pixel_value_bilinear(
+            dst[yy * patch.width + xx] = sample_pixel_value(
+                border,
+                src,
+                source.width,
+                source.height,
+                origin.x + xx as i32,
+                origin.y + yy as i32,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+pub fn fill_color_patch_subpixel(
+    border: BorderMode,
+    src: PackedColorRows<'_>,
+    source: SampleSize,
+    origin: SamplePoint,
+    step_x: f32,
+    step_y: f32,
+    patch: SampleSize,
+    dst: &mut [PixelValue],
+) -> EidosResult<()> {
+    validate_patch_size(patch)?;
+    if dst.len() != patch.width.saturating_mul(patch.height) {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "borrowed subpixel color patch buffer length must match patch dimensions",
+        });
+    }
+    for yy in 0..patch.height {
+        for xx in 0..patch.width {
+            dst[yy * patch.width + xx] = sample_pixel_value_bilinear(
                 border,
                 src,
                 source.width,
                 source.height,
                 origin.x + xx as f32 * step_x,
                 origin.y + yy as f32 * step_y,
-            )?);
+            )?;
         }
     }
-    Ok(ColorPatch {
-        width: patch.width,
-        height: patch.height,
-        pixels,
-    })
+    Ok(())
 }
 
 pub(super) fn sample_packed_pixel(
