@@ -312,8 +312,11 @@ pub(crate) fn offset_point(
     (xx < width && yy < height).then_some((xx, yy))
 }
 
-pub(crate) fn kernel_offsets(kernel: &MorphologyKernel) -> EidosResult<Vec<(isize, isize)>> {
-    let mut offsets = Vec::new();
+pub(crate) fn kernel_offsets_into(
+    kernel: &MorphologyKernel,
+    offsets: &mut Vec<(isize, isize)>,
+) -> EidosResult<()> {
+    offsets.clear();
     match kernel {
         MorphologyKernel::Rect { radius } => {
             let radius = *radius as isize;
@@ -379,7 +382,7 @@ pub(crate) fn kernel_offsets(kernel: &MorphologyKernel) -> EidosResult<Vec<(isiz
             reason: "morphology kernel must contain at least one active sample",
         });
     }
-    Ok(offsets)
+    Ok(())
 }
 
 pub(crate) fn morphology_value(

@@ -1,6 +1,6 @@
 use super::*;
 use crate::ops::baseline::{
-    allocate_temp_like, kernel_offsets, morphology_gradient_rect3x3, morphology_kernel_single,
+    allocate_temp_like, kernel_offsets_into, morphology_gradient_rect3x3, morphology_kernel_single,
     morphology_single,
 };
 impl Morphology {
@@ -88,7 +88,7 @@ impl Morphology {
 
     fn refresh_kernel_offsets(&mut self, kernel: &MorphologyKernel) -> EidosResult<()> {
         if self.kernel_offsets_source.as_ref() != Some(kernel) {
-            self.kernel_offsets = kernel_offsets(kernel)?;
+            kernel_offsets_into(kernel, &mut self.kernel_offsets)?;
             self.kernel_offsets_source = Some(kernel.clone());
         }
         Ok(())

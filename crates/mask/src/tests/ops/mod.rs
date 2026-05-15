@@ -571,6 +571,45 @@ fn morphology_supports_cross_ellipse_and_binary_kernels() {
 }
 
 #[test]
+fn configurable_morphology_reuses_kernel_offset_storage() {
+    let src = mask_frame(5, 5, 0, &[255; 25]);
+    let mut dst = mask_frame(5, 5, 0, &[0; 25]);
+    let mut morph = Morphology::new(MorphologyConfig {
+        op: MorphologyOp::Erode,
+        radius: 1,
+    });
+
+    morph
+        .apply_kernel(
+            MorphologyArgs {
+                src: &src,
+                dst: &mut dst,
+            },
+            &MorphologyKernelConfig {
+                op: MorphologyOp::Erode,
+                kernel: MorphologyKernel::rect(2),
+            },
+        )
+        .expect("large kernel");
+    let capacity = morph.kernel_offsets.capacity();
+
+    morph
+        .apply_kernel(
+            MorphologyArgs {
+                src: &src,
+                dst: &mut dst,
+            },
+            &MorphologyKernelConfig {
+                op: MorphologyOp::Dilate,
+                kernel: MorphologyKernel::cross(1),
+            },
+        )
+        .expect("small kernel");
+
+    assert_eq!(morph.kernel_offsets.capacity(), capacity);
+}
+
+#[test]
 fn rectangular_morphology_modes_match_full_mask_oracles() {
     let source = [
         0, 0, 255, 0, 0, 0, 0, 0, 255, 255, 255, 0, 255, 0, 255, 255, 255, 255, 255, 0, 0, 0, 255,
