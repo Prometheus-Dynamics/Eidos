@@ -4,7 +4,10 @@ use crate::{
     EidosResult, FlowVectorDrawArgs, FlowVectorDrawer, FlowVectorStyle, LabelText, PointI,
     PoseAxesDrawArgs, PoseAxesDrawer, PoseAxesStyle, PrimitiveDrawer, RectI, Rgba8, TextAnchor,
 };
-use crate::{primitive::draw_luma_line, raster::draw_line};
+use crate::{
+    primitive::draw_luma_line,
+    raster::{draw_line, draw_rect},
+};
 use eidos_aruco::ArucoDetection2d;
 use eidos_calibration::{
     CameraCalibration, DevicePose, Point3, Rotation3, Translation3, project_camera_point,
@@ -142,11 +145,42 @@ impl ComponentLabelDrawer {
     }
 
     pub fn apply(&mut self, args: ComponentLabelDrawArgs<'_>) -> EidosResult<Vec<LabelText>> {
-        let primitives = self.component_primitives(args.components);
-        PrimitiveDrawer::new(self.config).apply(DrawArgs {
-            frame: args.frame,
-            primitives: &primitives,
-        })?;
+        let descriptor = args.frame.descriptor();
+        let width = descriptor.width as i32;
+        let height = descriptor.height as i32;
+        let fourcc = descriptor.fourcc;
+        let writable = validate_writable(args.frame)?;
+        match writable.format_class() {
+            FrameFormatClass::PackedColor(channels) => {
+                let mut rows = args.frame.visible_rows_mut(0)?;
+                for component in &args.components.items {
+                    draw_rect(
+                        &mut rows,
+                        channels,
+                        width,
+                        height,
+                        component_rect(*component),
+                        self.style.bounds_color,
+                        false,
+                        self.config,
+                    )?;
+                }
+            }
+            FrameFormatClass::Luma8 => {
+                let mut rows = args.frame.visible_rows_mut(0)?;
+                for component in &args.components.items {
+                    draw_luma_rect_outline(
+                        &mut rows,
+                        width,
+                        height,
+                        component_rect(*component),
+                        self.style.bounds_color,
+                        self.config,
+                    )?;
+                }
+            }
+            _ => return Err(EidosError::UnsupportedFormat { fourcc }),
+        }
         Ok(self.component_labels(args.components))
     }
 }
@@ -277,6 +311,78 @@ fn component_label(component: Component, style: ComponentLabelStyle) -> LabelTex
         anchor: TextAnchor::BottomLeft,
         style: style.label_style,
     }
+}
+
+fn draw_luma_rect_outline(
+    rows: &mut eidos_core::VisibleRowsMut<'_>,
+    width: i32,
+    height: i32,
+    rect: RectI,
+    color: Rgba8,
+    config: DrawConfig,
+) -> EidosResult<()> {
+    if rect.width == 0 || rect.height == 0 {
+        return Ok(());
+    }
+    let x0 = rect.x;
+    let y0 = rect.y;
+    let x1 = rect.x.saturating_add(rect.width as i32).saturating_sub(1);
+    let y1 = rect.y.saturating_add(rect.height as i32).saturating_sub(1);
+    draw_luma_line(
+        rows,
+        width,
+        height,
+        PointI { x: x0, y: y0 },
+        PointI { x: x1, y: y0 },
+        color,
+        config,
+    )?;
+    if y1 != y0 {
+        draw_luma_line(
+            rows,
+            width,
+            height,
+            PointI { x: x0, y: y1 },
+            PointI { x: x1, y: y1 },
+            color,
+            config,
+        )?;
+    }
+    if y1 > y0.saturating_add(1) {
+        draw_luma_line(
+            rows,
+            width,
+            height,
+            PointI {
+                x: x0,
+                y: y0.saturating_add(1),
+            },
+            PointI {
+                x: x0,
+                y: y1.saturating_sub(1),
+            },
+            color,
+            config,
+        )?;
+        if x1 != x0 {
+            draw_luma_line(
+                rows,
+                width,
+                height,
+                PointI {
+                    x: x1,
+                    y: y0.saturating_add(1),
+                },
+                PointI {
+                    x: x1,
+                    y: y1.saturating_sub(1),
+                },
+                color,
+                config,
+            )?;
+        }
+    }
+    Ok(())
 }
 
 fn pose_axes_primitives(
