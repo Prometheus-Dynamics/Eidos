@@ -304,6 +304,75 @@ fn rgb_ranges_mask_matches_full_frame_bgra_oracle_with_padding() {
 }
 
 #[test]
+fn color_mask_matches_one_column_oracles_without_touching_padding() {
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 1,
+        height: 5,
+    })
+    .format(FixtureFormat::Rgba)
+    .stride_padding(3)
+    .build()
+    .expect("frame");
+    let pixels = [
+        [220, 20, 20, 10],
+        [20, 190, 20, 60],
+        [20, 20, 220, 30],
+        [90, 90, 90, 90],
+        [250, 60, 40, 20],
+    ];
+    frame
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| row.data().copy_from_slice(&pixels[y]));
+
+    let config = ColorMaskConfig::RgbRanges(vec![
+        (
+            Rgb8 { r: 200, g: 0, b: 0 },
+            Rgb8 {
+                r: 255,
+                g: 80,
+                b: 80,
+            },
+        ),
+        (
+            Rgb8 { r: 0, g: 0, b: 180 },
+            Rgb8 {
+                r: 80,
+                g: 80,
+                b: 255,
+            },
+        ),
+    ]);
+    let mut rgb_mask = mask(1, 5, 3);
+    ColorMask::new(config)
+        .apply(ColorMaskArgs {
+            src: &frame,
+            dst: &mut rgb_mask,
+        })
+        .expect("one-column RGB mask");
+    assert_eq!(mask_visible_pixels(&rgb_mask), vec![255, 0, 255, 0, 255]);
+    assert_mask_padding(&rgb_mask, 1, 5, 3);
+
+    let mut gate = mask(1, 5, 3);
+    gate.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("gate rows")
+        .for_each_row_mut(|y, mut row| {
+            row.data()[0] = if matches!(y, 0 | 2 | 3) { 255 } else { 0 };
+        });
+    let mut alpha_mask = mask(1, 5, 3);
+    ColorMask::new(ColorMaskConfig::AlphaRange { min: 0, max: 50 })
+        .apply_masked(ColorMaskMaskedArgs {
+            src: &frame,
+            gate: &gate,
+            dst: &mut alpha_mask,
+        })
+        .expect("one-column alpha mask");
+    assert_eq!(mask_visible_pixels(&alpha_mask), vec![255, 0, 255, 0, 0]);
+    assert_mask_padding(&alpha_mask, 1, 5, 3);
+}
+
+#[test]
 fn color_mask_supports_hsl_luma_alpha_roi_and_mask_gate() {
     let mut frame = FrameFixture::new(FixtureSize {
         width: 3,
@@ -732,4 +801,22 @@ fn mask_visible_pixels(mask: &eidos_core::MaskFrame) -> Vec<u8> {
         pixels.extend_from_slice(rows.row(y).expect("row").data());
     }
     pixels
+}
+
+fn assert_mask_padding(
+    mask: &eidos_core::MaskFrame,
+    visible_row_bytes: usize,
+    height: usize,
+    padding: usize,
+) {
+    let plane = mask.as_frame().planes().pop().expect("mask plane");
+    let stride = plane.stride();
+    for y in 0..height {
+        let start = y * stride + visible_row_bytes;
+        assert_eq!(
+            &plane.data()[start..start + padding],
+            vec![0xA5; padding].as_slice(),
+            "padding row {y}"
+        );
+    }
 }
