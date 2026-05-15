@@ -84,6 +84,82 @@ fn frame_difference_marks_changed_region() {
 }
 
 #[test]
+fn difference_rows_preserve_padding_on_one_column_frames() {
+    let prev_values = [10, 80, 200, 60, 30];
+    let current_values = [10, 110, 150, 100, 90];
+    let mut prev = FrameFixture::new(FixtureSize {
+        width: 1,
+        height: 5,
+    })
+    .stride_padding(3)
+    .pattern(FixturePattern::Zero)
+    .build()
+    .expect("prev");
+    prev.visible_rows_mut(0)
+        .expect("prev rows")
+        .for_each_row_mut(|y, mut row| {
+            row.data()[0] = prev_values[y];
+        });
+    let mut current = FrameFixture::new(FixtureSize {
+        width: 1,
+        height: 5,
+    })
+    .stride_padding(4)
+    .pattern(FixturePattern::Zero)
+    .build()
+    .expect("current");
+    current
+        .visible_rows_mut(0)
+        .expect("current rows")
+        .for_each_row_mut(|y, mut row| {
+            row.data()[0] = current_values[y];
+        });
+
+    let mut mask = motion_mask(1, 5, 2);
+    FrameDifference::new(FrameDifferenceConfig {
+        threshold: 30,
+        ..FrameDifferenceConfig::default()
+    })
+    .apply(FrameDifferenceArgs {
+        prev: &prev,
+        current: &current,
+        dst: &mut mask,
+    })
+    .expect("frame difference one-column");
+    let expected_mask = [0, 0, 255, 255, 255];
+    let plane = mask.as_frame().planes().pop().expect("mask plane");
+    let stride = plane.stride();
+    for (y, &expected) in expected_mask.iter().enumerate() {
+        assert_eq!(plane.data()[y * stride], expected, "mask row {y}");
+        assert_eq!(
+            &plane.data()[y * stride + 1..y * stride + stride],
+            &[0xA5; 2],
+            "mask row {y} padding"
+        );
+    }
+
+    let mut diff = heatmap(1, 5, 2);
+    AbsoluteDifference::new(eidos_frame::LumaPolicy::PreferNative)
+        .apply(AbsoluteDifferenceArgs {
+            prev: &prev,
+            current: &current,
+            dst: &mut diff,
+        })
+        .expect("absolute difference one-column");
+    let expected_diff = [0, 30, 50, 40, 60];
+    let plane = diff.as_frame().planes().pop().expect("diff plane");
+    let stride = plane.stride();
+    for (y, &expected) in expected_diff.iter().enumerate() {
+        assert_eq!(plane.data()[y * stride], expected, "diff row {y}");
+        assert_eq!(
+            &plane.data()[y * stride + 1..y * stride + stride],
+            &[0xA5; 2],
+            "diff row {y} padding"
+        );
+    }
+}
+
+#[test]
 fn frame_difference_metrics_report_native_path_and_roi() {
     let prev = FrameFixture::new(FixtureSize {
         width: 4,
