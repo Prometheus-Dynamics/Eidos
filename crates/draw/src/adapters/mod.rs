@@ -125,23 +125,45 @@ impl ComponentLabelDrawer {
     }
 
     pub fn component_primitives(&self, components: &Components) -> Vec<DrawPrimitive> {
-        components
-            .items
-            .iter()
-            .map(|component| DrawPrimitive::Rect {
-                rect: component_rect(*component),
-                color: self.style.bounds_color,
-                filled: false,
-            })
-            .collect()
+        let mut primitives = Vec::with_capacity(components.items.len());
+        self.component_primitives_into(components, &mut primitives);
+        primitives
+    }
+
+    pub fn component_primitives_into(
+        &self,
+        components: &Components,
+        primitives: &mut Vec<DrawPrimitive>,
+    ) {
+        primitives.clear();
+        primitives.reserve(components.items.len().saturating_sub(primitives.capacity()));
+        primitives.extend(
+            components
+                .items
+                .iter()
+                .map(|component| DrawPrimitive::Rect {
+                    rect: component_rect(*component),
+                    color: self.style.bounds_color,
+                    filled: false,
+                }),
+        );
     }
 
     pub fn component_labels(&self, components: &Components) -> Vec<LabelText> {
-        components
-            .items
-            .iter()
-            .map(|component| component_label(*component, self.style))
-            .collect()
+        let mut labels = Vec::with_capacity(components.items.len());
+        self.component_labels_into(components, &mut labels);
+        labels
+    }
+
+    pub fn component_labels_into(&self, components: &Components, labels: &mut Vec<LabelText>) {
+        labels.clear();
+        labels.reserve(components.items.len().saturating_sub(labels.capacity()));
+        labels.extend(
+            components
+                .items
+                .iter()
+                .map(|component| component_label(*component, self.style)),
+        );
     }
 
     pub fn apply(&mut self, args: ComponentLabelDrawArgs<'_>) -> EidosResult<Vec<LabelText>> {
@@ -199,7 +221,18 @@ impl PoseAxesDrawer {
         pose: DevicePose,
         calibration: CameraCalibration,
     ) -> Vec<DrawPrimitive> {
-        pose_axes_primitives(pose, calibration, self.style)
+        let mut primitives = Vec::with_capacity(3);
+        self.axes_primitives_into(pose, calibration, &mut primitives);
+        primitives
+    }
+
+    pub fn axes_primitives_into(
+        &self,
+        pose: DevicePose,
+        calibration: CameraCalibration,
+        primitives: &mut Vec<DrawPrimitive>,
+    ) {
+        pose_axes_primitives_into(pose, calibration, self.style, primitives);
     }
 
     pub fn apply(&mut self, args: PoseAxesDrawArgs<'_>) -> EidosResult<()> {
@@ -256,10 +289,23 @@ impl FlowVectorDrawer {
         &self,
         observations: &[SparseFlowObservation],
     ) -> Vec<DrawPrimitive> {
-        observations
-            .iter()
-            .filter_map(|observation| flow_observation_primitive(*observation, self.style))
-            .collect()
+        let mut primitives = Vec::with_capacity(observations.len());
+        self.observation_primitives_into(observations, &mut primitives);
+        primitives
+    }
+
+    pub fn observation_primitives_into(
+        &self,
+        observations: &[SparseFlowObservation],
+        primitives: &mut Vec<DrawPrimitive>,
+    ) {
+        primitives.clear();
+        primitives.reserve(observations.len().saturating_sub(primitives.capacity()));
+        primitives.extend(
+            observations
+                .iter()
+                .filter_map(|observation| flow_observation_primitive(*observation, self.style)),
+        );
     }
 
     pub fn apply(&mut self, args: FlowVectorDrawArgs<'_>) -> EidosResult<()> {
@@ -451,24 +497,25 @@ fn draw_luma_rect_outline(
     Ok(())
 }
 
-fn pose_axes_primitives(
+fn pose_axes_primitives_into(
     pose: DevicePose,
     calibration: CameraCalibration,
     style: PoseAxesStyle,
-) -> Vec<DrawPrimitive> {
+    primitives: &mut Vec<DrawPrimitive>,
+) {
+    primitives.clear();
     let Some((origin, axes)) = pose_axes_segments(pose, calibration, style) else {
-        return Vec::new();
+        return;
     };
-    axes.into_iter()
-        .filter_map(|(end, color)| {
-            end.map(|end| DrawPrimitive::Arrow {
-                start: origin,
-                end,
-                color,
-                head_len: style.head_len,
-            })
+    primitives.reserve(3usize.saturating_sub(primitives.capacity()));
+    primitives.extend(axes.into_iter().filter_map(|(end, color)| {
+        end.map(|end| DrawPrimitive::Arrow {
+            start: origin,
+            end,
+            color,
+            head_len: style.head_len,
         })
-        .collect()
+    }));
 }
 
 fn pose_axes_segments(

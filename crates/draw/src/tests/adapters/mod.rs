@@ -147,9 +147,17 @@ fn component_labels_can_hide_area() {
     );
 
     let labels = drawer.component_labels(&components);
+    let mut reused_labels = Vec::with_capacity(4);
+    drawer.component_labels_into(&components, &mut reused_labels);
+    let mut reused_primitives = Vec::with_capacity(4);
+    drawer.component_primitives_into(&components, &mut reused_primitives);
 
     assert_eq!(labels[0].text, "#2");
     assert_eq!(labels[0].position, PointI { x: 4, y: 5 });
+    assert_eq!(reused_labels, labels);
+    assert!(reused_labels.capacity() >= 4);
+    assert_eq!(reused_primitives, drawer.component_primitives(&components));
+    assert!(reused_primitives.capacity() >= 4);
 }
 
 #[test]
@@ -173,17 +181,21 @@ fn pose_axes_drawer_projects_pose_axes_to_arrows() {
         },
     };
 
-    let primitives = PoseAxesDrawer::new(
+    let drawer = PoseAxesDrawer::new(
         PoseAxesStyle {
             axis_length: 1.0,
             head_len: 0,
             ..PoseAxesStyle::default()
         },
         DrawConfig::default(),
-    )
-    .axes_primitives(pose, calibration);
+    );
+    let primitives = drawer.axes_primitives(pose, calibration);
+    let mut reused_primitives = Vec::with_capacity(4);
+    drawer.axes_primitives_into(pose, calibration, &mut reused_primitives);
 
     assert_eq!(primitives.len(), 3);
+    assert_eq!(reused_primitives, primitives);
+    assert!(reused_primitives.capacity() >= 4);
     assert_eq!(
         primitives[0],
         DrawPrimitive::Arrow {
@@ -278,16 +290,20 @@ fn flow_vector_drawer_converts_tracked_observations_to_arrows() {
         },
     ];
 
-    let primitives = FlowVectorDrawer::new(
+    let drawer = FlowVectorDrawer::new(
         FlowVectorStyle {
             scale: 2.0,
             head_len: 0,
             ..FlowVectorStyle::default()
         },
         DrawConfig::default(),
-    )
-    .observation_primitives(&observations);
+    );
+    let primitives = drawer.observation_primitives(&observations);
+    let mut reused_primitives = Vec::with_capacity(4);
+    drawer.observation_primitives_into(&observations, &mut reused_primitives);
 
+    assert_eq!(reused_primitives, primitives);
+    assert!(reused_primitives.capacity() >= 4);
     assert_eq!(
         primitives,
         vec![DrawPrimitive::Arrow {
