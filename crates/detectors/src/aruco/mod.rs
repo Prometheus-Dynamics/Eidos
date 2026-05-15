@@ -582,6 +582,7 @@ fn bounds_quad(bounds: RectI) -> ArucoQuad {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eidos_aruco::ArucoDetection2d;
     use eidos_test_fixtures::{FixturePattern, FixtureSize, FrameFixture, KnownMarkerDictionary};
 
     #[test]
@@ -999,6 +1000,64 @@ mod tests {
             .expect("dictionary breakdown");
         assert_eq!(dictionary.input_count, 1);
         assert_eq!(dictionary.output_count, 0);
+        assert_eq!(dictionary.reject_count, 1);
+    }
+
+    #[test]
+    fn full_detector_clears_reused_detection_output_when_candidate_rejects() {
+        let frame = FrameFixture::new(FixtureSize {
+            width: 4,
+            height: 4,
+        })
+        .pattern(FixturePattern::Solid(255))
+        .build()
+        .expect("frame");
+        let mut detector = ArucoDetector::new(ArucoDetectorConfig {
+            dictionary: ArucoDictionaryKind::Aruco4x4_50,
+            max_correction_bits: 0,
+            mask: ArucoMaskPrepConfig {
+                adaptive: AdaptiveThresholdConfig {
+                    radius: 0,
+                    offset: 0,
+                },
+            },
+            quads: CandidateQuadFinderConfig {
+                min_width: 4,
+                min_height: 4,
+                min_points: 4,
+                contour_algorithm: ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing,
+            },
+        });
+        let mut detections = ArucoDetections {
+            items: vec![ArucoDetection2d {
+                id: 99,
+                rotation: 0,
+                hamming_distance: 0,
+                quad: ArucoQuad {
+                    corners: [
+                        PointI { x: 0, y: 0 },
+                        PointI { x: 3, y: 0 },
+                        PointI { x: 3, y: 3 },
+                        PointI { x: 0, y: 3 },
+                    ],
+                },
+            }],
+        };
+        let capacity = detections.items.capacity();
+
+        let report = detector
+            .apply_into_with_report(&frame, &mut detections)
+            .expect("detect into reused output");
+
+        assert!(detections.items.is_empty());
+        assert_eq!(detections.items.capacity(), capacity);
+        let output = report
+            .stage(DetectorStage::Output)
+            .expect("output diagnostic");
+        assert_eq!(output.output_count, 0);
+        let dictionary = report
+            .substage(DetectorSubstage::DictionaryDecode)
+            .expect("dictionary diagnostic");
         assert_eq!(dictionary.reject_count, 1);
     }
 
