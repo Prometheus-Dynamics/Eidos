@@ -8,6 +8,9 @@ pub(crate) fn median_blur_rows(
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     window: &mut Vec<u8>,
 ) -> EidosResult<()> {
+    if config.radius == 0 {
+        return copy_luma_rows(src, dst);
+    }
     if config.radius == 1 && config.border == BorderMode::Clamp {
         window.reserve(9);
         return local_filter_rows_3x3_clamp(LocalFilterMode::Median, src, dst, window);

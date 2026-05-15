@@ -184,7 +184,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 
 ### `eidos-filter`
 
-- [ ] Move every local-window operation onto shared row-ring primitives. Progress: generic convolution fallback now reuses one clamped row-window vector per apply call instead of allocating it for every output row; remaining work is moving median/rank and other neighborhood ops onto shared row-ring ownership.
+- [ ] Move every local-window operation onto shared row-ring primitives. Progress: generic convolution fallback now reuses one clamped row-window vector per apply call instead of allocating it for every output row, and radius-zero local, median, and speckle filters now collapse to direct luma copy or zero-range row fills instead of building sampling windows; remaining work is moving median/rank and other neighborhood ops onto shared row-ring ownership.
 - [ ] Split filter metrics into row-fill, horizontal pass, vertical pass, combine pass, and output write.
 - [x] Add Gaussian blur metrics as the first shared-blur breakdown step. `GaussianBlur` now reports selected path, input/output bytes, scratch high-water, and detailed stage timings for luma setup versus row execution, giving DoG/LoG/unsharp/high-boost follow-up work a measured baseline.
 - [x] Split Gaussian blur row metrics into horizontal/row-fill and vertical/output stages. `GaussianBlur` now records luma setup, horizontal sum/luma-row preparation, and vertical combine/output write timings separately when detailed metrics are enabled.
