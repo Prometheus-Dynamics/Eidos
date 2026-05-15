@@ -67,14 +67,20 @@ impl BitGridSampler {
     }
 
     pub fn apply(&mut self, args: BitGridSamplerArgs<'_>) -> EidosResult<BitGrid> {
+        let packed = self.sample_packed_bytes(args)?;
+        Ok(BitGrid::from_packed_bytes(self.config.marker_size, &packed))
+    }
+
+    pub fn sample_packed_bytes(&mut self, args: BitGridSamplerArgs<'_>) -> EidosResult<[u8; 7]> {
         let source = luma_source(args.frame, LumaPolicy::PreferNative)?;
         let rows = source.rows()?;
         let size = self.config.marker_size as usize;
         let quad = sample_quad_from_aruco(args.quad);
-        let mut bits = Vec::with_capacity(size * size);
+        let mut packed = [0u8; 7];
         for y in 0..size {
             let v = (y as f32 + 0.5) / size as f32;
             for x in 0..size {
+                let index = y * size + x;
                 let u = (x as f32 + 0.5) / size as f32;
                 let sample = sample_quad_point(quad, u, v);
                 let sx = sample.x.round() as i32;
@@ -84,17 +90,14 @@ impl BitGridSampler {
                         reason: "ArUco bit sample lies outside source frame",
                     });
                 }
-                bits.push(
-                    sample_luma(BorderMode::Clamp, rows, rows.width(), rows.len(), sx, sy)?
-                        >= self.config.threshold,
-                );
+                if sample_luma(BorderMode::Clamp, rows, rows.width(), rows.len(), sx, sy)?
+                    >= self.config.threshold
+                {
+                    packed[index / 8] |= 1 << (7 - (index % 8));
+                }
             }
         }
-        BitGrid::new(self.config.marker_size, bits).map_err(|_| {
-            EidosError::InvalidFrameDescriptor {
-                reason: "sampled ArUco bit grid has invalid size",
-            }
-        })
+        Ok(packed)
     }
 }
 
@@ -122,11 +125,11 @@ impl QuadDetectionDecoder {
     pub fn apply(&mut self, args: DecodeQuadsArgs<'_>) -> EidosResult<&ArucoDetections> {
         self.detections.items.clear();
         for quad in &args.quads.items {
-            let bits = self.sampler.apply(BitGridSamplerArgs {
+            let packed = self.sampler.sample_packed_bytes(BitGridSamplerArgs {
                 frame: args.frame,
                 quad,
             })?;
-            let Ok(decoded) = self.decoder.decode_bits(&bits) else {
+            let Ok(decoded) = self.decoder.decode_packed_bytes(packed) else {
                 continue;
             };
             self.detections.items.push(ArucoDetection2d {

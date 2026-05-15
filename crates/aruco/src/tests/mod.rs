@@ -222,6 +222,17 @@ fn bit_grid_sampler_reads_quad_from_luma_frame() {
     .expect("sample");
 
     assert_eq!(sampled.packed_bytes(), grid.packed_bytes());
+
+    let packed = BitGridSampler::new(BitGridSamplerConfig {
+        marker_size: 4,
+        threshold: 128,
+    })
+    .sample_packed_bytes(BitGridSamplerArgs {
+        frame: &frame,
+        quad: &quad,
+    })
+    .expect("packed sample");
+    assert_eq!(packed, grid.packed_bytes());
 }
 
 #[test]

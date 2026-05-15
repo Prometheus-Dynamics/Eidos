@@ -15,7 +15,7 @@ Current reference run:
 - [ ] Keep every comparable operation at or below `1.5x` optimized OpenCV where format and semantics are comparable.
 - [ ] Prefer `0 B` scratch for streaming operations.
 - [ ] Keep scratch under `100 KiB` where the algorithm does not fundamentally require frame-scale state.
-- [ ] Keep per-frame temporary/output allocation at `0 B` in hot paths. Progress: component filtering reuses generation-marked label maps, keep-top-N reuses retained component sort scratch, component feature extraction reuses its moments buffer, color ROI/masked/weighted stats plus ROI histograms aggregate rows directly instead of materializing selected pixels, hit-or-miss reuses precomputed non-`Any` kernel offsets, configurable morphology reuses cached kernel offsets, DoG/LoG fallback Gaussian buffers reuse their vertical sum rows, and sampling has borrowed fill APIs for luma/color/subpixel/quad patches so repeated video patch extraction can reuse caller buffers.
+- [ ] Keep per-frame temporary/output allocation at `0 B` in hot paths. Progress: component filtering reuses generation-marked label maps, keep-top-N reuses retained component sort scratch, component feature extraction reuses its moments buffer, color ROI/masked/weighted stats plus ROI histograms aggregate rows directly instead of materializing selected pixels, hit-or-miss reuses precomputed non-`Any` kernel offsets, configurable morphology reuses cached kernel offsets, DoG/LoG fallback Gaussian buffers reuse their vertical sum rows, sampling has borrowed fill APIs for luma/color/subpixel/quad patches, and ArUco detection samples marker grids directly into packed bytes instead of allocating per-quad `Vec<bool>` grids.
 - [ ] Preserve full fixture coverage; no algorithm may special-case fixture identity, value repetition, or synthetic data shape.
 - [x] Record every keep/reject decision with before/after metrics and scratch deltas. See `docs/performance-optimization-decisions.md`; it is now the keep/reject ledger and requires metric references plus scratch deltas before new rows are accepted.
 
@@ -311,7 +311,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 
 ### Geometry-Like Sampling Operations
 
-- [ ] Share interpolation kernels across resize, remap, warp, aruco bit sampling, detector warps, and image pyramids. Progress: sampling patch extraction now routes owned and borrowed luma/color/subpixel/quad patch paths through the same fill kernels.
+- [ ] Share interpolation kernels across resize, remap, warp, aruco bit sampling, detector warps, and image pyramids. Progress: sampling patch extraction now routes owned and borrowed luma/color/subpixel/quad patch paths through the same fill kernels, and ArUco bit sampling exposes direct packed-byte sampling for detector decode.
 - [x] Add fixed-point mapping plans for repeated video transforms. Geometry now has direct fixed-point remap execution plus `PreparedRemapPlan::from_fixed_point_grid`, so repeated video maps can stay in compact integer storage across frames without per-frame float-map materialization.
 - [x] Add common-case affine split: identity, translation, scale-only, rotation/shear/general. Runtime warp dispatch handles identity copy, integer nearest translation, fractional linear translation, and nearest axis-aligned scale/offset as direct first-plane paths; prepared remap plans now represent translation and general affine as compact transform maps instead of forcing full remap grids.
 - [ ] Add packed3 and packed4 interpolation rows.
