@@ -1,12 +1,17 @@
 pub(crate) use super::*;
-pub(crate) fn clamp_window_rows<'a>(
+
+pub(crate) fn clamp_window_rows_into<'a>(
     src: LumaRows<'a>,
     y: usize,
     height: usize,
     kernel_height: usize,
     anchor_y: usize,
-) -> EidosResult<Vec<LumaRow<'a>>> {
-    let mut rows = Vec::with_capacity(kernel_height);
+    rows: &mut Vec<LumaRow<'a>>,
+) -> EidosResult<()> {
+    rows.clear();
+    if rows.capacity() < kernel_height {
+        rows.reserve(kernel_height);
+    }
     for ky in 0..kernel_height {
         let yy = if ky <= anchor_y {
             y.saturating_sub(anchor_y - ky)
@@ -16,7 +21,7 @@ pub(crate) fn clamp_window_rows<'a>(
         };
         rows.push(src.row(yy)?);
     }
-    Ok(rows)
+    Ok(())
 }
 
 pub(crate) fn clamp_kernel_x(x: usize, kx: usize, anchor_x: usize, width: usize) -> usize {

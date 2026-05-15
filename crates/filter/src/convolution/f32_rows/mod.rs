@@ -36,17 +36,17 @@ pub(crate) fn convolve_f32_rows_clamp(
         return convolve_f32_rows_3x3_clamp(config, src, dst, width, height);
     }
     let mut result = Ok(());
+    let mut rows = Vec::with_capacity(config.height);
     dst.for_each_row_mut(|y, mut dst_row| {
         if result.is_err() {
             return;
         }
-        let rows = match clamp_window_rows(src, y, height, config.height, config.anchor_y) {
-            Ok(rows) => rows,
-            Err(err) => {
-                result = Err(err);
-                return;
-            }
-        };
+        if let Err(err) =
+            clamp_window_rows_into(src, y, height, config.height, config.anchor_y, &mut rows)
+        {
+            result = Err(err);
+            return;
+        }
         for (x, dst) in dst_row.data()[..width].iter_mut().enumerate() {
             let mut sum = 0.0f32;
             for ky in 0..config.height {
