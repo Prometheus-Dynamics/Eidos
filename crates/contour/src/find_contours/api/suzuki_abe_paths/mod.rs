@@ -52,6 +52,8 @@ impl ContourFinder {
         height: usize,
         pixels: usize,
     ) {
+        self.suzuki_selected_label_width_bits = 0;
+        self.suzuki_selected_label_bytes = 0;
         if mask_all_nonzero(mask_rows, width, height) {
             self.trace_all_foreground_frame_contour(width, height);
             return;
@@ -92,15 +94,18 @@ impl ContourFinder {
         pixels: usize,
     ) {
         if !self.trace_suzuki_abe_ccomp_borders_u8(mask_rows, width, height) {
+            self.record_suzuki_ccomp_label_storage(8);
             return;
         }
         self.suzuki_labels_u8 = Vec::new();
         self.suzuki_u8_row_states = Vec::new();
         if !self.trace_suzuki_abe_ccomp_borders_i16(mask_rows, width, height, pixels) {
+            self.record_suzuki_ccomp_label_storage(16);
             return;
         }
         self.suzuki_labels_i16 = Vec::new();
         self.suzuki_labels.resize(pixels, 0);
+        self.record_suzuki_ccomp_label_storage(32);
         for y in 0..height {
             let row = mask_rows[y];
             let row_base = y * width;
@@ -700,6 +705,16 @@ impl ContourFinder {
             + self.suzuki_border_parent_nbd.capacity() * size_of::<i32>()
             + self.suzuki_border_is_hole.capacity() * size_of::<bool>()
             + self.hierarchy.capacity() * size_of::<ContourHierarchyEntry>()
+    }
+
+    fn record_suzuki_ccomp_label_storage(&mut self, width_bits: u8) {
+        self.suzuki_selected_label_width_bits = width_bits;
+        self.suzuki_selected_label_bytes = match width_bits {
+            8 => self.suzuki_labels_u8.capacity() * size_of::<u8>(),
+            16 => self.suzuki_labels_i16.capacity() * size_of::<i16>(),
+            32 => self.suzuki_labels.capacity() * size_of::<i32>(),
+            _ => 0,
+        };
     }
 
     #[inline(always)]

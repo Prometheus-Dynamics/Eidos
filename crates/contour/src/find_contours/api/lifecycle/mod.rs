@@ -27,6 +27,8 @@ impl ContourFinder {
             suzuki_border_is_hole: Vec::new(),
             suzuki_background_runs_u16: Vec::new(),
             suzuki_background_runs_u32: Vec::new(),
+            suzuki_selected_label_width_bits: 0,
+            suzuki_selected_label_bytes: 0,
             marked_boundary_indices: Vec::new(),
             label_to_contour: Vec::new(),
             point_buffers: Vec::new(),

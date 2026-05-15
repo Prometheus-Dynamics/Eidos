@@ -251,6 +251,14 @@ impl ContourFinder {
         self.metrics.record_hierarchy_nodes(hierarchy_nodes);
         self.metrics.record_points_emitted(points_emitted);
         self.metrics.record_scratch_high_water(scratch_bytes);
+        if self.config.algorithm == ContourTraceAlgorithm::SuzukiAbeCcompBorderFollowing
+            && self.suzuki_selected_label_width_bits != 0
+        {
+            self.metrics.record_label_storage(
+                u32::from(self.suzuki_selected_label_width_bits),
+                self.suzuki_selected_label_bytes,
+            );
+        }
         self.metrics.finish(timer);
     }
 }

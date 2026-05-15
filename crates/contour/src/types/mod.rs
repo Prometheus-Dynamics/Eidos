@@ -55,6 +55,8 @@ pub struct ContourFinder {
     pub(crate) suzuki_border_is_hole: Vec<bool>,
     pub(crate) suzuki_background_runs_u16: Vec<u16>,
     pub(crate) suzuki_background_runs_u32: Vec<u32>,
+    pub(crate) suzuki_selected_label_width_bits: u8,
+    pub(crate) suzuki_selected_label_bytes: usize,
     pub(crate) marked_boundary_indices: Vec<u32>,
     pub(crate) label_to_contour: Vec<Option<usize>>,
     pub(crate) point_buffers: Vec<Vec<PointI>>,

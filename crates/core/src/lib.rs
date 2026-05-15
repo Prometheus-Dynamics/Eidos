@@ -642,6 +642,7 @@ pub enum CvEventKind {
     CoefficientPolicy = 10,
     SelectedBackend = 11,
     BackendRejected = 12,
+    SelectedLabelStorage = 13,
 }
 
 #[cfg(feature = "labels")]
@@ -660,6 +661,7 @@ impl CvEventKind {
             Self::CoefficientPolicy => "coefficient_policy",
             Self::SelectedBackend => "selected_backend",
             Self::BackendRejected => "backend_rejected",
+            Self::SelectedLabelStorage => "selected_label_storage",
         }
     }
 }
@@ -687,6 +689,7 @@ impl<'de> Deserialize<'de> for CvEventKind {
             10 => Ok(Self::CoefficientPolicy),
             11 => Ok(Self::SelectedBackend),
             12 => Ok(Self::BackendRejected),
+            13 => Ok(Self::SelectedLabelStorage),
             value => Err(serde::de::Error::custom(format!(
                 "unknown CvEventKind id {value}"
             ))),
@@ -1172,6 +1175,16 @@ impl CvMetricsState {
     pub fn record_coefficient_policy(&mut self, policy_id: u32) {
         if self.level.records_summary() {
             self.push_event(CvEventKind::CoefficientPolicy, policy_id, 0);
+        }
+    }
+
+    pub fn record_label_storage(&mut self, width_bits: u32, retained_bytes: usize) {
+        if self.level.records_summary() {
+            self.push_event(
+                CvEventKind::SelectedLabelStorage,
+                width_bits,
+                retained_bytes.min(u32::MAX as usize) as u32,
+            );
         }
     }
 

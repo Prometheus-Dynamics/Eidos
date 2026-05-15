@@ -62,7 +62,10 @@ capacity, because those points are operation output rather than temporary state.
 - Add caller-supplied ROI support to the external border-following path so it can
   avoid full-frame background marking when the foreground bounds are already
   known.
-- Add contour metrics for selected label width, contours found, borders followed,
-  pixels visited, and hierarchy nodes.
+- Selected label width and retained label bytes are now recorded through the
+  `SelectedLabelStorage` metrics event for CCOMP runs. Contour count, hierarchy
+  nodes, emitted points, input pixels, and scratch high-water are already
+  reported through operation counters. Remaining metric gaps are explicit border
+  follow counts and visited-pixel counts.
 - Consider generation-marked bitsets if clearing `MarkPlane` buffers shows up as
   a measurable cost in video-like benches.

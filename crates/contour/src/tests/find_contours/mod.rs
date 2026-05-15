@@ -672,7 +672,8 @@ fn suzuki_abe_ccomp_border_following_falls_back_after_byte_label_budget() {
     let mut finder = ContourFinder::new(ContourFinderConfig {
         algorithm: ContourTraceAlgorithm::SuzukiAbeCcompBorderFollowing,
         ..ContourFinderConfig::default()
-    });
+    })
+    .with_metrics_level(CvMetricsLevel::Summary);
 
     let contours = finder
         .apply(ContourFinderArgs { mask: &mask })
@@ -682,6 +683,42 @@ fn suzuki_abe_ccomp_border_following_falls_back_after_byte_label_budget() {
     assert!(contours.items.len() > 127);
     assert_eq!(finder.hierarchy().len(), contours.items.len());
     assert!(finder.hierarchy().iter().all(|entry| !entry.is_hole));
+    assert!(finder.metrics().events.iter().any(|event| {
+        event.kind == CvEventKind::SelectedLabelStorage && event.a == 16 && event.b > 0
+    }));
+}
+
+#[test]
+fn suzuki_abe_ccomp_reports_byte_label_storage_metrics() {
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 6,
+        height: 5,
+    })
+    .build_mask()
+    .expect("mask");
+    mask.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            if (1..=3).contains(&y) {
+                row.data()[1..=4].fill(255);
+            }
+        });
+    let mut finder = ContourFinder::new(ContourFinderConfig {
+        algorithm: ContourTraceAlgorithm::SuzukiAbeCcompBorderFollowing,
+        ..ContourFinderConfig::default()
+    })
+    .with_metrics_level(CvMetricsLevel::Summary);
+
+    let contours = finder
+        .apply(ContourFinderArgs { mask: &mask })
+        .expect("contours")
+        .clone();
+
+    assert!(!contours.items.is_empty());
+    assert!(finder.metrics().events.iter().any(|event| {
+        event.kind == CvEventKind::SelectedLabelStorage && event.a == 8 && event.b > 0
+    }));
 }
 
 #[test]
