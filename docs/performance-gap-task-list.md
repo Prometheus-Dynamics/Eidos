@@ -253,7 +253,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [x] Review frame blending, decay, accumulator, and history operations for shared byte/float row kernels. Motion highlight routes through frame-owned packed blend rows; heatmap fade and motion trail now use shared frame byte row helpers. Temporal structured-observation history has no frame-row buffers to move.
 - [x] Add persistent scratch/model objects for video loops. Detection, observation, pose, and track stabilizers already retain model maps across frames; `ObservationConsensus` now uses a rolling `VecDeque` plus reusable frame buffers so sliding-window updates do not allocate and shift a fresh frame vector every call.
 - [x] Add in-place support review for decay/fade operations. See `docs/in-place-capability-matrix.md` for temporal model-buffer aliasing classifications.
-- [ ] Add x86 byte and float blend kernels only after scalar rounding semantics are locked. Heatmap fade and motion trail byte rows now have exact SSE2 implementations; remaining work is float/model blend rows after background rounding semantics are audited.
+- [x] Add x86 byte and float blend kernels only after scalar rounding semantics are locked. Temporal has no frame-local blend kernel left to accelerate; heatmap fade/trail byte rows route through frame-owned row helpers, and motion background float model rows own their x86 parity surface under `eidos-motion`/`docs/x86-row-parity-audit.md`.
 - [x] Add metrics for model memory footprint per operation. Core metrics now track `model_footprint_bytes`, reports/bench markdown render it, and running-average/running-variance background models populate it from their persistent model buffers.
 
 ### `eidos-io`
