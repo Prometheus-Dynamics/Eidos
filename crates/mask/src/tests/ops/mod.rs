@@ -2628,6 +2628,112 @@ fn distance_transform_l2_rounds_exact_euclidean_distances() {
 }
 
 #[test]
+fn distance_transform_l2_matches_oracle_across_bench_fixture_patterns() {
+    let width = 15usize;
+    let height = 11usize;
+    let size = FixtureSize {
+        width: width as u32,
+        height: height as u32,
+    };
+    let patterns = [
+        (
+            "gradient",
+            FixturePattern::SubpixelGradient {
+                origin: 17,
+                x_step: 19,
+                y_step: 23,
+            },
+        ),
+        (
+            "random",
+            FixturePattern::DeterministicNoise {
+                seed: 0xE1D0_2026,
+                low: 0,
+                high: 255,
+            },
+        ),
+        (
+            "sparse",
+            FixturePattern::CalibrationGrid {
+                rows: 2,
+                cols: 2,
+                spacing: 5,
+                dot_radius: 1,
+                foreground: 255,
+                background: 0,
+            },
+        ),
+        (
+            "dense",
+            FixturePattern::Checkerboard {
+                tile: 2,
+                low: 0,
+                high: 255,
+            },
+        ),
+        (
+            "equal_rows",
+            FixturePattern::SubpixelGradient {
+                origin: 31,
+                x_step: 0,
+                y_step: 29,
+            },
+        ),
+        ("flat", FixturePattern::Solid(127)),
+        (
+            "camera_frame",
+            FixturePattern::HoughLines {
+                value: 220,
+                background: 24,
+            },
+        ),
+    ];
+
+    for (pattern_name, pattern) in patterns {
+        let mut src = FrameFixture::new(size)
+            .stride_padding(2)
+            .pattern(pattern)
+            .build_mask()
+            .expect("src");
+        src.as_frame_mut()
+            .visible_rows_mut(0)
+            .expect("rows")
+            .for_each_row_mut(|_, mut row| {
+                for byte in row.data() {
+                    *byte = if *byte >= 128 { 255 } else { 0 };
+                }
+            });
+        let source = visible_mask_bytes(&src, width, height);
+        let expected = distance_transform_oracle(&source, width, height, DistanceMetric::L2);
+        let mut dst = FrameFixture::new(size)
+            .stride_padding(3)
+            .build_mask()
+            .expect("dst");
+
+        DistanceTransform::new()
+            .apply_metric(
+                DistanceMetric::L2,
+                DistanceTransformArgs {
+                    src: &src,
+                    dst: &mut dst,
+                },
+            )
+            .expect("l2");
+
+        assert_eq!(
+            visible_mask_bytes(&dst, width, height),
+            expected,
+            "{pattern_name}"
+        );
+        let plane = dst.as_frame().planes().pop().expect("plane");
+        for y in 0..height {
+            let padding = &plane.data()[y * plane.stride() + width..(y + 1) * plane.stride()];
+            assert_eq!(padding, &[0xA5; 3], "{pattern_name} row {y} padding");
+        }
+    }
+}
+
+#[test]
 fn cleanup_removes_small_noise_and_small_holes() {
     let mut noise = FrameFixture::new(FixtureSize {
         width: 6,
