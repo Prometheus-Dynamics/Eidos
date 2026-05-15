@@ -7,7 +7,6 @@ use crate::{
     DetectionIdFilterConfig, DetectionSelectMode, SpatialMergeConfig, SpatialMergeScratch,
 };
 use eidos_geometry::PointI;
-use std::collections::BTreeMap;
 
 fn prepare_spatial_scratch(scratch: &mut SpatialMergeScratch, total: usize) {
     scratch.centers.clear();
@@ -170,23 +169,41 @@ impl ArucoDetections {
     }
 
     pub fn merge_by_id_into(sources: &[&ArucoDetections], merged_output: &mut ArucoDetections) {
-        let mut merged = BTreeMap::<u32, ArucoDetection2d>::new();
-        for detection in sources
-            .iter()
-            .flat_map(|source| source.items.iter().cloned())
-        {
-            match merged.get(&detection.id) {
-                Some(existing) if detection_area(&detection) <= detection_area(existing) => {}
-                _ => {
-                    merged.insert(detection.id, detection);
-                }
-            }
-        }
+        let total: usize = sources.iter().map(|source| source.items.len()).sum();
         merged_output.items.clear();
-        if merged_output.items.capacity() < merged.len() {
-            merged_output.items.reserve(merged.len());
+        if merged_output.items.capacity() < total {
+            merged_output.items.reserve(total);
         }
-        merged_output.items.extend(merged.into_values());
+        for source in sources {
+            merged_output.items.extend(source.items.iter().copied());
+        }
+        if merged_output.items.len() <= 1 {
+            return;
+        }
+
+        merged_output.items.sort_by_key(|detection| detection.id);
+        let mut write_index = 0usize;
+        let mut read_index = 0usize;
+        while read_index < merged_output.items.len() {
+            let id = merged_output.items[read_index].id;
+            let mut best_index = read_index;
+            let mut best_area = detection_area(&merged_output.items[read_index]);
+            read_index += 1;
+            while read_index < merged_output.items.len() && merged_output.items[read_index].id == id
+            {
+                let area = detection_area(&merged_output.items[read_index]);
+                if area > best_area {
+                    best_index = read_index;
+                    best_area = area;
+                }
+                read_index += 1;
+            }
+            if write_index != best_index {
+                merged_output.items[write_index] = merged_output.items[best_index];
+            }
+            write_index += 1;
+        }
+        merged_output.items.truncate(write_index);
     }
 
     pub fn merge_spatial(sources: &[&ArucoDetections], config: SpatialMergeConfig) -> Self {
