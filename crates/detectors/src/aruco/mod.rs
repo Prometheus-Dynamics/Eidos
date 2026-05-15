@@ -525,4 +525,50 @@ mod tests {
                 .any(|timing| timing.stage == DetectorStage::Preprocess)
         );
     }
+
+    #[test]
+    fn full_detector_reports_expected_rejected_candidate() {
+        let frame = FrameFixture::new(FixtureSize {
+            width: 4,
+            height: 4,
+        })
+        .pattern(FixturePattern::Solid(255))
+        .build()
+        .expect("frame");
+
+        let output = ArucoDetector::new(ArucoDetectorConfig {
+            dictionary: ArucoDictionaryKind::Aruco4x4_50,
+            max_correction_bits: 0,
+            mask: ArucoMaskPrepConfig {
+                adaptive: AdaptiveThresholdConfig {
+                    radius: 0,
+                    offset: 0,
+                },
+            },
+            quads: CandidateQuadFinderConfig {
+                min_width: 4,
+                min_height: 4,
+                min_points: 4,
+                contour_algorithm: ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing,
+            },
+        })
+        .apply_with_report(&frame)
+        .expect("detect");
+
+        assert!(output.detections.items.is_empty());
+        let decode = output
+            .report
+            .stage(DetectorStage::Decode)
+            .expect("decode diagnostic");
+        assert_eq!(decode.input_count, 1);
+        assert_eq!(decode.output_count, 0);
+        assert_eq!(decode.reject_count, 1);
+        let dictionary = output
+            .report
+            .substage(DetectorSubstage::DictionaryDecode)
+            .expect("dictionary breakdown");
+        assert_eq!(dictionary.input_count, 1);
+        assert_eq!(dictionary.output_count, 0);
+        assert_eq!(dictionary.reject_count, 1);
+    }
 }

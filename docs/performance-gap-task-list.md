@@ -246,7 +246,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [ ] Add ROI support after candidate prediction/tracking.
 - [ ] Consolidate bit-grid sampling with sampling/geometry kernels.
 - [ ] Add vector Hamming helpers only if decode becomes hot after upstream wins.
-- [ ] Add correctness fixtures with known marker IDs and expected rejected candidates.
+- [x] Add correctness fixtures with known marker IDs and expected rejected candidates. ArUco detector tests now cover a known `Aruco4x4_50` marker ID and a marker-shaped all-white candidate that must produce one decode rejection with zero detections.
 
 ### `eidos-temporal`
 
