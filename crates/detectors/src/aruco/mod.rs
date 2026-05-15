@@ -218,15 +218,37 @@ impl ArucoDetector {
     }
 
     pub fn apply(&mut self, frame: &FrameLease) -> EidosResult<ArucoDetections> {
-        Ok(self.apply_with_report(frame)?.detections)
+        let mut detections = ArucoDetections::default();
+        self.apply_into(frame, &mut detections)?;
+        Ok(detections)
     }
 
     pub fn apply_with_report(&mut self, frame: &FrameLease) -> EidosResult<ArucoDetectorOutput> {
-        self.apply_inner(frame, None)
+        let mut detections = ArucoDetections::default();
+        let report = self.apply_inner_into(frame, None, &mut detections)?;
+        Ok(ArucoDetectorOutput { detections, report })
+    }
+
+    pub fn apply_into(
+        &mut self,
+        frame: &FrameLease,
+        detections: &mut ArucoDetections,
+    ) -> EidosResult<()> {
+        self.apply_inner_into(frame, None, detections).map(|_| ())
+    }
+
+    pub fn apply_into_with_report(
+        &mut self,
+        frame: &FrameLease,
+        detections: &mut ArucoDetections,
+    ) -> EidosResult<DetectorPipelineReport> {
+        self.apply_inner_into(frame, None, detections)
     }
 
     pub fn apply_roi(&mut self, args: ArucoDetectorRoiArgs<'_>) -> EidosResult<ArucoDetections> {
-        Ok(self.apply_roi_with_report(args)?.detections)
+        let mut detections = ArucoDetections::default();
+        self.apply_roi_into(args, &mut detections)?;
+        Ok(detections)
     }
 
     pub fn apply_roi_with_report(
@@ -234,14 +256,36 @@ impl ArucoDetector {
         args: ArucoDetectorRoiArgs<'_>,
     ) -> EidosResult<ArucoDetectorOutput> {
         validate_detector_roi(args.frame, args.roi)?;
-        self.apply_inner(args.frame, Some(args.roi))
+        let mut detections = ArucoDetections::default();
+        let report = self.apply_inner_into(args.frame, Some(args.roi), &mut detections)?;
+        Ok(ArucoDetectorOutput { detections, report })
     }
 
-    fn apply_inner(
+    pub fn apply_roi_into(
+        &mut self,
+        args: ArucoDetectorRoiArgs<'_>,
+        detections: &mut ArucoDetections,
+    ) -> EidosResult<()> {
+        validate_detector_roi(args.frame, args.roi)?;
+        self.apply_inner_into(args.frame, Some(args.roi), detections)
+            .map(|_| ())
+    }
+
+    pub fn apply_roi_into_with_report(
+        &mut self,
+        args: ArucoDetectorRoiArgs<'_>,
+        detections: &mut ArucoDetections,
+    ) -> EidosResult<DetectorPipelineReport> {
+        validate_detector_roi(args.frame, args.roi)?;
+        self.apply_inner_into(args.frame, Some(args.roi), detections)
+    }
+
+    fn apply_inner_into(
         &mut self,
         frame: &FrameLease,
         candidate_roi: Option<FrameRoi>,
-    ) -> EidosResult<ArucoDetectorOutput> {
+        detections: &mut ArucoDetections,
+    ) -> EidosResult<DetectorPipelineReport> {
         let mut report = DetectorPipelineReport::default();
         ensure_mask(&mut self.mask, frame)?;
         let mask = self
@@ -302,13 +346,13 @@ impl ArucoDetector {
         });
 
         let timer = StageTimer::start(DetectorStage::Decode);
-        let detections = self
-            .decoder
-            .apply(DecodeQuadsArgs {
+        self.decoder.apply_into(
+            DecodeQuadsArgs {
                 frame,
                 quads: &quads,
-            })?
-            .clone();
+            },
+            detections,
+        )?;
         report.push_timing(timer.finish());
         report.push_breakdown(StageBreakdown {
             stage: DetectorStage::Decode,
@@ -337,7 +381,7 @@ impl ArucoDetector {
             reject_count: 0,
         });
 
-        Ok(ArucoDetectorOutput { detections, report })
+        Ok(report)
     }
 }
 
@@ -733,6 +777,57 @@ mod tests {
                 .timings
                 .iter()
                 .any(|timing| timing.stage == DetectorStage::Preprocess)
+        );
+    }
+
+    #[test]
+    fn full_detector_can_reuse_detection_output() {
+        let dict = dictionary(ArucoDictionaryKind::Aruco4x4_50);
+        let frame = FrameFixture::new(FixtureSize {
+            width: 4,
+            height: 4,
+        })
+        .known_marker(KnownMarkerDictionary::Aruco4x4_50, 22, 0)
+        .build()
+        .expect("frame");
+        let config = ArucoDetectorConfig {
+            dictionary: ArucoDictionaryKind::Aruco4x4_50,
+            max_correction_bits: dict.max_correction_bits,
+            mask: ArucoMaskPrepConfig {
+                adaptive: AdaptiveThresholdConfig {
+                    radius: 0,
+                    offset: 0,
+                },
+            },
+            quads: CandidateQuadFinderConfig {
+                min_width: 4,
+                min_height: 4,
+                min_points: 4,
+                contour_algorithm: ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing,
+            },
+        };
+        let mut detector = ArucoDetector::new(config);
+        let mut detections = ArucoDetections {
+            items: Vec::with_capacity(4),
+        };
+        let capacity = detections.items.capacity();
+
+        let report = detector
+            .apply_into_with_report(&frame, &mut detections)
+            .expect("detect into");
+        detector
+            .apply_into(&frame, &mut detections)
+            .expect("detect into again");
+
+        assert_eq!(detections.items.len(), 1);
+        assert_eq!(detections.items[0].id, 22);
+        assert_eq!(detections.items.capacity(), capacity);
+        assert_eq!(
+            report
+                .substage(DetectorSubstage::DictionaryDecode)
+                .expect("dictionary decode")
+                .output_count,
+            1
         );
     }
 

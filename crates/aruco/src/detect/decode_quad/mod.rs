@@ -123,25 +123,47 @@ impl QuadDetectionDecoder {
     }
 
     pub fn apply(&mut self, args: DecodeQuadsArgs<'_>) -> EidosResult<&ArucoDetections> {
-        self.detections.items.clear();
-        for quad in &args.quads.items {
-            let packed = self.sampler.sample_packed_bytes(BitGridSamplerArgs {
-                frame: args.frame,
-                quad,
-            })?;
-            let Ok(decoded) = self.decoder.decode_packed_bytes(packed) else {
-                continue;
-            };
-            self.detections.items.push(ArucoDetection2d {
-                id: decoded.id,
-                rotation: decoded.rotation,
-                hamming_distance: decoded.hamming_distance,
-                quad: quad.clone(),
-            });
-        }
+        decode_quads_into(&self.decoder, &mut self.sampler, args, &mut self.detections)?;
         Ok(&self.detections)
     }
+
+    pub fn apply_into(
+        &mut self,
+        args: DecodeQuadsArgs<'_>,
+        detections: &mut ArucoDetections,
+    ) -> EidosResult<()> {
+        decode_quads_into(&self.decoder, &mut self.sampler, args, detections)
+    }
 }
+
+fn decode_quads_into(
+    decoder: &QuadDecoder,
+    sampler: &mut BitGridSampler,
+    args: DecodeQuadsArgs<'_>,
+    detections: &mut ArucoDetections,
+) -> EidosResult<()> {
+    detections.items.clear();
+    if detections.items.capacity() < args.quads.items.len() {
+        detections.items.reserve(args.quads.items.len());
+    }
+    for quad in &args.quads.items {
+        let packed = sampler.sample_packed_bytes(BitGridSamplerArgs {
+            frame: args.frame,
+            quad,
+        })?;
+        let Ok(decoded) = decoder.decode_packed_bytes(packed) else {
+            continue;
+        };
+        detections.items.push(ArucoDetection2d {
+            id: decoded.id,
+            rotation: decoded.rotation,
+            hamming_distance: decoded.hamming_distance,
+            quad: quad.clone(),
+        });
+    }
+    Ok(())
+}
+
 impl BitGrid {
     pub fn new(size: u8, bits: Vec<bool>) -> Result<Self, DecodeReject> {
         if bits.len() != size as usize * size as usize {
@@ -218,7 +240,6 @@ impl QuadDecoder {
         self.decode_packed_bytes(bits.packed_bytes())
     }
 }
-
 pub fn decode_packed_bytes(
     dictionary: &ArucoDictionary,
     max_correction_bits: u8,
