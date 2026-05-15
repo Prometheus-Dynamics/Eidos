@@ -1020,6 +1020,55 @@ pub(super) fn ppm_writer_reports_bgra_reorder_and_alpha_drop() {
 }
 
 #[test]
+pub(super) fn ppm_writer_outputs_one_column_bgra_without_padding_or_alpha() {
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 1,
+        height: 3,
+    })
+    .format(eidos_test_fixtures::FixtureFormat::Bgra)
+    .stride_padding(2)
+    .build()
+    .expect("frame");
+    frame
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            let pixel = match y {
+                0 => [30, 20, 10, 99],
+                1 => [60, 50, 40, 88],
+                _ => [90, 80, 70, 77],
+            };
+            row.data()[0..4].copy_from_slice(&pixel);
+        });
+    let path = std::env::temp_dir().join(format!(
+        "eidos-ppm-one-column-bgra-{}.ppm",
+        std::process::id()
+    ));
+
+    let report = write_ppm_with_report(WriteDebugImage {
+        frame: &frame,
+        path: &path,
+    })
+    .expect("ppm");
+
+    assert_eq!(
+        fs::read(&path).expect("ppm"),
+        b"P6\n1 3\n255\n\x0a\x14\x1e\x28\x32\x3c\x46\x50\x5a"
+    );
+    assert_eq!(report.source_fourcc, "BGRA");
+    assert!(report.converted_channels);
+    assert!(report.dropped_alpha);
+    assert_eq!(
+        report.operations,
+        vec![
+            "reorder BGR to RGB".to_owned(),
+            "drop alpha channel".to_owned()
+        ]
+    );
+    let _ = fs::remove_file(path);
+}
+
+#[test]
 pub(super) fn ppm_writer_rejects_unsupported_format() {
     let frame = FrameFixture::new(FixtureSize {
         width: 1,
