@@ -2562,6 +2562,32 @@ fn clahe_preserves_tile_padding() {
 }
 
 #[test]
+fn clahe_exact_8x8_tile_matches_expected_equalization() {
+    let mut frame = luma_dst(8, 8, 0);
+    {
+        let mut planes = frame.as_frame_mut().planes_mut();
+        let mut plane = planes.pop().expect("clahe plane");
+        for (index, value) in plane.data().iter_mut().take(64).enumerate() {
+            *value = index as u8;
+        }
+    }
+
+    Clahe::new(ClaheConfig {
+        tile_width: 8,
+        tile_height: 8,
+        clip_limit: 0,
+    })
+    .apply(LumaInPlaceArgs { frame: &mut frame })
+    .expect("clahe");
+
+    let plane = frame.as_frame().planes().pop().expect("clahe plane");
+    for (index, actual) in plane.data()[0..64].iter().copied().enumerate() {
+        let expected = ((index as u64 * 255 + 31) / 63) as u8;
+        assert_eq!(actual, expected, "equalized value at index {index}");
+    }
+}
+
+#[test]
 fn clahe_reuses_tile_histogram_table_and_touched_bins() {
     let mut dense = luma_dst(16, 16, 0);
     {

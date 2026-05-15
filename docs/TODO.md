@@ -247,6 +247,7 @@ This is the single active task list. Old planning, experiment, and metrics markd
 
 - [ ] Add or verify expected-output tests for every operation touched by performance work.
   - Completed sub-task: iterative morphology skeletonization full-width bounded erosion path now has a direct expected-output regression test.
+  - Completed sub-task: CLAHE's exact 8x8 fast tile path now has a direct expected-output regression test for unclipped tile-local equalization.
 - [ ] Compare OpenCV-matched algorithms against OpenCV outputs where algorithm semantics match.
 - [ ] Add fixture-specific correctness checks for random, flat, sparse, dense, equal-row, gradient, and camera-frame data.
 - [ ] Add regression tests for operation dispatch so x86/scalar fast paths cannot silently stop being used.
