@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use crate::{
     ConsensusConfig, ConsensusRejectReason, ConsensusRejectedObservation, ConsensusResult,
@@ -146,21 +146,22 @@ impl ObservationConsensus {
         result.clear();
         result.accepted.reserve(self.grouped_indices.len());
         result.rejected.reserve(self.grouped_indices.len());
-        let mut observations = Vec::new();
+        let mut observation_refs = Vec::new();
         for (&id, indices) in &self.grouped_indices {
             if indices.is_empty() {
                 continue;
             }
-            observations.clear();
-            observations.reserve(indices.len());
-            for &(frame_index, observation_index) in indices {
-                observations.push(&self.frames[frame_index][observation_index]);
-            }
-            match fuse_observations(self.config, id, &observations) {
+            match fuse_indexed_observations(
+                self.config,
+                id,
+                &self.frames,
+                indices,
+                &mut observation_refs,
+            ) {
                 Ok(observation) => result.accepted.push(observation),
                 Err(reason) => result.rejected.push(ConsensusRejectedObservation {
                     id,
-                    votes: observations.len(),
+                    votes: indices.len(),
                     reason,
                 }),
             }
@@ -168,6 +169,43 @@ impl ObservationConsensus {
         result.accepted.sort_by_key(|observation| observation.id);
         result.rejected.sort_by_key(|observation| observation.id);
     }
+}
+
+fn fuse_indexed_observations<'a>(
+    config: ConsensusConfig,
+    id: u64,
+    frames: &'a VecDeque<Vec<StructuredObservation>>,
+    indices: &[(usize, usize)],
+    observation_refs: &mut Vec<&'a StructuredObservation>,
+) -> Result<StructuredObservation, ConsensusRejectReason> {
+    if indices.len() < config.min_votes {
+        return Err(ConsensusRejectReason::InsufficientVotes);
+    }
+    let first = indexed_observation(frames, indices[0]);
+    let point_count = first.points.len();
+    if indices
+        .iter()
+        .any(|&index| indexed_observation(frames, index).points.len() != point_count)
+    {
+        return Err(ConsensusRejectReason::MismatchedPointCount);
+    }
+    if config.outlier_distance.is_none() && config.trim_fraction == 0.0 {
+        return Ok(mean_indexed_observation(id, frames, indices, point_count));
+    }
+
+    observation_refs.clear();
+    observation_refs.reserve(indices.len());
+    for &index in indices {
+        observation_refs.push(indexed_observation(frames, index));
+    }
+    fuse_observations(config, id, observation_refs)
+}
+
+fn indexed_observation(
+    frames: &VecDeque<Vec<StructuredObservation>>,
+    index: (usize, usize),
+) -> &StructuredObservation {
+    &frames[index.0][index.1]
 }
 
 fn normalized_consensus_config(config: ConsensusConfig) -> ConsensusConfig {
@@ -257,6 +295,39 @@ fn mean_observation(
     let confidence = observations
         .iter()
         .map(|observation| observation.confidence)
+        .sum::<f32>()
+        / observation_count;
+    StructuredObservation {
+        id,
+        points,
+        confidence,
+    }
+}
+
+fn mean_indexed_observation(
+    id: u64,
+    frames: &VecDeque<Vec<StructuredObservation>>,
+    indices: &[(usize, usize)],
+    point_count: usize,
+) -> StructuredObservation {
+    let observation_count = indices.len() as f32;
+    let mut points = Vec::with_capacity(point_count);
+    for point_index in 0..point_count {
+        let mut x_sum = 0.0;
+        let mut y_sum = 0.0;
+        for &index in indices {
+            let observation = indexed_observation(frames, index);
+            x_sum += observation.points[point_index].x;
+            y_sum += observation.points[point_index].y;
+        }
+        points.push(ObservationPoint {
+            x: x_sum / observation_count,
+            y: y_sum / observation_count,
+        });
+    }
+    let confidence = indices
+        .iter()
+        .map(|&index| indexed_observation(frames, index).confidence)
         .sum::<f32>()
         / observation_count;
     StructuredObservation {
