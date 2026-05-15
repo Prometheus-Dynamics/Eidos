@@ -95,20 +95,18 @@ pub(crate) fn suppress_nested_detections(
         return;
     }
     let ratio_max = nested_area_ratio_max.clamp(0.1, 1.0);
-    let areas: Vec<f32> = detections.iter().map(detection_area).collect();
-    let centers: Vec<(f32, f32)> = detections.iter().map(detection_center).collect();
     let mut keep = vec![true; detections.len()];
     for i in 0..detections.len() {
         if !keep[i] {
             continue;
         }
-        let area_i = areas[i];
-        let (cx, cy) = centers[i];
+        let area_i = detection_area(&detections[i]);
+        let (cx, cy) = detection_center(&detections[i]);
         for j in 0..detections.len() {
             if i == j || !keep[j] {
                 continue;
             }
-            let area_j = areas[j];
+            let area_j = detection_area(&detections[j]);
             if area_j <= area_i || area_i > area_j * ratio_max {
                 continue;
             }
