@@ -49,6 +49,87 @@ fn combines_masks_without_touching_padding() {
 }
 
 #[test]
+fn invert_copy_and_fill_preserve_padding_on_degenerate_rows() {
+    let mut one_row = FrameFixture::new(FixtureSize {
+        width: 5,
+        height: 1,
+    })
+    .stride_padding(3)
+    .build_mask()
+    .expect("one row");
+    one_row
+        .as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("one-row rows")
+        .for_each_row_mut(|_, mut row| row.data().copy_from_slice(&[0, 1, 127, 254, 255]));
+
+    InvertMask::new()
+        .apply(InvertMaskArgs { mask: &mut one_row })
+        .expect("invert one row");
+    let plane = one_row.as_frame().planes().pop().expect("one-row plane");
+    assert_eq!(&plane.data()[0..5], &[255, 254, 128, 1, 0]);
+    assert_eq!(&plane.data()[5..8], &[0xA5, 0xA5, 0xA5]);
+
+    let mut one_col_src = FrameFixture::new(FixtureSize {
+        width: 1,
+        height: 4,
+    })
+    .stride_padding(2)
+    .build_mask()
+    .expect("one-col src");
+    one_col_src
+        .as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("one-col src rows")
+        .for_each_row_mut(|y, mut row| row.data()[0] = [0, 64, 128, 255][y]);
+    let mut one_col_dst = FrameFixture::new(FixtureSize {
+        width: 1,
+        height: 4,
+    })
+    .pattern(FixturePattern::Solid(7))
+    .stride_padding(2)
+    .build_mask()
+    .expect("one-col dst");
+
+    MaskCopy::new()
+        .apply(MaskCopyArgs {
+            src: &one_col_src,
+            dst: &mut one_col_dst,
+            roi: Some(FrameRoi {
+                x: 0,
+                y: 1,
+                width: 1,
+                height: 2,
+            }),
+        })
+        .expect("copy one-col roi");
+    MaskFill::new()
+        .apply(MaskFillArgs {
+            mask: &mut one_col_dst,
+            value: 200,
+            roi: Some(FrameRoi {
+                x: 0,
+                y: 3,
+                width: 1,
+                height: 1,
+            }),
+        })
+        .expect("fill one-col roi");
+
+    let plane = one_col_dst
+        .as_frame()
+        .planes()
+        .pop()
+        .expect("one-col plane");
+    assert_eq!(
+        plane.data(),
+        &[
+            7, 0xA5, 0xA5, 64, 0xA5, 0xA5, 128, 0xA5, 0xA5, 255, 0xA5, 0xA5
+        ]
+    );
+}
+
+#[test]
 fn mask_copy_fill_and_sparse_apply_support_roi_workflows() {
     let src = FrameFixture::new(FixtureSize {
         width: 5,
