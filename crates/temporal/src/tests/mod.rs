@@ -579,6 +579,54 @@ fn observation_consensus_can_reuse_result_buffers() {
 }
 
 #[test]
+fn observation_consensus_reused_result_clears_stale_accepts_and_rejections() {
+    let mut consensus = ObservationConsensus::new(ConsensusConfig {
+        window_frames: 2,
+        min_votes: 2,
+        trim_fraction: 0.0,
+        outlier_distance: None,
+    });
+    let mut result = ConsensusResult {
+        accepted: Vec::with_capacity(2),
+        rejected: Vec::with_capacity(2),
+    };
+    let accepted_capacity = result.accepted.capacity();
+    let rejected_capacity = result.rejected.capacity();
+
+    consensus.update_into(&[observation_at(1, &[(0.0, 0.0)])], &mut result);
+
+    assert!(result.accepted.is_empty());
+    assert_eq!(result.rejected.len(), 1);
+    assert_eq!(
+        result.rejected[0].reason,
+        ConsensusRejectReason::InsufficientVotes
+    );
+
+    consensus.update_into(&[observation_at(1, &[(2.0, 4.0)])], &mut result);
+
+    assert_eq!(result.accepted.len(), 1);
+    assert_eq!(
+        result.accepted[0].points[0],
+        ObservationPoint { x: 1.0, y: 2.0 }
+    );
+    assert!(result.rejected.is_empty());
+    assert_eq!(result.accepted.capacity(), accepted_capacity);
+    assert_eq!(result.rejected.capacity(), rejected_capacity);
+
+    consensus.update_into(&[], &mut result);
+
+    assert!(result.accepted.is_empty());
+    assert_eq!(result.rejected.len(), 1);
+    assert_eq!(result.rejected[0].id, 1);
+    assert_eq!(
+        result.rejected[0].reason,
+        ConsensusRejectReason::InsufficientVotes
+    );
+    assert_eq!(result.accepted.capacity(), accepted_capacity);
+    assert_eq!(result.rejected.capacity(), rejected_capacity);
+}
+
+#[test]
 fn observation_consensus_uses_trimmed_mean_fusion() {
     let mut consensus = ObservationConsensus::new(ConsensusConfig {
         window_frames: 4,
