@@ -253,6 +253,7 @@ This is the single active task list. Old planning, experiment, and metrics markd
 - [ ] Compare OpenCV-matched algorithms against OpenCV outputs where algorithm semantics match.
 - [ ] Add fixture-specific correctness checks for random, flat, sparse, dense, equal-row, gradient, and camera-frame data.
 - [ ] Add regression tests for operation dispatch so x86/scalar fast paths cannot silently stop being used.
+  - Completed sub-task: support-matrix now has a Bayer bilinear backend-label regression test for 3-channel `x86-ssse3` and 4-channel `x86-sse2` reporting.
 
 ## Metrics Discipline
 

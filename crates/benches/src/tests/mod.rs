@@ -539,6 +539,50 @@ fn algorithm_sensitive_operation_methods_name_the_algorithm() {
 }
 
 #[test]
+fn bayer_bilinear_support_reports_expected_x86_backend_labels() {
+    let rows = support_matrix_rows();
+    let size = BenchFrameSize {
+        width: 16,
+        height: 16,
+    };
+    let cases = [
+        (
+            FourCc::RGB3,
+            eidos_core::detected_x86_features().backend_label(eidos_core::X86Feature::Ssse3),
+        ),
+        (
+            FourCc::RGBA,
+            eidos_core::detected_x86_features().backend_label(eidos_core::X86Feature::Sse2),
+        ),
+    ];
+
+    for (output_format, expected_backend) in cases {
+        let rows = rows
+            .iter()
+            .filter(|row| {
+                row.crate_name == "color"
+                    && row.operation == "bayer_demosaic_bilinear_3x3_to_rgb"
+                    && row.input_format == FourCc::RGGB
+                    && row.output_format == output_format
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        assert_eq!(
+            rows.len(),
+            1,
+            "missing Bayer RGGB->{output_format:?} support row"
+        );
+        let reports = run_support_rows_benchmarks(&rows, size, 1).expect("support row");
+        let report = reports.first().expect("support report");
+        assert_eq!(
+            crate::support::backend_label(report),
+            expected_backend,
+            "Bayer RGGB->{output_format:?} backend label should track the active row path"
+        );
+    }
+}
+
+#[test]
 fn draw_support_matrix_rows_have_blend_specific_operation_ids() {
     let rows = support_matrix_rows();
 
