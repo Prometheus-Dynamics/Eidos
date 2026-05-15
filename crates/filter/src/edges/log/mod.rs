@@ -7,6 +7,7 @@ impl LaplacianOfGaussian {
             config,
             blurred: Vec::new(),
             gaussian_sums: Vec::new(),
+            gaussian_vertical_sums: Vec::new(),
             metrics: CvMetricsState::new(CvOperationId::FilterLaplacianOfGaussian),
         }
     }
@@ -20,11 +21,18 @@ impl LaplacianOfGaussian {
     }
 
     pub fn scratch_capacity_bytes(&self) -> usize {
-        self.blurred.capacity().saturating_add(
-            self.gaussian_sums
-                .capacity()
-                .saturating_mul(std::mem::size_of::<u32>()),
-        )
+        self.blurred
+            .capacity()
+            .saturating_add(
+                self.gaussian_sums
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<u32>()),
+            )
+            .saturating_add(
+                self.gaussian_vertical_sums
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<u32>()),
+            )
     }
 
     pub fn supported_paths() -> &'static [CvPathDeclaration] {
@@ -102,6 +110,7 @@ impl LaplacianOfGaussian {
             height,
             &mut self.blurred,
             &mut self.gaussian_sums,
+            &mut self.gaussian_vertical_sums,
         )?;
         self.metrics
             .record_stage_timing(2, blur_start.elapsed().as_nanos());

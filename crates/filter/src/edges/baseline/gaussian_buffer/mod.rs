@@ -37,6 +37,7 @@ pub(crate) fn gaussian_to_buffer(
     height: usize,
     dst: &mut [u8],
     horizontal_sums: &mut Vec<u32>,
+    vertical_sums: &mut Vec<u32>,
 ) -> EidosResult<()> {
     let kernel = gaussian_integer_kernel(radius as usize);
     let radius = radius as i32;
@@ -55,7 +56,7 @@ pub(crate) fn gaussian_to_buffer(
             &mut horizontal_sums[y * width..(y + 1) * width],
         )?;
     }
-    let mut vertical_sums = vec![0u32; width];
+    vertical_sums.resize(width, 0);
     for y in 0..height {
         vertical_sums.fill(0);
         for yy in y as i32 - radius..=y as i32 + radius {
@@ -98,6 +99,7 @@ pub(crate) fn gaussian_to_buffer_luma_clamp(
     height: usize,
     dst: &mut [u8],
     horizontal_sums: &mut Vec<u32>,
+    vertical_sums: &mut Vec<u32>,
 ) {
     let kernel = gaussian_integer_kernel(radius as usize);
     let radius = radius as usize;
@@ -120,7 +122,7 @@ pub(crate) fn gaussian_to_buffer_luma_clamp(
         }
     }
 
-    let mut vertical_sums = vec![0u32; width];
+    vertical_sums.resize(width, 0);
     for y in 0..height {
         vertical_sums.fill(0);
         for (k, weight) in kernel.iter().enumerate() {

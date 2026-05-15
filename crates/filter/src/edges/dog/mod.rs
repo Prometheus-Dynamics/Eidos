@@ -9,6 +9,7 @@ impl DifferenceOfGaussians {
             small: Vec::new(),
             large: Vec::new(),
             gaussian_sums: Vec::new(),
+            gaussian_vertical_sums: Vec::new(),
             small_horizontal_ring: Vec::new(),
             large_horizontal_ring: Vec::new(),
             small_ring_tags: Vec::new(),
@@ -32,6 +33,7 @@ impl DifferenceOfGaussians {
             + self.small.capacity()
             + self.large.capacity()
             + self.gaussian_sums.capacity() * std::mem::size_of::<u32>()
+            + self.gaussian_vertical_sums.capacity() * std::mem::size_of::<u32>()
             + self.small_horizontal_ring.capacity() * std::mem::size_of::<u16>()
             + self.large_horizontal_ring.capacity() * std::mem::size_of::<u16>()
             + self.small_ring_tags.capacity() * std::mem::size_of::<usize>()
@@ -134,6 +136,7 @@ impl DifferenceOfGaussians {
                 height,
                 &mut self.small,
                 &mut self.gaussian_sums,
+                &mut self.gaussian_vertical_sums,
             );
             self.metrics
                 .record_stage_timing(3, small_start.elapsed().as_nanos());
@@ -145,6 +148,7 @@ impl DifferenceOfGaussians {
                 height,
                 &mut self.large,
                 &mut self.gaussian_sums,
+                &mut self.gaussian_vertical_sums,
             );
             self.metrics
                 .record_stage_timing(4, large_start.elapsed().as_nanos());
@@ -158,6 +162,7 @@ impl DifferenceOfGaussians {
                 height,
                 &mut self.small,
                 &mut self.gaussian_sums,
+                &mut self.gaussian_vertical_sums,
             )?;
             self.metrics
                 .record_stage_timing(3, small_start.elapsed().as_nanos());
@@ -170,6 +175,7 @@ impl DifferenceOfGaussians {
                 height,
                 &mut self.large,
                 &mut self.gaussian_sums,
+                &mut self.gaussian_vertical_sums,
             )?;
             self.metrics
                 .record_stage_timing(4, large_start.elapsed().as_nanos());

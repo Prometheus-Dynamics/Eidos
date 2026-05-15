@@ -235,6 +235,7 @@ pub struct DifferenceOfGaussians {
     pub(crate) small: Vec<u8>,
     pub(crate) large: Vec<u8>,
     pub(crate) gaussian_sums: Vec<u32>,
+    pub(crate) gaussian_vertical_sums: Vec<u32>,
     pub(crate) small_horizontal_ring: Vec<u16>,
     pub(crate) large_horizontal_ring: Vec<u16>,
     pub(crate) small_ring_tags: Vec<usize>,
@@ -254,6 +255,7 @@ pub struct LaplacianOfGaussian {
     pub(crate) config: LaplacianOfGaussianConfig,
     pub(crate) blurred: Vec<u8>,
     pub(crate) gaussian_sums: Vec<u32>,
+    pub(crate) gaussian_vertical_sums: Vec<u32>,
     pub(crate) metrics: CvMetricsState,
 }
 
