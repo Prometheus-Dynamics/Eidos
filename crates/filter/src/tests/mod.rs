@@ -2419,6 +2419,114 @@ fn non_max_suppression_unrolled_interior_row_matches_oracle() {
 }
 
 #[test]
+fn non_max_suppression_matches_oracle_across_bench_fixture_patterns() {
+    let width = 17usize;
+    let height = 9usize;
+    let threshold = 32u8;
+    let size = FixtureSize {
+        width: width as u32,
+        height: height as u32,
+    };
+    let patterns = [
+        (
+            "gradient",
+            FixturePattern::SubpixelGradient {
+                origin: 17,
+                x_step: 3,
+                y_step: 5,
+            },
+        ),
+        (
+            "random",
+            FixturePattern::DeterministicNoise {
+                seed: 0xE1D0_2026,
+                low: 0,
+                high: 255,
+            },
+        ),
+        (
+            "sparse",
+            FixturePattern::CalibrationGrid {
+                rows: 1,
+                cols: 2,
+                spacing: 5,
+                dot_radius: 1,
+                foreground: 255,
+                background: 0,
+            },
+        ),
+        (
+            "dense",
+            FixturePattern::Checkerboard {
+                tile: 3,
+                low: 16,
+                high: 240,
+            },
+        ),
+        (
+            "equal_rows",
+            FixturePattern::SubpixelGradient {
+                origin: 31,
+                x_step: 0,
+                y_step: 7,
+            },
+        ),
+        ("flat", FixturePattern::Solid(127)),
+        (
+            "camera_frame",
+            FixturePattern::HoughLines {
+                value: 220,
+                background: 24,
+            },
+        ),
+    ];
+
+    for (name, pattern) in patterns {
+        let magnitude_frame = FrameFixture::new(size)
+            .stride_padding(2)
+            .pattern(pattern)
+            .build()
+            .expect("magnitude");
+        let orientation_frame = FrameFixture::new(size)
+            .stride_padding(1)
+            .pattern(FixturePattern::SubpixelGradient {
+                origin: 11,
+                x_step: 37,
+                y_step: 73,
+            })
+            .build()
+            .expect("orientation");
+        let magnitude_values = visible_luma_bytes(&magnitude_frame, width, height);
+        let orientation_values = visible_luma_bytes(&orientation_frame, width, height);
+        let expected = non_max_suppression_oracle(
+            &magnitude_values,
+            &orientation_values,
+            width,
+            height,
+            threshold,
+        );
+        let magnitude = EdgeFrame::from_frame_unchecked(magnitude_frame);
+        let orientation = LumaFrame::from_frame_unchecked(orientation_frame);
+        let mut dst = edge_dst(width as u32, height as u32, 3);
+
+        NonMaxSuppression::new(NonMaxSuppressionConfig { threshold })
+            .apply(EdgeToEdgeArgs {
+                magnitude: &magnitude,
+                orientation: &orientation,
+                dst: &mut dst,
+            })
+            .expect("nms");
+
+        assert_eq!(
+            visible_luma_bytes(dst.as_frame(), width, height),
+            expected,
+            "{name}"
+        );
+        assert_luma_padding(dst.as_frame(), width, height, 0xA5);
+    }
+}
+
+#[test]
 fn non_max_suppression_matches_degenerate_orientation_oracles() {
     let cases: &[(usize, usize, &[u8], &[u8], usize)] = &[
         (5, 1, &[0, 90, 140, 90, 0], &[0, 32, 64, 96, 128], 3),
