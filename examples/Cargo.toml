@@ -19,6 +19,7 @@ minifb = { version = "0.28.0", optional = true }
 [features]
 default = ["preview-window"]
 preview-window = ["dep:minifb"]
+x86 = ["eidos/x86"]
 
 [[bin]]
 name = "eidos_mask_threshold"
