@@ -231,6 +231,40 @@ fn resize_luma_modes_match_full_frame_oracles() {
 }
 
 #[test]
+fn resize_luma_modes_preserve_padding_on_one_column_frames() {
+    let source = [10, 35, 60, 90, 120];
+    let src = luma_frame(1, 5, 3, &source);
+
+    let mut nearest = luma_frame(1, 3, 2, &[0; 3]);
+    NearestResizer::new()
+        .apply(ResizeArgs {
+            src: &src,
+            dst: &mut nearest,
+            interpolation: Interpolation::Nearest,
+        })
+        .expect("one-column nearest resize");
+    assert_eq!(
+        visible_luma_bytes(&nearest, 1, 3),
+        resize_nearest_oracle(&source, 1, 5, 1, 3)
+    );
+    assert_padding_bytes(&nearest, 1, 3, 2);
+
+    let mut linear = luma_frame(1, 4, 2, &[0; 4]);
+    NearestResizer::new()
+        .apply(ResizeArgs {
+            src: &src,
+            dst: &mut linear,
+            interpolation: Interpolation::Linear,
+        })
+        .expect("one-column linear resize");
+    assert_eq!(
+        visible_luma_bytes(&linear, 1, 4),
+        resize_linear_oracle(&source, 1, 5, 1, 4)
+    );
+    assert_padding_bytes(&linear, 1, 4, 2);
+}
+
+#[test]
 fn packed_color_and_roi_resize_paths_use_first_plane_pixels() {
     let mut src = FrameFixture::new(FixtureSize {
         width: 2,
