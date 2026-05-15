@@ -331,7 +331,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [ ] Add dirty-row and dirty-tile tracking.
 - [ ] Add generation-marked visited buffers to avoid clearing.
 - [ ] Add bitset neighborhood helpers.
-- [ ] Add metrics for iteration count, active pixels, skipped rows, and changed pixels.
+- [x] Add metrics for iteration count, active pixels, skipped rows, and changed pixels. Core operation counters now expose active-pixel work beside iteration, skipped-row, and changed-pixel counters; skeletonize records active scan area for both iterative morphology and Zhang-Suen thinning, and metrics reports include the new field.
 - [ ] Add correctness tests that catch order-dependent topology differences.
 
 ## Memory And CM5 Review

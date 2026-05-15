@@ -264,6 +264,10 @@ pub fn operation_metrics_markdown(metrics: &CvOperationMetrics) -> String {
         metrics.counters.iterations
     ));
     out.push_str(&format!(
+        "| Active pixels | {} |\n",
+        metrics.counters.active_pixels
+    ));
+    out.push_str(&format!(
         "| Skipped rows | {} |\n",
         metrics.counters.skipped_rows
     ));

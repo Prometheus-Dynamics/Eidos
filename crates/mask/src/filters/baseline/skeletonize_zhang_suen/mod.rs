@@ -49,6 +49,7 @@ impl MaskBounds {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SkeletonizeStats {
     pub(crate) iterations: u64,
+    pub(crate) active_pixels: u64,
     pub(crate) skipped_rows: u64,
     pub(crate) changed_pixels: u64,
 }
@@ -639,11 +640,17 @@ pub(crate) fn zhang_suen_thin_current(
         let mut first_bounds = active.expanded(width, height);
         loop {
             let skipped_before = height.saturating_sub(first_bounds.height()) as u64;
+            stats.active_pixels = stats
+                .active_pixels
+                .saturating_add(first_bounds.area() as u64);
             let first_changed = zhang_suen_subiteration(current, marks, width, first_bounds, false);
             let second_scan_bounds = first_changed
                 .map(|changed| changed.bounds)
                 .unwrap_or(first_bounds);
             let skipped_between = height.saturating_sub(second_scan_bounds.height()) as u64;
+            stats.active_pixels = stats
+                .active_pixels
+                .saturating_add(second_scan_bounds.area() as u64);
             let second_changed =
                 zhang_suen_subiteration(current, marks, width, second_scan_bounds, true);
             stats.iterations = stats.iterations.saturating_add(1);
@@ -723,6 +730,16 @@ impl ScanBounds {
             return 0;
         }
         self.max_y.saturating_sub(self.min_y).saturating_add(1)
+    }
+
+    fn area(self) -> usize {
+        if self.is_empty() {
+            return 0;
+        }
+        self.max_x
+            .saturating_sub(self.min_x)
+            .saturating_add(1)
+            .saturating_mul(self.height())
     }
 
     fn union(self, other: Self) -> Self {

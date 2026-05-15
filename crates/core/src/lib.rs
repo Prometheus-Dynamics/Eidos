@@ -812,6 +812,7 @@ pub struct CvOperationCounters {
     pub queue_pushes: u64,
     pub queue_pops: u64,
     pub iterations: u64,
+    pub active_pixels: u64,
     pub skipped_rows: u64,
     pub changed_pixels: u64,
     pub temporary_bytes_allocated: usize,
@@ -1080,12 +1081,18 @@ impl CvMetricsState {
     pub fn record_iteration_activity(
         &mut self,
         iterations: u64,
+        active_pixels: u64,
         skipped_rows: u64,
         changed_pixels: u64,
     ) {
         if self.level.records_summary() {
             self.metrics.counters.iterations =
                 self.metrics.counters.iterations.saturating_add(iterations);
+            self.metrics.counters.active_pixels = self
+                .metrics
+                .counters
+                .active_pixels
+                .saturating_add(active_pixels);
             self.metrics.counters.skipped_rows = self
                 .metrics
                 .counters
@@ -1750,7 +1757,7 @@ mod tests {
         state.record_hierarchy_nodes(2);
         state.record_points_emitted(9);
         state.record_queue_activity(5, 4);
-        state.record_iteration_activity(7, 6, 5);
+        state.record_iteration_activity(7, 12, 6, 5);
         state.record_stage_timing(1, 10);
         state.finish(timer);
 
@@ -1770,6 +1777,7 @@ mod tests {
         assert_eq!(metrics.counters.queue_pushes, 5);
         assert_eq!(metrics.counters.queue_pops, 4);
         assert_eq!(metrics.counters.iterations, 7);
+        assert_eq!(metrics.counters.active_pixels, 12);
         assert_eq!(metrics.counters.skipped_rows, 6);
         assert_eq!(metrics.counters.changed_pixels, 5);
         assert!(metrics.stage_timings.is_empty());

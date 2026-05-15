@@ -2458,6 +2458,7 @@ fn skeletonize_algorithm_modes_are_named_and_preserve_thin_crosses() {
         })
         .expect("metrics Zhang-Suen skeletonize");
     assert!(metrics_skeletonize.metrics().counters.iterations > 0);
+    assert!(metrics_skeletonize.metrics().counters.active_pixels > 0);
     assert!(metrics_skeletonize.metrics().counters.changed_pixels > 0);
     assert_eq!(
         metrics_skeletonize

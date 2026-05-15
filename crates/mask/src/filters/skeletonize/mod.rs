@@ -89,6 +89,7 @@ impl Skeletonize {
                 .record_scratch_high_water(self.scratch_capacity_bytes());
             self.metrics.record_iteration_activity(
                 stats.iterations,
+                stats.active_pixels,
                 stats.skipped_rows,
                 stats.changed_pixels,
             );
@@ -150,10 +151,12 @@ impl Skeletonize {
                 bounds = refreshed_bounds;
             }
             if iteration < bounded_erosion_start {
+                stats.active_pixels = stats.active_pixels.saturating_add(frame_pixels as u64);
                 current_bounds =
                     skeleton_erode_rect3x3_full_has_any(eroded, next)?.then_some(bounds);
                 skeleton_accumulate_eroded_minus_dilated_full(args.dst, eroded, next)?;
             } else {
+                stats.active_pixels = stats.active_pixels.saturating_add(bounds.area() as u64);
                 stats.skipped_rows = stats
                     .skipped_rows
                     .saturating_add(height.saturating_sub(bounds.height() as u64));
