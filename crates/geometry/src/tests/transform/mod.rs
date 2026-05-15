@@ -797,6 +797,24 @@ fn visible_plane_bytes(frame: &FrameLease, row_bytes: usize, height: usize) -> V
     out
 }
 
+fn assert_padding_bytes(
+    frame: &FrameLease,
+    visible_row_bytes: usize,
+    height: usize,
+    padding: usize,
+) {
+    let plane = frame.planes().pop().expect("plane");
+    let stride = plane.stride();
+    for y in 0..height {
+        let start = y * stride + visible_row_bytes;
+        assert_eq!(
+            &plane.data()[start..start + padding],
+            vec![0xA5; padding].as_slice(),
+            "padding row {y}"
+        );
+    }
+}
+
 fn resize_nearest_oracle(
     src: &[u8],
     src_width: usize,
@@ -1005,6 +1023,55 @@ fn remap_linear_luma_oracle(
             (top * (1.0 - wy) + bottom * wy).round().clamp(0.0, 255.0) as u8
         })
         .collect()
+}
+
+fn packed4_linear_clamp_oracle(
+    src: &[u8],
+    src_width: usize,
+    src_height: usize,
+    dst_width: usize,
+    dst_height: usize,
+    tx: f32,
+    ty: f32,
+) -> Vec<u8> {
+    let mut out = vec![0; dst_width * dst_height * 4];
+    for y in 0..dst_height {
+        for x in 0..dst_width {
+            let sx = x as f32 + tx;
+            let sy = y as f32 + ty;
+            let x0 = sx.floor() as i32;
+            let y0 = sy.floor() as i32;
+            let wx = sx - x0 as f32;
+            let wy = sy - y0 as f32;
+            for channel in 0..4 {
+                let p00 = packed4_clamp_sample(src, src_width, src_height, x0, y0, channel) as f32;
+                let p10 =
+                    packed4_clamp_sample(src, src_width, src_height, x0 + 1, y0, channel) as f32;
+                let p01 =
+                    packed4_clamp_sample(src, src_width, src_height, x0, y0 + 1, channel) as f32;
+                let p11 = packed4_clamp_sample(src, src_width, src_height, x0 + 1, y0 + 1, channel)
+                    as f32;
+                let top = p00 * (1.0 - wx) + p10 * wx;
+                let bottom = p01 * (1.0 - wx) + p11 * wx;
+                out[(y * dst_width + x) * 4 + channel] =
+                    (top * (1.0 - wy) + bottom * wy).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    out
+}
+
+fn packed4_clamp_sample(
+    src: &[u8],
+    width: usize,
+    height: usize,
+    x: i32,
+    y: i32,
+    channel: usize,
+) -> u8 {
+    let x = x.clamp(0, width.saturating_sub(1) as i32) as usize;
+    let y = y.clamp(0, height.saturating_sub(1) as i32) as usize;
+    src[(y * width + x) * 4 + channel]
 }
 
 fn sample_border(
@@ -1584,6 +1651,42 @@ fn warp_affine_linear_translation_clamps_with_direct_luma_path() {
 }
 
 #[test]
+fn warp_affine_linear_translation_luma_fast_path_matches_clamp_oracle_for_odd_width() {
+    let source = [
+        10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150,
+    ];
+    let src = luma_frame(5, 3, 2, &source);
+    let mut dst = luma_frame(7, 2, 3, &[0; 14]);
+    let transform = AffineTransform::translation(0.5, 0.5);
+
+    FrameWarper::new()
+        .warp_affine(WarpAffineArgs {
+            src: &src,
+            dst: &mut dst,
+            dst_to_src: transform,
+            interpolation: Interpolation::Linear,
+            border: BorderMode::Clamp,
+        })
+        .expect("warp");
+
+    let map = (0..2)
+        .flat_map(|y| {
+            (0..7).map(move |x| {
+                transform.apply(PointF {
+                    x: x as f32,
+                    y: y as f32,
+                })
+            })
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        visible_luma_bytes(&dst, 7, 2),
+        remap_linear_luma_oracle(&source, 5, 3, &map, BorderMode::Clamp)
+    );
+    assert_padding_bytes(&dst, 7, 2, 3);
+}
+
+#[test]
 fn warp_affine_linear_translation_clamps_with_direct_packed_path() {
     let mut src = FrameFixture::new(FixtureSize {
         width: 2,
@@ -1627,6 +1730,51 @@ fn warp_affine_linear_translation_clamps_with_direct_packed_path() {
             150, 120, 130, 140, 150,
         ]
     );
+}
+
+#[test]
+fn warp_affine_linear_translation_packed4_fast_path_matches_clamp_oracle_for_odd_width() {
+    let source = [
+        0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180, 190,
+        200, 210, 220, 230,
+    ];
+    let mut src = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 2,
+    })
+    .format(FixtureFormat::Rgba)
+    .stride_padding(2)
+    .build()
+    .expect("src");
+    src.visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            row.data()[0..12].copy_from_slice(&source[y * 12..y * 12 + 12]);
+        });
+    let mut dst = FrameFixture::new(FixtureSize {
+        width: 5,
+        height: 1,
+    })
+    .format(FixtureFormat::Rgba)
+    .stride_padding(3)
+    .build()
+    .expect("dst");
+
+    FrameWarper::new()
+        .warp_affine(WarpAffineArgs {
+            src: &src,
+            dst: &mut dst,
+            dst_to_src: AffineTransform::translation(0.5, 0.5),
+            interpolation: Interpolation::Linear,
+            border: BorderMode::Clamp,
+        })
+        .expect("warp");
+
+    assert_eq!(
+        visible_plane_bytes(&dst, 20, 1),
+        packed4_linear_clamp_oracle(&source, 3, 2, 5, 1, 0.5, 0.5)
+    );
+    assert_padding_bytes(&dst, 20, 1, 3);
 }
 
 #[test]

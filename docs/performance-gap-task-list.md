@@ -209,7 +209,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 - [x] Add map format options: floating, fixed-point, compact affine, and translation-only. `PreparedRemapPlan` now supports full floating maps, compact fixed-point maps, zero-storage affine transforms, and zero-storage translation transforms; prepared translation dispatches to the existing clamp translation fast paths when interpolation/border semantics allow it.
 - [x] Add ROI and output-window support for all geometry ops. Resize already supports source ROI; floating, fixed-point, and prepared remap plus affine and perspective warp now have destination-window update APIs so callers can avoid full-frame sampling/writes when only a subregion needs to be refreshed.
 - [x] Add in-place review for crop, flip, rotate, and identity/translation cases. See `docs/in-place-capability-matrix.md` for geometry operation aliasing classifications.
-- [ ] Add border-mode parity tests across every accelerated backend.
+- [ ] Add border-mode parity tests across every accelerated backend. Progress: geometry affine linear clamp fast paths now have expected-output tests for odd-width luma and packed4 rows against independent clamp-border interpolation oracles while preserving destination padding.
 - [ ] Add packed3 row kernels where packed4 is fast but RGB/BGR remains scalar.
 - [ ] Add shared interpolation rows for detectors and aruco warps.
 - [x] Add metrics for source bytes read versus destination bytes written. Operation counters and metrics markdown now expose input/read and output/write byte totals.
