@@ -728,6 +728,18 @@ fn derived_luma_support_reports_expected_x86_backend_labels() {
             expected_ssse3,
         ),
         ("motion", "absolute_difference", FourCc::R8, expected_sse2),
+        (
+            "motion",
+            "absolute_difference",
+            FourCc::RGB3,
+            expected_ssse3,
+        ),
+        (
+            "motion",
+            "threshold_difference",
+            FourCc::RGB3,
+            expected_ssse3,
+        ),
         ("motion", "scene_change", FourCc::R8, expected_sse2),
         ("motion", "scene_change", FourCc::RGB3, expected_ssse3),
     ];

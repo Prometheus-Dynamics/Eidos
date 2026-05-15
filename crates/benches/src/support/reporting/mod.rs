@@ -552,6 +552,11 @@ pub(crate) fn backend_label(report: &SupportBenchmarkReport) -> &'static str {
         {
             detected_x86_backend(X86Feature::Sse2)
         }
+        ("motion", "difference" | "absolute_difference" | "threshold_difference")
+            if is_rgb_packed(input) =>
+        {
+            detected_x86_backend(X86Feature::Ssse3)
+        }
         ("motion", "scene_change") if is_luma_native(input) => {
             detected_x86_backend(X86Feature::Sse2)
         }
