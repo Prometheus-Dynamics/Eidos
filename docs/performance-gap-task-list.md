@@ -329,7 +329,7 @@ These are broader catch-up tasks for every crate, including operations that are 
 
 - [ ] Add active-set/frontier APIs shared by skeletonize, hysteresis, watershed, reconstruction, and flood fill. Progress: morphological reconstruction now uses a persistent operation-owned active frontier queue and reusable current-state buffer instead of allocating `current`/`next` vectors and repeatedly scanning stable pixels.
 - [ ] Add dirty-row and dirty-tile tracking.
-- [ ] Add generation-marked visited buffers to avoid clearing.
+- [ ] Add generation-marked visited buffers to avoid clearing. Progress: connected-component filtering now reuses an operation-owned generation-marked label map instead of allocating and clearing a per-call keep vector.
 - [x] Add bitset neighborhood helpers. Flood fill and hole fill now share baseline row/flat bitset stride, get/set, and range-set helpers instead of keeping local duplicate visited-state primitives.
 - [x] Add metrics for iteration count, active pixels, skipped rows, and changed pixels. Core operation counters now expose active-pixel work beside iteration, skipped-row, and changed-pixel counters; skeletonize records active scan area for both iterative morphology and Zhang-Suen thinning, and metrics reports include the new field.
 - [x] Add correctness tests that catch order-dependent topology differences. Zhang-Suen thinning now has an asymmetric tight-versus-padded stride test in addition to the topology fixture oracle suite, so scan/order behavior cannot depend on storage padding or stale destination contents.

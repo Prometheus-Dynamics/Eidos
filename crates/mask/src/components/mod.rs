@@ -21,6 +21,8 @@ impl ConnectedComponents {
             current_runs: Vec::new(),
             parent_labels: Vec::new(),
             final_labels: Vec::new(),
+            filter_label_marks: Vec::new(),
+            filter_generation: 0,
             components: Components::default(),
             width: 0,
             height: 0,
@@ -328,24 +330,21 @@ impl ConnectedComponents {
             });
         }
 
-        let max_label = self
-            .components
-            .items
-            .iter()
-            .map(|component| component.label as usize)
-            .max()
-            .unwrap_or(0);
-        let mut keep = vec![false; max_label.saturating_add(1)];
+        let max_label = self.max_component_label();
+        self.prepare_filter_marks(max_label);
+        let generation = self.filter_generation;
         for component in self.components.items.iter().copied() {
-            if component_matches_filter(component, config) {
-                keep[component.label as usize] = true;
+            if component_matches_filter(component, config)
+                && let Some(mark) = self.filter_label_marks.get_mut(component.label as usize)
+            {
+                *mark = generation;
             }
         }
 
         rows.for_each_row_mut(|y, mut row| {
             for (x, pixel) in row.data().iter_mut().enumerate().take(width) {
                 let label = self.labels[y * width + x] as usize;
-                if label == 0 || keep.get(label).copied() != Some(true) {
+                if label == 0 || self.filter_label_marks.get(label).copied() != Some(generation) {
                     *pixel = 0;
                 }
             }
@@ -420,6 +419,25 @@ impl ConnectedComponents {
             Err(EidosError::IncompatibleFrames {
                 reason: "component labels do not match mask shape",
             })
+        }
+    }
+
+    fn max_component_label(&self) -> usize {
+        self.components
+            .items
+            .iter()
+            .map(|component| component.label as usize)
+            .max()
+            .unwrap_or(0)
+    }
+
+    fn prepare_filter_marks(&mut self, max_label: usize) {
+        self.filter_label_marks
+            .resize(max_label.saturating_add(1), 0);
+        self.filter_generation = self.filter_generation.wrapping_add(1);
+        if self.filter_generation == 0 {
+            self.filter_label_marks.fill(0);
+            self.filter_generation = 1;
         }
     }
 
