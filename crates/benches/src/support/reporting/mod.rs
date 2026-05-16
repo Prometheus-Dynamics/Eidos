@@ -585,6 +585,7 @@ pub(crate) fn backend_label(report: &SupportBenchmarkReport) -> &'static str {
         {
             detected_x86_edge_packed_backend()
         }
+        ("filter", "non_max_suppression") => detected_x86_backend(X86Feature::Ssse3),
         ("filter", "blur_median") => detected_x86_backend(X86Feature::Sse2),
         (
             "contour",

@@ -131,6 +131,11 @@ pub(crate) fn non_max_suppression_rows_interior(
         if result.is_err() {
             return;
         }
+        #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+        let mut x = super::super::x86::non_max_suppression_interior_row(
+            prev, curr, next, ori, dst, threshold,
+        );
+        #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
         let mut x = 1usize;
         macro_rules! suppress_one {
             ($x:expr) => {{

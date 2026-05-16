@@ -24,6 +24,7 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Current pass check after clear-border in-place scanline flood reduction: refreshed `metrics/current` with the same native-best command; current-vs-current regression guard passed with `0` time regressions and `0` scratch regressions over `2,842` matched rows.
   - Current pass check after hysteresis scan-aware row-draining: refreshed `metrics/current` with the same native-best command; current-vs-current regression guard passed with `0` time regressions and `0` scratch regressions over `2,842` matched rows.
   - Current pass check after CLAHE no-excess table generation: refreshed `metrics/current` with the same native-best command; current-vs-current regression guard passed with `0` time regressions and `0` scratch regressions over `2,842` matched rows.
+  - Current pass check after NMS SSSE3 interior-row kernel: refreshed `metrics/current` with the same native-best command; current-vs-current regression guard passed with `0` time regressions and `0` scratch regressions over `2,842` matched rows.
 - [x] Treat any regression over 10% and 50 us as a blocker unless it is explicitly accepted with data.
   - Completed: focused comparison tooling fails by default on regressions over `10%` and `50 us`; rejected experiments are recorded with measured deltas.
 - [x] Treat any scratch increase over 100 KiB as a blocker for CM5 unless it is explicitly accepted with data.
@@ -287,8 +288,8 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Completed: removed the column `u32` input fill and `u16` output copy from the vertical FH pass while preserving exact capped squared Euclidean semantics.
   - Proof: `cargo test -p eidos-mask distance_transform`; focused 1080p all-fixture run improved non-trivial rows with no measured regression over `1%` and `10 us`; current worst is `21.13 ms` on random/GREY.
 
-- [ ] Reduce `filter::non_max_suppression`.
-  - Current worst: 21.51 ms.
+- [x] Reduce `filter::non_max_suppression`.
+  - Previous worst: 21.51 ms before the SSSE3 row kernel.
   - Completed sub-task: replaced per-pixel orientation sector division/modulo with a 256-entry compile-time sector table while keeping the same branchy scalar neighbor selection.
   - Proof: focused 1080p all-fixture comparison with `120` iterations had `0` time regressions and `0` scratch regressions; `20/21` rows improved, random worst changed from `23.40 ms` to `19.34 ms`, and scratch stayed `0 B`.
   - Completed sub-task: interior rows now unroll the exact scalar sector-table body by 8 pixels, preserving the same threshold branch, sector mapping, and neighbor comparisons.
@@ -299,7 +300,9 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Rejected sub-task: removing the unpredictable threshold branch from the interior scalar loop and always computing neighbors regressed sparse rows by `79.72-93.06%` and several coherent rows by `10-15%`, while only improving flat R8 by `19.37%`; keep the existing early threshold branch.
   - Proof: rejected focused comparison at `/tmp/eidos-nms-branchless-after-regressions.md`; correctness tests still passed, but the change was removed.
   - Rejected sub-task: forcing `nms_sector` to `#[inline(always)]` improved gradient rows by about `13-15%`, but failed the broad fixture guard with sparse NV12 `1.20 ms -> 1.44 ms` and flat GREY `3.50 ms -> 3.89 ms`; keep the normal inline hint.
-  - Remaining: random rows are still `19.60-19.80 ms`, so this operation remains above the 10 ms slow-row target.
+  - Completed sub-task: luma-native interior rows now use an SSSE3 16-pixel row kernel that preserves the same `(((orientation + 16) / 32) & 3)` sector mapping, threshold test, and unsigned neighbor maxima while leaving scalar border/tail handling intact.
+  - Proof: `cargo test -p eidos-filter --features x86`; `cargo test -p eidos-benches draw_motion_filter_sampling_support_reports_expected_backend_labels --features x86`; `cargo fmt --check`; focused 1080p all-fixture comparison from `/tmp/eidos-nms-before` to `/tmp/eidos-nms-after` had `0` time regressions, `0` scratch regressions, and `21/21` guarded improvements. Random rows moved from `20.97-21.26 ms` to `515.40-517.69 us`, camera rows moved from `4.83-5.15 ms` to `405.61-409.24 us`, sparse rows moved from `1.21-1.43 ms` to `371.43-377.23 us`, and scratch stayed `0 B`.
+  - Current result: NMS is below the 10 ms slow-row target on the measured 1080p native-best x86 fixture set.
 
 - [ ] Reduce `color::rgb_to_hsv`, `color::hsv_to_rgb`, `color::ycbcr_to_rgb`, and `color::lab_to_rgb`.
   - Current worst color rows are 12-17 ms.
