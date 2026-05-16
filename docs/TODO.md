@@ -63,6 +63,7 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Proof: focused 1080p all-fixture run changed current worst scratch from `1.98 MiB` to `3.75 KiB`; `filter_majority` worst was `6.30 ms`, `prune_sparse` worst was `5.86 ms`.
   - Current verification: focused 1080p all-fixture rerun at `/tmp/eidos-neighborhood-current` still reports `3.75 KiB` scratch for both operations across all `28` rows.
   - Current caveat: comparing stale `metrics/current` to `/tmp/eidos-neighborhood-current` reports `0` scratch regressions but `7` guarded time regressions, worst `prune_sparse random R8` `6.34 ms -> 7.72 ms`; keep a speed recovery pass open without returning to full-frame scratch.
+  - Rejected sub-task: splitting radius-1 majority/prune row writers and skipping the neighborhood sum for zero-valued sparse-prune pixels improved sparse `prune_sparse` rows by about `79-81%`, but regressed `15` rows over the guard threshold, worst camera-frame R8 `6.85 ms -> 10.43 ms`; do not keep this branchy sparse fast path without a no-regression dense/camera strategy.
   - Completed sub-task: `remove_small_holes` no longer runs connected components or allocates a full-frame label map.
   - Proof: focused 1080p all-fixture before/after changed worst runtime from `4.44 ms` to `1.01 ms` and peak scratch from `10.77 MiB` to `253.17 KiB`.
   - Completed sub-task: `remove_small_holes` now scans only the global foreground bounding box for hole candidates, avoiding full-frame border-background traversal on sparse masks.
@@ -125,6 +126,7 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Completed sub-task: reduced radius-1 `filter_majority` and `prune_sparse` scratch further from `1.98 MiB` to `3.75 KiB` by replacing full-frame output scratch with a delayed two-row buffer.
   - Current verification: focused 1080p all-fixture rerun at `/tmp/eidos-neighborhood-current` confirms the low-scratch path is still active; the promoted `metrics/current` rows are stale for scratch on these two operations.
   - Current caveat: the same comparison reports guarded time regressions against stale `metrics/current`, worst `prune_sparse random R8` `6.34 ms -> 7.72 ms`, so the next pass should recover speed without returning to full-frame scratch.
+  - Rejected sub-task: sparse-prune zero-pixel branch skipping kept scratch at `3.75 KiB` and improved sparse rows from `7.53-7.70 ms` to `1.42-1.58 ms`, but broad fixture comparison failed with camera/random/dense regressions up to `52.26%`; removed before commit.
   - Completed sub-task: reduced `remove_small_holes` scratch from `10.77 MiB` to `253.17 KiB` by replacing the connected-component label path with an in-place bounded small-hole scan.
   - Completed sub-task: reduced `remove_small_noise` from the full-frame label path to run-length-only cleanup; current worst is `1.12 ms / 613.80 KiB`, with no label image allocation.
   - Completed sub-task: removed the selected-label/filter-mark pass from `remove_small_noise` by filtering run spans directly from component areas.
