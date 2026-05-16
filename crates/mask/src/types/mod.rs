@@ -582,48 +582,12 @@ pub struct HoleFill {
     pub(crate) scratch: Scratch,
 }
 
-#[derive(Clone, Copy)]
-pub(crate) struct BorderRun {
-    pub(crate) y: usize,
-    pub(crate) start_x: usize,
-    pub(crate) end_x: usize,
-    pub(crate) label: usize,
-}
-
 #[derive(Default)]
-pub(crate) struct BorderClearState {
-    pub(crate) runs: Vec<BorderRun>,
-    pub(crate) prev_row: Vec<BorderRun>,
-    pub(crate) current_row: Vec<BorderRun>,
-    pub(crate) parents: Vec<usize>,
-    pub(crate) touches_border: Vec<bool>,
-}
+pub(crate) struct BorderClearState;
 
 impl BorderClearState {
     pub(crate) fn scratch_capacity_bytes(&self) -> usize {
-        self.runs
-            .capacity()
-            .saturating_mul(std::mem::size_of::<BorderRun>())
-            .saturating_add(
-                self.prev_row
-                    .capacity()
-                    .saturating_mul(std::mem::size_of::<BorderRun>()),
-            )
-            .saturating_add(
-                self.current_row
-                    .capacity()
-                    .saturating_mul(std::mem::size_of::<BorderRun>()),
-            )
-            .saturating_add(
-                self.parents
-                    .capacity()
-                    .saturating_mul(std::mem::size_of::<usize>()),
-            )
-            .saturating_add(
-                self.touches_border
-                    .capacity()
-                    .saturating_mul(std::mem::size_of::<bool>()),
-            )
+        0
     }
 }
 

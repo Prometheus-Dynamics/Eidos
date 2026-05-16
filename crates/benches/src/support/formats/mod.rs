@@ -77,7 +77,7 @@ pub(crate) fn operation_method(crate_name: &str, operation: &str) -> &'static st
         ("mask", "connected_components") => "run-length connected component labeling",
         ("mask", "downscale") => "binary block-average downscale",
         ("mask", "fill_holes") => "background flood-fill hole filling",
-        ("mask", "clear_border") => "run-length 4-connected border component removal",
+        ("mask", "clear_border") => "scanline flood-fill 4-connected border component removal",
         ("mask", "flood_fill_seeded") => "seeded 4-connected binary flood fill",
         ("mask", "flood_fill_luma_tolerance") => "seeded 4-connected luma tolerance flood fill",
         ("mask", "distance_transform") => "two-pass city-block L1 distance transform",

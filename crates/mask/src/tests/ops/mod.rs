@@ -1771,11 +1771,12 @@ fn border_clear_removes_foreground_connected_to_border() {
     clear
         .apply(MaskInPlaceArgs { mask: &mut mask })
         .expect("border clear");
-    assert!(clear.state.runs.capacity() >= 2);
-    assert!(clear.state.parents.capacity() >= 2);
 
     assert_eq!(clear.scratch_diagnostics().named_regions, 1);
-    assert!(clear.scratch_capacity_bytes() > clear.scratch_diagnostics().peak_capacity_bytes);
+    assert_eq!(
+        clear.scratch_capacity_bytes(),
+        clear.scratch_diagnostics().peak_capacity_bytes
+    );
     let plane = mask.as_frame().planes().pop().expect("mask plane");
     assert_eq!(&plane.data()[0..5], &[0, 0, 0, 0, 0]);
     assert_eq!(&plane.data()[5..6], &[0xA5]);

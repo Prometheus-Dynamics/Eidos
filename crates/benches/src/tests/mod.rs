@@ -115,12 +115,13 @@ fn histogram_benchmark_rows_report_retained_scratch() {
 }
 
 #[test]
-fn neighborhood_benchmark_rows_report_retained_scratch() {
+fn neighborhood_benchmark_rows_report_row_ring_scratch() {
     let rows = support_matrix_rows();
     let size = BenchFrameSize {
         width: 16,
         height: 8,
     };
+    let row_scratch_budget = size.width as usize * 4;
 
     for operation in ["filter_majority", "prune_sparse"] {
         let row = rows
@@ -133,49 +134,24 @@ fn neighborhood_benchmark_rows_report_retained_scratch() {
             .unwrap_or_else(|| panic!("missing mask::{operation} R8 support row"));
         let report = crate::support::run_support_row(row, size, 1).expect("mask support row");
         assert!(
-            report.measurement.scratch_high_water_bytes >= size.pixels(),
-            "mask::{operation} should report retained integral/output scratch"
+            report.measurement.scratch_high_water_bytes <= row_scratch_budget,
+            "mask::{operation} should stay on the radius-1 row-ring scratch path"
         );
     }
 }
 
 #[test]
-fn cleanup_benchmark_rows_report_retained_scratch() {
+fn cleanup_benchmark_rows_report_low_scratch_paths() {
     let rows = support_matrix_rows();
     let size = BenchFrameSize {
         width: 16,
         height: 8,
     };
+    let row_scratch_budget = size.width as usize * 2;
 
-    for operation in ["remove_small_noise", "remove_small_holes"] {
-        let row = rows
-            .iter()
-            .find(|row| {
-                row.crate_name == "mask"
-                    && row.operation == operation
-                    && row.input_format == FourCc::R8
-            })
-            .unwrap_or_else(|| panic!("missing mask::{operation} R8 support row"));
-        let report = crate::support::run_support_row(row, size, 1).expect("mask support row");
-        assert!(
-            report.measurement.scratch_high_water_bytes >= size.pixels(),
-            "mask::{operation} should report retained component/background scratch"
-        );
-    }
-}
-
-#[test]
-fn topology_benchmark_rows_report_retained_scratch() {
-    let rows = support_matrix_rows();
-    let size = BenchFrameSize {
-        width: 16,
-        height: 8,
-    };
-
-    for operation in [
-        "reconstruct_morphology",
-        "connected_components",
-        "clear_border",
+    for (operation, max_scratch) in [
+        ("remove_small_noise", size.pixels() * 8),
+        ("remove_small_holes", row_scratch_budget),
     ] {
         let row = rows
             .iter()
@@ -187,14 +163,44 @@ fn topology_benchmark_rows_report_retained_scratch() {
             .unwrap_or_else(|| panic!("missing mask::{operation} R8 support row"));
         let report = crate::support::run_support_row(row, size, 1).expect("mask support row");
         assert!(
-            report.measurement.scratch_high_water_bytes >= size.pixels(),
-            "mask::{operation} should report retained topology scratch"
+            report.measurement.scratch_high_water_bytes <= max_scratch,
+            "mask::{operation} should avoid full-frame component/background scratch"
         );
     }
 }
 
 #[test]
-fn gradient_gate_benchmark_row_reports_retained_work_masks() {
+fn topology_benchmark_rows_report_low_scratch_paths() {
+    let rows = support_matrix_rows();
+    let size = BenchFrameSize {
+        width: 16,
+        height: 8,
+    };
+    let row_scratch_budget = size.width as usize * 2;
+
+    for (operation, max_scratch) in [
+        ("reconstruct_morphology", 0),
+        ("connected_components", size.pixels() * 8),
+        ("clear_border", row_scratch_budget),
+    ] {
+        let row = rows
+            .iter()
+            .find(|row| {
+                row.crate_name == "mask"
+                    && row.operation == operation
+                    && row.input_format == FourCc::R8
+            })
+            .unwrap_or_else(|| panic!("missing mask::{operation} R8 support row"));
+        let report = crate::support::run_support_row(row, size, 1).expect("mask support row");
+        assert!(
+            report.measurement.scratch_high_water_bytes <= max_scratch,
+            "mask::{operation} should avoid full-frame topology scratch"
+        );
+    }
+}
+
+#[test]
+fn gradient_gate_benchmark_row_reports_zero_scratch_path() {
     let rows = support_matrix_rows();
     let size = BenchFrameSize {
         width: 16,
@@ -209,19 +215,20 @@ fn gradient_gate_benchmark_row_reports_retained_work_masks() {
         })
         .expect("missing mask::gate_by_gradient R8 support row");
     let report = crate::support::run_support_row(row, size, 1).expect("mask support row");
-    assert!(
-        report.measurement.scratch_high_water_bytes >= size.pixels() * 2,
-        "mask::gate_by_gradient should report retained gray and gradient work masks"
+    assert_eq!(
+        report.measurement.scratch_high_water_bytes, 0,
+        "mask::gate_by_gradient should stay on the in-place zero-scratch path"
     );
 }
 
 #[test]
-fn morphology_benchmark_row_reports_retained_temp_mask() {
+fn morphology_benchmark_row_reports_row_ring_scratch() {
     let rows = support_matrix_rows();
     let size = BenchFrameSize {
         width: 16,
         height: 8,
     };
+    let row_scratch_budget = size.width as usize * 4;
     let row = rows
         .iter()
         .find(|row| {
@@ -232,8 +239,8 @@ fn morphology_benchmark_row_reports_retained_temp_mask() {
         .expect("missing mask::morphology R8 support row");
     let report = crate::support::run_support_row(row, size, 1).expect("mask support row");
     assert!(
-        report.measurement.scratch_high_water_bytes >= size.pixels(),
-        "mask::morphology should report retained temp-mask scratch"
+        report.measurement.scratch_high_water_bytes <= row_scratch_budget,
+        "mask::morphology should stay on the row-ring scratch path"
     );
 }
 

@@ -1,5 +1,5 @@
 pub(crate) use super::*;
-pub(crate) use crate::types::{BorderClearState, BorderRun};
+pub(crate) use crate::types::BorderClearState;
 
 pub(crate) fn neighborhood_mask(
     mask: &mut MaskFrame,
@@ -376,113 +376,107 @@ pub(crate) fn enqueue_background_run(
 pub(crate) fn clear_border_components(
     mask: &mut MaskFrame,
     scratch: &mut Scratch,
-    state: &mut BorderClearState,
+    _state: &mut BorderClearState,
 ) -> EidosResult<()> {
     validate_mask_dst(mask)?;
     validate_writable(mask.as_frame_mut())?;
-    let _ = scratch.named_bytes("border-clear-rle", 0);
     let rows = mask.as_frame().visible_rows(0)?;
     let width = rows.row_bytes();
     let height = rows.len();
-    let BorderClearState {
-        runs,
-        prev_row,
-        current_row,
-        parents,
-        touches_border,
-    } = state;
-    runs.clear();
-    prev_row.clear();
-    current_row.clear();
-    parents.clear();
-    parents.push(0);
-    touches_border.clear();
-    touches_border.push(false);
-    let mut next_label = 1usize;
-
-    for y in 0..height {
-        let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "border clear row is outside mask data",
+    validate_u32_queue_capacity(
+        width.saturating_mul(height),
+        "border clear queue exceeds u32 pixel index capacity",
+    )?;
+    let (_, queue) = scratch.named_bytes_and_u32_stack_buffer("border-clear-in-place", 0);
+    let mut planes = mask.as_frame_mut().planes_mut();
+    let plane = planes
+        .get_mut(0)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "border clear mask has no writable plane",
         })?;
-        current_row.clear();
-        let mut x = 0usize;
-        while x < width {
-            while x < width && row.data()[x] == 0 {
-                x += 1;
-            }
-            if x == width {
-                break;
-            }
-            let start_x = x;
-            while x < width && row.data()[x] != 0 {
-                x += 1;
-            }
-            let end_x = x - 1;
-            let label = next_label;
-            next_label = next_label.saturating_add(1);
-            parents.push(label);
-            touches_border.push(y == 0 || y + 1 == height || start_x == 0 || end_x + 1 == width);
-            let run = BorderRun {
-                y,
-                start_x,
-                end_x,
-                label,
-            };
-            for previous in prev_row.iter().copied() {
-                if border_runs_touch(run, previous) {
-                    union_border_labels(parents, run.label, previous.label);
-                }
-            }
-            current_row.push(run);
-            runs.push(run);
-        }
-        std::mem::swap(prev_row, current_row);
+    let stride = plane.stride();
+    let data = plane.data();
+
+    if width == 0 || height == 0 {
+        return Ok(());
     }
 
-    for label in 1..parents.len() {
-        let root = find_border_label(parents, label);
-        if touches_border[label] {
-            touches_border[root] = true;
+    for x in 0..width {
+        flood_clear_border_seed(data, width, height, stride, queue, x, 0);
+        if height > 1 {
+            flood_clear_border_seed(data, width, height, stride, queue, x, height - 1);
         }
     }
-
-    let mut rows_mut = mask.as_frame_mut().visible_rows_mut(0)?;
-    let mut run_index = 0usize;
-    rows_mut.for_each_row_mut(|y, mut row| {
-        while run_index < runs.len() && runs[run_index].y < y {
-            run_index += 1;
+    for y in 1..height.saturating_sub(1) {
+        flood_clear_border_seed(data, width, height, stride, queue, 0, y);
+        if width > 1 {
+            flood_clear_border_seed(data, width, height, stride, queue, width - 1, y);
         }
-        let mut index = run_index;
-        while index < runs.len() && runs[index].y == y {
-            let run = runs[index];
-            let root = find_border_label(parents, run.label);
-            if touches_border[root] {
-                row.data()[run.start_x..=run.end_x].fill(0);
-            }
-            index += 1;
-        }
-    });
+    }
     Ok(())
 }
 
-pub(crate) fn border_runs_touch(current: BorderRun, previous: BorderRun) -> bool {
-    current.start_x <= previous.end_x && previous.start_x <= current.end_x
-}
-
-pub(crate) fn find_border_label(parents: &mut [usize], label: usize) -> usize {
-    if parents[label] != label {
-        parents[label] = find_border_label(parents, parents[label]);
-    }
-    parents[label]
-}
-
-pub(crate) fn union_border_labels(parents: &mut [usize], left: usize, right: usize) {
-    let left_root = find_border_label(parents, left);
-    let right_root = find_border_label(parents, right);
-    if left_root == right_root {
+fn flood_clear_border_seed(
+    data: &mut [u8],
+    width: usize,
+    height: usize,
+    stride: usize,
+    queue: &mut Vec<u32>,
+    x: usize,
+    y: usize,
+) {
+    if data[y * stride + x] == 0 {
         return;
     }
-    let root = left_root.min(right_root);
-    let child = left_root.max(right_root);
-    parents[child] = root;
+    queue.clear();
+    queue.push((y * width + x) as u32);
+    data[y * stride + x] = 0;
+
+    let mut head = 0usize;
+    while head < queue.len() {
+        if head >= 4096 && head.saturating_mul(2) >= queue.len() {
+            queue.drain(0..head);
+            head = 0;
+        }
+        let index = queue[head] as usize;
+        head += 1;
+        let mut left = index % width;
+        let mut right = left;
+        let y = index / width;
+
+        while left > 0 && mark_matching_mask_in_place(data, stride, left - 1, y, true, 0) {
+            left -= 1;
+        }
+        while right + 1 < width && mark_matching_mask_in_place(data, stride, right + 1, y, true, 0)
+        {
+            right += 1;
+        }
+
+        if y > 0 {
+            enqueue_mask_neighbor_runs_in_place(
+                data,
+                width,
+                stride,
+                queue,
+                y - 1,
+                left,
+                right,
+                true,
+                0,
+            );
+        }
+        if y + 1 < height {
+            enqueue_mask_neighbor_runs_in_place(
+                data,
+                width,
+                stride,
+                queue,
+                y + 1,
+                left,
+                right,
+                true,
+                0,
+            );
+        }
+    }
 }
