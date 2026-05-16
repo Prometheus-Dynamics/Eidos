@@ -1,7 +1,7 @@
 use super::*;
 use crate::ops::baseline::{
     allocate_temp_like, kernel_offsets_into, morphology_gradient_rect3x3, morphology_kernel_single,
-    morphology_single,
+    morphology_open_rect3x3_streaming, morphology_single,
 };
 impl Morphology {
     pub fn new(config: MorphologyConfig) -> Self {
@@ -9,6 +9,7 @@ impl Morphology {
             config,
             temp_a: None,
             temp_b: None,
+            row_ring: Vec::new(),
             kernel_offsets: Vec::new(),
             kernel_offsets_source: None,
         }
@@ -21,6 +22,7 @@ impl Morphology {
     pub fn scratch_capacity_bytes(&self) -> usize {
         retained_mask_capacity_bytes(self.temp_a.as_ref())
             .saturating_add(retained_mask_capacity_bytes(self.temp_b.as_ref()))
+            .saturating_add(self.row_ring.capacity())
             .saturating_add(
                 self.kernel_offsets
                     .capacity()
@@ -115,6 +117,13 @@ impl Morphology {
             MorphologyOp::Erode => morphology_single(args.src, args.dst, self.config.radius, false),
             MorphologyOp::Dilate => morphology_single(args.src, args.dst, self.config.radius, true),
             MorphologyOp::Open => {
+                if self.config.radius == 1 {
+                    return morphology_open_rect3x3_streaming(
+                        args.src,
+                        args.dst,
+                        &mut self.row_ring,
+                    );
+                }
                 let tmp = reusable_temp_like(&mut self.temp_a, args.src)?;
                 morphology_single(args.src, tmp, self.config.radius, false)?;
                 morphology_single(tmp, args.dst, self.config.radius, true)

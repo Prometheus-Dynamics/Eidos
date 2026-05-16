@@ -121,6 +121,137 @@ pub(crate) fn morphology_rect3x3_single(
     result
 }
 
+pub(crate) fn morphology_open_rect3x3_streaming(
+    src: &MaskFrame,
+    dst: &mut MaskFrame,
+    row_ring: &mut Vec<u8>,
+) -> EidosResult<()> {
+    let src_rows = src.as_frame().visible_rows(0)?;
+    let dst_rows = dst.as_frame().visible_rows(0)?;
+    let height = src_rows.len();
+    let width = src_rows.row_bytes();
+    if height != dst_rows.len() || width != dst_rows.row_bytes() {
+        return Err(EidosError::IncompatibleFrames {
+            reason: "morphology source and destination shapes differ",
+        });
+    }
+    let mut dst_planes = dst.as_frame_mut().planes_mut();
+    let dst_plane = dst_planes
+        .get_mut(0)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "morphology destination has no writable plane",
+        })?;
+    let stride = dst_plane.stride();
+    let dst_data = dst_plane.data();
+    if width < 3 || height < 3 {
+        for y in 0..height {
+            let start = y * stride;
+            dst_data[start..start + width].fill(0);
+        }
+        return Ok(());
+    }
+
+    let needed = width * 4;
+    if row_ring.len() < needed {
+        row_ring.resize(needed, 0);
+    }
+    row_ring[3 * width..4 * width].fill(0);
+
+    for y in 0..height {
+        let ring_slot = y % 3;
+        let eroded = &mut row_ring[ring_slot * width..(ring_slot + 1) * width];
+        erode_rect3x3_row(src_rows, width, height, y, eroded)?;
+        if y >= 1 {
+            write_dilated_ring_row(row_ring, width, height, y - 1, dst_data, stride);
+        }
+    }
+    write_dilated_ring_row(row_ring, width, height, height - 1, dst_data, stride);
+    Ok(())
+}
+
+fn erode_rect3x3_row(
+    src_rows: eidos_core::VisibleRows<'_>,
+    width: usize,
+    height: usize,
+    y: usize,
+    dst: &mut [u8],
+) -> EidosResult<()> {
+    if y == 0 || y + 1 == height {
+        dst[..width].fill(0);
+        return Ok(());
+    }
+    dst[0] = 0;
+    dst[width - 1] = 0;
+    let prev = src_rows
+        .row(y - 1)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "morphology row is outside frame data",
+        })?
+        .data();
+    let curr = src_rows
+        .row(y)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "morphology row is outside frame data",
+        })?
+        .data();
+    let next = src_rows
+        .row(y + 1)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "morphology row is outside frame data",
+        })?
+        .data();
+    eidos_frame::binary_morphology_3x3_inner_row(
+        eidos_frame::BinaryMorphology3x3Mode::Erode,
+        prev,
+        curr,
+        next,
+        dst,
+    );
+    Ok(())
+}
+
+fn write_dilated_ring_row(
+    row_ring: &[u8],
+    width: usize,
+    height: usize,
+    y: usize,
+    dst_data: &mut [u8],
+    dst_stride: usize,
+) {
+    let dst = &mut dst_data[y * dst_stride..y * dst_stride + width];
+    let zero = ring_row(row_ring, width, 3);
+    let prev = if y > 0 {
+        ring_row(row_ring, width, (y - 1) % 3)
+    } else {
+        zero
+    };
+    let curr = ring_row(row_ring, width, y % 3);
+    let next = if y + 1 < height {
+        ring_row(row_ring, width, (y + 1) % 3)
+    } else {
+        zero
+    };
+    dst[0] = ((prev[0] | prev[1] | curr[0] | curr[1] | next[0] | next[1]) != 0) as u8;
+    dst[0] = dst[0].wrapping_neg();
+    let last = width - 1;
+    dst[last] =
+        ((prev[last - 1] | prev[last] | curr[last - 1] | curr[last] | next[last - 1] | next[last])
+            != 0) as u8;
+    dst[last] = dst[last].wrapping_neg();
+    eidos_frame::binary_morphology_3x3_inner_row(
+        eidos_frame::BinaryMorphology3x3Mode::Dilate,
+        prev,
+        curr,
+        next,
+        dst,
+    );
+}
+
+#[inline(always)]
+fn ring_row(row_ring: &[u8], width: usize, slot: usize) -> &[u8] {
+    &row_ring[slot * width..(slot + 1) * width]
+}
+
 pub(crate) fn morphology_gradient_rect3x3(src: &MaskFrame, dst: &mut MaskFrame) -> EidosResult<()> {
     let src_rows = src.as_frame().visible_rows(0)?;
     let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
