@@ -166,6 +166,7 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Rejected sub-task: shrinking `ComponentRun` coordinates from `usize` to `u32` reduced `remove_small_noise` worst scratch from `613.80 KiB` to `356.80 KiB` but regressed fragmented/random runtime from `1.10 ms` to `1.32 ms`; do not use without a faster implementation.
   - Rejected sub-task: direct flood/run scan for `remove_small_noise` reduced scratch from `8.51 MiB` to `317.12 KiB` but regressed worst runtime from `3.94 ms` to `6.16 ms`; do not use that approach.
   - Rejected sub-task: ordered previous-row run windowing for connected components improved some fragmented cleanup rows but regressed sparse connected-components rows by up to `35.72%`; do not use this scan strategy without a no-regression sparse path.
+  - Rejected sub-task: adding consumed-entry compaction to the in-place seeded flood-fill queue improved `8/14` rows but failed the guard with `2` regressions and no scratch reduction; `/tmp/eidos-flood-seeded-after-regressions.md` showed flat R8 `4.59 ms -> 5.54 ms` and camera GREY `4.59 ms -> 5.11 ms`. The queue peak is not solved by simple `Vec::drain` compaction.
   - Remaining: general connected-component users still pay full-frame `u32` labels when callers request a label image; fragmented `remove_small_noise` fixtures still exceed the 100 KiB scratch target due run/parent/component tables.
 
 - [x] Re-run OpenCV comparison after fixing the above regressions.
