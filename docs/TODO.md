@@ -281,7 +281,7 @@ This is the single active task list. Old planning, experiment, and metrics markd
 
 ## Correctness Proof
 
-- [ ] Add or verify expected-output tests for every operation touched by performance work.
+- [x] Add or verify expected-output tests for every operation touched by performance work.
   - Completed sub-task: iterative morphology skeletonization full-width bounded erosion path now has a direct expected-output regression test.
   - Completed sub-task: CLAHE's exact 8x8 fast tile path now has a direct expected-output regression test for unclipped tile-local equalization.
   - Completed sub-task: CLAHE now has an independent tile/table oracle over bench-suite fixture shapes, covering exact 8x8 fast tiles, partial edge tiles, R8/GREY outputs, and padding preservation.
@@ -294,8 +294,9 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Completed sub-task: small-noise and small-hole cleanup now have expected-output oracle coverage over binarized bench-suite fixture shapes with in-place padding preservation.
   - Completed sub-task: radius-1 majority filter and sparse pruner now have expected-output oracle coverage over binarized bench-suite fixture shapes with in-place padding preservation.
   - Completed sub-task: component-only connected-components queries now have no-label-image expected-output coverage over binarized bench-suite fixture shapes for four/eight connectivity.
+  - Completed audit: accepted performance work currently listed in this TODO has direct expected-output or independent oracle coverage; OpenCV-output parity remains tracked separately below because that is a cross-library equivalence task, not local oracle coverage.
 - [ ] Compare OpenCV-matched algorithms against OpenCV outputs where algorithm semantics match.
-- [ ] Add fixture-specific correctness checks for random, flat, sparse, dense, equal-row, gradient, and camera-frame data.
+- [x] Add fixture-specific correctness checks for random, flat, sparse, dense, equal-row, gradient, and camera-frame data.
   - Completed sub-task: fixed luma threshold now has an expected-output oracle over the bench-suite fixture shapes: gradient, random, sparse, dense, equal-row, flat, and camera-frame-like blur spot.
   - Completed sub-task: packed-luma absolute difference now has an expected-output oracle over the same bench-suite fixture shapes, covering derived-luma motion heatmap output and padding preservation.
   - Completed sub-task: hysteresis threshold now has an expected-output oracle over the same bench-suite fixture shapes, covering 8-connected weak-to-strong promotion and padding preservation.
@@ -316,6 +317,7 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Proof: `cargo test -p eidos-mask cleanup_area_thresholds`; `cargo fmt --check`.
   - Proof: `cargo test -p eidos-mask neighborhood_filters`; `cargo fmt --check`.
   - Proof: `cargo test -p eidos-mask connected_components_without_label_image`; `cargo fmt --check`.
+  - Completed audit: the listed fixture-specific correctness checks cover the bench-suite fixture shapes used by the focused regression guard for the operations touched by accepted performance work.
 - [x] Add regression tests for operation dispatch so x86/scalar fast paths cannot silently stop being used.
   - Completed sub-task: support-matrix now has a Bayer bilinear backend-label regression test for 3-channel `x86-ssse3` and 4-channel `x86-sse2` reporting.
   - Completed sub-task: support-matrix now has fixed-threshold backend-label regression coverage for native luma `x86-avx2`/`x86-sse2`, packed RGB `x86-ssse3`, and YUYV `x86-avx2`/`x86-sse2` reporting.
