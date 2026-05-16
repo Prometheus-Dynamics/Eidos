@@ -17,6 +17,7 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Current pass check after CLAHE small equalization lookup pass: the same regression guard passed with `0` time regressions and `0` scratch regressions over `196` matched mask rows.
   - Current pass check after rejected NMS branchless-threshold experiment: the same regression guard passed with `0` time regressions and `0` scratch regressions over `196` matched mask rows.
   - Caveat: `metrics/current` currently contains mask metrics only, so keep this open until full-crate current metrics are promoted.
+  - Caveat: focused rerun of `filter_majority`/`prune_sparse` at `/tmp/eidos-neighborhood-current` confirms current code uses the intended `3.75 KiB` scratch path, while promoted `metrics/current` still records stale `1.98 MiB` scratch rows for those operations.
 - [x] Treat any regression over 10% and 50 us as a blocker unless it is explicitly accepted with data.
   - Completed: focused comparison tooling fails by default on regressions over `10%` and `50 us`; rejected experiments are recorded with measured deltas.
 - [x] Treat any scratch increase over 100 KiB as a blocker for CM5 unless it is explicitly accepted with data.
@@ -60,6 +61,8 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Proof: focused 1080p all-fixture before/after changed `filter_majority` worst `7.36 ms / 9.90 MiB` to `6.97 ms / 1.98 MiB`; `prune_sparse` worst `7.92 ms / 9.90 MiB` to `6.48 ms / 1.98 MiB`.
   - Completed sub-task: radius-1 `filter_majority` and `prune_sparse` now use delayed two-row output instead of a full-frame output image for in-place safety.
   - Proof: focused 1080p all-fixture run changed current worst scratch from `1.98 MiB` to `3.75 KiB`; `filter_majority` worst was `6.30 ms`, `prune_sparse` worst was `5.86 ms`.
+  - Current verification: focused 1080p all-fixture rerun at `/tmp/eidos-neighborhood-current` still reports `3.75 KiB` scratch for both operations across all `28` rows.
+  - Current caveat: comparing stale `metrics/current` to `/tmp/eidos-neighborhood-current` reports `0` scratch regressions but `7` guarded time regressions, worst `prune_sparse random R8` `6.34 ms -> 7.72 ms`; keep a speed recovery pass open without returning to full-frame scratch.
   - Completed sub-task: `remove_small_holes` no longer runs connected components or allocates a full-frame label map.
   - Proof: focused 1080p all-fixture before/after changed worst runtime from `4.44 ms` to `1.01 ms` and peak scratch from `10.77 MiB` to `253.17 KiB`.
   - Completed sub-task: `remove_small_holes` now scans only the global foreground bounding box for hole candidates, avoiding full-frame border-background traversal on sparse masks.
@@ -120,6 +123,8 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Completed sub-task: measured listed offenders at 1080p across gradient, random, sparse, dense, equal-row, flat, and camera-frame fixtures.
   - Completed sub-task: reduced radius-1 `filter_majority` and `prune_sparse` scratch from `9.90 MiB` to `1.98 MiB` while improving worst runtime.
   - Completed sub-task: reduced radius-1 `filter_majority` and `prune_sparse` scratch further from `1.98 MiB` to `3.75 KiB` by replacing full-frame output scratch with a delayed two-row buffer.
+  - Current verification: focused 1080p all-fixture rerun at `/tmp/eidos-neighborhood-current` confirms the low-scratch path is still active; the promoted `metrics/current` rows are stale for scratch on these two operations.
+  - Current caveat: the same comparison reports guarded time regressions against stale `metrics/current`, worst `prune_sparse random R8` `6.34 ms -> 7.72 ms`, so the next pass should recover speed without returning to full-frame scratch.
   - Completed sub-task: reduced `remove_small_holes` scratch from `10.77 MiB` to `253.17 KiB` by replacing the connected-component label path with an in-place bounded small-hole scan.
   - Completed sub-task: reduced `remove_small_noise` from the full-frame label path to run-length-only cleanup; current worst is `1.12 ms / 613.80 KiB`, with no label image allocation.
   - Completed sub-task: removed the selected-label/filter-mark pass from `remove_small_noise` by filtering run spans directly from component areas.
