@@ -15,6 +15,7 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Current pass check after native-mask backend-label guard pass: the same regression guard passed with `0` time regressions and `0` scratch regressions over `196` matched mask rows.
   - Current pass check after ArUco detector backend-label guard pass: the same regression guard passed with `0` time regressions and `0` scratch regressions over `196` matched mask rows.
   - Current pass check after CLAHE small equalization lookup pass: the same regression guard passed with `0` time regressions and `0` scratch regressions over `196` matched mask rows.
+  - Current pass check after rejected NMS branchless-threshold experiment: the same regression guard passed with `0` time regressions and `0` scratch regressions over `196` matched mask rows.
   - Caveat: `metrics/current` currently contains mask metrics only, so keep this open until full-crate current metrics are promoted.
 - [x] Treat any regression over 10% and 50 us as a blocker unless it is explicitly accepted with data.
   - Completed: focused comparison tooling fails by default on regressions over `10%` and `50 us`; rejected experiments are recorded with measured deltas.
@@ -258,6 +259,8 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Proof: comparing the 8-wide candidate against the 4-wide candidate at `/tmp/eidos-nms-unroll4-vs-8.md` had `0` regressions over `3%` and `50 us`, so 8-wide was kept.
   - Rejected sub-task: replacing the interior sector `match` with table-driven row/index selection regressed flat/dense/equal-row paths by `22-70%` and random R8/GREY by `1-3%`; only sparse improved. Keep the branchy scalar path until a broader row-specialized implementation proves no regressions.
   - Rejected sub-task: writing each sector case directly instead of first assigning `(n0, n1)` improved camera rows by about `11%` but regressed flat rows by `13.89-15.09%`; keep the tuple form for now.
+  - Rejected sub-task: removing the unpredictable threshold branch from the interior scalar loop and always computing neighbors regressed sparse rows by `79.72-93.06%` and several coherent rows by `10-15%`, while only improving flat R8 by `19.37%`; keep the existing early threshold branch.
+  - Proof: rejected focused comparison at `/tmp/eidos-nms-branchless-after-regressions.md`; correctness tests still passed, but the change was removed.
   - Remaining: random rows are still `19.60-19.80 ms`, so this operation remains above the 10 ms slow-row target.
 
 - [ ] Reduce `color::rgb_to_hsv`, `color::hsv_to_rgb`, `color::ycbcr_to_rgb`, and `color::lab_to_rgb`.
