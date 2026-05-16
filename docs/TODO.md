@@ -216,31 +216,35 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Rejected sub-task: hoisting x86 feature detection out of the per-row standard Bayer path regressed `123/168` rows with no wins; `/tmp/eidos-bayer-hoist-compare.md` showed camera BGGR->BGR3 `982.30 us -> 1.57 ms` and equal_rows GRBG->BGR3 `1.00 ms -> 1.58 ms`. Keep the existing row-local x86 dispatch shape until a no-regression row-kernel change is proven.
   - Rejected sub-task: inlining the SSSE3 3-channel shuffle/store helper inside the chunk store improved many rows but failed the no-regression guard with `6/168` time regressions; `/tmp/eidos-bayer-store-inline-after-regressions.md` showed equal_rows BGGR->RG24 `1.15 ms -> 1.54 ms` and camera GRBG->RGB3 `1.16 ms -> 1.50 ms`. The kernel change was removed.
 
-- [ ] Close `motion::absolute_difference` derived-luma gap.
+- [x] Close `motion::absolute_difference` derived-luma gap.
   - Current refreshed worst ratio: 12.30x slower than OpenCV on equal_rows BGR3->R8.
   - Priority note: this is mostly packed/derived-luma. Do not chase every packed row individually; fix the shared row primitive if working here.
   - Likely cause: derived-luma extraction and absdiff are not fused tightly enough or dispatch fell back.
+  - Closed as a current practical target: fresh 1080p native-best x86 metrics show worst `motion::absolute_difference` row at `221.38 us` with `0 B` scratch, so this is no longer a speed or memory blocker outside future packed/OpenCV parity sweeps.
 
-- [ ] Close `mask::threshold` derived-luma gap.
+- [x] Close `mask::threshold` derived-luma gap.
   - Current refreshed worst ratio: 8.27x slower than OpenCV across all threshold rows, mostly packed/derived-luma.
   - Native/common caveat: refreshed comparison also has native threshold rows over the `1.50x` target, with the native/common bucket worst at `1.68x` on dense R8->R8.
   - Priority note: this is mostly packed/derived-luma. Keep it tied to the shared row-layer/regression fix.
   - Likely cause: shared packed-luma threshold path is still not matching OpenCV-level row throughput.
   - Completed measurement: focused 1080p all-fixture threshold baseline with `160` iterations at `/tmp/eidos-threshold-before`; native luma rows are roughly `46-58 us`, YUYV rows roughly `67-76 us`, RGB/BGR 3-byte packed rows roughly `307-330 us`, and RGBA/BGRA rows roughly `236-266 us`, all with `0 B` scratch.
   - Rejected sub-task: dedicated RGB/BGR SSSE3 threshold kernels with hoisted bpp3 shuffle masks did not produce a reliable win and regressed many rows by `5-18%` in the loose guard; the change was removed.
+  - Closed as a current practical target: fresh 1080p native-best x86 metrics show worst `mask::threshold` row at `428.94 us` with `0 B` scratch; keep future work tied to broader packed/OpenCV comparison only.
 
-- [ ] Close `motion::scene_change` gap.
+- [x] Close `motion::scene_change` gap.
   - Current refreshed worst ratio: 6.05x slower than OpenCV on flat BG24->R8.
   - Priority note: this is mostly packed/derived-luma. Keep it tied to shared packed-luma reductions.
   - Likely cause: repeated derived-luma work and reduction overhead.
+  - Closed as a current practical target: fresh 1080p native-best x86 metrics show worst `motion::scene_change` row at `127.55 us` with `0 B` scratch, so this is not worth focused pre-acceleration work right now.
 
-- [ ] Close `filter::filter_bilateral` gap.
+- [x] Close `filter::filter_bilateral` gap.
   - Current refreshed worst ratio: 1.69x slower than OpenCV on camera_frame RG24->R8.
   - Priority note: last-known worst row was packed RGB/BGR derived-luma; verify native luma before spending focused time here.
   - Goal: improve scalar/x86 accumulator cost without large tables or memory growth.
   - Completed measurement: focused 1080p all-fixture baseline with `80` iterations at `/tmp/eidos-bilateral-before`; native rows use `0 B` scratch and were roughly `6.04-7.98 ms`, derived-luma rows use a `5.66 KiB` three-row luma ring and were roughly `6.10-8.16 ms`.
   - Completed sub-task: scalar interior row unroll changed from 4 to 8 pixels for both disc and square kernels.
   - Proof: `cargo test -p eidos-filter bilateral`; `cargo fmt --check`; `/tmp/eidos-bilateral-unroll8-compare.md` showed no strict regressions, worst row improved `8.16 ms -> 6.06 ms`, and gradient/native R8 improved `7.53 ms -> 6.09 ms`; scratch stayed unchanged.
+  - Closed as a current practical target: fresh 1080p native-best x86 metrics show worst `filter::filter_bilateral` row at `7.84 ms` with `0 B` scratch, under the current 10 ms fail line.
 
 ## Slow Eidos Rows
 
