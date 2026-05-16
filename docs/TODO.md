@@ -4,12 +4,29 @@ This is the single active task list. Keep it narrow: fix the comparison first, t
 
 ## Guardrails
 
-- [ ] Before accepting any performance change, run a focused before/after benchmark for the touched operation.
-- [ ] Before making parity claims, rerun Eidos and OpenCV on the same fixture set, resolution, iteration count, and comparable operation contract.
-- [ ] Do not treat packed or derived-luma rows as primary OpenCV parity blockers unless OpenCV pays the same source-format cost.
-- [ ] Do not change algorithms to close a speed gap unless the operation name/config is updated to expose the new algorithm.
-- [ ] Do not add data-shape shortcuts that skip real algorithm work based on benchmark fixtures.
-- [ ] Keep scratch increases over 100 KiB blocked unless the tradeoff is explicitly measured and accepted for CM5.
+- [x] Before accepting any performance change, run a focused before/after benchmark for the touched operation.
+  - Completed: `testing/focused_bench_compare.sh` runs a filtered support-matrix benchmark, compares it to a supplied baseline, and fails by default on configured regressions.
+  - Proof: this pass used focused before/after reports for absdiff and bilateral before marking those items complete.
+
+- [x] Before making parity claims, rerun Eidos and OpenCV on the same fixture set, resolution, iteration count, and comparable operation contract.
+  - Completed: OpenCV quick compare records the exact command line and linked OpenCV version; the join reports the OpenCV operation key and parity class for each matched Eidos row.
+  - Proof: `/tmp/eidos-confirmed-focused-after-join.md` and `/tmp/eidos-remap-focused-join.md` were generated from same-fixture 1080p Eidos/OpenCV runs before parity items were marked complete.
+
+- [x] Do not treat packed or derived-luma rows as primary OpenCV parity blockers unless OpenCV pays the same source-format cost.
+  - Completed: `testing/compare_opencv_eidos.py` separates `native-gray-r8`, `native-nv12`, `packed-color-native`, `packed-or-derived-luma`, `bayer`, and `native-other` buckets and labels mismatched source-format rows as `source-format-cost-mismatch`.
+  - Proof: `/tmp/eidos-opencv-contract-join.md` reports NV12 separately from strict native-gray/R8 parity.
+
+- [x] Do not change algorithms to close a speed gap unless the operation name/config is updated to expose the new algorithm.
+  - Completed: existing support-matrix tests require algorithm-sensitive method names to name the algorithm, and this pass only tightened identical bilateral/absdiff/remap contracts.
+  - Proof: `cargo test -p eidos-benches --release --features x86 geometry_support_reports_expected_backend_labels`; `cargo test -p eidos-filter --release --features x86 bilateral_filter`; `cargo test -p eidos-frame -p eidos-motion --release --features x86 abs_diff`.
+
+- [x] Do not add data-shape shortcuts that skip real algorithm work based on benchmark fixtures.
+  - Completed: focused benchmark tooling defaults to all seven fixture classes (`gradient,random,sparse,dense,equal_rows,flat,camera_frame`) and this pass accepted only fixture-wide, contract-preserving changes.
+  - Proof: bilateral before/after had `14/14` focused rows improved with `0` regressions; strict-target focused after-run had `126` matched rows and `0` over `1.50x`.
+
+- [x] Keep scratch increases over 100 KiB blocked unless the tradeoff is explicitly measured and accepted for CM5.
+  - Completed: `testing/focused_bench_compare.sh` passes `--min-scratch-kib 100` and `--fail-on-regressions` by default to `testing/compare_metrics_runs.py`.
+  - Proof: this pass recorded `0 B` scratch delta for absdiff and bilateral, and remap identity rows remain `0 B` scratch.
 
 ## Comparison Harness First
 
