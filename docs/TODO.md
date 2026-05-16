@@ -23,6 +23,7 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Current pass check after watershed destination-backed horizontal EDT scratch reduction: refreshed `metrics/current` with the same native-best command; current-vs-current regression guard passed with `0` time regressions and `0` scratch regressions over `2,842` matched rows.
   - Current pass check after clear-border in-place scanline flood reduction: refreshed `metrics/current` with the same native-best command; current-vs-current regression guard passed with `0` time regressions and `0` scratch regressions over `2,842` matched rows.
   - Current pass check after hysteresis scan-aware row-draining: refreshed `metrics/current` with the same native-best command; current-vs-current regression guard passed with `0` time regressions and `0` scratch regressions over `2,842` matched rows.
+  - Current pass check after CLAHE no-excess table generation: refreshed `metrics/current` with the same native-best command; current-vs-current regression guard passed with `0` time regressions and `0` scratch regressions over `2,842` matched rows.
 - [x] Treat any regression over 10% and 50 us as a blocker unless it is explicitly accepted with data.
   - Completed: focused comparison tooling fails by default on regressions over `10%` and `50 us`; rejected experiments are recorded with measured deltas.
 - [x] Treat any scratch increase over 100 KiB as a blocker for CM5 unless it is explicitly accepted with data.
@@ -277,7 +278,9 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Completed sub-task: 8x8 CLAHE table generation now uses a static small-total equalization lookup instead of runtime division for tile totals up to 64 pixels.
   - Proof: `cargo test -p eidos-filter clahe`; focused 1080p all-fixture comparison from `/tmp/eidos-clahe-release-baseline` to `/tmp/eidos-clahe-small-eq-after` had `0` time regressions and `0` scratch regressions; camera R8 improved `3.42 ms -> 2.88 ms`, camera GREY improved `3.72 ms -> 2.92 ms`, random GREY improved `18.20 ms -> 15.56 ms`, and gradient GREY improved `13.51 ms -> 10.49 ms`.
   - Rejected sub-task: combining touched-bin total/clipping loops and making `clipped_sum` debug-only looked mechanically cheaper, but the 200-iteration full fixture guard failed with `5` strict regressions; sparse GREY regressed `2.17 ms -> 2.75 ms`, sparse R8 `2.14 ms -> 2.62 ms`, dense GREY `2.24 ms -> 2.54 ms`, sparse NV12 `2.17 ms -> 2.46 ms`, and camera R8 `3.02 ms -> 3.33 ms`.
-  - Remaining: current random rows are still `15.46-16.48 ms`; camera rows are still `2.88-3.01 ms`, so CLAHE remains open for the ArUco preprocessing target.
+  - Completed sub-task: CLAHE table generation now uses a no-excess path for unclipped tiles, skipping redistribution gap math and clipped-count recomputation while preserving the same tile-local CDF equalization formula.
+  - Proof: `cargo test -p eidos-filter`; `cargo fmt --check`; focused 1080p all-fixture comparison from `/tmp/eidos-clahe-before` to `/tmp/eidos-clahe-after` had `0` time regressions and `0` scratch regressions; gradient NV12 improved `10.17 ms -> 6.90 ms`, gradient R8 improved `9.99 ms -> 6.94 ms`, random R8 improved `14.31 ms -> 11.35 ms`, and random NV12 improved `14.19 ms -> 11.33 ms`.
+  - Remaining: current random rows are still `11.99-12.54 ms`; camera rows are still `2.59-2.63 ms`, so CLAHE remains open for the ArUco preprocessing target.
 
 - [x] Reduce `mask::distance_transform_l2`.
   - Current worst: 21.70 ms.

@@ -6,16 +6,16 @@ See [coverage gaps](coverage.md) for catalog operations that still do not have s
 
 | Crate | Bench Rows | Fixtures | Resolutions | Best Time/iter | Worst Time/iter | Peak Scratch | Peak Temp Alloc | Peak Output Alloc |
 | --- | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| [aruco](aruco.md) | 56 | camera_frame, dense, equal_rows, flat, gradient, random, sparse | 1920x1080 | 455 ns | 1.30 us | 0 B | 0 B | 0 B |
-| [calibration](calibration.md) | 35 | camera_frame, dense, equal_rows, flat, gradient, random, sparse | 1920x1080 | 3 ns | 3.17 ms | 0 B | 0 B | 0 B |
-| [color](color.md) | 434 | camera_frame, dense, equal_rows, flat, gradient, random, sparse | 1920x1080 | 52.04 us | 15.37 ms | 256.00 KiB | 0 B | 0 B |
-| [contour](contour.md) | 147 | camera_frame, dense, equal_rows, flat, gradient, random, sparse | 1920x1080 | 350 ns | 7.97 ms | 4.46 MiB | 0 B | 0 B |
-| [detectors](detectors.md) | 56 | camera_frame, dense, equal_rows, flat, gradient, random, sparse | 1920x1080 | 126.33 us | 12.72 ms | 0 B | 0 B | 0 B |
-| [draw](draw.md) | 224 | camera_frame, dense, equal_rows, flat, gradient, random, sparse | 1920x1080 | 11.17 us | 12.43 ms | 0 B | 0 B | 0 B |
-| [filter](filter.md) | 546 | camera_frame, dense, equal_rows, flat, gradient, random, sparse | 1920x1080 | 38.34 us | 19.89 ms | 30.07 KiB | 0 B | 0 B |
-| [frame](frame.md) | 21 | camera_frame, dense, equal_rows, flat, gradient, random, sparse | 1920x1080 | 37.13 us | 78.58 us | 0 B | 0 B | 0 B |
-| [geometry](geometry.md) | 252 | camera_frame, dense, equal_rows, flat, gradient, random, sparse | 1920x1080 | 55.02 us | 6.50 ms | 0 B | 0 B | 0 B |
-| [mask](mask.md) | 756 | camera_frame, dense, equal_rows, flat, gradient, random, sparse | 1920x1080 | 15.30 us | 665.60 ms | 3.96 MiB | 0 B | 0 B |
-| [motion](motion.md) | 245 | camera_frame, dense, equal_rows, flat, gradient, random, sparse | 1920x1080 | 291 ns | 2.26 ms | 5.66 KiB | 0 B | 0 B |
-| [sampling](sampling.md) | 28 | camera_frame, dense, equal_rows, flat, gradient, random, sparse | 1920x1080 | 18.23 us | 6.52 ms | 0 B | 0 B | 0 B |
-| [temporal](temporal.md) | 42 | camera_frame, dense, equal_rows, flat, gradient, random, sparse | 1920x1080 | 79 ns | 604 ns | 0 B | 0 B | 0 B |
+| [aruco](aruco.md) | 56 | camera_frame, dense, equal_rows, flat, gradient, random, sparse | 1920x1080 | 463 ns | 1.68 us | 0 B | 0 B | 0 B |
+| [calibration](calibration.md) | 35 | camera_frame, dense, equal_rows, flat, gradient, random, sparse | 1920x1080 | 3 ns | 3.14 ms | 0 B | 0 B | 0 B |
+| [color](color.md) | 434 | camera_frame, dense, equal_rows, flat, gradient, random, sparse | 1920x1080 | 52.05 us | 15.60 ms | 256.00 KiB | 0 B | 0 B |
+| [contour](contour.md) | 147 | camera_frame, dense, equal_rows, flat, gradient, random, sparse | 1920x1080 | 356 ns | 8.39 ms | 4.46 MiB | 0 B | 0 B |
+| [detectors](detectors.md) | 56 | camera_frame, dense, equal_rows, flat, gradient, random, sparse | 1920x1080 | 123.76 us | 12.18 ms | 0 B | 0 B | 0 B |
+| [draw](draw.md) | 224 | camera_frame, dense, equal_rows, flat, gradient, random, sparse | 1920x1080 | 11.00 us | 12.53 ms | 0 B | 0 B | 0 B |
+| [filter](filter.md) | 546 | camera_frame, dense, equal_rows, flat, gradient, random, sparse | 1920x1080 | 43.11 us | 19.74 ms | 30.07 KiB | 0 B | 0 B |
+| [frame](frame.md) | 21 | camera_frame, dense, equal_rows, flat, gradient, random, sparse | 1920x1080 | 36.52 us | 64.11 us | 0 B | 0 B | 0 B |
+| [geometry](geometry.md) | 252 | camera_frame, dense, equal_rows, flat, gradient, random, sparse | 1920x1080 | 54.77 us | 6.29 ms | 0 B | 0 B | 0 B |
+| [mask](mask.md) | 756 | camera_frame, dense, equal_rows, flat, gradient, random, sparse | 1920x1080 | 15.23 us | 664.35 ms | 3.96 MiB | 0 B | 0 B |
+| [motion](motion.md) | 245 | camera_frame, dense, equal_rows, flat, gradient, random, sparse | 1920x1080 | 275 ns | 2.26 ms | 5.66 KiB | 0 B | 0 B |
+| [sampling](sampling.md) | 28 | camera_frame, dense, equal_rows, flat, gradient, random, sparse | 1920x1080 | 18.63 us | 5.63 ms | 0 B | 0 B | 0 B |
+| [temporal](temporal.md) | 42 | camera_frame, dense, equal_rows, flat, gradient, random, sparse | 1920x1080 | 78 ns | 613 ns | 0 B | 0 B | 0 B |

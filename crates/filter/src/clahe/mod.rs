@@ -376,40 +376,72 @@ fn build_touched_equalize_table(
     }
 
     let stage = collect_stage_timings.then(Instant::now);
+    let denominator = total - cdf_min;
     let mut cdf = 0u32;
-    let mut previous_bin = 0usize;
-    if scan_histogram {
-        for bin_index in 0..histogram.len() {
-            if histogram[bin_index] == 0 {
-                continue;
+    if excess == 0 {
+        if scan_histogram {
+            for bin_index in 0..histogram.len() {
+                let count = histogram[bin_index];
+                if count == 0 {
+                    continue;
+                }
+                write_equalized_bin_unclipped(
+                    table,
+                    count,
+                    cdf_min,
+                    denominator,
+                    &mut cdf,
+                    bin_index,
+                );
             }
-            write_equalized_bin(
-                histogram,
-                table,
-                clip_limit,
-                add_each,
-                remainder,
-                cdf_min,
-                total,
-                &mut cdf,
-                &mut previous_bin,
-                bin_index,
-            );
+        } else {
+            for bin in touched_bins.iter().copied() {
+                let bin_index = bin as usize;
+                write_equalized_bin_unclipped(
+                    table,
+                    histogram[bin_index],
+                    cdf_min,
+                    denominator,
+                    &mut cdf,
+                    bin_index,
+                );
+            }
         }
     } else {
-        for bin in touched_bins.iter().copied() {
-            write_equalized_bin(
-                histogram,
-                table,
-                clip_limit,
-                add_each,
-                remainder,
-                cdf_min,
-                total,
-                &mut cdf,
-                &mut previous_bin,
-                bin as usize,
-            );
+        let mut previous_bin = 0usize;
+        if scan_histogram {
+            for bin_index in 0..histogram.len() {
+                if histogram[bin_index] == 0 {
+                    continue;
+                }
+                write_equalized_bin(
+                    histogram,
+                    table,
+                    clip_limit,
+                    add_each,
+                    remainder,
+                    cdf_min,
+                    denominator,
+                    &mut cdf,
+                    &mut previous_bin,
+                    bin_index,
+                );
+            }
+        } else {
+            for bin in touched_bins.iter().copied() {
+                write_equalized_bin(
+                    histogram,
+                    table,
+                    clip_limit,
+                    add_each,
+                    remainder,
+                    cdf_min,
+                    denominator,
+                    &mut cdf,
+                    &mut previous_bin,
+                    bin as usize,
+                );
+            }
         }
     }
     if let Some(stage) = stage {
@@ -422,6 +454,7 @@ fn build_touched_equalize_table(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[inline(always)]
 fn write_equalized_bin(
     histogram: &[u32; 256],
     table: &mut [u8; 256],
@@ -429,7 +462,7 @@ fn write_equalized_bin(
     add_each: u32,
     remainder: u32,
     cdf_min: u32,
-    total: u32,
+    denominator: u32,
     cdf: &mut u32,
     previous_bin: &mut usize,
     bin_index: usize,
@@ -449,8 +482,21 @@ fn write_equalized_bin(
         .saturating_add(count)
         .saturating_add(add_each)
         .saturating_add(u32::from((bin_index as u32) < remainder));
-    table[bin_index] = equalized_value(cdf.saturating_sub(cdf_min), total - cdf_min);
+    table[bin_index] = equalized_value(cdf.saturating_sub(cdf_min), denominator);
     *previous_bin = bin_index + 1;
+}
+
+#[inline(always)]
+fn write_equalized_bin_unclipped(
+    table: &mut [u8; 256],
+    count: u32,
+    cdf_min: u32,
+    denominator: u32,
+    cdf: &mut u32,
+    bin_index: usize,
+) {
+    *cdf = cdf.saturating_add(count);
+    table[bin_index] = equalized_value(cdf.saturating_sub(cdf_min), denominator);
 }
 
 const fn build_small_equalize_table() -> [[u8; CLAHE_SMALL_TOTAL_MAX + 1]; CLAHE_SMALL_TOTAL_MAX + 1]
@@ -479,6 +525,7 @@ fn equalized_value(delta: u32, denominator: u32) -> u8 {
     ((numerator + denominator / 2) / denominator).min(255) as u8
 }
 
+#[inline(always)]
 fn redistributed_cdf(add_each: u32, remainder: u32, start: usize, end: usize) -> u32 {
     if end <= start {
         return 0;
