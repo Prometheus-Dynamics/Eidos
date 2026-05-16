@@ -378,17 +378,24 @@ pub(crate) fn l2_distance_threshold_seeds(
     if fill_constant_l2_seed_output_if_trivial(rows, dst, width, min_seed_distance)? {
         return Ok(());
     }
-    let pixels = width.saturating_mul(height);
     let work_len = width.max(height);
     let mut has_background = false;
-    let (horizontal, row_output, row_input, envelope, starts) =
-        scratch.l2_threshold_work_buffers("watershed-l2-horizontal-capped", pixels, work_len);
+    let (row_output, row_input, envelope, starts) =
+        scratch.l2_row_work_buffers("watershed-l2-threshold-capped", work_len);
     let min_distance = min_seed_distance as u32;
     let squared_cutoff = min_distance
         .saturating_mul(min_distance)
         .saturating_sub(min_distance)
         .saturating_add(1)
         .min(u16::MAX as u32) as u16;
+    let mut dst_planes = dst.as_frame_mut().planes_mut();
+    let Some(mut dst_plane) = dst_planes.pop() else {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "watershed seed destination has no mask plane",
+        });
+    };
+    let dst_stride = dst_plane.stride();
+    let dst_data = dst_plane.data();
 
     if squared_cutoff <= u8::MAX as u16 {
         let capped_cutoff = squared_cutoff as u8;
@@ -399,7 +406,7 @@ pub(crate) fn l2_distance_threshold_seeds(
             has_background |= horizontal_binary_squared_distance_row_capped_u8(
                 row.data(),
                 width,
-                &mut horizontal[y * width..(y + 1) * width],
+                &mut dst_data[y * dst_stride..y * dst_stride + width],
                 capped_cutoff,
             );
         }
@@ -423,7 +430,7 @@ pub(crate) fn l2_distance_threshold_seeds(
                 &mut starts[..width.saturating_add(1)],
                 squared_cutoff,
             );
-            for (dst, value) in horizontal[y * width..(y + 1) * width]
+            for (dst, value) in dst_data[y * dst_stride..y * dst_stride + width]
                 .iter_mut()
                 .zip(row_output.iter().copied())
                 .take(width)
@@ -434,24 +441,15 @@ pub(crate) fn l2_distance_threshold_seeds(
     }
 
     if !has_background || min_seed_distance == 0 {
-        let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
-        dst_rows.for_each_row_mut(|_, mut row| {
-            row.data()[..width].fill(255);
-        });
+        for y in 0..height {
+            dst_data[y * dst_stride..y * dst_stride + width].fill(255);
+        }
         return Ok(());
     }
 
-    let mut dst_planes = dst.as_frame_mut().planes_mut();
-    let Some(mut dst_plane) = dst_planes.pop() else {
-        return Err(EidosError::InvalidFrameDescriptor {
-            reason: "watershed seed destination has no mask plane",
-        });
-    };
-    let dst_stride = dst_plane.stride();
-    let dst_data = dst_plane.data();
     for x in 0..width {
         for y in 0..height {
-            row_input[y] = horizontal[y * width + x] as u32;
+            row_input[y] = dst_data[y * dst_stride + x] as u32;
         }
         squared_distance_transform_1d_capped_u16(
             &row_input[..height],
