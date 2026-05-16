@@ -269,6 +269,7 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Rejected sub-task: writing each sector case directly instead of first assigning `(n0, n1)` improved camera rows by about `11%` but regressed flat rows by `13.89-15.09%`; keep the tuple form for now.
   - Rejected sub-task: removing the unpredictable threshold branch from the interior scalar loop and always computing neighbors regressed sparse rows by `79.72-93.06%` and several coherent rows by `10-15%`, while only improving flat R8 by `19.37%`; keep the existing early threshold branch.
   - Proof: rejected focused comparison at `/tmp/eidos-nms-branchless-after-regressions.md`; correctness tests still passed, but the change was removed.
+  - Rejected sub-task: forcing `nms_sector` to `#[inline(always)]` improved gradient rows by about `13-15%`, but failed the broad fixture guard with sparse NV12 `1.20 ms -> 1.44 ms` and flat GREY `3.50 ms -> 3.89 ms`; keep the normal inline hint.
   - Remaining: random rows are still `19.60-19.80 ms`, so this operation remains above the 10 ms slow-row target.
 
 - [ ] Reduce `color::rgb_to_hsv`, `color::hsv_to_rgb`, `color::ycbcr_to_rgb`, and `color::lab_to_rgb`.
