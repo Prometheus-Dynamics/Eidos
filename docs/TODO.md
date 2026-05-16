@@ -27,6 +27,7 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Current pass check after NMS SSSE3 interior-row kernel: refreshed `metrics/current` with the same native-best command; current-vs-current regression guard passed with `0` time regressions and `0` scratch regressions over `2,842` matched rows.
   - Current pass check after L2 distance-transform vertical table-hoist cleanup: refreshed `metrics/current` with the same native-best command; current-vs-current regression guard passed with `0` time regressions and `0` scratch regressions over `2,842` matched rows.
   - Current pass check after compute-gradient magnitude/orientation split: refreshed `metrics/current` with the same native-best command; current-vs-current regression guard passed with `0` time regressions and `0` scratch regressions over `2,842` matched rows.
+  - Current pass check after Laplacian edge SSE2 row kernel: refreshed `metrics/current` with the same native-best command; current-vs-current regression guard passed with `0` time regressions and `0` scratch regressions over `2,842` matched rows.
 - [x] Treat any regression over 10% and 50 us as a blocker unless it is explicitly accepted with data.
   - Completed: focused comparison tooling fails by default on regressions over `10%` and `50 us`; rejected experiments are recorded with measured deltas.
 - [x] Treat any scratch increase over 100 KiB as a blocker for CM5 unless it is explicitly accepted with data.
@@ -111,7 +112,7 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Fix direction: row-specialized kernels by layout, table reuse where memory budget allows, branch reduction, and direct in-place/same-layout paths.
 
 - [ ] Attack shared failure class 5: stencil/window kernels.
-  - Affected gaps/slow rows: `filter_bilateral`, `clahe`, `non_max_suppression`, `distance_transform_l2`, `compute_gradient`, Bayer bilinear.
+  - Affected gaps/slow rows: `filter_bilateral`, `clahe`, `non_max_suppression`, `distance_transform_l2`, `compute_gradient`, `edge_luma`, Bayer bilinear.
   - Common thread: repeated neighbor loads, divide/weight recomputation, and row-boundary handling inside hot loops.
   - Fix direction: hoist row pointers and constants, split interior/border loops, precompute tiny kernel constants, reuse row rings, and avoid per-pixel helper overhead.
   - Completed sub-task: `distance_transform_l2` column pass now builds the FH lower envelope directly from strided horizontal `u8` distances and writes rounded output directly, avoiding the full column input/output copy cycle.
@@ -124,6 +125,8 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Proof: `cargo test -p eidos-filter clahe`; focused 1080p all-fixture comparison from `/tmp/eidos-clahe-release-baseline` to `/tmp/eidos-clahe-small-eq-after` had `0` time regressions, `0` scratch regressions, and `15/21` guarded improvements.
   - Completed sub-task: `compute_gradient` now computes the magnitude plane through the existing optimized 3x3 magnitude row kernel for stride-1 rows, then computes the orientation plane with the same scalar component and orientation-LUT semantics as before.
   - Proof: `cargo test -p eidos-filter gradient_output --features x86`; focused 1080p all-fixture comparison from `/tmp/eidos-gradient-before` to `/tmp/eidos-gradient-after` had `0` time regressions and `0` scratch regressions; `62/70` rows improved, with random R8 `12.80 ms -> 10.69 ms`, random GREY `12.66 ms -> 10.86 ms`, gradient GREY `9.88 ms -> 7.75 ms`, and camera RGB3 `9.49 ms -> 7.24 ms`.
+  - Completed sub-task: `edge_luma` Laplacian now has a real SSE2 row kernel for stride-1 native/NV12 rows instead of reporting x86 while running the scalar per-pixel Laplacian loop.
+  - Proof: `cargo test -p eidos-filter edge --features x86`; `cargo test -p eidos-filter x86_laplacian_row_matches_scalar_tail_widths --features x86`; focused 1080p all-fixture comparison from `/tmp/eidos-lap-before` to `/tmp/eidos-lap-after` had `0` time regressions and `0` scratch regressions; random R8 improved `12.67 ms -> 370.27 us`, gradient R8 improved `4.99 ms -> 348.79 us`, and all native/NV12 rows now run around `0.35-0.38 ms` with `0 B` scratch.
 
 - [x] Fix `mask::apply_luma_arithmetic` regression.
   - Current bad state: packed/derived-luma rows regressed from roughly 0.65-0.79 ms to 4.7-6.3 ms.
