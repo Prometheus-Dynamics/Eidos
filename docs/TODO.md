@@ -22,6 +22,7 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Current pass check after radius-1 morphology-open row-ring scratch reduction: refreshed `metrics/current` with the same native-best command; current-vs-current regression guard passed with `0` time regressions and `0` scratch regressions over `2,842` matched rows.
   - Current pass check after watershed destination-backed horizontal EDT scratch reduction: refreshed `metrics/current` with the same native-best command; current-vs-current regression guard passed with `0` time regressions and `0` scratch regressions over `2,842` matched rows.
   - Current pass check after clear-border in-place scanline flood reduction: refreshed `metrics/current` with the same native-best command; current-vs-current regression guard passed with `0` time regressions and `0` scratch regressions over `2,842` matched rows.
+  - Current pass check after hysteresis scan-aware row-draining: refreshed `metrics/current` with the same native-best command; current-vs-current regression guard passed with `0` time regressions and `0` scratch regressions over `2,842` matched rows.
 - [x] Treat any regression over 10% and 50 us as a blocker unless it is explicitly accepted with data.
   - Completed: focused comparison tooling fails by default on regressions over `10%` and `50 us`; rejected experiments are recorded with measured deltas.
 - [x] Treat any scratch increase over 100 KiB as a blocker for CM5 unless it is explicitly accepted with data.
@@ -254,6 +255,8 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Rejected sub-task: folding weak/strong diagnostic counts into classification removed the separate state-count scan and improved `76/140` rows, but it regressed `14` gradient rows over the guard threshold, with worst BGRA `10.65 ms -> 15.70 ms`; keep the simpler post-classification count scan until classification/projection can be improved without gradient regressions.
   - Proof: failed focused comparison at `/tmp/eidos-hysteresis-counts-after-regressions.md`; x86/classification correctness still passed, but the change was reverted.
   - Rejected sub-task: no-strong early exit is semantically valid and improved flat rows by up to `50.64%`, but it failed the full fixture guard with `22/140` time regressions; `/tmp/eidos-hysteresis-no-strong-after-regressions.md` showed camera BGRA->R8 `4.08 ms -> 5.30 ms`, dense BGR3->R8 `9.22 ms -> 11.94 ms`, and dense YUYV->R8 `7.09 ms -> 9.17 ms`. The change was removed.
+  - Completed sub-task: scan-aware row draining now processes queued promoted weak pixels during the strong-pixel scan when the queue grows large, so retained queue capacity tracks live frontier pressure instead of all promoted pixels accumulated before propagation.
+  - Proof: `cargo test -p eidos-mask`; `cargo fmt --check`; focused 1080p all-fixture comparison from `/tmp/eidos-hysteresis-before` to `/tmp/eidos-hysteresis-after-rerun` had `0` time regressions and `0` scratch regressions; equal-row R8 scratch dropped from `4.00 MiB` to `256.00 KiB`, gradient YUYV scratch dropped from `128.00 KiB` to `64.00 KiB`, and flat BG24->R8 improved `3.84 ms -> 3.42 ms`.
 
 - [ ] Reduce `filter::clahe`.
   - Current worst: 16.48 ms on random R8 after the small-total equalization lookup pass.

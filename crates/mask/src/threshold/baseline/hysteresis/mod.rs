@@ -96,6 +96,8 @@ fn hysteresis_threshold_rows_with_queue<Q: HysteresisQueue>(
     }
     diagnostics.classify_time_ns = classify_start.elapsed().as_nanos();
 
+    let mut queued_promotions = 0usize;
+    let mut queue_high_water = 0usize;
     let propagation_start = std::time::Instant::now();
     if stride == width {
         for y in 0..height {
@@ -111,16 +113,25 @@ fn hysteresis_threshold_rows_with_queue<Q: HysteresisQueue>(
                 );
                 next_x = x + 1;
             }
+            drain_hysteresis_queue_contiguous_scan_if_large(
+                state,
+                queue,
+                width,
+                height,
+                row_start + width.saturating_sub(1),
+                &mut queued_promotions,
+                &mut queue_high_water,
+            );
         }
 
-        let mut head = 0usize;
-        while head < queue.queue_len() {
-            let index = queue.queue_index(head);
-            head += 1;
-            let x = index % width;
-            let y = index / width;
-            promote_weak_hysteresis_neighbors_contiguous(state, queue, width, height, x, y);
-        }
+        drain_hysteresis_queue_contiguous(
+            state,
+            queue,
+            width,
+            height,
+            &mut queued_promotions,
+            &mut queue_high_water,
+        );
     } else {
         for y in 0..height {
             let row_start = y * stride;
@@ -141,20 +152,31 @@ fn hysteresis_threshold_rows_with_queue<Q: HysteresisQueue>(
                 );
                 next_x = x + 1;
             }
+            drain_hysteresis_queue_strided_scan_if_large(
+                state,
+                queue,
+                width,
+                height,
+                stride,
+                y * width + width.saturating_sub(1),
+                &mut queued_promotions,
+                &mut queue_high_water,
+            );
         }
 
-        let mut head = 0usize;
-        while head < queue.queue_len() {
-            let index = queue.queue_index(head);
-            head += 1;
-            let x = index % width;
-            let y = index / width;
-            promote_weak_hysteresis_neighbors_strided(state, queue, width, height, stride, x, y);
-        }
+        drain_hysteresis_queue_strided(
+            state,
+            queue,
+            width,
+            height,
+            stride,
+            &mut queued_promotions,
+            &mut queue_high_water,
+        );
     }
     diagnostics.propagation_time_ns = propagation_start.elapsed().as_nanos();
-    diagnostics.promoted_weak_pixels = queue.queue_len();
-    diagnostics.queue_high_water = queue.queue_len();
+    diagnostics.promoted_weak_pixels = queued_promotions;
+    diagnostics.queue_high_water = queue_high_water;
 
     let finalize_start = std::time::Instant::now();
     for y in 0..height {
@@ -182,6 +204,7 @@ pub(crate) trait HysteresisQueue {
     fn queue_len(&self) -> usize;
     fn queue_index(&self, index: usize) -> usize;
     fn push_index(&mut self, index: usize);
+    fn clear_queue(&mut self);
 }
 
 impl HysteresisQueue for Vec<u16> {
@@ -198,6 +221,11 @@ impl HysteresisQueue for Vec<u16> {
     #[inline(always)]
     fn push_index(&mut self, index: usize) {
         self.push(index as u16);
+    }
+
+    #[inline(always)]
+    fn clear_queue(&mut self) {
+        self.clear();
     }
 }
 
@@ -216,6 +244,168 @@ impl HysteresisQueue for Vec<u32> {
     fn push_index(&mut self, index: usize) {
         self.push(index as u32);
     }
+
+    #[inline(always)]
+    fn clear_queue(&mut self) {
+        self.clear();
+    }
+}
+
+#[inline]
+fn drain_hysteresis_queue_contiguous_scan_if_large<Q: HysteresisQueue>(
+    state: &mut [u8],
+    queue: &mut Q,
+    width: usize,
+    height: usize,
+    scan_index: usize,
+    queued_promotions: &mut usize,
+    queue_high_water: &mut usize,
+) {
+    if queue.queue_len() >= 4096 {
+        drain_hysteresis_queue_contiguous_scan(
+            state,
+            queue,
+            width,
+            height,
+            scan_index,
+            queued_promotions,
+            queue_high_water,
+        );
+    }
+}
+
+fn drain_hysteresis_queue_contiguous<Q: HysteresisQueue>(
+    state: &mut [u8],
+    queue: &mut Q,
+    width: usize,
+    height: usize,
+    queued_promotions: &mut usize,
+    queue_high_water: &mut usize,
+) {
+    let mut head = 0usize;
+    while head < queue.queue_len() {
+        *queue_high_water = (*queue_high_water).max(queue.queue_len());
+        let index = queue.queue_index(head);
+        head += 1;
+        let x = index % width;
+        let y = index / width;
+        promote_weak_hysteresis_neighbors_contiguous(state, queue, width, height, x, y);
+    }
+    *queue_high_water = (*queue_high_water).max(queue.queue_len());
+    *queued_promotions = queued_promotions.saturating_add(queue.queue_len());
+    queue.clear_queue();
+}
+
+fn drain_hysteresis_queue_contiguous_scan<Q: HysteresisQueue>(
+    state: &mut [u8],
+    queue: &mut Q,
+    width: usize,
+    height: usize,
+    scan_index: usize,
+    queued_promotions: &mut usize,
+    queue_high_water: &mut usize,
+) {
+    let mut head = 0usize;
+    while head < queue.queue_len() {
+        *queue_high_water = (*queue_high_water).max(queue.queue_len());
+        let index = queue.queue_index(head);
+        head += 1;
+        let x = index % width;
+        let y = index / width;
+        promote_weak_hysteresis_neighbors_contiguous_scan(
+            state,
+            queue,
+            width,
+            height,
+            x,
+            y,
+            index.max(scan_index),
+        );
+    }
+    *queue_high_water = (*queue_high_water).max(queue.queue_len());
+    *queued_promotions = queued_promotions.saturating_add(queue.queue_len());
+    queue.clear_queue();
+}
+
+#[inline]
+fn drain_hysteresis_queue_strided_scan_if_large<Q: HysteresisQueue>(
+    state: &mut [u8],
+    queue: &mut Q,
+    width: usize,
+    height: usize,
+    stride: usize,
+    scan_index: usize,
+    queued_promotions: &mut usize,
+    queue_high_water: &mut usize,
+) {
+    if queue.queue_len() >= 4096 {
+        drain_hysteresis_queue_strided_scan(
+            state,
+            queue,
+            width,
+            height,
+            stride,
+            scan_index,
+            queued_promotions,
+            queue_high_water,
+        );
+    }
+}
+
+fn drain_hysteresis_queue_strided_scan<Q: HysteresisQueue>(
+    state: &mut [u8],
+    queue: &mut Q,
+    width: usize,
+    height: usize,
+    stride: usize,
+    scan_index: usize,
+    queued_promotions: &mut usize,
+    queue_high_water: &mut usize,
+) {
+    let mut head = 0usize;
+    while head < queue.queue_len() {
+        *queue_high_water = (*queue_high_water).max(queue.queue_len());
+        let index = queue.queue_index(head);
+        head += 1;
+        let x = index % width;
+        let y = index / width;
+        promote_weak_hysteresis_neighbors_strided_scan(
+            state,
+            queue,
+            width,
+            height,
+            stride,
+            x,
+            y,
+            index.max(scan_index),
+        );
+    }
+    *queue_high_water = (*queue_high_water).max(queue.queue_len());
+    *queued_promotions = queued_promotions.saturating_add(queue.queue_len());
+    queue.clear_queue();
+}
+
+fn drain_hysteresis_queue_strided<Q: HysteresisQueue>(
+    state: &mut [u8],
+    queue: &mut Q,
+    width: usize,
+    height: usize,
+    stride: usize,
+    queued_promotions: &mut usize,
+    queue_high_water: &mut usize,
+) {
+    let mut head = 0usize;
+    while head < queue.queue_len() {
+        *queue_high_water = (*queue_high_water).max(queue.queue_len());
+        let index = queue.queue_index(head);
+        head += 1;
+        let x = index % width;
+        let y = index / width;
+        promote_weak_hysteresis_neighbors_strided(state, queue, width, height, stride, x, y);
+    }
+    *queue_high_water = (*queue_high_water).max(queue.queue_len());
+    *queued_promotions = queued_promotions.saturating_add(queue.queue_len());
+    queue.clear_queue();
 }
 
 pub(crate) fn classify_hysteresis_row(
