@@ -625,7 +625,7 @@ pub(crate) fn backend_label(report: &SupportBenchmarkReport) -> &'static str {
         ("sampling", "sample_remap_linear") if is_luma_native(input) => {
             detected_x86_backend(X86Feature::Sse2)
         }
-        ("geometry", "remap") => "scalar-remap",
+        ("geometry", "remap") => "row-copy",
         ("detectors", "aruco_mask_prep") => "upstream-mask",
         ("detectors", "find_candidate_quads") => detected_x86_scan_backend(),
         ("detectors", "detect_aruco") => "upstream-mask+contour",

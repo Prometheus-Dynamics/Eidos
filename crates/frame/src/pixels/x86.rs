@@ -2662,10 +2662,11 @@ unsafe fn grayscale_arithmetic_native_row_sse2(
         let lhs_values = unsafe { _mm_loadu_si128(lhs.as_ptr().add(x) as *const __m128i) };
         let rhs_values = unsafe { _mm_loadu_si128(rhs.as_ptr().add(x) as *const __m128i) };
         let values = match mode {
-            GrayscaleArithmeticMode::AbsDiff => _mm_or_si128(
-                _mm_subs_epu8(lhs_values, rhs_values),
-                _mm_subs_epu8(rhs_values, lhs_values),
-            ),
+            GrayscaleArithmeticMode::AbsDiff => {
+                let hi = _mm_max_epu8(lhs_values, rhs_values);
+                let lo = _mm_min_epu8(lhs_values, rhs_values);
+                _mm_subs_epu8(hi, lo)
+            }
             GrayscaleArithmeticMode::SaturatingAdd => _mm_adds_epu8(lhs_values, rhs_values),
             GrayscaleArithmeticMode::SaturatingSubtract => _mm_subs_epu8(lhs_values, rhs_values),
             GrayscaleArithmeticMode::Min => _mm_min_epu8(lhs_values, rhs_values),

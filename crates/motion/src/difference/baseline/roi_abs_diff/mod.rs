@@ -144,13 +144,7 @@ pub(crate) fn write_abs_diff_fast_row(
         ) => {
             let prev = prev_row.data().get(..width)?;
             let current = current_row.data().get(..width)?;
-            eidos_frame::grayscale_arithmetic_native_row(
-                eidos_frame::GrayscaleArithmeticMode::AbsDiff,
-                None,
-                prev,
-                current,
-                dst,
-            );
+            eidos_frame::abs_diff_u8_row(width, current, prev, dst).ok()?;
             Some(())
         }
         (LumaSourceKind::Yuyv, LumaSourceKind::Yuyv) => {

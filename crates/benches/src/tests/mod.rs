@@ -1000,6 +1000,7 @@ fn geometry_support_reports_expected_backend_labels() {
             FourCc::RGB3,
             "scalar-halfpixel-row",
         ),
+        ("remap", FourCc::R8, FourCc::R8, "row-copy"),
     ];
 
     for (operation, input_format, output_format, expected_backend) in cases {

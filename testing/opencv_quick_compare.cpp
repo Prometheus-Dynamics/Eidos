@@ -110,6 +110,55 @@ double time_ms(int warmup, int iterations, F&& f) {
     return std::chrono::duration<double, std::milli>(end - start).count() / iterations;
 }
 
+void add_bayer_compare_rows(
+    const std::string& mode,
+    const std::string& fixture,
+    cv::Mat& bayer,
+    cv::Mat& out3,
+    cv::Mat& out4,
+    int iterations,
+    std::vector<Result>& out) {
+    struct BayerCase {
+        const char* input;
+        const char* output;
+        int code;
+    };
+    const BayerCase cases[] = {
+        {"RGGB", "BGR3", cv::COLOR_BayerRGGB2BGR},
+        {"RGGB", "RGB3", cv::COLOR_BayerRGGB2RGB},
+        {"RGGB", "BG24", cv::COLOR_BayerRGGB2BGR},
+        {"RGGB", "RG24", cv::COLOR_BayerRGGB2RGB},
+        {"RGGB", "BGRA", cv::COLOR_BayerRGGB2BGRA},
+        {"RGGB", "RGBA", cv::COLOR_BayerRGGB2RGBA},
+        {"BGGR", "BGR3", cv::COLOR_BayerBGGR2BGR},
+        {"BGGR", "RGB3", cv::COLOR_BayerBGGR2RGB},
+        {"BGGR", "BG24", cv::COLOR_BayerBGGR2BGR},
+        {"BGGR", "RG24", cv::COLOR_BayerBGGR2RGB},
+        {"BGGR", "BGRA", cv::COLOR_BayerBGGR2BGRA},
+        {"BGGR", "RGBA", cv::COLOR_BayerBGGR2RGBA},
+        {"GBRG", "BGR3", cv::COLOR_BayerGBRG2BGR},
+        {"GBRG", "RGB3", cv::COLOR_BayerGBRG2RGB},
+        {"GBRG", "BG24", cv::COLOR_BayerGBRG2BGR},
+        {"GBRG", "RG24", cv::COLOR_BayerGBRG2RGB},
+        {"GBRG", "BGRA", cv::COLOR_BayerGBRG2BGRA},
+        {"GBRG", "RGBA", cv::COLOR_BayerGBRG2RGBA},
+        {"GRBG", "BGR3", cv::COLOR_BayerGRBG2BGR},
+        {"GRBG", "RGB3", cv::COLOR_BayerGRBG2RGB},
+        {"GRBG", "BG24", cv::COLOR_BayerGRBG2BGR},
+        {"GRBG", "RG24", cv::COLOR_BayerGRBG2RGB},
+        {"GRBG", "BGRA", cv::COLOR_BayerGRBG2BGRA},
+        {"GRBG", "RGBA", cv::COLOR_BayerGRBG2RGBA},
+    };
+    for (const auto& item : cases) {
+        cv::Mat& dst = std::string(item.output).find('A') == std::string::npos ? out3 : out4;
+        const std::string operation = std::string("bayer_demosaic_bilinear_3x3_to_rgb:")
+            + item.input + "->" + item.output;
+        out.push_back({"color", operation, fixture, mode, time_ms(2, iterations, [&] {
+            cv::cvtColor(bayer, dst, item.code);
+        })});
+    }
+}
+
 void run_mode(
     const std::string& mode,
     bool optimized,
@@ -143,6 +192,7 @@ void run_mode(
         cv::Mat bayer(height, width, CV_8UC1);
         cv::Mat out8(height, width, CV_8UC1);
         cv::Mat out3(height, width, CV_8UC3);
+        cv::Mat out4(height, width, CV_8UC4);
         cv::Mat tmp(height, width, CV_8UC1);
         cv::Mat tmp2(height, width, CV_8UC1);
         cv::Mat half_mask(height / 2, width / 2, CV_8UC1);
@@ -157,7 +207,8 @@ void run_mode(
             out.push_back({crate_name, operation, fixture, mode, time_ms(2, iterations, f)});
         };
 
-        add("mask", "threshold", [&] { cv::threshold(gray, out8, 128, 255, cv::THRESH_BINARY); });
+        add("mask", "threshold_gt", [&] { cv::threshold(gray, out8, 128, 255, cv::THRESH_BINARY); });
+        add("mask", "threshold_ge", [&] { cv::compare(gray, 127, out8, cv::CMP_GT); });
         add("mask", "threshold_adaptive_mean", [&] {
             cv::adaptiveThreshold(gray, out8, 255, cv::ADAPTIVE_THRESH_MEAN_C, cv::THRESH_BINARY, 7, 5);
         });
@@ -193,7 +244,7 @@ void run_mode(
             volatile double score = cv::sum(tmp)[0];
             (void)score;
         });
-        add("geometry", "remap", [&] {
+        add("geometry", "remap_identity_nearest", [&] {
             cv::remap(gray, out8, map_x, map_y, cv::INTER_NEAREST, cv::BORDER_REPLICATE);
         });
         add("geometry", "warp_affine_identity_copy", [&] {
@@ -204,7 +255,7 @@ void run_mode(
         });
         add("color", "rgb_to_lab", [&] { cv::cvtColor(bgr, lab, cv::COLOR_BGR2Lab); });
         add("color", "lab_to_rgb", [&] { cv::cvtColor(lab, out3, cv::COLOR_Lab2BGR); });
-        add("color", "bayer_demosaic_bilinear_3x3_to_rgb", [&] { cv::cvtColor(bayer, out3, cv::COLOR_BayerRG2BGR); });
+        add_bayer_compare_rows(mode, fixture, bayer, out3, out4, iterations, out);
         cv::Mat contour_mask(height, width, CV_8UC1);
         fill_fixture_gray(contour_mask, fixture);
         out.push_back({"contour", "suzuki_abe_ccomp_border_following", fixture, mode, time_ms(2, iterations, [&] {
@@ -254,6 +305,11 @@ int main(int argc, char** argv) {
     std::cout << "- Size: " << width << "x" << height << "\n";
     std::cout << "- Iterations: " << iterations << "\n";
     std::cout << "- Threads: 1\n\n";
+    std::cout << "- Command:";
+    for (int i = 0; i < argc; ++i) {
+        std::cout << " " << argv[i];
+    }
+    std::cout << "\n\n";
     std::cout << "| Crate | Operation | Fixture | Mode | Time/iter | ns/px | MP/s |\n";
     std::cout << "| --- | --- | --- | --- | ---: | ---: | ---: |\n";
     std::cout << std::fixed << std::setprecision(3);

@@ -311,7 +311,12 @@ pub(crate) fn bilateral_rows_3x3_clamp_cached_luma(
         let a = &luma_ring[slot0 * width..(slot0 + 1) * width];
         let b = &luma_ring[slot1 * width..(slot1 + 1) * width];
         let c = &luma_ring[slot2 * width..(slot2 + 1) * width];
-        let dst_data = dst_row.data();
+        let Some(dst_data) = dst_row.data().get_mut(..width) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "bilateral destination row is shorter than visible width",
+            });
+            return;
+        };
         if width == 0 {
             return;
         }
@@ -407,10 +412,30 @@ pub(crate) fn bilateral_rows_3x3_clamp_native(
             return;
         };
         timings.add_neighborhood_load(stage);
-        let a = row0.data();
-        let b = row1.data();
-        let c = row2.data();
-        let dst_data = dst_row.data();
+        let Some(a) = row0.data().get(..width) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "bilateral source row is shorter than visible width",
+            });
+            return;
+        };
+        let Some(b) = row1.data().get(..width) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "bilateral source row is shorter than visible width",
+            });
+            return;
+        };
+        let Some(c) = row2.data().get(..width) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "bilateral source row is shorter than visible width",
+            });
+            return;
+        };
+        let Some(dst_data) = dst_row.data().get_mut(..width) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "bilateral destination row is shorter than visible width",
+            });
+            return;
+        };
         if width == 0 {
             return;
         }
