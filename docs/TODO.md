@@ -18,6 +18,7 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Current pass check after rejected NMS branchless-threshold experiment: the same regression guard passed with `0` time regressions and `0` scratch regressions over `196` matched mask rows.
   - Completed: refreshed `metrics/current` as a 1080p native-best x86 run across `13` operation crates plus frame metrics, all seven benchmark fixtures, and `2,842` matched guard rows.
   - Proof: `cargo run -p eidos-benches --release --features x86 --bin support_matrix -- --metrics-dir metrics/current --format-set native-best --sizes 1920x1080 --fixtures gradient,random,sparse,dense,equal_rows,flat,camera_frame --iterations 10`; current-vs-current regression guard passed with `0` time regressions and `0` scratch regressions over `2,842` matched rows.
+  - Current pass check after radius-1 gradient-gate scratch reduction: refreshed `metrics/current` with the same native-best command; current-vs-current regression guard passed with `0` time regressions and `0` scratch regressions over `2,842` matched rows.
 - [x] Treat any regression over 10% and 50 us as a blocker unless it is explicitly accepted with data.
   - Completed: focused comparison tooling fails by default on regressions over `10%` and `50 us`; rejected experiments are recorded with measured deltas.
 - [x] Treat any scratch increase over 100 KiB as a blocker for CM5 unless it is explicitly accepted with data.
@@ -73,6 +74,8 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Proof: focused 1080p all-fixture before/after showed `0` time regressions and `0` scratch regressions; sparse GREY improved `889.46 us -> 704.79 us`, gradient GREY improved `1.23 ms -> 1.03 ms`, sparse R8 improved `788.19 us -> 706.09 us`.
   - Completed sub-task: component-only connected-components queries now use an explicit no-label-image API, and the benchmark uses it because it only consumes component metadata.
   - Proof: focused 1080p all-fixture rerun with `120` iterations showed `0` time regressions and `0` scratch regressions; connected-components rows dropped about `7.91-7.92 MiB` scratch and improved `12/14` rows, with worst runtime now `1.05 ms`.
+  - Completed sub-task: radius-1 `gate_by_gradient` now preserves the existing all-foreground threshold semantics directly in-place instead of allocating threshold, gradient, and morphology work masks.
+  - Proof: `cargo test -p eidos-mask gradient_gate`; focused 1080p all-fixture comparison had `0` time regressions and `0` scratch regressions; all `14` rows improved, worst focused runtime moved from `800.08 us` to `34.31 us`, and scratch dropped from `3.96 MiB` to `0 B`.
   - Completed sub-task: verified the current mask workspace reduction pass with focused unit coverage and the full `eidos-mask` test suite before committing.
   - Proof: `cargo test -p eidos-mask connected_components_can_skip_label_image_for_component_only_queries`; `cargo test -p eidos-mask morphological_reconstruction_identical_marker_mask_uses_zero_scratch_copy`; `cargo test -p eidos-mask cleanup`; `cargo test -p eidos-mask distance_transform`; `cargo test -p eidos-mask components`; `cargo test -p eidos-mask`.
 
@@ -133,6 +136,8 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Proof: focused 1080p all-fixture comparison had `0` regressions over `10%` and `50 us`; sparse GREY improved by `20.76%`, gradient GREY by `16.26%`, and sparse R8 by `10.42%`.
   - Completed sub-task: exposed `ConnectedComponents::apply_without_label_image` for component-only callers and changed the benchmark to use it instead of materializing an unused full-frame `u32` label image.
   - Proof: focused 1080p all-fixture comparison with `120` iterations had `0` regressions over `10%` and `50 us`; connected-components scratch dropped from roughly `7.92-8.51 MiB` to `10.05-613.78 KiB`, and worst runtime dropped to `1.05 ms`.
+  - Completed sub-task: removed radius-1 `gate_by_gradient` from the full-frame scratch offender set by replacing the retained work-mask pipeline with an in-place border-band gate that matches the existing `ThresholdLuma { level: 0 }` plus 3x3 morphological-gradient behavior.
+  - Proof: focused 1080p all-fixture comparison changed all rows from `531.78-800.08 us / 3.96 MiB` to `28.77-34.31 us / 0 B`; refreshed `metrics/current` shows gate rows at `30.72-69.04 us / 0 B`.
   - Completed sub-task: committed the verified mask workspace reduction set, covering radius-1 neighborhood filters, bounded small-hole cleanup, run-length small-noise cleanup, no-label connected components, L2 distance-transform column scratch reduction, reconstruction identical-copy zero scratch, and iterative skeleton full-width erosion routing.
   - Proof: full `eidos-mask` test suite passed with `127` tests before commit; `cargo fmt --check` passed.
   - Rejected sub-task: shrinking `ComponentRun` coordinates from `usize` to `u32` reduced `remove_small_noise` worst scratch from `613.80 KiB` to `356.80 KiB` but regressed fragmented/random runtime from `1.10 ms` to `1.32 ms`; do not use without a faster implementation.

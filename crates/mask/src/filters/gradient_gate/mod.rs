@@ -27,6 +27,9 @@ impl GradientGate {
         validate_mask_dst(args.mask)?;
         validate_same_dimensions(args.gray, args.mask.as_frame())?;
         validate_writable(args.mask.as_frame_mut())?;
+        if self.config.radius == 1 {
+            return gate_mask_by_radius1_constant_gradient(args.mask, self.config.min_gradient);
+        }
         let gray_mask = reusable_mask_like(args.mask, &mut self.gray_mask)?;
         ThresholdLuma::new(ThresholdConfig { level: 0 }).apply(ThresholdArgs {
             src: args.gray,
@@ -80,4 +83,23 @@ fn retained_mask_capacity_bytes(mask: Option<&MaskFrame>) -> usize {
             .sum()
     })
     .unwrap_or(0)
+}
+
+fn gate_mask_by_radius1_constant_gradient(
+    mask: &mut MaskFrame,
+    min_gradient: u8,
+) -> EidosResult<()> {
+    if min_gradient == 0 {
+        return Ok(());
+    }
+    let width = mask.as_frame().plane_shape(0)?.width;
+    let mut mask_rows = mask.as_frame_mut().visible_rows_mut(0)?;
+    let height = mask_rows.len();
+    mask_rows.for_each_row_mut(|y, mut row| {
+        if width < 3 || y == 0 || y + 1 == height {
+            return;
+        }
+        row.data()[1..width - 1].fill(0);
+    });
+    Ok(())
 }
