@@ -448,23 +448,16 @@ pub(crate) fn l2_distance_threshold_seeds(
     }
 
     for x in 0..width {
-        for y in 0..height {
-            row_input[y] = dst_data[y * dst_stride + x] as u32;
-        }
-        squared_distance_transform_1d_capped_u16(
-            &row_input[..height],
-            &mut row_output[..height],
+        squared_distance_transform_strided_u8_to_threshold_mask(
+            dst_data,
+            dst_stride,
+            x,
+            height,
             &mut envelope[..height],
             &mut starts[..height.saturating_add(1)],
+            &mut row_input[..height],
             squared_cutoff,
         );
-        for y in 0..height {
-            dst_data[y * dst_stride + x] = if row_output[y] >= squared_cutoff {
-                255
-            } else {
-                0
-            };
-        }
     }
 
     Ok(())
@@ -606,6 +599,81 @@ pub(crate) fn squared_distance_transform_strided_u8_to_u8(
         } else {
             distance_table[distance as usize]
         };
+        index += stride;
+    }
+}
+
+pub(crate) fn squared_distance_transform_strided_u8_to_threshold_mask(
+    data: &mut [u8],
+    stride: usize,
+    x: usize,
+    height: usize,
+    envelope: &mut [usize],
+    starts: &mut [i64],
+    costs: &mut [u32],
+    cutoff: u16,
+) {
+    if height == 0 {
+        return;
+    }
+    let cutoff_u32 = cutoff as u32;
+    let mut k = 0usize;
+    let mut has_candidate = false;
+
+    let mut index = x;
+    for q in 0..height {
+        let cost = data[index] as u32;
+        index += stride;
+        if cost >= cutoff_u32 {
+            continue;
+        }
+        if !has_candidate {
+            envelope[0] = q;
+            costs[0] = cost;
+            starts[0] = i64::MIN;
+            starts[1] = i64::MAX;
+            has_candidate = true;
+            continue;
+        }
+        let mut s = distance_start_values(cost, q, costs[k], envelope[k]);
+        while k > 0 && s <= starts[k] {
+            k -= 1;
+            s = distance_start_values(cost, q, costs[k], envelope[k]);
+        }
+        if s <= starts[k] {
+            envelope[0] = q;
+            costs[0] = cost;
+            starts[0] = i64::MIN;
+            starts[1] = i64::MAX;
+            k = 0;
+        } else {
+            k += 1;
+            envelope[k] = q;
+            costs[k] = cost;
+            starts[k] = s;
+            starts[k + 1] = i64::MAX;
+        }
+    }
+
+    if !has_candidate {
+        let mut index = x;
+        for _ in 0..height {
+            data[index] = 255;
+            index += stride;
+        }
+        return;
+    }
+
+    k = 0;
+    let mut index = x;
+    for q in 0..height {
+        while starts[k + 1] <= q as i64 {
+            k += 1;
+        }
+        let source = envelope[k];
+        let delta = q.abs_diff(source) as u32;
+        let distance = costs[k].saturating_add(delta.saturating_mul(delta));
+        data[index] = if distance >= cutoff_u32 { 255 } else { 0 };
         index += stride;
     }
 }
