@@ -547,8 +547,10 @@ pub(crate) fn squared_distance_transform_strided_u8_to_u8(
     let mut k = 0usize;
     let mut has_candidate = false;
 
+    let mut index = x;
     for q in 0..height {
-        let cost = SQUARED_U8[data[q * stride + x] as usize];
+        let cost = SQUARED_U8[data[index] as usize];
+        index += stride;
         if cost >= cap_u32 {
             continue;
         }
@@ -588,14 +590,23 @@ pub(crate) fn squared_distance_transform_strided_u8_to_u8(
     }
 
     k = 0;
+    let distance_table = rounded_l2_distance_table();
+    let mut index = x;
     for q in 0..height {
         while starts[k + 1] <= q as i64 {
             k += 1;
         }
         let source = envelope[k];
         let delta = q.abs_diff(source) as u32;
-        let distance = costs[k].saturating_add(delta.saturating_mul(delta));
-        data[q * stride + x] = rounded_l2_distance_u8(distance.min(cap_u32) as u16);
+        let distance = costs[k]
+            .saturating_add(delta.saturating_mul(delta))
+            .min(cap_u32);
+        data[index] = if distance >= MAX_U8_DISTANCE_SQUARED {
+            255
+        } else {
+            distance_table[distance as usize]
+        };
+        index += stride;
     }
 }
 
@@ -673,15 +684,6 @@ pub(crate) fn div_floor_i64(numerator: i64, denominator: i64) -> i64 {
     }
 }
 
-pub(crate) fn rounded_l2_distance_u8(squared_distance: u16) -> u8 {
-    const MAX_U8_DISTANCE_SQUARED: u32 = 255 * 255;
-    let squared_distance = squared_distance as u32;
-    if squared_distance >= MAX_U8_DISTANCE_SQUARED {
-        return 255;
-    }
-    rounded_l2_distance_table()[squared_distance as usize]
-}
-
 pub(crate) fn rounded_l2_distance_table() -> &'static [u8; 255 * 255] {
     static TABLE: std::sync::OnceLock<[u8; 255 * 255]> = std::sync::OnceLock::new();
     TABLE.get_or_init(|| {
@@ -693,6 +695,7 @@ pub(crate) fn rounded_l2_distance_table() -> &'static [u8; 255 * 255] {
     })
 }
 
+const MAX_U8_DISTANCE_SQUARED: u32 = 255 * 255;
 const SQUARED_U8: [u32; 256] = squared_u8_table();
 
 const fn squared_u8_table() -> [u32; 256] {

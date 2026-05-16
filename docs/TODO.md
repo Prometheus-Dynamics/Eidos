@@ -25,6 +25,7 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Current pass check after hysteresis scan-aware row-draining: refreshed `metrics/current` with the same native-best command; current-vs-current regression guard passed with `0` time regressions and `0` scratch regressions over `2,842` matched rows.
   - Current pass check after CLAHE no-excess table generation: refreshed `metrics/current` with the same native-best command; current-vs-current regression guard passed with `0` time regressions and `0` scratch regressions over `2,842` matched rows.
   - Current pass check after NMS SSSE3 interior-row kernel: refreshed `metrics/current` with the same native-best command; current-vs-current regression guard passed with `0` time regressions and `0` scratch regressions over `2,842` matched rows.
+  - Current pass check after L2 distance-transform vertical table-hoist cleanup: refreshed `metrics/current` with the same native-best command; current-vs-current regression guard passed with `0` time regressions and `0` scratch regressions over `2,842` matched rows.
 - [x] Treat any regression over 10% and 50 us as a blocker unless it is explicitly accepted with data.
   - Completed: focused comparison tooling fails by default on regressions over `10%` and `50 us`; rejected experiments are recorded with measured deltas.
 - [x] Treat any scratch increase over 100 KiB as a blocker for CM5 unless it is explicitly accepted with data.
@@ -114,6 +115,8 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Fix direction: hoist row pointers and constants, split interior/border loops, precompute tiny kernel constants, reuse row rings, and avoid per-pixel helper overhead.
   - Completed sub-task: `distance_transform_l2` column pass now builds the FH lower envelope directly from strided horizontal `u8` distances and writes rounded output directly, avoiding the full column input/output copy cycle.
   - Proof: focused 1080p all-fixture before/after showed no regressions over `1%` and `10 us`; equal-rows improved `9.19 ms -> 7.03 ms`, sparse improved `14.34 ms -> 12.61 ms`, gradient improved `19.29 ms -> 18.19 ms`, and scratch stayed `41.26 KiB`.
+  - Completed sub-task: `distance_transform_l2` now hoists the rounded-L2 lookup table once per vertical column and uses stride increments instead of repeated row-stride multiplication inside the column pass, preserving the Felzenszwalb-Huttenlocher lower-envelope algorithm and exact u8 rounding table.
+  - Proof: `cargo test -p eidos-mask distance_transform_l2 --features x86`; focused 1080p all-fixture comparison from `/tmp/eidos-dtl2-before` to `/tmp/eidos-dtl2-after` had `0` time regressions and `0` scratch regressions; strict guard showed `6/14` improvements, loose `2% / 20 us` guard showed `8/14` improvements and `0` regressions. Random R8 improved `21.78 ms -> 19.37 ms`, equal_rows GREY improved `7.44 ms -> 6.13 ms`, sparse R8 improved `12.82 ms -> 11.11 ms`, and scratch stayed `41.26 KiB`.
   - Completed sub-task: radius-1 bilateral scalar 3x3 interior rows now unroll by 8 pixels instead of 4, reducing loop overhead while preserving the exact fixed-point accumulator.
   - Proof: focused 1080p all-fixture comparison at `/tmp/eidos-bilateral-unroll8-compare.md` had `0` time regressions and `0` scratch regressions; strict guard found `15` rows over `10%` faster, and loose `3% / 50 us` guard found `55/70` rows faster.
   - Completed sub-task: CLAHE now uses a tiny static equalization lookup for tile totals up to 64 pixels, removing per-bin runtime division from the common 8x8 tile path without changing tile-local equalization semantics or scratch usage.
@@ -292,6 +295,8 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Current worst: 21.70 ms.
   - Completed: removed the column `u32` input fill and `u16` output copy from the vertical FH pass while preserving exact capped squared Euclidean semantics.
   - Proof: `cargo test -p eidos-mask distance_transform`; focused 1080p all-fixture run improved non-trivial rows with no measured regression over `1%` and `10 us`; current worst is `21.13 ms` on random/GREY.
+  - Completed: hoisted the rounded distance table and switched vertical column access to stride increments, preserving exact FH L2 semantics while reducing per-pixel overhead in the vertical output pass.
+  - Proof: `cargo test -p eidos-mask distance_transform_l2 --features x86`; focused 1080p all-fixture comparison had `0` regressions, improved `8/14` rows under the loose guard, and moved worst random rows from about `21.4-21.8 ms` to `19.4 ms` with unchanged `41.26 KiB` scratch.
 
 - [x] Reduce `filter::non_max_suppression`.
   - Previous worst: 21.51 ms before the SSSE3 row kernel.
