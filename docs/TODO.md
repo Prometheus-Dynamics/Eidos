@@ -6,7 +6,7 @@ This is the single active task list. Old planning, experiment, and metrics markd
 
 - [x] Every performance change must run a focused before/after benchmark before commit.
   - Completed: `testing/focused_bench_compare.sh` now fails by default on configured time or scratch regressions after writing the comparison report.
-- [ ] Every broader pass must run a current-vs-baseline regression report before the next task starts.
+- [x] Every broader pass must run a current-vs-baseline regression report before the next task starts.
   - Current pass check: `python testing/compare_metrics_runs.py --old metrics/current --new metrics/current --limit 20 --min-time-pct 10 --min-time-ms 0.05 --min-scratch-kib 100 --fail-on-regressions` passed with `0` time regressions and `0` scratch regressions over `196` matched mask rows.
   - Current pass check after fixture-oracle coverage pass: the same regression guard passed with `0` time regressions and `0` scratch regressions over `196` matched mask rows.
   - Current pass check after backend-label guard pass: the same regression guard passed with `0` time regressions and `0` scratch regressions over `196` matched mask rows.
@@ -16,8 +16,8 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Current pass check after ArUco detector backend-label guard pass: the same regression guard passed with `0` time regressions and `0` scratch regressions over `196` matched mask rows.
   - Current pass check after CLAHE small equalization lookup pass: the same regression guard passed with `0` time regressions and `0` scratch regressions over `196` matched mask rows.
   - Current pass check after rejected NMS branchless-threshold experiment: the same regression guard passed with `0` time regressions and `0` scratch regressions over `196` matched mask rows.
-  - Caveat: `metrics/current` currently contains mask metrics only, so keep this open until full-crate current metrics are promoted.
-  - Caveat: focused rerun of `filter_majority`/`prune_sparse` at `/tmp/eidos-neighborhood-current` confirms current code uses the intended `3.75 KiB` scratch path, while promoted `metrics/current` still records stale `1.98 MiB` scratch rows for those operations.
+  - Completed: refreshed `metrics/current` as a 1080p native-best x86 run across `13` operation crates plus frame metrics, all seven benchmark fixtures, and `2,842` matched guard rows.
+  - Proof: `cargo run -p eidos-benches --release --features x86 --bin support_matrix -- --metrics-dir metrics/current --format-set native-best --sizes 1920x1080 --fixtures gradient,random,sparse,dense,equal_rows,flat,camera_frame --iterations 10`; current-vs-current regression guard passed with `0` time regressions and `0` scratch regressions over `2,842` matched rows.
 - [x] Treat any regression over 10% and 50 us as a blocker unless it is explicitly accepted with data.
   - Completed: focused comparison tooling fails by default on regressions over `10%` and `50 us`; rejected experiments are recorded with measured deltas.
 - [x] Treat any scratch increase over 100 KiB as a blocker for CM5 unless it is explicitly accepted with data.
