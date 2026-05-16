@@ -49,7 +49,10 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Proof: OpenCV report `/tmp/eidos-opencv-refresh/opencv-quick-1080p.md`; Eidos metrics `/tmp/eidos-opencv-refresh/eidos`; joined report `/tmp/eidos-opencv-refresh/opencv-vs-eidos.md`; summary `/tmp/eidos-opencv-refresh/summary.md`.
 - [x] The hot-path dispatch for some derived-luma operations regressed without being caught immediately.
   - Completed: support-matrix backend-label tests now cover the previously fragile threshold, adaptive-threshold, grayscale-arithmetic, motion absolute/threshold difference, and scene-change rows in both default and x86-feature test builds.
-- [ ] Mask full-frame scratch growth was allowed into multiple operations without a shared memory budget.
+- [x] Mask full-frame scratch growth was allowed into multiple operations without a shared memory budget.
+  - Completed: current 1080p native-best x86 metrics now have an explicit >100 KiB scratch budget recorded below.
+  - Current top scratch offenders by operation: `contour::suzuki_abe_ccomp_border_following` peaks at `4.46 MiB`; `mask::skeletonize` peaks at `3.96 MiB`; `contour::connected_component_boundaries` peaks at `2.04 MiB`; `contour::raster_boundary_scan` peaks at `701.62 KiB`; `mask::remove_small_noise` and `mask::connected_components` peak at `613.78 KiB`; `contour::suzuki_abe_external_border_following` peaks at `514.47 KiB`; `mask::threshold_hysteresis` peaks at `512.00 KiB`; `contour::connected_component_external_boundaries` peaks at `317.34 KiB`; `mask::fill_holes` peaks at `269.12 KiB`; `color::joint_histogram` peaks at `256.00 KiB`; `mask::remove_small_holes` peaks at `253.17 KiB`; `mask::flood_fill_seeded` peaks at `128.00 KiB`.
+  - Budget direction: anything above `100 KiB` must either move to row/bitset/run storage, prove the retained state is algorithmically necessary, or be listed as an explicit CM5 memory tradeoff before acceleration work.
 
 ## Immediate Regression Fixes
 
@@ -259,6 +262,7 @@ This is the single active task list. Old planning, experiment, and metrics markd
   - Rejected sub-task: no-strong early exit is semantically valid and improved flat rows by up to `50.64%`, but it failed the full fixture guard with `22/140` time regressions; `/tmp/eidos-hysteresis-no-strong-after-regressions.md` showed camera BGRA->R8 `4.08 ms -> 5.30 ms`, dense BGR3->R8 `9.22 ms -> 11.94 ms`, and dense YUYV->R8 `7.09 ms -> 9.17 ms`. The change was removed.
   - Completed sub-task: scan-aware row draining now processes queued promoted weak pixels during the strong-pixel scan when the queue grows large, so retained queue capacity tracks live frontier pressure instead of all promoted pixels accumulated before propagation.
   - Proof: `cargo test -p eidos-mask`; `cargo fmt --check`; focused 1080p all-fixture comparison from `/tmp/eidos-hysteresis-before` to `/tmp/eidos-hysteresis-after-rerun` had `0` time regressions and `0` scratch regressions; equal-row R8 scratch dropped from `4.00 MiB` to `256.00 KiB`, gradient YUYV scratch dropped from `128.00 KiB` to `64.00 KiB`, and flat BG24->R8 improved `3.84 ms -> 3.42 ms`.
+  - Rejected sub-task: lowering the scan-drain queue cadence from `4096` to `1024` preserved correctness and reduced scratch on some rows, but failed the full fixture guard with `17` time regressions; `/tmp/eidos-hysteresis-cadence-after-regressions.md` showed sparse YUYV->GREY `2.01 ms -> 2.44 ms`, camera RGBA->GREY `4.58 ms -> 5.54 ms`, and camera RGB3->GREY `4.67 ms -> 5.56 ms`. Keep the current `4096` cadence until a no-regression queue compaction strategy is found.
 
 - [ ] Reduce `filter::clahe`.
   - Current worst: 16.48 ms on random R8 after the small-total equalization lookup pass.
