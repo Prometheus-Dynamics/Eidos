@@ -178,6 +178,16 @@ pub(crate) fn write_gradient_output_direct_row(
         GradientClampKind::Scharr => SobelLikeKernel::Scharr,
         GradientClampKind::Generic => unreachable!("generic gradient output uses row dispatch"),
     };
+    if stride == 1 {
+        let mode = match kernel {
+            SobelLikeKernel::Sobel => Gradient3x3MagnitudeMode::Sobel,
+            SobelLikeKernel::Prewitt => Gradient3x3MagnitudeMode::Prewitt,
+            SobelLikeKernel::Scharr => Gradient3x3MagnitudeMode::Scharr,
+        };
+        gradient_3x3_magnitude_u8_clamp_row(mode, a, b, c, width, magnitude);
+        write_gradient_orientation_direct_row(a, b, c, width, kernel, orientation);
+        return;
+    }
     write_gradient_output_direct_pixel(
         a,
         b,
@@ -213,6 +223,44 @@ pub(crate) fn write_gradient_output_direct_row(
             &mut orientation[x],
         );
     }
+}
+
+pub(crate) fn write_gradient_orientation_direct_row(
+    a: &[u8],
+    b: &[u8],
+    c: &[u8],
+    width: usize,
+    kernel: SobelLikeKernel,
+    orientation: &mut [u8],
+) {
+    if width == 0 {
+        return;
+    }
+    orientation[0] = gradient_orientation_direct_pixel(a, b, c, (0, 0, width.min(2) - 1), kernel);
+    for x in 1..width.saturating_sub(1) {
+        orientation[x] = gradient_orientation_direct_pixel(a, b, c, (x - 1, x, x + 1), kernel);
+    }
+    if width > 1 {
+        let x = width - 1;
+        orientation[x] = gradient_orientation_direct_pixel(a, b, c, (x - 1, x, x), kernel);
+    }
+}
+
+#[inline(always)]
+pub(crate) fn gradient_orientation_direct_pixel(
+    a: &[u8],
+    b: &[u8],
+    c: &[u8],
+    positions: (usize, usize, usize),
+    kernel: SobelLikeKernel,
+) -> u8 {
+    let (left, center, right) = positions;
+    let (gx, gy) = match kernel {
+        SobelLikeKernel::Sobel => sobel_components_strided(a, b, c, left, center, right, 1),
+        SobelLikeKernel::Prewitt => prewitt_components_strided(a, b, c, left, center, right, 1),
+        SobelLikeKernel::Scharr => scharr_components_strided(a, b, c, left, center, right, 1),
+    };
+    gradient_orientation(gx, gy)
 }
 
 #[inline(always)]
