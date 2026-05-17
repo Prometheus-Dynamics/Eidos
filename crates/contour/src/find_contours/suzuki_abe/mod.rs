@@ -31,10 +31,13 @@ pub(crate) fn trace_suzuki_abe_border_u8<const CHAIN_APPROX_SIMPLE: bool>(
         &direction_offsets,
     ) else {
         labels[start_index] = nbd | SUZUKI_U8_RIGHT_FLAG;
-        push_contour_point::<CHAIN_APPROX_SIMPLE>(&mut points, PointI {
-            x: (start_x as i32 - 1).saturating_add(roi_offset.x),
-            y: (start_y as i32 - 1).saturating_add(roi_offset.y),
-        });
+        push_contour_point::<CHAIN_APPROX_SIMPLE>(
+            &mut points,
+            PointI {
+                x: (start_x as i32 - 1).saturating_add(roi_offset.x),
+                y: (start_y as i32 - 1).saturating_add(roi_offset.y),
+            },
+        );
         return Contour { points };
     };
 
@@ -55,10 +58,13 @@ pub(crate) fn trace_suzuki_abe_border_u8<const CHAIN_APPROX_SIMPLE: bool>(
             break;
         };
 
-        push_contour_point::<CHAIN_APPROX_SIMPLE>(&mut points, PointI {
-            x: (current_x as i32 - 1).saturating_add(roi_offset.x),
-            y: (current_y as i32 - 1).saturating_add(roi_offset.y),
-        });
+        push_contour_point::<CHAIN_APPROX_SIMPLE>(
+            &mut points,
+            PointI {
+                x: (current_x as i32 - 1).saturating_add(roi_offset.x),
+                y: (current_y as i32 - 1).saturating_add(roi_offset.y),
+            },
+        );
 
         if suzuki_low_u8(labels[current_index + 1]) == 0 {
             labels[current_index] = nbd | SUZUKI_U8_RIGHT_FLAG;
@@ -105,10 +111,13 @@ pub(crate) fn trace_suzuki_abe_border<const CHAIN_APPROX_SIMPLE: bool>(
     ) else {
         if let Some(index) = suzuki_index(width, height, start_x, start_y) {
             labels[index] = -nbd;
-            push_contour_point::<CHAIN_APPROX_SIMPLE>(&mut points, PointI {
-                x: (start_x as i32).saturating_add(roi_offset.x),
-                y: (start_y as i32).saturating_add(roi_offset.y),
-            });
+            push_contour_point::<CHAIN_APPROX_SIMPLE>(
+                &mut points,
+                PointI {
+                    x: (start_x as i32).saturating_add(roi_offset.x),
+                    y: (start_y as i32).saturating_add(roi_offset.y),
+                },
+            );
         }
         return Contour { points };
     };
@@ -128,10 +137,13 @@ pub(crate) fn trace_suzuki_abe_border<const CHAIN_APPROX_SIMPLE: bool>(
             break;
         };
 
-        push_contour_point::<CHAIN_APPROX_SIMPLE>(&mut points, PointI {
-            x: (current.x as i32).saturating_add(roi_offset.x),
-            y: (current.y as i32).saturating_add(roi_offset.y),
-        });
+        push_contour_point::<CHAIN_APPROX_SIMPLE>(
+            &mut points,
+            PointI {
+                x: (current.x as i32).saturating_add(roi_offset.x),
+                y: (current.y as i32).saturating_add(roi_offset.y),
+            },
+        );
 
         if let Some(index) = suzuki_index(width, height, current.x, current.y) {
             if suzuki_label(labels, width, height, current.x + 1, current.y) == 0 {
@@ -177,10 +189,13 @@ pub(crate) fn trace_suzuki_abe_border_i16<const CHAIN_APPROX_SIMPLE: bool>(
     ) else {
         if let Some(index) = suzuki_index(width, height, start_x, start_y) {
             labels[index] = -nbd;
-            push_contour_point::<CHAIN_APPROX_SIMPLE>(&mut points, PointI {
-                x: (start_x as i32).saturating_add(roi_offset.x),
-                y: (start_y as i32).saturating_add(roi_offset.y),
-            });
+            push_contour_point::<CHAIN_APPROX_SIMPLE>(
+                &mut points,
+                PointI {
+                    x: (start_x as i32).saturating_add(roi_offset.x),
+                    y: (start_y as i32).saturating_add(roi_offset.y),
+                },
+            );
         }
         return Contour { points };
     };
@@ -190,27 +205,36 @@ pub(crate) fn trace_suzuki_abe_border_i16<const CHAIN_APPROX_SIMPLE: bool>(
         x: start_x,
         y: start_y,
     };
+    let mut current_index = start_y as usize * width + start_x as usize;
+    let direction_offsets = suzuki_i16_direction_offsets(width);
     let max_steps = width.saturating_mul(height).saturating_mul(8).max(1);
     let mut steps = 0usize;
 
     loop {
-        let Some(next) = suzuki_nonzero_counter_clockwise_i16(
-            labels, width, height, current.x, current.y, previous.x, previous.y, 1,
+        let Some((next, next_index)) = suzuki_next_counter_clockwise_i16(
+            labels,
+            width,
+            height,
+            current,
+            current_index,
+            previous,
+            &direction_offsets,
         ) else {
             break;
         };
 
-        push_contour_point::<CHAIN_APPROX_SIMPLE>(&mut points, PointI {
-            x: (current.x as i32).saturating_add(roi_offset.x),
-            y: (current.y as i32).saturating_add(roi_offset.y),
-        });
+        push_contour_point::<CHAIN_APPROX_SIMPLE>(
+            &mut points,
+            PointI {
+                x: (current.x as i32).saturating_add(roi_offset.x),
+                y: (current.y as i32).saturating_add(roi_offset.y),
+            },
+        );
 
-        if let Some(index) = suzuki_index(width, height, current.x, current.y) {
-            if suzuki_label_i16(labels, width, height, current.x + 1, current.y) == 0 {
-                labels[index] = -nbd;
-            } else if labels[index] == 1 {
-                labels[index] = nbd;
-            }
+        if current.x as usize + 1 >= width || labels[current_index + 1] == 0 {
+            labels[current_index] = -nbd;
+        } else if labels[current_index] == 1 {
+            labels[current_index] = nbd;
         }
 
         if next.x == start_x && next.y == start_y && current == first {
@@ -219,6 +243,7 @@ pub(crate) fn trace_suzuki_abe_border_i16<const CHAIN_APPROX_SIMPLE: bool>(
 
         previous = current;
         current = next;
+        current_index = next_index;
         steps = steps.saturating_add(1);
         if steps > max_steps {
             break;
@@ -244,6 +269,12 @@ pub(crate) fn suzuki_parent_border_nbd(
     } else {
         lnbd
     }
+}
+
+#[inline]
+pub(crate) fn suzuki_i16_direction_offsets(width: usize) -> [isize; 8] {
+    let row = width as isize;
+    [1, row + 1, row, row - 1, -1, -row - 1, -row, 1 - row]
 }
 
 #[inline]
@@ -328,6 +359,62 @@ pub(crate) fn suzuki_nonzero_counter_clockwise_u8_linear(
         let direction = (start + step) & 7;
         let candidate_index = center_index.wrapping_add_signed(direction_offsets[direction]);
         if suzuki_low_u8(labels[candidate_index]) != 0 {
+            return Some((candidate_index, direction));
+        }
+    }
+    None
+}
+
+#[inline]
+pub(crate) fn suzuki_next_counter_clockwise_i16(
+    labels: &[i16],
+    width: usize,
+    height: usize,
+    current: BorderPoint,
+    current_index: usize,
+    previous: BorderPoint,
+    direction_offsets: &[isize; 8],
+) -> Option<(BorderPoint, usize)> {
+    if current.x > 0
+        && current.y > 0
+        && (current.x as usize) + 1 < width
+        && (current.y as usize) + 1 < height
+    {
+        let start = suzuki_direction_index_unchecked(current.x, current.y, previous.x, previous.y);
+        let (next_index, next_direction) = suzuki_nonzero_counter_clockwise_i16_linear(
+            labels,
+            current_index,
+            start,
+            direction_offsets,
+        )?;
+        let direction = SUZUKI_DIRECTIONS[next_direction];
+        return Some((
+            BorderPoint {
+                x: current.x + direction.x,
+                y: current.y + direction.y,
+            },
+            next_index,
+        ));
+    }
+
+    let next = suzuki_nonzero_counter_clockwise_i16(
+        labels, width, height, current.x, current.y, previous.x, previous.y, 1,
+    )?;
+    let next_index = suzuki_index(width, height, next.x, next.y)?;
+    Some((next, next_index))
+}
+
+#[inline]
+pub(crate) fn suzuki_nonzero_counter_clockwise_i16_linear(
+    labels: &[i16],
+    center_index: usize,
+    start: usize,
+    direction_offsets: &[isize; 8],
+) -> Option<(usize, usize)> {
+    for step in 1..=8 {
+        let direction = (start + step) & 7;
+        let candidate_index = center_index.wrapping_add_signed(direction_offsets[direction]);
+        if labels[candidate_index] != 0 {
             return Some((candidate_index, direction));
         }
     }
