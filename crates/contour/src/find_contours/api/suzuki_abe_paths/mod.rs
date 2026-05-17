@@ -601,8 +601,17 @@ impl ContourFinder {
         for y in 0..height {
             let row = mask_rows[y];
             let row_base = y * width;
+            let dst = &mut self.suzuki_labels_i16[row_base..row_base + width];
+            if row_all_zero(row, width) {
+                dst.fill(0);
+                continue;
+            }
+            if row_all_nonzero(row, width) {
+                dst.fill(1);
+                continue;
+            }
             for x in 0..width {
-                self.suzuki_labels_i16[row_base + x] = i16::from(row[x] != 0);
+                dst[x] = i16::from(row[x] != 0);
             }
         }
 

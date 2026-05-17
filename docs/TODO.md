@@ -378,7 +378,17 @@ Mask comparison:
       decode `595.19 us`, detector total `5.61 ms`, detections/frame `0.94`.
     - CM5 neon after exact decode:
       decode `1.46 ms`, detector total `14.30 ms`, detections/frame `0.94`.
-    - Task remains open because CM5 contour trace is still about `4.97 ms` above the
+    - Added i16 CCOMP label setup row occupancy handling: all-zero rows fill
+      labels with zero, all-foreground rows fill with one, and only mixed rows
+      run per-pixel conversion. This preserves the label-plane semantics but
+      avoids scalar conversion work on uniform rows.
+    - Local x86 after row-fill label setup:
+      label setup `595.24 us`, contour `3.72 ms`, detector total `5.72 ms`,
+      detections/frame `0.94`.
+    - CM5 neon after row-fill label setup:
+      label setup `1.57 ms`, contour `9.82 ms`, detector total `14.17 ms`,
+      detections/frame `0.94`.
+    - Task remains open because CM5 contour trace is still about `4.82 ms` above the
       `5 ms` contour target.
 
 27. [ ] Second scalar/generic target: CM5 primitive path under `5 ms`.
