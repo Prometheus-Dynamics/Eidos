@@ -359,7 +359,18 @@ Mask comparison:
       mask `1.15 ms`, contour `9.82 ms`, label setup `1.77 ms`, raster
       scan/follow `7.73 ms`, filter `967.62 us`, decode `1.90 ms`,
       detector total `14.71 ms`, detections/frame `0.94`.
-    - Task remains open because CM5 contour trace is still `4.82 ms` above the
+    - Rejected a padded i16 label-plane experiment: it improved local
+      raster scan/follow from `2.78 ms` to `2.16 ms`, but setup regressed from
+      `982.02 us` to `1.68 ms` and detector total regressed from `5.86 ms` to
+      `6.21 ms`. Do not reattempt padded i16 without a setup strategy that
+      avoids the extra full-plane cost.
+    - Cleaned up the accepted i16 scan loop to reuse the row base and avoid
+      duplicate absolute-value work. Local x86 moved from detector total
+      `5.86 ms` / contour `3.85 ms` to detector total `5.69 ms` / contour
+      `3.70 ms`; CM5 neon moved from detector total `14.71 ms` / contour
+      `9.82 ms` to detector total `14.67 ms` / contour `9.80 ms`. Counts and
+      detections stayed identical.
+    - Task remains open because CM5 contour trace is still `4.80 ms` above the
       `5 ms` contour target.
 
 27. [ ] Second scalar/generic target: CM5 primitive path under `5 ms`.

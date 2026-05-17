@@ -625,7 +625,7 @@ impl ContourFinder {
             let row_base = y * width;
             let mut x = 0usize;
             while x < width {
-                let index = y * width + x;
+                let index = row_base + x;
                 if row[x] == 0 {
                     while x < width && row[x] == 0 {
                         x += 1;
@@ -670,8 +670,9 @@ impl ContourFinder {
 
                 while x < width && row[x] != 0 {
                     let value = i32::from(self.suzuki_labels_i16[row_base + x]);
-                    if value.abs() > 1 {
-                        lnbd = value.abs();
+                    let abs_value = value.abs();
+                    if abs_value > 1 {
+                        lnbd = abs_value;
                     }
                     x += 1;
                 }
@@ -695,7 +696,7 @@ impl ContourFinder {
                     }
                     nbd += 1;
                     if end_value > 1 {
-                        lnbd = end_value;
+                        lnbd = end_value.abs();
                     }
                     self.trace_suzuki_abe_ccomp_border_i16(
                         width,
