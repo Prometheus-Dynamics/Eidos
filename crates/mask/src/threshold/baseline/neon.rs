@@ -3,12 +3,13 @@
 
 use std::arch::aarch64::{
     uint8x16_t, uint16x4_t, uint16x8_t, uint32x4_t, vaddq_u16, vaddq_u32, vandq_u8, vbicq_u8,
-    vceqq_u8, vcgtq_u8, vcgtq_u16, vcgtq_u32, vcombine_u8, vcombine_u16, vdupq_n_u8, vdupq_n_u16,
-    vdupq_n_u32, vget_high_u8, vget_high_u16, vget_low_u8, vget_low_u16, vld1q_u8, vld1q_u16,
-    vld1q_u32, vld2q_u8, vmlal_n_u16, vmovl_u8, vmovl_u16, vmull_u16, vmulq_u32, vorrq_u8,
-    vqmovn_u16, vqmovn_u32, vshlq_n_u16, vst1_u8, vst1q_u8, vst1q_u16, vst1q_u32, vsubq_u16,
-    vsubq_u32,
+    vbslq_u8, vceqq_u8, vcgtq_u8, vcgtq_u16, vcgtq_u32, vcombine_u8, vcombine_u16, vdupq_n_u8,
+    vdupq_n_u16, vdupq_n_u32, vget_high_u8, vget_high_u16, vget_low_u8, vget_low_u16, vld1q_u8,
+    vld1q_u16, vld1q_u32, vld2q_u8, vmlal_n_u16, vmovl_u8, vmovl_u16, vmull_u16, vmulq_u32,
+    vorrq_u8, vqmovn_u16, vqmovn_u32, vshlq_n_u16, vst1_u8, vst1q_u8, vst1q_u16, vst1q_u32,
+    vsubq_u16, vsubq_u32,
 };
+use crate::ThresholdPolarity;
 
 pub(crate) fn add_u8_to_u16_row(data: &[u8], stride: usize, column_sums: &mut [u16]) -> usize {
     if stride == 0 {
@@ -119,6 +120,7 @@ pub(crate) fn subtract_local_stats_radius3_row(
     }
 }
 
+#[allow(dead_code)]
 pub(crate) fn adaptive_mean_radius3_offset5_threshold_row_u16(
     src_data: &[u8],
     src_stride: usize,
@@ -126,6 +128,29 @@ pub(crate) fn adaptive_mean_radius3_offset5_threshold_row_u16(
     dst_data: &mut [u8],
     width: usize,
 ) -> usize {
+    adaptive_mean_radius3_offset_threshold_row_u16(
+        src_data,
+        src_stride,
+        column_sums,
+        dst_data,
+        width,
+        5,
+        ThresholdPolarity::Binary,
+    )
+}
+
+pub(crate) fn adaptive_mean_radius3_offset_threshold_row_u16(
+    src_data: &[u8],
+    src_stride: usize,
+    column_sums: &[u16],
+    dst_data: &mut [u8],
+    width: usize,
+    offset: i16,
+    polarity: ThresholdPolarity,
+) -> usize {
+    let Ok(offset) = u16::try_from(offset.saturating_add(1)) else {
+        return 3;
+    };
     let len = width
         .min(dst_data.len())
         .min(column_sums.len())
@@ -141,12 +166,16 @@ pub(crate) fn adaptive_mean_radius3_offset5_threshold_row_u16(
                 column_sums,
                 dst_data,
                 len,
+                offset,
+                polarity,
             ),
             2 => adaptive_mean_radius3_offset5_threshold_row_u16_stride2_neon(
                 src_data,
                 column_sums,
                 dst_data,
                 len,
+                offset,
+                polarity,
             ),
             _ => 3,
         }
@@ -399,12 +428,16 @@ unsafe fn adaptive_mean_radius3_offset5_threshold_row_u16_stride1_neon(
     column_sums: &[u16],
     dst_data: &mut [u8],
     width: usize,
+    offset: u16,
+    polarity: ThresholdPolarity,
 ) -> usize {
     adaptive_mean_radius3_offset5_threshold_row_u16_core(
         |x| vld1q_u8(src_data.as_ptr().add(x)),
         column_sums,
         dst_data,
         width,
+        offset,
+        polarity,
     )
 }
 
@@ -413,12 +446,16 @@ unsafe fn adaptive_mean_radius3_offset5_threshold_row_u16_stride2_neon(
     column_sums: &[u16],
     dst_data: &mut [u8],
     width: usize,
+    offset: u16,
+    polarity: ThresholdPolarity,
 ) -> usize {
     adaptive_mean_radius3_offset5_threshold_row_u16_core(
         |x| vld2q_u8(src_data.as_ptr().add(x * 2)).0,
         column_sums,
         dst_data,
         width,
+        offset,
+        polarity,
     )
 }
 
@@ -427,6 +464,8 @@ unsafe fn adaptive_mean_radius3_offset5_threshold_row_u16_core(
     column_sums: &[u16],
     dst_data: &mut [u8],
     width: usize,
+    offset: u16,
+    polarity: ThresholdPolarity,
 ) -> usize {
     const RADIUS: usize = 3;
     if width <= RADIUS * 2 {
@@ -434,7 +473,17 @@ unsafe fn adaptive_mean_radius3_offset5_threshold_row_u16_core(
     }
     let interior_end = width - RADIUS;
     let half_count = vdupq_n_u16(24);
-    let offset_term = vdupq_n_u16(294);
+    let offset_term = vdupq_n_u16(offset.saturating_mul(49));
+    let true_value = match polarity {
+        ThresholdPolarity::Binary => 0xff,
+        ThresholdPolarity::BinaryInv => 0x00,
+    };
+    let false_value = match polarity {
+        ThresholdPolarity::Binary => 0x00,
+        ThresholdPolarity::BinaryInv => 0xff,
+    };
+    let true_value = vdupq_n_u8(true_value);
+    let false_value = vdupq_n_u8(false_value);
     let mut x = RADIUS;
     while x + 16 <= interior_end {
         let c0 = vld1q_u16(column_sums.as_ptr().add(x - 3));
@@ -458,9 +507,10 @@ unsafe fn adaptive_mean_radius3_offset5_threshold_row_u16_core(
         let src_hi = vaddq_u16(mul_u16_by_49(vmovl_u8(vget_high_u8(src))), offset_term);
         let mask_lo = vcgtq_u16(src_lo, vaddq_u16(lo_window, half_count));
         let mask_hi = vcgtq_u16(src_hi, vaddq_u16(hi_window, half_count));
+        let mask = vcombine_u8(vqmovn_u16(mask_lo), vqmovn_u16(mask_hi));
         vst1q_u8(
             dst_data.as_mut_ptr().add(x),
-            vcombine_u8(vqmovn_u16(mask_lo), vqmovn_u16(mask_hi)),
+            vbslq_u8(mask, true_value, false_value),
         );
         x += 16;
     }

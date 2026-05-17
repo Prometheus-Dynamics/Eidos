@@ -331,6 +331,17 @@ Mask comparison:
       `20.30 ms` despite reducing emitted points.
     - Remaining bottleneck is contour trace, specifically CCOMP scan/follow
       at `9.43 ms` on CM5; mask is also over target at `4.39 ms`.
+    - Added offset-aware, polarity-aware radius-3 SIMD threshold rows for the
+      detector's actual `offset=7` + `BinaryInv` adaptive mean config. This
+      removed the old scalar fallback that only accelerated `offset=5`.
+    - Current best local x86 feature run, same fixture:
+      mask `300.73 us`, contour `4.76 ms`, filter `607.71 us`, decode
+      `857.66 us`, detector total `6.76 ms`, detections/frame `0.94`.
+    - Current best CM5 neon run, same fixture:
+      mask `1.16 ms`, contour `11.59 ms`, filter `956.67 us`, decode
+      `1.91 ms`, detector total `16.43 ms`, detections/frame `0.94`.
+    - Mask now meets the first target on CM5. Task remains open because contour
+      trace is still above target by roughly `6.6 ms`.
 
 27. [ ] Second scalar/generic target: CM5 primitive path under `5 ms`.
     - Requires CHAIN_APPROX_SIMPLE, tighter candidates, and no extra full-frame

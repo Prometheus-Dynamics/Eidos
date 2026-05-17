@@ -11,7 +11,8 @@ use std::arch::x86::{
     _mm256_castsi256_si128, _mm256_cmpgt_epi16, _mm256_cmpgt_epi32, _mm256_cvtepu8_epi16,
     _mm256_cvtepu8_epi32, _mm256_cvtepu16_epi32, _mm256_extracti128_si256, _mm256_loadu_si256,
     _mm256_movemask_ps, _mm256_mullo_epi32, _mm256_packus_epi16, _mm256_set1_epi16,
-    _mm256_set1_epi32, _mm256_setzero_si256, _mm256_slli_epi16,
+    _mm256_set1_epi32, _mm256_set1_epi8, _mm256_setzero_si256, _mm256_slli_epi16,
+    _mm256_xor_si256,
 };
 #[cfg(target_arch = "x86_64")]
 use std::arch::x86_64::{
@@ -24,8 +25,10 @@ use std::arch::x86_64::{
     _mm256_castsi256_si128, _mm256_cmpgt_epi16, _mm256_cmpgt_epi32, _mm256_cvtepu8_epi16,
     _mm256_cvtepu8_epi32, _mm256_cvtepu16_epi32, _mm256_extracti128_si256, _mm256_loadu_si256,
     _mm256_movemask_ps, _mm256_mullo_epi32, _mm256_packus_epi16, _mm256_set1_epi16,
-    _mm256_set1_epi32, _mm256_setzero_si256, _mm256_slli_epi16,
+    _mm256_set1_epi32, _mm256_set1_epi8, _mm256_setzero_si256, _mm256_slli_epi16,
+    _mm256_xor_si256,
 };
+use crate::ThresholdPolarity;
 
 pub(crate) fn add_u8_to_u16_row(data: &[u8], stride: usize, column_sums: &mut [u16]) -> usize {
     if stride == 0 || !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
@@ -465,6 +468,7 @@ fn gaussian_radius3_vertical_half_u16(
     )
 }
 
+#[allow(dead_code)]
 pub(crate) fn adaptive_mean_radius3_offset5_threshold_row_u16(
     src_data: &[u8],
     src_stride: usize,
@@ -472,11 +476,34 @@ pub(crate) fn adaptive_mean_radius3_offset5_threshold_row_u16(
     dst_data: &mut [u8],
     width: usize,
 ) -> usize {
+    adaptive_mean_radius3_offset_threshold_row_u16(
+        src_data,
+        src_stride,
+        column_sums,
+        dst_data,
+        width,
+        5,
+        ThresholdPolarity::Binary,
+    )
+}
+
+pub(crate) fn adaptive_mean_radius3_offset_threshold_row_u16(
+    src_data: &[u8],
+    src_stride: usize,
+    column_sums: &[u16],
+    dst_data: &mut [u8],
+    width: usize,
+    offset: i16,
+    polarity: ThresholdPolarity,
+) -> usize {
     if src_stride == 0
         || !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2)
     {
         return 3;
     }
+    let Ok(offset) = u16::try_from(offset.saturating_add(1)) else {
+        return 3;
+    };
     let len = width
         .min(src_data.len() / src_stride)
         .min(column_sums.len())
@@ -489,6 +516,8 @@ pub(crate) fn adaptive_mean_radius3_offset5_threshold_row_u16(
                     column_sums,
                     dst_data,
                     len,
+                    offset,
+                    polarity,
                 )
             };
         }
@@ -498,6 +527,8 @@ pub(crate) fn adaptive_mean_radius3_offset5_threshold_row_u16(
                 column_sums,
                 dst_data,
                 len,
+                offset,
+                polarity,
             )
         }
     } else if src_stride == 2 {
@@ -507,6 +538,8 @@ pub(crate) fn adaptive_mean_radius3_offset5_threshold_row_u16(
                 column_sums,
                 dst_data,
                 len,
+                offset,
+                polarity,
             )
         }
     } else {
@@ -634,6 +667,8 @@ unsafe fn adaptive_mean_radius3_offset5_threshold_row_u16_avx2(
     column_sums: &[u16],
     dst_data: &mut [u8],
     width: usize,
+    offset: u16,
+    polarity: ThresholdPolarity,
 ) -> usize {
     const RADIUS: usize = 3;
     if width <= RADIUS * 2 {
@@ -641,9 +676,13 @@ unsafe fn adaptive_mean_radius3_offset5_threshold_row_u16_avx2(
     }
     let interior_end = width - RADIUS;
     let half_count = _mm256_set1_epi16(24);
-    let offset_term = _mm256_set1_epi16(294);
+    let offset_term = _mm256_set1_epi16((offset.saturating_mul(49)) as i16);
     let byte_mask = _mm256_set1_epi16(255);
     let zero = _mm256_setzero_si256();
+    let invert_mask = match polarity {
+        ThresholdPolarity::Binary => _mm256_setzero_si256(),
+        ThresholdPolarity::BinaryInv => _mm256_set1_epi8(-1),
+    };
     let mut x = RADIUS;
     while x + 16 <= interior_end {
         let c0 = unsafe { _mm256_loadu_si256(column_sums.as_ptr().add(x - 3) as *const __m256i) };
@@ -663,6 +702,7 @@ unsafe fn adaptive_mean_radius3_offset5_threshold_row_u16_avx2(
         let upper = _mm256_add_epi16(mul_u16_by_49_avx2(src), offset_term);
         let mask = _mm256_and_si256(_mm256_cmpgt_epi16(upper, lhs), byte_mask);
         let packed = _mm256_packus_epi16(mask, zero);
+        let packed = _mm256_xor_si256(packed, invert_mask);
         let lo = _mm256_castsi256_si128(packed);
         let hi = _mm256_extracti128_si256::<1>(packed);
         unsafe {
@@ -680,6 +720,8 @@ unsafe fn adaptive_mean_radius3_offset5_threshold_row_u16_sse2(
     column_sums: &[u16],
     dst_data: &mut [u8],
     width: usize,
+    offset: u16,
+    polarity: ThresholdPolarity,
 ) -> usize {
     const RADIUS: usize = 3;
     if width <= RADIUS * 2 {
@@ -687,9 +729,13 @@ unsafe fn adaptive_mean_radius3_offset5_threshold_row_u16_sse2(
     }
     let interior_end = width - RADIUS;
     let half_count = _mm_set1_epi16(24);
-    let offset_term = _mm_set1_epi16(294);
+    let offset_term = _mm_set1_epi16((offset.saturating_mul(49)) as i16);
     let byte_mask = _mm_set1_epi16(255);
     let zero = _mm_setzero_si128();
+    let invert_mask = match polarity {
+        ThresholdPolarity::Binary => _mm_setzero_si128(),
+        ThresholdPolarity::BinaryInv => _mm_set1_epi8(-1),
+    };
     let mut x = RADIUS;
     while x + 8 <= interior_end {
         let c0 = unsafe { _mm_loadu_si128(column_sums.as_ptr().add(x - 3) as *const __m128i) };
@@ -709,6 +755,7 @@ unsafe fn adaptive_mean_radius3_offset5_threshold_row_u16_sse2(
         let upper = _mm_add_epi16(mul_u16_by_49(src), offset_term);
         let mask = _mm_and_si128(_mm_cmpgt_epi16(upper, lhs), byte_mask);
         let packed = _mm_packus_epi16(mask, zero);
+        let packed = _mm_xor_si128(packed, invert_mask);
         unsafe { _mm_storel_epi64(dst_data.as_mut_ptr().add(x) as *mut __m128i, packed) };
         x += 8;
     }
@@ -721,6 +768,8 @@ unsafe fn adaptive_mean_radius3_offset5_threshold_row_u16_strided2_sse2(
     column_sums: &[u16],
     dst_data: &mut [u8],
     width: usize,
+    offset: u16,
+    polarity: ThresholdPolarity,
 ) -> usize {
     const RADIUS: usize = 3;
     if width <= RADIUS * 2 {
@@ -728,9 +777,13 @@ unsafe fn adaptive_mean_radius3_offset5_threshold_row_u16_strided2_sse2(
     }
     let interior_end = width - RADIUS;
     let half_count = _mm_set1_epi16(24);
-    let offset_term = _mm_set1_epi16(294);
+    let offset_term = _mm_set1_epi16((offset.saturating_mul(49)) as i16);
     let byte_mask = _mm_set1_epi16(255);
     let zero = _mm_setzero_si128();
+    let invert_mask = match polarity {
+        ThresholdPolarity::Binary => _mm_setzero_si128(),
+        ThresholdPolarity::BinaryInv => _mm_set1_epi8(-1),
+    };
     let mut x = RADIUS;
     while x + 8 <= interior_end {
         let c0 = unsafe { _mm_loadu_si128(column_sums.as_ptr().add(x - 3) as *const __m128i) };
@@ -750,6 +803,7 @@ unsafe fn adaptive_mean_radius3_offset5_threshold_row_u16_strided2_sse2(
         let upper = _mm_add_epi16(mul_u16_by_49(src), offset_term);
         let mask = _mm_and_si128(_mm_cmpgt_epi16(upper, lhs), byte_mask);
         let packed = _mm_packus_epi16(mask, zero);
+        let packed = _mm_xor_si128(packed, invert_mask);
         unsafe { _mm_storel_epi64(dst_data.as_mut_ptr().add(x) as *mut __m128i, packed) };
         x += 8;
     }

@@ -1,6 +1,8 @@
 pub(crate) use super::*;
+use crate::ThresholdPolarity;
 pub(crate) fn adaptive_mean_threshold_rows(
     config: AdaptiveThresholdConfig,
+    polarity: ThresholdPolarity,
     src: eidos_frame::LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     scratch: &mut Scratch,
@@ -12,15 +14,29 @@ pub(crate) fn adaptive_mean_threshold_rows(
     let radius = config.radius;
     if matches!(src.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12) {
         if radius == 3 {
-            return adaptive_mean_radius3_strided_rows_u16::<1>(config, src, dst, scratch);
+            return adaptive_mean_radius3_strided_rows_u16::<1>(
+                config, polarity, src, dst, scratch,
+            );
         }
-        return adaptive_mean_threshold_strided_rows::<1>(config, src, dst, scratch);
+        if adaptive_mean_radius_fits_u16(radius) {
+            return adaptive_mean_threshold_strided_rows_u16::<1>(
+                config, polarity, src, dst, scratch,
+            );
+        }
+        return adaptive_mean_threshold_strided_rows::<1>(config, polarity, src, dst, scratch);
     }
     if src.kind() == LumaSourceKind::Yuyv {
         if radius == 3 {
-            return adaptive_mean_radius3_strided_rows_u16::<2>(config, src, dst, scratch);
+            return adaptive_mean_radius3_strided_rows_u16::<2>(
+                config, polarity, src, dst, scratch,
+            );
         }
-        return adaptive_mean_threshold_strided_rows::<2>(config, src, dst, scratch);
+        if adaptive_mean_radius_fits_u16(radius) {
+            return adaptive_mean_threshold_strided_rows_u16::<2>(
+                config, polarity, src, dst, scratch,
+            );
+        }
+        return adaptive_mean_threshold_strided_rows::<2>(config, polarity, src, dst, scratch);
     }
     if let LumaSourceKind::PackedColor(channels) = src.kind() {
         return adaptive_mean_threshold_packed_rows(
@@ -31,6 +47,7 @@ pub(crate) fn adaptive_mean_threshold_rows(
             channels,
             luma_row_ring,
             luma_row_tags,
+            polarity,
         );
     }
     let column_sums = scratch.named_u32s("adaptive-column-sums", width);
@@ -123,9 +140,9 @@ pub(crate) fn adaptive_mean_threshold_rows(
                 }
             };
             if value >= mean.saturating_sub(config.offset) {
-                *dst = 255;
+                *dst = threshold_polarity_value(255, polarity);
             } else {
-                *dst = 0;
+                *dst = threshold_polarity_value(0, polarity);
             }
         }
     });
@@ -140,6 +157,7 @@ pub(crate) fn adaptive_mean_threshold_packed_rows(
     channels: PackedChannels,
     luma_row_ring: &mut Vec<u8>,
     luma_row_tags: &mut Vec<usize>,
+    polarity: ThresholdPolarity,
 ) -> EidosResult<()> {
     if config.radius == 3 {
         return adaptive_mean_radius3_packed_rows_u16(
@@ -150,6 +168,7 @@ pub(crate) fn adaptive_mean_threshold_packed_rows(
             channels,
             luma_row_ring,
             luma_row_tags,
+            polarity,
         );
     }
     let height = src.len();
@@ -251,6 +270,7 @@ pub(crate) fn adaptive_mean_threshold_packed_rows(
                 width,
                 vertical_count,
                 config.offset,
+                polarity,
             );
         } else {
             let mut window_sum = 0u32;
@@ -272,9 +292,9 @@ pub(crate) fn adaptive_mean_threshold_packed_rows(
                 let mean = ((window_sum + count / 2) / count) as i16;
                 let value = src_data[x] as i16;
                 dst_data[x] = if value >= mean.saturating_sub(config.offset) {
-                    255
+                    threshold_polarity_value(255, polarity)
                 } else {
-                    0
+                    threshold_polarity_value(0, polarity)
                 };
             }
         }
@@ -290,6 +310,7 @@ pub(crate) fn adaptive_mean_radius3_packed_rows_u16(
     channels: PackedChannels,
     luma_row_ring: &mut Vec<u8>,
     luma_row_tags: &mut Vec<usize>,
+    polarity: ThresholdPolarity,
 ) -> EidosResult<()> {
     const RADIUS: usize = 3;
     const RING_ROWS: usize = RADIUS * 2 + 1;
@@ -390,6 +411,7 @@ pub(crate) fn adaptive_mean_radius3_packed_rows_u16(
             vertical_count,
             config.offset,
             &full_upper_table,
+            polarity,
         );
     });
     result
@@ -472,6 +494,7 @@ pub(crate) fn subtract_luma_row_u16(data: &[u8], column_sums: &mut [u16]) {
 
 pub(crate) fn adaptive_mean_threshold_strided_rows<const STRIDE: usize>(
     config: AdaptiveThresholdConfig,
+    polarity: ThresholdPolarity,
     src: eidos_frame::LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     scratch: &mut Scratch,
@@ -544,32 +567,20 @@ pub(crate) fn adaptive_mean_threshold_strided_rows<const STRIDE: usize>(
                 width,
                 vertical_count,
                 config.offset,
+                polarity,
             );
         } else {
-            let mut window_sum = 0u32;
-            let mut left = 0usize;
-            let mut right = 0usize;
-            for x in 0..width {
-                let target_right = x.saturating_add(radius).min(width.saturating_sub(1));
-                while right <= target_right {
-                    window_sum = window_sum.saturating_add(column_sums[right]);
-                    right += 1;
-                }
-                let target_left = x.saturating_sub(radius);
-                while left < target_left {
-                    window_sum = window_sum.saturating_sub(column_sums[left]);
-                    left += 1;
-                }
-                let horizontal_count = right.saturating_sub(left) as u32;
-                let count = horizontal_count.saturating_mul(vertical_count).max(1);
-                let mean = ((window_sum + count / 2) / count) as i16;
-                let value = src_data[x * STRIDE] as i16;
-                dst_data[x] = if value >= mean.saturating_sub(config.offset) {
-                    255
-                } else {
-                    0
-                };
-            }
+            adaptive_mean_threshold_luma_row(
+                src_data,
+                STRIDE,
+                column_sums,
+                dst_data,
+                width,
+                radius,
+                vertical_count,
+                config.offset,
+                polarity,
+            );
         }
     });
     result
@@ -577,6 +588,7 @@ pub(crate) fn adaptive_mean_threshold_strided_rows<const STRIDE: usize>(
 
 pub(crate) fn adaptive_mean_radius3_strided_rows_u16<const STRIDE: usize>(
     config: AdaptiveThresholdConfig,
+    polarity: ThresholdPolarity,
     src: eidos_frame::LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     scratch: &mut Scratch,
@@ -639,6 +651,77 @@ pub(crate) fn adaptive_mean_radius3_strided_rows_u16<const STRIDE: usize>(
             vertical_count,
             config.offset,
             &full_upper_table,
+            polarity,
+        );
+    });
+    result
+}
+
+pub(crate) fn adaptive_mean_threshold_strided_rows_u16<const STRIDE: usize>(
+    config: AdaptiveThresholdConfig,
+    polarity: ThresholdPolarity,
+    src: eidos_frame::LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    scratch: &mut Scratch,
+) -> EidosResult<()> {
+    let height = src.len();
+    let width = src.width();
+    let radius = config.radius;
+    let column_sums = scratch.named_u16s("adaptive-column-sums-u16", width);
+    column_sums.fill(0);
+    let mut summed_y_min = 0usize;
+    let mut summed_y_max = 0usize;
+    if height > 0 {
+        summed_y_max = radius.min(height.saturating_sub(1));
+        for yy in summed_y_min..=summed_y_max {
+            let src_row = src.row(yy)?;
+            add_strided_row_u16::<STRIDE>(src_row.data(), width, column_sums);
+        }
+    }
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let y_min = y.saturating_sub(radius);
+        let y_max = y.saturating_add(radius).min(height.saturating_sub(1));
+        while summed_y_min < y_min {
+            let Ok(src_row) = src.row(summed_y_min) else {
+                result = Err(EidosError::InvalidFrameDescriptor {
+                    reason: "adaptive threshold source row is outside frame data",
+                });
+                return;
+            };
+            subtract_strided_row_u16::<STRIDE>(src_row.data(), width, column_sums);
+            summed_y_min += 1;
+        }
+        while summed_y_max < y_max {
+            summed_y_max += 1;
+            let Ok(src_row) = src.row(summed_y_max) else {
+                result = Err(EidosError::InvalidFrameDescriptor {
+                    reason: "adaptive threshold source row is outside frame data",
+                });
+                return;
+            };
+            add_strided_row_u16::<STRIDE>(src_row.data(), width, column_sums);
+        }
+        let vertical_count = y_max.saturating_sub(y_min).saturating_add(1) as u32;
+        let Ok(src_row) = src.row(y) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "adaptive threshold source row is outside frame data",
+            });
+            return;
+        };
+        adaptive_mean_threshold_luma_row_u16(
+            src_row.data(),
+            STRIDE,
+            column_sums,
+            dst_row.data(),
+            width,
+            radius,
+            vertical_count,
+            config.offset,
+            polarity,
         );
     });
     result
@@ -705,6 +788,7 @@ pub(crate) fn adaptive_mean_radius3_threshold_luma_row_u16(
     vertical_count: u32,
     offset: i16,
     full_upper_table: &[u32; 256],
+    polarity: ThresholdPolarity,
 ) {
     const RADIUS: usize = 3;
     const FULL_WIDTH: u32 = 7;
@@ -719,6 +803,7 @@ pub(crate) fn adaptive_mean_radius3_threshold_luma_row_u16(
             window_sum,
             horizontal_count.saturating_mul(vertical_count).max(1),
             offset,
+            polarity,
         );
     }
     if width > RADIUS * 2 {
@@ -738,13 +823,18 @@ pub(crate) fn adaptive_mean_radius3_threshold_luma_row_u16(
         let half_count = count / 2;
         let interior_end = width - RADIUS;
         #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-        let mut x = if (src_stride == 1 || src_stride == 2) && vertical_count == 7 && offset == 5 {
-            super::neon::adaptive_mean_radius3_offset5_threshold_row_u16(
+        let mut x = if (src_stride == 1 || src_stride == 2)
+            && vertical_count == 7
+            && matches!(offset, 5 | 7)
+        {
+            super::neon::adaptive_mean_radius3_offset_threshold_row_u16(
                 src_data,
                 src_stride,
                 column_sums,
                 dst_data,
                 width,
+                offset,
+                polarity,
             )
         } else {
             RADIUS
@@ -754,13 +844,18 @@ pub(crate) fn adaptive_mean_radius3_threshold_luma_row_u16(
             feature = "x86",
             any(target_arch = "x86", target_arch = "x86_64")
         ))]
-        let mut x = if (src_stride == 1 || src_stride == 2) && vertical_count == 7 && offset == 5 {
-            super::x86::adaptive_mean_radius3_offset5_threshold_row_u16(
+        let mut x = if (src_stride == 1 || src_stride == 2)
+            && vertical_count == 7
+            && matches!(offset, 5 | 7)
+        {
+            super::x86::adaptive_mean_radius3_offset_threshold_row_u16(
                 src_data,
                 src_stride,
                 column_sums,
                 dst_data,
                 width,
+                offset,
+                polarity,
             )
         } else {
             RADIUS
@@ -778,11 +873,14 @@ pub(crate) fn adaptive_mean_radius3_threshold_luma_row_u16(
                 .sum::<u32>();
         }
         while x < interior_end {
-            dst_data[x] = rounded_mean_threshold_value_with_table(
-                src_data[x * src_stride],
-                window_sum,
-                half_count,
-                &upper_table,
+            dst_data[x] = threshold_polarity_value(
+                rounded_mean_threshold_value_with_table(
+                    src_data[x * src_stride],
+                    window_sum,
+                    half_count,
+                    &upper_table,
+                ),
+                polarity,
             );
             if x + 1 < interior_end {
                 window_sum = window_sum
@@ -804,6 +902,7 @@ pub(crate) fn adaptive_mean_radius3_threshold_luma_row_u16(
             window_sum,
             horizontal_count.saturating_mul(vertical_count).max(1),
             offset,
+            polarity,
         );
     }
 }
@@ -816,6 +915,7 @@ pub(crate) fn adaptive_mean_radius3_threshold_luma_row(
     width: usize,
     vertical_count: u32,
     offset: i16,
+    polarity: ThresholdPolarity,
 ) {
     const RADIUS: usize = 3;
     const FULL_WIDTH: u32 = 7;
@@ -830,6 +930,7 @@ pub(crate) fn adaptive_mean_radius3_threshold_luma_row(
             window_sum,
             horizontal_count.saturating_mul(vertical_count).max(1),
             offset,
+            polarity,
         );
     }
     if width > RADIUS * 2 {
@@ -842,11 +943,14 @@ pub(crate) fn adaptive_mean_radius3_threshold_luma_row(
         let half_count = count / 2;
         let interior_end = width - RADIUS;
         for x in RADIUS..interior_end {
-            dst_data[x] = rounded_mean_threshold_value_with_table(
-                src_data[x * src_stride],
-                window_sum,
-                half_count,
-                &upper_table,
+            dst_data[x] = threshold_polarity_value(
+                rounded_mean_threshold_value_with_table(
+                    src_data[x * src_stride],
+                    window_sum,
+                    half_count,
+                    &upper_table,
+                ),
+                polarity,
             );
             if x + 1 < interior_end {
                 window_sum = window_sum
@@ -867,6 +971,147 @@ pub(crate) fn adaptive_mean_radius3_threshold_luma_row(
             window_sum,
             horizontal_count.saturating_mul(vertical_count).max(1),
             offset,
+            polarity,
+        );
+    }
+}
+
+pub(crate) fn adaptive_mean_threshold_luma_row(
+    src_data: &[u8],
+    src_stride: usize,
+    column_sums: &[u32],
+    dst_data: &mut [u8],
+    width: usize,
+    radius: usize,
+    vertical_count: u32,
+    offset: i16,
+    polarity: ThresholdPolarity,
+) {
+    if width == 0 {
+        return;
+    }
+    let left_end = width.min(radius);
+    for x in 0..left_end {
+        let (window_sum, horizontal_count) =
+            adaptive_box_edge_window(column_sums, width, radius, x);
+        dst_data[x] = mean_threshold_value(
+            src_data[x * src_stride],
+            window_sum,
+            horizontal_count.saturating_mul(vertical_count).max(1),
+            offset,
+            polarity,
+        );
+    }
+    if width > radius.saturating_mul(2) {
+        let full_width = radius.saturating_mul(2).saturating_add(1);
+        let mut window_sum = column_sums[..full_width].iter().copied().sum::<u32>();
+        let count = (full_width as u32).saturating_mul(vertical_count).max(1);
+        let upper_table = rounded_threshold_upper_table(count, offset);
+        let half_count = count / 2;
+        let interior_end = width - radius;
+        for x in radius..interior_end {
+            dst_data[x] = threshold_polarity_value(
+                rounded_mean_threshold_value_with_table(
+                    src_data[x * src_stride],
+                    window_sum,
+                    half_count,
+                    &upper_table,
+                ),
+                polarity,
+            );
+            if x + 1 < interior_end {
+                window_sum = window_sum
+                    .saturating_sub(column_sums[x - radius])
+                    .saturating_add(column_sums[x + radius + 1]);
+            }
+        }
+    }
+    let right_start = if width > radius.saturating_mul(2) {
+        width - radius
+    } else {
+        left_end
+    };
+    for x in right_start..width {
+        let (window_sum, horizontal_count) =
+            adaptive_box_edge_window(column_sums, width, radius, x);
+        dst_data[x] = mean_threshold_value(
+            src_data[x * src_stride],
+            window_sum,
+            horizontal_count.saturating_mul(vertical_count).max(1),
+            offset,
+            polarity,
+        );
+    }
+}
+
+pub(crate) fn adaptive_mean_threshold_luma_row_u16(
+    src_data: &[u8],
+    src_stride: usize,
+    column_sums: &[u16],
+    dst_data: &mut [u8],
+    width: usize,
+    radius: usize,
+    vertical_count: u32,
+    offset: i16,
+    polarity: ThresholdPolarity,
+) {
+    if width == 0 {
+        return;
+    }
+    let left_end = width.min(radius);
+    for x in 0..left_end {
+        let (window_sum, horizontal_count) =
+            adaptive_box_edge_window_u16(column_sums, width, radius, x);
+        dst_data[x] = mean_threshold_value(
+            src_data[x * src_stride],
+            window_sum,
+            horizontal_count.saturating_mul(vertical_count).max(1),
+            offset,
+            polarity,
+        );
+    }
+    if width > radius.saturating_mul(2) {
+        let full_width = radius.saturating_mul(2).saturating_add(1);
+        let mut window_sum = column_sums[..full_width]
+            .iter()
+            .copied()
+            .map(u32::from)
+            .sum::<u32>();
+        let count = (full_width as u32).saturating_mul(vertical_count).max(1);
+        let upper_table = rounded_threshold_upper_table(count, offset);
+        let half_count = count / 2;
+        let interior_end = width - radius;
+        for x in radius..interior_end {
+            dst_data[x] = threshold_polarity_value(
+                rounded_mean_threshold_value_with_table(
+                    src_data[x * src_stride],
+                    window_sum,
+                    half_count,
+                    &upper_table,
+                ),
+                polarity,
+            );
+            if x + 1 < interior_end {
+                window_sum = window_sum
+                    .saturating_sub(u32::from(column_sums[x - radius]))
+                    .saturating_add(u32::from(column_sums[x + radius + 1]));
+            }
+        }
+    }
+    let right_start = if width > radius.saturating_mul(2) {
+        width - radius
+    } else {
+        left_end
+    };
+    for x in right_start..width {
+        let (window_sum, horizontal_count) =
+            adaptive_box_edge_window_u16(column_sums, width, radius, x);
+        dst_data[x] = mean_threshold_value(
+            src_data[x * src_stride],
+            window_sum,
+            horizontal_count.saturating_mul(vertical_count).max(1),
+            offset,
+            polarity,
         );
     }
 }
@@ -895,7 +1140,59 @@ pub(crate) fn radius3_box_edge_window(column_sums: &[u32], width: usize, x: usiz
     (sum, x_max.saturating_sub(x_min).saturating_add(1) as u32)
 }
 
+pub(crate) fn adaptive_box_edge_window(
+    column_sums: &[u32],
+    width: usize,
+    radius: usize,
+    x: usize,
+) -> (u32, u32) {
+    let x_min = x.saturating_sub(radius);
+    let x_max = x.saturating_add(radius).min(width.saturating_sub(1));
+    let mut sum = 0u32;
+    for value in column_sums.iter().take(x_max + 1).skip(x_min) {
+        sum = sum.saturating_add(*value);
+    }
+    (sum, x_max.saturating_sub(x_min).saturating_add(1) as u32)
+}
+
+pub(crate) fn adaptive_box_edge_window_u16(
+    column_sums: &[u16],
+    width: usize,
+    radius: usize,
+    x: usize,
+) -> (u32, u32) {
+    let x_min = x.saturating_sub(radius);
+    let x_max = x.saturating_add(radius).min(width.saturating_sub(1));
+    let mut sum = 0u32;
+    for value in column_sums.iter().take(x_max + 1).skip(x_min) {
+        sum += u32::from(*value);
+    }
+    (sum, x_max.saturating_sub(x_min).saturating_add(1) as u32)
+}
+
+#[inline(always)]
+pub(crate) fn adaptive_mean_radius_fits_u16(radius: usize) -> bool {
+    radius <= 128
+}
+
 #[inline]
-pub(crate) fn mean_threshold_value(value: u8, window_sum: u32, count: u32, offset: i16) -> u8 {
-    rounded_mean_threshold_value(value, window_sum, count, offset)
+pub(crate) fn mean_threshold_value(
+    value: u8,
+    window_sum: u32,
+    count: u32,
+    offset: i16,
+    polarity: ThresholdPolarity,
+) -> u8 {
+    threshold_polarity_value(
+        rounded_mean_threshold_value(value, window_sum, count, offset),
+        polarity,
+    )
+}
+
+#[inline]
+pub(crate) fn threshold_polarity_value(value: u8, polarity: ThresholdPolarity) -> u8 {
+    match polarity {
+        ThresholdPolarity::Binary => value,
+        ThresholdPolarity::BinaryInv => !value,
+    }
 }
