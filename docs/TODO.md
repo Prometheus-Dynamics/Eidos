@@ -347,6 +347,12 @@ Mask comparison:
     - Rejected generic foreground-run `position()` scanning in the i16 CCOMP
       raster loop: local detector total regressed to `4.65 ms`. A foreground
       run skip needs a real shared `first_zero_u8` primitive before retrying.
+    - Rejected a real shared `first_zero_u8` foreground-run skip after adding
+      x86/neon/scalar helper coverage: tests passed, but local detector total
+      regressed to `4.76 ms`, so it was not kept.
+    - Rejected using `ChainApproxSimple` only for suppressed CCOMP hole
+      contours in `external_only` mode: output counts stayed valid, but local
+      detector total regressed to `4.91 ms`.
     - Remaining bottleneck is contour trace, specifically CCOMP scan/follow
       at `9.43 ms` on CM5; mask is also over target at `4.39 ms`.
     - Added offset-aware, polarity-aware radius-3 SIMD threshold rows for the
