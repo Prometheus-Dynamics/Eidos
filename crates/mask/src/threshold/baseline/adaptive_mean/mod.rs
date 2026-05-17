@@ -427,9 +427,18 @@ pub(crate) fn subtract_luma_row(data: &[u8], column_sums: &mut [u32]) {
 }
 
 pub(crate) fn add_luma_row_u16(data: &[u8], column_sums: &mut [u16]) {
-    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    let start = super::neon::add_u8_to_u16_row(data, 1, column_sums);
+    #[cfg(all(
+        not(all(feature = "neon", target_arch = "aarch64")),
+        feature = "x86",
+        any(target_arch = "x86", target_arch = "x86_64")
+    ))]
     let start = super::x86::add_u8_to_u16_row(data, 1, column_sums);
-    #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+    #[cfg(not(any(
+        all(feature = "neon", target_arch = "aarch64"),
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+    )))]
     let start = 0;
     for (sum, value) in column_sums[start..]
         .iter_mut()
@@ -440,9 +449,18 @@ pub(crate) fn add_luma_row_u16(data: &[u8], column_sums: &mut [u16]) {
 }
 
 pub(crate) fn subtract_luma_row_u16(data: &[u8], column_sums: &mut [u16]) {
-    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    let start = super::neon::subtract_u8_from_u16_row(data, 1, column_sums);
+    #[cfg(all(
+        not(all(feature = "neon", target_arch = "aarch64")),
+        feature = "x86",
+        any(target_arch = "x86", target_arch = "x86_64")
+    ))]
     let start = super::x86::subtract_u8_from_u16_row(data, 1, column_sums);
-    #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+    #[cfg(not(any(
+        all(feature = "neon", target_arch = "aarch64"),
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+    )))]
     let start = 0;
     for (sum, value) in column_sums[start..]
         .iter_mut()
@@ -633,9 +651,18 @@ pub(crate) fn add_strided_row_u16<const STRIDE: usize>(
     column_sums: &mut [u16],
 ) {
     let len = width.min(column_sums.len());
-    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    let start = super::neon::add_u8_to_u16_row(data, STRIDE, &mut column_sums[..len]);
+    #[cfg(all(
+        not(all(feature = "neon", target_arch = "aarch64")),
+        feature = "x86",
+        any(target_arch = "x86", target_arch = "x86_64")
+    ))]
     let start = super::x86::add_u8_to_u16_row(data, STRIDE, &mut column_sums[..len]);
-    #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+    #[cfg(not(any(
+        all(feature = "neon", target_arch = "aarch64"),
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+    )))]
     let start = 0;
     for (x, sum) in column_sums[start..len].iter_mut().enumerate() {
         let x = start + x;
@@ -650,9 +677,18 @@ pub(crate) fn subtract_strided_row_u16<const STRIDE: usize>(
     column_sums: &mut [u16],
 ) {
     let len = width.min(column_sums.len());
-    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    let start = super::neon::subtract_u8_from_u16_row(data, STRIDE, &mut column_sums[..len]);
+    #[cfg(all(
+        not(all(feature = "neon", target_arch = "aarch64")),
+        feature = "x86",
+        any(target_arch = "x86", target_arch = "x86_64")
+    ))]
     let start = super::x86::subtract_u8_from_u16_row(data, STRIDE, &mut column_sums[..len]);
-    #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+    #[cfg(not(any(
+        all(feature = "neon", target_arch = "aarch64"),
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+    )))]
     let start = 0;
     for (x, sum) in column_sums[start..len].iter_mut().enumerate() {
         let x = start + x;
@@ -701,7 +737,23 @@ pub(crate) fn adaptive_mean_radius3_threshold_luma_row_u16(
         };
         let half_count = count / 2;
         let interior_end = width - RADIUS;
-        #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        let mut x = if (src_stride == 1 || src_stride == 2) && vertical_count == 7 && offset == 5 {
+            super::neon::adaptive_mean_radius3_offset5_threshold_row_u16(
+                src_data,
+                src_stride,
+                column_sums,
+                dst_data,
+                width,
+            )
+        } else {
+            RADIUS
+        };
+        #[cfg(all(
+            not(all(feature = "neon", target_arch = "aarch64")),
+            feature = "x86",
+            any(target_arch = "x86", target_arch = "x86_64")
+        ))]
         let mut x = if (src_stride == 1 || src_stride == 2) && vertical_count == 7 && offset == 5 {
             super::x86::adaptive_mean_radius3_offset5_threshold_row_u16(
                 src_data,
@@ -713,7 +765,10 @@ pub(crate) fn adaptive_mean_radius3_threshold_luma_row_u16(
         } else {
             RADIUS
         };
-        #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+        #[cfg(not(any(
+            all(feature = "neon", target_arch = "aarch64"),
+            all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+        )))]
         let mut x = RADIUS;
         if x > RADIUS && x < interior_end {
             window_sum = column_sums[x - RADIUS..=x + RADIUS]

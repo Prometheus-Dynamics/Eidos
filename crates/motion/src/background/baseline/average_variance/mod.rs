@@ -1,5 +1,7 @@
 pub(crate) use super::*;
 
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+mod neon;
 #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
 mod x86;
 pub(crate) fn update_average_adapt_always_row(
@@ -75,6 +77,17 @@ pub(crate) fn update_variance_adapt_always_row(
     match source_row.kind() {
         LumaSourceKind::Native | LumaSourceKind::Nv12 => {
             let width = mean.len();
+            #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+            let start = neon::update_variance_adapt_always_native_row(
+                source_row.data(),
+                mean,
+                variance,
+                dst,
+                alpha,
+                variance_alpha,
+                absolute_threshold,
+                sigma_threshold,
+            );
             #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
             let start = x86::update_variance_adapt_always_native_row(
                 source_row.data(),
@@ -86,7 +99,10 @@ pub(crate) fn update_variance_adapt_always_row(
                 absolute_threshold,
                 sigma_threshold,
             );
-            #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+            #[cfg(not(any(
+                all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+                all(feature = "neon", target_arch = "aarch64")
+            )))]
             let start = 0usize;
             for (((mean, variance), dst), &value) in mean
                 .iter_mut()

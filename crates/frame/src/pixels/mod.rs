@@ -5,6 +5,8 @@ use crate::{
 use eidos_core::{EidosError, PixelValue, Rgb8, Rgba8, VisibleRows};
 use std::{mem::size_of, sync::OnceLock};
 
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+mod neon;
 #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
 mod x86;
 
@@ -84,9 +86,14 @@ pub fn fill_packed4_pattern_row(width: usize, row: &mut [u8], pattern: [u8; 4]) 
     if len == 0 {
         return;
     }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    let mut x = neon::fill_packed4_row(len, row, pattern);
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     let mut x = x86::fill_packed4_row(len, row, pattern);
-    #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+    #[cfg(not(any(
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+        all(feature = "neon", target_arch = "aarch64")
+    )))]
     let mut x = 0usize;
     while x < len {
         let start = x * 4;
@@ -97,9 +104,14 @@ pub fn fill_packed4_pattern_row(width: usize, row: &mut [u8], pattern: [u8; 4]) 
 
 pub fn fill_u8_row(width: usize, row: &mut [u8], value: u8) {
     let len = width.min(row.len());
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    let start = neon::fill_u8_row(len, row, value);
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     let start = x86::fill_u8_row(len, row, value);
-    #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+    #[cfg(not(any(
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+        all(feature = "neon", target_arch = "aarch64")
+    )))]
     let start = 0usize;
     row[start..len].fill(value);
 }
@@ -144,6 +156,12 @@ pub fn copy_packed_row(
 
 pub fn sparse_apply_mask_row(src: &[u8], dst: &mut [u8], value: u8) -> u32 {
     let len = src.len().min(dst.len());
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if let Some(changed) = neon::sparse_apply_mask_row(&src[..len], &mut dst[..len], value) {
+            return changed;
+        }
+    }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
         if let Some(changed) = x86::sparse_apply_mask_row(&src[..len], &mut dst[..len], value) {
@@ -158,9 +176,14 @@ pub fn saturating_sub_constant_u8_row(width: usize, row: &mut [u8], value: u8) {
     if value == 0 {
         return;
     }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    let start = neon::saturating_sub_constant_u8_row(&mut row[..len], value);
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     let start = x86::saturating_sub_constant_u8_row(&mut row[..len], value);
-    #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+    #[cfg(not(any(
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+        all(feature = "neon", target_arch = "aarch64")
+    )))]
     let start = 0usize;
     saturating_sub_constant_u8_row_scalar(&mut row[start..len], value);
 }
@@ -176,6 +199,13 @@ pub fn masked_saturating_add_else_sub_u8_row(
     if len == 0 {
         return;
     }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    let start = neon::masked_saturating_add_else_sub_u8_row(
+        &mask[..len],
+        &mut row[..len],
+        add_value,
+        sub_value,
+    );
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     let start = x86::masked_saturating_add_else_sub_u8_row(
         &mask[..len],
@@ -183,7 +213,10 @@ pub fn masked_saturating_add_else_sub_u8_row(
         add_value,
         sub_value,
     );
-    #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+    #[cfg(not(any(
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+        all(feature = "neon", target_arch = "aarch64")
+    )))]
     let start = 0usize;
     masked_saturating_add_else_sub_u8_row_scalar(
         &mask[start..len],
@@ -740,6 +773,12 @@ pub fn packed_luma_fast(pixel: &[u8], offsets: (usize, usize, usize)) -> u8 {
 }
 
 pub fn packed_luma_row(channels: PackedChannels, width: usize, src: &[u8], dst: &mut [u8]) {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if neon::packed_luma_row(channels, width, src, dst) {
+            return;
+        }
+    }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
         if x86::packed_luma_row(channels, width, src, dst) {
@@ -768,6 +807,12 @@ pub fn threshold_packed_luma_row(
         dst[..len].fill(255);
         return;
     }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if neon::threshold_packed_luma_row(channels, level, len, src, dst) {
+            return;
+        }
+    }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
         if x86::threshold_packed_luma_row(channels, level, len, src, dst) {
@@ -791,6 +836,12 @@ pub fn threshold_luma_native_row(level: u8, src: &[u8], dst: &mut [u8]) {
     if level == 0 {
         dst[..len].fill(255);
         return;
+    }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if neon::threshold_luma_native_row(level, &src[..len], &mut dst[..len]) {
+            return;
+        }
     }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
@@ -816,6 +867,12 @@ pub fn threshold_luma_strided_row(
         dst[..len].fill(255);
         return;
     }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if neon::threshold_luma_strided_row(level, stride, len, src, &mut dst[..len]) {
+            return;
+        }
+    }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
         if x86::threshold_luma_strided_row(level, stride, len, src, &mut dst[..len]) {
@@ -836,9 +893,14 @@ pub fn range_mask_u8_row(
     let src = src.get(..len).ok_or(EidosError::InvalidFrameDescriptor {
         reason: "u8 range mask source row is shorter than visible width",
     })?;
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    let start = neon::range_mask_u8_row(min_value, max_value, src, &mut dst[..len]);
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     let start = x86::range_mask_u8_row(min_value, max_value, src, &mut dst[..len]);
-    #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+    #[cfg(not(any(
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+        all(feature = "neon", target_arch = "aarch64")
+    )))]
     let start = 0usize;
     for (src, dst) in src[start..].iter().zip(dst[start..].iter_mut()) {
         *dst = 0u8.wrapping_sub((min_value <= *src && *src <= max_value) as u8);
@@ -888,9 +950,14 @@ pub fn equal_mask_u8_row(
     let src = src.get(..len).ok_or(EidosError::InvalidFrameDescriptor {
         reason: "u8 equality mask source row is shorter than visible width",
     })?;
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    let start = neon::equal_mask_u8_row(value, src, &mut dst[..len]);
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     let start = x86::equal_mask_u8_row(value, src, &mut dst[..len]);
-    #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+    #[cfg(not(any(
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+        all(feature = "neon", target_arch = "aarch64")
+    )))]
     let start = 0usize;
     for (src, dst) in src[start..].iter().zip(dst[start..].iter_mut()) {
         *dst = 0u8.wrapping_sub((*src == value) as u8);
@@ -908,9 +975,14 @@ pub fn greater_than_mask_u8_row(
     let src = src.get(..len).ok_or(EidosError::InvalidFrameDescriptor {
         reason: "u8 greater-than mask source row is shorter than visible width",
     })?;
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    let start = neon::greater_than_mask_u8_row(threshold, src, &mut dst[..len]);
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     let start = x86::greater_than_mask_u8_row(threshold, src, &mut dst[..len]);
-    #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+    #[cfg(not(any(
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+        all(feature = "neon", target_arch = "aarch64")
+    )))]
     let start = 0usize;
     for (src, dst) in src[start..].iter().zip(dst[start..].iter_mut()) {
         *dst = 0u8.wrapping_sub((*src > threshold) as u8);
@@ -924,9 +996,14 @@ pub fn abs_diff_u8_row(width: usize, lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> 
         lhs,
         rhs,
         dst,
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        neon::abs_diff_u8_row,
         #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
         x86::abs_diff_u8_row,
-        #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+        #[cfg(not(any(
+            all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+            all(feature = "neon", target_arch = "aarch64")
+        )))]
         zero_binary_u8_row,
         |lhs, rhs| lhs.abs_diff(rhs),
         "absdiff",
@@ -944,9 +1021,14 @@ pub fn saturating_add_u8_row(
         lhs,
         rhs,
         dst,
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        neon::saturating_add_u8_row,
         #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
         x86::saturating_add_u8_row,
-        #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+        #[cfg(not(any(
+            all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+            all(feature = "neon", target_arch = "aarch64")
+        )))]
         zero_binary_u8_row,
         |lhs, rhs| lhs.saturating_add(rhs),
         "saturating add",
@@ -964,9 +1046,14 @@ pub fn saturating_sub_u8_row(
         lhs,
         rhs,
         dst,
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        neon::saturating_sub_u8_row,
         #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
         x86::saturating_sub_u8_row,
-        #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+        #[cfg(not(any(
+            all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+            all(feature = "neon", target_arch = "aarch64")
+        )))]
         zero_binary_u8_row,
         |lhs, rhs| lhs.saturating_sub(rhs),
         "saturating subtract",
@@ -979,9 +1066,14 @@ pub fn min_u8_row(width: usize, lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> Eidos
         lhs,
         rhs,
         dst,
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        neon::min_u8_row,
         #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
         x86::min_u8_row,
-        #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+        #[cfg(not(any(
+            all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+            all(feature = "neon", target_arch = "aarch64")
+        )))]
         zero_binary_u8_row,
         u8::min,
         "min",
@@ -994,9 +1086,14 @@ pub fn max_u8_row(width: usize, lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> Eidos
         lhs,
         rhs,
         dst,
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        neon::max_u8_row,
         #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
         x86::max_u8_row,
-        #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+        #[cfg(not(any(
+            all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+            all(feature = "neon", target_arch = "aarch64")
+        )))]
         zero_binary_u8_row,
         u8::max,
         "max",
@@ -1019,9 +1116,14 @@ pub fn clamp_u8_row(
     } else {
         (high, low)
     };
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    let start = neon::clamp_u8_row(low, high, src, &mut dst[..len]);
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     let start = x86::clamp_u8_row(low, high, src, &mut dst[..len]);
-    #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+    #[cfg(not(any(
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+        all(feature = "neon", target_arch = "aarch64")
+    )))]
     let start = 0usize;
     for (src, dst) in src[start..].iter().copied().zip(dst[start..].iter_mut()) {
         *dst = src.clamp(low, high);
@@ -1347,6 +1449,12 @@ pub fn luma_strided_row(stride: usize, width: usize, src: &[u8], dst: &mut [u8])
         return;
     }
     let len = width.min(dst.len()).min(src.len() / stride);
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if neon::luma_strided_row(stride, len, src, &mut dst[..len]) {
+            return;
+        }
+    }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
         if x86::luma_strided_row(stride, len, src, &mut dst[..len]) {
@@ -1364,6 +1472,18 @@ pub fn difference_luma_native_mask_row(
     dst: &mut [u8],
 ) {
     let len = prev.len().min(current.len()).min(dst.len());
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if neon::difference_luma_native_mask_row(
+            mode,
+            threshold,
+            &prev[..len],
+            &current[..len],
+            &mut dst[..len],
+        ) {
+            return;
+        }
+    }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
         if x86::difference_luma_native_mask_row(
@@ -1396,6 +1516,18 @@ pub fn grayscale_arithmetic_native_row(
     if threshold == Some(0) {
         dst[..len].fill(255);
         return;
+    }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if neon::grayscale_arithmetic_native_row(
+            mode,
+            threshold,
+            &lhs[..len],
+            &rhs[..len],
+            &mut dst[..len],
+        ) {
+            return;
+        }
     }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
@@ -1438,6 +1570,20 @@ pub fn grayscale_arithmetic_strided_row(
         dst[..len].fill(255);
         return;
     }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if neon::grayscale_arithmetic_strided_row(
+            mode,
+            threshold,
+            stride,
+            len,
+            lhs,
+            rhs,
+            &mut dst[..len],
+        ) {
+            return;
+        }
+    }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
         if x86::grayscale_arithmetic_strided_row(
@@ -1465,6 +1611,12 @@ pub fn grayscale_arithmetic_strided_row(
 
 pub fn sum_abs_diff_native_row(prev: &[u8], current: &[u8]) -> u64 {
     let len = prev.len().min(current.len());
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if let Some(sum) = neon::sum_abs_diff_native_row(&prev[..len], &current[..len]) {
+            return sum;
+        }
+    }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
         if let Some(sum) = x86::sum_abs_diff_native_row(&prev[..len], &current[..len]) {
@@ -1484,6 +1636,12 @@ pub fn sum_abs_diff_luma_strided_row(
         return 0;
     }
     let len = width.min(prev.len() / stride).min(current.len() / stride);
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if let Some(sum) = neon::sum_abs_diff_luma_strided_row(stride, len, prev, current) {
+            return sum;
+        }
+    }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
         if let Some(sum) = x86::sum_abs_diff_luma_strided_row(stride, len, prev, current) {
@@ -1502,6 +1660,12 @@ pub fn sum_abs_diff_packed_luma_row(
     let len = width
         .min(prev.len() / channels.bytes_per_pixel())
         .min(current.len() / channels.bytes_per_pixel());
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if let Some(sum) = neon::sum_abs_diff_packed_luma_row(channels, len, prev, current) {
+            return sum;
+        }
+    }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
         if let Some(sum) = x86::sum_abs_diff_packed_luma_row(channels, len, prev, current) {
@@ -1591,6 +1755,12 @@ pub fn abs_diff_packed_luma_row(
         .min(dst.len())
         .min(prev.len() / channels.bytes_per_pixel())
         .min(current.len() / channels.bytes_per_pixel());
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if neon::abs_diff_packed_luma_row(channels, len, prev, current, &mut dst[..len]) {
+            return;
+        }
+    }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
         if x86::abs_diff_packed_luma_row(channels, len, prev, current, &mut dst[..len]) {
@@ -1890,6 +2060,12 @@ pub fn combine_binary_mask_row(
     dst: &mut [u8],
 ) {
     let len = lhs.len().min(rhs.len()).min(dst.len());
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if neon::combine_binary_mask_row(mode, &lhs[..len], &rhs[..len], &mut dst[..len]) {
+            return;
+        }
+    }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
         if x86::combine_binary_mask_row(mode, &lhs[..len], &rhs[..len], &mut dst[..len]) {
@@ -1900,6 +2076,12 @@ pub fn combine_binary_mask_row(
 }
 
 pub fn invert_mask_row(row: &mut [u8]) {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if neon::invert_mask_row(row) {
+            return;
+        }
+    }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
         if x86::invert_mask_row(row) {
@@ -1914,9 +2096,14 @@ pub fn gate_mask_by_threshold_row(mask: &mut [u8], gradient: &[u8], min_gradient
     if min_gradient == 0 {
         return;
     }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    let start = neon::gate_mask_by_threshold_row(&mut mask[..len], &gradient[..len], min_gradient);
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     let start = x86::gate_mask_by_threshold_row(&mut mask[..len], &gradient[..len], min_gradient);
-    #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+    #[cfg(not(any(
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+        all(feature = "neon", target_arch = "aarch64")
+    )))]
     let start = 0usize;
     for x in start..len {
         if gradient[x] < min_gradient {
@@ -1935,6 +2122,18 @@ pub fn binary_morphology_3x3_inner_row(
     let len = prev.len().min(curr.len()).min(next.len()).min(dst.len());
     if len < 3 {
         return;
+    }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if neon::binary_morphology_3x3_inner_row(
+            mode,
+            &prev[..len],
+            &curr[..len],
+            &next[..len],
+            &mut dst[..len],
+        ) {
+            return;
+        }
     }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
@@ -1982,6 +2181,12 @@ pub fn grayscale_morphology_3x3_inner_row(
 }
 
 pub fn swap_rgb_bgr_packed_row(channels: PackedChannels, width: usize, src: &[u8], dst: &mut [u8]) {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if neon::swap_rgb_bgr_packed_row(channels, width, src, dst) {
+            return;
+        }
+    }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
         if x86::swap_rgb_bgr_packed_row(channels, width, src, dst) {
@@ -2005,6 +2210,12 @@ pub fn alpha_premultiply_packed_row(
 ) -> bool {
     if !matches!(channels, PackedChannels::Rgba | PackedChannels::Bgra) {
         return false;
+    }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if neon::alpha_premultiply_packed_row(channels, width, row) {
+            return true;
+        }
     }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
@@ -2033,6 +2244,12 @@ pub fn horizontal_3tap_luma_row_u16(data: &[u8], width: usize, out: &mut [u16]) 
     if len == 0 {
         return;
     }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if neon::horizontal_3tap_luma_row_u16(&data[..len], &mut out[..len]) {
+            return;
+        }
+    }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
         if x86::horizontal_3tap_luma_row_u16(&data[..len], &mut out[..len]) {
@@ -2046,6 +2263,12 @@ pub fn horizontal_3tap_luma_row_u32(data: &[u8], width: usize, out: &mut [u32]) 
     let len = data.len().min(width).min(out.len());
     if len == 0 {
         return;
+    }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if neon::horizontal_3tap_luma_row_u32(&data[..len], &mut out[..len]) {
+            return;
+        }
     }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
@@ -2071,6 +2294,12 @@ pub fn rgb_to_ycbcr_packed_row(
         )
     ) {
         return false;
+    }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if neon::rgb_to_ycbcr_packed_row(src_channels, dst_channels, width, src, dst) {
+            return true;
+        }
     }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
@@ -2098,6 +2327,12 @@ pub fn ycbcr_to_rgb_packed_row(
     ) {
         return false;
     }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if neon::ycbcr_to_rgb_packed_row(src_channels, dst_channels, width, src, dst) {
+            return true;
+        }
+    }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
         if x86::ycbcr_to_rgb_packed_row(src_channels, dst_channels, width, src, dst) {
@@ -2110,6 +2345,12 @@ pub fn ycbcr_to_rgb_packed_row(
 
 pub fn downscale_2x2_u8_row(row0: &[u8], row1: &[u8], dst: &mut [u8]) {
     let len = dst.len().min(row0.len() / 2).min(row1.len() / 2);
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if neon::downscale_2x2_u8_row(row0, row1, &mut dst[..len]) {
+            return;
+        }
+    }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
         if x86::downscale_2x2_u8_row(row0, row1, &mut dst[..len]) {
@@ -2128,6 +2369,12 @@ pub fn mask_highlight_replace_packed_row(
     g: u8,
     b: u8,
 ) -> bool {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if neon::mask_highlight_replace_packed_row(channels, width, mask, row, r, g, b) {
+            return true;
+        }
+    }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
         if x86::mask_highlight_replace_packed_row(channels, width, mask, row, r, g, b) {
@@ -2160,6 +2407,12 @@ pub fn mask_highlight_average_packed_row(
     g: u8,
     b: u8,
 ) -> bool {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if neon::mask_highlight_average_packed_row(channels, width, mask, row, r, g, b) {
+            return true;
+        }
+    }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
         if x86::mask_highlight_average_packed_row(channels, width, mask, row, r, g, b) {
@@ -2192,6 +2445,12 @@ pub fn mask_highlight_additive_packed_row(
     g: u8,
     b: u8,
 ) -> bool {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if neon::mask_highlight_additive_packed_row(channels, width, mask, row, r, g, b) {
+            return true;
+        }
+    }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
         if x86::mask_highlight_additive_packed_row(channels, width, mask, row, r, g, b) {
@@ -2222,6 +2481,12 @@ pub fn mask_apply_rgba_replace_packed_row(
     row: &mut [u8],
     color: Rgba8,
 ) -> bool {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if neon::mask_apply_rgba_replace_packed_row(channels, width, mask, row, color) {
+            return true;
+        }
+    }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
         if x86::mask_apply_rgba_replace_packed_row(channels, width, mask, row, color) {
@@ -2394,6 +2659,12 @@ pub fn source_over_packed4_row(
     {
         return false;
     }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if neon::source_over_packed4_row(width, src, dst) {
+            return true;
+        }
+    }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
         if x86::source_over_packed4_row(width, src, dst) {
@@ -2415,6 +2686,12 @@ pub fn additive_packed4_row(
         || !matches!(src_channels, PackedChannels::Rgba | PackedChannels::Bgra)
     {
         return false;
+    }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if neon::additive_packed4_row(width, src, dst) {
+            return true;
+        }
     }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
@@ -2522,9 +2799,14 @@ pub fn median_3x3_u8_clamp_row(
         return;
     }
     dst[0] = median_3x3_u8_clamp_pixel(row0, row1, row2, 0, len);
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    let mut x = neon::median_3x3_u8_clamp_row(row0, row1, row2, len, dst);
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     let mut x = x86::median_3x3_u8_clamp_row(row0, row1, row2, len, dst);
-    #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+    #[cfg(not(any(
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+        all(feature = "neon", target_arch = "aarch64")
+    )))]
     let mut x = 1usize;
     while x < len.saturating_sub(1) {
         dst[x] = median_3x3_u8_clamp_pixel(row0, row1, row2, x, len);
@@ -2553,9 +2835,14 @@ pub fn gradient_3x3_magnitude_u8_clamp_row(
         return;
     }
     dst[0] = gradient_3x3_magnitude_u8_clamp_pixel(mode, row0, row1, row2, 0, len);
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    let mut x = neon::gradient_3x3_magnitude_u8_clamp_row(mode, row0, row1, row2, len, dst);
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     let mut x = x86::gradient_3x3_magnitude_u8_clamp_row(mode, row0, row1, row2, len, dst);
-    #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+    #[cfg(not(any(
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+        all(feature = "neon", target_arch = "aarch64")
+    )))]
     let mut x = 1usize;
     while x < len.saturating_sub(1) {
         dst[x] = gradient_3x3_magnitude_u8_clamp_pixel(mode, row0, row1, row2, x, len);
@@ -2568,44 +2855,72 @@ pub fn gradient_3x3_magnitude_u8_clamp_row(
 }
 
 pub fn first_nonzero_u8(values: &[u8]) -> Option<usize> {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        return neon::first_nonzero_u8(values);
+    }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
         return x86::first_nonzero_u8(values);
     }
-    #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+    #[cfg(not(any(
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+        all(feature = "neon", target_arch = "aarch64")
+    )))]
     {
         first_nonzero_u8_scalar(values)
     }
 }
 
 pub fn last_nonzero_u8(values: &[u8]) -> Option<usize> {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        return neon::last_nonzero_u8(values);
+    }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
         return x86::last_nonzero_u8(values);
     }
-    #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+    #[cfg(not(any(
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+        all(feature = "neon", target_arch = "aarch64")
+    )))]
     {
         last_nonzero_u8_scalar(values)
     }
 }
 
 pub fn slice_has_nonzero_u8(values: &[u8]) -> bool {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        return neon::slice_has_nonzero_u8(values);
+    }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
         return x86::slice_has_nonzero_u8(values);
     }
-    #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+    #[cfg(not(any(
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+        all(feature = "neon", target_arch = "aarch64")
+    )))]
     {
         slice_has_nonzero_u8_scalar(values)
     }
 }
 
 pub fn slice_has_zero_u8(values: &[u8]) -> bool {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        return neon::slice_has_zero_u8(values);
+    }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
         return x86::slice_has_zero_u8(values);
     }
-    #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+    #[cfg(not(any(
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+        all(feature = "neon", target_arch = "aarch64")
+    )))]
     {
         slice_has_zero_u8_scalar(values)
     }
@@ -2621,6 +2936,21 @@ pub fn packed_luma_difference_mask_row(
     current: &[u8],
     dst: &mut [u8],
 ) {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if neon::packed_luma_difference_mask_row(
+            prev_channels,
+            current_channels,
+            width,
+            mode,
+            threshold,
+            prev,
+            current,
+            dst,
+        ) {
+            return;
+        }
+    }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
         if x86::packed_luma_difference_mask_row(
@@ -3082,14 +3412,17 @@ fn mask_apply_rgba_additive_packed_row_scalar<
     }
 }
 
+#[cfg_attr(all(feature = "neon", target_arch = "aarch64"), allow(dead_code))]
 pub(super) fn first_nonzero_u8_scalar(values: &[u8]) -> Option<usize> {
     values.iter().position(|&value| value != 0)
 }
 
+#[cfg_attr(all(feature = "neon", target_arch = "aarch64"), allow(dead_code))]
 pub(super) fn last_nonzero_u8_scalar(values: &[u8]) -> Option<usize> {
     values.iter().rposition(|&value| value != 0)
 }
 
+#[cfg_attr(all(feature = "neon", target_arch = "aarch64"), allow(dead_code))]
 pub(super) fn slice_has_nonzero_u8_scalar(values: &[u8]) -> bool {
     let mut chunks = values.chunks_exact(size_of::<u64>());
     for chunk in &mut chunks {
@@ -3100,6 +3433,7 @@ pub(super) fn slice_has_nonzero_u8_scalar(values: &[u8]) -> bool {
     chunks.remainder().iter().any(|&value| value != 0)
 }
 
+#[cfg_attr(all(feature = "neon", target_arch = "aarch64"), allow(dead_code))]
 pub(super) fn slice_has_zero_u8_scalar(values: &[u8]) -> bool {
     const LO_BITS: u64 = 0x0101_0101_0101_0101;
     const HI_BITS: u64 = 0x8080_8080_8080_8080;
@@ -3420,6 +3754,7 @@ fn binary_u8_row(
     Ok(len)
 }
 
+#[cfg_attr(all(feature = "neon", target_arch = "aarch64"), allow(dead_code))]
 #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
 fn zero_binary_u8_row(_lhs: &[u8], _rhs: &[u8], _dst: &mut [u8]) -> usize {
     0
@@ -3470,6 +3805,381 @@ pub(crate) mod test_x86 {
 
     pub(crate) fn greater_than_mask_u8_row(threshold: u8, src: &[u8], dst: &mut [u8]) -> usize {
         super::x86::greater_than_mask_u8_row(threshold, src, dst)
+    }
+}
+
+#[cfg(all(test, feature = "neon", target_arch = "aarch64"))]
+#[allow(dead_code)]
+pub(crate) mod test_neon {
+    use super::{
+        BinaryMaskCombineMode, BinaryMorphology3x3Mode, Gradient3x3MagnitudeMode,
+        GrayscaleArithmeticMode, LumaDifferenceMode, PackedChannels,
+    };
+    use eidos_core::Rgba8;
+
+    pub(crate) fn packed_luma_row(
+        channels: PackedChannels,
+        width: usize,
+        src: &[u8],
+        dst: &mut [u8],
+    ) -> bool {
+        super::neon::packed_luma_row(channels, width, src, dst)
+    }
+
+    pub(crate) fn threshold_packed_luma_row(
+        channels: PackedChannels,
+        level: u8,
+        width: usize,
+        src: &[u8],
+        dst: &mut [u8],
+    ) -> bool {
+        super::neon::threshold_packed_luma_row(channels, level, width, src, dst)
+    }
+
+    pub(crate) fn threshold_luma_native_row(level: u8, src: &[u8], dst: &mut [u8]) -> bool {
+        super::neon::threshold_luma_native_row(level, src, dst)
+    }
+
+    pub(crate) fn fill_packed4_row(width: usize, row: &mut [u8], pattern: [u8; 4]) -> usize {
+        super::neon::fill_packed4_row(width, row, pattern)
+    }
+
+    pub(crate) fn fill_u8_row(width: usize, row: &mut [u8], value: u8) -> usize {
+        super::neon::fill_u8_row(width, row, value)
+    }
+
+    pub(crate) fn sparse_apply_mask_row(src: &[u8], dst: &mut [u8], value: u8) -> Option<u32> {
+        super::neon::sparse_apply_mask_row(src, dst, value)
+    }
+
+    pub(crate) fn threshold_luma_strided_row(
+        level: u8,
+        stride: usize,
+        width: usize,
+        src: &[u8],
+        dst: &mut [u8],
+    ) -> bool {
+        super::neon::threshold_luma_strided_row(level, stride, width, src, dst)
+    }
+
+    pub(crate) fn luma_strided_row(
+        stride: usize,
+        width: usize,
+        src: &[u8],
+        dst: &mut [u8],
+    ) -> bool {
+        super::neon::luma_strided_row(stride, width, src, dst)
+    }
+
+    pub(crate) fn sum_abs_diff_native_row(prev: &[u8], current: &[u8]) -> Option<u64> {
+        super::neon::sum_abs_diff_native_row(prev, current)
+    }
+
+    pub(crate) fn sum_abs_diff_luma_strided_row(
+        stride: usize,
+        width: usize,
+        prev: &[u8],
+        current: &[u8],
+    ) -> Option<u64> {
+        super::neon::sum_abs_diff_luma_strided_row(stride, width, prev, current)
+    }
+
+    pub(crate) fn sum_abs_diff_packed_luma_row(
+        channels: PackedChannels,
+        width: usize,
+        prev: &[u8],
+        current: &[u8],
+    ) -> Option<u64> {
+        super::neon::sum_abs_diff_packed_luma_row(channels, width, prev, current)
+    }
+
+    pub(crate) fn abs_diff_packed_luma_row(
+        channels: PackedChannels,
+        width: usize,
+        prev: &[u8],
+        current: &[u8],
+        dst: &mut [u8],
+    ) -> bool {
+        super::neon::abs_diff_packed_luma_row(channels, width, prev, current, dst)
+    }
+
+    pub(crate) fn packed_luma_difference_mask_row(
+        prev_channels: PackedChannels,
+        current_channels: PackedChannels,
+        width: usize,
+        mode: LumaDifferenceMode,
+        threshold: u8,
+        prev: &[u8],
+        current: &[u8],
+        dst: &mut [u8],
+    ) -> bool {
+        super::neon::packed_luma_difference_mask_row(
+            prev_channels,
+            current_channels,
+            width,
+            mode,
+            threshold,
+            prev,
+            current,
+            dst,
+        )
+    }
+
+    pub(crate) fn swap_rgb_bgr_packed_row(
+        channels: PackedChannels,
+        width: usize,
+        src: &[u8],
+        dst: &mut [u8],
+    ) -> bool {
+        super::neon::swap_rgb_bgr_packed_row(channels, width, src, dst)
+    }
+
+    pub(crate) fn alpha_premultiply_packed_row(
+        channels: PackedChannels,
+        width: usize,
+        row: &mut [u8],
+    ) -> bool {
+        super::neon::alpha_premultiply_packed_row(channels, width, row)
+    }
+
+    pub(crate) fn mask_highlight_replace_packed_row(
+        channels: PackedChannels,
+        width: usize,
+        mask: &[u8],
+        row: &mut [u8],
+        r: u8,
+        g: u8,
+        b: u8,
+    ) -> bool {
+        super::neon::mask_highlight_replace_packed_row(channels, width, mask, row, r, g, b)
+    }
+
+    pub(crate) fn mask_highlight_average_packed_row(
+        channels: PackedChannels,
+        width: usize,
+        mask: &[u8],
+        row: &mut [u8],
+        r: u8,
+        g: u8,
+        b: u8,
+    ) -> bool {
+        super::neon::mask_highlight_average_packed_row(channels, width, mask, row, r, g, b)
+    }
+
+    pub(crate) fn mask_highlight_additive_packed_row(
+        channels: PackedChannels,
+        width: usize,
+        mask: &[u8],
+        row: &mut [u8],
+        r: u8,
+        g: u8,
+        b: u8,
+    ) -> bool {
+        super::neon::mask_highlight_additive_packed_row(channels, width, mask, row, r, g, b)
+    }
+
+    pub(crate) fn mask_apply_rgba_replace_packed_row(
+        channels: PackedChannels,
+        width: usize,
+        mask: &[u8],
+        row: &mut [u8],
+        color: Rgba8,
+    ) -> bool {
+        super::neon::mask_apply_rgba_replace_packed_row(channels, width, mask, row, color)
+    }
+
+    pub(crate) fn rgb_to_ycbcr_packed_row(
+        src_channels: PackedChannels,
+        dst_channels: PackedChannels,
+        width: usize,
+        src: &[u8],
+        dst: &mut [u8],
+    ) -> bool {
+        super::neon::rgb_to_ycbcr_packed_row(src_channels, dst_channels, width, src, dst)
+    }
+
+    pub(crate) fn ycbcr_to_rgb_packed_row(
+        src_channels: PackedChannels,
+        dst_channels: PackedChannels,
+        width: usize,
+        src: &[u8],
+        dst: &mut [u8],
+    ) -> bool {
+        super::neon::ycbcr_to_rgb_packed_row(src_channels, dst_channels, width, src, dst)
+    }
+
+    pub(crate) fn source_over_packed4_row(width: usize, src: &[u8], dst: &mut [u8]) -> bool {
+        super::neon::source_over_packed4_row(width, src, dst)
+    }
+
+    pub(crate) fn additive_packed4_row(width: usize, src: &[u8], dst: &mut [u8]) -> bool {
+        super::neon::additive_packed4_row(width, src, dst)
+    }
+
+    pub(crate) fn combine_binary_mask_row(
+        mode: BinaryMaskCombineMode,
+        lhs: &[u8],
+        rhs: &[u8],
+        dst: &mut [u8],
+    ) -> bool {
+        super::neon::combine_binary_mask_row(mode, lhs, rhs, dst)
+    }
+
+    pub(crate) fn invert_mask_row(row: &mut [u8]) -> bool {
+        super::neon::invert_mask_row(row)
+    }
+
+    pub(crate) fn gate_mask_by_threshold_row(
+        mask: &mut [u8],
+        gradient: &[u8],
+        min_gradient: u8,
+    ) -> usize {
+        super::neon::gate_mask_by_threshold_row(mask, gradient, min_gradient)
+    }
+
+    pub(crate) fn binary_morphology_3x3_inner_row(
+        mode: BinaryMorphology3x3Mode,
+        prev: &[u8],
+        curr: &[u8],
+        next: &[u8],
+        dst: &mut [u8],
+    ) -> bool {
+        super::neon::binary_morphology_3x3_inner_row(mode, prev, curr, next, dst)
+    }
+
+    pub(crate) fn difference_luma_native_mask_row(
+        mode: LumaDifferenceMode,
+        threshold: u8,
+        prev: &[u8],
+        current: &[u8],
+        dst: &mut [u8],
+    ) -> bool {
+        super::neon::difference_luma_native_mask_row(mode, threshold, prev, current, dst)
+    }
+
+    pub(crate) fn grayscale_arithmetic_native_row(
+        mode: GrayscaleArithmeticMode,
+        threshold: Option<u8>,
+        lhs: &[u8],
+        rhs: &[u8],
+        dst: &mut [u8],
+    ) -> bool {
+        super::neon::grayscale_arithmetic_native_row(mode, threshold, lhs, rhs, dst)
+    }
+
+    pub(crate) fn grayscale_arithmetic_strided_row(
+        mode: GrayscaleArithmeticMode,
+        threshold: Option<u8>,
+        stride: usize,
+        width: usize,
+        lhs: &[u8],
+        rhs: &[u8],
+        dst: &mut [u8],
+    ) -> bool {
+        super::neon::grayscale_arithmetic_strided_row(mode, threshold, stride, width, lhs, rhs, dst)
+    }
+
+    pub(crate) fn horizontal_3tap_luma_row_u16(data: &[u8], out: &mut [u16]) -> bool {
+        super::neon::horizontal_3tap_luma_row_u16(data, out)
+    }
+
+    pub(crate) fn horizontal_3tap_luma_row_u32(data: &[u8], out: &mut [u32]) -> bool {
+        super::neon::horizontal_3tap_luma_row_u32(data, out)
+    }
+
+    pub(crate) fn downscale_2x2_u8_row(row0: &[u8], row1: &[u8], dst: &mut [u8]) -> bool {
+        super::neon::downscale_2x2_u8_row(row0, row1, dst)
+    }
+
+    pub(crate) fn median_3x3_u8_clamp_row(
+        row0: &[u8],
+        row1: &[u8],
+        row2: &[u8],
+        width: usize,
+        dst: &mut [u8],
+    ) -> usize {
+        super::neon::median_3x3_u8_clamp_row(row0, row1, row2, width, dst)
+    }
+
+    pub(crate) fn gradient_3x3_magnitude_u8_clamp_row(
+        mode: Gradient3x3MagnitudeMode,
+        row0: &[u8],
+        row1: &[u8],
+        row2: &[u8],
+        width: usize,
+        dst: &mut [u8],
+    ) -> usize {
+        super::neon::gradient_3x3_magnitude_u8_clamp_row(mode, row0, row1, row2, width, dst)
+    }
+
+    pub(crate) fn saturating_sub_constant_u8_row(row: &mut [u8], value: u8) -> usize {
+        super::neon::saturating_sub_constant_u8_row(row, value)
+    }
+
+    pub(crate) fn masked_saturating_add_else_sub_u8_row(
+        mask: &[u8],
+        row: &mut [u8],
+        add_value: u8,
+        sub_value: u8,
+    ) -> usize {
+        super::neon::masked_saturating_add_else_sub_u8_row(mask, row, add_value, sub_value)
+    }
+
+    pub(crate) fn abs_diff_u8_row(lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> usize {
+        super::neon::abs_diff_u8_row(lhs, rhs, dst)
+    }
+
+    pub(crate) fn saturating_add_u8_row(lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> usize {
+        super::neon::saturating_add_u8_row(lhs, rhs, dst)
+    }
+
+    pub(crate) fn saturating_sub_u8_row(lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> usize {
+        super::neon::saturating_sub_u8_row(lhs, rhs, dst)
+    }
+
+    pub(crate) fn min_u8_row(lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> usize {
+        super::neon::min_u8_row(lhs, rhs, dst)
+    }
+
+    pub(crate) fn max_u8_row(lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> usize {
+        super::neon::max_u8_row(lhs, rhs, dst)
+    }
+
+    pub(crate) fn clamp_u8_row(low: u8, high: u8, src: &[u8], dst: &mut [u8]) -> usize {
+        super::neon::clamp_u8_row(low, high, src, dst)
+    }
+
+    pub(crate) fn range_mask_u8_row(
+        min_value: u8,
+        max_value: u8,
+        src: &[u8],
+        dst: &mut [u8],
+    ) -> usize {
+        super::neon::range_mask_u8_row(min_value, max_value, src, dst)
+    }
+
+    pub(crate) fn equal_mask_u8_row(value: u8, src: &[u8], dst: &mut [u8]) -> usize {
+        super::neon::equal_mask_u8_row(value, src, dst)
+    }
+
+    pub(crate) fn greater_than_mask_u8_row(threshold: u8, src: &[u8], dst: &mut [u8]) -> usize {
+        super::neon::greater_than_mask_u8_row(threshold, src, dst)
+    }
+
+    pub(crate) fn first_nonzero_u8(values: &[u8]) -> Option<usize> {
+        super::neon::first_nonzero_u8(values)
+    }
+
+    pub(crate) fn last_nonzero_u8(values: &[u8]) -> Option<usize> {
+        super::neon::last_nonzero_u8(values)
+    }
+
+    pub(crate) fn slice_has_nonzero_u8(values: &[u8]) -> bool {
+        super::neon::slice_has_nonzero_u8(values)
+    }
+
+    pub(crate) fn slice_has_zero_u8(values: &[u8]) -> bool {
+        super::neon::slice_has_zero_u8(values)
     }
 }
 

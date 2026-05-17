@@ -4,11 +4,18 @@ impl DistanceTransform {
     pub fn new() -> Self {
         Self {
             scratch: Scratch::new(),
+            signed_inverted: None,
+            signed_inside: None,
         }
     }
 
     pub fn scratch_diagnostics(&self) -> ScratchDiagnostics {
         self.scratch.diagnostics()
+    }
+
+    pub fn retained_temp_capacity_bytes(&self) -> usize {
+        retained_mask_capacity_bytes(self.signed_inverted.as_ref())
+            .saturating_add(retained_mask_capacity_bytes(self.signed_inside.as_ref()))
     }
 
     pub fn apply(&mut self, args: DistanceTransformArgs<'_>) -> EidosResult<()> {
@@ -26,7 +33,35 @@ impl DistanceTransform {
                 distance_transform_chessboard(args.src, args.dst, &mut self.scratch)
             }
             DistanceMetric::L2 => distance_transform_l2(args.src, args.dst, &mut self.scratch),
+            DistanceMetric::SignedL2Bias128 => self.apply_signed_l2_bias128(args),
         }
+    }
+
+    pub fn apply_signed_l2_bias128(&mut self, args: DistanceTransformArgs<'_>) -> EidosResult<()> {
+        validate_mask_dst(args.src)?;
+        validate_mask_dst(args.dst)?;
+        validate_same_dimensions(args.src.as_frame(), args.dst.as_frame())?;
+        validate_no_alias_if_required(args.src.as_frame(), args.dst.as_frame())?;
+        validate_writable(args.dst.as_frame_mut())?;
+
+        ensure_reusable_mask_like(args.src, &mut self.signed_inverted)?;
+        ensure_reusable_mask_like(args.src, &mut self.signed_inside)?;
+
+        let inverted = self
+            .signed_inverted
+            .as_mut()
+            .expect("signed distance inverted buffer");
+        invert_binary_mask_into(args.src, inverted)?;
+
+        let inside = self
+            .signed_inside
+            .as_mut()
+            .expect("signed distance inside buffer");
+        distance_transform_l2(args.src, inside, &mut self.scratch)?;
+
+        distance_transform_l2(inverted, args.dst, &mut self.scratch)?;
+
+        encode_signed_l2_bias128_with_outside_in_dst(args.src, inside, args.dst)
     }
 
     pub fn label_policy(&self) -> DistanceLabelPolicy {
@@ -38,4 +73,76 @@ impl Default for DistanceTransform {
     fn default() -> Self {
         Self::new()
     }
+}
+
+fn ensure_reusable_mask_like(src: &MaskFrame, slot: &mut Option<MaskFrame>) -> EidosResult<()> {
+    let needs_alloc = slot
+        .as_ref()
+        .is_none_or(|mask| mask.as_frame().meta().format != src.as_frame().meta().format);
+    if needs_alloc {
+        *slot = Some(allocate_mask_like(eidos_frame::AllocateMaskLike {
+            src: src.as_frame(),
+            timestamp: src.as_frame().meta().timestamp,
+            stride_alignment: None,
+            plane_alignment: None,
+        })?);
+    }
+    if let Some(mask) = slot.as_mut() {
+        mask.as_frame_mut().meta_mut().timestamp = src.as_frame().meta().timestamp;
+    }
+    Ok(())
+}
+
+fn retained_mask_capacity_bytes(mask: Option<&MaskFrame>) -> usize {
+    let Some(mask) = mask else {
+        return 0;
+    };
+    let planes = mask.as_frame().planes();
+    planes.first().map(|plane| plane.data().len()).unwrap_or(0)
+}
+
+fn invert_binary_mask_into(src: &MaskFrame, dst: &mut MaskFrame) -> EidosResult<()> {
+    let src_rows = src.as_frame().visible_rows(0)?;
+    let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
+    dst_rows.for_each_row_mut(|y, mut dst| {
+        let src = src_rows
+            .row(y)
+            .expect("signed distance source row should match destination row");
+        for (out, &value) in dst.data().iter_mut().zip(src.data().iter()) {
+            *out = if value == 0 { 255 } else { 0 };
+        }
+    });
+    Ok(())
+}
+
+fn encode_signed_l2_bias128_with_outside_in_dst(
+    src: &MaskFrame,
+    inside: &MaskFrame,
+    dst: &mut MaskFrame,
+) -> EidosResult<()> {
+    let src_rows = src.as_frame().visible_rows(0)?;
+    let inside_rows = inside.as_frame().visible_rows(0)?;
+    let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
+    dst_rows.for_each_row_mut(|y, mut dst| {
+        let src = src_rows
+            .row(y)
+            .expect("signed distance source row should match destination row");
+        let inside = inside_rows
+            .row(y)
+            .expect("signed distance inside row should match destination row");
+        for ((out, &mask), &inside_distance) in dst
+            .data()
+            .iter_mut()
+            .zip(src.data().iter())
+            .zip(inside.data().iter())
+        {
+            let outside_distance = *out;
+            *out = if mask == 0 {
+                128u8.saturating_sub(outside_distance.min(128))
+            } else {
+                128u8.saturating_add(inside_distance.min(127))
+            };
+        }
+    });
+    Ok(())
 }

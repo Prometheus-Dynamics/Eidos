@@ -48,6 +48,17 @@ impl ConnectedComponents {
         }
     }
 
+    pub fn with_algorithm_and_connectivity(
+        algorithm: ConnectedComponentsAlgorithm,
+        connectivity: Connectivity,
+    ) -> Self {
+        Self {
+            algorithm,
+            connectivity,
+            ..Self::new()
+        }
+    }
+
     pub fn algorithm(&self) -> ConnectedComponentsAlgorithm {
         self.algorithm
     }
@@ -83,10 +94,18 @@ impl ConnectedComponents {
     }
 
     pub fn scratch_capacity_bytes(&self) -> usize {
-        self.labels
+        self.label_capacity_bytes()
+            .saturating_add(self.retained_workspace_capacity_bytes())
+    }
+
+    pub fn label_capacity_bytes(&self) -> usize {
+        self.labels.capacity().saturating_mul(size_of::<u32>())
+    }
+
+    pub fn retained_workspace_capacity_bytes(&self) -> usize {
+        self.queue
             .capacity()
-            .saturating_mul(size_of::<u32>())
-            .saturating_add(self.queue.capacity().saturating_mul(size_of::<usize>()))
+            .saturating_mul(size_of::<usize>())
             .saturating_add(
                 self.runs
                     .capacity()
@@ -130,23 +149,54 @@ impl ConnectedComponents {
             )
     }
 
+    /// Drop reusable internal workspace while keeping the current component output.
+    ///
+    /// This is intended for memory-sensitive pipelines that prefer returning
+    /// capacity to the allocator after a pass over avoiding allocation on the
+    /// next pass.
+    pub fn release_retained_workspace(&mut self) {
+        self.labels = Vec::new();
+        self.queue = Vec::new();
+        self.runs = Vec::new();
+        self.previous_runs = Vec::new();
+        self.current_runs = Vec::new();
+        self.parent_labels = Vec::new();
+        self.final_labels = Vec::new();
+        self.filter_label_marks = Vec::new();
+        self.top_component_scratch = Vec::new();
+    }
+
+    /// Move the current component output out of the workspace.
+    pub fn take_components(&mut self) -> Components {
+        std::mem::take(&mut self.components)
+    }
+
+    /// Move component output out, then drop all retained reusable workspace.
+    pub fn take_components_and_release_retained_workspace(&mut self) -> Components {
+        let components = self.take_components();
+        self.release_retained_workspace();
+        components
+    }
+
     pub fn components(&self) -> &Components {
         &self.components
     }
 
     pub fn run_spans(&self) -> impl Iterator<Item = ComponentRunSpan> + '_ {
         self.runs.iter().filter_map(|run| {
+            let y = run.y as usize;
+            let start_x = run.start_x as usize;
             let label = self
                 .labels
-                .get(run.y.checked_mul(self.width)?.checked_add(run.start_x)?)
+                .get(y.checked_mul(self.width)?.checked_add(start_x)?)
                 .copied()?;
             if label == 0 {
                 return None;
             }
             Some(ComponentRunSpan {
-                y: self.origin_y.saturating_add(run.y as u32),
-                start_x: self.origin_x.saturating_add(run.start_x as u32),
-                end_x: self.origin_x.saturating_add(run.end_x as u32),
+                y: self.origin_y.saturating_add(run.y),
+                start_x: self.origin_x.saturating_add(run.start_x),
+                end_x: self.origin_x.saturating_add(run.end_x),
                 label,
             })
         })
@@ -155,6 +205,9 @@ impl ConnectedComponents {
     pub fn apply(&mut self, args: ConnectedComponentsArgs<'_>) -> EidosResult<&Components> {
         match self.algorithm {
             ConnectedComponentsAlgorithm::RunLength => self.apply_run_length(args),
+            ConnectedComponentsAlgorithm::Block2x2RunLength => {
+                self.apply_block2x2_run_length(args)
+            }
             ConnectedComponentsAlgorithm::FloodFill => self.apply_flood_fill(args),
         }
     }
@@ -166,6 +219,8 @@ impl ConnectedComponents {
             ConnectedComponentsAlgorithm::RunLength => {
                 self.apply_run_length_rows(&mask_rows, width, height, x_offset, y_offset)
             }
+            ConnectedComponentsAlgorithm::Block2x2RunLength => self
+                .apply_block2x2_run_length_rows(&mask_rows, width, height, x_offset, y_offset),
             ConnectedComponentsAlgorithm::FloodFill => {
                 self.apply_flood_fill_rows(&mask_rows, width, height, x_offset, y_offset)
             }
@@ -196,6 +251,11 @@ impl ConnectedComponents {
             .ok_or(EidosError::InvalidFrameDescriptor {
                 reason: "component label buffer size overflowed",
             })?;
+        if width > u32::MAX as usize || height > u32::MAX as usize {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "component run coordinates exceed u32 capacity",
+            });
+        }
         self.labels.clear();
         self.labels.resize(pixels, 0);
         self.components.items.clear();
@@ -250,6 +310,28 @@ impl ConnectedComponents {
         self.apply_without_label_image(args)
     }
 
+    pub fn apply_block2x2_run_length(
+        &mut self,
+        args: ConnectedComponentsArgs<'_>,
+    ) -> EidosResult<&Components> {
+        validate_mask_dst(args.mask)?;
+        let rows = args.mask.as_frame().visible_rows(0)?;
+        let width = rows.row_bytes();
+        let height = rows.len();
+        self.apply_block2x2_run_length_rows(&rows, width, height, 0, 0)
+    }
+
+    pub fn apply_block2x2_run_length_without_label_image(
+        &mut self,
+        args: ConnectedComponentsArgs<'_>,
+    ) -> EidosResult<&Components> {
+        validate_mask_dst(args.mask)?;
+        let rows = args.mask.as_frame().visible_rows(0)?;
+        let width = rows.row_bytes();
+        let height = rows.len();
+        self.apply_block2x2_run_length_rows_with_label_policy(&rows, width, height, 0, 0, false)
+    }
+
     pub fn apply_without_label_image(
         &mut self,
         args: ConnectedComponentsArgs<'_>,
@@ -258,7 +340,18 @@ impl ConnectedComponents {
         let rows = args.mask.as_frame().visible_rows(0)?;
         let width = rows.row_bytes();
         let height = rows.len();
-        self.apply_run_length_rows_with_label_policy(&rows, width, height, 0, 0, false)
+        match self.algorithm {
+            ConnectedComponentsAlgorithm::RunLength => {
+                self.apply_run_length_rows_with_label_policy(&rows, width, height, 0, 0, false)
+            }
+            ConnectedComponentsAlgorithm::Block2x2RunLength => self
+                .apply_block2x2_run_length_rows_with_label_policy(
+                    &rows, width, height, 0, 0, false,
+                ),
+            ConnectedComponentsAlgorithm::FloodFill => self.apply_flood_fill_rows(
+                &rows, width, height, 0, 0,
+            ),
+        }
     }
 
     fn apply_run_length_rows<R: ComponentRowSource + ?Sized>(
@@ -283,27 +376,7 @@ impl ConnectedComponents {
         y_offset: u32,
         write_label_image: bool,
     ) -> EidosResult<&Components> {
-        let pixels = width
-            .checked_mul(height)
-            .ok_or(EidosError::InvalidFrameDescriptor {
-                reason: "component label buffer size overflowed",
-            })?;
-        self.labels.clear();
-        if write_label_image {
-            self.labels.resize(pixels, 0);
-        } else if self.labels.capacity() != 0 {
-            self.labels.shrink_to(0);
-        }
-        self.components.items.clear();
-        self.width = width;
-        self.height = height;
-        self.origin_x = x_offset;
-        self.origin_y = y_offset;
-
-        self.runs.clear();
-        self.previous_runs.clear();
-        self.current_runs.clear();
-        self.parent_labels.clear();
+        self.prepare_run_length_state(width, height, x_offset, y_offset, write_label_image)?;
         self.parent_labels.push(0);
         let mut next_label = 1u32;
 
@@ -327,9 +400,9 @@ impl ConnectedComponents {
                 next_label = next_label.saturating_add(1);
                 self.parent_labels.push(label);
                 let run = ComponentRun {
-                    y,
-                    start_x,
-                    end_x,
+                    y: y as u32,
+                    start_x: start_x as u32,
+                    end_x: end_x as u32,
                     label,
                 };
                 for previous in self.previous_runs.iter().copied() {
@@ -343,6 +416,54 @@ impl ConnectedComponents {
             std::mem::swap(&mut self.previous_runs, &mut self.current_runs);
         }
 
+        self.finalize_run_components(width, next_label, x_offset, y_offset, write_label_image)
+    }
+
+    fn prepare_run_length_state(
+        &mut self,
+        width: usize,
+        height: usize,
+        x_offset: u32,
+        y_offset: u32,
+        write_label_image: bool,
+    ) -> EidosResult<()> {
+        let pixels = width
+            .checked_mul(height)
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "component label buffer size overflowed",
+            })?;
+        if width > u32::MAX as usize || height > u32::MAX as usize {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "component run coordinates exceed u32 capacity",
+            });
+        }
+        self.labels.clear();
+        if write_label_image {
+            self.labels.resize(pixels, 0);
+        } else if self.labels.capacity() != 0 {
+            self.labels.shrink_to(0);
+        }
+        self.components.items.clear();
+        self.width = width;
+        self.height = height;
+        self.origin_x = x_offset;
+        self.origin_y = y_offset;
+
+        self.runs.clear();
+        self.previous_runs.clear();
+        self.current_runs.clear();
+        self.parent_labels.clear();
+        Ok(())
+    }
+
+    fn finalize_run_components(
+        &mut self,
+        width: usize,
+        next_label: u32,
+        x_offset: u32,
+        y_offset: u32,
+        write_label_image: bool,
+    ) -> EidosResult<&Components> {
         self.final_labels.clear();
         self.final_labels.resize(next_label as usize, 0);
         let mut next_final_label = 1u32;
@@ -354,10 +475,10 @@ impl ConnectedComponents {
                 self.components.items.push(Component {
                     label,
                     area: 0,
-                    min_x: x_offset.saturating_add(run.start_x as u32),
-                    min_y: y_offset.saturating_add(run.y as u32),
-                    max_x: x_offset.saturating_add(run.end_x as u32),
-                    max_y: y_offset.saturating_add(run.y as u32),
+                    min_x: x_offset.saturating_add(run.start_x),
+                    min_y: y_offset.saturating_add(run.y),
+                    max_x: x_offset.saturating_add(run.end_x),
+                    max_y: y_offset.saturating_add(run.y),
                 });
                 self.final_labels[root] = label;
                 label
@@ -371,19 +492,16 @@ impl ConnectedComponents {
                 .ok_or(EidosError::InvalidFrameDescriptor {
                     reason: "component RLE label index is outside component table",
                 })?;
-            let run_area = run.end_x.saturating_sub(run.start_x).saturating_add(1) as u32;
+            let run_area = run.end_x.saturating_sub(run.start_x).saturating_add(1);
             component.area = component.area.saturating_add(run_area);
-            component.min_x = component
-                .min_x
-                .min(x_offset.saturating_add(run.start_x as u32));
-            component.min_y = component.min_y.min(y_offset.saturating_add(run.y as u32));
-            component.max_x = component
-                .max_x
-                .max(x_offset.saturating_add(run.end_x as u32));
-            component.max_y = component.max_y.max(y_offset.saturating_add(run.y as u32));
+            component.min_x = component.min_x.min(x_offset.saturating_add(run.start_x));
+            component.min_y = component.min_y.min(y_offset.saturating_add(run.y));
+            component.max_x = component.max_x.max(x_offset.saturating_add(run.end_x));
+            component.max_y = component.max_y.max(y_offset.saturating_add(run.y));
             if write_label_image {
-                for x in run.start_x..=run.end_x {
-                    self.labels[run.y * width + x] = final_label;
+                let y = run.y as usize;
+                for x in run.start_x as usize..=run.end_x as usize {
+                    self.labels[y * width + x] = final_label;
                 }
             }
         }
@@ -400,6 +518,75 @@ impl ConnectedComponents {
             },
         };
         Ok(&self.components)
+    }
+
+    fn apply_block2x2_run_length_rows<R: ComponentRowSource + ?Sized>(
+        &mut self,
+        mask_rows: &R,
+        width: usize,
+        height: usize,
+        x_offset: u32,
+        y_offset: u32,
+    ) -> EidosResult<&Components> {
+        self.apply_block2x2_run_length_rows_with_label_policy(
+            mask_rows, width, height, x_offset, y_offset, true,
+        )
+    }
+
+    fn apply_block2x2_run_length_rows_with_label_policy<R: ComponentRowSource + ?Sized>(
+        &mut self,
+        mask_rows: &R,
+        width: usize,
+        height: usize,
+        x_offset: u32,
+        y_offset: u32,
+        write_label_image: bool,
+    ) -> EidosResult<&Components> {
+        self.prepare_run_length_state(width, height, x_offset, y_offset, write_label_image)?;
+        self.parent_labels.push(0);
+        let mut next_label = 1u32;
+
+        for y in 0..height {
+            let row = mask_rows.row(y, "component block-RLE scan row is outside frame data")?;
+            self.current_runs.clear();
+            let mut x = 0usize;
+            while x < width {
+                while x < width && block_pair_is_background(row, x, width) {
+                    x = x.saturating_add(2);
+                }
+                if x >= width {
+                    break;
+                }
+                let mut start_x = x;
+                if row[start_x] == 0 && start_x + 1 < width && row[start_x + 1] != 0 {
+                    start_x += 1;
+                }
+                x = start_x;
+                while x < width && row[x] != 0 {
+                    x += 1;
+                }
+                let end_x = x - 1;
+                let label = next_label;
+                next_label = next_label.saturating_add(1);
+                self.parent_labels.push(label);
+                let run = ComponentRun {
+                    y: y as u32,
+                    start_x: start_x as u32,
+                    end_x: end_x as u32,
+                    label,
+                };
+                for previous in self.previous_runs.iter().copied() {
+                    if runs_touch(self.connectivity, run, previous) {
+                        union_labels(&mut self.parent_labels, run.label, previous.label);
+                    }
+                }
+                self.current_runs.push(run);
+                self.runs.push(run);
+            }
+            std::mem::swap(&mut self.previous_runs, &mut self.current_runs);
+        }
+
+        self.finalize_run_components(width, next_label, x_offset, y_offset, write_label_image)
     }
 
     pub fn labels(&self) -> &[u32] {
@@ -498,8 +685,8 @@ impl ConnectedComponents {
                     .map(|component| component.area <= max_area)
                     .unwrap_or(false);
             if remove {
-                let row_start = run.y * stride;
-                data[row_start + run.start_x..=row_start + run.end_x].fill(0);
+                let row_start = run.y as usize * stride;
+                data[row_start + run.start_x as usize..=row_start + run.end_x as usize].fill(0);
             }
         }
         Ok(())
@@ -991,6 +1178,10 @@ fn runs_touch(connectivity: Connectivity, current: ComponentRun, previous: Compo
         Connectivity::Eight => current.end_x.saturating_add(1),
     };
     current_start <= previous.end_x && previous.start_x <= current_end
+}
+
+fn block_pair_is_background(row: &[u8], x: usize, width: usize) -> bool {
+    row[x] == 0 && (x + 1 >= width || row[x + 1] == 0)
 }
 
 fn find_label(parents: &mut [u32], label: u32) -> u32 {

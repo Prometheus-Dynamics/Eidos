@@ -27,25 +27,53 @@ pub(crate) fn append_mask_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
         ("threshold_otsu", LUMA_NATIVE, LUMA_DERIVED),
         ("threshold_adaptive_mean", LUMA_NATIVE, LUMA_DERIVED),
         ("threshold_adaptive_gaussian", LUMA_NATIVE, LUMA_DERIVED),
+        ("threshold_bradley_roth", LUMA_NATIVE, LUMA_DERIVED),
         ("threshold_hysteresis", LUMA_NATIVE, LUMA_DERIVED),
         ("threshold_triangle", LUMA_NATIVE, LUMA_DERIVED),
         ("threshold_sauvola", LUMA_NATIVE, LUMA_DERIVED),
         ("threshold_niblack", LUMA_NATIVE, LUMA_DERIVED),
+        ("threshold_integral_sauvola", LUMA_NATIVE, LUMA_DERIVED),
+        ("threshold_integral_niblack", LUMA_NATIVE, LUMA_DERIVED),
+        ("threshold_mean_sauvola_cascade", LUMA_NATIVE, LUMA_DERIVED),
         ("invert", MASK_NATIVE, EMPTY_FORMATS),
         ("apply_luma_arithmetic", LUMA_NATIVE, LUMA_DERIVED),
         ("combine", MASK_NATIVE, EMPTY_FORMATS),
         ("morphology", MASK_NATIVE, EMPTY_FORMATS),
+        ("morphology_erode_rect_radius2", MASK_NATIVE, EMPTY_FORMATS),
+        ("morphology_dilate_rect_radius2", MASK_NATIVE, EMPTY_FORMATS),
         ("hit_or_miss", MASK_NATIVE, EMPTY_FORMATS),
         ("reconstruct_morphology", MASK_NATIVE, EMPTY_FORMATS),
         ("connected_components", MASK_NATIVE, EMPTY_FORMATS),
+        ("component_stats_run_length", MASK_NATIVE, EMPTY_FORMATS),
+        (
+            "component_stats_block2x2_run_length",
+            MASK_NATIVE,
+            EMPTY_FORMATS,
+        ),
+        (
+            "component_stats_quad_like_candidates",
+            MASK_NATIVE,
+            EMPTY_FORMATS,
+        ),
+        (
+            "component_stats_run_length_release_workspace",
+            MASK_NATIVE,
+            EMPTY_FORMATS,
+        ),
         ("downscale", MASK_NATIVE, EMPTY_FORMATS),
         ("fill_holes", MASK_NATIVE, EMPTY_FORMATS),
         ("clear_border", MASK_NATIVE, EMPTY_FORMATS),
         ("flood_fill_seeded", MASK_NATIVE, EMPTY_FORMATS),
         ("flood_fill_luma_tolerance", LUMA_NATIVE, LUMA_DERIVED),
         ("distance_transform", MASK_NATIVE, EMPTY_FORMATS),
+        ("distance_transform_cityblock", MASK_NATIVE, EMPTY_FORMATS),
         ("distance_transform_chessboard", MASK_NATIVE, EMPTY_FORMATS),
         ("distance_transform_l2", MASK_NATIVE, EMPTY_FORMATS),
+        (
+            "distance_transform_signed_l2_bias128",
+            MASK_NATIVE,
+            EMPTY_FORMATS,
+        ),
         ("remove_small_noise", MASK_NATIVE, EMPTY_FORMATS),
         ("remove_small_holes", MASK_NATIVE, EMPTY_FORMATS),
         ("prepare_watershed", MASK_NATIVE, EMPTY_FORMATS),
@@ -123,6 +151,7 @@ pub(crate) fn append_filter_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
     for (operation, native, costly) in [
         ("blur_gaussian", LUMA_NATIVE, LUMA_DERIVED),
         ("blur_median", LUMA_NATIVE, LUMA_DERIVED),
+        ("blur_median_radius2", LUMA_NATIVE, LUMA_DERIVED),
         ("convolve_luma", LUMA_NATIVE, LUMA_DERIVED),
         ("edge_luma", LUMA_NATIVE, LUMA_DERIVED),
         ("sobel_edges", LUMA_NATIVE, LUMA_DERIVED),
@@ -131,20 +160,38 @@ pub(crate) fn append_filter_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
         ("compute_gradient", LUMA_NATIVE, LUMA_DERIVED),
         ("convolve_luma_f32", LUMA_NATIVE, LUMA_DERIVED),
         ("contrast_stretch", LUMA_NATIVE, EMPTY_FORMATS),
+        (
+            "tile_percentile_contrast_stretch",
+            LUMA_NATIVE,
+            EMPTY_FORMATS,
+        ),
+        ("tile_mean_stddev_normalize", LUMA_NATIVE, EMPTY_FORMATS),
+        (
+            "tile_mean_stddev_fixed_point_normalize",
+            LUMA_NATIVE,
+            EMPTY_FORMATS,
+        ),
+        ("integral_mean_stddev_normalize", LUMA_NATIVE, EMPTY_FORMATS),
+        ("row_ring_mean_stddev_normalize", LUMA_NATIVE, LUMA_DERIVED),
+        ("tile_mean_gain_map_correction", LUMA_NATIVE, EMPTY_FORMATS),
         ("min_max_normalize", LUMA_NATIVE, EMPTY_FORMATS),
         ("apply_lut", LUMA_NATIVE, EMPTY_FORMATS),
         ("filter_bilateral", LUMA_NATIVE, LUMA_DERIVED),
+        ("filter_fast_guided", LUMA_NATIVE, EMPTY_FORMATS),
         ("filter_local", LUMA_NATIVE, LUMA_DERIVED),
+        ("filter_local_range_radius2", LUMA_NATIVE, LUMA_DERIVED),
         ("denoise_speckles", LUMA_NATIVE, LUMA_DERIVED),
         ("difference_of_gaussians", LUMA_NATIVE, LUMA_DERIVED),
         ("laplacian_of_gaussian", LUMA_NATIVE, LUMA_DERIVED),
         ("non_max_suppression", LUMA_NATIVE, EMPTY_FORMATS),
         ("build_pyramid", LUMA_NATIVE, LUMA_DERIVED),
         ("gamma_correction", LUMA_NATIVE, EMPTY_FORMATS),
+        ("log_intensity_correction", LUMA_NATIVE, EMPTY_FORMATS),
         ("equalize_histogram", LUMA_NATIVE, EMPTY_FORMATS),
         ("unsharp_mask", LUMA_NATIVE, LUMA_DERIVED),
         ("high_boost_sharpen", LUMA_NATIVE, LUMA_DERIVED),
         ("clahe", LUMA_NATIVE, EMPTY_FORMATS),
+        ("clahe_64bin", LUMA_NATIVE, EMPTY_FORMATS),
     ] {
         let operation_id = filter_operation_id(operation);
         for input_format in native {
@@ -327,6 +374,10 @@ pub(crate) fn append_geometry_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
         "crop",
         "remap",
         "remap_linear",
+        "remap_general_nearest",
+        "remap_prepared_translation_nearest",
+        "remap_prepared_fixed_point_linear",
+        "remap_prepared_compact_fixed_point_linear",
         "warp_affine_identity_copy",
         "warp_affine_translation_nearest",
         "warp_affine_linear",
@@ -563,6 +614,9 @@ pub(crate) fn append_contour_analysis_catalog_paths(rows: &mut Vec<SupportMatrix
 pub(crate) fn append_sampling_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
     for operation in [
         "sample_grid",
+        "sample_grid_direct",
+        "sample_homography_grid_direct",
+        "sample_cell_grid_direct",
         "extract_patch",
         "sample_remap",
         "sample_remap_linear",
@@ -637,7 +691,16 @@ pub(crate) fn synthetic_row(
         materializes_intermediate: false,
         expects_scratch: !matches!(
             operation,
-            "luma_access" | "invert" | "copy" | "fill" | "combine" | "apply_sparse"
+            "luma_access"
+                | "invert"
+                | "copy"
+                | "fill"
+                | "combine"
+                | "apply_sparse"
+                | "sample_grid"
+                | "sample_grid_direct"
+                | "sample_homography_grid_direct"
+                | "sample_cell_grid_direct"
         ),
         benchmarkable: fixture_format_for_fourcc(input_format).is_some()
             && fixture_format_for_fourcc(output_format).is_some(),

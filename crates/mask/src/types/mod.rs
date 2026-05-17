@@ -24,6 +24,20 @@ pub struct AdaptiveThresholdConfig {
     pub offset: i16,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BradleyRothThresholdConfig {
+    pub radius: usize,
+    pub sensitivity_milli: u16,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MeanSauvolaCascadeThresholdConfig {
+    pub radius: usize,
+    pub mean_offset: i16,
+    pub sauvola_k_milli: i16,
+    pub confidence_margin: u8,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MaskSpec {
     pub timestamp: u64,
@@ -334,6 +348,19 @@ pub struct ConnectedComponents {
     pub(crate) diagnostics: ConnectedComponentsDiagnostics,
 }
 
+/// Reusable local-stat threshold workspace.
+///
+/// This is intentionally an alias over the shared scratch arena so callers can
+/// name and retain local threshold working memory without coupling to a specific
+/// local-stat algorithm variant.
+pub type LocalStatsWorkspace = Scratch;
+
+/// Reusable connected-component labeling workspace.
+///
+/// `ConnectedComponents` owns the run buffers, union-find labels, optional
+/// label image, queues, and component output storage needed across CCL passes.
+pub type CclWorkspace = ConnectedComponents;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ComponentRunSpan {
     pub y: u32,
@@ -353,15 +380,16 @@ pub struct ConnectedComponentsDiagnostics {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ComponentRun {
-    pub(crate) y: usize,
-    pub(crate) start_x: usize,
-    pub(crate) end_x: usize,
+    pub(crate) y: u32,
+    pub(crate) start_x: u32,
+    pub(crate) end_x: u32,
     pub(crate) label: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConnectedComponentsAlgorithm {
     RunLength,
+    Block2x2RunLength,
     FloodFill,
 }
 
@@ -529,6 +557,7 @@ pub enum DistanceMetric {
     L1,
     Chessboard,
     L2,
+    SignedL2Bias128,
 }
 
 impl DistanceMetric {
@@ -538,6 +567,9 @@ impl DistanceMetric {
             Self::Chessboard => "two-pass chessboard/L-infinity distance transform",
             Self::L2 => {
                 "Felzenszwalb-Huttenlocher squared Euclidean distance transform, exact to u8 cap"
+            }
+            Self::SignedL2Bias128 => {
+                "signed Felzenszwalb-Huttenlocher Euclidean distance transform, bias-128 u8 encoding"
             }
         }
     }
@@ -610,6 +642,8 @@ pub struct ToleranceLumaFloodFill {
 
 pub struct DistanceTransform {
     pub(crate) scratch: Scratch,
+    pub(crate) signed_inverted: Option<MaskFrame>,
+    pub(crate) signed_inside: Option<MaskFrame>,
 }
 
 pub struct RemoveSmallNoise {
@@ -762,6 +796,7 @@ pub struct ThresholdLuma {
 pub struct AdaptiveMeanThreshold {
     pub(crate) config: AdaptiveThresholdConfig,
     pub(crate) scratch: Scratch,
+    pub(crate) roi_column_sums: Vec<u32>,
     pub(crate) luma_row_ring: Vec<u8>,
     pub(crate) luma_row_tags: Vec<usize>,
 }
@@ -774,6 +809,18 @@ pub struct AdaptiveGaussianThreshold {
     pub(crate) radius3_packed_column_sums: Vec<u16>,
     pub(crate) luma_row_ring: Vec<u8>,
     pub(crate) luma_row_tags: Vec<usize>,
+}
+
+pub struct BradleyRothThreshold {
+    pub(crate) config: BradleyRothThresholdConfig,
+    pub(crate) integral: Vec<u32>,
+}
+
+pub struct MeanSauvolaCascadeThreshold {
+    pub(crate) config: MeanSauvolaCascadeThresholdConfig,
+    pub(crate) scratch: Scratch,
+    pub(crate) column_sums: Vec<u32>,
+    pub(crate) column_squared_sums: Vec<u64>,
 }
 
 pub struct HysteresisThreshold {
@@ -794,6 +841,18 @@ pub struct SauvolaThreshold {
 pub struct NiblackThreshold {
     pub(crate) config: LocalThresholdConfig,
     pub(crate) scratch: Scratch,
+}
+
+pub struct IntegralSauvolaThreshold {
+    pub(crate) config: LocalThresholdConfig,
+    pub(crate) integral: Vec<u32>,
+    pub(crate) squared_integral: Vec<u64>,
+}
+
+pub struct IntegralNiblackThreshold {
+    pub(crate) config: LocalThresholdConfig,
+    pub(crate) integral: Vec<u32>,
+    pub(crate) squared_integral: Vec<u64>,
 }
 
 #[derive(Default)]

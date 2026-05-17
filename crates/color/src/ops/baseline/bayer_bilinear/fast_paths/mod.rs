@@ -1,3 +1,5 @@
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+use super::neon;
 #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
 use super::x86;
 use super::*;
@@ -47,6 +49,18 @@ pub(crate) fn demosaic_rggb_bilinear_fast<
 
         let interior_end = width - 1;
         let mut x = 1usize;
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        if !GREEN_SMOOTHED {
+            x = neon::demosaic_rggb_standard_row::<BGR, BPP>(
+                top,
+                center,
+                bottom,
+                dst,
+                width,
+                x,
+                y & 1 == 0,
+            );
+        }
         #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
         if !GREEN_SMOOTHED {
             x = x86::demosaic_rggb_standard_row::<BGR, BPP>(
@@ -188,6 +202,12 @@ pub(crate) fn demosaic_green_start_bilinear_fast<
         let even_row = y & 1 == 0;
         let interior_end = width - 1;
         let mut x = 1usize;
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        if !GREEN_SMOOTHED {
+            x = neon::demosaic_green_start_standard_row::<BGR, BPP, RED_FIRST_ON_EVEN>(
+                top, center, bottom, dst, width, x, even_row,
+            );
+        }
         #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
         if !GREEN_SMOOTHED {
             x = x86::demosaic_green_start_standard_row::<BGR, BPP, RED_FIRST_ON_EVEN>(

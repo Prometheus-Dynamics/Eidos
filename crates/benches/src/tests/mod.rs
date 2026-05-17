@@ -1,5 +1,87 @@
 use super::*;
 
+fn expected_backend(feature: eidos_core::X86Feature) -> &'static str {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        let _ = feature;
+        return eidos_core::detected_neon_features().backend_label(eidos_core::NeonFeature::Neon);
+    }
+
+    #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+    eidos_core::detected_x86_features().backend_label(feature)
+}
+
+fn expected_backend_with_fallback(
+    primary: eidos_core::X86Feature,
+    fallback: eidos_core::X86Feature,
+) -> &'static str {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        let _ = (primary, fallback);
+        return eidos_core::detected_neon_features().backend_label(eidos_core::NeonFeature::Neon);
+    }
+
+    #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+    eidos_core::detected_x86_features().backend_label_with_fallback(primary, fallback)
+}
+
+fn expected_scan_backend() -> &'static str {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if eidos_core::detected_neon_features().supports(eidos_core::NeonFeature::Neon) {
+            return "neon-scan";
+        }
+    }
+
+    if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
+        "x86-sse2-scan"
+    } else {
+        "scalar"
+    }
+}
+
+fn expected_edge_packed_backend() -> &'static str {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if eidos_core::detected_neon_features().supports(eidos_core::NeonFeature::Neon) {
+            return "neon";
+        }
+    }
+
+    let features = eidos_core::detected_x86_features();
+    if features.supports(eidos_core::X86Feature::Sse2)
+        && features.supports(eidos_core::X86Feature::Ssse3)
+    {
+        "x86-sse2+ssse3"
+    } else if features.supports(eidos_core::X86Feature::Sse2) {
+        "x86-sse2"
+    } else {
+        "scalar"
+    }
+}
+
+fn expected_upstream_mask_backend() -> &'static str {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if eidos_core::detected_neon_features().supports(eidos_core::NeonFeature::Neon) {
+            return "upstream-mask+neon";
+        }
+    }
+
+    "upstream-mask"
+}
+
+fn expected_upstream_mask_contour_backend() -> &'static str {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if eidos_core::detected_neon_features().supports(eidos_core::NeonFeature::Neon) {
+            return "upstream-mask+neon+neon-scan";
+        }
+    }
+
+    "upstream-mask+contour"
+}
+
 #[test]
 fn scenario_names_include_required_dimensions() {
     let scenario = BenchScenario::new(
@@ -546,7 +628,27 @@ fn algorithm_sensitive_operation_methods_name_the_algorithm() {
 }
 
 #[test]
-fn bayer_bilinear_support_reports_expected_x86_backend_labels() {
+fn approximate_operation_methods_are_opt_in_and_named() {
+    let cases = [
+        ("filter", "clahe_64bin", "64-bin CLAHE"),
+        (
+            "filter",
+            "tile_mean_stddev_fixed_point_normalize",
+            "fixed-point",
+        ),
+    ];
+
+    for (crate_name, operation, expected) in cases {
+        let method = operation_method(crate_name, operation);
+        assert!(
+            method.contains(expected),
+            "{crate_name}/{operation} method {method:?} does not mention approximate mode {expected:?}"
+        );
+    }
+}
+
+#[test]
+fn bayer_bilinear_support_reports_expected_backend_labels() {
     let rows = support_matrix_rows();
     let size = BenchFrameSize {
         width: 16,
@@ -555,12 +657,9 @@ fn bayer_bilinear_support_reports_expected_x86_backend_labels() {
     let cases = [
         (
             FourCc::RGB3,
-            eidos_core::detected_x86_features().backend_label(eidos_core::X86Feature::Ssse3),
+            expected_backend(eidos_core::X86Feature::Ssse3),
         ),
-        (
-            FourCc::RGBA,
-            eidos_core::detected_x86_features().backend_label(eidos_core::X86Feature::Sse2),
-        ),
+        (FourCc::RGBA, expected_backend(eidos_core::X86Feature::Sse2)),
     ];
 
     for (output_format, expected_backend) in cases {
@@ -590,16 +689,14 @@ fn bayer_bilinear_support_reports_expected_x86_backend_labels() {
 }
 
 #[test]
-fn color_packed_support_reports_expected_x86_backend_labels() {
+fn color_packed_support_reports_expected_backend_labels() {
     let rows = support_matrix_rows();
     let size = BenchFrameSize {
         width: 16,
         height: 16,
     };
-    let expected_ssse3 =
-        eidos_core::detected_x86_features().backend_label(eidos_core::X86Feature::Ssse3);
-    let expected_sse41 =
-        eidos_core::detected_x86_features().backend_label(eidos_core::X86Feature::Sse41);
+    let expected_ssse3 = expected_backend(eidos_core::X86Feature::Ssse3);
+    let expected_sse41 = expected_backend(eidos_core::X86Feature::Sse41);
     let cases = [
         ("convert_to_luma", FourCc::RGB3, FourCc::R8, expected_ssse3),
         ("channel_swap", FourCc::RGBA, FourCc::BGRA, expected_ssse3),
@@ -646,19 +743,36 @@ fn threshold_support_reports_expected_backend_labels() {
         width: 16,
         height: 16,
     };
-    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
-    let expected_luma = eidos_core::detected_x86_features()
-        .backend_label_with_fallback(eidos_core::X86Feature::Avx2, eidos_core::X86Feature::Sse2);
-    #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+    #[cfg(any(
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+        all(feature = "neon", target_arch = "aarch64")
+    ))]
+    let expected_luma =
+        expected_backend_with_fallback(eidos_core::X86Feature::Avx2, eidos_core::X86Feature::Sse2);
+    #[cfg(not(any(
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+        all(feature = "neon", target_arch = "aarch64")
+    )))]
     let expected_luma = "scalar";
-    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
-    let expected_ssse3 =
-        eidos_core::detected_x86_features().backend_label(eidos_core::X86Feature::Ssse3);
-    #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+    #[cfg(any(
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+        all(feature = "neon", target_arch = "aarch64")
+    ))]
+    let expected_ssse3 = expected_backend(eidos_core::X86Feature::Ssse3);
+    #[cfg(not(any(
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+        all(feature = "neon", target_arch = "aarch64")
+    )))]
     let expected_ssse3 = "scalar-specialized";
-    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    #[cfg(any(
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+        all(feature = "neon", target_arch = "aarch64")
+    ))]
     let expected_yuyv = expected_luma;
-    #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+    #[cfg(not(any(
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+        all(feature = "neon", target_arch = "aarch64")
+    )))]
     let expected_yuyv = "scalar-specialized";
     let cases = [
         (FourCc::R8, FourCc::R8, expected_luma),
@@ -693,18 +807,17 @@ fn threshold_support_reports_expected_backend_labels() {
 }
 
 #[test]
-fn adaptive_threshold_support_reports_expected_x86_backend_labels() {
+fn adaptive_threshold_support_reports_expected_backend_labels() {
     let rows = support_matrix_rows();
     let size = BenchFrameSize {
         width: 16,
         height: 16,
     };
-    let expected_luma = eidos_core::detected_x86_features()
-        .backend_label_with_fallback(eidos_core::X86Feature::Avx2, eidos_core::X86Feature::Sse2);
-    let expected_rgb = eidos_core::detected_x86_features()
-        .backend_label_with_fallback(eidos_core::X86Feature::Avx2, eidos_core::X86Feature::Ssse3);
-    let expected_ssse3 =
-        eidos_core::detected_x86_features().backend_label(eidos_core::X86Feature::Ssse3);
+    let expected_luma =
+        expected_backend_with_fallback(eidos_core::X86Feature::Avx2, eidos_core::X86Feature::Sse2);
+    let expected_rgb =
+        expected_backend_with_fallback(eidos_core::X86Feature::Avx2, eidos_core::X86Feature::Ssse3);
+    let expected_ssse3 = expected_backend(eidos_core::X86Feature::Ssse3);
     let cases = [
         (
             "threshold_adaptive_mean",
@@ -765,16 +878,14 @@ fn adaptive_threshold_support_reports_expected_x86_backend_labels() {
 }
 
 #[test]
-fn derived_luma_support_reports_expected_x86_backend_labels() {
+fn derived_luma_support_reports_expected_backend_labels() {
     let rows = support_matrix_rows();
     let size = BenchFrameSize {
         width: 16,
         height: 16,
     };
-    let expected_sse2 =
-        eidos_core::detected_x86_features().backend_label(eidos_core::X86Feature::Sse2);
-    let expected_ssse3 =
-        eidos_core::detected_x86_features().backend_label(eidos_core::X86Feature::Ssse3);
+    let expected_sse2 = expected_backend(eidos_core::X86Feature::Sse2);
+    let expected_ssse3 = expected_backend(eidos_core::X86Feature::Ssse3);
     let cases = [
         ("mask", "apply_luma_arithmetic", FourCc::R8, expected_sse2),
         ("mask", "apply_luma_arithmetic", FourCc::YUYV, expected_sse2),
@@ -834,10 +945,8 @@ fn mask_native_support_reports_expected_backend_labels() {
         width: 16,
         height: 16,
     };
-    let expected_sse2 =
-        eidos_core::detected_x86_features().backend_label(eidos_core::X86Feature::Sse2);
-    let expected_ssse3 =
-        eidos_core::detected_x86_features().backend_label(eidos_core::X86Feature::Ssse3);
+    let expected_sse2 = expected_backend(eidos_core::X86Feature::Sse2);
+    let expected_ssse3 = expected_backend(eidos_core::X86Feature::Ssse3);
     let cases = [
         ("invert", FourCc::R8, FourCc::R8, expected_sse2),
         ("combine", FourCc::R8, FourCc::R8, expected_sse2),
@@ -873,14 +982,14 @@ fn mask_native_support_reports_expected_backend_labels() {
 }
 
 #[test]
-fn gaussian_family_support_reports_expected_x86_backend_labels() {
+fn gaussian_family_support_reports_expected_backend_labels() {
     let rows = support_matrix_rows();
     let size = BenchFrameSize {
         width: 16,
         height: 16,
     };
-    let expected_backend = eidos_core::detected_x86_features()
-        .backend_label_with_fallback(eidos_core::X86Feature::Avx2, eidos_core::X86Feature::Sse2);
+    let expected_backend =
+        expected_backend_with_fallback(eidos_core::X86Feature::Avx2, eidos_core::X86Feature::Sse2);
     let cases = [
         "blur_gaussian",
         "difference_of_gaussians",
@@ -921,12 +1030,7 @@ fn suzuki_abe_support_reports_expected_scan_backend_labels() {
         width: 16,
         height: 16,
     };
-    let expected_backend =
-        if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
-            "x86-sse2-scan"
-        } else {
-            "scalar"
-        };
+    let expected_backend = expected_scan_backend();
     let cases = [
         "suzuki_abe_external_border_following",
         "suzuki_abe_ccomp_border_following",
@@ -965,8 +1069,7 @@ fn geometry_support_reports_expected_backend_labels() {
         width: 16,
         height: 16,
     };
-    let expected_sse2 =
-        eidos_core::detected_x86_features().backend_label(eidos_core::X86Feature::Sse2);
+    let expected_sse2 = expected_backend(eidos_core::X86Feature::Sse2);
     let cases = [
         (
             "warp_affine_identity_copy",
@@ -1036,22 +1139,9 @@ fn draw_motion_filter_sampling_support_reports_expected_backend_labels() {
         width: 16,
         height: 16,
     };
-    let expected_sse2 =
-        eidos_core::detected_x86_features().backend_label(eidos_core::X86Feature::Sse2);
-    let expected_ssse3 =
-        eidos_core::detected_x86_features().backend_label(eidos_core::X86Feature::Ssse3);
-    let expected_edge_packed = {
-        let features = eidos_core::detected_x86_features();
-        if features.supports(eidos_core::X86Feature::Sse2)
-            && features.supports(eidos_core::X86Feature::Ssse3)
-        {
-            "x86-sse2+ssse3"
-        } else if features.supports(eidos_core::X86Feature::Sse2) {
-            "x86-sse2"
-        } else {
-            "scalar"
-        }
-    };
+    let expected_sse2 = expected_backend(eidos_core::X86Feature::Sse2);
+    let expected_ssse3 = expected_backend(eidos_core::X86Feature::Ssse3);
+    let expected_edge_packed = expected_edge_packed_backend();
     let cases = [
         (
             "draw",
@@ -1159,19 +1249,14 @@ fn aruco_detector_support_reports_expected_backend_labels() {
         width: 16,
         height: 16,
     };
-    let expected_scan =
-        if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
-            "x86-sse2-scan"
-        } else {
-            "scalar"
-        };
+    let expected_scan = expected_scan_backend();
     let cases = [
         (
             "detectors",
             "aruco_mask_prep",
             FourCc::R8,
             FourCc::R8,
-            "upstream-mask",
+            expected_upstream_mask_backend(),
         ),
         (
             "detectors",
@@ -1185,7 +1270,7 @@ fn aruco_detector_support_reports_expected_backend_labels() {
             "detect_aruco",
             FourCc::RGBA,
             FourCc::RGBA,
-            "upstream-mask+contour",
+            expected_upstream_mask_contour_backend(),
         ),
         ("aruco", "sample_bit_grid", FourCc::R8, FourCc::R8, "scalar"),
         (
@@ -1316,6 +1401,7 @@ fn support_matrix_benchmark_smoke_runs_all_current_runners() {
     );
     assert!(markdown.contains("# Eidos Support Matrix Benchmarks"));
     assert!(markdown.contains("| Path Cost |"));
+    assert!(markdown.contains("Retained Buffers"));
     assert!(markdown.contains("| slow-derived-luma |"));
     assert!(markdown.contains("| geometry | resize_nearest |"));
     assert!(markdown.contains("| resize-nearest |"));
@@ -1324,6 +1410,57 @@ fn support_matrix_benchmark_smoke_runs_all_current_runners() {
     assert!(markdown.contains("| affine-identity |"));
     assert!(markdown.contains("| affine-translation-nearest |"));
     assert!(markdown.contains("| affine-general-linear |"));
+}
+
+#[test]
+fn support_metrics_fixture_suite_covers_required_input_shapes() {
+    assert_eq!(
+        BenchInputFixture::BENCH_SUITE,
+        &[
+            BenchInputFixture::Gradient,
+            BenchInputFixture::Random,
+            BenchInputFixture::Sparse,
+            BenchInputFixture::Dense,
+            BenchInputFixture::EqualRows,
+            BenchInputFixture::Flat,
+            BenchInputFixture::CameraFrame,
+        ]
+    );
+
+    let rows = support_matrix_rows()
+        .into_iter()
+        .filter(|row| {
+            matches!(
+                (row.crate_name, row.operation),
+                ("mask", "threshold") | ("filter", "blur_box") | ("geometry", "resize_nearest")
+            ) && row.input_format == eidos_core::FourCc::R8
+                && row.output_format == eidos_core::FourCc::R8
+                && row.path_kind == eidos_core::CvPathKind::Native
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(rows.len(), 3);
+
+    for fixture in BenchInputFixture::BENCH_SUITE {
+        let reports = run_support_rows_benchmarks_with_fixture(
+            &rows,
+            BenchFrameSize {
+                width: 8,
+                height: 8,
+            },
+            1,
+            false,
+            *fixture,
+        )
+        .expect("fixture support benchmark");
+        assert_eq!(reports.len(), rows.len(), "fixture {}", fixture.label());
+        assert!(
+            reports
+                .iter()
+                .all(|report| report.input_fixture == *fixture),
+            "fixture {} was not preserved in reports",
+            fixture.label()
+        );
+    }
 }
 
 #[test]
@@ -1408,6 +1545,7 @@ fn support_metrics_markdown_groups_reports_by_crate() {
     assert!(index.contains("# Eidos Metrics"));
     assert!(index.contains("[filter](filter.md)"));
     assert!(index.contains("[coverage gaps](coverage.md)"));
+    assert!(index.contains("Peak Retained"));
     assert!(coverage.contains("# Eidos Metrics Coverage Gaps"));
     assert!(!coverage.contains("| mask | threshold_otsu |"));
     assert!(!coverage.contains("| filter | blur_gaussian |"));
@@ -1426,6 +1564,7 @@ fn support_metrics_markdown_groups_reports_by_crate() {
                 && markdown.contains("Declared Reads/px")
                 && markdown.contains("Declared Writes/px")
                 && markdown.contains("Model Footprint")
+                && markdown.contains("Retained Buffers")
                 && markdown.contains("Scratch B/px")
                 && markdown.contains("Scratch Class"))
     );
@@ -1458,6 +1597,7 @@ fn benchmark_reports_use_stable_text_and_include_hardware() {
             operation_elapsed_ns: 250,
             elapsed_ns: 250,
             scratch_high_water_bytes: 64,
+            retained_buffer_bytes: 32,
         },
         metrics_enabled: false,
         operation_metrics: None,
@@ -1478,6 +1618,7 @@ fn benchmark_reports_use_stable_text_and_include_hardware() {
     assert!(text.contains("setup_elapsed_ns=15\n"));
     assert!(text.contains("operation_elapsed_ns=250\n"));
     assert!(text.contains("ns_per_iter=25\n"));
+    assert!(text.contains("retained_buffer_bytes=32\n"));
     assert!(text.contains("metrics_enabled=false\n"));
     assert!(text.contains("metrics_selected_path=n/a\n"));
     assert!(text.contains("metrics_selected_backend=n/a\n"));
@@ -1556,6 +1697,7 @@ fn regression_detection_compares_same_scenario_reports() {
             operation_elapsed_ns: 1_000,
             elapsed_ns: 1_000,
             scratch_high_water_bytes: 0,
+            retained_buffer_bytes: 0,
         },
         metrics_enabled: false,
         operation_metrics: None,
@@ -1567,6 +1709,7 @@ fn regression_detection_compares_same_scenario_reports() {
             operation_elapsed_ns: 1_300,
             elapsed_ns: 1_300,
             scratch_high_water_bytes: 0,
+            retained_buffer_bytes: 0,
         },
         ..baseline.clone()
     };
@@ -1711,4 +1854,22 @@ fn baseline_method_scenarios_cover_mask_filter_and_contour_batches() {
             "missing contour benchmark scenario {operation}"
         );
     }
+}
+
+#[test]
+fn approximate_quality_report_includes_clahe_64bin_quality_metrics() {
+    let report = approximate_quality_report_markdown(
+        &[BenchFrameSize {
+            width: 8,
+            height: 8,
+        }],
+        &[BenchInputFixture::Gradient],
+    )
+    .expect("quality report");
+
+    assert!(report.contains("# Approximate Operation Quality"));
+    assert!(report.contains("filter::clahe_64bin"));
+    assert!(report.contains("filter::clahe"));
+    assert!(report.contains("Threshold Disagreements"));
+    assert!(report.contains("Region IoU"));
 }

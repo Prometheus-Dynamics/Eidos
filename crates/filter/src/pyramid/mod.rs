@@ -74,6 +74,95 @@ impl ImagePyramid {
     }
 }
 
+impl ImagePyramidOutput {
+    pub fn retained_capacity_bytes(&self) -> usize {
+        self.levels
+            .iter()
+            .filter_map(|level| {
+                level
+                    .as_frame()
+                    .planes()
+                    .first()
+                    .map(|plane| plane.data().len())
+            })
+            .sum()
+    }
+}
+
+pub fn downsample_luma_2x_nearest(src: &FrameLease, dst: &mut LumaFrame) -> EidosResult<()> {
+    let src = luma_source(src, LumaPolicy::PreferNative)?;
+    let src_rows = src.rows()?;
+    validate_downsample_2x_destination(src_rows.width(), src_rows.len(), dst)?;
+    let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
+    let dst_width = dst_rows.row_bytes();
+    let mut result = Ok(());
+    dst_rows.for_each_row_mut(|y, mut row| {
+        if result.is_err() {
+            return;
+        }
+        let src_y = (y * 2).min(src_rows.len().saturating_sub(1));
+        let src_row = match src_rows.row(src_y) {
+            Ok(row) => row,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        let dst = &mut row.data()[..dst_width];
+        match src_row.kind() {
+            LumaSourceKind::Native | LumaSourceKind::Nv12 => {
+                if src_row.data().len() < src_rows.width() {
+                    result = Err(EidosError::InvalidFrameDescriptor {
+                        reason: "native luma row is shorter than 2x nearest downsample width",
+                    });
+                    return;
+                }
+                for (x, out) in dst.iter_mut().enumerate() {
+                    *out = src_row.data()[(x * 2).min(src_rows.width().saturating_sub(1))];
+                }
+            }
+            _ => {
+                for (x, out) in dst.iter_mut().enumerate() {
+                    match src_row.value((x * 2).min(src_rows.width().saturating_sub(1))) {
+                        Ok(value) => *out = value,
+                        Err(err) => {
+                            result = Err(err);
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+    });
+    result
+}
+
+pub fn downsample_luma_2x_area(src: &FrameLease, dst: &mut LumaFrame) -> EidosResult<()> {
+    validate_downsample_2x_destination(
+        src.descriptor().width as usize,
+        src.descriptor().height as usize,
+        dst,
+    )?;
+    downsample_luma_level(src, dst, crate::BorderMode::Clamp)
+}
+
+fn validate_downsample_2x_destination(
+    src_width: usize,
+    src_height: usize,
+    dst: &LumaFrame,
+) -> EidosResult<()> {
+    let descriptor = dst.as_frame().descriptor();
+    let expected_width = (src_width / 2).max(1);
+    let expected_height = (src_height / 2).max(1);
+    if descriptor.width as usize != expected_width || descriptor.height as usize != expected_height
+    {
+        return Err(EidosError::IncompatibleFrames {
+            reason: "2x luma downsample destination dimensions must be floor(src / 2), clamped to one pixel",
+        });
+    }
+    Ok(())
+}
+
 fn ensure_luma_level(
     output: &mut ImagePyramidOutput,
     level: usize,

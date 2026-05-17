@@ -43,6 +43,50 @@ fn contour_drawer_consumes_structured_contours() {
 }
 
 #[test]
+fn contour_drawer_draws_expected_luma_polyline_pixels() {
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 4,
+    })
+    .format(FixtureFormat::R8)
+    .build()
+    .expect("frame");
+    let contours = Contours {
+        items: vec![eidos_contour::Contour {
+            points: vec![
+                PointI { x: 0, y: 1 },
+                PointI { x: 3, y: 1 },
+                PointI { x: 3, y: 3 },
+            ],
+        }],
+    };
+
+    ContourDrawer::new(
+        Rgba8 {
+            r: 255,
+            g: 255,
+            b: 255,
+            a: 255,
+        },
+        DrawConfig::default(),
+    )
+        .apply(ContourDrawArgs {
+            frame: &mut frame,
+            contours: &contours,
+        })
+        .expect("contours");
+
+    let plane = frame.planes().pop().expect("plane");
+    let expected = [
+        0, 0, 0, 0, //
+        255, 255, 255, 255, //
+        0, 0, 0, 255, //
+        0, 0, 0, 255,
+    ];
+    assert_eq!(plane.data(), &expected);
+}
+
+#[test]
 fn detection_drawer_does_not_mutate_detection_structs() {
     let mut frame = FrameFixture::new(FixtureSize {
         width: 3,
@@ -79,6 +123,52 @@ fn detection_drawer_does_not_mutate_detection_structs() {
     let plane = frame.planes().pop().expect("plane");
     assert_eq!(&plane.data()[0..3], &[0, 0, 255]);
     assert_eq!(&plane.data()[24..27], &[0, 0, 255]);
+}
+
+#[test]
+fn detection_drawer_draws_full_quad_edges_without_filling_center() {
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 4,
+    })
+    .format(FixtureFormat::Rgb3)
+    .build()
+    .expect("frame");
+    let detections = ArucoDetections {
+        items: vec![ArucoDetection2d {
+            id: 9,
+            rotation: 0,
+            hamming_distance: 0,
+            quad: eidos_aruco::ArucoQuad {
+                corners: [
+                    PointI { x: 0, y: 0 },
+                    PointI { x: 3, y: 0 },
+                    PointI { x: 3, y: 3 },
+                    PointI { x: 0, y: 3 },
+                ],
+            },
+        }],
+    };
+
+    DetectionDrawer::new(Rgba8::BLUE, DrawConfig::default())
+        .apply(DetectionDrawArgs {
+            frame: &mut frame,
+            detections: &detections,
+        })
+        .expect("detections");
+
+    let plane = frame.planes().pop().expect("plane");
+    for y in 0..4 {
+        for x in 0..4 {
+            let offset = ((y * 4 + x) * 3) as usize;
+            let pixel = &plane.data()[offset..offset + 3];
+            if x == 0 || x == 3 || y == 0 || y == 3 {
+                assert_eq!(pixel, &[0, 0, 255], "edge pixel ({x}, {y})");
+            } else {
+                assert_eq!(pixel, &[0, 0, 0], "center pixel ({x}, {y})");
+            }
+        }
+    }
 }
 
 #[test]

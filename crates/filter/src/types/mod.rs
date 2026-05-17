@@ -151,6 +151,78 @@ pub struct ContrastStretch {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TilePercentileContrastConfig {
+    pub tile_width: u32,
+    pub tile_height: u32,
+    pub low_percentile_milli: u16,
+    pub high_percentile_milli: u16,
+}
+
+pub struct TilePercentileContrastStretch {
+    pub(crate) config: TilePercentileContrastConfig,
+    pub(crate) histogram: [u32; 256],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TileMeanStddevNormalizeConfig {
+    pub tile_width: u32,
+    pub tile_height: u32,
+    pub target_mean: u8,
+    pub target_stddev: u8,
+    pub min_stddev: u8,
+}
+
+pub struct TileMeanStddevNormalize {
+    pub(crate) config: TileMeanStddevNormalizeConfig,
+}
+
+pub struct TileMeanStddevFixedPointNormalize {
+    pub(crate) config: TileMeanStddevNormalizeConfig,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IntegralMeanStddevNormalizeConfig {
+    pub radius: usize,
+    pub target_mean: u8,
+    pub target_stddev: u8,
+    pub min_stddev: u8,
+}
+
+pub struct IntegralMeanStddevNormalize {
+    pub(crate) config: IntegralMeanStddevNormalizeConfig,
+    pub(crate) integral: Vec<u32>,
+    pub(crate) squared_integral: Vec<u64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RowRingMeanStddevNormalizeConfig {
+    pub radius: usize,
+    pub target_mean: u8,
+    pub target_stddev: u8,
+    pub min_stddev: u8,
+}
+
+pub struct RowRingMeanStddevNormalize {
+    pub(crate) config: RowRingMeanStddevNormalizeConfig,
+    pub(crate) column_sums: Vec<u32>,
+    pub(crate) column_squared_sums: Vec<u64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TileMeanGainMapConfig {
+    pub tile_width: u32,
+    pub tile_height: u32,
+    pub target_mean: u8,
+    pub min_mean: u8,
+    pub max_gain_milli: u16,
+}
+
+pub struct TileMeanGainMapCorrection {
+    pub(crate) config: TileMeanGainMapConfig,
+    pub(crate) gains_milli: Vec<u16>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MinMaxNormalize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -186,6 +258,25 @@ pub struct BilateralFilter {
     pub(crate) metrics: CvMetricsState,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FastGuidedFilterConfig {
+    pub radius: u32,
+    pub epsilon: f32,
+    pub subsampling: u32,
+    pub border: BorderMode,
+}
+
+pub struct FastGuidedFilter {
+    pub(crate) config: FastGuidedFilterConfig,
+    pub(crate) low_luma: Vec<u8>,
+    pub(crate) integral: Vec<u32>,
+    pub(crate) squared_integral: Vec<u64>,
+    pub(crate) coeff_a: Vec<f32>,
+    pub(crate) coeff_b: Vec<f32>,
+    pub(crate) f32_integral: Vec<f32>,
+    pub(crate) metrics: CvMetricsState,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LocalFilterMode {
     Min,
@@ -206,6 +297,7 @@ pub struct LocalFilterConfig {
 pub struct LocalFilter {
     pub(crate) config: LocalFilterConfig,
     pub(crate) window: Vec<u8>,
+    pub(crate) row_tags: Vec<usize>,
     pub(crate) metrics: CvMetricsState,
 }
 
@@ -348,6 +440,12 @@ pub struct ImagePyramidOutput {
     pub levels: Vec<LumaFrame>,
 }
 
+/// Reusable image-pyramid workspace and output storage.
+///
+/// The output object owns retained pyramid levels so callers can rebuild a
+/// pyramid across frames without reallocating level buffers.
+pub type PyramidWorkspace = ImagePyramidOutput;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct UnsharpMaskConfig {
     pub radius: u32,
@@ -379,6 +477,20 @@ pub struct GaussianBlur {
     pub(crate) luma_tags: Vec<usize>,
     pub(crate) kernel: Vec<u32>,
     pub(crate) metrics: CvMetricsState,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RecursiveGaussianConfig {
+    pub sigma: f32,
+    pub border: BorderMode,
+}
+
+pub struct RecursiveGaussianBlur {
+    pub(crate) config: RecursiveGaussianConfig,
+    pub(crate) temp: Vec<f32>,
+    pub(crate) row_f32: Vec<f32>,
+    pub(crate) column_f32: Vec<f32>,
+    pub(crate) luma_row: Vec<u8>,
 }
 
 pub struct MedianBlur {
@@ -418,6 +530,16 @@ pub struct GammaCorrection {
     pub(crate) table: [u8; 256],
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LogIntensityConfig {
+    pub gain: f32,
+}
+
+pub struct LogIntensityCorrection {
+    pub(crate) config: LogIntensityConfig,
+    pub(crate) table: [u8; 256],
+}
+
 pub struct EqualizeHistogram {
     pub(crate) histogram: [u32; 256],
     pub(crate) table: [u8; 256],
@@ -447,6 +569,14 @@ pub struct Clahe {
     pub(crate) config: ClaheConfig,
     pub(crate) histogram: [u32; 256],
     pub(crate) table: [u8; 256],
+    pub(crate) touched_bins: Vec<u8>,
+    pub(crate) metrics: CvMetricsState,
+}
+
+pub struct Clahe64 {
+    pub(crate) config: ClaheConfig,
+    pub(crate) histogram: [u32; 64],
+    pub(crate) table: [u8; 64],
     pub(crate) touched_bins: Vec<u8>,
     pub(crate) metrics: CvMetricsState,
 }

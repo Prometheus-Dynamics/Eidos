@@ -41,7 +41,19 @@ pub(crate) fn add_strided_local_stats_radius3_row<const STRIDE: usize>(
     column_sums: &mut [u16],
     column_squared_sums: &mut [u32],
 ) {
-    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    let start = super::super::neon::add_local_stats_radius3_row(
+        data,
+        STRIDE,
+        column_sums,
+        column_squared_sums,
+        width,
+    );
+    #[cfg(all(
+        not(all(feature = "neon", target_arch = "aarch64")),
+        feature = "x86",
+        any(target_arch = "x86", target_arch = "x86_64")
+    ))]
     let start = super::super::x86::add_local_stats_radius3_row(
         data,
         STRIDE,
@@ -49,7 +61,10 @@ pub(crate) fn add_strided_local_stats_radius3_row<const STRIDE: usize>(
         column_squared_sums,
         width,
     );
-    #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+    #[cfg(not(any(
+        all(feature = "neon", target_arch = "aarch64"),
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+    )))]
     let start = 0;
     let len = width.min(column_sums.len()).min(column_squared_sums.len());
     for x in start..len {
@@ -66,7 +81,19 @@ pub(crate) fn subtract_strided_local_stats_radius3_row<const STRIDE: usize>(
     column_sums: &mut [u16],
     column_squared_sums: &mut [u32],
 ) {
-    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    let start = super::super::neon::subtract_local_stats_radius3_row(
+        data,
+        STRIDE,
+        column_sums,
+        column_squared_sums,
+        width,
+    );
+    #[cfg(all(
+        not(all(feature = "neon", target_arch = "aarch64")),
+        feature = "x86",
+        any(target_arch = "x86", target_arch = "x86_64")
+    ))]
     let start = super::super::x86::subtract_local_stats_radius3_row(
         data,
         STRIDE,
@@ -74,7 +101,10 @@ pub(crate) fn subtract_strided_local_stats_radius3_row<const STRIDE: usize>(
         column_squared_sums,
         width,
     );
-    #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+    #[cfg(not(any(
+        all(feature = "neon", target_arch = "aarch64"),
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+    )))]
     let start = 0;
     let len = width.min(column_sums.len()).min(column_squared_sums.len());
     for x in start..len {

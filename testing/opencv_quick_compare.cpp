@@ -218,6 +218,15 @@ void run_mode(
         add("mask", "downscale", [&] {
             cv::resize(mask, half_mask, half_mask.size(), 0.0, 0.0, cv::INTER_AREA);
         });
+        add("geometry", "resize_nearest", [&] {
+            cv::resize(gray, half_mask, half_mask.size(), 0.0, 0.0, cv::INTER_NEAREST);
+        });
+        add("geometry", "resize_area", [&] {
+            cv::resize(gray, half_mask, half_mask.size(), 0.0, 0.0, cv::INTER_AREA);
+        });
+        add("geometry", "resize_linear", [&] {
+            cv::resize(gray, half_mask, half_mask.size(), 0.0, 0.0, cv::INTER_LINEAR);
+        });
         add("filter", "blur_gaussian", [&] {
             cv::GaussianBlur(gray, out8, cv::Size(3, 3), 0.0, 0.0, cv::BORDER_REPLICATE);
         });

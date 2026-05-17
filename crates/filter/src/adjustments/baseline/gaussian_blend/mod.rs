@@ -198,7 +198,23 @@ pub(crate) fn blend_gaussian_3x3_linear_row(
     mode: GaussianBlendLinearMode,
 ) {
     let len = row.len().min(row0.len()).min(row1.len()).min(row2.len());
-    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if super::neon::blend_gaussian_3x3_linear_row(
+            &mut row[..len],
+            &row0[..len],
+            &row1[..len],
+            &row2[..len],
+            mode,
+        ) {
+            return;
+        }
+    }
+    #[cfg(all(
+        not(all(feature = "neon", target_arch = "aarch64")),
+        feature = "x86",
+        any(target_arch = "x86", target_arch = "x86_64")
+    ))]
     {
         if super::x86::blend_gaussian_3x3_linear_row(
             &mut row[..len],

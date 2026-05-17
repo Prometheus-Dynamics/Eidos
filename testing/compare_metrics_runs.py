@@ -10,6 +10,7 @@ change is kept or rejected.
 from __future__ import annotations
 
 import argparse
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -199,6 +200,23 @@ def delta_summary(
     return lines
 
 
+def regression_counts(
+    deltas: list[DeltaRow],
+    min_time_pct: float,
+    min_time_ms: float,
+    min_scratch_bytes: float,
+) -> tuple[int, int]:
+    time_regressions = sum(
+        1
+        for delta in deltas
+        if delta.time_delta_ms >= min_time_ms and delta.time_delta_pct >= min_time_pct
+    )
+    scratch_regressions = sum(
+        1 for delta in deltas if delta.scratch_delta_bytes >= min_scratch_bytes
+    )
+    return time_regressions, scratch_regressions
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--old", required=True, type=Path, help="baseline metrics directory")
@@ -208,9 +226,15 @@ def main() -> None:
     parser.add_argument("--min-time-pct", type=float, default=5.0)
     parser.add_argument("--min-time-ms", type=float, default=0.05)
     parser.add_argument("--min-scratch-kib", type=float, default=100.0)
+    parser.add_argument(
+        "--fail-on-regressions",
+        action="store_true",
+        help="exit non-zero when any configured time or scratch regression is found",
+    )
     args = parser.parse_args()
 
     deltas = compare_rows(load_eidos_rows(args.old), load_eidos_rows(args.new))
+    min_scratch_bytes = args.min_scratch_kib * 1024.0
     lines = [
         "# Metrics Noise Guard",
         "",
@@ -223,7 +247,7 @@ def main() -> None:
             deltas,
             args.min_time_pct,
             args.min_time_ms,
-            args.min_scratch_kib * 1024.0,
+            min_scratch_bytes,
             args.limit,
         )
     )
@@ -232,6 +256,21 @@ def main() -> None:
         args.out.write_text(text)
     else:
         print(text, end="")
+    if args.fail_on_regressions:
+        time_regressions, scratch_regressions = regression_counts(
+            deltas,
+            args.min_time_pct,
+            args.min_time_ms,
+            min_scratch_bytes,
+        )
+        if time_regressions or scratch_regressions:
+            print(
+                "metrics guard failed: "
+                f"{time_regressions} time regressions, "
+                f"{scratch_regressions} scratch regressions",
+                file=sys.stderr,
+            )
+            sys.exit(1)
 
 
 if __name__ == "__main__":

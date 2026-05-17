@@ -34,6 +34,7 @@ simd = [
 neon = [
     "eidos-aruco/neon",
     "eidos-contour/neon",
+    "eidos-frame/neon",
     "eidos-mask/neon",
 ]
 x86 = [

@@ -14,7 +14,13 @@ pub(crate) fn run_support_row(
         ("color", _) => run_color_catalog_row(row, size, iterations),
         ("motion", "difference") => run_frame_difference_row(row, size, iterations),
         ("motion", _) => run_motion_catalog_row(row, size, iterations),
-        ("geometry", "resize_nearest") => run_nearest_resize_row(row, size, iterations),
+        ("geometry", "resize_nearest") => {
+            run_resize_row(row, size, iterations, Interpolation::Nearest)
+        }
+        ("geometry", "resize_area") => run_resize_row(row, size, iterations, Interpolation::Area),
+        ("geometry", "resize_linear") => {
+            run_resize_row(row, size, iterations, Interpolation::Linear)
+        }
         ("geometry", _) => run_geometry_catalog_row(row, size, iterations),
         ("contour", "connected_component_boundaries") => {
             run_connected_component_boundaries_row(row, size, iterations)
@@ -25,10 +31,19 @@ pub(crate) fn run_support_row(
         ("contour", "raster_boundary_scan") => {
             run_connected_component_boundaries_row(row, size, iterations)
         }
+        ("contour", "link_runs_external_boundaries") => {
+            run_connected_component_boundaries_row(row, size, iterations)
+        }
+        ("contour", "link_runs_ccomp_boundaries") => {
+            run_connected_component_boundaries_row(row, size, iterations)
+        }
         ("contour", "suzuki_abe_external_border_following") => {
             run_connected_component_boundaries_row(row, size, iterations)
         }
         ("contour", "suzuki_abe_ccomp_border_following") => {
+            run_connected_component_boundaries_row(row, size, iterations)
+        }
+        ("contour", "suzuki_abe_ccomp_border_following_release_scratch") => {
             run_connected_component_boundaries_row(row, size, iterations)
         }
         ("contour", _) => run_contour_analysis_catalog_row(row, size, iterations),

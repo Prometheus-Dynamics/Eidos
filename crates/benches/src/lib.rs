@@ -2,6 +2,7 @@ pub use eidos_test_fixtures::{FixtureFormat, FixturePattern, FrameFixture};
 
 mod fixtures;
 mod operations;
+mod quality;
 mod reporting;
 mod sampling;
 mod scenarios;
@@ -11,6 +12,7 @@ mod types;
 
 pub use fixtures::*;
 pub use operations::*;
+pub use quality::*;
 pub use reporting::*;
 pub use sampling::*;
 pub use scenarios::*;

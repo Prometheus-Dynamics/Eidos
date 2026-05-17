@@ -21,7 +21,7 @@ default = []
 metrics = ["eidos-core/metrics"]
 rayon = []
 simd = []
-neon = []
+neon = ["eidos-frame/neon"]
 x86 = ["eidos-frame/x86"]
 
 [lints.rust]

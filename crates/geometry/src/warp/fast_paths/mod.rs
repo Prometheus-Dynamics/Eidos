@@ -1,8 +1,13 @@
 pub(crate) use super::*;
 use eidos_frame::{fill_packed4_pattern_row, fill_u8_row};
 
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+mod neon;
 #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
 mod x86;
+const AFFINE_FIXED_SHIFT: i32 = 16;
+const AFFINE_FIXED_SCALE: f32 = (1u32 << AFFINE_FIXED_SHIFT) as f32;
+
 pub(crate) fn copy_first_plane(
     src: &eidos_core::FrameLease,
     dst: &mut eidos_core::FrameLease,
@@ -42,6 +47,852 @@ pub(crate) fn copy_first_plane(
         dst_data.copy_from_slice(src_data);
     });
     result
+}
+
+pub(crate) fn affine_nearest_fixed_point_clamp_first_plane(
+    src: &eidos_core::FrameLease,
+    dst: &mut eidos_core::FrameLease,
+    transform: crate::AffineTransform,
+) -> EidosResult<bool> {
+    let Some(fixed) = FixedAffine2d::from_transform(transform) else {
+        return Ok(false);
+    };
+    let format_class = validate_readable(src)?.format_class();
+    let bpp = first_plane_bytes_per_pixel(format_class)?;
+    if bpp == 0 || bpp > 4 {
+        return Ok(false);
+    }
+    let src_width = src.descriptor().width as usize;
+    let src_height = src.descriptor().height as usize;
+    let dst_width = dst.descriptor().width as usize;
+    let src_rows = src.visible_rows(0)?;
+    let mut dst_rows = dst.visible_rows_mut(0)?;
+    let mut result = Ok(());
+    dst_rows.for_each_row_mut(|dy, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let mut x_fixed = fixed
+            .m01
+            .saturating_mul(dy as i64)
+            .saturating_add(fixed.m02);
+        let mut y_fixed = fixed
+            .m11
+            .saturating_mul(dy as i64)
+            .saturating_add(fixed.m12);
+        let Some(dst_data) = dst_row.data().get_mut(..dst_width.saturating_mul(bpp)) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "fixed-point affine warp destination row is shorter than visible width",
+            });
+            return;
+        };
+        for dx in 0..dst_width {
+            let sx = fixed_round_to_i32(x_fixed);
+            let sy = fixed_round_to_i32(y_fixed);
+            let sample = match sample_integer(
+                src_rows,
+                src_width,
+                src_height,
+                bpp,
+                BorderMode::Clamp,
+                sx,
+                sy,
+            ) {
+                Ok(sample) => sample,
+                Err(err) => {
+                    result = Err(err);
+                    return;
+                }
+            };
+            let dst_start = dx * bpp;
+            dst_data[dst_start..dst_start + bpp].copy_from_slice(&sample[..bpp]);
+            x_fixed = x_fixed.saturating_add(fixed.m00);
+            y_fixed = y_fixed.saturating_add(fixed.m10);
+        }
+    });
+    result.map(|_| true)
+}
+
+pub(crate) fn affine_nearest_fixed_point_clamp_first_plane_window(
+    src: &eidos_core::FrameLease,
+    dst: &mut eidos_core::FrameLease,
+    window: RectI,
+    transform: crate::AffineTransform,
+) -> EidosResult<bool> {
+    let Some(fixed) = FixedAffine2d::from_transform(transform) else {
+        return Ok(false);
+    };
+    let format_class = validate_readable(src)?.format_class();
+    let bpp = first_plane_bytes_per_pixel(format_class)?;
+    if bpp == 0 || bpp > 4 {
+        return Ok(false);
+    }
+    let src_width = src.descriptor().width as usize;
+    let src_height = src.descriptor().height as usize;
+    let dst_width = dst.descriptor().width as usize;
+    let dst_height = dst.descriptor().height as usize;
+    let window = validate_dst_window(window, dst_width, dst_height)?;
+    let src_rows = src.visible_rows(0)?;
+    let mut dst_rows = dst.visible_rows_mut(0)?;
+    let x_start = i64::from(window.x);
+    let x_end = window.right() as usize;
+    let y_start = window.y as usize;
+    let y_end = window.bottom() as usize;
+    let mut result = Ok(());
+    dst_rows.for_each_row_mut(|dy, mut dst_row| {
+        if result.is_err() || dy < y_start || dy >= y_end {
+            return;
+        }
+        let dy_fixed = dy as i64;
+        let mut x_fixed = fixed
+            .m00
+            .saturating_mul(x_start)
+            .saturating_add(fixed.m01.saturating_mul(dy_fixed))
+            .saturating_add(fixed.m02);
+        let mut y_fixed = fixed
+            .m10
+            .saturating_mul(x_start)
+            .saturating_add(fixed.m11.saturating_mul(dy_fixed))
+            .saturating_add(fixed.m12);
+        let Some(dst_data) = dst_row.data().get_mut(..dst_width.saturating_mul(bpp)) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "fixed-point affine window warp destination row is shorter than visible width",
+            });
+            return;
+        };
+        for dx in window.x as usize..x_end {
+            let sx = fixed_round_to_i32(x_fixed);
+            let sy = fixed_round_to_i32(y_fixed);
+            let sample = match sample_integer(
+                src_rows,
+                src_width,
+                src_height,
+                bpp,
+                BorderMode::Clamp,
+                sx,
+                sy,
+            ) {
+                Ok(sample) => sample,
+                Err(err) => {
+                    result = Err(err);
+                    return;
+                }
+            };
+            let dst_start = dx * bpp;
+            dst_data[dst_start..dst_start + bpp].copy_from_slice(&sample[..bpp]);
+            x_fixed = x_fixed.saturating_add(fixed.m00);
+            y_fixed = y_fixed.saturating_add(fixed.m10);
+        }
+    });
+    result.map(|_| true)
+}
+
+pub(crate) fn affine_linear_fixed_point_clamp_luma(
+    src: &eidos_core::FrameLease,
+    dst: &mut eidos_core::FrameLease,
+    transform: crate::AffineTransform,
+) -> EidosResult<bool> {
+    let Some(fixed) = FixedAffine2d::from_transform(transform) else {
+        return Ok(false);
+    };
+    let format_class = validate_readable(src)?.format_class();
+    if first_plane_bytes_per_pixel(format_class)? != 1 {
+        return Ok(false);
+    }
+    let src_width = src.descriptor().width as usize;
+    let src_height = src.descriptor().height as usize;
+    let dst_width = dst.descriptor().width as usize;
+    let src_rows = src.visible_rows(0)?;
+    let mut dst_rows = dst.visible_rows_mut(0)?;
+    let mut result = Ok(());
+    dst_rows.for_each_row_mut(|dy, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let mut x_fixed = fixed
+            .m01
+            .saturating_mul(dy as i64)
+            .saturating_add(fixed.m02);
+        let mut y_fixed = fixed
+            .m11
+            .saturating_mul(dy as i64)
+            .saturating_add(fixed.m12);
+        let Some(dst_data) = dst_row.data().get_mut(..dst_width) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "fixed-point linear affine destination row is shorter than visible width",
+            });
+            return;
+        };
+        for dst in dst_data.iter_mut() {
+            let point = fixed_affine_point(x_fixed, y_fixed);
+            *dst = match sample_linear_luma_clamp(src_rows, src_width, src_height, point) {
+                Ok(value) => value,
+                Err(err) => {
+                    result = Err(err);
+                    return;
+                }
+            };
+            x_fixed = x_fixed.saturating_add(fixed.m00);
+            y_fixed = y_fixed.saturating_add(fixed.m10);
+        }
+    });
+    result.map(|_| true)
+}
+
+pub(crate) fn affine_linear_fixed_point_clamp_luma_window(
+    src: &eidos_core::FrameLease,
+    dst: &mut eidos_core::FrameLease,
+    window: RectI,
+    transform: crate::AffineTransform,
+) -> EidosResult<bool> {
+    let Some(fixed) = FixedAffine2d::from_transform(transform) else {
+        return Ok(false);
+    };
+    let format_class = validate_readable(src)?.format_class();
+    if first_plane_bytes_per_pixel(format_class)? != 1 {
+        return Ok(false);
+    }
+    let src_width = src.descriptor().width as usize;
+    let src_height = src.descriptor().height as usize;
+    let dst_width = dst.descriptor().width as usize;
+    let dst_height = dst.descriptor().height as usize;
+    let window = validate_dst_window(window, dst_width, dst_height)?;
+    let src_rows = src.visible_rows(0)?;
+    let mut dst_rows = dst.visible_rows_mut(0)?;
+    let x_start = i64::from(window.x);
+    let x_end = window.right() as usize;
+    let y_start = window.y as usize;
+    let y_end = window.bottom() as usize;
+    let mut result = Ok(());
+    dst_rows.for_each_row_mut(|dy, mut dst_row| {
+        if result.is_err() || dy < y_start || dy >= y_end {
+            return;
+        }
+        let dy_fixed = dy as i64;
+        let mut x_fixed = fixed
+            .m00
+            .saturating_mul(x_start)
+            .saturating_add(fixed.m01.saturating_mul(dy_fixed))
+            .saturating_add(fixed.m02);
+        let mut y_fixed = fixed
+            .m10
+            .saturating_mul(x_start)
+            .saturating_add(fixed.m11.saturating_mul(dy_fixed))
+            .saturating_add(fixed.m12);
+        let Some(dst_data) = dst_row.data().get_mut(..dst_width) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "fixed-point linear affine window destination row is shorter than visible width",
+            });
+            return;
+        };
+        for dst in dst_data[window.x as usize..x_end].iter_mut() {
+            let point = fixed_affine_point(x_fixed, y_fixed);
+            *dst = match sample_linear_luma_clamp(src_rows, src_width, src_height, point) {
+                Ok(value) => value,
+                Err(err) => {
+                    result = Err(err);
+                    return;
+                }
+            };
+            x_fixed = x_fixed.saturating_add(fixed.m00);
+            y_fixed = y_fixed.saturating_add(fixed.m10);
+        }
+    });
+    result.map(|_| true)
+}
+
+pub(crate) fn affine_linear_fixed_point_clamp_packed_first_plane(
+    src: &eidos_core::FrameLease,
+    dst: &mut eidos_core::FrameLease,
+    transform: crate::AffineTransform,
+) -> EidosResult<bool> {
+    let Some(fixed) = FixedAffine2d::from_transform(transform) else {
+        return Ok(false);
+    };
+    let format_class = validate_readable(src)?.format_class();
+    let bpp = first_plane_bytes_per_pixel(format_class)?;
+    if bpp <= 1 || bpp > 4 {
+        return Ok(false);
+    }
+    let src_width = src.descriptor().width as usize;
+    let src_height = src.descriptor().height as usize;
+    let dst_width = dst.descriptor().width as usize;
+    let src_rows = src.visible_rows(0)?;
+    let mut dst_rows = dst.visible_rows_mut(0)?;
+    let mut result = Ok(());
+    dst_rows.for_each_row_mut(|dy, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let mut x_fixed = fixed
+            .m01
+            .saturating_mul(dy as i64)
+            .saturating_add(fixed.m02);
+        let mut y_fixed = fixed
+            .m11
+            .saturating_mul(dy as i64)
+            .saturating_add(fixed.m12);
+        let Some(dst_data) = dst_row.data().get_mut(..dst_width.saturating_mul(bpp)) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "fixed-point linear affine packed destination row is shorter than visible width",
+            });
+            return;
+        };
+        for pixel in dst_data.chunks_exact_mut(bpp) {
+            let point = fixed_affine_point(x_fixed, y_fixed);
+            let sample = match sample_linear(src_rows, src_width, src_height, bpp, BorderMode::Clamp, point) {
+                Ok(sample) => sample,
+                Err(err) => {
+                    result = Err(err);
+                    return;
+                }
+            };
+            pixel.copy_from_slice(&sample[..bpp]);
+            x_fixed = x_fixed.saturating_add(fixed.m00);
+            y_fixed = y_fixed.saturating_add(fixed.m10);
+        }
+    });
+    result.map(|_| true)
+}
+
+pub(crate) fn affine_linear_fixed_point_clamp_packed_first_plane_window(
+    src: &eidos_core::FrameLease,
+    dst: &mut eidos_core::FrameLease,
+    window: RectI,
+    transform: crate::AffineTransform,
+) -> EidosResult<bool> {
+    let Some(fixed) = FixedAffine2d::from_transform(transform) else {
+        return Ok(false);
+    };
+    let format_class = validate_readable(src)?.format_class();
+    let bpp = first_plane_bytes_per_pixel(format_class)?;
+    if bpp <= 1 || bpp > 4 {
+        return Ok(false);
+    }
+    let src_width = src.descriptor().width as usize;
+    let src_height = src.descriptor().height as usize;
+    let dst_width = dst.descriptor().width as usize;
+    let dst_height = dst.descriptor().height as usize;
+    let window = validate_dst_window(window, dst_width, dst_height)?;
+    let src_rows = src.visible_rows(0)?;
+    let mut dst_rows = dst.visible_rows_mut(0)?;
+    let x_start = i64::from(window.x);
+    let x_end = window.right() as usize;
+    let y_start = window.y as usize;
+    let y_end = window.bottom() as usize;
+    let mut result = Ok(());
+    dst_rows.for_each_row_mut(|dy, mut dst_row| {
+        if result.is_err() || dy < y_start || dy >= y_end {
+            return;
+        }
+        let dy_fixed = dy as i64;
+        let mut x_fixed = fixed
+            .m00
+            .saturating_mul(x_start)
+            .saturating_add(fixed.m01.saturating_mul(dy_fixed))
+            .saturating_add(fixed.m02);
+        let mut y_fixed = fixed
+            .m10
+            .saturating_mul(x_start)
+            .saturating_add(fixed.m11.saturating_mul(dy_fixed))
+            .saturating_add(fixed.m12);
+        let Some(dst_data) = dst_row.data().get_mut(..dst_width.saturating_mul(bpp)) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "fixed-point linear affine packed window destination row is shorter than visible width",
+            });
+            return;
+        };
+        let start = window.x as usize * bpp;
+        let end = x_end * bpp;
+        for pixel in dst_data[start..end].chunks_exact_mut(bpp) {
+            let point = fixed_affine_point(x_fixed, y_fixed);
+            let sample = match sample_linear(src_rows, src_width, src_height, bpp, BorderMode::Clamp, point) {
+                Ok(sample) => sample,
+                Err(err) => {
+                    result = Err(err);
+                    return;
+                }
+            };
+            pixel.copy_from_slice(&sample[..bpp]);
+            x_fixed = x_fixed.saturating_add(fixed.m00);
+            y_fixed = y_fixed.saturating_add(fixed.m10);
+        }
+    });
+    result.map(|_| true)
+}
+
+pub(crate) fn perspective_nearest_fixed_point_clamp_first_plane(
+    src: &eidos_core::FrameLease,
+    dst: &mut eidos_core::FrameLease,
+    transform: crate::PerspectiveTransform,
+) -> EidosResult<bool> {
+    let Some(fixed) = FixedPerspective3d::from_transform(transform) else {
+        return Ok(false);
+    };
+    let format_class = validate_readable(src)?.format_class();
+    let bpp = first_plane_bytes_per_pixel(format_class)?;
+    if bpp == 0 || bpp > 4 {
+        return Ok(false);
+    }
+    let src_width = src.descriptor().width as usize;
+    let src_height = src.descriptor().height as usize;
+    let dst_width = dst.descriptor().width as usize;
+    let src_rows = src.visible_rows(0)?;
+    let mut dst_rows = dst.visible_rows_mut(0)?;
+    let mut result = Ok(());
+    dst_rows.for_each_row_mut(|dy, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let dy = dy as i64;
+        let mut x_num = fixed.m01.saturating_mul(dy).saturating_add(fixed.m02);
+        let mut y_num = fixed.m11.saturating_mul(dy).saturating_add(fixed.m12);
+        let mut w_den = fixed.m21.saturating_mul(dy).saturating_add(fixed.m22);
+        let Some(dst_data) = dst_row.data().get_mut(..dst_width.saturating_mul(bpp)) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "fixed-point perspective warp destination row is shorter than visible width",
+            });
+            return;
+        };
+        for dx in 0..dst_width {
+            let point = fixed_perspective_point(x_num, y_num, w_den);
+            let sample = match sample_nearest(
+                src_rows,
+                src_width,
+                src_height,
+                bpp,
+                BorderMode::Clamp,
+                point,
+            ) {
+                Ok(sample) => sample,
+                Err(err) => {
+                    result = Err(err);
+                    return;
+                }
+            };
+            let dst_start = dx * bpp;
+            dst_data[dst_start..dst_start + bpp].copy_from_slice(&sample[..bpp]);
+            x_num = x_num.saturating_add(fixed.m00);
+            y_num = y_num.saturating_add(fixed.m10);
+            w_den = w_den.saturating_add(fixed.m20);
+        }
+    });
+    result.map(|_| true)
+}
+
+pub(crate) fn perspective_nearest_fixed_point_clamp_first_plane_window(
+    src: &eidos_core::FrameLease,
+    dst: &mut eidos_core::FrameLease,
+    window: RectI,
+    transform: crate::PerspectiveTransform,
+) -> EidosResult<bool> {
+    let Some(fixed) = FixedPerspective3d::from_transform(transform) else {
+        return Ok(false);
+    };
+    let format_class = validate_readable(src)?.format_class();
+    let bpp = first_plane_bytes_per_pixel(format_class)?;
+    if bpp == 0 || bpp > 4 {
+        return Ok(false);
+    }
+    let src_width = src.descriptor().width as usize;
+    let src_height = src.descriptor().height as usize;
+    let dst_width = dst.descriptor().width as usize;
+    let dst_height = dst.descriptor().height as usize;
+    let window = validate_dst_window(window, dst_width, dst_height)?;
+    let src_rows = src.visible_rows(0)?;
+    let mut dst_rows = dst.visible_rows_mut(0)?;
+    let x_start = i64::from(window.x);
+    let x_end = window.right() as usize;
+    let y_start = window.y as usize;
+    let y_end = window.bottom() as usize;
+    let mut result = Ok(());
+    dst_rows.for_each_row_mut(|dy, mut dst_row| {
+        if result.is_err() || dy < y_start || dy >= y_end {
+            return;
+        }
+        let dy = dy as i64;
+        let mut x_num = fixed
+            .m00
+            .saturating_mul(x_start)
+            .saturating_add(fixed.m01.saturating_mul(dy))
+            .saturating_add(fixed.m02);
+        let mut y_num = fixed
+            .m10
+            .saturating_mul(x_start)
+            .saturating_add(fixed.m11.saturating_mul(dy))
+            .saturating_add(fixed.m12);
+        let mut w_den = fixed
+            .m20
+            .saturating_mul(x_start)
+            .saturating_add(fixed.m21.saturating_mul(dy))
+            .saturating_add(fixed.m22);
+        let Some(dst_data) = dst_row.data().get_mut(..dst_width.saturating_mul(bpp)) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "fixed-point perspective window warp destination row is shorter than visible width",
+            });
+            return;
+        };
+        for dx in window.x as usize..x_end {
+            let point = fixed_perspective_point(x_num, y_num, w_den);
+            let sample = match sample_nearest(
+                src_rows,
+                src_width,
+                src_height,
+                bpp,
+                BorderMode::Clamp,
+                point,
+            ) {
+                Ok(sample) => sample,
+                Err(err) => {
+                    result = Err(err);
+                    return;
+                }
+            };
+            let dst_start = dx * bpp;
+            dst_data[dst_start..dst_start + bpp].copy_from_slice(&sample[..bpp]);
+            x_num = x_num.saturating_add(fixed.m00);
+            y_num = y_num.saturating_add(fixed.m10);
+            w_den = w_den.saturating_add(fixed.m20);
+        }
+    });
+    result.map(|_| true)
+}
+
+pub(crate) fn perspective_linear_fixed_point_clamp_luma(
+    src: &eidos_core::FrameLease,
+    dst: &mut eidos_core::FrameLease,
+    transform: crate::PerspectiveTransform,
+) -> EidosResult<bool> {
+    let Some(fixed) = FixedPerspective3d::from_transform(transform) else {
+        return Ok(false);
+    };
+    let format_class = validate_readable(src)?.format_class();
+    if first_plane_bytes_per_pixel(format_class)? != 1 {
+        return Ok(false);
+    }
+    let src_width = src.descriptor().width as usize;
+    let src_height = src.descriptor().height as usize;
+    let dst_width = dst.descriptor().width as usize;
+    let src_rows = src.visible_rows(0)?;
+    let mut dst_rows = dst.visible_rows_mut(0)?;
+    let mut result = Ok(());
+    dst_rows.for_each_row_mut(|dy, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let dy = dy as i64;
+        let mut x_num = fixed.m01.saturating_mul(dy).saturating_add(fixed.m02);
+        let mut y_num = fixed.m11.saturating_mul(dy).saturating_add(fixed.m12);
+        let mut w_den = fixed.m21.saturating_mul(dy).saturating_add(fixed.m22);
+        let Some(dst_data) = dst_row.data().get_mut(..dst_width) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "fixed-point linear perspective destination row is shorter than visible width",
+            });
+            return;
+        };
+        for dst in dst_data.iter_mut() {
+            let point = fixed_perspective_point(x_num, y_num, w_den);
+            *dst = match sample_linear_luma_clamp(src_rows, src_width, src_height, point) {
+                Ok(value) => value,
+                Err(err) => {
+                    result = Err(err);
+                    return;
+                }
+            };
+            x_num = x_num.saturating_add(fixed.m00);
+            y_num = y_num.saturating_add(fixed.m10);
+            w_den = w_den.saturating_add(fixed.m20);
+        }
+    });
+    result.map(|_| true)
+}
+
+pub(crate) fn perspective_linear_fixed_point_clamp_luma_window(
+    src: &eidos_core::FrameLease,
+    dst: &mut eidos_core::FrameLease,
+    window: RectI,
+    transform: crate::PerspectiveTransform,
+) -> EidosResult<bool> {
+    let Some(fixed) = FixedPerspective3d::from_transform(transform) else {
+        return Ok(false);
+    };
+    let format_class = validate_readable(src)?.format_class();
+    if first_plane_bytes_per_pixel(format_class)? != 1 {
+        return Ok(false);
+    }
+    let src_width = src.descriptor().width as usize;
+    let src_height = src.descriptor().height as usize;
+    let dst_width = dst.descriptor().width as usize;
+    let dst_height = dst.descriptor().height as usize;
+    let window = validate_dst_window(window, dst_width, dst_height)?;
+    let src_rows = src.visible_rows(0)?;
+    let mut dst_rows = dst.visible_rows_mut(0)?;
+    let x_start = i64::from(window.x);
+    let x_end = window.right() as usize;
+    let y_start = window.y as usize;
+    let y_end = window.bottom() as usize;
+    let mut result = Ok(());
+    dst_rows.for_each_row_mut(|dy, mut dst_row| {
+        if result.is_err() || dy < y_start || dy >= y_end {
+            return;
+        }
+        let dy_fixed = dy as i64;
+        let mut x_num = fixed
+            .m00
+            .saturating_mul(x_start)
+            .saturating_add(fixed.m01.saturating_mul(dy_fixed))
+            .saturating_add(fixed.m02);
+        let mut y_num = fixed
+            .m10
+            .saturating_mul(x_start)
+            .saturating_add(fixed.m11.saturating_mul(dy_fixed))
+            .saturating_add(fixed.m12);
+        let mut w_den = fixed
+            .m20
+            .saturating_mul(x_start)
+            .saturating_add(fixed.m21.saturating_mul(dy_fixed))
+            .saturating_add(fixed.m22);
+        let Some(dst_data) = dst_row.data().get_mut(..dst_width) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "fixed-point linear perspective window destination row is shorter than visible width",
+            });
+            return;
+        };
+        for dst in dst_data[window.x as usize..x_end].iter_mut() {
+            let point = fixed_perspective_point(x_num, y_num, w_den);
+            *dst = match sample_linear_luma_clamp(src_rows, src_width, src_height, point) {
+                Ok(value) => value,
+                Err(err) => {
+                    result = Err(err);
+                    return;
+                }
+            };
+            x_num = x_num.saturating_add(fixed.m00);
+            y_num = y_num.saturating_add(fixed.m10);
+            w_den = w_den.saturating_add(fixed.m20);
+        }
+    });
+    result.map(|_| true)
+}
+
+pub(crate) fn perspective_linear_fixed_point_clamp_packed_first_plane(
+    src: &eidos_core::FrameLease,
+    dst: &mut eidos_core::FrameLease,
+    transform: crate::PerspectiveTransform,
+) -> EidosResult<bool> {
+    let Some(fixed) = FixedPerspective3d::from_transform(transform) else {
+        return Ok(false);
+    };
+    let format_class = validate_readable(src)?.format_class();
+    let bpp = first_plane_bytes_per_pixel(format_class)?;
+    if bpp <= 1 || bpp > 4 {
+        return Ok(false);
+    }
+    let src_width = src.descriptor().width as usize;
+    let src_height = src.descriptor().height as usize;
+    let dst_width = dst.descriptor().width as usize;
+    let src_rows = src.visible_rows(0)?;
+    let mut dst_rows = dst.visible_rows_mut(0)?;
+    let mut result = Ok(());
+    dst_rows.for_each_row_mut(|dy, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let dy = dy as i64;
+        let mut x_num = fixed.m01.saturating_mul(dy).saturating_add(fixed.m02);
+        let mut y_num = fixed.m11.saturating_mul(dy).saturating_add(fixed.m12);
+        let mut w_den = fixed.m21.saturating_mul(dy).saturating_add(fixed.m22);
+        let Some(dst_data) = dst_row.data().get_mut(..dst_width.saturating_mul(bpp)) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "fixed-point linear perspective packed destination row is shorter than visible width",
+            });
+            return;
+        };
+        for pixel in dst_data.chunks_exact_mut(bpp) {
+            let point = fixed_perspective_point(x_num, y_num, w_den);
+            let sample = match sample_linear(src_rows, src_width, src_height, bpp, BorderMode::Clamp, point) {
+                Ok(sample) => sample,
+                Err(err) => {
+                    result = Err(err);
+                    return;
+                }
+            };
+            pixel.copy_from_slice(&sample[..bpp]);
+            x_num = x_num.saturating_add(fixed.m00);
+            y_num = y_num.saturating_add(fixed.m10);
+            w_den = w_den.saturating_add(fixed.m20);
+        }
+    });
+    result.map(|_| true)
+}
+
+pub(crate) fn perspective_linear_fixed_point_clamp_packed_first_plane_window(
+    src: &eidos_core::FrameLease,
+    dst: &mut eidos_core::FrameLease,
+    window: RectI,
+    transform: crate::PerspectiveTransform,
+) -> EidosResult<bool> {
+    let Some(fixed) = FixedPerspective3d::from_transform(transform) else {
+        return Ok(false);
+    };
+    let format_class = validate_readable(src)?.format_class();
+    let bpp = first_plane_bytes_per_pixel(format_class)?;
+    if bpp <= 1 || bpp > 4 {
+        return Ok(false);
+    }
+    let src_width = src.descriptor().width as usize;
+    let src_height = src.descriptor().height as usize;
+    let dst_width = dst.descriptor().width as usize;
+    let dst_height = dst.descriptor().height as usize;
+    let window = validate_dst_window(window, dst_width, dst_height)?;
+    let src_rows = src.visible_rows(0)?;
+    let mut dst_rows = dst.visible_rows_mut(0)?;
+    let x_start = i64::from(window.x);
+    let x_end = window.right() as usize;
+    let y_start = window.y as usize;
+    let y_end = window.bottom() as usize;
+    let mut result = Ok(());
+    dst_rows.for_each_row_mut(|dy, mut dst_row| {
+        if result.is_err() || dy < y_start || dy >= y_end {
+            return;
+        }
+        let dy_fixed = dy as i64;
+        let mut x_num = fixed
+            .m00
+            .saturating_mul(x_start)
+            .saturating_add(fixed.m01.saturating_mul(dy_fixed))
+            .saturating_add(fixed.m02);
+        let mut y_num = fixed
+            .m10
+            .saturating_mul(x_start)
+            .saturating_add(fixed.m11.saturating_mul(dy_fixed))
+            .saturating_add(fixed.m12);
+        let mut w_den = fixed
+            .m20
+            .saturating_mul(x_start)
+            .saturating_add(fixed.m21.saturating_mul(dy_fixed))
+            .saturating_add(fixed.m22);
+        let Some(dst_data) = dst_row.data().get_mut(..dst_width.saturating_mul(bpp)) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "fixed-point linear perspective packed window destination row is shorter than visible width",
+            });
+            return;
+        };
+        let start = window.x as usize * bpp;
+        let end = x_end * bpp;
+        for pixel in dst_data[start..end].chunks_exact_mut(bpp) {
+            let point = fixed_perspective_point(x_num, y_num, w_den);
+            let sample = match sample_linear(src_rows, src_width, src_height, bpp, BorderMode::Clamp, point) {
+                Ok(sample) => sample,
+                Err(err) => {
+                    result = Err(err);
+                    return;
+                }
+            };
+            pixel.copy_from_slice(&sample[..bpp]);
+            x_num = x_num.saturating_add(fixed.m00);
+            y_num = y_num.saturating_add(fixed.m10);
+            w_den = w_den.saturating_add(fixed.m20);
+        }
+    });
+    result.map(|_| true)
+}
+
+#[derive(Clone, Copy)]
+struct FixedAffine2d {
+    m00: i64,
+    m01: i64,
+    m02: i64,
+    m10: i64,
+    m11: i64,
+    m12: i64,
+}
+
+impl FixedAffine2d {
+    fn from_transform(transform: crate::AffineTransform) -> Option<Self> {
+        Some(Self {
+            m00: fixed_coeff(transform.m[0][0])?,
+            m01: fixed_coeff(transform.m[0][1])?,
+            m02: fixed_coeff(transform.m[0][2])?,
+            m10: fixed_coeff(transform.m[1][0])?,
+            m11: fixed_coeff(transform.m[1][1])?,
+            m12: fixed_coeff(transform.m[1][2])?,
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+struct FixedPerspective3d {
+    m00: i64,
+    m01: i64,
+    m02: i64,
+    m10: i64,
+    m11: i64,
+    m12: i64,
+    m20: i64,
+    m21: i64,
+    m22: i64,
+}
+
+impl FixedPerspective3d {
+    fn from_transform(transform: crate::PerspectiveTransform) -> Option<Self> {
+        Some(Self {
+            m00: fixed_coeff(transform.m[0][0])?,
+            m01: fixed_coeff(transform.m[0][1])?,
+            m02: fixed_coeff(transform.m[0][2])?,
+            m10: fixed_coeff(transform.m[1][0])?,
+            m11: fixed_coeff(transform.m[1][1])?,
+            m12: fixed_coeff(transform.m[1][2])?,
+            m20: fixed_coeff(transform.m[2][0])?,
+            m21: fixed_coeff(transform.m[2][1])?,
+            m22: fixed_coeff(transform.m[2][2])?,
+        })
+    }
+}
+
+fn fixed_coeff(value: f32) -> Option<i64> {
+    if !value.is_finite() {
+        return None;
+    }
+    let scaled = value * AFFINE_FIXED_SCALE;
+    if !scaled.is_finite() || scaled < i64::MIN as f32 || scaled > i64::MAX as f32 {
+        return None;
+    }
+    let rounded = scaled.round();
+    ((scaled - rounded).abs() <= 0.000_976_562_5).then_some(rounded as i64)
+}
+
+#[inline(always)]
+fn fixed_affine_point(x_fixed: i64, y_fixed: i64) -> PointF {
+    PointF {
+        x: x_fixed as f32 / AFFINE_FIXED_SCALE,
+        y: y_fixed as f32 / AFFINE_FIXED_SCALE,
+    }
+}
+
+#[inline(always)]
+fn fixed_perspective_point(x_num: i64, y_num: i64, w_den: i64) -> PointF {
+    if w_den.unsigned_abs() <= (f32::EPSILON * AFFINE_FIXED_SCALE) as u64 {
+        return PointF {
+            x: f32::NAN,
+            y: f32::NAN,
+        };
+    }
+    let w = w_den as f32;
+    PointF {
+        x: x_num as f32 / w,
+        y: y_num as f32 / w,
+    }
+}
+
+#[inline(always)]
+fn fixed_round_to_i32(value: i64) -> i32 {
+    let rounded = if value >= 0 {
+        (value + (1i64 << (AFFINE_FIXED_SHIFT - 1))) >> AFFINE_FIXED_SHIFT
+    } else {
+        -(((-value) + (1i64 << (AFFINE_FIXED_SHIFT - 1))) >> AFFINE_FIXED_SHIFT)
+    };
+    rounded.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
 
 pub(crate) fn is_identity_remap(map: &[PointF], width: usize) -> bool {
@@ -291,7 +1142,10 @@ pub(crate) fn fill_linear_translation_luma_row(
     tx: f32,
     wy: f32,
 ) {
-    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    #[cfg(any(
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+        all(feature = "neon", target_arch = "aarch64")
+    ))]
     if tx - tx.floor() == 0.5 && wy == 0.5 {
         if let Some((start, end)) = half_pixel_interior_span(tx, dst.len(), src_width) {
             let base_x = tx.floor() as i32;
@@ -303,6 +1157,10 @@ pub(crate) fn fill_linear_translation_luma_row(
                 tx,
                 wy,
             );
+            #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+            let vector_written =
+                neon::fill_linear_half_luma_row(row0, row1, &mut dst[start..end], start, base_x);
+            #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
             let vector_written =
                 x86::fill_linear_half_luma_row(row0, row1, &mut dst[start..end], start, base_x);
             let tail_start = start + vector_written;
@@ -317,11 +1175,25 @@ pub(crate) fn fill_linear_translation_luma_row(
             return;
         }
     }
-    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    #[cfg(any(
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+        all(feature = "neon", target_arch = "aarch64")
+    ))]
     if let Some((start, end)) = half_pixel_interior_span(tx, dst.len(), src_width) {
         let base_x = tx.floor() as i32;
         let wx = tx - tx.floor();
         fill_linear_translation_luma_row_scalar(row0, row1, &mut dst[..start], src_width, tx, wy);
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        let vector_written = neon::fill_linear_fixed_luma_row(
+            row0,
+            row1,
+            &mut dst[start..end],
+            start,
+            base_x,
+            wx,
+            wy,
+        );
+        #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
         let vector_written = x86::fill_linear_fixed_luma_row(
             row0,
             row1,
@@ -473,6 +1345,10 @@ pub(crate) fn fill_linear_translation_packed4_row(
     tx: f32,
     wy: f32,
 ) {
+    #[cfg(any(
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+        all(feature = "neon", target_arch = "aarch64")
+    ))]
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     if tx - tx.floor() == 0.5 && wy == 0.5 {
         if let Some((start, end)) = half_pixel_interior_span(tx, dst.len() / 4, src_width) {
@@ -487,6 +1363,39 @@ pub(crate) fn fill_linear_translation_packed4_row(
                 wy,
             );
             let vector_written = x86::fill_linear_half_packed4_row(
+                row0,
+                row1,
+                &mut dst[start * 4..end * 4],
+                start,
+                base_x,
+            );
+            let tail_start = start + vector_written;
+            fill_linear_translation_packed_row(
+                row0,
+                row1,
+                &mut dst[tail_start * 4..],
+                src_width,
+                4,
+                tx + tail_start as f32,
+                wy,
+            );
+            return;
+        }
+    }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    if tx - tx.floor() == 0.5 && wy == 0.5 {
+        if let Some((start, end)) = half_pixel_interior_span(tx, dst.len() / 4, src_width) {
+            let base_x = tx.floor() as i32;
+            fill_linear_translation_packed_row(
+                row0,
+                row1,
+                &mut dst[..start * 4],
+                src_width,
+                4,
+                tx,
+                wy,
+            );
+            let vector_written = neon::fill_linear_half_packed4_row(
                 row0,
                 row1,
                 &mut dst[start * 4..end * 4],

@@ -1,10 +1,10 @@
 use super::*;
 use eidos_core::{
-    CvEventKind, CvInstrumentedOp, CvMetricsLevel, CvPathKind, FourCc, FrameLease,
+    CvBackendKind, CvEventKind, CvInstrumentedOp, CvMetricsLevel, CvPathKind, FourCc, FrameLease,
     cv_path_declaration,
 };
 use eidos_sampling::{BorderMode, border_coord};
-use eidos_test_fixtures::{FixtureFormat, FixtureSize, FrameFixture};
+use eidos_test_fixtures::{FixtureFormat, FixturePattern, FixtureSize, FrameFixture};
 
 #[test]
 fn crop_reads_padded_stride_and_clips_partial_rect() {
@@ -177,6 +177,33 @@ fn area_resize_downscales_integer_ratios() {
 
     let plane = dst.planes().pop().expect("plane");
     assert_eq!(&plane.data()[0..4], &[6, 8, 26, 28]);
+}
+
+#[test]
+fn half_area_resize_reports_specialized_backend() {
+    let source = [
+        0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150,
+    ];
+    let src = luma_frame(4, 4, 0, &source);
+    let mut dst = luma_frame(2, 2, 0, &[0; 4]);
+    let mut op = NearestResizer::new().with_metrics_level(CvMetricsLevel::Summary);
+
+    op.apply(ResizeArgs {
+        src: &src,
+        dst: &mut dst,
+        interpolation: Interpolation::Area,
+    })
+    .expect("half area resize");
+
+    assert_eq!(visible_luma_bytes(&dst, 2, 2), vec![25, 45, 105, 125]);
+    let backend = op.metrics().selected_backend;
+    assert!(
+        matches!(
+            backend,
+            CvBackendKind::ScalarSpecialized | CvBackendKind::X86Sse2 | CvBackendKind::Neon
+        ),
+        "unexpected backend: {backend:?}"
+    );
 }
 
 #[test]
@@ -630,6 +657,7 @@ fn remap_grid_builds_from_affine_transform() {
 
     assert_eq!(grid.width, 2);
     assert_eq!(grid.height, 2);
+    assert_eq!(grid.storage_bytes(), 4 * std::mem::size_of::<PointF>());
     assert_eq!(reusable_points, grid.points);
     assert!(reusable_points.capacity() >= 8);
     assert_eq!(
@@ -834,6 +862,60 @@ fn prepared_remap_plan_reuses_compact_fixed_point_map_across_frames() {
 
     assert_eq!(visible_luma_bytes(&dst_a, 2, 2), vec![10, 40, 100, 130]);
     assert_eq!(visible_luma_bytes(&dst_b, 2, 2), vec![20, 50, 110, 140]);
+}
+
+#[test]
+fn prepared_remap_plan_supports_compact_fixed_point_map_storage() {
+    let source = [10, 30, 50, 70, 90, 110, 130, 150, 170];
+    let src = luma_frame(3, 3, 1, &source);
+    let mut compact_dst = luma_frame(2, 2, 2, &[0; 4]);
+    let mut fixed_dst = luma_frame(2, 2, 2, &[0; 4]);
+    let compact =
+        CompactFixedPointRemapGrid::new(2, 2, 4, vec![(0, 0), (24, 0), (0, 24), (24, 24)])
+            .expect("compact fixed map");
+    let fixed = FixedPointRemapGrid::new(2, 2, 4, vec![(0, 0), (24, 0), (0, 24), (24, 24)])
+        .expect("fixed map");
+    let compact_plan = PreparedRemapPlan::from_compact_fixed_point_grid(compact);
+    let fixed_plan = PreparedRemapPlan::from_fixed_point_grid(fixed);
+
+    assert_eq!(compact_plan.point_count(), 4);
+    assert_eq!(
+        compact_plan.storage_bytes(),
+        4 * std::mem::size_of::<(i16, i16)>()
+    );
+    assert_eq!(
+        fixed_plan.storage_bytes(),
+        4 * std::mem::size_of::<(i32, i32)>()
+    );
+    assert!(compact_plan.storage_bytes() < fixed_plan.storage_bytes());
+
+    Remapper::new()
+        .apply_prepared(PreparedRemapArgs {
+            src: &src,
+            dst: &mut compact_dst,
+            plan: &compact_plan,
+            interpolation: Interpolation::Linear,
+            border: BorderMode::Clamp,
+        })
+        .expect("compact prepared remap");
+    Remapper::new()
+        .apply_prepared(PreparedRemapArgs {
+            src: &src,
+            dst: &mut fixed_dst,
+            plan: &fixed_plan,
+            interpolation: Interpolation::Linear,
+            border: BorderMode::Clamp,
+        })
+        .expect("fixed prepared remap");
+
+    assert_eq!(
+        visible_luma_bytes(&compact_dst, 2, 2),
+        vec![10, 40, 100, 130]
+    );
+    assert_eq!(
+        visible_luma_bytes(&compact_dst, 2, 2),
+        visible_luma_bytes(&fixed_dst, 2, 2)
+    );
 }
 
 #[test]
@@ -1203,6 +1285,33 @@ fn packed4_linear_clamp_oracle(
                 out[(y * dst_width + x) * 4 + channel] =
                     (top * (1.0 - wy) + bottom * wy).round().clamp(0.0, 255.0) as u8;
             }
+        }
+    }
+    out
+}
+
+fn packed4_linear_map_clamp_oracle(
+    src: &[u8],
+    src_width: usize,
+    src_height: usize,
+    map: &[PointF],
+) -> Vec<u8> {
+    let mut out = vec![0; map.len() * 4];
+    for (index, point) in map.iter().enumerate() {
+        let x0 = point.x.floor() as i32;
+        let y0 = point.y.floor() as i32;
+        let wx = point.x - x0 as f32;
+        let wy = point.y - y0 as f32;
+        for channel in 0..4 {
+            let p00 = packed4_clamp_sample(src, src_width, src_height, x0, y0, channel) as f32;
+            let p10 = packed4_clamp_sample(src, src_width, src_height, x0 + 1, y0, channel) as f32;
+            let p01 = packed4_clamp_sample(src, src_width, src_height, x0, y0 + 1, channel) as f32;
+            let p11 =
+                packed4_clamp_sample(src, src_width, src_height, x0 + 1, y0 + 1, channel) as f32;
+            let top = p00 * (1.0 - wx) + p10 * wx;
+            let bottom = p01 * (1.0 - wx) + p11 * wx;
+            out[index * 4 + channel] =
+                (top * (1.0 - wy) + bottom * wy).round().clamp(0.0, 255.0) as u8;
         }
     }
     out
@@ -1723,6 +1832,40 @@ fn warp_affine_nearest_axis_aligned_scale_preserves_packed_pixels() {
 }
 
 #[test]
+fn warp_affine_nearest_uses_fixed_point_stepping_for_shear() {
+    let source = [1, 2, 3, 4, 11, 12, 13, 14, 21, 22, 23, 24];
+    let src = luma_frame(4, 3, 1, &source);
+    let mut dst = luma_frame(4, 3, 2, &[0; 12]);
+    let transform = AffineTransform::new([[1.0, 0.5, 0.0], [0.0, 1.0, 0.0]]);
+
+    FrameWarper::new()
+        .warp_affine(WarpAffineArgs {
+            src: &src,
+            dst: &mut dst,
+            dst_to_src: transform,
+            interpolation: Interpolation::Nearest,
+            border: BorderMode::Clamp,
+        })
+        .expect("fixed-point affine nearest warp");
+
+    let map = (0..3)
+        .flat_map(|y| {
+            (0..4).map(move |x| {
+                transform.apply(PointF {
+                    x: x as f32,
+                    y: y as f32,
+                })
+            })
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        visible_luma_bytes(&dst, 4, 3),
+        remap_nearest_luma_oracle(&source, 4, 3, &map, BorderMode::Clamp)
+    );
+    assert_padding_bytes(&dst, 4, 3, 2);
+}
+
+#[test]
 fn warp_affine_window_updates_only_requested_destination_region() {
     let source = [1, 2, 3, 4, 11, 12, 13, 14, 21, 22, 23, 24];
     let src = luma_frame(4, 3, 1, &source);
@@ -1748,6 +1891,249 @@ fn warp_affine_window_updates_only_requested_destination_region() {
         visible_luma_bytes(&dst, 4, 3),
         vec![99, 99, 99, 99, 99, 13, 14, 99, 99, 99, 99, 99]
     );
+}
+
+#[test]
+fn warp_affine_window_uses_fixed_point_stepping_for_shear() {
+    let source = [1, 2, 3, 4, 11, 12, 13, 14, 21, 22, 23, 24];
+    let src = luma_frame(4, 3, 1, &source);
+    let mut dst = luma_frame(5, 4, 1, &[99; 20]);
+    let transform = AffineTransform::new([[1.0, 0.5, -1.0], [0.0, 1.0, -1.0]]);
+
+    FrameWarper::new()
+        .warp_affine_window(WarpAffineWindowArgs {
+            src: &src,
+            dst: &mut dst,
+            dst_window: RectI {
+                x: 1,
+                y: 1,
+                width: 3,
+                height: 2,
+            },
+            dst_to_src: transform,
+            interpolation: Interpolation::Nearest,
+            border: BorderMode::Clamp,
+        })
+        .expect("fixed-point windowed affine nearest warp");
+
+    let full_map = (0..4)
+        .flat_map(|y| {
+            (0..5).map(move |x| {
+                transform.apply(PointF {
+                    x: x as f32,
+                    y: y as f32,
+                })
+            })
+        })
+        .collect::<Vec<_>>();
+    let full_expected = remap_nearest_luma_oracle(&source, 4, 3, &full_map, BorderMode::Clamp);
+    let mut expected = vec![99; 20];
+    for y in 1..3 {
+        for x in 1..4 {
+            expected[y * 5 + x] = full_expected[y * 5 + x];
+        }
+    }
+    assert_eq!(visible_luma_bytes(&dst, 5, 4), expected);
+}
+
+#[test]
+fn warp_affine_linear_luma_uses_fixed_point_stepping_for_shear() {
+    let source = [1, 9, 17, 33, 49, 65, 81, 97, 113, 129, 145, 161];
+    let src = luma_frame(4, 3, 1, &source);
+    let mut dst = luma_frame(4, 3, 2, &[0; 12]);
+    let transform = AffineTransform::new([[1.0, 0.25, 0.0], [0.125, 1.0, 0.0]]);
+
+    FrameWarper::new()
+        .warp_affine(WarpAffineArgs {
+            src: &src,
+            dst: &mut dst,
+            dst_to_src: transform,
+            interpolation: Interpolation::Linear,
+            border: BorderMode::Clamp,
+        })
+        .expect("fixed-point affine linear warp");
+
+    let map = (0..3)
+        .flat_map(|y| {
+            (0..4).map(move |x| {
+                transform.apply(PointF {
+                    x: x as f32,
+                    y: y as f32,
+                })
+            })
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        visible_luma_bytes(&dst, 4, 3),
+        remap_linear_luma_oracle(&source, 4, 3, &map, BorderMode::Clamp)
+    );
+    assert_padding_bytes(&dst, 4, 3, 2);
+}
+
+#[test]
+fn warp_affine_window_linear_luma_uses_fixed_point_stepping_for_shear() {
+    let source = [1, 9, 17, 33, 49, 65, 81, 97, 113, 129, 145, 161];
+    let src = luma_frame(4, 3, 1, &source);
+    let mut dst = luma_frame(5, 4, 1, &[77; 20]);
+    let transform = AffineTransform::new([[1.0, 0.25, -1.0], [0.125, 1.0, -1.0]]);
+
+    FrameWarper::new()
+        .warp_affine_window(WarpAffineWindowArgs {
+            src: &src,
+            dst: &mut dst,
+            dst_window: RectI {
+                x: 1,
+                y: 1,
+                width: 3,
+                height: 2,
+            },
+            dst_to_src: transform,
+            interpolation: Interpolation::Linear,
+            border: BorderMode::Clamp,
+        })
+        .expect("fixed-point affine linear window warp");
+
+    let full_map = (0..4)
+        .flat_map(|y| {
+            (0..5).map(move |x| {
+                transform.apply(PointF {
+                    x: x as f32,
+                    y: y as f32,
+                })
+            })
+        })
+        .collect::<Vec<_>>();
+    let full_expected = remap_linear_luma_oracle(&source, 4, 3, &full_map, BorderMode::Clamp);
+    let mut expected = vec![77; 20];
+    for y in 1..3 {
+        for x in 1..4 {
+            expected[y * 5 + x] = full_expected[y * 5 + x];
+        }
+    }
+    assert_eq!(visible_luma_bytes(&dst, 5, 4), expected);
+}
+
+#[test]
+fn warp_affine_linear_packed4_uses_fixed_point_stepping_for_shear() {
+    let source = [
+        0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180, 190,
+        200, 210, 220, 230,
+    ];
+    let mut src = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 2,
+    })
+    .format(FixtureFormat::Rgba)
+    .stride_padding(2)
+    .build()
+    .expect("src");
+    src.visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            row.data()[0..12].copy_from_slice(&source[y * 12..y * 12 + 12]);
+        });
+    let mut dst = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 2,
+    })
+    .format(FixtureFormat::Rgba)
+    .stride_padding(3)
+    .build()
+    .expect("dst");
+    let transform = AffineTransform::new([[1.0, 0.25, 0.0], [0.125, 1.0, 0.0]]);
+
+    FrameWarper::new()
+        .warp_affine(WarpAffineArgs {
+            src: &src,
+            dst: &mut dst,
+            dst_to_src: transform,
+            interpolation: Interpolation::Linear,
+            border: BorderMode::Clamp,
+        })
+        .expect("fixed-point affine packed linear warp");
+
+    let map = (0..2)
+        .flat_map(|y| {
+            (0..4).map(move |x| {
+                transform.apply(PointF {
+                    x: x as f32,
+                    y: y as f32,
+                })
+            })
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        visible_plane_bytes(&dst, 16, 2),
+        packed4_linear_map_clamp_oracle(&source, 3, 2, &map)
+    );
+    assert_padding_bytes(&dst, 16, 2, 3);
+}
+
+#[test]
+fn warp_affine_window_linear_packed4_uses_fixed_point_stepping_for_shear() {
+    let source = [
+        0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180, 190,
+        200, 210, 220, 230,
+    ];
+    let mut src = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 2,
+    })
+    .format(FixtureFormat::Rgba)
+    .stride_padding(2)
+    .build()
+    .expect("src");
+    src.visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            row.data()[0..12].copy_from_slice(&source[y * 12..y * 12 + 12]);
+        });
+    let mut dst = FrameFixture::new(FixtureSize {
+        width: 5,
+        height: 3,
+    })
+    .format(FixtureFormat::Rgba)
+    .stride_padding(1)
+    .build()
+    .expect("dst");
+    let transform = AffineTransform::new([[1.0, 0.25, -1.0], [0.125, 1.0, -1.0]]);
+
+    FrameWarper::new()
+        .warp_affine_window(WarpAffineWindowArgs {
+            src: &src,
+            dst: &mut dst,
+            dst_window: RectI {
+                x: 1,
+                y: 1,
+                width: 3,
+                height: 2,
+            },
+            dst_to_src: transform,
+            interpolation: Interpolation::Linear,
+            border: BorderMode::Clamp,
+        })
+        .expect("fixed-point affine packed linear window warp");
+
+    let full_map = (0..3)
+        .flat_map(|y| {
+            (0..5).map(move |x| {
+                transform.apply(PointF {
+                    x: x as f32,
+                    y: y as f32,
+                })
+            })
+        })
+        .collect::<Vec<_>>();
+    let full_expected = packed4_linear_map_clamp_oracle(&source, 3, 2, &full_map);
+    let mut expected = vec![0; 5 * 3 * 4];
+    for y in 1..3 {
+        for x in 1..4 {
+            let dst_start = (y * 5 + x) * 4;
+            expected[dst_start..dst_start + 4]
+                .copy_from_slice(&full_expected[dst_start..dst_start + 4]);
+        }
+    }
+    assert_eq!(visible_plane_bytes(&dst, 20, 3), expected);
 }
 
 #[test]
@@ -1807,6 +2193,422 @@ fn warp_perspective_window_updates_only_requested_destination_region() {
         visible_luma_bytes(&dst, 4, 3),
         vec![77, 77, 77, 77, 77, 13, 14, 77, 77, 77, 77, 77]
     );
+}
+
+#[test]
+fn warp_perspective_nearest_uses_fixed_point_stepping() {
+    let source = [1, 2, 3, 4, 11, 12, 13, 14, 21, 22, 23, 24];
+    let src = luma_frame(4, 3, 1, &source);
+    let mut dst = luma_frame(4, 3, 2, &[0; 12]);
+    let transform =
+        PerspectiveTransform::new([[1.0, 0.25, 0.0], [0.0, 1.0, 0.0], [0.125, 0.0, 1.0]]);
+
+    FrameWarper::new()
+        .warp_perspective(WarpPerspectiveArgs {
+            src: &src,
+            dst: &mut dst,
+            dst_to_src: transform,
+            interpolation: Interpolation::Nearest,
+            border: BorderMode::Clamp,
+        })
+        .expect("fixed-point perspective nearest warp");
+
+    let map = (0..3)
+        .flat_map(|y| {
+            (0..4).map(move |x| {
+                transform
+                    .apply(PointF {
+                        x: x as f32,
+                        y: y as f32,
+                    })
+                    .unwrap()
+            })
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        visible_luma_bytes(&dst, 4, 3),
+        remap_nearest_luma_oracle(&source, 4, 3, &map, BorderMode::Clamp)
+    );
+    assert_padding_bytes(&dst, 4, 3, 2);
+}
+
+#[test]
+fn warp_perspective_window_uses_fixed_point_stepping() {
+    let source = [1, 2, 3, 4, 11, 12, 13, 14, 21, 22, 23, 24];
+    let src = luma_frame(4, 3, 1, &source);
+    let mut dst = luma_frame(5, 4, 1, &[77; 20]);
+    let transform =
+        PerspectiveTransform::new([[1.0, 0.25, -1.0], [0.0, 1.0, -1.0], [0.125, 0.0, 1.0]]);
+
+    FrameWarper::new()
+        .warp_perspective_window(WarpPerspectiveWindowArgs {
+            src: &src,
+            dst: &mut dst,
+            dst_window: RectI {
+                x: 1,
+                y: 1,
+                width: 3,
+                height: 2,
+            },
+            dst_to_src: transform,
+            interpolation: Interpolation::Nearest,
+            border: BorderMode::Clamp,
+        })
+        .expect("fixed-point perspective window warp");
+
+    let full_map = (0..4)
+        .flat_map(|y| {
+            (0..5).map(move |x| {
+                transform
+                    .apply(PointF {
+                        x: x as f32,
+                        y: y as f32,
+                    })
+                    .unwrap()
+            })
+        })
+        .collect::<Vec<_>>();
+    let full_expected = remap_nearest_luma_oracle(&source, 4, 3, &full_map, BorderMode::Clamp);
+    let mut expected = vec![77; 20];
+    for y in 1..3 {
+        for x in 1..4 {
+            expected[y * 5 + x] = full_expected[y * 5 + x];
+        }
+    }
+    assert_eq!(visible_luma_bytes(&dst, 5, 4), expected);
+}
+
+#[test]
+fn warp_perspective_linear_luma_uses_fixed_point_stepping() {
+    let source = [1, 9, 17, 33, 49, 65, 81, 97, 113, 129, 145, 161];
+    let src = luma_frame(4, 3, 1, &source);
+    let mut dst = luma_frame(4, 3, 2, &[0; 12]);
+    let transform =
+        PerspectiveTransform::new([[1.0, 0.25, 0.0], [0.0, 1.0, 0.0], [0.125, 0.0, 1.0]]);
+
+    FrameWarper::new()
+        .warp_perspective(WarpPerspectiveArgs {
+            src: &src,
+            dst: &mut dst,
+            dst_to_src: transform,
+            interpolation: Interpolation::Linear,
+            border: BorderMode::Clamp,
+        })
+        .expect("fixed-point linear perspective warp");
+
+    let map = (0..3)
+        .flat_map(|y| {
+            (0..4).map(move |x| {
+                transform
+                    .apply(PointF {
+                        x: x as f32,
+                        y: y as f32,
+                    })
+                    .unwrap()
+            })
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        visible_luma_bytes(&dst, 4, 3),
+        remap_linear_luma_oracle(&source, 4, 3, &map, BorderMode::Clamp)
+    );
+    assert_padding_bytes(&dst, 4, 3, 2);
+}
+
+#[test]
+fn warp_perspective_window_linear_luma_uses_fixed_point_stepping() {
+    let source = [1, 9, 17, 33, 49, 65, 81, 97, 113, 129, 145, 161];
+    let src = luma_frame(4, 3, 1, &source);
+    let mut dst = luma_frame(5, 4, 1, &[77; 20]);
+    let transform =
+        PerspectiveTransform::new([[1.0, 0.25, -1.0], [0.0, 1.0, -1.0], [0.125, 0.0, 1.0]]);
+
+    FrameWarper::new()
+        .warp_perspective_window(WarpPerspectiveWindowArgs {
+            src: &src,
+            dst: &mut dst,
+            dst_window: RectI {
+                x: 1,
+                y: 1,
+                width: 3,
+                height: 2,
+            },
+            dst_to_src: transform,
+            interpolation: Interpolation::Linear,
+            border: BorderMode::Clamp,
+        })
+        .expect("fixed-point linear perspective window warp");
+
+    let full_map = (0..4)
+        .flat_map(|y| {
+            (0..5).map(move |x| {
+                transform
+                    .apply(PointF {
+                        x: x as f32,
+                        y: y as f32,
+                    })
+                    .unwrap()
+            })
+        })
+        .collect::<Vec<_>>();
+    let full_expected = remap_linear_luma_oracle(&source, 4, 3, &full_map, BorderMode::Clamp);
+    let mut expected = vec![77; 20];
+    for y in 1..3 {
+        for x in 1..4 {
+            expected[y * 5 + x] = full_expected[y * 5 + x];
+        }
+    }
+    assert_eq!(visible_luma_bytes(&dst, 5, 4), expected);
+}
+
+#[test]
+fn warp_perspective_linear_packed4_uses_fixed_point_stepping() {
+    let source = [
+        0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180, 190,
+        200, 210, 220, 230,
+    ];
+    let mut src = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 2,
+    })
+    .format(FixtureFormat::Rgba)
+    .stride_padding(2)
+    .build()
+    .expect("src");
+    src.visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            row.data()[0..12].copy_from_slice(&source[y * 12..y * 12 + 12]);
+        });
+    let mut dst = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 2,
+    })
+    .format(FixtureFormat::Rgba)
+    .stride_padding(3)
+    .build()
+    .expect("dst");
+    let transform =
+        PerspectiveTransform::new([[1.0, 0.25, 0.0], [0.125, 1.0, 0.0], [0.125, 0.0, 1.0]]);
+
+    FrameWarper::new()
+        .warp_perspective(WarpPerspectiveArgs {
+            src: &src,
+            dst: &mut dst,
+            dst_to_src: transform,
+            interpolation: Interpolation::Linear,
+            border: BorderMode::Clamp,
+        })
+        .expect("fixed-point perspective packed linear warp");
+
+    let map = (0..2)
+        .flat_map(|y| {
+            (0..4).map(move |x| {
+                transform
+                    .apply(PointF {
+                        x: x as f32,
+                        y: y as f32,
+                    })
+                    .unwrap()
+            })
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        visible_plane_bytes(&dst, 16, 2),
+        packed4_linear_map_clamp_oracle(&source, 3, 2, &map)
+    );
+    assert_padding_bytes(&dst, 16, 2, 3);
+}
+
+#[test]
+fn warp_perspective_window_linear_packed4_uses_fixed_point_stepping() {
+    let source = [
+        0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180, 190,
+        200, 210, 220, 230,
+    ];
+    let mut src = FrameFixture::new(FixtureSize {
+        width: 3,
+        height: 2,
+    })
+    .format(FixtureFormat::Rgba)
+    .stride_padding(2)
+    .build()
+    .expect("src");
+    src.visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            row.data()[0..12].copy_from_slice(&source[y * 12..y * 12 + 12]);
+        });
+    let mut dst = FrameFixture::new(FixtureSize {
+        width: 5,
+        height: 3,
+    })
+    .format(FixtureFormat::Rgba)
+    .stride_padding(1)
+    .build()
+    .expect("dst");
+    let transform =
+        PerspectiveTransform::new([[1.0, 0.25, -1.0], [0.125, 1.0, -1.0], [0.125, 0.0, 1.0]]);
+
+    FrameWarper::new()
+        .warp_perspective_window(WarpPerspectiveWindowArgs {
+            src: &src,
+            dst: &mut dst,
+            dst_window: RectI {
+                x: 1,
+                y: 1,
+                width: 3,
+                height: 2,
+            },
+            dst_to_src: transform,
+            interpolation: Interpolation::Linear,
+            border: BorderMode::Clamp,
+        })
+        .expect("fixed-point perspective packed linear window warp");
+
+    let full_map = (0..3)
+        .flat_map(|y| {
+            (0..5).map(move |x| {
+                transform
+                    .apply(PointF {
+                        x: x as f32,
+                        y: y as f32,
+                    })
+                    .unwrap()
+            })
+        })
+        .collect::<Vec<_>>();
+    let full_expected = packed4_linear_map_clamp_oracle(&source, 3, 2, &full_map);
+    let mut expected = vec![0; 5 * 3 * 4];
+    for y in 1..3 {
+        for x in 1..4 {
+            let dst_start = (y * 5 + x) * 4;
+            expected[dst_start..dst_start + 4]
+                .copy_from_slice(&full_expected[dst_start..dst_start + 4]);
+        }
+    }
+    assert_eq!(visible_plane_bytes(&dst, 20, 3), expected);
+}
+
+#[test]
+fn fixed_point_warp_luma_paths_match_oracles_across_fixture_patterns() {
+    let patterns = [
+        (
+            "random",
+            FixturePattern::DeterministicNoise {
+                seed: 0xA11CE,
+                low: 0,
+                high: 255,
+            },
+        ),
+        ("gradient", FixturePattern::HorizontalGradient),
+        (
+            "sparse",
+            FixturePattern::Checkerboard {
+                tile: 8,
+                low: 0,
+                high: 240,
+            },
+        ),
+        (
+            "dense",
+            FixturePattern::Checkerboard {
+                tile: 1,
+                low: 16,
+                high: 240,
+            },
+        ),
+        (
+            "equal_rows",
+            FixturePattern::SubpixelGradient {
+                origin: 20,
+                x_step: 11,
+                y_step: 0,
+            },
+        ),
+        ("flat", FixturePattern::Solid(73)),
+        (
+            "camera_like",
+            FixturePattern::CalibrationGrid {
+                rows: 2,
+                cols: 3,
+                spacing: 3,
+                dot_radius: 1,
+                foreground: 220,
+                background: 0,
+            },
+        ),
+    ];
+    let affine = AffineTransform::new([[1.0, 0.25, 0.0], [0.125, 1.0, 0.0]]);
+    let perspective =
+        PerspectiveTransform::new([[1.0, 0.25, 0.0], [0.125, 1.0, 0.0], [0.125, 0.0, 1.0]]);
+
+    for (name, pattern) in patterns {
+        let src = FrameFixture::new(FixtureSize {
+            width: 8,
+            height: 6,
+        })
+        .format(FixtureFormat::R8)
+        .pattern(pattern)
+        .stride_padding(2)
+        .build()
+        .expect("fixture source");
+        let source = visible_luma_bytes(&src, 8, 6);
+
+        let mut affine_dst = luma_frame(8, 6, 1, &[0; 48]);
+        FrameWarper::new()
+            .warp_affine(WarpAffineArgs {
+                src: &src,
+                dst: &mut affine_dst,
+                dst_to_src: affine,
+                interpolation: Interpolation::Linear,
+                border: BorderMode::Clamp,
+            })
+            .expect("affine fixture warp");
+        let affine_map = (0..6)
+            .flat_map(|y| {
+                (0..8).map(move |x| {
+                    affine.apply(PointF {
+                        x: x as f32,
+                        y: y as f32,
+                    })
+                })
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            visible_luma_bytes(&affine_dst, 8, 6),
+            remap_linear_luma_oracle(&source, 8, 6, &affine_map, BorderMode::Clamp),
+            "affine fixture {name}"
+        );
+
+        let mut perspective_dst = luma_frame(8, 6, 1, &[0; 48]);
+        FrameWarper::new()
+            .warp_perspective(WarpPerspectiveArgs {
+                src: &src,
+                dst: &mut perspective_dst,
+                dst_to_src: perspective,
+                interpolation: Interpolation::Linear,
+                border: BorderMode::Clamp,
+            })
+            .expect("perspective fixture warp");
+        let perspective_map = (0..6)
+            .flat_map(|y| {
+                (0..8).map(move |x| {
+                    perspective
+                        .apply(PointF {
+                            x: x as f32,
+                            y: y as f32,
+                        })
+                        .unwrap()
+                })
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            visible_luma_bytes(&perspective_dst, 8, 6),
+            remap_linear_luma_oracle(&source, 8, 6, &perspective_map, BorderMode::Clamp),
+            "perspective fixture {name}"
+        );
+    }
 }
 
 #[test]

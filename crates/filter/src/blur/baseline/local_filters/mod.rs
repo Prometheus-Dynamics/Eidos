@@ -4,6 +4,7 @@ pub(crate) fn local_filter_rows(
     src: LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     window: &mut Vec<u8>,
+    row_tags: &mut Vec<usize>,
 ) -> EidosResult<()> {
     if config.radius == 0 {
         return match config.mode {
@@ -18,6 +19,45 @@ pub(crate) fn local_filter_rows(
     if config.radius == 1 && config.border == BorderMode::Clamp {
         window.reserve(9);
         return local_filter_rows_3x3_clamp(config.mode, src, dst, window);
+    }
+    if config.radius == 2
+        && config.border == BorderMode::Clamp
+        && matches!(
+            config.mode,
+            LocalFilterMode::Min | LocalFilterMode::Max | LocalFilterMode::Range
+        )
+        && matches!(
+            src.kind(),
+            eidos_frame::LumaSourceKind::Native | eidos_frame::LumaSourceKind::Nv12
+        )
+    {
+        return local_filter_rows_5x5_min_max_range_clamp_native(
+            config.mode,
+            src,
+            dst,
+            window,
+            row_tags,
+        );
+    }
+    if config.radius > 2
+        && config.border == BorderMode::Clamp
+        && matches!(
+            config.mode,
+            LocalFilterMode::Min | LocalFilterMode::Max | LocalFilterMode::Range
+        )
+        && matches!(
+            src.kind(),
+            eidos_frame::LumaSourceKind::Native | eidos_frame::LumaSourceKind::Nv12
+        )
+    {
+        return local_filter_rows_large_min_max_range_clamp_native(
+            config.mode,
+            config.radius,
+            src,
+            dst,
+            window,
+            row_tags,
+        );
     }
     let radius = config.radius as i32;
     let width = src.width();
@@ -136,6 +176,373 @@ fn local_filter_rows_direct(
         }
     });
     result
+}
+
+pub(crate) fn local_filter_rows_large_min_max_range_clamp_native(
+    mode: LocalFilterMode,
+    radius: u32,
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    scratch: &mut Vec<u8>,
+    deque: &mut Vec<usize>,
+) -> EidosResult<()> {
+    let width = src.width();
+    let height = src.len();
+    let pixels = width.saturating_mul(height);
+    if pixels == 0 {
+        return Ok(());
+    }
+    let radius = radius as usize;
+    match mode {
+        LocalFilterMode::Min => {
+            scratch.resize(pixels.saturating_mul(2), 0);
+            let (horizontal_min, output) = scratch.split_at_mut(pixels);
+            fill_horizontal_min_max_clamp_rows(
+                src,
+                width,
+                height,
+                radius,
+                false,
+                horizontal_min,
+                deque,
+            )?;
+            fill_vertical_min_max_clamp_columns(
+                horizontal_min,
+                width,
+                height,
+                radius,
+                false,
+                output,
+                deque,
+            );
+            copy_luma_frame_to_rows(output, width, dst)
+        }
+        LocalFilterMode::Max => {
+            scratch.resize(pixels.saturating_mul(2), 0);
+            let (horizontal_max, output) = scratch.split_at_mut(pixels);
+            fill_horizontal_min_max_clamp_rows(
+                src,
+                width,
+                height,
+                radius,
+                true,
+                horizontal_max,
+                deque,
+            )?;
+            fill_vertical_min_max_clamp_columns(
+                horizontal_max,
+                width,
+                height,
+                radius,
+                true,
+                output,
+                deque,
+            );
+            copy_luma_frame_to_rows(output, width, dst)
+        }
+        LocalFilterMode::Range => {
+            scratch.resize(pixels.saturating_mul(4), 0);
+            let (horizontal_min, rest) = scratch.split_at_mut(pixels);
+            let (horizontal_max, rest) = rest.split_at_mut(pixels);
+            let (vertical_min, vertical_max) = rest.split_at_mut(pixels);
+            fill_horizontal_min_max_clamp_rows(
+                src,
+                width,
+                height,
+                radius,
+                false,
+                horizontal_min,
+                deque,
+            )?;
+            fill_horizontal_min_max_clamp_rows(
+                src,
+                width,
+                height,
+                radius,
+                true,
+                horizontal_max,
+                deque,
+            )?;
+            fill_vertical_min_max_clamp_columns(
+                horizontal_min,
+                width,
+                height,
+                radius,
+                false,
+                vertical_min,
+                deque,
+            );
+            fill_vertical_min_max_clamp_columns(
+                horizontal_max,
+                width,
+                height,
+                radius,
+                true,
+                vertical_max,
+                deque,
+            );
+            copy_luma_range_frame_to_rows(vertical_min, vertical_max, width, dst)
+        }
+        LocalFilterMode::Mean | LocalFilterMode::Median | LocalFilterMode::Rank { .. } => {
+            unreachable!()
+        }
+    }
+}
+
+fn fill_horizontal_min_max_clamp_rows(
+    src: LumaRows<'_>,
+    width: usize,
+    height: usize,
+    radius: usize,
+    find_max: bool,
+    output: &mut [u8],
+    deque: &mut Vec<usize>,
+) -> EidosResult<()> {
+    for y in 0..height {
+        let row = src.row(y)?;
+        let data = row.data();
+        if data.len() < width {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "native luma row is shorter than visible width",
+            });
+        }
+        sliding_min_max_clamp_indexed(
+            width,
+            radius,
+            find_max,
+            deque,
+            |x| data[x],
+            |x, value| output[y * width + x] = value,
+        );
+    }
+    Ok(())
+}
+
+fn fill_vertical_min_max_clamp_columns(
+    input: &[u8],
+    width: usize,
+    height: usize,
+    radius: usize,
+    find_max: bool,
+    output: &mut [u8],
+    deque: &mut Vec<usize>,
+) {
+    for x in 0..width {
+        sliding_min_max_clamp_indexed(
+            height,
+            radius,
+            find_max,
+            deque,
+            |y| input[y * width + x],
+            |y, value| output[y * width + x] = value,
+        );
+    }
+}
+
+fn sliding_min_max_clamp_indexed<F, G>(
+    len: usize,
+    radius: usize,
+    find_max: bool,
+    deque: &mut Vec<usize>,
+    value_at: F,
+    mut set_output: G,
+) where
+    F: Fn(usize) -> u8,
+    G: FnMut(usize, u8),
+{
+    deque.clear();
+    deque.reserve(len.saturating_add(radius.saturating_mul(2)));
+    let diameter = radius.saturating_mul(2);
+    let expanded_len = len.saturating_add(diameter);
+    let mut head = 0usize;
+    for position in 0..expanded_len {
+        let index = clamp_expanded_index(position, radius, len);
+        let value = value_at(index);
+        while deque.len() > head {
+            let back = *deque.last().expect("deque has a back element");
+            let back_value = value_at(clamp_expanded_index(back, radius, len));
+            if (find_max && back_value <= value) || (!find_max && back_value >= value) {
+                deque.pop();
+            } else {
+                break;
+            }
+        }
+        deque.push(position);
+        if position < diameter {
+            continue;
+        }
+        let output_index = position - diameter;
+        while deque.get(head).is_some_and(|&front| front < output_index) {
+            head += 1;
+        }
+        let source_index = clamp_expanded_index(deque[head], radius, len);
+        set_output(output_index, value_at(source_index));
+    }
+}
+
+fn clamp_expanded_index(position: usize, radius: usize, len: usize) -> usize {
+    if position < radius {
+        0
+    } else {
+        (position - radius).min(len.saturating_sub(1))
+    }
+}
+
+fn copy_luma_frame_to_rows(
+    frame: &[u8],
+    width: usize,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+) -> EidosResult<()> {
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let Some(src) = frame.get(y * width..(y + 1) * width) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "local filter scratch frame is shorter than destination rows",
+            });
+            return;
+        };
+        dst_row.data()[..width].copy_from_slice(src);
+    });
+    result
+}
+
+fn copy_luma_range_frame_to_rows(
+    min_frame: &[u8],
+    max_frame: &[u8],
+    width: usize,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+) -> EidosResult<()> {
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let Some(min_row) = min_frame.get(y * width..(y + 1) * width) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "local min scratch frame is shorter than destination rows",
+            });
+            return;
+        };
+        let Some(max_row) = max_frame.get(y * width..(y + 1) * width) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "local max scratch frame is shorter than destination rows",
+            });
+            return;
+        };
+        for ((dst, min), max) in dst_row
+            .data()
+            .iter_mut()
+            .take(width)
+            .zip(min_row.iter().copied())
+            .zip(max_row.iter().copied())
+        {
+            *dst = max.saturating_sub(min);
+        }
+    });
+    result
+}
+
+pub(crate) fn local_filter_rows_5x5_min_max_range_clamp_native(
+    mode: LocalFilterMode,
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    row_cache: &mut Vec<u8>,
+    row_tags: &mut Vec<usize>,
+) -> EidosResult<()> {
+    let width = src.width();
+    let height = src.len();
+    row_cache.resize(width.saturating_mul(10), 0);
+    row_tags.resize(5, usize::MAX);
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let ys = [
+            y.saturating_sub(2),
+            y.saturating_sub(1),
+            y,
+            (y + 1).min(height.saturating_sub(1)),
+            (y + 2).min(height.saturating_sub(1)),
+        ];
+        for yy in ys {
+            if let Err(err) =
+                ensure_local_5x5_min_max_horizontal_row(src, width, yy, row_cache, row_tags)
+            {
+                result = Err(err);
+                return;
+            }
+        }
+        let (min_rows, max_rows) = row_cache.split_at(width * row_tags.len());
+        let min0 = local_row_ring_slice(min_rows, width, row_tags.len(), ys[0]);
+        let min1 = local_row_ring_slice(min_rows, width, row_tags.len(), ys[1]);
+        let min2 = local_row_ring_slice(min_rows, width, row_tags.len(), ys[2]);
+        let min3 = local_row_ring_slice(min_rows, width, row_tags.len(), ys[3]);
+        let min4 = local_row_ring_slice(min_rows, width, row_tags.len(), ys[4]);
+        let max0 = local_row_ring_slice(max_rows, width, row_tags.len(), ys[0]);
+        let max1 = local_row_ring_slice(max_rows, width, row_tags.len(), ys[1]);
+        let max2 = local_row_ring_slice(max_rows, width, row_tags.len(), ys[2]);
+        let max3 = local_row_ring_slice(max_rows, width, row_tags.len(), ys[3]);
+        let max4 = local_row_ring_slice(max_rows, width, row_tags.len(), ys[4]);
+        for (x, dst) in dst_row.data().iter_mut().enumerate().take(width) {
+            let min = min0[x].min(min1[x]).min(min2[x]).min(min3[x]).min(min4[x]);
+            let max = max0[x].max(max1[x]).max(max2[x]).max(max3[x]).max(max4[x]);
+            *dst = match mode {
+                LocalFilterMode::Min => min,
+                LocalFilterMode::Max => max,
+                LocalFilterMode::Range => max.saturating_sub(min),
+                LocalFilterMode::Mean | LocalFilterMode::Median | LocalFilterMode::Rank { .. } => {
+                    unreachable!()
+                }
+            };
+        }
+    });
+    result
+}
+
+fn local_row_ring_slice(rows: &[u8], width: usize, slots: usize, y: usize) -> &[u8] {
+    let slot = y % slots;
+    &rows[slot * width..(slot + 1) * width]
+}
+
+fn ensure_local_5x5_min_max_horizontal_row(
+    src: LumaRows<'_>,
+    width: usize,
+    y: usize,
+    row_cache: &mut [u8],
+    row_tags: &mut [usize],
+) -> EidosResult<()> {
+    let slot = y % row_tags.len();
+    if row_tags[slot] == y {
+        return Ok(());
+    }
+    let row = src.row(y)?;
+    let data = row.data();
+    if data.len() < width {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "native luma row is shorter than visible width",
+        });
+    }
+    let (min_rows, max_rows) = row_cache.split_at_mut(width * row_tags.len());
+    let min_row = &mut min_rows[slot * width..(slot + 1) * width];
+    let max_row = &mut max_rows[slot * width..(slot + 1) * width];
+    for x in 0..width {
+        let start = x.saturating_sub(2);
+        let end = (x + 2).min(width.saturating_sub(1));
+        let mut min = u8::MAX;
+        let mut max = u8::MIN;
+        for value in data[start..=end].iter().copied() {
+            min = min.min(value);
+            max = max.max(value);
+        }
+        min_row[x] = min;
+        max_row[x] = max;
+    }
+    row_tags[slot] = y;
+    Ok(())
 }
 
 pub(crate) fn speckle_rows(

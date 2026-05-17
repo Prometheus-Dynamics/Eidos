@@ -13,6 +13,10 @@ impl SobelEdges {
     pub fn scratch_capacity_bytes(&self) -> usize {
         self.edge.scratch_capacity_bytes()
     }
+
+    pub fn retained_capacity_bytes(&self) -> usize {
+        self.edge.retained_capacity_bytes()
+    }
 }
 
 impl Default for SobelEdges {

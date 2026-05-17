@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+use eidos_core::NeonFeature;
 use eidos_core::{CvBackendKind, CvEventKind, X86Feature};
 
 const DEFAULT_COLD_EVICTION_BYTES: usize = 64 * 1024 * 1024;
@@ -214,13 +216,13 @@ fn evict_cpu_caches(bytes: usize) {
 pub fn support_benchmarks_markdown(reports: &[SupportBenchmarkReport]) -> String {
     let mut out = String::new();
     out.push_str("# Eidos Support Matrix Benchmarks\n\n");
-    out.push_str("| Crate | Operation | Method | Tag | Fixture | Input | Output | Path | Path Cost | Backend | Size | Iterations | Time/iter | Total op time | Metrics path | Scratch | Scratch Class |\n");
+    out.push_str("| Crate | Operation | Method | Tag | Fixture | Input | Output | Path | Path Cost | Backend | Size | Iterations | Time/iter | Total op time | Metrics path | Scratch | Scratch Class | Retained Buffers |\n");
     out.push_str(
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | --- | ---: | --- |\n",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | --- | ---: | --- | ---: |\n",
     );
     for report in reports {
         out.push_str(&format!(
-            "| {} | {} | {} | {} | {} | {} | {} | {:?} | {} | {} | {}x{} | {} | {} | {} | {} | {} | {} |\n",
+            "| {} | {} | {} | {} | {} | {} | {} | {:?} | {} | {} | {}x{} | {} | {} | {} | {} | {} | {} | {} |\n",
             report.row.crate_name,
             report.row.operation,
             operation_method(report.row.crate_name, report.row.operation),
@@ -239,6 +241,7 @@ pub fn support_benchmarks_markdown(reports: &[SupportBenchmarkReport]) -> String
             report.report.selected_path_label(),
             bytes_label(report.report.measurement.scratch_high_water_bytes),
             scratch_class(report),
+            bytes_label(report.report.measurement.retained_buffer_bytes),
         ));
     }
     out
@@ -249,8 +252,8 @@ pub fn support_metrics_index_markdown(reports: &[SupportBenchmarkReport]) -> Str
     out.push_str("# Eidos Metrics\n\n");
     out.push_str("Generated from support-matrix smoke benchmarks. These numbers are descriptive baselines, not statistically rigorous Criterion results.\n\n");
     out.push_str("See [coverage gaps](coverage.md) for catalog operations that still do not have support-matrix benchmark runners.\n\n");
-    out.push_str("| Crate | Bench Rows | Fixtures | Resolutions | Best Time/iter | Worst Time/iter | Peak Scratch | Peak Temp Alloc | Peak Output Alloc |\n");
-    out.push_str("| --- | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: |\n");
+    out.push_str("| Crate | Bench Rows | Fixtures | Resolutions | Best Time/iter | Worst Time/iter | Peak Scratch | Peak Retained | Peak Temp Alloc | Peak Output Alloc |\n");
+    out.push_str("| --- | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |\n");
     for crate_name in benchmarked_crates(reports) {
         let crate_reports = reports_for_crate(reports, crate_name);
         let resolutions = resolution_labels(&crate_reports);
@@ -270,6 +273,11 @@ pub fn support_metrics_index_markdown(reports: &[SupportBenchmarkReport]) -> Str
             .map(|report| report.report.measurement.scratch_high_water_bytes)
             .max()
             .unwrap_or(0);
+        let peak_retained = crate_reports
+            .iter()
+            .map(|report| report.report.measurement.retained_buffer_bytes)
+            .max()
+            .unwrap_or(0);
         let peak_temp_alloc = crate_reports
             .iter()
             .map(|report| metrics_counters(report).temporary_bytes_allocated)
@@ -281,7 +289,7 @@ pub fn support_metrics_index_markdown(reports: &[SupportBenchmarkReport]) -> Str
             .max()
             .unwrap_or(0);
         out.push_str(&format!(
-            "| [{}]({}.md) | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+            "| [{}]({}.md) | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
             crate_name,
             crate_name,
             crate_reports.len(),
@@ -290,6 +298,7 @@ pub fn support_metrics_index_markdown(reports: &[SupportBenchmarkReport]) -> Str
             time_label(best),
             time_label(worst),
             bytes_label(peak_scratch),
+            bytes_label(peak_retained),
             bytes_label(peak_temp_alloc),
             bytes_label(peak_output_alloc),
         ));
@@ -397,8 +406,8 @@ pub fn support_metrics_crate_markdown(
     let mut out = String::new();
     out.push_str(&format!("# Eidos {} Metrics\n\n", crate_name));
     out.push_str("Rows are grouped by fixture, operation, format path, resolution, and output. `ns/px` and `MP/s` use the source frame pixel count so downscale-like operations remain comparable by input size.\n\n");
-    out.push_str("| Fixture | Operation | Method | Tag | Input | Output | Declared Path | Path Cost | Metrics Path | Backend | Size | Iterations | Time/iter | ns/px | MP/s | Total op time | Declared Reads/px | Declared Writes/px | Input Read | Prev Read | Model Read | Model Footprint | Output Written | Output Items | Hierarchy Nodes | Label Bits | Label Bytes | Points Emitted | Borders Followed | Border Pixels | Queue Pushes | Queue Pops | Op Iterations | Active Pixels | Skipped Rows | Changed Pixels | Scratch | Scratch Class | Scratch B/px | Temp Alloc | Output Alloc | Output Allocs | Conversions | Metrics Materializes | Declared Materializes |\n");
-    out.push_str("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |\n");
+    out.push_str("| Fixture | Operation | Method | Tag | Input | Output | Declared Path | Path Cost | Metrics Path | Backend | Size | Iterations | Time/iter | ns/px | MP/s | Total op time | Declared Reads/px | Declared Writes/px | Input Read | Prev Read | Model Read | Model Footprint | Output Written | Output Items | Hierarchy Nodes | Label Bits | Label Bytes | Retained Buffers | Points Emitted | Borders Followed | Border Pixels | Queue Pushes | Queue Pops | Op Iterations | Active Pixels | Skipped Rows | Changed Pixels | Scratch | Scratch Class | Scratch B/px | Temp Alloc | Output Alloc | Output Allocs | Conversions | Metrics Materializes | Declared Materializes |\n");
+    out.push_str("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |\n");
     for report in crate_reports {
         let pixels = u128::from(report.report.scenario.size.width)
             .saturating_mul(u128::from(report.report.scenario.size.height))
@@ -407,7 +416,7 @@ pub fn support_metrics_crate_markdown(
         let counters = metrics_counters(report);
         let (label_bits, label_bytes) = metrics_label_storage(report);
         out.push_str(&format!(
-            "| {} | {} | {} | {} | {} | {} | {:?} | {} | {} | {} | {}x{} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+            "| {} | {} | {} | {} | {} | {} | {:?} | {} | {} | {} | {}x{} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
             report.input_fixture.label(),
             report.row.operation,
             operation_method(report.row.crate_name, report.row.operation),
@@ -440,6 +449,7 @@ pub fn support_metrics_crate_markdown(
             label_bytes
                 .map(bytes_label)
                 .unwrap_or_else(|| "-".to_string()),
+            bytes_label(report.report.measurement.retained_buffer_bytes),
             counters.points_emitted,
             counters.borders_followed,
             counters.border_pixels_visited,
@@ -618,17 +628,45 @@ pub(crate) fn backend_label(report: &SupportBenchmarkReport) -> &'static str {
             "scalar-halfpixel-row"
         }
         ("geometry", "warp_affine_linear") => "scalar-bilinear-translation-row",
+        ("geometry", "remap_prepared_translation_nearest") => "prepared-translation-row",
+        ("geometry", "remap_prepared_fixed_point_linear")
+            if is_luma_native(input) || is_four_channel_packed(input) =>
+        {
+            detected_x86_backend(X86Feature::Sse2)
+        }
+        ("geometry", "remap_prepared_fixed_point_linear") if is_three_channel_packed(input) => {
+            "scalar-halfpixel-row"
+        }
+        ("geometry", "remap_prepared_fixed_point_linear") => "scalar-fixed-point-remap-row",
+        ("geometry", "remap_prepared_compact_fixed_point_linear")
+            if is_luma_native(input) || is_four_channel_packed(input) =>
+        {
+            detected_x86_backend(X86Feature::Sse2)
+        }
+        ("geometry", "remap_prepared_compact_fixed_point_linear")
+            if is_three_channel_packed(input) =>
+        {
+            "scalar-halfpixel-row"
+        }
+        ("geometry", "remap_prepared_compact_fixed_point_linear") => {
+            "scalar-compact-fixed-point-remap-row"
+        }
         ("geometry", "remap_linear") if is_luma_native(input) || is_four_channel_packed(input) => {
             detected_x86_backend(X86Feature::Sse2)
         }
         ("geometry", "remap_linear") if is_three_channel_packed(input) => "scalar-halfpixel-row",
+        ("geometry", "resize_area") if is_luma_native(input) => {
+            detected_x86_backend(X86Feature::Sse2)
+        }
+        ("geometry", "resize_area") => "scalar-area-downscale",
+        ("geometry", "resize_linear") => "scalar-bilinear-resize",
         ("sampling", "sample_remap_linear") if is_luma_native(input) => {
             detected_x86_backend(X86Feature::Sse2)
         }
         ("geometry", "remap") => "row-copy",
-        ("detectors", "aruco_mask_prep") => "upstream-mask",
+        ("detectors", "aruco_mask_prep") => detected_upstream_mask_backend(),
         ("detectors", "find_candidate_quads") => detected_x86_scan_backend(),
-        ("detectors", "detect_aruco") => "upstream-mask+contour",
+        ("detectors", "detect_aruco") => detected_upstream_mask_contour_backend(),
         ("aruco", "sample_bit_grid" | "detect_and_decode_quads" | "decode_quad") => "scalar",
         _ => "scalar",
     }
@@ -644,18 +682,40 @@ fn metrics_backend_label(report: &SupportBenchmarkReport) -> Option<&'static str
         CvBackendKind::X86Ssse3 => Some("x86-ssse3"),
         CvBackendKind::X86Sse41 => Some("x86-sse4.1"),
         CvBackendKind::X86Avx2 => Some("x86-avx2"),
+        CvBackendKind::Neon => Some("neon"),
     }
 }
 
 fn detected_x86_backend(backend: X86Feature) -> &'static str {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        let _ = backend;
+        return eidos_core::detected_neon_features().backend_label(NeonFeature::Neon);
+    }
+
+    #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
     eidos_core::detected_x86_features().backend_label(backend)
 }
 
 fn detected_x86_backend_with_fallback(primary: X86Feature, fallback: X86Feature) -> &'static str {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        let _ = (primary, fallback);
+        return eidos_core::detected_neon_features().backend_label(NeonFeature::Neon);
+    }
+
+    #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
     eidos_core::detected_x86_features().backend_label_with_fallback(primary, fallback)
 }
 
 fn detected_x86_scan_backend() -> &'static str {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if eidos_core::detected_neon_features().supports(NeonFeature::Neon) {
+            return "neon-scan";
+        }
+    }
+
     if detected_x86_backend(X86Feature::Sse2) == "x86-sse2" {
         "x86-sse2-scan"
     } else {
@@ -664,6 +724,13 @@ fn detected_x86_scan_backend() -> &'static str {
 }
 
 fn detected_x86_edge_packed_backend() -> &'static str {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if eidos_core::detected_neon_features().supports(NeonFeature::Neon) {
+            return "neon";
+        }
+    }
+
     if detected_x86_backend(X86Feature::Sse2) == "x86-sse2"
         && detected_x86_backend(X86Feature::Ssse3) == "x86-ssse3"
     {
@@ -673,6 +740,28 @@ fn detected_x86_edge_packed_backend() -> &'static str {
     } else {
         "scalar"
     }
+}
+
+fn detected_upstream_mask_backend() -> &'static str {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if eidos_core::detected_neon_features().supports(NeonFeature::Neon) {
+            return "upstream-mask+neon";
+        }
+    }
+
+    "upstream-mask"
+}
+
+fn detected_upstream_mask_contour_backend() -> &'static str {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if eidos_core::detected_neon_features().supports(NeonFeature::Neon) {
+            return "upstream-mask+neon+neon-scan";
+        }
+    }
+
+    "upstream-mask+contour"
 }
 
 fn is_luma_native(fourcc: FourCc) -> bool {
@@ -704,8 +793,15 @@ pub(crate) fn operation_tag(row: &SupportMatrixRow) -> &'static str {
         "filter" => "stencil",
         "geometry" => match row.operation {
             "resize_nearest" => "resize-nearest",
+            "resize_area" => "resize-area",
+            "resize_linear" => "resize-linear",
             "remap" => "remap-nearest",
             "remap_linear" => "remap-linear",
+            "remap_prepared_translation_nearest" => "remap-prepared-translation-nearest",
+            "remap_prepared_fixed_point_linear" => "remap-prepared-fixed-point-linear",
+            "remap_prepared_compact_fixed_point_linear" => {
+                "remap-prepared-compact-fixed-point-linear"
+            }
             "warp_affine_identity_copy" => "affine-identity",
             "warp_affine_translation_nearest" => "affine-translation-nearest",
             "warp_affine_linear" => "affine-general-linear",
@@ -745,6 +841,9 @@ pub(crate) fn scratch_class(report: &SupportBenchmarkReport) -> &'static str {
     let bytes = report.report.measurement.scratch_high_water_bytes;
     if bytes == 0 {
         return "zero";
+    }
+    if report.row.crate_name == "geometry" && report.row.operation == "resize_linear" {
+        return "index-table";
     }
     let pixels = report.report.scenario.size.pixels().max(1);
     let width = usize::try_from(report.report.scenario.size.width)

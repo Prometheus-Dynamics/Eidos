@@ -4,7 +4,7 @@ use eidos_frame::{
     BayerPattern, BayerSampleColor, FrameFormatClass, FrameRoi, LumaPolicy, bayer_source,
     luma_source, roi_view,
 };
-use eidos_geometry::{PointF, PointI, RectI};
+use eidos_geometry::{PointF, PointI, Quad, RectI};
 
 #[test]
 fn builds_padded_r8_frame() {
@@ -593,6 +593,92 @@ fn approximate_and_geometry_assertions_are_available() {
     .build()
     .expect("right");
     assert_frame_approx_eq(&left, &right, 1);
+    let quality = frame_quality_metrics(&left, &right);
+    assert_eq!(quality.total_pixels, 2);
+    assert_eq!(quality.differing_pixels, 2);
+    assert_eq!(quality.max_abs_error, 1);
+    assert_eq!(quality.mean_abs_error, 1.0);
+    let threshold = threshold_decision_metrics(&left, &right, 10);
+    assert_eq!(threshold.total_pixels, 2);
+    assert_eq!(threshold.disagreements, 2);
+    let region_left = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 3,
+    })
+    .pattern(FixturePattern::SingleRect {
+        rect: RectI {
+            x: 0,
+            y: 0,
+            width: 3,
+            height: 2,
+        },
+        value: 255,
+        background: 0,
+    })
+    .build()
+    .expect("region left");
+    let region_right = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 3,
+    })
+    .pattern(FixturePattern::SingleRect {
+        rect: RectI {
+            x: 1,
+            y: 0,
+            width: 3,
+            height: 2,
+        },
+        value: 255,
+        background: 0,
+    })
+    .build()
+    .expect("region right");
+    let region = binary_region_metrics(&region_left, &region_right, 127);
+    assert_eq!(region.total_pixels, 12);
+    assert_eq!(region.left_foreground, 6);
+    assert_eq!(region.right_foreground, 6);
+    assert_eq!(region.intersection, 4);
+    assert_eq!(region.union, 8);
+    assert_eq!(region.false_positive, 2);
+    assert_eq!(region.false_negative, 2);
+    assert_eq!(region.iou, 0.5);
+    let point_stability = point_candidate_stability_metrics(
+        &[
+            PointF { x: 1.0, y: 1.0 },
+            PointF { x: 5.0, y: 5.0 },
+            PointF { x: 9.0, y: 9.0 },
+        ],
+        &[
+            PointF { x: 1.25, y: 1.0 },
+            PointF { x: 5.0, y: 5.5 },
+            PointF { x: 20.0, y: 20.0 },
+        ],
+        0.75,
+    );
+    assert_eq!(point_stability.expected_count, 3);
+    assert_eq!(point_stability.actual_count, 3);
+    assert_eq!(point_stability.matched, 2);
+    assert_eq!(point_stability.missed, 1);
+    assert_eq!(point_stability.extra, 1);
+    assert_eq!(point_stability.max_match_distance, 0.5);
+    assert_eq!(point_stability.mean_match_distance, 0.375);
+    let quad_stability = quad_candidate_stability_metrics(
+        &[Quad::new([
+            PointF { x: 0.0, y: 0.0 },
+            PointF { x: 4.0, y: 0.0 },
+            PointF { x: 4.0, y: 4.0 },
+            PointF { x: 0.0, y: 4.0 },
+        ])],
+        &[Quad::new([
+            PointF { x: 0.25, y: 0.0 },
+            PointF { x: 4.25, y: 0.0 },
+            PointF { x: 4.25, y: 4.0 },
+            PointF { x: 0.25, y: 4.0 },
+        ])],
+        0.5,
+    );
+    assert_eq!(quad_stability.matched, 1);
+    assert_eq!(quad_stability.max_match_distance, 0.25);
     assert_component_bounds(
         RectI {
             x: 1,

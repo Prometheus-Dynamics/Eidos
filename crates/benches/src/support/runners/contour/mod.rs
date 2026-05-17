@@ -7,13 +7,22 @@ pub(crate) fn run_connected_component_boundaries_row(
     let setup_start = Instant::now();
     let mask = build_mask_frame(size, row.input_format)?;
     let config = eidos_contour::ContourFinderConfig {
-        external_only: row.operation == "connected_component_external_boundaries",
+        external_only: matches!(
+            row.operation,
+            "connected_component_external_boundaries" | "link_runs_external_boundaries"
+        ),
         algorithm: match row.operation {
             "raster_boundary_scan" => ContourTraceAlgorithm::RasterBoundaryScan,
+            "link_runs_external_boundaries" | "link_runs_ccomp_boundaries" => {
+                ContourTraceAlgorithm::LinkRunsExternalBoundary
+            }
             "suzuki_abe_external_border_following" => {
                 ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing
             }
             "suzuki_abe_ccomp_border_following" => {
+                ContourTraceAlgorithm::SuzukiAbeCcompBorderFollowing
+            }
+            "suzuki_abe_ccomp_border_following_release_scratch" => {
                 ContourTraceAlgorithm::SuzukiAbeCcompBorderFollowing
             }
             _ => ContourTraceAlgorithm::ConnectedComponentBoundary,
@@ -28,7 +37,24 @@ pub(crate) fn run_connected_component_boundaries_row(
         let contours = op.apply(ContourFinderArgs { mask: &mask })?;
         checksum = checksum.saturating_add(contours.items.len() as u64);
     }
-    finish_report(
+    if row.operation == "suzuki_abe_ccomp_border_following_release_scratch" {
+        let output = op.take_output_and_release_retained_scratch();
+        checksum = checksum
+            .saturating_add(output.contours.items.len() as u64)
+            .saturating_add(output.hierarchy.len() as u64);
+        return finish_report_with_retained_override(
+            row,
+            size,
+            iterations,
+            setup_elapsed_ns,
+            start,
+            checksum,
+            op.metrics(),
+            op.scratch_capacity_bytes()
+                .saturating_add(op.retained_point_capacity_bytes()),
+        );
+    }
+    finish_report_with_extra_retained(
         row,
         size,
         iterations,
@@ -36,6 +62,7 @@ pub(crate) fn run_connected_component_boundaries_row(
         start,
         checksum,
         op.metrics(),
+        op.retained_point_capacity_bytes(),
     )
 }
 

@@ -1,9 +1,10 @@
 pub(crate) use super::*;
 pub(crate) use crate::helpers::{copy_pixel, validate_compatible_format};
+pub(crate) use crate::types::ResizeLinearIndex;
 pub(crate) use crate::{EidosResult, Interpolation, NearestResizer, ResizeArgs, ResizeRoiArgs};
 pub(crate) use eidos_core::{
-    CvDimensions, CvInstrumentedOp, CvMetricsLevel, CvOperationId, CvOperationMetrics,
-    CvPathDeclaration, CvPathKind, CvPathPolicy, EidosError, FourCc,
+    CvBackendKind, CvDimensions, CvInstrumentedOp, CvMetricsLevel, CvOperationId,
+    CvOperationMetrics, CvPathDeclaration, CvPathKind, CvPathPolicy, EidosError, FourCc,
 };
 pub(crate) use eidos_frame::{validate_no_alias_if_required, validate_readable, validate_writable};
 
@@ -11,6 +12,8 @@ impl NearestResizer {
     pub fn new() -> Self {
         Self {
             metrics: eidos_core::CvMetricsState::new(CvOperationId::GeometryNearestResize),
+            linear_x: Vec::new(),
+            linear_y: Vec::new(),
         }
     }
 
@@ -60,18 +63,35 @@ impl NearestResizer {
         let mut dst_rows = args.dst.visible_rows_mut(0)?;
 
         if args.interpolation == Interpolation::Linear {
-            let result = resize_linear(
-                src_rows,
-                &mut dst_rows,
-                src_width,
-                src_height,
-                dst_width,
-                bpp,
+            build_linear_indices(&mut self.linear_x, src_width, dst_width);
+            build_linear_indices(&mut self.linear_y, src_height, dst_height);
+            self.metrics.record_scratch_high_water(
+                self.linear_x
+                    .capacity()
+                    .saturating_add(self.linear_y.capacity())
+                    .saturating_mul(std::mem::size_of::<ResizeLinearIndex>()),
             );
+            let result =
+                resize_linear(src_rows, &mut dst_rows, &self.linear_x, &self.linear_y, bpp);
             self.finish_resize_metrics(
                 timer, result, src_width, src_height, dst_width, dst_height, bpp,
             )
         } else if args.interpolation == Interpolation::Area {
+            if let Some(result) = resize_area_half_fast(
+                &src_rows,
+                &mut dst_rows,
+                src_width,
+                src_height,
+                dst_width,
+                dst_height,
+                bpp,
+            ) {
+                let (result, backend) = result;
+                self.metrics.select_backend(backend);
+                return self.finish_resize_metrics(
+                    timer, result, src_width, src_height, dst_width, dst_height, bpp,
+                );
+            }
             let result = resize_area_downscale(
                 src_rows,
                 &mut dst_rows,
@@ -89,6 +109,22 @@ impl NearestResizer {
                     reason: "unsupported resize interpolation",
                 });
             }
+            if let Some(result) = resize_nearest_half_fast(
+                &src_rows,
+                &mut dst_rows,
+                src_width,
+                src_height,
+                dst_width,
+                dst_height,
+                bpp,
+            ) {
+                let (result, backend) = result;
+                self.metrics.select_backend(backend);
+                return self.finish_resize_metrics(
+                    timer, result, src_width, src_height, dst_width, dst_height, bpp,
+                );
+            }
+            self.metrics.select_backend(CvBackendKind::Scalar);
             let mut result = Ok(());
             dst_rows.for_each_row_mut(|dy, mut dst_row| {
                 if result.is_err() {

@@ -125,6 +125,11 @@ impl ContourFinder {
             );
             return Ok(());
         }
+        if self.config.algorithm == ContourTraceAlgorithm::LinkRunsExternalBoundary {
+            self.trace_link_runs_external_boundaries(mask_rows, width, height);
+            self.finish_contour_metrics(timer, path_kind, pixels, self.link_runs_scratch_bytes());
+            return Ok(());
+        }
         if self.config.algorithm == ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing {
             self.trace_suzuki_abe_external_borders(mask_rows, width, height, pixels);
             self.finish_contour_metrics(

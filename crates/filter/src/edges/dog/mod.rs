@@ -42,6 +42,10 @@ impl DifferenceOfGaussians {
             + self.packed_luma_tags.capacity() * std::mem::size_of::<usize>()
     }
 
+    pub fn retained_capacity_bytes(&self) -> usize {
+        self.scratch_capacity_bytes()
+    }
+
     pub fn supported_paths() -> &'static [CvPathDeclaration] {
         DOG_PATHS
     }
@@ -391,9 +395,18 @@ fn dog_combine_1_2_clamp_row(
     let l3 = &large_ring[(ly3 % 5) * width..(ly3 % 5 + 1) * width];
     let l4 = &large_ring[(ly4 % 5) * width..(ly4 % 5 + 1) * width];
 
-    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    let mut x = super::neon::dog_combine_1_2_clamp_row(s0, s1, s2, l0, l1, l2, l3, l4, dst);
+    #[cfg(all(
+        not(all(feature = "neon", target_arch = "aarch64")),
+        feature = "x86",
+        any(target_arch = "x86", target_arch = "x86_64")
+    ))]
     let mut x = super::x86::dog_combine_1_2_clamp_row(s0, s1, s2, l0, l1, l2, l3, l4, dst);
-    #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+    #[cfg(not(any(
+        all(feature = "neon", target_arch = "aarch64"),
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+    )))]
     let mut x = 0usize;
     while x < width {
         let small = (s0[x] + 2 * s1[x] + s2[x] + 8) >> 4;
@@ -539,7 +552,24 @@ fn horizontal_rows_u8_radius1_radius2(
     radius1: &mut [u16],
     radius2: &mut [u16],
 ) {
-    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        let row_len = width.min(row.len());
+        let radius1_len = width.min(radius1.len());
+        let radius2_len = width.min(radius2.len());
+        if super::neon::horizontal_rows_u8_radius1_radius2(
+            &row[..row_len],
+            &mut radius1[..radius1_len],
+            &mut radius2[..radius2_len],
+        ) {
+            return;
+        }
+    }
+    #[cfg(all(
+        not(all(feature = "neon", target_arch = "aarch64")),
+        feature = "x86",
+        any(target_arch = "x86", target_arch = "x86_64")
+    ))]
     {
         let row_len = width.min(row.len());
         let radius1_len = width.min(radius1.len());
@@ -614,7 +644,19 @@ fn horizontal_row_u8_radius1(row: &[u8], width: usize, out: &mut [u16]) {
 }
 
 fn horizontal_row_u8_radius2(row: &[u8], width: usize, out: &mut [u16]) {
-    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        let row_len = width.min(row.len());
+        let out_len = width.min(out.len());
+        if super::neon::horizontal_row_u8_radius2(&row[..row_len], &mut out[..out_len]) {
+            return;
+        }
+    }
+    #[cfg(all(
+        not(all(feature = "neon", target_arch = "aarch64")),
+        feature = "x86",
+        any(target_arch = "x86", target_arch = "x86_64")
+    ))]
     {
         let row_len = width.min(row.len());
         let out_len = width.min(out.len());

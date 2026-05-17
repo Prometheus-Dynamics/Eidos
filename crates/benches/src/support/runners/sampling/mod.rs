@@ -38,6 +38,76 @@ pub(crate) fn run_sampling_catalog_row(
                 }
             }
         }
+        "sample_grid_direct" => {
+            let grid = eidos_sampling::GridSampler {
+                origin: eidos_sampling::SamplePoint { x: 0.0, y: 0.0 },
+                step_x: (size.width.max(1) as f32 / 32.0).max(1.0),
+                step_y: (size.height.max(1) as f32 / 32.0).max(1.0),
+                cells_x: 32,
+                cells_y: 32,
+            };
+            let mut samples = vec![0u8; grid.cells_x * grid.cells_y];
+            for _ in 0..iterations {
+                eidos_sampling::sample_grid_luma_centers_into(
+                    eidos_sampling::BorderMode::Clamp,
+                    rows,
+                    sample_size,
+                    grid,
+                    eidos_sampling::InterpolationKernel::Bilinear,
+                    &mut samples,
+                )?;
+                checksum = checksum.saturating_add(samples[0] as u64);
+            }
+        }
+        "sample_homography_grid_direct" => {
+            let grid = eidos_sampling::GridSampler {
+                origin: eidos_sampling::SamplePoint { x: 0.0, y: 0.0 },
+                step_x: (size.width.max(1) as f32 / 32.0).max(1.0),
+                step_y: (size.height.max(1) as f32 / 32.0).max(1.0),
+                cells_x: 32,
+                cells_y: 32,
+            };
+            let homography = [[1.0, 0.02, 0.25], [0.01, 1.0, 0.5], [0.00002, 0.00001, 1.0]];
+            let mut samples = vec![0u8; grid.cells_x * grid.cells_y];
+            for _ in 0..iterations {
+                eidos_sampling::sample_homography_grid_luma_centers_into(
+                    eidos_sampling::BorderMode::Clamp,
+                    rows,
+                    sample_size,
+                    homography,
+                    grid,
+                    eidos_sampling::InterpolationKernel::Bilinear,
+                    &mut samples,
+                )?;
+                checksum = checksum.saturating_add(samples[0] as u64);
+            }
+        }
+        "sample_cell_grid_direct" => {
+            let grid = eidos_sampling::GridSampler {
+                origin: eidos_sampling::SamplePoint { x: 0.0, y: 0.0 },
+                step_x: (size.width.max(1) as f32 / 32.0).max(1.0),
+                step_y: (size.height.max(1) as f32 / 32.0).max(1.0),
+                cells_x: 32,
+                cells_y: 32,
+            };
+            let cell = eidos_sampling::SampleSize {
+                width: grid.step_x.round().max(1.0) as usize,
+                height: grid.step_y.round().max(1.0) as usize,
+            };
+            let mut samples = vec![0u8; grid.cells_x * grid.cells_y];
+            for _ in 0..iterations {
+                eidos_sampling::sample_cell_grid_luma_into(
+                    eidos_sampling::CellSamplerMode::Mean,
+                    eidos_sampling::BorderMode::Clamp,
+                    rows,
+                    sample_size,
+                    grid,
+                    cell,
+                    &mut samples,
+                )?;
+                checksum = checksum.saturating_add(samples[0] as u64);
+            }
+        }
         "extract_patch" => {
             let patch = eidos_sampling::SampleSize {
                 width: 32.min(sample_size.width.max(1)),

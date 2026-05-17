@@ -37,6 +37,337 @@ pub(crate) fn morphology_single(
     result
 }
 
+pub(crate) fn morphology_rect_van_herk_gil_werman_single(
+    src: &MaskFrame,
+    tmp: &mut MaskFrame,
+    dst: &mut MaskFrame,
+    radius: usize,
+    dilate: bool,
+    scratch: &mut Vec<u8>,
+) -> EidosResult<()> {
+    morphology_rect_horizontal_vhgw(src, tmp, radius, dilate, scratch)?;
+    morphology_rect_vertical_vhgw(tmp, dst, radius, dilate, scratch)
+}
+
+pub(crate) fn morphology_rect_separable_single(
+    src: &MaskFrame,
+    tmp: &mut MaskFrame,
+    dst: &mut MaskFrame,
+    radius: usize,
+    dilate: bool,
+) -> EidosResult<()> {
+    morphology_rect_horizontal(src, tmp, radius, dilate)?;
+    morphology_rect_vertical(tmp, dst, radius, dilate)
+}
+
+fn morphology_rect_horizontal_vhgw(
+    src: &MaskFrame,
+    dst: &mut MaskFrame,
+    radius: usize,
+    dilate: bool,
+    scratch: &mut Vec<u8>,
+) -> EidosResult<()> {
+    let src_rows = src.as_frame().visible_rows(0)?;
+    let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
+    if src_rows.len() != dst_rows.len() || src_rows.row_bytes() != dst_rows.row_bytes() {
+        return Err(EidosError::IncompatibleFrames {
+            reason: "morphology source and destination shapes differ",
+        });
+    }
+    let width = src_rows.row_bytes();
+    let needed = width.saturating_mul(2);
+    if scratch.len() < needed {
+        scratch.resize(needed, 0);
+    }
+    let (prefix, suffix) = scratch[..needed].split_at_mut(width);
+    let mut result = Ok(());
+    dst_rows.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let Some(src_row) = src_rows.row(y) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "morphology row is outside frame data",
+            });
+            return;
+        };
+        van_herk_gil_werman_row(
+            src_row.data(),
+            dst_row.data(),
+            radius,
+            dilate,
+            true,
+            prefix,
+            suffix,
+        );
+    });
+    result
+}
+
+fn morphology_rect_vertical_vhgw(
+    src: &MaskFrame,
+    dst: &mut MaskFrame,
+    radius: usize,
+    dilate: bool,
+    scratch: &mut Vec<u8>,
+) -> EidosResult<()> {
+    let src_rows = src.as_frame().visible_rows(0)?;
+    let dst_rows = dst.as_frame().visible_rows(0)?;
+    if src_rows.len() != dst_rows.len() || src_rows.row_bytes() != dst_rows.row_bytes() {
+        return Err(EidosError::IncompatibleFrames {
+            reason: "morphology source and destination shapes differ",
+        });
+    }
+    let height = src_rows.len();
+    let width = src_rows.row_bytes();
+    let mut dst_planes = dst.as_frame_mut().planes_mut();
+    let dst_plane = dst_planes
+        .get_mut(0)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "morphology destination has no writable plane",
+        })?;
+    let dst_stride = dst_plane.stride();
+    let dst_data = dst_plane.data();
+    let needed = height.saturating_mul(4);
+    if scratch.len() < needed {
+        scratch.resize(needed, 0);
+    }
+    let (column, rest) = scratch[..needed].split_at_mut(height);
+    let (out_column, rest) = rest.split_at_mut(height);
+    let (prefix, suffix) = rest.split_at_mut(height);
+
+    for x in 0..width {
+        for (y, value) in column.iter_mut().enumerate().take(height) {
+            let row = src_rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "morphology row is outside frame data",
+            })?;
+            *value = row.data()[x];
+        }
+        van_herk_gil_werman_row(column, out_column, radius, dilate, true, prefix, suffix);
+        for (y, value) in out_column.iter().copied().enumerate().take(height) {
+            dst_data[y * dst_stride + x] = value;
+        }
+    }
+    Ok(())
+}
+
+fn van_herk_gil_werman_row(
+    src: &[u8],
+    dst: &mut [u8],
+    radius: usize,
+    dilate: bool,
+    zero_edges_for_erosion: bool,
+    prefix: &mut [u8],
+    suffix: &mut [u8],
+) {
+    let len = src.len();
+    if len == 0 {
+        return;
+    }
+    let window = radius.saturating_mul(2).saturating_add(1).max(1);
+    debug_assert!(dst.len() >= len);
+    debug_assert!(prefix.len() >= len);
+    debug_assert!(suffix.len() >= len);
+    van_herk_gil_werman_row_impl(
+        src,
+        dst,
+        radius,
+        window,
+        dilate,
+        zero_edges_for_erosion,
+        prefix,
+        suffix,
+    );
+}
+
+fn van_herk_gil_werman_row_impl(
+    src: &[u8],
+    dst: &mut [u8],
+    radius: usize,
+    window: usize,
+    dilate: bool,
+    zero_edges_for_erosion: bool,
+    prefix: &mut [u8],
+    suffix: &mut [u8],
+) {
+    let len = src.len();
+    for i in 0..len {
+        if i % window == 0 {
+            prefix[i] = src[i];
+        } else {
+            prefix[i] = morphology_select(prefix[i - 1], src[i], dilate);
+        }
+    }
+    for i in (0..len).rev() {
+        if i + 1 == len || i % window == window - 1 {
+            suffix[i] = src[i];
+        } else {
+            suffix[i] = morphology_select(suffix[i + 1], src[i], dilate);
+        }
+    }
+    for (x, out) in dst.iter_mut().enumerate().take(len) {
+        let start = x.saturating_sub(radius);
+        let end = x.saturating_add(radius).min(len - 1);
+        if x < radius || x.saturating_add(radius) >= len {
+            *out = if zero_edges_for_erosion && !dilate {
+                0
+            } else {
+                morphology_window_value(&src[start..=end], dilate)
+            };
+            continue;
+        }
+        *out = morphology_select(suffix[start], prefix[end], dilate);
+    }
+}
+
+#[inline(always)]
+fn morphology_select(lhs: u8, rhs: u8, dilate: bool) -> u8 {
+    if dilate { lhs.max(rhs) } else { lhs.min(rhs) }
+}
+
+#[inline]
+fn morphology_window_value(values: &[u8], dilate: bool) -> u8 {
+    if dilate {
+        values.iter().copied().max().unwrap_or(0)
+    } else {
+        values.iter().copied().min().unwrap_or(0)
+    }
+}
+
+fn morphology_rect_horizontal(
+    src: &MaskFrame,
+    dst: &mut MaskFrame,
+    radius: usize,
+    dilate: bool,
+) -> EidosResult<()> {
+    let src_rows = src.as_frame().visible_rows(0)?;
+    let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
+    if src_rows.len() != dst_rows.len() || src_rows.row_bytes() != dst_rows.row_bytes() {
+        return Err(EidosError::IncompatibleFrames {
+            reason: "morphology source and destination shapes differ",
+        });
+    }
+    let width = src_rows.row_bytes();
+    let mut result = Ok(());
+    dst_rows.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let Some(src_row) = src_rows.row(y) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "morphology row is outside frame data",
+            });
+            return;
+        };
+        let src = src_row.data();
+        let dst = dst_row.data();
+        for (x, out) in dst.iter_mut().enumerate().take(width) {
+            *out = morphology_horizontal_value(src, width, x, radius, dilate);
+        }
+    });
+    result
+}
+
+fn morphology_rect_vertical(
+    src: &MaskFrame,
+    dst: &mut MaskFrame,
+    radius: usize,
+    dilate: bool,
+) -> EidosResult<()> {
+    let src_rows = src.as_frame().visible_rows(0)?;
+    let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
+    if src_rows.len() != dst_rows.len() || src_rows.row_bytes() != dst_rows.row_bytes() {
+        return Err(EidosError::IncompatibleFrames {
+            reason: "morphology source and destination shapes differ",
+        });
+    }
+    let height = src_rows.len();
+    let width = src_rows.row_bytes();
+    let mut result = Ok(());
+    dst_rows.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let dst = dst_row.data();
+        for (x, out) in dst.iter_mut().enumerate().take(width) {
+            match morphology_vertical_value(src_rows, height, x, y, radius, dilate) {
+                Ok(value) => *out = value,
+                Err(err) => {
+                    result = Err(err);
+                    return;
+                }
+            }
+        }
+    });
+    result
+}
+
+#[inline]
+fn morphology_horizontal_value(
+    row: &[u8],
+    width: usize,
+    x: usize,
+    radius: usize,
+    dilate: bool,
+) -> u8 {
+    if dilate {
+        let x_min = x.saturating_sub(radius);
+        let x_max = x.saturating_add(radius).min(width.saturating_sub(1));
+        for value in &row[x_min..=x_max] {
+            if *value != 0 {
+                return 255;
+            }
+        }
+        0
+    } else {
+        if x < radius || x.saturating_add(radius) >= width {
+            return 0;
+        }
+        for value in &row[x - radius..=x + radius] {
+            if *value == 0 {
+                return 0;
+            }
+        }
+        255
+    }
+}
+
+fn morphology_vertical_value(
+    rows: eidos_core::VisibleRows<'_>,
+    height: usize,
+    x: usize,
+    y: usize,
+    radius: usize,
+    dilate: bool,
+) -> EidosResult<u8> {
+    if dilate {
+        let y_min = y.saturating_sub(radius);
+        let y_max = y.saturating_add(radius).min(height.saturating_sub(1));
+        for yy in y_min..=y_max {
+            let row = rows.row(yy).ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "morphology row is outside frame data",
+            })?;
+            if row.data()[x] != 0 {
+                return Ok(255);
+            }
+        }
+        Ok(0)
+    } else {
+        if y < radius || y.saturating_add(radius) >= height {
+            return Ok(0);
+        }
+        for yy in y - radius..=y + radius {
+            let row = rows.row(yy).ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "morphology row is outside frame data",
+            })?;
+            if row.data()[x] == 0 {
+                return Ok(0);
+            }
+        }
+        Ok(255)
+    }
+}
+
 pub(crate) fn morphology_rect3x3_single(
     src_rows: eidos_core::VisibleRows<'_>,
     dst_rows: &mut eidos_core::VisibleRowsMut<'_>,

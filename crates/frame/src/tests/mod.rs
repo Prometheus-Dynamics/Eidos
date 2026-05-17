@@ -706,6 +706,54 @@ fn source_over_packed4_row_matches_scalar_oracle_for_tail_widths() {
     }
 }
 
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[test]
+fn neon_packed4_blend_rows_match_scalar_oracles_for_tail_widths() {
+    for width in [0usize, 1, 2, 7, 15, 16, 17, 31, 32, 33, 47, 95] {
+        let src: Vec<u8> = (0..width * 4)
+            .map(|index| ((index * 19 + width * 7 + 3) & 0xff) as u8)
+            .collect();
+        let dst_seed: Vec<u8> = (0..width * 4)
+            .map(|index| ((index * 31 + width * 5 + 11) & 0xff) as u8)
+            .collect();
+
+        let mut over = dst_seed.clone();
+        assert!(pixels::test_neon::source_over_packed4_row(
+            width, &src, &mut over
+        ));
+        let mut expected = dst_seed.clone();
+        for x in 0..width {
+            let offset = x * 4;
+            let alpha = u16::from(src[offset + 3]);
+            let inv = 255u16.saturating_sub(alpha);
+            for channel in 0..3 {
+                expected[offset + channel] = (((u16::from(src[offset + channel]) * alpha)
+                    + (u16::from(expected[offset + channel]) * inv)
+                    + 127)
+                    / 255) as u8;
+            }
+            expected[offset + 3] = 255;
+        }
+        assert_eq!(over, expected, "source-over width {width}");
+
+        let mut add = dst_seed.clone();
+        assert!(pixels::test_neon::additive_packed4_row(
+            width, &src, &mut add
+        ));
+        let mut expected = dst_seed;
+        for x in 0..width {
+            let offset = x * 4;
+            let alpha = u16::from(src[offset + 3]);
+            for channel in 0..3 {
+                let addend = ((u16::from(src[offset + channel]) * alpha + 127) / 255) as u8;
+                expected[offset + channel] = expected[offset + channel].saturating_add(addend);
+            }
+            expected[offset + 3] = 255;
+        }
+        assert_eq!(add, expected, "additive width {width}");
+    }
+}
+
 #[test]
 fn additive_packed4_row_matches_scalar_oracle_for_tail_widths() {
     for channels in [PackedChannels::Rgba, PackedChannels::Bgra] {
@@ -1086,6 +1134,70 @@ fn packed_luma_row_matches_scalar_oracle_for_tail_widths() {
     }
 }
 
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[test]
+fn neon_packed_luma_row_matches_scalar_oracle_for_tail_widths() {
+    for channels in [
+        PackedChannels::Rgb,
+        PackedChannels::Bgr,
+        PackedChannels::Rgba,
+        PackedChannels::Bgra,
+    ] {
+        let bpp = channels.bytes_per_pixel();
+        let (r, g, b) = packed_rgb_offsets(channels);
+        for width in [0usize, 1, 2, 7, 15, 16, 17, 31, 32, 33, 47, 95] {
+            let src: Vec<u8> = (0..width * bpp)
+                .map(|index| ((index * 43 + width * 17 + bpp * 3) & 0xff) as u8)
+                .collect();
+            let mut dst = vec![17u8; width];
+            assert!(pixels::test_neon::packed_luma_row(
+                channels, width, &src, &mut dst
+            ));
+            let expected: Vec<u8> = src
+                .chunks_exact(bpp)
+                .map(|pixel| packed_luma_rgb(pixel[r], pixel[g], pixel[b]))
+                .collect();
+            assert_eq!(dst, expected, "channels {channels:?}, width {width}");
+        }
+    }
+}
+
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[test]
+fn neon_threshold_packed_luma_row_matches_scalar_oracle_for_tail_widths() {
+    for channels in [
+        PackedChannels::Rgb,
+        PackedChannels::Bgr,
+        PackedChannels::Rgba,
+        PackedChannels::Bgra,
+    ] {
+        let bpp = channels.bytes_per_pixel();
+        let (r, g, b) = packed_rgb_offsets(channels);
+        for width in [0usize, 1, 2, 7, 15, 16, 17, 31, 32, 33, 47, 95] {
+            let src: Vec<u8> = (0..width * bpp)
+                .map(|index| ((index * 37 + width * 19 + bpp * 11) & 0xff) as u8)
+                .collect();
+            for level in [1, 2, 63, 127, 128, 254, 255] {
+                let mut dst = vec![17u8; width];
+                assert!(pixels::test_neon::threshold_packed_luma_row(
+                    channels, level, width, &src, &mut dst
+                ));
+                let expected: Vec<u8> = src
+                    .chunks_exact(bpp)
+                    .map(|pixel| {
+                        let sum = packed_luma_sum(pixel[r], pixel[g], pixel[b]);
+                        0u8.wrapping_sub((sum >= (u16::from(level) << 8)) as u8)
+                    })
+                    .collect();
+                assert_eq!(
+                    dst, expected,
+                    "channels {channels:?}, width {width}, level {level}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn difference_luma_native_mask_row_matches_scalar_oracle_for_tail_widths() {
     let prev: Vec<u8> = (0..41)
@@ -1161,6 +1273,80 @@ fn packed_luma_difference_mask_row_matches_scalar_oracle_for_layout_pairs() {
                             &current,
                             &mut dst,
                         );
+                        let expected: Vec<u8> = prev
+                            .chunks_exact(prev_bpp)
+                            .zip(current.chunks_exact(current_bpp))
+                            .map(|(prev, current)| {
+                                let prev_luma = packed_luma_fast(prev, prev_offsets);
+                                let current_luma = packed_luma_fast(current, current_offsets);
+                                let delta = match mode {
+                                    LumaDifferenceMode::Absolute => {
+                                        current_luma.abs_diff(prev_luma)
+                                    }
+                                    LumaDifferenceMode::CurrentBrighter => {
+                                        current_luma.saturating_sub(prev_luma)
+                                    }
+                                    LumaDifferenceMode::CurrentDarker => {
+                                        prev_luma.saturating_sub(current_luma)
+                                    }
+                                };
+                                0u8.wrapping_sub((delta > threshold) as u8)
+                            })
+                            .collect();
+                        assert_eq!(
+                            dst, expected,
+                            "prev {prev_channels:?}, current {current_channels:?}, width {width}, mode {mode:?}, threshold {threshold}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[test]
+fn neon_packed_luma_difference_mask_row_matches_scalar_oracle_for_layout_pairs() {
+    for prev_channels in [
+        PackedChannels::Rgb,
+        PackedChannels::Bgr,
+        PackedChannels::Rgba,
+        PackedChannels::Bgra,
+    ] {
+        for current_channels in [
+            PackedChannels::Rgb,
+            PackedChannels::Bgr,
+            PackedChannels::Rgba,
+            PackedChannels::Bgra,
+        ] {
+            let prev_bpp = prev_channels.bytes_per_pixel();
+            let current_bpp = current_channels.bytes_per_pixel();
+            let prev_offsets = packed_rgb_offsets(prev_channels);
+            let current_offsets = packed_rgb_offsets(current_channels);
+            for width in [0usize, 1, 2, 7, 15, 16, 17, 31, 32, 33, 47, 95] {
+                let prev: Vec<u8> = (0..width * prev_bpp)
+                    .map(|index| ((index * 23 + width * 7 + prev_bpp * 11) & 0xff) as u8)
+                    .collect();
+                let current: Vec<u8> = (0..width * current_bpp)
+                    .map(|index| ((index * 41 + width * 3 + current_bpp * 17) & 0xff) as u8)
+                    .collect();
+                for mode in [
+                    LumaDifferenceMode::Absolute,
+                    LumaDifferenceMode::CurrentBrighter,
+                    LumaDifferenceMode::CurrentDarker,
+                ] {
+                    for threshold in [0, 1, 7, 32, 127, 254, 255] {
+                        let mut dst = vec![17u8; width];
+                        assert!(pixels::test_neon::packed_luma_difference_mask_row(
+                            prev_channels,
+                            current_channels,
+                            width,
+                            mode,
+                            threshold,
+                            &prev,
+                            &current,
+                            &mut dst,
+                        ));
                         let expected: Vec<u8> = prev
                             .chunks_exact(prev_bpp)
                             .zip(current.chunks_exact(current_bpp))
@@ -1430,6 +1616,78 @@ fn abs_diff_packed_luma_row_matches_scalar_oracle_for_tail_widths() {
                 .collect::<Vec<u8>>();
             let mut dst = vec![0u8; width];
             abs_diff_packed_luma_row(channels, width, &prev, &current, &mut dst);
+            assert_eq!(dst, expected, "channels {channels:?}, width {width}");
+        }
+    }
+}
+
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[test]
+fn neon_sum_abs_diff_packed_luma_row_matches_scalar_oracle_for_tail_widths() {
+    for channels in [
+        PackedChannels::Rgb,
+        PackedChannels::Bgr,
+        PackedChannels::Rgba,
+        PackedChannels::Bgra,
+    ] {
+        let bpp = channels.bytes_per_pixel();
+        let (r, g, b) = packed_rgb_offsets(channels);
+        for width in [0usize, 1, 2, 7, 15, 16, 17, 31, 32, 33, 47, 95] {
+            let prev: Vec<u8> = (0..width * bpp)
+                .map(|index| ((index * 23 + width * 7 + bpp * 11) & 0xff) as u8)
+                .collect();
+            let current: Vec<u8> = (0..width * bpp)
+                .map(|index| ((index * 41 + width * 3 + bpp * 17) & 0xff) as u8)
+                .collect();
+            let expected = prev
+                .chunks_exact(bpp)
+                .zip(current.chunks_exact(bpp))
+                .map(|(prev, current)| {
+                    let prev_luma = packed_luma_rgb(prev[r], prev[g], prev[b]);
+                    let current_luma = packed_luma_rgb(current[r], current[g], current[b]);
+                    u64::from(current_luma.abs_diff(prev_luma))
+                })
+                .sum::<u64>();
+            assert_eq!(
+                pixels::test_neon::sum_abs_diff_packed_luma_row(channels, width, &prev, &current),
+                Some(expected),
+                "channels {channels:?}, width {width}"
+            );
+        }
+    }
+}
+
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[test]
+fn neon_abs_diff_packed_luma_row_matches_scalar_oracle_for_tail_widths() {
+    for channels in [
+        PackedChannels::Rgb,
+        PackedChannels::Bgr,
+        PackedChannels::Rgba,
+        PackedChannels::Bgra,
+    ] {
+        let bpp = channels.bytes_per_pixel();
+        let (r, g, b) = packed_rgb_offsets(channels);
+        for width in [0usize, 1, 2, 7, 15, 16, 17, 31, 32, 33, 47, 95] {
+            let prev: Vec<u8> = (0..width * bpp)
+                .map(|index| ((index * 23 + width * 7 + bpp * 11) & 0xff) as u8)
+                .collect();
+            let current: Vec<u8> = (0..width * bpp)
+                .map(|index| ((index * 41 + width * 3 + bpp * 17) & 0xff) as u8)
+                .collect();
+            let expected = prev
+                .chunks_exact(bpp)
+                .zip(current.chunks_exact(bpp))
+                .map(|(prev, current)| {
+                    let prev_luma = packed_luma_rgb(prev[r], prev[g], prev[b]);
+                    let current_luma = packed_luma_rgb(current[r], current[g], current[b]);
+                    current_luma.abs_diff(prev_luma)
+                })
+                .collect::<Vec<u8>>();
+            let mut dst = vec![0u8; width];
+            assert!(pixels::test_neon::abs_diff_packed_luma_row(
+                channels, width, &prev, &current, &mut dst
+            ));
             assert_eq!(dst, expected, "channels {channels:?}, width {width}");
         }
     }
@@ -1973,6 +2231,271 @@ fn ycbcr_packed_rows_match_scalar_oracles_for_tail_widths() {
     }
 }
 
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[test]
+fn neon_packed4_rows_cover_channel_orders_unaligned_and_in_place_oracles() {
+    for channels in [PackedChannels::Rgba, PackedChannels::Bgra] {
+        let bpp = channels.bytes_per_pixel();
+        let (r_index, g_index, b_index) = packed_rgb_offsets(channels);
+        for width in [0usize, 1, 2, 3, 7, 15, 16, 17, 31, 32, 33, 65] {
+            let mask: Vec<u8> = (0..width)
+                .map(|x| if x % 2 == 0 || x % 5 == 1 { 255 } else { 0 })
+                .collect();
+            let mut row_storage: Vec<u8> = (0..width * bpp + 3)
+                .map(|index| ((index * 29 + width * 7 + bpp) & 0xff) as u8)
+                .collect();
+            let mut expected = row_storage[1..1 + width * bpp].to_vec();
+            let row = &mut row_storage[1..1 + width * bpp];
+
+            assert!(crate::pixels::test_neon::alpha_premultiply_packed_row(
+                channels, width, row
+            ));
+            for pixel in expected.chunks_exact_mut(bpp) {
+                let alpha = u16::from(pixel[3]);
+                pixel[0] = ((u16::from(pixel[0]) * alpha + 127) / 255) as u8;
+                pixel[1] = ((u16::from(pixel[1]) * alpha + 127) / 255) as u8;
+                pixel[2] = ((u16::from(pixel[2]) * alpha + 127) / 255) as u8;
+            }
+            assert_eq!(row, expected, "premultiply {channels:?} width {width}");
+
+            let mut replace = row.to_vec();
+            let mut expected_replace = replace.clone();
+            assert!(crate::pixels::test_neon::mask_highlight_replace_packed_row(
+                channels,
+                width,
+                &mask,
+                &mut replace,
+                11,
+                97,
+                203,
+            ));
+            for (x, &mask) in mask.iter().enumerate() {
+                if mask != 0 {
+                    let offset = x * bpp;
+                    expected_replace[offset + r_index] = 11;
+                    expected_replace[offset + g_index] = 97;
+                    expected_replace[offset + b_index] = 203;
+                }
+            }
+            assert_eq!(
+                replace, expected_replace,
+                "replace {channels:?} width {width}"
+            );
+
+            let mut apply = row.to_vec();
+            let mut expected_apply = apply.clone();
+            let color = Rgba8 {
+                r: 23,
+                g: 151,
+                b: 211,
+                a: 73,
+            };
+            assert!(
+                crate::pixels::test_neon::mask_apply_rgba_replace_packed_row(
+                    channels, width, &mask, &mut apply, color,
+                )
+            );
+            for (x, &mask) in mask.iter().enumerate() {
+                if mask != 0 {
+                    write_rgba8(&mut expected_apply[x * bpp..(x + 1) * bpp], channels, color);
+                }
+            }
+            assert_eq!(apply, expected_apply, "apply {channels:?} width {width}");
+        }
+    }
+}
+
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[test]
+fn neon_packed4_ycbcr_rows_match_scalar_oracles_for_unaligned_channel_orders() {
+    for src_channels in [PackedChannels::Rgba, PackedChannels::Bgra] {
+        for dst_channels in [PackedChannels::Rgba, PackedChannels::Bgra] {
+            let bpp = 4;
+            for width in [0usize, 1, 2, 3, 7, 15, 16, 17, 31, 32, 33, 65] {
+                let src_storage: Vec<u8> = (0..width * bpp + 5)
+                    .map(|index| ((index * 23 + width * 11 + 17) & 0xff) as u8)
+                    .collect();
+                let src = &src_storage[1..1 + width * bpp];
+                let mut ycbcr_storage = vec![17u8; width * bpp + 7];
+                let ycbcr = &mut ycbcr_storage[3..3 + width * bpp];
+                assert!(crate::pixels::test_neon::rgb_to_ycbcr_packed_row(
+                    src_channels,
+                    dst_channels,
+                    width,
+                    src,
+                    ycbcr,
+                ));
+                let (sr, sg, sb) = packed_rgb_offsets(src_channels);
+                let (dy, dcb, dcr) = packed_rgb_offsets(dst_channels);
+                let mut expected_ycbcr = vec![17u8; width * bpp];
+                for x in 0..width {
+                    let offset = x * bpp;
+                    let r = i32::from(src[offset + sr]);
+                    let g = i32::from(src[offset + sg]);
+                    let b = i32::from(src[offset + sb]);
+                    expected_ycbcr[offset + dy] = bt601_oracle(19_595 * r + 38_470 * g + 7_471 * b);
+                    expected_ycbcr[offset + dcb] =
+                        bt601_oracle(8_388_608 - 11_059 * r - 21_709 * g + 32_768 * b);
+                    expected_ycbcr[offset + dcr] =
+                        bt601_oracle(8_388_608 + 32_768 * r - 27_439 * g - 5_329 * b);
+                    expected_ycbcr[offset + 3] = src[offset + 3];
+                }
+                assert_eq!(
+                    ycbcr, expected_ycbcr,
+                    "rgb_to_ycbcr {src_channels:?}->{dst_channels:?} width {width}"
+                );
+
+                let mut rgb_storage = vec![19u8; width * bpp + 9];
+                let rgb = &mut rgb_storage[2..2 + width * bpp];
+                assert!(crate::pixels::test_neon::ycbcr_to_rgb_packed_row(
+                    dst_channels,
+                    src_channels,
+                    width,
+                    ycbcr,
+                    rgb,
+                ));
+                let (sy, scb, scr) = packed_rgb_offsets(dst_channels);
+                let (dr, dg, db) = packed_rgb_offsets(src_channels);
+                let mut expected_rgb = vec![19u8; width * bpp];
+                for x in 0..width {
+                    let offset = x * bpp;
+                    let y = i32::from(ycbcr[offset + sy]) << 16;
+                    let cb = i32::from(ycbcr[offset + scb]) - 128;
+                    let cr = i32::from(ycbcr[offset + scr]) - 128;
+                    expected_rgb[offset + dr] = bt601_oracle(y + 91_881 * cr);
+                    expected_rgb[offset + dg] = bt601_oracle(y - 22_553 * cb - 46_802 * cr);
+                    expected_rgb[offset + db] = bt601_oracle(y + 116_130 * cb);
+                    expected_rgb[offset + 3] = ycbcr[offset + 3];
+                }
+                assert_eq!(
+                    rgb, expected_rgb,
+                    "ycbcr_to_rgb {dst_channels:?}->{src_channels:?} width {width}"
+                );
+            }
+        }
+    }
+}
+
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[test]
+fn neon_frame_rows_match_scalar_oracles_across_fixture_shapes() {
+    fn fixture(name: &str, width: usize, salt: usize) -> Vec<u8> {
+        match name {
+            "flat" => vec![(salt as u8).wrapping_mul(17).wrapping_add(29); width],
+            "gradient" => (0..width)
+                .map(|x| ((x * 255 / width.max(1)) as u8).wrapping_add(salt as u8))
+                .collect(),
+            "sparse" => (0..width)
+                .map(|x| if (x + salt) % 23 == 0 { 255 } else { 0 })
+                .collect(),
+            "dense" => (0..width)
+                .map(|x| if (x + salt) % 19 == 0 { 0 } else { 255 })
+                .collect(),
+            "equal_rows" => vec![127; width],
+            "random" => (0..width)
+                .scan(
+                    (salt as u32)
+                        .wrapping_mul(747_796_405)
+                        .wrapping_add(2_891_336_453),
+                    |state, _| {
+                        *state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                        Some((*state >> 24) as u8)
+                    },
+                )
+                .collect(),
+            "camera_frame" => (0..width)
+                .map(|x| {
+                    let gradient = (x * 173 / width.max(1)) as u8;
+                    let texture = (((x * 37 + salt * 11) ^ (x / 7 * 19)) & 0x3f) as u8;
+                    gradient.saturating_add(texture)
+                })
+                .collect(),
+            _ => unreachable!("known fixture"),
+        }
+    }
+
+    for fixture_name in [
+        "flat",
+        "gradient",
+        "sparse",
+        "dense",
+        "equal_rows",
+        "random",
+        "camera_frame",
+    ] {
+        for width in [0usize, 1, 2, 7, 15, 16, 17, 31, 32, 33, 65, 1920] {
+            let lhs = fixture(fixture_name, width, 3);
+            let rhs = fixture(fixture_name, width, 11);
+
+            let mut abs_diff = vec![0xA5; width];
+            let start =
+                crate::pixels::test_neon::abs_diff_u8_row(&lhs, &rhs, &mut abs_diff[..width]);
+            for x in start..width {
+                abs_diff[x] = lhs[x].abs_diff(rhs[x]);
+            }
+            let expected_abs_diff: Vec<u8> = lhs
+                .iter()
+                .zip(rhs.iter())
+                .map(|(a, b)| a.abs_diff(*b))
+                .collect();
+            assert_eq!(
+                abs_diff, expected_abs_diff,
+                "{fixture_name} absdiff width {width}"
+            );
+
+            let mut threshold = vec![0xA5; width];
+            assert!(crate::pixels::test_neon::threshold_luma_native_row(
+                127,
+                &lhs,
+                &mut threshold
+            ));
+            let expected_threshold: Vec<u8> = lhs
+                .iter()
+                .map(|value| 0u8.wrapping_sub((*value >= 127) as u8))
+                .collect();
+            assert_eq!(
+                threshold, expected_threshold,
+                "{fixture_name} threshold width {width}"
+            );
+
+            let mut combined = vec![0xA5; width];
+            assert!(crate::pixels::test_neon::combine_binary_mask_row(
+                BinaryMaskCombineMode::And,
+                &threshold,
+                &expected_threshold,
+                &mut combined,
+            ));
+            assert_eq!(
+                combined, expected_threshold,
+                "{fixture_name} combine width {width}"
+            );
+
+            let mut packed = vec![0u8; width * 4];
+            for (x, pixel) in packed.chunks_exact_mut(4).enumerate() {
+                pixel[0] = lhs[x];
+                pixel[1] = rhs[x];
+                pixel[2] = lhs[x].wrapping_add(rhs[x] / 2);
+                pixel[3] = 255u8.wrapping_sub((x & 0xff) as u8);
+            }
+            let mut luma = vec![0xA5; width];
+            assert!(crate::pixels::test_neon::packed_luma_row(
+                PackedChannels::Rgba,
+                width,
+                &packed,
+                &mut luma,
+            ));
+            let expected_luma: Vec<u8> = packed
+                .chunks_exact(4)
+                .map(|pixel| packed_luma_rgb(pixel[0], pixel[1], pixel[2]))
+                .collect();
+            assert_eq!(
+                luma, expected_luma,
+                "{fixture_name} packed luma width {width}"
+            );
+        }
+    }
+}
+
 #[test]
 fn downscale_2x2_u8_row_matches_scalar_oracle_for_tail_widths() {
     for width in [1usize, 2, 7, 15, 16, 17, 31, 32, 33] {
@@ -2248,6 +2771,718 @@ fn x86_unary_and_compare_prefixes_match_scalar_oracles_for_tail_widths() {
             );
         }
         assert!(greater_dst[start..].iter().all(|value| *value == 0xA8));
+    }
+}
+
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[test]
+fn neon_fill_and_luma_stride_rows_match_scalar_oracles_for_tail_widths() {
+    for width in [0usize, 1, 2, 3, 7, 15, 16, 17, 31, 32, 33, 47] {
+        let mut row = vec![0xA5; width + 5];
+        let start = crate::pixels::test_neon::fill_u8_row(width, &mut row, 0x5A);
+        assert_eq!(start, width & !15, "fill u8 width {width}");
+        assert!(row[..start].iter().all(|value| *value == 0x5A));
+        assert!(row[start..].iter().all(|value| *value == 0xA5));
+
+        let mut packed = vec![0xA6; width * 4 + 20];
+        let start = crate::pixels::test_neon::fill_packed4_row(
+            width,
+            &mut packed,
+            [0xDE, 0xAD, 0xBE, 0xEF],
+        );
+        assert_eq!(start, width & !3, "fill packed4 width {width}");
+        for x in 0..start {
+            assert_eq!(
+                &packed[x * 4..x * 4 + 4],
+                &[0xDE, 0xAD, 0xBE, 0xEF],
+                "packed4 x {x}"
+            );
+        }
+        assert!(packed[start * 4..].iter().all(|value| *value == 0xA6));
+
+        let src: Vec<u8> = (0..width * 2 + 32)
+            .map(|index| ((index * 23 + 17) & 0xff) as u8)
+            .collect();
+        let mut luma = vec![0xA7; width + 5];
+        assert!(crate::pixels::test_neon::luma_strided_row(
+            2,
+            width,
+            &src,
+            &mut luma[..width]
+        ));
+        for x in 0..width {
+            assert_eq!(luma[x], src[x * 2], "luma stride2 x {x}");
+        }
+        assert!(luma[width..].iter().all(|value| *value == 0xA7));
+
+        let mut threshold = vec![0xA8; width + 5];
+        assert!(crate::pixels::test_neon::threshold_luma_strided_row(
+            127,
+            2,
+            width,
+            &src,
+            &mut threshold[..width]
+        ));
+        for x in 0..width {
+            assert_eq!(
+                threshold[x],
+                if src[x * 2] >= 127 { 255 } else { 0 },
+                "threshold stride2 x {x}"
+            );
+        }
+        assert!(threshold[width..].iter().all(|value| *value == 0xA8));
+
+        let mut unsupported = vec![0u8; width];
+        assert!(!crate::pixels::test_neon::luma_strided_row(
+            3,
+            width,
+            &src,
+            &mut unsupported
+        ));
+        assert!(!crate::pixels::test_neon::threshold_luma_strided_row(
+            127,
+            3,
+            width,
+            &src,
+            &mut unsupported
+        ));
+
+        let mask: Vec<u8> = (0..width + 9)
+            .map(|index| if index % 5 == 0 { 0 } else { 255 })
+            .collect();
+        let mut sparse_dst: Vec<u8> = (0..width + 9)
+            .map(|index| ((index * 13 + 5) & 0xff) as u8)
+            .collect();
+        let mut expected = sparse_dst.clone();
+        let mut expected_changed = 0u32;
+        for x in 0..width {
+            if mask[x] != 0 {
+                expected[x] = 0x7C;
+                expected_changed += 1;
+            }
+        }
+        assert_eq!(
+            crate::pixels::test_neon::sparse_apply_mask_row(
+                &mask[..width],
+                &mut sparse_dst[..width],
+                0x7C,
+            ),
+            Some(expected_changed),
+            "sparse apply count width {width}"
+        );
+        assert_eq!(sparse_dst, expected, "sparse apply width {width}");
+    }
+}
+
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[test]
+fn neon_native_threshold_and_mask_rows_match_scalar_oracles_for_tail_widths() {
+    for width in [0usize, 1, 2, 7, 15, 16, 17, 31, 32, 33, 47, 63, 64, 65] {
+        let lhs: Vec<u8> = (0..width + 9)
+            .map(|index| ((index * 37 + 19) & 0xff) as u8)
+            .collect();
+        let rhs: Vec<u8> = (0..width + 9)
+            .map(|index| ((index * 53 + 7) & 0xff) as u8)
+            .collect();
+
+        for level in [0u8, 1, 127, 128, 255] {
+            let mut dst = vec![0xA5; width + 5];
+            assert!(crate::pixels::test_neon::threshold_luma_native_row(
+                level,
+                &lhs[..width],
+                &mut dst[..width],
+            ));
+            let mut expected = vec![0xA5; width + 5];
+            for x in 0..width {
+                expected[x] = 0u8.wrapping_sub((lhs[x] >= level) as u8);
+            }
+            assert_eq!(dst, expected, "threshold width {width}, level {level}");
+        }
+
+        for mode in [
+            BinaryMaskCombineMode::And,
+            BinaryMaskCombineMode::Or,
+            BinaryMaskCombineMode::Xor,
+            BinaryMaskCombineMode::Subtract,
+            BinaryMaskCombineMode::Replace,
+        ] {
+            let mut dst = vec![0xA6; width + 5];
+            assert!(crate::pixels::test_neon::combine_binary_mask_row(
+                mode,
+                &lhs[..width],
+                &rhs[..width],
+                &mut dst[..width],
+            ));
+            let mut expected = vec![0xA6; width + 5];
+            for x in 0..width {
+                let lhs_on = lhs[x] != 0;
+                let rhs_on = rhs[x] != 0;
+                let on = match mode {
+                    BinaryMaskCombineMode::And => lhs_on && rhs_on,
+                    BinaryMaskCombineMode::Or => lhs_on || rhs_on,
+                    BinaryMaskCombineMode::Xor => lhs_on ^ rhs_on,
+                    BinaryMaskCombineMode::Subtract => lhs_on && !rhs_on,
+                    BinaryMaskCombineMode::Replace => lhs_on,
+                };
+                expected[x] = 0u8.wrapping_sub(on as u8);
+            }
+            assert_eq!(dst, expected, "combine width {width}, mode {mode:?}");
+        }
+
+        let mut inverted = lhs.clone();
+        assert!(crate::pixels::test_neon::invert_mask_row(
+            &mut inverted[..width]
+        ));
+        for x in 0..width {
+            assert_eq!(inverted[x], 255u8.saturating_sub(lhs[x]), "invert x {x}");
+        }
+        assert_eq!(&inverted[width..], &lhs[width..]);
+
+        for min_gradient in [0u8, 1, 64, 127, 255] {
+            let mut gated = lhs.clone();
+            let start = crate::pixels::test_neon::gate_mask_by_threshold_row(
+                &mut gated[..width],
+                &rhs[..width],
+                min_gradient,
+            );
+            assert_eq!(start, width & !15, "gate prefix width {width}");
+            for x in 0..start {
+                let expected = if rhs[x] >= min_gradient { lhs[x] } else { 0 };
+                assert_eq!(
+                    gated[x], expected,
+                    "gate width {width}, min_gradient {min_gradient}, x {x}"
+                );
+            }
+            assert_eq!(&gated[start..], &lhs[start..]);
+        }
+    }
+}
+
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[test]
+fn neon_in_place_byte_update_rows_match_scalar_oracles_for_tail_widths() {
+    for width in [0usize, 1, 2, 7, 15, 16, 17, 31, 32, 33, 47] {
+        let mut row: Vec<u8> = (0..width + 9)
+            .map(|index| ((index * 31 + 23) & 0xff) as u8)
+            .collect();
+        let original = row.clone();
+        let start = crate::pixels::test_neon::saturating_sub_constant_u8_row(&mut row[..width], 37);
+        assert_eq!(start, width & !15, "sub constant width {width}");
+        for x in 0..start {
+            assert_eq!(row[x], original[x].saturating_sub(37), "sub x {x}");
+        }
+        assert_eq!(&row[start..], &original[start..]);
+
+        let mask: Vec<u8> = (0..width + 9)
+            .map(|index| if index % 3 == 0 { 0 } else { 255 })
+            .collect();
+        let mut trail: Vec<u8> = (0..width + 9)
+            .map(|index| ((index * 17 + 41) & 0xff) as u8)
+            .collect();
+        let original = trail.clone();
+        let start = crate::pixels::test_neon::masked_saturating_add_else_sub_u8_row(
+            &mask[..width],
+            &mut trail[..width],
+            19,
+            11,
+        );
+        assert_eq!(start, width & !15, "masked update width {width}");
+        for x in 0..start {
+            let expected = if mask[x] != 0 {
+                original[x].saturating_add(19)
+            } else {
+                original[x].saturating_sub(11)
+            };
+            assert_eq!(trail[x], expected, "masked update x {x}");
+        }
+        assert_eq!(&trail[start..], &original[start..]);
+    }
+}
+
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[test]
+fn neon_sum_abs_diff_rows_match_scalar_oracles_for_tail_widths() {
+    for width in [0usize, 1, 2, 7, 15, 16, 17, 31, 32, 33, 47, 63, 64, 65] {
+        let prev: Vec<u8> = (0..width * 2 + 17)
+            .map(|index| ((index * 31 + 13) & 0xff) as u8)
+            .collect();
+        let current: Vec<u8> = (0..width * 2 + 17)
+            .map(|index| ((index * 47 + 29) & 0xff) as u8)
+            .collect();
+
+        let expected_native: u64 = prev[..width]
+            .iter()
+            .zip(current[..width].iter())
+            .map(|(prev, current)| u64::from(current.abs_diff(*prev)))
+            .sum();
+        assert_eq!(
+            crate::pixels::test_neon::sum_abs_diff_native_row(&prev[..width], &current[..width]),
+            Some(expected_native),
+            "native sad width {width}"
+        );
+
+        let expected_strided: u64 = (0..width)
+            .map(|x| u64::from(current[x * 2].abs_diff(prev[x * 2])))
+            .sum();
+        assert_eq!(
+            crate::pixels::test_neon::sum_abs_diff_luma_strided_row(2, width, &prev, &current),
+            Some(expected_strided),
+            "strided sad width {width}"
+        );
+        assert_eq!(
+            crate::pixels::test_neon::sum_abs_diff_luma_strided_row(3, width, &prev, &current),
+            None,
+            "unsupported stride width {width}"
+        );
+    }
+}
+
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[test]
+fn neon_binary_morphology_row_matches_scalar_oracles_for_tail_widths() {
+    for len in [3usize, 7, 15, 16, 17, 31, 32, 33, 49, 63, 64, 65] {
+        let prev: Vec<u8> = (0..len)
+            .map(|index| if (index * 17 + 5) % 11 == 0 { 3 } else { 0 })
+            .collect();
+        let curr: Vec<u8> = (0..len)
+            .map(|index| if (index * 13 + 7) % 5 == 0 { 128 } else { 0 })
+            .collect();
+        let next: Vec<u8> = (0..len)
+            .map(|index| if (index * 19 + 3) % 7 == 0 { 255 } else { 0 })
+            .collect();
+        for mode in [
+            BinaryMorphology3x3Mode::Dilate,
+            BinaryMorphology3x3Mode::Erode,
+            BinaryMorphology3x3Mode::Gradient,
+        ] {
+            let mut dst = vec![17u8; len];
+            assert!(crate::pixels::test_neon::binary_morphology_3x3_inner_row(
+                mode, &prev, &curr, &next, &mut dst
+            ));
+            let mut expected = vec![17u8; len];
+            for x in 1..len - 1 {
+                let dilated = prev[x - 1] != 0
+                    || prev[x] != 0
+                    || prev[x + 1] != 0
+                    || curr[x - 1] != 0
+                    || curr[x] != 0
+                    || curr[x + 1] != 0
+                    || next[x - 1] != 0
+                    || next[x] != 0
+                    || next[x + 1] != 0;
+                let eroded = prev[x - 1] != 0
+                    && prev[x] != 0
+                    && prev[x + 1] != 0
+                    && curr[x - 1] != 0
+                    && curr[x] != 0
+                    && curr[x + 1] != 0
+                    && next[x - 1] != 0
+                    && next[x] != 0
+                    && next[x + 1] != 0;
+                expected[x] = match mode {
+                    BinaryMorphology3x3Mode::Dilate => 0u8.wrapping_sub(dilated as u8),
+                    BinaryMorphology3x3Mode::Erode => 0u8.wrapping_sub(eroded as u8),
+                    BinaryMorphology3x3Mode::Gradient => {
+                        0u8.wrapping_sub((dilated && !eroded) as u8)
+                    }
+                };
+            }
+            assert_eq!(dst, expected, "len {len}, mode {mode:?}");
+        }
+    }
+}
+
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[test]
+fn neon_difference_luma_native_mask_row_matches_scalar_oracles_for_tail_widths() {
+    for width in [0usize, 1, 2, 7, 15, 16, 17, 31, 32, 33, 47, 63, 64, 65] {
+        let prev: Vec<u8> = (0..width + 9)
+            .map(|index| ((index * 31 + 13) & 0xff) as u8)
+            .collect();
+        let current: Vec<u8> = (0..width + 9)
+            .map(|index| ((index * 47 + 29) & 0xff) as u8)
+            .collect();
+        for mode in [
+            LumaDifferenceMode::Absolute,
+            LumaDifferenceMode::CurrentBrighter,
+            LumaDifferenceMode::CurrentDarker,
+        ] {
+            for threshold in [0u8, 17, 128, 255] {
+                let mut dst = vec![0xA5; width + 5];
+                assert!(crate::pixels::test_neon::difference_luma_native_mask_row(
+                    mode,
+                    threshold,
+                    &prev[..width],
+                    &current[..width],
+                    &mut dst[..width],
+                ));
+                let mut expected = vec![0xA5; width + 5];
+                for x in 0..width {
+                    let delta = match mode {
+                        LumaDifferenceMode::Absolute => current[x].abs_diff(prev[x]),
+                        LumaDifferenceMode::CurrentBrighter => current[x].saturating_sub(prev[x]),
+                        LumaDifferenceMode::CurrentDarker => prev[x].saturating_sub(current[x]),
+                    };
+                    expected[x] = 0u8.wrapping_sub((delta > threshold) as u8);
+                }
+                assert_eq!(
+                    dst, expected,
+                    "width {width}, mode {mode:?}, threshold {threshold}"
+                );
+            }
+        }
+    }
+}
+
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[test]
+fn neon_horizontal_3tap_luma_rows_match_scalar_oracles_for_tail_widths() {
+    for width in [1usize, 2, 3, 7, 15, 16, 17, 31, 32, 33, 45, 63, 64, 65] {
+        let data: Vec<u8> = (0..width)
+            .map(|index| ((index * 19 + 37) & 0xff) as u8)
+            .collect();
+        let mut out_u16 = vec![u16::MAX; width];
+        let mut out_u32 = vec![u32::MAX; width];
+        assert!(crate::pixels::test_neon::horizontal_3tap_luma_row_u16(
+            &data,
+            &mut out_u16,
+        ));
+        assert!(crate::pixels::test_neon::horizontal_3tap_luma_row_u32(
+            &data,
+            &mut out_u32,
+        ));
+        let mut expected = vec![0u32; width];
+        expected[0] = 3 * u32::from(data[0]) + u32::from(data[width.min(2) - 1]);
+        for x in 1..width.saturating_sub(1) {
+            expected[x] = u32::from(data[x - 1]) + 2 * u32::from(data[x]) + u32::from(data[x + 1]);
+        }
+        if width > 1 {
+            expected[width - 1] = u32::from(data[width - 2]) + 3 * u32::from(data[width - 1]);
+        }
+        assert_eq!(
+            out_u16,
+            expected
+                .iter()
+                .map(|value| *value as u16)
+                .collect::<Vec<_>>(),
+            "u16 width {width}"
+        );
+        assert_eq!(out_u32, expected, "u32 width {width}");
+    }
+}
+
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[test]
+fn neon_downscale_2x2_u8_row_matches_scalar_oracles_for_tail_widths() {
+    for width in [1usize, 2, 7, 15, 16, 17, 31, 32, 33, 47, 63, 64, 65] {
+        let row0: Vec<u8> = (0..width * 2)
+            .map(|index| ((index * 17 + 9) & 0xff) as u8)
+            .collect();
+        let row1: Vec<u8> = (0..width * 2)
+            .map(|index| ((index * 31 + 13) & 0xff) as u8)
+            .collect();
+        let mut dst = vec![0xA5; width + 5];
+        assert!(crate::pixels::test_neon::downscale_2x2_u8_row(
+            &row0,
+            &row1,
+            &mut dst[..width],
+        ));
+        let mut expected = vec![0xA5; width + 5];
+        for x in 0..width {
+            let offset = x * 2;
+            let sum = u16::from(row0[offset])
+                + u16::from(row0[offset + 1])
+                + u16::from(row1[offset])
+                + u16::from(row1[offset + 1]);
+            expected[x] = (sum >> 2) as u8;
+        }
+        assert_eq!(dst, expected, "width {width}");
+    }
+}
+
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[test]
+fn neon_grayscale_arithmetic_native_row_matches_scalar_oracles_for_tail_widths() {
+    let modes = [
+        GrayscaleArithmeticMode::AbsDiff,
+        GrayscaleArithmeticMode::SaturatingAdd,
+        GrayscaleArithmeticMode::SaturatingSubtract,
+        GrayscaleArithmeticMode::Min,
+        GrayscaleArithmeticMode::Max,
+    ];
+    let thresholds = [None, Some(1u8), Some(32u8), Some(128u8), Some(255u8)];
+
+    for width in [0usize, 1, 2, 7, 15, 16, 17, 31, 32, 33, 47, 63, 64, 65] {
+        let lhs: Vec<u8> = (0..width + 9)
+            .map(|index| ((index * 37 + 19) & 0xff) as u8)
+            .collect();
+        let rhs: Vec<u8> = (0..width + 9)
+            .map(|index| ((index * 53 + 7) & 0xff) as u8)
+            .collect();
+        for mode in modes {
+            for threshold in thresholds {
+                let mut dst = vec![0xA5; width + 5];
+                assert!(crate::pixels::test_neon::grayscale_arithmetic_native_row(
+                    mode,
+                    threshold,
+                    &lhs[..width],
+                    &rhs[..width],
+                    &mut dst[..width],
+                ));
+                let mut expected = vec![0xA5; width + 5];
+                for x in 0..width {
+                    let value = match mode {
+                        GrayscaleArithmeticMode::AbsDiff => lhs[x].abs_diff(rhs[x]),
+                        GrayscaleArithmeticMode::SaturatingAdd => lhs[x].saturating_add(rhs[x]),
+                        GrayscaleArithmeticMode::SaturatingSubtract => {
+                            lhs[x].saturating_sub(rhs[x])
+                        }
+                        GrayscaleArithmeticMode::Min => lhs[x].min(rhs[x]),
+                        GrayscaleArithmeticMode::Max => lhs[x].max(rhs[x]),
+                    };
+                    expected[x] = match threshold {
+                        Some(threshold) => 0u8.wrapping_sub((value >= threshold) as u8),
+                        None => value,
+                    };
+                }
+                assert_eq!(
+                    dst, expected,
+                    "width {width}, mode {mode:?}, threshold {threshold:?}"
+                );
+            }
+        }
+    }
+}
+
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[test]
+fn neon_grayscale_arithmetic_strided_row_matches_scalar_oracles_for_tail_widths() {
+    let modes = [
+        GrayscaleArithmeticMode::AbsDiff,
+        GrayscaleArithmeticMode::SaturatingAdd,
+        GrayscaleArithmeticMode::SaturatingSubtract,
+        GrayscaleArithmeticMode::Min,
+        GrayscaleArithmeticMode::Max,
+    ];
+    let thresholds = [None, Some(1u8), Some(32u8), Some(128u8), Some(255u8)];
+
+    for width in [0usize, 1, 2, 7, 15, 16, 17, 31, 32, 33, 47, 63, 64, 65] {
+        let lhs: Vec<u8> = (0..width * 2 + 18)
+            .map(|index| ((index * 37 + 19) & 0xff) as u8)
+            .collect();
+        let rhs: Vec<u8> = (0..width * 2 + 18)
+            .map(|index| ((index * 53 + 7) & 0xff) as u8)
+            .collect();
+        for mode in modes {
+            for threshold in thresholds {
+                let mut dst = vec![0xA5; width + 5];
+                assert!(crate::pixels::test_neon::grayscale_arithmetic_strided_row(
+                    mode,
+                    threshold,
+                    2,
+                    width,
+                    &lhs,
+                    &rhs,
+                    &mut dst[..width],
+                ));
+                let mut expected = vec![0xA5; width + 5];
+                for x in 0..width {
+                    let offset = x * 2;
+                    let value = match mode {
+                        GrayscaleArithmeticMode::AbsDiff => lhs[offset].abs_diff(rhs[offset]),
+                        GrayscaleArithmeticMode::SaturatingAdd => {
+                            lhs[offset].saturating_add(rhs[offset])
+                        }
+                        GrayscaleArithmeticMode::SaturatingSubtract => {
+                            lhs[offset].saturating_sub(rhs[offset])
+                        }
+                        GrayscaleArithmeticMode::Min => lhs[offset].min(rhs[offset]),
+                        GrayscaleArithmeticMode::Max => lhs[offset].max(rhs[offset]),
+                    };
+                    expected[x] = match threshold {
+                        Some(threshold) => 0u8.wrapping_sub((value >= threshold) as u8),
+                        None => value,
+                    };
+                }
+                assert_eq!(
+                    dst, expected,
+                    "width {width}, mode {mode:?}, threshold {threshold:?}"
+                );
+            }
+        }
+
+        let mut unsupported = vec![0u8; width];
+        assert!(!crate::pixels::test_neon::grayscale_arithmetic_strided_row(
+            GrayscaleArithmeticMode::AbsDiff,
+            None,
+            3,
+            width,
+            &lhs,
+            &rhs,
+            &mut unsupported,
+        ));
+    }
+}
+
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[test]
+fn neon_byte_math_prefixes_match_scalar_oracles_for_tail_widths() {
+    fn assert_binary_neon(
+        name: &str,
+        neon: fn(&[u8], &[u8], &mut [u8]) -> usize,
+        scalar: fn(u8, u8) -> u8,
+    ) {
+        for width in [0usize, 1, 2, 7, 15, 16, 17, 31, 32, 33, 47] {
+            let lhs: Vec<u8> = (0..width + 9)
+                .map(|index| ((index * 37 + 19) & 0xff) as u8)
+                .collect();
+            let rhs: Vec<u8> = (0..width + 9)
+                .map(|index| ((index * 53 + 7) & 0xff) as u8)
+                .collect();
+            let mut dst = vec![0xA5; width + 5];
+
+            let start = neon(&lhs[..width], &rhs[..width], &mut dst[..width]);
+            assert_eq!(start, width & !15, "{name} width {width}");
+            for x in 0..start {
+                assert_eq!(
+                    dst[x],
+                    scalar(lhs[x], rhs[x]),
+                    "{name} width {width}, x {x}"
+                );
+            }
+            assert!(
+                dst[start..].iter().all(|value| *value == 0xA5),
+                "{name} tail changed for width {width}"
+            );
+        }
+    }
+
+    assert_binary_neon(
+        "absdiff",
+        crate::pixels::test_neon::abs_diff_u8_row,
+        u8::abs_diff,
+    );
+    assert_binary_neon(
+        "saturating_add",
+        crate::pixels::test_neon::saturating_add_u8_row,
+        u8::saturating_add,
+    );
+    assert_binary_neon(
+        "saturating_sub",
+        crate::pixels::test_neon::saturating_sub_u8_row,
+        u8::saturating_sub,
+    );
+    assert_binary_neon("min", crate::pixels::test_neon::min_u8_row, u8::min);
+    assert_binary_neon("max", crate::pixels::test_neon::max_u8_row, u8::max);
+}
+
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[test]
+fn neon_unary_and_compare_prefixes_match_scalar_oracles_for_tail_widths() {
+    for width in [0usize, 1, 2, 7, 15, 16, 17, 31, 32, 33, 47] {
+        let src: Vec<u8> = (0..width + 9)
+            .map(|index| ((index * 29 + 11) & 0xff) as u8)
+            .collect();
+
+        let mut clamp_dst = vec![0xA5; width + 5];
+        let start =
+            crate::pixels::test_neon::clamp_u8_row(40, 180, &src[..width], &mut clamp_dst[..width]);
+        assert_eq!(start, width & !15, "clamp width {width}");
+        for x in 0..start {
+            assert_eq!(clamp_dst[x], src[x].clamp(40, 180), "clamp x {x}");
+        }
+        assert!(clamp_dst[start..].iter().all(|value| *value == 0xA5));
+
+        let mut range_dst = vec![0xA6; width + 5];
+        let start = crate::pixels::test_neon::range_mask_u8_row(
+            40,
+            180,
+            &src[..width],
+            &mut range_dst[..width],
+        );
+        assert_eq!(start, width & !15, "range width {width}");
+        for x in 0..start {
+            assert_eq!(
+                range_dst[x],
+                if (40..=180).contains(&src[x]) { 255 } else { 0 },
+                "range x {x}"
+            );
+        }
+        assert!(range_dst[start..].iter().all(|value| *value == 0xA6));
+
+        let mut equal_dst = vec![0xA7; width + 5];
+        let start = crate::pixels::test_neon::equal_mask_u8_row(
+            127,
+            &src[..width],
+            &mut equal_dst[..width],
+        );
+        assert_eq!(start, width & !15, "equal width {width}");
+        for x in 0..start {
+            assert_eq!(
+                equal_dst[x],
+                if src[x] == 127 { 255 } else { 0 },
+                "equal x {x}"
+            );
+        }
+        assert!(equal_dst[start..].iter().all(|value| *value == 0xA7));
+
+        let mut greater_dst = vec![0xA8; width + 5];
+        let start = crate::pixels::test_neon::greater_than_mask_u8_row(
+            127,
+            &src[..width],
+            &mut greater_dst[..width],
+        );
+        assert_eq!(start, width & !15, "greater width {width}");
+        for x in 0..start {
+            assert_eq!(
+                greater_dst[x],
+                if src[x] > 127 { 255 } else { 0 },
+                "greater x {x}"
+            );
+        }
+        assert!(greater_dst[start..].iter().all(|value| *value == 0xA8));
+    }
+}
+
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[test]
+fn neon_scan_helpers_match_scalar_oracles_for_tail_widths() {
+    for width in [0usize, 1, 2, 7, 15, 16, 17, 31, 32, 33, 47, 63, 64, 65] {
+        let mut values: Vec<u8> = (0..width + 9)
+            .map(|index| if index % 11 == 3 { 0x80 } else { 0 })
+            .collect();
+        if width > 0 {
+            values[width - 1] = 1;
+        }
+
+        let input = &values[..width];
+        assert_eq!(
+            crate::pixels::test_neon::first_nonzero_u8(input),
+            input.iter().position(|value| *value != 0),
+            "first nonzero width {width}"
+        );
+        assert_eq!(
+            crate::pixels::test_neon::last_nonzero_u8(input),
+            input.iter().rposition(|value| *value != 0),
+            "last nonzero width {width}"
+        );
+        assert_eq!(
+            crate::pixels::test_neon::slice_has_nonzero_u8(input),
+            input.iter().any(|value| *value != 0),
+            "has nonzero width {width}"
+        );
+        assert_eq!(
+            crate::pixels::test_neon::slice_has_zero_u8(input),
+            input.contains(&0),
+            "has zero width {width}"
+        );
+
+        let all_full = vec![0xff; width];
+        assert_eq!(
+            crate::pixels::test_neon::slice_has_zero_u8(&all_full),
+            all_full.contains(&0),
+            "has zero all-full width {width}"
+        );
     }
 }
 
@@ -2893,6 +4128,162 @@ fn creates_luma_sources_for_every_first_class_format() {
         let source = luma_source(&frame, LumaPolicy::PreferNative).expect("luma source");
         assert_eq!(source.kind(), expected);
     }
+}
+
+#[test]
+fn native_gray_and_nv12_luma_rows_borrow_plane_data_without_copy() {
+    for fourcc in [FourCc::R8, FourCc::GREY] {
+        let mut frame = frame(fourcc, 4, 2, 8);
+        frame
+            .visible_rows_mut(0)
+            .expect("rows")
+            .for_each_row_mut(|y, mut row| {
+                row.data()
+                    .copy_from_slice(&[1 + y as u8, 2 + y as u8, 3 + y as u8, 4 + y as u8]);
+            });
+        let plane = frame.planes().pop().expect("plane");
+        let plane_ptr = plane.data().as_ptr();
+        let row = luma_source(&frame, LumaPolicy::PreferNative)
+            .expect("source")
+            .rows()
+            .expect("rows")
+            .row(0)
+            .expect("row");
+
+        assert_eq!(row.kind(), LumaSourceKind::Native);
+        assert_eq!(row.data().as_ptr(), plane_ptr);
+        assert_eq!(row.data(), &[1, 2, 3, 4]);
+    }
+
+    let mut nv12 = FrameLease::allocate_host_owned(
+        MediaFormat::new(
+            FourCc::NV12,
+            Resolution::new(4, 2).expect("resolution"),
+            ColorSpace::Unknown,
+        ),
+        0,
+    )
+    .expect("nv12");
+    nv12.visible_rows_mut(0)
+        .expect("y rows")
+        .for_each_row_mut(|_, mut row| row.data().copy_from_slice(&[10, 20, 30, 40]));
+    let y_plane = nv12.planes().into_iter().next().expect("y plane");
+    let y_ptr = y_plane.data().as_ptr();
+    let row = luma_source(&nv12, LumaPolicy::PreferNative)
+        .expect("source")
+        .rows()
+        .expect("rows")
+        .row(0)
+        .expect("row");
+
+    assert_eq!(row.kind(), LumaSourceKind::Nv12);
+    assert_eq!(row.data().as_ptr(), y_ptr);
+    assert_eq!(row.data(), &[10, 20, 30, 40]);
+}
+
+#[test]
+fn packed_and_planar_row_borrow_apis_expose_original_plane_storage() {
+    let mut bgr = frame(FourCc::BGR3, 2, 1, 8);
+    bgr.visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|_, mut row| row.data().copy_from_slice(&[3, 5, 7, 11, 13, 17]));
+    let packed_ptr = bgr
+        .planes()
+        .into_iter()
+        .next()
+        .expect("plane")
+        .data()
+        .as_ptr();
+    let packed_rows = packed_color_source(&bgr)
+        .expect("source")
+        .rows()
+        .expect("rows");
+    let packed_row = packed_rows.row(0).expect("row");
+
+    assert_eq!(packed_rows.channels(), PackedChannels::Bgr);
+    assert_eq!(packed_row.data().as_ptr(), packed_ptr);
+    assert_eq!(packed_row.data(), &[3, 5, 7, 11, 13, 17]);
+
+    {
+        let sink = packed_color_sink(&mut bgr).expect("sink");
+        let mut rows = sink.rows_mut().expect("rows");
+        rows.for_each_row_mut(|_, mut row| {
+            assert_eq!(row.channels(), PackedChannels::Bgr);
+            assert_eq!(row.data_mut().len(), 6);
+            row.data_mut()[0] = 23;
+        });
+    }
+    assert_eq!(
+        bgr.visible_rows(0)
+            .expect("rows")
+            .row(0)
+            .expect("row")
+            .data()[0],
+        23
+    );
+    {
+        let mut raw_rows = plane_rows_mut(&mut bgr, 0).expect("raw packed plane rows");
+        assert_eq!(raw_rows.width_bytes(), 6);
+        raw_rows.for_each_row_mut(|_, mut row| row.data_mut()[1] = 29);
+    }
+    assert_eq!(
+        plane_rows(&bgr, 0)
+            .expect("raw packed plane rows")
+            .width_bytes(),
+        6
+    );
+    assert_eq!(
+        bgr.visible_rows(0)
+            .expect("rows")
+            .row(0)
+            .expect("row")
+            .data()[1],
+        29
+    );
+
+    let mut nv12 = FrameLease::allocate_host_owned(
+        MediaFormat::new(
+            FourCc::NV12,
+            Resolution::new(4, 2).expect("resolution"),
+            ColorSpace::Unknown,
+        ),
+        0,
+    )
+    .expect("nv12");
+    nv12.visible_rows_mut(0)
+        .expect("y rows")
+        .for_each_row_mut(|_, mut row| row.data().copy_from_slice(&[1, 2, 3, 4]));
+    nv12.visible_rows_mut(1)
+        .expect("uv rows")
+        .for_each_row_mut(|_, mut row| row.data().copy_from_slice(&[90, 91, 92, 93]));
+    let (y_ptr, uv_ptr) = {
+        let planes = nv12.planes();
+        (planes[0].data().as_ptr(), planes[1].data().as_ptr())
+    };
+
+    let y_rows = plane_rows(&nv12, 0).expect("y rows");
+    let uv_rows = plane_rows(&nv12, 1).expect("uv rows");
+    assert_eq!(y_rows.plane_index(), 0);
+    assert_eq!(uv_rows.plane_index(), 1);
+    assert_eq!(y_rows.row(0).expect("y row").data().as_ptr(), y_ptr);
+    assert_eq!(uv_rows.row(0).expect("uv row").data().as_ptr(), uv_ptr);
+
+    {
+        let mut uv_rows = plane_rows_mut(&mut nv12, 1).expect("uv rows mut");
+        uv_rows.for_each_row_mut(|_, mut row| {
+            assert_eq!(row.plane_index(), 1);
+            assert_eq!(row.width_bytes(), 4);
+            row.data_mut()[1] = 77;
+        });
+    }
+    assert_eq!(
+        nv12.visible_rows(1)
+            .expect("uv rows")
+            .row(0)
+            .expect("uv row")
+            .data()[1],
+        77
+    );
 }
 
 #[test]

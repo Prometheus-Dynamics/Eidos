@@ -65,27 +65,55 @@ pub(crate) fn operation_method(crate_name: &str, operation: &str) -> &'static st
         ("mask", "threshold_triangle") => "Zack-Rogers-Latt triangle histogram threshold",
         ("mask", "threshold_adaptive_mean") => "box-window local mean adaptive threshold",
         ("mask", "threshold_adaptive_gaussian") => "Gaussian-weighted local adaptive threshold",
+        ("mask", "threshold_bradley_roth") => "Bradley-Roth integral-image adaptive threshold",
         ("mask", "threshold_hysteresis") => "two-level 8-connected hysteresis threshold",
         ("mask", "threshold_sauvola") => "Sauvola local statistics threshold",
         ("mask", "threshold_niblack") => "Niblack local statistics threshold",
+        ("mask", "threshold_integral_sauvola") => {
+            "integral-image Sauvola local statistics threshold"
+        }
+        ("mask", "threshold_integral_niblack") => {
+            "integral-image Niblack local statistics threshold"
+        }
+        ("mask", "threshold_mean_sauvola_cascade") => {
+            "local-mean threshold with Sauvola fallback near the decision boundary"
+        }
         ("mask", "invert") => "in-place mask inversion",
         ("mask", "apply_luma_arithmetic") => "two-source luma arithmetic with optional threshold",
         ("mask", "combine") => "binary mask combine",
         ("mask", "morphology") => "3x3 rectangular binary morphology open",
+        ("mask", "morphology_erode_rect_radius2") => "separable 5x5 rectangular binary erosion",
+        ("mask", "morphology_dilate_rect_radius2") => "separable 5x5 rectangular binary dilation",
         ("mask", "hit_or_miss") => "centered 3x3 ternary hit-or-miss transform",
         ("mask", "reconstruct_morphology") => "iterative geodesic morphological reconstruction",
         ("mask", "connected_components") => "run-length connected component labeling",
+        ("mask", "component_stats_run_length") => {
+            "run-length connected component stats only, no label image materialization"
+        }
+        ("mask", "component_stats_block2x2_run_length") => {
+            "2-pixel block-decision run-length connected component stats, no label image materialization"
+        }
+        ("mask", "component_stats_quad_like_candidates") => {
+            "label-first run-length component stats with quad-like candidate rejection, no contour tracing"
+        }
+        ("mask", "component_stats_run_length_release_workspace") => {
+            "run-length connected component stats with output handoff and workspace release"
+        }
         ("mask", "downscale") => "binary block-average downscale",
         ("mask", "fill_holes") => "background flood-fill hole filling",
         ("mask", "clear_border") => "scanline flood-fill 4-connected border component removal",
         ("mask", "flood_fill_seeded") => "seeded 4-connected binary flood fill",
         ("mask", "flood_fill_luma_tolerance") => "seeded 4-connected luma tolerance flood fill",
         ("mask", "distance_transform") => "two-pass city-block L1 distance transform",
+        ("mask", "distance_transform_cityblock") => "two-pass city-block L1 distance transform",
         ("mask", "distance_transform_chessboard") => {
             "two-pass chessboard Chebyshev distance transform"
         }
         ("mask", "distance_transform_l2") => {
             "Felzenszwalb-Huttenlocher squared Euclidean distance transform, exact to u8 cap"
+        }
+        ("mask", "distance_transform_signed_l2_bias128") => {
+            "signed Felzenszwalb-Huttenlocher Euclidean distance transform, bias-128 u8 encoding"
         }
         ("mask", "remove_small_noise") => "run-length component max-area foreground cleanup",
         ("mask", "remove_small_holes") => "background inversion plus component max-area hole fill",
@@ -103,6 +131,7 @@ pub(crate) fn operation_method(crate_name: &str, operation: &str) -> &'static st
         ("filter", "blur_box") => "separable sliding-window box blur, clamp border",
         ("filter", "blur_gaussian") => "separable binomial Gaussian blur, clamp border",
         ("filter", "blur_median") => "3x3 windowed median blur, clamp border",
+        ("filter", "blur_median_radius2") => "5x5 sliding-histogram median blur, clamp border",
         ("filter", "convolve_luma") => "3x3 i16 sharpen convolution, clamp border",
         ("filter", "edge_luma") => "3x3 Laplacian edge response",
         ("filter", "sobel_edges") => "3x3 Sobel edge magnitude",
@@ -111,20 +140,42 @@ pub(crate) fn operation_method(crate_name: &str, operation: &str) -> &'static st
         ("filter", "compute_gradient") => "3x3 Sobel magnitude and orientation",
         ("filter", "convolve_luma_f32") => "3x3 f32 sharpen convolution, clamp border",
         ("filter", "contrast_stretch") => "linear low/high contrast stretch",
+        ("filter", "tile_percentile_contrast_stretch") => {
+            "tile-local percentile linear contrast stretch"
+        }
+        ("filter", "tile_mean_stddev_normalize") => "tile-local mean/stddev luma normalization",
+        ("filter", "tile_mean_stddev_fixed_point_normalize") => {
+            "tile-local fixed-point scale/offset mean/stddev luma normalization"
+        }
+        ("filter", "integral_mean_stddev_normalize") => {
+            "integral-image local mean/stddev luma normalization"
+        }
+        ("filter", "row_ring_mean_stddev_normalize") => {
+            "row-ring local mean/stddev luma normalization"
+        }
+        ("filter", "tile_mean_gain_map_correction") => {
+            "downscaled tile-mean fixed-point gain-map luma correction"
+        }
         ("filter", "min_max_normalize") => "linear min/max normalization",
         ("filter", "apply_lut") => "in-place lookup table transform",
         ("filter", "filter_bilateral") => "radius-1 disc bilateral filter, clamp border",
+        ("filter", "filter_fast_guided") => "integral-image fast guided filter, self guidance",
         ("filter", "filter_local") => "3x3 local median rank filter, clamp border",
+        ("filter", "filter_local_range_radius2") => "5x5 local min/max range filter, clamp border",
         ("filter", "denoise_speckles") => "3x3 local median speckle denoise",
         ("filter", "difference_of_gaussians") => "separable binomial difference of Gaussians",
         ("filter", "laplacian_of_gaussian") => "separable binomial Gaussian plus 3x3 Laplacian",
         ("filter", "non_max_suppression") => "Sobel-gradient directional non-maximum suppression",
         ("filter", "build_pyramid") => "iterative half-scale luma image pyramid build",
         ("filter", "gamma_correction") => "in-place gamma lookup-table correction",
+        ("filter", "log_intensity_correction") => {
+            "in-place logarithmic lookup-table intensity correction"
+        }
         ("filter", "equalize_histogram") => "CDF histogram equalization",
         ("filter", "unsharp_mask") => "separable Gaussian unsharp mask",
         ("filter", "high_boost_sharpen") => "separable Gaussian high-boost sharpening",
         ("filter", "clahe") => "tile-local CLAHE histogram equalization",
+        ("filter", "clahe_64bin") => "tile-local 64-bin CLAHE histogram equalization",
         ("color", "convert_to_luma") => "BT.601 integer weighted luma conversion",
         ("color", "threshold_color") => "luma-range color mask threshold",
         ("color", "adjust_color") => "per-channel brightness/contrast adjustment",
@@ -162,11 +213,25 @@ pub(crate) fn operation_method(crate_name: &str, operation: &str) -> &'static st
         ("motion", "extract_regions") => "run-length connected motion-region extraction",
         ("motion", "scene_change") => "global absolute luma scene-change sum",
         ("geometry", "resize_nearest") => "nearest-neighbor downscale resampling",
+        ("geometry", "resize_area") => "2x2 area-average downscale resampling",
+        ("geometry", "resize_linear") => "bilinear downscale resampling",
         ("geometry", "rotate") => "180-degree frame rotation copy",
         ("geometry", "flip") => "horizontal frame flip copy",
         ("geometry", "crop") => "identity rectangular crop copy",
         ("geometry", "remap") => "identity point-map nearest remap, clamp border",
         ("geometry", "remap_linear") => "half-pixel point-map bilinear remap, clamp border",
+        ("geometry", "remap_general_nearest") => {
+            "general non-affine point-map nearest remap, clamp border"
+        }
+        ("geometry", "remap_prepared_translation_nearest") => {
+            "zero-storage prepared integer-translation nearest remap, clamp border"
+        }
+        ("geometry", "remap_prepared_fixed_point_linear") => {
+            "prepared fixed-point point-map bilinear remap, clamp border"
+        }
+        ("geometry", "remap_prepared_compact_fixed_point_linear") => {
+            "prepared compact fixed-point point-map bilinear remap, clamp border"
+        }
         ("geometry", "warp_affine_identity_copy") => {
             "identity affine nearest warp copy fast path, clamp border"
         }
@@ -183,11 +248,20 @@ pub(crate) fn operation_method(crate_name: &str, operation: &str) -> &'static st
         ("contour", "raster_boundary_scan") => {
             "raster boundary-pixel scan, external boundary groups only"
         }
+        ("contour", "link_runs_external_boundaries") => {
+            "run-length linked components, external boundary pixels only"
+        }
+        ("contour", "link_runs_ccomp_boundaries") => {
+            "run-length linked foreground/background components with CCOMP-style hole hierarchy"
+        }
         ("contour", "suzuki_abe_external_border_following") => {
             "Suzuki-Abe-style Moore-neighbor external border following"
         }
         ("contour", "suzuki_abe_ccomp_border_following") => {
             "Suzuki-Abe raster border following with CCOMP outer/hole hierarchy"
+        }
+        ("contour", "suzuki_abe_ccomp_border_following_release_scratch") => {
+            "Suzuki-Abe CCOMP border following with explicit transient scratch release"
         }
         ("contour", "measure_contours") => "axis-aligned contour bounds and point count scan",
         ("contour", "filter_contours") => "predicate filter over contour measurements",
@@ -217,6 +291,13 @@ pub(crate) fn operation_method(crate_name: &str, operation: &str) -> &'static st
         ("draw", "overlay_frame_source_over") => "packed color frame source-over overlay",
         ("draw", "overlay_frame_additive") => "packed color frame additive overlay",
         ("sampling", "sample_grid") => "regular luma grid point sampling",
+        ("sampling", "sample_grid_direct") => "direct borrowed-output luma grid-center sampling",
+        ("sampling", "sample_homography_grid_direct") => {
+            "fixed-point stepped homography luma grid-center sampling"
+        }
+        ("sampling", "sample_cell_grid_direct") => {
+            "direct borrowed-output luma cell-grid reduction"
+        }
         ("sampling", "extract_patch") => "rectangular luma patch extraction",
         ("sampling", "sample_remap") => "nearest-neighbor luma remap sampling",
         ("sampling", "sample_remap_linear") => "bilinear luma remap sampling",

@@ -895,6 +895,97 @@ fn gaussian_blur_uses_weighted_local_window() {
 }
 
 #[test]
+fn gaussian_blur_matches_oracle_across_bench_fixture_patterns() {
+    let width = 17usize;
+    let height = 9usize;
+    let size = FixtureSize {
+        width: width as u32,
+        height: height as u32,
+    };
+    let patterns = [
+        (
+            "gradient",
+            FixturePattern::SubpixelGradient {
+                origin: 17,
+                x_step: 3,
+                y_step: 5,
+            },
+        ),
+        (
+            "random",
+            FixturePattern::DeterministicNoise {
+                seed: 0xE1D0_2026,
+                low: 0,
+                high: 255,
+            },
+        ),
+        (
+            "sparse",
+            FixturePattern::CalibrationGrid {
+                rows: 1,
+                cols: 2,
+                spacing: 5,
+                dot_radius: 1,
+                foreground: 255,
+                background: 0,
+            },
+        ),
+        (
+            "dense",
+            FixturePattern::Checkerboard {
+                tile: 3,
+                low: 16,
+                high: 240,
+            },
+        ),
+        (
+            "equal_rows",
+            FixturePattern::SubpixelGradient {
+                origin: 31,
+                x_step: 0,
+                y_step: 7,
+            },
+        ),
+        ("flat", FixturePattern::Solid(127)),
+        (
+            "camera_frame",
+            FixturePattern::HoughLines {
+                value: 220,
+                background: 24,
+            },
+        ),
+    ];
+
+    for (pattern_name, pattern) in patterns {
+        let src = FrameFixture::new(size)
+            .stride_padding(2)
+            .pattern(pattern)
+            .build()
+            .expect("src");
+        let source = visible_luma_bytes(&src, width, height);
+        let expected = gaussian_3x3_clamp_oracle(&source, width, height);
+        let mut dst = luma_dst(width as u32, height as u32, 3);
+
+        GaussianBlur::new(BlurConfig {
+            radius: 1,
+            border: BorderMode::Clamp,
+        })
+        .apply(FrameToFrameArgs {
+            src: &src,
+            dst: &mut dst,
+        })
+        .expect("gaussian blur");
+
+        assert_eq!(
+            visible_luma_bytes(dst.as_frame(), width, height),
+            expected,
+            "fixture {pattern_name}"
+        );
+        assert_luma_padding(dst.as_frame(), width, height, 0xA5);
+    }
+}
+
+#[test]
 fn gaussian_blur_reads_packed_bgr_luma() {
     let src = FrameFixture::new(FixtureSize {
         width: 2,
@@ -953,11 +1044,82 @@ fn gaussian_blur_metrics_report_path_io_scratch_and_stages() {
         metrics.counters.scratch_high_water_bytes,
         blur.scratch_capacity_bytes()
     );
+    assert_eq!(
+        blur.retained_capacity_bytes(),
+        blur.scratch_capacity_bytes()
+    );
     assert_eq!(metrics.events[0].kind, CvEventKind::SelectedNativePath);
     assert_eq!(metrics.stage_timings.len(), 3);
     assert_eq!(metrics.stage_timings[0].stage_id, 1);
     assert_eq!(metrics.stage_timings[1].stage_id, 2);
     assert_eq!(metrics.stage_timings[2].stage_id, 3);
+}
+
+#[test]
+fn recursive_gaussian_blur_is_named_opt_in_and_smooths_impulses() {
+    let src = luma_src(
+        5,
+        5,
+        1,
+        &[
+            0, 0, 0, 0, 0, //
+            0, 0, 0, 0, 0, //
+            0, 0, 255, 0, 0, //
+            0, 0, 0, 0, 0, //
+            0, 0, 0, 0, 0,
+        ],
+    );
+    let mut dst = luma_dst(5, 5, 1);
+    let mut blur = RecursiveGaussianBlur::new(RecursiveGaussianConfig {
+        sigma: 2.0,
+        border: BorderMode::Clamp,
+    });
+
+    blur.apply(FrameToFrameArgs {
+        src: &src,
+        dst: &mut dst,
+    })
+    .expect("recursive gaussian");
+
+    let out = visible_luma_bytes(dst.as_frame(), 5, 5);
+    assert!(out[12] < 255);
+    assert!(out[12] > out[7]);
+    assert!(out[7].abs_diff(out[17]) <= 2);
+    assert!(out[11].abs_diff(out[13]) <= 2);
+    assert!(blur.scratch_capacity_bytes() >= 25 * std::mem::size_of::<f32>());
+    assert_eq!(
+        blur.retained_capacity_bytes(),
+        blur.scratch_capacity_bytes()
+    );
+    assert_luma_padding(dst.as_frame(), 5, 5, 0xA5);
+}
+
+#[test]
+fn recursive_gaussian_rejects_non_positive_sigma_and_non_clamp_border() {
+    let src = luma_src(2, 2, 0, &[0, 1, 2, 3]);
+    let mut dst = luma_dst(2, 2, 0);
+
+    let err = RecursiveGaussianBlur::new(RecursiveGaussianConfig {
+        sigma: 0.0,
+        border: BorderMode::Clamp,
+    })
+    .apply(FrameToFrameArgs {
+        src: &src,
+        dst: &mut dst,
+    })
+    .expect_err("invalid sigma");
+    assert!(matches!(err, EidosError::InvalidFrameDescriptor { .. }));
+
+    let err = RecursiveGaussianBlur::new(RecursiveGaussianConfig {
+        sigma: 1.0,
+        border: BorderMode::Mirror,
+    })
+    .apply(FrameToFrameArgs {
+        src: &src,
+        dst: &mut dst,
+    })
+    .expect_err("unsupported border");
+    assert!(matches!(err, EidosError::UnsupportedFormat { .. }));
 }
 
 #[test]
@@ -1092,6 +1254,37 @@ fn median_blur_radius_two_matches_clamp_oracle() {
         median_blur_oracle(&source, 5, 5, 2)
     );
     assert!(blur.scratch_capacity_pixels() <= 256);
+}
+
+#[test]
+fn median_blur_radius_three_matches_clamp_oracle_without_window_scratch() {
+    let source = [
+        7, 11, 23, 41, 89, 107, 131, 13, 251, 29, 37, 43, 97, 103, 19, 31, 127, 47, 53, 59, 61, 67,
+        241, 71, 73, 79, 83, 101, 109, 113, 137, 139, 149, 151, 157, 163, 167, 173, 179, 181, 191,
+        193,
+    ];
+    let src = luma_src(7, 6, 1, &source);
+    let mut dst = luma_dst(7, 6, 2);
+    let mut blur = MedianBlur::new(BlurConfig {
+        radius: 3,
+        border: BorderMode::Clamp,
+    });
+
+    blur.apply(FrameToFrameArgs {
+        src: &src,
+        dst: &mut dst,
+    })
+    .expect("median blur");
+
+    assert_eq!(
+        visible_luma_bytes(dst.as_frame(), 7, 6),
+        median_blur_oracle(&source, 7, 6, 3)
+    );
+    assert_eq!(
+        blur.scratch_capacity_pixels(),
+        0,
+        "clamp radius > 1 should use the stack histogram path, not per-pixel window scratch"
+    );
 }
 
 #[test]
@@ -1448,6 +1641,101 @@ fn bilateral_filter_matches_oracle_across_bench_fixture_patterns() {
 }
 
 #[test]
+fn fast_guided_filter_preserves_constant_luma() {
+    let source = [96u8; 25];
+    let src = luma_src(5, 5, 2, &source);
+    let mut dst = luma_dst(5, 5, 3);
+    let config = FastGuidedFilterConfig {
+        radius: 2,
+        epsilon: 64.0,
+        subsampling: 1,
+        border: BorderMode::Clamp,
+    };
+
+    FastGuidedFilter::new(config)
+        .apply(FrameToFrameArgs {
+            src: &src,
+            dst: &mut dst,
+        })
+        .expect("fast guided filter");
+
+    assert_eq!(visible_luma_bytes(dst.as_frame(), 5, 5), source);
+    assert_luma_padding(dst.as_frame(), 5, 5, 0xA5);
+}
+
+#[test]
+fn fast_guided_filter_smooths_impulse_without_flattening_edges() {
+    let source = [
+        10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 240, 10, 10, 10, 10, 10, 10, 10, 10, 10,
+        10, 10, 10,
+    ];
+    let src = luma_src(5, 5, 1, &source);
+    let mut dst = luma_dst(5, 5, 2);
+    let config = FastGuidedFilterConfig {
+        radius: 2,
+        epsilon: 512.0,
+        subsampling: 1,
+        border: BorderMode::Clamp,
+    };
+
+    FastGuidedFilter::new(config)
+        .apply(FrameToFrameArgs {
+            src: &src,
+            dst: &mut dst,
+        })
+        .expect("fast guided filter");
+
+    let actual = visible_luma_bytes(dst.as_frame(), 5, 5);
+    assert!(
+        actual[12] < 240,
+        "center impulse was not reduced: {actual:?}"
+    );
+    assert!(
+        actual[12] > actual[11],
+        "guided response should preserve the impulse as a local maximum: {actual:?}"
+    );
+    assert!(
+        actual[11] > 10,
+        "neighboring pixels should receive some smoothing contribution: {actual:?}"
+    );
+    assert_luma_padding(dst.as_frame(), 5, 5, 0xA5);
+}
+
+#[test]
+fn fast_guided_filter_metrics_report_native_path_and_retained_scratch() {
+    let source = [
+        10, 30, 60, 90, 120, 20, 50, 200, 95, 130, 30, 45, 85, 110, 140, 25, 70, 100, 150, 180,
+    ];
+    let src = luma_src(5, 4, 2, &source);
+    let mut dst = luma_dst(5, 4, 3);
+    let mut filter = FastGuidedFilter::new(FastGuidedFilterConfig {
+        radius: 2,
+        epsilon: 64.0,
+        subsampling: 2,
+        border: BorderMode::Clamp,
+    })
+    .with_metrics_level(CvMetricsLevel::Detailed);
+
+    filter
+        .apply(FrameToFrameArgs {
+            src: &src,
+            dst: &mut dst,
+        })
+        .expect("fast guided filter");
+
+    let metrics = filter.metrics();
+    assert_eq!(metrics.selected_path, CvPathKind::Native);
+    assert_eq!(metrics.operation_id, CvOperationId::FilterFastGuided);
+    assert_eq!(metrics.counters.input_pixels_read, 20);
+    assert_eq!(metrics.counters.output_pixels_written, 20);
+    assert_eq!(
+        metrics.counters.scratch_high_water_bytes,
+        filter.scratch_capacity_bytes()
+    );
+    assert!(filter.retained_capacity_bytes() > 20);
+}
+
+#[test]
 fn bilateral_metrics_report_path_io_scratch_and_stages() {
     let source = [
         10, 30, 60, 90, 120, 20, 50, 200, 95, 130, 30, 45, 85, 110, 140, 25, 70, 100, 150, 180,
@@ -1484,6 +1772,10 @@ fn bilateral_metrics_report_path_io_scratch_and_stages() {
     assert_eq!(metrics.counters.output_bytes_written, 20);
     assert_eq!(
         metrics.counters.scratch_high_water_bytes,
+        filter.scratch_capacity_bytes()
+    );
+    assert_eq!(
+        filter.retained_capacity_bytes(),
         filter.scratch_capacity_bytes()
     );
     assert_eq!(metrics.events[0].kind, CvEventKind::SelectedNativePath);
@@ -1844,7 +2136,52 @@ fn generic_local_min_max_mean_range_stream_without_window_scratch() {
             local_filter_clamp_oracle(&source, 5, 4, 2, mode),
             "mode {mode:?}"
         );
-        assert_eq!(filter.scratch_capacity_pixels(), 0);
+        if mode == LocalFilterMode::Mean {
+            assert_eq!(filter.scratch_capacity_pixels(), 0);
+        } else {
+            assert!(filter.scratch_capacity_pixels() <= 10 * 5 + 5 * std::mem::size_of::<usize>());
+        }
+    }
+}
+
+#[test]
+fn large_local_min_max_range_use_separable_clamp_path() {
+    let source = [
+        5, 30, 80, 120, 160, 200, 240, 20, 45, 90, 140, 180, 210, 230, 15, 60, 110, 150, 190, 215,
+        235, 35, 70, 100, 170, 220, 225, 245, 10, 55, 95, 135, 175, 205, 250, 25, 65, 105, 145,
+        185, 195, 255,
+    ];
+    let src = luma_src(7, 6, 2, &source);
+
+    for mode in [
+        LocalFilterMode::Min,
+        LocalFilterMode::Max,
+        LocalFilterMode::Range,
+    ] {
+        let mut dst = luma_dst(7, 6, 3);
+        let mut filter = LocalFilter::new(LocalFilterConfig {
+            radius: 3,
+            mode,
+            border: BorderMode::Clamp,
+        });
+        filter
+            .apply(FrameToFrameArgs {
+                src: &src,
+                dst: &mut dst,
+            })
+            .expect("large local min/max filter");
+
+        assert_eq!(
+            visible_luma_bytes(dst.as_frame(), 7, 6),
+            local_filter_clamp_oracle(&source, 7, 6, 3, mode),
+            "mode {mode:?}"
+        );
+        assert!(
+            filter.scratch_capacity_pixels()
+                <= source.len() * 4 + 13 * std::mem::size_of::<usize>(),
+            "unexpected retained scratch for mode {mode:?}: {}",
+            filter.scratch_capacity_pixels()
+        );
     }
 }
 
@@ -1970,12 +2307,17 @@ fn sobel_edges_writes_edge_frame_without_touching_padding() {
     .expect("src");
     let mut dst = edge_dst(4, 2, 2);
 
-    SobelEdges::new()
+    let mut sobel = SobelEdges::new();
+    sobel
         .apply(EdgeArgs {
             src: &src,
             dst: &mut dst,
         })
         .expect("sobel");
+    assert_eq!(
+        sobel.retained_capacity_bytes(),
+        sobel.scratch_capacity_bytes()
+    );
 
     let plane = dst.as_frame().planes().pop().expect("dst plane");
     assert_eq!(&plane.data()[0..4], &[1, 2, 2, 1]);
@@ -2018,7 +2360,7 @@ fn convolution_applies_static_kernel_to_luma_rows() {
     .expect("src");
     let mut dst = luma_dst(3, 1, 0);
 
-    ConvolveLuma::new(ConvolutionConfig {
+    let mut op = ConvolveLuma::new(ConvolutionConfig {
         kernel: &SHARPEN,
         width: 3,
         height: 3,
@@ -2026,12 +2368,13 @@ fn convolution_applies_static_kernel_to_luma_rows() {
         offset: 0,
         border: BorderMode::Clamp,
         normalization: KernelNormalization::None,
-    })
-    .apply(FrameToFrameArgs {
+    });
+    op.apply(FrameToFrameArgs {
         src: &src,
         dst: &mut dst,
     })
     .expect("convolve");
+    assert_eq!(op.retained_capacity_bytes(), op.scratch_capacity_bytes());
 
     let plane = dst.as_frame().planes().pop().expect("dst plane");
     assert_eq!(&plane.data()[0..3], &[0, 1, 3]);
@@ -2061,12 +2404,13 @@ fn f32_convolution_plan_applies_owned_kernel_anchor_and_border() {
     })
     .expect("plan");
 
-    ConvolveLumaF32::new(plan)
-        .apply(FrameToFrameArgs {
-            src: &src,
-            dst: &mut dst,
-        })
-        .expect("f32 convolve");
+    let mut op = ConvolveLumaF32::new(plan);
+    op.apply(FrameToFrameArgs {
+        src: &src,
+        dst: &mut dst,
+    })
+    .expect("f32 convolve");
+    assert_eq!(op.retained_capacity_bytes(), op.scratch_capacity_bytes());
 
     let plane = dst.as_frame().planes().pop().expect("dst plane");
     assert_eq!(&plane.data()[0..3], &[13, 23, 33]);
@@ -2316,6 +2660,7 @@ fn dog_metrics_report_path_io_scratch_and_stage_breakdown() {
         metrics.counters.scratch_high_water_bytes,
         dog.scratch_capacity_bytes()
     );
+    assert_eq!(dog.retained_capacity_bytes(), dog.scratch_capacity_bytes());
     assert_eq!(metrics.events[0].kind, CvEventKind::SelectedNativePath);
     assert_eq!(
         metrics
@@ -2393,6 +2738,7 @@ fn log_metrics_report_path_io_scratch_and_stage_breakdown() {
         metrics.counters.scratch_high_water_bytes,
         log.scratch_capacity_bytes()
     );
+    assert_eq!(log.retained_capacity_bytes(), log.scratch_capacity_bytes());
     assert_eq!(metrics.events[0].kind, CvEventKind::SelectedNativePath);
     assert_eq!(
         metrics
@@ -2770,6 +3116,98 @@ fn dog_radius_modes_match_full_frame_gaussian_oracles() {
 }
 
 #[test]
+fn dog_matches_oracle_across_bench_fixture_patterns() {
+    let width = 17usize;
+    let height = 9usize;
+    let size = FixtureSize {
+        width: width as u32,
+        height: height as u32,
+    };
+    let patterns = [
+        (
+            "gradient",
+            FixturePattern::SubpixelGradient {
+                origin: 17,
+                x_step: 3,
+                y_step: 5,
+            },
+        ),
+        (
+            "random",
+            FixturePattern::DeterministicNoise {
+                seed: 0xD06_2026,
+                low: 0,
+                high: 255,
+            },
+        ),
+        (
+            "sparse",
+            FixturePattern::CalibrationGrid {
+                rows: 1,
+                cols: 2,
+                spacing: 5,
+                dot_radius: 1,
+                foreground: 255,
+                background: 0,
+            },
+        ),
+        (
+            "dense",
+            FixturePattern::Checkerboard {
+                tile: 3,
+                low: 16,
+                high: 240,
+            },
+        ),
+        (
+            "equal_rows",
+            FixturePattern::SubpixelGradient {
+                origin: 31,
+                x_step: 0,
+                y_step: 7,
+            },
+        ),
+        ("flat", FixturePattern::Solid(127)),
+        (
+            "camera_frame",
+            FixturePattern::HoughLines {
+                value: 220,
+                background: 24,
+            },
+        ),
+    ];
+
+    for (pattern_name, pattern) in patterns {
+        let src = FrameFixture::new(size)
+            .stride_padding(2)
+            .pattern(pattern)
+            .build()
+            .expect("src");
+        let source = visible_luma_bytes(&src, width, height);
+        let expected = dog_clamp_oracle(&source, width, height, 1, 2);
+        let mut dst = luma_dst(width as u32, height as u32, 3);
+
+        DifferenceOfGaussians::new(DifferenceOfGaussiansConfig {
+            small_radius: 1,
+            large_radius: 2,
+            border: BorderMode::Clamp,
+        })
+        .apply(FrameToFrameArgs {
+            src: &src,
+            dst: &mut dst,
+        })
+        .expect("dog");
+
+        assert_eq!(
+            visible_luma_bytes(dst.as_frame(), width, height),
+            expected,
+            "fixture {pattern_name}"
+        );
+        assert_luma_padding(dst.as_frame(), width, height, 0xA5);
+    }
+}
+
+#[test]
 fn dog_radius_modes_match_one_column_oracles_without_touching_padding() {
     let source = [8, 49, 200, 83, 17];
     let src = luma_src(1, 5, 2, &source);
@@ -2840,12 +3278,17 @@ fn prewitt_edge_config_writes_edges() {
     .expect("src");
     let mut dst = edge_dst(4, 2, 1);
 
-    EdgeLuma::new(EdgeConfig::prewitt())
+    let mut prewitt = EdgeLuma::new(EdgeConfig::prewitt());
+    prewitt
         .apply(EdgeArgs {
             src: &src,
             dst: &mut dst,
         })
         .expect("prewitt");
+    assert_eq!(
+        prewitt.retained_capacity_bytes(),
+        prewitt.scratch_capacity_bytes()
+    );
 
     let plane = dst.as_frame().planes().pop().expect("dst plane");
     assert_eq!(&plane.data()[0..4], &[1, 2, 2, 1]);
@@ -2865,13 +3308,18 @@ fn gradient_output_writes_magnitude_and_orientation_frames() {
     let mut magnitude = edge_dst(4, 2, 1);
     let mut orientation = luma_dst(4, 2, 1);
 
-    GradientOutput::new(EdgeConfig::sobel())
+    let mut gradient = GradientOutput::new(EdgeConfig::sobel());
+    gradient
         .apply(GradientOutputArgs {
             src: &src,
             magnitude: &mut magnitude,
             orientation: Some(&mut orientation),
         })
         .expect("gradient");
+    assert_eq!(
+        gradient.retained_capacity_bytes(),
+        gradient.scratch_capacity_bytes()
+    );
 
     let magnitude_plane = magnitude
         .as_frame()
@@ -3003,6 +3451,36 @@ fn clahe_exact_8x8_tile_matches_expected_equalization() {
 }
 
 #[test]
+fn clahe_64bin_equalizes_quantized_luma_tiles_in_place() {
+    let mut frame = LumaFrame::from_frame_unchecked(
+        FrameFixture::new(FixtureSize {
+            width: 4,
+            height: 1,
+        })
+        .stride_padding(1)
+        .build()
+        .expect("frame"),
+    );
+    frame
+        .as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|_, mut row| row.data()[..4].copy_from_slice(&[0, 4, 8, 12]));
+
+    Clahe64::new(ClaheConfig {
+        tile_width: 4,
+        tile_height: 1,
+        clip_limit: 0,
+    })
+    .apply(LumaInPlaceArgs { frame: &mut frame })
+    .expect("64-bin clahe");
+
+    let plane = frame.as_frame().planes().pop().expect("clahe plane");
+    assert_eq!(&plane.data()[0..4], &[0, 85, 170, 255]);
+    assert_eq!(&plane.data()[4..5], &[0xA5]);
+}
+
+#[test]
 fn clahe_matches_oracle_across_bench_fixture_patterns() {
     let width = 17usize;
     let height = 10usize;
@@ -3123,18 +3601,49 @@ fn clahe_reuses_tile_histogram_table_and_touched_bins() {
         clip_limit: 2,
     });
     let fixed_scratch = std::mem::size_of::<[u32; 256]>() + std::mem::size_of::<[u8; 256]>();
-    assert_eq!(clahe.scratch_capacity_bytes(), fixed_scratch);
+    assert_eq!(clahe.scratch_capacity_bytes(), fixed_scratch + 256);
+    assert_eq!(
+        clahe.retained_capacity_bytes(),
+        clahe.scratch_capacity_bytes()
+    );
 
     clahe
         .apply(LumaInPlaceArgs { frame: &mut dense })
         .expect("dense clahe");
     let dense_capacity = clahe.scratch_capacity_bytes();
-    assert!(dense_capacity >= fixed_scratch + 256);
+    assert_eq!(dense_capacity, fixed_scratch + 256);
+    assert_eq!(clahe.retained_capacity_bytes(), dense_capacity);
 
     clahe
         .apply(LumaInPlaceArgs { frame: &mut sparse })
         .expect("sparse clahe");
     assert_eq!(clahe.scratch_capacity_bytes(), dense_capacity);
+}
+
+#[test]
+fn clahe_64bin_preallocates_touched_bins_without_first_call_growth() {
+    let mut frame = luma_dst(16, 16, 0);
+    {
+        let mut planes = frame.as_frame_mut().planes_mut();
+        let mut plane = planes.pop().expect("plane");
+        for (index, value) in plane.data().iter_mut().take(16 * 16).enumerate() {
+            *value = index as u8;
+        }
+    }
+    let mut clahe = Clahe64::new(ClaheConfig {
+        tile_width: 16,
+        tile_height: 16,
+        clip_limit: 2,
+    });
+    let expected = std::mem::size_of::<[u32; 64]>() + std::mem::size_of::<[u8; 64]>() + 64;
+    assert_eq!(clahe.scratch_capacity_bytes(), expected);
+    assert_eq!(clahe.retained_capacity_bytes(), expected);
+
+    clahe
+        .apply(LumaInPlaceArgs { frame: &mut frame })
+        .expect("64-bin clahe");
+    assert_eq!(clahe.scratch_capacity_bytes(), expected);
+    assert_eq!(clahe.retained_capacity_bytes(), expected);
 }
 
 #[test]
@@ -3209,6 +3718,39 @@ fn gamma_and_equalize_mutate_luma_in_place() {
 }
 
 #[test]
+fn log_intensity_correction_uses_named_lookup_table() {
+    let mut frame = LumaFrame::from_frame_unchecked(
+        FrameFixture::new(FixtureSize {
+            width: 4,
+            height: 1,
+        })
+        .stride_padding(1)
+        .build()
+        .expect("frame"),
+    );
+    frame
+        .as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|_, mut row| row.data()[..4].copy_from_slice(&[0, 32, 128, 255]));
+
+    let mut op = LogIntensityCorrection::new(LogIntensityConfig { gain: 8.0 });
+    assert_eq!(op.table()[0], 0);
+    assert_eq!(op.table()[255], 255);
+    assert!(op.table()[32] > 32);
+    assert!(op.table()[128] > 128);
+    op.apply(LumaInPlaceArgs { frame: &mut frame })
+        .expect("log intensity");
+
+    let plane = frame.as_frame().planes().pop().expect("log plane");
+    assert_eq!(plane.data()[0], 0);
+    assert!(plane.data()[1] > 32);
+    assert!(plane.data()[2] > 128);
+    assert_eq!(plane.data()[3], 255);
+    assert_eq!(plane.data()[4], 0xA5);
+}
+
+#[test]
 fn equalize_histogram_reports_fixed_scratch_capacity_across_frames() {
     let mut first = LumaFrame::from_frame_unchecked(
         FrameFixture::new(FixtureSize {
@@ -3231,15 +3773,18 @@ fn equalize_histogram_reports_fixed_scratch_capacity_across_frames() {
     let mut equalize = EqualizeHistogram::new();
     let fixed_capacity = std::mem::size_of::<[u32; 256]>() + std::mem::size_of::<[u8; 256]>();
     assert_eq!(equalize.scratch_capacity_bytes(), fixed_capacity);
+    assert_eq!(equalize.retained_capacity_bytes(), fixed_capacity);
 
     equalize
         .apply(LumaInPlaceArgs { frame: &mut first })
         .expect("first equalize");
     assert_eq!(equalize.scratch_capacity_bytes(), fixed_capacity);
+    assert_eq!(equalize.retained_capacity_bytes(), fixed_capacity);
     equalize
         .apply(LumaInPlaceArgs { frame: &mut second })
         .expect("second equalize");
     assert_eq!(equalize.scratch_capacity_bytes(), fixed_capacity);
+    assert_eq!(equalize.retained_capacity_bytes(), fixed_capacity);
 }
 
 #[test]
@@ -3288,6 +3833,221 @@ fn lut_contrast_stretch_and_minmax_normalize_mutate_luma_in_place() {
     let plane = frame.as_frame().planes().pop().expect("lut plane");
     assert_eq!(&plane.data()[0..4], &[255, 170, 85, 0]);
     assert_eq!(&plane.data()[4..5], &[0xA5]);
+}
+
+#[test]
+fn tile_percentile_contrast_stretch_scales_each_tile_in_place() {
+    let mut frame = LumaFrame::from_frame_unchecked(
+        FrameFixture::new(FixtureSize {
+            width: 4,
+            height: 1,
+        })
+        .stride_padding(1)
+        .build()
+        .expect("frame"),
+    );
+    frame
+        .as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|_, mut row| row.data()[..4].copy_from_slice(&[10, 20, 30, 40]));
+
+    let mut op = TilePercentileContrastStretch::new(TilePercentileContrastConfig {
+        tile_width: 2,
+        tile_height: 1,
+        low_percentile_milli: 0,
+        high_percentile_milli: 1000,
+    });
+    assert_eq!(
+        op.scratch_capacity_bytes(),
+        std::mem::size_of::<[u32; 256]>()
+    );
+    assert_eq!(op.retained_capacity_bytes(), op.scratch_capacity_bytes());
+    op.apply(LumaInPlaceArgs { frame: &mut frame })
+        .expect("tile percentile stretch");
+
+    let plane = frame.as_frame().planes().pop().expect("tile stretch plane");
+    assert_eq!(&plane.data()[0..4], &[0, 255, 0, 255]);
+    assert_eq!(&plane.data()[4..5], &[0xA5]);
+}
+
+#[test]
+fn tile_mean_stddev_normalize_targets_flat_tiles_without_touching_padding() {
+    let mut frame = LumaFrame::from_frame_unchecked(
+        FrameFixture::new(FixtureSize {
+            width: 4,
+            height: 1,
+        })
+        .stride_padding(1)
+        .build()
+        .expect("frame"),
+    );
+    frame
+        .as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|_, mut row| row.data()[..4].copy_from_slice(&[10, 10, 200, 200]));
+
+    TileMeanStddevNormalize::new(TileMeanStddevNormalizeConfig {
+        tile_width: 2,
+        tile_height: 1,
+        target_mean: 128,
+        target_stddev: 32,
+        min_stddev: 4,
+    })
+    .apply(LumaInPlaceArgs { frame: &mut frame })
+    .expect("tile mean/stddev normalize");
+
+    let plane = frame.as_frame().planes().pop().expect("normalized plane");
+    assert_eq!(&plane.data()[0..4], &[128, 128, 128, 128]);
+    assert_eq!(&plane.data()[4..5], &[0xA5]);
+}
+
+#[test]
+fn tile_mean_stddev_fixed_point_normalize_is_named_approximate_mode() {
+    let mut frame = LumaFrame::from_frame_unchecked(
+        FrameFixture::new(FixtureSize {
+            width: 4,
+            height: 1,
+        })
+        .stride_padding(1)
+        .build()
+        .expect("frame"),
+    );
+    frame
+        .as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|_, mut row| row.data()[..4].copy_from_slice(&[0, 64, 128, 255]));
+
+    let op_config = TileMeanStddevNormalizeConfig {
+        tile_width: 4,
+        tile_height: 1,
+        target_mean: 128,
+        target_stddev: 32,
+        min_stddev: 4,
+    };
+    let mut op = TileMeanStddevFixedPointNormalize::new(op_config);
+    assert_eq!(op.config(), op_config);
+    op.apply(LumaInPlaceArgs { frame: &mut frame })
+        .expect("fixed-point tile mean/stddev normalize");
+
+    let plane = frame.as_frame().planes().pop().expect("normalized plane");
+    assert_eq!(&plane.data()[0..4], &[90, 112, 134, 177]);
+    assert_eq!(&plane.data()[4..5], &[0xA5]);
+}
+
+#[test]
+fn integral_mean_stddev_normalize_uses_local_windows_and_preserves_padding() {
+    let mut frame = LumaFrame::from_frame_unchecked(
+        FrameFixture::new(FixtureSize {
+            width: 4,
+            height: 1,
+        })
+        .stride_padding(1)
+        .build()
+        .expect("frame"),
+    );
+    frame
+        .as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|_, mut row| row.data()[..4].copy_from_slice(&[0, 64, 128, 255]));
+
+    let mut op = IntegralMeanStddevNormalize::new(IntegralMeanStddevNormalizeConfig {
+        radius: 1,
+        target_mean: 128,
+        target_stddev: 32,
+        min_stddev: 4,
+    });
+    op.apply(LumaInPlaceArgs { frame: &mut frame })
+        .expect("integral mean/stddev normalize");
+
+    let plane = frame.as_frame().planes().pop().expect("normalized plane");
+    assert_eq!(&plane.data()[0..4], &[96, 128, 120, 160]);
+    assert_eq!(&plane.data()[4..5], &[0xA5]);
+    assert!(op.scratch_capacity_bytes() >= 10 * std::mem::size_of::<u32>());
+    assert_eq!(op.retained_capacity_bytes(), op.scratch_capacity_bytes());
+}
+
+#[test]
+fn row_ring_mean_stddev_normalize_uses_local_windows_and_preserves_padding() {
+    let mut src = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 1,
+    })
+    .stride_padding(1)
+    .build()
+    .expect("source frame");
+    src.visible_rows_mut(0)
+        .expect("source rows")
+        .for_each_row_mut(|_, mut row| row.data()[..4].copy_from_slice(&[0, 64, 128, 255]));
+    let mut dst = LumaFrame::from_frame_unchecked(
+        FrameFixture::new(FixtureSize {
+            width: 4,
+            height: 1,
+        })
+        .stride_padding(1)
+        .build()
+        .expect("destination frame"),
+    );
+
+    let mut op = RowRingMeanStddevNormalize::new(RowRingMeanStddevNormalizeConfig {
+        radius: 1,
+        target_mean: 128,
+        target_stddev: 32,
+        min_stddev: 4,
+    });
+    op.apply(FrameToFrameArgs {
+        src: &src,
+        dst: &mut dst,
+    })
+    .expect("row-ring mean/stddev normalize");
+
+    let plane = dst.as_frame().planes().pop().expect("normalized plane");
+    assert_eq!(&plane.data()[0..4], &[96, 128, 120, 160]);
+    assert_eq!(&plane.data()[4..5], &[0xA5]);
+    assert!(op.scratch_capacity_bytes() >= 4 * std::mem::size_of::<u32>());
+    assert_eq!(op.retained_capacity_bytes(), op.scratch_capacity_bytes());
+    assert!(
+        op.scratch_capacity_bytes()
+            <= 4 * (std::mem::size_of::<u32>() + std::mem::size_of::<u64>())
+    );
+}
+
+#[test]
+fn tile_mean_gain_map_correction_scales_tiles_from_downscaled_means() {
+    let mut frame = LumaFrame::from_frame_unchecked(
+        FrameFixture::new(FixtureSize {
+            width: 4,
+            height: 1,
+        })
+        .stride_padding(1)
+        .build()
+        .expect("frame"),
+    );
+    frame
+        .as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|_, mut row| row.data()[..4].copy_from_slice(&[64, 64, 128, 128]));
+
+    let mut op = TileMeanGainMapCorrection::new(TileMeanGainMapConfig {
+        tile_width: 2,
+        tile_height: 1,
+        target_mean: 128,
+        min_mean: 1,
+        max_gain_milli: 4000,
+    });
+    op.apply(LumaInPlaceArgs { frame: &mut frame })
+        .expect("tile mean gain-map correction");
+
+    let plane = frame.as_frame().planes().pop().expect("gain-map plane");
+    assert_eq!(&plane.data()[0..4], &[128, 128, 128, 128]);
+    assert_eq!(&plane.data()[4..5], &[0xA5]);
+    assert!(op.scratch_capacity_bytes() >= 2 * std::mem::size_of::<u16>());
+    assert!(op.scratch_capacity_bytes() <= 8 * std::mem::size_of::<u16>());
+    assert_eq!(op.retained_capacity_bytes(), op.scratch_capacity_bytes());
 }
 
 #[test]
@@ -3436,6 +4196,46 @@ fn image_pyramid_builds_owned_luma_levels() {
 }
 
 #[test]
+fn detector_agnostic_luma_2x_downsample_primitives_match_oracles() {
+    let src = luma_src(
+        4,
+        4,
+        2,
+        &[
+            0, 10, 20, 30, //
+            40, 50, 60, 70, //
+            80, 90, 100, 110, //
+            120, 130, 140, 150,
+        ],
+    );
+    let mut nearest = luma_dst(2, 2, 3);
+    let mut area = luma_dst(2, 2, 3);
+
+    downsample_luma_2x_nearest(&src, &mut nearest).expect("nearest");
+    downsample_luma_2x_area(&src, &mut area).expect("area");
+
+    assert_eq!(
+        visible_luma_bytes(nearest.as_frame(), 2, 2),
+        vec![0, 20, 80, 100]
+    );
+    assert_eq!(
+        visible_luma_bytes(area.as_frame(), 2, 2),
+        vec![25, 45, 105, 125]
+    );
+    assert_luma_padding(nearest.as_frame(), 2, 2, 0xA5);
+    assert_luma_padding(area.as_frame(), 2, 2, 0xA5);
+}
+
+#[test]
+fn detector_agnostic_luma_2x_downsample_rejects_wrong_destination_size() {
+    let src = luma_src(4, 4, 0, &[0; 16]);
+    let mut dst = luma_dst(3, 2, 0);
+
+    let err = downsample_luma_2x_area(&src, &mut dst).expect_err("wrong destination size");
+    assert!(matches!(err, EidosError::IncompatibleFrames { .. }));
+}
+
+#[test]
 fn image_pyramid_can_reuse_owned_levels_between_frames() {
     let mut src = FrameFixture::new(FixtureSize {
         width: 4,
@@ -3472,6 +4272,7 @@ fn image_pyramid_can_reuse_owned_levels_between_frames() {
         .expect("second pyramid");
 
     assert_eq!(output.levels.len(), 3);
+    assert_eq!(output.retained_capacity_bytes(), 21);
     assert_eq!(output.levels[0].as_frame().descriptor().timestamp, 44);
     assert_eq!(
         output

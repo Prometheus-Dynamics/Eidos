@@ -1,4 +1,5 @@
 pub(crate) use super::*;
+pub(crate) use crate::types::ResizeLinearIndex;
 pub(crate) fn resize_roi_nearest(
     src_rows: eidos_core::VisibleRows<'_>,
     dst_rows: &mut eidos_core::VisibleRowsMut<'_>,
@@ -87,53 +88,66 @@ pub(crate) fn resize_roi_linear(
 pub(crate) fn resize_linear(
     src_rows: eidos_core::VisibleRows<'_>,
     dst_rows: &mut eidos_core::VisibleRowsMut<'_>,
-    src_width: usize,
-    src_height: usize,
-    dst_width: usize,
+    x_indices: &[ResizeLinearIndex],
+    y_indices: &[ResizeLinearIndex],
     bpp: usize,
 ) -> EidosResult<()> {
-    let dst_height = dst_rows.len();
+    const SCALE: u64 = 1 << 16;
+    const ROUND: u64 = 1 << 31;
     let mut result = Ok(());
     dst_rows.for_each_row_mut(|dy, mut dst_row| {
         if result.is_err() {
             return;
         }
-        let fy = if dst_height <= 1 {
-            0.0
-        } else {
-            dy as f32 * (src_height - 1) as f32 / (dst_height - 1) as f32
-        };
-        let y0 = fy.floor() as usize;
-        let y1 = (y0 + 1).min(src_height - 1);
-        let wy = fy - y0 as f32;
-        let (Some(row0), Some(row1)) = (src_rows.row(y0), src_rows.row(y1)) else {
+        let y = y_indices[dy];
+        let (Some(row0), Some(row1)) = (src_rows.row(y.first), src_rows.row(y.second)) else {
             result = Err(EidosError::InvalidFrameDescriptor {
                 reason: "linear resize source row is outside frame data",
             });
             return;
         };
-        for dx in 0..dst_width {
-            let fx = if dst_width <= 1 {
-                0.0
-            } else {
-                dx as f32 * (src_width - 1) as f32 / (dst_width - 1) as f32
-            };
-            let x0 = fx.floor() as usize;
-            let x1 = (x0 + 1).min(src_width - 1);
-            let wx = fx - x0 as f32;
+        for (dx, x) in x_indices.iter().copied().enumerate() {
+            let wx = u64::from(x.weight);
+            let wy = u64::from(y.weight);
+            let inv_wx = SCALE - wx;
+            let inv_wy = SCALE - wy;
             for channel in 0..bpp {
-                let p00 = row0.data()[x0 * bpp + channel] as f32;
-                let p10 = row0.data()[x1 * bpp + channel] as f32;
-                let p01 = row1.data()[x0 * bpp + channel] as f32;
-                let p11 = row1.data()[x1 * bpp + channel] as f32;
-                let top = p00 + (p10 - p00) * wx;
-                let bottom = p01 + (p11 - p01) * wx;
-                dst_row.data()[dx * bpp + channel] =
-                    (top + (bottom - top) * wy).round().clamp(0.0, 255.0) as u8;
+                let p00 = u64::from(row0.data()[x.first * bpp + channel]);
+                let p10 = u64::from(row0.data()[x.second * bpp + channel]);
+                let p01 = u64::from(row1.data()[x.first * bpp + channel]);
+                let p11 = u64::from(row1.data()[x.second * bpp + channel]);
+                let weighted = p00 * inv_wx * inv_wy
+                    + p10 * wx * inv_wy
+                    + p01 * inv_wx * wy
+                    + p11 * wx * wy
+                    + ROUND;
+                dst_row.data()[dx * bpp + channel] = (weighted >> 32) as u8;
             }
         }
     });
     result
+}
+
+pub(crate) fn build_linear_indices(
+    indices: &mut Vec<ResizeLinearIndex>,
+    src_len: usize,
+    dst_len: usize,
+) {
+    indices.clear();
+    indices.reserve(dst_len);
+    for d in 0..dst_len {
+        let f = if dst_len <= 1 {
+            0.0
+        } else {
+            d as f32 * (src_len - 1) as f32 / (dst_len - 1) as f32
+        };
+        let first = f.floor() as usize;
+        indices.push(ResizeLinearIndex {
+            first,
+            second: (first + 1).min(src_len - 1),
+            weight: ((f - first as f32) * 65_536.0).round().clamp(0.0, 65_536.0) as u32,
+        });
+    }
 }
 
 pub(crate) fn resize_area_downscale(

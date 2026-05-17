@@ -54,6 +54,7 @@ pub fn run_mask_threshold_luma_smoke(
             operation_elapsed_ns,
             elapsed_ns: setup_elapsed_ns.saturating_add(operation_elapsed_ns),
             scratch_high_water_bytes,
+            retained_buffer_bytes: 0,
         },
         metrics_enabled: metrics_level != CvMetricsLevel::Off,
         operation_metrics: (metrics_level != CvMetricsLevel::Off).then_some(metrics),

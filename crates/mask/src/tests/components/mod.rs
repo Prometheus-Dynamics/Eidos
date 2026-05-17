@@ -1,4 +1,5 @@
 use super::*;
+use crate::types::ComponentRun;
 use eidos_core::MaskFrame;
 use eidos_frame::FrameRoi;
 use eidos_test_fixtures::{FixturePattern, FixtureSize, FrameFixture};
@@ -277,6 +278,24 @@ fn connected_components_match_independent_label_oracle_for_connectivity_modes() 
             "run length {connectivity:?}"
         );
         assert_eq!(rle.labels(), expected_labels, "run length {connectivity:?}");
+
+        let mut block = ConnectedComponents::with_algorithm_and_connectivity(
+            ConnectedComponentsAlgorithm::Block2x2RunLength,
+            connectivity,
+        );
+        let block_found = block
+            .apply(ConnectedComponentsArgs { mask: &mask })
+            .expect("block run length")
+            .clone();
+        assert_eq!(
+            block_found.items, expected_components,
+            "block run length {connectivity:?}"
+        );
+        assert_eq!(
+            block.labels(),
+            expected_labels,
+            "block run length {connectivity:?}"
+        );
     }
 }
 
@@ -513,6 +532,17 @@ fn run_length_connected_components_reuses_work_buffers() {
                 .capacity()
                 .saturating_mul(std::mem::size_of::<u32>())
     );
+    assert_eq!(
+        components.scratch_capacity_bytes(),
+        components
+            .label_capacity_bytes()
+            .saturating_add(components.retained_workspace_capacity_bytes())
+    );
+}
+
+#[test]
+fn run_length_connected_components_use_compact_retained_runs() {
+    assert_eq!(std::mem::size_of::<ComponentRun>(), 16);
 }
 
 #[test]
@@ -811,6 +841,47 @@ fn connected_components_can_skip_label_image_for_component_only_queries() {
     assert!(components.labels().is_empty());
     assert_eq!(components.diagnostics().label_bytes, 0);
     assert_eq!(components.label_image().labels.len(), 0);
+    assert_eq!(components.label_capacity_bytes(), 0);
+    assert!(components.retained_workspace_capacity_bytes() > 0);
+}
+
+#[test]
+fn connected_components_can_handoff_stats_and_release_workspace() {
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 8,
+        height: 6,
+    })
+    .build_mask()
+    .expect("mask");
+    mask.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            if (1..=4).contains(&y) {
+                row.data()[1..=3].fill(255);
+            }
+            if y == 3 {
+                row.data()[6] = 255;
+            }
+        });
+
+    let mut components = ConnectedComponents::new();
+    let found = components
+        .apply_without_label_image(ConnectedComponentsArgs { mask: &mask })
+        .expect("components")
+        .clone();
+
+    assert_eq!(found.items.len(), 2);
+    assert_eq!(components.label_capacity_bytes(), 0);
+    assert!(components.retained_workspace_capacity_bytes() > 0);
+
+    let output = components.take_components_and_release_retained_workspace();
+
+    assert_eq!(output, found);
+    assert!(components.components().items.is_empty());
+    assert_eq!(components.label_capacity_bytes(), 0);
+    assert_eq!(components.retained_workspace_capacity_bytes(), 0);
+    assert_eq!(components.scratch_capacity_bytes(), 0);
 }
 
 #[test]
@@ -905,6 +976,22 @@ fn connected_components_without_label_image_matches_oracle_across_bench_fixture_
                 components.diagnostics().label_bytes,
                 0,
                 "{pattern_name} {connectivity:?}"
+            );
+
+            let mut block = ConnectedComponents::with_connectivity(connectivity);
+            let found = block
+                .apply_block2x2_run_length_without_label_image(ConnectedComponentsArgs {
+                    mask: &mask,
+                })
+                .expect("block components without labels")
+                .clone();
+            assert_eq!(
+                found.items, expected_components,
+                "{pattern_name} block {connectivity:?}"
+            );
+            assert!(
+                block.labels().is_empty(),
+                "{pattern_name} block {connectivity:?}"
             );
         }
     }

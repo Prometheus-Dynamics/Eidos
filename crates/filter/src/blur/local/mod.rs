@@ -13,6 +13,7 @@ impl LocalFilter {
         Self {
             config,
             window: Vec::new(),
+            row_tags: Vec::new(),
             metrics: CvMetricsState::new(CvOperationId::FilterLocal),
         }
     }
@@ -22,7 +23,9 @@ impl LocalFilter {
     }
 
     pub fn scratch_capacity_pixels(&self) -> usize {
-        self.window.capacity()
+        self.window
+            .capacity()
+            .saturating_add(self.row_tags.capacity() * std::mem::size_of::<usize>())
     }
 
     pub fn supported_paths() -> &'static [CvPathDeclaration] {
@@ -78,7 +81,13 @@ impl LocalFilter {
             });
         }
         let row_start = Instant::now();
-        let result = local_filter_rows(self.config, src_rows, &mut dst_rows, &mut self.window);
+        let result = local_filter_rows(
+            self.config,
+            src_rows,
+            &mut dst_rows,
+            &mut self.window,
+            &mut self.row_tags,
+        );
         if result.is_ok() {
             self.metrics
                 .record_stage_timing(2, row_start.elapsed().as_nanos());

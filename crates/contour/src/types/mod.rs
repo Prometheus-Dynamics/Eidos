@@ -12,6 +12,12 @@ pub struct Contours {
     pub items: Vec<Contour>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ContourFinderOutput {
+    pub contours: Contours,
+    pub hierarchy: Vec<ContourHierarchyEntry>,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ContourHierarchyEntry {
     pub parent: Option<usize>,
@@ -61,11 +67,31 @@ pub struct ContourFinder {
     pub(crate) border_pixels_visited: u64,
     pub(crate) marked_boundary_indices: Vec<u32>,
     pub(crate) label_to_contour: Vec<Option<usize>>,
+    pub(crate) link_runs: Vec<ContourRun>,
+    pub(crate) link_previous_runs: Vec<ContourRun>,
+    pub(crate) link_current_runs: Vec<ContourRun>,
+    pub(crate) link_parent_labels: Vec<u32>,
+    pub(crate) link_final_labels: Vec<u32>,
+    pub(crate) link_label_to_contour: Vec<Option<usize>>,
+    pub(crate) link_background_runs: Vec<ContourRun>,
+    pub(crate) link_background_previous_runs: Vec<ContourRun>,
+    pub(crate) link_background_current_runs: Vec<ContourRun>,
+    pub(crate) link_background_parent_labels: Vec<u32>,
+    pub(crate) link_background_final_labels: Vec<u32>,
+    pub(crate) link_hole_components: Vec<LinkRunHoleComponent>,
+    pub(crate) link_label_to_hole_contour: Vec<Option<usize>>,
+    pub(crate) link_row_offsets: Vec<usize>,
     pub(crate) point_buffers: Vec<Vec<PointI>>,
     pub(crate) contours: Contours,
     pub(crate) hierarchy: Vec<ContourHierarchyEntry>,
     pub(crate) metrics: CvMetricsState,
 }
+
+/// Reusable contour tracing workspace.
+///
+/// `ContourFinder` owns the label planes, mark planes, Suzuki-Abe state,
+/// hierarchy buffers, and point buffers retained across contour passes.
+pub type ContourWorkspace = ContourFinder;
 
 pub(crate) enum LabelPlane {
     U8(Vec<u8>),
@@ -78,6 +104,20 @@ pub(crate) struct MarkPlane {
     words: Vec<u64>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ContourRun {
+    pub(crate) y: u32,
+    pub(crate) start_x: u32,
+    pub(crate) end_x: u32,
+    pub(crate) label: u32,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct LinkRunHoleComponent {
+    pub(crate) touches_frame_border: bool,
+    pub(crate) parent_label: u32,
+}
+
 impl Default for LabelPlane {
     fn default() -> Self {
         Self::U8(Vec::new())
@@ -85,6 +125,11 @@ impl Default for LabelPlane {
 }
 
 impl LabelPlane {
+    #[inline(always)]
+    pub(crate) fn release(&mut self) {
+        *self = Self::default();
+    }
+
     #[inline(always)]
     pub(crate) fn use_tiny(&mut self, len: usize) {
         match self {
@@ -209,6 +254,11 @@ impl LabelPlane {
 
 impl MarkPlane {
     #[inline(always)]
+    pub(crate) fn release(&mut self) {
+        self.words = Vec::new();
+    }
+
+    #[inline(always)]
     pub(crate) fn ensure_clear(&mut self, bits: usize) {
         let words = bits.saturating_add(63) / 64;
         self.words.resize(words, 0);
@@ -300,6 +350,12 @@ pub enum ContourTraceAlgorithm {
     /// following; it is an external boundary-pixel grouping path for lower
     /// memory pressure when hierarchy is not required.
     RasterBoundaryScan,
+    /// Link foreground row runs with a union-find pass, then emit external
+    /// boundary pixels from finalized runs.
+    ///
+    /// This is a low-memory external-contour mode. It does not build hole
+    /// hierarchy and is not a Suzuki-Abe border follower.
+    LinkRunsExternalBoundary,
 }
 
 impl Default for ContourTraceAlgorithm {

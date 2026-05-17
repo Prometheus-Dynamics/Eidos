@@ -107,6 +107,7 @@ fn contour_finder_handles_one_column_vertical_run_on_padded_mask() {
     for algorithm in [
         ContourTraceAlgorithm::ConnectedComponentBoundary,
         ContourTraceAlgorithm::RasterBoundaryScan,
+        ContourTraceAlgorithm::LinkRunsExternalBoundary,
         ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing,
         ContourTraceAlgorithm::SuzukiAbeCcompBorderFollowing,
     ] {
@@ -150,6 +151,146 @@ fn contour_finder_handles_one_column_vertical_run_on_padded_mask() {
             "padding row {y}"
         );
     }
+}
+
+#[test]
+fn link_runs_external_boundaries_match_component_bounds_with_lower_scratch() {
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 1024,
+        height: 512,
+    })
+    .build_mask()
+    .expect("mask");
+    mask.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            if (80..=260).contains(&y) {
+                row.data()[100..=260].fill(255);
+            }
+            if (320..=430).contains(&y) {
+                row.data()[700..=890].fill(255);
+            }
+        });
+
+    let mut connected = ContourFinder::new(ContourFinderConfig {
+        external_only: true,
+        algorithm: ContourTraceAlgorithm::ConnectedComponentBoundary,
+        ..ContourFinderConfig::default()
+    });
+    let connected_contours = connected
+        .apply(ContourFinderArgs { mask: &mask })
+        .expect("connected contours")
+        .clone();
+
+    let mut link_runs = ContourFinder::new(ContourFinderConfig {
+        external_only: true,
+        algorithm: ContourTraceAlgorithm::LinkRunsExternalBoundary,
+        ..ContourFinderConfig::default()
+    });
+    let link_contours = link_runs
+        .apply(ContourFinderArgs { mask: &mask })
+        .expect("link-runs contours")
+        .clone();
+
+    let mut connected_bounds = ContourMeasurer::new()
+        .apply(&connected_contours)
+        .items
+        .iter()
+        .map(|item| item.bounds)
+        .collect::<Vec<_>>();
+    let mut link_bounds = ContourMeasurer::new()
+        .apply(&link_contours)
+        .items
+        .iter()
+        .map(|item| item.bounds)
+        .collect::<Vec<_>>();
+    connected_bounds.sort_by_key(|rect| (rect.x, rect.y, rect.width, rect.height));
+    link_bounds.sort_by_key(|rect| (rect.x, rect.y, rect.width, rect.height));
+
+    assert_eq!(link_bounds, connected_bounds);
+    assert!(
+        link_runs.hierarchy().iter().all(|entry| {
+            !entry.is_hole && entry.parent.is_none() && entry.first_child.is_none()
+        })
+    );
+    assert!(
+        link_runs.scratch_capacity_bytes() < connected.scratch_capacity_bytes(),
+        "link-runs scratch {} should be lower than connected-component scratch {}",
+        link_runs.scratch_capacity_bytes(),
+        connected.scratch_capacity_bytes()
+    );
+}
+
+#[test]
+fn link_runs_reports_two_level_hole_hierarchy_without_label_image() {
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 16,
+        height: 12,
+    })
+    .build_mask()
+    .expect("mask");
+    mask.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            if (2..=9).contains(&y) {
+                row.data()[3..=12].fill(255);
+            }
+            if (5..=6).contains(&y) {
+                row.data()[7..=8].fill(0);
+            }
+        });
+
+    let mut finder = ContourFinder::new(ContourFinderConfig {
+        algorithm: ContourTraceAlgorithm::LinkRunsExternalBoundary,
+        ..ContourFinderConfig::default()
+    });
+    let contours = finder
+        .apply(ContourFinderArgs { mask: &mask })
+        .expect("link-runs contours")
+        .clone();
+    let hierarchy = finder.hierarchy().to_vec();
+
+    assert_eq!(contours.items.len(), 2);
+    assert_eq!(hierarchy.len(), 2);
+    let external = hierarchy
+        .iter()
+        .position(|entry| !entry.is_hole)
+        .expect("external contour");
+    let hole = hierarchy
+        .iter()
+        .position(|entry| entry.is_hole)
+        .expect("hole contour");
+    assert_eq!(hierarchy[hole].parent, Some(external));
+    assert_eq!(hierarchy[external].first_child, Some(hole));
+
+    let measurements = ContourMeasurer::new().apply(&contours).clone();
+    assert_eq!(
+        measurements.items[external].bounds,
+        RectI {
+            x: 3,
+            y: 2,
+            width: 10,
+            height: 8,
+        }
+    );
+    assert_eq!(
+        measurements.items[hole].bounds,
+        RectI {
+            x: 6,
+            y: 4,
+            width: 4,
+            height: 4,
+        }
+    );
+    assert!(
+        finder
+            .metrics()
+            .events
+            .iter()
+            .all(|event| event.kind != CvEventKind::SelectedLabelStorage)
+    );
 }
 
 #[test]
@@ -821,6 +962,98 @@ fn suzuki_abe_ccomp_border_following_handles_all_foreground_frame() {
 }
 
 #[test]
+fn suzuki_abe_ccomp_releases_label_scratch_for_trivial_frames() {
+    let mut noisy = FrameFixture::new(FixtureSize {
+        width: 48,
+        height: 48,
+    })
+    .build_mask()
+    .expect("noisy mask");
+    noisy
+        .as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            if y % 3 == 1 {
+                for x in (1..48).step_by(3) {
+                    row.data()[x] = 255;
+                }
+            }
+        });
+    let all_foreground = FrameFixture::new(FixtureSize {
+        width: 48,
+        height: 48,
+    })
+    .pattern(FixturePattern::Solid(255))
+    .build_mask()
+    .expect("all foreground mask");
+    let empty = FrameFixture::new(FixtureSize {
+        width: 48,
+        height: 48,
+    })
+    .build_mask()
+    .expect("empty mask");
+    let mut finder = ContourFinder::new(ContourFinderConfig {
+        algorithm: ContourTraceAlgorithm::SuzukiAbeCcompBorderFollowing,
+        ..ContourFinderConfig::default()
+    })
+    .with_metrics_level(CvMetricsLevel::Summary);
+
+    let noisy_contours = finder
+        .apply(ContourFinderArgs { mask: &noisy })
+        .expect("noisy contours")
+        .clone();
+    assert!(noisy_contours.items.len() > 127);
+    let noisy_scratch_capacity = finder.scratch_capacity_bytes();
+    assert!(finder.metrics().events.iter().any(|event| {
+        event.kind == CvEventKind::SelectedLabelStorage && event.a == 16 && event.b > 0
+    }));
+
+    let foreground_contours = finder
+        .apply(ContourFinderArgs {
+            mask: &all_foreground,
+        })
+        .expect("all foreground contours")
+        .clone();
+    let foreground_scratch_capacity = finder.scratch_capacity_bytes();
+
+    assert_eq!(foreground_contours.items.len(), 1);
+    assert!(
+        foreground_scratch_capacity < noisy_scratch_capacity,
+        "all-foreground CCOMP Suzuki-Abe should not retain an unused label plane"
+    );
+    assert!(
+        !finder
+            .metrics()
+            .events
+            .iter()
+            .any(|event| { event.kind == CvEventKind::SelectedLabelStorage && event.b > 0 })
+    );
+
+    assert!(
+        finder
+            .apply(ContourFinderArgs { mask: &noisy })
+            .expect("noisy contours again")
+            .items
+            .len()
+            > 127
+    );
+    let noisy_scratch_capacity_again = finder.scratch_capacity_bytes();
+    assert!(noisy_scratch_capacity_again >= noisy_scratch_capacity);
+
+    let empty_contours = finder
+        .apply(ContourFinderArgs { mask: &empty })
+        .expect("empty contours")
+        .clone();
+
+    assert!(empty_contours.items.is_empty());
+    assert!(
+        finder.scratch_capacity_bytes() < noisy_scratch_capacity_again,
+        "empty CCOMP Suzuki-Abe should not retain an unused label plane"
+    );
+}
+
+#[test]
 fn suzuki_abe_ccomp_border_following_reuses_scratch_with_stale_empty_rows() {
     let noisy = FrameFixture::new(FixtureSize {
         width: 9,
@@ -883,6 +1116,85 @@ fn suzuki_abe_ccomp_border_following_reuses_scratch_with_stale_empty_rows() {
             width: 2,
             height: 2,
         }
+    );
+}
+
+#[test]
+fn contour_finder_can_release_retained_scratch_without_dropping_results() {
+    let noisy = FrameFixture::new(FixtureSize {
+        width: 64,
+        height: 64,
+    })
+    .pattern(FixturePattern::Checkerboard {
+        tile: 1,
+        low: 255,
+        high: 0,
+    })
+    .build_mask()
+    .expect("noisy mask");
+    let mut finder = ContourFinder::new(ContourFinderConfig {
+        algorithm: ContourTraceAlgorithm::SuzukiAbeCcompBorderFollowing,
+        ..ContourFinderConfig::default()
+    });
+
+    let contours_before_release = finder
+        .apply(ContourFinderArgs { mask: &noisy })
+        .expect("contours")
+        .clone();
+    let hierarchy_before_release = finder.hierarchy().to_vec();
+    let scratch_before_release = finder.scratch_capacity_bytes();
+
+    assert!(!contours_before_release.items.is_empty());
+    assert!(scratch_before_release > 64 * 64);
+
+    finder.release_retained_scratch();
+
+    assert_eq!(finder.contours, contours_before_release);
+    assert_eq!(finder.hierarchy(), hierarchy_before_release);
+    assert!(
+        finder.scratch_capacity_bytes() < scratch_before_release,
+        "explicit release should drop transient label/mark storage while preserving contour output"
+    );
+}
+
+#[test]
+fn contour_finder_can_handoff_output_and_release_workspace_memory() {
+    let noisy = FrameFixture::new(FixtureSize {
+        width: 64,
+        height: 64,
+    })
+    .pattern(FixturePattern::Checkerboard {
+        tile: 1,
+        low: 255,
+        high: 0,
+    })
+    .build_mask()
+    .expect("noisy mask");
+    let mut finder = ContourFinder::new(ContourFinderConfig {
+        algorithm: ContourTraceAlgorithm::SuzukiAbeCcompBorderFollowing,
+        ..ContourFinderConfig::default()
+    });
+
+    let borrowed_contours = finder
+        .apply(ContourFinderArgs { mask: &noisy })
+        .expect("contours")
+        .clone();
+    let borrowed_hierarchy = finder.hierarchy().to_vec();
+    let retained_before_handoff = finder
+        .scratch_capacity_bytes()
+        .saturating_add(finder.retained_point_capacity_bytes());
+
+    let output = finder.take_output_and_release_retained_scratch();
+
+    assert_eq!(output.contours, borrowed_contours);
+    assert_eq!(output.hierarchy, borrowed_hierarchy);
+    assert!(finder.contours.items.is_empty());
+    assert!(finder.hierarchy().is_empty());
+    assert_eq!(finder.scratch_capacity_bytes(), 0);
+    assert_eq!(finder.retained_point_capacity_bytes(), 0);
+    assert!(
+        retained_before_handoff > output.contours.items.len(),
+        "test should exercise non-trivial retained workspace before handoff"
     );
 }
 
@@ -1016,6 +1328,14 @@ fn contour_finder_reuses_owned_point_buffers_between_extractions() {
             .map(|contour| contour.points.capacity())
             .collect::<Vec<_>>(),
         first_capacities
+    );
+    assert_eq!(
+        finder.retained_point_capacity_bytes(),
+        first_capacities
+            .iter()
+            .copied()
+            .sum::<usize>()
+            .saturating_mul(std::mem::size_of::<PointI>())
     );
     assert_eq!(finder.reusable_point_buffers(), 0);
 }

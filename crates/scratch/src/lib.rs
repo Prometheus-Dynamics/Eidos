@@ -5,6 +5,8 @@
 //! creating private scratch structs for each method. This crate owns storage
 //! reuse and diagnostics, not algorithm-specific interpretation of the buffers.
 
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+mod neon;
 mod owners;
 mod scratch;
 mod types;

@@ -131,11 +131,22 @@ pub(crate) fn non_max_suppression_rows_interior(
         if result.is_err() {
             return;
         }
-        #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        let mut x = super::super::neon::non_max_suppression_interior_row(
+            prev, curr, next, ori, dst, threshold,
+        );
+        #[cfg(all(
+            not(all(feature = "neon", target_arch = "aarch64")),
+            feature = "x86",
+            any(target_arch = "x86", target_arch = "x86_64")
+        ))]
         let mut x = super::super::x86::non_max_suppression_interior_row(
             prev, curr, next, ori, dst, threshold,
         );
-        #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+        #[cfg(not(any(
+            all(feature = "neon", target_arch = "aarch64"),
+            all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+        )))]
         let mut x = 1usize;
         macro_rules! suppress_one {
             ($x:expr) => {{

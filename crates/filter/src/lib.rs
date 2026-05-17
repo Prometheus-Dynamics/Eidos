@@ -14,6 +14,7 @@ mod pyramid;
 mod types;
 mod validation;
 
+pub use pyramid::{downsample_luma_2x_area, downsample_luma_2x_nearest};
 pub use types::*;
 
 #[cfg(test)]

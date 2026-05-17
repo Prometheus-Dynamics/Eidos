@@ -148,6 +148,15 @@ pub struct CropArgs<'a> {
 
 pub struct NearestResizer {
     pub(crate) metrics: CvMetricsState,
+    pub(crate) linear_x: Vec<ResizeLinearIndex>,
+    pub(crate) linear_y: Vec<ResizeLinearIndex>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct ResizeLinearIndex {
+    pub(crate) first: usize,
+    pub(crate) second: usize,
+    pub(crate) weight: u32,
 }
 
 #[derive(Default)]

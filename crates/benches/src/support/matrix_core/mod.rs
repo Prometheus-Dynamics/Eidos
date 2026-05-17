@@ -28,6 +28,18 @@ pub fn support_matrix_rows() -> Vec<SupportMatrixRow> {
     );
     append_paths(
         &mut rows,
+        "geometry",
+        "resize_area",
+        NearestResizer::supported_paths(),
+    );
+    append_paths(
+        &mut rows,
+        "geometry",
+        "resize_linear",
+        NearestResizer::supported_paths(),
+    );
+    append_paths(
+        &mut rows,
         "contour",
         "connected_component_boundaries",
         ContourFinder::supported_paths(),
@@ -47,6 +59,18 @@ pub fn support_matrix_rows() -> Vec<SupportMatrixRow> {
     append_paths(
         &mut rows,
         "contour",
+        "link_runs_external_boundaries",
+        ContourFinder::supported_paths(),
+    );
+    append_paths(
+        &mut rows,
+        "contour",
+        "link_runs_ccomp_boundaries",
+        ContourFinder::supported_paths(),
+    );
+    append_paths(
+        &mut rows,
+        "contour",
         "suzuki_abe_external_border_following",
         ContourFinder::supported_paths(),
     );
@@ -54,6 +78,12 @@ pub fn support_matrix_rows() -> Vec<SupportMatrixRow> {
         &mut rows,
         "contour",
         "suzuki_abe_ccomp_border_following",
+        ContourFinder::supported_paths(),
+    );
+    append_paths(
+        &mut rows,
+        "contour",
+        "suzuki_abe_ccomp_border_following_release_scratch",
         ContourFinder::supported_paths(),
     );
     append_frame_catalog_paths(&mut rows);

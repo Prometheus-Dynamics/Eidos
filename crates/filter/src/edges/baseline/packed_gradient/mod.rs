@@ -226,13 +226,26 @@ pub(crate) fn laplacian_rows_clamp_strided(
             return;
         }
         dst_data[0] = laplacian_strided(a, b, c, 0, 0, width.min(2) - 1, stride);
-        #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        let mut x = if stride == 1 {
+            super::super::neon::laplacian_clamp_row(a, b, c, dst_data)
+        } else {
+            1
+        };
+        #[cfg(all(
+            not(all(feature = "neon", target_arch = "aarch64")),
+            feature = "x86",
+            any(target_arch = "x86", target_arch = "x86_64")
+        ))]
         let mut x = if stride == 1 {
             super::super::x86::laplacian_clamp_row(a, b, c, dst_data)
         } else {
             1
         };
-        #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+        #[cfg(not(any(
+            all(feature = "neon", target_arch = "aarch64"),
+            all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+        )))]
         let mut x = 1usize;
         while x < width.saturating_sub(1) {
             dst_data[x] = laplacian_strided(a, b, c, x - 1, x, x + 1, stride);

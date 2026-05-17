@@ -182,9 +182,18 @@ fn hysteresis_threshold_rows_with_queue<Q: HysteresisQueue>(
     for y in 0..height {
         let row_start = y * stride;
         let row = &mut state[row_start..row_start + width];
-        #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        let start = super::neon::finalize_hysteresis_state_row(row);
+        #[cfg(all(
+            not(all(feature = "neon", target_arch = "aarch64")),
+            feature = "x86",
+            any(target_arch = "x86", target_arch = "x86_64")
+        ))]
         let start = super::x86::finalize_hysteresis_state_row(row);
-        #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+        #[cfg(not(any(
+            all(feature = "neon", target_arch = "aarch64"),
+            all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+        )))]
         let start = 0usize;
         for value in &mut row[start..] {
             *value = if *value == STRONG { 255 } else { 0 };
@@ -417,16 +426,34 @@ pub(crate) fn classify_hysteresis_row(
 ) -> EidosResult<()> {
     match row.kind() {
         LumaSourceKind::Native | LumaSourceKind::Nv12 => {
-            #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+            #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+            let start = super::neon::classify_hysteresis_native_row(row.data(), low, high, state);
+            #[cfg(all(
+                not(all(feature = "neon", target_arch = "aarch64")),
+                feature = "x86",
+                any(target_arch = "x86", target_arch = "x86_64")
+            ))]
             let start = super::x86::classify_hysteresis_native_row(row.data(), low, high, state);
-            #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+            #[cfg(not(any(
+                all(feature = "neon", target_arch = "aarch64"),
+                all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+            )))]
             let start = 0usize;
             classify_hysteresis_native_row(&row.data()[start..], low, high, &mut state[start..]);
         }
         LumaSourceKind::Yuyv => {
-            #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+            #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+            let start = super::neon::classify_hysteresis_strided2_row(row.data(), low, high, state);
+            #[cfg(all(
+                not(all(feature = "neon", target_arch = "aarch64")),
+                feature = "x86",
+                any(target_arch = "x86", target_arch = "x86_64")
+            ))]
             let start = super::x86::classify_hysteresis_strided2_row(row.data(), low, high, state);
-            #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+            #[cfg(not(any(
+                all(feature = "neon", target_arch = "aarch64"),
+                all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+            )))]
             let start = 0usize;
             classify_hysteresis_strided_row::<2>(
                 &row.data()[start.saturating_mul(2)..],

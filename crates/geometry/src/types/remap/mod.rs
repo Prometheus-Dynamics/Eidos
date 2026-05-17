@@ -21,6 +21,14 @@ pub struct FixedPointRemapGrid {
     pub points: Vec<(i32, i32)>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CompactFixedPointRemapGrid {
+    pub width: u32,
+    pub height: u32,
+    pub scale_bits: u8,
+    pub points: Vec<(i16, i16)>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct PreparedRemapPlan {
     pub width: u32,
@@ -35,12 +43,22 @@ pub enum PreparedRemapMap {
         scale_bits: u8,
         points: Vec<(i32, i32)>,
     },
+    CompactFixedPoint {
+        scale_bits: u8,
+        points: Vec<(i16, i16)>,
+    },
     Affine(AffineTransform),
     Translation {
         dx: f32,
         dy: f32,
     },
 }
+
+/// Reusable prepared remap workspace.
+///
+/// `PreparedRemapPlan` owns the retained dense or compact map representation,
+/// or a zero-storage affine/translation description for repeated remap calls.
+pub type RemapWorkspace = PreparedRemapPlan;
 
 pub trait CameraMapModel {
     fn map_pixel(&self, dst: PointF) -> Option<PointF>;
@@ -197,6 +215,12 @@ impl RemapGrid {
         Ok(self.points[y * self.width as usize + x])
     }
 
+    pub fn storage_bytes(&self) -> usize {
+        self.points
+            .capacity()
+            .saturating_mul(std::mem::size_of::<PointF>())
+    }
+
     fn from_fn<F>(width: u32, height: u32, map: F) -> EidosResult<Self>
     where
         F: FnMut(PointF) -> Option<PointF>,
@@ -298,6 +322,75 @@ impl FixedPointRemapGrid {
         }
         Ok(())
     }
+
+    pub fn storage_bytes(&self) -> usize {
+        self.points
+            .capacity()
+            .saturating_mul(std::mem::size_of::<(i32, i32)>())
+    }
+}
+
+impl CompactFixedPointRemapGrid {
+    pub fn new(
+        width: u32,
+        height: u32,
+        scale_bits: u8,
+        points: Vec<(i16, i16)>,
+    ) -> EidosResult<Self> {
+        let expected = remap_point_count(width, height)?;
+        if expected != points.len() || scale_bits > 14 {
+            return Err(EidosError::IncompatibleFrames {
+                reason: "compact fixed-point remap grid point count or scale is invalid",
+            });
+        }
+        Ok(Self {
+            width,
+            height,
+            scale_bits,
+            points,
+        })
+    }
+
+    pub fn point(&self, x: usize, y: usize) -> EidosResult<PointF> {
+        if x >= self.width as usize || y >= self.height as usize {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "compact fixed-point remap coordinate is outside grid bounds",
+            });
+        }
+        let scale = (1u32 << self.scale_bits) as f32;
+        let point = self.points[y * self.width as usize + x];
+        Ok(PointF {
+            x: point.0 as f32 / scale,
+            y: point.1 as f32 / scale,
+        })
+    }
+
+    pub fn to_remap_grid(&self) -> EidosResult<RemapGrid> {
+        let mut points = Vec::with_capacity(self.points.len());
+        self.fill_points(&mut points)?;
+        RemapGrid::new(self.width, self.height, points)
+    }
+
+    pub fn fill_points(&self, points: &mut Vec<PointF>) -> EidosResult<()> {
+        points.clear();
+        if points.capacity() < self.points.len() {
+            points.reserve(self.points.len());
+        }
+        let scale = (1u32 << self.scale_bits) as f32;
+        for point in &self.points {
+            points.push(PointF {
+                x: point.0 as f32 / scale,
+                y: point.1 as f32 / scale,
+            });
+        }
+        Ok(())
+    }
+
+    pub fn storage_bytes(&self) -> usize {
+        self.points
+            .capacity()
+            .saturating_mul(std::mem::size_of::<(i16, i16)>())
+    }
 }
 
 fn remap_point_count(width: u32, height: u32) -> EidosResult<usize> {
@@ -328,6 +421,17 @@ impl PreparedRemapPlan {
         }
     }
 
+    pub fn from_compact_fixed_point_grid(grid: CompactFixedPointRemapGrid) -> Self {
+        Self {
+            width: grid.width,
+            height: grid.height,
+            map: PreparedRemapMap::CompactFixedPoint {
+                scale_bits: grid.scale_bits,
+                points: grid.points,
+            },
+        }
+    }
+
     pub fn from_affine(width: u32, height: u32, transform: AffineTransform) -> Self {
         Self {
             width,
@@ -348,6 +452,7 @@ impl PreparedRemapPlan {
         match &self.map {
             PreparedRemapMap::Floating(points) => points.len(),
             PreparedRemapMap::FixedPoint { points, .. } => points.len(),
+            PreparedRemapMap::CompactFixedPoint { points, .. } => points.len(),
             PreparedRemapMap::Affine(_) | PreparedRemapMap::Translation { .. } => {
                 (self.width as usize).saturating_mul(self.height as usize)
             }
@@ -359,6 +464,9 @@ impl PreparedRemapPlan {
             PreparedRemapMap::Floating(points) => points.capacity() * std::mem::size_of::<PointF>(),
             PreparedRemapMap::FixedPoint { points, .. } => {
                 points.capacity() * std::mem::size_of::<(i32, i32)>()
+            }
+            PreparedRemapMap::CompactFixedPoint { points, .. } => {
+                points.capacity() * std::mem::size_of::<(i16, i16)>()
             }
             PreparedRemapMap::Affine(_) | PreparedRemapMap::Translation { .. } => 0,
         }

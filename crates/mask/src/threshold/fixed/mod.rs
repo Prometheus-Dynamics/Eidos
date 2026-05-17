@@ -299,8 +299,40 @@ fn threshold_luma_backend(input_format: FourCc) -> CvBackendKind {
     }
 }
 
-#[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
 fn threshold_luma_backend(input_format: FourCc) -> CvBackendKind {
+    if eidos_core::detected_neon_features().supports(eidos_core::NeonFeature::Neon) {
+        match input_format {
+            FourCc::R8
+            | FourCc::GREY
+            | FourCc::NV12
+            | FourCc::YUYV
+            | FourCc::RG24
+            | FourCc::RGB3
+            | FourCc::BGR3
+            | FourCc::BG24
+            | FourCc::RGBA
+            | FourCc::BGRA => CvBackendKind::Neon,
+            _ => CvBackendKind::Scalar,
+        }
+    } else {
+        threshold_luma_scalar_backend(input_format)
+    }
+}
+
+#[cfg(not(any(
+    all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+    all(feature = "neon", target_arch = "aarch64")
+)))]
+fn threshold_luma_backend(input_format: FourCc) -> CvBackendKind {
+    threshold_luma_scalar_backend(input_format)
+}
+
+#[cfg(any(
+    not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))),
+    all(feature = "neon", target_arch = "aarch64")
+))]
+fn threshold_luma_scalar_backend(input_format: FourCc) -> CvBackendKind {
     match input_format {
         FourCc::R8 | FourCc::GREY | FourCc::NV12 => CvBackendKind::Scalar,
         FourCc::YUYV

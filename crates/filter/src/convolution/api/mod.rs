@@ -31,6 +31,10 @@ impl ConvolveLuma {
             .saturating_add(self.luma_tags.capacity() * std::mem::size_of::<usize>())
     }
 
+    pub fn retained_capacity_bytes(&self) -> usize {
+        self.scratch_capacity_bytes()
+    }
+
     pub fn apply(&mut self, args: FrameToFrameArgs<'_>) -> EidosResult<()> {
         validate_same_dimensions(args.src, args.dst.as_frame())?;
         validate_luma_dst(args.dst)?;
@@ -84,6 +88,10 @@ impl ConvolveLumaF32 {
         self.luma_ring
             .capacity()
             .saturating_add(self.luma_tags.capacity() * std::mem::size_of::<usize>())
+    }
+
+    pub fn retained_capacity_bytes(&self) -> usize {
+        self.scratch_capacity_bytes()
     }
 
     pub fn apply(&mut self, args: FrameToFrameArgs<'_>) -> EidosResult<()> {

@@ -1,8 +1,9 @@
 use crate::validation::validate_luma_dst;
 use crate::{
     BilateralConfig, BilateralFilter, BilateralSpatialSupport, BlurConfig, BorderMode, BoxBlur,
-    EidosResult, FrameToFrameArgs, GaussianBlur, LocalFilter, LocalFilterConfig, LocalFilterMode,
-    MedianBlur, SpeckleDenoise, SpeckleDenoiseConfig,
+    EidosResult, FastGuidedFilter, FastGuidedFilterConfig, FrameToFrameArgs, GaussianBlur,
+    LocalFilter, LocalFilterConfig, LocalFilterMode, MedianBlur, RecursiveGaussianBlur,
+    RecursiveGaussianConfig, SpeckleDenoise, SpeckleDenoiseConfig,
 };
 use eidos_core::{
     CvDimensions, CvInstrumentedOp, CvMetricsLevel, CvMetricsState, CvOperationId,
@@ -62,8 +63,10 @@ mod bilateral;
 mod bilateral_backend;
 mod box_blur;
 mod gaussian;
+mod guided;
 mod local;
 mod median;
+mod recursive_gaussian;
 mod speckle;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

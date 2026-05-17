@@ -24,6 +24,8 @@ mod dog;
 mod edge_luma;
 mod gradient_output;
 mod log;
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+mod neon;
 mod non_max;
 mod sobel;
 #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]

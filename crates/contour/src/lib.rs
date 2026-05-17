@@ -18,14 +18,14 @@ pub use analysis::{
 };
 pub use types::{
     Contour, ContourAnalysis, ContourConnectivity, ContourFilter, ContourFilterConfig,
-    ContourFinder, ContourFinderArgs, ContourFinderConfig, ContourFinderRoiArgs,
-    ContourHierarchyAudit, ContourHierarchyEntry, ContourMeasurement, ContourMeasurements,
-    ContourMeasurer, ContourRankConfig, ContourRanker, ContourRankings, ContourShapeMetrics,
-    ContourSimplifier, ContourSortOrder, ContourTraceAlgorithm, Contours, ConvexHull,
-    ConvexityDefect, ConvexityDefects, EnclosingCircle, HuMoments, LargestContour,
-    LargestContourMetric, MinimumEnclosingTrianglePolicy, PolygonShape, QuadCandidate,
-    QuadExtraction, QuadExtractionConfig, QuadRejectionReason, ShapeMatchMetric, ShapeMatchResult,
-    SimplifyConfig, SimplifyMode, SpatialMoments, SubpixelRefinementPolicy,
+    ContourFinder, ContourFinderArgs, ContourFinderConfig, ContourFinderOutput,
+    ContourFinderRoiArgs, ContourHierarchyAudit, ContourHierarchyEntry, ContourMeasurement,
+    ContourMeasurements, ContourMeasurer, ContourRankConfig, ContourRanker, ContourRankings,
+    ContourShapeMetrics, ContourSimplifier, ContourSortOrder, ContourTraceAlgorithm,
+    ContourWorkspace, Contours, ConvexHull, ConvexityDefect, ConvexityDefects, EnclosingCircle,
+    HuMoments, LargestContour, LargestContourMetric, MinimumEnclosingTrianglePolicy, PolygonShape,
+    QuadCandidate, QuadExtraction, QuadExtractionConfig, QuadRejectionReason, ShapeMatchMetric,
+    ShapeMatchResult, SimplifyConfig, SimplifyMode, SpatialMoments, SubpixelRefinementPolicy,
 };
 
 #[cfg(test)]

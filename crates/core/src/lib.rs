@@ -122,6 +122,58 @@ pub fn detected_x86_features() -> X86FeatureSet {
     X86FeatureSet::default()
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NeonFeature {
+    Neon,
+}
+
+impl NeonFeature {
+    pub const fn backend_label(self) -> &'static str {
+        match self {
+            Self::Neon => "neon",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NeonFeatureSet {
+    pub neon: bool,
+}
+
+impl NeonFeatureSet {
+    pub fn detect() -> Self {
+        detected_neon_features()
+    }
+
+    pub const fn supports(self, feature: NeonFeature) -> bool {
+        match feature {
+            NeonFeature::Neon => self.neon,
+        }
+    }
+
+    pub fn backend_label(self, feature: NeonFeature) -> &'static str {
+        if self.supports(feature) {
+            feature.backend_label()
+        } else {
+            "scalar"
+        }
+    }
+
+    pub fn strongest_label(self) -> &'static str {
+        self.backend_label(NeonFeature::Neon)
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+pub fn detected_neon_features() -> NeonFeatureSet {
+    NeonFeatureSet { neon: true }
+}
+
+#[cfg(not(target_arch = "aarch64"))]
+pub fn detected_neon_features() -> NeonFeatureSet {
+    NeonFeatureSet::default()
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 #[repr(u8)]
 pub enum CvMetricsLevel {
@@ -240,6 +292,10 @@ pub enum CvOperationId {
     MaskCopy = 1_028,
     MaskFill = 1_029,
     MaskSparseApply = 1_030,
+    MaskBradleyRothThreshold = 1_031,
+    MaskIntegralSauvolaThreshold = 1_032,
+    MaskIntegralNiblackThreshold = 1_033,
+    MaskMeanSauvolaCascadeThreshold = 1_034,
     FilterBoxBlur = 2_000,
     FilterGaussianBlur = 2_001,
     FilterMedianBlur = 2_002,
@@ -263,6 +319,15 @@ pub enum CvOperationId {
     FilterUnsharpMask = 2_020,
     FilterHighBoostSharpen = 2_021,
     FilterClahe = 2_022,
+    FilterLogIntensityCorrection = 2_023,
+    FilterTilePercentileContrastStretch = 2_024,
+    FilterTileMeanStddevNormalize = 2_025,
+    FilterClahe64 = 2_026,
+    FilterTileMeanGainMapCorrection = 2_027,
+    FilterIntegralMeanStddevNormalize = 2_028,
+    FilterRowRingMeanStddevNormalize = 2_029,
+    FilterTileMeanStddevFixedPointNormalize = 2_030,
+    FilterFastGuided = 2_031,
     ColorToLuma = 3_000,
     ColorMask = 3_001,
     ColorAdjust = 3_002,
@@ -386,6 +451,10 @@ impl<'de> Deserialize<'de> for CvOperationId {
             1_028 => Ok(Self::MaskCopy),
             1_029 => Ok(Self::MaskFill),
             1_030 => Ok(Self::MaskSparseApply),
+            1_031 => Ok(Self::MaskBradleyRothThreshold),
+            1_032 => Ok(Self::MaskIntegralSauvolaThreshold),
+            1_033 => Ok(Self::MaskIntegralNiblackThreshold),
+            1_034 => Ok(Self::MaskMeanSauvolaCascadeThreshold),
             2_000 => Ok(Self::FilterBoxBlur),
             2_001 => Ok(Self::FilterGaussianBlur),
             2_002 => Ok(Self::FilterMedianBlur),
@@ -409,6 +478,15 @@ impl<'de> Deserialize<'de> for CvOperationId {
             2_020 => Ok(Self::FilterUnsharpMask),
             2_021 => Ok(Self::FilterHighBoostSharpen),
             2_022 => Ok(Self::FilterClahe),
+            2_023 => Ok(Self::FilterLogIntensityCorrection),
+            2_024 => Ok(Self::FilterTilePercentileContrastStretch),
+            2_025 => Ok(Self::FilterTileMeanStddevNormalize),
+            2_026 => Ok(Self::FilterClahe64),
+            2_027 => Ok(Self::FilterTileMeanGainMapCorrection),
+            2_028 => Ok(Self::FilterIntegralMeanStddevNormalize),
+            2_029 => Ok(Self::FilterRowRingMeanStddevNormalize),
+            2_030 => Ok(Self::FilterTileMeanStddevFixedPointNormalize),
+            2_031 => Ok(Self::FilterFastGuided),
             3_000 => Ok(Self::ColorToLuma),
             3_001 => Ok(Self::ColorMask),
             3_002 => Ok(Self::ColorAdjust),
@@ -585,6 +663,7 @@ pub enum CvBackendKind {
     X86Ssse3 = 4,
     X86Sse41 = 5,
     X86Avx2 = 6,
+    Neon = 7,
 }
 
 impl CvBackendKind {
@@ -598,6 +677,7 @@ impl CvBackendKind {
             Self::X86Ssse3 => "x86-ssse3",
             Self::X86Sse41 => "x86-sse4.1",
             Self::X86Avx2 => "x86-avx2",
+            Self::Neon => "neon",
         }
     }
 }
@@ -620,6 +700,7 @@ impl<'de> Deserialize<'de> for CvBackendKind {
             4 => Ok(Self::X86Ssse3),
             5 => Ok(Self::X86Sse41),
             6 => Ok(Self::X86Avx2),
+            7 => Ok(Self::Neon),
             value => Err(serde::de::Error::custom(format!(
                 "unknown CvBackendKind id {value}"
             ))),
@@ -1807,6 +1888,21 @@ mod tests {
     }
 
     #[test]
+    fn neon_feature_set_reports_backend_labels() {
+        let none = NeonFeatureSet::default();
+        assert_eq!(none.backend_label(NeonFeature::Neon), "scalar");
+        assert_eq!(none.strongest_label(), "scalar");
+
+        let neon = NeonFeatureSet { neon: true };
+        assert!(neon.supports(NeonFeature::Neon));
+        assert_eq!(neon.backend_label(NeonFeature::Neon), "neon");
+        assert_eq!(neon.strongest_label(), "neon");
+
+        let detected = detected_neon_features();
+        assert!(matches!(detected.strongest_label(), "scalar" | "neon"));
+    }
+
+    #[test]
     fn cv_metrics_global_defaults_and_state_are_compact() {
         set_global_metrics_level(CvMetricsLevel::Summary);
         set_global_path_policy(CvPathPolicy::RequireNative);
@@ -1929,6 +2025,7 @@ mod tests {
         assert_eq!(CvOperationId::FilterBoxBlur.label(), "filter.box_blur");
         assert_eq!(CvPathKind::DerivedLuma.label(), "derived_luma");
         assert_eq!(CvBackendKind::X86Avx2.label(), "x86-avx2");
+        assert_eq!(CvBackendKind::Neon.label(), "neon");
         assert_eq!(CvEventKind::ReusedScratch.label(), "reused_scratch");
         assert_eq!(CvOutputStorage::Allocated.label(), "allocated");
     }

@@ -12,6 +12,7 @@ description = "Reusable scratch storage for Eidos operations."
 
 [features]
 default = []
+neon = []
 x86 = []
 
 [lints.rust]

@@ -15,6 +15,18 @@ pub(crate) fn median_blur_rows(
         window.reserve(9);
         return local_filter_rows_3x3_clamp(LocalFilterMode::Median, src, dst, window);
     }
+    if config.radius == 2
+        && config.border == BorderMode::Clamp
+        && matches!(
+            src.kind(),
+            eidos_frame::LumaSourceKind::Native | eidos_frame::LumaSourceKind::Nv12
+        )
+    {
+        return median_blur_rows_5x5_clamp_native(src, dst);
+    }
+    if config.radius > 1 && config.border == BorderMode::Clamp {
+        return median_blur_rows_sliding_histogram_clamp(config, src, dst);
+    }
     if config.radius > 1 {
         return median_blur_rows_histogram(config, src, dst, window);
     }
@@ -45,6 +57,186 @@ pub(crate) fn median_blur_rows(
             }
             window.sort_unstable();
             *dst = window[window.len() / 2];
+        }
+    });
+    result
+}
+
+pub(crate) fn median_blur_rows_5x5_clamp_native(
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+) -> EidosResult<()> {
+    let width = src.width();
+    let height = src.len();
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let ys = [
+            y.saturating_sub(2),
+            y.saturating_sub(1),
+            y,
+            (y + 1).min(height.saturating_sub(1)),
+            (y + 2).min(height.saturating_sub(1)),
+        ];
+        let rows = match [
+            src.row(ys[0]),
+            src.row(ys[1]),
+            src.row(ys[2]),
+            src.row(ys[3]),
+            src.row(ys[4]),
+        ] {
+            [Ok(a), Ok(b), Ok(c), Ok(d), Ok(e)] => [a, b, c, d, e],
+            [Err(err), ..]
+            | [_, Err(err), ..]
+            | [_, _, Err(err), ..]
+            | [_, _, _, Err(err), _]
+            | [_, _, _, _, Err(err)] => {
+                result = Err(err);
+                return;
+            }
+        };
+        let data = [
+            rows[0].data(),
+            rows[1].data(),
+            rows[2].data(),
+            rows[3].data(),
+            rows[4].data(),
+        ];
+        if data.iter().any(|row| row.len() < width) {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "native luma row is shorter than visible width",
+            });
+            return;
+        }
+        let mut histogram = [0u16; 256];
+        for row in data {
+            for x in [
+                0usize,
+                0,
+                0,
+                1.min(width.saturating_sub(1)),
+                2.min(width.saturating_sub(1)),
+            ] {
+                histogram[row[x] as usize] += 1;
+            }
+        }
+        let (mut median, mut below) = tracked_median_from_histogram_25(&histogram);
+        for (x, dst) in dst_row.data().iter_mut().enumerate().take(width) {
+            *dst = median;
+            if x + 1 == width {
+                continue;
+            }
+            let remove_x = x.saturating_sub(2);
+            let add_x = (x + 3).min(width.saturating_sub(1));
+            for row in data {
+                remove_tracked_median_sample(&mut histogram, &mut below, median, row[remove_x]);
+                add_tracked_median_sample(&mut histogram, &mut below, median, row[add_x]);
+            }
+            rebalance_tracked_median_25(&histogram, &mut median, &mut below);
+        }
+    });
+    result
+}
+
+fn tracked_median_from_histogram_25(histogram: &[u16; 256]) -> (u8, u16) {
+    let mut seen = 0u16;
+    for (value, count) in histogram.iter().copied().enumerate() {
+        if seen + count > 12 {
+            return (value as u8, seen);
+        }
+        seen += count;
+    }
+    (255, seen.saturating_sub(histogram[255]))
+}
+
+fn remove_tracked_median_sample(
+    histogram: &mut [u16; 256],
+    below: &mut u16,
+    median: u8,
+    value: u8,
+) {
+    histogram[value as usize] = histogram[value as usize].saturating_sub(1);
+    if value < median {
+        *below = below.saturating_sub(1);
+    }
+}
+
+fn add_tracked_median_sample(histogram: &mut [u16; 256], below: &mut u16, median: u8, value: u8) {
+    histogram[value as usize] += 1;
+    if value < median {
+        *below += 1;
+    }
+}
+
+fn rebalance_tracked_median_25(histogram: &[u16; 256], median: &mut u8, below: &mut u16) {
+    while usize::from(*median) < 255 && *below + histogram[*median as usize] <= 12 {
+        *below += histogram[*median as usize];
+        *median += 1;
+    }
+    while *median > 0 && *below > 12 {
+        *median -= 1;
+        *below = below.saturating_sub(histogram[*median as usize]);
+    }
+}
+
+pub(crate) fn median_blur_rows_sliding_histogram_clamp(
+    config: BlurConfig,
+    src: LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+) -> EidosResult<()> {
+    let radius = config.radius as i32;
+    let width = src.width();
+    let height = src.len();
+    let diameter = config.radius.saturating_mul(2).saturating_add(1) as usize;
+    let target_rank = diameter.saturating_mul(diameter) / 2;
+    let mut histogram = [0u32; 256];
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        histogram.fill(0);
+        for yy in y as i32 - radius..=y as i32 + radius {
+            for xx in -radius..=radius {
+                match sample_luma(BorderMode::Clamp, src, width, height, xx, yy) {
+                    Ok(value) => histogram[value as usize] += 1,
+                    Err(err) => {
+                        result = Err(err);
+                        return;
+                    }
+                }
+            }
+        }
+        let (mut median, mut below) = tracked_median_from_histogram(&histogram, target_rank);
+        for (x, dst) in dst_row.data().iter_mut().enumerate().take(width) {
+            *dst = median;
+            if x + 1 == width {
+                continue;
+            }
+            let remove_x = x as i32 - radius;
+            let add_x = x as i32 + radius + 1;
+            for yy in y as i32 - radius..=y as i32 + radius {
+                let remove = match sample_luma(BorderMode::Clamp, src, width, height, remove_x, yy)
+                {
+                    Ok(value) => value,
+                    Err(err) => {
+                        result = Err(err);
+                        return;
+                    }
+                };
+                remove_tracked_median_sample_u32(&mut histogram, &mut below, median, remove);
+                let add = match sample_luma(BorderMode::Clamp, src, width, height, add_x, yy) {
+                    Ok(value) => value,
+                    Err(err) => {
+                        result = Err(err);
+                        return;
+                    }
+                };
+                add_tracked_median_sample_u32(&mut histogram, &mut below, median, add);
+            }
+            rebalance_tracked_median(&histogram, target_rank, &mut median, &mut below);
         }
     });
     result
@@ -113,6 +305,60 @@ fn median_from_histogram(histogram: &[u32; 256], target_rank: usize) -> u8 {
         }
     }
     255
+}
+
+fn tracked_median_from_histogram(histogram: &[u32; 256], target_rank: usize) -> (u8, u32) {
+    let mut seen = 0u32;
+    for (value, count) in histogram.iter().copied().enumerate() {
+        if seen.saturating_add(count) > target_rank as u32 {
+            return (value as u8, seen);
+        }
+        seen = seen.saturating_add(count);
+    }
+    (255, seen.saturating_sub(histogram[255]))
+}
+
+fn remove_tracked_median_sample_u32(
+    histogram: &mut [u32; 256],
+    below: &mut u32,
+    median: u8,
+    value: u8,
+) {
+    histogram[value as usize] = histogram[value as usize].saturating_sub(1);
+    if value < median {
+        *below = below.saturating_sub(1);
+    }
+}
+
+fn add_tracked_median_sample_u32(
+    histogram: &mut [u32; 256],
+    below: &mut u32,
+    median: u8,
+    value: u8,
+) {
+    histogram[value as usize] = histogram[value as usize].saturating_add(1);
+    if value < median {
+        *below = below.saturating_add(1);
+    }
+}
+
+fn rebalance_tracked_median(
+    histogram: &[u32; 256],
+    target_rank: usize,
+    median: &mut u8,
+    below: &mut u32,
+) {
+    let target_rank = target_rank as u32;
+    while usize::from(*median) < 255
+        && below.saturating_add(histogram[*median as usize]) <= target_rank
+    {
+        *below = below.saturating_add(histogram[*median as usize]);
+        *median += 1;
+    }
+    while *median > 0 && *below > target_rank {
+        *median -= 1;
+        *below = below.saturating_sub(histogram[*median as usize]);
+    }
 }
 
 fn median_from_touched_histogram(

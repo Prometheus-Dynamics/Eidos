@@ -254,6 +254,10 @@ impl<'a> BitsetFrameMut<'a> {
         if self.width == 0 {
             return false;
         }
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        if let Some(has_any) = crate::neon::bitset_row_has_any_set(self.width, row) {
+            return has_any;
+        }
         #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
         if let Some(has_any) = crate::x86::bitset_row_has_any_set(self.width, row) {
             return has_any;
@@ -269,6 +273,10 @@ impl<'a> BitsetFrameMut<'a> {
         if self.width == 0 {
             return false;
         }
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        if let Some(all_set) = crate::neon::bitset_row_all_set(self.width, row) {
+            return all_set;
+        }
         #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
         if let Some(all_set) = crate::x86::bitset_row_all_set(self.width, row) {
             return all_set;
@@ -282,6 +290,10 @@ impl<'a> BitsetFrameMut<'a> {
         let row = self.row(y)?;
         if self.width == 0 {
             return None;
+        }
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        if let Some(first_set) = crate::neon::bitset_row_first_set(self.width, row) {
+            return first_set;
         }
         #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
         if let Some(first_set) = crate::x86::bitset_row_first_set(self.width, row) {

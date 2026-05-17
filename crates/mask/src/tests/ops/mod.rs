@@ -816,6 +816,132 @@ fn rectangular_morphology_modes_match_full_mask_oracles() {
 }
 
 #[test]
+fn separable_rect_radius2_morphology_matches_full_mask_oracles() {
+    let source = [
+        0, 0, 255, 0, 0, 255, 0, 0, 255, 255, 255, 0, 255, 0, 255, 255, 255, 255, 255, 0, 0, 0,
+        255, 255, 255, 0, 0, 255, 0, 255, 255, 0, 0, 0, 0, 255, 0, 255, 255, 0, 0, 0,
+    ];
+    let src = mask_frame(7, 6, 2, &source);
+
+    for op in [MorphologyOp::Erode, MorphologyOp::Dilate] {
+        let mut morphology = Morphology::new(MorphologyConfig { op, radius: 2 });
+        let mut dst = mask_frame(7, 6, 3, &[0xA5; 42]);
+        morphology
+            .apply(MorphologyArgs {
+                src: &src,
+                dst: &mut dst,
+            })
+            .expect("separable morphology");
+
+        assert_eq!(
+            visible_mask_bytes(&dst, 7, 6),
+            morphology_rect_oracle(&source, 7, 6, op, 2),
+            "op {op:?}"
+        );
+        assert_mask_padding(&dst, 7, 6, 3);
+        assert!(morphology.scratch_capacity_bytes() >= 7 * 6);
+    }
+}
+
+#[test]
+fn van_herk_gil_werman_rect_morphology_matches_oracles_across_fixture_patterns() {
+    let width = 17usize;
+    let height = 13usize;
+    let size = FixtureSize {
+        width: width as u32,
+        height: height as u32,
+    };
+    let patterns = [
+        (
+            "gradient",
+            FixturePattern::SubpixelGradient {
+                origin: 17,
+                x_step: 19,
+                y_step: 23,
+            },
+        ),
+        (
+            "random",
+            FixturePattern::DeterministicNoise {
+                seed: 0xE1D0_2026,
+                low: 0,
+                high: 255,
+            },
+        ),
+        (
+            "sparse",
+            FixturePattern::CalibrationGrid {
+                rows: 3,
+                cols: 3,
+                spacing: 5,
+                dot_radius: 1,
+                foreground: 255,
+                background: 0,
+            },
+        ),
+        (
+            "dense",
+            FixturePattern::Checkerboard {
+                tile: 2,
+                low: 0,
+                high: 255,
+            },
+        ),
+        (
+            "equal_rows",
+            FixturePattern::SubpixelGradient {
+                origin: 31,
+                x_step: 0,
+                y_step: 29,
+            },
+        ),
+        ("flat", FixturePattern::Solid(127)),
+        (
+            "camera_frame",
+            FixturePattern::HoughLines {
+                value: 220,
+                background: 24,
+            },
+        ),
+    ];
+
+    for radius in [2usize, 3, 4] {
+        for op in [MorphologyOp::Erode, MorphologyOp::Dilate] {
+            for (pattern_name, pattern) in patterns {
+                let mut src = FrameFixture::new(size)
+                    .stride_padding(2)
+                    .pattern(pattern)
+                    .build_mask()
+                    .expect("source");
+                binarize_mask(&mut src, 128);
+                let source = visible_mask_bytes(&src, width, height);
+                let mut dst = FrameFixture::new(size)
+                    .stride_padding(3)
+                    .pattern(FixturePattern::Solid(0xA5))
+                    .build_mask()
+                    .expect("dst");
+                let mut morphology = Morphology::new(MorphologyConfig { op, radius });
+
+                morphology
+                    .apply(MorphologyArgs {
+                        src: &src,
+                        dst: &mut dst,
+                    })
+                    .expect("morphology");
+
+                assert_eq!(
+                    visible_mask_bytes(&dst, width, height),
+                    morphology_rect_oracle(&source, width, height, op, radius),
+                    "{pattern_name} {op:?} radius {radius}"
+                );
+                assert_mask_padding(&dst, width, height, 3);
+                assert!(morphology.scratch_capacity_bytes() >= width * height);
+            }
+        }
+    }
+}
+
+#[test]
 fn compound_morphology_reuses_temp_masks_between_frames() {
     let first = mask_frame(
         7,
@@ -1110,13 +1236,34 @@ fn distance_transform_oracle(
     out
 }
 
+fn signed_l2_bias128_oracle(src: &[u8], width: usize, height: usize) -> Vec<u8> {
+    let inside = distance_transform_oracle(src, width, height, DistanceMetric::L2);
+    let inverted = src
+        .iter()
+        .map(|&value| if value == 0 { 255 } else { 0 })
+        .collect::<Vec<_>>();
+    let outside = distance_transform_oracle(&inverted, width, height, DistanceMetric::L2);
+    src.iter()
+        .enumerate()
+        .map(|(index, &value)| {
+            if value == 0 {
+                128u8.saturating_sub(outside[index].min(128))
+            } else {
+                128u8.saturating_add(inside[index].min(127))
+            }
+        })
+        .collect()
+}
+
 fn metric_distance(x: usize, y: usize, bx: usize, by: usize, metric: DistanceMetric) -> u32 {
     let dx = x.abs_diff(bx) as u32;
     let dy = y.abs_diff(by) as u32;
     match metric {
         DistanceMetric::L1 => dx + dy,
         DistanceMetric::Chessboard => dx.max(dy),
-        DistanceMetric::L2 => (((dx * dx + dy * dy) as f64).sqrt().round()) as u32,
+        DistanceMetric::L2 | DistanceMetric::SignedL2Bias128 => {
+            (((dx * dx + dy * dy) as f64).sqrt().round()) as u32
+        }
     }
 }
 
@@ -2805,6 +2952,39 @@ fn distance_transform_l2_rounds_exact_euclidean_distances() {
     assert_eq!(rows.row(2).unwrap().data(), &[2, 1, 0, 1, 2]);
     assert_eq!(rows.row(3).unwrap().data(), &[2, 1, 1, 1, 2]);
     assert_eq!(rows.row(4).unwrap().data(), &[3, 2, 2, 2, 3]);
+}
+
+#[test]
+fn signed_distance_transform_l2_bias128_encodes_inside_and_outside() {
+    let source = [
+        0, 0, 0, 0, 0, 0, 255, 255, 255, 0, 0, 255, 255, 255, 0, 0, 255, 255, 255, 0, 0, 0, 0, 0, 0,
+    ];
+    let src = mask_frame(5, 5, 0, &source);
+    let mut dst = mask_frame(5, 5, 2, &[0xA5; 25]);
+
+    let mut distance = DistanceTransform::new();
+    distance
+        .apply_metric(
+            DistanceMetric::SignedL2Bias128,
+            DistanceTransformArgs {
+                src: &src,
+                dst: &mut dst,
+            },
+        )
+        .expect("signed l2");
+
+    assert!(distance.signed_inverted.is_some());
+    assert!(distance.signed_inside.is_some());
+    assert_eq!(distance.retained_temp_capacity_bytes(), 50);
+    assert_eq!(
+        visible_mask_bytes(&dst, 5, 5),
+        signed_l2_bias128_oracle(&source, 5, 5)
+    );
+    let plane = dst.as_frame().planes().pop().expect("dst plane");
+    for y in 0..5 {
+        let padding = y * 7 + 5;
+        assert_eq!(&plane.data()[padding..padding + 2], &[0xA5, 0xA5]);
+    }
 }
 
 #[test]

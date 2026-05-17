@@ -2,12 +2,13 @@ use crate::{
     BayerInfo, BayerRow, BayerRows, BayerSource, EidosError, EidosResult, FrameFormatClass,
     FrameLease, FrameRoi, FrameRoiView, LumaPolicy, LumaRow, LumaRows, LumaSource, LumaSourceKind,
     MultiPlaneRoi, PackedChannels, PackedColorRow, PackedColorRowMut, PackedColorRows,
-    PackedColorRowsMut, PackedColorSink, PackedColorSource, Plane, PlaneRoi, RoiLumaRow,
-    RoiLumaRows, RoiPackedColorRow, RoiPackedColorRows, YuvChroma, luma_strided_row,
-    min_max_strided_u8_row, min_max_u8_row, packed_luma, packed_luma_fast, packed_luma_rgb,
-    packed_luma_row, packed_rgb_offsets, sum_abs_diff_luma_strided_row, sum_abs_diff_native_row,
-    sum_abs_diff_packed_luma_pair_row, validate_host_readable_layout, validate_readable,
-    validate_subsampled_roi_alignment, validate_writable,
+    PackedColorRowsMut, PackedColorSink, PackedColorSource, Plane, PlaneRoi, PlaneRow, PlaneRowMut,
+    PlaneRows, PlaneRowsMut, RoiLumaRow, RoiLumaRows, RoiPackedColorRow, RoiPackedColorRows,
+    YuvChroma, luma_strided_row, min_max_strided_u8_row, min_max_u8_row, packed_luma,
+    packed_luma_fast, packed_luma_rgb, packed_luma_row, packed_rgb_offsets,
+    sum_abs_diff_luma_strided_row, sum_abs_diff_native_row, sum_abs_diff_packed_luma_pair_row,
+    validate_host_readable_layout, validate_readable, validate_subsampled_roi_alignment,
+    validate_writable,
 };
 
 impl<'a> LumaSource<'a> {
@@ -145,6 +146,10 @@ impl<'a> PackedColorRow<'a> {
         self.channels
     }
 
+    pub fn data(&self) -> &'a [u8] {
+        self.data
+    }
+
     pub fn pixel(&self, x: usize) -> EidosResult<&'a [u8]> {
         if x >= self.width {
             return Err(EidosError::InvalidFrameDescriptor {
@@ -201,6 +206,10 @@ impl<'a> BayerRows<'a> {
 impl<'a> BayerRow<'a> {
     pub fn width(&self) -> usize {
         self.width
+    }
+
+    pub fn data(&self) -> &'a [u8] {
+        self.data
     }
 
     pub fn value(&self, x: usize) -> EidosResult<u8> {
@@ -272,6 +281,10 @@ impl<'a> PackedColorRowMut<'a> {
         self.channels
     }
 
+    pub fn data_mut(&mut self) -> &mut [u8] {
+        self.data
+    }
+
     pub fn pixel_mut(&mut self, x: usize) -> EidosResult<&mut [u8]> {
         if x >= self.width {
             return Err(EidosError::InvalidFrameDescriptor {
@@ -289,6 +302,102 @@ impl<'a> PackedColorRowMut<'a> {
             .ok_or(EidosError::InvalidFrameDescriptor {
                 reason: "packed color pixel is outside row data",
             })
+    }
+}
+
+impl<'a> PlaneRows<'a> {
+    pub fn len(&self) -> usize {
+        self.visible.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.visible.is_empty()
+    }
+
+    pub fn plane_index(&self) -> usize {
+        self.plane_index
+    }
+
+    pub fn width_bytes(&self) -> usize {
+        self.width_bytes
+    }
+
+    pub fn row(&self, index: usize) -> EidosResult<PlaneRow<'a>> {
+        let row = self
+            .visible
+            .row(index)
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "plane row is outside plane data",
+            })?;
+        Ok(PlaneRow {
+            data: row.data(),
+            plane_index: self.plane_index,
+            width_bytes: self.width_bytes,
+        })
+    }
+}
+
+impl<'a> PlaneRow<'a> {
+    pub fn plane_index(&self) -> usize {
+        self.plane_index
+    }
+
+    pub fn width_bytes(&self) -> usize {
+        self.width_bytes
+    }
+
+    pub fn data(&self) -> &'a [u8] {
+        self.data
+    }
+}
+
+impl<'a> PlaneRowsMut<'a> {
+    pub fn len(&self) -> usize {
+        self.visible.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.visible.is_empty()
+    }
+
+    pub fn plane_index(&self) -> usize {
+        self.plane_index
+    }
+
+    pub fn width_bytes(&self) -> usize {
+        self.width_bytes
+    }
+
+    pub fn for_each_row_mut<F>(&mut self, mut f: F)
+    where
+        F: FnMut(usize, PlaneRowMut<'_>),
+    {
+        let plane_index = self.plane_index;
+        let width_bytes = self.width_bytes;
+        self.visible.for_each_row_mut(|y, mut row| {
+            f(
+                y,
+                PlaneRowMut {
+                    data: row.data(),
+                    plane_index,
+                    width_bytes,
+                },
+            );
+        });
+    }
+}
+
+impl<'a> PlaneRowMut<'a> {
+    pub fn plane_index(&self) -> usize {
+        self.plane_index
+    }
+
+    pub fn width_bytes(&self) -> usize {
+        self.width_bytes
+    }
+
+    pub fn data_mut(&mut self) -> &mut [u8] {
+        self.data
     }
 }
 
@@ -1226,6 +1335,57 @@ pub fn packed_color_sink(frame: &mut FrameLease) -> EidosResult<PackedColorSink<
         frame: writable.frame(),
         channels,
     })
+}
+
+pub fn plane_rows(frame: &FrameLease, plane_index: usize) -> EidosResult<PlaneRows<'_>> {
+    validate_readable(frame)?;
+    let visible = frame.visible_rows(plane_index)?;
+    let width_bytes = visible_plane_row_bytes(frame, plane_index)?;
+    Ok(PlaneRows {
+        visible,
+        plane_index,
+        width_bytes,
+    })
+}
+
+pub fn plane_rows_mut(frame: &mut FrameLease, plane_index: usize) -> EidosResult<PlaneRowsMut<'_>> {
+    validate_writable(frame)?;
+    let width_bytes = visible_plane_row_bytes(frame, plane_index)?;
+    let visible = frame.visible_rows_mut(plane_index)?;
+    Ok(PlaneRowsMut {
+        visible,
+        plane_index,
+        width_bytes,
+    })
+}
+
+fn visible_plane_row_bytes(frame: &FrameLease, plane_index: usize) -> EidosResult<usize> {
+    let shape = frame.plane_shape(plane_index)?;
+    let width = frame.descriptor().width as usize;
+    if plane_index != 0 {
+        return Ok(shape.width);
+    }
+    match FrameFormatClass::from_fourcc(frame.meta().format.code) {
+        FrameFormatClass::Luma8 | FrameFormatClass::Bayer(_) | FrameFormatClass::Nv12 => Ok(width),
+        FrameFormatClass::Yuyv => width
+            .checked_mul(2)
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "visible plane row byte count overflowed",
+            }),
+        FrameFormatClass::PackedColor(channels) => width
+            .checked_mul(channels.bytes_per_pixel())
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "visible plane row byte count overflowed",
+            }),
+        FrameFormatClass::HighBitDepth(kind) => {
+            width
+                .checked_mul(kind.bytes_per_pixel())
+                .ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "visible plane row byte count overflowed",
+                })
+        }
+        FrameFormatClass::Compressed | FrameFormatClass::Unsupported => Ok(shape.width),
+    }
 }
 
 pub fn sample_yuv_chroma(frame: &FrameLease, x: usize, y: usize) -> EidosResult<YuvChroma> {

@@ -1,8 +1,9 @@
 use super::*;
-pub(crate) fn run_nearest_resize_row(
+pub(crate) fn run_resize_row(
     row: &SupportMatrixRow,
     size: BenchFrameSize,
     iterations: u64,
+    interpolation: Interpolation,
 ) -> Result<BenchReport, EidosError> {
     let setup_start = Instant::now();
     let src = build_frame(size, row.input_format)?;
@@ -19,7 +20,7 @@ pub(crate) fn run_nearest_resize_row(
         op.apply(ResizeArgs {
             src: &src,
             dst: &mut dst,
-            interpolation: Interpolation::Nearest,
+            interpolation,
         })?;
         checksum = checksum.saturating_add(dst.descriptor().width as u64);
     }
@@ -48,6 +49,13 @@ pub(crate) fn run_geometry_catalog_row(
         size.height,
         AffineTransform::translation(0.5, 0.5),
     )?;
+    let general_map = general_nearest_remap_grid(size)?;
+    let fixed_linear_map = fixed_half_pixel_remap_grid(size)?;
+    let fixed_linear_plan = PreparedRemapPlan::from_fixed_point_grid(fixed_linear_map);
+    let compact_fixed_linear_map = compact_fixed_half_pixel_remap_grid(size)?;
+    let compact_fixed_linear_plan =
+        PreparedRemapPlan::from_compact_fixed_point_grid(compact_fixed_linear_map);
+    let translation_plan = PreparedRemapPlan::from_translation(size.width, size.height, 1.0, 1.0);
     let rect = RectI {
         x: 0,
         y: 0,
@@ -57,6 +65,7 @@ pub(crate) fn run_geometry_catalog_row(
     let setup_elapsed_ns = setup_start.elapsed().as_nanos();
     let start = Instant::now();
     let mut checksum = 0u64;
+    let mut retained_buffer_bytes = 0usize;
 
     match row.operation {
         "rotate" => {
@@ -104,6 +113,7 @@ pub(crate) fn run_geometry_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.descriptor().width as u64);
             }
+            retained_buffer_bytes = map.storage_bytes();
         }
         "remap_linear" => {
             let mut op = Remapper::new();
@@ -117,6 +127,63 @@ pub(crate) fn run_geometry_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.descriptor().width as u64);
             }
+            retained_buffer_bytes = linear_map.storage_bytes();
+        }
+        "remap_general_nearest" => {
+            let mut op = Remapper::new();
+            for _ in 0..iterations {
+                op.apply(RemapArgs {
+                    src: &src,
+                    dst: &mut dst,
+                    map: &general_map.points,
+                    interpolation: Interpolation::Nearest,
+                    border: BorderMode::Clamp,
+                })?;
+                checksum = checksum.saturating_add(dst.descriptor().width as u64);
+            }
+            retained_buffer_bytes = general_map.storage_bytes();
+        }
+        "remap_prepared_translation_nearest" => {
+            let mut op = Remapper::new();
+            for _ in 0..iterations {
+                op.apply_prepared(PreparedRemapArgs {
+                    src: &src,
+                    dst: &mut dst,
+                    plan: &translation_plan,
+                    interpolation: Interpolation::Nearest,
+                    border: BorderMode::Clamp,
+                })?;
+                checksum = checksum.saturating_add(dst.descriptor().width as u64);
+            }
+            retained_buffer_bytes = translation_plan.storage_bytes();
+        }
+        "remap_prepared_fixed_point_linear" => {
+            let mut op = Remapper::new();
+            for _ in 0..iterations {
+                op.apply_prepared(PreparedRemapArgs {
+                    src: &src,
+                    dst: &mut dst,
+                    plan: &fixed_linear_plan,
+                    interpolation: Interpolation::Linear,
+                    border: BorderMode::Clamp,
+                })?;
+                checksum = checksum.saturating_add(dst.descriptor().width as u64);
+            }
+            retained_buffer_bytes = fixed_linear_plan.storage_bytes();
+        }
+        "remap_prepared_compact_fixed_point_linear" => {
+            let mut op = Remapper::new();
+            for _ in 0..iterations {
+                op.apply_prepared(PreparedRemapArgs {
+                    src: &src,
+                    dst: &mut dst,
+                    plan: &compact_fixed_linear_plan,
+                    interpolation: Interpolation::Linear,
+                    border: BorderMode::Clamp,
+                })?;
+                checksum = checksum.saturating_add(dst.descriptor().width as u64);
+            }
+            retained_buffer_bytes = compact_fixed_linear_plan.storage_bytes();
         }
         "warp_affine_identity_copy" => {
             let mut op = FrameWarper::new();
@@ -168,5 +235,84 @@ pub(crate) fn run_geometry_catalog_row(
         }
     }
 
-    finish_report_with_scratch(row, size, iterations, setup_elapsed_ns, start, checksum, 0)
+    finish_report_with_memory(
+        row,
+        size,
+        iterations,
+        setup_elapsed_ns,
+        start,
+        checksum,
+        0,
+        retained_buffer_bytes,
+    )
+}
+
+fn general_nearest_remap_grid(size: BenchFrameSize) -> Result<RemapGrid, EidosError> {
+    let point_count = (size.width as usize)
+        .checked_mul(size.height as usize)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "general remap grid dimensions overflowed",
+        })?;
+    let mut points = Vec::with_capacity(point_count);
+    let width = size.width as f32;
+    let height = size.height as f32;
+    for y in 0..size.height {
+        for x in 0..size.width {
+            let x_wave = ((y % 17) as f32 - 8.0) * 0.125;
+            let y_wave = ((x % 13) as f32 - 6.0) * 0.125;
+            points.push(PointF {
+                x: (x as f32 + x_wave).clamp(0.0, width - 1.0),
+                y: (y as f32 + y_wave).clamp(0.0, height - 1.0),
+            });
+        }
+    }
+    RemapGrid::new(size.width, size.height, points)
+}
+
+fn fixed_half_pixel_remap_grid(size: BenchFrameSize) -> Result<FixedPointRemapGrid, EidosError> {
+    let point_count = (size.width as usize)
+        .checked_mul(size.height as usize)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "fixed-point remap grid dimensions overflowed",
+        })?;
+    let scale_bits = 8u8;
+    let scale = 1i32 << scale_bits;
+    let half = scale / 2;
+    let mut points = Vec::with_capacity(point_count);
+    for y in 0..size.height as i32 {
+        for x in 0..size.width as i32 {
+            points.push((
+                x.saturating_mul(scale).saturating_add(half),
+                y.saturating_mul(scale).saturating_add(half),
+            ));
+        }
+    }
+    FixedPointRemapGrid::new(size.width, size.height, scale_bits, points)
+}
+
+fn compact_fixed_half_pixel_remap_grid(
+    size: BenchFrameSize,
+) -> Result<CompactFixedPointRemapGrid, EidosError> {
+    let point_count = (size.width as usize)
+        .checked_mul(size.height as usize)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "compact fixed-point remap grid dimensions overflowed",
+        })?;
+    let scale_bits = 4u8;
+    let scale = 1i32 << scale_bits;
+    let half = scale / 2;
+    let mut points = Vec::with_capacity(point_count);
+    for y in 0..size.height as i32 {
+        for x in 0..size.width as i32 {
+            let fixed_x = x.saturating_mul(scale).saturating_add(half);
+            let fixed_y = y.saturating_mul(scale).saturating_add(half);
+            if fixed_x > i16::MAX as i32 || fixed_y > i16::MAX as i32 {
+                return Err(EidosError::IncompatibleFrames {
+                    reason: "compact fixed-point remap grid exceeds i16 coordinate range",
+                });
+            }
+            points.push((fixed_x as i16, fixed_y as i16));
+        }
+    }
+    CompactFixedPointRemapGrid::new(size.width, size.height, scale_bits, points)
 }

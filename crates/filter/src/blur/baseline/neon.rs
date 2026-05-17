@@ -1,0 +1,223 @@
+#![allow(unsafe_code)]
+#![allow(unsafe_op_in_unsafe_fn)]
+
+use std::arch::aarch64::{
+    uint16x8_t, vaddq_u16, vdupq_n_u16, vget_high_u8, vget_low_u8, vld1q_u8, vld1q_u16, vld2q_u8,
+    vmovl_u8, vqmovn_u16, vshlq_n_u16, vshrq_n_u16, vst1_u8, vst1q_u16,
+};
+
+pub(crate) fn horizontal_3tap_native_row(data: &[u8], width: usize, out: &mut [u16]) -> bool {
+    let len = width.min(data.len()).min(out.len());
+    unsafe { horizontal_3tap_native_row_neon(&data[..len], out) };
+    true
+}
+
+pub(crate) fn horizontal_3tap_yuyv_row(data: &[u8], width: usize, out: &mut [u16]) -> bool {
+    let len = width.min(data.len() / 2).min(out.len());
+    unsafe { horizontal_3tap_yuyv_row_neon(&data[..len * 2], &mut out[..len]) };
+    true
+}
+
+pub(crate) fn gaussian_3tap_vertical_row_u16(
+    row0: &[u16],
+    row1: &[u16],
+    row2: &[u16],
+    dst: &mut [u8],
+    width: usize,
+) -> bool {
+    let len = width
+        .min(row0.len())
+        .min(row1.len())
+        .min(row2.len())
+        .min(dst.len());
+    unsafe { gaussian_3tap_vertical_row_u16_neon(row0, row1, row2, &mut dst[..len]) };
+    true
+}
+
+unsafe fn horizontal_3tap_native_row_neon(data: &[u8], out: &mut [u16]) {
+    let width = data.len();
+    if width == 0 {
+        return;
+    }
+    if width == 1 {
+        out[0] = 4 * u16::from(data[0]);
+        return;
+    }
+
+    out[0] = 3 * u16::from(data[0]) + u16::from(data[1]);
+    let mut x = 1usize;
+    while x + 16 <= width.saturating_sub(1) {
+        let left = vld1q_u8(data.as_ptr().add(x - 1));
+        let center = vld1q_u8(data.as_ptr().add(x));
+        let right = vld1q_u8(data.as_ptr().add(x + 1));
+        store_horizontal_3tap_u8x16(left, center, right, out, x);
+        x += 16;
+    }
+    while x < width - 1 {
+        out[x] = u16::from(data[x - 1]) + 2 * u16::from(data[x]) + u16::from(data[x + 1]);
+        x += 1;
+    }
+    out[width - 1] = u16::from(data[width - 2]) + 3 * u16::from(data[width - 1]);
+}
+
+unsafe fn horizontal_3tap_yuyv_row_neon(data: &[u8], out: &mut [u16]) {
+    let width = out.len();
+    if width == 0 {
+        return;
+    }
+    if width == 1 {
+        out[0] = 4 * u16::from(data[0]);
+        return;
+    }
+
+    out[0] = 3 * u16::from(data[0]) + u16::from(data[2]);
+    let mut x = 1usize;
+    while x + 16 <= width.saturating_sub(1) {
+        let left = vld2q_u8(data.as_ptr().add((x - 1) * 2)).0;
+        let center = vld2q_u8(data.as_ptr().add(x * 2)).0;
+        let right = vld2q_u8(data.as_ptr().add((x + 1) * 2)).0;
+        store_horizontal_3tap_u8x16(left, center, right, out, x);
+        x += 16;
+    }
+    while x < width - 1 {
+        let offset = x * 2;
+        out[x] =
+            u16::from(data[offset - 2]) + 2 * u16::from(data[offset]) + u16::from(data[offset + 2]);
+        x += 1;
+    }
+    let last = (width - 1) * 2;
+    out[width - 1] = u16::from(data[last - 2]) + 3 * u16::from(data[last]);
+}
+
+unsafe fn gaussian_3tap_vertical_row_u16_neon(
+    row0: &[u16],
+    row1: &[u16],
+    row2: &[u16],
+    dst: &mut [u8],
+) {
+    let len = dst.len();
+    let round = vdupq_n_u16(8);
+    let mut x = 0usize;
+    while x + 8 <= len {
+        let sum = vaddq_u16(
+            vaddq_u16(
+                vld1q_u16(row0.as_ptr().add(x)),
+                vld1q_u16(row2.as_ptr().add(x)),
+            ),
+            vaddq_u16(vshlq_n_u16::<1>(vld1q_u16(row1.as_ptr().add(x))), round),
+        );
+        vst1_u8(dst.as_mut_ptr().add(x), vqmovn_u16(vshrq_n_u16::<4>(sum)));
+        x += 8;
+    }
+    while x < len {
+        let sum = row0[x] + 2 * row1[x] + row2[x];
+        dst[x] = ((sum + 8) >> 4) as u8;
+        x += 1;
+    }
+}
+
+#[inline(always)]
+unsafe fn store_horizontal_3tap_u8x16(
+    left: std::arch::aarch64::uint8x16_t,
+    center: std::arch::aarch64::uint8x16_t,
+    right: std::arch::aarch64::uint8x16_t,
+    out: &mut [u16],
+    x: usize,
+) {
+    let lo = horizontal_3tap_half(
+        vmovl_u8(vget_low_u8(left)),
+        vmovl_u8(vget_low_u8(center)),
+        vmovl_u8(vget_low_u8(right)),
+    );
+    let hi = horizontal_3tap_half(
+        vmovl_u8(vget_high_u8(left)),
+        vmovl_u8(vget_high_u8(center)),
+        vmovl_u8(vget_high_u8(right)),
+    );
+    vst1q_u16(out.as_mut_ptr().add(x), lo);
+    vst1q_u16(out.as_mut_ptr().add(x + 8), hi);
+}
+
+#[inline(always)]
+unsafe fn horizontal_3tap_half(
+    left: uint16x8_t,
+    center: uint16x8_t,
+    right: uint16x8_t,
+) -> uint16x8_t {
+    vaddq_u16(vaddq_u16(left, right), vshlq_n_u16::<1>(center))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn data(width: usize) -> Vec<u8> {
+        (0..width)
+            .map(|x| ((x * 37 + x / 3 * 11 + 5) & 0xff) as u8)
+            .collect()
+    }
+
+    fn horizontal_oracle(row: &[u8]) -> Vec<u16> {
+        let width = row.len();
+        let mut out = vec![0; width];
+        if width == 0 {
+            return out;
+        }
+        if width == 1 {
+            out[0] = 4 * u16::from(row[0]);
+            return out;
+        }
+        out[0] = 3 * u16::from(row[0]) + u16::from(row[1]);
+        for x in 1..width - 1 {
+            out[x] = u16::from(row[x - 1]) + 2 * u16::from(row[x]) + u16::from(row[x + 1]);
+        }
+        out[width - 1] = u16::from(row[width - 2]) + 3 * u16::from(row[width - 1]);
+        out
+    }
+
+    #[test]
+    fn neon_horizontal_3tap_native_row_matches_scalar_tail_widths() {
+        for width in [0, 1, 2, 3, 7, 8, 15, 16, 17, 31, 32, 33, 63, 64, 65, 1920] {
+            let row = data(width);
+            let mut actual = vec![0; width];
+            assert!(horizontal_3tap_native_row(&row, width, &mut actual));
+            assert_eq!(actual, horizontal_oracle(&row), "width {width}");
+        }
+    }
+
+    #[test]
+    fn neon_horizontal_3tap_yuyv_row_matches_scalar_tail_widths() {
+        for width in [0, 1, 2, 3, 7, 8, 15, 16, 17, 31, 32, 33, 63, 64, 65, 1920] {
+            let luma = data(width);
+            let mut row = vec![0u8; width * 2];
+            for x in 0..width {
+                row[x * 2] = luma[x];
+                row[x * 2 + 1] = ((x * 19 + 7) & 0xff) as u8;
+            }
+            let mut actual = vec![0; width];
+            assert!(horizontal_3tap_yuyv_row(&row, width, &mut actual));
+            assert_eq!(actual, horizontal_oracle(&luma), "width {width}");
+        }
+    }
+
+    #[test]
+    fn neon_gaussian_3tap_vertical_row_matches_scalar_tail_widths() {
+        for width in [0, 1, 2, 7, 8, 9, 15, 16, 17, 31, 32, 33, 65, 1920] {
+            let row0: Vec<u16> = (0..width).map(|x| ((x * 3 + 7) & 0xff) as u16).collect();
+            let row1: Vec<u16> = (0..width).map(|x| ((x * 5 + 11) & 0xff) as u16).collect();
+            let row2: Vec<u16> = (0..width).map(|x| ((x * 13 + 17) & 0xff) as u16).collect();
+            let mut actual = vec![0; width];
+            assert!(gaussian_3tap_vertical_row_u16(
+                &row0,
+                &row1,
+                &row2,
+                &mut actual,
+                width
+            ));
+            let expected: Vec<u8> = (0..width)
+                .map(|x| ((row0[x] + 2 * row1[x] + row2[x] + 8) >> 4) as u8)
+                .collect();
+            assert_eq!(actual, expected, "width {width}");
+        }
+    }
+}

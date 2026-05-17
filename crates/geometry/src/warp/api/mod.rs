@@ -192,6 +192,27 @@ impl Remapper {
                     },
                 )
             }
+            PreparedRemapMap::CompactFixedPoint { scale_bits, points } => {
+                if *scale_bits > 14 {
+                    return Err(EidosError::IncompatibleFrames {
+                        reason: "prepared compact fixed-point remap scale is invalid",
+                    });
+                }
+                let scale = (1u32 << *scale_bits) as f32;
+                remap_rows(
+                    args.src,
+                    args.dst,
+                    args.interpolation,
+                    args.border,
+                    |x, y| {
+                        let point = points[y * dst_width + x];
+                        PointF {
+                            x: point.0 as f32 / scale,
+                            y: point.1 as f32 / scale,
+                        }
+                    },
+                )
+            }
             PreparedRemapMap::Affine(transform) => remap_rows(
                 args.src,
                 args.dst,
@@ -288,6 +309,28 @@ impl Remapper {
                     },
                 )
             }
+            PreparedRemapMap::CompactFixedPoint { scale_bits, points } => {
+                if *scale_bits > 14 {
+                    return Err(EidosError::IncompatibleFrames {
+                        reason: "prepared compact fixed-point remap scale is invalid",
+                    });
+                }
+                let scale = (1u32 << *scale_bits) as f32;
+                remap_rows_validated_window(
+                    args.src,
+                    args.dst,
+                    window,
+                    args.interpolation,
+                    args.border,
+                    |x, y| {
+                        let point = points[y * dst_width + x];
+                        PointF {
+                            x: point.0 as f32 / scale,
+                            y: point.1 as f32 / scale,
+                        }
+                    },
+                )
+            }
             PreparedRemapMap::Affine(transform) => remap_rows_validated_window(
                 args.src,
                 args.dst,
@@ -360,11 +403,24 @@ impl FrameWarper {
                 let bpp = first_plane_bytes_per_pixel(validate_readable(args.src)?.format_class())?;
                 return scale_nearest_clamp_first_plane(args.src, args.dst, bpp, sx, sy, tx, ty);
             }
+            if affine_nearest_fixed_point_clamp_first_plane(args.src, args.dst, args.dst_to_src)? {
+                return Ok(());
+            }
         }
         if args.interpolation == Interpolation::Linear && args.border == BorderMode::Clamp {
             if let Some((tx, ty)) = affine_translation(args.dst_to_src) {
                 let bpp = first_plane_bytes_per_pixel(validate_readable(args.src)?.format_class())?;
                 return translate_linear_clamp_first_plane(args.src, args.dst, bpp, tx, ty);
+            }
+            if affine_linear_fixed_point_clamp_luma(args.src, args.dst, args.dst_to_src)? {
+                return Ok(());
+            }
+            if affine_linear_fixed_point_clamp_packed_first_plane(
+                args.src,
+                args.dst,
+                args.dst_to_src,
+            )? {
+                return Ok(());
             }
         }
         remap_rows(
@@ -383,6 +439,39 @@ impl FrameWarper {
 
     pub fn warp_affine_window(&mut self, args: WarpAffineWindowArgs<'_>) -> EidosResult<()> {
         validate_warp_frames(args.src, args.dst)?;
+        if args.interpolation == Interpolation::Nearest
+            && args.border == BorderMode::Clamp
+            && affine_nearest_fixed_point_clamp_first_plane_window(
+                args.src,
+                args.dst,
+                args.dst_window,
+                args.dst_to_src,
+            )?
+        {
+            return Ok(());
+        }
+        if args.interpolation == Interpolation::Linear
+            && args.border == BorderMode::Clamp
+            && affine_linear_fixed_point_clamp_luma_window(
+                args.src,
+                args.dst,
+                args.dst_window,
+                args.dst_to_src,
+            )?
+        {
+            return Ok(());
+        }
+        if args.interpolation == Interpolation::Linear
+            && args.border == BorderMode::Clamp
+            && affine_linear_fixed_point_clamp_packed_first_plane_window(
+                args.src,
+                args.dst,
+                args.dst_window,
+                args.dst_to_src,
+            )?
+        {
+            return Ok(());
+        }
         remap_rows_window(
             args.src,
             args.dst,
@@ -400,6 +489,32 @@ impl FrameWarper {
 
     pub fn warp_perspective(&mut self, args: WarpPerspectiveArgs<'_>) -> EidosResult<()> {
         validate_warp_frames(args.src, args.dst)?;
+        if args.interpolation == Interpolation::Nearest
+            && args.border == BorderMode::Clamp
+            && perspective_nearest_fixed_point_clamp_first_plane(
+                args.src,
+                args.dst,
+                args.dst_to_src,
+            )?
+        {
+            return Ok(());
+        }
+        if args.interpolation == Interpolation::Linear
+            && args.border == BorderMode::Clamp
+            && perspective_linear_fixed_point_clamp_luma(args.src, args.dst, args.dst_to_src)?
+        {
+            return Ok(());
+        }
+        if args.interpolation == Interpolation::Linear
+            && args.border == BorderMode::Clamp
+            && perspective_linear_fixed_point_clamp_packed_first_plane(
+                args.src,
+                args.dst,
+                args.dst_to_src,
+            )?
+        {
+            return Ok(());
+        }
         remap_rows(
             args.src,
             args.dst,
@@ -424,6 +539,39 @@ impl FrameWarper {
         args: WarpPerspectiveWindowArgs<'_>,
     ) -> EidosResult<()> {
         validate_warp_frames(args.src, args.dst)?;
+        if args.interpolation == Interpolation::Nearest
+            && args.border == BorderMode::Clamp
+            && perspective_nearest_fixed_point_clamp_first_plane_window(
+                args.src,
+                args.dst,
+                args.dst_window,
+                args.dst_to_src,
+            )?
+        {
+            return Ok(());
+        }
+        if args.interpolation == Interpolation::Linear
+            && args.border == BorderMode::Clamp
+            && perspective_linear_fixed_point_clamp_luma_window(
+                args.src,
+                args.dst,
+                args.dst_window,
+                args.dst_to_src,
+            )?
+        {
+            return Ok(());
+        }
+        if args.interpolation == Interpolation::Linear
+            && args.border == BorderMode::Clamp
+            && perspective_linear_fixed_point_clamp_packed_first_plane_window(
+                args.src,
+                args.dst,
+                args.dst_window,
+                args.dst_to_src,
+            )?
+        {
+            return Ok(());
+        }
         remap_rows_window(
             args.src,
             args.dst,

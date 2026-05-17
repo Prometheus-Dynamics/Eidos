@@ -19,6 +19,10 @@ impl GradientOutput {
             .saturating_add(self.luma_scratch.capacity())
     }
 
+    pub fn retained_capacity_bytes(&self) -> usize {
+        self.scratch_capacity_bytes()
+    }
+
     pub fn apply(&mut self, args: GradientOutputArgs<'_>) -> EidosResult<()> {
         validate_same_dimensions(args.src, args.magnitude.as_frame())?;
         validate_edge_dst(args.magnitude)?;

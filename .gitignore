@@ -1,2 +1,10 @@
 /target
 **/*.rs.bk
+__pycache__/
+*.pyc
+
+# Generated benchmark output should stay local unless explicitly promoted.
+/metrics/*
+!/metrics/current/
+!/metrics/current/*.md
+*-regressions.md

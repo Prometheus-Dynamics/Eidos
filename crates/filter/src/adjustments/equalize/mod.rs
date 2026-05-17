@@ -18,6 +18,10 @@ impl EqualizeHistogram {
         std::mem::size_of_val(&self.histogram) + std::mem::size_of_val(&self.table)
     }
 
+    pub fn retained_capacity_bytes(&self) -> usize {
+        self.scratch_capacity_bytes()
+    }
+
     pub fn apply(&mut self, args: LumaInPlaceArgs<'_>) -> EidosResult<()> {
         validate_luma_dst(args.frame)?;
         validate_writable(args.frame.as_frame_mut())?;

@@ -1,6 +1,8 @@
 use super::*;
 use eidos_frame::LumaSourceKind;
 
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+mod neon;
 #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
 mod x86;
 pub fn sample_luma(
@@ -269,12 +271,19 @@ fn fill_luma_remap_bilinear_clamp_row(
                         reason: "native luma row is shorter than source width",
                     });
                 }
-                #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+                #[cfg(any(
+                    all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+                    all(feature = "neon", target_arch = "aarch64")
+                ))]
                 if first.y - first_y_floor == 0.5
                     && source.width >= 2
                     && half_pixel_identity_row(map_row)
                 {
                     let interior = dst_row.len().min(source.width - 1);
+                    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+                    let written =
+                        neon::fill_linear_half_luma_row(data0, data1, &mut dst_row[..interior], 0);
+                    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
                     let written =
                         x86::fill_linear_half_luma_row(data0, data1, &mut dst_row[..interior], 0);
                     fill_luma_remap_bilinear_clamp_scalar_row(
@@ -362,7 +371,10 @@ fn fill_luma_remap_bilinear_clamp_row(
     Ok(true)
 }
 
-#[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+#[cfg(any(
+    all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+    all(feature = "neon", target_arch = "aarch64")
+))]
 fn fill_luma_remap_bilinear_clamp_scalar_row(
     data0: &[u8],
     data1: &[u8],
@@ -395,7 +407,10 @@ fn fill_luma_remap_bilinear_clamp_scalar_row(
     Ok(())
 }
 
-#[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+#[cfg(any(
+    all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+    all(feature = "neon", target_arch = "aarch64")
+))]
 fn half_pixel_identity_row(map_row: &[RemapPoint]) -> bool {
     map_row
         .iter()

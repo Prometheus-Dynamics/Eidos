@@ -23,7 +23,7 @@ eidos-test-fixtures.workspace = true
 default = []
 rayon = []
 simd = ["eidos-frame/simd", "eidos-geometry/simd", "eidos-sampling/simd"]
-neon = []
+neon = ["eidos-frame/neon", "eidos-geometry/neon", "eidos-sampling/neon", "eidos-scratch/neon"]
 x86 = ["eidos-frame/x86", "eidos-geometry/x86", "eidos-sampling/x86", "eidos-scratch/x86"]
 
 [lints]

@@ -59,10 +59,12 @@ impl ContourFinder {
         self.suzuki_selected_label_width_bits = 0;
         self.suzuki_selected_label_bytes = 0;
         if mask_all_nonzero(mask_rows, width, height) {
+            self.release_suzuki_abe_ccomp_label_scratch();
             self.trace_all_foreground_frame_contour(width, height);
             return;
         }
         let Some(bounds) = mask_foreground_bounds(mask_rows, width, height) else {
+            self.release_suzuki_abe_ccomp_label_scratch();
             return;
         };
         if bounds.left != 0 || bounds.top != 0 || bounds.right != width || bounds.bottom != height {
@@ -721,6 +723,16 @@ impl ContourFinder {
             + self.suzuki_border_parent_nbd.capacity() * size_of::<i32>()
             + self.suzuki_border_is_hole.capacity() * size_of::<bool>()
             + self.hierarchy.capacity() * size_of::<ContourHierarchyEntry>()
+    }
+
+    fn release_suzuki_abe_ccomp_label_scratch(&mut self) {
+        self.suzuki_labels_u8 = Vec::new();
+        self.suzuki_u8_row_states = Vec::new();
+        self.suzuki_labels_i16 = Vec::new();
+        self.suzuki_labels = Vec::new();
+        self.suzuki_nbd_to_contour = Vec::new();
+        self.suzuki_border_parent_nbd = Vec::new();
+        self.suzuki_border_is_hole = Vec::new();
     }
 
     fn record_suzuki_ccomp_label_storage(&mut self, width_bits: u8) {

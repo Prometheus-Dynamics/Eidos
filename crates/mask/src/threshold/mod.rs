@@ -1,7 +1,9 @@
 use crate::{
-    AdaptiveGaussianThreshold, AdaptiveMeanThreshold, AdaptiveThresholdConfig, EidosResult,
-    HysteresisThreshold, HysteresisThresholdConfig, HysteresisThresholdDiagnostics,
-    LocalThresholdConfig, MaskOutput, MaskOutputResult, MaskSpec, NiblackThreshold,
+    AdaptiveGaussianThreshold, AdaptiveMeanThreshold, AdaptiveThresholdConfig,
+    BradleyRothThreshold, BradleyRothThresholdConfig, EidosResult, HysteresisThreshold,
+    HysteresisThresholdConfig, HysteresisThresholdDiagnostics, IntegralNiblackThreshold,
+    IntegralSauvolaThreshold, LocalThresholdConfig, MaskOutput, MaskOutputResult, MaskSpec,
+    MeanSauvolaCascadeThreshold, MeanSauvolaCascadeThresholdConfig, NiblackThreshold,
     OtsuThresholdArgs, RoiThresholdArgs, SauvolaThreshold, ThresholdArgs, ThresholdConfig,
     ThresholdLuma, ThresholdOutputArgs, TriangleThreshold,
 };

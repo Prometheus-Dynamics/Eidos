@@ -36,6 +36,10 @@ impl BilateralFilter {
             )
     }
 
+    pub fn retained_capacity_bytes(&self) -> usize {
+        self.scratch_capacity_bytes()
+    }
+
     pub fn supported_paths() -> &'static [CvPathDeclaration] {
         BILATERAL_PATHS
     }

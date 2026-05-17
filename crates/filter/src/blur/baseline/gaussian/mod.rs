@@ -197,7 +197,15 @@ pub(crate) fn gaussian_blur_rows_3x3_separable_clamp_u16(
         let row1 = gaussian_3tap_ring_row_u16(horizontal_sums, width, y1, horizontal_tags.len());
         let row2 = gaussian_3tap_ring_row_u16(horizontal_sums, width, y2, horizontal_tags.len());
         let dst_data = dst_row.data();
-        #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        if super::neon::gaussian_3tap_vertical_row_u16(row0, row1, row2, dst_data, width) {
+            return;
+        }
+        #[cfg(all(
+            not(all(feature = "neon", target_arch = "aarch64")),
+            feature = "x86",
+            any(target_arch = "x86", target_arch = "x86_64")
+        ))]
         if super::x86::gaussian_3tap_vertical_row_u16(row0, row1, row2, dst_data, width) {
             return;
         }
@@ -227,7 +235,16 @@ pub(crate) fn ensure_gaussian_3tap_row_u16(
     let out = &mut horizontal_sums[slot * width..(slot + 1) * width];
     match row.kind() {
         LumaSourceKind::Native | LumaSourceKind::Nv12 => {
-            #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+            #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+            if super::neon::horizontal_3tap_native_row(row.data(), width, out) {
+                horizontal_tags[slot] = y;
+                return Ok(());
+            }
+            #[cfg(all(
+                not(all(feature = "neon", target_arch = "aarch64")),
+                feature = "x86",
+                any(target_arch = "x86", target_arch = "x86_64")
+            ))]
             if super::x86::horizontal_3tap_native_row(row.data(), width, out) {
                 horizontal_tags[slot] = y;
                 return Ok(());
@@ -235,7 +252,16 @@ pub(crate) fn ensure_gaussian_3tap_row_u16(
             horizontal_3tap_native_row(row.data(), width, out);
         }
         LumaSourceKind::Yuyv => {
-            #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+            #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+            if super::neon::horizontal_3tap_yuyv_row(row.data(), width, out) {
+                horizontal_tags[slot] = y;
+                return Ok(());
+            }
+            #[cfg(all(
+                not(all(feature = "neon", target_arch = "aarch64")),
+                feature = "x86",
+                any(target_arch = "x86", target_arch = "x86_64")
+            ))]
             if super::x86::horizontal_3tap_yuyv_row(row.data(), width, out) {
                 horizontal_tags[slot] = y;
                 return Ok(());
@@ -251,7 +277,16 @@ pub(crate) fn ensure_gaussian_3tap_row_u16(
                 luma_ring,
                 luma_tags,
             ) {
-                #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+                #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+                if super::neon::horizontal_3tap_native_row(luma, width, out) {
+                    horizontal_tags[slot] = y;
+                    return Ok(());
+                }
+                #[cfg(all(
+                    not(all(feature = "neon", target_arch = "aarch64")),
+                    feature = "x86",
+                    any(target_arch = "x86", target_arch = "x86_64")
+                ))]
                 if super::x86::horizontal_3tap_native_row(luma, width, out) {
                     horizontal_tags[slot] = y;
                     return Ok(());

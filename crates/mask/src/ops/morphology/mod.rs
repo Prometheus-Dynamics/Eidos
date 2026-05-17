@@ -1,7 +1,8 @@
 use super::*;
 use crate::ops::baseline::{
     allocate_temp_like, kernel_offsets_into, morphology_gradient_rect3x3, morphology_kernel_single,
-    morphology_open_rect3x3_streaming, morphology_single,
+    morphology_open_rect3x3_streaming, morphology_rect_separable_single,
+    morphology_rect_van_herk_gil_werman_single, morphology_single,
 };
 impl Morphology {
     pub fn new(config: MorphologyConfig) -> Self {
@@ -114,8 +115,52 @@ impl Morphology {
         validate_writable(args.dst.as_frame_mut())?;
 
         match self.config.op {
-            MorphologyOp::Erode => morphology_single(args.src, args.dst, self.config.radius, false),
-            MorphologyOp::Dilate => morphology_single(args.src, args.dst, self.config.radius, true),
+            MorphologyOp::Erode => {
+                if self.config.radius > 1 {
+                    let tmp = reusable_temp_like(&mut self.temp_a, args.src)?;
+                    if self.config.radius >= 4 {
+                        return morphology_rect_van_herk_gil_werman_single(
+                            args.src,
+                            tmp,
+                            args.dst,
+                            self.config.radius,
+                            false,
+                            &mut self.row_ring,
+                        );
+                    }
+                    return morphology_rect_separable_single(
+                        args.src,
+                        tmp,
+                        args.dst,
+                        self.config.radius,
+                        false,
+                    );
+                }
+                morphology_single(args.src, args.dst, self.config.radius, false)
+            }
+            MorphologyOp::Dilate => {
+                if self.config.radius > 1 {
+                    let tmp = reusable_temp_like(&mut self.temp_a, args.src)?;
+                    if self.config.radius >= 4 {
+                        return morphology_rect_van_herk_gil_werman_single(
+                            args.src,
+                            tmp,
+                            args.dst,
+                            self.config.radius,
+                            true,
+                            &mut self.row_ring,
+                        );
+                    }
+                    return morphology_rect_separable_single(
+                        args.src,
+                        tmp,
+                        args.dst,
+                        self.config.radius,
+                        true,
+                    );
+                }
+                morphology_single(args.src, args.dst, self.config.radius, true)
+            }
             MorphologyOp::Open => {
                 if self.config.radius == 1 {
                     return morphology_open_rect3x3_streaming(

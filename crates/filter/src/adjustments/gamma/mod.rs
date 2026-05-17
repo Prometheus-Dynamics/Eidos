@@ -22,15 +22,7 @@ impl GammaCorrection {
     }
 
     pub fn apply(&mut self, args: LumaInPlaceArgs<'_>) -> EidosResult<()> {
-        validate_luma_dst(args.frame)?;
-        validate_writable(args.frame.as_frame_mut())?;
-        let mut rows = args.frame.as_frame_mut().visible_rows_mut(0)?;
-        rows.for_each_row_mut(|_, mut row| {
-            for value in row.data().iter_mut() {
-                *value = self.table[*value as usize];
-            }
-        });
-        Ok(())
+        apply_luma_lut_in_place(args.frame, &self.table)
     }
 
     fn rebuild_table(&mut self) {

@@ -320,6 +320,97 @@ pub(super) fn roi_area_grid_and_cell_sampling_cover_luma_primitives() {
     .unwrap();
     assert_eq!(reused.capacity(), capacity);
     assert_eq!(reused, grid);
+
+    let mut direct = vec![0; 2];
+    sample_grid_luma_centers_into(
+        BorderMode::Clamp,
+        rows,
+        source,
+        GridSampler {
+            origin: SamplePoint { x: 0.0, y: 0.0 },
+            step_x: 2.0,
+            step_y: 2.0,
+            cells_x: 2,
+            cells_y: 1,
+        },
+        InterpolationKernel::Nearest,
+        &mut direct,
+    )
+    .unwrap();
+    assert_eq!(direct, vec![1, 3]);
+
+    sample_grid_luma_centers_into(
+        BorderMode::Clamp,
+        rows,
+        source,
+        GridSampler {
+            origin: SamplePoint { x: 0.0, y: 0.0 },
+            step_x: 2.0,
+            step_y: 2.0,
+            cells_x: 2,
+            cells_y: 1,
+        },
+        InterpolationKernel::Bilinear,
+        &mut direct,
+    )
+    .unwrap();
+    assert_eq!(direct, vec![1, 3]);
+
+    let mut cells = vec![0; 2];
+    sample_cell_grid_luma_into(
+        CellSamplerMode::Mean,
+        BorderMode::Clamp,
+        rows,
+        source,
+        GridSampler {
+            origin: SamplePoint { x: 0.0, y: 0.0 },
+            step_x: 2.0,
+            step_y: 1.0,
+            cells_x: 2,
+            cells_y: 1,
+        },
+        SampleSize {
+            width: 2,
+            height: 1,
+        },
+        &mut cells,
+    )
+    .unwrap();
+    assert_eq!(cells, vec![1, 3]);
+
+    let identity_homography = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    sample_homography_grid_luma_centers_into(
+        BorderMode::Clamp,
+        rows,
+        source,
+        identity_homography,
+        GridSampler {
+            origin: SamplePoint { x: 0.0, y: 0.0 },
+            step_x: 2.0,
+            step_y: 2.0,
+            cells_x: 2,
+            cells_y: 1,
+        },
+        InterpolationKernel::Bilinear,
+        &mut direct,
+    )
+    .unwrap();
+    assert_eq!(direct, vec![1, 3]);
+
+    let mut patch = [0u8; 2];
+    fill_homography_luma_patch_into(
+        BorderMode::Clamp,
+        rows,
+        source,
+        identity_homography,
+        SampleSize {
+            width: 2,
+            height: 1,
+        },
+        &mut patch,
+    )
+    .unwrap();
+    assert_eq!(patch, [1, 2]);
 }
 
 #[test]

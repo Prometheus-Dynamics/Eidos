@@ -2,8 +2,8 @@ pub(crate) use super::*;
 pub(crate) use crate::types::LabelPlane;
 pub(crate) use crate::{
     Contour, ContourConnectivity, ContourFinder, ContourFinderArgs, ContourFinderConfig,
-    ContourFinderRoiArgs, ContourHierarchyEntry, ContourTraceAlgorithm, Contours, EidosResult,
-    PointI,
+    ContourFinderOutput, ContourFinderRoiArgs, ContourHierarchyEntry, ContourTraceAlgorithm,
+    Contours, EidosResult, PointI,
 };
 pub(crate) use eidos_core::{
     CvDimensions, CvInstrumentedOp, CvMetricsLevel, CvOperationId, CvOperationMetrics,
@@ -19,6 +19,7 @@ mod external_components;
 mod hole_tracing;
 mod instrumentation;
 mod lifecycle;
+mod link_runs;
 mod path_metadata;
 mod raster_boundary;
 mod suzuki_abe_paths;

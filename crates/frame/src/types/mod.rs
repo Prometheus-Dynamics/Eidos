@@ -401,6 +401,20 @@ pub struct BayerRow<'a> {
     pub(crate) info: BayerInfo,
 }
 
+#[derive(Clone, Copy)]
+pub struct PlaneRows<'a> {
+    pub(crate) visible: eidos_core::VisibleRows<'a>,
+    pub(crate) plane_index: usize,
+    pub(crate) width_bytes: usize,
+}
+
+#[derive(Clone, Copy)]
+pub struct PlaneRow<'a> {
+    pub(crate) data: &'a [u8],
+    pub(crate) plane_index: usize,
+    pub(crate) width_bytes: usize,
+}
+
 pub struct PackedColorRowsMut<'a> {
     pub(crate) visible: eidos_core::VisibleRowsMut<'a>,
     pub(crate) width: usize,
@@ -411,6 +425,18 @@ pub struct PackedColorRowMut<'a> {
     pub(crate) data: &'a mut [u8],
     pub(crate) width: usize,
     pub(crate) channels: PackedChannels,
+}
+
+pub struct PlaneRowsMut<'a> {
+    pub(crate) visible: eidos_core::VisibleRowsMut<'a>,
+    pub(crate) plane_index: usize,
+    pub(crate) width_bytes: usize,
+}
+
+pub struct PlaneRowMut<'a> {
+    pub(crate) data: &'a mut [u8],
+    pub(crate) plane_index: usize,
+    pub(crate) width_bytes: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

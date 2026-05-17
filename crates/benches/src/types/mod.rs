@@ -124,6 +124,7 @@ pub struct BenchMeasurement {
     pub operation_elapsed_ns: u128,
     pub elapsed_ns: u128,
     pub scratch_high_water_bytes: usize,
+    pub retained_buffer_bytes: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -272,6 +273,7 @@ impl BenchMeasurement {
             operation_elapsed_ns,
             elapsed_ns: operation_elapsed_ns,
             scratch_high_water_bytes: 0,
+            retained_buffer_bytes: 0,
         }
     }
 }
@@ -317,7 +319,7 @@ impl BenchReport {
 
     pub fn to_stable_text(&self) -> String {
         format!(
-            "format=eidos-bench-report-v1\nharness={:?}\nscenario={}\ncrate={}\noperation={}\ninput_fixture={}\ninput_format={}\noutput_format={}\ndimensions={}x{}\nroi={}\ncpu_model={}\ncompiler_profile={}\niterations={}\nsetup_elapsed_ns={}\noperation_elapsed_ns={}\nelapsed_ns={}\nns_per_iter={}\nscratch_high_water_bytes={}\nmetrics_enabled={}\nmetrics_selected_path={}\nmetrics_selected_backend={}\nmetrics_input_format={}\nmetrics_output_format={}\nmetrics_roi={}\nnotes=descriptive baseline measurement only\n",
+            "format=eidos-bench-report-v1\nharness={:?}\nscenario={}\ncrate={}\noperation={}\ninput_fixture={}\ninput_format={}\noutput_format={}\ndimensions={}x{}\nroi={}\ncpu_model={}\ncompiler_profile={}\niterations={}\nsetup_elapsed_ns={}\noperation_elapsed_ns={}\nelapsed_ns={}\nns_per_iter={}\nscratch_high_water_bytes={}\nretained_buffer_bytes={}\nmetrics_enabled={}\nmetrics_selected_path={}\nmetrics_selected_backend={}\nmetrics_input_format={}\nmetrics_output_format={}\nmetrics_roi={}\nnotes=descriptive baseline measurement only\n",
             self.harness,
             self.scenario.name,
             self.scenario.crate_name,
@@ -336,6 +338,7 @@ impl BenchReport {
             self.measurement.elapsed_ns,
             self.measurement.ns_per_iter(),
             self.measurement.scratch_high_water_bytes,
+            self.measurement.retained_buffer_bytes,
             self.metrics_enabled,
             self.selected_path_label(),
             self.selected_backend_label(),

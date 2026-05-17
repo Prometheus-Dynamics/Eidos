@@ -59,6 +59,7 @@ pub(crate) fn run_mask_catalog_row(
     let start = Instant::now();
     let mut checksum = 0u64;
     let mut scratch_high_water_bytes = 0usize;
+    let mut retained_buffer_bytes = 0usize;
 
     match row.operation {
         "threshold_otsu" => {
@@ -93,7 +94,11 @@ pub(crate) fn run_mask_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
-            scratch_high_water_bytes = op.scratch_diagnostics().peak_capacity_bytes;
+            set_scratch_diagnostics(
+                op.scratch_diagnostics(),
+                &mut scratch_high_water_bytes,
+                &mut retained_buffer_bytes,
+            );
         }
         "threshold_adaptive_gaussian" => {
             let mut op = AdaptiveGaussianThreshold::new(AdaptiveThresholdConfig {
@@ -107,7 +112,29 @@ pub(crate) fn run_mask_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
-            scratch_high_water_bytes = op.scratch_diagnostics().peak_capacity_bytes;
+            set_scratch_diagnostics(
+                op.scratch_diagnostics(),
+                &mut scratch_high_water_bytes,
+                &mut retained_buffer_bytes,
+            );
+        }
+        "threshold_bradley_roth" => {
+            let mut op = BradleyRothThreshold::new(BradleyRothThresholdConfig {
+                radius: 8,
+                sensitivity_milli: 150,
+            });
+            for _ in 0..iterations {
+                op.apply(ThresholdArgs {
+                    src: &src,
+                    dst: &mut dst,
+                })?;
+                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+            }
+            set_scratch_diagnostics(
+                op.scratch_diagnostics(),
+                &mut scratch_high_water_bytes,
+                &mut retained_buffer_bytes,
+            );
         }
         "threshold_hysteresis" => {
             let mut op = HysteresisThreshold::new(HysteresisThresholdConfig { low: 64, high: 128 });
@@ -118,7 +145,11 @@ pub(crate) fn run_mask_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
-            scratch_high_water_bytes = op.scratch_diagnostics().peak_capacity_bytes;
+            set_scratch_diagnostics(
+                op.scratch_diagnostics(),
+                &mut scratch_high_water_bytes,
+                &mut retained_buffer_bytes,
+            );
         }
         "threshold_sauvola" => {
             let mut op = SauvolaThreshold::new(LocalThresholdConfig {
@@ -132,7 +163,11 @@ pub(crate) fn run_mask_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
-            scratch_high_water_bytes = op.scratch_diagnostics().peak_capacity_bytes;
+            set_scratch_diagnostics(
+                op.scratch_diagnostics(),
+                &mut scratch_high_water_bytes,
+                &mut retained_buffer_bytes,
+            );
         }
         "threshold_niblack" => {
             let mut op = NiblackThreshold::new(LocalThresholdConfig {
@@ -146,7 +181,67 @@ pub(crate) fn run_mask_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
-            scratch_high_water_bytes = op.scratch_diagnostics().peak_capacity_bytes;
+            set_scratch_diagnostics(
+                op.scratch_diagnostics(),
+                &mut scratch_high_water_bytes,
+                &mut retained_buffer_bytes,
+            );
+        }
+        "threshold_integral_sauvola" => {
+            let mut op = IntegralSauvolaThreshold::new(LocalThresholdConfig {
+                radius: 8,
+                k_milli: 200,
+            });
+            for _ in 0..iterations {
+                op.apply(ThresholdArgs {
+                    src: &src,
+                    dst: &mut dst,
+                })?;
+                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+            }
+            set_scratch_diagnostics(
+                op.scratch_diagnostics(),
+                &mut scratch_high_water_bytes,
+                &mut retained_buffer_bytes,
+            );
+        }
+        "threshold_integral_niblack" => {
+            let mut op = IntegralNiblackThreshold::new(LocalThresholdConfig {
+                radius: 8,
+                k_milli: -200,
+            });
+            for _ in 0..iterations {
+                op.apply(ThresholdArgs {
+                    src: &src,
+                    dst: &mut dst,
+                })?;
+                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+            }
+            set_scratch_diagnostics(
+                op.scratch_diagnostics(),
+                &mut scratch_high_water_bytes,
+                &mut retained_buffer_bytes,
+            );
+        }
+        "threshold_mean_sauvola_cascade" => {
+            let mut op = MeanSauvolaCascadeThreshold::new(MeanSauvolaCascadeThresholdConfig {
+                radius: 3,
+                mean_offset: 5,
+                sauvola_k_milli: 200,
+                confidence_margin: 4,
+            });
+            for _ in 0..iterations {
+                op.apply(ThresholdArgs {
+                    src: &src,
+                    dst: &mut dst,
+                })?;
+                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+            }
+            set_scratch_diagnostics(
+                op.scratch_diagnostics(),
+                &mut scratch_high_water_bytes,
+                &mut retained_buffer_bytes,
+            );
         }
         "invert" => {
             let mut op = InvertMask::new();
@@ -194,6 +289,26 @@ pub(crate) fn run_mask_catalog_row(
             }
             scratch_high_water_bytes = op.scratch_capacity_bytes();
         }
+        "morphology_erode_rect_radius2" | "morphology_dilate_rect_radius2" => {
+            let morph_op = match row.operation {
+                "morphology_erode_rect_radius2" => MorphologyOp::Erode,
+                "morphology_dilate_rect_radius2" => MorphologyOp::Dilate,
+                _ => unreachable!("morphology operation filter matched unknown op"),
+            };
+            let mut op = Morphology::new(MorphologyConfig {
+                op: morph_op,
+                radius: 2,
+            });
+            for _ in 0..iterations {
+                op.apply(MorphologyArgs {
+                    src: &mask,
+                    dst: &mut dst,
+                })?;
+                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+            }
+            scratch_high_water_bytes = op.scratch_capacity_bytes();
+            retained_buffer_bytes = op.scratch_capacity_bytes();
+        }
         "hit_or_miss" => {
             let kernel = HitOrMissKernel::new(
                 3,
@@ -233,14 +348,41 @@ pub(crate) fn run_mask_catalog_row(
             }
             scratch_high_water_bytes = op.scratch_capacity_bytes();
         }
-        "connected_components" => {
-            let mut op = ConnectedComponents::new();
+        "connected_components"
+        | "component_stats_run_length"
+        | "component_stats_block2x2_run_length"
+        | "component_stats_quad_like_candidates"
+        | "component_stats_run_length_release_workspace" => {
+            let mut op = if row.operation == "component_stats_block2x2_run_length" {
+                ConnectedComponents::with_algorithm(ConnectedComponentsAlgorithm::Block2x2RunLength)
+            } else {
+                ConnectedComponents::new()
+            };
             for _ in 0..iterations {
-                let components =
-                    op.apply_without_label_image(ConnectedComponentsArgs { mask: &mask })?;
-                checksum = checksum.saturating_add(components.items.len() as u64);
+                let components = if row.operation == "component_stats_block2x2_run_length" {
+                    op.apply_block2x2_run_length_without_label_image(ConnectedComponentsArgs {
+                        mask: &mask,
+                    })?
+                } else {
+                    op.apply_without_label_image(ConnectedComponentsArgs { mask: &mask })?
+                };
+                let count = if row.operation == "component_stats_quad_like_candidates" {
+                    components
+                        .items
+                        .iter()
+                        .filter(|component| is_quad_like_component_candidate(**component))
+                        .count()
+                } else {
+                    components.items.len()
+                };
+                checksum = checksum.saturating_add(count as u64);
             }
             scratch_high_water_bytes = op.scratch_capacity_bytes();
+            if row.operation == "component_stats_run_length_release_workspace" {
+                let components = op.take_components_and_release_retained_workspace();
+                checksum = checksum.saturating_add(components.items.len() as u64);
+            }
+            retained_buffer_bytes = op.retained_workspace_capacity_bytes();
         }
         "downscale" => {
             let mut op = MaskDownscale::new(MaskDownscaleConfig { factor: 2 });
@@ -259,7 +401,11 @@ pub(crate) fn run_mask_catalog_row(
                 op.apply(MaskInPlaceArgs { mask: &mut dst })?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
-            scratch_high_water_bytes = op.scratch_diagnostics().peak_capacity_bytes;
+            set_scratch_diagnostics(
+                op.scratch_diagnostics(),
+                &mut scratch_high_water_bytes,
+                &mut retained_buffer_bytes,
+            );
         }
         "clear_border" => {
             let mut op = BorderClear::new();
@@ -282,7 +428,11 @@ pub(crate) fn run_mask_catalog_row(
                     },
                 )? as u64);
             }
-            scratch_high_water_bytes = op.scratch_diagnostics().peak_capacity_bytes;
+            set_scratch_diagnostics(
+                op.scratch_diagnostics(),
+                &mut scratch_high_water_bytes,
+                &mut retained_buffer_bytes,
+            );
         }
         "flood_fill_luma_tolerance" => {
             let mut op = ToleranceLumaFloodFill::new(LumaFloodFillConfig {
@@ -297,14 +447,23 @@ pub(crate) fn run_mask_catalog_row(
                     seed_y: size.height / 2,
                 })? as u64);
             }
-            scratch_high_water_bytes = op.scratch_diagnostics().peak_capacity_bytes;
+            set_scratch_diagnostics(
+                op.scratch_diagnostics(),
+                &mut scratch_high_water_bytes,
+                &mut retained_buffer_bytes,
+            );
         }
-        "distance_transform" | "distance_transform_chessboard" | "distance_transform_l2" => {
+        "distance_transform"
+        | "distance_transform_cityblock"
+        | "distance_transform_chessboard"
+        | "distance_transform_l2"
+        | "distance_transform_signed_l2_bias128" => {
             let mut op = DistanceTransform::new();
             let metric = match row.operation {
-                "distance_transform" => DistanceMetric::L1,
+                "distance_transform" | "distance_transform_cityblock" => DistanceMetric::L1,
                 "distance_transform_chessboard" => DistanceMetric::Chessboard,
                 "distance_transform_l2" => DistanceMetric::L2,
+                "distance_transform_signed_l2_bias128" => DistanceMetric::SignedL2Bias128,
                 _ => unreachable!("distance transform operation filter matched unknown metric"),
             };
             for _ in 0..iterations {
@@ -317,7 +476,15 @@ pub(crate) fn run_mask_catalog_row(
                 )?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
-            scratch_high_water_bytes = op.scratch_diagnostics().peak_capacity_bytes;
+            set_scratch_diagnostics(
+                op.scratch_diagnostics(),
+                &mut scratch_high_water_bytes,
+                &mut retained_buffer_bytes,
+            );
+            if row.operation == "distance_transform_signed_l2_bias128" {
+                retained_buffer_bytes =
+                    retained_buffer_bytes.saturating_add(op.retained_temp_capacity_bytes());
+            }
         }
         "remove_small_noise" => {
             let mut op = RemoveSmallNoise::new(AreaCleanupConfig { max_area: 16 });
@@ -344,7 +511,11 @@ pub(crate) fn run_mask_catalog_row(
                 })?;
                 checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
             }
-            scratch_high_water_bytes = op.scratch_diagnostics().peak_capacity_bytes;
+            set_scratch_diagnostics(
+                op.scratch_diagnostics(),
+                &mut scratch_high_water_bytes,
+                &mut retained_buffer_bytes,
+            );
         }
         "filter_majority" => {
             let mut op = MajorityFilter::new(NeighborhoodConfig {
@@ -462,7 +633,7 @@ pub(crate) fn run_mask_catalog_row(
         }
     }
 
-    finish_report_with_scratch(
+    finish_report_with_memory(
         row,
         size,
         iterations,
@@ -470,5 +641,31 @@ pub(crate) fn run_mask_catalog_row(
         start,
         checksum,
         scratch_high_water_bytes,
+        retained_buffer_bytes,
     )
+}
+
+fn set_scratch_diagnostics(
+    diagnostics: eidos_scratch::ScratchDiagnostics,
+    scratch_high_water_bytes: &mut usize,
+    retained_buffer_bytes: &mut usize,
+) {
+    *scratch_high_water_bytes = diagnostics.peak_capacity_bytes;
+    *retained_buffer_bytes = (*retained_buffer_bytes).max(diagnostics.capacity_bytes);
+}
+
+fn is_quad_like_component_candidate(component: eidos_mask::Component) -> bool {
+    const MIN_AREA: u32 = 64;
+    const MIN_SIDE: u32 = 8;
+    const MAX_ASPECT_NUM: u32 = 3;
+    const MAX_ASPECT_DEN: u32 = 1;
+
+    let width = component.width();
+    let height = component.height();
+    if component.area < MIN_AREA || width < MIN_SIDE || height < MIN_SIDE {
+        return false;
+    }
+    let long = width.max(height);
+    let short = width.min(height).max(1);
+    long.saturating_mul(MAX_ASPECT_DEN) <= short.saturating_mul(MAX_ASPECT_NUM)
 }
