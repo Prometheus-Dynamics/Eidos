@@ -7,12 +7,19 @@ use eidos_aruco::{
     QuadDetectionDecoder, dictionary,
 };
 use eidos_contour::{
-    ContourFinder, ContourFinderArgs, ContourFinderConfig, ContourFinderRoiArgs, ContourMeasurer,
-    ContourTraceAlgorithm, PointF, PointI, RectI, quad_candidate,
+    ContourApproximationMode, ContourFinder, ContourFinderArgs, ContourFinderConfig,
+    ContourFinderRoiArgs, ContourQuadExtractionConfig, ContourQuadExtractor, ContourTraceAlgorithm,
+    DouglasPeuckerConfig, DouglasPeuckerEpsilonPolicy, PointF, PointI,
 };
-use eidos_core::{ColorSpace, EidosError, FourCc, FrameLease, MaskFrame, MediaFormat};
+use eidos_core::{
+    ColorSpace, CvInstrumentedOp, CvMetricsLevel, CvOperationMetrics, EidosError, FourCc,
+    FrameLease, MaskFrame, MediaFormat,
+};
 use eidos_frame::FrameRoi;
-use eidos_mask::{AdaptiveMeanThreshold, AdaptiveThresholdConfig, ThresholdArgs};
+use eidos_mask::{
+    AdaptiveMeanThreshold, AdaptiveThresholdConfig, ThresholdArgs, ThresholdPolarity,
+};
+use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ArucoDetectorConfig {
@@ -36,6 +43,7 @@ impl Default for ArucoDetectorConfig {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ArucoMaskPrepConfig {
     pub adaptive: AdaptiveThresholdConfig,
+    pub invert: bool,
 }
 
 impl Default for ArucoMaskPrepConfig {
@@ -45,6 +53,7 @@ impl Default for ArucoMaskPrepConfig {
                 radius: 3,
                 offset: 7,
             },
+            invert: true,
         }
     }
 }
@@ -56,6 +65,7 @@ pub struct ArucoMaskPrepArgs<'a> {
 
 pub struct ArucoMaskPrep {
     threshold: AdaptiveMeanThreshold,
+    invert: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,15 +82,14 @@ impl Default for CandidateQuadFinderConfig {
             min_width: 4,
             min_height: 4,
             min_points: 4,
-            contour_algorithm: ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing,
+            contour_algorithm: ContourTraceAlgorithm::SuzukiAbeCcompBorderFollowing,
         }
     }
 }
 
 pub struct CandidateQuadFinder {
-    config: CandidateQuadFinderConfig,
     contours: ContourFinder,
-    measurer: ContourMeasurer,
+    extractor: ContourQuadExtractor,
     quads: ArucoQuads,
     last_report: CandidateQuadFinderReport,
 }
@@ -88,8 +97,18 @@ pub struct CandidateQuadFinder {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CandidateQuadFinderReport {
     pub contour_count: usize,
+    pub contour_point_count: usize,
     pub accepted_count: usize,
     pub rejected_count: usize,
+    pub below_min_points_count: usize,
+    pub below_min_bounds_count: usize,
+    pub approximation_not_four_count: usize,
+    pub non_convex_count: usize,
+    pub degenerate_area_count: usize,
+    pub contour_elapsed: Duration,
+    pub contour_background_elapsed: Duration,
+    pub contour_raster_follow_elapsed: Duration,
+    pub filter_elapsed: Duration,
 }
 
 pub struct CandidateQuadFinderArgs<'a> {
@@ -462,27 +481,53 @@ impl ArucoMaskPrep {
     pub fn new(config: ArucoMaskPrepConfig) -> Self {
         Self {
             threshold: AdaptiveMeanThreshold::new(config.adaptive),
+            invert: config.invert,
         }
     }
 
     pub fn apply(&mut self, args: ArucoMaskPrepArgs<'_>) -> EidosResult<()> {
-        self.threshold.apply(ThresholdArgs {
-            src: args.src,
-            dst: args.dst,
-        })
+        if self.invert {
+            self.threshold.apply_with_polarity(
+                ThresholdArgs {
+                    src: args.src,
+                    dst: args.dst,
+                },
+                ThresholdPolarity::BinaryInv,
+            )?;
+        } else {
+            self.threshold.apply(ThresholdArgs {
+                src: args.src,
+                dst: args.dst,
+            })?;
+        }
+        Ok(())
     }
 }
 
 impl CandidateQuadFinder {
     pub fn new(config: CandidateQuadFinderConfig) -> Self {
         Self {
-            config,
             contours: ContourFinder::new(ContourFinderConfig {
                 external_only: true,
                 algorithm: config.contour_algorithm,
+                approximation: contour_approximation_for_candidate_source(
+                    config.contour_algorithm,
+                ),
                 ..ContourFinderConfig::default()
             }),
-            measurer: ContourMeasurer::new(),
+            extractor: ContourQuadExtractor::new(ContourQuadExtractionConfig {
+                min_width: config.min_width,
+                min_height: config.min_height,
+                min_points: config.min_points,
+                douglas_peucker: Some(DouglasPeuckerConfig {
+                    epsilon: 0.0,
+                    closed: true,
+                    epsilon_policy: DouglasPeuckerEpsilonPolicy::PerimeterFraction {
+                        fraction: 0.05,
+                        min: 1.0,
+                    },
+                }),
+            }),
             quads: ArucoQuads::default(),
             last_report: CandidateQuadFinderReport::default(),
         }
@@ -492,13 +537,20 @@ impl CandidateQuadFinder {
         &mut self,
         args: CandidateQuadFinderArgs<'_>,
     ) -> EidosResult<(&ArucoQuads, CandidateQuadFinderReport)> {
-        let contours = self.contours.apply(ContourFinderArgs { mask: args.mask })?;
+        let contour_start = std::time::Instant::now();
+        let contour_output = self
+            .contours
+            .apply_with_metrics(ContourFinderArgs { mask: args.mask })?;
+        let contour_elapsed = contour_start.elapsed();
+        let contour_stage_timings = contour_stage_timings(&contour_output.metrics);
         apply_candidate_contours(
-            self.config,
-            &mut self.measurer,
+            &mut self.extractor,
             &mut self.quads,
             &mut self.last_report,
-            contours,
+            contour_output.contours,
+            contour_output.measurements,
+            contour_elapsed,
+            contour_stage_timings,
         )
     }
 
@@ -506,53 +558,94 @@ impl CandidateQuadFinder {
         &mut self,
         args: CandidateQuadFinderRoiArgs<'_>,
     ) -> EidosResult<(&ArucoQuads, CandidateQuadFinderReport)> {
-        let contours = self.contours.apply_roi(ContourFinderRoiArgs {
+        let contour_start = std::time::Instant::now();
+        let contour_output = self.contours.apply_roi_with_metrics(ContourFinderRoiArgs {
             mask: args.mask,
             roi: args.roi,
         })?;
+        let contour_elapsed = contour_start.elapsed();
+        let contour_stage_timings = contour_stage_timings(&contour_output.metrics);
         apply_candidate_contours(
-            self.config,
-            &mut self.measurer,
+            &mut self.extractor,
             &mut self.quads,
             &mut self.last_report,
-            contours,
+            contour_output.contours,
+            contour_output.measurements,
+            contour_elapsed,
+            contour_stage_timings,
         )
+    }
+
+    pub fn set_contour_metrics_level(&mut self, level: CvMetricsLevel) {
+        self.contours.set_metrics_level(level);
+    }
+}
+
+fn contour_approximation_for_candidate_source(
+    algorithm: ContourTraceAlgorithm,
+) -> ContourApproximationMode {
+    match algorithm {
+        ContourTraceAlgorithm::SuzukiAbeCcompBorderFollowing => ContourApproximationMode::None,
+        _ => ContourApproximationMode::ChainApproxSimple,
     }
 }
 
 fn apply_candidate_contours<'a>(
-    config: CandidateQuadFinderConfig,
-    measurer: &mut ContourMeasurer,
+    extractor: &mut ContourQuadExtractor,
     quads: &'a mut ArucoQuads,
     last_report: &mut CandidateQuadFinderReport,
     contours: &eidos_contour::Contours,
+    measurements: &eidos_contour::ContourMeasurements,
+    contour_elapsed: Duration,
+    contour_stage_timings: ContourStageTimings,
 ) -> EidosResult<(&'a ArucoQuads, CandidateQuadFinderReport)> {
-    let measurements = measurer.apply(contours);
+    let filter_start = std::time::Instant::now();
+    let (candidates, extraction_report) = extractor.apply_with_measurements(contours, measurements)?;
     quads.items.clear();
     *last_report = CandidateQuadFinderReport {
-        contour_count: contours.items.len(),
-        accepted_count: 0,
-        rejected_count: 0,
+        contour_count: extraction_report.contour_count,
+        contour_point_count: extraction_report.contour_point_count,
+        accepted_count: extraction_report.accepted_count,
+        rejected_count: extraction_report.rejected_count,
+        below_min_points_count: extraction_report.below_min_points_count,
+        below_min_bounds_count: extraction_report.below_min_bounds_count,
+        approximation_not_four_count: extraction_report.approximation_not_four_count,
+        non_convex_count: extraction_report.non_convex_count,
+        degenerate_area_count: extraction_report.degenerate_area_count,
+        contour_elapsed,
+        contour_background_elapsed: contour_stage_timings.background_elapsed,
+        contour_raster_follow_elapsed: contour_stage_timings.raster_follow_elapsed,
+        filter_elapsed: Duration::ZERO,
     };
-    for (contour, measurement) in contours
-        .items
-        .iter()
-        .zip(measurements.items.iter().copied())
-    {
-        if measurement.point_count < config.min_points
-            || measurement.bounds.width < config.min_width
-            || measurement.bounds.height < config.min_height
-        {
-            last_report.rejected_count = last_report.rejected_count.saturating_add(1);
-            continue;
-        }
-        let quad = quad_candidate(contour)
-            .map(|candidate| aruco_quad_from_points(candidate.quad.corners))
-            .unwrap_or_else(|| bounds_quad(measurement.bounds));
-        quads.items.push(quad);
-        last_report.accepted_count = last_report.accepted_count.saturating_add(1);
+    for candidate in &candidates.items {
+        quads
+            .items
+            .push(aruco_quad_from_points(candidate.quad.corners));
     }
+    last_report.filter_elapsed = filter_start.elapsed();
     Ok((quads, *last_report))
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct ContourStageTimings {
+    background_elapsed: Duration,
+    raster_follow_elapsed: Duration,
+}
+
+fn contour_stage_timings(metrics: &CvOperationMetrics) -> ContourStageTimings {
+    let mut timings = ContourStageTimings::default();
+    for timing in &metrics.stage_timings {
+        let elapsed = Duration::from_nanos(timing.elapsed_ns.min(u64::MAX as u128) as u64);
+        match timing.stage_id {
+            1 => timings.background_elapsed = timings.background_elapsed.saturating_add(elapsed),
+            3 => {
+                timings.raster_follow_elapsed =
+                    timings.raster_follow_elapsed.saturating_add(elapsed);
+            }
+            _ => {}
+        }
+    }
+    timings
 }
 
 fn aruco_quad_from_points(points: [PointF; 4]) -> ArucoQuad {
@@ -564,26 +657,11 @@ fn aruco_quad_from_points(points: [PointF; 4]) -> ArucoQuad {
     }
 }
 
-fn bounds_quad(bounds: RectI) -> ArucoQuad {
-    let x0 = bounds.x;
-    let y0 = bounds.y;
-    let x1 = bounds.right().saturating_sub(1);
-    let y1 = bounds.bottom().saturating_sub(1);
-    ArucoQuad {
-        corners: [
-            PointI { x: x0, y: y0 },
-            PointI { x: x1, y: y0 },
-            PointI { x: x1, y: y1 },
-            PointI { x: x0, y: y1 },
-        ],
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use eidos_aruco::ArucoDetection2d;
-    use eidos_test_fixtures::{FixturePattern, FixtureSize, FrameFixture, KnownMarkerDictionary};
+    use eidos_test_fixtures::{FixturePattern, FixtureSize, FrameFixture};
 
     #[test]
     fn mask_prep_writes_to_caller_provided_mask() {
@@ -611,6 +689,7 @@ mod tests {
                 radius: 0,
                 offset: 0,
             },
+            invert: false,
         })
         .apply(ArucoMaskPrepArgs {
             src: &frame,
@@ -727,26 +806,21 @@ mod tests {
     #[test]
     fn full_detector_runs_pipeline() {
         let dict = dictionary(ArucoDictionaryKind::Aruco4x4_50);
-        let frame = FrameFixture::new(FixtureSize {
-            width: 4,
-            height: 4,
-        })
-        .known_marker(KnownMarkerDictionary::Aruco4x4_50, 22, 0)
-        .build()
-        .expect("frame");
+        let frame = bordered_marker_frame(22, 0);
 
         let output = ArucoDetector::new(ArucoDetectorConfig {
             dictionary: ArucoDictionaryKind::Aruco4x4_50,
             max_correction_bits: dict.max_correction_bits,
             mask: ArucoMaskPrepConfig {
                 adaptive: AdaptiveThresholdConfig {
-                    radius: 0,
+                    radius: 1,
                     offset: 0,
                 },
+                invert: true,
             },
             quads: CandidateQuadFinderConfig {
-                min_width: 4,
-                min_height: 4,
+                min_width: 6,
+                min_height: 6,
                 min_points: 4,
                 contour_algorithm: ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing,
             },
@@ -834,25 +908,20 @@ mod tests {
     #[test]
     fn full_detector_can_reuse_detection_output() {
         let dict = dictionary(ArucoDictionaryKind::Aruco4x4_50);
-        let frame = FrameFixture::new(FixtureSize {
-            width: 4,
-            height: 4,
-        })
-        .known_marker(KnownMarkerDictionary::Aruco4x4_50, 22, 0)
-        .build()
-        .expect("frame");
+        let frame = bordered_marker_frame(22, 0);
         let config = ArucoDetectorConfig {
             dictionary: ArucoDictionaryKind::Aruco4x4_50,
             max_correction_bits: dict.max_correction_bits,
             mask: ArucoMaskPrepConfig {
                 adaptive: AdaptiveThresholdConfig {
-                    radius: 0,
+                    radius: 1,
                     offset: 0,
                 },
+                invert: true,
             },
             quads: CandidateQuadFinderConfig {
-                min_width: 4,
-                min_height: 4,
+                min_width: 6,
+                min_height: 6,
                 min_points: 4,
                 contour_algorithm: ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing,
             },
@@ -885,26 +954,21 @@ mod tests {
     #[test]
     fn full_detector_accepts_candidate_roi() {
         let dict = dictionary(ArucoDictionaryKind::Aruco4x4_50);
-        let frame = FrameFixture::new(FixtureSize {
-            width: 4,
-            height: 4,
-        })
-        .known_marker(KnownMarkerDictionary::Aruco4x4_50, 22, 0)
-        .build()
-        .expect("frame");
+        let frame = bordered_marker_frame(22, 0);
 
         let output = ArucoDetector::new(ArucoDetectorConfig {
             dictionary: ArucoDictionaryKind::Aruco4x4_50,
             max_correction_bits: dict.max_correction_bits,
             mask: ArucoMaskPrepConfig {
                 adaptive: AdaptiveThresholdConfig {
-                    radius: 0,
+                    radius: 1,
                     offset: 0,
                 },
+                invert: true,
             },
             quads: CandidateQuadFinderConfig {
-                min_width: 4,
-                min_height: 4,
+                min_width: 6,
+                min_height: 6,
                 min_points: 4,
                 contour_algorithm: ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing,
             },
@@ -914,8 +978,8 @@ mod tests {
             roi: FrameRoi {
                 x: 0,
                 y: 0,
-                width: 4,
-                height: 4,
+                width: 8,
+                height: 8,
             },
         })
         .expect("detect");
@@ -975,6 +1039,7 @@ mod tests {
                     radius: 0,
                     offset: 0,
                 },
+                invert: false,
             },
             quads: CandidateQuadFinderConfig {
                 min_width: 4,
@@ -1020,6 +1085,7 @@ mod tests {
                     radius: 0,
                     offset: 0,
                 },
+                invert: false,
             },
             quads: CandidateQuadFinderConfig {
                 min_width: 4,
@@ -1068,33 +1134,22 @@ mod tests {
             max_correction_bits: dictionary(ArucoDictionaryKind::Aruco4x4_50).max_correction_bits,
             mask: ArucoMaskPrepConfig {
                 adaptive: AdaptiveThresholdConfig {
-                    radius: 0,
+                    radius: 1,
                     offset: 0,
                 },
+                invert: true,
             },
             quads: CandidateQuadFinderConfig {
-                min_width: 4,
-                min_height: 4,
+                min_width: 6,
+                min_height: 6,
                 min_points: 4,
                 contour_algorithm: ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing,
             },
         };
-        let plan = PreparedArucoDetectorPlan::new(config, 4, 4).expect("plan");
+        let plan = PreparedArucoDetectorPlan::new(config, 8, 8).expect("plan");
         let mut detector = plan.detector();
-        let first = FrameFixture::new(FixtureSize {
-            width: 4,
-            height: 4,
-        })
-        .known_marker(KnownMarkerDictionary::Aruco4x4_50, 22, 0)
-        .build()
-        .expect("first frame");
-        let second = FrameFixture::new(FixtureSize {
-            width: 4,
-            height: 4,
-        })
-        .known_marker(KnownMarkerDictionary::Aruco4x4_50, 22, 0)
-        .build()
-        .expect("second frame");
+        let first = bordered_marker_frame(22, 0);
+        let second = bordered_marker_frame(22, 0);
 
         let first_output = plan
             .apply_with_report(&mut detector, &first)
@@ -1115,26 +1170,21 @@ mod tests {
             max_correction_bits: dictionary(ArucoDictionaryKind::Aruco4x4_50).max_correction_bits,
             mask: ArucoMaskPrepConfig {
                 adaptive: AdaptiveThresholdConfig {
-                    radius: 0,
+                    radius: 1,
                     offset: 0,
                 },
+                invert: true,
             },
             quads: CandidateQuadFinderConfig {
-                min_width: 4,
-                min_height: 4,
+                min_width: 6,
+                min_height: 6,
                 min_points: 4,
                 contour_algorithm: ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing,
             },
         };
-        let plan = PreparedArucoDetectorPlan::new(config, 4, 4).expect("plan");
+        let plan = PreparedArucoDetectorPlan::new(config, 8, 8).expect("plan");
         let mut detector = plan.detector();
-        let frame = FrameFixture::new(FixtureSize {
-            width: 4,
-            height: 4,
-        })
-        .known_marker(KnownMarkerDictionary::Aruco4x4_50, 22, 0)
-        .build()
-        .expect("frame");
+        let frame = bordered_marker_frame(22, 0);
         let mut detections = ArucoDetections {
             items: Vec::with_capacity(4),
         };
@@ -1179,5 +1229,35 @@ mod tests {
         .build()
         .expect("frame");
         assert!(plan.apply_with_report(&mut wrong_detector, &frame).is_err());
+    }
+
+    fn bordered_marker_frame(id: u32, rotation: u8) -> FrameLease {
+        let dict = dictionary(ArucoDictionaryKind::Aruco4x4_50);
+        let grid = eidos_aruco::BitGrid::from_marker(dict, id, rotation).expect("marker grid");
+        let mut frame = FrameFixture::new(FixtureSize {
+            width: 8,
+            height: 8,
+        })
+        .pattern(FixturePattern::Solid(255))
+        .build()
+        .expect("frame");
+        frame
+            .visible_rows_mut(0)
+            .expect("rows")
+            .for_each_row_mut(|y, mut row| {
+                if y == 1 || y == 6 {
+                    row.data()[1..=6].fill(0);
+                    return;
+                }
+                if !(2..=5).contains(&y) {
+                    return;
+                }
+                row.data()[1] = 0;
+                row.data()[6] = 0;
+                for x in 0..4 {
+                    row.data()[x + 2] = if grid.bit(x, y - 2) { 255 } else { 0 };
+                }
+            });
+        frame
     }
 }

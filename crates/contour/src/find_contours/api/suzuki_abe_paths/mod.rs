@@ -16,7 +16,13 @@ impl ContourFinder {
             return;
         }
         self.boundary_marks.ensure_clear(pixels);
+        let stage = self.metrics.level().records_detailed().then(Instant::now);
         self.mark_frame_connected_background(mask_rows, width, height, pixels);
+        if let Some(stage) = stage {
+            self.metrics
+                .record_stage_timing(1, stage.elapsed().as_nanos());
+        }
+        let stage = self.metrics.level().records_detailed().then(Instant::now);
         for y in 0..height {
             let row = mask_rows[y];
             let row_base = y * width;
@@ -38,7 +44,7 @@ impl ContourFinder {
                         self.border_pixels_visited = self
                             .border_pixels_visited
                             .saturating_add(contour.points.len() as u64);
-                        self.contours.items.push(contour);
+                        self.push_contour(contour);
                         self.hierarchy.push(ContourHierarchyEntry::default());
                     }
                 }
@@ -46,6 +52,10 @@ impl ContourFinder {
                     x += 1;
                 }
             }
+        }
+        if let Some(stage) = stage {
+            self.metrics
+                .record_stage_timing(3, stage.elapsed().as_nanos());
         }
     }
 
@@ -110,6 +120,7 @@ impl ContourFinder {
             return;
         }
         self.suzuki_labels_i16 = Vec::new();
+        let stage = self.metrics.level().records_detailed().then(Instant::now);
         self.suzuki_labels.resize(pixels, 0);
         self.record_suzuki_ccomp_label_storage(32);
         for y in 0..height {
@@ -126,8 +137,13 @@ impl ContourFinder {
         self.suzuki_nbd_to_contour.resize(2, SUZUKI_NO_CONTOUR);
         self.suzuki_border_parent_nbd.resize(2, 1);
         self.suzuki_border_is_hole.resize(2, false);
+        if let Some(stage) = stage {
+            self.metrics
+                .record_stage_timing(2, stage.elapsed().as_nanos());
+        }
 
         let mut nbd = 1i32;
+        let stage = self.metrics.level().records_detailed().then(Instant::now);
         for y in 0..height {
             let mut lnbd = 1i32;
             for x in 0..width {
@@ -180,18 +196,35 @@ impl ContourFinder {
                         None
                     };
 
-                    let contour = trace_suzuki_abe_border(
-                        &mut self.suzuki_labels,
-                        &mut self.point_buffers,
-                        self.config.roi_offset,
-                        width,
-                        height,
-                        x as isize,
-                        y as isize,
-                        neighbor_x,
-                        neighbor_y,
-                        nbd,
-                    );
+                    let contour = if self.config.approximation
+                        == ContourApproximationMode::ChainApproxSimple
+                    {
+                        trace_suzuki_abe_border::<true>(
+                            &mut self.suzuki_labels,
+                            &mut self.point_buffers,
+                            self.config.roi_offset,
+                            width,
+                            height,
+                            x as isize,
+                            y as isize,
+                            neighbor_x,
+                            neighbor_y,
+                            nbd,
+                        )
+                    } else {
+                        trace_suzuki_abe_border::<false>(
+                            &mut self.suzuki_labels,
+                            &mut self.point_buffers,
+                            self.config.roi_offset,
+                            width,
+                            height,
+                            x as isize,
+                            y as isize,
+                            neighbor_x,
+                            neighbor_y,
+                            nbd,
+                        )
+                    };
                     self.borders_followed = self.borders_followed.saturating_add(1);
                     self.border_pixels_visited = self
                         .border_pixels_visited
@@ -201,8 +234,7 @@ impl ContourFinder {
                         if contour.points.is_empty() {
                             None
                         } else {
-                            let contour_index = self.contours.items.len();
-                            self.contours.items.push(contour);
+                            let contour_index = self.push_contour(contour);
                             let next_sibling = parent
                                 .and_then(|parent_index| self.hierarchy.get(parent_index))
                                 .and_then(|entry| entry.first_child);
@@ -241,6 +273,10 @@ impl ContourFinder {
                 }
             }
         }
+        if let Some(stage) = stage {
+            self.metrics
+                .record_stage_timing(3, stage.elapsed().as_nanos());
+        }
     }
 
     pub(crate) fn trace_suzuki_abe_ccomp_borders_u8(
@@ -255,6 +291,7 @@ impl ContourFinder {
         let padded_width = width + 2;
         let padded_height = height + 2;
         let padded_pixels = padded_width * padded_height;
+        let stage = self.metrics.level().records_detailed().then(Instant::now);
         self.suzuki_labels_u8.resize(padded_pixels, 0);
         self.suzuki_u8_row_states.resize(height, SUZUKI_ROW_EMPTY);
         self.suzuki_labels_u8[..padded_width].fill(0);
@@ -308,8 +345,13 @@ impl ContourFinder {
         self.suzuki_nbd_to_contour.resize(2, SUZUKI_NO_CONTOUR);
         self.suzuki_border_parent_nbd.resize(2, 1);
         self.suzuki_border_is_hole.resize(2, false);
+        if let Some(stage) = stage {
+            self.metrics
+                .record_stage_timing(2, stage.elapsed().as_nanos());
+        }
 
         let mut nbd = 1i32;
+        let stage = self.metrics.level().records_detailed().then(Instant::now);
         for y in 1..=height {
             match self.suzuki_u8_row_states[y - 1] {
                 SUZUKI_ROW_EMPTY => continue,
@@ -388,6 +430,10 @@ impl ContourFinder {
                 }
             }
         }
+        if let Some(stage) = stage {
+            self.metrics
+                .record_stage_timing(3, stage.elapsed().as_nanos());
+        }
         false
     }
 
@@ -398,7 +444,7 @@ impl ContourFinder {
             return;
         }
         push_frame_boundary_points(&mut points, self.config.roi_offset, width, height);
-        self.contours.items.push(Contour { points });
+        self.push_contour(Contour { points });
         self.hierarchy.push(ContourHierarchyEntry::default());
     }
 
@@ -476,17 +522,31 @@ impl ContourFinder {
             None
         };
 
-        let contour = trace_suzuki_abe_border_u8(
-            &mut self.suzuki_labels_u8,
-            &mut self.point_buffers,
-            self.config.roi_offset,
-            padded_width,
-            start_x,
-            start_y,
-            neighbor_x,
-            neighbor_y,
-            nbd,
-        );
+        let contour = if self.config.approximation == ContourApproximationMode::ChainApproxSimple {
+            trace_suzuki_abe_border_u8::<true>(
+                &mut self.suzuki_labels_u8,
+                &mut self.point_buffers,
+                self.config.roi_offset,
+                padded_width,
+                start_x,
+                start_y,
+                neighbor_x,
+                neighbor_y,
+                nbd,
+            )
+        } else {
+            trace_suzuki_abe_border_u8::<false>(
+                &mut self.suzuki_labels_u8,
+                &mut self.point_buffers,
+                self.config.roi_offset,
+                padded_width,
+                start_x,
+                start_y,
+                neighbor_x,
+                neighbor_y,
+                nbd,
+            )
+        };
         self.borders_followed = self.borders_followed.saturating_add(1);
         self.border_pixels_visited = self
             .border_pixels_visited
@@ -496,8 +556,7 @@ impl ContourFinder {
             if contour.points.is_empty() {
                 None
             } else {
-                let contour_index = self.contours.items.len();
-                self.contours.items.push(contour);
+                let contour_index = self.push_contour(contour);
                 let next_sibling = parent
                     .and_then(|parent_index| self.hierarchy.get(parent_index))
                     .and_then(|entry| entry.first_child);
@@ -537,6 +596,7 @@ impl ContourFinder {
         height: usize,
         pixels: usize,
     ) -> bool {
+        let stage = self.metrics.level().records_detailed().then(Instant::now);
         self.suzuki_labels_i16.resize(pixels, 0);
         for y in 0..height {
             let row = mask_rows[y];
@@ -552,8 +612,13 @@ impl ContourFinder {
         self.suzuki_nbd_to_contour.resize(2, SUZUKI_NO_CONTOUR);
         self.suzuki_border_parent_nbd.resize(2, 1);
         self.suzuki_border_is_hole.resize(2, false);
+        if let Some(stage) = stage {
+            self.metrics
+                .record_stage_timing(2, stage.elapsed().as_nanos());
+        }
 
         let mut nbd = 1i32;
+        let stage = self.metrics.level().records_detailed().then(Instant::now);
         for y in 0..height {
             let mut lnbd = 1i32;
             let row_base = y * width;
@@ -576,6 +641,10 @@ impl ContourFinder {
                     if nbd == i16::MAX as i32 {
                         self.contours.items.clear();
                         self.hierarchy.clear();
+                        if let Some(stage) = stage.as_ref() {
+                            self.metrics
+                                .record_stage_timing(3, stage.elapsed().as_nanos());
+                        }
                         return true;
                     }
                     nbd += 1;
@@ -611,6 +680,10 @@ impl ContourFinder {
                     if nbd == i16::MAX as i32 {
                         self.contours.items.clear();
                         self.hierarchy.clear();
+                        if let Some(stage) = stage.as_ref() {
+                            self.metrics
+                                .record_stage_timing(3, stage.elapsed().as_nanos());
+                        }
                         return true;
                     }
                     nbd += 1;
@@ -630,6 +703,10 @@ impl ContourFinder {
                     );
                 }
             }
+        }
+        if let Some(stage) = stage {
+            self.metrics
+                .record_stage_timing(3, stage.elapsed().as_nanos());
         }
         false
     }
@@ -659,18 +736,33 @@ impl ContourFinder {
             None
         };
 
-        let contour = trace_suzuki_abe_border_i16(
-            &mut self.suzuki_labels_i16,
-            &mut self.point_buffers,
-            self.config.roi_offset,
-            width,
-            height,
-            start_x as isize,
-            start_y as isize,
-            neighbor_x,
-            neighbor_y,
-            nbd,
-        );
+        let contour = if self.config.approximation == ContourApproximationMode::ChainApproxSimple {
+            trace_suzuki_abe_border_i16::<true>(
+                &mut self.suzuki_labels_i16,
+                &mut self.point_buffers,
+                self.config.roi_offset,
+                width,
+                height,
+                start_x as isize,
+                start_y as isize,
+                neighbor_x,
+                neighbor_y,
+                nbd,
+            )
+        } else {
+            trace_suzuki_abe_border_i16::<false>(
+                &mut self.suzuki_labels_i16,
+                &mut self.point_buffers,
+                self.config.roi_offset,
+                width,
+                height,
+                start_x as isize,
+                start_y as isize,
+                neighbor_x,
+                neighbor_y,
+                nbd,
+            )
+        };
         self.borders_followed = self.borders_followed.saturating_add(1);
         self.border_pixels_visited = self
             .border_pixels_visited
@@ -680,8 +772,7 @@ impl ContourFinder {
             if contour.points.is_empty() {
                 None
             } else {
-                let contour_index = self.contours.items.len();
-                self.contours.items.push(contour);
+                let contour_index = self.push_contour(contour);
                 let next_sibling = parent
                     .and_then(|parent_index| self.hierarchy.get(parent_index))
                     .and_then(|entry| entry.first_child);

@@ -309,6 +309,28 @@ Mask comparison:
     - Contour trace <= `5 ms`
     - Quad filter <= `1 ms`
     - Decode <= `2 ms`
+    - Progress pass: detector candidate source now uses trace-time contour
+      measurements, so quad filtering no longer remeasures every contour.
+      Local candidate filter dropped from the baseline `1.82 ms` to
+      `326.83 us` on the external path.
+    - Backend comparison on the same ArUco mask polarity showed
+      `LinkRunsExternalBoundary` is not valid for this detector fixture yet:
+      it averaged `5.87 ms` locally but produced `0.00` detections/frame.
+    - Current default candidate source is
+      `SuzukiAbeCcompBorderFollowing` with full contour output. This avoids the
+      external-background flood and improves detection count on the 200-frame
+      fixture.
+    - Current best local default, 200 predecoded 1280x800 gray frames:
+      mask `2.72 ms`, contour `4.71 ms`, filter `626.39 us`, decode
+      `840.42 us`, detector total `9.35 ms`, detections/frame `0.94`.
+    - Current best CM5 default, same fixture:
+      mask `4.39 ms`, contour `11.68 ms`, filter `979.25 us`, decode
+      `1.91 ms`, detector total `19.78 ms`, detections/frame `0.94`.
+    - CCOMP `ChainApproxSimple` is implemented and tested, but it is not the
+      default for this detector path because CM5 regressed from `19.78 ms` to
+      `20.30 ms` despite reducing emitted points.
+    - Remaining bottleneck is contour trace, specifically CCOMP scan/follow
+      at `9.43 ms` on CM5; mask is also over target at `4.39 ms`.
 
 27. [ ] Second scalar/generic target: CM5 primitive path under `5 ms`.
     - Requires CHAIN_APPROX_SIMPLE, tighter candidates, and no extra full-frame

@@ -1,6 +1,8 @@
 pub(crate) use super::*;
-use eidos_frame::{first_nonzero_u8, last_nonzero_u8, slice_has_nonzero_u8, slice_has_zero_u8};
-pub(crate) fn trace_suzuki_abe_border_u8(
+use eidos_frame::{
+    first_nonzero_u8, last_nonzero_u8, row_all_nonzero_u8, row_all_zero_u8, slice_has_zero_u8,
+};
+pub(crate) fn trace_suzuki_abe_border_u8<const CHAIN_APPROX_SIMPLE: bool>(
     labels: &mut [u8],
     point_buffers: &mut Vec<Vec<PointI>>,
     roi_offset: PointI,
@@ -29,7 +31,7 @@ pub(crate) fn trace_suzuki_abe_border_u8(
         &direction_offsets,
     ) else {
         labels[start_index] = nbd | SUZUKI_U8_RIGHT_FLAG;
-        points.push(PointI {
+        push_contour_point::<CHAIN_APPROX_SIMPLE>(&mut points, PointI {
             x: (start_x as i32 - 1).saturating_add(roi_offset.x),
             y: (start_y as i32 - 1).saturating_add(roi_offset.y),
         });
@@ -53,7 +55,7 @@ pub(crate) fn trace_suzuki_abe_border_u8(
             break;
         };
 
-        points.push(PointI {
+        push_contour_point::<CHAIN_APPROX_SIMPLE>(&mut points, PointI {
             x: (current_x as i32 - 1).saturating_add(roi_offset.x),
             y: (current_y as i32 - 1).saturating_add(roi_offset.y),
         });
@@ -83,7 +85,7 @@ pub(crate) fn trace_suzuki_abe_border_u8(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn trace_suzuki_abe_border(
+pub(crate) fn trace_suzuki_abe_border<const CHAIN_APPROX_SIMPLE: bool>(
     labels: &mut [i32],
     point_buffers: &mut Vec<Vec<PointI>>,
     roi_offset: PointI,
@@ -103,7 +105,7 @@ pub(crate) fn trace_suzuki_abe_border(
     ) else {
         if let Some(index) = suzuki_index(width, height, start_x, start_y) {
             labels[index] = -nbd;
-            points.push(PointI {
+            push_contour_point::<CHAIN_APPROX_SIMPLE>(&mut points, PointI {
                 x: (start_x as i32).saturating_add(roi_offset.x),
                 y: (start_y as i32).saturating_add(roi_offset.y),
             });
@@ -126,7 +128,7 @@ pub(crate) fn trace_suzuki_abe_border(
             break;
         };
 
-        points.push(PointI {
+        push_contour_point::<CHAIN_APPROX_SIMPLE>(&mut points, PointI {
             x: (current.x as i32).saturating_add(roi_offset.x),
             y: (current.y as i32).saturating_add(roi_offset.y),
         });
@@ -155,7 +157,7 @@ pub(crate) fn trace_suzuki_abe_border(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn trace_suzuki_abe_border_i16(
+pub(crate) fn trace_suzuki_abe_border_i16<const CHAIN_APPROX_SIMPLE: bool>(
     labels: &mut [i16],
     point_buffers: &mut Vec<Vec<PointI>>,
     roi_offset: PointI,
@@ -175,7 +177,7 @@ pub(crate) fn trace_suzuki_abe_border_i16(
     ) else {
         if let Some(index) = suzuki_index(width, height, start_x, start_y) {
             labels[index] = -nbd;
-            points.push(PointI {
+            push_contour_point::<CHAIN_APPROX_SIMPLE>(&mut points, PointI {
                 x: (start_x as i32).saturating_add(roi_offset.x),
                 y: (start_y as i32).saturating_add(roi_offset.y),
             });
@@ -198,7 +200,7 @@ pub(crate) fn trace_suzuki_abe_border_i16(
             break;
         };
 
-        points.push(PointI {
+        push_contour_point::<CHAIN_APPROX_SIMPLE>(&mut points, PointI {
             x: (current.x as i32).saturating_add(roi_offset.x),
             y: (current.y as i32).saturating_add(roi_offset.y),
         });
@@ -442,6 +444,41 @@ pub(crate) fn suzuki_label_i16(
     suzuki_index(width, height, x, y).map_or(0, |index| labels[index])
 }
 
+#[inline]
+fn push_contour_point<const CHAIN_APPROX_SIMPLE: bool>(points: &mut Vec<PointI>, point: PointI) {
+    if CHAIN_APPROX_SIMPLE {
+        push_chain_approx_simple_point(points, point);
+    } else {
+        points.push(point);
+    }
+}
+
+#[inline]
+fn push_chain_approx_simple_point(points: &mut Vec<PointI>, point: PointI) {
+    if points.last().copied() == Some(point) {
+        return;
+    }
+    if points.len() >= 2 {
+        let previous = points[points.len() - 2];
+        let current = points[points.len() - 1];
+        if same_contour_direction(previous, current, point) {
+            let last_index = points.len() - 1;
+            points[last_index] = point;
+            return;
+        }
+    }
+    points.push(point);
+}
+
+#[inline]
+fn same_contour_direction(a: PointI, b: PointI, c: PointI) -> bool {
+    let abx = (b.x - a.x).signum();
+    let aby = (b.y - a.y).signum();
+    let bcx = (c.x - b.x).signum();
+    let bcy = (c.y - b.y).signum();
+    abx == bcx && aby == bcy
+}
+
 pub(crate) fn mask_likely_fits_suzuki_u8_budget(
     mask_rows: &[&[u8]],
     width: usize,
@@ -490,9 +527,6 @@ pub(crate) fn mask_foreground_bounds(
     let mut bottom = 0usize;
     for (y, row) in mask_rows.iter().take(height).enumerate() {
         let row = &row[..width];
-        if !slice_has_nonzero_u8(row) {
-            continue;
-        }
         let Some(row_left) = first_nonzero_u8(row) else {
             continue;
         };
@@ -519,10 +553,10 @@ pub(crate) fn mask_all_nonzero(mask_rows: &[&[u8]], width: usize, height: usize)
 
 #[inline]
 pub(crate) fn row_all_zero(row: &[u8], width: usize) -> bool {
-    !slice_has_nonzero_u8(&row[..width])
+    row_all_zero_u8(row, width)
 }
 
 #[inline]
 pub(crate) fn row_all_nonzero(row: &[u8], width: usize) -> bool {
-    !slice_has_zero_u8(&row[..width])
+    row_all_nonzero_u8(row, width)
 }
