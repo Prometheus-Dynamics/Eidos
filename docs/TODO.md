@@ -329,6 +329,11 @@ Mask comparison:
     - CCOMP `ChainApproxSimple` is implemented and tested, but it is not the
       default for this detector path because CM5 regressed from `19.78 ms` to
       `20.30 ms` despite reducing emitted points.
+    - Retested CCOMP `ChainApproxSimple` after the i16 linear border-following
+      work. It is still not a net win locally: contour regressed from
+      `2.71 ms` to `3.05 ms`, candidate filtering improved from `603.10 us` to
+      `340.92 us`, and detector total regressed from `4.44 ms` to `4.51 ms`.
+      Keep CCOMP candidate source on full contour output for now.
     - Remaining bottleneck is contour trace, specifically CCOMP scan/follow
       at `9.43 ms` on CM5; mask is also over target at `4.39 ms`.
     - Added offset-aware, polarity-aware radius-3 SIMD threshold rows for the
