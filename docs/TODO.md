@@ -388,8 +388,21 @@ Mask comparison:
     - CM5 neon after row-fill label setup:
       label setup `1.57 ms`, contour `9.82 ms`, detector total `14.17 ms`,
       detections/frame `0.94`.
-    - Task remains open because CM5 contour trace is still about `4.82 ms` above the
-      `5 ms` contour target.
+    - Changed the i16 CCOMP raster scan background-skip to use the existing
+      `first_nonzero_u8` row helper on the immutable mask instead of scalar
+      byte-by-byte zero walking. This preserves Suzuki-Abe label state and
+      contour output while letting scalar/x86/neon row scanning share the same
+      optimized primitive.
+    - Local x86 after `first_nonzero_u8` row skipping:
+      mask `308.91 us`, contour `3.25 ms`, label setup `574.39 us`, raster
+      scan/follow `2.58 ms`, filter `605.57 us`, decode `646.82 us`,
+      detector total `5.04 ms`, detections/frame `0.94`.
+    - CM5 neon after `first_nonzero_u8` row skipping:
+      mask `1.12 ms`, contour `8.40 ms`, label setup `1.36 ms`, raster
+      scan/follow `6.73 ms`, filter `960.00 us`, decode `1.40 ms`,
+      detector total `12.76 ms`, detections/frame `0.94`.
+    - Task remains open because CM5 contour trace is still about `3.40 ms`
+      above the `5 ms` contour target.
 
 27. [ ] Second scalar/generic target: CM5 primitive path under `5 ms`.
     - Requires CHAIN_APPROX_SIMPLE, tighter candidates, and no extra full-frame

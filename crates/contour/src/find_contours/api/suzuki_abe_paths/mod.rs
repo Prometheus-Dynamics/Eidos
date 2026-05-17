@@ -636,9 +636,10 @@ impl ContourFinder {
             while x < width {
                 let index = row_base + x;
                 if row[x] == 0 {
-                    while x < width && row[x] == 0 {
-                        x += 1;
-                    }
+                    let Some(offset) = eidos_frame::first_nonzero_u8(&row[x + 1..width]) else {
+                        break;
+                    };
+                    x += offset + 1;
                     continue;
                 }
                 let value = i32::from(self.suzuki_labels_i16[index]);
