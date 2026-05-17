@@ -370,7 +370,15 @@ Mask comparison:
       `3.70 ms`; CM5 neon moved from detector total `14.71 ms` / contour
       `9.82 ms` to detector total `14.67 ms` / contour `9.80 ms`. Counts and
       detections stayed identical.
-    - Task remains open because CM5 contour trace is still `4.80 ms` above the
+    - Added a generic exact packed-byte decode path for zero-correction
+      dictionaries. This preserves dictionary semantics while avoiding a full
+      Hamming scan when `max_correction_bits == 0`, which applies to the
+      current AprilTag36h11 fixture.
+    - Local x86 after exact decode:
+      decode `595.19 us`, detector total `5.61 ms`, detections/frame `0.94`.
+    - CM5 neon after exact decode:
+      decode `1.46 ms`, detector total `14.30 ms`, detections/frame `0.94`.
+    - Task remains open because CM5 contour trace is still about `4.97 ms` above the
       `5 ms` contour target.
 
 27. [ ] Second scalar/generic target: CM5 primitive path under `5 ms`.

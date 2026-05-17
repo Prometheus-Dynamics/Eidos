@@ -249,6 +249,23 @@ pub fn decode_packed_bytes(
         return Err(DecodeReject::EmptyDictionary);
     }
     let byte_count = packed_marker_bytes(dictionary.marker_size);
+    if max_correction_bits == 0 {
+        for marker in dictionary.marker_iter() {
+            for (rotation, marker_bytes) in marker.rotations.iter().enumerate() {
+                if candidate[..byte_count] == marker_bytes[..byte_count] {
+                    return Ok(DecodedMarker {
+                        id: marker.id,
+                        rotation: rotation as u8,
+                        hamming_distance: 0,
+                    });
+                }
+            }
+        }
+        return Err(DecodeReject::TooManyCorrections {
+            best_distance: 1,
+            max: 0,
+        });
+    }
     let mut best = DecodedMarker {
         id: 0,
         rotation: 0,
