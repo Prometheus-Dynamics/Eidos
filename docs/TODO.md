@@ -2,175 +2,398 @@
 
 ## Current Focus
 
-Improve the reusable Eidos CV primitives themselves. Do not tune the current detector as a special case, do not add noise cleanup stages, do not change detector behavior to hide primitive cost, and do not chase release-profile changes.
+Make the ArUco/AprilTag primitive path fast enough to be a viable CM5 building
+block before adding more acceleration work. Current target path is:
 
-Use local x86 runs as the fast inner loop. The CM5 is the validation target and should be used after meaningful local movement, not after every tiny change.
+```text
+gray frame -> adaptive mean mask -> external contours -> quad candidates -> bit decode
+```
 
-## Constraints
+Do not add detector-only shortcuts. Do not skip work because a benchmark frame
+looks easy. Do not change the claimed algorithm without naming the new algorithm
+and proving the output change. First push scalar and generic primitive quality as
+far as possible; only after that should x86/neon/rayon variants be extended.
 
-- Do not include video decode time in CV pipeline metrics.
-- Do not optimize or discuss marker decode cost for this pass.
-- Do not add detector-specific fused shortcuts as the primary solution.
-- Do not add extra cleanup/noise-reduction stages to make contour inputs easier.
-- Do not silently replace algorithms. New algorithm families must be named modes with explicit configs.
-- Do not focus on `opt-level` or profile policy right now.
-- Keep memory/scratch visible, but current priority is reducing cycles in the existing generic algorithms.
+## Baseline From Stage Comparison
 
-## Measurement Tasks
+Source: `recording_7d7ca24f`, 200 predecoded 1280x800 gray frames.
 
-1. [ ] Add per-frame CSV output to `video_detector_pipeline`.
-   - Include frame index, stage timings, pipeline total, candidate count, detection count, CLAHE config, input source mode, and backend feature set.
-   - Report p50, p90, p95, p99, min, max, and worst-frame index in the markdown summary.
-   - Keep raw-frame read/copy outside the timed CV sections.
+### Local x86
 
-2. [ ] Add a reusable command/report for the real camera clip.
-   - Source clip: `/home/sozo/Downloads/recording_7d7ca24f-cccd-439b-85d2-3f7bb69be009_1760371805089.mp4`.
-   - Local mode: ffmpeg video input is acceptable because timers exclude decode.
-   - CM5 mode: use predecoded raw gray input because CM5 ffmpeg lacks raw/image encoders.
-   - Always test no-CLAHE and CLAHE variants separately.
+| Stage | Eidos Avg | OpenCV-Like Avg | Gap |
+| --- | ---: | ---: | ---: |
+| adaptive mean threshold | 2.81 ms | 1.05 ms | 2.7x |
+| contour trace | 7.37 ms | 2.94 ms | 2.5x |
+| quad approx/filter | 1.82 ms | 0.53 ms | 3.4x |
+| pre-decode candidate source | 9.19 ms | 4.53 ms | 2.0x |
+| decode all candidates | 1.47 ms | n/a | n/a |
+| detector total | 13.71 ms | n/a | n/a |
 
-3. [ ] Add x86-to-CM5 ratio reporting.
-   - Compare matching local x86 and CM5 NEON stage rows.
-   - Track ratio per stage, not just whole pipeline.
-   - Use this to prioritize local work before CM5 validation.
+### CM5
 
-4. [ ] Keep metric folders clean.
-   - Current result files should live under `metrics/current/`.
-   - Old one-off folders should not be used as active decision inputs unless explicitly referenced in this file.
+| Stage | Eidos Avg |
+| --- | ---: |
+| adaptive mean threshold | 4.36 ms |
+| contour trace | 19.07 ms |
+| quad approx/filter | 3.86 ms |
+| pre-decode candidate source | 22.93 ms |
+| decode all candidates | 3.08 ms |
+| detector total | 31.19 ms |
 
-## Adaptive Mean Threshold
+### Key Counts
 
-Goal: improve the generic adaptive mean implementation for all radii without hard-specializing radius 3 as the first move.
+| Count | Eidos Avg | OpenCV-Like Avg | Meaning |
+| --- | ---: | ---: | --- |
+| mask foreground pixels | 70,607 | 79,770 | masks are close enough to not explain the gap |
+| contours | 3,813 | 4,310 | OpenCV traces more contours, yet is faster |
+| contour points | 50,661 | 32,196 | Eidos carries too many border points |
+| accepted quads | 76.0 | 47.6 | Eidos sends too many candidates into decode |
 
-1. [ ] Audit the current generic sliding-window path.
-   - Identify where per-pixel border checks, variable counts, row-ring tags, luma abstraction calls, and divisions happen.
-   - Write down the exact hot-loop cost before editing.
+Mask comparison:
 
-2. [ ] Split generic border and interior processing.
-   - Interior path should use constant window width/height for any radius.
-   - Border path handles clamped variable windows separately.
-   - Preserve exact output semantics.
+- Pixel agreement: `99.09%`
+- Foreground IoU: `88.35%`
+- Worst frame agreement: frame `39`, `98.73%`
 
-3. [ ] Reduce per-pixel arithmetic in the generic path.
-   - Avoid computing a mean when a direct threshold comparison is enough.
-   - Precompute constants that only depend on radius, width, or row.
-   - Avoid repeated count calculations in the interior.
+## Performance Tasks
 
-4. [ ] Tighten row and luma access.
-   - Move native row lookup out of the inner loop.
-   - Make hot kernels operate on plain slices wherever possible.
-   - Ensure `R8`, `GREY`, and `NV12` native-luma paths avoid repeated abstraction cost.
+### 1. Mask Generation: Adaptive Mean
 
-5. [ ] Rebench adaptive mean locally.
-   - Run fixture sweep at 1280x800, 720p, and 1080p.
-   - Include radii beyond 3 so the improvement is proven generic.
-   - Compare scalar and x86 where available.
+1. [x] Compare Eidos adaptive mean output to OpenCV per radius/offset using raw
+   mask dumps.
+   - Inputs: flat, gradient, sparse, dense, random, and real video frames.
+   - Required metrics: foreground count, pixel agreement, foreground IoU,
+     disagreement heat/count by border vs interior.
+   - Goal: confirm whether remaining mask mismatch is intentional threshold
+     semantics or implementation drift.
+   - Added `mask_dump_compare` and ran flat, gradient, sparse, dense, random,
+     and real 200-frame raw video comparisons. Reports live under
+     `metrics/current/mask_compare/reports/`.
+   - Synthetic flat/gradient/sparse/dense match OpenCV exactly. Random is
+     `99.49%` agreement / `98.92%` foreground IoU. Real video is `99.09%`
+     agreement / `88.35%` foreground IoU, with disagreements mostly interior,
+     so the real mismatch is not explained by border handling alone.
 
-6. [ ] Validate adaptive mean on CM5 after local improvement is real.
-   - Cross-build NEON.
-   - Run focused CM5 metrics only after local rows improve meaningfully.
+2. [x] Remove the extra full-mask inversion pass from ArUco mask prep.
+   - Current flow writes threshold output, then inverts the whole mask.
+   - Add named polarity support to adaptive threshold output:
+     `Binary` and `BinaryInv` semantics matching OpenCV naming.
+   - Expected win: save one full 1280x800 pass on every frame.
+   - Proof: exact same mask as current two-pass Eidos path, then compare against
+     OpenCV `THRESH_BINARY_INV`.
 
-## CLAHE
+3. [x] Audit adaptive mean radius 3 path for avoidable row/column work.
+   - Check if border rows and interior rows can use separate tight loops.
+   - Check whether horizontal window update still does repeated bound logic on
+     interior pixels.
+   - Check whether `count`/division can be hoisted for interior rows.
+   - Required proof: criterion/bench table for radius 3 and generic radius.
+   - Audit result: native/NV12/YUYV radius-3 routes through the u16 row-sum
+     path with separate edge/interior row loops. Interior pixels use fixed
+     horizontal width, hoisted count, and rounded-threshold tables. Current
+     proof table: `metrics/current/adaptive_mean_audit/mask.md`.
 
-Goal: make CLAHE configuration unambiguous and improve the general algorithm. Exact 256-bin CLAHE remains exact; approximate/constant-time variants must be separate named modes.
+4. [x] Add a block-size/OpenCV compatibility mode.
+   - OpenCV `blockSize=7` corresponds to radius 3.
+   - Ensure `offset`/`C` semantics are named and tested.
+   - Required proof: real-video mask agreement and synthetic oracle tests.
+   - Added `AdaptiveThresholdConfig::from_opencv_block_size` and
+     `opencv_block_size()` with odd block-size validation. Tested
+     `blockSize=7 -> radius=3` and invalid block-size rejection.
 
-1. [ ] Fix CLAHE config semantics.
-   - Document that current `tile_width` and `tile_height` are pixel tile dimensions.
-   - Add an explicit grid-style constructor/config helper so OpenCV-style `8x8` grid usage maps to pixel tile sizes.
-   - Ensure reports show both pixel tile size and derived grid count.
+### 2. Contour Trace: Suzuki-Abe External
 
-2. [ ] Rebench exact CLAHE with sane tile configs.
-   - Test OpenCV-style grid equivalent, `64x64`, `80x80`, `128x80`, and `160x100` on the real camera clip.
-   - Record candidate-count side effects separately from CLAHE runtime.
+5. [x] Implement Suzuki-Abe `CHAIN_APPROX_SIMPLE` output mode during tracing.
+   - Current evidence: Eidos averages `50,661` contour points/frame vs OpenCV
+     `32,196`, despite OpenCV seeing more contours.
+   - Do not post-compress after generating full contours if avoidable.
+   - Preserve algorithm name: `SuzukiAbeExternalBorderFollowing` with
+     `ContourApproximationMode::{None, ChainApproxSimple}`.
+   - Required proof: contour bounds and hierarchy compatibility tests.
 
-3. [ ] Audit exact CLAHE internals.
-   - Compare touched-bin bookkeeping against full 256-bin clear/scan for different tile sizes.
-   - Measure histogram build, clip/redistribute, table build, and apply stages.
-   - Choose per-tile strategy by measured cost, not by assumption.
+6. [x] Add contour approximation mode to `ContourFinderConfig`.
+   - Modes:
+     - `None`: current full border points.
+     - `ChainApproxSimple`: only direction-change/end points.
+   - Ensure all current callers default to existing behavior unless explicitly
+     changed.
+   - ArUco candidate source should opt into `ChainApproxSimple`.
 
-4. [ ] Improve exact CLAHE table generation and application.
-   - Reduce redundant table work.
-   - Reuse retained buffers/tables where semantics allow.
-   - Keep output identical for exact mode.
+7. [x] Add OpenCV-style contour-count/point-count comparison fixture.
+   - Same binary masks into OpenCV `findContours(RETR_EXTERNAL,
+     CHAIN_APPROX_SIMPLE)` and Eidos contour finder.
+   - Report: contour count, total points, bounds match rate, area/perimeter
+     deltas.
+   - This must become a regression gate for future contour work.
+   - Added `tools/opencv_contour_dump.cpp`, `eidos_contour_dump`, and
+     `contour_dump_compare`. On the 200-frame OpenCV mask dump, Eidos matches
+     OpenCV contour count exactly and has `100%` bounds match across `862,002`
+     contours. Report:
+     `metrics/current/contour_compare/eidos_vs_opencv_on_opencv_masks_1280x800_200f.md`.
 
-5. [ ] Evaluate `Clahe64` and other named bounded variants honestly.
-   - Do not call them replacements for exact CLAHE.
-   - Report quality delta and threshold/candidate impact on the real clip.
-   - Keep only variants with a clear speed/quality role.
+8. [x] Reduce per-contour allocation and Vec churn in Suzuki-Abe output.
+   - Audit point buffer reuse for thousands of small contours.
+   - Ensure contour point buffers are recycled without repeated allocation.
+   - Track allocation count or capacity high-water in metrics.
+   - Goal: zero per-frame heap growth after warmup.
+   - Added `retained_buffer_high_water_bytes` to operation metrics and wired
+     Suzuki-Abe point-buffer capacity into it.
+   - Added a 1,024-small-contour reuse regression test proving retained point
+     capacity is stable across repeated frames after warmup.
 
-6. [ ] Decide whether CLAHE should have a Rayon backend.
-   - Only after scalar/general improvements are done.
-   - CLAHE tiles are independent, so Rayon is plausible.
-   - Benchmark thread overhead and CM5 behavior before making it a default feature path.
+9. [x] Add fast reject hooks during contour tracing if they preserve output.
+   - Safe candidates: collect bounds and point count while tracing.
+   - Do not reject during tracing yet unless exact output mode remains available.
+   - Use the stats to avoid a second measurement pass in quad extraction.
+   - Added an aligned `ContourMeasurements` sidecar to `ContourFinder` output.
+     Suzuki-Abe emission paths populate bounds and point count when each contour
+     is emitted, while preserving the exact contour/hierarchy output.
+   - Added a regression test proving Suzuki-Abe trace measurements match
+     `ContourMeasurer` and can feed `ContourQuadExtractor::apply_with_measurements`.
 
-## Suzuki-Abe Contours
+10. [x] Measure scan overhead separately from border-follow overhead.
+    - Add detailed contour metrics:
+      foreground bounds scan, label/mask prep, raster scan, border follow,
+      contour finalization.
+    - Current CM5 contour trace is `19.07 ms`; we need to know which internal
+      substage owns it.
 
-Goal: improve the general contour implementation while preserving the claimed Suzuki-Abe behavior.
+### 3. Quad Candidate Extraction
 
-1. [ ] Audit scan-loop and border-follow costs.
-   - Identify repeated bounds checks, neighbor checks, label/visited accesses, and allocation churn.
-   - Compare camera-frame, sparse, dense, and high-component masks.
+11. [x] Make quad extraction consume contour stats without remeasuring contours.
+    - Current extractor runs `ContourMeasurer` after tracing.
+    - If trace already knows bounds/point count, pass those through.
+    - Expected win: remove one pass over all contours/points before filtering.
+    - Added `ContourQuadExtractor::apply_with_measurements`, with alignment
+      validation and tests proving precomputed bounds are consumed instead of
+      remeasuring contours. Producing trace-time measurements remains task 9.
 
-2. [ ] Split edge handling from interior scan where possible.
-   - Keep the algorithm the same.
-   - Reduce branch/bounds overhead in the common interior path.
+12. [x] Tighten Douglas-Peucker fallback to avoid candidate explosion.
+    - Current Eidos accepts `76` quads/frame vs OpenCV-like `47.6`.
+    - Match OpenCV-style ordering:
+      bounds/min-points -> `approxPolyDP` -> exactly 4 vertices -> convex ->
+      area/extent/perimeter sanity.
+    - Add named config for epsilon policy:
+      `PerimeterFraction { fraction: 0.05, min: 1.0 }`.
 
-3. [ ] Improve retained contour storage.
-   - Reuse point buffers across frames where ownership permits.
-   - Reserve from previous high-water marks without unbounded growth.
-   - Avoid repeated small allocations during normal video workloads.
+13. [x] Add reject reason counters to `ContourQuadExtractor`.
+    - Counters:
+      below min points, below min bounds, approximation not 4, non-convex,
+      degenerate area, score/extent reject.
+    - Required report: per-frame averages for each reject reason.
+    - Goal: know exactly why `3,737` contours/frame are rejected.
 
-4. [ ] Review label/visited representation.
-   - Use smaller state only when image dimensions and label requirements make it safe.
-   - Do not change hierarchy semantics.
-   - Keep scratch accounting explicit.
+14. [x] Remove expensive work from obviously bad contours.
+    - Do not compute perimeter/DP for contours failing min bounds/points.
+    - Add cheap area/bounds gate before DP where valid.
+    - Check if contours with very high point count but tiny bounds are noise.
+    - Moved `min_points` rejection ahead of bounds measurement, so tiny
+      contours avoid the measurement pass entirely. Existing min-bounds gating
+      remains before DP/perimeter work.
 
-5. [ ] Rebench Suzuki-Abe locally.
-   - Include external and CCOMP modes separately.
-   - Include real-frame masks produced by adaptive threshold, not only synthetic fixtures.
+15. [x] Compare Eidos DP output to OpenCV `approxPolyDP`.
+    - Same contour point lists where possible.
+    - Verify epsilon, closed contour handling, duplicate first/last point
+      behavior, and convexity semantics.
+    - Add tests for exact rectangle, rotated quad, noisy quad, zigzag edge,
+      concave shape, and tiny contour.
+    - Pinned OpenCV 4.11 `approxPolyDP` expected outputs for the shape suite in
+      contour tests. Closed-contour DP now uses a linear extremal split that
+      preserves those oracle outputs without the all-pairs hot-path cost.
 
-6. [ ] Validate contour improvements on CM5.
-   - Run focused CM5 contour and real-video pipeline rows only after local movement is real.
+### 4. Decode Stage
 
-## Shared Kernel Work
+16. [x] Stop cloning quads in stage benches and detector hot paths.
+    - Current bench clones `ArucoQuads` to satisfy borrowing.
+    - Add decode API that accepts borrowed candidate quads or emits into caller
+      output without cloning.
+    - Required proof: no behavior change, lower decode/pre-decode overhead.
 
-1. [ ] Identify shared row/window kernels used by multiple primitives.
-   - Adaptive thresholds.
-   - Local normalization / local mean-stddev.
-   - CLAHE tile scans.
-   - Morphology window scans.
-   - Median/local filters.
+17. [x] Reduce candidates before decode using stricter but correct quad filters.
+    - Decode is `3.08 ms` on CM5 mostly because candidate count is too high.
+    - Do not add image-specific fast paths.
+    - Use geometry validity: convexity, area, min side length, perimeter,
+      aspect ratio, duplicate/nested suppression if algorithmically valid.
 
-2. [ ] Consolidate reusable row access helpers.
-   - Keep zero-copy native luma paths obvious.
-   - Avoid introducing abstraction overhead into hot loops.
+18. [x] Add decode-stage reject counters.
+    - Counters: sampler out of bounds/clamped, dictionary reject, correction
+      reject, duplicate suppression.
+    - Required proof: know whether missed detections are sampling, geometry, or
+      dictionary decode problems.
 
-3. [ ] Add backend parity only after scalar shape is good.
-   - Scalar first.
-   - x86 locally.
-   - NEON on CM5.
-   - Rayon only when the algorithm naturally partitions and scalar/x86/NEON are already sane.
+19. [x] Investigate direct cell-major sampling without dense patch allocation.
+    - Current decoder already avoids dense canonical patch; verify no hidden
+      allocation per candidate.
+    - Track scratch and allocation high-water for decode.
+    - Verified current hot path samples directly into `[u8; 7]` packed marker
+      bytes; no dense canonical patch is materialized. Remaining allocation is
+      only detection output capacity growth when candidate count exceeds warm
+      capacity.
 
-## Proof Requirements
+### 5. Pyramid / Multi-Scale Building Blocks
 
-Each completed optimization task needs:
+20. [x] Do not tune a detector pipeline yet, but keep primitive pyramid blocks
+    benchmarked.
+    - Measure area pyramid build, low-res threshold, low-res contours, and
+      scaled decode separately.
+    - Do not call it detector success until detection quality is proven.
+    - Verified primitive timing report:
+      `metrics/current/stage_compare/video_aruco_pyramid_primitives_nearest_verified_1280x800_200f.md`.
+      This remains a primitive timing report only; detection quality is not
+      treated as proven.
 
-- Correctness tests against existing oracle/property coverage.
-- Local x86 metrics before and after.
-- Scratch/retained memory report.
-- CM5 validation for meaningful wins.
-- A short note if an attempted strategy is rejected.
+21. [x] Make pyramid generation fully reusable and measured.
+    - Existing primitive: `build_luma_area_pyramid`.
+    - Add metrics for bytes read/written and scratch.
+    - Compare area vs nearest only as explicitly named modes.
+    - Added `ImagePyramid` operation metrics for path, input/output pixels,
+      input/output bytes, retained output capacity, and level count.
+    - Added a reuse test that verifies retained pyramid storage is stable and
+      the metrics report the 4x4 -> 2x2 -> 1x1 pyramid as 36 input bytes and
+      21 output/retained bytes.
 
-## CM5 Notes
+22. [x] Validate ArUco3 tau-i scheduling helpers against paper/OpenCV behavior.
+    - We can use the helper as a primitive, but the detector policy must not be
+      guessed.
+    - Add tests for segmentation scale and decode level selection.
+    - Covered tau-i segmentation scale, disabled tau behavior, decode-level
+      selection, no-positive-level fallback, and coordinate scaling boundaries.
 
-- Target: `172.31.250.1`
+### 6. OpenCV Apples-To-Apples Proof
+
+23. [x] Keep the OpenCV-like stage comparison as a permanent tool.
+    - Source: `tools/opencv_aruco_stage_breakdown.cpp`.
+    - It must report adaptive threshold, contours, approx/filter, foreground,
+      contour count, contour points, accepted/rejected quads.
+    - Verified locally against the 200-frame raw-gray fixture:
+      `metrics/current/stage_compare/opencv_stage_breakdown_verified_1280x800_200f.md`.
+
+24. [x] Add Eidos/OpenCV markdown comparison output.
+    - One command should produce a side-by-side table:
+      Eidos stage, OpenCV stage, ratio, count deltas.
+    - Include local x86 and CM5 sections where available.
+    - Added `aruco_stage_report_compare` for markdown-to-markdown comparison.
+      Latest local output:
+      `metrics/current/stage_compare/eidos_vs_opencv_stage_compare_1280x800_200f.md`.
+
+25. [x] Build OpenCV `objdetect` on CM5 for full detector timing.
+    - Current CM5 OpenCV install only has `core` and `imgproc`.
+    - Needed for real OpenCV ArUco/AprilTag detector timing on-device.
+    - Install under `/var/lib/helios/eidos-opencv-neon`.
+    - Checked CM5 install: `opencv-install-neon` currently exports only
+      `opencv_core` and `opencv_imgproc`; no `objdetect`/ArUco library is
+      installed.
+    - Current CM5 image has no compiler, CMake, make/ninja, or package manager
+      in PATH, so OpenCV was cross-built locally in Docker for AArch64 with
+      `CPU_BASELINE=NEON` and installed to:
+      `/var/lib/helios/eidos-opencv-neon/opencv-install-objdetect-neon`.
+    - Deployed AArch64 timing tools:
+      `/var/lib/helios/eidos-opencv-neon/eidos/bin/opencv_aruco_stage_breakdown_objdetect`
+      and
+      `/var/lib/helios/eidos-opencv-neon/eidos/bin/opencv_aruco_detector_timing_objdetect`.
+    - CM5 OpenCV-like primitive timing, 200 predecoded 1280x800 gray frames:
+      adaptive threshold `6.704 ms`, contours `8.809 ms`, approx/filter
+      `1.277 ms`, total no decode `17.333 ms`.
+    - CM5 OpenCV full `cv::aruco::ArucoDetector::detectMarkers` timing with
+      AprilTag 36h11 dictionary, same input: avg `24.680 ms`, p50 `24.904 ms`,
+      p95 `36.035 ms`, max `39.964 ms`, avg detections/frame `0.67`.
+    - Reports:
+      `/var/lib/helios/eidos-opencv-neon/eidos/metrics/opencv_stage_breakdown_objdetect_neon_1280x800_200f.md`
+      and
+      `/var/lib/helios/eidos-opencv-neon/eidos/metrics/opencv_aruco_detector_timing_april36h11_neon_1280x800_200f.md`.
+
+### 7. Targets And Gates
+
+26. [ ] First scalar target: CM5 no-CLAHE primitive path under `10 ms`.
+    - Mask <= `2 ms`
+    - Contour trace <= `5 ms`
+    - Quad filter <= `1 ms`
+    - Decode <= `2 ms`
+
+27. [ ] Second scalar/generic target: CM5 primitive path under `5 ms`.
+    - Requires CHAIN_APPROX_SIMPLE, tighter candidates, and no extra full-frame
+      inversion pass.
+
+28. [ ] Stretch target before broad acceleration: CM5 primitive path near `3 ms`.
+    - If scalar cannot reach this, document exactly which substage is cycle
+      bound and why.
+
+29. [ ] Future acceleration target: CM5 primitive path near `1 ms`.
+    - Only after scalar/generic path is proven.
+    - Any neon/x86/rayon work must preserve the named algorithm and pass the
+      scalar oracle tests.
+
+## Current Debug Fixture
+
+- Source video:
+  `/home/sozo/Downloads/recording_7d7ca24f-cccd-439b-85d2-3f7bb69be009_1760371805089.mp4`
+- Local raw-gray 200-frame fixture:
+  `metrics/current/stage_compare/input/recording_7d7ca24f_1280x800_gray_200f.raw`
+- OpenCV-positive frames:
+  `52, 70, 77, 79, 82, 84, 85, 86, 91, 95`
+- Current stage reports:
+  - `metrics/current/stage_compare/eidos_stage_breakdown_points_1280x800_200f.md`
+  - `metrics/current/stage_compare/opencv_stage_breakdown_points_1280x800_200f.md`
+- Current mask dumps:
+  - `metrics/current/stage_compare/eidos_masks_1280x800_200f.raw`
+  - `metrics/current/stage_compare/opencv_masks_1280x800_200f.raw`
+
+## CM5 Device Instructions
+
+- Device: `172.31.250.1`
 - Login: `root:root`
-- Install/test root: `/var/lib/helios`
-- Current work root: `/var/lib/helios/eidos-opencv-neon`
-- Cross-build NEON example:
-  `cross build -p eidos-benches --bin video_detector_pipeline --release --target aarch64-unknown-linux-gnu --features neon`
-- Deploy without `scp`:
-  `sshpass -p root ssh root@172.31.250.1 'cat > /var/lib/helios/eidos-opencv-neon/eidos/bin/video_detector_pipeline' < target/aarch64-unknown-linux-gnu/release/video_detector_pipeline`
-- Mark executable:
-  `sshpass -p root ssh root@172.31.250.1 'chmod +x /var/lib/helios/eidos-opencv-neon/eidos/bin/video_detector_pipeline'`
-- CM5 ffmpeg cannot currently pipe rawvideo/image output, so use predecoded raw gray files for video pipeline timing.
+- Architecture: `aarch64`
+- Install/run root: `/var/lib/helios/eidos-opencv-neon/eidos`
+- Keep binaries, inputs, and metrics under the data mount:
+  `/var/lib/helios/eidos-opencv-neon/eidos`
+- Existing raw-gray input:
+  `/var/lib/helios/eidos-opencv-neon/eidos/input/recording_7d7ca24f_1280x800_gray.raw`
+- Existing video input:
+  `/var/lib/helios/eidos-opencv-neon/eidos/input/recording_7d7ca24f.mp4`
+- Current metrics directory:
+  `/var/lib/helios/eidos-opencv-neon/eidos/metrics`
+
+Build current CM5 binaries locally with `cross` when the host linker cannot
+link AArch64:
+
+```sh
+cross build -p eidos-benches --bin video_aruco_stage_breakdown --release --target aarch64-unknown-linux-gnu --features neon
+```
+
+Deploy without relying on SFTP:
+
+```sh
+sshpass -p root ssh -o StrictHostKeyChecking=no root@172.31.250.1 \
+  'cat > /var/lib/helios/eidos-opencv-neon/eidos/bin/video_aruco_stage_breakdown_current && chmod +x /var/lib/helios/eidos-opencv-neon/eidos/bin/video_aruco_stage_breakdown_current' \
+  < target/aarch64-unknown-linux-gnu/release/video_aruco_stage_breakdown
+```
+
+Run the current stage breakdown on predecoded raw gray frames:
+
+```sh
+sshpass -p root ssh -o StrictHostKeyChecking=no root@172.31.250.1 \
+  '/var/lib/helios/eidos-opencv-neon/eidos/bin/video_aruco_stage_breakdown_current \
+    --raw-gray /var/lib/helios/eidos-opencv-neon/eidos/input/recording_7d7ca24f_1280x800_gray.raw \
+    --width 1280 \
+    --height 800 \
+    --max-frames 200 \
+    --out /var/lib/helios/eidos-opencv-neon/eidos/metrics/video_aruco_stage_breakdown_points_cm5_1280x800_200f.md'
+```
+
+Fetch or inspect reports:
+
+```sh
+sshpass -p root ssh -o StrictHostKeyChecking=no root@172.31.250.1 \
+  'cat /var/lib/helios/eidos-opencv-neon/eidos/metrics/video_aruco_stage_breakdown_points_cm5_1280x800_200f.md'
+```
+
+## Stop Conditions
+
+- Do not add benchmark-specialized fast paths.
+- Do not change algorithms silently.
+- Do not mark performance improved without local and, where relevant, CM5
+  stage numbers.
+- Do not treat pyramid detector experiments as success until detection quality
+  is compared on the same frames.
+- Do not start broad rayon work until scalar contour and quad extraction have
+  been pushed hard and measured.

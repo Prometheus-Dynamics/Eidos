@@ -20,6 +20,7 @@ fn main() -> EidosResult<()> {
                     radius: 0,
                     offset: 0,
                 },
+                invert: true,
             },
             quads: detectors::aruco::CandidateQuadFinderConfig {
                 min_width: 4,
