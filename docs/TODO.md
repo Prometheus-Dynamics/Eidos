@@ -334,6 +334,19 @@ Mask comparison:
       `2.71 ms` to `3.05 ms`, candidate filtering improved from `603.10 us` to
       `340.92 us`, and detector total regressed from `4.44 ms` to `4.51 ms`.
       Keep CCOMP candidate source on full contour output for now.
+    - Retested `SuzukiAbeExternalBorderFollowing` after the i16 CCOMP work. It
+      is still not valid for the target fixture: local contour was `7.76 ms`,
+      detector total `9.26 ms`, and detections/frame dropped to `0.47`.
+    - Rejected plain step-counter increments in the border followers: local
+      detector total regressed from `4.44 ms` to `4.52 ms`.
+    - Rejected direct point-offset addition in the i16 follower: local contour
+      was roughly neutral, but CM5 contour regressed from `7.52 ms` to
+      `7.68 ms`.
+    - Rejected forcing `inline(always)` on the i16 linear neighbor helpers:
+      local detector total regressed to `4.51 ms`.
+    - Rejected generic foreground-run `position()` scanning in the i16 CCOMP
+      raster loop: local detector total regressed to `4.65 ms`. A foreground
+      run skip needs a real shared `first_zero_u8` primitive before retrying.
     - Remaining bottleneck is contour trace, specifically CCOMP scan/follow
       at `9.43 ms` on CM5; mask is also over target at `4.39 ms`.
     - Added offset-aware, polarity-aware radius-3 SIMD threshold rows for the
