@@ -25,6 +25,7 @@ struct Timings {
     mask: Samples,
     contour: Samples,
     contour_background: Samples,
+    contour_label_setup: Samples,
     contour_raster_follow: Samples,
     filter: Samples,
     candidates_total: Samples,
@@ -135,6 +136,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .contour_background
             .push(report.contour_background_elapsed);
         stats
+            .contour_label_setup
+            .push(report.contour_label_setup_elapsed);
+        stats
             .contour_raster_follow
             .push(report.contour_raster_follow_elapsed);
         stats.filter.push(report.filter_elapsed);
@@ -221,6 +225,7 @@ fn render(
     out.push_str(&stats.mask.row("mask_prep_adaptive_mean_invert"));
     out.push_str(&stats.contour.row("contour_trace"));
     out.push_str(&stats.contour_background.row("contour_background_mark"));
+    out.push_str(&stats.contour_label_setup.row("contour_label_setup"));
     out.push_str(
         &stats
             .contour_raster_follow

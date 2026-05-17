@@ -620,11 +620,18 @@ impl ContourFinder {
         let mut nbd = 1i32;
         let stage = self.metrics.level().records_detailed().then(Instant::now);
         for y in 0..height {
+            let row = mask_rows[y];
             let mut lnbd = 1i32;
             let row_base = y * width;
             let mut x = 0usize;
             while x < width {
                 let index = y * width + x;
+                if row[x] == 0 {
+                    while x < width && row[x] == 0 {
+                        x += 1;
+                    }
+                    continue;
+                }
                 let value = i32::from(self.suzuki_labels_i16[index]);
                 if value == 0 {
                     x += 1;
@@ -661,7 +668,7 @@ impl ContourFinder {
                     );
                 }
 
-                while x < width && self.suzuki_labels_i16[row_base + x] != 0 {
+                while x < width && row[x] != 0 {
                     let value = i32::from(self.suzuki_labels_i16[row_base + x]);
                     if value.abs() > 1 {
                         lnbd = value.abs();

@@ -342,6 +342,25 @@ Mask comparison:
       `1.91 ms`, detector total `16.43 ms`, detections/frame `0.94`.
     - Mask now meets the first target on CM5. Task remains open because contour
       trace is still above target by roughly `6.6 ms`.
+    - Added detector-stage reporting for contour label setup vs raster
+      scan/border follow. On CM5 before the latest contour scan change, CCOMP
+      split was label setup `1.73 ms` and raster scan/border follow `9.20 ms`,
+      so the main gap was the mutable-label scan/follow path, not setup alone.
+    - Changed the i16 CCOMP Suzuki-Abe raster scan to use the immutable source
+      mask for foreground-run skipping while keeping all Suzuki-Abe state,
+      parent logic, and border labels in the mutable label plane. This avoids
+      repeated label-plane reads across background runs without changing the
+      algorithm or output.
+    - Local x86 after i16 mask-run skipping:
+      mask `298.72 us`, contour `3.85 ms`, label setup `982.02 us`, raster
+      scan/follow `2.78 ms`, filter `601.11 us`, decode `877.83 us`,
+      detector total `5.86 ms`, detections/frame `0.94`.
+    - CM5 neon after i16 mask-run skipping:
+      mask `1.15 ms`, contour `9.82 ms`, label setup `1.77 ms`, raster
+      scan/follow `7.73 ms`, filter `967.62 us`, decode `1.90 ms`,
+      detector total `14.71 ms`, detections/frame `0.94`.
+    - Task remains open because CM5 contour trace is still `4.82 ms` above the
+      `5 ms` contour target.
 
 27. [ ] Second scalar/generic target: CM5 primitive path under `5 ms`.
     - Requires CHAIN_APPROX_SIMPLE, tighter candidates, and no extra full-frame

@@ -107,6 +107,7 @@ pub struct CandidateQuadFinderReport {
     pub degenerate_area_count: usize,
     pub contour_elapsed: Duration,
     pub contour_background_elapsed: Duration,
+    pub contour_label_setup_elapsed: Duration,
     pub contour_raster_follow_elapsed: Duration,
     pub filter_elapsed: Duration,
 }
@@ -614,6 +615,7 @@ fn apply_candidate_contours<'a>(
         degenerate_area_count: extraction_report.degenerate_area_count,
         contour_elapsed,
         contour_background_elapsed: contour_stage_timings.background_elapsed,
+        contour_label_setup_elapsed: contour_stage_timings.label_setup_elapsed,
         contour_raster_follow_elapsed: contour_stage_timings.raster_follow_elapsed,
         filter_elapsed: Duration::ZERO,
     };
@@ -629,6 +631,7 @@ fn apply_candidate_contours<'a>(
 #[derive(Clone, Copy, Debug, Default)]
 struct ContourStageTimings {
     background_elapsed: Duration,
+    label_setup_elapsed: Duration,
     raster_follow_elapsed: Duration,
 }
 
@@ -638,6 +641,7 @@ fn contour_stage_timings(metrics: &CvOperationMetrics) -> ContourStageTimings {
         let elapsed = Duration::from_nanos(timing.elapsed_ns.min(u64::MAX as u128) as u64);
         match timing.stage_id {
             1 => timings.background_elapsed = timings.background_elapsed.saturating_add(elapsed),
+            2 => timings.label_setup_elapsed = timings.label_setup_elapsed.saturating_add(elapsed),
             3 => {
                 timings.raster_follow_elapsed =
                     timings.raster_follow_elapsed.saturating_add(elapsed);
