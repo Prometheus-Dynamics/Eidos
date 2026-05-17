@@ -413,7 +413,18 @@ Mask comparison:
       mask `1.14 ms`, contour `7.78 ms`, label setup `1.57 ms`, raster
       scan/follow `5.90 ms`, filter `955.44 us`, decode `1.40 ms`,
       detector total `12.11 ms`, detections/frame `0.94`.
-    - Task remains open because CM5 contour trace is still about `2.78 ms`
+    - Extended the i16 linear-offset path to the initial clockwise neighbor
+      search for interior border starts. Edge starts still use the bounded
+      Suzuki-Abe lookup path.
+    - Local x86 after initial-neighbor linear search:
+      mask `302.23 us`, contour `2.71 ms`, label setup `569.31 us`, raster
+      scan/follow `2.06 ms`, filter `603.10 us`, decode `592.27 us`,
+      detector total `4.44 ms`, detections/frame `0.94`.
+    - CM5 neon after initial-neighbor linear search:
+      mask `1.16 ms`, contour `7.52 ms`, label setup `1.58 ms`, raster
+      scan/follow `5.64 ms`, filter `957.70 us`, decode `1.44 ms`,
+      detector total `11.90 ms`, detections/frame `0.94`.
+    - Task remains open because CM5 contour trace is still about `2.52 ms`
       above the `5 ms` contour target.
 
 27. [ ] Second scalar/generic target: CM5 primitive path under `5 ms`.

@@ -184,8 +184,18 @@ pub(crate) fn trace_suzuki_abe_border_i16<const CHAIN_APPROX_SIMPLE: bool>(
     let mut points = point_buffers.pop().unwrap_or_default();
     points.clear();
 
-    let Some(first) = suzuki_nonzero_clockwise_i16(
-        labels, width, height, start_x, start_y, neighbor_x, neighbor_y, 0,
+    let start_index = start_y as usize * width + start_x as usize;
+    let direction_offsets = suzuki_i16_direction_offsets(width);
+    let Some(first) = suzuki_first_clockwise_i16(
+        labels,
+        width,
+        height,
+        start_x,
+        start_y,
+        start_index,
+        neighbor_x,
+        neighbor_y,
+        &direction_offsets,
     ) else {
         if let Some(index) = suzuki_index(width, height, start_x, start_y) {
             labels[index] = -nbd;
@@ -205,8 +215,7 @@ pub(crate) fn trace_suzuki_abe_border_i16<const CHAIN_APPROX_SIMPLE: bool>(
         x: start_x,
         y: start_y,
     };
-    let mut current_index = start_y as usize * width + start_x as usize;
-    let direction_offsets = suzuki_i16_direction_offsets(width);
+    let mut current_index = start_index;
     let max_steps = width.saturating_mul(height).saturating_mul(8).max(1);
     let mut steps = 0usize;
 
@@ -275,6 +284,53 @@ pub(crate) fn suzuki_parent_border_nbd(
 pub(crate) fn suzuki_i16_direction_offsets(width: usize) -> [isize; 8] {
     let row = width as isize;
     [1, row + 1, row, row - 1, -1, -row - 1, -row, 1 - row]
+}
+
+#[inline]
+pub(crate) fn suzuki_first_clockwise_i16(
+    labels: &[i16],
+    width: usize,
+    height: usize,
+    center_x: isize,
+    center_y: isize,
+    center_index: usize,
+    from_x: isize,
+    from_y: isize,
+    direction_offsets: &[isize; 8],
+) -> Option<BorderPoint> {
+    if center_x > 0
+        && center_y > 0
+        && (center_x as usize) + 1 < width
+        && (center_y as usize) + 1 < height
+    {
+        let start = suzuki_direction_index_unchecked(center_x, center_y, from_x, from_y);
+        let (_, direction) =
+            suzuki_nonzero_clockwise_i16_linear(labels, center_index, start, direction_offsets)?;
+        let direction = SUZUKI_DIRECTIONS[direction];
+        return Some(BorderPoint {
+            x: center_x + direction.x,
+            y: center_y + direction.y,
+        });
+    }
+
+    suzuki_nonzero_clockwise_i16(labels, width, height, center_x, center_y, from_x, from_y, 0)
+}
+
+#[inline]
+pub(crate) fn suzuki_nonzero_clockwise_i16_linear(
+    labels: &[i16],
+    center_index: usize,
+    start: usize,
+    direction_offsets: &[isize; 8],
+) -> Option<(usize, usize)> {
+    for step in 0..8 {
+        let direction = (start + 16 - step) & 7;
+        let candidate_index = center_index.wrapping_add_signed(direction_offsets[direction]);
+        if labels[candidate_index] != 0 {
+            return Some((candidate_index, direction));
+        }
+    }
+    None
 }
 
 #[inline]
