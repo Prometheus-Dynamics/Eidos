@@ -474,8 +474,21 @@ Rules:
       attempts. Top over-3ms frames show the same shape: hundreds of unions
       versus tens of thousands of runs/root finds. Decision: do not spend the
       next pass on multi-overlap union-loop extraction.
-- [ ] Continue the frame-38 CCL path by measuring how many root finds are
+- [x] Continue the frame-38 CCL path by measuring how many root finds are
       canonical hits versus full walks on frame 38 specifically.
+      Completed with `ccl-root-hit-diagnostics`. Report:
+      `metrics/current/ccl_root_hit_frame38_report.md`. CM5 frame 38 had
+      17,796 root finds, 17,766 canonical hits, and only 30 full walks. Across
+      the 200-frame fixture, 2,647,503 of 2,652,238 root finds were canonical
+      hits, about 99.82%. Since `find_label_u16_counted` already has an inline
+      canonical fast path, the next root-related target is fewer root-find calls,
+      not another canonical-find speed tweak.
+- [ ] Continue the root-find path by testing whether single-overlap canonical
+      roots can skip path-compression helper calls without changing diagnostics
+      or correctness.
+- [ ] Improve CCL generally by adding per-frame root canonical/full-walk columns
+      to standard reports only when diagnostics are enabled, keeping production
+      reports compact.
 - [ ] Improve CCL generally by adding per-frame overlap-class counters to the
       report table so zero/single/multi overlap ratios are visible without
       enabling heavier diagnostics.
