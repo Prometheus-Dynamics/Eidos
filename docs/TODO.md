@@ -466,8 +466,19 @@ Rules:
       1.14 ms P95 / 1.50 ms max versus the recent fail-flag baseline at
       871.05 us avg / 1.04 ms P95 / 1.51 ms max. No CM5 run was performed
       because the local gate did not show a useful win.
-- [ ] Continue the direct-index path by checking whether multi-overlap frequency
+- [x] Continue the direct-index path by checking whether multi-overlap frequency
       is high enough on frame 38 to justify any further union-loop work.
+      Completed. Report:
+      `metrics/current/ccl_multi_overlap_frequency_report.md`. Frame 38 had
+      25,644 runs, 17,796 overlap iterations/root finds, but only 608 union
+      attempts. Top over-3ms frames show the same shape: hundreds of unions
+      versus tens of thousands of runs/root finds. Decision: do not spend the
+      next pass on multi-overlap union-loop extraction.
+- [ ] Continue the frame-38 CCL path by measuring how many root finds are
+      canonical hits versus full walks on frame 38 specifically.
+- [ ] Improve CCL generally by adding per-frame overlap-class counters to the
+      report table so zero/single/multi overlap ratios are visible without
+      enabling heavier diagnostics.
 - [ ] Improve CCL generally by adding a low-overhead histogram for overlap
       class by worst frame, gated behind diagnostics, so cold-path assumptions
       are measured before restructuring.
