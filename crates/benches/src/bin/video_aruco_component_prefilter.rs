@@ -195,6 +195,9 @@ struct FrameRecord {
     roi_quads: usize,
     detections: usize,
     run_count: usize,
+    zero_overlap_runs: usize,
+    single_overlap_runs: usize,
+    multi_overlap_runs: usize,
     previous_index_advances: usize,
     overlap_scan_iterations: usize,
     root_finds: usize,
@@ -383,7 +386,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut writer = BufWriter::new(File::create(path)?);
         writeln!(
             writer,
-            "frame,full_candidates,full_detections,components,prefiltered,merged_rois,merged_roi_area,roi_quads,roi_detections,bbox_detections,rejected_width,rejected_height,rejected_area_low,rejected_area_high,rejected_extent_low,rejected_extent_high,rejected_aspect,threshold_us,rle_us,block2x2_us,roi_us,total_estimated_us,total_slack_us,mask_slack_us,ccl_slack_us,roi_slack_us,run_count,previous_index_advances,overlap_scan_iterations,root_finds,root_canonical_hits,root_full_walks,union_attempts,parent_rewrites"
+            "frame,full_candidates,full_detections,components,prefiltered,merged_rois,merged_roi_area,roi_quads,roi_detections,bbox_detections,rejected_width,rejected_height,rejected_area_low,rejected_area_high,rejected_extent_low,rejected_extent_high,rejected_aspect,threshold_us,rle_us,block2x2_us,roi_us,total_estimated_us,total_slack_us,mask_slack_us,ccl_slack_us,roi_slack_us,run_count,zero_overlap_runs,single_overlap_runs,multi_overlap_runs,previous_index_advances,overlap_scan_iterations,root_finds,root_canonical_hits,root_full_walks,union_attempts,parent_rewrites"
         )?;
         Some(writer)
     } else {
@@ -786,6 +789,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 RoiCcl::Block2x2 => block2x2.diagnostics().run_count,
                 RoiCcl::BlockDecisionTree => block_decision_tree.diagnostics().run_count,
             };
+            let selected_zero_overlap_runs = match args.roi_ccl {
+                RoiCcl::RunLength | RoiCcl::RunLengthBanded => {
+                    run_diagnostics.zero_overlap_run_count
+                }
+                RoiCcl::Block2x2 => block2x2.diagnostics().zero_overlap_run_count,
+                RoiCcl::BlockDecisionTree => {
+                    block_decision_tree.diagnostics().zero_overlap_run_count
+                }
+            };
+            let selected_single_overlap_runs = match args.roi_ccl {
+                RoiCcl::RunLength | RoiCcl::RunLengthBanded => {
+                    run_diagnostics.single_overlap_run_count
+                }
+                RoiCcl::Block2x2 => block2x2.diagnostics().single_overlap_run_count,
+                RoiCcl::BlockDecisionTree => {
+                    block_decision_tree.diagnostics().single_overlap_run_count
+                }
+            };
+            let selected_multi_overlap_runs = match args.roi_ccl {
+                RoiCcl::RunLength | RoiCcl::RunLengthBanded => {
+                    run_diagnostics.multi_overlap_run_count
+                }
+                RoiCcl::Block2x2 => block2x2.diagnostics().multi_overlap_run_count,
+                RoiCcl::BlockDecisionTree => {
+                    block_decision_tree.diagnostics().multi_overlap_run_count
+                }
+            };
             let selected_previous_index_advances = match args.roi_ccl {
                 RoiCcl::RunLength | RoiCcl::RunLengthBanded => {
                     run_diagnostics.previous_index_advance_count
@@ -854,6 +884,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 roi_quads: roi_quads.items.len(),
                 detections: detections.items.len(),
                 run_count: selected_run_count,
+                zero_overlap_runs: selected_zero_overlap_runs,
+                single_overlap_runs: selected_single_overlap_runs,
+                multi_overlap_runs: selected_multi_overlap_runs,
                 previous_index_advances: selected_previous_index_advances,
                 overlap_scan_iterations: selected_overlap_scan_iterations,
                 root_finds: selected_root_finds,
@@ -864,7 +897,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             });
             writeln!(
                 writer,
-                "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+                "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
                 stats.frames,
                 full_candidates,
                 full_detections,
@@ -892,6 +925,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 ccl_slack_us,
                 roi_slack_us,
                 selected_run_count,
+                selected_zero_overlap_runs,
+                selected_single_overlap_runs,
+                selected_multi_overlap_runs,
                 selected_previous_index_advances,
                 selected_overlap_scan_iterations,
                 selected_root_finds,
@@ -923,6 +959,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 RoiCcl::Block2x2 => block2x2.diagnostics().run_count,
                 RoiCcl::BlockDecisionTree => block_decision_tree.diagnostics().run_count,
             };
+            let selected_zero_overlap_runs = match args.roi_ccl {
+                RoiCcl::RunLength | RoiCcl::RunLengthBanded => {
+                    run_diagnostics.zero_overlap_run_count
+                }
+                RoiCcl::Block2x2 => block2x2.diagnostics().zero_overlap_run_count,
+                RoiCcl::BlockDecisionTree => {
+                    block_decision_tree.diagnostics().zero_overlap_run_count
+                }
+            };
+            let selected_single_overlap_runs = match args.roi_ccl {
+                RoiCcl::RunLength | RoiCcl::RunLengthBanded => {
+                    run_diagnostics.single_overlap_run_count
+                }
+                RoiCcl::Block2x2 => block2x2.diagnostics().single_overlap_run_count,
+                RoiCcl::BlockDecisionTree => {
+                    block_decision_tree.diagnostics().single_overlap_run_count
+                }
+            };
+            let selected_multi_overlap_runs = match args.roi_ccl {
+                RoiCcl::RunLength | RoiCcl::RunLengthBanded => {
+                    run_diagnostics.multi_overlap_run_count
+                }
+                RoiCcl::Block2x2 => block2x2.diagnostics().multi_overlap_run_count,
+                RoiCcl::BlockDecisionTree => {
+                    block_decision_tree.diagnostics().multi_overlap_run_count
+                }
+            };
             let selected_previous_index_advances = match args.roi_ccl {
                 RoiCcl::RunLength | RoiCcl::RunLengthBanded => {
                     run_diagnostics.previous_index_advance_count
@@ -991,6 +1054,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 roi_quads: roi_quads.items.len(),
                 detections: detections.items.len(),
                 run_count: selected_run_count,
+                zero_overlap_runs: selected_zero_overlap_runs,
+                single_overlap_runs: selected_single_overlap_runs,
+                multi_overlap_runs: selected_multi_overlap_runs,
                 previous_index_advances: selected_previous_index_advances,
                 overlap_scan_iterations: selected_overlap_scan_iterations,
                 root_finds: selected_root_finds,
@@ -1749,13 +1815,13 @@ where
     let mut sorted = records.to_vec();
     sorted.sort_by_key(|record| std::cmp::Reverse(key(record)));
     out.push_str(&format!("### Top Frames By `{label}`\n\n"));
-    out.push_str("| Frame | Total | Cause | Mask | CCL | ROI | Total Slack | Mask Slack | CCL Slack | ROI Slack | Components | Prefiltered | ROIs | ROI Area | Quads | Detections | Runs | Prev Advances | Overlap Iters | Root Finds | Root Canonical Hits | Root Full Walks | Union Attempts | Parent Rewrites |\n");
+    out.push_str("| Frame | Total | Cause | Mask | CCL | ROI | Total Slack | Mask Slack | CCL Slack | ROI Slack | Components | Prefiltered | ROIs | ROI Area | Quads | Detections | Runs | Zero Overlap | Single Overlap | Multi Overlap | Prev Advances | Overlap Iters | Root Finds | Root Canonical Hits | Root Full Walks | Union Attempts | Parent Rewrites |\n");
     out.push_str(
-        "| ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n",
+        "| ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n",
     );
     for record in sorted.iter().take(20) {
         out.push_str(&format!(
-            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
             record.frame,
             format_us(record.estimated_total_us),
             classify_tail_cause(record).label(),
@@ -1773,6 +1839,9 @@ where
             record.roi_quads,
             record.detections,
             record.run_count,
+            record.zero_overlap_runs,
+            record.single_overlap_runs,
+            record.multi_overlap_runs,
             record.previous_index_advances,
             record.overlap_scan_iterations,
             record.root_finds,

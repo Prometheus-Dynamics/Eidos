@@ -501,9 +501,23 @@ Rules:
 - [ ] Improve CCL generally by adding per-frame root canonical/full-walk columns
       to standard reports only when diagnostics are enabled, keeping production
       reports compact.
-- [ ] Improve CCL generally by adding per-frame overlap-class counters to the
+- [x] Improve CCL generally by adding per-frame overlap-class counters to the
       report table so zero/single/multi overlap ratios are visible without
       enabling heavier diagnostics.
+      Completed. `video_aruco_component_prefilter` now emits per-frame
+      `zero_overlap_runs`, `single_overlap_runs`, and `multi_overlap_runs` in
+      CSV and worst-frame tables. Local proof report:
+      `metrics/current/component_prefilter_overlap_columns_x86_1280x800_200f.md`
+      had zero count mismatches. CM5 report:
+      `metrics/current/cm5/component_prefilter_overlap_columns_cm5_neon_1280x800_200f.md`.
+      Result: CM5 estimated total was 2.65 ms avg / 3.12 ms P95 / 3.70 ms max,
+      22 frames over 3 ms. Frame 38 had 8,456 zero-overlap runs, 16,653
+      single-overlap runs, and 535 multi-overlap runs.
+- [ ] Continue overlap-counter work by adding a compact per-frame ratio summary
+      for the worst total frame so the report does not require manual CSV
+      inspection.
+- [ ] Improve CCL generally by using the overlap-class data to test a
+      single-overlap-focused optimization before any more multi-overlap work.
 - [ ] Improve CCL generally by adding a low-overhead histogram for overlap
       class by worst frame, gated behind diagnostics, so cold-path assumptions
       are measured before restructuring.
