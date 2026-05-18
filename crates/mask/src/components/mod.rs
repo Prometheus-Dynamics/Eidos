@@ -349,6 +349,11 @@ impl ConnectedComponents {
             single_overlap_run_count: 0,
             multi_overlap_run_count: 0,
             union_count: 0,
+            previous_index_advance_count: 0,
+            overlap_scan_iteration_count: 0,
+            root_find_count: 0,
+            union_attempt_count: 0,
+            parent_rewrite_count: 0,
             queue_high_water,
             label_width_bits: 32,
             label_bytes: self.labels.capacity().saturating_mul(size_of::<u32>()),
@@ -508,6 +513,7 @@ impl ConnectedComponents {
         let mut single_overlap_run_count = 0usize;
         let mut multi_overlap_run_count = 0usize;
         let mut union_count = 0usize;
+        let mut scan_counters = CclScanCounters::default();
         let mut row_scan_ns = 0u128;
         let mut run_emit_ns = 0u128;
         let mut overlap_resolve_ns = 0u128;
@@ -535,6 +541,21 @@ impl ConnectedComponents {
             multi_overlap_run_count =
                 multi_overlap_run_count.saturating_add(diagnostics.multi_overlap_run_count);
             union_count = union_count.saturating_add(diagnostics.union_count);
+            scan_counters.previous_index_advance_count = scan_counters
+                .previous_index_advance_count
+                .saturating_add(diagnostics.previous_index_advance_count);
+            scan_counters.overlap_scan_iteration_count = scan_counters
+                .overlap_scan_iteration_count
+                .saturating_add(diagnostics.overlap_scan_iteration_count);
+            scan_counters.root_find_count = scan_counters
+                .root_find_count
+                .saturating_add(diagnostics.root_find_count);
+            scan_counters.union_attempt_count = scan_counters
+                .union_attempt_count
+                .saturating_add(diagnostics.union_attempt_count);
+            scan_counters.parent_rewrite_count = scan_counters
+                .parent_rewrite_count
+                .saturating_add(diagnostics.parent_rewrite_count);
             row_scan_ns = row_scan_ns.saturating_add(diagnostics.row_scan_ns);
             run_emit_ns = run_emit_ns.saturating_add(diagnostics.run_emit_ns);
             overlap_resolve_ns = overlap_resolve_ns.saturating_add(diagnostics.overlap_resolve_ns);
@@ -658,6 +679,11 @@ impl ConnectedComponents {
             single_overlap_run_count,
             multi_overlap_run_count,
             union_count,
+            previous_index_advance_count: scan_counters.previous_index_advance_count,
+            overlap_scan_iteration_count: scan_counters.overlap_scan_iteration_count,
+            root_find_count: scan_counters.root_find_count,
+            union_attempt_count: scan_counters.union_attempt_count,
+            parent_rewrite_count: scan_counters.parent_rewrite_count,
             queue_high_water: 0,
             label_width_bits: 32,
             label_bytes: 0,
@@ -889,6 +915,11 @@ impl ConnectedComponents {
             single_overlap_run_count: 0,
             multi_overlap_run_count: 0,
             union_count: 0,
+            previous_index_advance_count: 0,
+            overlap_scan_iteration_count: 0,
+            root_find_count: 0,
+            union_attempt_count: 0,
+            parent_rewrite_count: 0,
             queue_high_water: 0,
             label_width_bits,
             label_bytes: self.labels.capacity().saturating_mul(size_of::<u32>()),
@@ -948,6 +979,7 @@ impl ConnectedComponents {
         #[cfg(not(all(feature = "metrics", feature = "ccl-substage-timing")))]
         let run_emit_ns = 0u128;
         let mut scan_timings = CclScanTimings::default();
+        let mut scan_counters = CclScanCounters::default();
         #[cfg(all(feature = "metrics", feature = "ccl-substage-timing"))]
         let mut filter_ns = 0u128;
         #[cfg(not(all(feature = "metrics", feature = "ccl-substage-timing")))]
@@ -998,6 +1030,7 @@ impl ConnectedComponents {
                         &mut self.provisional_components,
                         &mut next_label,
                         &mut scan_timings,
+                        &mut scan_counters,
                     )
                 } else {
                     assign_compact_run_label_with_components(
@@ -1010,6 +1043,7 @@ impl ConnectedComponents {
                         &mut self.provisional_components,
                         &mut next_label,
                         &mut scan_timings,
+                        &mut scan_counters,
                     )
                 };
                 match overlap {
@@ -1082,6 +1116,11 @@ impl ConnectedComponents {
             single_overlap_run_count,
             multi_overlap_run_count,
             union_count,
+            previous_index_advance_count: scan_counters.previous_index_advance_count,
+            overlap_scan_iteration_count: scan_counters.overlap_scan_iteration_count,
+            root_find_count: scan_counters.root_find_count,
+            union_attempt_count: scan_counters.union_attempt_count,
+            parent_rewrite_count: scan_counters.parent_rewrite_count,
             queue_high_water: 0,
             label_width_bits: 32,
             label_bytes: 0,
@@ -1126,6 +1165,7 @@ impl ConnectedComponents {
         #[cfg(not(all(feature = "metrics", feature = "ccl-substage-timing")))]
         let run_emit_ns = 0u128;
         let mut scan_timings = CclScanTimings::default();
+        let mut scan_counters = CclScanCounters::default();
         let mut first_boundary_runs = Vec::new();
         let mut last_boundary_runs = Vec::new();
         let scan_start = Instant::now();
@@ -1175,6 +1215,7 @@ impl ConnectedComponents {
                     &mut self.provisional_components,
                     &mut next_label,
                     &mut scan_timings,
+                    &mut scan_counters,
                 );
                 match overlap {
                     CompactRunOverlap::Zero => {
@@ -1283,6 +1324,11 @@ impl ConnectedComponents {
                 single_overlap_run_count,
                 multi_overlap_run_count,
                 union_count,
+                previous_index_advance_count: scan_counters.previous_index_advance_count,
+                overlap_scan_iteration_count: scan_counters.overlap_scan_iteration_count,
+                root_find_count: scan_counters.root_find_count,
+                union_attempt_count: scan_counters.union_attempt_count,
+                parent_rewrite_count: scan_counters.parent_rewrite_count,
                 queue_high_water: 0,
                 label_width_bits: 32,
                 label_bytes: 0,
@@ -1408,6 +1454,11 @@ impl ConnectedComponents {
             single_overlap_run_count: 0,
             multi_overlap_run_count: 0,
             union_count: 0,
+            previous_index_advance_count: 0,
+            overlap_scan_iteration_count: 0,
+            root_find_count: 0,
+            union_attempt_count: 0,
+            parent_rewrite_count: 0,
             queue_high_water: 0,
             label_width_bits: 32,
             label_bytes: if write_label_image {
@@ -2161,6 +2212,15 @@ struct CclScanTimings {
     component_stat_update_ns: u128,
 }
 
+#[derive(Default)]
+struct CclScanCounters {
+    previous_index_advance_count: usize,
+    overlap_scan_iteration_count: usize,
+    root_find_count: usize,
+    union_attempt_count: usize,
+    parent_rewrite_count: usize,
+}
+
 struct CclBandOutput {
     component_offset: u32,
     components: Vec<CclBandComponent>,
@@ -2198,6 +2258,7 @@ fn assign_compact_run_label_with_components(
     components: &mut Vec<ProvisionalComponent>,
     next_label: &mut u32,
     timings: &mut CclScanTimings,
+    counters: &mut CclScanCounters,
 ) -> CompactRunOverlap {
     #[cfg(not(all(feature = "metrics", feature = "ccl-substage-timing")))]
     let _ = timings;
@@ -2217,6 +2278,8 @@ fn assign_compact_run_label_with_components(
         .is_some_and(|previous| previous.end_x < current_start)
     {
         *previous_index += 1;
+        counters.previous_index_advance_count =
+            counters.previous_index_advance_count.saturating_add(1);
     }
 
     let mut scan = *previous_index;
@@ -2226,6 +2289,8 @@ fn assign_compact_run_label_with_components(
         if previous.start_x > current_end {
             break;
         }
+        counters.overlap_scan_iteration_count =
+            counters.overlap_scan_iteration_count.saturating_add(1);
         overlap_count = overlap_count.saturating_add(1);
         if first_label == 0 {
             first_label = previous.label;
@@ -2254,12 +2319,14 @@ fn assign_compact_run_label_with_components(
             CompactRunOverlap::Zero
         }
         1 => {
+            counters.root_find_count = counters.root_find_count.saturating_add(1);
             let root = find_label_u16(parent_labels, first_label);
             current.label = root;
             merge_compact_run_into_component(current, y, root, components);
             CompactRunOverlap::Single
         }
         _ => {
+            counters.root_find_count = counters.root_find_count.saturating_add(1);
             let root = find_label_u16(parent_labels, first_label);
             current.label = root;
             merge_compact_run_into_component(current, y, root, components);
@@ -2269,7 +2336,11 @@ fn assign_compact_run_label_with_components(
                 if previous.start_x > current_end {
                     break;
                 }
-                union_labels_with_components(parent_labels, root, previous.label, components);
+                counters.union_attempt_count = counters.union_attempt_count.saturating_add(1);
+                counters.root_find_count = counters.root_find_count.saturating_add(2);
+                if union_labels_with_components(parent_labels, root, previous.label, components) {
+                    counters.parent_rewrite_count = counters.parent_rewrite_count.saturating_add(1);
+                }
                 unions = unions.saturating_add(1);
                 merge_scan += 1;
             }
@@ -2294,6 +2365,7 @@ fn assign_compact_run_label_four_with_components(
     components: &mut Vec<ProvisionalComponent>,
     next_label: &mut u32,
     timings: &mut CclScanTimings,
+    counters: &mut CclScanCounters,
 ) -> CompactRunOverlap {
     #[cfg(not(all(feature = "metrics", feature = "ccl-substage-timing")))]
     let _ = timings;
@@ -2307,6 +2379,8 @@ fn assign_compact_run_label_four_with_components(
         .is_some_and(|previous| previous.end_x < current_start)
     {
         *previous_index += 1;
+        counters.previous_index_advance_count =
+            counters.previous_index_advance_count.saturating_add(1);
     }
 
     let mut scan = *previous_index;
@@ -2316,6 +2390,8 @@ fn assign_compact_run_label_four_with_components(
         if previous.start_x > current_end {
             break;
         }
+        counters.overlap_scan_iteration_count =
+            counters.overlap_scan_iteration_count.saturating_add(1);
         overlap_count = overlap_count.saturating_add(1);
         if first_label == 0 {
             first_label = previous.label;
@@ -2344,12 +2420,14 @@ fn assign_compact_run_label_four_with_components(
             CompactRunOverlap::Zero
         }
         1 => {
+            counters.root_find_count = counters.root_find_count.saturating_add(1);
             let root = find_label_u16(parent_labels, first_label);
             current.label = root;
             merge_compact_run_into_component(current, y, root, components);
             CompactRunOverlap::Single
         }
         _ => {
+            counters.root_find_count = counters.root_find_count.saturating_add(1);
             let root = find_label_u16(parent_labels, first_label);
             current.label = root;
             merge_compact_run_into_component(current, y, root, components);
@@ -2359,7 +2437,11 @@ fn assign_compact_run_label_four_with_components(
                 if previous.start_x > current_end {
                     break;
                 }
-                union_labels_with_components(parent_labels, root, previous.label, components);
+                counters.union_attempt_count = counters.union_attempt_count.saturating_add(1);
+                counters.root_find_count = counters.root_find_count.saturating_add(2);
+                if union_labels_with_components(parent_labels, root, previous.label, components) {
+                    counters.parent_rewrite_count = counters.parent_rewrite_count.saturating_add(1);
+                }
                 unions = unions.saturating_add(1);
                 merge_scan += 1;
             }
@@ -2470,11 +2552,11 @@ fn union_labels_with_components(
     left: u16,
     right: u16,
     components: &mut [ProvisionalComponent],
-) {
+) -> bool {
     let left_root = find_label_u16(parents, left);
     let right_root = find_label_u16(parents, right);
     if left_root == right_root {
-        return;
+        return false;
     }
     let root = left_root.min(right_root);
     let child = left_root.max(right_root);
@@ -2488,6 +2570,7 @@ fn union_labels_with_components(
     root_component.max_x = root_component.max_x.max(child_component.max_x);
     root_component.max_y = root_component.max_y.max(child_component.max_y);
     components[child as usize].area = 0;
+    true
 }
 
 fn find_label_u16(parents: &mut [u16], label: u16) -> u16 {

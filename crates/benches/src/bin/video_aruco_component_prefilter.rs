@@ -136,6 +136,11 @@ struct Stats {
     run_length_single_overlap_runs: CountStats,
     run_length_multi_overlap_runs: CountStats,
     run_length_unions: CountStats,
+    run_length_previous_index_advances: CountStats,
+    run_length_overlap_scan_iterations: CountStats,
+    run_length_root_finds: CountStats,
+    run_length_union_attempts: CountStats,
+    run_length_parent_rewrites: CountStats,
     block2x2_runs: CountStats,
     block_decision_tree_runs: CountStats,
     run_length_scratch_bytes: CountStats,
@@ -497,6 +502,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .run_length_multi_overlap_runs
             .push(run_diagnostics.multi_overlap_run_count);
         stats.run_length_unions.push(run_diagnostics.union_count);
+        stats
+            .run_length_previous_index_advances
+            .push(run_diagnostics.previous_index_advance_count);
+        stats
+            .run_length_overlap_scan_iterations
+            .push(run_diagnostics.overlap_scan_iteration_count);
+        stats
+            .run_length_root_finds
+            .push(run_diagnostics.root_find_count);
+        stats
+            .run_length_union_attempts
+            .push(run_diagnostics.union_attempt_count);
+        stats
+            .run_length_parent_rewrites
+            .push(run_diagnostics.parent_rewrite_count);
         stats
             .run_length_scratch_bytes
             .push(run_length.scratch_capacity_bytes());
@@ -1032,6 +1052,27 @@ fn render_report(raw_gray: &std::path::Path, args: Args, stats: &Stats) -> Strin
             .row("run_length_multi_overlap_runs"),
     );
     out.push_str(&stats.run_length_unions.row("run_length_unions"));
+    out.push_str(
+        &stats
+            .run_length_previous_index_advances
+            .row("run_length_previous_index_advances"),
+    );
+    out.push_str(
+        &stats
+            .run_length_overlap_scan_iterations
+            .row("run_length_overlap_scan_iterations"),
+    );
+    out.push_str(&stats.run_length_root_finds.row("run_length_root_finds"));
+    out.push_str(
+        &stats
+            .run_length_union_attempts
+            .row("run_length_union_attempts"),
+    );
+    out.push_str(
+        &stats
+            .run_length_parent_rewrites
+            .row("run_length_parent_rewrites"),
+    );
     out.push_str(&stats.block2x2_runs.row("block2x2_runs"));
     out.push_str(
         &stats
@@ -1157,6 +1198,26 @@ fn render_tail_cause_summary(out: &mut String, records: &[FrameRecord]) {
         counts.aggregate_under_stage_targets
     ));
     out.push_str(&format!("| total | {} |\n\n", counts.total()));
+
+    let mut combos = TailCombinationCounts::default();
+    for record in records {
+        if record.estimated_total_us > TOTAL_TARGET_US {
+            combos.push(record);
+        }
+    }
+    out.push_str("| Stage Combination | Frames Over 3 ms |\n");
+    out.push_str("| --- | ---: |\n");
+    out.push_str(&format!("| mask | {} |\n", combos.mask));
+    out.push_str(&format!("| ccl | {} |\n", combos.ccl));
+    out.push_str(&format!("| roi | {} |\n", combos.roi));
+    out.push_str(&format!("| mask+ccl | {} |\n", combos.mask_ccl));
+    out.push_str(&format!("| mask+roi | {} |\n", combos.mask_roi));
+    out.push_str(&format!("| ccl+roi | {} |\n", combos.ccl_roi));
+    out.push_str(&format!("| mask+ccl+roi | {} |\n", combos.mask_ccl_roi));
+    out.push_str(&format!(
+        "| aggregate_under_stage_targets | {} |\n\n",
+        combos.aggregate_under_stage_targets
+    ));
 }
 
 fn render_worst_frames<F>(out: &mut String, label: &str, records: &[FrameRecord], key: F)
@@ -1246,6 +1307,36 @@ impl TailCauseCounts {
             .saturating_add(self.roi_bound)
             .saturating_add(self.mixed)
             .saturating_add(self.aggregate_under_stage_targets)
+    }
+}
+
+#[derive(Default)]
+struct TailCombinationCounts {
+    mask: usize,
+    ccl: usize,
+    roi: usize,
+    mask_ccl: usize,
+    mask_roi: usize,
+    ccl_roi: usize,
+    mask_ccl_roi: usize,
+    aggregate_under_stage_targets: usize,
+}
+
+impl TailCombinationCounts {
+    fn push(&mut self, record: &FrameRecord) {
+        let mask = record.threshold_us > MASK_TARGET_US;
+        let ccl = record.ccl_us > CCL_TARGET_US;
+        let roi = record.roi_us > ROI_TARGET_US;
+        match (mask, ccl, roi) {
+            (false, false, false) => self.aggregate_under_stage_targets += 1,
+            (true, false, false) => self.mask += 1,
+            (false, true, false) => self.ccl += 1,
+            (false, false, true) => self.roi += 1,
+            (true, true, false) => self.mask_ccl += 1,
+            (true, false, true) => self.mask_roi += 1,
+            (false, true, true) => self.ccl_roi += 1,
+            (true, true, true) => self.mask_ccl_roi += 1,
+        }
     }
 }
 

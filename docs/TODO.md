@@ -96,10 +96,27 @@ Rules:
       9 CCL-bound, 4 ROI-bound, 3 mixed, and 11 aggregate-under-stage-target
       frames, proving the remaining ceiling issue is distributed rather than a
       single-stage failure.
-- [ ] Continue tail-cause reporting by adding a second table that groups
+- [x] Continue tail-cause reporting by adding a second table that groups
       over-3 ms frames by exact stage combination, e.g. `mask+ccl`,
       `ccl+roi`, or `mask+ccl+roi`, so mixed frames point to concrete paired
       work instead of one broad bucket.
+      Added a `Stage Combination` table under `Tail Cause Summary`.
+      x86 result:
+      `metrics/current/component_prefilter_tail_combo_x86_1280x800_200f.md`.
+      CM5 result:
+      `metrics/current/cm5/component_prefilter_tail_combo_cm5_neon_1280x800_200f.md`.
+      Result: estimated total averaged 2.75 ms, P95 was 3.25 ms, max was
+      3.81 ms, and 32 frames exceeded 3 ms. Exact combination split:
+      mask-only 3, CCL-only 9, ROI-only 3, mask+CCL 1, mask+ROI 1, CCL+ROI 1,
+      mask+CCL+ROI 0, aggregate-under-stage-target 14. This confirms the
+      remaining ceiling is mostly distributed; a single-stage fix is unlikely
+      to eliminate all over-3 ms frames.
+- [ ] Continue the tail-combination path by adding a per-combination worst-frame
+      mini-table, so the highest mask-only, CCL-only, ROI-only, and paired
+      frames are visible without manually scanning the full worst-frame lists.
+- [ ] Improve benchmark reporting generally by adding stage-budget slack columns
+      per frame: total slack, mask slack, CCL slack, and ROI slack. This should
+      make aggregate-under-stage-target frames actionable instead of opaque.
 - [ ] Improve benchmark reporting generally by adding per-frame deltas against
       the previous committed CM5 report when both CSVs are present, so
       regressions are visible without manually comparing files.
@@ -184,10 +201,29 @@ Rules:
       798.17 us, filter 168.16 us, and final compact 215.25 us in the
       diagnostic build. The next real CCL work should target scan/overlap/stat
       work, not final filtering.
-- [ ] Continue CCL overlap diagnostics with cheap counters instead of timers:
+- [x] Continue CCL overlap diagnostics with cheap counters instead of timers:
       previous-index advances, previous-run scan iterations, root-find calls,
       union attempts, and actual parent rewrites. This should be low overhead
       enough to run on the normal CM5 gate.
+      Added production-path counters to `ConnectedComponentsDiagnostics` and
+      the component-prefilter report. Unlike the gated `ccl-substage-timing`
+      report, this does not use per-run timers.
+      x86 result:
+      `metrics/current/component_prefilter_ccl_overlap_counters_x86_1280x800_200f.md`.
+      CM5 result:
+      `metrics/current/cm5/component_prefilter_ccl_overlap_counters_cm5_neon_1280x800_200f.md`.
+      Result: CM5 estimated total averaged 2.73 ms, P95 was 3.23 ms, max was
+      3.81 ms, and 29 frames exceeded 3 ms. Per frame, CCL averaged
+      17,559 runs, 16,741 previous-index advances, 13,261 overlap scan
+      iterations, 13,838 root finds, 577 union attempts, and 519 actual parent
+      rewrites. The counters are keepable as normal-gate diagnostics and show
+      that overlap scan/root-find work is the next CCL target.
+- [ ] Continue the CCL counter path by adding worst-frame counter columns to
+      the per-frame CSV/report rows, so frame 38 and other tails can be tied
+      directly to overlap iterations, root finds, and parent rewrites.
+- [ ] Improve CCL generally by testing a root-find reduction pass that reuses
+      the first overlap root across merge scans and avoids redundant root
+      lookups when the previous label is already equal to the current root.
 - [ ] Improve CCL generally by evaluating a deferred-stat update mode: store
       run label/geometry during scan and accumulate component stats in one
       compact pass afterward, then compare against the current online-stat path
@@ -344,9 +380,25 @@ Rules:
 - [ ] Continue the ROI direct-output path by adding a benchmark-only
       allocation counter around `ArucoQuads` growth, proving whether the new
       API reduces allocation churn on worst ROI frames.
-- [ ] Improve ROI generally by letting the caller pre-reserve aggregate quad
+- [x] Improve ROI generally by letting the caller pre-reserve aggregate quad
       capacity from the survivor ROI count before tracing starts, avoiding
       repeated small vector growth when many ROIs emit candidates.
+      Tested and rejected for now. A one-line `roi_quads.items.reserve(
+      merged_roi_count)` preserved counts but did not improve the full path.
+      x86 result:
+      `metrics/current/component_prefilter_roi_quad_reserve_x86_1280x800_200f.md`.
+      CM5 rejected result:
+      `metrics/current/cm5/component_prefilter_roi_quad_reserve_cm5_neon_1280x800_200f.md`.
+      Compared with the kept tail-combo/counter shape, CM5 total was slightly
+      worse/noisier at 2.74 ms avg / 3.30 ms P95 / 4.11 ms max / 34 frames over
+      3 ms, despite ROI avg being effectively neutral at 545.45 us. The code
+      change was reverted; only the report is kept.
+- [ ] Continue the ROI allocation path by adding an allocation/capacity-growth
+      counter before trying more reserves, so future changes are justified by
+      measured reallocations rather than guessing.
+- [ ] Improve ROI generally by reusing per-ROI contour scratch inside Suzuki
+      ROI tracing, which should attack real setup/churn costs instead of only
+      reserving the aggregate quad output vector.
 - [ ] Improve the ROI system generally by adding a benchmark output-integrity
       gate for ROI algorithm/report modes: candidate quad count, detection
       count, and frame-level detection differences must be reported beside the
