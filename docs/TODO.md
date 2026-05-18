@@ -850,9 +850,25 @@ Rules:
 - [ ] Continue the class max-frame path by adding a repeated-run max-frame
       stability table for the class max rows, so one-off frame 0-style spikes
       can be separated from stable class tails.
-- [ ] Improve max-frame reporting generally by adding an outlier flag when one
+- [x] Improve max-frame reporting generally by adding an outlier flag when one
       class max is far above that class P95 or when real max differs sharply
       from diagnostic max without the slowest frame.
+      Completed the first general gate-level version. `Estimated Total Gate`
+      now emits an outlier note when the real max is at least 500 us above the
+      diagnostic max without the single slowest frame, while still treating the
+      real max as the actual gate. Local proof:
+      `metrics/current/component_prefilter_gate_outlier_note_x86_1280x800_200f.md`.
+      CM5 report:
+      `metrics/current/cm5/component_prefilter_gate_outlier_note_cm5_neon_1280x800_200f.md`.
+      Result: local count comparison stayed clean with zero mismatches. The
+      CM5 report measured 2.78 ms avg / 3.26 ms P95 / 3.83 ms max, with
+      37 frames over 3 ms and diagnostic max without the slowest frame
+      3.67 ms, so the note correctly did not fire in that run. The
+      prior frame-0 7.37 ms run would have been annotated by this rule.
+- [ ] Continue the outlier-note path by adding a class-local outlier note when
+      a class max stage is far above that class P95 stage.
+- [ ] Improve outlier reporting generally by adding the slowest frame's
+      stage breakdown directly under the outlier note when it fires.
 - [ ] Improve class-stage reporting generally by adding a repeated-run summary
       for class maxes, since max values can be sensitive to CM5 scheduler
       noise.

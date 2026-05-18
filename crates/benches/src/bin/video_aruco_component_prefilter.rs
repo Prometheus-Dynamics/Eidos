@@ -1942,6 +1942,7 @@ fn render_estimated_total_gate(out: &mut String, records: &[FrameRecord]) {
     } else {
         max
     };
+    let max_gap = max.saturating_sub(max_without_slowest);
     out.push_str("| Gate | Frames Over |\n");
     out.push_str("| --- | ---: |\n");
     for gate in [2_500u128, 3_000, 3_500, 4_000] {
@@ -1953,6 +1954,17 @@ fn render_estimated_total_gate(out: &mut String, records: &[FrameRecord]) {
         "| diagnostic max without single slowest frame | {} |\n\n",
         format_us(max_without_slowest)
     ));
+    if max_gap >= 500 {
+        let slowest = records
+            .iter()
+            .max_by_key(|record| record.estimated_total_us)
+            .expect("records is non-empty");
+        out.push_str(&format!(
+            "> Outlier note: single slowest frame {} is {} above the diagnostic max without it; treat real max as the gate, but inspect this frame separately before drawing class-level conclusions.\n\n",
+            slowest.frame,
+            format_us(max_gap)
+        ));
+    }
 }
 
 fn render_tail_cause_summary(out: &mut String, records: &[FrameRecord]) {
