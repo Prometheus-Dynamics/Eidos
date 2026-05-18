@@ -446,11 +446,32 @@ Rules:
 - [ ] Continue the direct-index overlap path by checking generated code size or
       instruction count for the assignment functions before trying further
       codegen hints.
-- [ ] Improve CCL generally by adding a "rejected micro-optimization" note near
+- [x] Improve CCL generally by adding a "rejected micro-optimization" note near
       the duplicated overlap loops so future passes do not re-test helper
       extraction or forced inlining without new evidence.
-- [ ] Improve CCL maintainability generally by documenting why the duplicated
+      Kept. Added a short code note above the compact overlap scanners stating
+      that helper extraction and forced inlining were both measured slower on
+      the component-prefilter fixture. This was validated with the normal x86
+      component-prefilter build; no CM5 timing was needed because this is a
+      comment-only guardrail.
+- [ ] Continue the rejected-micro-optimization guardrail by linking each note
+      to the exact committed report filenames in nearby developer docs rather
+      than expanding hot-path comments.
+- [ ] Improve performance-process hygiene generally by adding a small
+      `metrics/current/rejections.md` index of rejected CCL micro-optimizations
+      and their measured numbers.
+- [x] Improve CCL maintainability generally by documenting why the duplicated
       four/eight overlap loops are intentionally kept inline for speed.
+      Completed with the same hot-path note. The duplicated four/eight loops
+      remain inline because the measured helper abstraction regressed x86 CCL
+      from 397.75 us to 404.21 us and forced inlining regressed CM5 CCL from
+      1.14 ms to 1.17 ms.
+- [ ] Continue CCL maintainability by adding a short test/report reference near
+      the TODO entry for the duplicated loop decision, so the code comment can
+      stay terse.
+- [ ] Improve maintainability generally by collecting repeated CCL benchmark
+      commands into a script or documented command block without changing the
+      benchmark workload.
 - [ ] Improve CCL generally by adding a worst-frame counter comparison helper
       that verifies a candidate scan-loop optimization keeps component,
       prefilter, ROI, quad, and detection counts identical before CM5 timing is

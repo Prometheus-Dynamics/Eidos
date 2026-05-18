@@ -2268,6 +2268,8 @@ fn finalize_boundary_run_labels(
     runs.truncate(write);
 }
 
+// These two overlap scanners intentionally stay duplicated. A shared helper and
+// forced inlining were both measured slower on the component-prefilter fixture.
 fn assign_compact_run_label_with_components(
     connectivity: Connectivity,
     current: &mut CompactComponentRun,
