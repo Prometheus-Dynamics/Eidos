@@ -2,32 +2,35 @@
 
 ## Current Focus
 
-Drive the reusable ArUco/AprilTag primitive path to a hard CM5 ceiling below
-3 ms/frame without detector-only shortcuts, data caps, frame-specific skips,
-hidden algorithm changes, direct rayon use, or pipeline fusion.
+Drive the reusable ArUco/AprilTag primitive path toward a CM5 average near
+1 ms/frame. The hard 3 ms/frame ceiling is an intermediate tail-control gate,
+not the end goal. All work must avoid detector-only shortcuts, data caps,
+frame-specific skips, hidden algorithm changes, direct rayon use, or pipeline
+fusion.
 
 Current measured CM5 path on `recording_7d7ca24f`, 200 predecoded
 `1280x800` gray frames, scalar stage scheduling with NEON-enabled kernels:
 
 | Stage | CM5 Avg | Local x86 Avg | Current concern |
 | --- | ---: | ---: | --- |
-| box-local high-pass mask | 1.12 ms | ~270-290 us | Full-frame threshold and full mask write |
-| run-length CCL no-label | 1.26 ms | ~400-460 us | Main remaining full-frame scan and tail variance |
-| ROI Suzuki quad candidates | 587.61 us | ~210-300 us | Secondary hot stage; rescans survivor ROIs |
-| ROI decode | 11.30 us | ~4 us | Not currently a bottleneck |
-| estimated total | 2.97 ms | ~1.4-1.8 ms | Average is near target, tail is not |
+| box-local high-pass mask | 1.01 ms | 270.65 us | Full-frame threshold and full mask write |
+| run-length CCL no-label | 1.15 ms | 436.90 us | Main remaining full-frame scan and tail variance |
+| ROI Suzuki quad candidates | 544.90 us | ~210-300 us | Secondary hot stage; rescans survivor ROIs |
+| ROI decode | 10.97 us | ~4 us | Not currently a bottleneck |
+| estimated total | 2.69 ms | 931.77 us | Still about 2.7x above the 1 ms CM5 average goal |
 
 Strict CM5 per-frame totals:
 
 | Metric | Value |
 | --- | ---: |
-| average total | 2.972 ms |
-| max total | 4.153 ms |
-| frames over 3 ms | 84 / 200 |
-| worst total frame | 38 |
-| worst CCL frame | 38, 7905 components, CCL 1.886 ms |
-| worst mask frame | 90, mask 1.475 ms |
-| worst ROI frame | 3, ROI 1.541 ms, merged ROI area 51,782 px |
+| average total | 2.69 ms |
+| max total | 3.68 ms |
+| frames over 3 ms | 29 / 200 |
+| frames over 2.5 ms | 147 / 200 |
+| worst total frame | from latest guarded report |
+| worst CCL frame | 7905 components, CCL max 1.66 ms |
+| worst mask frame | mask max 1.48 ms |
+| worst ROI frame | ROI max 1.45 ms |
 
 Current CCL scratch:
 
@@ -48,6 +51,27 @@ Rules:
 - Every algorithmic change must name the algorithm or mode explicitly.
 - Use per-frame CSV totals and sorted worst-frame analysis after every change;
   stage averages alone are not enough for the 3 ms ceiling.
+- Treat the 1 ms CM5 average goal as the real optimization target. A change
+  that only reduces the max but leaves the average flat is useful tail work,
+  not completion.
+
+## End Goal: 1 ms CM5 Average
+
+- [ ] Build a production-comparable 1 ms average gap report that shows the
+      exact per-stage reduction needed from the current guarded CM5 baseline:
+      mask, CCL, ROI, decode, and total. This report should make clear whether
+      the next 1.69 ms must come from better algorithms, less full-frame work,
+      lower write volume, lower ROI rescan area, or lower constant overhead.
+- [ ] Add a cumulative savings simulator for the 1 ms average target, not just
+      the 3 ms ceiling. Given hypothetical per-stage savings in microseconds,
+      report new average, P95, max, and frames over 3 ms without changing the
+      detector work.
+- [ ] Research and prototype at least one more radical non-fused reusable
+      primitive path that could remove full-frame work from the average path:
+      examples include run-list-native quad candidate generation, candidate
+      stats directly from threshold rows, or contour-from-runs without ROI mask
+      materialization. It must preserve valid candidates and remain usable as a
+      generic primitive, not a detector-private shortcut.
 
 ## Hard 3 ms Ceiling Tasks
 
