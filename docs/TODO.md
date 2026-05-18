@@ -295,9 +295,25 @@ Rules:
       883.34 us P95 / 1.03 ms max. The next real scan work should target row
       scanning first, then overlap/stat updates; direct overlap fast-path
       splitting was already rejected locally.
-- [ ] Continue the CCL substage path by optimizing row scan/foreground-run
+- [x] Continue the CCL substage path by optimizing row scan/foreground-run
       discovery specifically, since CM5 instrumentation shows it is the largest
       measured scan bucket.
+      Tried and rejected an AArch64 unaligned `u64` word scanner as a simpler
+      alternative to the current NEON reduction/movemask foreground-run
+      scanner. The code was reverted because the device result was clearly
+      worse. CM5 rejected report:
+      `metrics/current/cm5/component_prefilter_ccl_neon_word_scan_cm5_1280x800_200f.md`.
+      Result: CCL worsened to 1.39 ms avg / 1.69 ms P95 / 2.01 ms max, CCL
+      scan worsened to 1.36 ms avg / 1.65 ms P95 / 1.96 ms max, and estimated
+      total worsened to 3.03 ms avg / 3.55 ms P95 / 4.20 ms max with
+      104 frames over 3 ms. The current NEON row scanner remains the better
+      baseline.
+- [ ] Continue the CCL row-scan path by testing a narrower NEON change:
+      keep the existing vector scan but replace the weighted `zero_byte_mask`
+      with a cheaper lane-narrowing or pairwise-mask construction.
+- [ ] Improve CCL row-scan generally by adding a row-scan-only fixture bench
+      over recorded mask rows, so NEON scanner variants can be judged without
+      full CCL pipeline noise.
 - [ ] Improve CCL scan generally by reducing component stat update writes in
       the single-overlap path, since stat update is the second/third largest
       measured bucket and is hit by most runs.
