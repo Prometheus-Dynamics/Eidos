@@ -512,15 +512,18 @@ impl ConnectedComponents {
         let mut run_emit_ns = 0u128;
         let mut overlap_resolve_ns = 0u128;
         let mut component_stat_update_ns = 0u128;
+        let mut component_offset = 0u32;
 
         for band in plan.bands.iter().copied() {
-            let output = self.collect_run_length_band_without_label_image(
+            let mut output = self.collect_run_length_band_without_label_image(
                 &rows,
                 width,
                 band,
                 0,
                 band.start_y,
             )?;
+            output.component_offset = component_offset;
+            component_offset = component_offset.saturating_add(output.components.len() as u32);
             let diagnostics = output.diagnostics;
             total_scan_ns = total_scan_ns.saturating_add(diagnostics.scan_ns);
             total_finalize_ns = total_finalize_ns.saturating_add(diagnostics.finalize_ns);
@@ -545,24 +548,16 @@ impl ConnectedComponents {
         let component_count: usize = outputs.iter().map(|output| output.components.len()).sum();
         self.parent_labels.clear();
         self.parent_labels
-            .reserve(component_count.saturating_add(1));
-        self.parent_labels.push(0);
-        for label in 1..=component_count as u32 {
-            self.parent_labels.push(label);
-        }
-
-        let mut band_offsets = Vec::with_capacity(outputs.len());
-        let mut offset = 0u32;
-        for output in &outputs {
-            band_offsets.push(offset);
-            offset = offset.saturating_add(output.components.len() as u32);
+            .resize(component_count.saturating_add(1), 0);
+        for (label, parent) in self.parent_labels.iter_mut().enumerate() {
+            *parent = label as u32;
         }
 
         for pair in outputs.windows(2) {
             let upper = &pair[0];
             let lower = &pair[1];
-            let upper_offset = band_offsets[upper.band.index];
-            let lower_offset = band_offsets[lower.band.index];
+            let upper_offset = upper.component_offset;
+            let lower_offset = lower.component_offset;
             let mut lower_index = 0usize;
             for upper_run in &upper.last_boundary_runs {
                 let skip_before_x = match self.connectivity {
@@ -606,39 +601,27 @@ impl ConnectedComponents {
         let mut filter_ns = 0u128;
         #[cfg(not(feature = "metrics"))]
         let filter_ns = 0u128;
-        for output in &outputs {
-            let band_offset = band_offsets[output.band.index];
-            for local in &output.components {
-                let flat_label = band_offset.saturating_add(local.local_label);
-                let root = find_label(&mut self.parent_labels, flat_label) as usize;
-                if self.final_labels[root] == 0 {
-                    self.final_labels[root] = next_final_label;
-                    next_final_label = next_final_label.saturating_add(1);
-                }
-            }
-        }
-        let merged_component_count = next_final_label.saturating_sub(1) as usize;
-
         for output in outputs {
-            let band_offset = band_offsets[output.band.index];
             for local in output.components {
-                let flat_label = band_offset.saturating_add(local.local_label);
+                let flat_label = output.component_offset.saturating_add(local.local_label);
                 let root = find_label(&mut self.parent_labels, flat_label) as usize;
-                let final_label = self.final_labels[root];
+                let final_label = if self.final_labels[root] == 0 {
+                    let label = next_final_label;
+                    next_final_label = next_final_label.saturating_add(1);
+                    self.final_labels[root] = label;
+                    self.components.items.push(Component {
+                        label,
+                        area: 0,
+                        min_x: u32::MAX,
+                        min_y: u32::MAX,
+                        max_x: 0,
+                        max_y: 0,
+                    });
+                    label
+                } else {
+                    self.final_labels[root]
+                };
                 let output_index = final_label.saturating_sub(1) as usize;
-                if self.components.items.len() <= output_index {
-                    self.components.items.resize(
-                        output_index.saturating_add(1),
-                        Component {
-                            label: final_label,
-                            area: 0,
-                            min_x: u32::MAX,
-                            min_y: u32::MAX,
-                            max_x: 0,
-                            max_y: 0,
-                        },
-                    );
-                }
                 let component = &mut self.components.items[output_index];
                 component.label = final_label;
                 component.area = component.area.saturating_add(local.component.area);
@@ -648,6 +631,7 @@ impl ConnectedComponents {
                 component.max_y = component.max_y.max(local.component.max_y);
             }
         }
+        let merged_component_count = self.components.items.len();
 
         if let Some(filter) = filter {
             #[cfg(feature = "metrics")]
@@ -1267,7 +1251,7 @@ impl ConnectedComponents {
         let finalize_ns = finalize_start.elapsed().as_nanos();
 
         Ok(CclBandOutput {
-            band,
+            component_offset: 0,
             components,
             first_boundary_runs,
             last_boundary_runs,
@@ -2143,7 +2127,7 @@ struct CclScanTimings {
 }
 
 struct CclBandOutput {
-    band: CclBandRange,
+    component_offset: u32,
     components: Vec<CclBandComponent>,
     first_boundary_runs: Vec<CclBandBoundaryRun>,
     last_boundary_runs: Vec<CclBandBoundaryRun>,

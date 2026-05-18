@@ -113,6 +113,10 @@ Rules:
       prototype averages 3.40 ms, with matching accepted component counts.
       Scratch regressed from 205 KiB average retained workspace to 339 KiB, so
       memory reuse is the next blocker before treating this as deploy-ready.
+- [x] Sweep exact banded CCL band counts on the x86 real-frame fixture.
+      4 bands is the current best local speed point: 3.40 ms average CCL and
+      4.01 ms average ROI pipeline total. Report:
+      `metrics/current/ccl_banded_band_sweep_x86_1280x800_200f.md`.
 - [ ] Reduce CCL scratch further by sizing run/component buffers from observed
       fixture maxima and reusing retained storage without over-reserving.
 - [ ] Investigate a denser run scanner that emits fewer branches for long
