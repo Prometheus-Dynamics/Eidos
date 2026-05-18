@@ -666,9 +666,27 @@ Rules:
       non-empty but only about 26-28% foreground, a run-list-backed ROI contour
       input is a plausible next algorithmic speed path; pure empty-row skipping
       is not.
-- [ ] Continue the density path by measuring how many CCL runs intersect each
+- [x] Continue the density path by measuring how many CCL runs intersect each
       ROI area band, so a run-list-backed ROI contour prototype has an expected
       work count before implementation.
+      Completed using a diagnostic-only foreground-run counter inside each ROI.
+      This does not expose or change the production CCL run buffers yet; it
+      estimates the same work shape from the mask. Local proof:
+      `metrics/current/component_prefilter_roi_run_work_x86_1280x800_200f.md`
+      had zero count mismatches. Local run workload over 200 frames:
+      small 177,896 runs / 131.09 runs per ROI, medium 44,225 / 330.03, large
+      11,575 / 1446.87. CM5 report:
+      `metrics/current/cm5/component_prefilter_roi_run_work_cm5_neon_1280x800_200f.md`.
+      Result: same counts on device, with ROI contour timing at 591.29 us avg /
+      987.98 us P95 / 1.54 ms max. A run-list path would replace about
+      4.02M ROI pixels with about 233.7k run records across the fixture, but
+      those runs are fragmented enough that the prototype must avoid heavy
+      per-run overhead.
+- [ ] Continue the run-work path by estimating boundary-transition count per ROI
+      band, because contour extraction needs borders, not all foreground runs.
+- [ ] Improve ROI generally by designing the run-list contour adapter around
+      borrowed contiguous run slices per row/ROI, avoiding allocation per ROI
+      and keeping it rayon-friendly without enabling rayon.
 - [ ] Improve ROI generally by prototyping a run-list-to-border-candidate
       adapter that preserves current Suzuki ROI results, then compare run-count
       work against pixel-area work without changing detections.
