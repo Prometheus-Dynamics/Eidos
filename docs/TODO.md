@@ -638,9 +638,26 @@ Rules:
       Small ROIs dominate total ROI time by count, while larger ROIs are
       cheaper per pixel. This points at fixed per-ROI setup and empty-row scan
       overhead as real targets.
-- [ ] Continue the area-band path by adding ROI empty-row/non-empty-row counts
+- [x] Continue the area-band path by adding ROI empty-row/non-empty-row counts
       per band, gated behind diagnostics, to prove whether small-ROI time is
       setup overhead or real foreground/border scan work.
+      Completed. ROI timing diagnostics now count empty and non-empty rows per
+      top ROI and area band. Local proof:
+      `metrics/current/component_prefilter_roi_row_activity_x86_1280x800_200f.md`
+      had zero count mismatches. Local result: small-band rows were 97.54%
+      non-empty, medium 98.36%, large 97.92%. CM5 report:
+      `metrics/current/cm5/component_prefilter_roi_row_activity_cm5_neon_1280x800_200f.md`.
+      Result: the same row activity held on device: small 1,474 empty /
+      58,560 non-empty rows, medium 166 / 9,976, large 18 / 849. Empty-row
+      skipping is therefore not a high-upside path for this video; ROI contour
+      work is scanning mostly active rows, and the count of small ROI calls is
+      the bigger pressure.
+- [ ] Continue the row-activity path by measuring foreground pixel density per
+      ROI area band, gated behind diagnostics, to distinguish dense active rows
+      from sparse rows that still force scalar scanning.
+- [ ] Improve ROI generally by testing a run-list-backed ROI contour input that
+      consumes CCL run ranges for each ROI instead of rescanning the binary mask
+      rows from scratch.
 - [ ] Improve ROI generally by moving per-ROI Suzuki setup into a reusable
       scratch object that can be reset per ROI without reallocating or rebuilding
       repeated row metadata.
