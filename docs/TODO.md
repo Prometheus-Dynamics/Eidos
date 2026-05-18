@@ -432,9 +432,23 @@ Rules:
       404.21 us avg with the helper. Total looked better only because mask/ROI
       timing noise moved, so the helper code was reverted and the direct inline
       loops remain.
-- [ ] Continue the direct-index overlap path by testing a more mechanical
+- [x] Continue the direct-index overlap path by testing a more mechanical
       codegen hint only, such as `#[inline(always)]` on the two assignment
       functions, without changing loop structure.
+      Rejected. The attribute-only change passed tests, but CM5 did not
+      improve. x86 report:
+      `metrics/current/component_prefilter_ccl_assign_inline_x86_1280x800_200f.md`.
+      CM5 report:
+      `metrics/current/cm5/component_prefilter_ccl_assign_inline_cm5_neon_1280x800_200f.md`.
+      Result: local CCL averaged 393.00 us, but CM5 CCL was 1.17 ms avg,
+      1.43 ms P95, and 1.70 ms max versus the direct-index rerun at 1.14 ms
+      avg, 1.39 ms P95, and 1.67 ms max. The attributes were reverted.
+- [ ] Continue the direct-index overlap path by checking generated code size or
+      instruction count for the assignment functions before trying further
+      codegen hints.
+- [ ] Improve CCL generally by adding a "rejected micro-optimization" note near
+      the duplicated overlap loops so future passes do not re-test helper
+      extraction or forced inlining without new evidence.
 - [ ] Improve CCL maintainability generally by documenting why the duplicated
       four/eight overlap loops are intentionally kept inline for speed.
 - [ ] Improve CCL generally by adding a worst-frame counter comparison helper
