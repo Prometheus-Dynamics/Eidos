@@ -71,6 +71,7 @@ struct Args {
     roi_contour_algorithm: eidos_contour::ContourTraceAlgorithm,
     roi_report_mode: RoiReportMode,
     roi_timing_diagnostics: bool,
+    require_production_comparable: bool,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -440,7 +441,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             _ => return Err("--roi-report-mode must be fast-no-report or reported".into()),
         },
         roi_timing_diagnostics: flag_present(&raw, "--roi-timing-diagnostics"),
+        require_production_comparable: flag_present(&raw, "--require-production-comparable"),
     };
+
+    if args.require_production_comparable && diagnostic_features_active(args) {
+        return Err(
+            "--require-production-comparable was set, but diagnostic timing features are active"
+                .into(),
+        );
+    }
 
     let frame_bytes = args.width.saturating_mul(args.height);
     if frame_bytes == 0 {
@@ -1902,6 +1911,8 @@ fn render_active_diagnostics(out: &mut String, args: Args) {
     let ccl_substage = cfg!(feature = "ccl-substage-timing");
     let ccl_root_hit_diagnostics = cfg!(feature = "ccl-root-hit-diagnostics");
     let threshold_substage = cfg!(feature = "threshold-substage-timing");
+    let diagnostic_active = diagnostic_features_active(args);
+    let production_comparable = !diagnostic_active;
     out.push_str("| Diagnostic Feature | Active |\n");
     out.push_str("| --- | ---: |\n");
     out.push_str(&format!("| ccl-substage-timing | {} |\n", ccl_substage));
@@ -1910,15 +1921,22 @@ fn render_active_diagnostics(out: &mut String, args: Args) {
         ccl_root_hit_diagnostics
     ));
     out.push_str(&format!(
-        "| threshold-substage-timing | {} |\n\n",
+        "| threshold-substage-timing | {} |\n",
         threshold_substage
     ));
     out.push_str(&format!(
-        "| roi-timing-diagnostics | {} |\n\n",
+        "| roi-timing-diagnostics | {} |\n",
         args.roi_timing_diagnostics
     ));
-    if ccl_substage || ccl_root_hit_diagnostics || threshold_substage || args.roi_timing_diagnostics
-    {
+    out.push_str(&format!(
+        "| require-production-comparable | {} |\n",
+        args.require_production_comparable
+    ));
+    out.push_str(&format!(
+        "| production-comparable | {} |\n\n",
+        production_comparable
+    ));
+    if diagnostic_active {
         out.push_str(
             "> Diagnostic features are active; use these timings for attribution, not production gate comparison.\n\n",
         );
@@ -4123,4 +4141,11 @@ fn contour_algorithm_label(algorithm: eidos_contour::ContourTraceAlgorithm) -> &
 
 fn flag_present(args: &[String], name: &str) -> bool {
     args.iter().any(|arg| arg == name)
+}
+
+fn diagnostic_features_active(args: Args) -> bool {
+    cfg!(feature = "ccl-substage-timing")
+        || cfg!(feature = "ccl-root-hit-diagnostics")
+        || cfg!(feature = "threshold-substage-timing")
+        || args.roi_timing_diagnostics
 }

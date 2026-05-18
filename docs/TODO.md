@@ -1740,6 +1740,32 @@ Rules:
       `ccl-substage-timing` and `threshold-substage-timing` as true/false at
       compile time, which made the CM5 threshold diagnostic visibly distinct
       from the normal gate reports.
+- [x] Add a production-comparable benchmark guard so diagnostic timing builds
+      and runtime diagnostic flags cannot accidentally be used as hard timing
+      gates.
+      Added `--require-production-comparable` to
+      `video_aruco_component_prefilter`. The binary now fails before timing if
+      `ccl-substage-timing`, `ccl-root-hit-diagnostics`,
+      `threshold-substage-timing`, or `--roi-timing-diagnostics` are active.
+      Reports also now show `require-production-comparable` and
+      `production-comparable` rows. Local proof:
+      `metrics/current/component_prefilter_production_guard_x86_1280x800_200f.md`.
+      CM5 proof:
+      `metrics/current/cm5/component_prefilter_production_guard_cm5_neon_1280x800_200f.md`.
+      Result: the intentional local diagnostic run failed with the guard set.
+      The guarded x86 production-comparable run measured 893.85 us avg /
+      1.11 ms P95 / 1.45 ms max, and the guarded CM5 NEON run measured
+      2.68 ms avg / 3.15 ms P95 / 3.69 ms max. This confirms the recent
+      upward timing jumps came from diagnostic/reporting paths or rejected
+      experiments, not from the kept production-comparable path.
+- [ ] Continue the production-guard path by wiring the same
+      `--require-production-comparable` behavior into the other video/stage
+      benchmark binaries, so every hard-gate report can fail fast when
+      diagnostic features contaminate timing.
+- [ ] Improve benchmark hygiene generally by adding a single bench-run
+      manifest beside each report that records command line, git commit,
+      target triple, enabled Cargo features, rustc version, and CM5 clock/
+      governor/temperature context.
 - [ ] Continue diagnostic feature reporting by adding the active acceleration
       feature set (`x86`, `neon`, `simd`, `rayon`) beside diagnostic timers in
       the same table.
