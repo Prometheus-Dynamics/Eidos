@@ -696,10 +696,29 @@ Rules:
       contour-relevant work estimate is about 998k boundary edges versus
       4.02M ROI pixels, so a run/boundary-backed path has possible upside, but
       the representation must be cheap and mostly allocation-free.
-- [ ] Continue the boundary-work path by checking whether the existing
+- [x] Continue the boundary-work path by checking whether the existing
       candidate quads correlate better with boundary edges, foreground runs, or
       ROI area; use this to decide whether to prototype run-list contours or
       optimize the current scanner first.
+      Completed with a diagnostic-only Pearson correlation table against
+      candidate quads per ROI. Local proof:
+      `metrics/current/component_prefilter_roi_quad_correlation_x86_1280x800_200f.md`
+      had zero count mismatches. Local correlations were weak: ROI area 0.0690,
+      foreground runs 0.1127, boundary edges 0.0508, ROI time -0.3076. CM5
+      report:
+      `metrics/current/cm5/component_prefilter_roi_quad_correlation_cm5_neon_1280x800_200f.md`.
+      Result: deterministic work-shape correlations matched on device: ROI
+      area 0.0690, foreground runs 0.1127, boundary edges 0.0508. ROI-time
+      correlation was diagnostic-noisy and not used as a production gate. This
+      says candidate yield is not well predicted by any single work-shape
+      signal, so speed work should reduce broad ROI scan/setup cost rather than
+      prioritize only high-yield-looking ROIs.
+- [ ] Continue the correlation path by adding a zero-quad versus nonzero-quad
+      ROI split per area band, so we can see how much ROI time is spent on
+      regions that never produce candidates without dropping them.
+- [ ] Improve ROI generally by adding a broad scan/setup cost model that
+      estimates savings from per-ROI setup reuse, run-list input, and boundary
+      input using the same diagnostic ROI samples.
 - [ ] Improve ROI generally by adding a `ContourInput` abstraction that can
       accept either mask rows or precomputed run/boundary rows, while preserving
       current Suzuki output for the mask-row backend.

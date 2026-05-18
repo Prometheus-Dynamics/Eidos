@@ -132,6 +132,24 @@ struct RoiAreaBandTotals {
     elapsed_us: u128,
 }
 
+#[derive(Clone, Copy, Default)]
+struct RoiQuadCorrelationStats {
+    samples: usize,
+    sum_quads: f64,
+    sum_quads_sq: f64,
+    area: CorrelationAccumulator,
+    foreground_runs: CorrelationAccumulator,
+    boundary_edges: CorrelationAccumulator,
+    elapsed_us: CorrelationAccumulator,
+}
+
+#[derive(Clone, Copy, Default)]
+struct CorrelationAccumulator {
+    sum_x: f64,
+    sum_x_sq: f64,
+    sum_x_quads: f64,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RoiCcl {
     RunLength,
@@ -230,6 +248,7 @@ struct Stats {
     block_decision_tree_scratch_bytes: CountStats,
     frame_records: Vec<FrameRecord>,
     roi_area_bands: [RoiAreaBandTotals; ROI_AREA_BANDS.len()],
+    roi_quad_correlation: RoiQuadCorrelationStats,
 }
 
 #[derive(Clone, Copy)]
@@ -843,6 +862,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         boundary_edges,
                     },
                 );
+                stats.roi_quad_correlation.push(RoiTimingRecord {
+                    area: roi_area,
+                    elapsed_us,
+                    quads,
+                    empty_rows,
+                    non_empty_rows,
+                    foreground_pixels,
+                    foreground_runs,
+                    boundary_edges,
+                });
                 insert_top_roi_timing(
                     &mut top_roi_timings,
                     RoiTimingRecord {
@@ -1693,6 +1722,7 @@ fn render_report(
     render_worst_roi_area_breakdown(&mut out, &stats.frame_records);
     render_worst_roi_timing_breakdown(&mut out, &stats.frame_records);
     render_roi_area_band_report(&mut out, &stats.roi_area_bands);
+    render_roi_quad_correlation_report(&mut out, &stats.roi_quad_correlation);
     if let Some(comparison) = count_comparison {
         render_count_comparison(&mut out, comparison);
     }
@@ -2203,6 +2233,33 @@ fn render_roi_area_band_report(
     out.push('\n');
 }
 
+fn render_roi_quad_correlation_report(out: &mut String, stats: &RoiQuadCorrelationStats) {
+    if stats.samples == 0 {
+        return;
+    }
+    out.push_str("\n## ROI Quad Correlation\n\n");
+    out.push_str("- Pearson correlation against candidate quads per ROI. Use as a directional diagnostic only; most ROIs produce zero quads.\n\n");
+    out.push_str("| Signal | Correlation |\n");
+    out.push_str("| --- | ---: |\n");
+    out.push_str(&format!(
+        "| ROI area | {} |\n",
+        format_correlation(stats.correlation(stats.area))
+    ));
+    out.push_str(&format!(
+        "| Foreground runs | {} |\n",
+        format_correlation(stats.correlation(stats.foreground_runs))
+    ));
+    out.push_str(&format!(
+        "| Boundary edges | {} |\n",
+        format_correlation(stats.correlation(stats.boundary_edges))
+    ));
+    out.push_str(&format!(
+        "| ROI time | {} |\n",
+        format_correlation(stats.correlation(stats.elapsed_us))
+    ));
+    out.push('\n');
+}
+
 fn render_aggregate_under_stage_targets(out: &mut String, records: &[FrameRecord]) {
     let mut sorted = records
         .iter()
@@ -2554,6 +2611,49 @@ fn add_roi_area_band_sample(
     band.elapsed_us = band.elapsed_us.saturating_add(sample.elapsed_us);
 }
 
+impl RoiQuadCorrelationStats {
+    fn push(&mut self, sample: RoiTimingRecord) {
+        let quads = sample.quads as f64;
+        self.samples = self.samples.saturating_add(1);
+        self.sum_quads += quads;
+        self.sum_quads_sq += quads * quads;
+        self.area.push(sample.area as f64, quads);
+        self.foreground_runs
+            .push(sample.foreground_runs as f64, quads);
+        self.boundary_edges
+            .push(sample.boundary_edges as f64, quads);
+        self.elapsed_us.push(sample.elapsed_us as f64, quads);
+    }
+
+    fn correlation(self, accumulator: CorrelationAccumulator) -> Option<f64> {
+        let n = self.samples as f64;
+        if n < 2.0 {
+            return None;
+        }
+        let numerator = n.mul_add(
+            accumulator.sum_x_quads,
+            -(accumulator.sum_x * self.sum_quads),
+        );
+        let x_variance = n.mul_add(
+            accumulator.sum_x_sq,
+            -(accumulator.sum_x * accumulator.sum_x),
+        );
+        let y_variance = n.mul_add(self.sum_quads_sq, -(self.sum_quads * self.sum_quads));
+        if x_variance <= 0.0 || y_variance <= 0.0 {
+            return None;
+        }
+        Some(numerator / (x_variance.sqrt() * y_variance.sqrt()))
+    }
+}
+
+impl CorrelationAccumulator {
+    fn push(&mut self, x: f64, quads: f64) {
+        self.sum_x += x;
+        self.sum_x_sq += x * x;
+        self.sum_x_quads += x * quads;
+    }
+}
+
 fn roi_area(roi: FrameRoi) -> usize {
     (roi.width as usize).saturating_mul(roi.height as usize)
 }
@@ -2869,6 +2969,13 @@ fn format_percent_x100(value: usize) -> String {
 
 fn format_decimal_x100(value: usize) -> String {
     format!("{}.{:02}", value / 100, value % 100)
+}
+
+fn format_correlation(value: Option<f64>) -> String {
+    match value {
+        Some(value) if value.is_finite() => format!("{value:.4}"),
+        _ => "n/a".to_string(),
+    }
 }
 
 fn luma_frame(width: usize, height: usize) -> Result<LumaFrame, Box<dyn std::error::Error>> {
