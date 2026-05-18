@@ -570,8 +570,21 @@ Rules:
       had zero count mismatches. The local top ROI frame was frame 3 with
       570 us ROI time, 13 ROIs, and 51,782 ROI pixels; this points at merged
       ROI area as the primary ROI-tail correlate.
-- [ ] Continue ROI attribution by adding average pixels per ROI and max ROI
+- [x] Continue ROI attribution by adding average pixels per ROI and max ROI
       area to the ROI-largest table.
+      Completed. `ROI-Largest Frames` now includes `Avg ROI Area` beside the
+      existing max ROI area, making repeated medium-ROI pressure visible without
+      manual CSV math. Local proof:
+      `metrics/current/component_prefilter_roi_largest_avg_area_x86_1280x800_200f.md`.
+      Result: count comparison stayed clean with zero mismatches; estimated
+      total was 906.82 us avg / 1.11 ms P95 / 1.44 ms max on this local
+      diagnostic run.
+- [ ] Continue the ROI-largest table path by adding zero-quad ROI count and
+      zero-quad area share to the same rows, so expensive ROI-largest frames
+      show how much of their area produced no candidates.
+- [ ] Improve ROI attribution generally by adding a compact per-frame ROI shape
+      signature that combines ROI count, average area, max area, zero-quad
+      share, and quads into one sortable diagnostic row.
 - [x] Improve ROI generally by testing a merge/pad policy report that shows
       pre-merge ROI area versus post-merge ROI area without changing which ROIs
       are processed.
