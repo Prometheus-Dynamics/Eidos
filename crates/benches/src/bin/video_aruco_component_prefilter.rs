@@ -2806,13 +2806,17 @@ where
     let mut sorted = records.to_vec();
     sorted.sort_by_key(|record| std::cmp::Reverse(key(record)));
     out.push_str(&format!("### Top Frames By `{label}`\n\n"));
-    out.push_str("| Frame | Total | Cause | Mask | CCL | ROI | Total Slack | Mask Slack | CCL Slack | ROI Slack | Components | Prefiltered | ROIs | ROI Area | Quads | Detections | Runs | Zero Overlap | Single Overlap | Multi Overlap | Prev Advances | Overlap Iters | Root Finds | Root Canonical Hits | Root Full Walks | Union Attempts | Parent Rewrites |\n");
+    out.push_str("| Frame | Total | Cause | Mask | CCL | ROI | Total Slack | Mask Slack | CCL Slack | ROI Slack | Components | Prefiltered | ROIs | ROI Area | Zero-Quad ROIs | Zero-Quad Area % | Zero-Quad Time % | Quads | Detections | Runs | Zero Overlap | Single Overlap | Multi Overlap | Prev Advances | Overlap Iters | Root Finds | Root Canonical Hits | Root Full Walks | Union Attempts | Parent Rewrites |\n");
     out.push_str(
-        "| ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n",
+        "| ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n",
     );
     for record in sorted.iter().take(20) {
+        let zero_quad_area_x100 =
+            record.zero_quad_roi_area.saturating_mul(10_000) / record.merged_roi_area.max(1);
+        let zero_quad_time_x100 =
+            (record.zero_quad_roi_us.saturating_mul(10_000) / record.roi_us.max(1)) as usize;
         out.push_str(&format!(
-            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
             record.frame,
             format_us(record.estimated_total_us),
             classify_tail_cause(record).label(),
@@ -2827,6 +2831,9 @@ where
             record.prefiltered,
             record.merged_rois,
             record.merged_roi_area,
+            record.zero_quad_rois,
+            format_percent_x100(zero_quad_area_x100),
+            format_percent_x100(zero_quad_time_x100),
             record.roi_quads,
             record.detections,
             record.run_count,

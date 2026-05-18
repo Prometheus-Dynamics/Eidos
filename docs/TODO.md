@@ -614,9 +614,27 @@ Rules:
       spent 85.43% of ROI time on zero-quad ROIs covering 96.59% of merged
       ROI area. This reinforces that ROI speed work needs to reduce common
       no-candidate scanning/setup, not drop regions.
-- [ ] Continue the worst-attribution zero-quad path by adding zero-quad context
+- [x] Continue the worst-attribution zero-quad path by adding zero-quad context
       to the top 20 total-frame rows, so we can see whether the whole over-3ms
       set has the same no-candidate shape as the worst three rows.
+      Completed. All worst-frame tables now include zero-quad ROI count,
+      zero-quad area share, and zero-quad time share. Local proof:
+      `metrics/current/component_prefilter_top_frames_zero_quad_x86_1280x800_200f.md`.
+      CM5 report:
+      `metrics/current/cm5/component_prefilter_top_frames_zero_quad_cm5_neon_1280x800_200f.md`.
+      Result: local count comparison stayed clean with zero mismatches. CM5
+      estimated total was 2.78 ms avg / 3.33 ms P95 / 3.83 ms max, with 37
+      frames over 3 ms. The top over-budget frames mostly have high
+      no-candidate ROI work: frame 38 had 93.05% zero-quad ROI area and
+      84.30% zero-quad ROI time; frame 3 had 96.59% and 85.72%; frame 116 had
+      100.00% and 84.01%. This gives a concrete non-dropping target for ROI
+      speed work: reduce common zero-quad scan/setup cost.
+- [ ] Continue the top-frame zero-quad path by adding a compact summary over
+      only frames above 3 ms: average zero-quad area share, average zero-quad
+      time share, and count of frames above 75% zero-quad time.
+- [ ] Improve worst-frame reporting generally by adding a report note when a
+      frame is ROI-bound but zero-quad time share is low, flagging it as a
+      different class of ROI work than no-candidate scanning.
 - [ ] Improve ROI tail analysis generally by adding a zero-quad ROI-time
       percentile table for over-3ms frames only, separating common ROI waste
       from isolated outliers.
