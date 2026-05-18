@@ -114,9 +114,26 @@ Rules:
 - [ ] Continue the tail-combination path by adding a per-combination worst-frame
       mini-table, so the highest mask-only, CCL-only, ROI-only, and paired
       frames are visible without manually scanning the full worst-frame lists.
-- [ ] Improve benchmark reporting generally by adding stage-budget slack columns
+- [x] Improve benchmark reporting generally by adding stage-budget slack columns
       per frame: total slack, mask slack, CCL slack, and ROI slack. This should
       make aggregate-under-stage-target frames actionable instead of opaque.
+      Added signed slack columns to the CSV output and every worst-frame table.
+      Positive slack is remaining budget; negative slack is budget overrun.
+      x86 result:
+      `metrics/current/component_prefilter_budget_slack_x86_1280x800_200f.md`.
+      CM5 result:
+      `metrics/current/cm5/component_prefilter_budget_slack_cm5_neon_1280x800_200f.md`.
+      Result: CM5 estimated total averaged 2.71 ms, P95 was 3.20 ms, max was
+      3.74 ms, and 27 frames exceeded 3 ms. The slack table shows
+      aggregate-under-stage-target frames are real distributed pressure. For
+      example frame 121 was 237 us over total while mask, CCL, and ROI each
+      still had small positive stage slack.
+- [ ] Continue the slack-report path by adding an aggregate-under-target table
+      sorted by smallest combined slack, so distributed near-threshold frames
+      can be optimized separately from clear single-stage failures.
+- [ ] Improve benchmark reporting generally by adding a compact per-stage
+      required-reduction summary: how much mask, CCL, or ROI would need to drop
+      on each over-3 ms frame to pass the hard total gate.
 - [ ] Improve benchmark reporting generally by adding per-frame deltas against
       the previous committed CM5 report when both CSVs are present, so
       regressions are visible without manually comparing files.
@@ -218,12 +235,48 @@ Rules:
       iterations, 13,838 root finds, 577 union attempts, and 519 actual parent
       rewrites. The counters are keepable as normal-gate diagnostics and show
       that overlap scan/root-find work is the next CCL target.
-- [ ] Continue the CCL counter path by adding worst-frame counter columns to
+- [x] Continue the CCL counter path by adding worst-frame counter columns to
       the per-frame CSV/report rows, so frame 38 and other tails can be tied
       directly to overlap iterations, root finds, and parent rewrites.
-- [ ] Improve CCL generally by testing a root-find reduction pass that reuses
+      Added run count, previous-index advances, overlap scan iterations, root
+      finds, union attempts, and parent rewrites to every worst-frame table and
+      to the CSV row output.
+      x86 result:
+      `metrics/current/component_prefilter_ccl_frame_counters_x86_1280x800_200f.md`.
+      CM5 result:
+      `metrics/current/cm5/component_prefilter_ccl_frame_counters_cm5_neon_1280x800_200f.md`.
+      Result: CM5 estimated total averaged 2.74 ms, P95 was 3.20 ms, max was
+      5.99 ms, and 31 frames exceeded 3 ms. The max was a one-off ROI tail on
+      frame 22: ROI 3.84 ms while CCL was only 1.19 ms and counters were normal
+      for that frame. Frame 38 remained the data-shape CCL tail with 25,644
+      runs, 24,793 previous-index advances, 17,796 overlap/root-find iterations,
+      and 551 parent rewrites.
+- [ ] Continue the CCL frame-counter path by adding a compact correlation table
+      for the top CCL frames: CCL time versus runs, overlap iterations, root
+      finds, and parent rewrites.
+- [ ] Improve the report system generally by adding an outlier annotation that
+      separates one-off scheduler/cache spikes from data-shape tails when a
+      stage time is high but its counters are ordinary.
+- [x] Improve CCL generally by testing a root-find reduction pass that reuses
       the first overlap root across merge scans and avoids redundant root
       lookups when the previous label is already equal to the current root.
+      Kept. Multi-overlap runs now carry the current root through union attempts
+      and only look up the right-side root, removing one root find per union
+      attempt while preserving component-stat merging semantics.
+      x86 result:
+      `metrics/current/component_prefilter_ccl_root_reuse_x86_1280x800_200f.md`.
+      CM5 result:
+      `metrics/current/cm5/component_prefilter_ccl_root_reuse_cm5_neon_1280x800_200f.md`.
+      Result: CM5 estimated total averaged 2.71 ms, P95 was 3.22 ms, max was
+      3.74 ms, and 28 frames exceeded 3 ms. CCL averaged 1.18 ms and maxed at
+      1.72 ms. Root finds dropped from 13,838 avg / 18,404 max to 13,261 avg /
+      17,796 max, matching the union-attempt count removed from the hot path.
+- [ ] Continue the root-reuse path by checking whether single-overlap runs whose
+      label parent is already canonical can avoid path-compression writes or use
+      a cheaper root check before full `find_label_u16`.
+- [ ] Improve CCL generally by testing a row-level previous-run cursor cache so
+      adjacent current runs can skip more of the previous row without repeated
+      range checks.
 - [ ] Improve CCL generally by evaluating a deferred-stat update mode: store
       run label/geometry during scan and accumulate component stats in one
       compact pass afterward, then compare against the current online-stat path

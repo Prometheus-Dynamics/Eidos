@@ -156,6 +156,10 @@ struct FrameRecord {
     threshold_us: u128,
     ccl_us: u128,
     roi_us: u128,
+    total_slack_us: i128,
+    mask_slack_us: i128,
+    ccl_slack_us: i128,
+    roi_slack_us: i128,
     components: usize,
     prefiltered: usize,
     merged_rois: usize,
@@ -163,6 +167,11 @@ struct FrameRecord {
     roi_quads: usize,
     detections: usize,
     run_count: usize,
+    previous_index_advances: usize,
+    overlap_scan_iterations: usize,
+    root_finds: usize,
+    union_attempts: usize,
+    parent_rewrites: usize,
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -342,7 +351,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut writer = BufWriter::new(File::create(path)?);
         writeln!(
             writer,
-            "frame,full_candidates,full_detections,components,prefiltered,merged_rois,merged_roi_area,roi_quads,roi_detections,bbox_detections,rejected_width,rejected_height,rejected_area_low,rejected_area_high,rejected_extent_low,rejected_extent_high,rejected_aspect,threshold_us,rle_us,block2x2_us,roi_us,total_estimated_us"
+            "frame,full_candidates,full_detections,components,prefiltered,merged_rois,merged_roi_area,roi_quads,roi_detections,bbox_detections,rejected_width,rejected_height,rejected_area_low,rejected_area_high,rejected_extent_low,rejected_extent_high,rejected_aspect,threshold_us,rle_us,block2x2_us,roi_us,total_estimated_us,total_slack_us,mask_slack_us,ccl_slack_us,roi_slack_us,run_count,previous_index_advances,overlap_scan_iterations,root_finds,union_attempts,parent_rewrites"
         )?;
         Some(writer)
     } else {
@@ -726,17 +735,66 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .saturating_add(ccl_elapsed)
                 .saturating_add(roi_elapsed);
             stats.estimated_total.push(estimated);
+            let estimated_us = estimated.as_micros();
+            let threshold_us = threshold_elapsed.as_micros();
+            let ccl_us = ccl_elapsed.as_micros();
+            let roi_us = roi_elapsed.as_micros();
+            let total_slack_us = stage_slack_us(TOTAL_TARGET_US, estimated_us);
+            let mask_slack_us = stage_slack_us(MASK_TARGET_US, threshold_us);
+            let ccl_slack_us = stage_slack_us(CCL_TARGET_US, ccl_us);
+            let roi_slack_us = stage_slack_us(ROI_TARGET_US, roi_us);
             let selected_run_count = match args.roi_ccl {
                 RoiCcl::RunLength | RoiCcl::RunLengthBanded => run_diagnostics.run_count,
                 RoiCcl::Block2x2 => block2x2.diagnostics().run_count,
                 RoiCcl::BlockDecisionTree => block_decision_tree.diagnostics().run_count,
             };
+            let selected_previous_index_advances = match args.roi_ccl {
+                RoiCcl::RunLength | RoiCcl::RunLengthBanded => {
+                    run_diagnostics.previous_index_advance_count
+                }
+                RoiCcl::Block2x2 => block2x2.diagnostics().previous_index_advance_count,
+                RoiCcl::BlockDecisionTree => {
+                    block_decision_tree
+                        .diagnostics()
+                        .previous_index_advance_count
+                }
+            };
+            let selected_overlap_scan_iterations = match args.roi_ccl {
+                RoiCcl::RunLength | RoiCcl::RunLengthBanded => {
+                    run_diagnostics.overlap_scan_iteration_count
+                }
+                RoiCcl::Block2x2 => block2x2.diagnostics().overlap_scan_iteration_count,
+                RoiCcl::BlockDecisionTree => {
+                    block_decision_tree
+                        .diagnostics()
+                        .overlap_scan_iteration_count
+                }
+            };
+            let selected_root_finds = match args.roi_ccl {
+                RoiCcl::RunLength | RoiCcl::RunLengthBanded => run_diagnostics.root_find_count,
+                RoiCcl::Block2x2 => block2x2.diagnostics().root_find_count,
+                RoiCcl::BlockDecisionTree => block_decision_tree.diagnostics().root_find_count,
+            };
+            let selected_union_attempts = match args.roi_ccl {
+                RoiCcl::RunLength | RoiCcl::RunLengthBanded => run_diagnostics.union_attempt_count,
+                RoiCcl::Block2x2 => block2x2.diagnostics().union_attempt_count,
+                RoiCcl::BlockDecisionTree => block_decision_tree.diagnostics().union_attempt_count,
+            };
+            let selected_parent_rewrites = match args.roi_ccl {
+                RoiCcl::RunLength | RoiCcl::RunLengthBanded => run_diagnostics.parent_rewrite_count,
+                RoiCcl::Block2x2 => block2x2.diagnostics().parent_rewrite_count,
+                RoiCcl::BlockDecisionTree => block_decision_tree.diagnostics().parent_rewrite_count,
+            };
             stats.frame_records.push(FrameRecord {
                 frame: stats.frames,
-                estimated_total_us: estimated.as_micros(),
-                threshold_us: threshold_elapsed.as_micros(),
-                ccl_us: ccl_elapsed.as_micros(),
-                roi_us: roi_elapsed.as_micros(),
+                estimated_total_us: estimated_us,
+                threshold_us,
+                ccl_us,
+                roi_us,
+                total_slack_us,
+                mask_slack_us,
+                ccl_slack_us,
+                roi_slack_us,
                 components: selected_component_count,
                 prefiltered: selected_filter.kept,
                 merged_rois: merged_roi_count,
@@ -744,10 +802,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 roi_quads: roi_quads.items.len(),
                 detections: detections.items.len(),
                 run_count: selected_run_count,
+                previous_index_advances: selected_previous_index_advances,
+                overlap_scan_iterations: selected_overlap_scan_iterations,
+                root_finds: selected_root_finds,
+                union_attempts: selected_union_attempts,
+                parent_rewrites: selected_parent_rewrites,
             });
             writeln!(
                 writer,
-                "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+                "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
                 stats.frames,
                 full_candidates,
                 full_detections,
@@ -765,11 +828,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 selected_filter.rejected_extent_low,
                 selected_filter.rejected_extent_high,
                 selected_filter.rejected_aspect,
-                threshold_elapsed.as_micros(),
+                threshold_us,
                 run_elapsed.as_micros(),
                 block_elapsed.as_micros(),
-                roi_elapsed.as_micros(),
-                estimated.as_micros()
+                roi_us,
+                estimated_us,
+                total_slack_us,
+                mask_slack_us,
+                ccl_slack_us,
+                roi_slack_us,
+                selected_run_count,
+                selected_previous_index_advances,
+                selected_overlap_scan_iterations,
+                selected_root_finds,
+                selected_union_attempts,
+                selected_parent_rewrites
             )?;
         } else {
             let ccl_elapsed = match args.roi_ccl {
@@ -781,17 +854,66 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .saturating_add(ccl_elapsed)
                 .saturating_add(roi_elapsed);
             stats.estimated_total.push(estimated);
+            let estimated_us = estimated.as_micros();
+            let threshold_us = threshold_elapsed.as_micros();
+            let ccl_us = ccl_elapsed.as_micros();
+            let roi_us = roi_elapsed.as_micros();
+            let total_slack_us = stage_slack_us(TOTAL_TARGET_US, estimated_us);
+            let mask_slack_us = stage_slack_us(MASK_TARGET_US, threshold_us);
+            let ccl_slack_us = stage_slack_us(CCL_TARGET_US, ccl_us);
+            let roi_slack_us = stage_slack_us(ROI_TARGET_US, roi_us);
             let selected_run_count = match args.roi_ccl {
                 RoiCcl::RunLength | RoiCcl::RunLengthBanded => run_diagnostics.run_count,
                 RoiCcl::Block2x2 => block2x2.diagnostics().run_count,
                 RoiCcl::BlockDecisionTree => block_decision_tree.diagnostics().run_count,
             };
+            let selected_previous_index_advances = match args.roi_ccl {
+                RoiCcl::RunLength | RoiCcl::RunLengthBanded => {
+                    run_diagnostics.previous_index_advance_count
+                }
+                RoiCcl::Block2x2 => block2x2.diagnostics().previous_index_advance_count,
+                RoiCcl::BlockDecisionTree => {
+                    block_decision_tree
+                        .diagnostics()
+                        .previous_index_advance_count
+                }
+            };
+            let selected_overlap_scan_iterations = match args.roi_ccl {
+                RoiCcl::RunLength | RoiCcl::RunLengthBanded => {
+                    run_diagnostics.overlap_scan_iteration_count
+                }
+                RoiCcl::Block2x2 => block2x2.diagnostics().overlap_scan_iteration_count,
+                RoiCcl::BlockDecisionTree => {
+                    block_decision_tree
+                        .diagnostics()
+                        .overlap_scan_iteration_count
+                }
+            };
+            let selected_root_finds = match args.roi_ccl {
+                RoiCcl::RunLength | RoiCcl::RunLengthBanded => run_diagnostics.root_find_count,
+                RoiCcl::Block2x2 => block2x2.diagnostics().root_find_count,
+                RoiCcl::BlockDecisionTree => block_decision_tree.diagnostics().root_find_count,
+            };
+            let selected_union_attempts = match args.roi_ccl {
+                RoiCcl::RunLength | RoiCcl::RunLengthBanded => run_diagnostics.union_attempt_count,
+                RoiCcl::Block2x2 => block2x2.diagnostics().union_attempt_count,
+                RoiCcl::BlockDecisionTree => block_decision_tree.diagnostics().union_attempt_count,
+            };
+            let selected_parent_rewrites = match args.roi_ccl {
+                RoiCcl::RunLength | RoiCcl::RunLengthBanded => run_diagnostics.parent_rewrite_count,
+                RoiCcl::Block2x2 => block2x2.diagnostics().parent_rewrite_count,
+                RoiCcl::BlockDecisionTree => block_decision_tree.diagnostics().parent_rewrite_count,
+            };
             stats.frame_records.push(FrameRecord {
                 frame: stats.frames,
-                estimated_total_us: estimated.as_micros(),
-                threshold_us: threshold_elapsed.as_micros(),
-                ccl_us: ccl_elapsed.as_micros(),
-                roi_us: roi_elapsed.as_micros(),
+                estimated_total_us: estimated_us,
+                threshold_us,
+                ccl_us,
+                roi_us,
+                total_slack_us,
+                mask_slack_us,
+                ccl_slack_us,
+                roi_slack_us,
                 components: selected_component_count,
                 prefiltered: selected_filter.kept,
                 merged_rois: merged_roi_count,
@@ -799,6 +921,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 roi_quads: roi_quads.items.len(),
                 detections: detections.items.len(),
                 run_count: selected_run_count,
+                previous_index_advances: selected_previous_index_advances,
+                overlap_scan_iterations: selected_overlap_scan_iterations,
+                root_finds: selected_root_finds,
+                union_attempts: selected_union_attempts,
+                parent_rewrites: selected_parent_rewrites,
             });
         }
 
@@ -1227,26 +1354,35 @@ where
     let mut sorted = records.to_vec();
     sorted.sort_by_key(|record| std::cmp::Reverse(key(record)));
     out.push_str(&format!("### Top Frames By `{label}`\n\n"));
-    out.push_str("| Frame | Total | Cause | Mask | CCL | ROI | Components | Prefiltered | ROIs | ROI Area | Quads | Detections | Runs |\n");
+    out.push_str("| Frame | Total | Cause | Mask | CCL | ROI | Total Slack | Mask Slack | CCL Slack | ROI Slack | Components | Prefiltered | ROIs | ROI Area | Quads | Detections | Runs | Prev Advances | Overlap Iters | Root Finds | Union Attempts | Parent Rewrites |\n");
     out.push_str(
-        "| ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n",
+        "| ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n",
     );
     for record in sorted.iter().take(20) {
         out.push_str(&format!(
-            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
             record.frame,
             format_us(record.estimated_total_us),
             classify_tail_cause(record).label(),
             format_us(record.threshold_us),
             format_us(record.ccl_us),
             format_us(record.roi_us),
+            format_signed_us(record.total_slack_us),
+            format_signed_us(record.mask_slack_us),
+            format_signed_us(record.ccl_slack_us),
+            format_signed_us(record.roi_slack_us),
             record.components,
             record.prefiltered,
             record.merged_rois,
             record.merged_roi_area,
             record.roi_quads,
             record.detections,
-            record.run_count
+            record.run_count,
+            record.previous_index_advances,
+            record.overlap_scan_iterations,
+            record.root_finds,
+            record.union_attempts,
+            record.parent_rewrites
         ));
     }
     out.push('\n');
@@ -1623,6 +1759,18 @@ fn format_ns(ns: u128) -> String {
 
 fn format_us(us: u128) -> String {
     format_ns(us.saturating_mul(1_000))
+}
+
+fn stage_slack_us(target_us: u128, measured_us: u128) -> i128 {
+    target_us as i128 - measured_us as i128
+}
+
+fn format_signed_us(us: i128) -> String {
+    if us < 0 {
+        format!("-{}", format_us(us.unsigned_abs()))
+    } else {
+        format_us(us as u128)
+    }
 }
 
 fn luma_frame(width: usize, height: usize) -> Result<LumaFrame, Box<dyn std::error::Error>> {

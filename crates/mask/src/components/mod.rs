@@ -2327,7 +2327,7 @@ fn assign_compact_run_label_with_components(
         }
         _ => {
             counters.root_find_count = counters.root_find_count.saturating_add(1);
-            let root = find_label_u16(parent_labels, first_label);
+            let mut root = find_label_u16(parent_labels, first_label);
             current.label = root;
             merge_compact_run_into_component(current, y, root, components);
             let mut unions = 0usize;
@@ -2337,13 +2337,17 @@ fn assign_compact_run_label_with_components(
                     break;
                 }
                 counters.union_attempt_count = counters.union_attempt_count.saturating_add(1);
-                counters.root_find_count = counters.root_find_count.saturating_add(2);
-                if union_labels_with_components(parent_labels, root, previous.label, components) {
+                counters.root_find_count = counters.root_find_count.saturating_add(1);
+                let (new_root, rewrote_parent) =
+                    union_root_with_components(parent_labels, root, previous.label, components);
+                root = new_root;
+                if rewrote_parent {
                     counters.parent_rewrite_count = counters.parent_rewrite_count.saturating_add(1);
                 }
                 unions = unions.saturating_add(1);
                 merge_scan += 1;
             }
+            current.label = root;
             CompactRunOverlap::Multi { unions }
         }
     };
@@ -2428,7 +2432,7 @@ fn assign_compact_run_label_four_with_components(
         }
         _ => {
             counters.root_find_count = counters.root_find_count.saturating_add(1);
-            let root = find_label_u16(parent_labels, first_label);
+            let mut root = find_label_u16(parent_labels, first_label);
             current.label = root;
             merge_compact_run_into_component(current, y, root, components);
             let mut unions = 0usize;
@@ -2438,13 +2442,17 @@ fn assign_compact_run_label_four_with_components(
                     break;
                 }
                 counters.union_attempt_count = counters.union_attempt_count.saturating_add(1);
-                counters.root_find_count = counters.root_find_count.saturating_add(2);
-                if union_labels_with_components(parent_labels, root, previous.label, components) {
+                counters.root_find_count = counters.root_find_count.saturating_add(1);
+                let (new_root, rewrote_parent) =
+                    union_root_with_components(parent_labels, root, previous.label, components);
+                root = new_root;
+                if rewrote_parent {
                     counters.parent_rewrite_count = counters.parent_rewrite_count.saturating_add(1);
                 }
                 unions = unions.saturating_add(1);
                 merge_scan += 1;
             }
+            current.label = root;
             CompactRunOverlap::Multi { unions }
         }
     };
@@ -2547,16 +2555,24 @@ fn merge_neighbor_label(label: &mut u32, parents: &mut [u32], neighbor: u32) {
     }
 }
 
-fn union_labels_with_components(
+fn union_root_with_components(
     parents: &mut [u16],
-    left: u16,
+    left_root: u16,
     right: u16,
     components: &mut [ProvisionalComponent],
-) -> bool {
-    let left_root = find_label_u16(parents, left);
+) -> (u16, bool) {
     let right_root = find_label_u16(parents, right);
+    union_component_roots(parents, left_root, right_root, components)
+}
+
+fn union_component_roots(
+    parents: &mut [u16],
+    left_root: u16,
+    right_root: u16,
+    components: &mut [ProvisionalComponent],
+) -> (u16, bool) {
     if left_root == right_root {
-        return false;
+        return (left_root, false);
     }
     let root = left_root.min(right_root);
     let child = left_root.max(right_root);
@@ -2570,7 +2586,7 @@ fn union_labels_with_components(
     root_component.max_x = root_component.max_x.max(child_component.max_x);
     root_component.max_y = root_component.max_y.max(child_component.max_y);
     components[child as usize].area = 0;
-    true
+    (root, true)
 }
 
 fn find_label_u16(parents: &mut [u16], label: u16) -> u16 {
