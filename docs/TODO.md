@@ -217,9 +217,27 @@ Rules:
       3.31 ms P95 / 4.31 ms max / 32 frames over 3 ms to 2.70 ms avg /
       3.19 ms P95 / 7.37 ms max / 24 frames over 3 ms. The 7.37 ms max was a
       CCL outlier on frame 33, not a mask regression.
-- [ ] Continue the NEON threshold/write path by adding a polarity-specialized
-      entry point for the common binary-inverted radius-3 mode, so the polarity
-      branch is outside the row loop rather than inside every SIMD chunk.
+- [x] Test and reject a polarity-specialized NEON threshold/write entry point
+      for the common binary-inverted radius-3 mode.
+      The experiment moved the polarity decision outside the SIMD chunk loop,
+      but it regressed CM5 behavior and was reverted. Output counts matched on
+      the x86 control fixture, so this appears to be codegen/inlining or
+      instruction scheduling rather than correctness.
+      x86 control result:
+      `metrics/current/component_prefilter_neon_polarity_specialized_x86_control_1280x800_200f.md`.
+      CM5 rejected result:
+      `metrics/current/cm5/component_prefilter_neon_polarity_specialized_cm5_neon_1280x800_200f.md`.
+      Compared with the kept NEON mask-write report, mask prep regressed from
+      969.40 us avg / 1.04 ms P95 to 1.14 ms avg / 1.20 ms P95, and frames
+      over 3 ms regressed from 24 to 67. Do not reapply this shape without
+      inspecting generated AArch64 assembly first.
+- [ ] Continue the NEON threshold/write path by inspecting generated AArch64
+      assembly for the kept direct-mask writer versus the rejected
+      polarity-specialized writer, then only retry if the assembly points to a
+      concrete fix.
+- [ ] Improve mask prep generally by adding a tiny standalone threshold-row
+      microbench for native gray radius-3 binary-inverted rows, so NEON codegen
+      experiments can be tested without full pipeline noise.
 - [ ] Improve mask prep generally by investigating whether the edge columns and
       top/bottom rows can share a small precomputed edge-count table per frame
       size, reducing scalar edge arithmetic without changing output.
