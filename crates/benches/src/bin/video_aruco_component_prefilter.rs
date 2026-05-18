@@ -1011,6 +1011,7 @@ fn render_report(raw_gray: &std::path::Path, args: Args, stats: &Stats) -> Strin
             .block_decision_tree_scratch_bytes
             .row("block_decision_tree_scratch_bytes"),
     );
+    render_estimated_total_gate(&mut out, &stats.frame_records);
     out.push_str("\n## Worst Frames\n\n");
     render_worst_frames(&mut out, "estimated_total", &stats.frame_records, |record| {
         record.estimated_total_us as usize
@@ -1034,6 +1035,36 @@ fn render_report(raw_gray: &std::path::Path, args: Args, stats: &Stats) -> Strin
         record.run_count
     });
     out
+}
+
+fn render_estimated_total_gate(out: &mut String, records: &[FrameRecord]) {
+    out.push_str("\n## Estimated Total Gate\n\n");
+    if records.is_empty() {
+        out.push_str("No frame records were captured.\n\n");
+        return;
+    }
+    let mut totals = records
+        .iter()
+        .map(|record| record.estimated_total_us)
+        .collect::<Vec<_>>();
+    totals.sort_unstable();
+    let max = *totals.last().unwrap_or(&0);
+    let max_without_slowest = if totals.len() > 1 {
+        totals[totals.len() - 2]
+    } else {
+        max
+    };
+    out.push_str("| Gate | Frames Over |\n");
+    out.push_str("| --- | ---: |\n");
+    for gate in [2_500u128, 3_000, 3_500, 4_000] {
+        let count = totals.iter().filter(|total| **total > gate).count();
+        out.push_str(&format!("| > {} | {} |\n", format_us(gate), count));
+    }
+    out.push_str(&format!("| real max | {} |\n", format_us(max)));
+    out.push_str(&format!(
+        "| diagnostic max without single slowest frame | {} |\n\n",
+        format_us(max_without_slowest)
+    ));
 }
 
 fn render_worst_frames<F>(out: &mut String, label: &str, records: &[FrameRecord], key: F)

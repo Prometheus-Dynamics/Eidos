@@ -64,10 +64,24 @@ Rules:
       track scheduler/cache noise as well as data-shape cost. Frame 38 remains
       the worst data-shape CCL frame at 7905 components, 25644 runs, and
       1.84 ms CCL.
-- [ ] Improve the strict per-frame summary further by adding over-threshold
+- [x] Improve the strict per-frame summary further by adding over-threshold
       counts for 2.5 ms, 3.0 ms, 3.5 ms, and 4.0 ms, plus a separate
       non-outlier max that ignores the single slowest frame only for diagnosis.
       The primary pass/fail metric remains the real max.
+      Added an `Estimated Total Gate` table to the component-prefilter report.
+      Latest CM5 strict run after CCL bbox stat trimming:
+      `metrics/current/cm5/component_prefilter_gate_counts_cm5_neon_1280x800_200f.md`.
+      Result: 192 frames over 2.5 ms, 85 over 3.0 ms, 5 over 3.5 ms, and
+      1 over 4.0 ms. Real max was 5.22 ms and diagnostic max without the
+      single slowest frame was 4.00 ms. The slowest frame was frame 13, caused
+      by a mask outlier: mask 3.00 ms, CCL 1.18 ms, ROI 1.04 ms.
+- [ ] Improve this reporting path further by adding optional repeated-run
+      summaries for the same binary/config, so we can distinguish stable
+      data-shape tails from one-off OS/cache/timer outliers without weakening
+      the single-run gate.
+- [ ] Improve benchmark reporting generally by adding a compact `tail cause`
+      classifier per worst frame: mask-bound, CCL-bound, ROI-bound, or mixed,
+      based on which stage exceeds its current target.
 - [ ] Add a general benchmark hygiene check that records CM5 CPU frequency,
       governor, temperature, and idle utilization beside each CM5 report so
       outlier frames can be interpreted without weakening the benchmark.
