@@ -797,9 +797,29 @@ Rules:
       122 us/ROI; the single 12+ frame averaged 1.32 ms and 110 us/ROI. This
       supports a reusable contour worker/scratch pass because repeated per-ROI
       overhead appears to scale with zero-quad ROI count.
-- [ ] Continue the ROI-count setup path by adding a repeated-run diagnostic for
+- [x] Continue the ROI-count setup path by adding a repeated-run diagnostic for
       this exact report so the per-zero-quad-ROI cost estimate can be separated
       from CM5 load/timer noise before implementation decisions.
+      Completed with three repeated CM5 runs using the same binary and config.
+      Summary report:
+      `metrics/current/cm5/component_prefilter_zero_quad_roi_count_cost_repeats_cm5_neon_1280x800_200f.md`.
+      Raw run reports:
+      `metrics/current/cm5/component_prefilter_zero_quad_roi_count_cost_repeat1_cm5_neon_1280x800_200f.md`,
+      `metrics/current/cm5/component_prefilter_zero_quad_roi_count_cost_repeat2_cm5_neon_1280x800_200f.md`,
+      and
+      `metrics/current/cm5/component_prefilter_zero_quad_roi_count_cost_repeat3_cm5_neon_1280x800_200f.md`.
+      Result: stable total average was 2.79 ms across all three runs, with ROI
+      average at 622.68 us, 624.44 us, and 641.99 us. Common zero-quad ROI
+      buckets measured about 76-83 us per zero-quad ROI in runs 1-2, and run 3
+      only diverged in the 8-11 bucket because of an isolated max spike. The
+      noisy prior 3.25 ms total run was not stable, but repeated-call ROI
+      pressure is stable enough to justify direct setup/reset instrumentation.
+- [ ] Continue the repeated-run path by adding a small local script or bench
+      mode that emits a compact repeated-run summary automatically, avoiding
+      manual extraction when CM5 timing noise appears.
+- [ ] Improve ROI generally by using the repeated-run baseline as the acceptance
+      gate for ROI scratch/setup changes: counts must match, avg ROI must drop,
+      and P95/max must not regress across at least three CM5 runs.
 - [ ] Improve ROI generally by instrumenting contour setup/reset as its own
       substage inside the ROI candidate finder, gated behind diagnostics, so
       reusable scratch work has a direct target instead of an inferred one.
