@@ -443,9 +443,25 @@ Rules:
       Result: local CCL averaged 393.00 us, but CM5 CCL was 1.17 ms avg,
       1.43 ms P95, and 1.70 ms max versus the direct-index rerun at 1.14 ms
       avg, 1.39 ms P95, and 1.67 ms max. The attributes were reverted.
-- [ ] Continue the direct-index overlap path by checking generated code size or
+- [x] Continue the direct-index overlap path by checking generated code size or
       instruction count for the assignment functions before trying further
       codegen hints.
+      Completed. Report:
+      `metrics/current/ccl_assignment_codegen_report.md`. x86 generated
+      assembly emitted `assign_compact_run_label_with_components` as an
+      out-of-line symbol with 238 instruction-looking lines and one call from
+      online CCL. AArch64/NEON emitted the same generic symbol with 208
+      instruction-looking lines and one call from online CCL. The four-way
+      specialization did not appear as a separate symbol on either target,
+      suggesting it is already inlined/folded. Decision: no more blind inline
+      hints; prior forced inline already regressed CM5 CCL from 1.14 ms avg to
+      1.17 ms avg.
+- [ ] Continue the direct-index overlap path by inspecting whether the generic
+      eight-connected assignment can be split into a cold multi-overlap helper
+      while keeping the zero/single overlap path local.
+- [ ] Improve CCL codegen generally by adding a scripted assembly-summary
+      helper that reports symbol presence, instruction-looking line counts, and
+      call counts for hot CCL functions after release builds.
 - [x] Improve CCL generally by adding a "rejected micro-optimization" note near
       the duplicated overlap loops so future passes do not re-test helper
       extraction or forced inlining without new evidence.
