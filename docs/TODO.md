@@ -621,12 +621,33 @@ Rules:
       `(roi, area, scratch)` in a stable order, making future sequential and
       rayon-friendly implementations share one setup path without adding rayon
       yet.
-- [ ] Improve ROI generally by adding an area-band ROI contour report
+- [x] Improve ROI generally by adding an area-band ROI contour report
       (`small`, `medium`, `large`) that aggregates ROI count, total pixels,
       candidate quads, and time per band without changing accepted ROI
       coverage.
-- [ ] Improve ROI generally by measuring quad extraction time per ROI area band,
+      Completed. `--roi-timing-diagnostics` now also reports `ROI Area Band
+      Timing` with fixed area bands: small 0-4096 px, medium 4097-16384 px,
+      and large 16385+ px. Local proof report:
+      `metrics/current/component_prefilter_roi_area_bands_x86_1280x800_200f.md`
+      had zero count mismatches. Local distribution: small 1357 ROIs /
+      32.80 ms total / 24 us avg ROI; medium 134 ROIs / 5.83 ms / 43 us avg;
+      large 8 ROIs / 1.22 ms / 153 us avg. CM5 diagnostic:
+      `metrics/current/cm5/component_prefilter_roi_area_bands_cm5_neon_1280x800_200f.md`.
+      Result: small 1357 ROIs / 88.37 ms total / 65 us avg ROI; medium
+      134 ROIs / 15.88 ms / 118 us avg; large 8 ROIs / 3.24 ms / 404 us avg.
+      Small ROIs dominate total ROI time by count, while larger ROIs are
+      cheaper per pixel. This points at fixed per-ROI setup and empty-row scan
+      overhead as real targets.
+- [ ] Continue the area-band path by adding ROI empty-row/non-empty-row counts
+      per band, gated behind diagnostics, to prove whether small-ROI time is
+      setup overhead or real foreground/border scan work.
+- [ ] Improve ROI generally by moving per-ROI Suzuki setup into a reusable
+      scratch object that can be reset per ROI without reallocating or rebuilding
+      repeated row metadata.
+- [x] Improve ROI generally by measuring quad extraction time per ROI area band,
       so ROI contour work can be reduced without changing candidate coverage.
+      Covered by the diagnostic area-band report above. It measures aggregate
+      ROI contour time per area band while preserving all ROI coverage.
 - [ ] Continue worst-frame side-by-side work by adding a delta-to-target column
       for total, mask, CCL, and ROI in the attribution table.
 - [ ] Improve reporting generally by adding a compact "stage owner" label for

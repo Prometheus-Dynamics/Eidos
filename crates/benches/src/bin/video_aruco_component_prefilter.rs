@@ -23,6 +23,20 @@ use eidos_mask::{
 
 const TOP_ROI_AREA_COUNT: usize = 8;
 const TOP_ROI_TIMING_COUNT: usize = 8;
+const ROI_AREA_BANDS: [RoiAreaBand; 3] = [
+    RoiAreaBand {
+        name: "small",
+        max_area: 4_096,
+    },
+    RoiAreaBand {
+        name: "medium",
+        max_area: 16_384,
+    },
+    RoiAreaBand {
+        name: "large",
+        max_area: usize::MAX,
+    },
+];
 
 #[derive(Clone, Copy)]
 struct Args {
@@ -92,6 +106,20 @@ struct RoiTimingRecord {
     area: usize,
     elapsed_us: u128,
     quads: usize,
+}
+
+#[derive(Clone, Copy)]
+struct RoiAreaBand {
+    name: &'static str,
+    max_area: usize,
+}
+
+#[derive(Clone, Copy, Default)]
+struct RoiAreaBandTotals {
+    rois: usize,
+    area: usize,
+    quads: usize,
+    elapsed_us: u128,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -191,6 +219,7 @@ struct Stats {
     block2x2_scratch_bytes: CountStats,
     block_decision_tree_scratch_bytes: CountStats,
     frame_records: Vec<FrameRecord>,
+    roi_area_bands: [RoiAreaBandTotals; ROI_AREA_BANDS.len()],
 }
 
 #[derive(Clone, Copy)]
@@ -783,12 +812,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             if let Some(start) = roi_diag_start {
+                let elapsed_us = start.elapsed().as_micros();
+                let quads = roi_quads.items.len().saturating_sub(before_quads);
+                add_roi_area_band_sample(
+                    &mut stats.roi_area_bands,
+                    RoiTimingRecord {
+                        area: roi_area,
+                        elapsed_us,
+                        quads,
+                    },
+                );
                 insert_top_roi_timing(
                     &mut top_roi_timings,
                     RoiTimingRecord {
                         area: roi_area,
-                        elapsed_us: start.elapsed().as_micros(),
-                        quads: roi_quads.items.len().saturating_sub(before_quads),
+                        elapsed_us,
+                        quads,
                     },
                 );
             }
@@ -1627,6 +1666,7 @@ fn render_report(
     render_roi_largest_frames(&mut out, &stats.frame_records);
     render_worst_roi_area_breakdown(&mut out, &stats.frame_records);
     render_worst_roi_timing_breakdown(&mut out, &stats.frame_records);
+    render_roi_area_band_report(&mut out, &stats.roi_area_bands);
     if let Some(comparison) = count_comparison {
         render_count_comparison(&mut out, comparison);
     }
@@ -2043,6 +2083,55 @@ fn render_worst_roi_timing_breakdown(out: &mut String, records: &[FrameRecord]) 
     out.push('\n');
 }
 
+fn render_roi_area_band_report(
+    out: &mut String,
+    bands: &[RoiAreaBandTotals; ROI_AREA_BANDS.len()],
+) {
+    if bands.iter().all(|band| band.rois == 0) {
+        return;
+    }
+    out.push_str("\n## ROI Area Band Timing\n\n");
+    out.push_str("| Band | Area Range | ROIs | Total Area | Quads | Total Time | Avg ROI Time | ns / px | Quads / ROI |\n");
+    out.push_str("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
+    let mut lower = 0usize;
+    for (band, totals) in ROI_AREA_BANDS.iter().zip(bands.iter()) {
+        let range = if band.max_area == usize::MAX {
+            format!("{}+", lower)
+        } else {
+            format!("{}-{}", lower, band.max_area)
+        };
+        let avg_roi_time = if totals.rois == 0 {
+            0
+        } else {
+            totals.elapsed_us / totals.rois as u128
+        };
+        let ns_per_px = if totals.area == 0 {
+            0
+        } else {
+            totals.elapsed_us.saturating_mul(1_000) / totals.area as u128
+        };
+        let quads_per_roi_x100 = if totals.rois == 0 {
+            0
+        } else {
+            totals.quads.saturating_mul(100) / totals.rois
+        };
+        out.push_str(&format!(
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+            band.name,
+            range,
+            totals.rois,
+            totals.area,
+            totals.quads,
+            format_us(totals.elapsed_us),
+            format_us(avg_roi_time),
+            ns_per_px,
+            format_decimal_x100(quads_per_roi_x100)
+        ));
+        lower = band.max_area.saturating_add(1);
+    }
+    out.push('\n');
+}
+
 fn render_aggregate_under_stage_targets(out: &mut String, records: &[FrameRecord]) {
     let mut sorted = records
         .iter()
@@ -2372,6 +2461,21 @@ fn insert_top_roi_timing(top: &mut [RoiTimingRecord; TOP_ROI_TIMING_COUNT], item
     top[index] = item;
 }
 
+fn add_roi_area_band_sample(
+    bands: &mut [RoiAreaBandTotals; ROI_AREA_BANDS.len()],
+    sample: RoiTimingRecord,
+) {
+    let index = ROI_AREA_BANDS
+        .iter()
+        .position(|band| sample.area <= band.max_area)
+        .unwrap_or(ROI_AREA_BANDS.len() - 1);
+    let band = &mut bands[index];
+    band.rois = band.rois.saturating_add(1);
+    band.area = band.area.saturating_add(sample.area);
+    band.quads = band.quads.saturating_add(sample.quads);
+    band.elapsed_us = band.elapsed_us.saturating_add(sample.elapsed_us);
+}
+
 fn roi_area(roi: FrameRoi) -> usize {
     (roi.width as usize).saturating_mul(roi.height as usize)
 }
@@ -2613,6 +2717,10 @@ fn format_signed_us(us: i128) -> String {
 
 fn format_percent_x100(value: usize) -> String {
     format!("{}.{:02}%", value / 100, value % 100)
+}
+
+fn format_decimal_x100(value: usize) -> String {
+    format!("{}.{:02}", value / 100, value % 100)
 }
 
 fn luma_frame(width: usize, height: usize) -> Result<LumaFrame, Box<dyn std::error::Error>> {
