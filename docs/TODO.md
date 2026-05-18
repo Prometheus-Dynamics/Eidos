@@ -404,9 +404,31 @@ Rules:
 - [ ] Improve CCL generally by checking whether parent-label storage layout can
       reduce cache pressure, for example separating hot parent ids from colder
       component stats while preserving the current no-label-image output.
-- [ ] Improve CCL generally by testing a row-level previous-run cursor cache so
+- [x] Improve CCL generally by testing a row-level previous-run cursor cache so
       adjacent current runs can skip more of the previous row without repeated
       range checks.
+      Kept as a direct-index overlap scan cleanup. The existing row cursor was
+      already correct and useful, so this pass removed repeated slice `.get()`
+      / `Option` checks from the hot previous-run advance, overlap scan, and
+      merge scan loops. It preserves the same monotonic cursor and does not
+      change accepted components or detections.
+      x86 result:
+      `metrics/current/component_prefilter_ccl_direct_index_overlap_x86_1280x800_200f.md`.
+      CM5 first result:
+      `metrics/current/cm5/component_prefilter_ccl_direct_index_overlap_cm5_neon_1280x800_200f.md`.
+      CM5 rerun:
+      `metrics/current/cm5/component_prefilter_ccl_direct_index_overlap_cm5_neon_rerun_1280x800_200f.md`.
+      Result: CM5 rerun estimated total was 2.68 ms avg, 3.17 ms P95, 3.68 ms
+      max, and 27 frames over 3 ms. CCL improved to 1.14 ms avg, 1.39 ms P95,
+      and 1.67 ms max. Counts stayed identical: 4,355.54 components avg,
+      7.54 prefiltered avg, 7.50 ROIs avg, and 0.94 detections avg.
+- [ ] Continue the direct-index overlap path by splitting the common overlap
+      scan into a tiny helper returning `(overlap_count, first_label, end_scan)`
+      and checking whether that reduces duplicated code without costing cycles.
+- [ ] Improve CCL generally by adding a worst-frame counter comparison helper
+      that verifies a candidate scan-loop optimization keeps component,
+      prefilter, ROI, quad, and detection counts identical before CM5 timing is
+      trusted.
 - [ ] Improve CCL generally by evaluating a deferred-stat update mode: store
       run label/geometry during scan and accumulate component stats in one
       compact pass afterward, then compare against the current online-stat path

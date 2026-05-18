@@ -2293,10 +2293,8 @@ fn assign_compact_run_label_with_components(
 
     #[cfg(all(feature = "metrics", feature = "ccl-substage-timing"))]
     let overlap_start = Instant::now();
-    while previous_runs
-        .get(*previous_index)
-        .is_some_and(|previous| previous.end_x < current_start)
-    {
+    let previous_len = previous_runs.len();
+    while *previous_index < previous_len && previous_runs[*previous_index].end_x < current_start {
         *previous_index += 1;
         counters.previous_index_advance_count =
             counters.previous_index_advance_count.saturating_add(1);
@@ -2305,7 +2303,8 @@ fn assign_compact_run_label_with_components(
     let mut scan = *previous_index;
     let mut first_label = 0u16;
     let mut overlap_count = 0usize;
-    while let Some(previous) = previous_runs.get(scan).copied() {
+    while scan < previous_len {
+        let previous = previous_runs[scan];
         if previous.start_x > current_end {
             break;
         }
@@ -2352,7 +2351,8 @@ fn assign_compact_run_label_with_components(
             merge_compact_run_into_component(current, y, root, components);
             let mut unions = 0usize;
             let mut merge_scan = previous_index.saturating_add(1);
-            while let Some(previous) = previous_runs.get(merge_scan).copied() {
+            while merge_scan < previous_len {
+                let previous = previous_runs[merge_scan];
                 if previous.start_x > current_end {
                     break;
                 }
@@ -2403,10 +2403,8 @@ fn assign_compact_run_label_four_with_components(
 
     #[cfg(all(feature = "metrics", feature = "ccl-substage-timing"))]
     let overlap_start = Instant::now();
-    while previous_runs
-        .get(*previous_index)
-        .is_some_and(|previous| previous.end_x < current_start)
-    {
+    let previous_len = previous_runs.len();
+    while *previous_index < previous_len && previous_runs[*previous_index].end_x < current_start {
         *previous_index += 1;
         counters.previous_index_advance_count =
             counters.previous_index_advance_count.saturating_add(1);
@@ -2415,7 +2413,8 @@ fn assign_compact_run_label_four_with_components(
     let mut scan = *previous_index;
     let mut first_label = 0u16;
     let mut overlap_count = 0usize;
-    while let Some(previous) = previous_runs.get(scan).copied() {
+    while scan < previous_len {
+        let previous = previous_runs[scan];
         if previous.start_x > current_end {
             break;
         }
@@ -2462,7 +2461,8 @@ fn assign_compact_run_label_four_with_components(
             merge_compact_run_into_component(current, y, root, components);
             let mut unions = 0usize;
             let mut merge_scan = previous_index.saturating_add(1);
-            while let Some(previous) = previous_runs.get(merge_scan).copied() {
+            while merge_scan < previous_len {
+                let previous = previous_runs[merge_scan];
                 if previous.start_x > current_end {
                     break;
                 }
