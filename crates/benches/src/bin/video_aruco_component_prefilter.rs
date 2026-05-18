@@ -2005,6 +2005,60 @@ fn render_tail_cause_summary(out: &mut String, records: &[FrameRecord]) {
         "| aggregate_under_stage_targets | {} |\n\n",
         combos.aggregate_under_stage_targets
     ));
+
+    render_over_budget_zero_quad_summary(out, records);
+}
+
+fn render_over_budget_zero_quad_summary(out: &mut String, records: &[FrameRecord]) {
+    let over_budget = records
+        .iter()
+        .filter(|record| record.estimated_total_us > TOTAL_TARGET_US)
+        .collect::<Vec<_>>();
+    if over_budget.is_empty() {
+        return;
+    }
+    let mut area_share_sum = 0usize;
+    let mut time_share_sum = 0usize;
+    let mut high_area_share = 0usize;
+    let mut high_time_share = 0usize;
+    let mut zero_quad_roi_sum = 0usize;
+    for record in &over_budget {
+        let area_share =
+            record.zero_quad_roi_area.saturating_mul(10_000) / record.merged_roi_area.max(1);
+        let time_share =
+            (record.zero_quad_roi_us.saturating_mul(10_000) / record.roi_us.max(1)) as usize;
+        area_share_sum = area_share_sum.saturating_add(area_share);
+        time_share_sum = time_share_sum.saturating_add(time_share);
+        zero_quad_roi_sum = zero_quad_roi_sum.saturating_add(record.zero_quad_rois);
+        if area_share >= 7_500 {
+            high_area_share += 1;
+        }
+        if time_share >= 7_500 {
+            high_time_share += 1;
+        }
+    }
+    let frames = over_budget.len().max(1);
+    out.push_str("| Over-3ms Zero-Quad ROI Summary | Value |\n");
+    out.push_str("| --- | ---: |\n");
+    out.push_str(&format!("| frames | {} |\n", over_budget.len()));
+    out.push_str(&format!(
+        "| avg_zero_quad_area_share | {} |\n",
+        format_percent_x100(area_share_sum / frames)
+    ));
+    out.push_str(&format!(
+        "| avg_zero_quad_time_share | {} |\n",
+        format_percent_x100(time_share_sum / frames)
+    ));
+    out.push_str(&format!(
+        "| frames_zero_quad_area_ge_75pct | {high_area_share} |\n"
+    ));
+    out.push_str(&format!(
+        "| frames_zero_quad_time_ge_75pct | {high_time_share} |\n"
+    ));
+    out.push_str(&format!(
+        "| avg_zero_quad_rois | {:.2} |\n\n",
+        zero_quad_roi_sum as f64 / frames as f64
+    ));
 }
 
 fn render_count_comparison(out: &mut String, comparison: &CountComparison) {

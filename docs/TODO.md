@@ -629,9 +629,28 @@ Rules:
       84.30% zero-quad ROI time; frame 3 had 96.59% and 85.72%; frame 116 had
       100.00% and 84.01%. This gives a concrete non-dropping target for ROI
       speed work: reduce common zero-quad scan/setup cost.
-- [ ] Continue the top-frame zero-quad path by adding a compact summary over
+- [x] Continue the top-frame zero-quad path by adding a compact summary over
       only frames above 3 ms: average zero-quad area share, average zero-quad
       time share, and count of frames above 75% zero-quad time.
+      Completed. `Tail Cause Summary` now includes an `Over-3ms Zero-Quad ROI
+      Summary` when any frames exceed the 3 ms gate. Local proof:
+      `metrics/current/component_prefilter_over3_zero_quad_summary_x86_1280x800_200f.md`.
+      CM5 report:
+      `metrics/current/cm5/component_prefilter_over3_zero_quad_summary_cm5_neon_1280x800_200f.md`.
+      Result: local count comparison stayed clean with zero mismatches. CM5
+      estimated total was 2.82 ms avg / 3.36 ms P95 / 6.91 ms max, with 45
+      frames over 3 ms. The max was a CCL outlier, but the over-budget
+      zero-quad shape is still clear: over-3ms frames averaged 75.43%
+      zero-quad ROI area and 70.14% zero-quad ROI time; 27/45 had at least
+      75% zero-quad area and 19/45 had at least 75% zero-quad time. This
+      confirms no-candidate ROI scan/setup is broad enough to keep as a primary
+      speed target.
+- [ ] Continue the over-3ms zero-quad summary by splitting it by tail cause
+      (`roi_bound`, `ccl_bound`, `mask_bound`, `mixed`, aggregate) so ROI work
+      can be separated from frames whose primary overrun is elsewhere.
+- [ ] Improve ROI summary reporting generally by adding a small repeated-run
+      stability note for zero-quad shares, since shares are deterministic but
+      timing-derived zero-quad time share can move with CM5 outliers.
 - [ ] Improve worst-frame reporting generally by adding a report note when a
       frame is ROI-bound but zero-quad time share is low, flagging it as a
       different class of ROI work than no-candidate scanning.
