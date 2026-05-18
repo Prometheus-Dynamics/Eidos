@@ -1770,6 +1770,7 @@ fn render_report(
     );
     render_zero_quad_frame_report(&mut out, &stats.frame_records);
     render_zero_quad_frame_histogram_report(&mut out, &stats.frame_records);
+    render_zero_quad_roi_count_report(&mut out, &stats.frame_records);
     render_roi_quad_correlation_report(&mut out, &stats.roi_quad_correlation);
     if let Some(comparison) = count_comparison {
         render_count_comparison(&mut out, comparison);
@@ -2461,6 +2462,86 @@ fn render_zero_quad_frame_histogram_report(out: &mut String, records: &[FrameRec
         ));
     }
     out.push('\n');
+}
+
+fn render_zero_quad_roi_count_report(out: &mut String, records: &[FrameRecord]) {
+    let mut buckets = [
+        RoiCountBucket::new("1-3", 1, 3),
+        RoiCountBucket::new("4-7", 4, 7),
+        RoiCountBucket::new("8-11", 8, 11),
+        RoiCountBucket::new("12+", 12, usize::MAX),
+    ];
+    for record in records
+        .iter()
+        .copied()
+        .filter(|record| record.zero_quad_rois != 0)
+    {
+        if let Some(bucket) = buckets
+            .iter_mut()
+            .find(|bucket| bucket.includes(record.zero_quad_rois))
+        {
+            bucket.frames = bucket.frames.saturating_add(1);
+            bucket.zero_quad_rois = bucket.zero_quad_rois.saturating_add(record.zero_quad_rois);
+            bucket.zero_quad_area = bucket
+                .zero_quad_area
+                .saturating_add(record.zero_quad_roi_area);
+            bucket.zero_quad_us = bucket.zero_quad_us.saturating_add(record.zero_quad_roi_us);
+            bucket.max_frame_us = bucket.max_frame_us.max(record.zero_quad_roi_us);
+        }
+    }
+    if buckets.iter().all(|bucket| bucket.frames == 0) {
+        return;
+    }
+    out.push_str("\n## Zero-Quad ROI Count Cost\n\n");
+    out.push_str("- Frames grouped by number of zero-quad ROIs. Avg time per zero-quad ROI is a coarse setup/repeated-call pressure estimate, not a separated substage timer.\n\n");
+    out.push_str("| Zero-Quad ROIs / Frame | Frames | Total Zero-Quad ROIs | Total Area | Total Time | Avg Frame Time | Avg ROI Time | Max Frame Time |\n");
+    out.push_str("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
+    for bucket in buckets.iter().filter(|bucket| bucket.frames != 0) {
+        let avg_frame_us = bucket.zero_quad_us / bucket.frames as u128;
+        let avg_roi_us = bucket.zero_quad_us / bucket.zero_quad_rois.max(1) as u128;
+        out.push_str(&format!(
+            "| {} | {} | {} | {} | {} | {} | {} | {} |\n",
+            bucket.name,
+            bucket.frames,
+            bucket.zero_quad_rois,
+            bucket.zero_quad_area,
+            format_us(bucket.zero_quad_us),
+            format_us(avg_frame_us),
+            format_us(avg_roi_us),
+            format_us(bucket.max_frame_us)
+        ));
+    }
+    out.push('\n');
+}
+
+struct RoiCountBucket {
+    name: &'static str,
+    min: usize,
+    max: usize,
+    frames: usize,
+    zero_quad_rois: usize,
+    zero_quad_area: usize,
+    zero_quad_us: u128,
+    max_frame_us: u128,
+}
+
+impl RoiCountBucket {
+    const fn new(name: &'static str, min: usize, max: usize) -> Self {
+        Self {
+            name,
+            min,
+            max,
+            frames: 0,
+            zero_quad_rois: 0,
+            zero_quad_area: 0,
+            zero_quad_us: 0,
+            max_frame_us: 0,
+        }
+    }
+
+    fn includes(&self, value: usize) -> bool {
+        value >= self.min && value <= self.max
+    }
 }
 
 fn render_roi_quad_correlation_report(out: &mut String, stats: &RoiQuadCorrelationStats) {

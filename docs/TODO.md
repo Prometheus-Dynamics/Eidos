@@ -780,9 +780,29 @@ Rules:
       one large zero-quad ROI, but the common pattern is many small no-candidate
       ROIs, so reusable setup/scratch reduction should come before large-ROI
       specialization.
-- [ ] Continue the zero-quad size path by adding per-frame average zero-quad
+- [x] Continue the zero-quad size path by adding per-frame average zero-quad
       ROI setup cost estimates grouped by ROI count, so we can size the benefit
       of reusable scratch before touching contour semantics.
+      Completed with `Zero-Quad ROI Count Cost`, grouping frames by zero-quad
+      ROI count and reporting total time, average frame time, average ROI time,
+      and max frame time. Local proof:
+      `metrics/current/component_prefilter_zero_quad_roi_count_cost_x86_1280x800_200f.md`
+      had zero count mismatches. CM5 report:
+      `metrics/current/cm5/component_prefilter_zero_quad_roi_count_cost_cm5_neon_1280x800_200f.md`.
+      Result: the CM5 run was globally slower than adjacent runs
+      (3.25 ms avg total, ROI 930.43 us avg), so absolute timing should be
+      treated as noisy. The shape is still actionable: frames with 1-3
+      zero-quad ROIs averaged 336 us zero-quad time and 131 us per zero-quad
+      ROI; 4-7 averaged 672 us and 125 us/ROI; 8-11 averaged 1.09 ms and
+      122 us/ROI; the single 12+ frame averaged 1.32 ms and 110 us/ROI. This
+      supports a reusable contour worker/scratch pass because repeated per-ROI
+      overhead appears to scale with zero-quad ROI count.
+- [ ] Continue the ROI-count setup path by adding a repeated-run diagnostic for
+      this exact report so the per-zero-quad-ROI cost estimate can be separated
+      from CM5 load/timer noise before implementation decisions.
+- [ ] Improve ROI generally by instrumenting contour setup/reset as its own
+      substage inside the ROI candidate finder, gated behind diagnostics, so
+      reusable scratch work has a direct target instead of an inferred one.
 - [ ] Improve ROI generally by adding a reusable ROI contour worker object that
       owns temporary row/visited buffers and can process repeated ROIs without
       reallocating or rebuilding per-call state.
