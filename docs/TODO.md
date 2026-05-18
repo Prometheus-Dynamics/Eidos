@@ -764,9 +764,28 @@ Rules:
       ROI area. This confirms the ROI tail is not a detection-count problem;
       it is repeated scanning of no-candidate regions that still must be
       processed correctly.
-- [ ] Continue the per-frame zero-quad path by adding a zero-quad ROI size
+- [x] Continue the per-frame zero-quad path by adding a zero-quad ROI size
       histogram for the worst zero-quad frames, so we know whether scratch
       reuse should target many small ROIs or large-area no-candidate scans.
+      Completed with `Worst Zero-Quad Frame ROI Size Mix`, using the same
+      small/medium/large area bands as the ROI band table. Local proof:
+      `metrics/current/component_prefilter_zero_quad_size_mix_x86_1280x800_200f.md`
+      had zero count mismatches. CM5 report:
+      `metrics/current/cm5/component_prefilter_zero_quad_size_mix_cm5_neon_1280x800_200f.md`.
+      Result: CM5 estimated total was 2.77 ms avg / 3.31 ms P95 / 4.38 ms max,
+      with ROI at 628.41 us avg / 1.09 ms P95 / 2.06 ms max. The worst
+      zero-quad frames are dominated by small ROIs by count: frame 3 had
+      9 small and 2 medium zero-quad ROIs, frame 38 had 11 small, frame 199
+      had 9 small and 1 medium, and frame 27 had 12 small. A few frames have
+      one large zero-quad ROI, but the common pattern is many small no-candidate
+      ROIs, so reusable setup/scratch reduction should come before large-ROI
+      specialization.
+- [ ] Continue the zero-quad size path by adding per-frame average zero-quad
+      ROI setup cost estimates grouped by ROI count, so we can size the benefit
+      of reusable scratch before touching contour semantics.
+- [ ] Improve ROI generally by adding a reusable ROI contour worker object that
+      owns temporary row/visited buffers and can process repeated ROIs without
+      reallocating or rebuilding per-call state.
 - [ ] Improve ROI generally by adding a no-output fast accounting path inside
       ROI contour diagnostics that measures setup/reset overhead separately
       from row scan time, then optimize whichever dominates.

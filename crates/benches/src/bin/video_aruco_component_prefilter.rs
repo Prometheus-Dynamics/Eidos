@@ -23,6 +23,7 @@ use eidos_mask::{
 
 const TOP_ROI_AREA_COUNT: usize = 8;
 const TOP_ROI_TIMING_COUNT: usize = 8;
+const ZERO_QUAD_FRAME_HISTOGRAM_COUNT: usize = 8;
 const ROI_AREA_BANDS: [RoiAreaBand; 3] = [
     RoiAreaBand {
         name: "small",
@@ -277,6 +278,7 @@ struct FrameRecord {
     merged_max_roi_area: usize,
     merged_top_roi_areas: [usize; TOP_ROI_AREA_COUNT],
     top_roi_timings: [RoiTimingRecord; TOP_ROI_TIMING_COUNT],
+    zero_quad_area_bands: [usize; ROI_AREA_BANDS.len()],
     zero_quad_rois: usize,
     zero_quad_roi_us: u128,
     zero_quad_roi_area: usize,
@@ -768,6 +770,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut frame_zero_quad_rois = 0usize;
         let mut frame_zero_quad_roi_us = 0u128;
         let mut frame_zero_quad_roi_area = 0usize;
+        let mut frame_zero_quad_area_bands = [0usize; ROI_AREA_BANDS.len()];
         let roi_components = match args.roi_ccl {
             RoiCcl::RunLength | RoiCcl::RunLengthBanded => run_length.components(),
             RoiCcl::Block2x2 => block2x2.components(),
@@ -900,6 +903,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     frame_zero_quad_rois = frame_zero_quad_rois.saturating_add(1);
                     frame_zero_quad_roi_us = frame_zero_quad_roi_us.saturating_add(elapsed_us);
                     frame_zero_quad_roi_area = frame_zero_quad_roi_area.saturating_add(roi_area);
+                    add_roi_area_count(&mut frame_zero_quad_area_bands, roi_area);
                     insert_top_roi_timing(
                         &mut stats.top_zero_quad_roi_timings,
                         RoiTimingRecord {
@@ -1052,6 +1056,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 merged_max_roi_area,
                 merged_top_roi_areas,
                 top_roi_timings,
+                zero_quad_area_bands: frame_zero_quad_area_bands,
                 zero_quad_rois: frame_zero_quad_rois,
                 zero_quad_roi_us: frame_zero_quad_roi_us,
                 zero_quad_roi_area: frame_zero_quad_roi_area,
@@ -1235,6 +1240,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 merged_max_roi_area,
                 merged_top_roi_areas,
                 top_roi_timings,
+                zero_quad_area_bands: frame_zero_quad_area_bands,
                 zero_quad_rois: frame_zero_quad_rois,
                 zero_quad_roi_us: frame_zero_quad_roi_us,
                 zero_quad_roi_area: frame_zero_quad_roi_area,
@@ -1763,6 +1769,7 @@ fn render_report(
         &stats.roi_area_bands,
     );
     render_zero_quad_frame_report(&mut out, &stats.frame_records);
+    render_zero_quad_frame_histogram_report(&mut out, &stats.frame_records);
     render_roi_quad_correlation_report(&mut out, &stats.roi_quad_correlation);
     if let Some(comparison) = count_comparison {
         render_count_comparison(&mut out, comparison);
@@ -2410,6 +2417,52 @@ fn render_zero_quad_frame_report(out: &mut String, records: &[FrameRecord]) {
     out.push('\n');
 }
 
+fn render_zero_quad_frame_histogram_report(out: &mut String, records: &[FrameRecord]) {
+    let mut sorted = records
+        .iter()
+        .copied()
+        .filter(|record| record.zero_quad_rois != 0 || record.zero_quad_roi_us != 0)
+        .collect::<Vec<_>>();
+    if sorted.is_empty() {
+        return;
+    }
+    sorted.sort_unstable_by(|a, b| {
+        b.zero_quad_roi_us
+            .cmp(&a.zero_quad_roi_us)
+            .then_with(|| b.roi_us.cmp(&a.roi_us))
+    });
+    out.push_str("\n## Worst Zero-Quad Frame ROI Size Mix\n\n");
+    out.push_str("- Size mix for frames with the highest zero-quad ROI time. Bands use the same area ranges as the ROI area-band table.\n\n");
+    out.push_str("| Rank | Frame | Zero-Quad Time | Zero-Quad ROIs | Zero-Quad Area | Small ROIs | Medium ROIs | Large ROIs | Dominant Band |\n");
+    out.push_str("| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |\n");
+    for (index, record) in sorted
+        .into_iter()
+        .take(ZERO_QUAD_FRAME_HISTOGRAM_COUNT)
+        .enumerate()
+    {
+        let dominant_index = record
+            .zero_quad_area_bands
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, count)| *count)
+            .map(|(index, _)| index)
+            .unwrap_or(0);
+        out.push_str(&format!(
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+            index + 1,
+            record.frame,
+            format_us(record.zero_quad_roi_us),
+            record.zero_quad_rois,
+            record.zero_quad_roi_area,
+            record.zero_quad_area_bands[0],
+            record.zero_quad_area_bands[1],
+            record.zero_quad_area_bands[2],
+            ROI_AREA_BANDS[dominant_index].name
+        ));
+    }
+    out.push('\n');
+}
+
 fn render_roi_quad_correlation_report(out: &mut String, stats: &RoiQuadCorrelationStats) {
     if stats.samples == 0 {
         return;
@@ -2764,6 +2817,14 @@ fn insert_top_roi_timing(top: &mut [RoiTimingRecord; TOP_ROI_TIMING_COUNT], item
         index -= 1;
     }
     top[index] = item;
+}
+
+fn add_roi_area_count(bands: &mut [usize; ROI_AREA_BANDS.len()], area: usize) {
+    let index = ROI_AREA_BANDS
+        .iter()
+        .position(|band| area <= band.max_area)
+        .unwrap_or(ROI_AREA_BANDS.len() - 1);
+    bands[index] = bands[index].saturating_add(1);
 }
 
 fn add_roi_area_band_sample(
