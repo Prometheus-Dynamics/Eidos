@@ -317,6 +317,21 @@ Rules:
 - [ ] Improve CCL scan generally by reducing component stat update writes in
       the single-overlap path, since stat update is the second/third largest
       measured bucket and is hit by most runs.
+      Tried and rejected replacing the unconditional `min`/`max` expressions
+      in `merge_compact_run_into_component` with explicit conditional stores.
+      The code was reverted because local timing moved the wrong direction
+      before a CM5 run was justified. Local rejected proof:
+      `metrics/current/component_prefilter_ccl_stat_branch_bounds_x86_1280x800_200f.md`.
+      Result: x86 total worsened to 971.55 us avg / 1.18 ms P95 / 1.51 ms max,
+      and CCL worsened to 447.58 us avg / 558.33 us P95 / 658.08 us max.
+      The compiler's current branchless min/max shape is better for this
+      fixture than branchy conditional stores.
+- [ ] Continue the CCL stat-update path by testing a root-local current-row
+      cache that batches area/min/max updates for repeated single-overlap runs
+      touching the same component on one row.
+- [ ] Improve CCL stat-update generally by adding counters for bbox-expanding
+      versus bbox-contained continuing runs, so write-reduction ideas are
+      based on actual expansion frequency.
 - [x] Specialize the hot run-length CCL overlap path for four-connectivity.
       This removes the generic connectivity match and saturating edge expansion
       from the common prefilter path while preserving the existing generic
