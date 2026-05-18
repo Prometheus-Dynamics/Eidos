@@ -422,9 +422,21 @@ Rules:
       max, and 27 frames over 3 ms. CCL improved to 1.14 ms avg, 1.39 ms P95,
       and 1.67 ms max. Counts stayed identical: 4,355.54 components avg,
       7.54 prefiltered avg, 7.50 ROIs avg, and 0.94 detections avg.
-- [ ] Continue the direct-index overlap path by splitting the common overlap
+- [x] Continue the direct-index overlap path by splitting the common overlap
       scan into a tiny helper returning `(overlap_count, first_label, end_scan)`
       and checking whether that reduces duplicated code without costing cycles.
+      Rejected. The helper version preserved unit tests, but it cost CCL time
+      on the local gate. x86 report:
+      `metrics/current/component_prefilter_ccl_overlap_helper_x86_1280x800_200f.md`.
+      Result: CCL worsened from 397.75 us avg on the direct-index version to
+      404.21 us avg with the helper. Total looked better only because mask/ROI
+      timing noise moved, so the helper code was reverted and the direct inline
+      loops remain.
+- [ ] Continue the direct-index overlap path by testing a more mechanical
+      codegen hint only, such as `#[inline(always)]` on the two assignment
+      functions, without changing loop structure.
+- [ ] Improve CCL maintainability generally by documenting why the duplicated
+      four/eight overlap loops are intentionally kept inline for speed.
 - [ ] Improve CCL generally by adding a worst-frame counter comparison helper
       that verifies a candidate scan-loop optimization keeps component,
       prefilter, ROI, quad, and detection counts identical before CM5 timing is
