@@ -652,9 +652,26 @@ Rules:
       skipping is therefore not a high-upside path for this video; ROI contour
       work is scanning mostly active rows, and the count of small ROI calls is
       the bigger pressure.
-- [ ] Continue the row-activity path by measuring foreground pixel density per
+- [x] Continue the row-activity path by measuring foreground pixel density per
       ROI area band, gated behind diagnostics, to distinguish dense active rows
       from sparse rows that still force scalar scanning.
+      Completed. ROI timing diagnostics now include foreground pixel counts and
+      density for top ROIs and each area band. Local proof:
+      `metrics/current/component_prefilter_roi_density_x86_1280x800_200f.md`
+      had zero count mismatches. Local density was stable across bands:
+      small 27.96%, medium 28.14%, large 26.14%. CM5 report:
+      `metrics/current/cm5/component_prefilter_roi_density_cm5_neon_1280x800_200f.md`.
+      Result: same density on device, with CM5 ROI contour timing at
+      556.43 us avg / 942.04 us P95 / 1.45 ms max. Because rows are mostly
+      non-empty but only about 26-28% foreground, a run-list-backed ROI contour
+      input is a plausible next algorithmic speed path; pure empty-row skipping
+      is not.
+- [ ] Continue the density path by measuring how many CCL runs intersect each
+      ROI area band, so a run-list-backed ROI contour prototype has an expected
+      work count before implementation.
+- [ ] Improve ROI generally by prototyping a run-list-to-border-candidate
+      adapter that preserves current Suzuki ROI results, then compare run-count
+      work against pixel-area work without changing detections.
 - [ ] Improve ROI generally by testing a run-list-backed ROI contour input that
       consumes CCL run ranges for each ROI instead of rescanning the binary mask
       rows from scratch.

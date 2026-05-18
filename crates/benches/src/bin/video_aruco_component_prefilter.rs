@@ -108,6 +108,7 @@ struct RoiTimingRecord {
     quads: usize,
     empty_rows: usize,
     non_empty_rows: usize,
+    foreground_pixels: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -123,6 +124,7 @@ struct RoiAreaBandTotals {
     quads: usize,
     empty_rows: usize,
     non_empty_rows: usize,
+    foreground_pixels: usize,
     elapsed_us: u128,
 }
 
@@ -800,10 +802,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         for roi in component_rois.iter().copied() {
             let before_quads = roi_quads.items.len();
             let roi_area = roi_area(roi);
-            let (empty_rows, non_empty_rows) = if args.roi_timing_diagnostics {
+            let (empty_rows, non_empty_rows, foreground_pixels) = if args.roi_timing_diagnostics {
                 roi_row_activity(&mask, roi)?
             } else {
-                (0, 0)
+                (0, 0, 0)
             };
             let roi_diag_start = args.roi_timing_diagnostics.then(Instant::now);
             match args.roi_report_mode {
@@ -831,6 +833,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         quads,
                         empty_rows,
                         non_empty_rows,
+                        foreground_pixels,
                     },
                 );
                 insert_top_roi_timing(
@@ -841,6 +844,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         quads,
                         empty_rows,
                         non_empty_rows,
+                        foreground_pixels,
                     },
                 );
             }
@@ -2066,8 +2070,8 @@ fn render_worst_roi_timing_breakdown(out: &mut String, records: &[FrameRecord]) 
         record.merged_rois,
         record.merged_roi_area
     ));
-    out.push_str("| Rank | ROI Time | ROI Area | Empty Rows | Non-Empty Rows | Quads | Time Share | Area Share |\n");
-    out.push_str("| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
+    out.push_str("| Rank | ROI Time | ROI Area | Foreground Pixels | Density | Empty Rows | Non-Empty Rows | Quads | Time Share | Area Share |\n");
+    out.push_str("| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
     let total_time = record.roi_us.max(1);
     let total_area = record.merged_roi_area.max(1);
     for (index, timing) in record
@@ -2083,11 +2087,18 @@ fn render_worst_roi_timing_breakdown(out: &mut String, records: &[FrameRecord]) 
             .saturating_div(total_time)
             .min(usize::MAX as u128) as usize;
         let area_share = timing.area.saturating_mul(10_000) / total_area;
+        let density = if timing.area == 0 {
+            0
+        } else {
+            timing.foreground_pixels.saturating_mul(10_000) / timing.area
+        };
         out.push_str(&format!(
-            "| {} | {} | {} | {} | {} | {} | {} | {} |\n",
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
             index + 1,
             format_us(timing.elapsed_us),
             timing.area,
+            timing.foreground_pixels,
+            format_percent_x100(density),
             timing.empty_rows,
             timing.non_empty_rows,
             timing.quads,
@@ -2106,9 +2117,9 @@ fn render_roi_area_band_report(
         return;
     }
     out.push_str("\n## ROI Area Band Timing\n\n");
-    out.push_str("| Band | Area Range | ROIs | Empty Rows | Non-Empty Rows | Non-Empty % | Total Area | Quads | Total Time | Avg ROI Time | ns / px | Quads / ROI |\n");
+    out.push_str("| Band | Area Range | ROIs | Empty Rows | Non-Empty Rows | Non-Empty % | Foreground Pixels | Density | Total Area | Quads | Total Time | Avg ROI Time | ns / px | Quads / ROI |\n");
     out.push_str(
-        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n",
     );
     let mut lower = 0usize;
     for (band, totals) in ROI_AREA_BANDS.iter().zip(bands.iter()) {
@@ -2138,14 +2149,21 @@ fn render_roi_area_band_report(
         } else {
             totals.non_empty_rows.saturating_mul(10_000) / total_rows
         };
+        let density = if totals.area == 0 {
+            0
+        } else {
+            totals.foreground_pixels.saturating_mul(10_000) / totals.area
+        };
         out.push_str(&format!(
-            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
             band.name,
             range,
             totals.rois,
             totals.empty_rows,
             totals.non_empty_rows,
             format_percent_x100(non_empty_percent),
+            totals.foreground_pixels,
+            format_percent_x100(density),
             totals.area,
             totals.quads,
             format_us(totals.elapsed_us),
@@ -2501,6 +2519,9 @@ fn add_roi_area_band_sample(
     band.quads = band.quads.saturating_add(sample.quads);
     band.empty_rows = band.empty_rows.saturating_add(sample.empty_rows);
     band.non_empty_rows = band.non_empty_rows.saturating_add(sample.non_empty_rows);
+    band.foreground_pixels = band
+        .foreground_pixels
+        .saturating_add(sample.foreground_pixels);
     band.elapsed_us = band.elapsed_us.saturating_add(sample.elapsed_us);
 }
 
@@ -2511,7 +2532,7 @@ fn roi_area(roi: FrameRoi) -> usize {
 fn roi_row_activity(
     mask: &MaskFrame,
     roi: FrameRoi,
-) -> Result<(usize, usize), Box<dyn std::error::Error>> {
+) -> Result<(usize, usize, usize), Box<dyn std::error::Error>> {
     let rows = mask.as_frame().visible_rows(0)?;
     let x0 = roi.x as usize;
     let width = roi.width as usize;
@@ -2519,21 +2540,23 @@ fn roi_row_activity(
     let y1 = y0.saturating_add(roi.height as usize).min(rows.len());
     let mut empty_rows = 0usize;
     let mut non_empty_rows = 0usize;
+    let mut foreground_pixels = 0usize;
     for y in y0..y1 {
         let row = rows.row(y).ok_or("mask row missing")?;
         let row_data = row.data();
         let x1 = x0.saturating_add(width).min(row_data.len());
-        if row_data
+        let row_foreground = row_data
             .get(x0..x1)
-            .map(|visible| visible.iter().any(|value| *value != 0))
-            .unwrap_or(false)
-        {
+            .map(|visible| visible.iter().filter(|value| **value != 0).count())
+            .unwrap_or(0);
+        foreground_pixels = foreground_pixels.saturating_add(row_foreground);
+        if row_foreground != 0 {
             non_empty_rows = non_empty_rows.saturating_add(1);
         } else {
             empty_rows = empty_rows.saturating_add(1);
         }
     }
-    Ok((empty_rows, non_empty_rows))
+    Ok((empty_rows, non_empty_rows, foreground_pixels))
 }
 
 fn component_roi(component: eidos_mask::Component, args: Args) -> FrameRoi {
