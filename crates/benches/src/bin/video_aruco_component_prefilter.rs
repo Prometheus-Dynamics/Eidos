@@ -2060,6 +2060,8 @@ fn render_over_budget_zero_quad_summary(out: &mut String, records: &[FrameRecord
         zero_quad_roi_sum as f64 / frames as f64
     ));
 
+    render_over_budget_roi_tail_class_summary(out, &over_budget);
+
     out.push_str(
         "| Cause | Frames | Avg ROIs | Avg Merged Area | Max Merged Area | Max Area Frame | Avg Zero-Quad ROIs | Avg Zero-Quad Area | Avg Zero-Quad Time | Max Zero-Quad Time | Max Time Frame | Frames Time >= 75% |\n",
     );
@@ -2078,6 +2080,30 @@ fn render_over_budget_zero_quad_summary(out: &mut String, records: &[FrameRecord
     out.push('\n');
     render_per_cause_max_frame_attribution(out, &over_budget);
     render_tail_work_guidance(out);
+}
+
+fn render_over_budget_roi_tail_class_summary(out: &mut String, records: &[&FrameRecord]) {
+    let mut high_zero_quad = 0usize;
+    let mut large_area = 0usize;
+    let mut mixed_high_zero_quad_large_area = 0usize;
+    let mut mixed_or_moderate = 0usize;
+    for record in records {
+        match roi_tail_class_label(record) {
+            "high_zero_quad" => high_zero_quad += 1,
+            "large_area" => large_area += 1,
+            "mixed_high_zero_quad_large_area" => mixed_high_zero_quad_large_area += 1,
+            "mixed_or_moderate" => mixed_or_moderate += 1,
+            _ => {}
+        }
+    }
+    out.push_str("| ROI Tail Class | Over-3ms Frames |\n");
+    out.push_str("| --- | ---: |\n");
+    out.push_str(&format!("| high_zero_quad | {high_zero_quad} |\n"));
+    out.push_str(&format!("| large_area | {large_area} |\n"));
+    out.push_str(&format!(
+        "| mixed_high_zero_quad_large_area | {mixed_high_zero_quad_large_area} |\n"
+    ));
+    out.push_str(&format!("| mixed_or_moderate | {mixed_or_moderate} |\n\n"));
 }
 
 fn render_over_budget_zero_quad_cause_row(

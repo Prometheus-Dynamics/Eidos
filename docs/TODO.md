@@ -749,9 +749,29 @@ Rules:
       85.88% zero-quad time; frames 54, 30, and 38 are `high_zero_quad`; frame
       195 is `mixed_or_moderate`. This supports testing scratch/setup reuse
       and broad scan reduction before any run-list input experiment.
-- [ ] Continue the ROI-tail-class path by adding a small count summary of tail
+- [x] Continue the ROI-tail-class path by adding a small count summary of tail
       classes across all over-3ms frames, not just the per-cause max-frame
       representatives.
+      Completed. `Over-3ms Zero-Quad ROI Summary` now includes an `ROI Tail
+      Class` count table for all over-budget frames. Local proof:
+      `metrics/current/component_prefilter_roi_tail_class_summary_x86_1280x800_200f.md`.
+      CM5 report:
+      `metrics/current/cm5/component_prefilter_roi_tail_class_summary_cm5_neon_1280x800_200f.md`.
+      Result: local count comparison stayed clean with zero mismatches. CM5
+      diagnostic estimated total was 2.80 ms avg / 3.38 ms P95 / 5.61 ms max,
+      with 37 frames over 3 ms. The max was a mask outlier at 3.79 ms; CCL
+      max stayed 1.71 ms. Across over-budget frames, tail classes were:
+      12 `high_zero_quad`, 2 `large_area`, 3
+      `mixed_high_zero_quad_large_area`, and 20 `mixed_or_moderate`. That means
+      high-zero-quad and large-area ROI work matter, but the biggest bucket is
+      broad distributed pressure; the next implementation pass should improve
+      common ROI scan/setup cost without relying only on outlier classes.
+- [ ] Continue the ROI-tail-class summary path by adding class-by-cause counts,
+      so `mixed_or_moderate` frames can be separated into mask, CCL, ROI, and
+      aggregate pressure.
+- [ ] Improve ROI-tail-class reporting generally by adding average stage times
+      per class, making it clear whether each class is ROI-heavy or only
+      over-budget because mask/CCL are also high.
 - [ ] Improve ROI-tail classification generally by making the class thresholds
       visible in the report header, so `high_zero_quad` and `large_area` are
       auditable instead of magic labels.
