@@ -78,6 +78,7 @@ struct CountStats {
 struct Stats {
     frames: usize,
     full_detector: StageStats,
+    estimated_total: StageStats,
     threshold: StageStats,
     threshold_column_init: StageStats,
     threshold_column_update: StageStats,
@@ -132,6 +133,23 @@ struct Stats {
     run_length_scratch_bytes: CountStats,
     block2x2_scratch_bytes: CountStats,
     block_decision_tree_scratch_bytes: CountStats,
+    frame_records: Vec<FrameRecord>,
+}
+
+#[derive(Clone, Copy)]
+struct FrameRecord {
+    frame: usize,
+    estimated_total_us: u128,
+    threshold_us: u128,
+    ccl_us: u128,
+    roi_us: u128,
+    components: usize,
+    prefiltered: usize,
+    merged_rois: usize,
+    merged_roi_area: usize,
+    roi_quads: usize,
+    detections: usize,
+    run_count: usize,
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -655,6 +673,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let estimated = threshold_elapsed
                 .saturating_add(ccl_elapsed)
                 .saturating_add(roi_elapsed);
+            stats.estimated_total.push(estimated);
+            let selected_run_count = match args.roi_ccl {
+                RoiCcl::RunLength | RoiCcl::RunLengthBanded => run_diagnostics.run_count,
+                RoiCcl::Block2x2 => block2x2.diagnostics().run_count,
+                RoiCcl::BlockDecisionTree => block_decision_tree.diagnostics().run_count,
+            };
+            stats.frame_records.push(FrameRecord {
+                frame: stats.frames,
+                estimated_total_us: estimated.as_micros(),
+                threshold_us: threshold_elapsed.as_micros(),
+                ccl_us: ccl_elapsed.as_micros(),
+                roi_us: roi_elapsed.as_micros(),
+                components: selected_component_count,
+                prefiltered: selected_filter.kept,
+                merged_rois: merged_roi_count,
+                merged_roi_area,
+                roi_quads: roi_quads.items.len(),
+                detections: detections.items.len(),
+                run_count: selected_run_count,
+            });
             writeln!(
                 writer,
                 "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
@@ -681,6 +719,35 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 roi_elapsed.as_micros(),
                 estimated.as_micros()
             )?;
+        } else {
+            let ccl_elapsed = match args.roi_ccl {
+                RoiCcl::RunLength | RoiCcl::RunLengthBanded => run_elapsed,
+                RoiCcl::Block2x2 => block_elapsed,
+                RoiCcl::BlockDecisionTree => bdt_elapsed,
+            };
+            let estimated = threshold_elapsed
+                .saturating_add(ccl_elapsed)
+                .saturating_add(roi_elapsed);
+            stats.estimated_total.push(estimated);
+            let selected_run_count = match args.roi_ccl {
+                RoiCcl::RunLength | RoiCcl::RunLengthBanded => run_diagnostics.run_count,
+                RoiCcl::Block2x2 => block2x2.diagnostics().run_count,
+                RoiCcl::BlockDecisionTree => block_decision_tree.diagnostics().run_count,
+            };
+            stats.frame_records.push(FrameRecord {
+                frame: stats.frames,
+                estimated_total_us: estimated.as_micros(),
+                threshold_us: threshold_elapsed.as_micros(),
+                ccl_us: ccl_elapsed.as_micros(),
+                roi_us: roi_elapsed.as_micros(),
+                components: selected_component_count,
+                prefiltered: selected_filter.kept,
+                merged_rois: merged_roi_count,
+                merged_roi_area,
+                roi_quads: roi_quads.items.len(),
+                detections: detections.items.len(),
+                run_count: selected_run_count,
+            });
         }
 
         stats.frames = stats.frames.saturating_add(1);
@@ -822,6 +889,7 @@ fn render_report(raw_gray: &std::path::Path, args: Args, stats: &Stats) -> Strin
     ));
     out.push_str("| Stage | Avg | P50 | P95 | Max |\n");
     out.push_str("| --- | ---: | ---: | ---: | ---: |\n");
+    out.push_str(&stats.estimated_total.row("estimated_total"));
     out.push_str(&stats.full_detector.row("full_detector_suzuki_external"));
     out.push_str(&stats.threshold.row("mask_prep_adaptive_mean_invert"));
     out.push_str(&stats.threshold_column_init.row("mask_prep_column_init"));
@@ -943,7 +1011,58 @@ fn render_report(raw_gray: &std::path::Path, args: Args, stats: &Stats) -> Strin
             .block_decision_tree_scratch_bytes
             .row("block_decision_tree_scratch_bytes"),
     );
+    out.push_str("\n## Worst Frames\n\n");
+    render_worst_frames(&mut out, "estimated_total", &stats.frame_records, |record| {
+        record.estimated_total_us as usize
+    });
+    render_worst_frames(&mut out, "mask_time", &stats.frame_records, |record| {
+        record.threshold_us as usize
+    });
+    render_worst_frames(&mut out, "ccl_time", &stats.frame_records, |record| {
+        record.ccl_us as usize
+    });
+    render_worst_frames(&mut out, "roi_time", &stats.frame_records, |record| {
+        record.roi_us as usize
+    });
+    render_worst_frames(&mut out, "merged_roi_area", &stats.frame_records, |record| {
+        record.merged_roi_area
+    });
+    render_worst_frames(&mut out, "component_count", &stats.frame_records, |record| {
+        record.components
+    });
+    render_worst_frames(&mut out, "run_count", &stats.frame_records, |record| {
+        record.run_count
+    });
     out
+}
+
+fn render_worst_frames<F>(out: &mut String, label: &str, records: &[FrameRecord], key: F)
+where
+    F: Fn(&FrameRecord) -> usize,
+{
+    let mut sorted = records.to_vec();
+    sorted.sort_by_key(|record| std::cmp::Reverse(key(record)));
+    out.push_str(&format!("### Top Frames By `{label}`\n\n"));
+    out.push_str("| Frame | Total | Mask | CCL | ROI | Components | Prefiltered | ROIs | ROI Area | Quads | Detections | Runs |\n");
+    out.push_str("| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
+    for record in sorted.iter().take(20) {
+        out.push_str(&format!(
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+            record.frame,
+            format_us(record.estimated_total_us),
+            format_us(record.threshold_us),
+            format_us(record.ccl_us),
+            format_us(record.roi_us),
+            record.components,
+            record.prefiltered,
+            record.merged_rois,
+            record.merged_roi_area,
+            record.roi_quads,
+            record.detections,
+            record.run_count
+        ));
+    }
+    out.push('\n');
 }
 
 impl RoiCcl {
@@ -1200,6 +1319,10 @@ fn format_ns(ns: u128) -> String {
     } else {
         format!("{ns} ns")
     }
+}
+
+fn format_us(us: u128) -> String {
+    format_ns(us.saturating_mul(1_000))
 }
 
 fn luma_frame(width: usize, height: usize) -> Result<LumaFrame, Box<dyn std::error::Error>> {

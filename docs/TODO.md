@@ -51,10 +51,26 @@ Rules:
 
 ## Hard 3 ms Ceiling Tasks
 
-- [ ] Add a strict per-frame summary report that sorts the 200-frame CM5 CSV by
+- [x] Add a strict per-frame summary report that sorts the 200-frame CM5 CSV by
       estimated total, mask time, CCL time, ROI time, merged ROI area, component
       count, and run count. This report is the baseline gate for every task
       below.
+      Implemented directly in `video_aruco_component_prefilter` reports. Latest
+      CM5 strict report:
+      `metrics/current/cm5/component_prefilter_worst_frames_cm5_neon_1280x800_200f.md`.
+      Result: estimated total averaged 2.98 ms, P95 3.46 ms, max 6.73 ms. The
+      max was frame 186, caused by a 5.05 ms CCL outlier with only 3836
+      components and 16435 runs, which means timing tail analysis needs to
+      track scheduler/cache noise as well as data-shape cost. Frame 38 remains
+      the worst data-shape CCL frame at 7905 components, 25644 runs, and
+      1.84 ms CCL.
+- [ ] Improve the strict per-frame summary further by adding over-threshold
+      counts for 2.5 ms, 3.0 ms, 3.5 ms, and 4.0 ms, plus a separate
+      non-outlier max that ignores the single slowest frame only for diagnosis.
+      The primary pass/fail metric remains the real max.
+- [ ] Add a general benchmark hygiene check that records CM5 CPU frequency,
+      governor, temperature, and idle utilization beside each CM5 report so
+      outlier frames can be interpreted without weakening the benchmark.
 - [ ] Add a reusable candidate-only CCL mode that computes only the component
       data required by the prefilter: bbox, area, run count, and optional extent
       inputs. It must skip general-purpose moments/features and avoid full label
