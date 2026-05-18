@@ -2083,9 +2083,11 @@ fn render_over_budget_zero_quad_summary(out: &mut String, records: &[FrameRecord
 }
 
 fn render_over_budget_roi_tail_class_summary(out: &mut String, records: &[&FrameRecord]) {
-    out.push_str(
-        "- ROI tail class thresholds: `high_zero_quad` means zero-quad ROI time >= 75%; `large_area` means merged ROI area >= 40,000 px.\n\n",
-    );
+    out.push_str(&format!(
+        "- ROI tail class thresholds: `high_zero_quad` means zero-quad ROI time >= {}; `large_area` means merged ROI area >= {} px.\n\n",
+        format_percent_x100(ROI_TAIL_HIGH_ZERO_QUAD_TIME_X100),
+        ROI_TAIL_LARGE_AREA_PIXELS
+    ));
 
     let mut high_zero_quad = 0usize;
     let mut large_area = 0usize;
@@ -2339,8 +2341,8 @@ fn render_per_cause_max_frame_attribution_row(
 fn roi_tail_class_label(record: &FrameRecord) -> &'static str {
     let zero_quad_time_x100 =
         (record.zero_quad_roi_us.saturating_mul(10_000) / record.roi_us.max(1)) as usize;
-    let high_zero_quad = zero_quad_time_x100 >= 7_500;
-    let large_area = record.merged_roi_area >= 40_000;
+    let high_zero_quad = zero_quad_time_x100 >= ROI_TAIL_HIGH_ZERO_QUAD_TIME_X100;
+    let large_area = record.merged_roi_area >= ROI_TAIL_LARGE_AREA_PIXELS;
     match (high_zero_quad, large_area) {
         (true, true) => "mixed_high_zero_quad_large_area",
         (true, false) => "high_zero_quad",
@@ -3198,6 +3200,8 @@ const TOTAL_TARGET_US: u128 = 3_000;
 const MASK_TARGET_US: u128 = 1_100;
 const CCL_TARGET_US: u128 = 1_350;
 const ROI_TARGET_US: u128 = 1_000;
+const ROI_TAIL_HIGH_ZERO_QUAD_TIME_X100: usize = 7_500;
+const ROI_TAIL_LARGE_AREA_PIXELS: usize = 40_000;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TailCause {

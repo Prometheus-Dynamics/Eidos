@@ -825,9 +825,23 @@ Rules:
       pass; the report measured 44 frames over 3 ms, 74.82% average zero-quad
       area share, and 70.20% average zero-quad time share among over-budget
       frames. The class labels are now auditable in every generated report.
-- [ ] Continue the threshold-visibility path by moving the ROI class threshold
+- [x] Continue the threshold-visibility path by moving the ROI class threshold
       constants into named `const` values shared by classification and report
       text, avoiding duplicated literal thresholds.
+      Completed. The benchmark now uses named constants for ROI tail class
+      thresholds and renders the report text from the same values. Local proof:
+      `metrics/current/component_prefilter_roi_tail_class_threshold_consts_x86_1280x800_200f.md`.
+      CM5 report:
+      `metrics/current/cm5/component_prefilter_roi_tail_class_threshold_consts_cm5_neon_1280x800_200f.md`.
+      Result: local count comparison stayed clean with zero mismatches. CM5
+      diagnostic report printed the shared thresholds as `high_zero_quad >=
+      75.00%` and `large_area >= 40000 px`, with 38 frames over 3 ms in that
+      run. This is a maintainability/reporting fix, not a speed change.
+- [ ] Continue the threshold-constant path by moving ROI tail class labels into
+      named constants or a tiny enum, so label strings cannot drift between
+      counters, tables, and attribution rows.
+- [ ] Improve heuristic reporting generally by adding a small unit test or
+      golden-text check for ROI tail class labels and threshold text.
 - [ ] Improve threshold reporting generally by adding threshold values to the
       CSV metadata or report header for any future heuristic report labels.
 - [ ] Improve ROI optimization planning generally by adding a small decision
