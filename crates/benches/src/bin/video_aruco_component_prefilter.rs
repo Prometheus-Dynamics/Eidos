@@ -1936,6 +1936,12 @@ fn render_active_diagnostics(out: &mut String, args: Args) {
         "| production-comparable | {} |\n\n",
         production_comparable
     ));
+    out.push_str("| Acceleration Feature | Active |\n");
+    out.push_str("| --- | ---: |\n");
+    out.push_str(&format!("| x86 | {} |\n", cfg!(feature = "x86")));
+    out.push_str(&format!("| neon | {} |\n", cfg!(feature = "neon")));
+    out.push_str(&format!("| simd | {} |\n", cfg!(feature = "simd")));
+    out.push_str(&format!("| rayon | {} |\n\n", cfg!(feature = "rayon")));
     if diagnostic_active {
         out.push_str(
             "> Diagnostic features are active; use these timings for attribution, not production gate comparison.\n\n",

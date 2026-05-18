@@ -1766,9 +1766,28 @@ Rules:
       manifest beside each report that records command line, git commit,
       target triple, enabled Cargo features, rustc version, and CM5 clock/
       governor/temperature context.
-- [ ] Continue diagnostic feature reporting by adding the active acceleration
+- [x] Continue diagnostic feature reporting by adding the active acceleration
       feature set (`x86`, `neon`, `simd`, `rayon`) beside diagnostic timers in
       the same table.
+      Added an `Acceleration Feature` table to
+      `video_aruco_component_prefilter` reports. This makes x86-vs-CM5
+      comparisons explicit without relying on file names or command history.
+      Local proof:
+      `metrics/current/component_prefilter_accel_features_x86_1280x800_200f.md`.
+      CM5 proof:
+      `metrics/current/cm5/component_prefilter_accel_features_cm5_neon_1280x800_200f.md`.
+      Result: the guarded x86 run recorded `x86=true`, `neon=false`,
+      `simd=false`, `rayon=false` and measured 931.77 us avg / 1.18 ms P95 /
+      1.42 ms max. The guarded CM5 run recorded `x86=false`, `neon=true`,
+      `simd=false`, `rayon=false` and measured 2.69 ms avg / 3.16 ms P95 /
+      3.68 ms max.
+- [ ] Continue the feature-reporting path by adding target architecture and
+      target-feature strings to the same report area, so NEON/AVX codegen can
+      be audited independently from Cargo feature names.
+- [ ] Improve acceleration reporting generally by adding a small backend
+      consistency table that compares the active feature rows against the
+      binary target triple and warns when a report name suggests a backend that
+      was not actually compiled in.
 - [ ] Improve report provenance generally by including the binary build target
       triple and rustc version in CM5 reports.
 - [ ] Reduce mask tail on frame 55 and frame 90. Target: mask max below
