@@ -2141,6 +2141,13 @@ fn render_over_budget_roi_tail_class_summary(out: &mut String, records: &[&Frame
         render_tail_class_stage_average_row(out, records, class);
     }
     out.push('\n');
+
+    out.push_str("| ROI Tail Class | Diagnostic Implementation Implication |\n");
+    out.push_str("| --- | --- |\n");
+    out.push_str("| high_zero_quad | Prioritize no-candidate ROI scan/setup reduction; preserve all ROIs and contour outputs. |\n");
+    out.push_str("| large_area | Prioritize broad ROI row-scan cost and area-proportional work; do not cap or shrink valid ROI coverage. |\n");
+    out.push_str("| mixed_high_zero_quad_large_area | Prioritize reusable ROI scratch/setup plus row-scan reduction before run-list input experiments. |\n");
+    out.push_str("| mixed_or_moderate | Treat as distributed pressure; look for common overhead and mask/CCL/ROI shaving rather than class-specific shortcuts. |\n\n");
 }
 
 fn count_tail_class_for_cause(records: &[&FrameRecord], class: &str, cause: TailCause) -> usize {

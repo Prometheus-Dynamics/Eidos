@@ -844,9 +844,29 @@ Rules:
       golden-text check for ROI tail class labels and threshold text.
 - [ ] Improve threshold reporting generally by adding threshold values to the
       CSV metadata or report header for any future heuristic report labels.
-- [ ] Improve ROI optimization planning generally by adding a small decision
+- [x] Improve ROI optimization planning generally by adding a small decision
       table that maps `ROI Tail Class` to allowed implementation work:
       scratch/setup reuse, row-scan reduction, or run-list/boundary input.
+      Completed. The over-3ms ROI tail-class section now includes
+      `Diagnostic Implementation Implication` rows for each class. Local proof:
+      `metrics/current/component_prefilter_roi_tail_class_implications_x86_1280x800_200f.md`.
+      CM5 report:
+      `metrics/current/cm5/component_prefilter_roi_tail_class_implications_cm5_neon_1280x800_200f.md`.
+      Result: local count comparison stayed clean with zero mismatches. CM5
+      diagnostic estimated total was 2.80 ms avg / 3.37 ms P95 / 4.03 ms max,
+      with 39 frames over 3 ms in the report run. The decision table maps
+      `high_zero_quad` to no-candidate ROI scan/setup reduction, `large_area`
+      to broad ROI row-scan and area-proportional work,
+      `mixed_high_zero_quad_large_area` to reusable ROI scratch/setup plus row
+      scan reduction before run-list input, and `mixed_or_moderate` to common
+      mask/CCL/ROI overhead shaving. This keeps the next implementation work
+      constrained to valid, non-dropping reductions.
+- [ ] Continue the implication-table path by adding one concrete TODO link or
+      task id per implication row, so report recommendations route directly to
+      implementation tasks.
+- [ ] Improve ROI planning generally by turning the implication table into a
+      reusable helper so future ROI diagnostics can render the same decision
+      rows without duplicating strings.
 - [ ] Improve ROI outlier reporting generally by adding a CLI option to dump
       the ROI list for a named frame id, so max-frame investigations can be
       reproduced without scanning the full 200-frame report.
