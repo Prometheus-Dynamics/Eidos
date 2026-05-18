@@ -233,10 +233,29 @@ Rules:
       3 ms. CM5 CCL measured 1.15 ms avg / 1.40 ms P95 / 1.67 ms max, with
       finalize at 28.06 us avg / 37.65 us P95 / 45.56 us max. This is a
       keepable small cleanup, but the remaining CCL cost is scan-dominated.
-- [ ] Continue the CCL prefilter-stats path by splitting
+- [x] Continue the CCL prefilter-stats path by splitting
       `component_stats_match_filter` into an explicit width/height/area
       first helper plus optional extent/aspect helper, so the common reject
       path has the least possible branch and division footprint.
+      Tested and rejected. Splitting the helper made the code shape clearer,
+      but did not move the hot path in the right direction on CM5, so the code
+      was reverted and only the evidence was kept. Local proof:
+      `metrics/current/component_prefilter_ccl_filter_size_gate_x86_1280x800_200f.md`.
+      CM5 report:
+      `metrics/current/cm5/component_prefilter_ccl_filter_size_gate_cm5_neon_1280x800_200f.md`.
+      Result: local count comparison stayed clean with zero mismatches. x86
+      measured 917.20 us avg / 1.12 ms P95 / 1.43 ms max total and
+      403.57 us avg / 497.47 us P95 / 610.46 us max CCL, but CM5 regressed
+      to 2.80 ms avg / 3.34 ms P95 / 3.92 ms max total with 44 frames over
+      3 ms. CM5 CCL finalize worsened to 36.56 us avg / 49.94 us P95 /
+      62.85 us max, so this split is not keepable as implemented.
+- [ ] Continue the CCL prefilter-stats path by trying an inline
+      size-only rejection block directly in the run-length finalize loop,
+      avoiding an extra helper boundary while preserving the early
+      width/height/area reject.
+- [ ] Improve CCL filter measurement generally by adding a tiny isolated
+      finalize/filter microbench over recorded provisional component stats, so
+      sub-50 us changes can be judged with less full-pipeline noise.
 - [ ] Improve the CCL filter system generally by adding an accepted-component
       construction helper that is shared by online, banded, and fallback CCL
       paths, keeping label assignment and bbox offset semantics identical.
