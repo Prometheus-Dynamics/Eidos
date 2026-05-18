@@ -2154,8 +2154,8 @@ fn render_over_budget_roi_tail_class_summary(out: &mut String, records: &[&Frame
     }
     out.push('\n');
 
-    out.push_str("| ROI Tail Class | Frames | Max Total | Max Mask | Max CCL | Max ROI |\n");
-    out.push_str("| --- | ---: | ---: | ---: | ---: | ---: |\n");
+    out.push_str("| ROI Tail Class | Frames | Max Total | Total Frame | Max Mask | Mask Frame | Max CCL | CCL Frame | Max ROI | ROI Frame |\n");
+    out.push_str("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
     for class in [
         "high_zero_quad",
         "large_area",
@@ -2243,25 +2243,45 @@ fn render_tail_class_stage_p95_row(out: &mut String, records: &[&FrameRecord], c
 fn render_tail_class_stage_max_row(out: &mut String, records: &[&FrameRecord], class: &str) {
     let mut frames = 0usize;
     let mut max_total_us = 0u128;
+    let mut max_total_frame = 0usize;
     let mut max_mask_us = 0u128;
+    let mut max_mask_frame = 0usize;
     let mut max_ccl_us = 0u128;
+    let mut max_ccl_frame = 0usize;
     let mut max_roi_us = 0u128;
+    let mut max_roi_frame = 0usize;
     for record in records {
         if roi_tail_class_label(record) != class {
             continue;
         }
         frames += 1;
-        max_total_us = max_total_us.max(record.estimated_total_us);
-        max_mask_us = max_mask_us.max(record.threshold_us);
-        max_ccl_us = max_ccl_us.max(record.ccl_us);
-        max_roi_us = max_roi_us.max(record.roi_us);
+        if record.estimated_total_us > max_total_us {
+            max_total_us = record.estimated_total_us;
+            max_total_frame = record.frame;
+        }
+        if record.threshold_us > max_mask_us {
+            max_mask_us = record.threshold_us;
+            max_mask_frame = record.frame;
+        }
+        if record.ccl_us > max_ccl_us {
+            max_ccl_us = record.ccl_us;
+            max_ccl_frame = record.frame;
+        }
+        if record.roi_us > max_roi_us {
+            max_roi_us = record.roi_us;
+            max_roi_frame = record.frame;
+        }
     }
     out.push_str(&format!(
-        "| {class} | {frames} | {} | {} | {} | {} |\n",
+        "| {class} | {frames} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
         format_us(max_total_us),
+        max_total_frame,
         format_us(max_mask_us),
+        max_mask_frame,
         format_us(max_ccl_us),
-        format_us(max_roi_us)
+        max_ccl_frame,
+        format_us(max_roi_us),
+        max_roi_frame
     ));
 }
 

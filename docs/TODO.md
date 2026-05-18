@@ -830,8 +830,29 @@ Rules:
       with max ROI 1.66 ms. This reinforces a two-track speed plan: reduce
       mask outliers/common threshold cost and reduce ROI scan/setup cost for
       high-area/high-zero-quad classes.
-- [ ] Continue the per-class max path by adding the frame id for each class max
+- [x] Continue the per-class max path by adding the frame id for each class max
       stage, so max spikes can be debugged without manually scanning CSV rows.
+      Completed. The ROI tail-class max-stage table now reports the frame id
+      for max total, mask, CCL, and ROI per class. Local proof:
+      `metrics/current/component_prefilter_roi_tail_class_stage_max_frames_x86_1280x800_200f.md`.
+      CM5 report:
+      `metrics/current/cm5/component_prefilter_roi_tail_class_stage_max_frames_cm5_neon_1280x800_200f.md`.
+      Result: local count comparison stayed clean with zero mismatches. CM5
+      diagnostic estimated total was 2.84 ms avg / 3.44 ms P95 / 7.37 ms max,
+      with 37 frames over 3 ms. The max-frame ids exposed one large diagnostic
+      outlier: `high_zero_quad` frame 0 had ROI 4.85 ms and total 7.37 ms,
+      while the diagnostic max without the single slowest frame was 3.82 ms.
+      Other useful max frames: `mixed_high_zero_quad_large_area` ROI max was
+      frame 3 at 1.62 ms, `large_area` ROI max was frame 121 at 1.19 ms, and
+      `mixed_or_moderate` mask max was frame 33 at 1.53 ms. This confirms
+      class maxes need repeated-run stability before they drive implementation
+      choices.
+- [ ] Continue the class max-frame path by adding a repeated-run max-frame
+      stability table for the class max rows, so one-off frame 0-style spikes
+      can be separated from stable class tails.
+- [ ] Improve max-frame reporting generally by adding an outlier flag when one
+      class max is far above that class P95 or when real max differs sharply
+      from diagnostic max without the slowest frame.
 - [ ] Improve class-stage reporting generally by adding a repeated-run summary
       for class maxes, since max values can be sensitive to CM5 scheduler
       noise.
