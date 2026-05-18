@@ -2154,6 +2154,18 @@ fn render_over_budget_roi_tail_class_summary(out: &mut String, records: &[&Frame
     }
     out.push('\n');
 
+    out.push_str("| ROI Tail Class | Frames | Max Total | Max Mask | Max CCL | Max ROI |\n");
+    out.push_str("| --- | ---: | ---: | ---: | ---: | ---: |\n");
+    for class in [
+        "high_zero_quad",
+        "large_area",
+        "mixed_high_zero_quad_large_area",
+        "mixed_or_moderate",
+    ] {
+        render_tail_class_stage_max_row(out, records, class);
+    }
+    out.push('\n');
+
     out.push_str("| ROI Tail Class | Diagnostic Implementation Implication |\n");
     out.push_str("| --- | --- |\n");
     out.push_str("| high_zero_quad | Prioritize no-candidate ROI scan/setup reduction; preserve all ROIs and contour outputs. |\n");
@@ -2225,6 +2237,31 @@ fn render_tail_class_stage_p95_row(out: &mut String, records: &[&FrameRecord], c
         format_us(percentile(&masks, 95)),
         format_us(percentile(&ccls, 95)),
         format_us(percentile(&rois, 95))
+    ));
+}
+
+fn render_tail_class_stage_max_row(out: &mut String, records: &[&FrameRecord], class: &str) {
+    let mut frames = 0usize;
+    let mut max_total_us = 0u128;
+    let mut max_mask_us = 0u128;
+    let mut max_ccl_us = 0u128;
+    let mut max_roi_us = 0u128;
+    for record in records {
+        if roi_tail_class_label(record) != class {
+            continue;
+        }
+        frames += 1;
+        max_total_us = max_total_us.max(record.estimated_total_us);
+        max_mask_us = max_mask_us.max(record.threshold_us);
+        max_ccl_us = max_ccl_us.max(record.ccl_us);
+        max_roi_us = max_roi_us.max(record.roi_us);
+    }
+    out.push_str(&format!(
+        "| {class} | {frames} | {} | {} | {} | {} |\n",
+        format_us(max_total_us),
+        format_us(max_mask_us),
+        format_us(max_ccl_us),
+        format_us(max_roi_us)
     ));
 }
 

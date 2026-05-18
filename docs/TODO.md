@@ -815,8 +815,26 @@ Rules:
       P95 ROI 1.73 ms and P95 CCL 1.79 ms. `high_zero_quad` had P95 ROI
       1.22 ms and P95 CCL 1.53 ms, while `mixed_or_moderate` still had
       distributed pressure: P95 mask 1.28 ms, CCL 1.38 ms, ROI 1.27 ms.
-- [ ] Continue the per-class P95 path by adding max stage times per class,
+- [x] Continue the per-class P95 path by adding max stage times per class,
       making outlier class spikes visible without scanning worst-frame tables.
+      Completed. The ROI tail-class section now includes max total, mask, CCL,
+      and ROI times per class. Local proof:
+      `metrics/current/component_prefilter_roi_tail_class_stage_max_x86_1280x800_200f.md`.
+      CM5 report:
+      `metrics/current/cm5/component_prefilter_roi_tail_class_stage_max_cm5_neon_1280x800_200f.md`.
+      Result: local count comparison stayed clean with zero mismatches. CM5
+      diagnostic estimated total was 2.80 ms avg / 3.31 ms P95 / 4.15 ms max,
+      with 42 frames over 3 ms. The max table identified the worst isolated
+      spike as `mixed_or_moderate` mask max 2.10 ms, while
+      `mixed_high_zero_quad_large_area` remained the clearest ROI-heavy class
+      with max ROI 1.66 ms. This reinforces a two-track speed plan: reduce
+      mask outliers/common threshold cost and reduce ROI scan/setup cost for
+      high-area/high-zero-quad classes.
+- [ ] Continue the per-class max path by adding the frame id for each class max
+      stage, so max spikes can be debugged without manually scanning CSV rows.
+- [ ] Improve class-stage reporting generally by adding a repeated-run summary
+      for class maxes, since max values can be sensitive to CM5 scheduler
+      noise.
 - [ ] Improve class-stage reporting generally by adding a compact "dominant
       P95 stage" column for each class to guide the next implementation pass.
 - [ ] Improve stage-shape reporting generally by adding per-class average
