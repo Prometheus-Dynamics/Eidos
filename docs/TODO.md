@@ -800,8 +800,25 @@ Rules:
       CCL, and 908 us ROI. This confirms the broad bucket is distributed,
       while the mixed high-zero-quad/large-area class is the clearest ROI-heavy
       implementation target.
-- [ ] Continue the per-class stage-average path by adding per-class P95 stage
+- [x] Continue the per-class stage-average path by adding per-class P95 stage
       times, so stable class pressure can be separated from a few slow frames.
+      Completed. The ROI tail-class section now includes P95 total, mask, CCL,
+      and ROI times per class. Local proof:
+      `metrics/current/component_prefilter_roi_tail_class_stage_p95_x86_1280x800_200f.md`.
+      CM5 report:
+      `metrics/current/cm5/component_prefilter_roi_tail_class_stage_p95_cm5_neon_1280x800_200f.md`.
+      Result: local count comparison stayed clean with zero mismatches. CM5
+      diagnostic estimated total was 2.83 ms avg / 3.41 ms P95 / 4.14 ms max,
+      with 46 frames over 3 ms in the report run; max without the single
+      slowest frame was 3.89 ms. Per-class P95s show the
+      clearest ROI-heavy pressure in `mixed_high_zero_quad_large_area`:
+      P95 ROI 1.73 ms and P95 CCL 1.79 ms. `high_zero_quad` had P95 ROI
+      1.22 ms and P95 CCL 1.53 ms, while `mixed_or_moderate` still had
+      distributed pressure: P95 mask 1.28 ms, CCL 1.38 ms, ROI 1.27 ms.
+- [ ] Continue the per-class P95 path by adding max stage times per class,
+      making outlier class spikes visible without scanning worst-frame tables.
+- [ ] Improve class-stage reporting generally by adding a compact "dominant
+      P95 stage" column for each class to guide the next implementation pass.
 - [ ] Improve stage-shape reporting generally by adding per-class average
       stage slack, making the needed reduction visible without recomputing it
       from targets.

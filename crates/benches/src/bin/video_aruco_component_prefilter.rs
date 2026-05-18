@@ -2142,6 +2142,18 @@ fn render_over_budget_roi_tail_class_summary(out: &mut String, records: &[&Frame
     }
     out.push('\n');
 
+    out.push_str("| ROI Tail Class | Frames | P95 Total | P95 Mask | P95 CCL | P95 ROI |\n");
+    out.push_str("| --- | ---: | ---: | ---: | ---: | ---: |\n");
+    for class in [
+        "high_zero_quad",
+        "large_area",
+        "mixed_high_zero_quad_large_area",
+        "mixed_or_moderate",
+    ] {
+        render_tail_class_stage_p95_row(out, records, class);
+    }
+    out.push('\n');
+
     out.push_str("| ROI Tail Class | Diagnostic Implementation Implication |\n");
     out.push_str("| --- | --- |\n");
     out.push_str("| high_zero_quad | Prioritize no-candidate ROI scan/setup reduction; preserve all ROIs and contour outputs. |\n");
@@ -2185,6 +2197,34 @@ fn render_tail_class_stage_average_row(out: &mut String, records: &[&FrameRecord
         format_us(mask_us / divisor),
         format_us(ccl_us / divisor),
         format_us(roi_us / divisor)
+    ));
+}
+
+fn render_tail_class_stage_p95_row(out: &mut String, records: &[&FrameRecord], class: &str) {
+    let mut totals = Vec::new();
+    let mut masks = Vec::new();
+    let mut ccls = Vec::new();
+    let mut rois = Vec::new();
+    for record in records {
+        if roi_tail_class_label(record) != class {
+            continue;
+        }
+        totals.push(record.estimated_total_us);
+        masks.push(record.threshold_us);
+        ccls.push(record.ccl_us);
+        rois.push(record.roi_us);
+    }
+    totals.sort_unstable();
+    masks.sort_unstable();
+    ccls.sort_unstable();
+    rois.sort_unstable();
+    out.push_str(&format!(
+        "| {class} | {} | {} | {} | {} | {} |\n",
+        totals.len(),
+        format_us(percentile(&totals, 95)),
+        format_us(percentile(&masks, 95)),
+        format_us(percentile(&ccls, 95)),
+        format_us(percentile(&rois, 95))
     ));
 }
 
