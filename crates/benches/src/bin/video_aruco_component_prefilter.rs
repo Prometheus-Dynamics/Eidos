@@ -22,6 +22,7 @@ use eidos_mask::{
 };
 
 const TOP_ROI_AREA_COUNT: usize = 8;
+const TOP_ROI_TIMING_COUNT: usize = 8;
 
 #[derive(Clone, Copy)]
 struct Args {
@@ -52,6 +53,7 @@ struct Args {
     mask_mode: MaskMode,
     roi_contour_algorithm: eidos_contour::ContourTraceAlgorithm,
     roi_report_mode: RoiReportMode,
+    roi_timing_diagnostics: bool,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -83,6 +85,13 @@ struct CountMismatch {
     field: &'static str,
     baseline: usize,
     current: usize,
+}
+
+#[derive(Clone, Copy, Default)]
+struct RoiTimingRecord {
+    area: usize,
+    elapsed_us: u128,
+    quads: usize,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -204,6 +213,7 @@ struct FrameRecord {
     merged_roi_area: usize,
     merged_max_roi_area: usize,
     merged_top_roi_areas: [usize; TOP_ROI_AREA_COUNT],
+    top_roi_timings: [RoiTimingRecord; TOP_ROI_TIMING_COUNT],
     roi_quads: usize,
     detections: usize,
     run_count: usize,
@@ -341,6 +351,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "reported" | "report" => RoiReportMode::Reported,
             _ => return Err("--roi-report-mode must be fast-no-report or reported".into()),
         },
+        roi_timing_diagnostics: flag_present(&raw, "--roi-timing-diagnostics"),
     };
 
     let frame_bytes = args.width.saturating_mul(args.height);
@@ -750,9 +761,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let merged_roi_area = total_roi_area(&component_rois);
         let merged_max_roi_area = max_roi_area(&component_rois);
         let merged_top_roi_areas = top_roi_areas(&component_rois);
+        let mut top_roi_timings = [RoiTimingRecord::default(); TOP_ROI_TIMING_COUNT];
         stats.roi_count.push(merged_roi_count);
         stats.roi_area_pixels.push(merged_roi_area);
         for roi in component_rois.iter().copied() {
+            let before_quads = roi_quads.items.len();
+            let roi_area = roi_area(roi);
+            let roi_diag_start = args.roi_timing_diagnostics.then(Instant::now);
             match args.roi_report_mode {
                 RoiReportMode::FastNoReport => {
                     quad_finder.apply_roi_quads_into(
@@ -766,6 +781,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         .0;
                     roi_quads.items.extend(quads.items.iter().copied());
                 }
+            }
+            if let Some(start) = roi_diag_start {
+                insert_top_roi_timing(
+                    &mut top_roi_timings,
+                    RoiTimingRecord {
+                        area: roi_area,
+                        elapsed_us: start.elapsed().as_micros(),
+                        quads: roi_quads.items.len().saturating_sub(before_quads),
+                    },
+                );
             }
         }
         let roi_elapsed = roi_start.elapsed();
@@ -903,6 +928,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 merged_roi_area,
                 merged_max_roi_area,
                 merged_top_roi_areas,
+                top_roi_timings,
                 roi_quads: roi_quads.items.len(),
                 detections: detections.items.len(),
                 run_count: selected_run_count,
@@ -1082,6 +1108,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 merged_roi_area,
                 merged_max_roi_area,
                 merged_top_roi_areas,
+                top_roi_timings,
                 roi_quads: roi_quads.items.len(),
                 detections: detections.items.len(),
                 run_count: selected_run_count,
@@ -1411,11 +1438,12 @@ fn render_report(
     out.push_str(&format!("- size: {}x{}\n", args.width, args.height));
     out.push_str(&format!("- frames: {}\n", stats.frames));
     out.push_str(&format!(
-        "- prefilter: roi_ccl={}, mask_mode={}, roi_contour_algorithm={}, roi_report_mode={}, min_width={}, min_height={}, min_area={}, max_area={}, min_extent_percent={}, max_extent_percent={}, min_aspect_x100={}, max_aspect_x100={}, roi_pad={}, roi_pad_max={}, roi_pad_divisor={}, merge_gap={}, max_rois={}, mask_row_bands={}, ccl_bands={}\n\n",
+        "- prefilter: roi_ccl={}, mask_mode={}, roi_contour_algorithm={}, roi_report_mode={}, roi_timing_diagnostics={}, min_width={}, min_height={}, min_area={}, max_area={}, min_extent_percent={}, max_extent_percent={}, min_aspect_x100={}, max_aspect_x100={}, roi_pad={}, roi_pad_max={}, roi_pad_divisor={}, merge_gap={}, max_rois={}, mask_row_bands={}, ccl_bands={}\n\n",
         args.roi_ccl.label(),
         args.mask_mode.label(),
         contour_algorithm_label(args.roi_contour_algorithm),
         args.roi_report_mode.label(),
+        args.roi_timing_diagnostics,
         args.min_width,
         args.min_height,
         args.min_area,
@@ -1432,7 +1460,7 @@ fn render_report(
         args.mask_row_bands,
         args.ccl_bands
     ));
-    render_active_diagnostics(&mut out);
+    render_active_diagnostics(&mut out, args);
     out.push_str("| Stage | Avg | P50 | P95 | Max |\n");
     out.push_str("| --- | ---: | ---: | ---: | ---: |\n");
     out.push_str(&stats.estimated_total.row("estimated_total"));
@@ -1598,6 +1626,7 @@ fn render_report(
     render_overlap_mix_summary(&mut out, &stats.frame_records);
     render_roi_largest_frames(&mut out, &stats.frame_records);
     render_worst_roi_area_breakdown(&mut out, &stats.frame_records);
+    render_worst_roi_timing_breakdown(&mut out, &stats.frame_records);
     if let Some(comparison) = count_comparison {
         render_count_comparison(&mut out, comparison);
     }
@@ -1637,7 +1666,7 @@ fn render_report(
     out
 }
 
-fn render_active_diagnostics(out: &mut String) {
+fn render_active_diagnostics(out: &mut String, args: Args) {
     let ccl_substage = cfg!(feature = "ccl-substage-timing");
     let ccl_root_hit_diagnostics = cfg!(feature = "ccl-root-hit-diagnostics");
     let threshold_substage = cfg!(feature = "threshold-substage-timing");
@@ -1652,7 +1681,12 @@ fn render_active_diagnostics(out: &mut String) {
         "| threshold-substage-timing | {} |\n\n",
         threshold_substage
     ));
-    if ccl_substage || ccl_root_hit_diagnostics || threshold_substage {
+    out.push_str(&format!(
+        "| roi-timing-diagnostics | {} |\n\n",
+        args.roi_timing_diagnostics
+    ));
+    if ccl_substage || ccl_root_hit_diagnostics || threshold_substage || args.roi_timing_diagnostics
+    {
         out.push_str(
             "> Diagnostic features are active; use these timings for attribution, not production gate comparison.\n\n",
         );
@@ -1960,6 +1994,55 @@ fn render_worst_roi_area_breakdown(out: &mut String, records: &[FrameRecord]) {
     out.push('\n');
 }
 
+fn render_worst_roi_timing_breakdown(out: &mut String, records: &[FrameRecord]) {
+    let Some(record) = records.iter().max_by_key(|record| record.roi_us) else {
+        return;
+    };
+    if record
+        .top_roi_timings
+        .iter()
+        .all(|timing| timing.elapsed_us == 0 && timing.area == 0)
+    {
+        return;
+    }
+    out.push_str("\n## Worst ROI Frame Timing Breakdown\n\n");
+    out.push_str(&format!(
+        "- frame: {}\n- roi_time: {}\n- merged_rois: {}\n- merged_roi_area: {}\n\n",
+        record.frame,
+        format_us(record.roi_us),
+        record.merged_rois,
+        record.merged_roi_area
+    ));
+    out.push_str("| Rank | ROI Time | ROI Area | Quads | Time Share | Area Share |\n");
+    out.push_str("| ---: | ---: | ---: | ---: | ---: | ---: |\n");
+    let total_time = record.roi_us.max(1);
+    let total_area = record.merged_roi_area.max(1);
+    for (index, timing) in record
+        .top_roi_timings
+        .iter()
+        .copied()
+        .filter(|timing| timing.elapsed_us != 0 || timing.area != 0)
+        .enumerate()
+    {
+        let time_share = timing
+            .elapsed_us
+            .saturating_mul(10_000)
+            .saturating_div(total_time)
+            .min(usize::MAX as u128) as usize;
+        let area_share = timing.area.saturating_mul(10_000) / total_area;
+        out.push_str(&format!(
+            "| {} | {} | {} | {} | {} | {} |\n",
+            index + 1,
+            format_us(timing.elapsed_us),
+            timing.area,
+            timing.quads,
+            format_percent_x100(time_share),
+            format_percent_x100(area_share)
+        ));
+    }
+    out.push('\n');
+}
+
 fn render_aggregate_under_stage_targets(out: &mut String, records: &[FrameRecord]) {
     let mut sorted = records
         .iter()
@@ -2254,24 +2337,16 @@ fn component_score(component: eidos_mask::Component) -> u64 {
 }
 
 fn total_roi_area(rois: &[FrameRoi]) -> usize {
-    rois.iter()
-        .map(|roi| (roi.width as usize).saturating_mul(roi.height as usize))
-        .sum()
+    rois.iter().copied().map(roi_area).sum()
 }
 
 fn max_roi_area(rois: &[FrameRoi]) -> usize {
-    rois.iter()
-        .map(|roi| (roi.width as usize).saturating_mul(roi.height as usize))
-        .max()
-        .unwrap_or(0)
+    rois.iter().copied().map(roi_area).max().unwrap_or(0)
 }
 
 fn top_roi_areas(rois: &[FrameRoi]) -> [usize; TOP_ROI_AREA_COUNT] {
     let mut top = [0usize; TOP_ROI_AREA_COUNT];
-    for area in rois
-        .iter()
-        .map(|roi| (roi.width as usize).saturating_mul(roi.height as usize))
-    {
+    for area in rois.iter().copied().map(roi_area) {
         if area <= top[TOP_ROI_AREA_COUNT - 1] {
             continue;
         }
@@ -2283,6 +2358,22 @@ fn top_roi_areas(rois: &[FrameRoi]) -> [usize; TOP_ROI_AREA_COUNT] {
         top[index] = area;
     }
     top
+}
+
+fn insert_top_roi_timing(top: &mut [RoiTimingRecord; TOP_ROI_TIMING_COUNT], item: RoiTimingRecord) {
+    if item.elapsed_us <= top[TOP_ROI_TIMING_COUNT - 1].elapsed_us {
+        return;
+    }
+    let mut index = TOP_ROI_TIMING_COUNT - 1;
+    while index > 0 && item.elapsed_us > top[index - 1].elapsed_us {
+        top[index] = top[index - 1];
+        index -= 1;
+    }
+    top[index] = item;
+}
+
+fn roi_area(roi: FrameRoi) -> usize {
+    (roi.width as usize).saturating_mul(roi.height as usize)
 }
 
 fn component_roi(component: eidos_mask::Component, args: Args) -> FrameRoi {

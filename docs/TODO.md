@@ -597,10 +597,30 @@ Rules:
       16,368 px (31.60%), 13,254 px (25.59%), then 3,690 px (7.12%).
       This means the ROI tail is mostly two large ROIs plus many medium/small
       ROIs, not one single pathological region.
-- [ ] Continue this ROI-area path by adding per-ROI contour timing for the
+- [x] Continue this ROI-area path by adding per-ROI contour timing for the
       worst ROI frame, gated behind diagnostics, so we can tell whether the two
       largest ROIs dominate time or whether repeated setup across many smaller
       ROIs is the real cost.
+      Completed. Added `--roi-timing-diagnostics`, which records the top 8
+      per-ROI contour timings only when explicitly enabled and marks the report
+      as diagnostic. Local proof report:
+      `metrics/current/component_prefilter_roi_timing_diagnostics_x86_1280x800_200f.md`
+      had zero count mismatches. Local worst ROI frame 3: ROI 544 us; the top
+      two ROIs were 155 us + 131 us, or 52.57% of ROI time, for 57.19% of ROI
+      area. CM5 diagnostic report:
+      `metrics/current/cm5/component_prefilter_roi_timing_diagnostics_cm5_neon_1280x800_200f.md`.
+      Result: CM5 diagnostic estimated total was 2.72 ms avg / 3.23 ms P95 /
+      3.80 ms max, with 27 frames over 3 ms. Worst ROI frame 3: ROI 1.41 ms;
+      top two ROIs were 391 us + 338 us, or 51.66% of ROI time, for 57.19% of
+      ROI area. This supports optimizing ROI contour cost by area bands and
+      repeated per-ROI setup, not by assuming one single region dominates.
+- [ ] Continue the per-ROI timing path by recording top ROI timings for the
+      worst CCL and worst total frames too, so we can see whether ROI time is
+      shape-stable across different tail causes.
+- [ ] Improve ROI generally by adding a reusable ROI work iterator that returns
+      `(roi, area, scratch)` in a stable order, making future sequential and
+      rayon-friendly implementations share one setup path without adding rayon
+      yet.
 - [ ] Improve ROI generally by adding an area-band ROI contour report
       (`small`, `medium`, `large`) that aggregates ROI count, total pixels,
       candidate quads, and time per band without changing accepted ROI
