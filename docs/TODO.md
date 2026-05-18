@@ -456,9 +456,21 @@ Rules:
       suggesting it is already inlined/folded. Decision: no more blind inline
       hints; prior forced inline already regressed CM5 CCL from 1.14 ms avg to
       1.17 ms avg.
-- [ ] Continue the direct-index overlap path by inspecting whether the generic
+- [x] Continue the direct-index overlap path by inspecting whether the generic
       eight-connected assignment can be split into a cold multi-overlap helper
       while keeping the zero/single overlap path local.
+      Rejected and reverted. The narrower helper preserved counts, but local
+      timing regressed. Report:
+      `metrics/current/component_prefilter_ccl_cold_multi_overlap_x86_1280x800_200f.md`.
+      Result: zero count mismatches, but estimated total was 884.80 us avg /
+      1.14 ms P95 / 1.50 ms max versus the recent fail-flag baseline at
+      871.05 us avg / 1.04 ms P95 / 1.51 ms max. No CM5 run was performed
+      because the local gate did not show a useful win.
+- [ ] Continue the direct-index path by checking whether multi-overlap frequency
+      is high enough on frame 38 to justify any further union-loop work.
+- [ ] Improve CCL generally by adding a low-overhead histogram for overlap
+      class by worst frame, gated behind diagnostics, so cold-path assumptions
+      are measured before restructuring.
 - [ ] Improve CCL codegen generally by adding a scripted assembly-summary
       helper that reports symbol presence, instruction-looking line counts, and
       call counts for hot CCL functions after release builds.
