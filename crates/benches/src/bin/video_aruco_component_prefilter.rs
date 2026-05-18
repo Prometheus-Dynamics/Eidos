@@ -2178,6 +2178,18 @@ fn render_over_budget_roi_tail_class_summary(out: &mut String, records: &[&Frame
     }
     out.push('\n');
 
+    out.push_str("| ROI Tail Class | Dominant P95 Stage | Dominant Max Stage | Mismatch |\n");
+    out.push_str("| --- | --- | --- | --- |\n");
+    for class in [
+        "high_zero_quad",
+        "large_area",
+        "mixed_high_zero_quad_large_area",
+        "mixed_or_moderate",
+    ] {
+        render_tail_class_stage_mismatch_row(out, records, class);
+    }
+    out.push('\n');
+
     out.push_str("| ROI Tail Class | Diagnostic Implementation Implication |\n");
     out.push_str("| --- | --- |\n");
     out.push_str("| high_zero_quad | Prioritize no-candidate ROI scan/setup reduction; preserve all ROIs and contour outputs. |\n");
@@ -2192,6 +2204,15 @@ fn count_tail_class_for_cause(records: &[&FrameRecord], class: &str, cause: Tail
         .filter(|record| classify_tail_cause(record) == cause)
         .filter(|record| roi_tail_class_label(record) == class)
         .count()
+}
+
+fn render_tail_class_stage_mismatch_row(out: &mut String, records: &[&FrameRecord], class: &str) {
+    let p95_stage = tail_class_dominant_p95_stage(records, class);
+    let max_stage = tail_class_dominant_max_stage(records, class);
+    let mismatch = if p95_stage == max_stage { "no" } else { "yes" };
+    out.push_str(&format!(
+        "| {class} | {p95_stage} | {max_stage} | {mismatch} |\n"
+    ));
 }
 
 fn render_tail_class_stage_average_row(out: &mut String, records: &[&FrameRecord], class: &str) {
@@ -2265,6 +2286,43 @@ fn dominant_stage_label(mask_us: u128, ccl_us: u128, roi_us: u128) -> &'static s
     } else {
         "roi"
     }
+}
+
+fn tail_class_dominant_p95_stage(records: &[&FrameRecord], class: &str) -> &'static str {
+    let mut masks = Vec::new();
+    let mut ccls = Vec::new();
+    let mut rois = Vec::new();
+    for record in records {
+        if roi_tail_class_label(record) != class {
+            continue;
+        }
+        masks.push(record.threshold_us);
+        ccls.push(record.ccl_us);
+        rois.push(record.roi_us);
+    }
+    masks.sort_unstable();
+    ccls.sort_unstable();
+    rois.sort_unstable();
+    dominant_stage_label(
+        percentile(&masks, 95),
+        percentile(&ccls, 95),
+        percentile(&rois, 95),
+    )
+}
+
+fn tail_class_dominant_max_stage(records: &[&FrameRecord], class: &str) -> &'static str {
+    let mut max_mask_us = 0u128;
+    let mut max_ccl_us = 0u128;
+    let mut max_roi_us = 0u128;
+    for record in records {
+        if roi_tail_class_label(record) != class {
+            continue;
+        }
+        max_mask_us = max_mask_us.max(record.threshold_us);
+        max_ccl_us = max_ccl_us.max(record.ccl_us);
+        max_roi_us = max_roi_us.max(record.roi_us);
+    }
+    dominant_stage_label(max_mask_us, max_ccl_us, max_roi_us)
 }
 
 fn render_tail_class_stage_max_row(out: &mut String, records: &[&FrameRecord], class: &str) {

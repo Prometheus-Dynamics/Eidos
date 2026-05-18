@@ -901,9 +901,28 @@ Rules:
       `mixed_or_moderate`, and ROI for `mixed_high_zero_quad_large_area`.
       This shifts the immediate max-tail read toward CCL hardening while still
       preserving ROI work for the mixed high-zero/large-area class.
-- [ ] Continue the dominant-max path by adding a mismatch summary for classes
+- [x] Continue the dominant-max path by adding a mismatch summary for classes
       where dominant P95 stage and dominant max stage differ, so stable tails
       and one-off outliers are not treated as the same implementation target.
+      Completed. The over-3ms ROI tail-class section now includes a compact
+      mismatch table comparing `Dominant P95 Stage` against
+      `Dominant Max Stage`. Local proof:
+      `metrics/current/component_prefilter_roi_tail_class_stage_mismatch_x86_1280x800_200f.md`.
+      CM5 report:
+      `metrics/current/cm5/component_prefilter_roi_tail_class_stage_mismatch_cm5_neon_1280x800_200f.md`.
+      Result: local count comparison stayed clean with zero mismatches, but
+      x86 had zero frames over 3 ms so the tail-class section did not render.
+      CM5 measured 2.79 ms avg / 3.33 ms P95 / 3.92 ms max with 41 frames
+      over 3 ms. All four classes had matching dominant P95 and max stages:
+      CCL for `high_zero_quad`, `large_area`, and `mixed_or_moderate`, and ROI
+      for `mixed_high_zero_quad_large_area`. That means the current target
+      split is stable in this run, not only a max-frame artifact.
+- [ ] Continue the dominant-stage mismatch path by adding a report-visible
+      "stable target" summary that lists only classes whose dominant P95 and
+      max stages agree, so implementation passes can avoid outlier-only work.
+- [ ] Improve dominant-stage reporting generally by avoiding duplicate P95/max
+      recomputation inside the report renderer, keeping diagnostics cheap as
+      more class tables are added.
 - [ ] Improve class-stage reporting generally by adding a dominant-stage count
       summary across classes for both P95 and max, making the next subsystem
       target obvious without scanning both tables.
