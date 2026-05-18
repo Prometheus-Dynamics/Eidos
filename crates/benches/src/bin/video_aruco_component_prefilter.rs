@@ -2164,16 +2164,18 @@ fn render_roi_largest_frames(out: &mut String, records: &[FrameRecord]) {
     }
     sorted.sort_by_key(|record| std::cmp::Reverse(record.roi_us));
     out.push_str("\n## ROI-Largest Frames\n\n");
-    out.push_str("| Frame | Total | Mask | CCL | ROI | Pre ROIs | Pre Area | Merged ROIs | Merged Area | Avg ROI Area | Max ROI | Zero-Quad ROIs | Zero-Quad Area % | Quads | Components | Runs | Zero % | Single % | Multi % |\n");
-    out.push_str("| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
+    out.push_str("| Frame | Total | Mask | CCL | ROI | Pre ROIs | Pre Area | Merged ROIs | Merged Area | Avg ROI Area | Max ROI | Zero-Quad ROIs | Zero-Quad Area % | Zero-Quad Time % | Quads | Components | Runs | Zero % | Single % | Multi % |\n");
+    out.push_str("| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
     for record in sorted.iter().take(20) {
         let runs = record.run_count.max(1);
         let percent_x100 = |value: usize| value.saturating_mul(10_000) / runs;
         let avg_roi_area = record.merged_roi_area / record.merged_rois.max(1);
         let zero_quad_area_x100 =
             record.zero_quad_roi_area.saturating_mul(10_000) / record.merged_roi_area.max(1);
+        let zero_quad_time_x100 =
+            (record.zero_quad_roi_us.saturating_mul(10_000) / record.roi_us.max(1)) as usize;
         out.push_str(&format!(
-            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
             record.frame,
             format_us(record.estimated_total_us),
             format_us(record.threshold_us),
@@ -2187,6 +2189,7 @@ fn render_roi_largest_frames(out: &mut String, records: &[FrameRecord]) {
             record.merged_max_roi_area,
             record.zero_quad_rois,
             format_percent_x100(zero_quad_area_x100),
+            format_percent_x100(zero_quad_time_x100),
             record.roi_quads,
             record.components,
             record.run_count,
