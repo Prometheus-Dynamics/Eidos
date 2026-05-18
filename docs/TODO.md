@@ -91,9 +91,13 @@ Rules:
       `metrics/current/ccl_run_length_diagnostics_x86_1280x800_200f.md`.
       Note: this report uses metrics-feature per-run timers, so it is a
       diagnostic split rather than a production timing baseline.
-- [ ] Design a correct band-compatible CCL data model without using rayon:
+- [x] Design a correct band-compatible CCL data model without using rayon:
       per-band components, first/last row run spans, local ids, and a boundary
       merge table.
+      Added `CclBandPlan`, `CclBandRange`, `CclBandComponent`,
+      `CclBandBoundaryRun`, and `CclBoundaryMerge`, plus tests for contiguous
+      band ranges and four/eight-connectivity boundary overlap semantics.
+      Report: `metrics/current/ccl_band_data_model_report.md`.
 - [ ] Implement a single-thread exact banded CCL prototype that processes bands
       sequentially, merges boundaries, and matches the current full-frame CCL
       component stats for accepted candidates.

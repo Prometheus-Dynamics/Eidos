@@ -6,6 +6,66 @@ use eidos_test_fixtures::{FixturePattern, FixtureSize, FrameFixture};
 use std::collections::VecDeque;
 
 #[test]
+fn ccl_band_plan_splits_height_without_empty_ranges() {
+    let plan = CclBandPlan::new(1280, 800, 3);
+
+    assert_eq!(plan.width, 1280);
+    assert_eq!(plan.height, 800);
+    assert_eq!(
+        plan.bands,
+        vec![
+            CclBandRange {
+                index: 0,
+                start_y: 0,
+                end_y: 267,
+            },
+            CclBandRange {
+                index: 1,
+                start_y: 267,
+                end_y: 534,
+            },
+            CclBandRange {
+                index: 2,
+                start_y: 534,
+                end_y: 800,
+            },
+        ]
+    );
+    assert!(plan.bands.iter().all(|range| !range.is_empty()));
+    assert!(plan.bands[1].contains_y(400));
+    assert!(!plan.bands[1].contains_y(534));
+}
+
+#[test]
+fn ccl_band_boundary_runs_follow_connectivity_overlap_rules() {
+    let upper = CclBandBoundaryRun {
+        band_index: 0,
+        local_label: 7,
+        y: 9,
+        start_x: 10,
+        end_x: 14,
+    };
+    let touching = CclBandBoundaryRun {
+        band_index: 1,
+        local_label: 3,
+        y: 10,
+        start_x: 15,
+        end_x: 18,
+    };
+    let overlapping = CclBandBoundaryRun {
+        band_index: 1,
+        local_label: 4,
+        y: 10,
+        start_x: 13,
+        end_x: 16,
+    };
+
+    assert!(!upper.overlaps_or_touches(touching, Connectivity::Four));
+    assert!(upper.overlaps_or_touches(touching, Connectivity::Eight));
+    assert!(upper.overlaps_or_touches(overlapping, Connectivity::Four));
+}
+
+#[test]
 fn connected_components_empty_mask_ignores_padding() {
     let mask = FrameFixture::new(FixtureSize {
         width: 3,

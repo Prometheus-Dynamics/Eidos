@@ -406,6 +406,106 @@ pub struct ComponentRunSpan {
     pub label: u32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CclBandRange {
+    pub index: usize,
+    pub start_y: u32,
+    pub end_y: u32,
+}
+
+impl CclBandRange {
+    pub fn height(self) -> u32 {
+        self.end_y.saturating_sub(self.start_y)
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.start_y >= self.end_y
+    }
+
+    pub fn contains_y(self, y: u32) -> bool {
+        y >= self.start_y && y < self.end_y
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CclBandPlan {
+    pub width: u32,
+    pub height: u32,
+    pub bands: Vec<CclBandRange>,
+}
+
+impl CclBandPlan {
+    pub fn new(width: u32, height: u32, requested_bands: usize) -> Self {
+        if width == 0 || height == 0 || requested_bands == 0 {
+            return Self {
+                width,
+                height,
+                bands: Vec::new(),
+            };
+        }
+        let bands = requested_bands.min(height as usize);
+        let band_height = (height as usize).div_ceil(bands);
+        let mut ranges = Vec::with_capacity(bands);
+        let mut start_y = 0usize;
+        while start_y < height as usize {
+            let end_y = start_y.saturating_add(band_height).min(height as usize);
+            ranges.push(CclBandRange {
+                index: ranges.len(),
+                start_y: start_y as u32,
+                end_y: end_y as u32,
+            });
+            start_y = end_y;
+        }
+        Self {
+            width,
+            height,
+            bands: ranges,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.bands.is_empty()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CclBandComponent {
+    pub band_index: usize,
+    pub local_label: u32,
+    pub component: Component,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CclBandBoundaryRun {
+    pub band_index: usize,
+    pub local_label: u32,
+    pub y: u32,
+    pub start_x: u32,
+    pub end_x: u32,
+}
+
+impl CclBandBoundaryRun {
+    pub fn overlaps_or_touches(self, other: Self, connectivity: Connectivity) -> bool {
+        let self_start = match connectivity {
+            Connectivity::Four => self.start_x,
+            Connectivity::Eight => self.start_x.saturating_sub(1),
+        };
+        let self_end = match connectivity {
+            Connectivity::Four => self.end_x,
+            Connectivity::Eight => self.end_x.saturating_add(1),
+        };
+        self_start <= other.end_x && other.start_x <= self_end
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CclBoundaryMerge {
+    pub upper_band: usize,
+    pub upper_local_label: u32,
+    pub lower_band: usize,
+    pub lower_local_label: u32,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ConnectedComponentsDiagnostics {
     pub component_count: usize,

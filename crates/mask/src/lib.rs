@@ -14,6 +14,7 @@ pub use types::{
     AdaptiveGaussianThreshold, AdaptiveMeanThreshold, AdaptiveMeanThresholdDiagnostics,
     AdaptiveThresholdConfig, AreaCleanupConfig, BorderClear, BoxLocalHighPassThreshold,
     BoxLocalHighPassThresholdConfig, BradleyRothThreshold, BradleyRothThresholdConfig,
+    CclBandBoundaryRun, CclBandComponent, CclBandPlan, CclBandRange, CclBoundaryMerge,
     CclWorkspace, Component, ComponentFeature, ComponentFeatures, ComponentFilterArgs,
     ComponentFilterConfig, ComponentMoments, ComponentNormalizedMoments, ComponentRunSpan,
     Components, ConnectedComponents, ConnectedComponentsAlgorithm, ConnectedComponentsArgs,
