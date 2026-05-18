@@ -1,10 +1,11 @@
 use crate::types::{CompactComponentRun, ComponentRun, ProvisionalComponent};
 use crate::{
-    Component, ComponentFeature, ComponentFeatures, ComponentFilterArgs, ComponentFilterConfig,
-    ComponentMoments, ComponentNormalizedMoments, ComponentRunSpan, Components,
-    ConnectedComponents, ConnectedComponentsAlgorithm, ConnectedComponentsArgs,
-    ConnectedComponentsDiagnostics, ConnectedComponentsRoiArgs, Connectivity, EidosResult,
-    LabelImage, LabelImageFormat, LabelStorage,
+    CclBandBoundaryRun, CclBandComponent, CclBandPlan, CclBandRange, Component, ComponentFeature,
+    ComponentFeatures, ComponentFilterArgs, ComponentFilterConfig, ComponentMoments,
+    ComponentNormalizedMoments, ComponentRunSpan, Components, ConnectedComponents,
+    ConnectedComponentsAlgorithm, ConnectedComponentsArgs, ConnectedComponentsDiagnostics,
+    ConnectedComponentsRoiArgs, Connectivity, EidosResult, LabelImage, LabelImageFormat,
+    LabelStorage,
 };
 use eidos_core::EidosError;
 use eidos_frame::{validate_mask_dst, validate_writable};
@@ -470,6 +471,226 @@ impl ConnectedComponents {
         }
     }
 
+    pub fn apply_run_length_banded_without_label_image(
+        &mut self,
+        args: ConnectedComponentsArgs<'_>,
+        requested_bands: usize,
+    ) -> EidosResult<&Components> {
+        self.apply_run_length_banded_without_label_image_with_component_filter(
+            args,
+            requested_bands,
+            None,
+        )
+    }
+
+    pub fn apply_run_length_banded_without_label_image_with_component_filter(
+        &mut self,
+        args: ConnectedComponentsArgs<'_>,
+        requested_bands: usize,
+        filter: Option<ComponentFilterConfig>,
+    ) -> EidosResult<&Components> {
+        validate_mask_dst(args.mask)?;
+        let rows = args.mask.as_frame().visible_rows(0)?;
+        let width = rows.row_bytes();
+        let height = rows.len();
+        let plan = CclBandPlan::new(width as u32, height as u32, requested_bands);
+        if plan.bands.len() <= 1 {
+            return self.apply_run_length_rows_without_label_image_online_with_filter(
+                &rows, width, height, 0, 0, filter,
+            );
+        }
+
+        let mut outputs = Vec::with_capacity(plan.bands.len());
+        let mut total_scan_ns = 0u128;
+        let mut total_finalize_ns = 0u128;
+        let mut run_count = 0usize;
+        let mut zero_overlap_run_count = 0usize;
+        let mut single_overlap_run_count = 0usize;
+        let mut multi_overlap_run_count = 0usize;
+        let mut union_count = 0usize;
+        let mut row_scan_ns = 0u128;
+        let mut run_emit_ns = 0u128;
+        let mut overlap_resolve_ns = 0u128;
+        let mut component_stat_update_ns = 0u128;
+
+        for band in plan.bands.iter().copied() {
+            let output = self.collect_run_length_band_without_label_image(
+                &rows,
+                width,
+                band,
+                0,
+                band.start_y,
+            )?;
+            let diagnostics = output.diagnostics;
+            total_scan_ns = total_scan_ns.saturating_add(diagnostics.scan_ns);
+            total_finalize_ns = total_finalize_ns.saturating_add(diagnostics.finalize_ns);
+            run_count = run_count.saturating_add(diagnostics.run_count);
+            zero_overlap_run_count =
+                zero_overlap_run_count.saturating_add(diagnostics.zero_overlap_run_count);
+            single_overlap_run_count =
+                single_overlap_run_count.saturating_add(diagnostics.single_overlap_run_count);
+            multi_overlap_run_count =
+                multi_overlap_run_count.saturating_add(diagnostics.multi_overlap_run_count);
+            union_count = union_count.saturating_add(diagnostics.union_count);
+            row_scan_ns = row_scan_ns.saturating_add(diagnostics.row_scan_ns);
+            run_emit_ns = run_emit_ns.saturating_add(diagnostics.run_emit_ns);
+            overlap_resolve_ns = overlap_resolve_ns.saturating_add(diagnostics.overlap_resolve_ns);
+            component_stat_update_ns =
+                component_stat_update_ns.saturating_add(diagnostics.component_stat_update_ns);
+            outputs.push(output);
+        }
+
+        let merge_start = Instant::now();
+        self.components.items.clear();
+        let component_count: usize = outputs.iter().map(|output| output.components.len()).sum();
+        self.parent_labels.clear();
+        self.parent_labels
+            .reserve(component_count.saturating_add(1));
+        self.parent_labels.push(0);
+        for label in 1..=component_count as u32 {
+            self.parent_labels.push(label);
+        }
+
+        let mut band_offsets = Vec::with_capacity(outputs.len());
+        let mut offset = 0u32;
+        for output in &outputs {
+            band_offsets.push(offset);
+            offset = offset.saturating_add(output.components.len() as u32);
+        }
+
+        for pair in outputs.windows(2) {
+            let upper = &pair[0];
+            let lower = &pair[1];
+            let upper_offset = band_offsets[upper.band.index];
+            let lower_offset = band_offsets[lower.band.index];
+            let mut lower_index = 0usize;
+            for upper_run in &upper.last_boundary_runs {
+                let skip_before_x = match self.connectivity {
+                    Connectivity::Four => upper_run.start_x,
+                    Connectivity::Eight => upper_run.start_x.saturating_sub(1),
+                };
+                let break_after_x = match self.connectivity {
+                    Connectivity::Four => upper_run.end_x,
+                    Connectivity::Eight => upper_run.end_x.saturating_add(1),
+                };
+                while lower
+                    .first_boundary_runs
+                    .get(lower_index)
+                    .is_some_and(|lower_run| lower_run.end_x < skip_before_x)
+                {
+                    lower_index += 1;
+                }
+                let mut scan = lower_index;
+                while let Some(lower_run) = lower.first_boundary_runs.get(scan).copied() {
+                    if lower_run.start_x > break_after_x {
+                        break;
+                    }
+                    if upper_run.overlaps_or_touches(lower_run, self.connectivity) {
+                        union_labels(
+                            &mut self.parent_labels,
+                            upper_offset.saturating_add(upper_run.local_label),
+                            lower_offset.saturating_add(lower_run.local_label),
+                        );
+                        union_count = union_count.saturating_add(1);
+                    }
+                    scan += 1;
+                }
+            }
+        }
+
+        self.final_labels.clear();
+        self.final_labels
+            .resize(component_count.saturating_add(1), 0);
+        let mut next_final_label = 1u32;
+        #[cfg(feature = "metrics")]
+        let mut filter_ns = 0u128;
+        #[cfg(not(feature = "metrics"))]
+        let filter_ns = 0u128;
+        for output in &outputs {
+            let band_offset = band_offsets[output.band.index];
+            for local in &output.components {
+                let flat_label = band_offset.saturating_add(local.local_label);
+                let root = find_label(&mut self.parent_labels, flat_label) as usize;
+                if self.final_labels[root] == 0 {
+                    self.final_labels[root] = next_final_label;
+                    next_final_label = next_final_label.saturating_add(1);
+                }
+            }
+        }
+        let merged_component_count = next_final_label.saturating_sub(1) as usize;
+
+        for output in outputs {
+            let band_offset = band_offsets[output.band.index];
+            for local in output.components {
+                let flat_label = band_offset.saturating_add(local.local_label);
+                let root = find_label(&mut self.parent_labels, flat_label) as usize;
+                let final_label = self.final_labels[root];
+                let output_index = final_label.saturating_sub(1) as usize;
+                if self.components.items.len() <= output_index {
+                    self.components.items.resize(
+                        output_index.saturating_add(1),
+                        Component {
+                            label: final_label,
+                            area: 0,
+                            min_x: u32::MAX,
+                            min_y: u32::MAX,
+                            max_x: 0,
+                            max_y: 0,
+                        },
+                    );
+                }
+                let component = &mut self.components.items[output_index];
+                component.label = final_label;
+                component.area = component.area.saturating_add(local.component.area);
+                component.min_x = component.min_x.min(local.component.min_x);
+                component.min_y = component.min_y.min(local.component.min_y);
+                component.max_x = component.max_x.max(local.component.max_x);
+                component.max_y = component.max_y.max(local.component.max_y);
+            }
+        }
+
+        if let Some(filter) = filter {
+            #[cfg(feature = "metrics")]
+            let filter_start = Instant::now();
+            self.components
+                .items
+                .retain(|component| component_matches_filter(*component, filter));
+            #[cfg(feature = "metrics")]
+            {
+                filter_ns = filter_start.elapsed().as_nanos();
+            }
+        }
+        let merge_ns = merge_start.elapsed().as_nanos();
+
+        self.width = width;
+        self.height = height;
+        self.origin_x = 0;
+        self.origin_y = 0;
+        self.labels.clear();
+        self.diagnostics = ConnectedComponentsDiagnostics {
+            component_count: merged_component_count,
+            run_count,
+            zero_overlap_run_count,
+            single_overlap_run_count,
+            multi_overlap_run_count,
+            union_count,
+            queue_high_water: 0,
+            label_width_bits: 32,
+            label_bytes: 0,
+            scan_ns: total_scan_ns,
+            finalize_ns: total_finalize_ns.saturating_add(merge_ns),
+            row_scan_ns,
+            run_emit_ns,
+            overlap_resolve_ns,
+            component_stat_update_ns,
+            filter_ns,
+            final_compact_ns: total_finalize_ns
+                .saturating_add(merge_ns)
+                .saturating_sub(filter_ns),
+        };
+        Ok(&self.components)
+    }
+
     fn apply_run_length_rows<R: ComponentRowSource + ?Sized>(
         &mut self,
         mask_rows: &R,
@@ -877,6 +1098,199 @@ impl ConnectedComponents {
             final_compact_ns: finalize_ns.saturating_sub(filter_ns),
         };
         Ok(&self.components)
+    }
+
+    fn collect_run_length_band_without_label_image<R: ComponentRowSource + ?Sized>(
+        &mut self,
+        mask_rows: &R,
+        width: usize,
+        band: CclBandRange,
+        x_offset: u32,
+        y_offset: u32,
+    ) -> EidosResult<CclBandOutput> {
+        let height = band.height() as usize;
+        self.prepare_run_length_state(width, height, x_offset, y_offset, false)?;
+        self.compact_parent_labels.push(0);
+        self.provisional_components.clear();
+        self.provisional_components
+            .push(ProvisionalComponent::default());
+        let mut next_label = 1u32;
+        let mut run_count = 0usize;
+        let mut zero_overlap_run_count = 0usize;
+        let mut single_overlap_run_count = 0usize;
+        let mut multi_overlap_run_count = 0usize;
+        let mut union_count = 0usize;
+        #[cfg(feature = "metrics")]
+        let mut row_scan_ns = 0u128;
+        #[cfg(not(feature = "metrics"))]
+        let row_scan_ns = 0u128;
+        #[cfg(feature = "metrics")]
+        let mut run_emit_ns = 0u128;
+        #[cfg(not(feature = "metrics"))]
+        let run_emit_ns = 0u128;
+        let mut scan_timings = CclScanTimings::default();
+        let mut first_raw_runs = Vec::new();
+        let mut last_raw_runs = Vec::new();
+        let scan_start = Instant::now();
+        #[cfg(all(
+            feature = "x86",
+            any(target_arch = "x86", target_arch = "x86_64"),
+            not(all(feature = "neon", target_arch = "aarch64"))
+        ))]
+        let next_run = x86::best_next_foreground_run();
+
+        for local_y in 0..height {
+            let global_y = band.start_y as usize + local_y;
+            let row = mask_rows.row(global_y, "component band row is outside frame data")?;
+            self.compact_current_runs.clear();
+            let mut x = 0usize;
+            let mut previous_index = 0usize;
+            loop {
+                #[cfg(feature = "metrics")]
+                let row_scan_start = Instant::now();
+                let next_run_result = selected_next_foreground_run!(row, x, width, next_run);
+                #[cfg(feature = "metrics")]
+                {
+                    row_scan_ns = row_scan_ns.saturating_add(row_scan_start.elapsed().as_nanos());
+                }
+                let Some((start_x, end_exclusive)) = next_run_result else {
+                    break;
+                };
+                x = end_exclusive;
+                let end_x = end_exclusive - 1;
+                if next_label > u16::MAX as u32 {
+                    return Err(EidosError::InvalidFrameDescriptor {
+                        reason: "banded component prototype exceeded compact local labels",
+                    });
+                }
+                let mut run = CompactComponentRun {
+                    start_x: start_x as u16,
+                    end_x: end_x as u16,
+                    label: 0,
+                };
+                let overlap = assign_compact_run_label_with_components(
+                    self.connectivity,
+                    &mut run,
+                    local_y as u16,
+                    &self.compact_previous_runs,
+                    &mut previous_index,
+                    &mut self.compact_parent_labels,
+                    &mut self.provisional_components,
+                    &mut next_label,
+                    &mut scan_timings,
+                );
+                match overlap {
+                    CompactRunOverlap::Zero => {
+                        zero_overlap_run_count = zero_overlap_run_count.saturating_add(1);
+                    }
+                    CompactRunOverlap::Single => {
+                        single_overlap_run_count = single_overlap_run_count.saturating_add(1);
+                    }
+                    CompactRunOverlap::Multi { unions } => {
+                        multi_overlap_run_count = multi_overlap_run_count.saturating_add(1);
+                        union_count = union_count.saturating_add(unions);
+                    }
+                }
+                if local_y == 0 {
+                    first_raw_runs.push(run);
+                }
+                if local_y + 1 == height {
+                    last_raw_runs.push(run);
+                }
+                #[cfg(feature = "metrics")]
+                let run_emit_start = Instant::now();
+                self.compact_current_runs.push(run);
+                run_count = run_count.saturating_add(1);
+                #[cfg(feature = "metrics")]
+                {
+                    run_emit_ns = run_emit_ns.saturating_add(run_emit_start.elapsed().as_nanos());
+                }
+            }
+            std::mem::swap(
+                &mut self.compact_previous_runs,
+                &mut self.compact_current_runs,
+            );
+        }
+        let scan_ns = scan_start.elapsed().as_nanos();
+
+        let finalize_start = Instant::now();
+        self.final_labels.clear();
+        self.final_labels.resize(next_label as usize, 0);
+        let mut components = Vec::new();
+        let mut next_final_label = 1u32;
+        let mut total_component_count = 0usize;
+        for (raw_label, provisional) in self
+            .provisional_components
+            .iter()
+            .copied()
+            .enumerate()
+            .skip(1)
+        {
+            if provisional.area == 0 {
+                continue;
+            }
+            total_component_count = total_component_count.saturating_add(1);
+            let root = find_label_u16(&mut self.compact_parent_labels, raw_label as u16) as usize;
+            if self.final_labels[root] == 0 {
+                self.final_labels[root] = next_final_label;
+                next_final_label = next_final_label.saturating_add(1);
+            }
+            let local_label = self.final_labels[root];
+            components.push(CclBandComponent {
+                band_index: band.index,
+                local_label,
+                component: Component {
+                    label: local_label,
+                    area: provisional.area,
+                    min_x: x_offset.saturating_add(provisional.min_x as u32),
+                    min_y: y_offset.saturating_add(provisional.min_y as u32),
+                    max_x: x_offset.saturating_add(provisional.max_x as u32),
+                    max_y: y_offset.saturating_add(provisional.max_y as u32),
+                },
+            });
+        }
+
+        let first_boundary_runs = boundary_runs_from_compact(
+            band.index,
+            band.start_y,
+            &first_raw_runs,
+            &mut self.compact_parent_labels,
+            &self.final_labels,
+        );
+        let last_boundary_runs = boundary_runs_from_compact(
+            band.index,
+            band.end_y.saturating_sub(1),
+            &last_raw_runs,
+            &mut self.compact_parent_labels,
+            &self.final_labels,
+        );
+        let finalize_ns = finalize_start.elapsed().as_nanos();
+
+        Ok(CclBandOutput {
+            band,
+            components,
+            first_boundary_runs,
+            last_boundary_runs,
+            diagnostics: ConnectedComponentsDiagnostics {
+                component_count: total_component_count,
+                run_count,
+                zero_overlap_run_count,
+                single_overlap_run_count,
+                multi_overlap_run_count,
+                union_count,
+                queue_high_water: 0,
+                label_width_bits: 32,
+                label_bytes: 0,
+                scan_ns,
+                finalize_ns,
+                row_scan_ns,
+                run_emit_ns,
+                overlap_resolve_ns: scan_timings.overlap_resolve_ns,
+                component_stat_update_ns: scan_timings.component_stat_update_ns,
+                filter_ns: 0,
+                final_compact_ns: finalize_ns,
+            },
+        })
     }
 
     fn prepare_run_length_state(
@@ -1726,6 +2140,39 @@ enum CompactRunOverlap {
 struct CclScanTimings {
     overlap_resolve_ns: u128,
     component_stat_update_ns: u128,
+}
+
+struct CclBandOutput {
+    band: CclBandRange,
+    components: Vec<CclBandComponent>,
+    first_boundary_runs: Vec<CclBandBoundaryRun>,
+    last_boundary_runs: Vec<CclBandBoundaryRun>,
+    diagnostics: ConnectedComponentsDiagnostics,
+}
+
+fn boundary_runs_from_compact(
+    band_index: usize,
+    y: u32,
+    runs: &[CompactComponentRun],
+    parent_labels: &mut [u16],
+    final_labels: &[u32],
+) -> Vec<CclBandBoundaryRun> {
+    let mut boundary_runs = Vec::with_capacity(runs.len());
+    for run in runs {
+        let root = find_label_u16(parent_labels, run.label) as usize;
+        let local_label = final_labels.get(root).copied().unwrap_or(0);
+        if local_label == 0 {
+            continue;
+        }
+        boundary_runs.push(CclBandBoundaryRun {
+            band_index,
+            local_label,
+            y,
+            start_x: run.start_x as u32,
+            end_x: run.end_x as u32,
+        });
+    }
+    boundary_runs
 }
 
 fn assign_compact_run_label_with_components(

@@ -41,6 +41,7 @@ struct Args {
     max_aspect_x100: u32,
     max_rois: usize,
     disable_component_prefilter: bool,
+    ccl_bands: usize,
     roi_pad: u32,
     roi_pad_max: u32,
     roi_pad_divisor: u32,
@@ -52,6 +53,7 @@ struct Args {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RoiCcl {
     RunLength,
+    RunLengthBanded,
     Block2x2,
     BlockDecisionTree,
 }
@@ -153,11 +155,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .as_str()
         {
             "run-length" | "run_length" | "rle" => RoiCcl::RunLength,
+            "run-length-banded" | "run_length_banded" | "rle-banded" | "rle_banded" => {
+                RoiCcl::RunLengthBanded
+            }
             "block2x2" | "block" => RoiCcl::Block2x2,
             "block-decision-tree" | "block_decision_tree" | "bdt" => RoiCcl::BlockDecisionTree,
             _ => {
                 return Err(
-                    "--roi-ccl must be run-length, block2x2, or block-decision-tree".into(),
+                    "--roi-ccl must be run-length, run-length-banded, block2x2, or block-decision-tree".into(),
                 );
             }
         },
@@ -202,6 +207,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .transpose()?
             .unwrap_or(usize::MAX),
         disable_component_prefilter: flag_present(&raw, "--disable-component-prefilter"),
+        ccl_bands: arg_value(&raw, "--ccl-bands")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(4)
+            .max(1),
         roi_pad: arg_value(&raw, "--roi-pad")
             .map(|value| value.parse())
             .transpose()?
@@ -393,10 +403,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         let ccl_filter = component_filter_config(args);
         let start = Instant::now();
-        run_length.apply_without_label_image_with_component_filter(
-            ConnectedComponentsArgs { mask: &mask },
-            ccl_filter,
-        )?;
+        if args.roi_ccl == RoiCcl::RunLengthBanded {
+            run_length.apply_run_length_banded_without_label_image_with_component_filter(
+                ConnectedComponentsArgs { mask: &mask },
+                args.ccl_bands,
+                Some(ccl_filter),
+            )?;
+        } else {
+            run_length.apply_without_label_image_with_component_filter(
+                ConnectedComponentsArgs { mask: &mask },
+                ccl_filter,
+            )?;
+        }
         let component_count = run_length.diagnostics().component_count;
         let kept_components = run_length.components().items.len();
         let run_filter = filtered_component_stats(kept_components, component_count);
@@ -517,12 +535,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
 
         let selected_filter = match args.roi_ccl {
-            RoiCcl::RunLength => run_filter,
+            RoiCcl::RunLength | RoiCcl::RunLengthBanded => run_filter,
             RoiCcl::Block2x2 => block_filter,
             RoiCcl::BlockDecisionTree => bdt_filter,
         };
         let selected_component_count = match args.roi_ccl {
-            RoiCcl::RunLength => component_count,
+            RoiCcl::RunLength | RoiCcl::RunLengthBanded => component_count,
             RoiCcl::Block2x2 => block2x2.diagnostics().component_count,
             RoiCcl::BlockDecisionTree => block_decision_tree.diagnostics().component_count,
         };
@@ -550,7 +568,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         component_rois.clear();
         scored_rois.clear();
         let roi_components = match args.roi_ccl {
-            RoiCcl::RunLength => run_length.components(),
+            RoiCcl::RunLength | RoiCcl::RunLengthBanded => run_length.components(),
             RoiCcl::Block2x2 => block2x2.components(),
             RoiCcl::BlockDecisionTree => block_decision_tree.components(),
         };
@@ -630,7 +648,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         stats.roi_total.push(roi_total_start.elapsed());
         if let Some(writer) = &mut csv {
             let ccl_elapsed = match args.roi_ccl {
-                RoiCcl::RunLength => run_elapsed,
+                RoiCcl::RunLength | RoiCcl::RunLengthBanded => run_elapsed,
                 RoiCcl::Block2x2 => block_elapsed,
                 RoiCcl::BlockDecisionTree => bdt_elapsed,
             };
@@ -783,7 +801,7 @@ fn render_report(raw_gray: &std::path::Path, args: Args, stats: &Stats) -> Strin
     out.push_str(&format!("- size: {}x{}\n", args.width, args.height));
     out.push_str(&format!("- frames: {}\n", stats.frames));
     out.push_str(&format!(
-        "- prefilter: roi_ccl={}, mask_mode={}, min_width={}, min_height={}, min_area={}, max_area={}, min_extent_percent={}, max_extent_percent={}, min_aspect_x100={}, max_aspect_x100={}, roi_pad={}, roi_pad_max={}, roi_pad_divisor={}, merge_gap={}, max_rois={}, mask_row_bands={}\n\n",
+        "- prefilter: roi_ccl={}, mask_mode={}, min_width={}, min_height={}, min_area={}, max_area={}, min_extent_percent={}, max_extent_percent={}, min_aspect_x100={}, max_aspect_x100={}, roi_pad={}, roi_pad_max={}, roi_pad_divisor={}, merge_gap={}, max_rois={}, mask_row_bands={}, ccl_bands={}\n\n",
         args.roi_ccl.label(),
         args.mask_mode.label(),
         args.min_width,
@@ -799,7 +817,8 @@ fn render_report(raw_gray: &std::path::Path, args: Args, stats: &Stats) -> Strin
         args.roi_pad_divisor,
         args.merge_gap,
         args.max_rois,
-        args.mask_row_bands
+        args.mask_row_bands,
+        args.ccl_bands
     ));
     out.push_str("| Stage | Avg | P50 | P95 | Max |\n");
     out.push_str("| --- | ---: | ---: | ---: | ---: |\n");
@@ -931,6 +950,7 @@ impl RoiCcl {
     fn label(self) -> &'static str {
         match self {
             Self::RunLength => "run_length",
+            Self::RunLengthBanded => "run_length_banded",
             Self::Block2x2 => "block2x2",
             Self::BlockDecisionTree => "block_decision_tree",
         }

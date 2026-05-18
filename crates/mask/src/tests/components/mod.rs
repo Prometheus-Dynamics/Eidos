@@ -66,6 +66,92 @@ fn ccl_band_boundary_runs_follow_connectivity_overlap_rules() {
 }
 
 #[test]
+fn run_length_banded_without_label_image_matches_full_stats() {
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 12,
+        height: 9,
+    })
+    .build_mask()
+    .expect("mask");
+    mask.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            if (1..=7).contains(&y) {
+                row.data()[2..=4].fill(255);
+            }
+            if y >= 4 {
+                row.data()[8..=10].fill(255);
+            }
+            if y == 8 {
+                row.data()[0] = 255;
+            }
+        });
+
+    let mut full = ConnectedComponents::new();
+    let full = full
+        .apply_without_label_image(ConnectedComponentsArgs { mask: &mask })
+        .expect("full")
+        .clone();
+
+    let mut banded = ConnectedComponents::new();
+    let found = banded
+        .apply_run_length_banded_without_label_image(ConnectedComponentsArgs { mask: &mask }, 3)
+        .expect("banded")
+        .clone();
+
+    assert_eq!(
+        component_stats_without_labels(&found.items),
+        component_stats_without_labels(&full.items)
+    );
+    assert!(banded.labels().is_empty());
+    assert_eq!(banded.diagnostics().label_bytes, 0);
+}
+
+#[test]
+fn run_length_banded_component_filter_runs_after_boundary_merge() {
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 8,
+        height: 4,
+    })
+    .build_mask()
+    .expect("mask");
+    mask.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            if (1..=2).contains(&y) {
+                row.data()[3..=4].fill(255);
+            }
+        });
+
+    let mut banded = ConnectedComponents::new();
+    let found = banded
+        .apply_run_length_banded_without_label_image_with_component_filter(
+            ConnectedComponentsArgs { mask: &mask },
+            2,
+            Some(ComponentFilterConfig {
+                min_area: Some(4),
+                ..ComponentFilterConfig::default()
+            }),
+        )
+        .expect("banded filtered")
+        .clone();
+
+    assert_eq!(found.items.len(), 1);
+    assert_eq!(found.items[0].area, 4);
+    assert_eq!(
+        (
+            found.items[0].min_x,
+            found.items[0].min_y,
+            found.items[0].max_x,
+            found.items[0].max_y,
+        ),
+        (3, 1, 4, 2)
+    );
+}
+
+#[test]
 fn connected_components_empty_mask_ignores_padding() {
     let mask = FrameFixture::new(FixtureSize {
         width: 3,
@@ -463,6 +549,23 @@ fn connected_components_oracle(
         }
     }
     (components, labels)
+}
+
+fn component_stats_without_labels(components: &[Component]) -> Vec<(u32, u32, u32, u32, u32)> {
+    let mut stats = components
+        .iter()
+        .map(|component| {
+            (
+                component.area,
+                component.min_x,
+                component.min_y,
+                component.max_x,
+                component.max_y,
+            )
+        })
+        .collect::<Vec<_>>();
+    stats.sort_unstable();
+    stats
 }
 
 fn component_neighbors(

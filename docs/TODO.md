@@ -98,13 +98,21 @@ Rules:
       `CclBandBoundaryRun`, and `CclBoundaryMerge`, plus tests for contiguous
       band ranges and four/eight-connectivity boundary overlap semantics.
       Report: `metrics/current/ccl_band_data_model_report.md`.
-- [ ] Implement a single-thread exact banded CCL prototype that processes bands
+- [x] Implement a single-thread exact banded CCL prototype that processes bands
       sequentially, merges boundaries, and matches the current full-frame CCL
       component stats for accepted candidates.
-- [ ] Avoid full label images in the banded CCL prototype. Boundary merging
+- [x] Avoid full label images in the banded CCL prototype. Boundary merging
       should use row runs and compact component ids.
+      Added an exact sequential banded run-length CCL prototype with deferred
+      post-merge filtering. It uses compact local labels plus first/last row
+      boundary runs and does not allocate a full label image. Report:
+      `metrics/current/ccl_banded_exact_prototype_report.md`.
 - [ ] Measure single-thread banded CCL overhead versus the current full-frame
-      run-length CCL on x86 and CM5.
+      run-length CCL on CM5.
+      x86 fixture result: current run-length CCL averages 3.49 ms, exact 4-band
+      prototype averages 3.40 ms, with matching accepted component counts.
+      Scratch regressed from 205 KiB average retained workspace to 339 KiB, so
+      memory reuse is the next blocker before treating this as deploy-ready.
 - [ ] Reduce CCL scratch further by sizing run/component buffers from observed
       fixture maxima and reusing retained storage without over-reserving.
 - [ ] Investigate a denser run scanner that emits fewer branches for long
