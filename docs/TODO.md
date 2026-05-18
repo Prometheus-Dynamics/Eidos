@@ -275,10 +275,32 @@ Rules:
 - [ ] Continue the CCL overlap-layout path by testing a smaller change that
       preserves the current single scan loop but stores `previous_runs` fields
       into local arrays or cached locals before the branch-heavy overlap loop.
-- [ ] Improve CCL scan measurement generally by running a metrics build with
+- [x] Improve CCL scan measurement generally by running a metrics build with
       `ccl-substage-timing` for the current path and rejected overlap-layout
       variants, so row scanning, overlap resolve, and stat update are separated
       before further scanner rewrites.
+      Completed for the current path. This is diagnostic-only because the
+      timing probes intentionally make the pipeline much slower. Local proof:
+      `metrics/current/component_prefilter_ccl_substage_current_x86_1280x800_200f.md`.
+      CM5 report:
+      `metrics/current/cm5/component_prefilter_ccl_substage_current_cm5_neon_1280x800_200f.md`.
+      Result: local count comparison stayed clean with zero mismatches. On x86
+      with instrumentation, CCL scan was 3.21 ms avg / 4.07 ms P95 / 4.76 ms
+      max; row scan was 469.56 us avg, overlap resolve 398.50 us avg,
+      component stats 412.19 us avg, and run emit 367.45 us avg. On CM5 with
+      instrumentation, CCL scan was 6.79 ms avg / 8.44 ms P95 / 9.85 ms max;
+      row scan was 1.12 ms avg / 1.36 ms P95 / 1.54 ms max, overlap resolve
+      807.72 us avg / 1.02 ms P95 / 1.19 ms max, component stats 770.22 us
+      avg / 959.94 us P95 / 1.27 ms max, and run emit 705.12 us avg /
+      883.34 us P95 / 1.03 ms max. The next real scan work should target row
+      scanning first, then overlap/stat updates; direct overlap fast-path
+      splitting was already rejected locally.
+- [ ] Continue the CCL substage path by optimizing row scan/foreground-run
+      discovery specifically, since CM5 instrumentation shows it is the largest
+      measured scan bucket.
+- [ ] Improve CCL scan generally by reducing component stat update writes in
+      the single-overlap path, since stat update is the second/third largest
+      measured bucket and is hit by most runs.
 - [x] Specialize the hot run-length CCL overlap path for four-connectivity.
       This removes the generic connectivity match and saturating edge expansion
       from the common prefilter path while preserving the existing generic
