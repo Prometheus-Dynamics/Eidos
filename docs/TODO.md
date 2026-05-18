@@ -511,8 +511,18 @@ Rules:
       Result: zero mismatches against
       `metrics/current/component_prefilter_ccl_direct_index_overlap_x86_1280x800_200f.csv`;
       current local timing was 868.35 us avg / 1.06 ms P95 / 1.38 ms max.
-- [ ] Continue the count-comparison path by adding optional nonzero exit status
+- [x] Continue the count-comparison path by adding optional nonzero exit status
       for mismatches, so CI or shell scripts can fail before CM5 deployment.
+      Completed. `--fail-on-count-mismatch` now returns an error when
+      `--count-baseline-csv` detects any count mismatch. Passing proof report:
+      `metrics/current/component_prefilter_count_compare_failflag_x86_1280x800_200f.md`
+      had zero mismatches and exit 0. Intentional mismatch proof used
+      `--max-frames 199` against a 200-frame baseline and exited 1 with
+      `frame_count` mismatch 200 vs 199.
+- [ ] Continue the fail-fast count path by making the benchmark print the
+      first mismatch field to stderr before returning the nonzero status.
+- [ ] Improve validation generally by adding a lightweight count-only mode that
+      skips report tables when a script only needs pass/fail equality.
 - [ ] Improve measurement generally by adding a small wrapper command that runs
       baseline + variant + count comparison with fixed arguments and produces a
       single report bundle.

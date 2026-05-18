@@ -372,6 +372,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut stats = Stats::default();
     let csv_path = arg_value(&raw, "--csv").map(PathBuf::from);
     let count_baseline_csv = arg_value(&raw, "--count-baseline-csv").map(PathBuf::from);
+    let fail_on_count_mismatch = flag_present(&raw, "--fail-on-count-mismatch");
     let mask_raw_path = arg_value(&raw, "--mask-raw").map(PathBuf::from);
     let mut csv = if let Some(path) = &csv_path {
         if let Some(parent) = path.parent() {
@@ -983,6 +984,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         fs::write(out, report)?;
     } else {
         print!("{report}");
+    }
+    if fail_on_count_mismatch
+        && count_comparison
+            .as_ref()
+            .is_some_and(|comparison| !comparison.mismatches.is_empty())
+    {
+        return Err("count comparison mismatched baseline".into());
     }
     Ok(())
 }
