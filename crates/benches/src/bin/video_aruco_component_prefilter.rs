@@ -2154,8 +2154,8 @@ fn render_over_budget_roi_tail_class_summary(out: &mut String, records: &[&Frame
     }
     out.push('\n');
 
-    out.push_str("| ROI Tail Class | Frames | P95 Total | P95 Mask | P95 CCL | P95 ROI |\n");
-    out.push_str("| --- | ---: | ---: | ---: | ---: | ---: |\n");
+    out.push_str("| ROI Tail Class | Frames | P95 Total | P95 Mask | P95 CCL | P95 ROI | Dominant P95 Stage |\n");
+    out.push_str("| --- | ---: | ---: | ---: | ---: | ---: | --- |\n");
     for class in [
         "high_zero_quad",
         "large_area",
@@ -2243,13 +2243,28 @@ fn render_tail_class_stage_p95_row(out: &mut String, records: &[&FrameRecord], c
     ccls.sort_unstable();
     rois.sort_unstable();
     out.push_str(&format!(
-        "| {class} | {} | {} | {} | {} | {} |\n",
+        "| {class} | {} | {} | {} | {} | {} | {} |\n",
         totals.len(),
         format_us(percentile(&totals, 95)),
         format_us(percentile(&masks, 95)),
         format_us(percentile(&ccls, 95)),
-        format_us(percentile(&rois, 95))
+        format_us(percentile(&rois, 95)),
+        dominant_stage_label(
+            percentile(&masks, 95),
+            percentile(&ccls, 95),
+            percentile(&rois, 95)
+        )
     ));
+}
+
+fn dominant_stage_label(mask_us: u128, ccl_us: u128, roi_us: u128) -> &'static str {
+    if mask_us >= ccl_us && mask_us >= roi_us {
+        "mask"
+    } else if ccl_us >= roi_us {
+        "ccl"
+    } else {
+        "roi"
+    }
 }
 
 fn render_tail_class_stage_max_row(out: &mut String, records: &[&FrameRecord], class: &str) {

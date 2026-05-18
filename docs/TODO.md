@@ -872,8 +872,25 @@ Rules:
 - [ ] Improve class-stage reporting generally by adding a repeated-run summary
       for class maxes, since max values can be sensitive to CM5 scheduler
       noise.
-- [ ] Improve class-stage reporting generally by adding a compact "dominant
+- [x] Improve class-stage reporting generally by adding a compact "dominant
       P95 stage" column for each class to guide the next implementation pass.
+      Completed. The per-class P95 table now includes `Dominant P95 Stage`,
+      selected from mask, CCL, and ROI P95 values. Local proof:
+      `metrics/current/component_prefilter_roi_tail_class_dominant_p95_x86_1280x800_200f.md`.
+      CM5 report:
+      `metrics/current/cm5/component_prefilter_roi_tail_class_dominant_p95_cm5_neon_1280x800_200f.md`.
+      Result: local count comparison stayed clean with zero mismatches. CM5
+      diagnostic estimated total was 2.79 ms avg / 3.30 ms P95 / 4.19 ms max,
+      with 39 frames over 3 ms. Dominant P95 stages were ROI for
+      `high_zero_quad` (ROI P95 2.12 ms) and
+      `mixed_high_zero_quad_large_area` (ROI P95 1.65 ms), but CCL for
+      `large_area` (CCL P95 1.33 ms) and `mixed_or_moderate`
+      (CCL P95 1.35 ms). This gives a clearer implementation split: ROI work
+      for high-zero-quad classes, CCL work for broad/moderate classes.
+- [ ] Continue the dominant-P95 path by adding a matching "dominant max stage"
+      column, so P95 and max-stage recommendations can be compared directly.
+- [ ] Improve class-stage reporting generally by adding a one-line summary of
+      how many classes are ROI-dominant, CCL-dominant, and mask-dominant.
 - [ ] Improve stage-shape reporting generally by adding per-class average
       stage slack, making the needed reduction visible without recomputing it
       from targets.
