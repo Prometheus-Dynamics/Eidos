@@ -579,9 +579,22 @@ Rules:
       Result: count comparison stayed clean with zero mismatches; estimated
       total was 906.82 us avg / 1.11 ms P95 / 1.44 ms max on this local
       diagnostic run.
-- [ ] Continue the ROI-largest table path by adding zero-quad ROI count and
+- [x] Continue the ROI-largest table path by adding zero-quad ROI count and
       zero-quad area share to the same rows, so expensive ROI-largest frames
       show how much of their area produced no candidates.
+      Completed. `ROI-Largest Frames` now includes `Zero-Quad ROIs` and
+      `Zero-Quad Area %`, tying ROI-largest tails directly to no-candidate
+      search area in the same table. Local proof:
+      `metrics/current/component_prefilter_roi_largest_zero_quad_x86_1280x800_200f.md`.
+      Result: count comparison stayed clean with zero mismatches; estimated
+      total was 913.22 us avg / 1.15 ms P95 / 2.03 ms max on this local
+      diagnostic run.
+- [ ] Continue the ROI-largest zero-quad path by adding zero-quad time share to
+      the same rows, so area-heavy no-candidate frames can be separated from
+      genuinely slow contour traversal frames.
+- [ ] Improve ROI diagnostics generally by adding a compact "ROI waste score"
+      column derived from zero-quad area share, zero-quad time share, and ROI
+      count, clearly marked as a heuristic and not used for filtering.
 - [ ] Improve ROI attribution generally by adding a compact per-frame ROI shape
       signature that combines ROI count, average area, max area, zero-quad
       share, and quads into one sortable diagnostic row.
