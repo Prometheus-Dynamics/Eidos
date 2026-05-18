@@ -2083,6 +2083,10 @@ fn render_over_budget_zero_quad_summary(out: &mut String, records: &[FrameRecord
 }
 
 fn render_over_budget_roi_tail_class_summary(out: &mut String, records: &[&FrameRecord]) {
+    out.push_str(
+        "- ROI tail class thresholds: `high_zero_quad` means zero-quad ROI time >= 75%; `large_area` means merged ROI area >= 40,000 px.\n\n",
+    );
+
     let mut high_zero_quad = 0usize;
     let mut large_area = 0usize;
     let mut mixed_high_zero_quad_large_area = 0usize;

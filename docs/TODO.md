@@ -811,9 +811,25 @@ Rules:
 - [ ] Improve ROI-tail-class reporting generally by adding average stage times
       per class, making it clear whether each class is ROI-heavy or only
       over-budget because mask/CCL are also high.
-- [ ] Improve ROI-tail classification generally by making the class thresholds
+- [x] Improve ROI-tail classification generally by making the class thresholds
       visible in the report header, so `high_zero_quad` and `large_area` are
       auditable instead of magic labels.
+      Completed. The over-3ms zero-quad section now prints the thresholds used
+      for ROI tail classes: `high_zero_quad` is zero-quad ROI time >= 75%, and
+      `large_area` is merged ROI area >= 40,000 px. Local proof:
+      `metrics/current/component_prefilter_roi_tail_class_thresholds_x86_1280x800_200f.md`.
+      CM5 report:
+      `metrics/current/cm5/component_prefilter_roi_tail_class_thresholds_cm5_neon_1280x800_200f.md`.
+      Result: local count comparison stayed clean with zero mismatches. CM5
+      diagnostic estimated total was not materially changed by this report-only
+      pass; the report measured 44 frames over 3 ms, 74.82% average zero-quad
+      area share, and 70.20% average zero-quad time share among over-budget
+      frames. The class labels are now auditable in every generated report.
+- [ ] Continue the threshold-visibility path by moving the ROI class threshold
+      constants into named `const` values shared by classification and report
+      text, avoiding duplicated literal thresholds.
+- [ ] Improve threshold reporting generally by adding threshold values to the
+      CSV metadata or report header for any future heuristic report labels.
 - [ ] Improve ROI optimization planning generally by adding a small decision
       table that maps `ROI Tail Class` to allowed implementation work:
       scratch/setup reuse, row-scan reduction, or run-list/boundary input.
