@@ -11,9 +11,10 @@ mod types;
 pub use ops::InvertMask;
 pub use threshold::OtsuThreshold;
 pub use types::{
-    AdaptiveGaussianThreshold, AdaptiveMeanThreshold, AdaptiveThresholdConfig, AreaCleanupConfig,
-    BorderClear, BradleyRothThreshold, BradleyRothThresholdConfig, CclWorkspace, Component,
-    ComponentFeature, ComponentFeatures, ComponentFilterArgs, ComponentFilterConfig,
+    AdaptiveGaussianThreshold, AdaptiveMeanThreshold, AdaptiveMeanThresholdDiagnostics,
+    AdaptiveThresholdConfig, AreaCleanupConfig, BorderClear, BradleyRothThreshold,
+    BradleyRothThresholdConfig, CclWorkspace, Component, ComponentFeature, ComponentFeatures,
+    ComponentFilterArgs, ComponentFilterConfig,
     ComponentMoments, ComponentNormalizedMoments, ComponentRunSpan, Components,
     ConnectedComponents, ConnectedComponentsAlgorithm, ConnectedComponentsArgs,
     ConnectedComponentsDiagnostics, ConnectedComponentsRoiArgs, Connectivity, DistanceLabelPolicy,
@@ -33,8 +34,9 @@ pub use types::{
     NiblackThreshold, OtsuThresholdArgs, RemoveSmallHoles, RemoveSmallNoise, RoiThresholdArgs,
     SauvolaThreshold, SeededFloodFill, SeededFloodFillArgs, SeededFloodFillConfig,
     SeededFloodFillRoiArgs, Skeletonize, SkeletonizeAlgorithm, SkeletonizeConfig, SparsePruner,
-    ThresholdArgs, ThresholdConfig, ThresholdLuma, ThresholdOutputArgs, ToleranceLumaFloodFill,
-    TriangleThreshold, WatershedPrep, WatershedPrepAlgorithm, WatershedPrepConfig,
+    ThresholdArgs, ThresholdConfig, ThresholdLuma, ThresholdOutputArgs, ThresholdPolarity,
+    ToleranceLumaFloodFill, TriangleThreshold, WatershedPrep, WatershedPrepAlgorithm,
+    WatershedPrepConfig,
 };
 
 #[cfg(test)]

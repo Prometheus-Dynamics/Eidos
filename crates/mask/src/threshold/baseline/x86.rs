@@ -1,5 +1,6 @@
 #![allow(unsafe_code)]
 
+use crate::ThresholdPolarity;
 #[cfg(target_arch = "x86")]
 use std::arch::x86::{
     __m128i, __m256i, _mm_add_epi16, _mm_add_epi32, _mm_and_si128, _mm_andnot_si128,
@@ -10,9 +11,9 @@ use std::arch::x86::{
     _mm_xor_si128, _mm256_add_epi16, _mm256_add_epi32, _mm256_and_si256, _mm256_castsi256_ps,
     _mm256_castsi256_si128, _mm256_cmpgt_epi16, _mm256_cmpgt_epi32, _mm256_cvtepu8_epi16,
     _mm256_cvtepu8_epi32, _mm256_cvtepu16_epi32, _mm256_extracti128_si256, _mm256_loadu_si256,
-    _mm256_movemask_ps, _mm256_mullo_epi32, _mm256_packus_epi16, _mm256_set1_epi16,
-    _mm256_set1_epi32, _mm256_set1_epi8, _mm256_setzero_si256, _mm256_slli_epi16,
-    _mm256_xor_si256,
+    _mm256_movemask_ps, _mm256_mullo_epi32, _mm256_packus_epi16, _mm256_set1_epi8,
+    _mm256_set1_epi16, _mm256_set1_epi32, _mm256_setzero_si256, _mm256_slli_epi16,
+    _mm256_storeu_si256, _mm256_sub_epi16, _mm256_xor_si256,
 };
 #[cfg(target_arch = "x86_64")]
 use std::arch::x86_64::{
@@ -24,11 +25,10 @@ use std::arch::x86_64::{
     _mm_xor_si128, _mm256_add_epi16, _mm256_add_epi32, _mm256_and_si256, _mm256_castsi256_ps,
     _mm256_castsi256_si128, _mm256_cmpgt_epi16, _mm256_cmpgt_epi32, _mm256_cvtepu8_epi16,
     _mm256_cvtepu8_epi32, _mm256_cvtepu16_epi32, _mm256_extracti128_si256, _mm256_loadu_si256,
-    _mm256_movemask_ps, _mm256_mullo_epi32, _mm256_packus_epi16, _mm256_set1_epi16,
-    _mm256_set1_epi32, _mm256_set1_epi8, _mm256_setzero_si256, _mm256_slli_epi16,
-    _mm256_xor_si256,
+    _mm256_movemask_ps, _mm256_mullo_epi32, _mm256_packus_epi16, _mm256_set1_epi8,
+    _mm256_set1_epi16, _mm256_set1_epi32, _mm256_setzero_si256, _mm256_slli_epi16,
+    _mm256_storeu_si256, _mm256_sub_epi16, _mm256_xor_si256,
 };
-use crate::ThresholdPolarity;
 
 pub(crate) fn add_u8_to_u16_row(data: &[u8], stride: usize, column_sums: &mut [u16]) -> usize {
     if stride == 0 || !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
@@ -36,6 +36,9 @@ pub(crate) fn add_u8_to_u16_row(data: &[u8], stride: usize, column_sums: &mut [u
     }
     let len = column_sums.len().min(data.len() / stride);
     match stride {
+        1 if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Avx2) => {
+            unsafe { add_u8_to_u16_row_stride1_avx2(data, column_sums, len) }
+        }
         1 => unsafe { add_u8_to_u16_row_stride1_sse2(data, column_sums, len) },
         2 => unsafe { add_u8_to_u16_row_stride2_sse2(data, column_sums, len) },
         _ => 0,
@@ -52,8 +55,38 @@ pub(crate) fn subtract_u8_from_u16_row(
     }
     let len = column_sums.len().min(data.len() / stride);
     match stride {
+        1 if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Avx2) => {
+            unsafe { subtract_u8_from_u16_row_stride1_avx2(data, column_sums, len) }
+        }
         1 => unsafe { subtract_u8_from_u16_row_stride1_sse2(data, column_sums, len) },
         2 => unsafe { subtract_u8_from_u16_row_stride2_sse2(data, column_sums, len) },
+        _ => 0,
+    }
+}
+
+pub(crate) fn add_sub_u8_rows_to_u16_row(
+    add_data: &[u8],
+    sub_data: &[u8],
+    stride: usize,
+    column_sums: &mut [u16],
+) -> usize {
+    if stride == 0 || !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
+        return 0;
+    }
+    let len = column_sums
+        .len()
+        .min(add_data.len() / stride)
+        .min(sub_data.len() / stride);
+    match stride {
+        1 if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Avx2) => unsafe {
+            add_sub_u8_rows_to_u16_row_stride1_avx2(add_data, sub_data, column_sums, len)
+        },
+        1 => unsafe {
+            add_sub_u8_rows_to_u16_row_stride1_sse2(add_data, sub_data, column_sums, len)
+        },
+        2 => unsafe {
+            add_sub_u8_rows_to_u16_row_stride2_sse2(add_data, sub_data, column_sums, len)
+        },
         _ => 0,
     }
 }
@@ -132,6 +165,37 @@ pub(crate) fn subtract_local_stats_radius3_row(
     }
 }
 
+#[target_feature(enable = "avx2")]
+unsafe fn add_u8_to_u16_row_stride1_avx2(
+    data: &[u8],
+    column_sums: &mut [u16],
+    len: usize,
+) -> usize {
+    let simd_len = len & !31;
+    let mut x = 0usize;
+    while x < simd_len {
+        let bytes0 = unsafe { _mm_loadu_si128(data.as_ptr().add(x) as *const __m128i) };
+        let bytes1 = unsafe { _mm_loadu_si128(data.as_ptr().add(x + 16) as *const __m128i) };
+        let values0 = _mm256_cvtepu8_epi16(bytes0);
+        let values1 = _mm256_cvtepu8_epi16(bytes1);
+        let sums0 = unsafe { _mm256_loadu_si256(column_sums.as_ptr().add(x) as *const __m256i) };
+        let sums1 =
+            unsafe { _mm256_loadu_si256(column_sums.as_ptr().add(x + 16) as *const __m256i) };
+        unsafe {
+            _mm256_storeu_si256(
+                column_sums.as_mut_ptr().add(x) as *mut __m256i,
+                _mm256_add_epi16(sums0, values0),
+            );
+            _mm256_storeu_si256(
+                column_sums.as_mut_ptr().add(x + 16) as *mut __m256i,
+                _mm256_add_epi16(sums1, values1),
+            );
+        }
+        x += 32;
+    }
+    x
+}
+
 #[target_feature(enable = "sse2")]
 unsafe fn add_u8_to_u16_row_stride1_sse2(
     data: &[u8],
@@ -186,6 +250,37 @@ unsafe fn add_u8_to_u16_row_stride2_sse2(
     x
 }
 
+#[target_feature(enable = "avx2")]
+unsafe fn subtract_u8_from_u16_row_stride1_avx2(
+    data: &[u8],
+    column_sums: &mut [u16],
+    len: usize,
+) -> usize {
+    let simd_len = len & !31;
+    let mut x = 0usize;
+    while x < simd_len {
+        let bytes0 = unsafe { _mm_loadu_si128(data.as_ptr().add(x) as *const __m128i) };
+        let bytes1 = unsafe { _mm_loadu_si128(data.as_ptr().add(x + 16) as *const __m128i) };
+        let values0 = _mm256_cvtepu8_epi16(bytes0);
+        let values1 = _mm256_cvtepu8_epi16(bytes1);
+        let sums0 = unsafe { _mm256_loadu_si256(column_sums.as_ptr().add(x) as *const __m256i) };
+        let sums1 =
+            unsafe { _mm256_loadu_si256(column_sums.as_ptr().add(x + 16) as *const __m256i) };
+        unsafe {
+            _mm256_storeu_si256(
+                column_sums.as_mut_ptr().add(x) as *mut __m256i,
+                _mm256_sub_epi16(sums0, values0),
+            );
+            _mm256_storeu_si256(
+                column_sums.as_mut_ptr().add(x + 16) as *mut __m256i,
+                _mm256_sub_epi16(sums1, values1),
+            );
+        }
+        x += 32;
+    }
+    x
+}
+
 #[target_feature(enable = "sse2")]
 unsafe fn subtract_u8_from_u16_row_stride1_sse2(
     data: &[u8],
@@ -233,6 +328,103 @@ unsafe fn subtract_u8_from_u16_row_stride2_sse2(
             _mm_storeu_si128(
                 column_sums.as_mut_ptr().add(x) as *mut __m128i,
                 _mm_sub_epi16(sums, values),
+            )
+        };
+        x += 8;
+    }
+    x
+}
+
+#[target_feature(enable = "avx2")]
+unsafe fn add_sub_u8_rows_to_u16_row_stride1_avx2(
+    add_data: &[u8],
+    sub_data: &[u8],
+    column_sums: &mut [u16],
+    len: usize,
+) -> usize {
+    let simd_len = len & !31;
+    let mut x = 0usize;
+    while x < simd_len {
+        let add0 = unsafe { _mm_loadu_si128(add_data.as_ptr().add(x) as *const __m128i) };
+        let add1 = unsafe { _mm_loadu_si128(add_data.as_ptr().add(x + 16) as *const __m128i) };
+        let sub0 = unsafe { _mm_loadu_si128(sub_data.as_ptr().add(x) as *const __m128i) };
+        let sub1 = unsafe { _mm_loadu_si128(sub_data.as_ptr().add(x + 16) as *const __m128i) };
+        let add0 = _mm256_cvtepu8_epi16(add0);
+        let add1 = _mm256_cvtepu8_epi16(add1);
+        let sub0 = _mm256_cvtepu8_epi16(sub0);
+        let sub1 = _mm256_cvtepu8_epi16(sub1);
+        let sums0 = unsafe { _mm256_loadu_si256(column_sums.as_ptr().add(x) as *const __m256i) };
+        let sums1 =
+            unsafe { _mm256_loadu_si256(column_sums.as_ptr().add(x + 16) as *const __m256i) };
+        unsafe {
+            _mm256_storeu_si256(
+                column_sums.as_mut_ptr().add(x) as *mut __m256i,
+                _mm256_sub_epi16(_mm256_add_epi16(sums0, add0), sub0),
+            );
+            _mm256_storeu_si256(
+                column_sums.as_mut_ptr().add(x + 16) as *mut __m256i,
+                _mm256_sub_epi16(_mm256_add_epi16(sums1, add1), sub1),
+            );
+        }
+        x += 32;
+    }
+    x
+}
+
+#[target_feature(enable = "sse2")]
+unsafe fn add_sub_u8_rows_to_u16_row_stride1_sse2(
+    add_data: &[u8],
+    sub_data: &[u8],
+    column_sums: &mut [u16],
+    len: usize,
+) -> usize {
+    let zero = _mm_setzero_si128();
+    let simd_len = len & !15;
+    let mut x = 0usize;
+    while x < simd_len {
+        let add = unsafe { _mm_loadu_si128(add_data.as_ptr().add(x) as *const __m128i) };
+        let sub = unsafe { _mm_loadu_si128(sub_data.as_ptr().add(x) as *const __m128i) };
+        let add_lo = _mm_unpacklo_epi8(add, zero);
+        let add_hi = _mm_unpackhi_epi8(add, zero);
+        let sub_lo = _mm_unpacklo_epi8(sub, zero);
+        let sub_hi = _mm_unpackhi_epi8(sub, zero);
+        let sums_lo = unsafe { _mm_loadu_si128(column_sums.as_ptr().add(x) as *const __m128i) };
+        let sums_hi = unsafe { _mm_loadu_si128(column_sums.as_ptr().add(x + 8) as *const __m128i) };
+        unsafe {
+            _mm_storeu_si128(
+                column_sums.as_mut_ptr().add(x) as *mut __m128i,
+                _mm_sub_epi16(_mm_add_epi16(sums_lo, add_lo), sub_lo),
+            );
+            _mm_storeu_si128(
+                column_sums.as_mut_ptr().add(x + 8) as *mut __m128i,
+                _mm_sub_epi16(_mm_add_epi16(sums_hi, add_hi), sub_hi),
+            );
+        }
+        x += 16;
+    }
+    x
+}
+
+#[target_feature(enable = "sse2")]
+unsafe fn add_sub_u8_rows_to_u16_row_stride2_sse2(
+    add_data: &[u8],
+    sub_data: &[u8],
+    column_sums: &mut [u16],
+    len: usize,
+) -> usize {
+    let byte_mask = _mm_set1_epi16(255);
+    let simd_len = len & !7;
+    let mut x = 0usize;
+    while x < simd_len {
+        let add = unsafe { _mm_loadu_si128(add_data.as_ptr().add(x * 2) as *const __m128i) };
+        let sub = unsafe { _mm_loadu_si128(sub_data.as_ptr().add(x * 2) as *const __m128i) };
+        let add = _mm_and_si128(add, byte_mask);
+        let sub = _mm_and_si128(sub, byte_mask);
+        let sums = unsafe { _mm_loadu_si128(column_sums.as_ptr().add(x) as *const __m128i) };
+        unsafe {
+            _mm_storeu_si128(
+                column_sums.as_mut_ptr().add(x) as *mut __m128i,
+                _mm_sub_epi16(_mm_add_epi16(sums, add), sub),
             )
         };
         x += 8;

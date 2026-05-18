@@ -8,8 +8,9 @@ use eidos_aruco::{
 };
 use eidos_contour::{
     ContourApproximationMode, ContourFinder, ContourFinderArgs, ContourFinderConfig,
-    ContourFinderRoiArgs, ContourQuadExtractionConfig, ContourQuadExtractor, ContourTraceAlgorithm,
-    DouglasPeuckerConfig, DouglasPeuckerEpsilonPolicy, PointF, PointI,
+    ContourFinderRoiArgs, ContourOutputFilterConfig, ContourQuadExtractionConfig,
+    ContourQuadExtractor, ContourTraceAlgorithm, DouglasPeuckerConfig, DouglasPeuckerEpsilonPolicy,
+    PointF, PointI,
 };
 use eidos_core::{
     ColorSpace, CvInstrumentedOp, CvMetricsLevel, CvOperationMetrics, EidosError, FourCc,
@@ -17,7 +18,8 @@ use eidos_core::{
 };
 use eidos_frame::FrameRoi;
 use eidos_mask::{
-    AdaptiveMeanThreshold, AdaptiveThresholdConfig, ThresholdArgs, ThresholdPolarity,
+    AdaptiveMeanThreshold, AdaptiveMeanThresholdDiagnostics, AdaptiveThresholdConfig,
+    ThresholdArgs, ThresholdPolarity,
 };
 use std::time::Duration;
 
@@ -503,6 +505,32 @@ impl ArucoMaskPrep {
         }
         Ok(())
     }
+
+    pub fn apply_row_range(
+        &mut self,
+        args: ArucoMaskPrepArgs<'_>,
+        row_start: usize,
+        row_end: usize,
+    ) -> EidosResult<()> {
+        let polarity = if self.invert {
+            ThresholdPolarity::BinaryInv
+        } else {
+            ThresholdPolarity::Binary
+        };
+        self.threshold.apply_row_range_with_polarity(
+            ThresholdArgs {
+                src: args.src,
+                dst: args.dst,
+            },
+            row_start,
+            row_end,
+            polarity,
+        )
+    }
+
+    pub fn diagnostics(&self) -> AdaptiveMeanThresholdDiagnostics {
+        self.threshold.diagnostics()
+    }
 }
 
 impl CandidateQuadFinder {
@@ -511,9 +539,12 @@ impl CandidateQuadFinder {
             contours: ContourFinder::new(ContourFinderConfig {
                 external_only: true,
                 algorithm: config.contour_algorithm,
-                approximation: contour_approximation_for_candidate_source(
-                    config.contour_algorithm,
-                ),
+                approximation: contour_approximation_for_candidate_source(config.contour_algorithm),
+                output_filter: Some(ContourOutputFilterConfig {
+                    min_width: config.min_width,
+                    min_height: config.min_height,
+                    min_points: config.min_points,
+                }),
                 ..ContourFinderConfig::default()
             }),
             extractor: ContourQuadExtractor::new(ContourQuadExtractionConfig {
@@ -601,7 +632,8 @@ fn apply_candidate_contours<'a>(
     contour_stage_timings: ContourStageTimings,
 ) -> EidosResult<(&'a ArucoQuads, CandidateQuadFinderReport)> {
     let filter_start = std::time::Instant::now();
-    let (candidates, extraction_report) = extractor.apply_with_measurements(contours, measurements)?;
+    let (candidates, extraction_report) =
+        extractor.apply_with_measurements(contours, measurements)?;
     quads.items.clear();
     *last_report = CandidateQuadFinderReport {
         contour_count: extraction_report.contour_count,

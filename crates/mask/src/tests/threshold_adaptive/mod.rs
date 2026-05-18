@@ -49,6 +49,148 @@ fn adaptive_mean_threshold_uses_local_window() {
 }
 
 #[test]
+fn adaptive_mean_threshold_binary_inv_matches_inverted_binary() {
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 9,
+        height: 7,
+    })
+    .pattern(FixturePattern::Zero)
+    .build()
+    .expect("frame");
+    frame
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            for (x, value) in row.data()[..9].iter_mut().enumerate() {
+                *value = ((x * 31 + y * 17 + 11) & 0xff) as u8;
+            }
+        });
+
+    let mut binary = FrameFixture::new(FixtureSize {
+        width: 9,
+        height: 7,
+    })
+    .build_mask()
+    .expect("binary mask");
+    let mut binary_inv = FrameFixture::new(FixtureSize {
+        width: 9,
+        height: 7,
+    })
+    .build_mask()
+    .expect("binary inv mask");
+    let mut threshold = AdaptiveMeanThreshold::new(AdaptiveThresholdConfig {
+        radius: 3,
+        offset: 5,
+    });
+
+    threshold
+        .apply(ThresholdArgs {
+            src: &frame,
+            dst: &mut binary,
+        })
+        .expect("binary threshold");
+    threshold
+        .apply_with_polarity(
+            ThresholdArgs {
+                src: &frame,
+                dst: &mut binary_inv,
+            },
+            ThresholdPolarity::BinaryInv,
+        )
+        .expect("binary inv threshold");
+
+    let binary_plane = binary.as_frame().planes().pop().expect("binary plane");
+    let binary_inv_plane = binary_inv
+        .as_frame()
+        .planes()
+        .pop()
+        .expect("binary inv plane");
+    for (value, inverted) in binary_plane
+        .data()
+        .iter()
+        .zip(binary_inv_plane.data().iter())
+        .take(9 * 7)
+    {
+        assert_eq!(*inverted, !*value);
+    }
+}
+
+#[test]
+fn adaptive_mean_row_ranges_match_full_frame_output() {
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 37,
+        height: 23,
+    })
+    .pattern(FixturePattern::Zero)
+    .build()
+    .expect("frame");
+    frame
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            for (x, value) in row.data()[..37].iter_mut().enumerate() {
+                *value = ((x * 17 + y * 29 + (x * y) * 3 + 19) & 0xff) as u8;
+            }
+        });
+
+    let mut full = FrameFixture::new(FixtureSize {
+        width: 37,
+        height: 23,
+    })
+    .build_mask()
+    .expect("full mask");
+    let mut banded = FrameFixture::new(FixtureSize {
+        width: 37,
+        height: 23,
+    })
+    .build_mask()
+    .expect("banded mask");
+
+    let mut threshold = AdaptiveMeanThreshold::new(AdaptiveThresholdConfig {
+        radius: 3,
+        offset: 7,
+    });
+    threshold
+        .apply_with_polarity(
+            ThresholdArgs {
+                src: &frame,
+                dst: &mut full,
+            },
+            ThresholdPolarity::BinaryInv,
+        )
+        .expect("full threshold");
+
+    for (start, end) in [(0, 5), (5, 11), (11, 17), (17, 23)] {
+        threshold
+            .apply_row_range_with_polarity(
+                ThresholdArgs {
+                    src: &frame,
+                    dst: &mut banded,
+                },
+                start,
+                end,
+                ThresholdPolarity::BinaryInv,
+            )
+            .expect("band threshold");
+    }
+
+    let full_plane = full.as_frame().planes().pop().expect("full plane");
+    let banded_plane = banded.as_frame().planes().pop().expect("banded plane");
+    assert_eq!(full_plane.data(), banded_plane.data());
+}
+
+#[test]
+fn adaptive_threshold_config_names_opencv_block_size_mapping() {
+    let config = AdaptiveThresholdConfig::from_opencv_block_size(7, 5).expect("block size");
+
+    assert_eq!(config.radius, 3);
+    assert_eq!(config.offset, 5);
+    assert_eq!(config.opencv_block_size(), 7);
+    assert_eq!(AdaptiveThresholdConfig::from_opencv_block_size(2, 5), None);
+    assert_eq!(AdaptiveThresholdConfig::from_opencv_block_size(6, 5), None);
+}
+
+#[test]
 fn adaptive_mean_threshold_roi_only_writes_roi() {
     const WIDTH: usize = 5;
     const HEIGHT: usize = 3;

@@ -1,15 +1,15 @@
 #![allow(unsafe_code)]
 #![allow(unsafe_op_in_unsafe_fn)]
 
+use crate::ThresholdPolarity;
 use std::arch::aarch64::{
     uint8x16_t, uint16x4_t, uint16x8_t, uint32x4_t, vaddq_u16, vaddq_u32, vandq_u8, vbicq_u8,
-    vbslq_u8, vceqq_u8, vcgtq_u8, vcgtq_u16, vcgtq_u32, vcombine_u8, vcombine_u16, vdupq_n_u8,
-    vdupq_n_u16, vdupq_n_u32, vget_high_u8, vget_high_u16, vget_low_u8, vget_low_u16, vld1q_u8,
-    vld1q_u16, vld1q_u32, vld2q_u8, vmlal_n_u16, vmovl_u8, vmovl_u16, vmull_u16, vmulq_u32,
-    vorrq_u8, vqmovn_u16, vqmovn_u32, vshlq_n_u16, vst1_u8, vst1q_u8, vst1q_u16, vst1q_u32,
-    vsubq_u16, vsubq_u32,
+    vbslq_u8, vceqq_u8, vcgtq_u8, vcgtq_u16, vcgtq_u32, vcombine_u8, vcombine_u16,
+    vdupq_n_u8, vdupq_n_u16, vdupq_n_u32, vget_high_u8, vget_high_u16, vget_low_u8,
+    vget_low_u16, vld1q_u8, vld1q_u16, vld1q_u32, vld2q_u8, vmlal_n_u16, vmovl_u8,
+    vmovl_u16, vmull_u16, vmulq_u32, vorrq_u8, vqmovn_u16, vqmovn_u32, vshlq_n_u16,
+    vst1_u8, vst1q_u8, vst1q_u16, vst1q_u32, vsubq_u16, vsubq_u32,
 };
-use crate::ThresholdPolarity;
 
 pub(crate) fn add_u8_to_u16_row(data: &[u8], stride: usize, column_sums: &mut [u16]) -> usize {
     if stride == 0 {
@@ -38,6 +38,28 @@ pub(crate) fn subtract_u8_from_u16_row(
         match stride {
             1 => subtract_u8_from_u16_row_stride1_neon(data, column_sums, len),
             2 => subtract_u8_from_u16_row_stride2_neon(data, column_sums, len),
+            _ => 0,
+        }
+    }
+}
+
+pub(crate) fn add_sub_u8_rows_to_u16_row(
+    add_data: &[u8],
+    sub_data: &[u8],
+    stride: usize,
+    column_sums: &mut [u16],
+) -> usize {
+    if stride == 0 {
+        return 0;
+    }
+    let len = column_sums
+        .len()
+        .min(add_data.len() / stride)
+        .min(sub_data.len() / stride);
+    unsafe {
+        match stride {
+            1 => add_sub_u8_rows_to_u16_row_stride1_neon(add_data, sub_data, column_sums, len),
+            2 => add_sub_u8_rows_to_u16_row_stride2_neon(add_data, sub_data, column_sums, len),
             _ => 0,
         }
     }
@@ -294,6 +316,40 @@ unsafe fn subtract_u8_from_u16_row_stride2_neon(
     while x < simd_len {
         let values = vld2q_u8(data.as_ptr().add(x * 2)).0;
         subtract_u8x16_from_u16(values, column_sums, x);
+        x += 16;
+    }
+    x
+}
+
+unsafe fn add_sub_u8_rows_to_u16_row_stride1_neon(
+    add_data: &[u8],
+    sub_data: &[u8],
+    column_sums: &mut [u16],
+    len: usize,
+) -> usize {
+    let simd_len = len & !15;
+    let mut x = 0usize;
+    while x < simd_len {
+        let add = vld1q_u8(add_data.as_ptr().add(x));
+        let sub = vld1q_u8(sub_data.as_ptr().add(x));
+        add_sub_u8x16_to_u16(add, sub, column_sums, x);
+        x += 16;
+    }
+    x
+}
+
+unsafe fn add_sub_u8_rows_to_u16_row_stride2_neon(
+    add_data: &[u8],
+    sub_data: &[u8],
+    column_sums: &mut [u16],
+    len: usize,
+) -> usize {
+    let simd_len = len & !15;
+    let mut x = 0usize;
+    while x < simd_len {
+        let add = vld2q_u8(add_data.as_ptr().add(x * 2)).0;
+        let sub = vld2q_u8(sub_data.as_ptr().add(x * 2)).0;
+        add_sub_u8x16_to_u16(add, sub, column_sums, x);
         x += 16;
     }
     x
@@ -657,6 +713,33 @@ unsafe fn subtract_u8x16_from_u16(values: uint8x16_t, column_sums: &mut [u16], x
     vst1q_u16(
         column_sums.as_mut_ptr().add(x + 8),
         vsubq_u16(vld1q_u16(column_sums.as_ptr().add(x + 8)), hi),
+    );
+}
+
+#[inline(always)]
+unsafe fn add_sub_u8x16_to_u16(
+    add_values: uint8x16_t,
+    sub_values: uint8x16_t,
+    column_sums: &mut [u16],
+    x: usize,
+) {
+    let add_lo = vmovl_u8(vget_low_u8(add_values));
+    let add_hi = vmovl_u8(vget_high_u8(add_values));
+    let sub_lo = vmovl_u8(vget_low_u8(sub_values));
+    let sub_hi = vmovl_u8(vget_high_u8(sub_values));
+    vst1q_u16(
+        column_sums.as_mut_ptr().add(x),
+        vsubq_u16(
+            vaddq_u16(vld1q_u16(column_sums.as_ptr().add(x)), add_lo),
+            sub_lo,
+        ),
+    );
+    vst1q_u16(
+        column_sums.as_mut_ptr().add(x + 8),
+        vsubq_u16(
+            vaddq_u16(vld1q_u16(column_sums.as_ptr().add(x + 8)), add_hi),
+            sub_hi,
+        ),
     );
 }
 

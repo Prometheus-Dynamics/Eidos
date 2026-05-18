@@ -1,0 +1,1149 @@
+use std::{
+    fs::{self, File},
+    io::{BufReader, BufWriter, Read, Write},
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+
+use eidos_aruco::{
+    ArucoDetections, ArucoDictionaryKind, ArucoQuad, ArucoQuads, DecodeQuadsArgs, PointI,
+    QuadDetectionDecoder, dictionary,
+};
+use eidos_core::{ColorSpace, FourCc, FrameLease, LumaFrame, MaskFrame, MediaFormat, Resolution};
+use eidos_detectors::DetectorStage;
+use eidos_detectors::aruco::{
+    ArucoDetector, ArucoDetectorConfig, ArucoMaskPrep, ArucoMaskPrepArgs, ArucoMaskPrepConfig,
+    CandidateQuadFinder, CandidateQuadFinderConfig, CandidateQuadFinderRoiArgs,
+};
+use eidos_frame::FrameRoi;
+use eidos_mask::{
+    ComponentFilterConfig, ConnectedComponents, ConnectedComponentsAlgorithm,
+    ConnectedComponentsArgs,
+};
+
+#[derive(Clone, Copy)]
+struct Args {
+    width: usize,
+    height: usize,
+    max_frames: Option<usize>,
+    roi_ccl: RoiCcl,
+    compare_full: bool,
+    compare_block2x2: bool,
+    compare_block_decision_tree: bool,
+    compare_bbox_decode: bool,
+    min_width: u32,
+    min_height: u32,
+    min_area: u32,
+    max_area: u32,
+    min_extent_percent: u32,
+    max_extent_percent: u32,
+    min_aspect_x100: u32,
+    max_aspect_x100: u32,
+    max_rois: usize,
+    disable_component_prefilter: bool,
+    roi_pad: u32,
+    roi_pad_max: u32,
+    roi_pad_divisor: u32,
+    merge_gap: u32,
+    mask_row_bands: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RoiCcl {
+    RunLength,
+    Block2x2,
+    BlockDecisionTree,
+}
+
+#[derive(Default)]
+struct StageStats {
+    values: Vec<u128>,
+}
+
+#[derive(Default)]
+struct CountStats {
+    values: Vec<usize>,
+}
+
+#[derive(Default)]
+struct Stats {
+    frames: usize,
+    full_detector: StageStats,
+    threshold: StageStats,
+    threshold_column_init: StageStats,
+    threshold_column_update: StageStats,
+    threshold_rows: StageStats,
+    run_length: StageStats,
+    run_length_scan: StageStats,
+    run_length_finalize: StageStats,
+    block2x2: StageStats,
+    block2x2_scan: StageStats,
+    block2x2_finalize: StageStats,
+    block_decision_tree: StageStats,
+    block_decision_tree_scan: StageStats,
+    block_decision_tree_finalize: StageStats,
+    roi_contours: StageStats,
+    roi_decode: StageStats,
+    roi_total: StageStats,
+    bbox_decode_total: StageStats,
+    full_detector_candidates: CountStats,
+    full_detector_detections: CountStats,
+    run_length_components: CountStats,
+    block2x2_components: CountStats,
+    block_decision_tree_components: CountStats,
+    run_length_prefiltered: CountStats,
+    block2x2_prefiltered: CountStats,
+    block_decision_tree_prefiltered: CountStats,
+    roi_candidate_quads: CountStats,
+    roi_detections: CountStats,
+    bbox_candidate_quads: CountStats,
+    bbox_detections: CountStats,
+    roi_count: CountStats,
+    roi_area_pixels: CountStats,
+    rejected_width: CountStats,
+    rejected_height: CountStats,
+    rejected_area_low: CountStats,
+    rejected_area_high: CountStats,
+    rejected_extent_low: CountStats,
+    rejected_extent_high: CountStats,
+    rejected_aspect: CountStats,
+    run_length_runs: CountStats,
+    run_length_zero_overlap_runs: CountStats,
+    run_length_single_overlap_runs: CountStats,
+    run_length_multi_overlap_runs: CountStats,
+    run_length_unions: CountStats,
+    block2x2_runs: CountStats,
+    block_decision_tree_runs: CountStats,
+    run_length_scratch_bytes: CountStats,
+    block2x2_scratch_bytes: CountStats,
+    block_decision_tree_scratch_bytes: CountStats,
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let raw = std::env::args().skip(1).collect::<Vec<_>>();
+    let raw_gray = arg_value(&raw, "--raw-gray")
+        .map(PathBuf::from)
+        .ok_or("--raw-gray is required")?;
+    let out = arg_value(&raw, "--out").map(PathBuf::from);
+    let args = Args {
+        width: arg_value(&raw, "--width")
+            .ok_or("--width is required")?
+            .parse()?,
+        height: arg_value(&raw, "--height")
+            .ok_or("--height is required")?
+            .parse()?,
+        max_frames: arg_value(&raw, "--max-frames")
+            .map(|value| value.parse())
+            .transpose()?,
+        roi_ccl: match arg_value(&raw, "--roi-ccl")
+            .unwrap_or_else(|| "block2x2".to_string())
+            .as_str()
+        {
+            "run-length" | "run_length" | "rle" => RoiCcl::RunLength,
+            "block2x2" | "block" => RoiCcl::Block2x2,
+            "block-decision-tree" | "block_decision_tree" | "bdt" => RoiCcl::BlockDecisionTree,
+            _ => {
+                return Err(
+                    "--roi-ccl must be run-length, block2x2, or block-decision-tree".into(),
+                );
+            }
+        },
+        compare_full: flag_present(&raw, "--compare-full"),
+        compare_block2x2: flag_present(&raw, "--compare-block2x2"),
+        compare_block_decision_tree: flag_present(&raw, "--compare-block-decision-tree"),
+        compare_bbox_decode: flag_present(&raw, "--compare-bbox-decode"),
+        min_width: arg_value(&raw, "--min-width")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(4),
+        min_height: arg_value(&raw, "--min-height")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(4),
+        min_area: arg_value(&raw, "--min-area")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(16),
+        max_area: arg_value(&raw, "--max-area")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(u32::MAX),
+        min_extent_percent: arg_value(&raw, "--min-extent-percent")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(0),
+        max_extent_percent: arg_value(&raw, "--max-extent-percent")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(100),
+        min_aspect_x100: arg_value(&raw, "--min-aspect-x100")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(0),
+        max_aspect_x100: arg_value(&raw, "--max-aspect-x100")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(u32::MAX),
+        max_rois: arg_value(&raw, "--max-rois")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(usize::MAX),
+        disable_component_prefilter: flag_present(&raw, "--disable-component-prefilter"),
+        roi_pad: arg_value(&raw, "--roi-pad")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(2),
+        roi_pad_max: arg_value(&raw, "--roi-pad-max")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(2),
+        roi_pad_divisor: arg_value(&raw, "--roi-pad-divisor")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(8),
+        merge_gap: arg_value(&raw, "--merge-gap")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(0),
+        mask_row_bands: arg_value(&raw, "--mask-row-bands")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(1)
+            .max(1),
+    };
+
+    let frame_bytes = args.width.saturating_mul(args.height);
+    if frame_bytes == 0 {
+        return Err("width and height must be non-zero".into());
+    }
+
+    let mut reader = BufReader::new(File::open(&raw_gray)?);
+    let mut raw_frame = vec![0u8; frame_bytes];
+    let mut src = luma_frame(args.width, args.height)?;
+    let mut mask = mask_frame(args.width, args.height)?;
+    let mut mask_prep = ArucoMaskPrep::new(ArucoMaskPrepConfig::default());
+    let mut full_detector = if args.compare_full {
+        let mut full_config = ArucoDetectorConfig::default();
+        full_config.dictionary = ArucoDictionaryKind::AprilTag36h11;
+        full_config.max_correction_bits =
+            dictionary(ArucoDictionaryKind::AprilTag36h11).max_correction_bits;
+        full_config.quads.contour_algorithm =
+            eidos_contour::ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing;
+        Some(ArucoDetector::new(full_config))
+    } else {
+        None
+    };
+    let mut run_length =
+        ConnectedComponents::with_algorithm(ConnectedComponentsAlgorithm::RunLength);
+    let mut block2x2 =
+        ConnectedComponents::with_algorithm(ConnectedComponentsAlgorithm::Block2x2RunLength);
+    let mut block_decision_tree =
+        ConnectedComponents::with_algorithm(ConnectedComponentsAlgorithm::BlockDecisionTree);
+    let mut quad_finder = CandidateQuadFinder::new(CandidateQuadFinderConfig {
+        min_width: args.min_width,
+        min_height: args.min_height,
+        min_points: 4,
+        contour_algorithm: eidos_contour::ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing,
+    });
+    let dictionary = dictionary(ArucoDictionaryKind::AprilTag36h11);
+    let mut decoder = QuadDetectionDecoder::new(dictionary, dictionary.max_correction_bits);
+    let mut roi_quads = ArucoQuads::default();
+    let mut detections = ArucoDetections::default();
+    let mut component_rois = Vec::new();
+    let mut scored_rois = Vec::new();
+    let mut stats = Stats::default();
+    let csv_path = arg_value(&raw, "--csv").map(PathBuf::from);
+    let mask_raw_path = arg_value(&raw, "--mask-raw").map(PathBuf::from);
+    let mut csv = if let Some(path) = &csv_path {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let mut writer = BufWriter::new(File::create(path)?);
+        writeln!(
+            writer,
+            "frame,full_candidates,full_detections,components,prefiltered,merged_rois,merged_roi_area,roi_quads,roi_detections,bbox_detections,rejected_width,rejected_height,rejected_area_low,rejected_area_high,rejected_extent_low,rejected_extent_high,rejected_aspect,threshold_us,rle_us,block2x2_us,roi_us,total_estimated_us"
+        )?;
+        Some(writer)
+    } else {
+        None
+    };
+    let mut mask_raw = if let Some(path) = &mask_raw_path {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        Some(BufWriter::new(File::create(path)?))
+    } else {
+        None
+    };
+
+    loop {
+        match reader.read_exact(&mut raw_frame) {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::UnexpectedEof => break,
+            Err(err) => return Err(err.into()),
+        }
+        copy_gray_to_frame(&raw_frame, &mut src)?;
+
+        let mut full_candidates = 0usize;
+        let mut full_detections = 0usize;
+        if let Some(detector) = &mut full_detector {
+            let start = Instant::now();
+            let full = detector.apply_with_report(src.as_frame())?;
+            stats.full_detector.push(start.elapsed());
+            full_detections = full.detections.items.len();
+            stats.full_detector_detections.push(full_detections);
+            full_candidates = full
+                .report
+                .stage(DetectorStage::CandidateSource)
+                .map(|stage| stage.output_count)
+                .unwrap_or(0);
+            stats.full_detector_candidates.push(full_candidates);
+        }
+
+        let start = Instant::now();
+        let mut threshold_diagnostics = eidos_mask::AdaptiveMeanThresholdDiagnostics::default();
+        if args.mask_row_bands == 1 {
+            mask_prep.apply(ArucoMaskPrepArgs {
+                src: src.as_frame(),
+                dst: &mut mask,
+            })?;
+            threshold_diagnostics = mask_prep.diagnostics();
+        } else {
+            let band_height = args.height.div_ceil(args.mask_row_bands).max(1);
+            for row_start in (0..args.height).step_by(band_height) {
+                let row_end = row_start.saturating_add(band_height).min(args.height);
+                mask_prep.apply_row_range(
+                    ArucoMaskPrepArgs {
+                        src: src.as_frame(),
+                        dst: &mut mask,
+                    },
+                    row_start,
+                    row_end,
+                )?;
+                let band_diagnostics = mask_prep.diagnostics();
+                threshold_diagnostics.column_init_ns = threshold_diagnostics
+                    .column_init_ns
+                    .saturating_add(band_diagnostics.column_init_ns);
+                threshold_diagnostics.column_update_ns = threshold_diagnostics
+                    .column_update_ns
+                    .saturating_add(band_diagnostics.column_update_ns);
+                threshold_diagnostics.threshold_rows_ns = threshold_diagnostics
+                    .threshold_rows_ns
+                    .saturating_add(band_diagnostics.threshold_rows_ns);
+                threshold_diagnostics.rows_processed = threshold_diagnostics
+                    .rows_processed
+                    .saturating_add(band_diagnostics.rows_processed);
+            }
+        }
+        let threshold_elapsed = start.elapsed();
+        stats.threshold.push(threshold_elapsed);
+        stats.threshold_column_init.push(Duration::from_nanos(
+            threshold_diagnostics.column_init_ns as u64,
+        ));
+        stats.threshold_column_update.push(Duration::from_nanos(
+            threshold_diagnostics.column_update_ns as u64,
+        ));
+        stats.threshold_rows.push(Duration::from_nanos(
+            threshold_diagnostics.threshold_rows_ns as u64,
+        ));
+        if let Some(writer) = &mut mask_raw {
+            write_mask_visible_rows(writer, &mask, args.width)?;
+        }
+
+        let ccl_filter = component_filter_config(args);
+        let start = Instant::now();
+        run_length.apply_without_label_image_with_component_filter(
+            ConnectedComponentsArgs { mask: &mask },
+            ccl_filter,
+        )?;
+        let component_count = run_length.diagnostics().component_count;
+        let kept_components = run_length.components().items.len();
+        let run_filter = filtered_component_stats(kept_components, component_count);
+        let run_elapsed = start.elapsed();
+        stats.run_length.push(run_elapsed);
+        let run_diagnostics = run_length.diagnostics();
+        stats
+            .run_length_scan
+            .push(Duration::from_nanos(run_diagnostics.scan_ns as u64));
+        stats
+            .run_length_finalize
+            .push(Duration::from_nanos(run_diagnostics.finalize_ns as u64));
+        stats.run_length_components.push(component_count);
+        stats.run_length_prefiltered.push(run_filter.kept);
+        stats.run_length_runs.push(run_diagnostics.run_count);
+        stats
+            .run_length_zero_overlap_runs
+            .push(run_diagnostics.zero_overlap_run_count);
+        stats
+            .run_length_single_overlap_runs
+            .push(run_diagnostics.single_overlap_run_count);
+        stats
+            .run_length_multi_overlap_runs
+            .push(run_diagnostics.multi_overlap_run_count);
+        stats.run_length_unions.push(run_diagnostics.union_count);
+        stats
+            .run_length_scratch_bytes
+            .push(run_length.scratch_capacity_bytes());
+
+        let start = Instant::now();
+        let mut block_filter = FilterStats::default();
+        let mut block_elapsed = Duration::ZERO;
+        if args.compare_block2x2 || args.roi_ccl == RoiCcl::Block2x2 {
+            block2x2.apply_without_label_image_with_component_filter(
+                ConnectedComponentsArgs { mask: &mask },
+                ccl_filter,
+            )?;
+            let component_count = block2x2.diagnostics().component_count;
+            let kept_components = block2x2.components().items.len();
+            block_filter = filtered_component_stats(kept_components, component_count);
+            block_elapsed = start.elapsed();
+            stats.block2x2.push(block_elapsed);
+            let block_diagnostics = block2x2.diagnostics();
+            stats
+                .block2x2_scan
+                .push(Duration::from_nanos(block_diagnostics.scan_ns as u64));
+            stats
+                .block2x2_finalize
+                .push(Duration::from_nanos(block_diagnostics.finalize_ns as u64));
+            stats.block2x2_components.push(component_count);
+            stats.block2x2_prefiltered.push(block_filter.kept);
+            stats.rejected_width.push(block_filter.rejected_width);
+            stats.rejected_height.push(block_filter.rejected_height);
+            stats.rejected_area_low.push(block_filter.rejected_area_low);
+            stats
+                .rejected_area_high
+                .push(block_filter.rejected_area_high);
+            stats
+                .rejected_extent_low
+                .push(block_filter.rejected_extent_low);
+            stats
+                .rejected_extent_high
+                .push(block_filter.rejected_extent_high);
+            stats.rejected_aspect.push(block_filter.rejected_aspect);
+            stats.block2x2_runs.push(block_diagnostics.run_count);
+            stats
+                .block2x2_scratch_bytes
+                .push(block2x2.scratch_capacity_bytes());
+        } else {
+        }
+
+        let start = Instant::now();
+        let mut bdt_filter = FilterStats::default();
+        let mut bdt_elapsed = Duration::ZERO;
+        if args.compare_block_decision_tree || args.roi_ccl == RoiCcl::BlockDecisionTree {
+            block_decision_tree.apply_without_label_image_with_component_filter(
+                ConnectedComponentsArgs { mask: &mask },
+                ccl_filter,
+            )?;
+            let component_count = block_decision_tree.diagnostics().component_count;
+            let kept_components = block_decision_tree.components().items.len();
+            bdt_filter = filtered_component_stats(kept_components, component_count);
+            bdt_elapsed = start.elapsed();
+            stats.block_decision_tree.push(bdt_elapsed);
+            let bdt_diagnostics = block_decision_tree.diagnostics();
+            stats
+                .block_decision_tree_scan
+                .push(Duration::from_nanos(bdt_diagnostics.scan_ns as u64));
+            stats
+                .block_decision_tree_finalize
+                .push(Duration::from_nanos(bdt_diagnostics.finalize_ns as u64));
+            stats.block_decision_tree_components.push(component_count);
+            stats.block_decision_tree_prefiltered.push(bdt_filter.kept);
+            stats
+                .block_decision_tree_runs
+                .push(bdt_diagnostics.run_count);
+            stats
+                .block_decision_tree_scratch_bytes
+                .push(block_decision_tree.scratch_capacity_bytes());
+        }
+
+        let selected_filter = match args.roi_ccl {
+            RoiCcl::RunLength => run_filter,
+            RoiCcl::Block2x2 => block_filter,
+            RoiCcl::BlockDecisionTree => bdt_filter,
+        };
+        let selected_component_count = match args.roi_ccl {
+            RoiCcl::RunLength => component_count,
+            RoiCcl::Block2x2 => block2x2.diagnostics().component_count,
+            RoiCcl::BlockDecisionTree => block_decision_tree.diagnostics().component_count,
+        };
+        if args.roi_ccl != RoiCcl::Block2x2 {
+            stats.rejected_width.push(selected_filter.rejected_width);
+            stats.rejected_height.push(selected_filter.rejected_height);
+            stats
+                .rejected_area_low
+                .push(selected_filter.rejected_area_low);
+            stats
+                .rejected_area_high
+                .push(selected_filter.rejected_area_high);
+            stats
+                .rejected_extent_low
+                .push(selected_filter.rejected_extent_low);
+            stats
+                .rejected_extent_high
+                .push(selected_filter.rejected_extent_high);
+            stats.rejected_aspect.push(selected_filter.rejected_aspect);
+        }
+
+        let roi_total_start = Instant::now();
+        let roi_start = Instant::now();
+        roi_quads.items.clear();
+        component_rois.clear();
+        scored_rois.clear();
+        let roi_components = match args.roi_ccl {
+            RoiCcl::RunLength => run_length.components(),
+            RoiCcl::Block2x2 => block2x2.components(),
+            RoiCcl::BlockDecisionTree => block_decision_tree.components(),
+        };
+        let score_rois = args.max_rois != usize::MAX;
+        for component in roi_components
+            .items
+            .iter()
+            .copied()
+            .filter(|component| component_passes(*component, args))
+        {
+            let roi = component_roi(component, args);
+            component_rois.push(roi);
+            if score_rois {
+                scored_rois.push((component_score(component), roi));
+            }
+        }
+
+        let mut bbox_detections = 0usize;
+        if args.compare_bbox_decode {
+            let bbox_start = Instant::now();
+            roi_quads.items.clear();
+            for component in roi_components
+                .items
+                .iter()
+                .copied()
+                .filter(|component| component_passes(*component, args))
+            {
+                roi_quads.items.push(component_bbox_quad(component));
+            }
+            decoder.apply_into(
+                DecodeQuadsArgs {
+                    frame: src.as_frame(),
+                    quads: &roi_quads,
+                },
+                &mut detections,
+            )?;
+            stats.bbox_decode_total.push(bbox_start.elapsed());
+            stats.bbox_candidate_quads.push(roi_quads.items.len());
+            bbox_detections = detections.items.len();
+            stats.bbox_detections.push(bbox_detections);
+            roi_quads.items.clear();
+        }
+        merge_rois(&mut component_rois, args);
+        dedupe_rois(&mut component_rois, args);
+        if score_rois && component_rois.len() > args.max_rois {
+            scored_rois.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+            component_rois.clear();
+            for (_, roi) in scored_rois.iter().copied().take(args.max_rois) {
+                component_rois.push(roi);
+            }
+            merge_rois(&mut component_rois, args);
+            dedupe_rois(&mut component_rois, args);
+        }
+        let merged_roi_count = component_rois.len();
+        let merged_roi_area = total_roi_area(&component_rois);
+        stats.roi_count.push(merged_roi_count);
+        stats.roi_area_pixels.push(merged_roi_area);
+        for roi in component_rois.iter().copied() {
+            let (quads, _) =
+                quad_finder.apply_roi(CandidateQuadFinderRoiArgs { mask: &mask, roi })?;
+            roi_quads.items.extend(quads.items.iter().copied());
+        }
+        let roi_elapsed = roi_start.elapsed();
+        stats.roi_contours.push(roi_elapsed);
+        stats.roi_candidate_quads.push(roi_quads.items.len());
+
+        let decode_start = Instant::now();
+        decoder.apply_into(
+            DecodeQuadsArgs {
+                frame: src.as_frame(),
+                quads: &roi_quads,
+            },
+            &mut detections,
+        )?;
+        stats.roi_decode.push(decode_start.elapsed());
+        stats.roi_detections.push(detections.items.len());
+        stats.roi_total.push(roi_total_start.elapsed());
+        if let Some(writer) = &mut csv {
+            let ccl_elapsed = match args.roi_ccl {
+                RoiCcl::RunLength => run_elapsed,
+                RoiCcl::Block2x2 => block_elapsed,
+                RoiCcl::BlockDecisionTree => bdt_elapsed,
+            };
+            let estimated = threshold_elapsed
+                .saturating_add(ccl_elapsed)
+                .saturating_add(roi_elapsed);
+            writeln!(
+                writer,
+                "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+                stats.frames,
+                full_candidates,
+                full_detections,
+                selected_component_count,
+                selected_filter.kept,
+                merged_roi_count,
+                merged_roi_area,
+                roi_quads.items.len(),
+                detections.items.len(),
+                bbox_detections,
+                selected_filter.rejected_width,
+                selected_filter.rejected_height,
+                selected_filter.rejected_area_low,
+                selected_filter.rejected_area_high,
+                selected_filter.rejected_extent_low,
+                selected_filter.rejected_extent_high,
+                selected_filter.rejected_aspect,
+                threshold_elapsed.as_micros(),
+                run_elapsed.as_micros(),
+                block_elapsed.as_micros(),
+                roi_elapsed.as_micros(),
+                estimated.as_micros()
+            )?;
+        }
+
+        stats.frames = stats.frames.saturating_add(1);
+        if args.max_frames.is_some_and(|max| stats.frames >= max) {
+            break;
+        }
+    }
+
+    let report = render_report(&raw_gray, args, &stats);
+    if let Some(out) = out {
+        if let Some(parent) = out.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(out, report)?;
+    } else {
+        print!("{report}");
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, Default)]
+struct FilterStats {
+    kept: usize,
+    rejected_width: usize,
+    rejected_height: usize,
+    rejected_area_low: usize,
+    rejected_area_high: usize,
+    rejected_extent_low: usize,
+    rejected_extent_high: usize,
+    rejected_aspect: usize,
+}
+
+fn filtered_component_stats(kept: usize, total: usize) -> FilterStats {
+    FilterStats {
+        kept,
+        rejected_width: total.saturating_sub(kept),
+        ..FilterStats::default()
+    }
+}
+
+fn component_filter_config(args: Args) -> ComponentFilterConfig {
+    if args.disable_component_prefilter {
+        return ComponentFilterConfig::default();
+    }
+    ComponentFilterConfig {
+        min_area: Some(args.min_area),
+        max_area: Some(args.max_area),
+        min_width: Some(args.min_width),
+        max_width: None,
+        min_height: Some(args.min_height),
+        max_height: None,
+        min_extent_percent: Some(args.min_extent_percent),
+        max_extent_percent: Some(args.max_extent_percent),
+        min_aspect_x100: Some(args.min_aspect_x100),
+        max_aspect_x100: Some(args.max_aspect_x100),
+    }
+}
+
+fn component_passes(component: eidos_mask::Component, args: Args) -> bool {
+    component_reject_reason(component, args).is_none()
+}
+
+#[derive(Clone, Copy)]
+enum RejectReason {
+    Width,
+    Height,
+    AreaLow,
+    AreaHigh,
+    ExtentLow,
+    ExtentHigh,
+    Aspect,
+}
+
+fn component_reject_reason(component: eidos_mask::Component, args: Args) -> Option<RejectReason> {
+    if args.disable_component_prefilter {
+        return None;
+    }
+    let width = component.width();
+    let height = component.height();
+    if width < args.min_width {
+        return Some(RejectReason::Width);
+    }
+    if height < args.min_height {
+        return Some(RejectReason::Height);
+    }
+    if component.area < args.min_area {
+        return Some(RejectReason::AreaLow);
+    }
+    if component.area > args.max_area {
+        return Some(RejectReason::AreaHigh);
+    }
+    let bbox_area = width.saturating_mul(height).max(1);
+    let extent_percent = component.area.saturating_mul(100) / bbox_area;
+    if extent_percent < args.min_extent_percent {
+        return Some(RejectReason::ExtentLow);
+    }
+    if extent_percent > args.max_extent_percent {
+        return Some(RejectReason::ExtentHigh);
+    }
+    let min_side = width.min(height).max(1);
+    let max_side = width.max(height);
+    let aspect_x100 = max_side.saturating_mul(100) / min_side;
+    if aspect_x100 < args.min_aspect_x100 || aspect_x100 > args.max_aspect_x100 {
+        return Some(RejectReason::Aspect);
+    }
+    None
+}
+
+fn render_report(raw_gray: &std::path::Path, args: Args, stats: &Stats) -> String {
+    let mut out = String::new();
+    out.push_str("# ArUco Component Prefilter Primitive Metrics\n\n");
+    out.push_str("- algorithm: `adaptive_mean_mask_then_run_length_components`\n");
+    out.push_str("- purpose: measure reusable row-run CCL as a contour-avoidance candidate prefilter, then run existing Suzuki-Abe ROI quad extraction only on surviving components.\n");
+    out.push_str(&format!("- source: `{}`\n", raw_gray.display()));
+    out.push_str(&format!("- size: {}x{}\n", args.width, args.height));
+    out.push_str(&format!("- frames: {}\n", stats.frames));
+    out.push_str(&format!(
+        "- prefilter: roi_ccl={}, min_width={}, min_height={}, min_area={}, max_area={}, min_extent_percent={}, max_extent_percent={}, min_aspect_x100={}, max_aspect_x100={}, roi_pad={}, roi_pad_max={}, roi_pad_divisor={}, merge_gap={}, max_rois={}, mask_row_bands={}\n\n",
+        args.roi_ccl.label(),
+        args.min_width,
+        args.min_height,
+        args.min_area,
+        args.max_area,
+        args.min_extent_percent,
+        args.max_extent_percent,
+        args.min_aspect_x100,
+        args.max_aspect_x100,
+        args.roi_pad,
+        args.roi_pad_max,
+        args.roi_pad_divisor,
+        args.merge_gap,
+        args.max_rois,
+        args.mask_row_bands
+    ));
+    out.push_str("| Stage | Avg | P50 | P95 | Max |\n");
+    out.push_str("| --- | ---: | ---: | ---: | ---: |\n");
+    out.push_str(&stats.full_detector.row("full_detector_suzuki_external"));
+    out.push_str(&stats.threshold.row("mask_prep_adaptive_mean_invert"));
+    out.push_str(
+        &stats
+            .threshold_column_init
+            .row("mask_prep_column_init"),
+    );
+    out.push_str(
+        &stats
+            .threshold_column_update
+            .row("mask_prep_column_update"),
+    );
+    out.push_str(&stats.threshold_rows.row("mask_prep_threshold_rows"));
+    out.push_str(&stats.run_length.row("run_length_ccl_no_label_image"));
+    out.push_str(&stats.run_length_scan.row("run_length_ccl_scan"));
+    out.push_str(&stats.run_length_finalize.row("run_length_ccl_finalize"));
+    out.push_str(&stats.block2x2.row("block2x2_run_length_ccl_no_label_image"));
+    out.push_str(&stats.block2x2_scan.row("block2x2_ccl_scan"));
+    out.push_str(&stats.block2x2_finalize.row("block2x2_ccl_finalize"));
+    out.push_str(
+        &stats
+            .block_decision_tree
+            .row("block_decision_tree_ccl_label_image"),
+    );
+    out.push_str(
+        &stats
+            .block_decision_tree_scan
+            .row("block_decision_tree_ccl_scan"),
+    );
+    out.push_str(
+        &stats
+            .block_decision_tree_finalize
+            .row("block_decision_tree_ccl_finalize"),
+    );
+    out.push_str(&stats.roi_contours.row("roi_suzuki_quad_candidates"));
+    out.push_str(&stats.roi_decode.row("roi_decode"));
+    out.push_str(&stats.roi_total.row("roi_prefilter_candidate_decode_total"));
+    out.push_str(&stats.bbox_decode_total.row("bbox_direct_decode_total"));
+    out.push_str("\n| Count | Min | Avg | Max |\n");
+    out.push_str("| --- | ---: | ---: | ---: |\n");
+    out.push_str(
+        &stats
+            .full_detector_candidates
+            .row("full_detector_candidate_quads"),
+    );
+    out.push_str(
+        &stats
+            .full_detector_detections
+            .row("full_detector_detections"),
+    );
+    out.push_str(&stats.run_length_components.row("run_length_components"));
+    out.push_str(&stats.block2x2_components.row("block2x2_components"));
+    out.push_str(
+        &stats
+            .block_decision_tree_components
+            .row("block_decision_tree_components"),
+    );
+    out.push_str(&stats.run_length_prefiltered.row("run_length_prefiltered"));
+    out.push_str(&stats.block2x2_prefiltered.row("block2x2_prefiltered"));
+    out.push_str(
+        &stats
+            .block_decision_tree_prefiltered
+            .row("block_decision_tree_prefiltered"),
+    );
+    out.push_str(&stats.roi_count.row("merged_roi_count"));
+    out.push_str(&stats.roi_area_pixels.row("merged_roi_area_pixels"));
+    out.push_str(&stats.roi_candidate_quads.row("roi_candidate_quads"));
+    out.push_str(&stats.roi_detections.row("roi_detections"));
+    out.push_str(&stats.bbox_candidate_quads.row("bbox_candidate_quads"));
+    out.push_str(&stats.bbox_detections.row("bbox_detections"));
+    out.push_str(&stats.rejected_width.row("rejected_width"));
+    out.push_str(&stats.rejected_height.row("rejected_height"));
+    out.push_str(&stats.rejected_area_low.row("rejected_area_low"));
+    out.push_str(&stats.rejected_area_high.row("rejected_area_high"));
+    out.push_str(&stats.rejected_extent_low.row("rejected_extent_low"));
+    out.push_str(&stats.rejected_extent_high.row("rejected_extent_high"));
+    out.push_str(&stats.rejected_aspect.row("rejected_aspect"));
+    out.push_str(&stats.run_length_runs.row("run_length_runs"));
+    out.push_str(
+        &stats
+            .run_length_zero_overlap_runs
+            .row("run_length_zero_overlap_runs"),
+    );
+    out.push_str(
+        &stats
+            .run_length_single_overlap_runs
+            .row("run_length_single_overlap_runs"),
+    );
+    out.push_str(
+        &stats
+            .run_length_multi_overlap_runs
+            .row("run_length_multi_overlap_runs"),
+    );
+    out.push_str(&stats.run_length_unions.row("run_length_unions"));
+    out.push_str(&stats.block2x2_runs.row("block2x2_runs"));
+    out.push_str(
+        &stats
+            .block_decision_tree_runs
+            .row("block_decision_tree_runs"),
+    );
+    out.push_str(
+        &stats
+            .run_length_scratch_bytes
+            .row("run_length_scratch_bytes"),
+    );
+    out.push_str(&stats.block2x2_scratch_bytes.row("block2x2_scratch_bytes"));
+    out.push_str(
+        &stats
+            .block_decision_tree_scratch_bytes
+            .row("block_decision_tree_scratch_bytes"),
+    );
+    out
+}
+
+impl RoiCcl {
+    fn label(self) -> &'static str {
+        match self {
+            Self::RunLength => "run_length",
+            Self::Block2x2 => "block2x2",
+            Self::BlockDecisionTree => "block_decision_tree",
+        }
+    }
+}
+
+fn component_score(component: eidos_mask::Component) -> u64 {
+    let width = component.width() as u64;
+    let height = component.height() as u64;
+    let bbox_area = width.saturating_mul(height).max(1);
+    let extent = (component.area as u64).saturating_mul(100) / bbox_area;
+    let square_score = 100u64.saturating_sub(width.max(height).saturating_sub(width.min(height)));
+    (component.area as u64)
+        .saturating_add(extent.saturating_mul(16))
+        .saturating_add(square_score.saturating_mul(8))
+}
+
+fn total_roi_area(rois: &[FrameRoi]) -> usize {
+    rois.iter()
+        .map(|roi| (roi.width as usize).saturating_mul(roi.height as usize))
+        .sum()
+}
+
+fn component_roi(component: eidos_mask::Component, args: Args) -> FrameRoi {
+    let pad = component_roi_pad(component, args);
+    let x0 = component.min_x.saturating_sub(pad);
+    let y0 = component.min_y.saturating_sub(pad);
+    let x1 = component
+        .max_x
+        .saturating_add(pad)
+        .min(args.width.saturating_sub(1) as u32);
+    let y1 = component
+        .max_y
+        .saturating_add(pad)
+        .min(args.height.saturating_sub(1) as u32);
+    FrameRoi {
+        x: x0,
+        y: y0,
+        width: x1.saturating_sub(x0).saturating_add(1),
+        height: y1.saturating_sub(y0).saturating_add(1),
+    }
+}
+
+fn component_roi_pad(component: eidos_mask::Component, args: Args) -> u32 {
+    let min_pad = args.roi_pad;
+    let max_pad = args.roi_pad_max.max(min_pad);
+    let divisor = args.roi_pad_divisor.max(1);
+    let dynamic = component.width().min(component.height()) / divisor;
+    dynamic.clamp(min_pad, max_pad)
+}
+
+fn component_bbox_quad(component: eidos_mask::Component) -> ArucoQuad {
+    ArucoQuad {
+        corners: [
+            PointI {
+                x: component.min_x as i32,
+                y: component.min_y as i32,
+            },
+            PointI {
+                x: component.max_x as i32,
+                y: component.min_y as i32,
+            },
+            PointI {
+                x: component.max_x as i32,
+                y: component.max_y as i32,
+            },
+            PointI {
+                x: component.min_x as i32,
+                y: component.max_y as i32,
+            },
+        ],
+    }
+}
+
+fn merge_rois(rois: &mut Vec<FrameRoi>, args: Args) {
+    if args.merge_gap == 0 || rois.len() < 2 {
+        return;
+    }
+    let mut index = 0usize;
+    while index < rois.len() {
+        let mut scan = index + 1;
+        while scan < rois.len() {
+            if rois_touch_or_nearly_touch(rois[index], rois[scan], args.merge_gap) {
+                rois[index] = roi_union(rois[index], rois[scan], args);
+                rois.swap_remove(scan);
+                scan = index + 1;
+            } else {
+                scan += 1;
+            }
+        }
+        index += 1;
+    }
+}
+
+fn dedupe_rois(rois: &mut Vec<FrameRoi>, args: Args) {
+    if rois.len() < 2 {
+        return;
+    }
+    rois.sort_by_key(|roi| {
+        (
+            roi.x,
+            roi.y,
+            roi.width.saturating_mul(roi.height),
+            roi.width,
+            roi.height,
+        )
+    });
+    let mut index = 0usize;
+    while index < rois.len() {
+        let mut scan = index + 1;
+        while scan < rois.len() {
+            if roi_contains_with_slop(rois[index], rois[scan], args.merge_gap)
+                || roi_contains_with_slop(rois[scan], rois[index], args.merge_gap)
+            {
+                rois[index] = roi_union(rois[index], rois[scan], args);
+                rois.swap_remove(scan);
+                scan = index + 1;
+            } else {
+                scan += 1;
+            }
+        }
+        index += 1;
+    }
+}
+
+fn roi_contains_with_slop(outer: FrameRoi, inner: FrameRoi, slop: u32) -> bool {
+    let outer_x1 = outer.x.saturating_add(outer.width.saturating_sub(1));
+    let outer_y1 = outer.y.saturating_add(outer.height.saturating_sub(1));
+    let inner_x1 = inner.x.saturating_add(inner.width.saturating_sub(1));
+    let inner_y1 = inner.y.saturating_add(inner.height.saturating_sub(1));
+    outer.x <= inner.x.saturating_add(slop)
+        && outer.y <= inner.y.saturating_add(slop)
+        && inner_x1 <= outer_x1.saturating_add(slop)
+        && inner_y1 <= outer_y1.saturating_add(slop)
+}
+
+fn rois_touch_or_nearly_touch(a: FrameRoi, b: FrameRoi, gap: u32) -> bool {
+    let ax1 = a.x.saturating_add(a.width.saturating_sub(1));
+    let ay1 = a.y.saturating_add(a.height.saturating_sub(1));
+    let bx1 = b.x.saturating_add(b.width.saturating_sub(1));
+    let by1 = b.y.saturating_add(b.height.saturating_sub(1));
+    a.x <= bx1.saturating_add(gap)
+        && b.x <= ax1.saturating_add(gap)
+        && a.y <= by1.saturating_add(gap)
+        && b.y <= ay1.saturating_add(gap)
+}
+
+fn roi_union(a: FrameRoi, b: FrameRoi, args: Args) -> FrameRoi {
+    let x0 = a.x.min(b.x);
+    let y0 = a.y.min(b.y);
+    let x1 =
+        a.x.saturating_add(a.width.saturating_sub(1))
+            .max(b.x.saturating_add(b.width.saturating_sub(1)))
+            .min(args.width.saturating_sub(1) as u32);
+    let y1 =
+        a.y.saturating_add(a.height.saturating_sub(1))
+            .max(b.y.saturating_add(b.height.saturating_sub(1)))
+            .min(args.height.saturating_sub(1) as u32);
+    FrameRoi {
+        x: x0,
+        y: y0,
+        width: x1.saturating_sub(x0).saturating_add(1),
+        height: y1.saturating_sub(y0).saturating_add(1),
+    }
+}
+
+impl StageStats {
+    fn push(&mut self, duration: Duration) {
+        self.values.push(duration.as_nanos());
+    }
+
+    fn row(&self, name: &str) -> String {
+        let summary = DurationSummary::from_ns(&self.values);
+        format!(
+            "| {name} | {} | {} | {} | {} |\n",
+            format_ns(summary.avg),
+            format_ns(summary.p50),
+            format_ns(summary.p95),
+            format_ns(summary.max)
+        )
+    }
+}
+
+impl CountStats {
+    fn push(&mut self, value: usize) {
+        self.values.push(value);
+    }
+
+    fn row(&self, name: &str) -> String {
+        if self.values.is_empty() {
+            return format!("| {name} | 0 | 0.00 | 0 |\n");
+        }
+        let min = self.values.iter().copied().min().unwrap_or(0);
+        let max = self.values.iter().copied().max().unwrap_or(0);
+        let avg = self.values.iter().sum::<usize>() as f64 / self.values.len() as f64;
+        format!("| {name} | {min} | {avg:.2} | {max} |\n")
+    }
+}
+
+#[derive(Default)]
+struct DurationSummary {
+    avg: u128,
+    p50: u128,
+    p95: u128,
+    max: u128,
+}
+
+impl DurationSummary {
+    fn from_ns(values: &[u128]) -> Self {
+        if values.is_empty() {
+            return Self::default();
+        }
+        let mut sorted = values.to_vec();
+        sorted.sort_unstable();
+        let total = sorted.iter().sum::<u128>();
+        Self {
+            avg: total / sorted.len() as u128,
+            p50: percentile(&sorted, 50),
+            p95: percentile(&sorted, 95),
+            max: *sorted.last().unwrap_or(&0),
+        }
+    }
+}
+
+fn percentile(sorted: &[u128], pct: usize) -> u128 {
+    if sorted.is_empty() {
+        return 0;
+    }
+    let index = ((sorted.len() - 1) * pct).div_ceil(100);
+    sorted[index.min(sorted.len() - 1)]
+}
+
+fn format_ns(ns: u128) -> String {
+    if ns >= 1_000_000 {
+        format!("{:.2} ms", ns as f64 / 1_000_000.0)
+    } else if ns >= 1_000 {
+        format!("{:.2} us", ns as f64 / 1_000.0)
+    } else {
+        format!("{ns} ns")
+    }
+}
+
+fn luma_frame(width: usize, height: usize) -> Result<LumaFrame, Box<dyn std::error::Error>> {
+    let resolution = Resolution::new(width as u32, height as u32).ok_or("invalid resolution")?;
+    let format = MediaFormat::new(FourCc::R8, resolution, ColorSpace::Unknown);
+    Ok(LumaFrame::from_frame_unchecked(
+        FrameLease::allocate_host_owned(format, 0)?,
+    ))
+}
+
+fn mask_frame(width: usize, height: usize) -> Result<MaskFrame, Box<dyn std::error::Error>> {
+    let resolution = Resolution::new(width as u32, height as u32).ok_or("invalid resolution")?;
+    let format = MediaFormat::new(FourCc::R8, resolution, ColorSpace::Unknown);
+    Ok(MaskFrame::from_frame_unchecked(
+        FrameLease::allocate_host_owned(format, 0)?,
+    ))
+}
+
+fn copy_gray_to_frame(raw: &[u8], frame: &mut LumaFrame) -> Result<(), Box<dyn std::error::Error>> {
+    let descriptor = frame.as_frame().descriptor();
+    let width = descriptor.width as usize;
+    let mut rows = frame.as_frame_mut().visible_rows_mut(0)?;
+    rows.for_each_row_mut(|y, mut row| {
+        row.data()[..width].copy_from_slice(&raw[y * width..y * width + width]);
+    });
+    Ok(())
+}
+
+fn write_mask_visible_rows(
+    writer: &mut BufWriter<File>,
+    mask: &MaskFrame,
+    width: usize,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let rows = mask.as_frame().visible_rows(0)?;
+    for y in 0..rows.len() {
+        let row = rows.row(y).ok_or("mask row missing")?;
+        writer.write_all(&row.data()[..width])?;
+    }
+    Ok(())
+}
+
+fn arg_value(args: &[String], name: &str) -> Option<String> {
+    args.windows(2)
+        .find_map(|pair| (pair[0] == name).then(|| pair[1].clone()))
+}
+
+fn flag_present(args: &[String], name: &str) -> bool {
+    args.iter().any(|arg| arg == name)
+}

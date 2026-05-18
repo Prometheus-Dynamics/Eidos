@@ -24,6 +24,29 @@ pub struct AdaptiveThresholdConfig {
     pub offset: i16,
 }
 
+impl AdaptiveThresholdConfig {
+    pub fn from_opencv_block_size(block_size: usize, offset: i16) -> Option<Self> {
+        if block_size < 3 || block_size % 2 == 0 {
+            return None;
+        }
+        Some(Self {
+            radius: block_size / 2,
+            offset,
+        })
+    }
+
+    pub fn opencv_block_size(self) -> usize {
+        self.radius.saturating_mul(2).saturating_add(1)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ThresholdPolarity {
+    #[default]
+    Binary,
+    BinaryInv,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BradleyRothThresholdConfig {
     pub radius: usize,
@@ -300,6 +323,10 @@ pub struct ComponentFilterConfig {
     pub max_width: Option<u32>,
     pub min_height: Option<u32>,
     pub max_height: Option<u32>,
+    pub min_extent_percent: Option<u32>,
+    pub max_extent_percent: Option<u32>,
+    pub min_aspect_x100: Option<u32>,
+    pub max_aspect_x100: Option<u32>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -333,10 +360,14 @@ pub struct ConnectedComponents {
     pub(crate) runs: Vec<ComponentRun>,
     pub(crate) previous_runs: Vec<ComponentRun>,
     pub(crate) current_runs: Vec<ComponentRun>,
+    pub(crate) compact_previous_runs: Vec<CompactComponentRun>,
+    pub(crate) compact_current_runs: Vec<CompactComponentRun>,
     pub(crate) parent_labels: Vec<u32>,
+    pub(crate) compact_parent_labels: Vec<u16>,
     pub(crate) final_labels: Vec<u32>,
     pub(crate) filter_label_marks: Vec<u32>,
     pub(crate) top_component_scratch: Vec<Component>,
+    pub(crate) provisional_components: Vec<ProvisionalComponent>,
     pub(crate) filter_generation: u32,
     pub(crate) components: Components,
     pub(crate) width: usize,
@@ -373,23 +404,46 @@ pub struct ComponentRunSpan {
 pub struct ConnectedComponentsDiagnostics {
     pub component_count: usize,
     pub run_count: usize,
+    pub zero_overlap_run_count: usize,
+    pub single_overlap_run_count: usize,
+    pub multi_overlap_run_count: usize,
+    pub union_count: usize,
     pub queue_high_water: usize,
     pub label_width_bits: u8,
     pub label_bytes: usize,
+    pub scan_ns: u128,
+    pub finalize_ns: u128,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ComponentRun {
-    pub(crate) y: u32,
-    pub(crate) start_x: u32,
-    pub(crate) end_x: u32,
+    pub(crate) y: u16,
+    pub(crate) start_x: u16,
+    pub(crate) end_x: u16,
     pub(crate) label: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CompactComponentRun {
+    pub(crate) start_x: u16,
+    pub(crate) end_x: u16,
+    pub(crate) label: u16,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ProvisionalComponent {
+    pub(crate) area: u32,
+    pub(crate) min_x: u16,
+    pub(crate) min_y: u16,
+    pub(crate) max_x: u16,
+    pub(crate) max_y: u16,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConnectedComponentsAlgorithm {
     RunLength,
     Block2x2RunLength,
+    BlockDecisionTree,
     FloodFill,
 }
 
@@ -799,6 +853,15 @@ pub struct AdaptiveMeanThreshold {
     pub(crate) roi_column_sums: Vec<u32>,
     pub(crate) luma_row_ring: Vec<u8>,
     pub(crate) luma_row_tags: Vec<usize>,
+    pub(crate) diagnostics: AdaptiveMeanThresholdDiagnostics,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AdaptiveMeanThresholdDiagnostics {
+    pub column_init_ns: u128,
+    pub column_update_ns: u128,
+    pub threshold_rows_ns: u128,
+    pub rows_processed: usize,
 }
 
 pub struct AdaptiveGaussianThreshold {

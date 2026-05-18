@@ -1,5 +1,6 @@
 use crate::{
-    AdaptiveGaussianThreshold, AdaptiveMeanThreshold, AdaptiveThresholdConfig,
+    AdaptiveGaussianThreshold, AdaptiveMeanThreshold, AdaptiveMeanThresholdDiagnostics,
+    AdaptiveThresholdConfig,
     BradleyRothThreshold, BradleyRothThresholdConfig, EidosResult, HysteresisThreshold,
     HysteresisThresholdConfig, HysteresisThresholdDiagnostics, IntegralNiblackThreshold,
     IntegralSauvolaThreshold, LocalThresholdConfig, MaskOutput, MaskOutputResult, MaskSpec,
