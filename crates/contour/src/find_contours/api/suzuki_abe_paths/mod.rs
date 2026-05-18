@@ -552,7 +552,7 @@ impl ContourFinder {
             .border_pixels_visited
             .saturating_add(contour.points.len() as u64);
 
-        let contour_index = if !self.config.external_only || !is_hole {
+        let contour_index = if !self.config.external_only {
             if contour.points.is_empty() {
                 None
             } else {
@@ -570,6 +570,21 @@ impl ContourFinder {
                     self.hierarchy[parent_index].first_child = Some(contour_index);
                 }
                 Some(contour_index)
+            }
+        } else if !is_hole {
+            if contour.points.is_empty() {
+                None
+            } else {
+                let contour_index = self.push_external_contour_if_accepted(contour);
+                if contour_index.is_some() {
+                    self.hierarchy.push(ContourHierarchyEntry {
+                        parent: None,
+                        first_child: None,
+                        next_sibling: None,
+                        is_hole,
+                    });
+                }
+                contour_index
             }
         } else {
             self.point_buffers.push(contour.points);
@@ -786,7 +801,7 @@ impl ContourFinder {
             .border_pixels_visited
             .saturating_add(contour.points.len() as u64);
 
-        let contour_index = if !self.config.external_only || !is_hole {
+        let contour_index = if !self.config.external_only {
             if contour.points.is_empty() {
                 None
             } else {
@@ -804,6 +819,21 @@ impl ContourFinder {
                     self.hierarchy[parent_index].first_child = Some(contour_index);
                 }
                 Some(contour_index)
+            }
+        } else if !is_hole {
+            if contour.points.is_empty() {
+                None
+            } else {
+                let contour_index = self.push_external_contour_if_accepted(contour);
+                if contour_index.is_some() {
+                    self.hierarchy.push(ContourHierarchyEntry {
+                        parent: None,
+                        first_child: None,
+                        next_sibling: None,
+                        is_hole,
+                    });
+                }
+                contour_index
             }
         } else {
             self.point_buffers.push(contour.points);
@@ -867,10 +897,16 @@ impl ContourFinder {
         height: usize,
         pixels: usize,
     ) {
+        let stage = self.metrics.level().records_detailed().then(Instant::now);
         self.background_marks.ensure_clear(pixels);
+        if let Some(stage) = stage {
+            self.metrics
+                .record_stage_timing(4, stage.elapsed().as_nanos());
+        }
         if width == 0 || height == 0 {
             return;
         }
+        let stage = self.metrics.level().records_detailed().then(Instant::now);
         if width <= u16::MAX as usize && height <= u16::MAX as usize {
             mark_frame_connected_background_with_queue(
                 mask_rows,
@@ -887,6 +923,10 @@ impl ContourFinder {
                 &mut self.background_marks,
                 &mut self.suzuki_background_runs_u32,
             );
+        }
+        if let Some(stage) = stage {
+            self.metrics
+                .record_stage_timing(5, stage.elapsed().as_nanos());
         }
     }
 

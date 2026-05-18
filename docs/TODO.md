@@ -837,9 +837,27 @@ Rules:
       3.17 ms quad filter, and 0 label setup across the 200-frame run. This
       says the main zero-quad ROI cost is background marking plus raster scan,
       not quad filtering or label setup.
-- [ ] Continue the contour-substage path by splitting external-only background
+- [x] Continue the contour-substage path by splitting external-only background
       marking into clear/setup and scan/fill timing, so we know whether to
       optimize mark-plane clearing or background traversal first.
+      Completed by recording contour detailed stage IDs for background mark
+      clearing and background scan/fill separately. Local proof:
+      `metrics/current/component_prefilter_zero_quad_background_split_x86_1280x800_200f.md`
+      had zero count mismatches. CM5 report:
+      `metrics/current/cm5/component_prefilter_zero_quad_background_split_cm5_neon_1280x800_200f.md`.
+      Result: CM5 estimated total was 2.77 ms avg / 3.25 ms P95 / 3.90 ms max,
+      with ROI at 629.70 us avg / 1.05 ms P95 / 1.61 ms max. Zero-quad
+      background was 42.48 ms total; background clear was only 2 us total,
+      while background scan/fill was 42.12 ms. Therefore mark-plane clearing is
+      not worth chasing. The real target is avoiding or reducing the
+      frame-connected background traversal for external-only ROI candidate
+      extraction.
+- [ ] Continue the background-scan path by adding a foreground-start-only
+      external contour prototype for ROI candidate extraction, preserving
+      current quads and comparing against Suzuki external on the same ROIs.
+- [ ] Improve contour generally by adding a documented stage-ID map for contour
+      detailed metrics, so future report consumers do not rely on implicit
+      numeric stage IDs.
 - [ ] Improve ROI generally by investigating an external-only contour mode that
       avoids full ROI background marking when the candidate finder only needs
       foreground external borders, preserving current quads before replacing

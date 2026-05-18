@@ -110,6 +110,8 @@ struct RoiTimingRecord {
     elapsed_us: u128,
     quads: usize,
     contour_background_us: u128,
+    contour_background_clear_us: u128,
+    contour_background_scan_us: u128,
     contour_label_setup_us: u128,
     contour_raster_follow_us: u128,
     contour_filter_us: u128,
@@ -134,6 +136,8 @@ struct RoiAreaBandTotals {
     zero_quad_rois: usize,
     zero_quad_elapsed_us: u128,
     zero_quad_background_us: u128,
+    zero_quad_background_clear_us: u128,
+    zero_quad_background_scan_us: u128,
     zero_quad_label_setup_us: u128,
     zero_quad_raster_follow_us: u128,
     zero_quad_filter_us: u128,
@@ -266,6 +270,8 @@ struct Stats {
     roi_area_bands: [RoiAreaBandTotals; ROI_AREA_BANDS.len()],
     roi_quad_correlation: RoiQuadCorrelationStats,
     zero_quad_contour_background: StageStats,
+    zero_quad_contour_background_clear: StageStats,
+    zero_quad_contour_background_scan: StageStats,
     zero_quad_contour_label_setup: StageStats,
     zero_quad_contour_raster_follow: StageStats,
     zero_quad_contour_filter: StageStats,
@@ -857,6 +863,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let before_quads = roi_quads.items.len();
             let roi_area = roi_area(roi);
             let mut contour_background_us = 0u128;
+            let mut contour_background_clear_us = 0u128;
+            let mut contour_background_scan_us = 0u128;
             let mut contour_label_setup_us = 0u128;
             let mut contour_raster_follow_us = 0u128;
             let mut contour_filter_us = 0u128;
@@ -875,6 +883,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             &mut roi_quads,
                         )?;
                         contour_background_us = report.contour_background_elapsed.as_micros();
+                        contour_background_clear_us =
+                            report.contour_background_clear_elapsed.as_micros();
+                        contour_background_scan_us =
+                            report.contour_background_scan_elapsed.as_micros();
                         contour_label_setup_us = report.contour_label_setup_elapsed.as_micros();
                         contour_raster_follow_us = report.contour_raster_follow_elapsed.as_micros();
                         contour_filter_us = report.filter_elapsed.as_micros();
@@ -902,6 +914,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         elapsed_us,
                         quads,
                         contour_background_us,
+                        contour_background_clear_us,
+                        contour_background_scan_us,
                         contour_label_setup_us,
                         contour_raster_follow_us,
                         contour_filter_us,
@@ -917,6 +931,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     elapsed_us,
                     quads,
                     contour_background_us,
+                    contour_background_clear_us,
+                    contour_background_scan_us,
                     contour_label_setup_us,
                     contour_raster_follow_us,
                     contour_filter_us,
@@ -933,6 +949,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         elapsed_us,
                         quads,
                         contour_background_us,
+                        contour_background_clear_us,
+                        contour_background_scan_us,
                         contour_label_setup_us,
                         contour_raster_follow_us,
                         contour_filter_us,
@@ -951,6 +969,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         .zero_quad_contour_background
                         .push(duration_from_micros(contour_background_us));
                     stats
+                        .zero_quad_contour_background_clear
+                        .push(duration_from_micros(contour_background_clear_us));
+                    stats
+                        .zero_quad_contour_background_scan
+                        .push(duration_from_micros(contour_background_scan_us));
+                    stats
                         .zero_quad_contour_label_setup
                         .push(duration_from_micros(contour_label_setup_us));
                     stats
@@ -967,6 +991,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             elapsed_us,
                             quads,
                             contour_background_us,
+                            contour_background_clear_us,
+                            contour_background_scan_us,
                             contour_label_setup_us,
                             contour_raster_follow_us,
                             contour_filter_us,
@@ -2588,6 +2614,16 @@ fn render_zero_quad_contour_substage_report(out: &mut String, stats: &Stats) {
     out.push_str("| Substage | Avg | P50 | P95 | Max | Total |\n");
     out.push_str("| --- | ---: | ---: | ---: | ---: | ---: |\n");
     render_stage_total_row(out, "background", &stats.zero_quad_contour_background);
+    render_stage_total_row(
+        out,
+        "background_clear",
+        &stats.zero_quad_contour_background_clear,
+    );
+    render_stage_total_row(
+        out,
+        "background_scan",
+        &stats.zero_quad_contour_background_scan,
+    );
     render_stage_total_row(out, "label_setup", &stats.zero_quad_contour_label_setup);
     render_stage_total_row(out, "raster_follow", &stats.zero_quad_contour_raster_follow);
     render_stage_total_row(out, "quad_filter", &stats.zero_quad_contour_filter);
@@ -3020,6 +3056,12 @@ fn add_roi_area_band_sample(
         band.zero_quad_background_us = band
             .zero_quad_background_us
             .saturating_add(sample.contour_background_us);
+        band.zero_quad_background_clear_us = band
+            .zero_quad_background_clear_us
+            .saturating_add(sample.contour_background_clear_us);
+        band.zero_quad_background_scan_us = band
+            .zero_quad_background_scan_us
+            .saturating_add(sample.contour_background_scan_us);
         band.zero_quad_label_setup_us = band
             .zero_quad_label_setup_us
             .saturating_add(sample.contour_label_setup_us);
