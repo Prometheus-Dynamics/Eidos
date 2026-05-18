@@ -1113,8 +1113,8 @@ impl ConnectedComponents {
         #[cfg(not(feature = "metrics"))]
         let run_emit_ns = 0u128;
         let mut scan_timings = CclScanTimings::default();
-        let mut first_raw_runs = Vec::new();
-        let mut last_raw_runs = Vec::new();
+        let mut first_boundary_runs = Vec::new();
+        let mut last_boundary_runs = Vec::new();
         let scan_start = Instant::now();
         #[cfg(all(
             feature = "x86",
@@ -1176,10 +1176,22 @@ impl ConnectedComponents {
                     }
                 }
                 if local_y == 0 {
-                    first_raw_runs.push(run);
+                    first_boundary_runs.push(CclBandBoundaryRun {
+                        band_index: band.index,
+                        local_label: run.label as u32,
+                        y: band.start_y,
+                        start_x: run.start_x as u32,
+                        end_x: run.end_x as u32,
+                    });
                 }
                 if local_y + 1 == height {
-                    last_raw_runs.push(run);
+                    last_boundary_runs.push(CclBandBoundaryRun {
+                        band_index: band.index,
+                        local_label: run.label as u32,
+                        y: band.end_y.saturating_sub(1),
+                        start_x: run.start_x as u32,
+                        end_x: run.end_x as u32,
+                    });
                 }
                 #[cfg(feature = "metrics")]
                 let run_emit_start = Instant::now();
@@ -1234,17 +1246,13 @@ impl ConnectedComponents {
             });
         }
 
-        let first_boundary_runs = boundary_runs_from_compact(
-            band.index,
-            band.start_y,
-            &first_raw_runs,
+        finalize_boundary_run_labels(
+            &mut first_boundary_runs,
             &mut self.compact_parent_labels,
             &self.final_labels,
         );
-        let last_boundary_runs = boundary_runs_from_compact(
-            band.index,
-            band.end_y.saturating_sub(1),
-            &last_raw_runs,
+        finalize_boundary_run_labels(
+            &mut last_boundary_runs,
             &mut self.compact_parent_labels,
             &self.final_labels,
         );
@@ -2134,29 +2142,23 @@ struct CclBandOutput {
     diagnostics: ConnectedComponentsDiagnostics,
 }
 
-fn boundary_runs_from_compact(
-    band_index: usize,
-    y: u32,
-    runs: &[CompactComponentRun],
+fn finalize_boundary_run_labels(
+    runs: &mut Vec<CclBandBoundaryRun>,
     parent_labels: &mut [u16],
     final_labels: &[u32],
-) -> Vec<CclBandBoundaryRun> {
-    let mut boundary_runs = Vec::with_capacity(runs.len());
-    for run in runs {
-        let root = find_label_u16(parent_labels, run.label) as usize;
+) {
+    let mut write = 0usize;
+    for read in 0..runs.len() {
+        let root = find_label_u16(parent_labels, runs[read].local_label as u16) as usize;
         let local_label = final_labels.get(root).copied().unwrap_or(0);
         if local_label == 0 {
             continue;
         }
-        boundary_runs.push(CclBandBoundaryRun {
-            band_index,
-            local_label,
-            y,
-            start_x: run.start_x as u32,
-            end_x: run.end_x as u32,
-        });
+        runs[read].local_label = local_label;
+        runs[write] = runs[read];
+        write += 1;
     }
-    boundary_runs
+    runs.truncate(write);
 }
 
 fn assign_compact_run_label_with_components(
