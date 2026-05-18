@@ -352,6 +352,8 @@ impl ConnectedComponents {
             previous_index_advance_count: 0,
             overlap_scan_iteration_count: 0,
             root_find_count: 0,
+            root_canonical_hit_count: 0,
+            root_full_walk_count: 0,
             union_attempt_count: 0,
             parent_rewrite_count: 0,
             queue_high_water,
@@ -550,6 +552,12 @@ impl ConnectedComponents {
             scan_counters.root_find_count = scan_counters
                 .root_find_count
                 .saturating_add(diagnostics.root_find_count);
+            scan_counters.root_canonical_hit_count = scan_counters
+                .root_canonical_hit_count
+                .saturating_add(diagnostics.root_canonical_hit_count);
+            scan_counters.root_full_walk_count = scan_counters
+                .root_full_walk_count
+                .saturating_add(diagnostics.root_full_walk_count);
             scan_counters.union_attempt_count = scan_counters
                 .union_attempt_count
                 .saturating_add(diagnostics.union_attempt_count);
@@ -682,6 +690,8 @@ impl ConnectedComponents {
             previous_index_advance_count: scan_counters.previous_index_advance_count,
             overlap_scan_iteration_count: scan_counters.overlap_scan_iteration_count,
             root_find_count: scan_counters.root_find_count,
+            root_canonical_hit_count: scan_counters.root_canonical_hit_count,
+            root_full_walk_count: scan_counters.root_full_walk_count,
             union_attempt_count: scan_counters.union_attempt_count,
             parent_rewrite_count: scan_counters.parent_rewrite_count,
             queue_high_water: 0,
@@ -918,6 +928,8 @@ impl ConnectedComponents {
             previous_index_advance_count: 0,
             overlap_scan_iteration_count: 0,
             root_find_count: 0,
+            root_canonical_hit_count: 0,
+            root_full_walk_count: 0,
             union_attempt_count: 0,
             parent_rewrite_count: 0,
             queue_high_water: 0,
@@ -1119,6 +1131,8 @@ impl ConnectedComponents {
             previous_index_advance_count: scan_counters.previous_index_advance_count,
             overlap_scan_iteration_count: scan_counters.overlap_scan_iteration_count,
             root_find_count: scan_counters.root_find_count,
+            root_canonical_hit_count: scan_counters.root_canonical_hit_count,
+            root_full_walk_count: scan_counters.root_full_walk_count,
             union_attempt_count: scan_counters.union_attempt_count,
             parent_rewrite_count: scan_counters.parent_rewrite_count,
             queue_high_water: 0,
@@ -1327,6 +1341,8 @@ impl ConnectedComponents {
                 previous_index_advance_count: scan_counters.previous_index_advance_count,
                 overlap_scan_iteration_count: scan_counters.overlap_scan_iteration_count,
                 root_find_count: scan_counters.root_find_count,
+                root_canonical_hit_count: scan_counters.root_canonical_hit_count,
+                root_full_walk_count: scan_counters.root_full_walk_count,
                 union_attempt_count: scan_counters.union_attempt_count,
                 parent_rewrite_count: scan_counters.parent_rewrite_count,
                 queue_high_water: 0,
@@ -1457,6 +1473,8 @@ impl ConnectedComponents {
             previous_index_advance_count: 0,
             overlap_scan_iteration_count: 0,
             root_find_count: 0,
+            root_canonical_hit_count: 0,
+            root_full_walk_count: 0,
             union_attempt_count: 0,
             parent_rewrite_count: 0,
             queue_high_water: 0,
@@ -2217,6 +2235,8 @@ struct CclScanCounters {
     previous_index_advance_count: usize,
     overlap_scan_iteration_count: usize,
     root_find_count: usize,
+    root_canonical_hit_count: usize,
+    root_full_walk_count: usize,
     union_attempt_count: usize,
     parent_rewrite_count: usize,
 }
@@ -2320,14 +2340,14 @@ fn assign_compact_run_label_with_components(
         }
         1 => {
             counters.root_find_count = counters.root_find_count.saturating_add(1);
-            let root = find_label_u16_if_needed(parent_labels, first_label);
+            let root = find_label_u16_counted(parent_labels, first_label, counters);
             current.label = root;
             merge_compact_run_into_component(current, y, root, components);
             CompactRunOverlap::Single
         }
         _ => {
             counters.root_find_count = counters.root_find_count.saturating_add(1);
-            let mut root = find_label_u16_if_needed(parent_labels, first_label);
+            let mut root = find_label_u16_counted(parent_labels, first_label, counters);
             current.label = root;
             merge_compact_run_into_component(current, y, root, components);
             let mut unions = 0usize;
@@ -2338,8 +2358,13 @@ fn assign_compact_run_label_with_components(
                 }
                 counters.union_attempt_count = counters.union_attempt_count.saturating_add(1);
                 counters.root_find_count = counters.root_find_count.saturating_add(1);
-                let (new_root, rewrote_parent) =
-                    union_root_with_components(parent_labels, root, previous.label, components);
+                let (new_root, rewrote_parent) = union_root_with_components(
+                    parent_labels,
+                    root,
+                    previous.label,
+                    components,
+                    counters,
+                );
                 root = new_root;
                 if rewrote_parent {
                     counters.parent_rewrite_count = counters.parent_rewrite_count.saturating_add(1);
@@ -2425,14 +2450,14 @@ fn assign_compact_run_label_four_with_components(
         }
         1 => {
             counters.root_find_count = counters.root_find_count.saturating_add(1);
-            let root = find_label_u16_if_needed(parent_labels, first_label);
+            let root = find_label_u16_counted(parent_labels, first_label, counters);
             current.label = root;
             merge_compact_run_into_component(current, y, root, components);
             CompactRunOverlap::Single
         }
         _ => {
             counters.root_find_count = counters.root_find_count.saturating_add(1);
-            let mut root = find_label_u16_if_needed(parent_labels, first_label);
+            let mut root = find_label_u16_counted(parent_labels, first_label, counters);
             current.label = root;
             merge_compact_run_into_component(current, y, root, components);
             let mut unions = 0usize;
@@ -2443,8 +2468,13 @@ fn assign_compact_run_label_four_with_components(
                 }
                 counters.union_attempt_count = counters.union_attempt_count.saturating_add(1);
                 counters.root_find_count = counters.root_find_count.saturating_add(1);
-                let (new_root, rewrote_parent) =
-                    union_root_with_components(parent_labels, root, previous.label, components);
+                let (new_root, rewrote_parent) = union_root_with_components(
+                    parent_labels,
+                    root,
+                    previous.label,
+                    components,
+                    counters,
+                );
                 root = new_root;
                 if rewrote_parent {
                     counters.parent_rewrite_count = counters.parent_rewrite_count.saturating_add(1);
@@ -2560,8 +2590,9 @@ fn union_root_with_components(
     left_root: u16,
     right: u16,
     components: &mut [ProvisionalComponent],
+    counters: &mut CclScanCounters,
 ) -> (u16, bool) {
-    let right_root = find_label_u16_if_needed(parents, right);
+    let right_root = find_label_u16_counted(parents, right, counters);
     union_component_roots(parents, left_root, right_root, components)
 }
 
@@ -2604,13 +2635,37 @@ fn find_label_u16(parents: &mut [u16], label: u16) -> u16 {
 }
 
 #[inline(always)]
-fn find_label_u16_if_needed(parents: &mut [u16], label: u16) -> u16 {
+fn find_label_u16_counted(parents: &mut [u16], label: u16, counters: &mut CclScanCounters) -> u16 {
+    #[cfg(not(feature = "ccl-root-hit-diagnostics"))]
+    let _ = &mut *counters;
     let parent = parents[label as usize];
     if parent == label {
+        record_root_canonical_hit(counters);
         label
     } else {
+        record_root_full_walk(counters);
         find_label_u16_from_parent(parents, label, parent)
     }
+}
+
+#[inline(always)]
+fn record_root_canonical_hit(counters: &mut CclScanCounters) {
+    #[cfg(feature = "ccl-root-hit-diagnostics")]
+    {
+        counters.root_canonical_hit_count = counters.root_canonical_hit_count.saturating_add(1);
+    }
+    #[cfg(not(feature = "ccl-root-hit-diagnostics"))]
+    let _ = counters;
+}
+
+#[inline(always)]
+fn record_root_full_walk(counters: &mut CclScanCounters) {
+    #[cfg(feature = "ccl-root-hit-diagnostics")]
+    {
+        counters.root_full_walk_count = counters.root_full_walk_count.saturating_add(1);
+    }
+    #[cfg(not(feature = "ccl-root-hit-diagnostics"))]
+    let _ = counters;
 }
 
 #[inline(always)]

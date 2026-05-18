@@ -75,6 +75,7 @@ x86 = [
     "eidos-scratch/x86",
 ]
 ccl-substage-timing = ["eidos-mask/ccl-substage-timing"]
+ccl-root-hit-diagnostics = ["eidos-mask/ccl-root-hit-diagnostics"]
 threshold-substage-timing = ["eidos-mask/threshold-substage-timing"]
 
 [lints]

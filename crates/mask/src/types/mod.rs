@@ -517,6 +517,8 @@ pub struct ConnectedComponentsDiagnostics {
     pub previous_index_advance_count: usize,
     pub overlap_scan_iteration_count: usize,
     pub root_find_count: usize,
+    pub root_canonical_hit_count: usize,
+    pub root_full_walk_count: usize,
     pub union_attempt_count: usize,
     pub parent_rewrite_count: usize,
     pub queue_high_water: usize,

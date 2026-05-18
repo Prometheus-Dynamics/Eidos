@@ -325,9 +325,29 @@ Rules:
       to 25. CM5 CCL averaged 1.19 ms, P95 was 1.44 ms, and max was 1.81 ms.
       This is keepable because counts stayed identical: 4,355.54 components
       avg, 7.54 prefiltered avg, and 0.94 detections avg.
-- [ ] Continue the root-fast path by adding a diagnostics-only canonical-parent
+- [x] Continue the root-fast path by adding a diagnostics-only canonical-parent
       counter for full reports, so we can prove how often the cheap branch wins
       without enabling per-run timers.
+      Kept behind `ccl-root-hit-diagnostics`. The diagnostic build records
+      canonical hits and full walks, while the normal build leaves those fields
+      at zero so the standard performance gate does not pay per-root counter
+      increments. x86 diagnostic report:
+      `metrics/current/component_prefilter_ccl_root_hit_counts_x86_1280x800_200f.md`.
+      CM5 diagnostic report:
+      `metrics/current/cm5/component_prefilter_ccl_root_hit_counts_cm5_neon_1280x800_200f.md`.
+      Normal gated x86 report:
+      `metrics/current/component_prefilter_ccl_root_hit_gated_normal_x86_1280x800_200f.md`.
+      Result: the diagnostic run proved the current root fast path is valid:
+      13,237.51 average canonical hits per frame versus only 23.68 full walks,
+      roughly 99.8% canonical. The CM5 diagnostic run was slower and noisier
+      because of the extra counter increments, so this stays diagnostic-only.
+- [ ] Continue the root-fast measurement path by making the report explicitly
+      print whether `ccl-root-hit-diagnostics` is active, matching the existing
+      substage timing feature table.
+- [ ] Improve CCL measurement generally by adding a low-overhead "counter
+      profile" preset that enables root-hit diagnostics and other cheap CCL
+      counters in one named benchmark configuration, separate from the normal
+      speed gate.
 - [x] Improve CCL root handling generally by testing whether union can skip the
       right-root lookup when `parents[right]` is already equal to the current
       left root, preserving exact component merges and counters.
