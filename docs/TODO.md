@@ -130,6 +130,29 @@ Rules:
 - [ ] Improve CCL generally by reducing run scan cost on frame 38: investigate
       row-run carry state and overlap-loop branch layout, since scan remains
       about 1.77 ms max on CM5 while finalization is now only about 52 us max.
+- [x] Specialize the hot run-length CCL overlap path for four-connectivity.
+      This removes the generic connectivity match and saturating edge expansion
+      from the common prefilter path while preserving the existing generic
+      eight-connectivity path. x86 output columns through rejection counters
+      matched the previous CCL short-circuit report exactly.
+      x86 result:
+      `metrics/current/component_prefilter_ccl_four_overlap_x86_1280x800_200f.md`.
+      CCL moved from 455.36 us avg / 683.43 us max to 404.75 us avg /
+      615.31 us max, and CCL scan moved from 438.94 us avg / 657.44 us max
+      to 389.27 us avg / 590.42 us max.
+      CM5 result:
+      `metrics/current/cm5/component_prefilter_ccl_four_overlap_cm5_neon_1280x800_200f.md`.
+      Estimated total moved from 2.77 ms avg / 3.31 ms P95 / 3.87 ms max /
+      35 frames over 3 ms to 2.67 ms avg / 3.16 ms P95 / 3.69 ms max /
+      23 frames over 3 ms. CCL moved from 1.24 ms avg / 1.82 ms max to
+      1.17 ms avg / 1.72 ms max.
+- [ ] Continue the four-connectivity CCL path by splitting the row loop into
+      explicit four- and eight-connectivity scan loops, so the hot four-connect
+      path does not branch per emitted run.
+- [ ] Improve the CCL system generally by adding a run-overlap micro-report for
+      frame 38 that counts previous-index advances, overlap scan iterations,
+      path-compression calls, and union calls without enabling per-run timers
+      in the normal gate.
 - [ ] Add early tiny-component accounting where correctness allows: reject
       components that can no longer reach `min_width`, `min_height`, or
       `min_area` before they pay the full general component bookkeeping cost.

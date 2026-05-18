@@ -988,17 +988,30 @@ impl ConnectedComponents {
                     end_x: end_x as u16,
                     label: 0,
                 };
-                let overlap = assign_compact_run_label_with_components(
-                    self.connectivity,
-                    &mut run,
-                    y as u16,
-                    &self.compact_previous_runs,
-                    &mut previous_index,
-                    &mut self.compact_parent_labels,
-                    &mut self.provisional_components,
-                    &mut next_label,
-                    &mut scan_timings,
-                );
+                let overlap = if self.connectivity == Connectivity::Four {
+                    assign_compact_run_label_four_with_components(
+                        &mut run,
+                        y as u16,
+                        &self.compact_previous_runs,
+                        &mut previous_index,
+                        &mut self.compact_parent_labels,
+                        &mut self.provisional_components,
+                        &mut next_label,
+                        &mut scan_timings,
+                    )
+                } else {
+                    assign_compact_run_label_with_components(
+                        self.connectivity,
+                        &mut run,
+                        y as u16,
+                        &self.compact_previous_runs,
+                        &mut previous_index,
+                        &mut self.compact_parent_labels,
+                        &mut self.provisional_components,
+                        &mut next_label,
+                        &mut scan_timings,
+                    )
+                };
                 match overlap {
                     CompactRunOverlap::Zero => {
                         zero_overlap_run_count = zero_overlap_run_count.saturating_add(1);
@@ -1525,10 +1538,10 @@ impl ConnectedComponents {
         self.prepare_filter_marks(max_label);
         let generation = self.filter_generation;
         for component in self.components.items.iter().copied() {
-            if component_matches_filter(component, config)
-                && let Some(mark) = self.filter_label_marks.get_mut(component.label as usize)
-            {
-                *mark = generation;
+            if component_matches_filter(component, config) {
+                if let Some(mark) = self.filter_label_marks.get_mut(component.label as usize) {
+                    *mark = generation;
+                }
             }
         }
 
@@ -1985,15 +1998,15 @@ fn component_matches_filter(component: Component, config: ComponentFilterConfig)
 }
 
 fn min_max_matches(value: u32, min: Option<u32>, max: Option<u32>) -> bool {
-    if let Some(min) = min
-        && value < min
-    {
-        return false;
+    if let Some(min) = min {
+        if value < min {
+            return false;
+        }
     }
-    if let Some(max) = max
-        && value > max
-    {
-        return false;
+    if let Some(max) = max {
+        if value > max {
+            return false;
+        }
     }
     true
 }
@@ -2196,6 +2209,96 @@ fn assign_compact_run_label_with_components(
         Connectivity::Four => current.end_x,
         Connectivity::Eight => current.end_x.saturating_add(1),
     };
+
+    #[cfg(all(feature = "metrics", feature = "ccl-substage-timing"))]
+    let overlap_start = Instant::now();
+    while previous_runs
+        .get(*previous_index)
+        .is_some_and(|previous| previous.end_x < current_start)
+    {
+        *previous_index += 1;
+    }
+
+    let mut scan = *previous_index;
+    let mut first_label = 0u16;
+    let mut overlap_count = 0usize;
+    while let Some(previous) = previous_runs.get(scan).copied() {
+        if previous.start_x > current_end {
+            break;
+        }
+        overlap_count = overlap_count.saturating_add(1);
+        if first_label == 0 {
+            first_label = previous.label;
+        }
+        scan += 1;
+    }
+    #[cfg(all(feature = "metrics", feature = "ccl-substage-timing"))]
+    {
+        timings.overlap_resolve_ns = timings
+            .overlap_resolve_ns
+            .saturating_add(overlap_start.elapsed().as_nanos());
+    }
+
+    #[cfg(all(feature = "metrics", feature = "ccl-substage-timing"))]
+    let stat_start = Instant::now();
+    let overlap = match overlap_count {
+        0 => {
+            current.label = allocate_compact_component_label(
+                current.start_x,
+                current.end_x,
+                y,
+                parent_labels,
+                components,
+                next_label,
+            );
+            CompactRunOverlap::Zero
+        }
+        1 => {
+            let root = find_label_u16(parent_labels, first_label);
+            current.label = root;
+            merge_compact_run_into_component(current, y, root, components);
+            CompactRunOverlap::Single
+        }
+        _ => {
+            let root = find_label_u16(parent_labels, first_label);
+            current.label = root;
+            merge_compact_run_into_component(current, y, root, components);
+            let mut unions = 0usize;
+            let mut merge_scan = previous_index.saturating_add(1);
+            while let Some(previous) = previous_runs.get(merge_scan).copied() {
+                if previous.start_x > current_end {
+                    break;
+                }
+                union_labels_with_components(parent_labels, root, previous.label, components);
+                unions = unions.saturating_add(1);
+                merge_scan += 1;
+            }
+            CompactRunOverlap::Multi { unions }
+        }
+    };
+    #[cfg(all(feature = "metrics", feature = "ccl-substage-timing"))]
+    {
+        timings.component_stat_update_ns = timings
+            .component_stat_update_ns
+            .saturating_add(stat_start.elapsed().as_nanos());
+    }
+    overlap
+}
+
+fn assign_compact_run_label_four_with_components(
+    current: &mut CompactComponentRun,
+    y: u16,
+    previous_runs: &[CompactComponentRun],
+    previous_index: &mut usize,
+    parent_labels: &mut Vec<u16>,
+    components: &mut Vec<ProvisionalComponent>,
+    next_label: &mut u32,
+    timings: &mut CclScanTimings,
+) -> CompactRunOverlap {
+    #[cfg(not(all(feature = "metrics", feature = "ccl-substage-timing")))]
+    let _ = timings;
+    let current_start = current.start_x;
+    let current_end = current.end_x;
 
     #[cfg(all(feature = "metrics", feature = "ccl-substage-timing"))]
     let overlap_start = Instant::now();
