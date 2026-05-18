@@ -2,26 +2,39 @@
 
 ## Current Focus
 
-Drive the reusable ArUco/AprilTag primitive path faster without detector-only
-shortcuts, data caps, frame-specific skips, or hidden algorithm changes.
+Drive the reusable ArUco/AprilTag primitive path to a hard CM5 ceiling below
+3 ms/frame without detector-only shortcuts, data caps, frame-specific skips,
+hidden algorithm changes, direct rayon use, or pipeline fusion.
 
 Current measured CM5 path on `recording_7d7ca24f`, 200 predecoded
 `1280x800` gray frames, scalar stage scheduling with NEON-enabled kernels:
 
 | Stage | CM5 Avg | Local x86 Avg | Current concern |
 | --- | ---: | ---: | --- |
-| adaptive mean threshold | 1.03 ms | 274.50 us | Full-frame threshold and full mask write |
-| run-length CCL no-label | 1.13 ms | 400.14 us | Main remaining full-frame scan |
-| ROI Suzuki quad candidates | 550.30 us | 211.59 us | Secondary hot stage; rescans survivor ROIs |
-| ROI decode | 11.42 us | 3.90 us | Not currently a bottleneck |
-| ROI candidate + decode total | 562.29 us | 215.64 us | Worth reducing after CCL and mask |
+| box-local high-pass mask | 1.12 ms | ~270-290 us | Full-frame threshold and full mask write |
+| run-length CCL no-label | 1.26 ms | ~400-460 us | Main remaining full-frame scan and tail variance |
+| ROI Suzuki quad candidates | 587.61 us | ~210-300 us | Secondary hot stage; rescans survivor ROIs |
+| ROI decode | 11.30 us | ~4 us | Not currently a bottleneck |
+| estimated total | 2.97 ms | ~1.4-1.8 ms | Average is near target, tail is not |
+
+Strict CM5 per-frame totals:
+
+| Metric | Value |
+| --- | ---: |
+| average total | 2.972 ms |
+| max total | 4.153 ms |
+| frames over 3 ms | 84 / 200 |
+| worst total frame | 38 |
+| worst CCL frame | 38, 7905 components, CCL 1.886 ms |
+| worst mask frame | 90, mask 1.475 ms |
+| worst ROI frame | 3, ROI 1.541 ms, merged ROI area 51,782 px |
 
 Current CCL scratch:
 
 | Target | Scratch |
 | --- | ---: |
-| current run-length CCL retained scratch | ~204 KiB avg |
-| current run-length CCL retained scratch max | ~231 KiB |
+| strict run-length CCL retained scratch | ~204 KiB avg |
+| strict run-length CCL retained scratch max | ~231 KiB |
 
 Rules:
 
@@ -33,6 +46,41 @@ Rules:
   appropriate CV crate.
 - Every completed task must produce a report under `metrics/current/`.
 - Every algorithmic change must name the algorithm or mode explicitly.
+- Use per-frame CSV totals and sorted worst-frame analysis after every change;
+  stage averages alone are not enough for the 3 ms ceiling.
+
+## Hard 3 ms Ceiling Tasks
+
+- [ ] Add a strict per-frame summary report that sorts the 200-frame CM5 CSV by
+      estimated total, mask time, CCL time, ROI time, merged ROI area, component
+      count, and run count. This report is the baseline gate for every task
+      below.
+- [ ] Add a reusable candidate-only CCL mode that computes only the component
+      data required by the prefilter: bbox, area, run count, and optional extent
+      inputs. It must skip general-purpose moments/features and avoid full label
+      images. Prove accepted components match the current strict prefilter.
+- [ ] Add early tiny-component accounting where correctness allows: reject
+      components that can no longer reach `min_width`, `min_height`, or
+      `min_area` before they pay the full general component bookkeeping cost.
+      This must not drop any component that could later satisfy the configured
+      filter.
+- [ ] Reduce CCL tail on frame 38. Target: CCL max below 1.35 ms on CM5 while
+      preserving accepted component counts and detections.
+- [ ] NEON-optimize box-local high-pass mask prep: reduce column-update and
+      threshold-row cost, remove avoidable divides/branches, and keep output
+      byte-identical to the current mask.
+- [ ] Reduce mask tail on frame 90. Target: mask max below 1.10 ms on CM5.
+- [ ] Add ROI Suzuki setup diagnostics separating per-ROI row setup, contour
+      tracing, approximation/filtering, and decode handoff. Include worst-frame
+      ROI area and ROI count correlation.
+- [ ] Reduce ROI Suzuki tail without capping ROIs: reuse row buffers, avoid
+      repeated per-ROI setup, skip empty ROI rows faster, and remove avoidable
+      allocation/metadata churn.
+- [ ] Audit ROI merge/pad behavior on worst ROI frames. Improve merge/pad
+      policy only if it avoids bloated search regions without discarding
+      candidate data or changing detector semantics.
+- [ ] Prove the final strict CM5 path has zero frames above 3 ms on the
+      200-frame fixture. Report average, P50, P95, max, and worst 20 frames.
 
 ## Mask Prep Tasks
 
@@ -107,12 +155,16 @@ Rules:
       post-merge filtering. It uses compact local labels plus first/last row
       boundary runs and does not allocate a full label image. Report:
       `metrics/current/ccl_banded_exact_prototype_report.md`.
-- [ ] Measure single-thread banded CCL overhead versus the current full-frame
+- [x] Measure single-thread banded CCL overhead versus the current full-frame
       run-length CCL on CM5.
-      x86 fixture result: current run-length CCL averages 3.49 ms, exact 4-band
-      prototype averages 3.40 ms, with matching accepted component counts.
-      Scratch regressed from 205 KiB average retained workspace to 339 KiB, so
-      memory reuse is the next blocker before treating this as deploy-ready.
+      Corrected production-timing result after moving per-run diagnostic timers
+      behind `eidos-mask/ccl-substage-timing`: CM5 run-length CCL averages
+      1.28 ms on the loose stress config, while exact 4-band CCL averages
+      1.65 ms and uses more scratch. Single-thread banded CCL is not the
+      deploy default. Reports:
+      `metrics/current/ccl_metrics_split_report.md`,
+      `metrics/current/cm5/ccl_metrics_split_run_length_cm5_1280x800_200f.md`,
+      and `metrics/current/cm5/ccl_metrics_split_banded4_cm5_1280x800_200f.md`.
 - [x] Sweep exact banded CCL band counts on the x86 real-frame fixture.
       4 bands is the current best local speed point: 3.40 ms average CCL and
       4.01 ms average ROI pipeline total. Report:
@@ -123,8 +175,8 @@ Rules:
       background spans and dense foreground spans.
 - [ ] Add x86 and NEON row-run scan helpers only if they preserve the same CCL
       semantics and improve real fixture timings.
-- [ ] Produce a report explaining whether CCL can realistically hit ~1 ms on
-      CM5 without directly using rayon.
+- [ ] Produce a report explaining whether candidate-only CCL can realistically
+      hit ~1 ms max on CM5 without directly using rayon.
 
 ## ROI Quad Tasks
 
