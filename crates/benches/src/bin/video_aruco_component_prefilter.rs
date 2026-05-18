@@ -1602,6 +1602,12 @@ fn render_count_comparison(out: &mut String, comparison: &CountComparison) {
         out.push_str("Counts match for compared frames.\n\n");
         return;
     }
+    if let Some(first) = comparison.mismatches.first() {
+        out.push_str(&format!(
+            "- first_mismatch: frame={} field={} baseline={} current={}\n\n",
+            first.frame, first.field, first.baseline, first.current
+        ));
+    }
     out.push_str("| Frame | Field | Baseline | Current |\n");
     out.push_str("| ---: | --- | ---: | ---: |\n");
     for mismatch in comparison.mismatches.iter().take(40) {

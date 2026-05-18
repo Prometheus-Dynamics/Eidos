@@ -525,8 +525,17 @@ Rules:
       `count mismatch: frame=... field=... baseline=... current=...` before
       returning the existing error. Intentional mismatch proof used
       `--max-frames 199` and reported `frame_count` 200 vs 199.
-- [ ] Continue the fail-fast path by adding a report-only summary row for the
+- [x] Continue the fail-fast path by adding a report-only summary row for the
       first mismatch so users can see it without opening the detailed table.
+      Completed. Count-comparison reports now include a `first_mismatch`
+      summary line before the mismatch table. Proof report:
+      `metrics/current/component_prefilter_count_compare_first_mismatch_x86_199f.md`
+      showed `first_mismatch: frame=199 field=frame_count baseline=200 current=199`.
+- [ ] Continue the count-report path by adding the first mismatch to the
+      zero/nonzero pass-fail summary near the top of the report as well.
+- [ ] Improve report readability generally by adding a compact "validation"
+      table that groups count equality, diagnostic feature status, and target
+      gate status in one place.
 - [ ] Improve validation generally by allowing count comparison against another
       report markdown file as well as CSV, so archived report-only baselines can
       still be used.
