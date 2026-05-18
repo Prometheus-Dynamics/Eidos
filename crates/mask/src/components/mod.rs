@@ -1095,17 +1095,18 @@ impl ConnectedComponents {
                 continue;
             }
             total_component_count = total_component_count.saturating_add(1);
-            let component = Component {
-                label: next_final_label,
-                area: provisional.area,
-                min_x: x_offset.saturating_add(provisional.min_x as u32),
-                min_y: y_offset.saturating_add(provisional.min_y as u32),
-                max_x: x_offset.saturating_add(provisional.max_x as u32),
-                max_y: y_offset.saturating_add(provisional.max_y as u32),
-            };
             #[cfg(all(feature = "metrics", feature = "ccl-substage-timing"))]
             let filter_start = Instant::now();
-            if filter.is_some_and(|filter| !component_matches_filter(component, filter)) {
+            if filter.is_some_and(|filter| {
+                !component_stats_match_filter(
+                    provisional.area,
+                    provisional.min_x as u32,
+                    provisional.min_y as u32,
+                    provisional.max_x as u32,
+                    provisional.max_y as u32,
+                    filter,
+                )
+            }) {
                 #[cfg(all(feature = "metrics", feature = "ccl-substage-timing"))]
                 {
                     filter_ns = filter_ns.saturating_add(filter_start.elapsed().as_nanos());
@@ -1117,7 +1118,14 @@ impl ConnectedComponents {
                 filter_ns = filter_ns.saturating_add(filter_start.elapsed().as_nanos());
             }
             next_final_label = next_final_label.saturating_add(1);
-            self.components.items.push(component);
+            self.components.items.push(Component {
+                label: next_final_label.saturating_sub(1),
+                area: provisional.area,
+                min_x: x_offset.saturating_add(provisional.min_x as u32),
+                min_y: y_offset.saturating_add(provisional.min_y as u32),
+                max_x: x_offset.saturating_add(provisional.max_x as u32),
+                max_y: y_offset.saturating_add(provisional.max_y as u32),
+            });
         }
         let finalize_ns = finalize_start.elapsed().as_nanos();
 
@@ -2033,9 +2041,27 @@ fn normalized_moments(
 }
 
 fn component_matches_filter(component: Component, config: ComponentFilterConfig) -> bool {
-    let width = component.width();
-    let height = component.height();
-    if !min_max_matches(component.area, config.min_area, config.max_area)
+    component_stats_match_filter(
+        component.area,
+        component.min_x,
+        component.min_y,
+        component.max_x,
+        component.max_y,
+        config,
+    )
+}
+
+fn component_stats_match_filter(
+    area: u32,
+    min_x: u32,
+    min_y: u32,
+    max_x: u32,
+    max_y: u32,
+    config: ComponentFilterConfig,
+) -> bool {
+    let width = max_x.saturating_sub(min_x).saturating_add(1);
+    let height = max_y.saturating_sub(min_y).saturating_add(1);
+    if !min_max_matches(area, config.min_area, config.max_area)
         || !min_max_matches(width, config.min_width, config.max_width)
         || !min_max_matches(height, config.min_height, config.max_height)
     {
@@ -2044,7 +2070,7 @@ fn component_matches_filter(component: Component, config: ComponentFilterConfig)
 
     if config.min_extent_percent.is_some() || config.max_extent_percent.is_some() {
         let bbox_area = width.saturating_mul(height).max(1);
-        let extent_percent = component.area.saturating_mul(100) / bbox_area;
+        let extent_percent = area.saturating_mul(100) / bbox_area;
         if !min_max_matches(
             extent_percent,
             config.min_extent_percent,

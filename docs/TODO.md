@@ -215,9 +215,31 @@ Rules:
       51.63 us max. Estimated total moved from 2.78 ms avg / 3.96 ms max /
       34 frames over 3 ms to 2.77 ms avg / 3.87 ms max / 35 frames over
       3 ms. Keepable for finalize pressure, but it does not solve the ceiling.
-- [ ] Continue the CCL filter path by specializing the common prefilter case
+- [x] Continue the CCL filter path by specializing the common prefilter case
       into a named width-first component predicate that avoids constructing a
       full `Component` for components already known to fail width/height.
+      Completed the hot-path-safe part by moving the run-length online filter
+      to raw component stats before materializing the public `Component`.
+      Width, height, area, extent, and aspect are offset-invariant, so the
+      accepted component set is preserved while rejected components avoid the
+      full public component construction. Local proof:
+      `metrics/current/component_prefilter_ccl_prefilter_stats_x86_1280x800_200f.md`.
+      CM5 report:
+      `metrics/current/cm5/component_prefilter_ccl_prefilter_stats_cm5_neon_1280x800_200f.md`.
+      Result: local count comparison stayed clean with zero mismatches. x86
+      measured 909.84 us avg / 1.13 ms P95 / 1.52 ms max total and
+      402.04 us avg / 500.23 us P95 / 626.70 us max CCL. CM5 measured
+      2.78 ms avg / 3.27 ms P95 / 3.83 ms max total with 38 frames over
+      3 ms. CM5 CCL measured 1.15 ms avg / 1.40 ms P95 / 1.67 ms max, with
+      finalize at 28.06 us avg / 37.65 us P95 / 45.56 us max. This is a
+      keepable small cleanup, but the remaining CCL cost is scan-dominated.
+- [ ] Continue the CCL prefilter-stats path by splitting
+      `component_stats_match_filter` into an explicit width/height/area
+      first helper plus optional extent/aspect helper, so the common reject
+      path has the least possible branch and division footprint.
+- [ ] Improve the CCL filter system generally by adding an accepted-component
+      construction helper that is shared by online, banded, and fallback CCL
+      paths, keeping label assignment and bbox offset semantics identical.
 - [ ] Improve CCL generally by reducing run scan cost on frame 38: investigate
       row-run carry state and overlap-loop branch layout, since scan remains
       about 1.77 ms max on CM5 while finalization is now only about 52 us max.
