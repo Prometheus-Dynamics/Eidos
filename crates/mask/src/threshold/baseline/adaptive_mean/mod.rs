@@ -660,7 +660,7 @@ pub(crate) fn adaptive_mean_radius3_strided_rows_u16<const STRIDE: usize>(
     row_start: usize,
     row_end: usize,
 ) -> EidosResult<()> {
-    #[cfg(not(feature = "metrics"))]
+    #[cfg(not(all(feature = "metrics", feature = "threshold-substage-timing")))]
     let _ = diagnostics;
     const RADIUS: usize = 3;
     let height = src.len();
@@ -672,7 +672,7 @@ pub(crate) fn adaptive_mean_radius3_strided_rows_u16<const STRIDE: usize>(
     }
     let column_sums = scratch.named_u16s("adaptive-radius3-column-sums", width);
     let full_upper_table = rounded_threshold_upper_table(49, config.offset);
-    #[cfg(feature = "metrics")]
+    #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
     let column_init_start = std::time::Instant::now();
     column_sums.fill(0);
     let mut summed_y_min = row_start.saturating_sub(RADIUS);
@@ -683,7 +683,7 @@ pub(crate) fn adaptive_mean_radius3_strided_rows_u16<const STRIDE: usize>(
         let src_row = src.row(yy)?;
         add_strided_row_u16::<STRIDE>(src_row.data(), width, column_sums);
     }
-    #[cfg(feature = "metrics")]
+    #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
     {
         diagnostics.column_init_ns = diagnostics
             .column_init_ns
@@ -699,7 +699,7 @@ pub(crate) fn adaptive_mean_radius3_strided_rows_u16<const STRIDE: usize>(
         }
         let y_min = y.saturating_sub(RADIUS);
         let y_max = y.saturating_add(RADIUS).min(height.saturating_sub(1));
-        #[cfg(feature = "metrics")]
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
         let column_update_start = std::time::Instant::now();
         while summed_y_min < y_min && summed_y_max < y_max {
             let Ok(old_row) = src.row(summed_y_min) else {
@@ -738,7 +738,7 @@ pub(crate) fn adaptive_mean_radius3_strided_rows_u16<const STRIDE: usize>(
             };
             add_strided_row_u16::<STRIDE>(src_row.data(), width, column_sums);
         }
-        #[cfg(feature = "metrics")]
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
         {
             diagnostics.column_update_ns = diagnostics
                 .column_update_ns
@@ -751,7 +751,7 @@ pub(crate) fn adaptive_mean_radius3_strided_rows_u16<const STRIDE: usize>(
             });
             return;
         };
-        #[cfg(feature = "metrics")]
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
         let threshold_start = std::time::Instant::now();
         adaptive_mean_radius3_threshold_luma_row_u16(
             src_row.data(),
@@ -764,7 +764,7 @@ pub(crate) fn adaptive_mean_radius3_strided_rows_u16<const STRIDE: usize>(
             &full_upper_table,
             polarity,
         );
-        #[cfg(feature = "metrics")]
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
         {
             diagnostics.threshold_rows_ns = diagnostics
                 .threshold_rows_ns

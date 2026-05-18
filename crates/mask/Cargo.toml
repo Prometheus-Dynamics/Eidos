@@ -21,6 +21,7 @@ eidos-test-fixtures.workspace = true
 default = []
 metrics = ["eidos-core/metrics"]
 ccl-substage-timing = ["metrics"]
+threshold-substage-timing = ["metrics"]
 rayon = []
 simd = []
 neon = ["eidos-frame/neon", "eidos-scratch/neon"]

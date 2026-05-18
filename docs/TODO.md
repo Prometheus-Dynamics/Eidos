@@ -119,7 +119,32 @@ Rules:
 - [ ] NEON-optimize box-local high-pass mask prep: reduce column-update and
       threshold-row cost, remove avoidable divides/branches, and keep output
       byte-identical to the current mask.
-- [ ] Reduce mask tail on frame 90. Target: mask max below 1.10 ms on CM5.
+- [x] Split adaptive-threshold substage timing behind an explicit diagnostic
+      feature so normal `metrics` builds do not pay per-row `Instant::now()`
+      overhead inside mask prep.
+      Added `eidos-mask/threshold-substage-timing`; normal x86/neon metrics
+      builds now report only the outer mask stage timing, while column/update/
+      threshold-row counters stay zero unless the diagnostic feature is enabled.
+      x86 strict result:
+      `metrics/current/component_prefilter_threshold_metrics_split_x86_1280x800_200f.md`.
+      Estimated total averaged 957.96 us, P95 1.15 ms, max 1.53 ms, with
+      zero frames above 3 ms. Mask prep averaged 262.26 us and maxed at
+      665.86 us.
+      CM5 strict result:
+      `metrics/current/cm5/component_prefilter_threshold_metrics_split_cm5_neon_1280x800_200f.md`.
+      Estimated total moved from the previous gate-count run's 2.96 ms avg /
+      5.22 ms max / 85 frames over 3 ms to 2.83 ms avg / 4.28 ms max /
+      51 frames over 3 ms. Mask prep moved from 1.14 ms avg to 994.05 us avg.
+      This was measurement overhead removal, not a mask algorithm win; the
+      real max is still too high.
+- [ ] Run an explicit `threshold-substage-timing` CM5 diagnostic pass only when
+      needed to split mask outliers into column initialization, column update,
+      and threshold-row costs without contaminating the normal 3 ms gate.
+- [ ] Improve benchmark reporting generally by recording active diagnostic
+      timing features in every report, so stage numbers cannot be confused
+      with production-equivalent timings.
+- [ ] Reduce mask tail on frame 55 and frame 90. Target: mask max below
+      1.10 ms on CM5 in the normal non-substage-timed gate.
 - [ ] Add ROI Suzuki setup diagnostics separating per-ROI row setup, contour
       tracing, approximation/filtering, and decode handoff. Include worst-frame
       ROI area and ROI count correlation.
