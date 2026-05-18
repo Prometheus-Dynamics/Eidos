@@ -83,6 +83,12 @@ struct Stats {
     run_length: StageStats,
     run_length_scan: StageStats,
     run_length_finalize: StageStats,
+    run_length_row_scan: StageStats,
+    run_length_run_emit: StageStats,
+    run_length_overlap_resolve: StageStats,
+    run_length_component_stats: StageStats,
+    run_length_filter: StageStats,
+    run_length_final_compact: StageStats,
     block2x2: StageStats,
     block2x2_scan: StageStats,
     block2x2_finalize: StageStats,
@@ -403,6 +409,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         stats
             .run_length_finalize
             .push(Duration::from_nanos(run_diagnostics.finalize_ns as u64));
+        stats
+            .run_length_row_scan
+            .push(Duration::from_nanos(run_diagnostics.row_scan_ns as u64));
+        stats
+            .run_length_run_emit
+            .push(Duration::from_nanos(run_diagnostics.run_emit_ns as u64));
+        stats.run_length_overlap_resolve.push(Duration::from_nanos(
+            run_diagnostics.overlap_resolve_ns as u64,
+        ));
+        stats.run_length_component_stats.push(Duration::from_nanos(
+            run_diagnostics.component_stat_update_ns as u64,
+        ));
+        stats
+            .run_length_filter
+            .push(Duration::from_nanos(run_diagnostics.filter_ns as u64));
+        stats.run_length_final_compact.push(Duration::from_nanos(
+            run_diagnostics.final_compact_ns as u64,
+        ));
         stats.run_length_components.push(component_count);
         stats.run_length_prefiltered.push(run_filter.kept);
         stats.run_length_runs.push(run_diagnostics.run_count);
@@ -787,6 +811,24 @@ fn render_report(raw_gray: &std::path::Path, args: Args, stats: &Stats) -> Strin
     out.push_str(&stats.run_length.row("run_length_ccl_no_label_image"));
     out.push_str(&stats.run_length_scan.row("run_length_ccl_scan"));
     out.push_str(&stats.run_length_finalize.row("run_length_ccl_finalize"));
+    out.push_str(&stats.run_length_row_scan.row("run_length_row_scan"));
+    out.push_str(&stats.run_length_run_emit.row("run_length_run_emit"));
+    out.push_str(
+        &stats
+            .run_length_overlap_resolve
+            .row("run_length_overlap_resolve"),
+    );
+    out.push_str(
+        &stats
+            .run_length_component_stats
+            .row("run_length_component_stats"),
+    );
+    out.push_str(&stats.run_length_filter.row("run_length_filter"));
+    out.push_str(
+        &stats
+            .run_length_final_compact
+            .row("run_length_final_compact"),
+    );
     out.push_str(&stats.block2x2.row("block2x2_run_length_ccl_no_label_image"));
     out.push_str(&stats.block2x2_scan.row("block2x2_ccl_scan"));
     out.push_str(&stats.block2x2_finalize.row("block2x2_ccl_finalize"));

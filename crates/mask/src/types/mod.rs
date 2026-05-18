@@ -419,6 +419,12 @@ pub struct ConnectedComponentsDiagnostics {
     pub label_bytes: usize,
     pub scan_ns: u128,
     pub finalize_ns: u128,
+    pub row_scan_ns: u128,
+    pub run_emit_ns: u128,
+    pub overlap_resolve_ns: u128,
+    pub component_stat_update_ns: u128,
+    pub filter_ns: u128,
+    pub final_compact_ns: u128,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

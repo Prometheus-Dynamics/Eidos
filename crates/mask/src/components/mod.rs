@@ -1,4 +1,4 @@
-use crate::types::ComponentRun;
+use crate::types::{CompactComponentRun, ComponentRun, ProvisionalComponent};
 use crate::{
     Component, ComponentFeature, ComponentFeatures, ComponentFilterArgs, ComponentFilterConfig,
     ComponentMoments, ComponentNormalizedMoments, ComponentRunSpan, Components,
@@ -9,6 +9,33 @@ use crate::{
 use eidos_core::EidosError;
 use eidos_frame::{validate_mask_dst, validate_writable};
 use std::mem::size_of;
+use std::time::Instant;
+
+macro_rules! selected_next_foreground_run {
+    ($row:expr, $x:expr, $width:expr, $next_run:ident) => {{
+        #[cfg(all(
+            feature = "x86",
+            any(target_arch = "x86", target_arch = "x86_64"),
+            not(all(feature = "neon", target_arch = "aarch64"))
+        ))]
+        {
+            $next_run($row, $x, $width)
+        }
+        #[cfg(not(all(
+            feature = "x86",
+            any(target_arch = "x86", target_arch = "x86_64"),
+            not(all(feature = "neon", target_arch = "aarch64"))
+        )))]
+        {
+            next_foreground_run($row, $x, $width)
+        }
+    }};
+}
+
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+mod neon;
+#[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+mod x86;
 
 impl ConnectedComponents {
     pub fn new() -> Self {
@@ -18,10 +45,14 @@ impl ConnectedComponents {
             runs: Vec::new(),
             previous_runs: Vec::new(),
             current_runs: Vec::new(),
+            compact_previous_runs: Vec::new(),
+            compact_current_runs: Vec::new(),
             parent_labels: Vec::new(),
+            compact_parent_labels: Vec::new(),
             final_labels: Vec::new(),
             filter_label_marks: Vec::new(),
             top_component_scratch: Vec::new(),
+            provisional_components: Vec::new(),
             filter_generation: 0,
             components: Components::default(),
             width: 0,
@@ -122,9 +153,24 @@ impl ConnectedComponents {
                     .saturating_mul(size_of::<ComponentRun>()),
             )
             .saturating_add(
+                self.compact_previous_runs
+                    .capacity()
+                    .saturating_mul(size_of::<CompactComponentRun>()),
+            )
+            .saturating_add(
+                self.compact_current_runs
+                    .capacity()
+                    .saturating_mul(size_of::<CompactComponentRun>()),
+            )
+            .saturating_add(
                 self.parent_labels
                     .capacity()
                     .saturating_mul(size_of::<u32>()),
+            )
+            .saturating_add(
+                self.compact_parent_labels
+                    .capacity()
+                    .saturating_mul(size_of::<u16>()),
             )
             .saturating_add(
                 self.final_labels
@@ -140,6 +186,11 @@ impl ConnectedComponents {
                 self.top_component_scratch
                     .capacity()
                     .saturating_mul(size_of::<Component>()),
+            )
+            .saturating_add(
+                self.provisional_components
+                    .capacity()
+                    .saturating_mul(size_of::<ProvisionalComponent>()),
             )
             .saturating_add(
                 self.components
@@ -160,10 +211,14 @@ impl ConnectedComponents {
         self.runs = Vec::new();
         self.previous_runs = Vec::new();
         self.current_runs = Vec::new();
+        self.compact_previous_runs = Vec::new();
+        self.compact_current_runs = Vec::new();
         self.parent_labels = Vec::new();
+        self.compact_parent_labels = Vec::new();
         self.final_labels = Vec::new();
         self.filter_label_marks = Vec::new();
         self.top_component_scratch = Vec::new();
+        self.provisional_components = Vec::new();
     }
 
     /// Move the current component output out of the workspace.
@@ -194,9 +249,9 @@ impl ConnectedComponents {
                 return None;
             }
             Some(ComponentRunSpan {
-                y: self.origin_y.saturating_add(run.y),
-                start_x: self.origin_x.saturating_add(run.start_x),
-                end_x: self.origin_x.saturating_add(run.end_x),
+                y: self.origin_y.saturating_add(run.y as u32),
+                start_x: self.origin_x.saturating_add(run.start_x as u32),
+                end_x: self.origin_x.saturating_add(run.end_x as u32),
                 label,
             })
         })
@@ -205,9 +260,8 @@ impl ConnectedComponents {
     pub fn apply(&mut self, args: ConnectedComponentsArgs<'_>) -> EidosResult<&Components> {
         match self.algorithm {
             ConnectedComponentsAlgorithm::RunLength => self.apply_run_length(args),
-            ConnectedComponentsAlgorithm::Block2x2RunLength => {
-                self.apply_block2x2_run_length(args)
-            }
+            ConnectedComponentsAlgorithm::Block2x2RunLength => self.apply_block2x2_run_length(args),
+            ConnectedComponentsAlgorithm::BlockDecisionTree => self.apply_block_decision_tree(args),
             ConnectedComponentsAlgorithm::FloodFill => self.apply_flood_fill(args),
         }
     }
@@ -219,8 +273,12 @@ impl ConnectedComponents {
             ConnectedComponentsAlgorithm::RunLength => {
                 self.apply_run_length_rows(&mask_rows, width, height, x_offset, y_offset)
             }
-            ConnectedComponentsAlgorithm::Block2x2RunLength => self
-                .apply_block2x2_run_length_rows(&mask_rows, width, height, x_offset, y_offset),
+            ConnectedComponentsAlgorithm::Block2x2RunLength => {
+                self.apply_block2x2_run_length_rows(&mask_rows, width, height, x_offset, y_offset)
+            }
+            ConnectedComponentsAlgorithm::BlockDecisionTree => {
+                self.apply_block_decision_tree_rows(&mask_rows, width, height, x_offset, y_offset)
+            }
             ConnectedComponentsAlgorithm::FloodFill => {
                 self.apply_flood_fill_rows(&mask_rows, width, height, x_offset, y_offset)
             }
@@ -251,9 +309,9 @@ impl ConnectedComponents {
             .ok_or(EidosError::InvalidFrameDescriptor {
                 reason: "component label buffer size overflowed",
             })?;
-        if width > u32::MAX as usize || height > u32::MAX as usize {
+        if width > u16::MAX as usize || height > u16::MAX as usize {
             return Err(EidosError::InvalidFrameDescriptor {
-                reason: "component run coordinates exceed u32 capacity",
+                reason: "component run coordinates exceed u16 compact run capacity",
             });
         }
         self.labels.clear();
@@ -266,6 +324,7 @@ impl ConnectedComponents {
 
         let mut next_label = 1u32;
         let mut queue_high_water = 0usize;
+        let scan_start = Instant::now();
         for y in 0..height {
             let row = mask_rows.row(y, "component scan row is outside frame data")?;
             let mut next_x = 0usize;
@@ -285,9 +344,21 @@ impl ConnectedComponents {
         self.diagnostics = ConnectedComponentsDiagnostics {
             component_count: self.components.items.len(),
             run_count: 0,
+            zero_overlap_run_count: 0,
+            single_overlap_run_count: 0,
+            multi_overlap_run_count: 0,
+            union_count: 0,
             queue_high_water,
             label_width_bits: 32,
             label_bytes: self.labels.capacity().saturating_mul(size_of::<u32>()),
+            scan_ns: scan_start.elapsed().as_nanos(),
+            finalize_ns: 0,
+            row_scan_ns: 0,
+            run_emit_ns: 0,
+            overlap_resolve_ns: 0,
+            component_stat_update_ns: 0,
+            filter_ns: 0,
+            final_compact_ns: 0,
         };
         Ok(&self.components)
     }
@@ -332,6 +403,17 @@ impl ConnectedComponents {
         self.apply_block2x2_run_length_rows_with_label_policy(&rows, width, height, 0, 0, false)
     }
 
+    pub fn apply_block_decision_tree(
+        &mut self,
+        args: ConnectedComponentsArgs<'_>,
+    ) -> EidosResult<&Components> {
+        validate_mask_dst(args.mask)?;
+        let rows = args.mask.as_frame().visible_rows(0)?;
+        let width = rows.row_bytes();
+        let height = rows.len();
+        self.apply_block_decision_tree_rows(&rows, width, height, 0, 0)
+    }
+
     pub fn apply_without_label_image(
         &mut self,
         args: ConnectedComponentsArgs<'_>,
@@ -342,15 +424,49 @@ impl ConnectedComponents {
         let height = rows.len();
         match self.algorithm {
             ConnectedComponentsAlgorithm::RunLength => {
-                self.apply_run_length_rows_with_label_policy(&rows, width, height, 0, 0, false)
+                self.apply_run_length_rows_without_label_image_online(&rows, width, height, 0, 0)
             }
             ConnectedComponentsAlgorithm::Block2x2RunLength => self
                 .apply_block2x2_run_length_rows_with_label_policy(
                     &rows, width, height, 0, 0, false,
                 ),
-            ConnectedComponentsAlgorithm::FloodFill => self.apply_flood_fill_rows(
-                &rows, width, height, 0, 0,
-            ),
+            ConnectedComponentsAlgorithm::BlockDecisionTree => {
+                self.apply_block_decision_tree_rows(&rows, width, height, 0, 0)
+            }
+            ConnectedComponentsAlgorithm::FloodFill => {
+                self.apply_flood_fill_rows(&rows, width, height, 0, 0)
+            }
+        }
+    }
+
+    pub fn apply_without_label_image_with_component_filter(
+        &mut self,
+        args: ConnectedComponentsArgs<'_>,
+        filter: ComponentFilterConfig,
+    ) -> EidosResult<&Components> {
+        validate_mask_dst(args.mask)?;
+        let rows = args.mask.as_frame().visible_rows(0)?;
+        let width = rows.row_bytes();
+        let height = rows.len();
+        match self.algorithm {
+            ConnectedComponentsAlgorithm::RunLength => self
+                .apply_run_length_rows_without_label_image_online_with_filter(
+                    &rows,
+                    width,
+                    height,
+                    0,
+                    0,
+                    Some(filter),
+                ),
+            ConnectedComponentsAlgorithm::Block2x2RunLength
+            | ConnectedComponentsAlgorithm::BlockDecisionTree
+            | ConnectedComponentsAlgorithm::FloodFill => {
+                self.apply_without_label_image(args)?;
+                self.components
+                    .items
+                    .retain(|component| component_matches_filter(*component, filter));
+                Ok(&self.components)
+            }
         }
     }
 
@@ -379,44 +495,388 @@ impl ConnectedComponents {
         self.prepare_run_length_state(width, height, x_offset, y_offset, write_label_image)?;
         self.parent_labels.push(0);
         let mut next_label = 1u32;
+        let scan_start = Instant::now();
+        #[cfg(all(
+            feature = "x86",
+            any(target_arch = "x86", target_arch = "x86_64"),
+            not(all(feature = "neon", target_arch = "aarch64"))
+        ))]
+        let next_run = x86::best_next_foreground_run();
 
         for y in 0..height {
             let row = mask_rows.row(y, "component RLE scan row is outside frame data")?;
             self.current_runs.clear();
             let mut x = 0usize;
-            while x < width {
-                while x < width && row[x] == 0 {
-                    x += 1;
-                }
-                if x == width {
-                    break;
-                }
-                let start_x = x;
-                while x < width && row[x] != 0 {
-                    x += 1;
-                }
-                let end_x = x - 1;
+            let mut previous_index = 0usize;
+            while let Some((start_x, end_exclusive)) =
+                selected_next_foreground_run!(row, x, width, next_run)
+            {
+                x = end_exclusive;
+                let end_x = end_exclusive - 1;
                 let label = next_label;
                 next_label = next_label.saturating_add(1);
                 self.parent_labels.push(label);
                 let run = ComponentRun {
-                    y: y as u32,
-                    start_x: start_x as u32,
-                    end_x: end_x as u32,
+                    y: y as u16,
+                    start_x: start_x as u16,
+                    end_x: end_x as u16,
                     label,
                 };
-                for previous in self.previous_runs.iter().copied() {
-                    if runs_touch(self.connectivity, run, previous) {
-                        union_labels(&mut self.parent_labels, run.label, previous.label);
-                    }
-                }
+                union_touching_previous_runs(
+                    self.connectivity,
+                    run,
+                    &self.previous_runs,
+                    &mut previous_index,
+                    &mut self.parent_labels,
+                );
                 self.current_runs.push(run);
                 self.runs.push(run);
             }
             std::mem::swap(&mut self.previous_runs, &mut self.current_runs);
         }
+        let scan_ns = scan_start.elapsed().as_nanos();
 
-        self.finalize_run_components(width, next_label, x_offset, y_offset, write_label_image)
+        self.finalize_run_components(
+            width,
+            next_label,
+            x_offset,
+            y_offset,
+            write_label_image,
+            scan_ns,
+        )
+    }
+
+    fn prepare_label_image_state(
+        &mut self,
+        width: usize,
+        height: usize,
+        x_offset: u32,
+        y_offset: u32,
+    ) -> EidosResult<()> {
+        let pixels = width
+            .checked_mul(height)
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "component label buffer size overflowed",
+            })?;
+        if width > u32::MAX as usize || height > u32::MAX as usize {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "component coordinates exceed u32 capacity",
+            });
+        }
+        self.labels.clear();
+        self.labels.resize(pixels, 0);
+        self.components.items.clear();
+        self.width = width;
+        self.height = height;
+        self.origin_x = x_offset;
+        self.origin_y = y_offset;
+        self.parent_labels.clear();
+        self.final_labels.clear();
+        Ok(())
+    }
+
+    fn apply_block_decision_tree_rows<R: ComponentRowSource + ?Sized>(
+        &mut self,
+        mask_rows: &R,
+        width: usize,
+        height: usize,
+        x_offset: u32,
+        y_offset: u32,
+    ) -> EidosResult<&Components> {
+        self.prepare_label_image_state(width, height, x_offset, y_offset)?;
+        self.parent_labels.push(0);
+        let mut next_label = 1u32;
+        let scan_start = Instant::now();
+
+        for block_y in (0..height).step_by(2) {
+            let block_height = (height - block_y).min(2);
+            for block_x in (0..width).step_by(2) {
+                let block_width = (width - block_x).min(2);
+                for dy in 0..block_height {
+                    let y = block_y + dy;
+                    let row = mask_rows
+                        .row(y, "component block decision tree row is outside frame data")?;
+                    for dx in 0..block_width {
+                        let x = block_x + dx;
+                        if row[x] == 0 {
+                            continue;
+                        }
+                        let index = y * width + x;
+                        let label = block_decision_tree_label(
+                            self.connectivity,
+                            &mut self.parent_labels,
+                            &self.labels,
+                            width,
+                            height,
+                            x,
+                            y,
+                            block_y,
+                            dy,
+                            &mut next_label,
+                        );
+                        self.labels[index] = label;
+                    }
+                }
+            }
+        }
+        let scan_ns = scan_start.elapsed().as_nanos();
+        self.finalize_label_image_components(next_label, x_offset, y_offset, scan_ns, 0, 32)
+    }
+
+    fn finalize_label_image_components(
+        &mut self,
+        next_label: u32,
+        x_offset: u32,
+        y_offset: u32,
+        scan_ns: u128,
+        run_count: usize,
+        label_width_bits: u8,
+    ) -> EidosResult<&Components> {
+        let finalize_start = Instant::now();
+        self.final_labels.clear();
+        self.final_labels.resize(next_label as usize, 0);
+        let mut next_final_label = 1u32;
+
+        for y in 0..self.height {
+            for x in 0..self.width {
+                let index = y * self.width + x;
+                let raw_label = self.labels[index];
+                if raw_label == 0 {
+                    continue;
+                }
+                let root = find_label(&mut self.parent_labels, raw_label) as usize;
+                let final_label = if self.final_labels[root] == 0 {
+                    let label = next_final_label;
+                    next_final_label = next_final_label.saturating_add(1);
+                    self.components.items.push(Component {
+                        label,
+                        area: 0,
+                        min_x: x_offset.saturating_add(x as u32),
+                        min_y: y_offset.saturating_add(y as u32),
+                        max_x: x_offset.saturating_add(x as u32),
+                        max_y: y_offset.saturating_add(y as u32),
+                    });
+                    self.final_labels[root] = label;
+                    label
+                } else {
+                    self.final_labels[root]
+                };
+                self.labels[index] = final_label;
+                let component = self
+                    .components
+                    .items
+                    .get_mut(final_label.saturating_sub(1) as usize)
+                    .ok_or(EidosError::InvalidFrameDescriptor {
+                        reason: "component label image index is outside component table",
+                    })?;
+                component.area = component.area.saturating_add(1);
+                component.min_x = component.min_x.min(x_offset.saturating_add(x as u32));
+                component.min_y = component.min_y.min(y_offset.saturating_add(y as u32));
+                component.max_x = component.max_x.max(x_offset.saturating_add(x as u32));
+                component.max_y = component.max_y.max(y_offset.saturating_add(y as u32));
+            }
+        }
+
+        self.diagnostics = ConnectedComponentsDiagnostics {
+            component_count: self.components.items.len(),
+            run_count,
+            zero_overlap_run_count: 0,
+            single_overlap_run_count: 0,
+            multi_overlap_run_count: 0,
+            union_count: 0,
+            queue_high_water: 0,
+            label_width_bits,
+            label_bytes: self.labels.capacity().saturating_mul(size_of::<u32>()),
+            scan_ns,
+            finalize_ns: finalize_start.elapsed().as_nanos(),
+            row_scan_ns: 0,
+            run_emit_ns: 0,
+            overlap_resolve_ns: 0,
+            component_stat_update_ns: 0,
+            filter_ns: 0,
+            final_compact_ns: 0,
+        };
+        Ok(&self.components)
+    }
+
+    fn apply_run_length_rows_without_label_image_online<R: ComponentRowSource + ?Sized>(
+        &mut self,
+        mask_rows: &R,
+        width: usize,
+        height: usize,
+        x_offset: u32,
+        y_offset: u32,
+    ) -> EidosResult<&Components> {
+        self.apply_run_length_rows_without_label_image_online_with_filter(
+            mask_rows, width, height, x_offset, y_offset, None,
+        )
+    }
+
+    fn apply_run_length_rows_without_label_image_online_with_filter<
+        R: ComponentRowSource + ?Sized,
+    >(
+        &mut self,
+        mask_rows: &R,
+        width: usize,
+        height: usize,
+        x_offset: u32,
+        y_offset: u32,
+        filter: Option<ComponentFilterConfig>,
+    ) -> EidosResult<&Components> {
+        self.prepare_run_length_state(width, height, x_offset, y_offset, false)?;
+        self.compact_parent_labels.push(0);
+        self.provisional_components.clear();
+        self.provisional_components
+            .push(ProvisionalComponent::default());
+        let mut next_label = 1u32;
+        let mut run_count = 0usize;
+        let mut zero_overlap_run_count = 0usize;
+        let mut single_overlap_run_count = 0usize;
+        let mut multi_overlap_run_count = 0usize;
+        let mut union_count = 0usize;
+        #[cfg(feature = "metrics")]
+        let mut row_scan_ns = 0u128;
+        #[cfg(not(feature = "metrics"))]
+        let row_scan_ns = 0u128;
+        #[cfg(feature = "metrics")]
+        let mut run_emit_ns = 0u128;
+        #[cfg(not(feature = "metrics"))]
+        let run_emit_ns = 0u128;
+        let mut scan_timings = CclScanTimings::default();
+        #[cfg(feature = "metrics")]
+        let mut filter_ns = 0u128;
+        #[cfg(not(feature = "metrics"))]
+        let filter_ns = 0u128;
+        let scan_start = Instant::now();
+        #[cfg(all(
+            feature = "x86",
+            any(target_arch = "x86", target_arch = "x86_64"),
+            not(all(feature = "neon", target_arch = "aarch64"))
+        ))]
+        let next_run = x86::best_next_foreground_run();
+
+        for y in 0..height {
+            let row = mask_rows.row(y, "component RLE scan row is outside frame data")?;
+            self.compact_current_runs.clear();
+            let mut x = 0usize;
+            let mut previous_index = 0usize;
+            loop {
+                #[cfg(feature = "metrics")]
+                let row_scan_start = Instant::now();
+                let next_run_result = selected_next_foreground_run!(row, x, width, next_run);
+                #[cfg(feature = "metrics")]
+                {
+                    row_scan_ns = row_scan_ns.saturating_add(row_scan_start.elapsed().as_nanos());
+                }
+                let Some((start_x, end_exclusive)) = next_run_result else {
+                    break;
+                };
+                x = end_exclusive;
+                let end_x = end_exclusive - 1;
+                if next_label > u16::MAX as u32 {
+                    return self.apply_run_length_rows_with_label_policy(
+                        mask_rows, width, height, x_offset, y_offset, false,
+                    );
+                }
+                let mut run = CompactComponentRun {
+                    start_x: start_x as u16,
+                    end_x: end_x as u16,
+                    label: 0,
+                };
+                let overlap = assign_compact_run_label_with_components(
+                    self.connectivity,
+                    &mut run,
+                    y as u16,
+                    &self.compact_previous_runs,
+                    &mut previous_index,
+                    &mut self.compact_parent_labels,
+                    &mut self.provisional_components,
+                    &mut next_label,
+                    &mut scan_timings,
+                );
+                match overlap {
+                    CompactRunOverlap::Zero => {
+                        zero_overlap_run_count = zero_overlap_run_count.saturating_add(1);
+                    }
+                    CompactRunOverlap::Single => {
+                        single_overlap_run_count = single_overlap_run_count.saturating_add(1);
+                    }
+                    CompactRunOverlap::Multi { unions } => {
+                        multi_overlap_run_count = multi_overlap_run_count.saturating_add(1);
+                        union_count = union_count.saturating_add(unions);
+                    }
+                }
+                #[cfg(feature = "metrics")]
+                let run_emit_start = Instant::now();
+                self.compact_current_runs.push(run);
+                run_count = run_count.saturating_add(1);
+                #[cfg(feature = "metrics")]
+                {
+                    run_emit_ns = run_emit_ns.saturating_add(run_emit_start.elapsed().as_nanos());
+                }
+            }
+            std::mem::swap(
+                &mut self.compact_previous_runs,
+                &mut self.compact_current_runs,
+            );
+        }
+        let scan_ns = scan_start.elapsed().as_nanos();
+
+        let finalize_start = Instant::now();
+        self.components.items.clear();
+        let mut next_final_label = 1u32;
+        let mut total_component_count = 0usize;
+        for provisional in self.provisional_components.iter().copied().skip(1) {
+            if provisional.area == 0 {
+                continue;
+            }
+            total_component_count = total_component_count.saturating_add(1);
+            let component = Component {
+                label: next_final_label,
+                area: provisional.area,
+                min_x: x_offset.saturating_add(provisional.min_x as u32),
+                min_y: y_offset.saturating_add(provisional.min_y as u32),
+                max_x: x_offset.saturating_add(provisional.max_x as u32),
+                max_y: y_offset.saturating_add(provisional.max_y as u32),
+            };
+            #[cfg(feature = "metrics")]
+            let filter_start = Instant::now();
+            if filter.is_some_and(|filter| !component_matches_filter(component, filter)) {
+                #[cfg(feature = "metrics")]
+                {
+                    filter_ns = filter_ns.saturating_add(filter_start.elapsed().as_nanos());
+                }
+                continue;
+            }
+            #[cfg(feature = "metrics")]
+            {
+                filter_ns = filter_ns.saturating_add(filter_start.elapsed().as_nanos());
+            }
+            next_final_label = next_final_label.saturating_add(1);
+            self.components.items.push(component);
+        }
+        let finalize_ns = finalize_start.elapsed().as_nanos();
+
+        self.diagnostics = ConnectedComponentsDiagnostics {
+            component_count: total_component_count,
+            run_count,
+            zero_overlap_run_count,
+            single_overlap_run_count,
+            multi_overlap_run_count,
+            union_count,
+            queue_high_water: 0,
+            label_width_bits: 32,
+            label_bytes: 0,
+            scan_ns,
+            finalize_ns,
+            row_scan_ns,
+            run_emit_ns,
+            overlap_resolve_ns: scan_timings.overlap_resolve_ns,
+            component_stat_update_ns: scan_timings.component_stat_update_ns,
+            filter_ns,
+            final_compact_ns: finalize_ns.saturating_sub(filter_ns),
+        };
+        Ok(&self.components)
     }
 
     fn prepare_run_length_state(
@@ -437,6 +897,11 @@ impl ConnectedComponents {
                 reason: "component run coordinates exceed u32 capacity",
             });
         }
+        if width > u16::MAX as usize || height > u16::MAX as usize {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "component run coordinates exceed u16 compact run capacity",
+            });
+        }
         self.labels.clear();
         if write_label_image {
             self.labels.resize(pixels, 0);
@@ -452,7 +917,10 @@ impl ConnectedComponents {
         self.runs.clear();
         self.previous_runs.clear();
         self.current_runs.clear();
+        self.compact_previous_runs.clear();
+        self.compact_current_runs.clear();
         self.parent_labels.clear();
+        self.compact_parent_labels.clear();
         Ok(())
     }
 
@@ -463,7 +931,9 @@ impl ConnectedComponents {
         x_offset: u32,
         y_offset: u32,
         write_label_image: bool,
+        scan_ns: u128,
     ) -> EidosResult<&Components> {
+        let finalize_start = Instant::now();
         self.final_labels.clear();
         self.final_labels.resize(next_label as usize, 0);
         let mut next_final_label = 1u32;
@@ -475,10 +945,10 @@ impl ConnectedComponents {
                 self.components.items.push(Component {
                     label,
                     area: 0,
-                    min_x: x_offset.saturating_add(run.start_x),
-                    min_y: y_offset.saturating_add(run.y),
-                    max_x: x_offset.saturating_add(run.end_x),
-                    max_y: y_offset.saturating_add(run.y),
+                    min_x: x_offset.saturating_add(run.start_x as u32),
+                    min_y: y_offset.saturating_add(run.y as u32),
+                    max_x: x_offset.saturating_add(run.end_x as u32),
+                    max_y: y_offset.saturating_add(run.y as u32),
                 });
                 self.final_labels[root] = label;
                 label
@@ -492,12 +962,18 @@ impl ConnectedComponents {
                 .ok_or(EidosError::InvalidFrameDescriptor {
                     reason: "component RLE label index is outside component table",
                 })?;
-            let run_area = run.end_x.saturating_sub(run.start_x).saturating_add(1);
+            let run_area = (run.end_x as u32)
+                .saturating_sub(run.start_x as u32)
+                .saturating_add(1);
             component.area = component.area.saturating_add(run_area);
-            component.min_x = component.min_x.min(x_offset.saturating_add(run.start_x));
-            component.min_y = component.min_y.min(y_offset.saturating_add(run.y));
-            component.max_x = component.max_x.max(x_offset.saturating_add(run.end_x));
-            component.max_y = component.max_y.max(y_offset.saturating_add(run.y));
+            component.min_x = component
+                .min_x
+                .min(x_offset.saturating_add(run.start_x as u32));
+            component.min_y = component.min_y.min(y_offset.saturating_add(run.y as u32));
+            component.max_x = component
+                .max_x
+                .max(x_offset.saturating_add(run.end_x as u32));
+            component.max_y = component.max_y.max(y_offset.saturating_add(run.y as u32));
             if write_label_image {
                 let y = run.y as usize;
                 for x in run.start_x as usize..=run.end_x as usize {
@@ -509,6 +985,10 @@ impl ConnectedComponents {
         self.diagnostics = ConnectedComponentsDiagnostics {
             component_count: self.components.items.len(),
             run_count: self.runs.len(),
+            zero_overlap_run_count: 0,
+            single_overlap_run_count: 0,
+            multi_overlap_run_count: 0,
+            union_count: 0,
             queue_high_water: 0,
             label_width_bits: 32,
             label_bytes: if write_label_image {
@@ -516,6 +996,14 @@ impl ConnectedComponents {
             } else {
                 0
             },
+            scan_ns,
+            finalize_ns: finalize_start.elapsed().as_nanos(),
+            row_scan_ns: 0,
+            run_emit_ns: 0,
+            overlap_resolve_ns: 0,
+            component_stat_update_ns: 0,
+            filter_ns: 0,
+            final_compact_ns: 0,
         };
         Ok(&self.components)
     }
@@ -545,11 +1033,13 @@ impl ConnectedComponents {
         self.prepare_run_length_state(width, height, x_offset, y_offset, write_label_image)?;
         self.parent_labels.push(0);
         let mut next_label = 1u32;
+        let scan_start = Instant::now();
 
         for y in 0..height {
             let row = mask_rows.row(y, "component block-RLE scan row is outside frame data")?;
             self.current_runs.clear();
             let mut x = 0usize;
+            let mut previous_index = 0usize;
             while x < width {
                 while x < width && block_pair_is_background(row, x, width) {
                     x = x.saturating_add(2);
@@ -570,23 +1060,33 @@ impl ConnectedComponents {
                 next_label = next_label.saturating_add(1);
                 self.parent_labels.push(label);
                 let run = ComponentRun {
-                    y: y as u32,
-                    start_x: start_x as u32,
-                    end_x: end_x as u32,
+                    y: y as u16,
+                    start_x: start_x as u16,
+                    end_x: end_x as u16,
                     label,
                 };
-                for previous in self.previous_runs.iter().copied() {
-                    if runs_touch(self.connectivity, run, previous) {
-                        union_labels(&mut self.parent_labels, run.label, previous.label);
-                    }
-                }
+                union_touching_previous_runs(
+                    self.connectivity,
+                    run,
+                    &self.previous_runs,
+                    &mut previous_index,
+                    &mut self.parent_labels,
+                );
                 self.current_runs.push(run);
                 self.runs.push(run);
             }
             std::mem::swap(&mut self.previous_runs, &mut self.current_runs);
         }
+        let scan_ns = scan_start.elapsed().as_nanos();
 
-        self.finalize_run_components(width, next_label, x_offset, y_offset, write_label_image)
+        self.finalize_run_components(
+            width,
+            next_label,
+            x_offset,
+            y_offset,
+            write_label_image,
+            scan_ns,
+        )
     }
 
     pub fn labels(&self) -> &[u32] {
@@ -1045,9 +1545,23 @@ fn normalized_moments(
 }
 
 fn component_matches_filter(component: Component, config: ComponentFilterConfig) -> bool {
+    let width = component.width();
+    let height = component.height();
+    let bbox_area = width.saturating_mul(height).max(1);
+    let extent_percent = component.area.saturating_mul(100) / bbox_area;
+    let min_side = width.min(height).max(1);
+    let max_side = width.max(height);
+    let aspect_x100 = max_side.saturating_mul(100) / min_side;
+
     min_max_matches(component.area, config.min_area, config.max_area)
-        && min_max_matches(component.width(), config.min_width, config.max_width)
-        && min_max_matches(component.height(), config.min_height, config.max_height)
+        && min_max_matches(width, config.min_width, config.max_width)
+        && min_max_matches(height, config.min_height, config.max_height)
+        && min_max_matches(
+            extent_percent,
+            config.min_extent_percent,
+            config.max_extent_percent,
+        )
+        && min_max_matches(aspect_x100, config.min_aspect_x100, config.max_aspect_x100)
 }
 
 fn min_max_matches(value: u32, min: Option<u32>, max: Option<u32>) -> bool {
@@ -1168,7 +1682,13 @@ impl Default for ConnectedComponents {
     }
 }
 
-fn runs_touch(connectivity: Connectivity, current: ComponentRun, previous: ComponentRun) -> bool {
+fn union_touching_previous_runs(
+    connectivity: Connectivity,
+    current: ComponentRun,
+    previous_runs: &[ComponentRun],
+    previous_index: &mut usize,
+    parent_labels: &mut [u32],
+) {
     let current_start = match connectivity {
         Connectivity::Four => current.start_x,
         Connectivity::Eight => current.start_x.saturating_sub(1),
@@ -1177,7 +1697,295 @@ fn runs_touch(connectivity: Connectivity, current: ComponentRun, previous: Compo
         Connectivity::Four => current.end_x,
         Connectivity::Eight => current.end_x.saturating_add(1),
     };
-    current_start <= previous.end_x && previous.start_x <= current_end
+
+    while previous_runs
+        .get(*previous_index)
+        .is_some_and(|previous| previous.end_x < current_start)
+    {
+        *previous_index += 1;
+    }
+
+    let mut scan = *previous_index;
+    while let Some(previous) = previous_runs.get(scan).copied() {
+        if previous.start_x > current_end {
+            break;
+        }
+        union_labels(parent_labels, current.label, previous.label);
+        scan += 1;
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CompactRunOverlap {
+    Zero,
+    Single,
+    Multi { unions: usize },
+}
+
+#[derive(Default)]
+struct CclScanTimings {
+    overlap_resolve_ns: u128,
+    component_stat_update_ns: u128,
+}
+
+fn assign_compact_run_label_with_components(
+    connectivity: Connectivity,
+    current: &mut CompactComponentRun,
+    y: u16,
+    previous_runs: &[CompactComponentRun],
+    previous_index: &mut usize,
+    parent_labels: &mut Vec<u16>,
+    components: &mut Vec<ProvisionalComponent>,
+    next_label: &mut u32,
+    timings: &mut CclScanTimings,
+) -> CompactRunOverlap {
+    #[cfg(not(feature = "metrics"))]
+    let _ = timings;
+    let current_start = match connectivity {
+        Connectivity::Four => current.start_x,
+        Connectivity::Eight => current.start_x.saturating_sub(1),
+    };
+    let current_end = match connectivity {
+        Connectivity::Four => current.end_x,
+        Connectivity::Eight => current.end_x.saturating_add(1),
+    };
+
+    #[cfg(feature = "metrics")]
+    let overlap_start = Instant::now();
+    while previous_runs
+        .get(*previous_index)
+        .is_some_and(|previous| previous.end_x < current_start)
+    {
+        *previous_index += 1;
+    }
+
+    let mut scan = *previous_index;
+    let mut first_label = 0u16;
+    let mut overlap_count = 0usize;
+    while let Some(previous) = previous_runs.get(scan).copied() {
+        if previous.start_x > current_end {
+            break;
+        }
+        overlap_count = overlap_count.saturating_add(1);
+        if first_label == 0 {
+            first_label = previous.label;
+        }
+        scan += 1;
+    }
+    #[cfg(feature = "metrics")]
+    {
+        timings.overlap_resolve_ns = timings
+            .overlap_resolve_ns
+            .saturating_add(overlap_start.elapsed().as_nanos());
+    }
+
+    #[cfg(feature = "metrics")]
+    let stat_start = Instant::now();
+    let overlap = match overlap_count {
+        0 => {
+            current.label = allocate_compact_component_label(
+                current.start_x,
+                current.end_x,
+                y,
+                parent_labels,
+                components,
+                next_label,
+            );
+            CompactRunOverlap::Zero
+        }
+        1 => {
+            let root = find_label_u16(parent_labels, first_label);
+            current.label = root;
+            merge_compact_run_into_component(current, y, root, components);
+            CompactRunOverlap::Single
+        }
+        _ => {
+            let root = find_label_u16(parent_labels, first_label);
+            current.label = root;
+            merge_compact_run_into_component(current, y, root, components);
+            let mut unions = 0usize;
+            let mut merge_scan = previous_index.saturating_add(1);
+            while let Some(previous) = previous_runs.get(merge_scan).copied() {
+                if previous.start_x > current_end {
+                    break;
+                }
+                union_labels_with_components(parent_labels, root, previous.label, components);
+                unions = unions.saturating_add(1);
+                merge_scan += 1;
+            }
+            CompactRunOverlap::Multi { unions }
+        }
+    };
+    #[cfg(feature = "metrics")]
+    {
+        timings.component_stat_update_ns = timings
+            .component_stat_update_ns
+            .saturating_add(stat_start.elapsed().as_nanos());
+    }
+    overlap
+}
+
+fn allocate_compact_component_label(
+    start_x: u16,
+    end_x: u16,
+    y: u16,
+    parent_labels: &mut Vec<u16>,
+    components: &mut Vec<ProvisionalComponent>,
+    next_label: &mut u32,
+) -> u16 {
+    let label = *next_label as u16;
+    *next_label = (*next_label).saturating_add(1);
+    parent_labels.push(label);
+    components.push(ProvisionalComponent {
+        area: (end_x as u32)
+            .saturating_sub(start_x as u32)
+            .saturating_add(1),
+        min_x: start_x,
+        min_y: y,
+        max_x: end_x,
+        max_y: y,
+    });
+    label
+}
+
+fn merge_compact_run_into_component(
+    run: &CompactComponentRun,
+    y: u16,
+    label: u16,
+    components: &mut [ProvisionalComponent],
+) {
+    let component = &mut components[label as usize];
+    component.area = component.area.saturating_add(
+        (run.end_x as u32)
+            .saturating_sub(run.start_x as u32)
+            .saturating_add(1),
+    );
+    component.min_x = component.min_x.min(run.start_x);
+    component.min_y = component.min_y.min(y);
+    component.max_x = component.max_x.max(run.end_x);
+    component.max_y = component.max_y.max(y);
+}
+
+fn block_decision_tree_label(
+    connectivity: Connectivity,
+    parents: &mut Vec<u32>,
+    labels: &[u32],
+    width: usize,
+    height: usize,
+    x: usize,
+    y: usize,
+    block_y: usize,
+    block_dy: usize,
+    next_label: &mut u32,
+) -> u32 {
+    let mut label = 0u32;
+    if x > 0 {
+        merge_neighbor_label(&mut label, parents, labels[y * width + x - 1]);
+    }
+    if y > 0 {
+        if connectivity == Connectivity::Eight && x > 0 {
+            merge_neighbor_label(&mut label, parents, labels[(y - 1) * width + x - 1]);
+        }
+        merge_neighbor_label(&mut label, parents, labels[(y - 1) * width + x]);
+        if connectivity == Connectivity::Eight && x + 1 < width {
+            merge_neighbor_label(&mut label, parents, labels[(y - 1) * width + x + 1]);
+        }
+    }
+    if connectivity == Connectivity::Eight && block_dy == 0 && block_y + 1 < height && x > 0 {
+        merge_neighbor_label(&mut label, parents, labels[(y + 1) * width + x - 1]);
+    }
+    if label != 0 {
+        return find_label(parents, label);
+    }
+
+    let new_label = *next_label;
+    *next_label = (*next_label).saturating_add(1);
+    parents.push(new_label);
+    new_label
+}
+
+fn merge_neighbor_label(label: &mut u32, parents: &mut [u32], neighbor: u32) {
+    if neighbor == 0 {
+        return;
+    }
+    if *label == 0 {
+        *label = find_label(parents, neighbor);
+    } else {
+        union_labels(parents, *label, neighbor);
+        *label = find_label(parents, *label);
+    }
+}
+
+fn union_labels_with_components(
+    parents: &mut [u16],
+    left: u16,
+    right: u16,
+    components: &mut [ProvisionalComponent],
+) {
+    let left_root = find_label_u16(parents, left);
+    let right_root = find_label_u16(parents, right);
+    if left_root == right_root {
+        return;
+    }
+    let root = left_root.min(right_root);
+    let child = left_root.max(right_root);
+    parents[child as usize] = root;
+
+    let child_component = components[child as usize];
+    let root_component = &mut components[root as usize];
+    root_component.area = root_component.area.saturating_add(child_component.area);
+    root_component.min_x = root_component.min_x.min(child_component.min_x);
+    root_component.min_y = root_component.min_y.min(child_component.min_y);
+    root_component.max_x = root_component.max_x.max(child_component.max_x);
+    root_component.max_y = root_component.max_y.max(child_component.max_y);
+    components[child as usize].area = 0;
+}
+
+fn find_label_u16(parents: &mut [u16], label: u16) -> u16 {
+    let mut root = label;
+    while parents[root as usize] != root {
+        root = parents[root as usize];
+    }
+    let mut current = label;
+    while parents[current as usize] != current {
+        let next = parents[current as usize];
+        parents[current as usize] = root;
+        current = next;
+    }
+    root
+}
+
+#[cfg(not(all(
+    feature = "x86",
+    any(target_arch = "x86", target_arch = "x86_64"),
+    not(all(feature = "neon", target_arch = "aarch64"))
+)))]
+fn next_foreground_run(row: &[u8], x: usize, width: usize) -> Option<(usize, usize)> {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        return neon::next_foreground_run(row, x, width);
+    }
+    #[allow(unreachable_code)]
+    next_foreground_run_scalar(row, x, width)
+}
+
+#[cfg(not(all(
+    feature = "x86",
+    any(target_arch = "x86", target_arch = "x86_64"),
+    not(all(feature = "neon", target_arch = "aarch64"))
+)))]
+fn next_foreground_run_scalar(row: &[u8], mut x: usize, width: usize) -> Option<(usize, usize)> {
+    while x < width && row[x] == 0 {
+        x += 1;
+    }
+    if x == width {
+        return None;
+    }
+    let start = x;
+    while x < width && row[x] != 0 {
+        x += 1;
+    }
+    Some((start, x))
 }
 
 fn block_pair_is_background(row: &[u8], x: usize, width: usize) -> bool {

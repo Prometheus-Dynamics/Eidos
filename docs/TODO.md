@@ -82,9 +82,15 @@ Rules:
 
 ## CCL Tasks
 
-- [ ] Add deeper CCL instrumentation for row scan, run emission, overlap
+- [x] Add deeper CCL instrumentation for row scan, run emission, overlap
       resolution, component stat updates, filter application, and final
       compaction.
+      Added run-length no-label diagnostics for row-run search, run emission,
+      overlap scan, provisional component stat updates, filter checks, and
+      final compaction. Report:
+      `metrics/current/ccl_run_length_diagnostics_x86_1280x800_200f.md`.
+      Note: this report uses metrics-feature per-run timers, so it is a
+      diagnostic split rather than a production timing baseline.
 - [ ] Design a correct band-compatible CCL data model without using rayon:
       per-band components, first/last row run spans, local ids, and a boundary
       merge table.

@@ -296,6 +296,24 @@ fn connected_components_match_independent_label_oracle_for_connectivity_modes() 
             expected_labels,
             "block run length {connectivity:?}"
         );
+
+        let mut bdt = ConnectedComponents::with_algorithm_and_connectivity(
+            ConnectedComponentsAlgorithm::BlockDecisionTree,
+            connectivity,
+        );
+        let bdt_found = bdt
+            .apply(ConnectedComponentsArgs { mask: &mask })
+            .expect("block decision tree")
+            .clone();
+        assert_eq!(
+            bdt_found.items, expected_components,
+            "block decision tree {connectivity:?}"
+        );
+        assert_eq!(
+            bdt.labels(),
+            expected_labels,
+            "block decision tree {connectivity:?}"
+        );
     }
 }
 
@@ -464,9 +482,21 @@ fn run_length_connected_components_matches_flood_fill_labels() {
         ConnectedComponentsDiagnostics {
             component_count: rle_found.items.len(),
             run_count: 7,
+            zero_overlap_run_count: rle.diagnostics().zero_overlap_run_count,
+            single_overlap_run_count: rle.diagnostics().single_overlap_run_count,
+            multi_overlap_run_count: rle.diagnostics().multi_overlap_run_count,
+            union_count: rle.diagnostics().union_count,
             queue_high_water: 0,
             label_width_bits: 32,
             label_bytes: rle.labels.capacity() * std::mem::size_of::<u32>(),
+            scan_ns: rle.diagnostics().scan_ns,
+            finalize_ns: rle.diagnostics().finalize_ns,
+            row_scan_ns: rle.diagnostics().row_scan_ns,
+            run_emit_ns: rle.diagnostics().run_emit_ns,
+            overlap_resolve_ns: rle.diagnostics().overlap_resolve_ns,
+            component_stat_update_ns: rle.diagnostics().component_stat_update_ns,
+            filter_ns: rle.diagnostics().filter_ns,
+            final_compact_ns: rle.diagnostics().final_compact_ns,
         }
     );
 }
@@ -542,7 +572,7 @@ fn run_length_connected_components_reuses_work_buffers() {
 
 #[test]
 fn run_length_connected_components_use_compact_retained_runs() {
-    assert_eq!(std::mem::size_of::<ComponentRun>(), 16);
+    assert_eq!(std::mem::size_of::<ComponentRun>(), 12);
 }
 
 #[test]
@@ -575,9 +605,21 @@ fn connected_components_diagnostics_report_flood_fill_queue_high_water() {
         ConnectedComponentsDiagnostics {
             component_count: 1,
             run_count: 0,
+            zero_overlap_run_count: 0,
+            single_overlap_run_count: 0,
+            multi_overlap_run_count: 0,
+            union_count: 0,
             queue_high_water: 6,
             label_width_bits: 32,
             label_bytes: components.labels.capacity() * std::mem::size_of::<u32>(),
+            scan_ns: components.diagnostics().scan_ns,
+            finalize_ns: components.diagnostics().finalize_ns,
+            row_scan_ns: components.diagnostics().row_scan_ns,
+            run_emit_ns: components.diagnostics().run_emit_ns,
+            overlap_resolve_ns: components.diagnostics().overlap_resolve_ns,
+            component_stat_update_ns: components.diagnostics().component_stat_update_ns,
+            filter_ns: components.diagnostics().filter_ns,
+            final_compact_ns: components.diagnostics().final_compact_ns,
         }
     );
 }
@@ -992,6 +1034,19 @@ fn connected_components_without_label_image_matches_oracle_across_bench_fixture_
             assert!(
                 block.labels().is_empty(),
                 "{pattern_name} block {connectivity:?}"
+            );
+
+            let mut bdt = ConnectedComponents::with_algorithm_and_connectivity(
+                ConnectedComponentsAlgorithm::BlockDecisionTree,
+                connectivity,
+            );
+            let found = bdt
+                .apply_without_label_image(ConnectedComponentsArgs { mask: &mask })
+                .expect("block decision tree components")
+                .clone();
+            assert_eq!(
+                found.items, expected_components,
+                "{pattern_name} block decision tree {connectivity:?}"
             );
         }
     }
