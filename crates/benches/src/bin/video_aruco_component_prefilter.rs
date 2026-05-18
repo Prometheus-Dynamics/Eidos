@@ -124,6 +124,10 @@ struct RoiAreaBandTotals {
     rois: usize,
     area: usize,
     quads: usize,
+    zero_quad_rois: usize,
+    zero_quad_elapsed_us: u128,
+    nonzero_quad_rois: usize,
+    nonzero_quad_elapsed_us: u128,
     empty_rows: usize,
     non_empty_rows: usize,
     foreground_pixels: usize,
@@ -2160,9 +2164,9 @@ fn render_roi_area_band_report(
         return;
     }
     out.push_str("\n## ROI Area Band Timing\n\n");
-    out.push_str("| Band | Area Range | ROIs | Empty Rows | Non-Empty Rows | Non-Empty % | Foreground Pixels | Density | Foreground Runs | Runs / ROI | Boundary Edges | Edges / ROI | Total Area | Quads | Total Time | Avg ROI Time | ns / px | Quads / ROI |\n");
+    out.push_str("| Band | Area Range | ROIs | Zero-Quad ROIs | Zero-Quad Time | Nonzero-Quad ROIs | Nonzero-Quad Time | Empty Rows | Non-Empty Rows | Non-Empty % | Foreground Pixels | Density | Foreground Runs | Runs / ROI | Boundary Edges | Edges / ROI | Total Area | Quads | Total Time | Avg ROI Time | ns / px | Quads / ROI |\n");
     out.push_str(
-        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n",
     );
     let mut lower = 0usize;
     for (band, totals) in ROI_AREA_BANDS.iter().zip(bands.iter()) {
@@ -2208,10 +2212,14 @@ fn render_roi_area_band_report(
             totals.boundary_edges.saturating_mul(100) / totals.rois
         };
         out.push_str(&format!(
-            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
             band.name,
             range,
             totals.rois,
+            totals.zero_quad_rois,
+            format_us(totals.zero_quad_elapsed_us),
+            totals.nonzero_quad_rois,
+            format_us(totals.nonzero_quad_elapsed_us),
             totals.empty_rows,
             totals.non_empty_rows,
             format_percent_x100(non_empty_percent),
@@ -2601,6 +2609,15 @@ fn add_roi_area_band_sample(
     band.rois = band.rois.saturating_add(1);
     band.area = band.area.saturating_add(sample.area);
     band.quads = band.quads.saturating_add(sample.quads);
+    if sample.quads == 0 {
+        band.zero_quad_rois = band.zero_quad_rois.saturating_add(1);
+        band.zero_quad_elapsed_us = band.zero_quad_elapsed_us.saturating_add(sample.elapsed_us);
+    } else {
+        band.nonzero_quad_rois = band.nonzero_quad_rois.saturating_add(1);
+        band.nonzero_quad_elapsed_us = band
+            .nonzero_quad_elapsed_us
+            .saturating_add(sample.elapsed_us);
+    }
     band.empty_rows = band.empty_rows.saturating_add(sample.empty_rows);
     band.non_empty_rows = band.non_empty_rows.saturating_add(sample.non_empty_rows);
     band.foreground_pixels = band

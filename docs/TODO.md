@@ -713,9 +713,29 @@ Rules:
       says candidate yield is not well predicted by any single work-shape
       signal, so speed work should reduce broad ROI scan/setup cost rather than
       prioritize only high-yield-looking ROIs.
-- [ ] Continue the correlation path by adding a zero-quad versus nonzero-quad
+- [x] Continue the correlation path by adding a zero-quad versus nonzero-quad
       ROI split per area band, so we can see how much ROI time is spent on
       regions that never produce candidates without dropping them.
+      Completed with diagnostic-only zero-quad/nonzero-quad counters and time
+      totals in the ROI area-band table. Local proof:
+      `metrics/current/component_prefilter_roi_zero_quad_split_x86_1280x800_200f.md`
+      had zero count mismatches. x86 result: zero-quad ROIs were 990/1357
+      small, 62/134 medium, and 6/8 large; zero-quad time was 27.72 ms,
+      3.92 ms, and 876 us respectively. CM5 report:
+      `metrics/current/cm5/component_prefilter_roi_zero_quad_split_cm5_neon_1280x800_200f.md`.
+      Result: same zero/nonzero split on device. CM5 zero-quad ROI time was
+      72.28 ms small, 10.16 ms medium, and 2.35 ms large, versus nonzero
+      time of 16.08 ms, 5.83 ms, and 944 us. Across all bands, zero-quad
+      ROIs consumed about 84.79 ms of 107.65 ms ROI contour time, so most ROI
+      cost is broad scan/setup work that produces no candidates. Estimated
+      total in this diagnostic run was 2.81 ms avg / 3.34 ms P95 / 3.85 ms max,
+      with ROI contour at 628.47 us avg / 1.02 ms P95 / 1.60 ms max.
+- [ ] Continue the zero-quad split path by adding zero-quad time share and
+      cumulative top zero-quad ROI time share to the report, so broad ROI
+      scan/setup savings can be sized without dropping valid regions.
+- [ ] Improve ROI generally by adding a non-dropping contour prepass/scratch
+      path that can identify no-candidate ROIs while preserving current output,
+      then compare its scan/setup cost against full Suzuki on the same ROIs.
 - [ ] Improve ROI generally by adding a broad scan/setup cost model that
       estimates savings from per-ROI setup reuse, run-list input, and boundary
       input using the same diagnostic ROI samples.
