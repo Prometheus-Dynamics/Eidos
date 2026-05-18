@@ -1219,6 +1219,8 @@ fn render_report(raw_gray: &std::path::Path, args: Args, stats: &Stats) -> Strin
     );
     render_estimated_total_gate(&mut out, &stats.frame_records);
     render_tail_cause_summary(&mut out, &stats.frame_records);
+    render_aggregate_under_stage_targets(&mut out, &stats.frame_records);
+    render_required_reduction_summary(&mut out, &stats.frame_records);
     out.push_str("\n## Worst Frames\n\n");
     render_worst_frames(
         &mut out,
@@ -1347,6 +1349,87 @@ fn render_tail_cause_summary(out: &mut String, records: &[FrameRecord]) {
     ));
 }
 
+fn render_aggregate_under_stage_targets(out: &mut String, records: &[FrameRecord]) {
+    let mut sorted = records
+        .iter()
+        .copied()
+        .filter(|record| {
+            record.estimated_total_us > TOTAL_TARGET_US
+                && matches!(
+                    classify_tail_cause(record),
+                    TailCause::AggregateUnderStageTargets
+                )
+        })
+        .collect::<Vec<_>>();
+    if sorted.is_empty() {
+        return;
+    }
+    sorted.sort_by_key(|record| record.total_slack_us);
+    out.push_str("\n## Aggregate Under-Stage-Target Frames\n\n");
+    out.push_str("| Frame | Total | Over By | Mask | CCL | ROI | Mask Slack | CCL Slack | ROI Slack | Runs | ROIs | ROI Area |\n");
+    out.push_str(
+        "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n",
+    );
+    for record in sorted.iter().take(12) {
+        out.push_str(&format!(
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+            record.frame,
+            format_us(record.estimated_total_us),
+            format_us(record.total_slack_us.unsigned_abs()),
+            format_us(record.threshold_us),
+            format_us(record.ccl_us),
+            format_us(record.roi_us),
+            format_signed_us(record.mask_slack_us),
+            format_signed_us(record.ccl_slack_us),
+            format_signed_us(record.roi_slack_us),
+            record.run_count,
+            record.merged_rois,
+            record.merged_roi_area
+        ));
+    }
+    out.push('\n');
+}
+
+fn render_required_reduction_summary(out: &mut String, records: &[FrameRecord]) {
+    let over_target = records
+        .iter()
+        .filter(|record| record.estimated_total_us > TOTAL_TARGET_US)
+        .copied()
+        .collect::<Vec<_>>();
+    if over_target.is_empty() {
+        return;
+    }
+    let mut total_over = CountStats::default();
+    let mut mask_excess = CountStats::default();
+    let mut ccl_excess = CountStats::default();
+    let mut roi_excess = CountStats::default();
+    let mut best_single_stage = RequiredReductionCounts::default();
+    for record in over_target {
+        let total_excess = record.estimated_total_us.saturating_sub(TOTAL_TARGET_US) as usize;
+        total_over.push(total_excess);
+        let mask_need = record.threshold_us.saturating_sub(MASK_TARGET_US) as usize;
+        let ccl_need = record.ccl_us.saturating_sub(CCL_TARGET_US) as usize;
+        let roi_need = record.roi_us.saturating_sub(ROI_TARGET_US) as usize;
+        mask_excess.push(mask_need);
+        ccl_excess.push(ccl_need);
+        roi_excess.push(roi_need);
+        best_single_stage.push(record);
+    }
+    out.push_str("\n## Required Reduction Summary\n\n");
+    out.push_str("| Metric | Min | Avg | Max |\n");
+    out.push_str("| --- | ---: | ---: | ---: |\n");
+    out.push_str(&total_over.row("total_over_3ms_us"));
+    out.push_str(&mask_excess.row("mask_excess_over_stage_target_us"));
+    out.push_str(&ccl_excess.row("ccl_excess_over_stage_target_us"));
+    out.push_str(&roi_excess.row("roi_excess_over_stage_target_us"));
+    out.push('\n');
+    out.push_str("| Best Single Stage To Reduce | Frames Over 3 ms |\n");
+    out.push_str("| --- | ---: |\n");
+    out.push_str(&format!("| mask | {} |\n", best_single_stage.mask));
+    out.push_str(&format!("| ccl | {} |\n", best_single_stage.ccl));
+    out.push_str(&format!("| roi | {} |\n\n", best_single_stage.roi));
+}
+
 fn render_worst_frames<F>(out: &mut String, label: &str, records: &[FrameRecord], key: F)
 where
     F: Fn(&FrameRecord) -> usize,
@@ -1472,6 +1555,28 @@ impl TailCombinationCounts {
             (true, false, true) => self.mask_roi += 1,
             (false, true, true) => self.ccl_roi += 1,
             (true, true, true) => self.mask_ccl_roi += 1,
+        }
+    }
+}
+
+#[derive(Default)]
+struct RequiredReductionCounts {
+    mask: usize,
+    ccl: usize,
+    roi: usize,
+}
+
+impl RequiredReductionCounts {
+    fn push(&mut self, record: FrameRecord) {
+        let mask_slack = record.mask_slack_us;
+        let ccl_slack = record.ccl_slack_us;
+        let roi_slack = record.roi_slack_us;
+        if mask_slack <= ccl_slack && mask_slack <= roi_slack {
+            self.mask += 1;
+        } else if ccl_slack <= roi_slack {
+            self.ccl += 1;
+        } else {
+            self.roi += 1;
         }
     }
 }

@@ -128,12 +128,48 @@ Rules:
       aggregate-under-stage-target frames are real distributed pressure. For
       example frame 121 was 237 us over total while mask, CCL, and ROI each
       still had small positive stage slack.
-- [ ] Continue the slack-report path by adding an aggregate-under-target table
+- [x] Continue the slack-report path by adding an aggregate-under-target table
       sorted by smallest combined slack, so distributed near-threshold frames
       can be optimized separately from clear single-stage failures.
-- [ ] Improve benchmark reporting generally by adding a compact per-stage
+      Added `Aggregate Under-Stage-Target Frames` to the component prefilter
+      report. x86 had no over-3 ms frames, so the table correctly stays absent.
+      CM5 report:
+      `metrics/current/cm5/component_prefilter_reduction_tables_cm5_neon_1280x800_200f.md`.
+      Result: CM5 estimated total was 2.77 ms avg, 3.23 ms P95, 6.69 ms max,
+      with 38 frames over 3 ms. Thirteen of those were
+      aggregate-under-stage-target frames. The worst aggregate frame was frame
+      20: total 3.28 ms, only 279 us over budget, while mask still had 113 us
+      slack, CCL 48 us slack, and ROI 11 us slack. This proves some tails need
+      broad shaving across multiple stages, not just one obvious fix.
+- [ ] Continue the aggregate-slack path by adding a per-frame "smallest
+      aggregate cut" helper that reports the minimum uniform percentage drop
+      across mask, CCL, and ROI needed to bring each distributed tail under
+      3 ms.
+- [ ] Improve the stage-budget system generally by adding configurable stage
+      targets to the benchmark CLI, so the same report can be run against
+      tighter CM5 goals without editing constants.
+- [x] Improve benchmark reporting generally by adding a compact per-stage
       required-reduction summary: how much mask, CCL, or ROI would need to drop
       on each over-3 ms frame to pass the hard total gate.
+      Added `Required Reduction Summary` and `Best Single Stage To Reduce` to
+      the component prefilter report. x86 report:
+      `metrics/current/component_prefilter_reduction_tables_x86_1280x800_200f.md`.
+      CM5 report:
+      `metrics/current/cm5/component_prefilter_reduction_tables_cm5_neon_1280x800_200f.md`.
+      Result: CM5 total overrun on over-3 ms frames was 1 us min, 290.71 us avg,
+      and 3.69 ms max. Stage excess averaged 127.55 us for mask, 75.74 us for
+      CCL, and 18.29 us for ROI. The best single stage to reduce was CCL for
+      24/38 over-budget frames, mask for 8/38, and ROI for 6/38. The max is
+      dominated by a frame-16 mask outlier at 5.03 ms, so max reduction work
+      and common-frame reduction work need to be tracked separately.
+- [ ] Continue the required-reduction path by adding a "common-tail target"
+      summary that excludes only the single slowest diagnostic outlier and
+      reports what stage work is needed to make the remaining frames stay under
+      3 ms.
+- [ ] Improve reduction reporting generally by adding a cumulative savings
+      simulator: given hypothetical mask/CCL/ROI reductions in microseconds,
+      report how many over-3 ms frames would be fixed without changing the
+      underlying detector work.
 - [ ] Improve benchmark reporting generally by adding per-frame deltas against
       the previous committed CM5 report when both CSVs are present, so
       regressions are visible without manually comparing files.
