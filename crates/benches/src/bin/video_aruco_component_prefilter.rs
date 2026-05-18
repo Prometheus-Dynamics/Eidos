@@ -1540,6 +1540,7 @@ fn render_report(
     render_estimated_total_gate(&mut out, &stats.frame_records);
     render_tail_cause_summary(&mut out, &stats.frame_records);
     render_overlap_mix_summary(&mut out, &stats.frame_records);
+    render_roi_largest_frames(&mut out, &stats.frame_records);
     if let Some(comparison) = count_comparison {
         render_count_comparison(&mut out, comparison);
     }
@@ -1821,6 +1822,42 @@ fn render_one_overlap_mix(out: &mut String, label: &str, record: Option<&FrameRe
         record.merged_roi_area,
         record.roi_quads
     ));
+}
+
+fn render_roi_largest_frames(out: &mut String, records: &[FrameRecord]) {
+    let mut sorted = records
+        .iter()
+        .copied()
+        .filter(|record| record.roi_us >= record.threshold_us && record.roi_us >= record.ccl_us)
+        .collect::<Vec<_>>();
+    if sorted.is_empty() {
+        return;
+    }
+    sorted.sort_by_key(|record| std::cmp::Reverse(record.roi_us));
+    out.push_str("\n## ROI-Largest Frames\n\n");
+    out.push_str("| Frame | Total | Mask | CCL | ROI | ROIs | ROI Area | Quads | Components | Runs | Zero % | Single % | Multi % |\n");
+    out.push_str("| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
+    for record in sorted.iter().take(20) {
+        let runs = record.run_count.max(1);
+        let percent_x100 = |value: usize| value.saturating_mul(10_000) / runs;
+        out.push_str(&format!(
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+            record.frame,
+            format_us(record.estimated_total_us),
+            format_us(record.threshold_us),
+            format_us(record.ccl_us),
+            format_us(record.roi_us),
+            record.merged_rois,
+            record.merged_roi_area,
+            record.roi_quads,
+            record.components,
+            record.run_count,
+            format_percent_x100(percent_x100(record.zero_overlap_runs)),
+            format_percent_x100(percent_x100(record.single_overlap_runs)),
+            format_percent_x100(percent_x100(record.multi_overlap_runs))
+        ));
+    }
+    out.push('\n');
 }
 
 fn render_aggregate_under_stage_targets(out: &mut String, records: &[FrameRecord]) {

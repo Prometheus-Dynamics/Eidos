@@ -561,8 +561,20 @@ Rules:
 - [ ] Improve ROI generally by adding a report table of ROI area distribution
       for worst ROI frames, so merge/pad policy can be tuned without dropping
       valid ROIs.
-- [ ] Improve pipeline attribution generally by adding a report section that
+- [x] Improve pipeline attribution generally by adding a report section that
       lists frames where ROI is the largest stage, sorted by ROI time.
+      Completed. Reports now include `ROI-Largest Frames`, sorted by ROI time
+      among frames where ROI is at least as large as mask and CCL. Local proof
+      report:
+      `metrics/current/component_prefilter_roi_largest_frames_x86_1280x800_200f.md`
+      had zero count mismatches. The local top ROI frame was frame 3 with
+      570 us ROI time, 13 ROIs, and 51,782 ROI pixels; this points at merged
+      ROI area as the primary ROI-tail correlate.
+- [ ] Continue ROI attribution by adding average pixels per ROI and max ROI
+      area to the ROI-largest table.
+- [ ] Improve ROI generally by testing a merge/pad policy report that shows
+      pre-merge ROI area versus post-merge ROI area without changing which ROIs
+      are processed.
 - [ ] Continue worst-frame side-by-side work by adding a delta-to-target column
       for total, mask, CCL, and ROI in the attribution table.
 - [ ] Improve reporting generally by adding a compact "stage owner" label for
