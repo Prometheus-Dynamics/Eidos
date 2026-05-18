@@ -2178,6 +2178,13 @@ fn render_over_budget_roi_tail_class_summary(out: &mut String, records: &[&Frame
     }
     out.push('\n');
 
+    out.push_str("| Stable Dominant Stage | Matching ROI Tail Classes |\n");
+    out.push_str("| --- | --- |\n");
+    for stage in ["mask", "ccl", "roi"] {
+        render_tail_class_stable_target_row(out, records, stage);
+    }
+    out.push('\n');
+
     out.push_str("| ROI Tail Class | Dominant P95 Stage | Dominant Max Stage | Mismatch |\n");
     out.push_str("| --- | --- | --- | --- |\n");
     for class in [
@@ -2204,6 +2211,28 @@ fn count_tail_class_for_cause(records: &[&FrameRecord], class: &str, cause: Tail
         .filter(|record| classify_tail_cause(record) == cause)
         .filter(|record| roi_tail_class_label(record) == class)
         .count()
+}
+
+fn render_tail_class_stable_target_row(out: &mut String, records: &[&FrameRecord], stage: &str) {
+    let mut classes = Vec::new();
+    for class in [
+        "high_zero_quad",
+        "large_area",
+        "mixed_high_zero_quad_large_area",
+        "mixed_or_moderate",
+    ] {
+        let p95_stage = tail_class_dominant_p95_stage(records, class);
+        let max_stage = tail_class_dominant_max_stage(records, class);
+        if p95_stage == stage && max_stage == stage {
+            classes.push(class);
+        }
+    }
+    let class_list = if classes.is_empty() {
+        "none".to_string()
+    } else {
+        classes.join(", ")
+    };
+    out.push_str(&format!("| {stage} | {class_list} |\n"));
 }
 
 fn render_tail_class_stage_mismatch_row(out: &mut String, records: &[&FrameRecord], class: &str) {

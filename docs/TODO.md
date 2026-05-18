@@ -917,9 +917,30 @@ Rules:
       CCL for `high_zero_quad`, `large_area`, and `mixed_or_moderate`, and ROI
       for `mixed_high_zero_quad_large_area`. That means the current target
       split is stable in this run, not only a max-frame artifact.
-- [ ] Continue the dominant-stage mismatch path by adding a report-visible
+- [x] Continue the dominant-stage mismatch path by adding a report-visible
       "stable target" summary that lists only classes whose dominant P95 and
       max stages agree, so implementation passes can avoid outlier-only work.
+      Completed. The over-3ms ROI tail-class section now includes a
+      `Stable Dominant Stage` table that groups only classes whose dominant
+      P95 and max stages agree. Local proof:
+      `metrics/current/component_prefilter_roi_tail_stable_target_x86_1280x800_200f.md`.
+      CM5 report:
+      `metrics/current/cm5/component_prefilter_roi_tail_stable_target_cm5_neon_1280x800_200f.md`.
+      Result: local count comparison stayed clean with zero mismatches, but
+      x86 again had zero frames over 3 ms so the tail-class section did not
+      render. The CM5 run was slower overall at 3.45 ms avg / 4.17 ms P95 /
+      4.91 ms max with 173 frames over 3 ms, so treat it as a diagnostic
+      class-shape run rather than a direct speed-regression proof. In that
+      run, stable targets were `large_area` -> CCL and `high_zero_quad` plus
+      `mixed_high_zero_quad_large_area` -> ROI. `mixed_or_moderate` mismatched
+      CCL at P95 versus ROI at max, so broad/moderate frames need repeated-run
+      validation before picking one implementation target.
+- [ ] Continue the stable-target path by adding repeated-run agreement counts
+      for each class/stage, so CM5 clock or scheduler variance cannot flip the
+      target from one single diagnostic run.
+- [ ] Improve stable-target reporting generally by adding the number of
+      over-3ms frames represented by each stable stage bucket, so target
+      priority accounts for affected frame count, not only class count.
 - [ ] Improve dominant-stage reporting generally by avoiding duplicate P95/max
       recomputation inside the report renderer, keeping diagnostics cheap as
       more class tables are added.
