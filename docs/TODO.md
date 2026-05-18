@@ -682,8 +682,27 @@ Rules:
       4.02M ROI pixels with about 233.7k run records across the fixture, but
       those runs are fragmented enough that the prototype must avoid heavy
       per-run overhead.
-- [ ] Continue the run-work path by estimating boundary-transition count per ROI
+- [x] Continue the run-work path by estimating boundary-transition count per ROI
       band, because contour extraction needs borders, not all foreground runs.
+      Completed with a diagnostic-only exposed-edge estimate for each ROI and
+      area band. Local proof:
+      `metrics/current/component_prefilter_roi_boundary_work_x86_1280x800_200f.md`
+      had zero count mismatches. Local boundary workload over 200 frames:
+      small 764,010 edges / 563.01 edges per ROI, medium 179,078 /
+      1336.40, large 54,462 / 6807.75. CM5 report:
+      `metrics/current/cm5/component_prefilter_roi_boundary_work_cm5_neon_1280x800_200f.md`.
+      Result: same edge counts on device, with ROI contour timing at
+      610.78 us avg / 1.01 ms P95 / 1.61 ms max in the diagnostic run. The
+      contour-relevant work estimate is about 998k boundary edges versus
+      4.02M ROI pixels, so a run/boundary-backed path has possible upside, but
+      the representation must be cheap and mostly allocation-free.
+- [ ] Continue the boundary-work path by checking whether the existing
+      candidate quads correlate better with boundary edges, foreground runs, or
+      ROI area; use this to decide whether to prototype run-list contours or
+      optimize the current scanner first.
+- [ ] Improve ROI generally by adding a `ContourInput` abstraction that can
+      accept either mask rows or precomputed run/boundary rows, while preserving
+      current Suzuki output for the mask-row backend.
 - [ ] Improve ROI generally by designing the run-list contour adapter around
       borrowed contiguous run slices per row/ROI, avoiding allocation per ROI
       and keeping it rayon-friendly without enabling rayon.

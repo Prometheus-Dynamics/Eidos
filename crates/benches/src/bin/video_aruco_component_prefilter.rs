@@ -110,6 +110,7 @@ struct RoiTimingRecord {
     non_empty_rows: usize,
     foreground_pixels: usize,
     foreground_runs: usize,
+    boundary_edges: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -127,6 +128,7 @@ struct RoiAreaBandTotals {
     non_empty_rows: usize,
     foreground_pixels: usize,
     foreground_runs: usize,
+    boundary_edges: usize,
     elapsed_us: u128,
 }
 
@@ -804,11 +806,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         for roi in component_rois.iter().copied() {
             let before_quads = roi_quads.items.len();
             let roi_area = roi_area(roi);
-            let (empty_rows, non_empty_rows, foreground_pixels, foreground_runs) =
+            let (empty_rows, non_empty_rows, foreground_pixels, foreground_runs, boundary_edges) =
                 if args.roi_timing_diagnostics {
-                    roi_row_activity(&mask, roi)?
+                    roi_activity(&mask, roi)?
                 } else {
-                    (0, 0, 0, 0)
+                    (0, 0, 0, 0, 0)
                 };
             let roi_diag_start = args.roi_timing_diagnostics.then(Instant::now);
             match args.roi_report_mode {
@@ -838,6 +840,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         non_empty_rows,
                         foreground_pixels,
                         foreground_runs,
+                        boundary_edges,
                     },
                 );
                 insert_top_roi_timing(
@@ -850,6 +853,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         non_empty_rows,
                         foreground_pixels,
                         foreground_runs,
+                        boundary_edges,
                     },
                 );
             }
@@ -2075,9 +2079,9 @@ fn render_worst_roi_timing_breakdown(out: &mut String, records: &[FrameRecord]) 
         record.merged_rois,
         record.merged_roi_area
     ));
-    out.push_str("| Rank | ROI Time | ROI Area | Foreground Pixels | Density | Foreground Runs | Empty Rows | Non-Empty Rows | Quads | Time Share | Area Share |\n");
+    out.push_str("| Rank | ROI Time | ROI Area | Foreground Pixels | Density | Foreground Runs | Boundary Edges | Empty Rows | Non-Empty Rows | Quads | Time Share | Area Share |\n");
     out.push_str(
-        "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n",
+        "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n",
     );
     let total_time = record.roi_us.max(1);
     let total_area = record.merged_roi_area.max(1);
@@ -2100,13 +2104,14 @@ fn render_worst_roi_timing_breakdown(out: &mut String, records: &[FrameRecord]) 
             timing.foreground_pixels.saturating_mul(10_000) / timing.area
         };
         out.push_str(&format!(
-            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
             index + 1,
             format_us(timing.elapsed_us),
             timing.area,
             timing.foreground_pixels,
             format_percent_x100(density),
             timing.foreground_runs,
+            timing.boundary_edges,
             timing.empty_rows,
             timing.non_empty_rows,
             timing.quads,
@@ -2125,9 +2130,9 @@ fn render_roi_area_band_report(
         return;
     }
     out.push_str("\n## ROI Area Band Timing\n\n");
-    out.push_str("| Band | Area Range | ROIs | Empty Rows | Non-Empty Rows | Non-Empty % | Foreground Pixels | Density | Foreground Runs | Runs / ROI | Total Area | Quads | Total Time | Avg ROI Time | ns / px | Quads / ROI |\n");
+    out.push_str("| Band | Area Range | ROIs | Empty Rows | Non-Empty Rows | Non-Empty % | Foreground Pixels | Density | Foreground Runs | Runs / ROI | Boundary Edges | Edges / ROI | Total Area | Quads | Total Time | Avg ROI Time | ns / px | Quads / ROI |\n");
     out.push_str(
-        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n",
     );
     let mut lower = 0usize;
     for (band, totals) in ROI_AREA_BANDS.iter().zip(bands.iter()) {
@@ -2167,8 +2172,13 @@ fn render_roi_area_band_report(
         } else {
             totals.foreground_runs.saturating_mul(100) / totals.rois
         };
+        let edges_per_roi_x100 = if totals.rois == 0 {
+            0
+        } else {
+            totals.boundary_edges.saturating_mul(100) / totals.rois
+        };
         out.push_str(&format!(
-            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
             band.name,
             range,
             totals.rois,
@@ -2179,6 +2189,8 @@ fn render_roi_area_band_report(
             format_percent_x100(density),
             totals.foreground_runs,
             format_decimal_x100(runs_per_roi_x100),
+            totals.boundary_edges,
+            format_decimal_x100(edges_per_roi_x100),
             totals.area,
             totals.quads,
             format_us(totals.elapsed_us),
@@ -2538,6 +2550,7 @@ fn add_roi_area_band_sample(
         .foreground_pixels
         .saturating_add(sample.foreground_pixels);
     band.foreground_runs = band.foreground_runs.saturating_add(sample.foreground_runs);
+    band.boundary_edges = band.boundary_edges.saturating_add(sample.boundary_edges);
     band.elapsed_us = band.elapsed_us.saturating_add(sample.elapsed_us);
 }
 
@@ -2545,10 +2558,10 @@ fn roi_area(roi: FrameRoi) -> usize {
     (roi.width as usize).saturating_mul(roi.height as usize)
 }
 
-fn roi_row_activity(
+fn roi_activity(
     mask: &MaskFrame,
     roi: FrameRoi,
-) -> Result<(usize, usize, usize, usize), Box<dyn std::error::Error>> {
+) -> Result<(usize, usize, usize, usize, usize), Box<dyn std::error::Error>> {
     let rows = mask.as_frame().visible_rows(0)?;
     let x0 = roi.x as usize;
     let width = roi.width as usize;
@@ -2558,20 +2571,40 @@ fn roi_row_activity(
     let mut non_empty_rows = 0usize;
     let mut foreground_pixels = 0usize;
     let mut foreground_runs = 0usize;
+    let mut boundary_edges = 0usize;
     for y in y0..y1 {
         let row = rows.row(y).ok_or("mask row missing")?;
         let row_data = row.data();
         let x1 = x0.saturating_add(width).min(row_data.len());
+        let prev_row = if y > 0 {
+            rows.row(y - 1).map(|row| row.data())
+        } else {
+            None
+        };
+        let next_row = rows.row(y + 1).map(|row| row.data());
         let mut row_foreground = 0usize;
         let mut row_runs = 0usize;
         let mut in_run = false;
         if let Some(visible) = row_data.get(x0..x1) {
-            for value in visible {
+            for (offset, value) in visible.iter().enumerate() {
                 if *value != 0 {
+                    let x = x0 + offset;
                     row_foreground = row_foreground.saturating_add(1);
                     if !in_run {
                         row_runs = row_runs.saturating_add(1);
                         in_run = true;
+                    }
+                    if x == 0 || row_data.get(x - 1).copied().unwrap_or(0) == 0 {
+                        boundary_edges = boundary_edges.saturating_add(1);
+                    }
+                    if row_data.get(x + 1).copied().unwrap_or(0) == 0 {
+                        boundary_edges = boundary_edges.saturating_add(1);
+                    }
+                    if prev_row.and_then(|row| row.get(x)).copied().unwrap_or(0) == 0 {
+                        boundary_edges = boundary_edges.saturating_add(1);
+                    }
+                    if next_row.and_then(|row| row.get(x)).copied().unwrap_or(0) == 0 {
+                        boundary_edges = boundary_edges.saturating_add(1);
                     }
                 } else {
                     in_run = false;
@@ -2591,6 +2624,7 @@ fn roi_row_activity(
         non_empty_rows,
         foreground_pixels,
         foreground_runs,
+        boundary_edges,
     ))
 }
 
