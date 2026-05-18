@@ -2123,6 +2123,18 @@ fn render_over_budget_roi_tail_class_summary(out: &mut String, records: &[&Frame
         ));
     }
     out.push('\n');
+
+    out.push_str("| ROI Tail Class | Frames | Avg Total | Avg Mask | Avg CCL | Avg ROI |\n");
+    out.push_str("| --- | ---: | ---: | ---: | ---: | ---: |\n");
+    for class in [
+        "high_zero_quad",
+        "large_area",
+        "mixed_high_zero_quad_large_area",
+        "mixed_or_moderate",
+    ] {
+        render_tail_class_stage_average_row(out, records, class);
+    }
+    out.push('\n');
 }
 
 fn count_tail_class_for_cause(records: &[&FrameRecord], class: &str, cause: TailCause) -> usize {
@@ -2131,6 +2143,36 @@ fn count_tail_class_for_cause(records: &[&FrameRecord], class: &str, cause: Tail
         .filter(|record| classify_tail_cause(record) == cause)
         .filter(|record| roi_tail_class_label(record) == class)
         .count()
+}
+
+fn render_tail_class_stage_average_row(out: &mut String, records: &[&FrameRecord], class: &str) {
+    let mut frames = 0usize;
+    let mut total_us = 0u128;
+    let mut mask_us = 0u128;
+    let mut ccl_us = 0u128;
+    let mut roi_us = 0u128;
+    for record in records {
+        if roi_tail_class_label(record) != class {
+            continue;
+        }
+        frames += 1;
+        total_us = total_us.saturating_add(record.estimated_total_us);
+        mask_us = mask_us.saturating_add(record.threshold_us);
+        ccl_us = ccl_us.saturating_add(record.ccl_us);
+        roi_us = roi_us.saturating_add(record.roi_us);
+    }
+    if frames == 0 {
+        out.push_str(&format!("| {class} | 0 | 0 ns | 0 ns | 0 ns | 0 ns |\n"));
+        return;
+    }
+    let divisor = frames as u128;
+    out.push_str(&format!(
+        "| {class} | {frames} | {} | {} | {} | {} |\n",
+        format_us(total_us / divisor),
+        format_us(mask_us / divisor),
+        format_us(ccl_us / divisor),
+        format_us(roi_us / divisor)
+    ));
 }
 
 fn render_over_budget_zero_quad_cause_row(

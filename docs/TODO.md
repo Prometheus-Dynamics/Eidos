@@ -783,8 +783,28 @@ Rules:
       = 2 ROI / 1 aggregate; `mixed_or_moderate` = 6 mask / 1 CCL / 4 ROI /
       10 aggregate. This confirms `mixed_or_moderate` is mostly distributed
       pressure, not a hidden ROI-only class.
-- [ ] Continue the class-by-cause path by adding per-class average stage times,
+- [x] Continue the class-by-cause path by adding per-class average stage times,
       so each class has mask/CCL/ROI cost shape beside its cause counts.
+      Completed. The ROI tail-class summary now includes per-class average
+      total, mask, CCL, and ROI timings. Local proof:
+      `metrics/current/component_prefilter_roi_tail_class_stage_averages_x86_1280x800_200f.md`.
+      CM5 report:
+      `metrics/current/cm5/component_prefilter_roi_tail_class_stage_averages_cm5_neon_1280x800_200f.md`.
+      Result: local count comparison stayed clean with zero mismatches. CM5
+      diagnostic estimated total was 2.78 ms avg / 3.27 ms P95 / 3.98 ms max,
+      with 40 frames over 3 ms. Per-class stage averages show different work
+      shapes: `high_zero_quad` averaged 3.22 ms total with 895 us ROI;
+      `large_area` averaged 3.23 ms with 1.00 ms ROI;
+      `mixed_high_zero_quad_large_area` averaged 3.47 ms with 1.28 ms ROI;
+      and `mixed_or_moderate` averaged 3.17 ms with 1.05 ms mask, 1.21 ms
+      CCL, and 908 us ROI. This confirms the broad bucket is distributed,
+      while the mixed high-zero-quad/large-area class is the clearest ROI-heavy
+      implementation target.
+- [ ] Continue the per-class stage-average path by adding per-class P95 stage
+      times, so stable class pressure can be separated from a few slow frames.
+- [ ] Improve stage-shape reporting generally by adding per-class average
+      stage slack, making the needed reduction visible without recomputing it
+      from targets.
 - [ ] Improve class-by-cause reporting generally by adding a short
       "implementation implication" row per class, marked diagnostic-only, that
       maps observed cause distribution to allowed next work.
