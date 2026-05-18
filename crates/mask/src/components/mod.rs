@@ -2294,9 +2294,8 @@ fn merge_compact_run_into_component(
             .saturating_add(1),
     );
     component.min_x = component.min_x.min(run.start_x);
-    component.min_y = component.min_y.min(y);
     component.max_x = component.max_x.max(run.end_x);
-    component.max_y = component.max_y.max(y);
+    component.max_y = y;
 }
 
 fn block_decision_tree_label(

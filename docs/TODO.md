@@ -75,6 +75,26 @@ Rules:
       data required by the prefilter: bbox, area, run count, and optional extent
       inputs. It must skip general-purpose moments/features and avoid full label
       images. Prove accepted components match the current strict prefilter.
+      Partial CCL stat-trim pass: the run-length no-label path already avoids
+      moments and full label images, so the first reduction removed redundant
+      row-ordered bbox updates from continuing runs (`min_y` never changes
+      after component creation and `max_y` is the current scan row). CM5 strict
+      result: estimated total moved from 2.98 ms avg / 3.46 ms P95 / 6.73 ms
+      max to 2.95 ms avg / 3.48 ms P95 / 5.99 ms max. CCL moved from
+      1.30 ms avg / 1.59 ms P95 / 5.05 ms max to 1.28 ms avg / 1.57 ms P95 /
+      4.06 ms max. This is a small keepable win, but not enough.
+      Reports:
+      `metrics/current/component_prefilter_ccl_bbox_update_x86_1280x800_200f.md`
+      and
+      `metrics/current/cm5/component_prefilter_ccl_bbox_update_cm5_neon_1280x800_200f.md`.
+- [ ] Continue the candidate-only CCL path by splitting a named
+      `component-stats-only` run-length mode from the general CCL entry point,
+      so future work can specialize its state and diagnostics without
+      disturbing label-image/component-feature callers.
+- [ ] Improve the CCL system in general by adding root-row liveness tracking:
+      components that cannot receive more runs after the next row can be
+      finalized or rejected earlier, reducing retained provisional state and
+      worst-frame scan/finalize pressure.
 - [ ] Add early tiny-component accounting where correctness allows: reject
       components that can no longer reach `min_width`, `min_height`, or
       `min_area` before they pay the full general component bookkeeping cost.
