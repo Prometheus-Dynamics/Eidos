@@ -4,7 +4,11 @@
 
 Drive the reusable ArUco/AprilTag primitive path toward a CM5 average near
 1 ms/frame. The hard 3 ms/frame ceiling is an intermediate tail-control gate,
-not the end goal. All work must avoid detector-only shortcuts, data caps,
+not the end goal. The current three-pass shape cannot be the main plan anymore:
+full-frame mask materialization plus full-frame CCL plus ROI mask/contour
+rescans is already too expensive before decode. New work should prioritize
+radical reusable primitive shapes that remove whole passes or materialized
+intermediates, while still avoiding detector-only shortcuts, data caps,
 frame-specific skips, hidden algorithm changes, direct rayon use, or pipeline
 fusion.
 
@@ -18,6 +22,10 @@ Current measured CM5 path on `recording_7d7ca24f`, 200 predecoded
 | ROI Suzuki quad candidates | 544.90 us | ~210-300 us | Secondary hot stage; rescans survivor ROIs |
 | ROI decode | 10.97 us | ~4 us | Not currently a bottleneck |
 | estimated total | 2.69 ms | 931.77 us | Still about 2.7x above the 1 ms CM5 average goal |
+
+Structural conclusion: another 5-10% from CCL or ROI is useful but not enough.
+The needed average reduction is roughly 1.69 ms/frame on CM5. That requires
+removing major work, not only shaving the existing work.
 
 Strict CM5 per-frame totals:
 
@@ -57,6 +65,11 @@ Rules:
 
 ## End Goal: 1 ms CM5 Average
 
+- [ ] Stop treating the current mask -> CCL -> ROI Suzuki rescan path as the
+      primary route to 1 ms. Keep it as the correctness/control baseline, but
+      prioritize alternative primitive graphs that avoid at least one of:
+      full-frame binary writes, full-frame component materialization, or
+      per-ROI mask rescans.
 - [ ] Build a production-comparable 1 ms average gap report that shows the
       exact per-stage reduction needed from the current guarded CM5 baseline:
       mask, CCL, ROI, decode, and total. This report should make clear whether
@@ -72,6 +85,44 @@ Rules:
       stats directly from threshold rows, or contour-from-runs without ROI mask
       materialization. It must preserve valid candidates and remain usable as a
       generic primitive, not a detector-private shortcut.
+
+## Radical Primitive Candidates
+
+- [ ] Prototype a streaming threshold-to-runs primitive:
+      `gray frame -> row-local threshold state -> foreground runs`, with no
+      full-frame binary mask write. The output must be a reusable run-list
+      image primitive that downstream CCL, morphology, contour, and detector
+      stages can consume. Compare it against the current mask bytes for counts
+      and against current timing for average/P95/max.
+- [ ] Prototype run-list CCL fed directly from streaming threshold rows. This
+      should merge threshold and CCL data movement without making a
+      detector-private fused node: the boundary between primitives is the
+      run-list stream, not a materialized mask image. Prove accepted component
+      stats match the current prefilter.
+- [ ] Prototype run-list-native quad candidate extraction. Avoid creating ROI
+      masks and avoid Suzuki rescans where the component/run geometry already
+      contains enough boundary information. Candidate extraction can use run
+      endpoints, component bbox, convex hull from boundary runs, line fitting,
+      or corner scoring, but must not cap candidates or drop valid components
+      as a speed trick.
+- [ ] Prototype contour-from-runs as a reusable contour backend. Input is a
+      binary run-list image or component run spans; output is standard contour
+      data. This is the generic replacement path for ROI Suzuki when a full
+      mask exists only because the current contour API demands one.
+- [ ] Prototype tile-level threshold statistics as a reusable image-stat
+      primitive. The goal is not downscaling or skipping valid data; it is to
+      reuse local sums/contrast and identify which rows/tiles require expensive
+      threshold work versus simple row decisions. Any early-out must preserve
+      exact output or be reported as an approximate mode.
+- [ ] Investigate an algorithmic replacement for local high-pass threshold
+      that emits candidate-supporting runs directly: rolling box contrast,
+      high-pass box filter, separable mean-minus-source, or integral/rolling
+      hybrid. The comparison must include mask equivalence or detection-count
+      impact, not timing alone.
+- [ ] Build a radical-path comparison bench that runs the current baseline and
+      each prototype over the same 200 frames and reports: average/P95/max,
+      frames over 3 ms, component/ROI/candidate/detection count deltas, and
+      which materialized buffers each path eliminated.
 
 ## Hard 3 ms Ceiling Tasks
 
