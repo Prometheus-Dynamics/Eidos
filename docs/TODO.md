@@ -341,9 +341,26 @@ Rules:
       13,237.51 average canonical hits per frame versus only 23.68 full walks,
       roughly 99.8% canonical. The CM5 diagnostic run was slower and noisier
       because of the extra counter increments, so this stays diagnostic-only.
-- [ ] Continue the root-fast measurement path by making the report explicitly
+- [x] Continue the root-fast measurement path by making the report explicitly
       print whether `ccl-root-hit-diagnostics` is active, matching the existing
       substage timing feature table.
+      Kept. The component-prefilter report now lists
+      `ccl-root-hit-diagnostics` alongside `ccl-substage-timing` and
+      `threshold-substage-timing`, so diagnostic root-hit reports are visibly
+      separate from normal speed-gate reports. x86 diagnostic report:
+      `metrics/current/component_prefilter_ccl_root_hit_feature_table_x86_1280x800_200f.md`.
+      CM5 diagnostic report:
+      `metrics/current/cm5/component_prefilter_ccl_root_hit_feature_table_cm5_neon_1280x800_200f.md`.
+      Result: both reports show `ccl-root-hit-diagnostics | true`; CM5
+      diagnostic total was 2.72 ms avg, 3.17 ms P95, 3.84 ms max, and
+      27 frames over 3 ms. Root-hit counts stayed at 13,237.51 canonical hits
+      avg versus 23.68 full walks avg.
+- [ ] Continue the root-hit visibility path by making root canonical/full-walk
+      rows print only when `ccl-root-hit-diagnostics` is active, while keeping
+      the CSV schema stable for historical comparisons.
+- [ ] Improve diagnostic reporting generally by adding a short "diagnostic
+      overhead warning" line when any timing-affecting diagnostic feature is
+      active, so reports cannot be mistaken for production timing artifacts.
 - [ ] Improve CCL measurement generally by adding a low-overhead "counter
       profile" preset that enables root-hit diagnostics and other cheap CCL
       counters in one named benchmark configuration, separate from the normal

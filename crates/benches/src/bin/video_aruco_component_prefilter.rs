@@ -1275,10 +1275,15 @@ fn render_report(raw_gray: &std::path::Path, args: Args, stats: &Stats) -> Strin
 
 fn render_active_diagnostics(out: &mut String) {
     let ccl_substage = cfg!(feature = "ccl-substage-timing");
+    let ccl_root_hit_diagnostics = cfg!(feature = "ccl-root-hit-diagnostics");
     let threshold_substage = cfg!(feature = "threshold-substage-timing");
     out.push_str("| Diagnostic Feature | Active |\n");
     out.push_str("| --- | ---: |\n");
     out.push_str(&format!("| ccl-substage-timing | {} |\n", ccl_substage));
+    out.push_str(&format!(
+        "| ccl-root-hit-diagnostics | {} |\n",
+        ccl_root_hit_diagnostics
+    ));
     out.push_str(&format!(
         "| threshold-substage-timing | {} |\n\n",
         threshold_substage
