@@ -678,9 +678,29 @@ Rules:
       78.83%. This says ROI-bound tails need area-scan reduction, while
       CCL-bound/mixed frames still benefit from reducing no-candidate ROI
       setup/scan overhead.
-- [ ] Continue the per-cause ROI-shape path by adding per-cause maximum merged
+- [x] Continue the per-cause ROI-shape path by adding per-cause maximum merged
       ROI area and maximum zero-quad time share, so outliers are visible next
       to averages.
+      Completed. The per-cause over-3ms zero-quad summary now includes
+      `Max Merged Area` and `Max Zero-Quad Time`, which makes per-cause
+      outliers visible beside average ROI shape. Local proof:
+      `metrics/current/component_prefilter_zero_quad_cause_maxima_x86_1280x800_200f.md`.
+      CM5 report:
+      `metrics/current/cm5/component_prefilter_zero_quad_cause_maxima_cm5_neon_1280x800_200f.md`.
+      Result: local count comparison stayed clean with zero mismatches. CM5
+      estimated total was 2.79 ms avg / 3.29 ms P95 / 3.92 ms max, with
+      44 frames over 3 ms. ROI-bound frames averaged 39,203.82 merged ROI
+      pixels and maxed at 57,681 px, while aggregate-under-target frames
+      maxed at 44,015 px. Max zero-quad time share stayed high in every
+      bucket: 78.18% mask-bound, 88.64% CCL-bound, 85.75% ROI-bound,
+      83.70% mixed, and 86.47% aggregate. This keeps no-candidate ROI
+      scan/setup as a cross-cause target rather than one isolated ROI outlier.
+- [ ] Continue the per-cause maxima path by adding the frame id for each
+      per-cause max merged-area and max zero-quad-time outlier, so follow-up
+      debugging can jump straight to the exact frame.
+- [ ] Improve ROI-shape reporting generally by adding per-cause P95 merged ROI
+      area and P95 zero-quad time share, so outlier maxima can be separated
+      from stable tail pressure.
 - [x] Improve ROI planning generally by adding a recommendation table that maps
       each cause shape to likely work: setup amortization, ROI scan reduction,
       or CCL scan reduction, explicitly marked as diagnostic guidance.
