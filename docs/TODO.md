@@ -328,9 +328,21 @@ Rules:
 - [ ] Continue the root-fast path by adding a diagnostics-only canonical-parent
       counter for full reports, so we can prove how often the cheap branch wins
       without enabling per-run timers.
-- [ ] Improve CCL root handling generally by testing whether union can skip the
+- [x] Improve CCL root handling generally by testing whether union can skip the
       right-root lookup when `parents[right]` is already equal to the current
       left root, preserving exact component merges and counters.
+      Rejected. The conservative fast check was correct under unit tests, but
+      it did not improve the hot path locally. x86 report:
+      `metrics/current/component_prefilter_ccl_union_parent_skip_x86_1280x800_200f.md`.
+      Result: estimated total was 846.33 us avg, but CCL worsened slightly to
+      402.22 us avg versus 399.64 us in the kept canonical-root pass. The tiny
+      total movement came from ROI/mask noise, so the code change was reverted.
+- [ ] Continue root handling by measuring canonical-parent hit rate first, then
+      only add any deeper root shortcut if the counter proves it would fire
+      often enough to beat the extra branch cost.
+- [ ] Improve CCL generally by checking whether parent-label storage layout can
+      reduce cache pressure, for example separating hot parent ids from colder
+      component stats while preserving the current no-label-image output.
 - [ ] Improve CCL generally by testing a row-level previous-run cursor cache so
       adjacent current runs can skip more of the previous row without repeated
       range checks.
