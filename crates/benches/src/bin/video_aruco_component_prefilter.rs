@@ -1539,6 +1539,7 @@ fn render_report(
     );
     render_estimated_total_gate(&mut out, &stats.frame_records);
     render_tail_cause_summary(&mut out, &stats.frame_records);
+    render_worst_total_overlap_summary(&mut out, &stats.frame_records);
     if let Some(comparison) = count_comparison {
         render_count_comparison(&mut out, comparison);
     }
@@ -1725,6 +1726,34 @@ fn render_count_comparison(out: &mut String, comparison: &CountComparison) {
         ));
     }
     out.push('\n');
+}
+
+fn render_worst_total_overlap_summary(out: &mut String, records: &[FrameRecord]) {
+    let Some(record) = records
+        .iter()
+        .max_by_key(|record| record.estimated_total_us)
+    else {
+        return;
+    };
+    out.push_str("\n## Worst Total Frame Overlap Mix\n\n");
+    out.push_str(
+        "| Frame | Total | Runs | Zero | Single | Multi | Zero % | Single % | Multi % |\n",
+    );
+    out.push_str("| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
+    let runs = record.run_count.max(1);
+    let percent_x100 = |value: usize| value.saturating_mul(10_000) / runs;
+    out.push_str(&format!(
+        "| {} | {} | {} | {} | {} | {} | {} | {} | {} |\n\n",
+        record.frame,
+        format_us(record.estimated_total_us),
+        record.run_count,
+        record.zero_overlap_runs,
+        record.single_overlap_runs,
+        record.multi_overlap_runs,
+        format_percent_x100(percent_x100(record.zero_overlap_runs)),
+        format_percent_x100(percent_x100(record.single_overlap_runs)),
+        format_percent_x100(percent_x100(record.multi_overlap_runs))
+    ));
 }
 
 fn render_aggregate_under_stage_targets(out: &mut String, records: &[FrameRecord]) {
@@ -2259,6 +2288,10 @@ fn format_signed_us(us: i128) -> String {
     } else {
         format_us(us as u128)
     }
+}
+
+fn format_percent_x100(value: usize) -> String {
+    format!("{}.{:02}%", value / 100, value % 100)
 }
 
 fn luma_frame(width: usize, height: usize) -> Result<LumaFrame, Box<dyn std::error::Error>> {

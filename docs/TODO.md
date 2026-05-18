@@ -513,9 +513,22 @@ Rules:
       Result: CM5 estimated total was 2.65 ms avg / 3.12 ms P95 / 3.70 ms max,
       22 frames over 3 ms. Frame 38 had 8,456 zero-overlap runs, 16,653
       single-overlap runs, and 535 multi-overlap runs.
-- [ ] Continue overlap-counter work by adding a compact per-frame ratio summary
+- [x] Continue overlap-counter work by adding a compact per-frame ratio summary
       for the worst total frame so the report does not require manual CSV
       inspection.
+      Completed. Reports now include `Worst Total Frame Overlap Mix`. Local
+      proof report:
+      `metrics/current/component_prefilter_overlap_summary_x86_1280x800_200f.md`
+      had zero count mismatches. CM5 report:
+      `metrics/current/cm5/component_prefilter_overlap_summary_cm5_neon_1280x800_200f.md`.
+      Result: CM5 estimated total was 2.70 ms avg / 3.17 ms P95 / 3.71 ms max,
+      26 frames over 3 ms. Worst total frame was frame 38 with 25,644 runs:
+      32.97% zero-overlap, 64.93% single-overlap, 2.08% multi-overlap.
+- [ ] Continue overlap-summary work by adding the same compact ratio table for
+      the worst CCL frame, not only the worst total frame.
+- [ ] Improve report usability generally by adding a one-line "next likely
+      target" inference from tail cause plus overlap mix, clearly marked as
+      heuristic.
 - [ ] Improve CCL generally by using the overlap-class data to test a
       single-overlap-focused optimization before any more multi-overlap work.
 - [ ] Improve CCL generally by adding a low-overhead histogram for overlap
