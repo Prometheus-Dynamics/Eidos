@@ -454,21 +454,48 @@ Rules:
       the component-prefilter fixture. This was validated with the normal x86
       component-prefilter build; no CM5 timing was needed because this is a
       comment-only guardrail.
-- [ ] Continue the rejected-micro-optimization guardrail by linking each note
+- [x] Continue the rejected-micro-optimization guardrail by linking each note
       to the exact committed report filenames in nearby developer docs rather
       than expanding hot-path comments.
-- [ ] Improve performance-process hygiene generally by adding a small
+      Completed in `metrics/current/rejections.md`. The hot-path comment stays
+      short, while the report index links the helper-extraction and
+      forced-inline rejections to exact x86 and CM5 report filenames.
+- [ ] Continue the rejection-index path by adding entries for rejected mask prep
+      experiments, starting with the polarity-specialized NEON threshold/write
+      variant.
+- [ ] Improve rejection tracking generally by adding a required "kept baseline"
+      field to future report notes so every rejected optimization has an
+      apples-to-apples reference.
+- [x] Improve performance-process hygiene generally by adding a small
       `metrics/current/rejections.md` index of rejected CCL micro-optimizations
       and their measured numbers.
+      Completed. The index records the compact overlap helper extraction and
+      forced inline assignment experiments, including baseline reports,
+      rejected reports, fixture, status, and measured deltas.
+- [ ] Continue the rejections index by adding a quick grep-able tag convention
+      such as `Status: rejected and reverted` for every future rejected report.
+- [ ] Improve performance-process hygiene generally by adding a TODO checklist
+      template for future experiments: hypothesis, exact command, baseline
+      report, variant report, count equality, CM5 result, keep/revert decision.
 - [x] Improve CCL maintainability generally by documenting why the duplicated
       four/eight overlap loops are intentionally kept inline for speed.
       Completed with the same hot-path note. The duplicated four/eight loops
       remain inline because the measured helper abstraction regressed x86 CCL
       from 397.75 us to 404.21 us and forced inlining regressed CM5 CCL from
       1.14 ms to 1.17 ms.
-- [ ] Continue CCL maintainability by adding a short test/report reference near
+- [x] Continue CCL maintainability by adding a short test/report reference near
       the TODO entry for the duplicated loop decision, so the code comment can
       stay terse.
+      Completed through the CCL rejection index entry and the completed TODO
+      notes above. The duplicated loop decision now points to
+      `metrics/current/rejections.md`, which contains exact report filenames
+      and measured deltas.
+- [ ] Continue CCL maintainability by adding a compact comment above the TODO
+      section explaining that rejected entries should move into the rejections
+      index after commit.
+- [ ] Improve maintainability generally by adding a small docs section that
+      explains when a hot-path comment should stay terse and when details
+      belong in benchmark reports.
 - [ ] Improve maintainability generally by collecting repeated CCL benchmark
       commands into a script or documented command block without changing the
       benchmark workload.
