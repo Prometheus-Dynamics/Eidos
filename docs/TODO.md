@@ -766,9 +766,28 @@ Rules:
       high-zero-quad and large-area ROI work matter, but the biggest bucket is
       broad distributed pressure; the next implementation pass should improve
       common ROI scan/setup cost without relying only on outlier classes.
-- [ ] Continue the ROI-tail-class summary path by adding class-by-cause counts,
+- [x] Continue the ROI-tail-class summary path by adding class-by-cause counts,
       so `mixed_or_moderate` frames can be separated into mask, CCL, ROI, and
       aggregate pressure.
+      Completed. The `ROI Tail Class` summary now includes a class-by-cause
+      matrix for all over-3ms frames. Local proof:
+      `metrics/current/component_prefilter_roi_tail_class_by_cause_x86_1280x800_200f.md`.
+      CM5 report:
+      `metrics/current/cm5/component_prefilter_roi_tail_class_by_cause_cm5_neon_1280x800_200f.md`.
+      Result: local count comparison stayed clean with zero mismatches. CM5
+      diagnostic estimated total was 2.81 ms avg / 3.29 ms P95 / 5.67 ms max,
+      with 45 frames over 3 ms. The diagnostic max was a one-off outlier;
+      max without the single slowest frame was 3.85 ms. Class-by-cause split:
+      `high_zero_quad` = 2 mask / 5 CCL / 2 ROI / 3 mixed / 5 aggregate;
+      `large_area` = 1 ROI / 3 aggregate; `mixed_high_zero_quad_large_area`
+      = 2 ROI / 1 aggregate; `mixed_or_moderate` = 6 mask / 1 CCL / 4 ROI /
+      10 aggregate. This confirms `mixed_or_moderate` is mostly distributed
+      pressure, not a hidden ROI-only class.
+- [ ] Continue the class-by-cause path by adding per-class average stage times,
+      so each class has mask/CCL/ROI cost shape beside its cause counts.
+- [ ] Improve class-by-cause reporting generally by adding a short
+      "implementation implication" row per class, marked diagnostic-only, that
+      maps observed cause distribution to allowed next work.
 - [ ] Improve ROI-tail-class reporting generally by adding average stage times
       per class, making it clear whether each class is ROI-heavy or only
       over-budget because mask/CCL are also high.

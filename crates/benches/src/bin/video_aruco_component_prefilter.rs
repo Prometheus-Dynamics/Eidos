@@ -2104,6 +2104,33 @@ fn render_over_budget_roi_tail_class_summary(out: &mut String, records: &[&Frame
         "| mixed_high_zero_quad_large_area | {mixed_high_zero_quad_large_area} |\n"
     ));
     out.push_str(&format!("| mixed_or_moderate | {mixed_or_moderate} |\n\n"));
+
+    out.push_str("| ROI Tail Class | mask_bound | ccl_bound | roi_bound | mixed | aggregate_under_stage_targets |\n");
+    out.push_str("| --- | ---: | ---: | ---: | ---: | ---: |\n");
+    for class in [
+        "high_zero_quad",
+        "large_area",
+        "mixed_high_zero_quad_large_area",
+        "mixed_or_moderate",
+    ] {
+        out.push_str(&format!(
+            "| {class} | {} | {} | {} | {} | {} |\n",
+            count_tail_class_for_cause(records, class, TailCause::MaskBound),
+            count_tail_class_for_cause(records, class, TailCause::CclBound),
+            count_tail_class_for_cause(records, class, TailCause::RoiBound),
+            count_tail_class_for_cause(records, class, TailCause::Mixed),
+            count_tail_class_for_cause(records, class, TailCause::AggregateUnderStageTargets)
+        ));
+    }
+    out.push('\n');
+}
+
+fn count_tail_class_for_cause(records: &[&FrameRecord], class: &str, cause: TailCause) -> usize {
+    records
+        .iter()
+        .filter(|record| classify_tail_cause(record) == cause)
+        .filter(|record| roi_tail_class_label(record) == class)
+        .count()
 }
 
 fn render_over_budget_zero_quad_cause_row(
