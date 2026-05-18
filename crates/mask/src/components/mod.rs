@@ -597,9 +597,9 @@ impl ConnectedComponents {
         self.final_labels
             .resize(component_count.saturating_add(1), 0);
         let mut next_final_label = 1u32;
-        #[cfg(feature = "metrics")]
+        #[cfg(all(feature = "metrics", feature = "ccl-substage-timing"))]
         let mut filter_ns = 0u128;
-        #[cfg(not(feature = "metrics"))]
+        #[cfg(not(all(feature = "metrics", feature = "ccl-substage-timing")))]
         let filter_ns = 0u128;
         for output in outputs {
             for local in output.components {
@@ -634,12 +634,12 @@ impl ConnectedComponents {
         let merged_component_count = self.components.items.len();
 
         if let Some(filter) = filter {
-            #[cfg(feature = "metrics")]
+            #[cfg(all(feature = "metrics", feature = "ccl-substage-timing"))]
             let filter_start = Instant::now();
             self.components
                 .items
                 .retain(|component| component_matches_filter(*component, filter));
-            #[cfg(feature = "metrics")]
+            #[cfg(all(feature = "metrics", feature = "ccl-substage-timing"))]
             {
                 filter_ns = filter_start.elapsed().as_nanos();
             }
@@ -939,18 +939,18 @@ impl ConnectedComponents {
         let mut single_overlap_run_count = 0usize;
         let mut multi_overlap_run_count = 0usize;
         let mut union_count = 0usize;
-        #[cfg(feature = "metrics")]
+        #[cfg(all(feature = "metrics", feature = "ccl-substage-timing"))]
         let mut row_scan_ns = 0u128;
-        #[cfg(not(feature = "metrics"))]
+        #[cfg(not(all(feature = "metrics", feature = "ccl-substage-timing")))]
         let row_scan_ns = 0u128;
-        #[cfg(feature = "metrics")]
+        #[cfg(all(feature = "metrics", feature = "ccl-substage-timing"))]
         let mut run_emit_ns = 0u128;
-        #[cfg(not(feature = "metrics"))]
+        #[cfg(not(all(feature = "metrics", feature = "ccl-substage-timing")))]
         let run_emit_ns = 0u128;
         let mut scan_timings = CclScanTimings::default();
-        #[cfg(feature = "metrics")]
+        #[cfg(all(feature = "metrics", feature = "ccl-substage-timing"))]
         let mut filter_ns = 0u128;
-        #[cfg(not(feature = "metrics"))]
+        #[cfg(not(all(feature = "metrics", feature = "ccl-substage-timing")))]
         let filter_ns = 0u128;
         let scan_start = Instant::now();
         #[cfg(all(
@@ -966,10 +966,10 @@ impl ConnectedComponents {
             let mut x = 0usize;
             let mut previous_index = 0usize;
             loop {
-                #[cfg(feature = "metrics")]
+                #[cfg(all(feature = "metrics", feature = "ccl-substage-timing"))]
                 let row_scan_start = Instant::now();
                 let next_run_result = selected_next_foreground_run!(row, x, width, next_run);
-                #[cfg(feature = "metrics")]
+                #[cfg(all(feature = "metrics", feature = "ccl-substage-timing"))]
                 {
                     row_scan_ns = row_scan_ns.saturating_add(row_scan_start.elapsed().as_nanos());
                 }
@@ -1011,11 +1011,11 @@ impl ConnectedComponents {
                         union_count = union_count.saturating_add(unions);
                     }
                 }
-                #[cfg(feature = "metrics")]
+                #[cfg(all(feature = "metrics", feature = "ccl-substage-timing"))]
                 let run_emit_start = Instant::now();
                 self.compact_current_runs.push(run);
                 run_count = run_count.saturating_add(1);
-                #[cfg(feature = "metrics")]
+                #[cfg(all(feature = "metrics", feature = "ccl-substage-timing"))]
                 {
                     run_emit_ns = run_emit_ns.saturating_add(run_emit_start.elapsed().as_nanos());
                 }
@@ -1044,16 +1044,16 @@ impl ConnectedComponents {
                 max_x: x_offset.saturating_add(provisional.max_x as u32),
                 max_y: y_offset.saturating_add(provisional.max_y as u32),
             };
-            #[cfg(feature = "metrics")]
+            #[cfg(all(feature = "metrics", feature = "ccl-substage-timing"))]
             let filter_start = Instant::now();
             if filter.is_some_and(|filter| !component_matches_filter(component, filter)) {
-                #[cfg(feature = "metrics")]
+                #[cfg(all(feature = "metrics", feature = "ccl-substage-timing"))]
                 {
                     filter_ns = filter_ns.saturating_add(filter_start.elapsed().as_nanos());
                 }
                 continue;
             }
-            #[cfg(feature = "metrics")]
+            #[cfg(all(feature = "metrics", feature = "ccl-substage-timing"))]
             {
                 filter_ns = filter_ns.saturating_add(filter_start.elapsed().as_nanos());
             }
@@ -1104,13 +1104,13 @@ impl ConnectedComponents {
         let mut single_overlap_run_count = 0usize;
         let mut multi_overlap_run_count = 0usize;
         let mut union_count = 0usize;
-        #[cfg(feature = "metrics")]
+        #[cfg(all(feature = "metrics", feature = "ccl-substage-timing"))]
         let mut row_scan_ns = 0u128;
-        #[cfg(not(feature = "metrics"))]
+        #[cfg(not(all(feature = "metrics", feature = "ccl-substage-timing")))]
         let row_scan_ns = 0u128;
-        #[cfg(feature = "metrics")]
+        #[cfg(all(feature = "metrics", feature = "ccl-substage-timing"))]
         let mut run_emit_ns = 0u128;
-        #[cfg(not(feature = "metrics"))]
+        #[cfg(not(all(feature = "metrics", feature = "ccl-substage-timing")))]
         let run_emit_ns = 0u128;
         let mut scan_timings = CclScanTimings::default();
         let mut first_boundary_runs = Vec::new();
@@ -1130,10 +1130,10 @@ impl ConnectedComponents {
             let mut x = 0usize;
             let mut previous_index = 0usize;
             loop {
-                #[cfg(feature = "metrics")]
+                #[cfg(all(feature = "metrics", feature = "ccl-substage-timing"))]
                 let row_scan_start = Instant::now();
                 let next_run_result = selected_next_foreground_run!(row, x, width, next_run);
-                #[cfg(feature = "metrics")]
+                #[cfg(all(feature = "metrics", feature = "ccl-substage-timing"))]
                 {
                     row_scan_ns = row_scan_ns.saturating_add(row_scan_start.elapsed().as_nanos());
                 }
@@ -1193,11 +1193,11 @@ impl ConnectedComponents {
                         end_x: run.end_x as u32,
                     });
                 }
-                #[cfg(feature = "metrics")]
+                #[cfg(all(feature = "metrics", feature = "ccl-substage-timing"))]
                 let run_emit_start = Instant::now();
                 self.compact_current_runs.push(run);
                 run_count = run_count.saturating_add(1);
-                #[cfg(feature = "metrics")]
+                #[cfg(all(feature = "metrics", feature = "ccl-substage-timing"))]
                 {
                     run_emit_ns = run_emit_ns.saturating_add(run_emit_start.elapsed().as_nanos());
                 }
@@ -2172,7 +2172,7 @@ fn assign_compact_run_label_with_components(
     next_label: &mut u32,
     timings: &mut CclScanTimings,
 ) -> CompactRunOverlap {
-    #[cfg(not(feature = "metrics"))]
+    #[cfg(not(all(feature = "metrics", feature = "ccl-substage-timing")))]
     let _ = timings;
     let current_start = match connectivity {
         Connectivity::Four => current.start_x,
@@ -2183,7 +2183,7 @@ fn assign_compact_run_label_with_components(
         Connectivity::Eight => current.end_x.saturating_add(1),
     };
 
-    #[cfg(feature = "metrics")]
+    #[cfg(all(feature = "metrics", feature = "ccl-substage-timing"))]
     let overlap_start = Instant::now();
     while previous_runs
         .get(*previous_index)
@@ -2205,14 +2205,14 @@ fn assign_compact_run_label_with_components(
         }
         scan += 1;
     }
-    #[cfg(feature = "metrics")]
+    #[cfg(all(feature = "metrics", feature = "ccl-substage-timing"))]
     {
         timings.overlap_resolve_ns = timings
             .overlap_resolve_ns
             .saturating_add(overlap_start.elapsed().as_nanos());
     }
 
-    #[cfg(feature = "metrics")]
+    #[cfg(all(feature = "metrics", feature = "ccl-substage-timing"))]
     let stat_start = Instant::now();
     let overlap = match overlap_count {
         0 => {
@@ -2249,7 +2249,7 @@ fn assign_compact_run_label_with_components(
             CompactRunOverlap::Multi { unions }
         }
     };
-    #[cfg(feature = "metrics")]
+    #[cfg(all(feature = "metrics", feature = "ccl-substage-timing"))]
     {
         timings.component_stat_update_ns = timings
             .component_stat_update_ns
