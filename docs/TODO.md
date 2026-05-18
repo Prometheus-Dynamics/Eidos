@@ -262,6 +262,23 @@ Rules:
 - [ ] Improve CCL generally by reducing run scan cost on frame 38: investigate
       row-run carry state and overlap-loop branch layout, since scan remains
       about 1.77 ms max on CM5 while finalization is now only about 52 us max.
+      Tried and rejected one four-connectivity overlap scanner rewrite that
+      made zero/single overlap direct fast paths and only scanned extra
+      overlaps for the multi-overlap case. The x86 count-baseline proof stayed
+      clean, but timing worsened before CM5 was worth spending another cycle.
+      Local rejected proof:
+      `metrics/current/component_prefilter_ccl_four_direct_overlap_x86_1280x800_200f.md`.
+      Result: x86 total worsened to 946.18 us avg / 1.17 ms P95 / 1.53 ms max,
+      and CCL worsened to 409.58 us avg / 511.06 us P95 / 627.24 us max.
+      The code was reverted. This suggests the current counted scan loop is
+      friendlier to branch prediction/codegen than the direct fast-path split.
+- [ ] Continue the CCL overlap-layout path by testing a smaller change that
+      preserves the current single scan loop but stores `previous_runs` fields
+      into local arrays or cached locals before the branch-heavy overlap loop.
+- [ ] Improve CCL scan measurement generally by running a metrics build with
+      `ccl-substage-timing` for the current path and rejected overlap-layout
+      variants, so row scanning, overlap resolve, and stat update are separated
+      before further scanner rewrites.
 - [x] Specialize the hot run-length CCL overlap path for four-connectivity.
       This removes the generic connectivity match and saturating edge expansion
       from the common prefilter path while preserving the existing generic
