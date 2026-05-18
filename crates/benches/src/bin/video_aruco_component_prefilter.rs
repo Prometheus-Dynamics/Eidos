@@ -1797,15 +1797,15 @@ fn render_one_overlap_mix(out: &mut String, label: &str, record: Option<&FrameRe
     };
     out.push_str(&format!("\n## {label}\n\n"));
     out.push_str(
-        "| Frame | Total | CCL | ROI | Runs | Zero | Single | Multi | Zero % | Single % | Multi % |\n",
+        "| Frame | Total | CCL | ROI | Runs | Zero | Single | Multi | Zero % | Single % | Multi % | ROIs | ROI Area | Quads |\n",
     );
     out.push_str(
-        "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n",
+        "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n",
     );
     let runs = record.run_count.max(1);
     let percent_x100 = |value: usize| value.saturating_mul(10_000) / runs;
     out.push_str(&format!(
-        "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n\n",
+        "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n\n",
         record.frame,
         format_us(record.estimated_total_us),
         format_us(record.ccl_us),
@@ -1816,7 +1816,10 @@ fn render_one_overlap_mix(out: &mut String, label: &str, record: Option<&FrameRe
         record.multi_overlap_runs,
         format_percent_x100(percent_x100(record.zero_overlap_runs)),
         format_percent_x100(percent_x100(record.single_overlap_runs)),
-        format_percent_x100(percent_x100(record.multi_overlap_runs))
+        format_percent_x100(percent_x100(record.multi_overlap_runs)),
+        record.merged_rois,
+        record.merged_roi_area,
+        record.roi_quads
     ));
 }
 

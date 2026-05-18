@@ -548,8 +548,19 @@ Rules:
       category. On CM5, worst total and worst ROI were frame 3, while worst CCL
       was frame 38, which means ROI tail work and CCL tail work should be
       treated as separate targets.
-- [ ] Continue ROI-tail attribution by adding ROI count, ROI area, and candidate
+- [x] Continue ROI-tail attribution by adding ROI count, ROI area, and candidate
       quad count to the compact worst-ROI overlap table.
+      Completed. Compact overlap mix tables now include `ROIs`, `ROI Area`,
+      and `Quads`. Local proof report:
+      `metrics/current/component_prefilter_roi_context_summary_x86_1280x800_200f.md`
+      had zero count mismatches. Worst local ROI frame was frame 3 with
+      13 ROIs, 51,782 ROI pixels, and 2 candidate quads.
+- [ ] Continue ROI-tail attribution by adding contour-substage timing inside
+      ROI processing, gated behind diagnostics, to separate ROI scan from quad
+      extraction and decode setup.
+- [ ] Improve ROI generally by adding a report table of ROI area distribution
+      for worst ROI frames, so merge/pad policy can be tuned without dropping
+      valid ROIs.
 - [ ] Improve pipeline attribution generally by adding a report section that
       lists frames where ROI is the largest stage, sorted by ROI time.
 - [ ] Continue worst-frame side-by-side work by adding a delta-to-target column
