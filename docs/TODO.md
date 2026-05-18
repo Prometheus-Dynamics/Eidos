@@ -483,9 +483,21 @@ Rules:
       hits, about 99.82%. Since `find_label_u16_counted` already has an inline
       canonical fast path, the next root-related target is fewer root-find calls,
       not another canonical-find speed tweak.
-- [ ] Continue the root-find path by testing whether single-overlap canonical
+- [x] Continue the root-find path by testing whether single-overlap canonical
       roots can skip path-compression helper calls without changing diagnostics
       or correctness.
+      Rejected and reverted. The direct canonical-parent expansion preserved
+      counts, but local diagnostic timing regressed to 899.62 us avg /
+      1.11 ms P95 / 1.38 ms max. Report:
+      `metrics/current/component_prefilter_root_direct_canonical_x86_1280x800_200f.md`.
+      Decision: keep `find_label_u16_counted`; it already has the inline
+      canonical fast path, and call-site expansion made codegen worse.
+- [ ] Continue root-find reduction by checking whether root finds can be
+      avoided entirely for labels whose component was allocated on the previous
+      row and has not been unioned.
+- [ ] Improve CCL generally by adding a cheap per-root "was unioned" marker
+      experiment to determine if canonical labels can be proven without reading
+      the parent table on every single-overlap run.
 - [ ] Improve CCL generally by adding per-frame root canonical/full-walk columns
       to standard reports only when diagnostics are enabled, keeping production
       reports compact.

@@ -39,3 +39,18 @@ report paths.
   show a useful win, so the variant was not promoted to CM5 timing.
 - Baseline report: `metrics/current/component_prefilter_count_compare_failflag_x86_1280x800_200f.md`.
 - Rejected report: `metrics/current/component_prefilter_ccl_cold_multi_overlap_x86_1280x800_200f.md`.
+
+### Direct canonical root expansion
+
+- Status: rejected and reverted.
+- Fixture: component-prefilter video fixture, 1280x800, 200 frames, x86 with
+  `ccl-root-hit-diagnostics`.
+- Kept baseline: call `find_label_u16_counted`, which already has an inline
+  canonical fast path.
+- Rejected variant: duplicate the canonical-parent check directly at the
+  single-overlap and first multi-overlap call sites.
+- Result: counts matched, but local estimated total worsened to 899.62 us avg.
+  The generated helper shape is better than expanding the branch at each call
+  site.
+- Baseline report: `metrics/current/component_prefilter_root_hits_x86_1280x800_200f.md`.
+- Rejected report: `metrics/current/component_prefilter_root_direct_canonical_x86_1280x800_200f.md`.
