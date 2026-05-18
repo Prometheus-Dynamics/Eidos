@@ -820,9 +820,30 @@ Rules:
 - [ ] Improve ROI generally by using the repeated-run baseline as the acceptance
       gate for ROI scratch/setup changes: counts must match, avg ROI must drop,
       and P95/max must not regress across at least three CM5 runs.
-- [ ] Improve ROI generally by instrumenting contour setup/reset as its own
+- [x] Improve ROI generally by instrumenting contour setup/reset as its own
       substage inside the ROI candidate finder, gated behind diagnostics, so
       reusable scratch work has a direct target instead of an inferred one.
+      Completed by adding `apply_roi_quads_into_with_report` to
+      `CandidateQuadFinder` and using it only when
+      `--roi-timing-diagnostics` is enabled. This keeps the normal
+      fast-no-report path unchanged while exposing contour detailed stage
+      timings for zero-quad ROIs. Local proof:
+      `metrics/current/component_prefilter_zero_quad_contour_substages_x86_1280x800_200f.md`
+      had zero count mismatches. CM5 report:
+      `metrics/current/cm5/component_prefilter_zero_quad_contour_substages_cm5_neon_1280x800_200f.md`.
+      Result: CM5 estimated total was 2.77 ms avg / 3.31 ms P95 / 4.20 ms max,
+      with ROI at 625.28 us avg / 1.05 ms P95 / 1.61 ms max. Zero-quad
+      contour substages totaled 42.44 ms background, 35.07 ms raster follow,
+      3.17 ms quad filter, and 0 label setup across the 200-frame run. This
+      says the main zero-quad ROI cost is background marking plus raster scan,
+      not quad filtering or label setup.
+- [ ] Continue the contour-substage path by splitting external-only background
+      marking into clear/setup and scan/fill timing, so we know whether to
+      optimize mark-plane clearing or background traversal first.
+- [ ] Improve ROI generally by investigating an external-only contour mode that
+      avoids full ROI background marking when the candidate finder only needs
+      foreground external borders, preserving current quads before replacing
+      the existing path.
 - [ ] Improve ROI generally by adding a reusable ROI contour worker object that
       owns temporary row/visited buffers and can process repeated ROIs without
       reallocating or rebuilding per-call state.

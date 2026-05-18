@@ -653,6 +653,48 @@ impl CandidateQuadFinder {
         Ok(dst.items.len().saturating_sub(start_len))
     }
 
+    pub fn apply_roi_quads_into_with_report(
+        &mut self,
+        args: CandidateQuadFinderRoiArgs<'_>,
+        dst: &mut ArucoQuads,
+    ) -> EidosResult<(usize, CandidateQuadFinderReport)> {
+        let contour_start = std::time::Instant::now();
+        let contour_output = self.contours.apply_roi_with_metrics(ContourFinderRoiArgs {
+            mask: args.mask,
+            roi: args.roi,
+        })?;
+        let contour_elapsed = contour_start.elapsed();
+        let contour_stage_timings = contour_stage_timings(&contour_output.metrics);
+        let filter_start = std::time::Instant::now();
+        let (candidates, extraction_report) = self
+            .extractor
+            .apply_with_measurements(contour_output.contours, contour_output.measurements)?;
+        let start_len = dst.items.len();
+        dst.items.reserve(candidates.items.len());
+        for candidate in &candidates.items {
+            dst.items
+                .push(aruco_quad_from_points(candidate.quad.corners));
+        }
+        let filter_elapsed = filter_start.elapsed();
+        self.last_report = CandidateQuadFinderReport {
+            contour_count: extraction_report.contour_count,
+            contour_point_count: extraction_report.contour_point_count,
+            accepted_count: extraction_report.accepted_count,
+            rejected_count: extraction_report.rejected_count,
+            below_min_points_count: extraction_report.below_min_points_count,
+            below_min_bounds_count: extraction_report.below_min_bounds_count,
+            approximation_not_four_count: extraction_report.approximation_not_four_count,
+            non_convex_count: extraction_report.non_convex_count,
+            degenerate_area_count: extraction_report.degenerate_area_count,
+            contour_elapsed,
+            contour_background_elapsed: contour_stage_timings.background_elapsed,
+            contour_label_setup_elapsed: contour_stage_timings.label_setup_elapsed,
+            contour_raster_follow_elapsed: contour_stage_timings.raster_follow_elapsed,
+            filter_elapsed,
+        };
+        Ok((dst.items.len().saturating_sub(start_len), self.last_report))
+    }
+
     pub fn set_contour_metrics_level(&mut self, level: CvMetricsLevel) {
         self.contours.set_metrics_level(level);
     }

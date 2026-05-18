@@ -9,7 +9,9 @@ use eidos_aruco::{
     ArucoDetections, ArucoDictionaryKind, ArucoQuad, ArucoQuads, DecodeQuadsArgs, PointI,
     QuadDetectionDecoder, dictionary,
 };
-use eidos_core::{ColorSpace, FourCc, FrameLease, LumaFrame, MaskFrame, MediaFormat, Resolution};
+use eidos_core::{
+    ColorSpace, CvMetricsLevel, FourCc, FrameLease, LumaFrame, MaskFrame, MediaFormat, Resolution,
+};
 use eidos_detectors::DetectorStage;
 use eidos_detectors::aruco::{
     ArucoDetector, ArucoDetectorConfig, ArucoMaskPrep, ArucoMaskPrepArgs, ArucoMaskPrepConfig,
@@ -107,6 +109,10 @@ struct RoiTimingRecord {
     area: usize,
     elapsed_us: u128,
     quads: usize,
+    contour_background_us: u128,
+    contour_label_setup_us: u128,
+    contour_raster_follow_us: u128,
+    contour_filter_us: u128,
     empty_rows: usize,
     non_empty_rows: usize,
     foreground_pixels: usize,
@@ -127,6 +133,10 @@ struct RoiAreaBandTotals {
     quads: usize,
     zero_quad_rois: usize,
     zero_quad_elapsed_us: u128,
+    zero_quad_background_us: u128,
+    zero_quad_label_setup_us: u128,
+    zero_quad_raster_follow_us: u128,
+    zero_quad_filter_us: u128,
     nonzero_quad_rois: usize,
     nonzero_quad_elapsed_us: u128,
     empty_rows: usize,
@@ -255,6 +265,10 @@ struct Stats {
     top_zero_quad_roi_timings: [RoiTimingRecord; TOP_ROI_TIMING_COUNT],
     roi_area_bands: [RoiAreaBandTotals; ROI_AREA_BANDS.len()],
     roi_quad_correlation: RoiQuadCorrelationStats,
+    zero_quad_contour_background: StageStats,
+    zero_quad_contour_label_setup: StageStats,
+    zero_quad_contour_raster_follow: StageStats,
+    zero_quad_contour_filter: StageStats,
 }
 
 #[derive(Clone, Copy)]
@@ -459,6 +473,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         min_points: 4,
         contour_algorithm: args.roi_contour_algorithm,
     });
+    if args.roi_timing_diagnostics {
+        quad_finder.set_contour_metrics_level(CvMetricsLevel::Detailed);
+    }
     let dictionary = dictionary(ArucoDictionaryKind::AprilTag36h11);
     let mut decoder = QuadDetectionDecoder::new(dictionary, dictionary.max_correction_bits);
     let mut roi_quads = ArucoQuads::default();
@@ -839,6 +856,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         for roi in component_rois.iter().copied() {
             let before_quads = roi_quads.items.len();
             let roi_area = roi_area(roi);
+            let mut contour_background_us = 0u128;
+            let mut contour_label_setup_us = 0u128;
+            let mut contour_raster_follow_us = 0u128;
+            let mut contour_filter_us = 0u128;
             let (empty_rows, non_empty_rows, foreground_pixels, foreground_runs, boundary_edges) =
                 if args.roi_timing_diagnostics {
                     roi_activity(&mask, roi)?
@@ -848,10 +869,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let roi_diag_start = args.roi_timing_diagnostics.then(Instant::now);
             match args.roi_report_mode {
                 RoiReportMode::FastNoReport => {
-                    quad_finder.apply_roi_quads_into(
-                        CandidateQuadFinderRoiArgs { mask: &mask, roi },
-                        &mut roi_quads,
-                    )?;
+                    if args.roi_timing_diagnostics {
+                        let (_, report) = quad_finder.apply_roi_quads_into_with_report(
+                            CandidateQuadFinderRoiArgs { mask: &mask, roi },
+                            &mut roi_quads,
+                        )?;
+                        contour_background_us = report.contour_background_elapsed.as_micros();
+                        contour_label_setup_us = report.contour_label_setup_elapsed.as_micros();
+                        contour_raster_follow_us = report.contour_raster_follow_elapsed.as_micros();
+                        contour_filter_us = report.filter_elapsed.as_micros();
+                    } else {
+                        quad_finder.apply_roi_quads_into(
+                            CandidateQuadFinderRoiArgs { mask: &mask, roi },
+                            &mut roi_quads,
+                        )?;
+                    }
                 }
                 RoiReportMode::Reported => {
                     let quads = quad_finder
@@ -869,6 +901,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         area: roi_area,
                         elapsed_us,
                         quads,
+                        contour_background_us,
+                        contour_label_setup_us,
+                        contour_raster_follow_us,
+                        contour_filter_us,
                         empty_rows,
                         non_empty_rows,
                         foreground_pixels,
@@ -880,6 +916,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     area: roi_area,
                     elapsed_us,
                     quads,
+                    contour_background_us,
+                    contour_label_setup_us,
+                    contour_raster_follow_us,
+                    contour_filter_us,
                     empty_rows,
                     non_empty_rows,
                     foreground_pixels,
@@ -892,6 +932,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         area: roi_area,
                         elapsed_us,
                         quads,
+                        contour_background_us,
+                        contour_label_setup_us,
+                        contour_raster_follow_us,
+                        contour_filter_us,
                         empty_rows,
                         non_empty_rows,
                         foreground_pixels,
@@ -903,6 +947,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     frame_zero_quad_rois = frame_zero_quad_rois.saturating_add(1);
                     frame_zero_quad_roi_us = frame_zero_quad_roi_us.saturating_add(elapsed_us);
                     frame_zero_quad_roi_area = frame_zero_quad_roi_area.saturating_add(roi_area);
+                    stats
+                        .zero_quad_contour_background
+                        .push(duration_from_micros(contour_background_us));
+                    stats
+                        .zero_quad_contour_label_setup
+                        .push(duration_from_micros(contour_label_setup_us));
+                    stats
+                        .zero_quad_contour_raster_follow
+                        .push(duration_from_micros(contour_raster_follow_us));
+                    stats
+                        .zero_quad_contour_filter
+                        .push(duration_from_micros(contour_filter_us));
                     add_roi_area_count(&mut frame_zero_quad_area_bands, roi_area);
                     insert_top_roi_timing(
                         &mut stats.top_zero_quad_roi_timings,
@@ -910,6 +966,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             area: roi_area,
                             elapsed_us,
                             quads,
+                            contour_background_us,
+                            contour_label_setup_us,
+                            contour_raster_follow_us,
+                            contour_filter_us,
                             empty_rows,
                             non_empty_rows,
                             foreground_pixels,
@@ -1771,6 +1831,7 @@ fn render_report(
     render_zero_quad_frame_report(&mut out, &stats.frame_records);
     render_zero_quad_frame_histogram_report(&mut out, &stats.frame_records);
     render_zero_quad_roi_count_report(&mut out, &stats.frame_records);
+    render_zero_quad_contour_substage_report(&mut out, stats);
     render_roi_quad_correlation_report(&mut out, &stats.roi_quad_correlation);
     if let Some(comparison) = count_comparison {
         render_count_comparison(&mut out, comparison);
@@ -2514,6 +2575,39 @@ fn render_zero_quad_roi_count_report(out: &mut String, records: &[FrameRecord]) 
     out.push('\n');
 }
 
+fn render_zero_quad_contour_substage_report(out: &mut String, stats: &Stats) {
+    if stats.zero_quad_contour_background.values.is_empty()
+        && stats.zero_quad_contour_label_setup.values.is_empty()
+        && stats.zero_quad_contour_raster_follow.values.is_empty()
+        && stats.zero_quad_contour_filter.values.is_empty()
+    {
+        return;
+    }
+    out.push_str("\n## Zero-Quad Contour Substages\n\n");
+    out.push_str("- Diagnostic-only timing for zero-quad ROI contour work. Stage names come from the contour finder detailed metrics; setup/reset pressure is represented by label/setup timing plus filter/extraction timing.\n\n");
+    out.push_str("| Substage | Avg | P50 | P95 | Max | Total |\n");
+    out.push_str("| --- | ---: | ---: | ---: | ---: | ---: |\n");
+    render_stage_total_row(out, "background", &stats.zero_quad_contour_background);
+    render_stage_total_row(out, "label_setup", &stats.zero_quad_contour_label_setup);
+    render_stage_total_row(out, "raster_follow", &stats.zero_quad_contour_raster_follow);
+    render_stage_total_row(out, "quad_filter", &stats.zero_quad_contour_filter);
+    out.push('\n');
+}
+
+fn render_stage_total_row(out: &mut String, name: &str, stats: &StageStats) {
+    let summary = DurationSummary::from_ns(&stats.values);
+    let total = stats.values.iter().copied().sum::<u128>();
+    out.push_str(&format!(
+        "| {} | {} | {} | {} | {} | {} |\n",
+        name,
+        format_ns(summary.avg),
+        format_ns(summary.p50),
+        format_ns(summary.p95),
+        format_ns(summary.max),
+        format_ns(total)
+    ));
+}
+
 struct RoiCountBucket {
     name: &'static str,
     min: usize,
@@ -2923,6 +3017,18 @@ fn add_roi_area_band_sample(
     if sample.quads == 0 {
         band.zero_quad_rois = band.zero_quad_rois.saturating_add(1);
         band.zero_quad_elapsed_us = band.zero_quad_elapsed_us.saturating_add(sample.elapsed_us);
+        band.zero_quad_background_us = band
+            .zero_quad_background_us
+            .saturating_add(sample.contour_background_us);
+        band.zero_quad_label_setup_us = band
+            .zero_quad_label_setup_us
+            .saturating_add(sample.contour_label_setup_us);
+        band.zero_quad_raster_follow_us = band
+            .zero_quad_raster_follow_us
+            .saturating_add(sample.contour_raster_follow_us);
+        band.zero_quad_filter_us = band
+            .zero_quad_filter_us
+            .saturating_add(sample.contour_filter_us);
     } else {
         band.nonzero_quad_rois = band.nonzero_quad_rois.saturating_add(1);
         band.nonzero_quad_elapsed_us = band
@@ -3277,6 +3383,10 @@ fn format_ns(ns: u128) -> String {
 
 fn format_us(us: u128) -> String {
     format_ns(us.saturating_mul(1_000))
+}
+
+fn duration_from_micros(us: u128) -> Duration {
+    Duration::from_micros(us.min(u64::MAX as u128) as u64)
 }
 
 fn stage_slack_us(target_us: u128, measured_us: u128) -> i128 {
