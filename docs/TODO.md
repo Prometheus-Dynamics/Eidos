@@ -695,9 +695,28 @@ Rules:
       bucket: 78.18% mask-bound, 88.64% CCL-bound, 85.75% ROI-bound,
       83.70% mixed, and 86.47% aggregate. This keeps no-candidate ROI
       scan/setup as a cross-cause target rather than one isolated ROI outlier.
-- [ ] Continue the per-cause maxima path by adding the frame id for each
+- [x] Continue the per-cause maxima path by adding the frame id for each
       per-cause max merged-area and max zero-quad-time outlier, so follow-up
       debugging can jump straight to the exact frame.
+      Completed. The per-cause zero-quad table now includes `Max Area Frame`
+      and `Max Time Frame` beside the maxima. Local proof:
+      `metrics/current/component_prefilter_zero_quad_cause_max_frames_x86_1280x800_200f.md`.
+      CM5 report:
+      `metrics/current/cm5/component_prefilter_zero_quad_cause_max_frames_cm5_neon_1280x800_200f.md`.
+      Result: local count comparison stayed clean with zero mismatches. CM5
+      diagnostic estimated total was 2.81 ms avg / 3.38 ms P95 / 4.50 ms max,
+      with 38 frames over 3 ms. The frame ids now point to concrete ROI-shape
+      outliers: ROI-bound max merged area is frame 121 at 57,681 px, while
+      ROI-bound max zero-quad time share is frame 3 at 85.52%. CCL-bound max
+      zero-quad share is frame 30 at 88.46%, and mixed max zero-quad share is
+      frame 37 at 91.65%. This makes the next ROI debug pass frame-specific
+      without changing any benchmark work or count semantics.
+- [ ] Continue the per-cause max-frame path by adding a compact side-by-side
+      row for each named max frame, including total/mask/CCL/ROI time, ROI
+      count, merged area, zero-quad area/time share, and quads.
+- [ ] Improve ROI outlier reporting generally by adding a CLI option to dump
+      the ROI list for a named frame id, so max-frame investigations can be
+      reproduced without scanning the full 200-frame report.
 - [ ] Improve ROI-shape reporting generally by adding per-cause P95 merged ROI
       area and P95 zero-quad time share, so outlier maxima can be separated
       from stable tail pressure.

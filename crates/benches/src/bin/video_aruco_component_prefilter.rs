@@ -2061,9 +2061,11 @@ fn render_over_budget_zero_quad_summary(out: &mut String, records: &[FrameRecord
     ));
 
     out.push_str(
-        "| Cause | Frames | Avg ROIs | Avg Merged Area | Max Merged Area | Avg Zero-Quad ROIs | Avg Zero-Quad Area | Avg Zero-Quad Time | Max Zero-Quad Time | Frames Time >= 75% |\n",
+        "| Cause | Frames | Avg ROIs | Avg Merged Area | Max Merged Area | Max Area Frame | Avg Zero-Quad ROIs | Avg Zero-Quad Area | Avg Zero-Quad Time | Max Zero-Quad Time | Max Time Frame | Frames Time >= 75% |\n",
     );
-    out.push_str("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
+    out.push_str(
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n",
+    );
     for cause in [
         TailCause::MaskBound,
         TailCause::CclBound,
@@ -2089,7 +2091,9 @@ fn render_over_budget_zero_quad_cause_row(
     let mut roi_sum = 0usize;
     let mut merged_area_sum = 0usize;
     let mut max_merged_area = 0usize;
+    let mut max_merged_area_frame = 0usize;
     let mut max_time_share = 0usize;
+    let mut max_time_share_frame = 0usize;
     let mut zero_quad_roi_sum = 0usize;
     for record in records {
         if classify_tail_cause(record) != cause {
@@ -2098,7 +2102,10 @@ fn render_over_budget_zero_quad_cause_row(
         frames += 1;
         roi_sum = roi_sum.saturating_add(record.merged_rois);
         merged_area_sum = merged_area_sum.saturating_add(record.merged_roi_area);
-        max_merged_area = max_merged_area.max(record.merged_roi_area);
+        if record.merged_roi_area > max_merged_area {
+            max_merged_area = record.merged_roi_area;
+            max_merged_area_frame = record.frame;
+        }
         zero_quad_roi_sum = zero_quad_roi_sum.saturating_add(record.zero_quad_rois);
         let area_share =
             record.zero_quad_roi_area.saturating_mul(10_000) / record.merged_roi_area.max(1);
@@ -2106,29 +2113,34 @@ fn render_over_budget_zero_quad_cause_row(
             (record.zero_quad_roi_us.saturating_mul(10_000) / record.roi_us.max(1)) as usize;
         area_share_sum = area_share_sum.saturating_add(area_share);
         time_share_sum = time_share_sum.saturating_add(time_share);
-        max_time_share = max_time_share.max(time_share);
+        if time_share > max_time_share {
+            max_time_share = time_share;
+            max_time_share_frame = record.frame;
+        }
         if time_share >= 7_500 {
             high_time_share += 1;
         }
     }
     if frames == 0 {
         out.push_str(&format!(
-            "| {} | 0 | 0.00 | 0.00 | 0 | 0.00 | 0.00% | 0.00% | 0.00% | 0 |\n",
+            "| {} | 0 | 0.00 | 0.00 | 0 | - | 0.00 | 0.00% | 0.00% | 0.00% | - | 0 |\n",
             cause.label()
         ));
         return;
     }
     out.push_str(&format!(
-        "| {} | {} | {:.2} | {:.2} | {} | {:.2} | {} | {} | {} | {} |\n",
+        "| {} | {} | {:.2} | {:.2} | {} | {} | {:.2} | {} | {} | {} | {} | {} |\n",
         cause.label(),
         frames,
         roi_sum as f64 / frames as f64,
         merged_area_sum as f64 / frames as f64,
         max_merged_area,
+        max_merged_area_frame,
         zero_quad_roi_sum as f64 / frames as f64,
         format_percent_x100(area_share_sum / frames),
         format_percent_x100(time_share_sum / frames),
         format_percent_x100(max_time_share),
+        max_time_share_frame,
         high_time_share
     ));
 }
