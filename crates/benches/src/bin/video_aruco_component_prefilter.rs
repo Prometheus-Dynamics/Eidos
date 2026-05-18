@@ -2061,9 +2061,9 @@ fn render_over_budget_zero_quad_summary(out: &mut String, records: &[FrameRecord
     ));
 
     out.push_str(
-        "| Cause | Frames | Avg Zero-Quad Area | Avg Zero-Quad Time | Frames Time >= 75% |\n",
+        "| Cause | Frames | Avg ROIs | Avg Merged Area | Avg Zero-Quad ROIs | Avg Zero-Quad Area | Avg Zero-Quad Time | Frames Time >= 75% |\n",
     );
-    out.push_str("| --- | ---: | ---: | ---: | ---: |\n");
+    out.push_str("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
     for cause in [
         TailCause::MaskBound,
         TailCause::CclBound,
@@ -2085,11 +2085,17 @@ fn render_over_budget_zero_quad_cause_row(
     let mut area_share_sum = 0usize;
     let mut time_share_sum = 0usize;
     let mut high_time_share = 0usize;
+    let mut roi_sum = 0usize;
+    let mut merged_area_sum = 0usize;
+    let mut zero_quad_roi_sum = 0usize;
     for record in records {
         if classify_tail_cause(record) != cause {
             continue;
         }
         frames += 1;
+        roi_sum = roi_sum.saturating_add(record.merged_rois);
+        merged_area_sum = merged_area_sum.saturating_add(record.merged_roi_area);
+        zero_quad_roi_sum = zero_quad_roi_sum.saturating_add(record.zero_quad_rois);
         let area_share =
             record.zero_quad_roi_area.saturating_mul(10_000) / record.merged_roi_area.max(1);
         let time_share =
@@ -2101,13 +2107,19 @@ fn render_over_budget_zero_quad_cause_row(
         }
     }
     if frames == 0 {
-        out.push_str(&format!("| {} | 0 | 0.00% | 0.00% | 0 |\n", cause.label()));
+        out.push_str(&format!(
+            "| {} | 0 | 0.00 | 0.00 | 0.00 | 0.00% | 0.00% | 0 |\n",
+            cause.label()
+        ));
         return;
     }
     out.push_str(&format!(
-        "| {} | {} | {} | {} | {} |\n",
+        "| {} | {} | {:.2} | {:.2} | {:.2} | {} | {} | {} |\n",
         cause.label(),
         frames,
+        roi_sum as f64 / frames as f64,
+        merged_area_sum as f64 / frames as f64,
+        zero_quad_roi_sum as f64 / frames as f64,
         format_percent_x100(area_share_sum / frames),
         format_percent_x100(time_share_sum / frames),
         high_time_share

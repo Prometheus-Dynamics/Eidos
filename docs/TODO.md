@@ -662,9 +662,28 @@ Rules:
       77.97% zero-quad time, while mixed frames averaged 93.55% and 83.62%.
       That keeps no-candidate ROI work as a broad target even when the primary
       stage overrun is CCL or mixed.
-- [ ] Continue the zero-quad-by-cause path by adding per-cause average ROI
+- [x] Continue the zero-quad-by-cause path by adding per-cause average ROI
       count and average merged ROI area, so the report distinguishes many
       small zero-quad ROIs from fewer large zero-quad ROIs.
+      Completed. The per-cause over-3ms zero-quad summary now includes average
+      ROI count, merged ROI area, and zero-quad ROI count. Local proof:
+      `metrics/current/component_prefilter_zero_quad_cause_roi_shape_x86_1280x800_200f.md`.
+      CM5 report:
+      `metrics/current/cm5/component_prefilter_zero_quad_cause_roi_shape_cm5_neon_1280x800_200f.md`.
+      Result: local count comparison stayed clean with zero mismatches. CM5
+      estimated total was 2.82 ms avg / 3.41 ms P95 / 5.14 ms max, with 45
+      frames over 3 ms. ROI-bound frames averaged 10.30 ROIs and 39,008 merged
+      ROI pixels, while CCL-bound frames averaged 8.57 ROIs and 17,773 merged
+      ROI pixels but much higher zero-quad area/time shares: 89.79% and
+      78.83%. This says ROI-bound tails need area-scan reduction, while
+      CCL-bound/mixed frames still benefit from reducing no-candidate ROI
+      setup/scan overhead.
+- [ ] Continue the per-cause ROI-shape path by adding per-cause maximum merged
+      ROI area and maximum zero-quad time share, so outliers are visible next
+      to averages.
+- [ ] Improve ROI planning generally by adding a recommendation table that maps
+      each cause shape to likely work: setup amortization, ROI scan reduction,
+      or CCL scan reduction, explicitly marked as diagnostic guidance.
 - [ ] Improve tail-cause reporting generally by adding a cross-stage pressure
       note when CCL-bound frames also have high zero-quad ROI share, because
       those frames need both CCL scan reduction and ROI no-candidate reduction.
