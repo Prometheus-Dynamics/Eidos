@@ -985,12 +985,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         print!("{report}");
     }
-    if fail_on_count_mismatch
-        && count_comparison
+    if fail_on_count_mismatch {
+        if let Some(mismatch) = count_comparison
             .as_ref()
-            .is_some_and(|comparison| !comparison.mismatches.is_empty())
-    {
-        return Err("count comparison mismatched baseline".into());
+            .and_then(|comparison| comparison.mismatches.first())
+        {
+            eprintln!(
+                "count mismatch: frame={} field={} baseline={} current={}",
+                mismatch.frame, mismatch.field, mismatch.baseline, mismatch.current
+            );
+            return Err("count comparison mismatched baseline".into());
+        }
     }
     Ok(())
 }

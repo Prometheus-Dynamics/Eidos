@@ -519,8 +519,17 @@ Rules:
       had zero mismatches and exit 0. Intentional mismatch proof used
       `--max-frames 199` against a 200-frame baseline and exited 1 with
       `frame_count` mismatch 200 vs 199.
-- [ ] Continue the fail-fast count path by making the benchmark print the
+- [x] Continue the fail-fast count path by making the benchmark print the
       first mismatch field to stderr before returning the nonzero status.
+      Completed. The failing path now prints the first mismatch as
+      `count mismatch: frame=... field=... baseline=... current=...` before
+      returning the existing error. Intentional mismatch proof used
+      `--max-frames 199` and reported `frame_count` 200 vs 199.
+- [ ] Continue the fail-fast path by adding a report-only summary row for the
+      first mismatch so users can see it without opening the detailed table.
+- [ ] Improve validation generally by allowing count comparison against another
+      report markdown file as well as CSV, so archived report-only baselines can
+      still be used.
 - [ ] Improve validation generally by adding a lightweight count-only mode that
       skips report tables when a script only needs pass/fail equality.
 - [ ] Improve measurement generally by adding a small wrapper command that runs
