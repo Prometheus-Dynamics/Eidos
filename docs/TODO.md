@@ -711,9 +711,31 @@ Rules:
       zero-quad share is frame 30 at 88.46%, and mixed max zero-quad share is
       frame 37 at 91.65%. This makes the next ROI debug pass frame-specific
       without changing any benchmark work or count semantics.
-- [ ] Continue the per-cause max-frame path by adding a compact side-by-side
+- [x] Continue the per-cause max-frame path by adding a compact side-by-side
       row for each named max frame, including total/mask/CCL/ROI time, ROI
       count, merged area, zero-quad area/time share, and quads.
+      Completed. Reports now include `Per-Cause Max Frame Attribution`, using
+      the same row shape as the worst-frame attribution table for each
+      per-cause max-area and max-zero-quad-time frame. Local proof:
+      `metrics/current/component_prefilter_per_cause_max_frame_attribution_x86_1280x800_200f.md`.
+      CM5 report:
+      `metrics/current/cm5/component_prefilter_per_cause_max_frame_attribution_cm5_neon_1280x800_200f.md`.
+      Result: local count comparison stayed clean with zero mismatches. CM5
+      diagnostic estimated total was 2.78 ms avg / 3.37 ms P95 / 3.89 ms max,
+      with 43 frames over 3 ms. The side-by-side table shows different ROI
+      work classes: ROI-bound max-area frame 121 has 57,681 merged ROI pixels,
+      1.13 ms ROI time, and 73.29% zero-quad time, while ROI-bound max
+      zero-quad-time frame 9 has only 24,264 ROI pixels but 1.43 ms ROI time
+      and 90.04% zero-quad time. Aggregate frame 124 is the opposite case:
+      44,015 ROI pixels but only 19.25% zero-quad time. This supports keeping
+      the next speed work split between broad no-candidate ROI scan/setup and
+      large-area ROI scan cost, not treating all ROI tails as one shape.
+- [ ] Continue the per-cause attribution path by adding an explicit
+      `ROI Tail Class` column, such as high-zero-quad, large-area, or mixed,
+      derived only from diagnostic shares and never used for filtering.
+- [ ] Improve ROI optimization planning generally by adding a small decision
+      table that maps `ROI Tail Class` to allowed implementation work:
+      scratch/setup reuse, row-scan reduction, or run-list/boundary input.
 - [ ] Improve ROI outlier reporting generally by adding a CLI option to dump
       the ROI list for a named frame id, so max-frame investigations can be
       reproduced without scanning the full 200-frame report.

@@ -2076,6 +2076,7 @@ fn render_over_budget_zero_quad_summary(out: &mut String, records: &[FrameRecord
         render_over_budget_zero_quad_cause_row(out, &over_budget, cause);
     }
     out.push('\n');
+    render_per_cause_max_frame_attribution(out, &over_budget);
     render_tail_work_guidance(out);
 }
 
@@ -2153,6 +2154,44 @@ fn render_tail_work_guidance(out: &mut String) {
     out.push_str("| `mask_bound` with high zero-quad share | Keep mask row/write optimization separate; ROI work is secondary unless ROI time also approaches target. |\n");
     out.push_str("| `mixed` | Look for broad reductions across mask, CCL, and ROI; avoid single-stage shortcuts unless counts stay identical. |\n");
     out.push_str("| `aggregate_under_stage_targets` | Shave common overhead across stages; no single stage is solely responsible. |\n\n");
+}
+
+fn render_per_cause_max_frame_attribution(out: &mut String, records: &[&FrameRecord]) {
+    out.push_str("## Per-Cause Max Frame Attribution\n\n");
+    out.push_str("| Kind | Frame | Total | Mask | CCL | ROI | Runs | Zero % | Single % | Multi % | Pre ROIs | Pre Area | Merged ROIs | Merged Area | Max ROI | Zero-Quad ROIs | Zero-Quad Area % | Zero-Quad Time % | Components |\n");
+    out.push_str("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
+    for cause in [
+        TailCause::MaskBound,
+        TailCause::CclBound,
+        TailCause::RoiBound,
+        TailCause::Mixed,
+        TailCause::AggregateUnderStageTargets,
+    ] {
+        let cause_records = records
+            .iter()
+            .copied()
+            .filter(|record| classify_tail_cause(record) == cause)
+            .collect::<Vec<_>>();
+        if cause_records.is_empty() {
+            continue;
+        }
+        let max_area = cause_records
+            .iter()
+            .copied()
+            .max_by_key(|record| record.merged_roi_area);
+        let max_zero_quad_time = cause_records.iter().copied().max_by_key(|record| {
+            record.zero_quad_roi_us.saturating_mul(10_000) / record.roi_us.max(1)
+        });
+        render_worst_frame_attribution_row(out, &format!("{} max_area", cause.label()), max_area);
+        if max_zero_quad_time.map(|record| record.frame) != max_area.map(|record| record.frame) {
+            render_worst_frame_attribution_row(
+                out,
+                &format!("{} max_zero_quad_time", cause.label()),
+                max_zero_quad_time,
+            );
+        }
+    }
+    out.push('\n');
 }
 
 fn render_count_comparison(out: &mut String, comparison: &CountComparison) {
