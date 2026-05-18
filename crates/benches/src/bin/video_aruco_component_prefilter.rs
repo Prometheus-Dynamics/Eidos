@@ -6,15 +6,15 @@ use std::{
 };
 
 use eidos_aruco::{
-    dictionary, ArucoDetections, ArucoDictionaryKind, ArucoQuad, ArucoQuads, DecodeQuadsArgs,
-    PointI, QuadDetectionDecoder,
+    ArucoDetections, ArucoDictionaryKind, ArucoQuad, ArucoQuads, DecodeQuadsArgs, PointI,
+    QuadDetectionDecoder, dictionary,
 };
 use eidos_core::{ColorSpace, FourCc, FrameLease, LumaFrame, MaskFrame, MediaFormat, Resolution};
+use eidos_detectors::DetectorStage;
 use eidos_detectors::aruco::{
     ArucoDetector, ArucoDetectorConfig, ArucoMaskPrep, ArucoMaskPrepArgs, ArucoMaskPrepConfig,
     CandidateQuadFinder, CandidateQuadFinderConfig, CandidateQuadFinderRoiArgs,
 };
-use eidos_detectors::DetectorStage;
 use eidos_frame::FrameRoi;
 use eidos_mask::{
     BoxLocalHighPassThreshold, BoxLocalHighPassThresholdConfig, ComponentFilterConfig,
@@ -666,16 +666,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         stats.roi_count.push(merged_roi_count);
         stats.roi_area_pixels.push(merged_roi_area);
         for roi in component_rois.iter().copied() {
-            let quads = match args.roi_report_mode {
-                RoiReportMode::FastNoReport => quad_finder
-                    .apply_roi_quads_only(CandidateQuadFinderRoiArgs { mask: &mask, roi })?,
-                RoiReportMode::Reported => {
-                    quad_finder
-                        .apply_roi(CandidateQuadFinderRoiArgs { mask: &mask, roi })?
-                        .0
+            match args.roi_report_mode {
+                RoiReportMode::FastNoReport => {
+                    quad_finder.apply_roi_quads_into(
+                        CandidateQuadFinderRoiArgs { mask: &mask, roi },
+                        &mut roi_quads,
+                    )?;
                 }
-            };
-            roi_quads.items.extend(quads.items.iter().copied());
+                RoiReportMode::Reported => {
+                    let quads = quad_finder
+                        .apply_roi(CandidateQuadFinderRoiArgs { mask: &mask, roi })?
+                        .0;
+                    roi_quads.items.extend(quads.items.iter().copied());
+                }
+            }
         }
         let roi_elapsed = roi_start.elapsed();
         stats.roi_contours.push(roi_elapsed);
@@ -917,6 +921,7 @@ fn render_report(raw_gray: &std::path::Path, args: Args, stats: &Stats) -> Strin
         args.mask_row_bands,
         args.ccl_bands
     ));
+    render_active_diagnostics(&mut out);
     out.push_str("| Stage | Avg | P50 | P95 | Max |\n");
     out.push_str("| --- | ---: | ---: | ---: | ---: |\n");
     out.push_str(&stats.estimated_total.row("estimated_total"));
@@ -1045,6 +1050,7 @@ fn render_report(raw_gray: &std::path::Path, args: Args, stats: &Stats) -> Strin
             .row("block_decision_tree_scratch_bytes"),
     );
     render_estimated_total_gate(&mut out, &stats.frame_records);
+    render_tail_cause_summary(&mut out, &stats.frame_records);
     out.push_str("\n## Worst Frames\n\n");
     render_worst_frames(
         &mut out,
@@ -1079,6 +1085,18 @@ fn render_report(raw_gray: &std::path::Path, args: Args, stats: &Stats) -> Strin
     out
 }
 
+fn render_active_diagnostics(out: &mut String) {
+    let ccl_substage = cfg!(feature = "ccl-substage-timing");
+    let threshold_substage = cfg!(feature = "threshold-substage-timing");
+    out.push_str("| Diagnostic Feature | Active |\n");
+    out.push_str("| --- | ---: |\n");
+    out.push_str(&format!("| ccl-substage-timing | {} |\n", ccl_substage));
+    out.push_str(&format!(
+        "| threshold-substage-timing | {} |\n\n",
+        threshold_substage
+    ));
+}
+
 fn render_estimated_total_gate(out: &mut String, records: &[FrameRecord]) {
     out.push_str("\n## Estimated Total Gate\n\n");
     if records.is_empty() {
@@ -1109,6 +1127,38 @@ fn render_estimated_total_gate(out: &mut String, records: &[FrameRecord]) {
     ));
 }
 
+fn render_tail_cause_summary(out: &mut String, records: &[FrameRecord]) {
+    out.push_str("\n## Tail Cause Summary\n\n");
+    if records.is_empty() {
+        out.push_str("No frame records were captured.\n\n");
+        return;
+    }
+    out.push_str(&format!(
+        "- targets: total <= {}, mask <= {}, CCL <= {}, ROI <= {}\n\n",
+        format_us(TOTAL_TARGET_US),
+        format_us(MASK_TARGET_US),
+        format_us(CCL_TARGET_US),
+        format_us(ROI_TARGET_US)
+    ));
+    let mut counts = TailCauseCounts::default();
+    for record in records {
+        if record.estimated_total_us > TOTAL_TARGET_US {
+            counts.push(classify_tail_cause(record));
+        }
+    }
+    out.push_str("| Cause | Frames Over 3 ms |\n");
+    out.push_str("| --- | ---: |\n");
+    out.push_str(&format!("| mask_bound | {} |\n", counts.mask_bound));
+    out.push_str(&format!("| ccl_bound | {} |\n", counts.ccl_bound));
+    out.push_str(&format!("| roi_bound | {} |\n", counts.roi_bound));
+    out.push_str(&format!("| mixed | {} |\n", counts.mixed));
+    out.push_str(&format!(
+        "| aggregate_under_stage_targets | {} |\n",
+        counts.aggregate_under_stage_targets
+    ));
+    out.push_str(&format!("| total | {} |\n\n", counts.total()));
+}
+
 fn render_worst_frames<F>(out: &mut String, label: &str, records: &[FrameRecord], key: F)
 where
     F: Fn(&FrameRecord) -> usize,
@@ -1116,15 +1166,16 @@ where
     let mut sorted = records.to_vec();
     sorted.sort_by_key(|record| std::cmp::Reverse(key(record)));
     out.push_str(&format!("### Top Frames By `{label}`\n\n"));
-    out.push_str("| Frame | Total | Mask | CCL | ROI | Components | Prefiltered | ROIs | ROI Area | Quads | Detections | Runs |\n");
+    out.push_str("| Frame | Total | Cause | Mask | CCL | ROI | Components | Prefiltered | ROIs | ROI Area | Quads | Detections | Runs |\n");
     out.push_str(
-        "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n",
+        "| ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n",
     );
     for record in sorted.iter().take(20) {
         out.push_str(&format!(
-            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
             record.frame,
             format_us(record.estimated_total_us),
+            classify_tail_cause(record).label(),
             format_us(record.threshold_us),
             format_us(record.ccl_us),
             format_us(record.roi_us),
@@ -1138,6 +1189,80 @@ where
         ));
     }
     out.push('\n');
+}
+
+const TOTAL_TARGET_US: u128 = 3_000;
+const MASK_TARGET_US: u128 = 1_100;
+const CCL_TARGET_US: u128 = 1_350;
+const ROI_TARGET_US: u128 = 1_000;
+
+#[derive(Clone, Copy)]
+enum TailCause {
+    OnTarget,
+    MaskBound,
+    CclBound,
+    RoiBound,
+    Mixed,
+    AggregateUnderStageTargets,
+}
+
+impl TailCause {
+    fn label(self) -> &'static str {
+        match self {
+            Self::OnTarget => "on_target",
+            Self::MaskBound => "mask_bound",
+            Self::CclBound => "ccl_bound",
+            Self::RoiBound => "roi_bound",
+            Self::Mixed => "mixed",
+            Self::AggregateUnderStageTargets => "aggregate_under_stage_targets",
+        }
+    }
+}
+
+#[derive(Default)]
+struct TailCauseCounts {
+    mask_bound: usize,
+    ccl_bound: usize,
+    roi_bound: usize,
+    mixed: usize,
+    aggregate_under_stage_targets: usize,
+}
+
+impl TailCauseCounts {
+    fn push(&mut self, cause: TailCause) {
+        match cause {
+            TailCause::OnTarget => {}
+            TailCause::MaskBound => self.mask_bound += 1,
+            TailCause::CclBound => self.ccl_bound += 1,
+            TailCause::RoiBound => self.roi_bound += 1,
+            TailCause::Mixed => self.mixed += 1,
+            TailCause::AggregateUnderStageTargets => self.aggregate_under_stage_targets += 1,
+        }
+    }
+
+    fn total(&self) -> usize {
+        self.mask_bound
+            .saturating_add(self.ccl_bound)
+            .saturating_add(self.roi_bound)
+            .saturating_add(self.mixed)
+            .saturating_add(self.aggregate_under_stage_targets)
+    }
+}
+
+fn classify_tail_cause(record: &FrameRecord) -> TailCause {
+    if record.estimated_total_us <= TOTAL_TARGET_US {
+        return TailCause::OnTarget;
+    }
+    let mask = record.threshold_us > MASK_TARGET_US;
+    let ccl = record.ccl_us > CCL_TARGET_US;
+    let roi = record.roi_us > ROI_TARGET_US;
+    match (mask as u8) + (ccl as u8) + (roi as u8) {
+        0 => TailCause::AggregateUnderStageTargets,
+        1 if mask => TailCause::MaskBound,
+        1 if ccl => TailCause::CclBound,
+        1 if roi => TailCause::RoiBound,
+        _ => TailCause::Mixed,
+    }
 }
 
 impl RoiCcl {

@@ -79,9 +79,30 @@ Rules:
       summaries for the same binary/config, so we can distinguish stable
       data-shape tails from one-off OS/cache/timer outliers without weakening
       the single-run gate.
-- [ ] Improve benchmark reporting generally by adding a compact `tail cause`
+- [x] Improve benchmark reporting generally by adding a compact `tail cause`
       classifier per worst frame: mask-bound, CCL-bound, ROI-bound, or mixed,
       based on which stage exceeds its current target.
+      Added report-visible diagnostic feature flags and a `Tail Cause Summary`
+      table, plus a `Cause` column in every worst-frame table. This does not
+      change the primitive path; it only classifies frames after timing.
+      x86 control result:
+      `metrics/current/component_prefilter_tail_cause_x86_1280x800_200f.md`.
+      Estimated total averaged 875.82 us, maxed at 1.36 ms, and had zero
+      frames over 3 ms.
+      CM5 result:
+      `metrics/current/cm5/component_prefilter_tail_cause_cm5_neon_1280x800_200f.md`.
+      Estimated total averaged 2.74 ms, P95 was 3.31 ms, max was 4.31 ms, and
+      32 frames exceeded 3 ms. The over-3 ms frames split into 5 mask-bound,
+      9 CCL-bound, 4 ROI-bound, 3 mixed, and 11 aggregate-under-stage-target
+      frames, proving the remaining ceiling issue is distributed rather than a
+      single-stage failure.
+- [ ] Continue tail-cause reporting by adding a second table that groups
+      over-3 ms frames by exact stage combination, e.g. `mask+ccl`,
+      `ccl+roi`, or `mask+ccl+roi`, so mixed frames point to concrete paired
+      work instead of one broad bucket.
+- [ ] Improve benchmark reporting generally by adding per-frame deltas against
+      the previous committed CM5 report when both CSVs are present, so
+      regressions are visible without manually comparing files.
 - [ ] Add a general benchmark hygiene check that records CM5 CPU frequency,
       governor, temperature, and idle utilization beside each CM5 report so
       outlier frames can be interpreted without weakening the benchmark.
@@ -149,10 +170,28 @@ Rules:
 - [ ] Continue the four-connectivity CCL path by splitting the row loop into
       explicit four- and eight-connectivity scan loops, so the hot four-connect
       path does not branch per emitted run.
-- [ ] Improve the CCL system generally by adding a run-overlap micro-report for
+- [x] Improve the CCL system generally by adding a run-overlap micro-report for
       frame 38 that counts previous-index advances, overlap scan iterations,
       path-compression calls, and union calls without enabling per-run timers
       in the normal gate.
+      Completed the first diagnostic split using the existing gated
+      `ccl-substage-timing` path, now forwardable from `eidos-benches`.
+      CM5 diagnostic result:
+      `metrics/current/cm5/component_prefilter_ccl_substage_diag_cm5_neon_1280x800_200f.md`.
+      This is not a production gate because per-run `Instant::now()` calls make
+      CCL about 6x slower. It still showed the useful shape: row scan averaged
+      1.14 ms, run emit 712.67 us, overlap resolve 803.83 us, component stats
+      798.17 us, filter 168.16 us, and final compact 215.25 us in the
+      diagnostic build. The next real CCL work should target scan/overlap/stat
+      work, not final filtering.
+- [ ] Continue CCL overlap diagnostics with cheap counters instead of timers:
+      previous-index advances, previous-run scan iterations, root-find calls,
+      union attempts, and actual parent rewrites. This should be low overhead
+      enough to run on the normal CM5 gate.
+- [ ] Improve CCL generally by evaluating a deferred-stat update mode: store
+      run label/geometry during scan and accumulate component stats in one
+      compact pass afterward, then compare against the current online-stat path
+      for frame 38 and the full 200-frame fixture.
 - [ ] Add early tiny-component accounting where correctness allows: reject
       components that can no longer reach `min_width`, `min_height`, or
       `min_area` before they pay the full general component bookkeeping cost.
@@ -160,9 +199,30 @@ Rules:
       filter.
 - [ ] Reduce CCL tail on frame 38. Target: CCL max below 1.35 ms on CM5 while
       preserving accepted component counts and detections.
-- [ ] NEON-optimize box-local high-pass mask prep: reduce column-update and
+- [x] NEON-optimize box-local high-pass mask prep: reduce column-update and
       threshold-row cost, remove avoidable divides/branches, and keep output
       byte-identical to the current mask.
+      First pass simplified the NEON radius-3 threshold/write kernel for the
+      binary-inverted mask path. It now writes the compare mask directly for
+      binary output or bit-inverts it for binary-inverted output, avoiding the
+      previous vector select between constant 0/255 vectors. The x86 control
+      fixture matched output counts exactly.
+      x86 control result:
+      `metrics/current/component_prefilter_neon_mask_write_x86_control_1280x800_200f.md`.
+      CM5 result:
+      `metrics/current/cm5/component_prefilter_neon_mask_write_cm5_neon_1280x800_200f.md`.
+      Compared with the prior CM5 tail-cause run, mask prep moved from
+      1.01 ms avg / 1.27 ms P95 / 1.59 ms max to 969.40 us avg /
+      1.04 ms P95 / 1.35 ms max. Estimated total moved from 2.74 ms avg /
+      3.31 ms P95 / 4.31 ms max / 32 frames over 3 ms to 2.70 ms avg /
+      3.19 ms P95 / 7.37 ms max / 24 frames over 3 ms. The 7.37 ms max was a
+      CCL outlier on frame 33, not a mask regression.
+- [ ] Continue the NEON threshold/write path by adding a polarity-specialized
+      entry point for the common binary-inverted radius-3 mode, so the polarity
+      branch is outside the row loop rather than inside every SIMD chunk.
+- [ ] Improve mask prep generally by investigating whether the edge columns and
+      top/bottom rows can share a small precomputed edge-count table per frame
+      size, reducing scalar edge arithmetic without changing output.
 - [x] Split adaptive-threshold substage timing behind an explicit diagnostic
       feature so normal `metrics` builds do not pay per-row `Instant::now()`
       overhead inside mask prep.
@@ -181,12 +241,37 @@ Rules:
       51 frames over 3 ms. Mask prep moved from 1.14 ms avg to 994.05 us avg.
       This was measurement overhead removal, not a mask algorithm win; the
       real max is still too high.
-- [ ] Run an explicit `threshold-substage-timing` CM5 diagnostic pass only when
+- [x] Run an explicit `threshold-substage-timing` CM5 diagnostic pass only when
       needed to split mask outliers into column initialization, column update,
       and threshold-row costs without contaminating the normal 3 ms gate.
-- [ ] Improve benchmark reporting generally by recording active diagnostic
+      Added feature forwarding in `eidos-benches` so
+      `threshold-substage-timing` can be enabled explicitly for diagnostics.
+      CM5 diagnostic result:
+      `metrics/current/cm5/component_prefilter_threshold_substage_diag_cm5_neon_1280x800_200f.md`.
+      This run is not a production gate because it intentionally enables
+      per-row timing. It showed mask prep at 1.11 ms avg, with column init
+      negligible at 1.57 us avg, column update at 250.30 us avg, and threshold
+      row/write at 767.39 us avg. That confirmed the threshold/write row is the
+      main mask target.
+- [ ] Continue threshold diagnostics by adding an optional row-percentile dump
+      for the slowest mask frame only, so one bad frame can be inspected
+      without timing every row in every frame.
+- [ ] Improve mask diagnostics generally by adding a byte-for-byte mask compare
+      helper for x86-vs-CM5 fixture dumps, so NEON mask changes can be proven
+      against the local scalar/x86 output as well as counts.
+- [x] Improve benchmark reporting generally by recording active diagnostic
       timing features in every report, so stage numbers cannot be confused
       with production-equivalent timings.
+      Added a `Diagnostic Feature` table to
+      `video_aruco_component_prefilter` reports. It records
+      `ccl-substage-timing` and `threshold-substage-timing` as true/false at
+      compile time, which made the CM5 threshold diagnostic visibly distinct
+      from the normal gate reports.
+- [ ] Continue diagnostic feature reporting by adding the active acceleration
+      feature set (`x86`, `neon`, `simd`, `rayon`) beside diagnostic timers in
+      the same table.
+- [ ] Improve report provenance generally by including the binary build target
+      triple and rustc version in CM5 reports.
 - [ ] Reduce mask tail on frame 55 and frame 90. Target: mask max below
       1.10 ms on CM5 in the normal non-substage-timed gate.
 - [ ] Add ROI Suzuki setup diagnostics separating per-ROI row setup, contour
@@ -219,9 +304,31 @@ Rules:
       showed faster ROI timing, but it emitted zero candidate quads where
       Suzuki emitted valid quads and detections. It is not a valid replacement
       for the current ROI quad stage without further correctness work.
-- [ ] Continue down the ROI no-report path by adding an `apply_roi_quads_into`
+- [x] Continue down the ROI no-report path by adding an `apply_roi_quads_into`
       API that writes directly into caller-owned `ArucoQuads`, avoiding the
       temporary per-ROI quad list copy before extending the aggregate output.
+      Added `CandidateQuadFinder::apply_roi_quads_into` and switched
+      `roi_report_mode=fast_no_report` to write directly into the aggregate
+      `ArucoQuads`. It preserves the same Suzuki external contour tracing and
+      contour quad extraction, and only removes the temporary per-ROI
+      `ArucoQuads` handoff. x86 output columns through detections matched the
+      prior fast-no-report run exactly.
+      x86 result:
+      `metrics/current/component_prefilter_roi_quads_into_x86_1280x800_200f.md`.
+      This was noisy/slightly worse locally: ROI averaged 215.23 us versus
+      205.41 us in the immediate x86 control run.
+      CM5 result:
+      `metrics/current/cm5/component_prefilter_roi_quads_into_cm5_neon_1280x800_200f.md`.
+      ROI was essentially neutral/slightly better versus the immediate CM5
+      NEON mask-write run: 544.47 us avg / 916.89 us P95 / 1.44 ms max versus
+      546.55 us avg / 922.22 us P95 / 1.45 ms max. Keepable as API cleanup,
+      not a major speed win.
+- [ ] Continue the ROI direct-output path by adding a benchmark-only
+      allocation counter around `ArucoQuads` growth, proving whether the new
+      API reduces allocation churn on worst ROI frames.
+- [ ] Improve ROI generally by letting the caller pre-reserve aggregate quad
+      capacity from the survivor ROI count before tracing starts, avoiding
+      repeated small vector growth when many ROIs emit candidates.
 - [ ] Improve the ROI system generally by adding a benchmark output-integrity
       gate for ROI algorithm/report modes: candidate quad count, detection
       count, and frame-level detection differences must be reported beside the

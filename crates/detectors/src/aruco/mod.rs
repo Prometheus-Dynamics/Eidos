@@ -3,8 +3,8 @@ use crate::{
     StageDiagnostic, StageTimer,
 };
 use eidos_aruco::{
-    dictionary, ArucoDetections, ArucoDictionaryKind, ArucoQuad, ArucoQuads, DecodeQuadsArgs,
-    QuadDetectionDecoder,
+    ArucoDetections, ArucoDictionaryKind, ArucoQuad, ArucoQuads, DecodeQuadsArgs,
+    QuadDetectionDecoder, dictionary,
 };
 use eidos_contour::{
     ContourApproximationMode, ContourFinder, ContourFinderArgs, ContourFinderConfig,
@@ -630,6 +630,29 @@ impl CandidateQuadFinder {
         Ok(&self.quads)
     }
 
+    pub fn apply_roi_quads_into(
+        &mut self,
+        args: CandidateQuadFinderRoiArgs<'_>,
+        dst: &mut ArucoQuads,
+    ) -> EidosResult<usize> {
+        let (contours, measurements) =
+            self.contours
+                .apply_roi_with_measurements(ContourFinderRoiArgs {
+                    mask: args.mask,
+                    roi: args.roi,
+                })?;
+        let (candidates, _) = self
+            .extractor
+            .apply_with_measurements(contours, measurements)?;
+        let start_len = dst.items.len();
+        dst.items.reserve(candidates.items.len());
+        for candidate in &candidates.items {
+            dst.items
+                .push(aruco_quad_from_points(candidate.quad.corners));
+        }
+        Ok(dst.items.len().saturating_sub(start_len))
+    }
+
     pub fn set_contour_metrics_level(&mut self, level: CvMetricsLevel) {
         self.contours.set_metrics_level(level);
     }
@@ -954,11 +977,13 @@ mod tests {
                 .output_count,
             1
         );
-        assert!(output
-            .report
-            .timings
-            .iter()
-            .any(|timing| timing.stage == DetectorStage::Preprocess));
+        assert!(
+            output
+                .report
+                .timings
+                .iter()
+                .any(|timing| timing.stage == DetectorStage::Preprocess)
+        );
     }
 
     #[test]

@@ -4,11 +4,11 @@
 use crate::ThresholdPolarity;
 use std::arch::aarch64::{
     uint8x16_t, uint16x4_t, uint16x8_t, uint32x4_t, vaddq_u16, vaddq_u32, vandq_u8, vbicq_u8,
-    vbslq_u8, vceqq_u8, vcgtq_u8, vcgtq_u16, vcgtq_u32, vcombine_u8, vcombine_u16,
-    vdupq_n_u8, vdupq_n_u16, vdupq_n_u32, vget_high_u8, vget_high_u16, vget_low_u8,
-    vget_low_u16, vld1q_u8, vld1q_u16, vld1q_u32, vld2q_u8, vmlal_n_u16, vmovl_u8,
-    vmovl_u16, vmull_u16, vmulq_u32, vorrq_u8, vqmovn_u16, vqmovn_u32, vshlq_n_u16,
-    vst1_u8, vst1q_u8, vst1q_u16, vst1q_u32, vsubq_u16, vsubq_u32,
+    vceqq_u8, vcgtq_u8, vcgtq_u16, vcgtq_u32, vcombine_u8, vcombine_u16, vdupq_n_u8, vdupq_n_u16,
+    vdupq_n_u32, vget_high_u8, vget_high_u16, vget_low_u8, vget_low_u16, vld1q_u8, vld1q_u16,
+    vld1q_u32, vld2q_u8, vmlal_n_u16, vmovl_u8, vmovl_u16, vmull_u16, vmulq_u32, vmvnq_u8,
+    vorrq_u8, vqmovn_u16, vqmovn_u32, vshlq_n_u16, vst1_u8, vst1q_u8, vst1q_u16, vst1q_u32,
+    vsubq_u16, vsubq_u32,
 };
 
 pub(crate) fn add_u8_to_u16_row(data: &[u8], stride: usize, column_sums: &mut [u16]) -> usize {
@@ -530,16 +530,6 @@ unsafe fn adaptive_mean_radius3_offset5_threshold_row_u16_core(
     let interior_end = width - RADIUS;
     let half_count = vdupq_n_u16(24);
     let offset_term = vdupq_n_u16(offset.saturating_mul(49));
-    let true_value = match polarity {
-        ThresholdPolarity::Binary => 0xff,
-        ThresholdPolarity::BinaryInv => 0x00,
-    };
-    let false_value = match polarity {
-        ThresholdPolarity::Binary => 0x00,
-        ThresholdPolarity::BinaryInv => 0xff,
-    };
-    let true_value = vdupq_n_u8(true_value);
-    let false_value = vdupq_n_u8(false_value);
     let mut x = RADIUS;
     while x + 16 <= interior_end {
         let c0 = vld1q_u16(column_sums.as_ptr().add(x - 3));
@@ -564,10 +554,11 @@ unsafe fn adaptive_mean_radius3_offset5_threshold_row_u16_core(
         let mask_lo = vcgtq_u16(src_lo, vaddq_u16(lo_window, half_count));
         let mask_hi = vcgtq_u16(src_hi, vaddq_u16(hi_window, half_count));
         let mask = vcombine_u8(vqmovn_u16(mask_lo), vqmovn_u16(mask_hi));
-        vst1q_u8(
-            dst_data.as_mut_ptr().add(x),
-            vbslq_u8(mask, true_value, false_value),
-        );
+        let output = match polarity {
+            ThresholdPolarity::Binary => mask,
+            ThresholdPolarity::BinaryInv => vmvnq_u8(mask),
+        };
+        vst1q_u8(dst_data.as_mut_ptr().add(x), output);
         x += 16;
     }
     x

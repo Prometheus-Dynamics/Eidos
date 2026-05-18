@@ -74,6 +74,8 @@ x86 = [
     "eidos-motion/x86",
     "eidos-scratch/x86",
 ]
+ccl-substage-timing = ["eidos-mask/ccl-substage-timing"]
+threshold-substage-timing = ["eidos-mask/threshold-substage-timing"]
 
 [lints]
 workspace = true
