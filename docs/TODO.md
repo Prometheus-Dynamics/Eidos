@@ -532,10 +532,30 @@ Rules:
       had zero count mismatches. On the local run both worst-total and
       worst-CCL were frame 38, with 32.97% zero-overlap, 64.93%
       single-overlap, and 2.08% multi-overlap.
-- [ ] Continue overlap-summary work by adding the worst ROI frame's overlap mix
+- [x] Continue overlap-summary work by adding the worst ROI frame's overlap mix
       to see whether ROI tails correlate with the same component shape.
-- [ ] Improve CCL/ROI attribution generally by adding a small table that shows
+      Completed. Reports now include `Worst ROI Frame Overlap Mix`. Local proof:
+      `metrics/current/component_prefilter_worst_frame_attribution_x86_1280x800_200f.md`
+      had zero count mismatches. CM5 report:
+      `metrics/current/cm5/component_prefilter_worst_frame_attribution_cm5_neon_1280x800_200f.md`.
+      Result: CM5 estimated total was 2.66 ms avg / 3.13 ms P95 / 3.94 ms max,
+      18 frames over 3 ms. Worst ROI frame was frame 3, not frame 38, with
+      18,003 runs, 13 ROIs, 51,782 ROI pixels, and 79.24% single-overlap runs.
+- [x] Improve CCL/ROI attribution generally by adding a small table that shows
       worst total, worst CCL, and worst ROI frames side by side.
+      Completed. The new `Worst Frame Attribution` table shows total/CCL/ROI
+      stages, run mix, ROI count/area, and component count for each worst-frame
+      category. On CM5, worst total and worst ROI were frame 3, while worst CCL
+      was frame 38, which means ROI tail work and CCL tail work should be
+      treated as separate targets.
+- [ ] Continue ROI-tail attribution by adding ROI count, ROI area, and candidate
+      quad count to the compact worst-ROI overlap table.
+- [ ] Improve pipeline attribution generally by adding a report section that
+      lists frames where ROI is the largest stage, sorted by ROI time.
+- [ ] Continue worst-frame side-by-side work by adding a delta-to-target column
+      for total, mask, CCL, and ROI in the attribution table.
+- [ ] Improve reporting generally by adding a compact "stage owner" label for
+      each over-3ms frame: mask, CCL, ROI, or mixed.
 - [ ] Improve report usability generally by adding a one-line "next likely
       target" inference from tail cause plus overlap mix, clearly marked as
       heuristic.

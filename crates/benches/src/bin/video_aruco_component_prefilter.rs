@@ -1729,6 +1729,7 @@ fn render_count_comparison(out: &mut String, comparison: &CountComparison) {
 }
 
 fn render_overlap_mix_summary(out: &mut String, records: &[FrameRecord]) {
+    render_worst_frame_attribution_table(out, records);
     render_one_overlap_mix(
         out,
         "Worst Total Frame Overlap Mix",
@@ -1741,6 +1742,53 @@ fn render_overlap_mix_summary(out: &mut String, records: &[FrameRecord]) {
         "Worst CCL Frame Overlap Mix",
         records.iter().max_by_key(|record| record.ccl_us),
     );
+    render_one_overlap_mix(
+        out,
+        "Worst ROI Frame Overlap Mix",
+        records.iter().max_by_key(|record| record.roi_us),
+    );
+}
+
+fn render_worst_frame_attribution_table(out: &mut String, records: &[FrameRecord]) {
+    let worst_total = records
+        .iter()
+        .max_by_key(|record| record.estimated_total_us);
+    let worst_ccl = records.iter().max_by_key(|record| record.ccl_us);
+    let worst_roi = records.iter().max_by_key(|record| record.roi_us);
+    if worst_total.is_none() && worst_ccl.is_none() && worst_roi.is_none() {
+        return;
+    }
+    out.push_str("\n## Worst Frame Attribution\n\n");
+    out.push_str("| Kind | Frame | Total | Mask | CCL | ROI | Runs | Zero % | Single % | Multi % | ROIs | ROI Area | Components |\n");
+    out.push_str("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
+    render_worst_frame_attribution_row(out, "total", worst_total);
+    render_worst_frame_attribution_row(out, "ccl", worst_ccl);
+    render_worst_frame_attribution_row(out, "roi", worst_roi);
+    out.push('\n');
+}
+
+fn render_worst_frame_attribution_row(out: &mut String, kind: &str, record: Option<&FrameRecord>) {
+    let Some(record) = record else {
+        return;
+    };
+    let runs = record.run_count.max(1);
+    let percent_x100 = |value: usize| value.saturating_mul(10_000) / runs;
+    out.push_str(&format!(
+        "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+        kind,
+        record.frame,
+        format_us(record.estimated_total_us),
+        format_us(record.threshold_us),
+        format_us(record.ccl_us),
+        format_us(record.roi_us),
+        record.run_count,
+        format_percent_x100(percent_x100(record.zero_overlap_runs)),
+        format_percent_x100(percent_x100(record.single_overlap_runs)),
+        format_percent_x100(percent_x100(record.multi_overlap_runs)),
+        record.merged_rois,
+        record.merged_roi_area,
+        record.components
+    ));
 }
 
 fn render_one_overlap_mix(out: &mut String, label: &str, record: Option<&FrameRecord>) {
@@ -1749,16 +1797,19 @@ fn render_one_overlap_mix(out: &mut String, label: &str, record: Option<&FrameRe
     };
     out.push_str(&format!("\n## {label}\n\n"));
     out.push_str(
-        "| Frame | Total | CCL | Runs | Zero | Single | Multi | Zero % | Single % | Multi % |\n",
+        "| Frame | Total | CCL | ROI | Runs | Zero | Single | Multi | Zero % | Single % | Multi % |\n",
     );
-    out.push_str("| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
+    out.push_str(
+        "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n",
+    );
     let runs = record.run_count.max(1);
     let percent_x100 = |value: usize| value.saturating_mul(10_000) / runs;
     out.push_str(&format!(
-        "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n\n",
+        "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n\n",
         record.frame,
         format_us(record.estimated_total_us),
         format_us(record.ccl_us),
+        format_us(record.roi_us),
         record.run_count,
         record.zero_overlap_runs,
         record.single_overlap_runs,
