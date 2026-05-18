@@ -54,3 +54,20 @@ report paths.
   site.
 - Baseline report: `metrics/current/component_prefilter_root_hits_x86_1280x800_200f.md`.
 - Rejected report: `metrics/current/component_prefilter_root_direct_canonical_x86_1280x800_200f.md`.
+
+## ROI Contour
+
+### Foreground-start-only external tracing
+
+- Status: rejected and reverted.
+- Fixture: component-prefilter video fixture, 1280x800, 200 frames, x86.
+- Kept baseline: Suzuki-Abe external border following with frame-connected
+  background marking.
+- Rejected variant: foreground-start-only Moore external tracing that skipped
+  frame-connected background marking.
+- Result: faster local ROI contour timing, but invalid output. The variant
+  produced 128 count mismatches; first mismatch was frame 5, `roi_quads`
+  baseline 2 versus current 3. Without background connectivity, enclosed
+  internal regions can be traced as extra external candidates.
+- Baseline report: `metrics/current/component_prefilter_ccl_direct_index_overlap_x86_1280x800_200f.md`.
+- Rejected report: `metrics/current/component_prefilter_foreground_external_x86_1280x800_200f.md`.

@@ -2610,7 +2610,8 @@ fn render_zero_quad_contour_substage_report(out: &mut String, stats: &Stats) {
         return;
     }
     out.push_str("\n## Zero-Quad Contour Substages\n\n");
-    out.push_str("- Diagnostic-only timing for zero-quad ROI contour work. Stage names come from the contour finder detailed metrics; setup/reset pressure is represented by label/setup timing plus filter/extraction timing.\n\n");
+    out.push_str("- Diagnostic-only timing for zero-quad ROI contour work. Stage names come from the contour finder detailed metrics; setup/reset pressure is represented by label/setup timing plus filter/extraction timing.\n");
+    out.push_str("- Detailed contour stage IDs: 1=external background total, 2=label setup, 3=raster border follow, 4=background clear, 5=background scan/fill.\n\n");
     out.push_str("| Substage | Avg | P50 | P95 | Max | Total |\n");
     out.push_str("| --- | ---: | ---: | ---: | ---: | ---: |\n");
     render_stage_total_row(out, "background", &stats.zero_quad_contour_background);
@@ -3512,7 +3513,13 @@ fn parse_roi_contour_algorithm(
         "link-runs-external" | "link_runs_external" | "link-runs" | "link_runs" => {
             Ok(eidos_contour::ContourTraceAlgorithm::LinkRunsExternalBoundary)
         }
-        _ => Err("--roi-contour-algorithm must be suzuki-external or link-runs-external".into()),
+        "component-external" | "component_external" => {
+            Ok(eidos_contour::ContourTraceAlgorithm::ConnectedComponentBoundary)
+        }
+        _ => Err(
+            "--roi-contour-algorithm must be suzuki-external, link-runs-external, or component-external"
+                .into(),
+        ),
     }
 }
 

@@ -2,6 +2,11 @@ use super::*;
 use crate::types::MarkPlane;
 
 const SUZUKI_NO_CONTOUR: u32 = u32::MAX;
+const CONTOUR_STAGE_EXTERNAL_BACKGROUND_TOTAL: u16 = 1;
+const CONTOUR_STAGE_LABEL_SETUP: u16 = 2;
+const CONTOUR_STAGE_RASTER_FOLLOW: u16 = 3;
+const CONTOUR_STAGE_BACKGROUND_CLEAR: u16 = 4;
+const CONTOUR_STAGE_BACKGROUND_SCAN: u16 = 5;
 
 impl ContourFinder {
     pub(crate) fn trace_suzuki_abe_external_borders(
@@ -19,8 +24,10 @@ impl ContourFinder {
         let stage = self.metrics.level().records_detailed().then(Instant::now);
         self.mark_frame_connected_background(mask_rows, width, height, pixels);
         if let Some(stage) = stage {
-            self.metrics
-                .record_stage_timing(1, stage.elapsed().as_nanos());
+            self.metrics.record_stage_timing(
+                CONTOUR_STAGE_EXTERNAL_BACKGROUND_TOTAL,
+                stage.elapsed().as_nanos(),
+            );
         }
         let stage = self.metrics.level().records_detailed().then(Instant::now);
         for y in 0..height {
@@ -55,7 +62,7 @@ impl ContourFinder {
         }
         if let Some(stage) = stage {
             self.metrics
-                .record_stage_timing(3, stage.elapsed().as_nanos());
+                .record_stage_timing(CONTOUR_STAGE_RASTER_FOLLOW, stage.elapsed().as_nanos());
         }
     }
 
@@ -139,7 +146,7 @@ impl ContourFinder {
         self.suzuki_border_is_hole.resize(2, false);
         if let Some(stage) = stage {
             self.metrics
-                .record_stage_timing(2, stage.elapsed().as_nanos());
+                .record_stage_timing(CONTOUR_STAGE_LABEL_SETUP, stage.elapsed().as_nanos());
         }
 
         let mut nbd = 1i32;
@@ -275,7 +282,7 @@ impl ContourFinder {
         }
         if let Some(stage) = stage {
             self.metrics
-                .record_stage_timing(3, stage.elapsed().as_nanos());
+                .record_stage_timing(CONTOUR_STAGE_RASTER_FOLLOW, stage.elapsed().as_nanos());
         }
     }
 
@@ -347,7 +354,7 @@ impl ContourFinder {
         self.suzuki_border_is_hole.resize(2, false);
         if let Some(stage) = stage {
             self.metrics
-                .record_stage_timing(2, stage.elapsed().as_nanos());
+                .record_stage_timing(CONTOUR_STAGE_LABEL_SETUP, stage.elapsed().as_nanos());
         }
 
         let mut nbd = 1i32;
@@ -432,7 +439,7 @@ impl ContourFinder {
         }
         if let Some(stage) = stage {
             self.metrics
-                .record_stage_timing(3, stage.elapsed().as_nanos());
+                .record_stage_timing(CONTOUR_STAGE_RASTER_FOLLOW, stage.elapsed().as_nanos());
         }
         false
     }
@@ -638,7 +645,7 @@ impl ContourFinder {
         self.suzuki_border_is_hole.resize(2, false);
         if let Some(stage) = stage {
             self.metrics
-                .record_stage_timing(2, stage.elapsed().as_nanos());
+                .record_stage_timing(CONTOUR_STAGE_LABEL_SETUP, stage.elapsed().as_nanos());
         }
 
         let mut nbd = 1i32;
@@ -674,8 +681,10 @@ impl ContourFinder {
                         self.contours.items.clear();
                         self.hierarchy.clear();
                         if let Some(stage) = stage.as_ref() {
-                            self.metrics
-                                .record_stage_timing(3, stage.elapsed().as_nanos());
+                            self.metrics.record_stage_timing(
+                                CONTOUR_STAGE_RASTER_FOLLOW,
+                                stage.elapsed().as_nanos(),
+                            );
                         }
                         return true;
                     }
@@ -714,8 +723,10 @@ impl ContourFinder {
                         self.contours.items.clear();
                         self.hierarchy.clear();
                         if let Some(stage) = stage.as_ref() {
-                            self.metrics
-                                .record_stage_timing(3, stage.elapsed().as_nanos());
+                            self.metrics.record_stage_timing(
+                                CONTOUR_STAGE_RASTER_FOLLOW,
+                                stage.elapsed().as_nanos(),
+                            );
                         }
                         return true;
                     }
@@ -739,7 +750,7 @@ impl ContourFinder {
         }
         if let Some(stage) = stage {
             self.metrics
-                .record_stage_timing(3, stage.elapsed().as_nanos());
+                .record_stage_timing(CONTOUR_STAGE_RASTER_FOLLOW, stage.elapsed().as_nanos());
         }
         false
     }
@@ -901,7 +912,7 @@ impl ContourFinder {
         self.background_marks.ensure_clear(pixels);
         if let Some(stage) = stage {
             self.metrics
-                .record_stage_timing(4, stage.elapsed().as_nanos());
+                .record_stage_timing(CONTOUR_STAGE_BACKGROUND_CLEAR, stage.elapsed().as_nanos());
         }
         if width == 0 || height == 0 {
             return;
@@ -926,7 +937,7 @@ impl ContourFinder {
         }
         if let Some(stage) = stage {
             self.metrics
-                .record_stage_timing(5, stage.elapsed().as_nanos());
+                .record_stage_timing(CONTOUR_STAGE_BACKGROUND_SCAN, stage.elapsed().as_nanos());
         }
     }
 

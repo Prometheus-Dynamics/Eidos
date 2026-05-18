@@ -852,12 +852,45 @@ Rules:
       not worth chasing. The real target is avoiding or reducing the
       frame-connected background traversal for external-only ROI candidate
       extraction.
-- [ ] Continue the background-scan path by adding a foreground-start-only
+- [x] Continue the background-scan path by adding a foreground-start-only
       external contour prototype for ROI candidate extraction, preserving
       current quads and comparing against Suzuki external on the same ROIs.
-- [ ] Improve contour generally by adding a documented stage-ID map for contour
+      Rejected and reverted. The local x86 report showed the expected speed
+      direction, with ROI contour time at 188.43 us avg versus the Suzuki
+      external baseline around 210-300 us, but it failed the count gate:
+      128 count mismatches, first mismatch at frame 5 where baseline
+      `roi_quads=2` and the foreground-only prototype emitted `roi_quads=3`.
+      The issue is semantic, not just performance: without frame-connected
+      background marking, enclosed internal regions can look like valid
+      external starts and produce extra ordered quads. Report:
+      `metrics/current/component_prefilter_foreground_external_x86_1280x800_200f.md`.
+- [ ] Continue the foreground-start rejection path by adding a debug comparison
+      dump for the first mismatch frame/ROI, showing Suzuki accepted starts,
+      foreground-only starts, and the extra quad geometry before any new
+      replacement is attempted.
+- [ ] Improve external-only ROI contour generally by testing a hybrid
+      background-mark mode that only proves background connectivity around
+      ambiguous foreground starts, preserving current quads before any speed
+      timing is trusted.
+- [x] Improve contour generally by adding a documented stage-ID map for contour
       detailed metrics, so future report consumers do not rely on implicit
       numeric stage IDs.
+      Completed. The contour implementation now uses named stage constants for
+      the detailed contour metrics, and the component-prefilter report prints
+      the map directly in `Zero-Quad Contour Substages`.
+      Local proof:
+      `metrics/current/component_prefilter_contour_stage_id_map_x86_1280x800_200f.md`.
+      Result: count comparison stayed clean with zero mismatches; estimated
+      total was 900.88 us avg / 1.12 ms P95 / 1.41 ms max on this noisy local
+      diagnostic run. This is a maintainability/reporting change, not a speed
+      change.
+- [ ] Continue the contour stage-ID path by exporting a small helper that
+      converts detailed contour stage IDs to names, so every report can render
+      stage names without duplicating a manual map.
+- [ ] Improve contour diagnostics generally by adding per-algorithm stage
+      coverage tests: Suzuki external should emit background/raster stages,
+      CCOMP should emit label/raster stages, and non-detailed metrics should
+      emit no per-stage timings.
 - [ ] Improve ROI generally by investigating an external-only contour mode that
       avoids full ROI background marking when the candidate finder only needs
       foreground external borders, preserving current quads before replacing
