@@ -730,9 +730,29 @@ Rules:
       cost is broad scan/setup work that produces no candidates. Estimated
       total in this diagnostic run was 2.81 ms avg / 3.34 ms P95 / 3.85 ms max,
       with ROI contour at 628.47 us avg / 1.02 ms P95 / 1.60 ms max.
-- [ ] Continue the zero-quad split path by adding zero-quad time share and
+- [x] Continue the zero-quad split path by adding zero-quad time share and
       cumulative top zero-quad ROI time share to the report, so broad ROI
       scan/setup savings can be sized without dropping valid regions.
+      Completed with zero-quad ROI share/time-share columns in the area-band
+      table plus a `Top Zero-Quad ROI Timing` table. Local proof:
+      `metrics/current/component_prefilter_roi_zero_quad_share_x86_1280x800_200f.md`
+      had zero count mismatches. CM5 report:
+      `metrics/current/cm5/component_prefilter_roi_zero_quad_share_cm5_neon_1280x800_200f.md`.
+      Result: CM5 zero-quad ROIs consumed 81.59% of small-band ROI time,
+      63.12% of medium-band ROI time, and 71.26% of large-band ROI time.
+      The largest individual zero-quad ROI was 493 us, but the top 8 zero-quad
+      ROIs were only 3.83% of total zero-quad time, so the cost is diffuse.
+      This argues against trying to special-case a few pathological ROIs and
+      toward reducing common scan/setup cost across all no-candidate regions.
+      CM5 estimated total in this run was 2.84 ms avg / 3.36 ms P95 / 9.06 ms
+      max; the max was a mask timing outlier, while CCL stayed at 1.70 ms max
+      and ROI at 1.64 ms max.
+- [ ] Continue the zero-quad share path by adding a per-frame zero-quad ROI
+      count/time table sorted by ROI time, so we can see whether high-total
+      frames are driven by many small zero-quad regions or a few larger ones.
+- [ ] Improve ROI generally by reusing per-ROI contour scratch and row-state
+      buffers across all ROIs, then prove the zero-quad time share drops
+      without changing candidate counts.
 - [ ] Improve ROI generally by adding a non-dropping contour prepass/scratch
       path that can identify no-candidate ROIs while preserving current output,
       then compare its scan/setup cost against full Suzuki on the same ROIs.

@@ -251,6 +251,7 @@ struct Stats {
     block2x2_scratch_bytes: CountStats,
     block_decision_tree_scratch_bytes: CountStats,
     frame_records: Vec<FrameRecord>,
+    top_zero_quad_roi_timings: [RoiTimingRecord; TOP_ROI_TIMING_COUNT],
     roi_area_bands: [RoiAreaBandTotals; ROI_AREA_BANDS.len()],
     roi_quad_correlation: RoiQuadCorrelationStats,
 }
@@ -889,6 +890,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         boundary_edges,
                     },
                 );
+                if quads == 0 {
+                    insert_top_roi_timing(
+                        &mut stats.top_zero_quad_roi_timings,
+                        RoiTimingRecord {
+                            area: roi_area,
+                            elapsed_us,
+                            quads,
+                            empty_rows,
+                            non_empty_rows,
+                            foreground_pixels,
+                            foreground_runs,
+                            boundary_edges,
+                        },
+                    );
+                }
             }
         }
         let roi_elapsed = roi_start.elapsed();
@@ -1726,6 +1742,11 @@ fn render_report(
     render_worst_roi_area_breakdown(&mut out, &stats.frame_records);
     render_worst_roi_timing_breakdown(&mut out, &stats.frame_records);
     render_roi_area_band_report(&mut out, &stats.roi_area_bands);
+    render_zero_quad_roi_timing_report(
+        &mut out,
+        &stats.top_zero_quad_roi_timings,
+        &stats.roi_area_bands,
+    );
     render_roi_quad_correlation_report(&mut out, &stats.roi_quad_correlation);
     if let Some(comparison) = count_comparison {
         render_count_comparison(&mut out, comparison);
@@ -2164,9 +2185,9 @@ fn render_roi_area_band_report(
         return;
     }
     out.push_str("\n## ROI Area Band Timing\n\n");
-    out.push_str("| Band | Area Range | ROIs | Zero-Quad ROIs | Zero-Quad Time | Nonzero-Quad ROIs | Nonzero-Quad Time | Empty Rows | Non-Empty Rows | Non-Empty % | Foreground Pixels | Density | Foreground Runs | Runs / ROI | Boundary Edges | Edges / ROI | Total Area | Quads | Total Time | Avg ROI Time | ns / px | Quads / ROI |\n");
+    out.push_str("| Band | Area Range | ROIs | Zero-Quad ROIs | Zero-Quad ROI Share | Zero-Quad Time | Zero-Quad Time Share | Nonzero-Quad ROIs | Nonzero-Quad Time | Empty Rows | Non-Empty Rows | Non-Empty % | Foreground Pixels | Density | Foreground Runs | Runs / ROI | Boundary Edges | Edges / ROI | Total Area | Quads | Total Time | Avg ROI Time | ns / px | Quads / ROI |\n");
     out.push_str(
-        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n",
     );
     let mut lower = 0usize;
     for (band, totals) in ROI_AREA_BANDS.iter().zip(bands.iter()) {
@@ -2211,13 +2232,29 @@ fn render_roi_area_band_report(
         } else {
             totals.boundary_edges.saturating_mul(100) / totals.rois
         };
+        let zero_quad_roi_share = if totals.rois == 0 {
+            0
+        } else {
+            totals.zero_quad_rois.saturating_mul(10_000) / totals.rois
+        };
+        let zero_quad_time_share = if totals.elapsed_us == 0 {
+            0
+        } else {
+            totals
+                .zero_quad_elapsed_us
+                .saturating_mul(10_000)
+                .saturating_div(totals.elapsed_us)
+                .min(usize::MAX as u128) as usize
+        };
         out.push_str(&format!(
-            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
             band.name,
             range,
             totals.rois,
             totals.zero_quad_rois,
+            format_percent_x100(zero_quad_roi_share),
             format_us(totals.zero_quad_elapsed_us),
+            format_percent_x100(zero_quad_time_share),
             totals.nonzero_quad_rois,
             format_us(totals.nonzero_quad_elapsed_us),
             totals.empty_rows,
@@ -2237,6 +2274,68 @@ fn render_roi_area_band_report(
             format_decimal_x100(quads_per_roi_x100)
         ));
         lower = band.max_area.saturating_add(1);
+    }
+    out.push('\n');
+}
+
+fn render_zero_quad_roi_timing_report(
+    out: &mut String,
+    top_zero_quad_rois: &[RoiTimingRecord; TOP_ROI_TIMING_COUNT],
+    bands: &[RoiAreaBandTotals; ROI_AREA_BANDS.len()],
+) {
+    let total_zero_quad_time = bands
+        .iter()
+        .map(|band| band.zero_quad_elapsed_us)
+        .sum::<u128>();
+    if total_zero_quad_time == 0
+        || top_zero_quad_rois
+            .iter()
+            .all(|timing| timing.elapsed_us == 0 && timing.area == 0)
+    {
+        return;
+    }
+    out.push_str("\n## Top Zero-Quad ROI Timing\n\n");
+    out.push_str("- Top zero-quad ROIs by contour time across the whole run. These are regions that were fully scanned but produced no candidate quads.\n\n");
+    out.push_str("| Rank | ROI Time | ROI Area | Foreground Pixels | Density | Foreground Runs | Boundary Edges | Empty Rows | Non-Empty Rows | Time Share | Cumulative Share |\n");
+    out.push_str(
+        "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n",
+    );
+    let mut cumulative = 0u128;
+    for (index, timing) in top_zero_quad_rois
+        .iter()
+        .copied()
+        .filter(|timing| timing.elapsed_us != 0 || timing.area != 0)
+        .enumerate()
+    {
+        cumulative = cumulative.saturating_add(timing.elapsed_us);
+        let density = if timing.area == 0 {
+            0
+        } else {
+            timing.foreground_pixels.saturating_mul(10_000) / timing.area
+        };
+        let time_share = timing
+            .elapsed_us
+            .saturating_mul(10_000)
+            .saturating_div(total_zero_quad_time)
+            .min(usize::MAX as u128) as usize;
+        let cumulative_share = cumulative
+            .saturating_mul(10_000)
+            .saturating_div(total_zero_quad_time)
+            .min(usize::MAX as u128) as usize;
+        out.push_str(&format!(
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+            index + 1,
+            format_us(timing.elapsed_us),
+            timing.area,
+            timing.foreground_pixels,
+            format_percent_x100(density),
+            timing.foreground_runs,
+            timing.boundary_edges,
+            timing.empty_rows,
+            timing.non_empty_rows,
+            format_percent_x100(time_share),
+            format_percent_x100(cumulative_share)
+        ));
     }
     out.push('\n');
 }
