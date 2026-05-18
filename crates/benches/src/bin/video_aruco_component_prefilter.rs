@@ -2083,8 +2083,8 @@ fn render_worst_frame_attribution_table(out: &mut String, records: &[FrameRecord
         return;
     }
     out.push_str("\n## Worst Frame Attribution\n\n");
-    out.push_str("| Kind | Frame | Total | Mask | CCL | ROI | Runs | Zero % | Single % | Multi % | Pre ROIs | Pre Area | Merged ROIs | Merged Area | Max ROI | Components |\n");
-    out.push_str("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
+    out.push_str("| Kind | Frame | Total | Mask | CCL | ROI | Runs | Zero % | Single % | Multi % | Pre ROIs | Pre Area | Merged ROIs | Merged Area | Max ROI | Zero-Quad ROIs | Zero-Quad Area % | Zero-Quad Time % | Components |\n");
+    out.push_str("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
     render_worst_frame_attribution_row(out, "total", worst_total);
     render_worst_frame_attribution_row(out, "ccl", worst_ccl);
     render_worst_frame_attribution_row(out, "roi", worst_roi);
@@ -2097,8 +2097,12 @@ fn render_worst_frame_attribution_row(out: &mut String, kind: &str, record: Opti
     };
     let runs = record.run_count.max(1);
     let percent_x100 = |value: usize| value.saturating_mul(10_000) / runs;
+    let zero_quad_area_x100 =
+        record.zero_quad_roi_area.saturating_mul(10_000) / record.merged_roi_area.max(1);
+    let zero_quad_time_x100 =
+        (record.zero_quad_roi_us.saturating_mul(10_000) / record.roi_us.max(1)) as usize;
     out.push_str(&format!(
-        "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+        "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
         kind,
         record.frame,
         format_us(record.estimated_total_us),
@@ -2114,6 +2118,9 @@ fn render_worst_frame_attribution_row(out: &mut String, kind: &str, record: Opti
         record.merged_rois,
         record.merged_roi_area,
         record.merged_max_roi_area,
+        record.zero_quad_rois,
+        format_percent_x100(zero_quad_area_x100),
+        format_percent_x100(zero_quad_time_x100),
         record.components
     ));
 }

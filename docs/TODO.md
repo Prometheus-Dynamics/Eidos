@@ -598,9 +598,28 @@ Rules:
       Result: count comparison stayed clean with zero mismatches; estimated
       total was 916.48 us avg / 1.16 ms P95 / 1.42 ms max on this local
       diagnostic run.
-- [ ] Continue the ROI-largest zero-quad-time path by adding the same
+- [x] Continue the ROI-largest zero-quad-time path by adding the same
       zero-quad time and area shares to `Worst Frame Attribution`, so total,
       CCL, and ROI tail rows share the same context.
+      Completed. `Worst Frame Attribution` now includes zero-quad ROI count,
+      zero-quad area share, and zero-quad time share for the worst total, CCL,
+      and ROI frames. Local proof:
+      `metrics/current/component_prefilter_worst_attribution_zero_quad_x86_1280x800_200f.md`.
+      CM5 report:
+      `metrics/current/cm5/component_prefilter_worst_attribution_zero_quad_cm5_neon_1280x800_200f.md`.
+      Result: local count comparison stayed clean with zero mismatches. CM5
+      estimated total was 2.81 ms avg / 3.40 ms P95 / 3.95 ms max, with 44
+      frames over 3 ms. Worst total frame 49 spent 83.29% of ROI time on
+      zero-quad ROIs covering 91.53% of merged ROI area. Worst ROI frame 3
+      spent 85.43% of ROI time on zero-quad ROIs covering 96.59% of merged
+      ROI area. This reinforces that ROI speed work needs to reduce common
+      no-candidate scanning/setup, not drop regions.
+- [ ] Continue the worst-attribution zero-quad path by adding zero-quad context
+      to the top 20 total-frame rows, so we can see whether the whole over-3ms
+      set has the same no-candidate shape as the worst three rows.
+- [ ] Improve ROI tail analysis generally by adding a zero-quad ROI-time
+      percentile table for over-3ms frames only, separating common ROI waste
+      from isolated outliers.
 - [ ] Improve ROI diagnostics generally by turning the ROI-largest context into
       a small reusable row renderer, reducing future report drift between
       worst-frame, ROI-largest, and zero-quad tables.
