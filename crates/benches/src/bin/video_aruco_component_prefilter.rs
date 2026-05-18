@@ -1198,16 +1198,18 @@ fn render_report(raw_gray: &std::path::Path, args: Args, stats: &Stats) -> Strin
             .row("run_length_overlap_scan_iterations"),
     );
     out.push_str(&stats.run_length_root_finds.row("run_length_root_finds"));
-    out.push_str(
-        &stats
-            .run_length_root_canonical_hits
-            .row("run_length_root_canonical_hits"),
-    );
-    out.push_str(
-        &stats
-            .run_length_root_full_walks
-            .row("run_length_root_full_walks"),
-    );
+    if cfg!(feature = "ccl-root-hit-diagnostics") {
+        out.push_str(
+            &stats
+                .run_length_root_canonical_hits
+                .row("run_length_root_canonical_hits"),
+        );
+        out.push_str(
+            &stats
+                .run_length_root_full_walks
+                .row("run_length_root_full_walks"),
+        );
+    }
     out.push_str(
         &stats
             .run_length_union_attempts
@@ -1288,6 +1290,11 @@ fn render_active_diagnostics(out: &mut String) {
         "| threshold-substage-timing | {} |\n\n",
         threshold_substage
     ));
+    if ccl_substage || ccl_root_hit_diagnostics || threshold_substage {
+        out.push_str(
+            "> Diagnostic features are active; use these timings for attribution, not production gate comparison.\n\n",
+        );
+    }
 }
 
 fn render_estimated_total_gate(out: &mut String, records: &[FrameRecord]) {

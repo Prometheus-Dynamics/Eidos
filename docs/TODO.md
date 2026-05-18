@@ -355,12 +355,36 @@ Rules:
       diagnostic total was 2.72 ms avg, 3.17 ms P95, 3.84 ms max, and
       27 frames over 3 ms. Root-hit counts stayed at 13,237.51 canonical hits
       avg versus 23.68 full walks avg.
-- [ ] Continue the root-hit visibility path by making root canonical/full-walk
+- [x] Continue the root-hit visibility path by making root canonical/full-walk
       rows print only when `ccl-root-hit-diagnostics` is active, while keeping
       the CSV schema stable for historical comparisons.
-- [ ] Improve diagnostic reporting generally by adding a short "diagnostic
+      Kept. Normal reports no longer print zero-valued
+      `run_length_root_canonical_hits` or `run_length_root_full_walks` rows,
+      while diagnostic reports still print them. The CSV schema remains
+      unchanged. Normal x86 report:
+      `metrics/current/component_prefilter_ccl_root_rows_hidden_x86_1280x800_200f.md`.
+      Result: `ccl-root-hit-diagnostics | false` and no root-hit rows are
+      present in the count table.
+- [ ] Continue root-hit visibility by applying the same active-feature-aware
+      hiding to any future diagnostic-only counters, so normal reports do not
+      accumulate misleading zero rows.
+- [ ] Improve report schema hygiene generally by adding a schema-version field
+      to CSV output so stable-column and hidden-Markdown decisions are explicit.
+- [x] Improve diagnostic reporting generally by adding a short "diagnostic
       overhead warning" line when any timing-affecting diagnostic feature is
       active, so reports cannot be mistaken for production timing artifacts.
+      Kept. Reports now print a blockquote warning when any component-prefilter
+      diagnostic feature is active. Diagnostic x86 report:
+      `metrics/current/component_prefilter_ccl_diagnostic_warning_x86_1280x800_200f.md`.
+      Result: the report shows `ccl-root-hit-diagnostics | true`, prints the
+      diagnostic warning, and retains the root-hit rows: 13,237.51 canonical
+      hits avg and 23.68 full walks avg.
+- [ ] Continue diagnostic warnings by adding the active diagnostic feature list
+      to the warning text, so the reader sees exactly which feature may affect
+      timing without scanning the table.
+- [ ] Improve diagnostic discipline generally by adding a comparison note in
+      generated reports when the selected output filename contains `diagnostic`
+      or a known diagnostic feature is active.
 - [ ] Improve CCL measurement generally by adding a low-overhead "counter
       profile" preset that enables root-hit diagnostics and other cheap CCL
       counters in one named benchmark configuration, separate from the normal
