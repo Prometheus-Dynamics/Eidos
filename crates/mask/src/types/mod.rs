@@ -54,6 +54,12 @@ pub struct BradleyRothThresholdConfig {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BoxLocalHighPassThresholdConfig {
+    pub radius: usize,
+    pub dark_contrast: i16,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MeanSauvolaCascadeThresholdConfig {
     pub radius: usize,
     pub mean_offset: i16,
@@ -877,6 +883,11 @@ pub struct AdaptiveGaussianThreshold {
 pub struct BradleyRothThreshold {
     pub(crate) config: BradleyRothThresholdConfig,
     pub(crate) integral: Vec<u32>,
+}
+
+pub struct BoxLocalHighPassThreshold {
+    pub(crate) config: BoxLocalHighPassThresholdConfig,
+    pub(crate) threshold: AdaptiveMeanThreshold,
 }
 
 pub struct MeanSauvolaCascadeThreshold {

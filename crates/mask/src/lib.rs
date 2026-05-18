@@ -12,11 +12,11 @@ pub use ops::InvertMask;
 pub use threshold::OtsuThreshold;
 pub use types::{
     AdaptiveGaussianThreshold, AdaptiveMeanThreshold, AdaptiveMeanThresholdDiagnostics,
-    AdaptiveThresholdConfig, AreaCleanupConfig, BorderClear, BradleyRothThreshold,
-    BradleyRothThresholdConfig, CclWorkspace, Component, ComponentFeature, ComponentFeatures,
-    ComponentFilterArgs, ComponentFilterConfig,
-    ComponentMoments, ComponentNormalizedMoments, ComponentRunSpan, Components,
-    ConnectedComponents, ConnectedComponentsAlgorithm, ConnectedComponentsArgs,
+    AdaptiveThresholdConfig, AreaCleanupConfig, BorderClear, BoxLocalHighPassThreshold,
+    BoxLocalHighPassThresholdConfig, BradleyRothThreshold, BradleyRothThresholdConfig,
+    CclWorkspace, Component, ComponentFeature, ComponentFeatures, ComponentFilterArgs,
+    ComponentFilterConfig, ComponentMoments, ComponentNormalizedMoments, ComponentRunSpan,
+    Components, ConnectedComponents, ConnectedComponentsAlgorithm, ConnectedComponentsArgs,
     ConnectedComponentsDiagnostics, ConnectedComponentsRoiArgs, Connectivity, DistanceLabelPolicy,
     DistanceMetric, DistanceTransform, DistanceTransformArgs, FloodFillDiagnostics,
     FloodFillOutputArgs, FloodFillOutputMode, GradientGate, GradientGateArgs, GradientGateConfig,

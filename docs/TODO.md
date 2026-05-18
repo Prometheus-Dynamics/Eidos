@@ -63,12 +63,22 @@ Rules:
       measured ~338.96 us avg versus ~330.66 us avg for the full-frame path,
       so the split API is correct but currently costs ~8.30 us on x86 because
       each band reinitializes its column halo.
-- [ ] Research and prototype a reusable high-pass/box-local segmentation mode
+- [x] Research and prototype a reusable high-pass/box-local segmentation mode
       for marker-style masks, with explicit naming and output comparison
       against current adaptive mean. This must live in `eidos-mask`, not in a
       detector.
-- [ ] Keep adaptive threshold scratch under 100 KiB where possible; document any
+      Added `BoxLocalHighPassThreshold(radius, dark_contrast)`, which names the
+      current marker-mask rule directly: foreground means the pixel is darker
+      than its local box mean by more than `dark_contrast`. It currently
+      delegates to the optimized radius-3 adaptive-mean backend, so it changes
+      API semantics without changing output. Report:
+      `metrics/current/box_local_high_pass_compare_x86_1280x800_200f.md`.
+- [x] Keep adaptive threshold scratch under 100 KiB where possible; document any
       mode that needs more.
+      Radius-3 native/NV12/YUYV adaptive mean and box-local high-pass use one
+      retained `u16` column-sum buffer, about 2.5 KiB at 1280px width. The
+      exact band prototype also stays under this target per worker because each
+      band owns the same width-sized column buffer.
 
 ## CCL Tasks
 

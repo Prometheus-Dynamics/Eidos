@@ -2,8 +2,8 @@ use super::*;
 use crate::ThresholdPolarity;
 use crate::threshold::baseline::{
     LocalThresholdMode, adaptive_gaussian_threshold_rows, adaptive_mean_threshold_rows,
-    adaptive_mean_threshold_rows_range, add_strided_local_stats_radius3_row,
-    local_stats_threshold, local_stats_threshold_value, local_stats_threshold_value_const,
+    adaptive_mean_threshold_rows_range, add_strided_local_stats_radius3_row, local_stats_threshold,
+    local_stats_threshold_value, local_stats_threshold_value_const,
     radius3_local_stats_edge_window, subtract_strided_local_stats_radius3_row,
     threshold_polarity_value,
 };
@@ -442,6 +442,42 @@ impl BradleyRothThreshold {
             &mut dst_rows,
             &mut self.integral,
         )
+    }
+
+    pub fn apply_with_output<'a>(
+        &mut self,
+        args: ThresholdOutputArgs<'a>,
+    ) -> EidosResult<MaskOutputResult<'a>> {
+        apply_threshold_output(args, |src, dst| self.apply(ThresholdArgs { src, dst }))
+    }
+}
+
+impl BoxLocalHighPassThreshold {
+    pub fn new(config: BoxLocalHighPassThresholdConfig) -> Self {
+        Self {
+            config,
+            threshold: AdaptiveMeanThreshold::new(AdaptiveThresholdConfig {
+                radius: config.radius,
+                offset: config.dark_contrast,
+            }),
+        }
+    }
+
+    pub fn config(&self) -> BoxLocalHighPassThresholdConfig {
+        self.config
+    }
+
+    pub fn diagnostics(&self) -> AdaptiveMeanThresholdDiagnostics {
+        self.threshold.diagnostics()
+    }
+
+    pub fn scratch_diagnostics(&self) -> ScratchDiagnostics {
+        self.threshold.scratch_diagnostics()
+    }
+
+    pub fn apply(&mut self, args: ThresholdArgs<'_>) -> EidosResult<()> {
+        self.threshold
+            .apply_with_polarity(args, ThresholdPolarity::BinaryInv)
     }
 
     pub fn apply_with_output<'a>(

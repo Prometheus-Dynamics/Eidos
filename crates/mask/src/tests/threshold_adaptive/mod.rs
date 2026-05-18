@@ -116,6 +116,73 @@ fn adaptive_mean_threshold_binary_inv_matches_inverted_binary() {
 }
 
 #[test]
+fn box_local_high_pass_matches_adaptive_mean_binary_inv() {
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 19,
+        height: 11,
+    })
+    .pattern(FixturePattern::Zero)
+    .build()
+    .expect("frame");
+    frame
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            for (x, value) in row.data()[..19].iter_mut().enumerate() {
+                *value = ((x * 23 + y * 41 + (x * y) * 5 + 37) & 0xff) as u8;
+            }
+        });
+
+    let mut adaptive = FrameFixture::new(FixtureSize {
+        width: 19,
+        height: 11,
+    })
+    .build_mask()
+    .expect("adaptive mask");
+    let mut high_pass = FrameFixture::new(FixtureSize {
+        width: 19,
+        height: 11,
+    })
+    .build_mask()
+    .expect("high-pass mask");
+
+    let mut adaptive_threshold = AdaptiveMeanThreshold::new(AdaptiveThresholdConfig {
+        radius: 3,
+        offset: 7,
+    });
+    let mut high_pass_threshold = BoxLocalHighPassThreshold::new(BoxLocalHighPassThresholdConfig {
+        radius: 3,
+        dark_contrast: 7,
+    });
+
+    adaptive_threshold
+        .apply_with_polarity(
+            ThresholdArgs {
+                src: &frame,
+                dst: &mut adaptive,
+            },
+            ThresholdPolarity::BinaryInv,
+        )
+        .expect("adaptive threshold");
+    high_pass_threshold
+        .apply(ThresholdArgs {
+            src: &frame,
+            dst: &mut high_pass,
+        })
+        .expect("box-local high-pass threshold");
+
+    assert_eq!(
+        adaptive.as_frame().planes().pop().expect("adaptive").data(),
+        high_pass
+            .as_frame()
+            .planes()
+            .pop()
+            .expect("high-pass")
+            .data()
+    );
+}
+
+#[test]
 fn adaptive_mean_row_ranges_match_full_frame_output() {
     let mut frame = FrameFixture::new(FixtureSize {
         width: 37,

@@ -17,8 +17,8 @@ use eidos_detectors::aruco::{
 };
 use eidos_frame::FrameRoi;
 use eidos_mask::{
-    ComponentFilterConfig, ConnectedComponents, ConnectedComponentsAlgorithm,
-    ConnectedComponentsArgs,
+    BoxLocalHighPassThreshold, BoxLocalHighPassThresholdConfig, ComponentFilterConfig,
+    ConnectedComponents, ConnectedComponentsAlgorithm, ConnectedComponentsArgs, ThresholdArgs,
 };
 
 #[derive(Clone, Copy)]
@@ -46,6 +46,7 @@ struct Args {
     roi_pad_divisor: u32,
     merge_gap: u32,
     mask_row_bands: usize,
+    mask_mode: MaskMode,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -53,6 +54,12 @@ enum RoiCcl {
     RunLength,
     Block2x2,
     BlockDecisionTree,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MaskMode {
+    AdaptiveMean,
+    BoxLocalHighPass,
 }
 
 #[derive(Default)]
@@ -210,6 +217,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .transpose()?
             .unwrap_or(1)
             .max(1),
+        mask_mode: match arg_value(&raw, "--mask-mode")
+            .unwrap_or_else(|| "adaptive-mean".to_string())
+            .as_str()
+        {
+            "adaptive-mean" | "adaptive_mean" => MaskMode::AdaptiveMean,
+            "box-high-pass" | "box_high_pass" | "high-pass" | "high_pass" => {
+                MaskMode::BoxLocalHighPass
+            }
+            _ => return Err("--mask-mode must be adaptive-mean or box-high-pass".into()),
+        },
     };
 
     let frame_bytes = args.width.saturating_mul(args.height);
@@ -222,6 +239,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut src = luma_frame(args.width, args.height)?;
     let mut mask = mask_frame(args.width, args.height)?;
     let mut mask_prep = ArucoMaskPrep::new(ArucoMaskPrepConfig::default());
+    let mut high_pass_threshold = BoxLocalHighPassThreshold::new(BoxLocalHighPassThresholdConfig {
+        radius: ArucoMaskPrepConfig::default().adaptive.radius,
+        dark_contrast: ArucoMaskPrepConfig::default().adaptive.offset,
+    });
     let mut full_detector = if args.compare_full {
         let mut full_config = ArucoDetectorConfig::default();
         full_config.dictionary = ArucoDictionaryKind::AprilTag36h11;
@@ -302,37 +323,51 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         let start = Instant::now();
         let mut threshold_diagnostics = eidos_mask::AdaptiveMeanThresholdDiagnostics::default();
-        if args.mask_row_bands == 1 {
-            mask_prep.apply(ArucoMaskPrepArgs {
-                src: src.as_frame(),
-                dst: &mut mask,
-            })?;
-            threshold_diagnostics = mask_prep.diagnostics();
-        } else {
-            let band_height = args.height.div_ceil(args.mask_row_bands).max(1);
-            for row_start in (0..args.height).step_by(band_height) {
-                let row_end = row_start.saturating_add(band_height).min(args.height);
-                mask_prep.apply_row_range(
-                    ArucoMaskPrepArgs {
+        match args.mask_mode {
+            MaskMode::AdaptiveMean => {
+                if args.mask_row_bands == 1 {
+                    mask_prep.apply(ArucoMaskPrepArgs {
                         src: src.as_frame(),
                         dst: &mut mask,
-                    },
-                    row_start,
-                    row_end,
-                )?;
-                let band_diagnostics = mask_prep.diagnostics();
-                threshold_diagnostics.column_init_ns = threshold_diagnostics
-                    .column_init_ns
-                    .saturating_add(band_diagnostics.column_init_ns);
-                threshold_diagnostics.column_update_ns = threshold_diagnostics
-                    .column_update_ns
-                    .saturating_add(band_diagnostics.column_update_ns);
-                threshold_diagnostics.threshold_rows_ns = threshold_diagnostics
-                    .threshold_rows_ns
-                    .saturating_add(band_diagnostics.threshold_rows_ns);
-                threshold_diagnostics.rows_processed = threshold_diagnostics
-                    .rows_processed
-                    .saturating_add(band_diagnostics.rows_processed);
+                    })?;
+                    threshold_diagnostics = mask_prep.diagnostics();
+                } else {
+                    let band_height = args.height.div_ceil(args.mask_row_bands).max(1);
+                    for row_start in (0..args.height).step_by(band_height) {
+                        let row_end = row_start.saturating_add(band_height).min(args.height);
+                        mask_prep.apply_row_range(
+                            ArucoMaskPrepArgs {
+                                src: src.as_frame(),
+                                dst: &mut mask,
+                            },
+                            row_start,
+                            row_end,
+                        )?;
+                        let band_diagnostics = mask_prep.diagnostics();
+                        threshold_diagnostics.column_init_ns = threshold_diagnostics
+                            .column_init_ns
+                            .saturating_add(band_diagnostics.column_init_ns);
+                        threshold_diagnostics.column_update_ns = threshold_diagnostics
+                            .column_update_ns
+                            .saturating_add(band_diagnostics.column_update_ns);
+                        threshold_diagnostics.threshold_rows_ns = threshold_diagnostics
+                            .threshold_rows_ns
+                            .saturating_add(band_diagnostics.threshold_rows_ns);
+                        threshold_diagnostics.rows_processed = threshold_diagnostics
+                            .rows_processed
+                            .saturating_add(band_diagnostics.rows_processed);
+                    }
+                }
+            }
+            MaskMode::BoxLocalHighPass => {
+                if args.mask_row_bands != 1 {
+                    return Err("--mask-row-bands currently applies only to adaptive-mean".into());
+                }
+                high_pass_threshold.apply(ThresholdArgs {
+                    src: src.as_frame(),
+                    dst: &mut mask,
+                })?;
+                threshold_diagnostics = high_pass_threshold.diagnostics();
             }
         }
         let threshold_elapsed = start.elapsed();
@@ -715,14 +750,18 @@ fn component_reject_reason(component: eidos_mask::Component, args: Args) -> Opti
 fn render_report(raw_gray: &std::path::Path, args: Args, stats: &Stats) -> String {
     let mut out = String::new();
     out.push_str("# ArUco Component Prefilter Primitive Metrics\n\n");
-    out.push_str("- algorithm: `adaptive_mean_mask_then_run_length_components`\n");
+    out.push_str(&format!(
+        "- algorithm: `{}_mask_then_run_length_components`\n",
+        args.mask_mode.label()
+    ));
     out.push_str("- purpose: measure reusable row-run CCL as a contour-avoidance candidate prefilter, then run existing Suzuki-Abe ROI quad extraction only on surviving components.\n");
     out.push_str(&format!("- source: `{}`\n", raw_gray.display()));
     out.push_str(&format!("- size: {}x{}\n", args.width, args.height));
     out.push_str(&format!("- frames: {}\n", stats.frames));
     out.push_str(&format!(
-        "- prefilter: roi_ccl={}, min_width={}, min_height={}, min_area={}, max_area={}, min_extent_percent={}, max_extent_percent={}, min_aspect_x100={}, max_aspect_x100={}, roi_pad={}, roi_pad_max={}, roi_pad_divisor={}, merge_gap={}, max_rois={}, mask_row_bands={}\n\n",
+        "- prefilter: roi_ccl={}, mask_mode={}, min_width={}, min_height={}, min_area={}, max_area={}, min_extent_percent={}, max_extent_percent={}, min_aspect_x100={}, max_aspect_x100={}, roi_pad={}, roi_pad_max={}, roi_pad_divisor={}, merge_gap={}, max_rois={}, mask_row_bands={}\n\n",
         args.roi_ccl.label(),
+        args.mask_mode.label(),
         args.min_width,
         args.min_height,
         args.min_area,
@@ -742,16 +781,8 @@ fn render_report(raw_gray: &std::path::Path, args: Args, stats: &Stats) -> Strin
     out.push_str("| --- | ---: | ---: | ---: | ---: |\n");
     out.push_str(&stats.full_detector.row("full_detector_suzuki_external"));
     out.push_str(&stats.threshold.row("mask_prep_adaptive_mean_invert"));
-    out.push_str(
-        &stats
-            .threshold_column_init
-            .row("mask_prep_column_init"),
-    );
-    out.push_str(
-        &stats
-            .threshold_column_update
-            .row("mask_prep_column_update"),
-    );
+    out.push_str(&stats.threshold_column_init.row("mask_prep_column_init"));
+    out.push_str(&stats.threshold_column_update.row("mask_prep_column_update"));
     out.push_str(&stats.threshold_rows.row("mask_prep_threshold_rows"));
     out.push_str(&stats.run_length.row("run_length_ccl_no_label_image"));
     out.push_str(&stats.run_length_scan.row("run_length_ccl_scan"));
@@ -860,6 +891,15 @@ impl RoiCcl {
             Self::RunLength => "run_length",
             Self::Block2x2 => "block2x2",
             Self::BlockDecisionTree => "block_decision_tree",
+        }
+    }
+}
+
+impl MaskMode {
+    fn label(self) -> &'static str {
+        match self {
+            Self::AdaptiveMean => "adaptive_mean",
+            Self::BoxLocalHighPass => "box_local_high_pass",
         }
     }
 }
