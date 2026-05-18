@@ -581,9 +581,30 @@ Rules:
       had zero count mismatches. The top local ROI frame, frame 3, had
       13 pre-merge ROIs and 13 merged ROIs with identical 51,782 total ROI
       pixels, so the local ROI tail is not caused by merge expansion.
-- [ ] Continue ROI analysis by adding per-ROI area listing for the worst ROI
+- [x] Continue ROI analysis by adding per-ROI area listing for the worst ROI
       frame, capped to report output only, to identify whether one ROI or many
       medium ROIs dominate.
+      Completed. Reports now include `Worst ROI Frame Area Breakdown` with the
+      top 8 merged ROI areas and share of total merged ROI area. Local proof:
+      `metrics/current/component_prefilter_worst_roi_area_breakdown_x86_1280x800_200f.md`
+      had zero count mismatches against the saved baseline. Local worst ROI
+      frame remained frame 3: ROI 625 us, 13 merged ROIs, 51,782 ROI pixels,
+      largest ROI 16,368 px. CM5 report:
+      `metrics/current/cm5/component_prefilter_worst_roi_area_breakdown_cm5_neon_1280x800_200f.md`.
+      Result: CM5 estimated total was 2.68 ms avg / 3.18 ms P95 / 3.70 ms
+      max, with 24 frames over 3 ms. Worst ROI frame was also frame 3:
+      ROI 1.46 ms, 13 merged ROIs, 51,782 ROI pixels. Top ROI areas were
+      16,368 px (31.60%), 13,254 px (25.59%), then 3,690 px (7.12%).
+      This means the ROI tail is mostly two large ROIs plus many medium/small
+      ROIs, not one single pathological region.
+- [ ] Continue this ROI-area path by adding per-ROI contour timing for the
+      worst ROI frame, gated behind diagnostics, so we can tell whether the two
+      largest ROIs dominate time or whether repeated setup across many smaller
+      ROIs is the real cost.
+- [ ] Improve ROI generally by adding an area-band ROI contour report
+      (`small`, `medium`, `large`) that aggregates ROI count, total pixels,
+      candidate quads, and time per band without changing accepted ROI
+      coverage.
 - [ ] Improve ROI generally by measuring quad extraction time per ROI area band,
       so ROI contour work can be reduced without changing candidate coverage.
 - [ ] Continue worst-frame side-by-side work by adding a delta-to-target column

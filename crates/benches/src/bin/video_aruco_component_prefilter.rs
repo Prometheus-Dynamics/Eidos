@@ -21,6 +21,8 @@ use eidos_mask::{
     ConnectedComponents, ConnectedComponentsAlgorithm, ConnectedComponentsArgs, ThresholdArgs,
 };
 
+const TOP_ROI_AREA_COUNT: usize = 8;
+
 #[derive(Clone, Copy)]
 struct Args {
     width: usize,
@@ -63,6 +65,7 @@ struct FrameCounts {
     merged_rois: usize,
     merged_roi_area: usize,
     merged_max_roi_area: usize,
+    merged_top_roi_areas: [usize; TOP_ROI_AREA_COUNT],
     roi_quads: usize,
     roi_detections: usize,
 }
@@ -200,6 +203,7 @@ struct FrameRecord {
     merged_rois: usize,
     merged_roi_area: usize,
     merged_max_roi_area: usize,
+    merged_top_roi_areas: [usize; TOP_ROI_AREA_COUNT],
     roi_quads: usize,
     detections: usize,
     run_count: usize,
@@ -745,6 +749,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let merged_roi_count = component_rois.len();
         let merged_roi_area = total_roi_area(&component_rois);
         let merged_max_roi_area = max_roi_area(&component_rois);
+        let merged_top_roi_areas = top_roi_areas(&component_rois);
         stats.roi_count.push(merged_roi_count);
         stats.roi_area_pixels.push(merged_roi_area);
         for roi in component_rois.iter().copied() {
@@ -897,6 +902,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 merged_rois: merged_roi_count,
                 merged_roi_area,
                 merged_max_roi_area,
+                merged_top_roi_areas,
                 roi_quads: roi_quads.items.len(),
                 detections: detections.items.len(),
                 run_count: selected_run_count,
@@ -1075,6 +1081,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 merged_rois: merged_roi_count,
                 merged_roi_area,
                 merged_max_roi_area,
+                merged_top_roi_areas,
                 roi_quads: roi_quads.items.len(),
                 detections: detections.items.len(),
                 run_count: selected_run_count,
@@ -1231,6 +1238,7 @@ fn compare_counts_to_baseline(
             merged_rois: record.merged_rois,
             merged_roi_area: record.merged_roi_area,
             merged_max_roi_area: record.merged_max_roi_area,
+            merged_top_roi_areas: record.merged_top_roi_areas,
             roi_quads: record.roi_quads,
             roi_detections: record.detections,
         })
@@ -1340,6 +1348,7 @@ fn parse_count_csv(path: &std::path::Path) -> Result<Vec<FrameCounts>, Box<dyn s
             merged_rois: parse_csv_usize(&cols, merged_rois, "merged_rois")?,
             merged_roi_area: parse_csv_usize(&cols, merged_roi_area, "merged_roi_area")?,
             merged_max_roi_area: parse_optional_csv_usize(&headers, &cols, "merged_max_roi_area")?,
+            merged_top_roi_areas: [0usize; TOP_ROI_AREA_COUNT],
             roi_quads: parse_csv_usize(&cols, roi_quads, "roi_quads")?,
             roi_detections: parse_csv_usize(&cols, roi_detections, "roi_detections")?,
         });
@@ -1588,6 +1597,7 @@ fn render_report(
     render_tail_cause_summary(&mut out, &stats.frame_records);
     render_overlap_mix_summary(&mut out, &stats.frame_records);
     render_roi_largest_frames(&mut out, &stats.frame_records);
+    render_worst_roi_area_breakdown(&mut out, &stats.frame_records);
     if let Some(comparison) = count_comparison {
         render_count_comparison(&mut out, comparison);
     }
@@ -1916,6 +1926,40 @@ fn render_roi_largest_frames(out: &mut String, records: &[FrameRecord]) {
     out.push('\n');
 }
 
+fn render_worst_roi_area_breakdown(out: &mut String, records: &[FrameRecord]) {
+    let Some(record) = records.iter().max_by_key(|record| record.roi_us) else {
+        return;
+    };
+    out.push_str("\n## Worst ROI Frame Area Breakdown\n\n");
+    out.push_str(&format!(
+        "- frame: {}\n- roi_time: {}\n- merged_rois: {}\n- merged_roi_area: {}\n- largest_roi_area: {}\n\n",
+        record.frame,
+        format_us(record.roi_us),
+        record.merged_rois,
+        record.merged_roi_area,
+        record.merged_max_roi_area
+    ));
+    out.push_str("| Rank | ROI Area | Share |\n");
+    out.push_str("| ---: | ---: | ---: |\n");
+    let total = record.merged_roi_area.max(1);
+    for (index, area) in record
+        .merged_top_roi_areas
+        .iter()
+        .copied()
+        .filter(|area| *area != 0)
+        .enumerate()
+    {
+        let share = area.saturating_mul(10_000) / total;
+        out.push_str(&format!(
+            "| {} | {} | {} |\n",
+            index + 1,
+            area,
+            format_percent_x100(share)
+        ));
+    }
+    out.push('\n');
+}
+
 fn render_aggregate_under_stage_targets(out: &mut String, records: &[FrameRecord]) {
     let mut sorted = records
         .iter()
@@ -2220,6 +2264,25 @@ fn max_roi_area(rois: &[FrameRoi]) -> usize {
         .map(|roi| (roi.width as usize).saturating_mul(roi.height as usize))
         .max()
         .unwrap_or(0)
+}
+
+fn top_roi_areas(rois: &[FrameRoi]) -> [usize; TOP_ROI_AREA_COUNT] {
+    let mut top = [0usize; TOP_ROI_AREA_COUNT];
+    for area in rois
+        .iter()
+        .map(|roi| (roi.width as usize).saturating_mul(roi.height as usize))
+    {
+        if area <= top[TOP_ROI_AREA_COUNT - 1] {
+            continue;
+        }
+        let mut index = TOP_ROI_AREA_COUNT - 1;
+        while index > 0 && area > top[index - 1] {
+            top[index] = top[index - 1];
+            index -= 1;
+        }
+        top[index] = area;
+    }
+    top
 }
 
 fn component_roi(component: eidos_mask::Component, args: Args) -> FrameRoi {
