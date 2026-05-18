@@ -572,9 +572,20 @@ Rules:
       ROI area as the primary ROI-tail correlate.
 - [ ] Continue ROI attribution by adding average pixels per ROI and max ROI
       area to the ROI-largest table.
-- [ ] Improve ROI generally by testing a merge/pad policy report that shows
+- [x] Improve ROI generally by testing a merge/pad policy report that shows
       pre-merge ROI area versus post-merge ROI area without changing which ROIs
       are processed.
+      Completed. CSV/reporting now track pre-merge ROI count/area/max area and
+      merged ROI count/area/max area. Local proof report:
+      `metrics/current/component_prefilter_roi_merge_area_x86_1280x800_200f.md`
+      had zero count mismatches. The top local ROI frame, frame 3, had
+      13 pre-merge ROIs and 13 merged ROIs with identical 51,782 total ROI
+      pixels, so the local ROI tail is not caused by merge expansion.
+- [ ] Continue ROI analysis by adding per-ROI area listing for the worst ROI
+      frame, capped to report output only, to identify whether one ROI or many
+      medium ROIs dominate.
+- [ ] Improve ROI generally by measuring quad extraction time per ROI area band,
+      so ROI contour work can be reduced without changing candidate coverage.
 - [ ] Continue worst-frame side-by-side work by adding a delta-to-target column
       for total, mask, CCL, and ROI in the attribution table.
 - [ ] Improve reporting generally by adding a compact "stage owner" label for

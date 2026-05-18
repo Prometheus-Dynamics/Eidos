@@ -57,8 +57,12 @@ struct FrameCounts {
     frame: usize,
     components: usize,
     prefiltered: usize,
+    pre_merge_rois: usize,
+    pre_merge_roi_area: usize,
+    pre_merge_max_roi_area: usize,
     merged_rois: usize,
     merged_roi_area: usize,
+    merged_max_roi_area: usize,
     roi_quads: usize,
     roi_detections: usize,
 }
@@ -190,8 +194,12 @@ struct FrameRecord {
     roi_slack_us: i128,
     components: usize,
     prefiltered: usize,
+    pre_merge_rois: usize,
+    pre_merge_roi_area: usize,
+    pre_merge_max_roi_area: usize,
     merged_rois: usize,
     merged_roi_area: usize,
+    merged_max_roi_area: usize,
     roi_quads: usize,
     detections: usize,
     run_count: usize,
@@ -386,7 +394,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut writer = BufWriter::new(File::create(path)?);
         writeln!(
             writer,
-            "frame,full_candidates,full_detections,components,prefiltered,merged_rois,merged_roi_area,roi_quads,roi_detections,bbox_detections,rejected_width,rejected_height,rejected_area_low,rejected_area_high,rejected_extent_low,rejected_extent_high,rejected_aspect,threshold_us,rle_us,block2x2_us,roi_us,total_estimated_us,total_slack_us,mask_slack_us,ccl_slack_us,roi_slack_us,run_count,zero_overlap_runs,single_overlap_runs,multi_overlap_runs,previous_index_advances,overlap_scan_iterations,root_finds,root_canonical_hits,root_full_walks,union_attempts,parent_rewrites"
+            "frame,full_candidates,full_detections,components,prefiltered,pre_merge_rois,pre_merge_roi_area,pre_merge_max_roi_area,merged_rois,merged_roi_area,merged_max_roi_area,roi_quads,roi_detections,bbox_detections,rejected_width,rejected_height,rejected_area_low,rejected_area_high,rejected_extent_low,rejected_extent_high,rejected_aspect,threshold_us,rle_us,block2x2_us,roi_us,total_estimated_us,total_slack_us,mask_slack_us,ccl_slack_us,roi_slack_us,run_count,zero_overlap_runs,single_overlap_runs,multi_overlap_runs,previous_index_advances,overlap_scan_iterations,root_finds,root_canonical_hits,root_full_walks,union_attempts,parent_rewrites"
         )?;
         Some(writer)
     } else {
@@ -720,6 +728,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             stats.bbox_detections.push(bbox_detections);
             roi_quads.items.clear();
         }
+        let pre_merge_roi_count = component_rois.len();
+        let pre_merge_roi_area = total_roi_area(&component_rois);
+        let pre_merge_max_roi_area = max_roi_area(&component_rois);
         merge_rois(&mut component_rois, args);
         dedupe_rois(&mut component_rois, args);
         if score_rois && component_rois.len() > args.max_rois {
@@ -733,6 +744,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         let merged_roi_count = component_rois.len();
         let merged_roi_area = total_roi_area(&component_rois);
+        let merged_max_roi_area = max_roi_area(&component_rois);
         stats.roi_count.push(merged_roi_count);
         stats.roi_area_pixels.push(merged_roi_area);
         for roi in component_rois.iter().copied() {
@@ -879,8 +891,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 roi_slack_us,
                 components: selected_component_count,
                 prefiltered: selected_filter.kept,
+                pre_merge_rois: pre_merge_roi_count,
+                pre_merge_roi_area,
+                pre_merge_max_roi_area,
                 merged_rois: merged_roi_count,
                 merged_roi_area,
+                merged_max_roi_area,
                 roi_quads: roi_quads.items.len(),
                 detections: detections.items.len(),
                 run_count: selected_run_count,
@@ -897,14 +913,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             });
             writeln!(
                 writer,
-                "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+                "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
                 stats.frames,
                 full_candidates,
                 full_detections,
                 selected_component_count,
                 selected_filter.kept,
+                pre_merge_roi_count,
+                pre_merge_roi_area,
+                pre_merge_max_roi_area,
                 merged_roi_count,
                 merged_roi_area,
+                merged_max_roi_area,
                 roi_quads.items.len(),
                 detections.items.len(),
                 bbox_detections,
@@ -1049,8 +1069,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 roi_slack_us,
                 components: selected_component_count,
                 prefiltered: selected_filter.kept,
+                pre_merge_rois: pre_merge_roi_count,
+                pre_merge_roi_area,
+                pre_merge_max_roi_area,
                 merged_rois: merged_roi_count,
                 merged_roi_area,
+                merged_max_roi_area,
                 roi_quads: roi_quads.items.len(),
                 detections: detections.items.len(),
                 run_count: selected_run_count,
@@ -1201,8 +1225,12 @@ fn compare_counts_to_baseline(
             frame: record.frame,
             components: record.components,
             prefiltered: record.prefiltered,
+            pre_merge_rois: record.pre_merge_rois,
+            pre_merge_roi_area: record.pre_merge_roi_area,
+            pre_merge_max_roi_area: record.pre_merge_max_roi_area,
             merged_rois: record.merged_rois,
             merged_roi_area: record.merged_roi_area,
+            merged_max_roi_area: record.merged_max_roi_area,
             roi_quads: record.roi_quads,
             roi_detections: record.detections,
         })
@@ -1302,8 +1330,16 @@ fn parse_count_csv(path: &std::path::Path) -> Result<Vec<FrameCounts>, Box<dyn s
             frame: parse_csv_usize(&cols, frame, "frame")?,
             components: parse_csv_usize(&cols, components, "components")?,
             prefiltered: parse_csv_usize(&cols, prefiltered, "prefiltered")?,
+            pre_merge_rois: parse_optional_csv_usize(&headers, &cols, "pre_merge_rois")?,
+            pre_merge_roi_area: parse_optional_csv_usize(&headers, &cols, "pre_merge_roi_area")?,
+            pre_merge_max_roi_area: parse_optional_csv_usize(
+                &headers,
+                &cols,
+                "pre_merge_max_roi_area",
+            )?,
             merged_rois: parse_csv_usize(&cols, merged_rois, "merged_rois")?,
             merged_roi_area: parse_csv_usize(&cols, merged_roi_area, "merged_roi_area")?,
+            merged_max_roi_area: parse_optional_csv_usize(&headers, &cols, "merged_max_roi_area")?,
             roi_quads: parse_csv_usize(&cols, roi_quads, "roi_quads")?,
             roi_detections: parse_csv_usize(&cols, roi_detections, "roi_detections")?,
         });
@@ -1319,6 +1355,17 @@ fn parse_csv_usize(
     cols.get(index)
         .ok_or_else(|| format!("count baseline csv missing `{name}` value").into())
         .and_then(|value| value.parse::<usize>().map_err(Into::into))
+}
+
+fn parse_optional_csv_usize(
+    headers: &[&str],
+    cols: &[&str],
+    name: &str,
+) -> Result<usize, Box<dyn std::error::Error>> {
+    let Some(index) = headers.iter().position(|header| *header == name) else {
+        return Ok(0);
+    };
+    parse_csv_usize(cols, index, name)
 }
 
 fn compare_count_field(
@@ -1760,8 +1807,8 @@ fn render_worst_frame_attribution_table(out: &mut String, records: &[FrameRecord
         return;
     }
     out.push_str("\n## Worst Frame Attribution\n\n");
-    out.push_str("| Kind | Frame | Total | Mask | CCL | ROI | Runs | Zero % | Single % | Multi % | ROIs | ROI Area | Components |\n");
-    out.push_str("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
+    out.push_str("| Kind | Frame | Total | Mask | CCL | ROI | Runs | Zero % | Single % | Multi % | Pre ROIs | Pre Area | Merged ROIs | Merged Area | Max ROI | Components |\n");
+    out.push_str("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
     render_worst_frame_attribution_row(out, "total", worst_total);
     render_worst_frame_attribution_row(out, "ccl", worst_ccl);
     render_worst_frame_attribution_row(out, "roi", worst_roi);
@@ -1775,7 +1822,7 @@ fn render_worst_frame_attribution_row(out: &mut String, kind: &str, record: Opti
     let runs = record.run_count.max(1);
     let percent_x100 = |value: usize| value.saturating_mul(10_000) / runs;
     out.push_str(&format!(
-        "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+        "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
         kind,
         record.frame,
         format_us(record.estimated_total_us),
@@ -1786,8 +1833,11 @@ fn render_worst_frame_attribution_row(out: &mut String, kind: &str, record: Opti
         format_percent_x100(percent_x100(record.zero_overlap_runs)),
         format_percent_x100(percent_x100(record.single_overlap_runs)),
         format_percent_x100(percent_x100(record.multi_overlap_runs)),
+        record.pre_merge_rois,
+        record.pre_merge_roi_area,
         record.merged_rois,
         record.merged_roi_area,
+        record.merged_max_roi_area,
         record.components
     ));
 }
@@ -1798,15 +1848,15 @@ fn render_one_overlap_mix(out: &mut String, label: &str, record: Option<&FrameRe
     };
     out.push_str(&format!("\n## {label}\n\n"));
     out.push_str(
-        "| Frame | Total | CCL | ROI | Runs | Zero | Single | Multi | Zero % | Single % | Multi % | ROIs | ROI Area | Quads |\n",
+        "| Frame | Total | CCL | ROI | Runs | Zero | Single | Multi | Zero % | Single % | Multi % | Pre ROIs | Pre Area | Merged ROIs | Merged Area | Max ROI | Quads |\n",
     );
     out.push_str(
-        "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n",
+        "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n",
     );
     let runs = record.run_count.max(1);
     let percent_x100 = |value: usize| value.saturating_mul(10_000) / runs;
     out.push_str(&format!(
-        "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n\n",
+        "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n\n",
         record.frame,
         format_us(record.estimated_total_us),
         format_us(record.ccl_us),
@@ -1818,8 +1868,11 @@ fn render_one_overlap_mix(out: &mut String, label: &str, record: Option<&FrameRe
         format_percent_x100(percent_x100(record.zero_overlap_runs)),
         format_percent_x100(percent_x100(record.single_overlap_runs)),
         format_percent_x100(percent_x100(record.multi_overlap_runs)),
+        record.pre_merge_rois,
+        record.pre_merge_roi_area,
         record.merged_rois,
         record.merged_roi_area,
+        record.merged_max_roi_area,
         record.roi_quads
     ));
 }
@@ -1835,20 +1888,23 @@ fn render_roi_largest_frames(out: &mut String, records: &[FrameRecord]) {
     }
     sorted.sort_by_key(|record| std::cmp::Reverse(record.roi_us));
     out.push_str("\n## ROI-Largest Frames\n\n");
-    out.push_str("| Frame | Total | Mask | CCL | ROI | ROIs | ROI Area | Quads | Components | Runs | Zero % | Single % | Multi % |\n");
-    out.push_str("| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
+    out.push_str("| Frame | Total | Mask | CCL | ROI | Pre ROIs | Pre Area | Merged ROIs | Merged Area | Max ROI | Quads | Components | Runs | Zero % | Single % | Multi % |\n");
+    out.push_str("| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
     for record in sorted.iter().take(20) {
         let runs = record.run_count.max(1);
         let percent_x100 = |value: usize| value.saturating_mul(10_000) / runs;
         out.push_str(&format!(
-            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
             record.frame,
             format_us(record.estimated_total_us),
             format_us(record.threshold_us),
             format_us(record.ccl_us),
             format_us(record.roi_us),
+            record.pre_merge_rois,
+            record.pre_merge_roi_area,
             record.merged_rois,
             record.merged_roi_area,
+            record.merged_max_roi_area,
             record.roi_quads,
             record.components,
             record.run_count,
@@ -2157,6 +2213,13 @@ fn total_roi_area(rois: &[FrameRoi]) -> usize {
     rois.iter()
         .map(|roi| (roi.width as usize).saturating_mul(roi.height as usize))
         .sum()
+}
+
+fn max_roi_area(rois: &[FrameRoi]) -> usize {
+    rois.iter()
+        .map(|roi| (roi.width as usize).saturating_mul(roi.height as usize))
+        .max()
+        .unwrap_or(0)
 }
 
 fn component_roi(component: eidos_mask::Component, args: Args) -> FrameRoi {
