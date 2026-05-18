@@ -109,6 +109,27 @@ Rules:
       components that cannot receive more runs after the next row can be
       finalized or rejected earlier, reducing retained provisional state and
       worst-frame scan/finalize pressure.
+- [x] Short-circuit CCL component filtering so cheap area/width/height rejects
+      run before extent/aspect divisions.
+      This preserves filter semantics and helps marker prefilter frames where
+      almost every component is rejected by width. x86 output columns through
+      rejection counters matched the previous fast-no-report report exactly.
+      x86 result:
+      `metrics/current/component_prefilter_ccl_filter_short_circuit_x86_1280x800_200f.md`.
+      CCL finalize moved from 21.29 us avg / 49.01 us max in the previous
+      x86 run to 16.00 us avg / 29.49 us max. Total timing was noisy locally.
+      CM5 result:
+      `metrics/current/cm5/component_prefilter_ccl_filter_short_circuit_cm5_neon_1280x800_200f.md`.
+      CCL finalize moved from 38.15 us avg / 77.15 us max to 31.34 us avg /
+      51.63 us max. Estimated total moved from 2.78 ms avg / 3.96 ms max /
+      34 frames over 3 ms to 2.77 ms avg / 3.87 ms max / 35 frames over
+      3 ms. Keepable for finalize pressure, but it does not solve the ceiling.
+- [ ] Continue the CCL filter path by specializing the common prefilter case
+      into a named width-first component predicate that avoids constructing a
+      full `Component` for components already known to fail width/height.
+- [ ] Improve CCL generally by reducing run scan cost on frame 38: investigate
+      row-run carry state and overlap-loop branch layout, since scan remains
+      about 1.77 ms max on CM5 while finalization is now only about 52 us max.
 - [ ] Add early tiny-component accounting where correctness allows: reject
       components that can no longer reach `min_width`, `min_height`, or
       `min_area` before they pay the full general component bookkeeping cost.

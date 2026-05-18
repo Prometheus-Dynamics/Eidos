@@ -1953,21 +1953,35 @@ fn normalized_moments(
 fn component_matches_filter(component: Component, config: ComponentFilterConfig) -> bool {
     let width = component.width();
     let height = component.height();
-    let bbox_area = width.saturating_mul(height).max(1);
-    let extent_percent = component.area.saturating_mul(100) / bbox_area;
-    let min_side = width.min(height).max(1);
-    let max_side = width.max(height);
-    let aspect_x100 = max_side.saturating_mul(100) / min_side;
+    if !min_max_matches(component.area, config.min_area, config.max_area)
+        || !min_max_matches(width, config.min_width, config.max_width)
+        || !min_max_matches(height, config.min_height, config.max_height)
+    {
+        return false;
+    }
 
-    min_max_matches(component.area, config.min_area, config.max_area)
-        && min_max_matches(width, config.min_width, config.max_width)
-        && min_max_matches(height, config.min_height, config.max_height)
-        && min_max_matches(
+    if config.min_extent_percent.is_some() || config.max_extent_percent.is_some() {
+        let bbox_area = width.saturating_mul(height).max(1);
+        let extent_percent = component.area.saturating_mul(100) / bbox_area;
+        if !min_max_matches(
             extent_percent,
             config.min_extent_percent,
             config.max_extent_percent,
-        )
-        && min_max_matches(aspect_x100, config.min_aspect_x100, config.max_aspect_x100)
+        ) {
+            return false;
+        }
+    }
+
+    if config.min_aspect_x100.is_some() || config.max_aspect_x100.is_some() {
+        let min_side = width.min(height).max(1);
+        let max_side = width.max(height);
+        let aspect_x100 = max_side.saturating_mul(100) / min_side;
+        if !min_max_matches(aspect_x100, config.min_aspect_x100, config.max_aspect_x100) {
+            return false;
+        }
+    }
+
+    true
 }
 
 fn min_max_matches(value: u32, min: Option<u32>, max: Option<u32>) -> bool {
