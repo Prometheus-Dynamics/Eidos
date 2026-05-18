@@ -148,6 +148,40 @@ Rules:
 - [ ] Add ROI Suzuki setup diagnostics separating per-ROI row setup, contour
       tracing, approximation/filtering, and decode handoff. Include worst-frame
       ROI area and ROI count correlation.
+- [x] Reduce ROI Suzuki hot-path reporting overhead without capping ROIs,
+      fusing stages, or changing the contour algorithm.
+      Added a named `roi_report_mode=fast_no_report` path for primitive
+      benchmarks that need candidate quads but not a per-ROI candidate report.
+      The path reuses the same Suzuki external contour tracing and contour quad
+      extraction, but avoids per-ROI report construction and metrics cloning.
+      x86 output check: the first ten CSV fields through detections matched
+      `roi_report_mode=reported` exactly over the 200-frame fixture.
+      x86 result:
+      `metrics/current/component_prefilter_roi_fast_no_report_x86_1280x800_200f.md`.
+      ROI quads moved from 212.94 us avg / 576.05 us max to 208.74 us avg /
+      570.05 us max. Estimated total moved from 919.48 us avg / 1.48 ms max
+      to 910.04 us avg / 1.37 ms max.
+      CM5 result:
+      `metrics/current/cm5/component_prefilter_roi_fast_no_report_cm5_neon_1280x800_200f.md`.
+      Estimated total moved from the prior strict run's 2.83 ms avg / 3.36 ms
+      P95 / 4.28 ms max / 51 frames over 3 ms to 2.78 ms avg / 3.30 ms P95 /
+      3.96 ms max / 34 frames over 3 ms. ROI averaged 543.32 us with 1.51 ms
+      max. This is keepable but still not enough for the hard 3 ms ceiling.
+- [x] Add a benchmark-visible ROI contour algorithm selector and reject the
+      `link_runs_external` ROI mode for this detector path as currently
+      implemented.
+      The local report
+      `metrics/current/component_prefilter_roi_link_runs_x86_1280x800_200f.md`
+      showed faster ROI timing, but it emitted zero candidate quads where
+      Suzuki emitted valid quads and detections. It is not a valid replacement
+      for the current ROI quad stage without further correctness work.
+- [ ] Continue down the ROI no-report path by adding an `apply_roi_quads_into`
+      API that writes directly into caller-owned `ArucoQuads`, avoiding the
+      temporary per-ROI quad list copy before extending the aggregate output.
+- [ ] Improve the ROI system generally by adding a benchmark output-integrity
+      gate for ROI algorithm/report modes: candidate quad count, detection
+      count, and frame-level detection differences must be reported beside the
+      timing table before a faster mode can be treated as valid.
 - [ ] Reduce ROI Suzuki tail without capping ROIs: reuse row buffers, avoid
       repeated per-ROI setup, skip empty ROI rows faster, and remove avoidable
       allocation/metadata churn.

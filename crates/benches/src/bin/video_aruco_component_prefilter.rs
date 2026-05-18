@@ -6,15 +6,15 @@ use std::{
 };
 
 use eidos_aruco::{
-    ArucoDetections, ArucoDictionaryKind, ArucoQuad, ArucoQuads, DecodeQuadsArgs, PointI,
-    QuadDetectionDecoder, dictionary,
+    dictionary, ArucoDetections, ArucoDictionaryKind, ArucoQuad, ArucoQuads, DecodeQuadsArgs,
+    PointI, QuadDetectionDecoder,
 };
 use eidos_core::{ColorSpace, FourCc, FrameLease, LumaFrame, MaskFrame, MediaFormat, Resolution};
-use eidos_detectors::DetectorStage;
 use eidos_detectors::aruco::{
     ArucoDetector, ArucoDetectorConfig, ArucoMaskPrep, ArucoMaskPrepArgs, ArucoMaskPrepConfig,
     CandidateQuadFinder, CandidateQuadFinderConfig, CandidateQuadFinderRoiArgs,
 };
+use eidos_detectors::DetectorStage;
 use eidos_frame::FrameRoi;
 use eidos_mask::{
     BoxLocalHighPassThreshold, BoxLocalHighPassThresholdConfig, ComponentFilterConfig,
@@ -48,6 +48,8 @@ struct Args {
     merge_gap: u32,
     mask_row_bands: usize,
     mask_mode: MaskMode,
+    roi_contour_algorithm: eidos_contour::ContourTraceAlgorithm,
+    roi_report_mode: RoiReportMode,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -62,6 +64,12 @@ enum RoiCcl {
 enum MaskMode {
     AdaptiveMean,
     BoxLocalHighPass,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RoiReportMode {
+    FastNoReport,
+    Reported,
 }
 
 #[derive(Default)]
@@ -261,6 +269,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             _ => return Err("--mask-mode must be adaptive-mean or box-high-pass".into()),
         },
+        roi_contour_algorithm: parse_roi_contour_algorithm(
+            arg_value(&raw, "--roi-contour-algorithm")
+                .unwrap_or_else(|| "suzuki-external".to_string())
+                .as_str(),
+        )?,
+        roi_report_mode: match arg_value(&raw, "--roi-report-mode")
+            .unwrap_or_else(|| "fast-no-report".to_string())
+            .as_str()
+        {
+            "fast-no-report" | "fast_no_report" | "fast" => RoiReportMode::FastNoReport,
+            "reported" | "report" => RoiReportMode::Reported,
+            _ => return Err("--roi-report-mode must be fast-no-report or reported".into()),
+        },
     };
 
     let frame_bytes = args.width.saturating_mul(args.height);
@@ -298,7 +319,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         min_width: args.min_width,
         min_height: args.min_height,
         min_points: 4,
-        contour_algorithm: eidos_contour::ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing,
+        contour_algorithm: args.roi_contour_algorithm,
     });
     let dictionary = dictionary(ArucoDictionaryKind::AprilTag36h11);
     let mut decoder = QuadDetectionDecoder::new(dictionary, dictionary.max_correction_bits);
@@ -645,8 +666,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         stats.roi_count.push(merged_roi_count);
         stats.roi_area_pixels.push(merged_roi_area);
         for roi in component_rois.iter().copied() {
-            let (quads, _) =
-                quad_finder.apply_roi(CandidateQuadFinderRoiArgs { mask: &mask, roi })?;
+            let quads = match args.roi_report_mode {
+                RoiReportMode::FastNoReport => quad_finder
+                    .apply_roi_quads_only(CandidateQuadFinderRoiArgs { mask: &mask, roi })?,
+                RoiReportMode::Reported => {
+                    quad_finder
+                        .apply_roi(CandidateQuadFinderRoiArgs { mask: &mask, roi })?
+                        .0
+                }
+            };
             roi_quads.items.extend(quads.items.iter().copied());
         }
         let roi_elapsed = roi_start.elapsed();
@@ -868,9 +896,11 @@ fn render_report(raw_gray: &std::path::Path, args: Args, stats: &Stats) -> Strin
     out.push_str(&format!("- size: {}x{}\n", args.width, args.height));
     out.push_str(&format!("- frames: {}\n", stats.frames));
     out.push_str(&format!(
-        "- prefilter: roi_ccl={}, mask_mode={}, min_width={}, min_height={}, min_area={}, max_area={}, min_extent_percent={}, max_extent_percent={}, min_aspect_x100={}, max_aspect_x100={}, roi_pad={}, roi_pad_max={}, roi_pad_divisor={}, merge_gap={}, max_rois={}, mask_row_bands={}, ccl_bands={}\n\n",
+        "- prefilter: roi_ccl={}, mask_mode={}, roi_contour_algorithm={}, roi_report_mode={}, min_width={}, min_height={}, min_area={}, max_area={}, min_extent_percent={}, max_extent_percent={}, min_aspect_x100={}, max_aspect_x100={}, roi_pad={}, roi_pad_max={}, roi_pad_divisor={}, merge_gap={}, max_rois={}, mask_row_bands={}, ccl_bands={}\n\n",
         args.roi_ccl.label(),
         args.mask_mode.label(),
+        contour_algorithm_label(args.roi_contour_algorithm),
+        args.roi_report_mode.label(),
         args.min_width,
         args.min_height,
         args.min_area,
@@ -934,7 +964,10 @@ fn render_report(raw_gray: &std::path::Path, args: Args, stats: &Stats) -> Strin
             .block_decision_tree_finalize
             .row("block_decision_tree_ccl_finalize"),
     );
-    out.push_str(&stats.roi_contours.row("roi_suzuki_quad_candidates"));
+    out.push_str(&stats.roi_contours.row(&format!(
+        "roi_{}_quad_candidates",
+        contour_algorithm_label(args.roi_contour_algorithm)
+    )));
     out.push_str(&stats.roi_decode.row("roi_decode"));
     out.push_str(&stats.roi_total.row("roi_prefilter_candidate_decode_total"));
     out.push_str(&stats.bbox_decode_total.row("bbox_direct_decode_total"));
@@ -1013,9 +1046,12 @@ fn render_report(raw_gray: &std::path::Path, args: Args, stats: &Stats) -> Strin
     );
     render_estimated_total_gate(&mut out, &stats.frame_records);
     out.push_str("\n## Worst Frames\n\n");
-    render_worst_frames(&mut out, "estimated_total", &stats.frame_records, |record| {
-        record.estimated_total_us as usize
-    });
+    render_worst_frames(
+        &mut out,
+        "estimated_total",
+        &stats.frame_records,
+        |record| record.estimated_total_us as usize,
+    );
     render_worst_frames(&mut out, "mask_time", &stats.frame_records, |record| {
         record.threshold_us as usize
     });
@@ -1025,12 +1061,18 @@ fn render_report(raw_gray: &std::path::Path, args: Args, stats: &Stats) -> Strin
     render_worst_frames(&mut out, "roi_time", &stats.frame_records, |record| {
         record.roi_us as usize
     });
-    render_worst_frames(&mut out, "merged_roi_area", &stats.frame_records, |record| {
-        record.merged_roi_area
-    });
-    render_worst_frames(&mut out, "component_count", &stats.frame_records, |record| {
-        record.components
-    });
+    render_worst_frames(
+        &mut out,
+        "merged_roi_area",
+        &stats.frame_records,
+        |record| record.merged_roi_area,
+    );
+    render_worst_frames(
+        &mut out,
+        "component_count",
+        &stats.frame_records,
+        |record| record.components,
+    );
     render_worst_frames(&mut out, "run_count", &stats.frame_records, |record| {
         record.run_count
     });
@@ -1075,7 +1117,9 @@ where
     sorted.sort_by_key(|record| std::cmp::Reverse(key(record)));
     out.push_str(&format!("### Top Frames By `{label}`\n\n"));
     out.push_str("| Frame | Total | Mask | CCL | ROI | Components | Prefiltered | ROIs | ROI Area | Quads | Detections | Runs |\n");
-    out.push_str("| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
+    out.push_str(
+        "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n",
+    );
     for record in sorted.iter().take(20) {
         out.push_str(&format!(
             "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
@@ -1112,6 +1156,15 @@ impl MaskMode {
         match self {
             Self::AdaptiveMean => "adaptive_mean",
             Self::BoxLocalHighPass => "box_local_high_pass",
+        }
+    }
+}
+
+impl RoiReportMode {
+    fn label(self) -> &'static str {
+        match self {
+            Self::FastNoReport => "fast_no_report",
+            Self::Reported => "reported",
         }
     }
 }
@@ -1398,6 +1451,30 @@ fn write_mask_visible_rows(
 fn arg_value(args: &[String], name: &str) -> Option<String> {
     args.windows(2)
         .find_map(|pair| (pair[0] == name).then(|| pair[1].clone()))
+}
+
+fn parse_roi_contour_algorithm(
+    value: &str,
+) -> Result<eidos_contour::ContourTraceAlgorithm, Box<dyn std::error::Error>> {
+    match value {
+        "suzuki-external" | "suzuki_external" | "suzuki" => {
+            Ok(eidos_contour::ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing)
+        }
+        "link-runs-external" | "link_runs_external" | "link-runs" | "link_runs" => {
+            Ok(eidos_contour::ContourTraceAlgorithm::LinkRunsExternalBoundary)
+        }
+        _ => Err("--roi-contour-algorithm must be suzuki-external or link-runs-external".into()),
+    }
+}
+
+fn contour_algorithm_label(algorithm: eidos_contour::ContourTraceAlgorithm) -> &'static str {
+    match algorithm {
+        eidos_contour::ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing => "suzuki_external",
+        eidos_contour::ContourTraceAlgorithm::LinkRunsExternalBoundary => "link_runs_external",
+        eidos_contour::ContourTraceAlgorithm::ConnectedComponentBoundary => "connected_component",
+        eidos_contour::ContourTraceAlgorithm::SuzukiAbeCcompBorderFollowing => "suzuki_ccomp",
+        eidos_contour::ContourTraceAlgorithm::RasterBoundaryScan => "raster_boundary",
+    }
 }
 
 fn flag_present(args: &[String], name: &str) -> bool {

@@ -2,6 +2,13 @@ use super::*;
 
 impl ContourFinder {
     pub fn apply(&mut self, args: ContourFinderArgs<'_>) -> EidosResult<&Contours> {
+        Ok(self.apply_with_metrics(args)?.contours)
+    }
+
+    pub fn apply_with_metrics(
+        &mut self,
+        args: ContourFinderArgs<'_>,
+    ) -> EidosResult<ContourFinderMetricsOutput<'_>> {
         let descriptor = args.mask.as_frame().descriptor();
         let dimensions = CvDimensions {
             width: descriptor.width,
@@ -23,10 +30,39 @@ impl ContourFinder {
             mask_rows.push(row.data());
         }
         self.apply_rows(timer, kernel.path_kind, &mask_rows, width, height)?;
-        Ok(&self.contours)
+        Ok(ContourFinderMetricsOutput {
+            contours: &self.contours,
+            measurements: &self.contour_measurements,
+            metrics: self.metrics.metrics().clone(),
+        })
     }
 
     pub fn apply_roi(&mut self, args: ContourFinderRoiArgs<'_>) -> EidosResult<&Contours> {
+        self.apply_roi_inner(args)?;
+        Ok(&self.contours)
+    }
+
+    pub fn apply_roi_with_measurements(
+        &mut self,
+        args: ContourFinderRoiArgs<'_>,
+    ) -> EidosResult<(&Contours, &ContourMeasurements)> {
+        self.apply_roi_inner(args)?;
+        Ok((&self.contours, &self.contour_measurements))
+    }
+
+    pub fn apply_roi_with_metrics(
+        &mut self,
+        args: ContourFinderRoiArgs<'_>,
+    ) -> EidosResult<ContourFinderMetricsOutput<'_>> {
+        self.apply_roi_inner(args)?;
+        Ok(ContourFinderMetricsOutput {
+            contours: &self.contours,
+            measurements: &self.contour_measurements,
+            metrics: self.metrics.metrics().clone(),
+        })
+    }
+
+    fn apply_roi_inner(&mut self, args: ContourFinderRoiArgs<'_>) -> EidosResult<()> {
         let descriptor = args.mask.as_frame().descriptor();
         let roi = args.roi;
         if roi.width == 0 || roi.height == 0 {
@@ -88,7 +124,7 @@ impl ContourFinder {
         let result = self.apply_rows(timer, kernel.path_kind, &mask_rows, width, height);
         self.config.roi_offset = previous_offset;
         result?;
-        Ok(&self.contours)
+        Ok(())
     }
 
     fn apply_rows(
@@ -112,9 +148,7 @@ impl ContourFinder {
         self.hierarchy.clear();
         self.borders_followed = 0;
         self.border_pixels_visited = 0;
-        for contour in self.contours.items.drain(..) {
-            self.point_buffers.push(contour.points);
-        }
+        self.recycle_active_contour_points();
         if self.config.algorithm == ContourTraceAlgorithm::RasterBoundaryScan {
             self.trace_raster_boundary_scan(mask_rows, width, height, pixels);
             self.finish_contour_metrics(
@@ -172,9 +206,7 @@ impl ContourFinder {
             }
             self.label_to_contour.clear();
             self.label_to_contour.push(None);
-            for contour in self.contours.items.drain(..) {
-                self.point_buffers.push(contour.points);
-            }
+            self.recycle_active_contour_points();
             self.hierarchy.clear();
 
             if use_tiny_labels && self.config.connectivity == ContourConnectivity::Four {
@@ -246,6 +278,7 @@ impl ContourFinder {
     ) {
         let contour_count = self.contours.items.len() as u64;
         let hierarchy_nodes = self.hierarchy.len() as u64;
+        self.sync_contour_measurements();
         let points_emitted = self
             .contours
             .items
@@ -260,6 +293,8 @@ impl ContourFinder {
         self.metrics
             .record_border_tracing(self.borders_followed, self.border_pixels_visited);
         self.metrics.record_scratch_high_water(scratch_bytes);
+        self.metrics
+            .record_retained_buffer_high_water(self.retained_point_capacity_bytes());
         if self.config.algorithm == ContourTraceAlgorithm::SuzukiAbeCcompBorderFollowing
             && self.suzuki_selected_label_width_bits != 0
         {
