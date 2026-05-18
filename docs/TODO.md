@@ -730,9 +730,31 @@ Rules:
       44,015 ROI pixels but only 19.25% zero-quad time. This supports keeping
       the next speed work split between broad no-candidate ROI scan/setup and
       large-area ROI scan cost, not treating all ROI tails as one shape.
-- [ ] Continue the per-cause attribution path by adding an explicit
+- [x] Continue the per-cause attribution path by adding an explicit
       `ROI Tail Class` column, such as high-zero-quad, large-area, or mixed,
       derived only from diagnostic shares and never used for filtering.
+      Completed. `Per-Cause Max Frame Attribution` now includes diagnostic-only
+      ROI tail classes: `high_zero_quad`, `large_area`,
+      `mixed_high_zero_quad_large_area`, and `mixed_or_moderate`. The class is
+      rendered only in the report and is not used by filtering or pipeline
+      control. Local proof:
+      `metrics/current/component_prefilter_roi_tail_class_x86_1280x800_200f.md`.
+      CM5 report:
+      `metrics/current/cm5/component_prefilter_roi_tail_class_cm5_neon_1280x800_200f.md`.
+      Result: local count comparison stayed clean with zero mismatches. CM5
+      diagnostic estimated total was 2.79 ms avg / 3.30 ms P95 / 3.86 ms max,
+      with 41 frames over 3 ms. The class split is now concrete: frame 121 is
+      `large_area` with 57,681 merged ROI pixels and 73.43% zero-quad time;
+      frame 3 is `mixed_high_zero_quad_large_area` with 51,782 ROI pixels and
+      85.88% zero-quad time; frames 54, 30, and 38 are `high_zero_quad`; frame
+      195 is `mixed_or_moderate`. This supports testing scratch/setup reuse
+      and broad scan reduction before any run-list input experiment.
+- [ ] Continue the ROI-tail-class path by adding a small count summary of tail
+      classes across all over-3ms frames, not just the per-cause max-frame
+      representatives.
+- [ ] Improve ROI-tail classification generally by making the class thresholds
+      visible in the report header, so `high_zero_quad` and `large_area` are
+      auditable instead of magic labels.
 - [ ] Improve ROI optimization planning generally by adding a small decision
       table that maps `ROI Tail Class` to allowed implementation work:
       scratch/setup reuse, row-scan reduction, or run-list/boundary input.

@@ -2158,8 +2158,8 @@ fn render_tail_work_guidance(out: &mut String) {
 
 fn render_per_cause_max_frame_attribution(out: &mut String, records: &[&FrameRecord]) {
     out.push_str("## Per-Cause Max Frame Attribution\n\n");
-    out.push_str("| Kind | Frame | Total | Mask | CCL | ROI | Runs | Zero % | Single % | Multi % | Pre ROIs | Pre Area | Merged ROIs | Merged Area | Max ROI | Zero-Quad ROIs | Zero-Quad Area % | Zero-Quad Time % | Components |\n");
-    out.push_str("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
+    out.push_str("| Kind | ROI Tail Class | Frame | Total | Mask | CCL | ROI | Runs | Zero % | Single % | Multi % | Pre ROIs | Pre Area | Merged ROIs | Merged Area | Max ROI | Zero-Quad ROIs | Zero-Quad Area % | Zero-Quad Time % | Components |\n");
+    out.push_str("| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
     for cause in [
         TailCause::MaskBound,
         TailCause::CclBound,
@@ -2182,9 +2182,13 @@ fn render_per_cause_max_frame_attribution(out: &mut String, records: &[&FrameRec
         let max_zero_quad_time = cause_records.iter().copied().max_by_key(|record| {
             record.zero_quad_roi_us.saturating_mul(10_000) / record.roi_us.max(1)
         });
-        render_worst_frame_attribution_row(out, &format!("{} max_area", cause.label()), max_area);
+        render_per_cause_max_frame_attribution_row(
+            out,
+            &format!("{} max_area", cause.label()),
+            max_area,
+        );
         if max_zero_quad_time.map(|record| record.frame) != max_area.map(|record| record.frame) {
-            render_worst_frame_attribution_row(
+            render_per_cause_max_frame_attribution_row(
                 out,
                 &format!("{} max_zero_quad_time", cause.label()),
                 max_zero_quad_time,
@@ -2192,6 +2196,58 @@ fn render_per_cause_max_frame_attribution(out: &mut String, records: &[&FrameRec
         }
     }
     out.push('\n');
+}
+
+fn render_per_cause_max_frame_attribution_row(
+    out: &mut String,
+    kind: &str,
+    record: Option<&FrameRecord>,
+) {
+    let Some(record) = record else {
+        return;
+    };
+    let runs = record.run_count.max(1);
+    let percent_x100 = |value: usize| value.saturating_mul(10_000) / runs;
+    let zero_quad_area_x100 =
+        record.zero_quad_roi_area.saturating_mul(10_000) / record.merged_roi_area.max(1);
+    let zero_quad_time_x100 =
+        (record.zero_quad_roi_us.saturating_mul(10_000) / record.roi_us.max(1)) as usize;
+    out.push_str(&format!(
+        "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+        kind,
+        roi_tail_class_label(record),
+        record.frame,
+        format_us(record.estimated_total_us),
+        format_us(record.threshold_us),
+        format_us(record.ccl_us),
+        format_us(record.roi_us),
+        record.run_count,
+        format_percent_x100(percent_x100(record.zero_overlap_runs)),
+        format_percent_x100(percent_x100(record.single_overlap_runs)),
+        format_percent_x100(percent_x100(record.multi_overlap_runs)),
+        record.pre_merge_rois,
+        record.pre_merge_roi_area,
+        record.merged_rois,
+        record.merged_roi_area,
+        record.merged_max_roi_area,
+        record.zero_quad_rois,
+        format_percent_x100(zero_quad_area_x100),
+        format_percent_x100(zero_quad_time_x100),
+        record.components
+    ));
+}
+
+fn roi_tail_class_label(record: &FrameRecord) -> &'static str {
+    let zero_quad_time_x100 =
+        (record.zero_quad_roi_us.saturating_mul(10_000) / record.roi_us.max(1)) as usize;
+    let high_zero_quad = zero_quad_time_x100 >= 7_500;
+    let large_area = record.merged_roi_area >= 40_000;
+    match (high_zero_quad, large_area) {
+        (true, true) => "mixed_high_zero_quad_large_area",
+        (true, false) => "high_zero_quad",
+        (false, true) => "large_area",
+        (false, false) => "mixed_or_moderate",
+    }
 }
 
 fn render_count_comparison(out: &mut String, comparison: &CountComparison) {
