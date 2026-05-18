@@ -307,9 +307,30 @@ Rules:
       3.74 ms, and 28 frames exceeded 3 ms. CCL averaged 1.18 ms and maxed at
       1.72 ms. Root finds dropped from 13,838 avg / 18,404 max to 13,261 avg /
       17,796 max, matching the union-attempt count removed from the hot path.
-- [ ] Continue the root-reuse path by checking whether single-overlap runs whose
+- [x] Continue the root-reuse path by checking whether single-overlap runs whose
       label parent is already canonical can avoid path-compression writes or use
       a cheaper root check before full `find_label_u16`.
+      Kept. Added a cheap canonical-parent check before the full u16
+      path-compression walk and used it for single-overlap roots, first
+      multi-overlap roots, and right-side union roots. This preserves the
+      logical root-find counters and component output but avoids the second
+      compression loop for already-canonical labels.
+      x86 result:
+      `metrics/current/component_prefilter_ccl_single_root_fast_x86_1280x800_200f.md`.
+      CM5 result:
+      `metrics/current/cm5/component_prefilter_ccl_single_root_fast_cm5_neon_1280x800_200f.md`.
+      Result: x86 estimated total averaged 846.87 us and CCL averaged
+      399.64 us. CM5 estimated total averaged 2.70 ms, P95 was 3.20 ms, max
+      was 4.36 ms, and frames over 3 ms dropped from 38 in the previous report
+      to 25. CM5 CCL averaged 1.19 ms, P95 was 1.44 ms, and max was 1.81 ms.
+      This is keepable because counts stayed identical: 4,355.54 components
+      avg, 7.54 prefiltered avg, and 0.94 detections avg.
+- [ ] Continue the root-fast path by adding a diagnostics-only canonical-parent
+      counter for full reports, so we can prove how often the cheap branch wins
+      without enabling per-run timers.
+- [ ] Improve CCL root handling generally by testing whether union can skip the
+      right-root lookup when `parents[right]` is already equal to the current
+      left root, preserving exact component merges and counters.
 - [ ] Improve CCL generally by testing a row-level previous-run cursor cache so
       adjacent current runs can skip more of the previous row without repeated
       range checks.

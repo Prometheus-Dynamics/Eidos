@@ -2320,14 +2320,14 @@ fn assign_compact_run_label_with_components(
         }
         1 => {
             counters.root_find_count = counters.root_find_count.saturating_add(1);
-            let root = find_label_u16(parent_labels, first_label);
+            let root = find_label_u16_if_needed(parent_labels, first_label);
             current.label = root;
             merge_compact_run_into_component(current, y, root, components);
             CompactRunOverlap::Single
         }
         _ => {
             counters.root_find_count = counters.root_find_count.saturating_add(1);
-            let mut root = find_label_u16(parent_labels, first_label);
+            let mut root = find_label_u16_if_needed(parent_labels, first_label);
             current.label = root;
             merge_compact_run_into_component(current, y, root, components);
             let mut unions = 0usize;
@@ -2425,14 +2425,14 @@ fn assign_compact_run_label_four_with_components(
         }
         1 => {
             counters.root_find_count = counters.root_find_count.saturating_add(1);
-            let root = find_label_u16(parent_labels, first_label);
+            let root = find_label_u16_if_needed(parent_labels, first_label);
             current.label = root;
             merge_compact_run_into_component(current, y, root, components);
             CompactRunOverlap::Single
         }
         _ => {
             counters.root_find_count = counters.root_find_count.saturating_add(1);
-            let mut root = find_label_u16(parent_labels, first_label);
+            let mut root = find_label_u16_if_needed(parent_labels, first_label);
             current.label = root;
             merge_compact_run_into_component(current, y, root, components);
             let mut unions = 0usize;
@@ -2561,7 +2561,7 @@ fn union_root_with_components(
     right: u16,
     components: &mut [ProvisionalComponent],
 ) -> (u16, bool) {
-    let right_root = find_label_u16(parents, right);
+    let right_root = find_label_u16_if_needed(parents, right);
     union_component_roots(parents, left_root, right_root, components)
 }
 
@@ -2595,6 +2595,32 @@ fn find_label_u16(parents: &mut [u16], label: u16) -> u16 {
         root = parents[root as usize];
     }
     let mut current = label;
+    while parents[current as usize] != current {
+        let next = parents[current as usize];
+        parents[current as usize] = root;
+        current = next;
+    }
+    root
+}
+
+#[inline(always)]
+fn find_label_u16_if_needed(parents: &mut [u16], label: u16) -> u16 {
+    let parent = parents[label as usize];
+    if parent == label {
+        label
+    } else {
+        find_label_u16_from_parent(parents, label, parent)
+    }
+}
+
+#[inline(always)]
+fn find_label_u16_from_parent(parents: &mut [u16], label: u16, parent: u16) -> u16 {
+    let mut root = parent;
+    while parents[root as usize] != root {
+        root = parents[root as usize];
+    }
+    parents[label as usize] = root;
+    let mut current = parent;
     while parents[current as usize] != current {
         let next = parents[current as usize];
         parents[current as usize] = root;
