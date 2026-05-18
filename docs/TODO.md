@@ -499,10 +499,23 @@ Rules:
 - [ ] Improve maintainability generally by collecting repeated CCL benchmark
       commands into a script or documented command block without changing the
       benchmark workload.
-- [ ] Improve CCL generally by adding a worst-frame counter comparison helper
+- [x] Improve CCL generally by adding a worst-frame counter comparison helper
       that verifies a candidate scan-loop optimization keeps component,
       prefilter, ROI, quad, and detection counts identical before CM5 timing is
       trusted.
+      Completed. `video_aruco_component_prefilter` now accepts
+      `--count-baseline-csv` and renders a count-equality section comparing
+      per-frame components, prefiltered components, merged ROIs, merged ROI
+      area, ROI quads, and detections. Local proof report:
+      `metrics/current/component_prefilter_count_compare_x86_1280x800_200f.md`.
+      Result: zero mismatches against
+      `metrics/current/component_prefilter_ccl_direct_index_overlap_x86_1280x800_200f.csv`;
+      current local timing was 868.35 us avg / 1.06 ms P95 / 1.38 ms max.
+- [ ] Continue the count-comparison path by adding optional nonzero exit status
+      for mismatches, so CI or shell scripts can fail before CM5 deployment.
+- [ ] Improve measurement generally by adding a small wrapper command that runs
+      baseline + variant + count comparison with fixed arguments and produces a
+      single report bundle.
 - [ ] Improve CCL generally by evaluating a deferred-stat update mode: store
       run label/geometry during scan and accumulate component stats in one
       compact pass afterward, then compare against the current online-stat path

@@ -52,6 +52,32 @@ struct Args {
     roi_report_mode: RoiReportMode,
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct FrameCounts {
+    frame: usize,
+    components: usize,
+    prefiltered: usize,
+    merged_rois: usize,
+    merged_roi_area: usize,
+    roi_quads: usize,
+    roi_detections: usize,
+}
+
+#[derive(Default)]
+struct CountComparison {
+    baseline_path: PathBuf,
+    baseline_frames: usize,
+    compared_frames: usize,
+    mismatches: Vec<CountMismatch>,
+}
+
+struct CountMismatch {
+    frame: usize,
+    field: &'static str,
+    baseline: usize,
+    current: usize,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RoiCcl {
     RunLength,
@@ -345,6 +371,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut scored_rois = Vec::new();
     let mut stats = Stats::default();
     let csv_path = arg_value(&raw, "--csv").map(PathBuf::from);
+    let count_baseline_csv = arg_value(&raw, "--count-baseline-csv").map(PathBuf::from);
     let mask_raw_path = arg_value(&raw, "--mask-raw").map(PathBuf::from);
     let mut csv = if let Some(path) = &csv_path {
         if let Some(parent) = path.parent() {
@@ -943,7 +970,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    let report = render_report(&raw_gray, args, &stats);
+    let count_comparison = if let Some(path) = count_baseline_csv {
+        Some(compare_counts_to_baseline(&path, &stats.frame_records)?)
+    } else {
+        None
+    };
+    let report = render_report(&raw_gray, args, &stats, count_comparison.as_ref());
     if let Some(out) = out {
         if let Some(parent) = out.parent() {
             fs::create_dir_all(parent)?;
@@ -1043,7 +1075,160 @@ fn component_reject_reason(component: eidos_mask::Component, args: Args) -> Opti
     None
 }
 
-fn render_report(raw_gray: &std::path::Path, args: Args, stats: &Stats) -> String {
+fn compare_counts_to_baseline(
+    path: &std::path::Path,
+    records: &[FrameRecord],
+) -> Result<CountComparison, Box<dyn std::error::Error>> {
+    let baseline = parse_count_csv(path)?;
+    let current = records
+        .iter()
+        .map(|record| FrameCounts {
+            frame: record.frame,
+            components: record.components,
+            prefiltered: record.prefiltered,
+            merged_rois: record.merged_rois,
+            merged_roi_area: record.merged_roi_area,
+            roi_quads: record.roi_quads,
+            roi_detections: record.detections,
+        })
+        .collect::<Vec<_>>();
+    let compared_frames = baseline.len().min(current.len());
+    let mut mismatches = Vec::new();
+    for (baseline, current) in baseline.iter().zip(current.iter()) {
+        compare_count_field(
+            &mut mismatches,
+            baseline.frame,
+            "frame",
+            baseline.frame,
+            current.frame,
+        );
+        compare_count_field(
+            &mut mismatches,
+            baseline.frame,
+            "components",
+            baseline.components,
+            current.components,
+        );
+        compare_count_field(
+            &mut mismatches,
+            baseline.frame,
+            "prefiltered",
+            baseline.prefiltered,
+            current.prefiltered,
+        );
+        compare_count_field(
+            &mut mismatches,
+            baseline.frame,
+            "merged_rois",
+            baseline.merged_rois,
+            current.merged_rois,
+        );
+        compare_count_field(
+            &mut mismatches,
+            baseline.frame,
+            "merged_roi_area",
+            baseline.merged_roi_area,
+            current.merged_roi_area,
+        );
+        compare_count_field(
+            &mut mismatches,
+            baseline.frame,
+            "roi_quads",
+            baseline.roi_quads,
+            current.roi_quads,
+        );
+        compare_count_field(
+            &mut mismatches,
+            baseline.frame,
+            "roi_detections",
+            baseline.roi_detections,
+            current.roi_detections,
+        );
+    }
+    if baseline.len() != current.len() {
+        mismatches.push(CountMismatch {
+            frame: compared_frames,
+            field: "frame_count",
+            baseline: baseline.len(),
+            current: current.len(),
+        });
+    }
+    Ok(CountComparison {
+        baseline_path: path.to_path_buf(),
+        baseline_frames: baseline.len(),
+        compared_frames,
+        mismatches,
+    })
+}
+
+fn parse_count_csv(path: &std::path::Path) -> Result<Vec<FrameCounts>, Box<dyn std::error::Error>> {
+    let text = fs::read_to_string(path)?;
+    let mut lines = text.lines();
+    let header = lines.next().ok_or("count baseline csv is empty")?;
+    let headers = header.split(',').collect::<Vec<_>>();
+    let idx = |name: &str| -> Result<usize, Box<dyn std::error::Error>> {
+        headers
+            .iter()
+            .position(|header| *header == name)
+            .ok_or_else(|| format!("count baseline csv missing `{name}` column").into())
+    };
+    let frame = idx("frame")?;
+    let components = idx("components")?;
+    let prefiltered = idx("prefiltered")?;
+    let merged_rois = idx("merged_rois")?;
+    let merged_roi_area = idx("merged_roi_area")?;
+    let roi_quads = idx("roi_quads")?;
+    let roi_detections = idx("roi_detections")?;
+
+    let mut counts = Vec::new();
+    for line in lines.filter(|line| !line.trim().is_empty()) {
+        let cols = line.split(',').collect::<Vec<_>>();
+        counts.push(FrameCounts {
+            frame: parse_csv_usize(&cols, frame, "frame")?,
+            components: parse_csv_usize(&cols, components, "components")?,
+            prefiltered: parse_csv_usize(&cols, prefiltered, "prefiltered")?,
+            merged_rois: parse_csv_usize(&cols, merged_rois, "merged_rois")?,
+            merged_roi_area: parse_csv_usize(&cols, merged_roi_area, "merged_roi_area")?,
+            roi_quads: parse_csv_usize(&cols, roi_quads, "roi_quads")?,
+            roi_detections: parse_csv_usize(&cols, roi_detections, "roi_detections")?,
+        });
+    }
+    Ok(counts)
+}
+
+fn parse_csv_usize(
+    cols: &[&str],
+    index: usize,
+    name: &str,
+) -> Result<usize, Box<dyn std::error::Error>> {
+    cols.get(index)
+        .ok_or_else(|| format!("count baseline csv missing `{name}` value").into())
+        .and_then(|value| value.parse::<usize>().map_err(Into::into))
+}
+
+fn compare_count_field(
+    mismatches: &mut Vec<CountMismatch>,
+    frame: usize,
+    field: &'static str,
+    baseline: usize,
+    current: usize,
+) {
+    if baseline != current {
+        mismatches.push(CountMismatch {
+            frame,
+            field,
+            baseline,
+            current,
+        });
+    }
+}
+
+fn render_report(
+    raw_gray: &std::path::Path,
+    args: Args,
+    stats: &Stats,
+    count_comparison: Option<&CountComparison>,
+) -> String {
     let mut out = String::new();
     out.push_str("# ArUco Component Prefilter Primitive Metrics\n\n");
     out.push_str(&format!(
@@ -1239,6 +1424,9 @@ fn render_report(raw_gray: &std::path::Path, args: Args, stats: &Stats) -> Strin
     );
     render_estimated_total_gate(&mut out, &stats.frame_records);
     render_tail_cause_summary(&mut out, &stats.frame_records);
+    if let Some(comparison) = count_comparison {
+        render_count_comparison(&mut out, comparison);
+    }
     render_aggregate_under_stage_targets(&mut out, &stats.frame_records);
     render_required_reduction_summary(&mut out, &stats.frame_records);
     out.push_str("\n## Worst Frames\n\n");
@@ -1377,6 +1565,45 @@ fn render_tail_cause_summary(out: &mut String, records: &[FrameRecord]) {
         "| aggregate_under_stage_targets | {} |\n\n",
         combos.aggregate_under_stage_targets
     ));
+}
+
+fn render_count_comparison(out: &mut String, comparison: &CountComparison) {
+    out.push_str("\n## Count Equality Against Baseline CSV\n\n");
+    out.push_str(&format!(
+        "- baseline: `{}`\n",
+        comparison.baseline_path.display()
+    ));
+    out.push_str(&format!(
+        "- baseline_frames: {}\n",
+        comparison.baseline_frames
+    ));
+    out.push_str(&format!(
+        "- compared_frames: {}\n",
+        comparison.compared_frames
+    ));
+    out.push_str(&format!(
+        "- mismatches: {}\n\n",
+        comparison.mismatches.len()
+    ));
+    if comparison.mismatches.is_empty() {
+        out.push_str("Counts match for compared frames.\n\n");
+        return;
+    }
+    out.push_str("| Frame | Field | Baseline | Current |\n");
+    out.push_str("| ---: | --- | ---: | ---: |\n");
+    for mismatch in comparison.mismatches.iter().take(40) {
+        out.push_str(&format!(
+            "| {} | {} | {} | {} |\n",
+            mismatch.frame, mismatch.field, mismatch.baseline, mismatch.current
+        ));
+    }
+    if comparison.mismatches.len() > 40 {
+        out.push_str(&format!(
+            "| ... | ... | ... | {} more mismatches |\n",
+            comparison.mismatches.len() - 40
+        ));
+    }
+    out.push('\n');
 }
 
 fn render_aggregate_under_stage_targets(out: &mut String, records: &[FrameRecord]) {
