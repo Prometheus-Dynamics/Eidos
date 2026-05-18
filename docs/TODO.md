@@ -524,8 +524,18 @@ Rules:
       Result: CM5 estimated total was 2.70 ms avg / 3.17 ms P95 / 3.71 ms max,
       26 frames over 3 ms. Worst total frame was frame 38 with 25,644 runs:
       32.97% zero-overlap, 64.93% single-overlap, 2.08% multi-overlap.
-- [ ] Continue overlap-summary work by adding the same compact ratio table for
+- [x] Continue overlap-summary work by adding the same compact ratio table for
       the worst CCL frame, not only the worst total frame.
+      Completed. Reports now include both `Worst Total Frame Overlap Mix` and
+      `Worst CCL Frame Overlap Mix`. Local proof report:
+      `metrics/current/component_prefilter_overlap_dual_summary_x86_1280x800_200f.md`
+      had zero count mismatches. On the local run both worst-total and
+      worst-CCL were frame 38, with 32.97% zero-overlap, 64.93%
+      single-overlap, and 2.08% multi-overlap.
+- [ ] Continue overlap-summary work by adding the worst ROI frame's overlap mix
+      to see whether ROI tails correlate with the same component shape.
+- [ ] Improve CCL/ROI attribution generally by adding a small table that shows
+      worst total, worst CCL, and worst ROI frames side by side.
 - [ ] Improve report usability generally by adding a one-line "next likely
       target" inference from tail cause plus overlap mix, clearly marked as
       heuristic.

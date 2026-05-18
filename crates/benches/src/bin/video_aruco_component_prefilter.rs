@@ -1539,7 +1539,7 @@ fn render_report(
     );
     render_estimated_total_gate(&mut out, &stats.frame_records);
     render_tail_cause_summary(&mut out, &stats.frame_records);
-    render_worst_total_overlap_summary(&mut out, &stats.frame_records);
+    render_overlap_mix_summary(&mut out, &stats.frame_records);
     if let Some(comparison) = count_comparison {
         render_count_comparison(&mut out, comparison);
     }
@@ -1728,24 +1728,37 @@ fn render_count_comparison(out: &mut String, comparison: &CountComparison) {
     out.push('\n');
 }
 
-fn render_worst_total_overlap_summary(out: &mut String, records: &[FrameRecord]) {
-    let Some(record) = records
-        .iter()
-        .max_by_key(|record| record.estimated_total_us)
-    else {
+fn render_overlap_mix_summary(out: &mut String, records: &[FrameRecord]) {
+    render_one_overlap_mix(
+        out,
+        "Worst Total Frame Overlap Mix",
+        records
+            .iter()
+            .max_by_key(|record| record.estimated_total_us),
+    );
+    render_one_overlap_mix(
+        out,
+        "Worst CCL Frame Overlap Mix",
+        records.iter().max_by_key(|record| record.ccl_us),
+    );
+}
+
+fn render_one_overlap_mix(out: &mut String, label: &str, record: Option<&FrameRecord>) {
+    let Some(record) = record else {
         return;
     };
-    out.push_str("\n## Worst Total Frame Overlap Mix\n\n");
+    out.push_str(&format!("\n## {label}\n\n"));
     out.push_str(
-        "| Frame | Total | Runs | Zero | Single | Multi | Zero % | Single % | Multi % |\n",
+        "| Frame | Total | CCL | Runs | Zero | Single | Multi | Zero % | Single % | Multi % |\n",
     );
-    out.push_str("| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
+    out.push_str("| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
     let runs = record.run_count.max(1);
     let percent_x100 = |value: usize| value.saturating_mul(10_000) / runs;
     out.push_str(&format!(
-        "| {} | {} | {} | {} | {} | {} | {} | {} | {} |\n\n",
+        "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n\n",
         record.frame,
         format_us(record.estimated_total_us),
+        format_us(record.ccl_us),
         record.run_count,
         record.zero_overlap_runs,
         record.single_overlap_runs,
