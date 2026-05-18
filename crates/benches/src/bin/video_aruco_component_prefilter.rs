@@ -2059,6 +2059,59 @@ fn render_over_budget_zero_quad_summary(out: &mut String, records: &[FrameRecord
         "| avg_zero_quad_rois | {:.2} |\n\n",
         zero_quad_roi_sum as f64 / frames as f64
     ));
+
+    out.push_str(
+        "| Cause | Frames | Avg Zero-Quad Area | Avg Zero-Quad Time | Frames Time >= 75% |\n",
+    );
+    out.push_str("| --- | ---: | ---: | ---: | ---: |\n");
+    for cause in [
+        TailCause::MaskBound,
+        TailCause::CclBound,
+        TailCause::RoiBound,
+        TailCause::Mixed,
+        TailCause::AggregateUnderStageTargets,
+    ] {
+        render_over_budget_zero_quad_cause_row(out, &over_budget, cause);
+    }
+    out.push('\n');
+}
+
+fn render_over_budget_zero_quad_cause_row(
+    out: &mut String,
+    records: &[&FrameRecord],
+    cause: TailCause,
+) {
+    let mut frames = 0usize;
+    let mut area_share_sum = 0usize;
+    let mut time_share_sum = 0usize;
+    let mut high_time_share = 0usize;
+    for record in records {
+        if classify_tail_cause(record) != cause {
+            continue;
+        }
+        frames += 1;
+        let area_share =
+            record.zero_quad_roi_area.saturating_mul(10_000) / record.merged_roi_area.max(1);
+        let time_share =
+            (record.zero_quad_roi_us.saturating_mul(10_000) / record.roi_us.max(1)) as usize;
+        area_share_sum = area_share_sum.saturating_add(area_share);
+        time_share_sum = time_share_sum.saturating_add(time_share);
+        if time_share >= 7_500 {
+            high_time_share += 1;
+        }
+    }
+    if frames == 0 {
+        out.push_str(&format!("| {} | 0 | 0.00% | 0.00% | 0 |\n", cause.label()));
+        return;
+    }
+    out.push_str(&format!(
+        "| {} | {} | {} | {} | {} |\n",
+        cause.label(),
+        frames,
+        format_percent_x100(area_share_sum / frames),
+        format_percent_x100(time_share_sum / frames),
+        high_time_share
+    ));
 }
 
 fn render_count_comparison(out: &mut String, comparison: &CountComparison) {
@@ -2911,7 +2964,7 @@ const MASK_TARGET_US: u128 = 1_100;
 const CCL_TARGET_US: u128 = 1_350;
 const ROI_TARGET_US: u128 = 1_000;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum TailCause {
     OnTarget,
     MaskBound,
