@@ -2166,8 +2166,8 @@ fn render_over_budget_roi_tail_class_summary(out: &mut String, records: &[&Frame
     }
     out.push('\n');
 
-    out.push_str("| ROI Tail Class | Frames | Max Total | Total Frame | Max Mask | Mask Frame | Max CCL | CCL Frame | Max ROI | ROI Frame |\n");
-    out.push_str("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
+    out.push_str("| ROI Tail Class | Frames | Max Total | Total Frame | Max Mask | Mask Frame | Max CCL | CCL Frame | Max ROI | ROI Frame | Dominant Max Stage |\n");
+    out.push_str("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |\n");
     for class in [
         "high_zero_quad",
         "large_area",
@@ -2300,7 +2300,7 @@ fn render_tail_class_stage_max_row(out: &mut String, records: &[&FrameRecord], c
         }
     }
     out.push_str(&format!(
-        "| {class} | {frames} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+        "| {class} | {frames} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
         format_us(max_total_us),
         max_total_frame,
         format_us(max_mask_us),
@@ -2308,7 +2308,8 @@ fn render_tail_class_stage_max_row(out: &mut String, records: &[&FrameRecord], c
         format_us(max_ccl_us),
         max_ccl_frame,
         format_us(max_roi_us),
-        max_roi_frame
+        max_roi_frame,
+        dominant_stage_label(max_mask_us, max_ccl_us, max_roi_us)
     ));
 }
 
