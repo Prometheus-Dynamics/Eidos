@@ -2074,6 +2074,7 @@ fn render_over_budget_zero_quad_summary(out: &mut String, records: &[FrameRecord
         render_over_budget_zero_quad_cause_row(out, &over_budget, cause);
     }
     out.push('\n');
+    render_tail_work_guidance(out);
 }
 
 fn render_over_budget_zero_quad_cause_row(
@@ -2124,6 +2125,16 @@ fn render_over_budget_zero_quad_cause_row(
         format_percent_x100(time_share_sum / frames),
         high_time_share
     ));
+}
+
+fn render_tail_work_guidance(out: &mut String) {
+    out.push_str("| Tail Shape | Diagnostic Guidance |\n");
+    out.push_str("| --- | --- |\n");
+    out.push_str("| `roi_bound` with high zero-quad share | Prioritize ROI no-candidate scan/setup reduction; preserve all ROIs and candidate outputs. |\n");
+    out.push_str("| `ccl_bound` with high zero-quad share | Prioritize CCL scan/root work and ROI no-candidate cost; the frame has pressure in both full-frame and survivor-ROI work. |\n");
+    out.push_str("| `mask_bound` with high zero-quad share | Keep mask row/write optimization separate; ROI work is secondary unless ROI time also approaches target. |\n");
+    out.push_str("| `mixed` | Look for broad reductions across mask, CCL, and ROI; avoid single-stage shortcuts unless counts stay identical. |\n");
+    out.push_str("| `aggregate_under_stage_targets` | Shave common overhead across stages; no single stage is solely responsible. |\n\n");
 }
 
 fn render_count_comparison(out: &mut String, comparison: &CountComparison) {

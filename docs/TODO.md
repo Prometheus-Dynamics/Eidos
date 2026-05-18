@@ -681,9 +681,27 @@ Rules:
 - [ ] Continue the per-cause ROI-shape path by adding per-cause maximum merged
       ROI area and maximum zero-quad time share, so outliers are visible next
       to averages.
-- [ ] Improve ROI planning generally by adding a recommendation table that maps
+- [x] Improve ROI planning generally by adding a recommendation table that maps
       each cause shape to likely work: setup amortization, ROI scan reduction,
       or CCL scan reduction, explicitly marked as diagnostic guidance.
+      Completed. The report now includes `Tail Shape | Diagnostic Guidance`
+      under the over-3ms zero-quad summary when failed frames are present. Local
+      proof:
+      `metrics/current/component_prefilter_tail_work_guidance_x86_1280x800_200f.md`.
+      CM5 report:
+      `metrics/current/cm5/component_prefilter_tail_work_guidance_cm5_neon_1280x800_200f.md`.
+      Result: local count comparison stayed clean with zero mismatches. CM5
+      estimated total was 2.80 ms avg / 3.32 ms P95 / 3.98 ms max, with 39
+      frames over 3 ms. Over-budget frames averaged 75.56% zero-quad ROI area
+      and 70.96% zero-quad ROI time. The guidance table now explicitly maps
+      ROI-bound high-zero-quad frames to ROI no-candidate scan/setup reduction,
+      CCL-bound high-zero-quad frames to both CCL scan/root work and ROI
+      no-candidate cost, and aggregate frames to broad common-overhead shaving.
+- [ ] Continue the tail-guidance path by making the guidance conditional on
+      measured shares, so low-zero-quad ROI-bound frames point to different ROI
+      work than high-zero-quad ROI-bound frames.
+- [ ] Improve diagnostic guidance generally by adding links from each guidance
+      row to the exact TODO section that owns the recommended work.
 - [ ] Improve tail-cause reporting generally by adding a cross-stage pressure
       note when CCL-bound frames also have high zero-quad ROI share, because
       those frames need both CCL scan reduction and ROI no-candidate reduction.
