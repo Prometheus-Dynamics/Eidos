@@ -747,9 +747,29 @@ Rules:
       CM5 estimated total in this run was 2.84 ms avg / 3.36 ms P95 / 9.06 ms
       max; the max was a mask timing outlier, while CCL stayed at 1.70 ms max
       and ROI at 1.64 ms max.
-- [ ] Continue the zero-quad share path by adding a per-frame zero-quad ROI
+- [x] Continue the zero-quad share path by adding a per-frame zero-quad ROI
       count/time table sorted by ROI time, so we can see whether high-total
       frames are driven by many small zero-quad regions or a few larger ones.
+      Completed with `Top Frames By Zero-Quad ROI Time`, backed by per-frame
+      zero-quad ROI count, time, and area totals. Local proof:
+      `metrics/current/component_prefilter_zero_quad_frames_x86_1280x800_200f.md`
+      had zero count mismatches. CM5 report:
+      `metrics/current/cm5/component_prefilter_zero_quad_frames_cm5_neon_1280x800_200f.md`.
+      Result: CM5 estimated total was 2.78 ms avg / 3.33 ms P95 / 4.13 ms max,
+      with ROI at 626.92 us avg / 1.06 ms P95 / 1.88 ms max. The top
+      zero-quad frame was frame 3: total 3.68 ms, ROI 1.60 ms, zero-quad
+      time 1.37 ms, 11 zero-quad ROIs, and 50,019 zero-quad ROI pixels
+      covering 96.59% of merged ROI area. Across the top 12 zero-quad frames,
+      zero-quad work was typically 73-86% of ROI time and 74-100% of merged
+      ROI area. This confirms the ROI tail is not a detection-count problem;
+      it is repeated scanning of no-candidate regions that still must be
+      processed correctly.
+- [ ] Continue the per-frame zero-quad path by adding a zero-quad ROI size
+      histogram for the worst zero-quad frames, so we know whether scratch
+      reuse should target many small ROIs or large-area no-candidate scans.
+- [ ] Improve ROI generally by adding a no-output fast accounting path inside
+      ROI contour diagnostics that measures setup/reset overhead separately
+      from row scan time, then optimize whichever dominates.
 - [ ] Improve ROI generally by reusing per-ROI contour scratch and row-state
       buffers across all ROIs, then prove the zero-quad time share drops
       without changing candidate counts.

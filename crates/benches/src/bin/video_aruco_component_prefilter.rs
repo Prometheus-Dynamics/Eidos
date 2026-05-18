@@ -277,6 +277,9 @@ struct FrameRecord {
     merged_max_roi_area: usize,
     merged_top_roi_areas: [usize; TOP_ROI_AREA_COUNT],
     top_roi_timings: [RoiTimingRecord; TOP_ROI_TIMING_COUNT],
+    zero_quad_rois: usize,
+    zero_quad_roi_us: u128,
+    zero_quad_roi_area: usize,
     roi_quads: usize,
     detections: usize,
     run_count: usize,
@@ -762,6 +765,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         roi_quads.items.clear();
         component_rois.clear();
         scored_rois.clear();
+        let mut frame_zero_quad_rois = 0usize;
+        let mut frame_zero_quad_roi_us = 0u128;
+        let mut frame_zero_quad_roi_area = 0usize;
         let roi_components = match args.roi_ccl {
             RoiCcl::RunLength | RoiCcl::RunLengthBanded => run_length.components(),
             RoiCcl::Block2x2 => block2x2.components(),
@@ -891,6 +897,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     },
                 );
                 if quads == 0 {
+                    frame_zero_quad_rois = frame_zero_quad_rois.saturating_add(1);
+                    frame_zero_quad_roi_us = frame_zero_quad_roi_us.saturating_add(elapsed_us);
+                    frame_zero_quad_roi_area = frame_zero_quad_roi_area.saturating_add(roi_area);
                     insert_top_roi_timing(
                         &mut stats.top_zero_quad_roi_timings,
                         RoiTimingRecord {
@@ -1043,6 +1052,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 merged_max_roi_area,
                 merged_top_roi_areas,
                 top_roi_timings,
+                zero_quad_rois: frame_zero_quad_rois,
+                zero_quad_roi_us: frame_zero_quad_roi_us,
+                zero_quad_roi_area: frame_zero_quad_roi_area,
                 roi_quads: roi_quads.items.len(),
                 detections: detections.items.len(),
                 run_count: selected_run_count,
@@ -1223,6 +1235,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 merged_max_roi_area,
                 merged_top_roi_areas,
                 top_roi_timings,
+                zero_quad_rois: frame_zero_quad_rois,
+                zero_quad_roi_us: frame_zero_quad_roi_us,
+                zero_quad_roi_area: frame_zero_quad_roi_area,
                 roi_quads: roi_quads.items.len(),
                 detections: detections.items.len(),
                 run_count: selected_run_count,
@@ -1747,6 +1762,7 @@ fn render_report(
         &stats.top_zero_quad_roi_timings,
         &stats.roi_area_bands,
     );
+    render_zero_quad_frame_report(&mut out, &stats.frame_records);
     render_roi_quad_correlation_report(&mut out, &stats.roi_quad_correlation);
     if let Some(comparison) = count_comparison {
         render_count_comparison(&mut out, comparison);
@@ -2335,6 +2351,60 @@ fn render_zero_quad_roi_timing_report(
             timing.non_empty_rows,
             format_percent_x100(time_share),
             format_percent_x100(cumulative_share)
+        ));
+    }
+    out.push('\n');
+}
+
+fn render_zero_quad_frame_report(out: &mut String, records: &[FrameRecord]) {
+    let mut sorted = records
+        .iter()
+        .copied()
+        .filter(|record| record.zero_quad_rois != 0 || record.zero_quad_roi_us != 0)
+        .collect::<Vec<_>>();
+    if sorted.is_empty() {
+        return;
+    }
+    sorted.sort_unstable_by(|a, b| {
+        b.zero_quad_roi_us
+            .cmp(&a.zero_quad_roi_us)
+            .then_with(|| b.roi_us.cmp(&a.roi_us))
+    });
+    out.push_str("\n## Top Frames By Zero-Quad ROI Time\n\n");
+    out.push_str("- Frames sorted by time spent in ROIs that produced no candidate quads. No ROIs are dropped; this only measures where contour work is going.\n\n");
+    out.push_str("| Rank | Frame | Total | ROI | Zero-Quad Time | Zero-Quad ROI Share | Zero-Quad Area | Zero-Quad Area Share | Zero-Quad ROIs | Merged ROIs | Merged Area | Quads |\n");
+    out.push_str(
+        "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n",
+    );
+    for (index, record) in sorted.into_iter().take(12).enumerate() {
+        let zero_time_share = if record.roi_us == 0 {
+            0
+        } else {
+            record
+                .zero_quad_roi_us
+                .saturating_mul(10_000)
+                .saturating_div(record.roi_us)
+                .min(usize::MAX as u128) as usize
+        };
+        let zero_area_share = if record.merged_roi_area == 0 {
+            0
+        } else {
+            record.zero_quad_roi_area.saturating_mul(10_000) / record.merged_roi_area
+        };
+        out.push_str(&format!(
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+            index + 1,
+            record.frame,
+            format_us(record.estimated_total_us),
+            format_us(record.roi_us),
+            format_us(record.zero_quad_roi_us),
+            format_percent_x100(zero_time_share),
+            record.zero_quad_roi_area,
+            format_percent_x100(zero_area_share),
+            record.zero_quad_rois,
+            record.merged_rois,
+            record.merged_roi_area,
+            record.roi_quads
         ));
     }
     out.push('\n');
