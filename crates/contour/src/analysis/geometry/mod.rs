@@ -1,5 +1,7 @@
 use super::baseline::*;
 use super::*;
+use crate::EidosResult;
+use eidos_core::EidosError;
 
 #[derive(Default)]
 pub struct ConvexHullScratch {
@@ -128,15 +130,19 @@ pub fn convex_hull_into(
 }
 
 pub fn is_convex(contour: &Contour) -> bool {
-    if contour.points.len() < 4 {
-        return contour.points.len() >= 3;
+    polygon_is_convex(&contour.points)
+}
+
+pub fn polygon_is_convex(points: &[PointI]) -> bool {
+    if points.len() < 4 {
+        return points.len() >= 3;
     }
     let mut sign = 0i8;
-    for i in 0..contour.points.len() {
+    for i in 0..points.len() {
         let value = cross(
-            contour.points[i],
-            contour.points[(i + 1) % contour.points.len()],
-            contour.points[(i + 2) % contour.points.len()],
+            points[i],
+            points[(i + 1) % points.len()],
+            points[(i + 2) % points.len()],
         );
         if value == 0 {
             continue;
@@ -149,6 +155,337 @@ pub fn is_convex(contour: &Contour) -> bool {
         }
     }
     sign != 0
+}
+
+pub fn approximate_contour_douglas_peucker_into(
+    points: &[PointI],
+    config: DouglasPeuckerConfig,
+    output: &mut Vec<PointI>,
+) {
+    let mut work = Vec::new();
+    approximate_contour_douglas_peucker_with_work(points, config, output, &mut work);
+}
+
+fn approximate_contour_douglas_peucker_with_work(
+    points: &[PointI],
+    config: DouglasPeuckerConfig,
+    output: &mut Vec<PointI>,
+    work: &mut Vec<PointI>,
+) {
+    output.clear();
+    if points.is_empty() {
+        return;
+    }
+    let points = if config.closed && points.len() > 1 && points.first() == points.last() {
+        &points[..points.len() - 1]
+    } else {
+        points
+    };
+    if points.is_empty() {
+        return;
+    }
+    let epsilon = douglas_peucker_epsilon(points, config);
+    if points.len() <= 2 || epsilon <= 0.0 {
+        output.extend_from_slice(points);
+        return;
+    }
+    if config.closed {
+        douglas_peucker_closed(points, epsilon, output, work);
+    } else {
+        douglas_peucker(points, epsilon, output);
+    }
+}
+
+pub fn approximate_quad_douglas_peucker(
+    contour: &Contour,
+    config: DouglasPeuckerConfig,
+    scratch: &mut DouglasPeuckerQuadScratch,
+) -> Option<QuadCandidate> {
+    approximate_quad_douglas_peucker_with_rejection(contour, config, scratch).candidate
+}
+
+fn approximate_quad_douglas_peucker_with_rejection(
+    contour: &Contour,
+    config: DouglasPeuckerConfig,
+    scratch: &mut DouglasPeuckerQuadScratch,
+) -> QuadExtraction {
+    if contour.points.len() < 4 {
+        return QuadExtraction {
+            candidate: None,
+            rejection: Some(QuadRejectionReason::NotFourHullPoints),
+        };
+    }
+    scratch.input.clear();
+    scratch.input.extend_from_slice(&contour.points);
+    approximate_contour_douglas_peucker_with_work(
+        &scratch.input,
+        config,
+        &mut scratch.output,
+        &mut scratch.work,
+    );
+    if scratch.output.len() != 4 {
+        return QuadExtraction {
+            candidate: None,
+            rejection: Some(QuadRejectionReason::NotFourHullPoints),
+        };
+    }
+    if polygon_area(&scratch.output) <= f32::EPSILON {
+        return QuadExtraction {
+            candidate: None,
+            rejection: Some(QuadRejectionReason::DegenerateArea),
+        };
+    }
+    if !polygon_is_convex(&scratch.output) {
+        return QuadExtraction {
+            candidate: None,
+            rejection: Some(QuadRejectionReason::NonConvex),
+        };
+    }
+    QuadExtraction {
+        candidate: quad_candidate_from_hull_points(&scratch.output),
+        rejection: None,
+    }
+}
+
+impl ContourQuadExtractor {
+    pub fn new(config: ContourQuadExtractionConfig) -> Self {
+        Self {
+            config,
+            candidates: QuadCandidates::default(),
+            approximation_scratch: DouglasPeuckerQuadScratch::default(),
+            last_report: ContourQuadExtractionReport::default(),
+        }
+    }
+
+    pub fn config(&self) -> ContourQuadExtractionConfig {
+        self.config
+    }
+
+    pub fn apply(&mut self, contours: &Contours) -> (&QuadCandidates, ContourQuadExtractionReport) {
+        self.apply_with_measurement_iter(contours, contours.items.iter().map(measure_contour))
+    }
+
+    pub fn apply_with_measurements(
+        &mut self,
+        contours: &Contours,
+        measurements: &ContourMeasurements,
+    ) -> EidosResult<(&QuadCandidates, ContourQuadExtractionReport)> {
+        if contours.items.len() != measurements.items.len() {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "quad extraction contour measurements must align one-to-one with contours",
+            });
+        }
+        Ok(self.apply_with_measurement_iter(contours, measurements.items.iter().copied()))
+    }
+
+    fn apply_with_measurement_iter(
+        &mut self,
+        contours: &Contours,
+        measurements: impl Iterator<Item = ContourMeasurement>,
+    ) -> (&QuadCandidates, ContourQuadExtractionReport) {
+        self.candidates.items.clear();
+        self.last_report = ContourQuadExtractionReport {
+            contour_count: contours.items.len(),
+            contour_point_count: 0,
+            accepted_count: 0,
+            rejected_count: 0,
+            below_min_points_count: 0,
+            below_min_bounds_count: 0,
+            approximation_not_four_count: 0,
+            non_convex_count: 0,
+            degenerate_area_count: 0,
+        };
+        for (contour, measurement) in contours.items.iter().zip(measurements) {
+            let point_count = contour.points.len();
+            self.last_report.contour_point_count = self
+                .last_report
+                .contour_point_count
+                .saturating_add(point_count);
+            if point_count < self.config.min_points {
+                self.last_report.below_min_points_count =
+                    self.last_report.below_min_points_count.saturating_add(1);
+                self.last_report.rejected_count = self.last_report.rejected_count.saturating_add(1);
+                continue;
+            }
+            if measurement.bounds.width < self.config.min_width
+                || measurement.bounds.height < self.config.min_height
+            {
+                self.last_report.below_min_bounds_count =
+                    self.last_report.below_min_bounds_count.saturating_add(1);
+                self.last_report.rejected_count = self.last_report.rejected_count.saturating_add(1);
+                continue;
+            }
+            let candidate = if let Some(config) = self.config.douglas_peucker {
+                let extraction = approximate_quad_douglas_peucker_with_rejection(
+                    contour,
+                    config,
+                    &mut self.approximation_scratch,
+                );
+                if extraction.candidate.is_none() {
+                    record_quad_rejection(&mut self.last_report, extraction.rejection);
+                }
+                extraction.candidate
+            } else {
+                let candidate = quad_candidate(contour);
+                if candidate.is_none() {
+                    record_quad_rejection(
+                        &mut self.last_report,
+                        Some(QuadRejectionReason::NotFourHullPoints),
+                    );
+                }
+                candidate
+            };
+            let Some(candidate) = candidate else {
+                self.last_report.rejected_count = self.last_report.rejected_count.saturating_add(1);
+                continue;
+            };
+            self.candidates.items.push(candidate);
+            self.last_report.accepted_count = self.last_report.accepted_count.saturating_add(1);
+        }
+        (&self.candidates, self.last_report)
+    }
+}
+
+fn douglas_peucker_epsilon(points: &[PointI], config: DouglasPeuckerConfig) -> f32 {
+    match config.epsilon_policy {
+        DouglasPeuckerEpsilonPolicy::Absolute => config.epsilon,
+        DouglasPeuckerEpsilonPolicy::PerimeterFraction { fraction, min } => {
+            (polygon_perimeter(points, config.closed) * fraction).max(min)
+        }
+    }
+}
+
+fn douglas_peucker_closed(
+    points: &[PointI],
+    epsilon: f32,
+    output: &mut Vec<PointI>,
+    work: &mut Vec<PointI>,
+) {
+    if points.len() <= 2 {
+        output.extend_from_slice(points);
+        return;
+    }
+    let (start, end) = farthest_point_pair(points);
+    debug_assert!(start < end);
+    douglas_peucker_append(&points[start..=end], epsilon, output);
+    if !output.is_empty() {
+        output.pop();
+    }
+
+    work.clear();
+    work.extend_from_slice(&points[end..]);
+    work.extend_from_slice(&points[..=start]);
+    douglas_peucker_append(work, epsilon, output);
+    if !output.is_empty() {
+        output.pop();
+    }
+
+    if let Some(first_index) = output.iter().position(|point| *point == points[0]) {
+        output.rotate_left(first_index);
+    }
+}
+
+fn farthest_point_pair(points: &[PointI]) -> (usize, usize) {
+    let mut extrema = [0usize; 8];
+    let mut min_x = points[0].x;
+    let mut max_x = points[0].x;
+    let mut min_y = points[0].y;
+    let mut max_y = points[0].y;
+    let mut min_sum = points[0].x.saturating_add(points[0].y);
+    let mut max_sum = min_sum;
+    let mut min_diff = points[0].x.saturating_sub(points[0].y);
+    let mut max_diff = min_diff;
+
+    for (index, point) in points.iter().copied().enumerate().skip(1) {
+        if point.x < min_x {
+            min_x = point.x;
+            extrema[0] = index;
+        }
+        if point.x > max_x {
+            max_x = point.x;
+            extrema[1] = index;
+        }
+        if point.y < min_y {
+            min_y = point.y;
+            extrema[2] = index;
+        }
+        if point.y > max_y {
+            max_y = point.y;
+            extrema[3] = index;
+        }
+        let sum = point.x.saturating_add(point.y);
+        if sum < min_sum {
+            min_sum = sum;
+            extrema[4] = index;
+        }
+        if sum > max_sum {
+            max_sum = sum;
+            extrema[5] = index;
+        }
+        let diff = point.x.saturating_sub(point.y);
+        if diff < min_diff {
+            min_diff = diff;
+            extrema[6] = index;
+        }
+        if diff > max_diff {
+            max_diff = diff;
+            extrema[7] = index;
+        }
+    }
+
+    let mut best_start = 0usize;
+    let mut best_end = 1usize;
+    let mut best_distance = squared_distance(points[0], points[1]);
+    for i in 0..extrema.len() {
+        for j in i + 1..extrema.len() {
+            let a = extrema[i];
+            let b = extrema[j];
+            if a == b {
+                continue;
+            }
+            let distance = squared_distance(points[a], points[b]);
+            if distance > best_distance {
+                best_start = a.min(b);
+                best_end = a.max(b);
+                best_distance = distance;
+            }
+        }
+    }
+    (best_start, best_end)
+}
+
+fn squared_distance(a: PointI, b: PointI) -> i64 {
+    let dx = (a.x - b.x) as i64;
+    let dy = (a.y - b.y) as i64;
+    dx * dx + dy * dy
+}
+
+fn douglas_peucker_append(points: &[PointI], epsilon: f32, output: &mut Vec<PointI>) {
+    let len_before = output.len();
+    douglas_peucker(points, epsilon, output);
+    if output.len() > len_before + 1 {
+        output.dedup();
+    }
+}
+
+fn record_quad_rejection(
+    report: &mut ContourQuadExtractionReport,
+    rejection: Option<QuadRejectionReason>,
+) {
+    match rejection {
+        Some(QuadRejectionReason::NotFourHullPoints) => {
+            report.approximation_not_four_count =
+                report.approximation_not_four_count.saturating_add(1);
+        }
+        Some(QuadRejectionReason::DegenerateArea) => {
+            report.degenerate_area_count = report.degenerate_area_count.saturating_add(1);
+        }
+        Some(QuadRejectionReason::NonConvex) => {
+            report.non_convex_count = report.non_convex_count.saturating_add(1);
+        }
+        Some(QuadRejectionReason::BelowMinimumArea | QuadRejectionReason::BelowMinimumScore)
+        | None => {}
+    }
 }
 
 pub fn convexity_defects(contour: &Contour) -> ConvexityDefects {

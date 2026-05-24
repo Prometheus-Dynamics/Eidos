@@ -109,7 +109,7 @@ impl NearestResizer {
                     reason: "unsupported resize interpolation",
                 });
             }
-            if let Some(result) = resize_nearest_half_fast(
+            if let Some(result) = resize_nearest_integer_downscale_fast(
                 &src_rows,
                 &mut dst_rows,
                 src_width,

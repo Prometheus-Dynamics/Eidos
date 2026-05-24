@@ -1,8 +1,13 @@
 use super::*;
+use crate::BitMaskImage;
 use crate::ThresholdPolarity;
 use crate::threshold::baseline::{
-    LocalThresholdMode, adaptive_gaussian_threshold_rows, adaptive_mean_threshold_rows,
-    adaptive_mean_threshold_rows_range, add_strided_local_stats_radius3_row, local_stats_threshold,
+    LocalThresholdMode, adaptive_gaussian_threshold_rows, adaptive_mean_threshold_bitmask,
+    adaptive_mean_threshold_bitmask_range, adaptive_mean_threshold_compact_runs,
+    adaptive_mean_threshold_compact_runs_mask_range, adaptive_mean_threshold_compact_runs_range,
+    adaptive_mean_threshold_dark_bright_runs_range, adaptive_mean_threshold_rows,
+    adaptive_mean_threshold_rows_range, adaptive_mean_threshold_runs,
+    adaptive_mean_threshold_runs_range, add_strided_local_stats_radius3_row, local_stats_threshold,
     local_stats_threshold_value, local_stats_threshold_value_const,
     radius3_local_stats_edge_window, subtract_strided_local_stats_radius3_row,
     threshold_polarity_value,
@@ -107,6 +112,182 @@ impl AdaptiveMeanThreshold {
             &mut self.scratch,
             &mut self.luma_row_ring,
             &mut self.luma_row_tags,
+            &mut self.diagnostics,
+        )
+    }
+
+    pub fn apply_runs_with_polarity(
+        &mut self,
+        src: &FrameLease,
+        dst: &mut RunImage,
+        polarity: ThresholdPolarity,
+    ) -> EidosResult<()> {
+        self.diagnostics = AdaptiveMeanThresholdDiagnostics::default();
+        let source = luma_source(src, LumaPolicy::PreferNative)?;
+        let source_rows = source.rows()?;
+        adaptive_mean_threshold_runs(
+            self.config,
+            polarity,
+            source_rows,
+            dst,
+            &mut self.scratch,
+            &mut self.diagnostics,
+        )
+    }
+
+    pub fn apply_runs_range_with_polarity(
+        &mut self,
+        src: &FrameLease,
+        dst: &mut Vec<BinaryRun>,
+        polarity: ThresholdPolarity,
+        row_start: usize,
+        row_end: usize,
+    ) -> EidosResult<()> {
+        self.diagnostics = AdaptiveMeanThresholdDiagnostics::default();
+        let source = luma_source(src, LumaPolicy::PreferNative)?;
+        let source_rows = source.rows()?;
+        adaptive_mean_threshold_runs_range(
+            self.config,
+            polarity,
+            source_rows,
+            row_start,
+            row_end,
+            dst,
+            &mut self.scratch,
+            &mut self.diagnostics,
+        )
+    }
+
+    pub fn apply_dark_bright_runs_range(
+        &mut self,
+        src: &FrameLease,
+        dark_dst: &mut Vec<BinaryRun>,
+        bright_dst: &mut Vec<BinaryRun>,
+        bright_offset: i16,
+        row_start: usize,
+        row_end: usize,
+    ) -> EidosResult<()> {
+        self.diagnostics = AdaptiveMeanThresholdDiagnostics::default();
+        let source = luma_source(src, LumaPolicy::PreferNative)?;
+        let source_rows = source.rows()?;
+        adaptive_mean_threshold_dark_bright_runs_range(
+            self.config,
+            bright_offset,
+            source_rows,
+            row_start,
+            row_end,
+            dark_dst,
+            bright_dst,
+            &mut self.scratch,
+            &mut self.diagnostics,
+        )
+    }
+
+    pub fn apply_compact_runs_with_polarity(
+        &mut self,
+        src: &FrameLease,
+        dst: &mut CompactRunImage,
+        polarity: ThresholdPolarity,
+    ) -> EidosResult<()> {
+        self.diagnostics = AdaptiveMeanThresholdDiagnostics::default();
+        let source = luma_source(src, LumaPolicy::PreferNative)?;
+        let source_rows = source.rows()?;
+        adaptive_mean_threshold_compact_runs(
+            self.config,
+            polarity,
+            source_rows,
+            dst,
+            &mut self.scratch,
+            &mut self.diagnostics,
+        )
+    }
+
+    pub fn apply_compact_runs_range_with_polarity(
+        &mut self,
+        src: &FrameLease,
+        dst: &mut CompactRunImage,
+        polarity: ThresholdPolarity,
+        row_start: usize,
+        row_end: usize,
+    ) -> EidosResult<()> {
+        self.diagnostics = AdaptiveMeanThresholdDiagnostics::default();
+        let source = luma_source(src, LumaPolicy::PreferNative)?;
+        let source_rows = source.rows()?;
+        adaptive_mean_threshold_compact_runs_range(
+            self.config,
+            polarity,
+            source_rows,
+            row_start,
+            row_end,
+            dst,
+            &mut self.scratch,
+            &mut self.diagnostics,
+        )
+    }
+
+    pub fn apply_compact_runs_mask_range_with_polarity(
+        &mut self,
+        src: &FrameLease,
+        dst: &mut CompactRunImage,
+        mask_rows: &mut [u8],
+        polarity: ThresholdPolarity,
+        row_start: usize,
+        row_end: usize,
+    ) -> EidosResult<()> {
+        self.diagnostics = AdaptiveMeanThresholdDiagnostics::default();
+        let source = luma_source(src, LumaPolicy::PreferNative)?;
+        let source_rows = source.rows()?;
+        adaptive_mean_threshold_compact_runs_mask_range(
+            self.config,
+            polarity,
+            source_rows,
+            row_start,
+            row_end,
+            dst,
+            mask_rows,
+            &mut self.scratch,
+            &mut self.diagnostics,
+        )
+    }
+
+    pub fn apply_bitmask_with_polarity(
+        &mut self,
+        src: &FrameLease,
+        dst: &mut BitMaskImage,
+        polarity: ThresholdPolarity,
+    ) -> EidosResult<()> {
+        self.diagnostics = AdaptiveMeanThresholdDiagnostics::default();
+        let source = luma_source(src, LumaPolicy::PreferNative)?;
+        let source_rows = source.rows()?;
+        adaptive_mean_threshold_bitmask(
+            self.config,
+            polarity,
+            source_rows,
+            dst,
+            &mut self.scratch,
+            &mut self.diagnostics,
+        )
+    }
+
+    pub fn apply_bitmask_range_with_polarity(
+        &mut self,
+        src: &FrameLease,
+        dst: &mut BitMaskImage,
+        polarity: ThresholdPolarity,
+        row_start: usize,
+        row_end: usize,
+    ) -> EidosResult<()> {
+        self.diagnostics = AdaptiveMeanThresholdDiagnostics::default();
+        let source = luma_source(src, LumaPolicy::PreferNative)?;
+        let source_rows = source.rows()?;
+        adaptive_mean_threshold_bitmask_range(
+            self.config,
+            polarity,
+            source_rows,
+            row_start,
+            row_end,
+            dst,
+            &mut self.scratch,
             &mut self.diagnostics,
         )
     }
@@ -478,6 +659,124 @@ impl BoxLocalHighPassThreshold {
     pub fn apply(&mut self, args: ThresholdArgs<'_>) -> EidosResult<()> {
         self.threshold
             .apply_with_polarity(args, ThresholdPolarity::BinaryInv)
+    }
+
+    pub fn apply_runs(&mut self, src: &FrameLease, dst: &mut RunImage) -> EidosResult<()> {
+        self.threshold
+            .apply_runs_with_polarity(src, dst, ThresholdPolarity::BinaryInv)
+    }
+
+    pub fn apply_runs_with_polarity(
+        &mut self,
+        src: &FrameLease,
+        dst: &mut RunImage,
+        polarity: ThresholdPolarity,
+    ) -> EidosResult<()> {
+        self.threshold.apply_runs_with_polarity(src, dst, polarity)
+    }
+
+    pub fn apply_runs_range(
+        &mut self,
+        src: &FrameLease,
+        dst: &mut Vec<BinaryRun>,
+        row_start: usize,
+        row_end: usize,
+    ) -> EidosResult<()> {
+        self.threshold.apply_runs_range_with_polarity(
+            src,
+            dst,
+            ThresholdPolarity::BinaryInv,
+            row_start,
+            row_end,
+        )
+    }
+
+    pub fn apply_runs_range_with_polarity(
+        &mut self,
+        src: &FrameLease,
+        dst: &mut Vec<BinaryRun>,
+        polarity: ThresholdPolarity,
+        row_start: usize,
+        row_end: usize,
+    ) -> EidosResult<()> {
+        self.threshold
+            .apply_runs_range_with_polarity(src, dst, polarity, row_start, row_end)
+    }
+
+    pub fn apply_dark_bright_runs_range(
+        &mut self,
+        src: &FrameLease,
+        dark_dst: &mut Vec<BinaryRun>,
+        bright_dst: &mut Vec<BinaryRun>,
+        bright_offset: i16,
+        row_start: usize,
+        row_end: usize,
+    ) -> EidosResult<()> {
+        self.threshold.apply_dark_bright_runs_range(
+            src,
+            dark_dst,
+            bright_dst,
+            bright_offset,
+            row_start,
+            row_end,
+        )
+    }
+
+    pub fn apply_compact_runs(
+        &mut self,
+        src: &FrameLease,
+        dst: &mut CompactRunImage,
+    ) -> EidosResult<()> {
+        self.threshold
+            .apply_compact_runs_with_polarity(src, dst, ThresholdPolarity::BinaryInv)
+    }
+
+    pub fn apply_compact_runs_range_with_polarity(
+        &mut self,
+        src: &FrameLease,
+        dst: &mut CompactRunImage,
+        polarity: ThresholdPolarity,
+        row_start: usize,
+        row_end: usize,
+    ) -> EidosResult<()> {
+        self.threshold
+            .apply_compact_runs_range_with_polarity(src, dst, polarity, row_start, row_end)
+    }
+
+    pub fn apply_compact_runs_mask_range_with_polarity(
+        &mut self,
+        src: &FrameLease,
+        dst: &mut CompactRunImage,
+        mask_rows: &mut [u8],
+        polarity: ThresholdPolarity,
+        row_start: usize,
+        row_end: usize,
+    ) -> EidosResult<()> {
+        self.threshold.apply_compact_runs_mask_range_with_polarity(
+            src, dst, mask_rows, polarity, row_start, row_end,
+        )
+    }
+
+    pub fn apply_bitmask(&mut self, src: &FrameLease, dst: &mut BitMaskImage) -> EidosResult<()> {
+        self.threshold
+            .apply_bitmask_with_polarity(src, dst, ThresholdPolarity::BinaryInv)
+    }
+
+    pub fn apply_bitmask_range_with_polarity(
+        &mut self,
+        src: &FrameLease,
+        dst: &mut BitMaskImage,
+        polarity: ThresholdPolarity,
+        row_start: usize,
+        row_end: usize,
+    ) -> EidosResult<()> {
+        self.threshold
+            .apply_bitmask_range_with_polarity(src, dst, polarity, row_start, row_end)
+    }
+
+    pub fn apply_roi(&mut self, args: RoiThresholdArgs<'_>) -> EidosResult<()> {
+        self.threshold
+            .apply_roi_with_polarity(args, ThresholdPolarity::BinaryInv)
     }
 
     pub fn apply_with_output<'a>(

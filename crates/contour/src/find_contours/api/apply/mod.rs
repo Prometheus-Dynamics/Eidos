@@ -62,6 +62,61 @@ impl ContourFinder {
         })
     }
 
+    pub fn apply_contiguous_rows_with_offset(
+        &mut self,
+        rows_data: &[u8],
+        stride: usize,
+        width: usize,
+        height: usize,
+        roi_offset: PointI,
+    ) -> EidosResult<(&Contours, &ContourMeasurements)> {
+        if width == 0 || height == 0 {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "contour row view must be non-empty",
+            });
+        }
+        if stride < width {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "contour row stride is smaller than row width",
+            });
+        }
+        let last_row = height - 1;
+        let required = last_row
+            .checked_mul(stride)
+            .and_then(|offset| offset.checked_add(width))
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "contour row view size overflowed",
+            })?;
+        if rows_data.len() < required {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "contour row view data is smaller than dimensions",
+            });
+        }
+
+        let dimensions = CvDimensions {
+            width: width as u32,
+            height: height as u32,
+        };
+        let timer = self
+            .metrics
+            .begin(FourCc::R8, FourCc::R8, dimensions, None);
+        let kernel = contour_finder_kernel(FourCc::R8)?;
+        let mut mask_rows = SmallVec::<[&[u8]; 2048]>::new();
+        for y in 0..height {
+            let row_start = y * stride;
+            mask_rows.push(&rows_data[row_start..row_start + width]);
+        }
+        let previous_offset = self.config.roi_offset;
+        self.config.roi_offset = PointI {
+            x: previous_offset.x.saturating_add(roi_offset.x),
+            y: previous_offset.y.saturating_add(roi_offset.y),
+        };
+        let result = self.apply_rows(timer, kernel.path_kind, &mask_rows, width, height);
+        self.config.roi_offset = previous_offset;
+        result?;
+        Ok((&self.contours, &self.contour_measurements))
+    }
+
     fn apply_roi_inner(&mut self, args: ContourFinderRoiArgs<'_>) -> EidosResult<()> {
         let descriptor = args.mask.as_frame().descriptor();
         let roi = args.roi;

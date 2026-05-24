@@ -76,6 +76,9 @@ pub struct CandidateQuadFinderConfig {
     pub min_height: u32,
     pub min_points: usize,
     pub contour_algorithm: ContourTraceAlgorithm,
+    pub douglas_peucker_fraction_x1000: u32,
+    pub douglas_peucker_min_x100: u32,
+    pub preserve_contour_points: bool,
 }
 
 impl Default for CandidateQuadFinderConfig {
@@ -85,6 +88,9 @@ impl Default for CandidateQuadFinderConfig {
             min_height: 4,
             min_points: 4,
             contour_algorithm: ContourTraceAlgorithm::SuzukiAbeCcompBorderFollowing,
+            douglas_peucker_fraction_x1000: 50,
+            douglas_peucker_min_x100: 100,
+            preserve_contour_points: false,
         }
     }
 }
@@ -541,7 +547,10 @@ impl CandidateQuadFinder {
             contours: ContourFinder::new(ContourFinderConfig {
                 external_only: true,
                 algorithm: config.contour_algorithm,
-                approximation: contour_approximation_for_candidate_source(config.contour_algorithm),
+                approximation: contour_approximation_for_candidate_source(
+                    config.contour_algorithm,
+                    config.preserve_contour_points,
+                ),
                 output_filter: Some(ContourOutputFilterConfig {
                     min_width: config.min_width,
                     min_height: config.min_height,
@@ -553,14 +562,16 @@ impl CandidateQuadFinder {
                 min_width: config.min_width,
                 min_height: config.min_height,
                 min_points: config.min_points,
-                douglas_peucker: Some(DouglasPeuckerConfig {
-                    epsilon: 0.0,
-                    closed: true,
-                    epsilon_policy: DouglasPeuckerEpsilonPolicy::PerimeterFraction {
-                        fraction: 0.05,
-                        min: 1.0,
+                douglas_peucker: (config.douglas_peucker_fraction_x1000 > 0).then_some(
+                    DouglasPeuckerConfig {
+                        epsilon: 0.0,
+                        closed: true,
+                        epsilon_policy: DouglasPeuckerEpsilonPolicy::PerimeterFraction {
+                            fraction: config.douglas_peucker_fraction_x1000 as f32 / 1000.0,
+                            min: config.douglas_peucker_min_x100 as f32 / 100.0,
+                        },
                     },
-                }),
+                ),
             }),
             quads: ArucoQuads::default(),
             last_report: CandidateQuadFinderReport::default(),
@@ -655,6 +666,30 @@ impl CandidateQuadFinder {
         Ok(dst.items.len().saturating_sub(start_len))
     }
 
+    pub fn apply_contiguous_roi_quads_into(
+        &mut self,
+        rows_data: &[u8],
+        stride: usize,
+        width: usize,
+        height: usize,
+        roi_offset: PointI,
+        dst: &mut ArucoQuads,
+    ) -> EidosResult<usize> {
+        let (contours, measurements) = self.contours.apply_contiguous_rows_with_offset(
+            rows_data, stride, width, height, roi_offset,
+        )?;
+        let (candidates, _) = self
+            .extractor
+            .apply_with_measurements(contours, measurements)?;
+        let start_len = dst.items.len();
+        dst.items.reserve(candidates.items.len());
+        for candidate in &candidates.items {
+            dst.items
+                .push(aruco_quad_from_points(candidate.quad.corners));
+        }
+        Ok(dst.items.len().saturating_sub(start_len))
+    }
+
     pub fn apply_roi_quads_into_with_report(
         &mut self,
         args: CandidateQuadFinderRoiArgs<'_>,
@@ -706,7 +741,11 @@ impl CandidateQuadFinder {
 
 fn contour_approximation_for_candidate_source(
     algorithm: ContourTraceAlgorithm,
+    preserve_contour_points: bool,
 ) -> ContourApproximationMode {
+    if preserve_contour_points {
+        return ContourApproximationMode::None;
+    }
     match algorithm {
         ContourTraceAlgorithm::SuzukiAbeCcompBorderFollowing => ContourApproximationMode::None,
         _ => ContourApproximationMode::ChainApproxSimple,
@@ -767,8 +806,12 @@ fn contour_stage_timings(metrics: &CvOperationMetrics) -> ContourStageTimings {
     for timing in &metrics.stage_timings {
         let elapsed = Duration::from_nanos(timing.elapsed_ns.min(u64::MAX as u128) as u64);
         match timing.stage_id {
-            1 => timings.background_elapsed = timings.background_elapsed.saturating_add(elapsed),
-            2 => timings.label_setup_elapsed = timings.label_setup_elapsed.saturating_add(elapsed),
+            1 => {
+                timings.background_elapsed = timings.background_elapsed.saturating_add(elapsed);
+            }
+            2 => {
+                timings.label_setup_elapsed = timings.label_setup_elapsed.saturating_add(elapsed);
+            }
             3 => {
                 timings.raster_follow_elapsed =
                     timings.raster_follow_elapsed.saturating_add(elapsed);

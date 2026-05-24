@@ -50,6 +50,7 @@ impl ContourFinder {
             point_buffers: Vec::new(),
             contours: Contours::default(),
             hierarchy: Vec::new(),
+            contour_measurements: ContourMeasurements::default(),
             metrics: eidos_core::CvMetricsState::new(CvOperationId::ContourFinder),
         }
     }
@@ -60,6 +61,10 @@ impl ContourFinder {
 
     pub fn reusable_point_buffers(&self) -> usize {
         self.point_buffers.len()
+    }
+
+    pub fn contour_measurements(&self) -> &ContourMeasurements {
+        &self.contour_measurements
     }
 
     pub fn release_retained_scratch(&mut self) {
@@ -92,14 +97,63 @@ impl ContourFinder {
         self.link_hole_components = Vec::new();
         self.link_label_to_hole_contour = Vec::new();
         self.link_row_offsets = Vec::new();
+        self.point_buffers = Vec::new();
+        self.contour_measurements.items = Vec::new();
         self.suzuki_selected_label_width_bits = 0;
         self.suzuki_selected_label_bytes = 0;
+    }
+
+    pub(crate) fn recycle_active_contour_points(&mut self) {
+        self.point_buffers.reserve(self.contours.items.len());
+        for contour in self.contours.items.drain(..) {
+            self.point_buffers.push(contour.points);
+        }
+        self.contour_measurements.items.clear();
+    }
+
+    pub(crate) fn push_contour(&mut self, contour: Contour) -> usize {
+        let index = self.contours.items.len();
+        self.contour_measurements
+            .items
+            .push(measure_contour_points(&contour.points));
+        self.contours.items.push(contour);
+        index
+    }
+
+    pub(crate) fn push_external_contour_if_accepted(&mut self, contour: Contour) -> Option<usize> {
+        let measurement = measure_contour_points(&contour.points);
+        if self
+            .config
+            .output_filter
+            .is_some_and(|filter| !filter.accepts(measurement))
+        {
+            self.point_buffers.push(contour.points);
+            return None;
+        }
+        let index = self.contours.items.len();
+        self.contour_measurements.items.push(measurement);
+        self.contours.items.push(contour);
+        Some(index)
+    }
+
+    pub(crate) fn sync_contour_measurements(&mut self) {
+        if self.contour_measurements.items.len() == self.contours.items.len() {
+            return;
+        }
+        self.contour_measurements.items.clear();
+        self.contour_measurements.items.extend(
+            self.contours
+                .items
+                .iter()
+                .map(|contour| measure_contour_points(&contour.points)),
+        );
     }
 
     pub fn take_output(&mut self) -> ContourFinderOutput {
         ContourFinderOutput {
             contours: std::mem::take(&mut self.contours),
             hierarchy: std::mem::take(&mut self.hierarchy),
+            measurements: std::mem::take(&mut self.contour_measurements),
         }
     }
 
@@ -189,5 +243,37 @@ impl ContourFinder {
     pub fn with_metrics_level(mut self, level: CvMetricsLevel) -> Self {
         self.set_metrics_level(level);
         self
+    }
+}
+
+fn measure_contour_points(points: &[PointI]) -> ContourMeasurement {
+    let mut min_x = i32::MAX;
+    let mut min_y = i32::MAX;
+    let mut max_x = i32::MIN;
+    let mut max_y = i32::MIN;
+    for point in points {
+        min_x = min_x.min(point.x);
+        min_y = min_y.min(point.y);
+        max_x = max_x.max(point.x);
+        max_y = max_y.max(point.y);
+    }
+    let bounds = if points.is_empty() {
+        RectI {
+            x: 0,
+            y: 0,
+            width: 0,
+            height: 0,
+        }
+    } else {
+        RectI {
+            x: min_x,
+            y: min_y,
+            width: (max_x - min_x + 1) as u32,
+            height: (max_y - min_y + 1) as u32,
+        }
+    };
+    ContourMeasurement {
+        bounds,
+        point_count: points.len(),
     }
 }

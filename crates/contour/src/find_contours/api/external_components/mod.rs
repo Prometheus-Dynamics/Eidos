@@ -9,6 +9,22 @@ impl ContourFinder {
         start_x: usize,
         start_y: usize,
     ) -> Contour {
+        if self.config.approximation == ContourApproximationMode::ChainApproxSimple {
+            return self.trace_moore_external_border_impl::<true>(
+                mask_rows, width, height, start_x, start_y,
+            );
+        }
+        self.trace_moore_external_border_impl::<false>(mask_rows, width, height, start_x, start_y)
+    }
+
+    fn trace_moore_external_border_impl<const CHAIN_APPROX_SIMPLE: bool>(
+        &mut self,
+        mask_rows: &[&[u8]],
+        width: usize,
+        height: usize,
+        start_x: usize,
+        start_y: usize,
+    ) -> Contour {
         let mut points = self.point_buffers.pop().unwrap_or_default();
         points.clear();
 
@@ -29,10 +45,11 @@ impl ContourFinder {
             let current_index = current.y as usize * width + current.x as usize;
             if !self.boundary_marks.is_set(current_index) {
                 self.boundary_marks.set(current_index);
-                points.push(PointI {
+                let point = PointI {
                     x: (current.x as i32).saturating_add(self.config.roi_offset.x),
                     y: (current.y as i32).saturating_add(self.config.roi_offset.y),
-                });
+                };
+                push_contour_point::<CHAIN_APPROX_SIMPLE>(&mut points, point);
             }
 
             let Some((next, next_previous)) =
@@ -285,4 +302,42 @@ impl ContourFinder {
             + self.queue.capacity() * size_of::<u32>()
             + self.hierarchy.capacity() * size_of::<ContourHierarchyEntry>()
     }
+}
+
+#[inline]
+pub(crate) fn push_contour_point<const CHAIN_APPROX_SIMPLE: bool>(
+    points: &mut Vec<PointI>,
+    point: PointI,
+) {
+    if CHAIN_APPROX_SIMPLE {
+        push_chain_approx_simple_point(points, point);
+    } else {
+        points.push(point);
+    }
+}
+
+#[inline]
+fn push_chain_approx_simple_point(points: &mut Vec<PointI>, point: PointI) {
+    if points.last().copied() == Some(point) {
+        return;
+    }
+    if points.len() >= 2 {
+        let previous = points[points.len() - 2];
+        let current = points[points.len() - 1];
+        if same_contour_direction(previous, current, point) {
+            let last_index = points.len() - 1;
+            points[last_index] = point;
+            return;
+        }
+    }
+    points.push(point);
+}
+
+#[inline]
+fn same_contour_direction(a: PointI, b: PointI, c: PointI) -> bool {
+    let abx = (b.x - a.x).signum();
+    let aby = (b.y - a.y).signum();
+    let bcx = (c.x - b.x).signum();
+    let bcy = (c.y - b.y).signum();
+    abx == bcx && aby == bcy
 }

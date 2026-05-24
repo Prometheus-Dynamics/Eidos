@@ -11,6 +11,7 @@ mod types;
 mod warp;
 
 pub use pixel::{sample_pixel, write_pixel};
+pub use resize::{allocate_luma_area_pyramid, build_luma_area_pyramid};
 pub use types::{
     AffineTransform, CameraMapModel, CompactFixedPointRemapGrid, CoordinateOrigin, CropArgs,
     FixedPointRemapArgs, FixedPointRemapGrid, FixedPointRemapWindowArgs, FlipArgs, FlipAxis,

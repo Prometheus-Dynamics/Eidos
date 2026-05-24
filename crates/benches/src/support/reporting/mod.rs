@@ -406,8 +406,8 @@ pub fn support_metrics_crate_markdown(
     let mut out = String::new();
     out.push_str(&format!("# Eidos {} Metrics\n\n", crate_name));
     out.push_str("Rows are grouped by fixture, operation, format path, resolution, and output. `ns/px` and `MP/s` use the source frame pixel count so downscale-like operations remain comparable by input size.\n\n");
-    out.push_str("| Fixture | Operation | Method | Tag | Input | Output | Declared Path | Path Cost | Metrics Path | Backend | Size | Iterations | Time/iter | ns/px | MP/s | Total op time | Declared Reads/px | Declared Writes/px | Input Read | Prev Read | Model Read | Model Footprint | Output Written | Output Items | Hierarchy Nodes | Label Bits | Label Bytes | Retained Buffers | Points Emitted | Borders Followed | Border Pixels | Queue Pushes | Queue Pops | Op Iterations | Active Pixels | Skipped Rows | Changed Pixels | Scratch | Scratch Class | Scratch B/px | Temp Alloc | Output Alloc | Output Allocs | Conversions | Metrics Materializes | Declared Materializes |\n");
-    out.push_str("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |\n");
+    out.push_str("| Fixture | Operation | Method | Tag | Input | Output | Declared Path | Path Cost | Metrics Path | Backend | Size | Iterations | Time/iter | ns/px | MP/s | Total op time | Declared Reads/px | Declared Writes/px | Input Read | Prev Read | Model Read | Model Footprint | Output Written | Output Items | Hierarchy Nodes | Label Bits | Label Bytes | Retained Buffers | Points Emitted | Borders Followed | Border Pixels | Queue Pushes | Queue Pops | Op Iterations | Active Pixels | Skipped Rows | Changed Pixels | Stage 1 | Stage 2 | Stage 3 | Stage 4 | Stage 5 | Scratch | Scratch Class | Scratch B/px | Temp Alloc | Output Alloc | Output Allocs | Conversions | Metrics Materializes | Declared Materializes |\n");
+    out.push_str("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |\n");
     for report in crate_reports {
         let pixels = u128::from(report.report.scenario.size.width)
             .saturating_mul(u128::from(report.report.scenario.size.height))
@@ -415,8 +415,9 @@ pub fn support_metrics_crate_markdown(
         let ns_per_px = report.report.measurement.ns_per_iter() / pixels;
         let counters = metrics_counters(report);
         let (label_bits, label_bytes) = metrics_label_storage(report);
+        let stages = metrics_stage_timings(report);
         out.push_str(&format!(
-            "| {} | {} | {} | {} | {} | {} | {:?} | {} | {} | {} | {}x{} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+            "| {} | {} | {} | {} | {} | {} | {:?} | {} | {} | {} | {}x{} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
             report.input_fixture.label(),
             report.row.operation,
             operation_method(report.row.crate_name, report.row.operation),
@@ -459,6 +460,11 @@ pub fn support_metrics_crate_markdown(
             counters.active_pixels,
             counters.skipped_rows,
             counters.changed_pixels,
+            time_label(stages[0]),
+            time_label(stages[1]),
+            time_label(stages[2]),
+            time_label(stages[3]),
+            time_label(stages[4]),
             bytes_label(report.report.measurement.scratch_high_water_bytes),
             scratch_class(report),
             bytes_per_pixel(report.report.measurement.scratch_high_water_bytes, pixels),
@@ -471,6 +477,24 @@ pub fn support_metrics_crate_markdown(
         ));
     }
     out
+}
+
+pub(crate) fn metrics_stage_timings(report: &SupportBenchmarkReport) -> [u128; 5] {
+    let mut stages = [0u128; 5];
+    if let Some(metrics) = &report.report.operation_metrics {
+        for timing in &metrics.stage_timings {
+            let index = timing.stage_id.saturating_sub(1) as usize;
+            if index < stages.len() {
+                stages[index] = stages[index].saturating_add(timing.elapsed_ns);
+            }
+        }
+    }
+    if report.report.measurement.iterations > 0 {
+        for stage in &mut stages {
+            *stage /= u128::from(report.report.measurement.iterations);
+        }
+    }
+    stages
 }
 
 pub(crate) fn metrics_counters(report: &SupportBenchmarkReport) -> eidos_core::CvOperationCounters {
@@ -532,10 +556,14 @@ pub(crate) fn backend_label(report: &SupportBenchmarkReport) -> &'static str {
         ("mask", "threshold") if is_luma_native(input) => detected_x86_backend(X86Feature::Sse2),
         ("mask", "threshold") if is_rgb_packed(input) => detected_x86_backend(X86Feature::Ssse3),
         ("mask", "threshold") if input == FourCc::YUYV => detected_x86_backend(X86Feature::Sse2),
-        ("mask", "threshold_adaptive_mean") if is_luma_native(input) || input == FourCc::YUYV => {
+        ("mask", "threshold_adaptive_mean" | "threshold_adaptive_mean_radius8")
+            if is_luma_native(input) || input == FourCc::YUYV =>
+        {
             detected_x86_backend_with_fallback(X86Feature::Avx2, X86Feature::Sse2)
         }
-        ("mask", "threshold_adaptive_mean") if is_rgb_packed(input) => {
+        ("mask", "threshold_adaptive_mean" | "threshold_adaptive_mean_radius8")
+            if is_rgb_packed(input) =>
+        {
             detected_x86_backend_with_fallback(X86Feature::Avx2, X86Feature::Ssse3)
         }
         ("mask", "threshold_adaptive_gaussian") if is_rgb_packed(input) => {
@@ -824,6 +852,7 @@ pub(crate) fn operation_tag(row: &SupportMatrixRow) -> &'static str {
                 "streaming"
             }
             "threshold_adaptive_mean"
+            | "threshold_adaptive_mean_radius8"
             | "threshold_adaptive_gaussian"
             | "threshold_local_mean_variance"
             | "morphology"

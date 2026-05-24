@@ -166,6 +166,47 @@ fn aruco_handoff_contract_types_are_crate_local() {
 }
 
 #[test]
+fn aruco3_scheduling_helpers_are_explicit_and_deterministic() {
+    assert_eq!(
+        aruco3_segmentation_scale(Aruco3SegmentationConfig {
+            image_width: 1280,
+            image_height: 800,
+            min_side_length_canonical_img: 32,
+            min_marker_length_ratio_original_img_tau_i: 0.0,
+        }),
+        1.0
+    );
+
+    let scale = aruco3_segmentation_scale(Aruco3SegmentationConfig {
+        image_width: 1280,
+        image_height: 800,
+        min_side_length_canonical_img: 32,
+        min_marker_length_ratio_original_img_tau_i: 0.008,
+    });
+    assert!((scale - 0.75757575).abs() < 0.0001);
+
+    let quad = ArucoQuad {
+        corners: [
+            PointI { x: 0, y: 0 },
+            PointI { x: 10, y: 0 },
+            PointI { x: 10, y: 10 },
+            PointI { x: 0, y: 10 },
+        ],
+    };
+    assert_eq!(quad_manhattan_perimeter(&quad), 40);
+    assert_eq!(
+        aruco3_best_decode_level_by_width([1280, 640, 320], 160, 40, 128),
+        1
+    );
+    assert_eq!(
+        aruco3_best_decode_level_by_width([160, 80, 40], 160, 40, 128),
+        0
+    );
+    assert_eq!(scale_coord_between_levels(5, 1280, 160), 40);
+    assert_eq!(scale_coord_between_levels(-5, 1280, 160), -40);
+}
+
+#[test]
 fn decoder_corrects_one_bit_when_allowed() {
     let dict = dictionary(ArucoDictionaryKind::Aruco4x4_50);
     let mut grid = BitGrid::from_marker(dict, 3, 0).expect("grid");
@@ -214,6 +255,8 @@ fn bit_grid_sampler_reads_quad_from_luma_frame() {
     let sampled = BitGridSampler::new(BitGridSamplerConfig {
         marker_size: 4,
         threshold: 128,
+        border_bits: 0,
+        sample_mode: crate::BitGridSampleMode::Point,
     })
     .apply(BitGridSamplerArgs {
         frame: &frame,
@@ -226,6 +269,8 @@ fn bit_grid_sampler_reads_quad_from_luma_frame() {
     let packed = BitGridSampler::new(BitGridSamplerConfig {
         marker_size: 4,
         threshold: 128,
+        border_bits: 0,
+        sample_mode: crate::BitGridSampleMode::Point,
     })
     .sample_packed_bytes(BitGridSamplerArgs {
         frame: &frame,
@@ -240,13 +285,13 @@ fn quad_detection_decoder_returns_structured_detection() {
     let dict = dictionary(ArucoDictionaryKind::Aruco4x4_50);
     let grid = BitGrid::from_marker(dict, 22, 2).expect("grid");
     let mut frame = FrameFixture::new(FixtureSize {
-        width: 4,
-        height: 4,
+        width: 6,
+        height: 6,
     })
     .build()
     .expect("frame");
-    write_grid_to_frame(&mut frame, &grid);
-    let quad = unit_quad_4x4();
+    write_bordered_grid_to_frame(&mut frame, &grid, 1);
+    let quad = unit_quad_6x6();
     let quads = ArucoQuads {
         items: vec![quad.clone()],
     };
@@ -268,6 +313,45 @@ fn quad_detection_decoder_returns_structured_detection() {
             quad,
         }]
     );
+}
+
+#[test]
+fn quad_detection_decoder_config_names_payload_only_sampling() {
+    let dict = dictionary(ArucoDictionaryKind::Aruco4x4_50);
+    let grid = BitGrid::from_marker(dict, 11, 0).expect("grid");
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 4,
+    })
+    .stride_padding(3)
+    .build()
+    .expect("frame");
+    write_grid_to_frame(&mut frame, &grid);
+    let quads = ArucoQuads {
+        items: vec![unit_quad_4x4()],
+    };
+
+    let detections = QuadDetectionDecoder::new_with_config(
+        dict,
+        QuadDetectionDecoderConfig {
+            max_correction_bits: dict.max_correction_bits,
+            sampler: BitGridSamplerConfig {
+                marker_size: dict.marker_size,
+                threshold: 128,
+                border_bits: 0,
+                sample_mode: crate::BitGridSampleMode::Point,
+            },
+        },
+    )
+    .apply(DecodeQuadsArgs {
+        frame: &frame,
+        quads: &quads,
+    })
+    .expect("decode")
+    .clone();
+
+    assert_eq!(detections.items.len(), 1);
+    assert_eq!(detections.items[0].id, 11);
 }
 
 #[test]
@@ -572,6 +656,17 @@ fn unit_quad_4x4() -> ArucoQuad {
     }
 }
 
+fn unit_quad_6x6() -> ArucoQuad {
+    ArucoQuad {
+        corners: [
+            PointI { x: 0, y: 0 },
+            PointI { x: 5, y: 0 },
+            PointI { x: 5, y: 5 },
+            PointI { x: 0, y: 5 },
+        ],
+    }
+}
+
 fn write_grid_to_frame(frame: &mut FrameLease, grid: &BitGrid) {
     frame
         .visible_rows_mut(0)
@@ -579,6 +674,25 @@ fn write_grid_to_frame(frame: &mut FrameLease, grid: &BitGrid) {
         .for_each_row_mut(|y, mut row| {
             for x in 0..grid.size() as usize {
                 row.data()[x] = if grid.bit(x, y) { 255 } else { 0 };
+            }
+        });
+}
+
+fn write_bordered_grid_to_frame(frame: &mut FrameLease, grid: &BitGrid, border: usize) {
+    frame
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            row.data().fill(0);
+            let grid_y = y.checked_sub(border);
+            let Some(grid_y) = grid_y else {
+                return;
+            };
+            if grid_y >= grid.size() as usize {
+                return;
+            }
+            for x in 0..grid.size() as usize {
+                row.data()[x + border] = if grid.bit(x, grid_y) { 255 } else { 0 };
             }
         });
 }

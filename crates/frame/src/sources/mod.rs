@@ -594,6 +594,22 @@ impl<'a> LumaRows<'a> {
             kind: self.kind,
         })
     }
+
+    #[allow(unsafe_code)]
+    pub fn contiguous_data(&self) -> Option<&'a [u8]> {
+        if self.visible.stride() != self.width || self.visible.row_bytes() != self.width {
+            return None;
+        }
+        if self.visible.len() == 0 {
+            return Some(&[]);
+        }
+        let first = self.visible.row(0)?.data();
+        let len = self.visible.visible_len();
+        // SAFETY: VisibleRows validated that every visible row lies inside the
+        // backing plane. When stride equals row_bytes, the visible rows form one
+        // contiguous byte range starting at row 0.
+        Some(unsafe { std::slice::from_raw_parts(first.as_ptr(), len) })
+    }
 }
 
 impl<'a> LumaRow<'a> {

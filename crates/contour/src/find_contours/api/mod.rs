@@ -1,9 +1,10 @@
 pub(crate) use super::*;
 pub(crate) use crate::types::LabelPlane;
 pub(crate) use crate::{
-    Contour, ContourConnectivity, ContourFinder, ContourFinderArgs, ContourFinderConfig,
-    ContourFinderOutput, ContourFinderRoiArgs, ContourHierarchyEntry, ContourTraceAlgorithm,
-    Contours, EidosResult, PointI,
+    Contour, ContourApproximationMode, ContourConnectivity, ContourFinder, ContourFinderArgs,
+    ContourFinderConfig, ContourFinderMetricsOutput, ContourFinderOutput, ContourFinderRoiArgs,
+    ContourHierarchyEntry, ContourMeasurement, ContourMeasurements, ContourTraceAlgorithm,
+    Contours, EidosResult, PointI, RectI,
 };
 pub(crate) use eidos_core::{
     CvDimensions, CvInstrumentedOp, CvMetricsLevel, CvOperationId, CvOperationMetrics,
@@ -12,6 +13,7 @@ pub(crate) use eidos_core::{
 pub(crate) use eidos_frame::validate_mask_dst;
 pub(crate) use smallvec::SmallVec;
 pub(crate) use std::mem::size_of;
+pub(crate) use std::time::Instant;
 
 mod apply;
 mod connected_components;

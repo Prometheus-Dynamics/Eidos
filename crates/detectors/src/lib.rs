@@ -3,6 +3,13 @@
 //! This crate is the home for multi-stage detectors that combine thresholding,
 //! geometry, contours, sampling, decoding, temporal state, or pose estimation.
 //! Primitive algorithms should stay in their owning crates.
+//!
+//! Detector modules should orchestrate operations, manage detector-specific
+//! scratch, and report pipeline diagnostics. They should not define reusable CV
+//! operations such as threshold variants, mask transforms, polygon
+//! approximation, contour filtering, quad extraction, sampling kernels, or
+//! decode algorithms. If a detector needs one of those operations, add it to the
+//! primitive crate first and call it from here.
 
 use eidos_core::EidosError;
 

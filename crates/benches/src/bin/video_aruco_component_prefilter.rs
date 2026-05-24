@@ -6,22 +6,36 @@ use std::{
 };
 
 use eidos_aruco::{
-    ArucoDetections, ArucoDictionaryKind, ArucoQuad, ArucoQuads, DecodeQuadsArgs, PointI,
-    QuadDetectionDecoder, dictionary,
+    dictionary, ArucoDetections, ArucoDictionaryKind, ArucoQuad, ArucoQuads, BitGrid,
+    BitGridSampleMode, BitGridSamplerConfig, DecodeQuadsArgs, DetectionIdFilterConfig, PointI,
+    QuadDetectionDecoder, QuadDetectionDecoderConfig, SpatialMergeConfig,
+};
+use eidos_contour::{
+    approximate_quad_douglas_peucker, convex_hull_into, min_area_rect, Contour,
+    ContourApproximationMode, ContourFinder, ContourFinderConfig, ContourFinderRoiArgs,
+    ContourOutputFilterConfig, ContourQuadExtractionConfig, ContourQuadExtractor,
+    ConvexHullScratch, DouglasPeuckerConfig, DouglasPeuckerEpsilonPolicy,
+    DouglasPeuckerQuadScratch,
 };
 use eidos_core::{
     ColorSpace, CvMetricsLevel, FourCc, FrameLease, LumaFrame, MaskFrame, MediaFormat, Resolution,
 };
-use eidos_detectors::DetectorStage;
 use eidos_detectors::aruco::{
     ArucoDetector, ArucoDetectorConfig, ArucoMaskPrep, ArucoMaskPrepArgs, ArucoMaskPrepConfig,
     CandidateQuadFinder, CandidateQuadFinderConfig, CandidateQuadFinderRoiArgs,
 };
+use eidos_detectors::DetectorStage;
 use eidos_frame::FrameRoi;
 use eidos_mask::{
-    BoxLocalHighPassThreshold, BoxLocalHighPassThresholdConfig, ComponentFilterConfig,
-    ConnectedComponents, ConnectedComponentsAlgorithm, ConnectedComponentsArgs, ThresholdArgs,
+    AreaCleanupConfig, BinaryRun, BitMaskImage, BoxLocalHighPassThreshold,
+    BoxLocalHighPassThresholdConfig, CompactRunImage, ComponentFilterConfig, ConnectedComponents,
+    ConnectedComponentsAlgorithm, ConnectedComponentsArgs, MajorityFilter, MaskInPlaceArgs,
+    Morphology, MorphologyArgs, MorphologyConfig, MorphologyOp, NeighborhoodConfig,
+    RemoveSmallNoise, RoiThresholdArgs, RowRun, RunImage, SparsePruner, ThresholdArgs,
+    ThresholdPolarity,
 };
+#[cfg(feature = "rayon")]
+use rayon::prelude::*;
 
 const TOP_ROI_AREA_COUNT: usize = 8;
 const TOP_ROI_TIMING_COUNT: usize = 8;
@@ -41,6 +55,911 @@ const ROI_AREA_BANDS: [RoiAreaBand; 3] = [
     },
 ];
 
+type HighPassRunBand = (BoxLocalHighPassThreshold, Vec<BinaryRun>);
+type CompactHighPassRunBand = (BoxLocalHighPassThreshold, CompactRunImage, usize);
+type BitmaskHighPassBand = (BoxLocalHighPassThreshold, BitMaskImage, usize);
+type DualHighPassRunBand = (BoxLocalHighPassThreshold, Vec<BinaryRun>, Vec<BinaryRun>);
+
+struct HighPassRunBandIter<'a> {
+    bands: &'a [HighPassRunBand],
+    band_index: usize,
+    run_index: usize,
+}
+
+impl<'a> HighPassRunBandIter<'a> {
+    fn new(bands: &'a [HighPassRunBand]) -> Self {
+        Self {
+            bands,
+            band_index: 0,
+            run_index: 0,
+        }
+    }
+}
+
+impl Iterator for HighPassRunBandIter<'_> {
+    type Item = BinaryRun;
+
+    #[inline(always)]
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            let (_, runs) = self.bands.get(self.band_index)?;
+            if let Some(run) = runs.get(self.run_index).copied() {
+                self.run_index += 1;
+                return Some(run);
+            }
+            self.band_index += 1;
+            self.run_index = 0;
+        }
+    }
+}
+
+struct PrunedCompactRunBandIter<'a> {
+    bands: &'a [CompactHighPassRunBand],
+    band_count: usize,
+    max_width: u16,
+    gap: u16,
+    band_index: usize,
+    local_y: usize,
+    run_index: usize,
+}
+
+impl<'a> PrunedCompactRunBandIter<'a> {
+    fn new(
+        bands: &'a [CompactHighPassRunBand],
+        band_count: usize,
+        max_width: u16,
+        gap: u16,
+    ) -> Self {
+        Self {
+            bands,
+            band_count: band_count.min(bands.len()),
+            max_width,
+            gap,
+            band_index: 0,
+            local_y: 0,
+            run_index: 0,
+        }
+    }
+}
+
+impl Iterator for PrunedCompactRunBandIter<'_> {
+    type Item = BinaryRun;
+
+    #[inline(always)]
+    fn next(&mut self) -> Option<Self::Item> {
+        while self.band_index < self.band_count {
+            let (_, runs, row_start) = &self.bands[self.band_index];
+            if self.local_y >= runs.height() as usize {
+                self.band_index += 1;
+                self.local_y = 0;
+                self.run_index = 0;
+                continue;
+            }
+            let row_offsets = runs.row_offsets();
+            let row_start_offset = row_offsets[self.local_y];
+            let row_end_offset = row_offsets[self.local_y + 1];
+            if self.run_index >= row_end_offset.saturating_sub(row_start_offset) {
+                self.local_y += 1;
+                self.run_index = 0;
+                continue;
+            }
+            let run = runs.runs()[row_start_offset + self.run_index];
+            self.run_index += 1;
+            let y = row_start + self.local_y;
+            if run.width() <= self.max_width
+                && !compact_run_has_vertical_neighbor(
+                    self.bands,
+                    self.band_count,
+                    y,
+                    run,
+                    self.gap,
+                )
+            {
+                continue;
+            }
+            return Some(BinaryRun {
+                y: y as u32,
+                start_x: run.start_x as u32,
+                end_x: run.end_x as u32,
+            });
+        }
+        None
+    }
+}
+
+fn compact_run_has_vertical_neighbor(
+    bands: &[CompactHighPassRunBand],
+    band_count: usize,
+    y: usize,
+    run: RowRun,
+    gap: u16,
+) -> bool {
+    let gap = gap as usize;
+    let start = (run.start_x as usize).saturating_sub(gap);
+    let end = (run.end_x as usize).saturating_add(gap);
+    if y > 0 && compact_row_has_overlap(bands, band_count, y - 1, start, end) {
+        return true;
+    }
+    compact_row_has_overlap(bands, band_count, y + 1, start, end)
+}
+
+fn compact_row_has_overlap(
+    bands: &[CompactHighPassRunBand],
+    band_count: usize,
+    y: usize,
+    start: usize,
+    end: usize,
+) -> bool {
+    let band_count = band_count.min(bands.len());
+    for (_, runs, row_start) in bands[..band_count].iter() {
+        let band_y0 = *row_start;
+        let band_y1 = band_y0 + runs.height() as usize;
+        if y < band_y0 || y >= band_y1 {
+            continue;
+        }
+        let local_y = y - band_y0;
+        for other in runs.row_runs(local_y as u32) {
+            if other.end_x as usize > start && (other.start_x as usize) < end {
+                return true;
+            }
+        }
+        return false;
+    }
+    false
+}
+
+fn new_high_pass_run_bands(args: &Args) -> Vec<HighPassRunBand> {
+    new_high_pass_run_bands_with_contrast(args, args.mask_offset)
+}
+
+fn mask_band_range(args: &Args, band_index: usize, band_count: usize) -> (usize, usize) {
+    if args.height > 1 {
+        if let Some(split_y) = args.mask_split_y {
+            let split_y = split_y.clamp(1, args.height.saturating_sub(1));
+            if band_count == 2 {
+                return if band_index == 0 {
+                    (0, split_y)
+                } else {
+                    (split_y, args.height)
+                };
+            }
+            if args.rayon_threads == Some(2) && band_count > 2 {
+                let split_band = band_count / 2;
+                if band_index < split_band {
+                    let band_height = split_y.div_ceil(split_band).max(1);
+                    let row_start = band_index.saturating_mul(band_height).min(split_y);
+                    let row_end = row_start.saturating_add(band_height).min(split_y);
+                    return (row_start, row_end);
+                }
+                let lower_bands = band_count - split_band;
+                let lower_height = args.height - split_y;
+                let local_band = band_index - split_band;
+                let band_height = lower_height.div_ceil(lower_bands).max(1);
+                let row_start = split_y
+                    .saturating_add(local_band.saturating_mul(band_height))
+                    .min(args.height);
+                let row_end = row_start.saturating_add(band_height).min(args.height);
+                return (row_start, row_end);
+            }
+        }
+    }
+    let band_height = args.height.div_ceil(band_count).max(1);
+    let row_start = band_index.saturating_mul(band_height).min(args.height);
+    let row_end = row_start.saturating_add(band_height).min(args.height);
+    (row_start, row_end)
+}
+
+fn new_compact_high_pass_run_bands(args: &Args) -> Vec<CompactHighPassRunBand> {
+    let band_count = args.mask_row_bands.max(1);
+    (0..band_count)
+        .map(|band_index| {
+            let (row_start, row_end) = mask_band_range(args, band_index, band_count);
+            (
+                BoxLocalHighPassThreshold::new(BoxLocalHighPassThresholdConfig {
+                    radius: args.mask_radius,
+                    dark_contrast: args.mask_offset,
+                }),
+                CompactRunImage::new(args.width as u32, row_end.saturating_sub(row_start) as u32),
+                row_start,
+            )
+        })
+        .collect()
+}
+
+fn new_mask_byte_bands(args: &Args) -> Vec<Vec<u8>> {
+    let band_count = args.mask_row_bands.max(1);
+    (0..band_count)
+        .map(|band_index| {
+            let (row_start, row_end) = mask_band_range(args, band_index, band_count);
+            vec![0; row_end.saturating_sub(row_start).saturating_mul(args.width)]
+        })
+        .collect()
+}
+
+fn new_bitmask_high_pass_bands(args: &Args) -> Vec<BitmaskHighPassBand> {
+    let band_count = args.mask_row_bands.max(1);
+    (0..band_count)
+        .map(|band_index| {
+            let (row_start, row_end) = mask_band_range(args, band_index, band_count);
+            (
+                BoxLocalHighPassThreshold::new(BoxLocalHighPassThresholdConfig {
+                    radius: args.mask_radius,
+                    dark_contrast: args.mask_offset,
+                }),
+                BitMaskImage::new(args.width as u32, row_end.saturating_sub(row_start) as u32),
+                row_start,
+            )
+        })
+        .collect()
+}
+
+fn new_bright_high_pass_run_bands(args: &Args) -> Vec<HighPassRunBand> {
+    new_high_pass_run_bands_with_contrast(args, args.bright_roi_offset.saturating_neg())
+}
+
+fn new_dual_high_pass_run_bands(args: &Args) -> Vec<DualHighPassRunBand> {
+    let band_count = args.mask_row_bands.max(1);
+    (0..band_count)
+        .map(|_| {
+            (
+                BoxLocalHighPassThreshold::new(BoxLocalHighPassThresholdConfig {
+                    radius: args.mask_radius,
+                    dark_contrast: args.mask_offset,
+                }),
+                Vec::new(),
+                Vec::new(),
+            )
+        })
+        .collect()
+}
+
+fn new_high_pass_run_bands_with_contrast(args: &Args, dark_contrast: i16) -> Vec<HighPassRunBand> {
+    let band_count = args.mask_row_bands.max(1);
+    (0..band_count)
+        .map(|_| {
+            (
+                BoxLocalHighPassThreshold::new(BoxLocalHighPassThresholdConfig {
+                    radius: args.mask_radius,
+                    dark_contrast,
+                }),
+                Vec::new(),
+            )
+        })
+        .collect()
+}
+
+fn dual_bright_run_count(bands: &[DualHighPassRunBand], band_count: usize) -> usize {
+    bands[..band_count]
+        .iter()
+        .map(|(_, _, runs)| runs.len())
+        .sum()
+}
+
+fn high_pass_run_count(bands: &[HighPassRunBand], band_count: usize) -> usize {
+    bands[..band_count].iter().map(|(_, runs)| runs.len()).sum()
+}
+
+fn compact_high_pass_run_count(bands: &[CompactHighPassRunBand], band_count: usize) -> usize {
+    bands[..band_count]
+        .iter()
+        .map(|(_, runs, _)| runs.runs().len())
+        .sum()
+}
+
+#[cfg(feature = "rayon")]
+fn apply_high_pass_dark_bright_runs_row_bands(
+    args: &Args,
+    src: &FrameLease,
+    dark_dst: &mut RunImage,
+    bright_dst: Option<&mut RunImage>,
+    bands: &mut [DualHighPassRunBand],
+) -> Result<(), Box<dyn std::error::Error>> {
+    let band_count = args.mask_row_bands.max(1).min(args.height).min(bands.len());
+    let bright_offset = args.bright_roi_offset.saturating_neg();
+    if band_count <= 1 {
+        if let Some((threshold, dark_runs, bright_runs)) = bands.first_mut() {
+            dark_runs.clear();
+            bright_runs.clear();
+            threshold.apply_dark_bright_runs_range(
+                src,
+                dark_runs,
+                bright_runs,
+                bright_offset,
+                0,
+                args.height,
+            )?;
+            dark_dst.rebuild_from_trusted_sorted_runs(
+                args.width as u32,
+                args.height as u32,
+                dark_runs.iter().copied(),
+            );
+            if let Some(bright_dst) = bright_dst {
+                bright_dst.rebuild_from_trusted_sorted_runs(
+                    args.width as u32,
+                    args.height as u32,
+                    bright_runs.iter().copied(),
+                );
+            }
+            return Ok(());
+        }
+    }
+
+    bands[..band_count]
+        .par_iter_mut()
+        .enumerate()
+        .try_for_each(|(band_index, (threshold, dark_runs, bright_runs))| {
+            dark_runs.clear();
+            bright_runs.clear();
+            let (row_start, row_end) = mask_band_range(args, band_index, band_count);
+            if row_start < row_end {
+                let reserve = args
+                    .width
+                    .saturating_mul(row_end - row_start)
+                    .saturating_div(32);
+                dark_runs.reserve(reserve);
+                bright_runs.reserve(reserve);
+                threshold.apply_dark_bright_runs_range(
+                    src,
+                    dark_runs,
+                    bright_runs,
+                    bright_offset,
+                    row_start,
+                    row_end,
+                )?;
+            }
+            Ok::<(), eidos_core::EidosError>(())
+        })?;
+
+    let dark_total_runs = bands[..band_count]
+        .iter()
+        .map(|(_, runs, _)| runs.len())
+        .sum::<usize>();
+    dark_dst.reset_dimensions(args.width as u32, args.height as u32);
+    dark_dst.reserve_runs(dark_total_runs);
+    dark_dst.rebuild_from_trusted_sorted_runs(
+        args.width as u32,
+        args.height as u32,
+        bands[..band_count]
+            .iter()
+            .flat_map(|(_, runs, _)| runs.iter().copied()),
+    );
+
+    if let Some(bright_dst) = bright_dst {
+        let bright_total_runs = bands[..band_count]
+            .iter()
+            .map(|(_, _, runs)| runs.len())
+            .sum::<usize>();
+        bright_dst.reset_dimensions(args.width as u32, args.height as u32);
+        bright_dst.reserve_runs(bright_total_runs);
+        bright_dst.rebuild_from_trusted_sorted_runs(
+            args.width as u32,
+            args.height as u32,
+            bands[..band_count]
+                .iter()
+                .flat_map(|(_, _, runs)| runs.iter().copied()),
+        );
+    }
+    Ok(())
+}
+
+#[cfg(feature = "rayon")]
+fn apply_high_pass_runs_row_bands(
+    args: &Args,
+    src: &FrameLease,
+    dst: &mut RunImage,
+    bands: &mut [HighPassRunBand],
+) -> Result<(), Box<dyn std::error::Error>> {
+    apply_high_pass_runs_row_bands_with_polarity(
+        args,
+        src,
+        dst,
+        bands,
+        ThresholdPolarity::BinaryInv,
+    )
+}
+
+#[cfg(feature = "rayon")]
+fn apply_high_pass_runs_to_row_bands(
+    args: &Args,
+    src: &FrameLease,
+    bands: &mut [HighPassRunBand],
+    polarity: ThresholdPolarity,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let band_count = args.mask_row_bands.max(1).min(args.height).min(bands.len());
+    if band_count <= 1 {
+        return Err("--run-bands-direct requires more than one mask row band".into());
+    }
+
+    bands[..band_count]
+        .par_iter_mut()
+        .enumerate()
+        .try_for_each(|(band_index, (threshold, runs))| {
+            runs.clear();
+            let (row_start, row_end) = mask_band_range(args, band_index, band_count);
+            if row_start < row_end {
+                runs.reserve(
+                    args.width
+                        .saturating_mul(row_end - row_start)
+                        .saturating_div(32),
+                );
+                threshold
+                    .apply_runs_range_with_polarity(src, runs, polarity, row_start, row_end)?;
+            }
+            Ok::<(), eidos_core::EidosError>(())
+        })?;
+    Ok(())
+}
+
+#[cfg(feature = "rayon")]
+fn apply_high_pass_compact_runs_row_bands(
+    args: &Args,
+    src: &FrameLease,
+    dst: &mut CompactRunImage,
+    bands: &mut [CompactHighPassRunBand],
+    polarity: ThresholdPolarity,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let band_count = args.mask_row_bands.max(1).min(args.height).min(bands.len());
+    if band_count <= 1 {
+        if let Some((threshold, runs, _)) = bands.first_mut() {
+            threshold.apply_compact_runs_range_with_polarity(
+                src,
+                runs,
+                polarity,
+                0,
+                args.height,
+            )?;
+            dst.rebuild_from_compact_row_bands(
+                args.width as u32,
+                args.height as u32,
+                std::iter::once((0, &*runs)),
+            )?;
+            return Ok(());
+        }
+    }
+
+    bands[..band_count]
+        .par_iter_mut()
+        .enumerate()
+        .try_for_each(|(band_index, (threshold, runs, row_start))| {
+            let (start, end) = mask_band_range(args, band_index, band_count);
+            *row_start = start;
+            threshold.apply_compact_runs_range_with_polarity(src, runs, polarity, start, end)?;
+            Ok::<(), eidos_core::EidosError>(())
+        })?;
+    let _total_runs = compact_high_pass_run_count(bands, band_count);
+    dst.rebuild_from_compact_row_bands(
+        args.width as u32,
+        args.height as u32,
+        bands[..band_count]
+            .iter()
+            .map(|(_, runs, row_start)| (*row_start, runs)),
+    )?;
+    Ok(())
+}
+
+#[cfg(feature = "rayon")]
+fn apply_high_pass_compact_runs_to_row_bands(
+    args: &Args,
+    src: &FrameLease,
+    bands: &mut [CompactHighPassRunBand],
+    polarity: ThresholdPolarity,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let band_count = args.mask_row_bands.max(1).min(args.height).min(bands.len());
+    if band_count <= 1 {
+        if let Some((threshold, runs, row_start)) = bands.first_mut() {
+            *row_start = 0;
+            threshold.apply_compact_runs_range_with_polarity(
+                src,
+                runs,
+                polarity,
+                0,
+                args.height,
+            )?;
+            return Ok(());
+        }
+    }
+
+    if band_count == 2 {
+        let (left, right) = bands.split_at_mut(1);
+        let process_band = |band_index: usize,
+                            (threshold, runs, row_start): &mut CompactHighPassRunBand|
+         -> Result<(), eidos_core::EidosError> {
+            let (start, end) = mask_band_range(args, band_index, band_count);
+            *row_start = start;
+            threshold.apply_compact_runs_range_with_polarity(src, runs, polarity, start, end)
+        };
+        let (left_result, right_result) = rayon::join(
+            || process_band(0, &mut left[0]),
+            || process_band(1, &mut right[0]),
+        );
+        left_result?;
+        right_result?;
+        return Ok(());
+    }
+
+    if args.rayon_threads == Some(2) && band_count == 4 {
+        let (band0, rest) = bands.split_at_mut(1);
+        let (band1, rest) = rest.split_at_mut(1);
+        let (band2, band3) = rest.split_at_mut(1);
+        let process_band = |band_index: usize,
+                            (threshold, runs, row_start): &mut CompactHighPassRunBand|
+         -> Result<(), eidos_core::EidosError> {
+            let (start, end) = mask_band_range(args, band_index, band_count);
+            *row_start = start;
+            threshold.apply_compact_runs_range_with_polarity(src, runs, polarity, start, end)
+        };
+        let (left_result, right_result) = rayon::join(
+            || {
+                process_band(0, &mut band0[0])?;
+                process_band(3, &mut band3[0])
+            },
+            || {
+                process_band(1, &mut band1[0])?;
+                process_band(2, &mut band2[0])
+            },
+        );
+        left_result?;
+        right_result?;
+        return Ok(());
+    }
+
+    if args.rayon_threads == Some(2) && band_count > 2 {
+        let split = band_count / 2;
+        let (left, right) = bands.split_at_mut(split);
+        let process_range = |base_index: usize,
+                             bands: &mut [CompactHighPassRunBand]|
+         -> Result<(), eidos_core::EidosError> {
+            for (offset, (threshold, runs, row_start)) in bands.iter_mut().enumerate() {
+                let band_index = base_index + offset;
+                let (start, end) = mask_band_range(args, band_index, band_count);
+                *row_start = start;
+                threshold
+                    .apply_compact_runs_range_with_polarity(src, runs, polarity, start, end)?;
+            }
+            Ok(())
+        };
+        let (left_result, right_result) =
+            rayon::join(|| process_range(0, left), || process_range(split, right));
+        left_result?;
+        right_result?;
+        return Ok(());
+    }
+
+    bands[..band_count]
+        .par_iter_mut()
+        .enumerate()
+        .try_for_each(|(band_index, (threshold, runs, row_start))| {
+            let (start, end) = mask_band_range(args, band_index, band_count);
+            *row_start = start;
+            threshold.apply_compact_runs_range_with_polarity(src, runs, polarity, start, end)?;
+            Ok::<(), eidos_core::EidosError>(())
+        })?;
+    Ok(())
+}
+
+#[cfg(feature = "rayon")]
+fn apply_high_pass_compact_runs_to_row_bands_timed(
+    args: &Args,
+    src: &FrameLease,
+    bands: &mut [CompactHighPassRunBand],
+    polarity: ThresholdPolarity,
+    band_ns: &mut [u128],
+) -> Result<(), Box<dyn std::error::Error>> {
+    band_ns.fill(0);
+    let band_count = args
+        .mask_row_bands
+        .max(1)
+        .min(args.height)
+        .min(bands.len())
+        .min(band_ns.len());
+    if band_count <= 1 {
+        if let Some((threshold, runs, row_start)) = bands.first_mut() {
+            *row_start = 0;
+            let start = Instant::now();
+            threshold.apply_compact_runs_range_with_polarity(
+                src,
+                runs,
+                polarity,
+                0,
+                args.height,
+            )?;
+            if let Some(ns) = band_ns.first_mut() {
+                *ns = start.elapsed().as_nanos();
+            }
+            return Ok(());
+        }
+    }
+
+    if band_count == 2 {
+        let (left, right) = bands.split_at_mut(1);
+        let (left_ns, right_ns) = band_ns.split_at_mut(1);
+        let process_band = |band_index: usize,
+                            (threshold, runs, row_start): &mut CompactHighPassRunBand,
+                            ns: &mut u128|
+         -> Result<(), eidos_core::EidosError> {
+            let (start_row, end_row) = mask_band_range(args, band_index, band_count);
+            *row_start = start_row;
+            let start = Instant::now();
+            let result = threshold
+                .apply_compact_runs_range_with_polarity(src, runs, polarity, start_row, end_row);
+            *ns = start.elapsed().as_nanos();
+            result
+        };
+        let (left_result, right_result) = rayon::join(
+            || process_band(0, &mut left[0], &mut left_ns[0]),
+            || process_band(1, &mut right[0], &mut right_ns[0]),
+        );
+        left_result?;
+        right_result?;
+        return Ok(());
+    }
+
+    if args.rayon_threads == Some(2) && band_count == 4 {
+        let (band0, rest) = bands.split_at_mut(1);
+        let (band1, rest) = rest.split_at_mut(1);
+        let (band2, band3) = rest.split_at_mut(1);
+        let (ns0, rest_ns) = band_ns.split_at_mut(1);
+        let (ns1, rest_ns) = rest_ns.split_at_mut(1);
+        let (ns2, ns3) = rest_ns.split_at_mut(1);
+        let process_band = |band_index: usize,
+                            (threshold, runs, row_start): &mut CompactHighPassRunBand,
+                            ns: &mut u128|
+         -> Result<(), eidos_core::EidosError> {
+            let (start_row, end_row) = mask_band_range(args, band_index, band_count);
+            *row_start = start_row;
+            let start = Instant::now();
+            let result = threshold
+                .apply_compact_runs_range_with_polarity(src, runs, polarity, start_row, end_row);
+            *ns = start.elapsed().as_nanos();
+            result
+        };
+        let (left_result, right_result) = rayon::join(
+            || {
+                process_band(0, &mut band0[0], &mut ns0[0])?;
+                process_band(3, &mut band3[0], &mut ns3[0])
+            },
+            || {
+                process_band(1, &mut band1[0], &mut ns1[0])?;
+                process_band(2, &mut band2[0], &mut ns2[0])
+            },
+        );
+        left_result?;
+        right_result?;
+        return Ok(());
+    }
+
+    if args.rayon_threads == Some(2) && band_count > 2 {
+        let split = band_count / 2;
+        let (left, right) = bands.split_at_mut(split);
+        let (left_ns, right_ns) = band_ns.split_at_mut(split);
+        let process_range = |base_index: usize,
+                             bands: &mut [CompactHighPassRunBand],
+                             band_ns: &mut [u128]|
+         -> Result<(), eidos_core::EidosError> {
+            for (offset, ((threshold, runs, row_start), ns)) in
+                bands.iter_mut().zip(band_ns.iter_mut()).enumerate()
+            {
+                let band_index = base_index + offset;
+                let (start_row, end_row) = mask_band_range(args, band_index, band_count);
+                *row_start = start_row;
+                let start = Instant::now();
+                threshold.apply_compact_runs_range_with_polarity(
+                    src, runs, polarity, start_row, end_row,
+                )?;
+                *ns = start.elapsed().as_nanos();
+            }
+            Ok(())
+        };
+        let (left_result, right_result) = rayon::join(
+            || process_range(0, left, left_ns),
+            || process_range(split, right, right_ns),
+        );
+        left_result?;
+        right_result?;
+        return Ok(());
+    }
+
+    bands[..band_count]
+        .par_iter_mut()
+        .zip(band_ns[..band_count].par_iter_mut())
+        .enumerate()
+        .try_for_each(|(band_index, ((threshold, runs, row_start), ns))| {
+            let (start_row, end_row) = mask_band_range(args, band_index, band_count);
+            *row_start = start_row;
+            let start = Instant::now();
+            let result = threshold
+                .apply_compact_runs_range_with_polarity(src, runs, polarity, start_row, end_row);
+            *ns = start.elapsed().as_nanos();
+            result
+        })?;
+    Ok(())
+}
+
+#[cfg(feature = "rayon")]
+fn apply_high_pass_compact_runs_to_row_bands_with_mask(
+    args: &Args,
+    src: &FrameLease,
+    bands: &mut [CompactHighPassRunBand],
+    mask_bands: &mut [Vec<u8>],
+    polarity: ThresholdPolarity,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let band_count = args
+        .mask_row_bands
+        .max(1)
+        .min(args.height)
+        .min(bands.len())
+        .min(mask_bands.len());
+    if band_count <= 1 {
+        if let (Some((threshold, runs, row_start)), Some(mask_band)) =
+            (bands.first_mut(), mask_bands.first_mut())
+        {
+            *row_start = 0;
+            threshold.apply_compact_runs_mask_range_with_polarity(
+                src,
+                runs,
+                mask_band,
+                polarity,
+                0,
+                args.height,
+            )?;
+            return Ok(());
+        }
+    }
+
+    bands[..band_count]
+        .par_iter_mut()
+        .zip(mask_bands[..band_count].par_iter_mut())
+        .enumerate()
+        .try_for_each(|(band_index, ((threshold, runs, row_start), mask_band))| {
+            let (start, end) = mask_band_range(args, band_index, band_count);
+            *row_start = start;
+            threshold.apply_compact_runs_mask_range_with_polarity(
+                src, runs, mask_band, polarity, start, end,
+            )?;
+            Ok::<(), eidos_core::EidosError>(())
+        })?;
+    Ok(())
+}
+
+#[cfg(feature = "rayon")]
+fn apply_high_pass_bitmask_row_bands(
+    args: &Args,
+    src: &FrameLease,
+    dst: &mut BitMaskImage,
+    bands: &mut [BitmaskHighPassBand],
+    polarity: ThresholdPolarity,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let band_count = args.mask_row_bands.max(1).min(args.height).min(bands.len());
+    if band_count <= 1 {
+        if let Some((threshold, band, row_start)) = bands.first_mut() {
+            *row_start = 0;
+            threshold.apply_bitmask_range_with_polarity(src, band, polarity, 0, args.height)?;
+            dst.rebuild_from_bitmask_row_bands(
+                args.width as u32,
+                args.height as u32,
+                std::iter::once((0, &*band)),
+            )?;
+        }
+        return Ok(());
+    }
+
+    bands[..band_count]
+        .par_iter_mut()
+        .enumerate()
+        .try_for_each(|(band_index, (threshold, band, row_start))| {
+            let (start, end) = mask_band_range(args, band_index, band_count);
+            *row_start = start;
+            threshold.apply_bitmask_range_with_polarity(src, band, polarity, start, end)?;
+            Ok::<(), eidos_core::EidosError>(())
+        })?;
+    dst.rebuild_from_bitmask_row_bands(
+        args.width as u32,
+        args.height as u32,
+        bands[..band_count]
+            .iter()
+            .map(|(_, band, row_start)| (*row_start, band)),
+    )?;
+    Ok(())
+}
+
+#[cfg(feature = "rayon")]
+fn apply_high_pass_runs_row_bands_with_polarity(
+    args: &Args,
+    src: &FrameLease,
+    dst: &mut RunImage,
+    bands: &mut [HighPassRunBand],
+    polarity: ThresholdPolarity,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let band_count = args.mask_row_bands.max(1).min(args.height).min(bands.len());
+    if band_count <= 1 {
+        if let Some((threshold, _)) = bands.first_mut() {
+            threshold.apply_runs_with_polarity(src, dst, polarity)?;
+            return Ok(());
+        }
+    }
+
+    bands[..band_count]
+        .par_iter_mut()
+        .enumerate()
+        .try_for_each(|(band_index, (threshold, runs))| {
+            runs.clear();
+            let (row_start, row_end) = mask_band_range(args, band_index, band_count);
+            if row_start < row_end {
+                runs.reserve(
+                    args.width
+                        .saturating_mul(row_end - row_start)
+                        .saturating_div(32),
+                );
+                threshold
+                    .apply_runs_range_with_polarity(src, runs, polarity, row_start, row_end)?;
+            }
+            Ok::<(), eidos_core::EidosError>(())
+        })?;
+
+    let total_runs = bands[..band_count]
+        .iter()
+        .map(|(_, runs)| runs.len())
+        .sum::<usize>();
+    dst.reset_dimensions(args.width as u32, args.height as u32);
+    dst.reserve_runs(total_runs);
+    dst.rebuild_from_trusted_sorted_runs(
+        args.width as u32,
+        args.height as u32,
+        bands[..band_count]
+            .iter()
+            .flat_map(|(_, runs)| runs.iter().copied()),
+    );
+    Ok(())
+}
+
+#[cfg(not(feature = "rayon"))]
+fn apply_high_pass_dark_bright_runs_row_bands(
+    _args: &Args,
+    _src: &FrameLease,
+    _dark_dst: &mut RunImage,
+    _bright_dst: Option<&mut RunImage>,
+    _bands: &mut [DualHighPassRunBand],
+) -> Result<(), Box<dyn std::error::Error>> {
+    Err("--bright-roi-single-pass requires the rayon feature".into())
+}
+
+#[cfg(not(feature = "rayon"))]
+fn apply_high_pass_runs_row_bands(
+    args: &Args,
+    src: &FrameLease,
+    dst: &mut RunImage,
+    bands: &mut [HighPassRunBand],
+) -> Result<(), Box<dyn std::error::Error>> {
+    apply_high_pass_runs_row_bands_with_polarity(
+        args,
+        src,
+        dst,
+        bands,
+        ThresholdPolarity::BinaryInv,
+    )
+}
+
+#[cfg(not(feature = "rayon"))]
+fn apply_high_pass_runs_to_row_bands(
+    _args: &Args,
+    _src: &FrameLease,
+    _bands: &mut [HighPassRunBand],
+    _polarity: ThresholdPolarity,
+) -> Result<(), Box<dyn std::error::Error>> {
+    Err("--run-bands-direct requires the rayon feature".into())
+}
+
+#[cfg(not(feature = "rayon"))]
+fn apply_high_pass_runs_row_bands_with_polarity(
+    _args: &Args,
+    _src: &FrameLease,
+    _dst: &mut RunImage,
+    _bands: &mut [HighPassRunBand],
+    _polarity: ThresholdPolarity,
+) -> Result<(), Box<dyn std::error::Error>> {
+    Err("--mask-row-bands for box-high-pass runs requires the rayon feature".into())
+}
+
 #[derive(Clone, Copy)]
 struct Args {
     width: usize,
@@ -53,9 +972,14 @@ struct Args {
     compare_bbox_decode: bool,
     min_width: u32,
     min_height: u32,
+    max_width: Option<u32>,
+    max_height: Option<u32>,
     min_area: u32,
     max_area: u32,
     min_extent_percent: u32,
+    rescue_min_extent_percent: Option<u32>,
+    rescue_min_side: u32,
+    rescue_min_area: u32,
     max_extent_percent: u32,
     min_aspect_x100: u32,
     max_aspect_x100: u32,
@@ -65,13 +989,125 @@ struct Args {
     roi_pad: u32,
     roi_pad_max: u32,
     roi_pad_divisor: u32,
+    rescue_roi_pad: Option<u32>,
+    rescue_roi_pad_max: Option<u32>,
+    rescue_roi_pad_divisor: Option<u32>,
+    final_roi_pad: u32,
+    final_roi_pad_max: u32,
+    final_roi_pad_divisor: u32,
+    fragment_roi_gap: u32,
+    fragment_roi_min_side: u32,
+    fragment_roi_min_area: u32,
+    fragment_roi_min_extent_percent: u32,
+    fragment_roi_max_extent_percent: u32,
+    fragment_roi_min_fragments: u32,
+    fragment_roi_cluster_min_side: u32,
+    fragment_roi_cluster_min_area: u32,
+    fragment_roi_cluster_max_aspect_x100: u32,
+    fragment_roi_project_x100: u32,
+    fragment_roi_project_min_area: u32,
+    fragment_roi_project_min_side: u32,
+    fragment_quad_project_x100: u32,
+    fragment_quad_project_min_area: u32,
+    fragment_quad_project_min_side: u32,
+    bright_roi: bool,
+    bright_roi_single_pass: bool,
+    bright_roi_offset: i16,
+    bright_roi_fixed_threshold: Option<u8>,
+    bright_roi_min_side: u32,
+    bright_roi_min_area: u32,
+    bright_roi_max_area: u32,
+    bright_roi_min_extent_percent: u32,
+    bright_roi_max_extent_percent: u32,
+    bright_roi_max_aspect_x100: u32,
+    bright_roi_pad: u32,
+    bright_roi_max_overlap_area_ratio_x100: u32,
+    bright_roi_deferred: bool,
+    bright_roi_trigger_max_detections: Option<usize>,
+    bright_roi_trigger_min_prefiltered: Option<usize>,
     merge_gap: u32,
+    roi_merge_max_bloat_x100: u32,
+    large_roi_split_area: u32,
+    large_roi_split_tile: u32,
+    large_roi_split_pad: u32,
     mask_row_bands: usize,
+    mask_split_y: Option<usize>,
+    mask_radius: usize,
+    mask_offset: i16,
+    roi_mask_offset: Option<i16>,
+    roi_mask_mode: RoiMaskMode,
+    roi_fill: RoiFill,
+    roi_fill_min_area: usize,
+    roi_fill_max_area: usize,
+    mask_cleanup: MaskCleanup,
+    cleanup_max_area: u32,
     mask_mode: MaskMode,
+    binary_path: BinaryPath,
+    run_bands_direct: bool,
+    ccl_parallel_bands: bool,
+    ccl_prune_isolated_run_width: u16,
+    ccl_prune_isolated_run_gap: u16,
     roi_contour_algorithm: eidos_contour::ContourTraceAlgorithm,
+    quad_dp_fraction_x1000: u32,
+    quad_dp_min_x100: u32,
+    quad_hull_max_roi_area: u32,
+    quad_hull_min_points: usize,
+    quad_hull_skip_if_dp_quads_ge: usize,
+    quad_single_trace_plus_hull: bool,
+    quad_preserve_contour_points: bool,
+    quad_proposal_mode: QuadProposalMode,
     roi_report_mode: RoiReportMode,
     roi_timing_diagnostics: bool,
+    roi_quads_parallel: bool,
+    roi_quads_local_mask: bool,
+    roi_quad_workers: usize,
+    decode_threshold: u8,
+    decode_sample_mode: BitGridSampleMode,
+    decode_corrections: Option<u8>,
+    decode_border_bits: u8,
+    detection_dedup_center_px: f32,
+    detection_dedup_area_ratio_x100: u32,
+    detection_dedup_corner_px: f32,
+    detection_dedup_prefer_first: bool,
+    detection_min_id: Option<u32>,
+    detection_max_id: Option<u32>,
+    detection_corners_top_left: bool,
+    detection_refine_edges: bool,
+    detection_refine_outermost: bool,
+    detection_refine_closest_strong: bool,
+    detection_refine_side_offset: bool,
+    detection_refine_corners_local: bool,
+    detection_refine_search_px: i32,
+    detection_refine_grid: bool,
+    detection_refine_border: bool,
+    detection_refine_border_mean_min: u8,
+    detection_refine_border_max_scale_x100: u32,
+    detection_max_hamming: Option<u8>,
+    detection_max_border_mean: Option<u8>,
+    detection_output_expand_x1000: u32,
     require_production_comparable: bool,
+    rayon_threads: Option<usize>,
+    total_only: bool,
+    total_stage_timing: bool,
+    total_deep_stage_timing: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MaskCleanup {
+    None,
+    Open3x3,
+    SparsePrune,
+    Majority3x3,
+    RemoveSmallNoise,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RoiMaskMode {
+    Selected,
+    RoiThreshold,
+    FrameRoiThreshold,
+    FullWeakRuns,
+    RetryFrameWeakIfNoQuad,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -185,9 +1221,248 @@ enum MaskMode {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+enum BinaryPath {
+    Mask,
+    Runs,
+    CompactRuns,
+    BitMask,
+    MaskCompactRuns,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum RoiReportMode {
     FastNoReport,
     Reported,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RoiFill {
+    None,
+    Close3x3,
+    OpenClose3x3,
+    DespeckleClose3x3,
+}
+
+#[derive(Default)]
+struct RoiMorphScratch {
+    src: Vec<u8>,
+    tmp: Vec<u8>,
+    out: Vec<u8>,
+    hull: ConvexHullScratch,
+    hull_points: Vec<PointI>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum QuadProposalMode {
+    DouglasPeucker,
+    MinAreaRect,
+    SideLineFit,
+    RunBoundaryHullDp,
+    RunBoundaryExtrema,
+    RoiBox,
+    DouglasPeuckerPlusMinAreaRect,
+    DouglasPeuckerPlusSideLineFit,
+    DouglasPeuckerPlusHull,
+    DouglasPeuckerPlusRunBoundaryHullDp,
+    DouglasPeuckerPlusRunBoundaryExtrema,
+    DouglasPeuckerPlusSideLineFitPlusMinAreaRect,
+    DouglasPeuckerFallbackMinAreaRect,
+    DouglasPeuckerFallbackSideLineFit,
+    DouglasPeuckerFallbackHull,
+    DouglasPeuckerFallbackCloseHull,
+    DouglasPeuckerFallbackRunBoundaryHullDp,
+    DouglasPeuckerFallbackRunBoundaryExtrema,
+}
+
+impl Args {
+    fn effective_roi_mask_mode(self) -> RoiMaskMode {
+        match self.roi_mask_mode {
+            RoiMaskMode::Selected if self.roi_mask_offset.is_some() => RoiMaskMode::RoiThreshold,
+            mode => mode,
+        }
+    }
+}
+
+struct RoiQuadParallelWorker {
+    mask: MaskFrame,
+    local_mask: Vec<u8>,
+    run_boundary_points: Vec<PointI>,
+    run_boundary_hull: ConvexHullScratch,
+    run_boundary_hull_points: Vec<PointI>,
+    run_boundary_dp_scratch: DouglasPeuckerQuadScratch,
+    quad_finder: CandidateQuadFinder,
+    roi_quads: ArucoQuads,
+    deep_timing: RoiQuadDeepTiming,
+}
+
+fn new_roi_quad_parallel_workers(
+    args: Args,
+) -> Result<Vec<RoiQuadParallelWorker>, Box<dyn std::error::Error>> {
+    let worker_count = args.roi_quad_workers.max(1);
+    let mut workers = Vec::with_capacity(worker_count);
+    for _ in 0..worker_count {
+        let mut quad_finder = CandidateQuadFinder::new(CandidateQuadFinderConfig {
+            min_width: args.min_width,
+            min_height: args.min_height,
+            min_points: 4,
+            contour_algorithm: args.roi_contour_algorithm,
+            douglas_peucker_fraction_x1000: args.quad_dp_fraction_x1000,
+            douglas_peucker_min_x100: args.quad_dp_min_x100,
+            preserve_contour_points: args.quad_preserve_contour_points,
+        });
+        if args.roi_timing_diagnostics {
+            quad_finder.set_contour_metrics_level(CvMetricsLevel::Detailed);
+        }
+        workers.push(RoiQuadParallelWorker {
+            mask: mask_frame(args.width, args.height)?,
+            local_mask: Vec::new(),
+            run_boundary_points: Vec::new(),
+            run_boundary_hull: ConvexHullScratch::default(),
+            run_boundary_hull_points: Vec::new(),
+            run_boundary_dp_scratch: DouglasPeuckerQuadScratch::default(),
+            quad_finder,
+            roi_quads: ArucoQuads::default(),
+            deep_timing: RoiQuadDeepTiming::default(),
+        });
+    }
+    Ok(workers)
+}
+
+#[derive(Clone, Copy, Default)]
+struct RoiQuadDeepTiming {
+    materialize_ns: u128,
+    trace_ns: u128,
+    roi_count: usize,
+    quad_count: usize,
+    max_roi_ns: u128,
+    max_roi_area: usize,
+    max_roi_quads: usize,
+}
+
+impl RoiQuadDeepTiming {
+    fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    fn record_roi(&mut self, materialize_ns: u128, trace_ns: u128, roi: FrameRoi, quads: usize) {
+        let total = materialize_ns.saturating_add(trace_ns);
+        self.materialize_ns = self.materialize_ns.saturating_add(materialize_ns);
+        self.trace_ns = self.trace_ns.saturating_add(trace_ns);
+        self.roi_count = self.roi_count.saturating_add(1);
+        self.quad_count = self.quad_count.saturating_add(quads);
+        if total > self.max_roi_ns {
+            self.max_roi_ns = total;
+            self.max_roi_area = roi_area(roi);
+            self.max_roi_quads = quads;
+        }
+    }
+
+    fn merge(&mut self, other: Self) {
+        self.materialize_ns = self.materialize_ns.saturating_add(other.materialize_ns);
+        self.trace_ns = self.trace_ns.saturating_add(other.trace_ns);
+        self.roi_count = self.roi_count.saturating_add(other.roi_count);
+        self.quad_count = self.quad_count.saturating_add(other.quad_count);
+        if other.max_roi_ns > self.max_roi_ns {
+            self.max_roi_ns = other.max_roi_ns;
+            self.max_roi_area = other.max_roi_area;
+            self.max_roi_quads = other.max_roi_quads;
+        }
+    }
+}
+
+fn roi_quads_parallel_supported(args: Args) -> bool {
+    args.effective_roi_mask_mode() == RoiMaskMode::Selected
+        && args.binary_path == BinaryPath::CompactRuns
+        && args.run_bands_direct
+        && args.mask_row_bands > 1
+        && args.roi_fill == RoiFill::None
+        && args.large_roi_split_area == 0
+        && !args.quad_single_trace_plus_hull
+        && matches!(
+            args.quad_proposal_mode,
+            QuadProposalMode::DouglasPeucker
+                | QuadProposalMode::RunBoundaryHullDp
+                | QuadProposalMode::RunBoundaryExtrema
+                | QuadProposalMode::RoiBox
+                | QuadProposalMode::DouglasPeuckerPlusRunBoundaryHullDp
+                | QuadProposalMode::DouglasPeuckerPlusRunBoundaryExtrema
+                | QuadProposalMode::DouglasPeuckerFallbackRunBoundaryHullDp
+                | QuadProposalMode::DouglasPeuckerFallbackRunBoundaryExtrema
+        )
+}
+
+fn area_balanced_roi_ranges(
+    component_rois: &[FrameRoi],
+    worker_count: usize,
+) -> Vec<(usize, usize)> {
+    let worker_count = worker_count.max(1).min(component_rois.len().max(1));
+    let mut ranges = Vec::with_capacity(worker_count);
+    if component_rois.is_empty() {
+        return ranges;
+    }
+    let total_area = component_rois
+        .iter()
+        .copied()
+        .map(|roi| roi_area(roi).max(1))
+        .sum::<usize>();
+    let target_area = total_area.div_ceil(worker_count).max(1);
+    let mut start = 0usize;
+    let mut area = 0usize;
+    for (index, roi) in component_rois.iter().copied().enumerate() {
+        area = area.saturating_add(roi_area(roi).max(1));
+        let remaining_workers = worker_count.saturating_sub(ranges.len() + 1);
+        let remaining_rois = component_rois.len().saturating_sub(index + 1);
+        if remaining_workers > 0
+            && remaining_rois >= remaining_workers
+            && area >= target_area
+            && index + 1 > start
+        {
+            ranges.push((start, index + 1));
+            start = index + 1;
+            area = 0;
+        }
+    }
+    if start < component_rois.len() {
+        ranges.push((start, component_rois.len()));
+    }
+    ranges
+}
+
+fn area_balanced_two_roi_ranges(
+    component_rois: &[FrameRoi],
+) -> (Option<(usize, usize)>, Option<(usize, usize)>) {
+    match component_rois.len() {
+        0 => (None, None),
+        1 => (Some((0, 1)), None),
+        len => {
+            let total_area = component_rois
+                .iter()
+                .copied()
+                .map(|roi| roi_area(roi).max(1))
+                .sum::<usize>();
+            let target_area = total_area.div_ceil(2).max(1);
+            let mut area = 0usize;
+            for (index, roi) in component_rois.iter().copied().enumerate() {
+                area = area.saturating_add(roi_area(roi).max(1));
+                if area >= target_area && index + 1 < len {
+                    return (Some((0, index + 1)), Some((index + 1, len)));
+                }
+            }
+            (Some((0, len - 1)), Some((len - 1, len)))
+        }
+    }
+}
+
+fn contour_approximation_for_candidate_source(args: Args) -> ContourApproximationMode {
+    if args.quad_preserve_contour_points {
+        return ContourApproximationMode::None;
+    }
+    match args.roi_contour_algorithm {
+        eidos_contour::ContourTraceAlgorithm::SuzukiAbeCcompBorderFollowing => {
+            ContourApproximationMode::None
+        }
+        _ => ContourApproximationMode::ChainApproxSimple,
+    }
 }
 
 #[derive(Default)]
@@ -206,6 +1481,7 @@ struct Stats {
     full_detector: StageStats,
     estimated_total: StageStats,
     threshold: StageStats,
+    threshold_materialize: StageStats,
     threshold_column_init: StageStats,
     threshold_column_update: StageStats,
     threshold_rows: StageStats,
@@ -224,6 +1500,7 @@ struct Stats {
     block_decision_tree: StageStats,
     block_decision_tree_scan: StageStats,
     block_decision_tree_finalize: StageStats,
+    bright_roi_proposal: StageStats,
     roi_contours: StageStats,
     roi_decode: StageStats,
     roi_total: StageStats,
@@ -284,6 +1561,7 @@ struct FrameRecord {
     estimated_total_us: u128,
     threshold_us: u128,
     ccl_us: u128,
+    bright_roi_us: u128,
     roi_us: u128,
     total_slack_us: i128,
     mask_slack_us: i128,
@@ -318,19 +1596,98 @@ struct FrameRecord {
     parent_rewrites: usize,
 }
 
+fn resolution_step_multiplier(width: usize, height: usize) -> u32 {
+    let scale_x1000 = (width.saturating_mul(1000) / 1280).min(height.saturating_mul(1000) / 800);
+    if scale_x1000 >= 2500 {
+        3
+    } else if scale_x1000 >= 1750 {
+        2
+    } else {
+        1
+    }
+}
+
+fn scaled_u32_arg(
+    raw: &[String],
+    name: &str,
+    default: u32,
+    multiplier: u32,
+) -> Result<u32, Box<dyn std::error::Error>> {
+    let value = arg_value(raw, name)
+        .map(|value| value.parse())
+        .transpose()?
+        .unwrap_or(default);
+    Ok(value.saturating_mul(multiplier))
+}
+
+fn scaled_u32_option_arg(
+    raw: &[String],
+    name: &str,
+    multiplier: u32,
+) -> Result<Option<u32>, Box<dyn std::error::Error>> {
+    Ok(arg_value(raw, name)
+        .map(|value| {
+            value
+                .parse::<u32>()
+                .map(|value| value.saturating_mul(multiplier))
+        })
+        .transpose()?)
+}
+
+fn scaled_area_arg(
+    raw: &[String],
+    name: &str,
+    default: u32,
+    multiplier: u32,
+) -> Result<u32, Box<dyn std::error::Error>> {
+    let value = arg_value(raw, name)
+        .map(|value| value.parse())
+        .transpose()?
+        .unwrap_or(default);
+    Ok(value.saturating_mul(multiplier).saturating_mul(multiplier))
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let raw = std::env::args().skip(1).collect::<Vec<_>>();
     let raw_gray = arg_value(&raw, "--raw-gray")
         .map(PathBuf::from)
         .ok_or("--raw-gray is required")?;
     let out = arg_value(&raw, "--out").map(PathBuf::from);
+    let width = arg_value(&raw, "--width")
+        .ok_or("--width is required")?
+        .parse()?;
+    let height = arg_value(&raw, "--height")
+        .ok_or("--height is required")?
+        .parse()?;
+    let resolution_multiplier = if flag_present(&raw, "--roi-params-auto-scale") {
+        resolution_step_multiplier(width, height)
+    } else {
+        1
+    };
+    let mask_radius_base = arg_value(&raw, "--mask-radius")
+        .map(|value| value.parse())
+        .transpose()?
+        .unwrap_or(ArucoMaskPrepConfig::default().adaptive.radius);
+    let mask_radius = if flag_present(&raw, "--mask-radius-auto-scale") {
+        mask_radius_base
+            .saturating_mul(resolution_step_multiplier(width, height) as usize)
+            .max(1)
+    } else {
+        mask_radius_base
+    };
+    let min_width = scaled_u32_arg(&raw, "--min-width", 4, resolution_multiplier)?;
+    let min_height = scaled_u32_arg(&raw, "--min-height", 4, resolution_multiplier)?;
+    let min_area = scaled_area_arg(&raw, "--min-area", 16, resolution_multiplier)?;
+    let rescue_min_side = scaled_u32_arg(&raw, "--rescue-min-side", 0, resolution_multiplier)?;
+    let rescue_min_area = scaled_area_arg(&raw, "--rescue-min-area", 0, resolution_multiplier)?;
+    let roi_pad = scaled_u32_arg(&raw, "--roi-pad", 2, resolution_multiplier)?;
+    let roi_pad_max = scaled_u32_arg(&raw, "--roi-pad-max", 2, resolution_multiplier)?;
+    let rescue_roi_pad = scaled_u32_option_arg(&raw, "--rescue-roi-pad", resolution_multiplier)?;
+    let rescue_roi_pad_max =
+        scaled_u32_option_arg(&raw, "--rescue-roi-pad-max", resolution_multiplier)?;
     let args = Args {
-        width: arg_value(&raw, "--width")
-            .ok_or("--width is required")?
-            .parse()?,
-        height: arg_value(&raw, "--height")
-            .ok_or("--height is required")?
-            .parse()?,
+        width,
+        height,
         max_frames: arg_value(&raw, "--max-frames")
             .map(|value| value.parse())
             .transpose()?,
@@ -354,18 +1711,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         compare_block2x2: flag_present(&raw, "--compare-block2x2"),
         compare_block_decision_tree: flag_present(&raw, "--compare-block-decision-tree"),
         compare_bbox_decode: flag_present(&raw, "--compare-bbox-decode"),
-        min_width: arg_value(&raw, "--min-width")
+        min_width,
+        min_height,
+        max_width: arg_value(&raw, "--max-width")
             .map(|value| value.parse())
-            .transpose()?
-            .unwrap_or(4),
-        min_height: arg_value(&raw, "--min-height")
+            .transpose()?,
+        max_height: arg_value(&raw, "--max-height")
             .map(|value| value.parse())
-            .transpose()?
-            .unwrap_or(4),
-        min_area: arg_value(&raw, "--min-area")
-            .map(|value| value.parse())
-            .transpose()?
-            .unwrap_or(16),
+            .transpose()?,
+        min_area,
         max_area: arg_value(&raw, "--max-area")
             .map(|value| value.parse())
             .transpose()?
@@ -374,6 +1728,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .map(|value| value.parse())
             .transpose()?
             .unwrap_or(0),
+        rescue_min_extent_percent: arg_value(&raw, "--rescue-min-extent-percent")
+            .map(|value| value.parse())
+            .transpose()?,
+        rescue_min_side,
+        rescue_min_area,
         max_extent_percent: arg_value(&raw, "--max-extent-percent")
             .map(|value| value.parse())
             .transpose()?
@@ -396,27 +1755,207 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .transpose()?
             .unwrap_or(4)
             .max(1),
-        roi_pad: arg_value(&raw, "--roi-pad")
-            .map(|value| value.parse())
-            .transpose()?
-            .unwrap_or(2),
-        roi_pad_max: arg_value(&raw, "--roi-pad-max")
-            .map(|value| value.parse())
-            .transpose()?
-            .unwrap_or(2),
+        roi_pad,
+        roi_pad_max,
         roi_pad_divisor: arg_value(&raw, "--roi-pad-divisor")
             .map(|value| value.parse())
             .transpose()?
             .unwrap_or(8),
+        rescue_roi_pad,
+        rescue_roi_pad_max,
+        rescue_roi_pad_divisor: arg_value(&raw, "--rescue-roi-pad-divisor")
+            .map(|value| value.parse())
+            .transpose()?,
+        final_roi_pad: arg_value(&raw, "--final-roi-pad")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(0),
+        final_roi_pad_max: arg_value(&raw, "--final-roi-pad-max")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(0),
+        final_roi_pad_divisor: arg_value(&raw, "--final-roi-pad-divisor")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(8)
+            .max(1),
+        fragment_roi_gap: arg_value(&raw, "--fragment-roi-gap")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(0),
+        fragment_roi_min_side: arg_value(&raw, "--fragment-roi-min-side")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(24),
+        fragment_roi_min_area: arg_value(&raw, "--fragment-roi-min-area")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(300),
+        fragment_roi_min_extent_percent: arg_value(&raw, "--fragment-roi-min-extent-percent")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(12),
+        fragment_roi_max_extent_percent: arg_value(&raw, "--fragment-roi-max-extent-percent")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(24),
+        fragment_roi_min_fragments: arg_value(&raw, "--fragment-roi-min-fragments")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(2),
+        fragment_roi_cluster_min_side: arg_value(&raw, "--fragment-roi-cluster-min-side")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(70),
+        fragment_roi_cluster_min_area: arg_value(&raw, "--fragment-roi-cluster-min-area")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(4000),
+        fragment_roi_cluster_max_aspect_x100: arg_value(
+            &raw,
+            "--fragment-roi-cluster-max-aspect-x100",
+        )
+        .map(|value| value.parse())
+        .transpose()?
+        .unwrap_or(220),
+        fragment_roi_project_x100: arg_value(&raw, "--fragment-roi-project-x100")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(0),
+        fragment_roi_project_min_area: arg_value(&raw, "--fragment-roi-project-min-area")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(450),
+        fragment_roi_project_min_side: arg_value(&raw, "--fragment-roi-project-min-side")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(32),
+        fragment_quad_project_x100: arg_value(&raw, "--fragment-quad-project-x100")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(0),
+        fragment_quad_project_min_area: arg_value(&raw, "--fragment-quad-project-min-area")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(450),
+        fragment_quad_project_min_side: arg_value(&raw, "--fragment-quad-project-min-side")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(32),
+        bright_roi: flag_present(&raw, "--bright-roi"),
+        bright_roi_single_pass: flag_present(&raw, "--bright-roi-single-pass"),
+        bright_roi_offset: arg_value(&raw, "--bright-roi-offset")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(12),
+        bright_roi_fixed_threshold: arg_value(&raw, "--bright-roi-fixed-threshold")
+            .map(|value| value.parse())
+            .transpose()?,
+        bright_roi_min_side: arg_value(&raw, "--bright-roi-min-side")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(58),
+        bright_roi_min_area: arg_value(&raw, "--bright-roi-min-area")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(1800),
+        bright_roi_max_area: arg_value(&raw, "--bright-roi-max-area")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(160_000),
+        bright_roi_min_extent_percent: arg_value(&raw, "--bright-roi-min-extent-percent")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(35),
+        bright_roi_max_extent_percent: arg_value(&raw, "--bright-roi-max-extent-percent")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(98),
+        bright_roi_max_aspect_x100: arg_value(&raw, "--bright-roi-max-aspect-x100")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(200),
+        bright_roi_pad: arg_value(&raw, "--bright-roi-pad")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(8),
+        bright_roi_max_overlap_area_ratio_x100: arg_value(
+            &raw,
+            "--bright-roi-max-overlap-area-ratio-x100",
+        )
+        .map(|value| value.parse())
+        .transpose()?
+        .unwrap_or(220),
+        bright_roi_deferred: flag_present(&raw, "--bright-roi-deferred"),
+        bright_roi_trigger_max_detections: arg_value(&raw, "--bright-roi-trigger-max-detections")
+            .map(|value| value.parse())
+            .transpose()?,
+        bright_roi_trigger_min_prefiltered: arg_value(&raw, "--bright-roi-trigger-min-prefiltered")
+            .map(|value| value.parse())
+            .transpose()?,
         merge_gap: arg_value(&raw, "--merge-gap")
             .map(|value| value.parse())
             .transpose()?
             .unwrap_or(0),
+        roi_merge_max_bloat_x100: arg_value(&raw, "--roi-merge-max-bloat-x100")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(0),
+        large_roi_split_area: arg_value(&raw, "--large-roi-split-area")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(0),
+        large_roi_split_tile: arg_value(&raw, "--large-roi-split-tile")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(192),
+        large_roi_split_pad: arg_value(&raw, "--large-roi-split-pad")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(24),
         mask_row_bands: arg_value(&raw, "--mask-row-bands")
             .map(|value| value.parse())
             .transpose()?
             .unwrap_or(1)
             .max(1),
+        mask_split_y: arg_value(&raw, "--mask-split-y")
+            .map(|value| value.parse())
+            .transpose()?,
+        mask_radius,
+        mask_offset: arg_value(&raw, "--mask-offset")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(ArucoMaskPrepConfig::default().adaptive.offset),
+        roi_mask_offset: arg_value(&raw, "--roi-mask-offset")
+            .map(|value| value.parse())
+            .transpose()?,
+        roi_mask_mode: parse_roi_mask_mode(
+            arg_value(&raw, "--roi-mask-mode")
+                .unwrap_or_else(|| "auto".to_string())
+                .as_str(),
+        )?,
+        roi_fill: parse_roi_fill(
+            arg_value(&raw, "--roi-fill")
+                .unwrap_or_else(|| "none".to_string())
+                .as_str(),
+        )?,
+        roi_fill_min_area: arg_value(&raw, "--roi-fill-min-area")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(0),
+        roi_fill_max_area: arg_value(&raw, "--roi-fill-max-area")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(0),
+        mask_cleanup: parse_mask_cleanup(
+            arg_value(&raw, "--mask-cleanup")
+                .unwrap_or_else(|| "none".to_string())
+                .as_str(),
+        )?,
+        cleanup_max_area: arg_value(&raw, "--cleanup-max-area")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(1),
         mask_mode: match arg_value(&raw, "--mask-mode")
             .unwrap_or_else(|| "adaptive-mean".to_string())
             .as_str()
@@ -427,9 +1966,64 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             _ => return Err("--mask-mode must be adaptive-mean or box-high-pass".into()),
         },
+        binary_path: match arg_value(&raw, "--binary-path")
+            .unwrap_or_else(|| "mask".to_string())
+            .as_str()
+        {
+            "mask" => BinaryPath::Mask,
+            "runs" | "run-image" | "run_image" => BinaryPath::Runs,
+            "compact-runs" | "compact_runs" | "compact-run-image" | "compact_run_image" => {
+                BinaryPath::CompactRuns
+            }
+            "bitmask" | "bit-mask" | "bit_mask" => BinaryPath::BitMask,
+            "mask-compact-runs" | "mask_compact_runs" => BinaryPath::MaskCompactRuns,
+            _ => {
+                return Err(
+                    "--binary-path must be mask, runs, compact-runs, bitmask, or mask-compact-runs"
+                        .into(),
+                );
+            }
+        },
+        run_bands_direct: flag_present(&raw, "--run-bands-direct"),
+        ccl_parallel_bands: flag_present(&raw, "--ccl-parallel-bands"),
+        ccl_prune_isolated_run_width: arg_value(&raw, "--ccl-prune-isolated-run-width")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(0),
+        ccl_prune_isolated_run_gap: arg_value(&raw, "--ccl-prune-isolated-run-gap")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(1),
         roi_contour_algorithm: parse_roi_contour_algorithm(
             arg_value(&raw, "--roi-contour-algorithm")
                 .unwrap_or_else(|| "suzuki-external".to_string())
+                .as_str(),
+        )?,
+        quad_dp_fraction_x1000: arg_value(&raw, "--quad-dp-fraction-x1000")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(CandidateQuadFinderConfig::default().douglas_peucker_fraction_x1000),
+        quad_dp_min_x100: arg_value(&raw, "--quad-dp-min-x100")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(CandidateQuadFinderConfig::default().douglas_peucker_min_x100),
+        quad_hull_max_roi_area: arg_value(&raw, "--quad-hull-max-roi-area")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(0),
+        quad_hull_min_points: arg_value(&raw, "--quad-hull-min-points")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(8),
+        quad_hull_skip_if_dp_quads_ge: arg_value(&raw, "--quad-hull-skip-if-dp-quads-ge")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(0),
+        quad_single_trace_plus_hull: flag_present(&raw, "--quad-single-trace-plus-hull"),
+        quad_preserve_contour_points: flag_present(&raw, "--quad-preserve-contour-points"),
+        quad_proposal_mode: parse_quad_proposal_mode(
+            arg_value(&raw, "--quad-proposal-mode")
+                .unwrap_or_else(|| "dp-fallback-run-boundary-extrema".to_string())
                 .as_str(),
         )?,
         roi_report_mode: match arg_value(&raw, "--roi-report-mode")
@@ -441,12 +2035,112 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             _ => return Err("--roi-report-mode must be fast-no-report or reported".into()),
         },
         roi_timing_diagnostics: flag_present(&raw, "--roi-timing-diagnostics"),
+        roi_quads_parallel: flag_present(&raw, "--roi-quads-parallel"),
+        roi_quads_local_mask: flag_present(&raw, "--roi-quads-local-mask"),
+        roi_quad_workers: arg_value(&raw, "--roi-quad-workers")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(2),
+        decode_threshold: arg_value(&raw, "--decode-threshold")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(128),
+        decode_sample_mode: parse_decode_sample_mode(
+            arg_value(&raw, "--decode-sample-mode")
+                .unwrap_or_else(|| "point".to_string())
+                .as_str(),
+        )?,
+        decode_corrections: arg_value(&raw, "--decode-corrections")
+            .map(|value| value.parse())
+            .transpose()?,
+        decode_border_bits: arg_value(&raw, "--decode-border-bits")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(1),
+        detection_dedup_center_px: arg_value(&raw, "--detection-dedup-center-px")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(0.0),
+        detection_dedup_area_ratio_x100: arg_value(&raw, "--detection-dedup-area-ratio-x100")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(0),
+        detection_dedup_corner_px: arg_value(&raw, "--detection-dedup-corner-px")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(0.0),
+        detection_dedup_prefer_first: flag_present(&raw, "--detection-dedup-prefer-first"),
+        detection_min_id: arg_value(&raw, "--detection-min-id")
+            .map(|value| value.parse())
+            .transpose()?,
+        detection_max_id: arg_value(&raw, "--detection-max-id")
+            .map(|value| value.parse())
+            .transpose()?,
+        detection_corners_top_left: flag_present(&raw, "--detection-corners-top-left"),
+        detection_refine_edges: flag_present(&raw, "--detection-refine-edges"),
+        detection_refine_outermost: flag_present(&raw, "--detection-refine-outermost"),
+        detection_refine_closest_strong: flag_present(&raw, "--detection-refine-closest-strong"),
+        detection_refine_side_offset: flag_present(&raw, "--detection-refine-side-offset"),
+        detection_refine_corners_local: flag_present(&raw, "--detection-refine-corners-local"),
+        detection_refine_search_px: arg_value(&raw, "--detection-refine-search-px")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(16),
+        detection_refine_grid: flag_present(&raw, "--detection-refine-grid"),
+        detection_refine_border: flag_present(&raw, "--detection-refine-border"),
+        detection_refine_border_mean_min: arg_value(&raw, "--detection-refine-border-mean-min")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(80),
+        detection_refine_border_max_scale_x100: arg_value(
+            &raw,
+            "--detection-refine-border-max-scale-x100",
+        )
+        .map(|value| value.parse())
+        .transpose()?
+        .unwrap_or(130),
+        detection_max_hamming: arg_value(&raw, "--detection-max-hamming")
+            .map(|value| value.parse())
+            .transpose()?,
+        detection_max_border_mean: arg_value(&raw, "--detection-max-border-mean")
+            .map(|value| value.parse())
+            .transpose()?,
+        detection_output_expand_x1000: arg_value(&raw, "--detection-output-expand-x1000")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(0),
         require_production_comparable: flag_present(&raw, "--require-production-comparable"),
+        rayon_threads: arg_value(&raw, "--rayon-threads")
+            .map(|value| value.parse())
+            .transpose()?,
+        total_only: flag_present(&raw, "--total-only"),
+        total_stage_timing: flag_present(&raw, "--total-stage-timing")
+            || flag_present(&raw, "--total-deep-stage-timing"),
+        total_deep_stage_timing: flag_present(&raw, "--total-deep-stage-timing"),
     };
 
     if args.require_production_comparable && diagnostic_features_active(args) {
         return Err(
             "--require-production-comparable was set, but diagnostic timing features are active"
+                .into(),
+        );
+    }
+    #[cfg(feature = "rayon")]
+    if let Some(threads) = args.rayon_threads {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads.max(1))
+            .build_global()
+            .map_err(|err| {
+                std::io::Error::new(
+                    std::io::ErrorKind::Other,
+                    format!("failed to initialize rayon thread pool: {err}"),
+                )
+            })?;
+    }
+    #[cfg(not(feature = "rayon"))]
+    if args.rayon_threads.is_some() || args.roi_quads_parallel || args.ccl_parallel_bands {
+        return Err(
+            "--rayon-threads/--roi-quads-parallel/--ccl-parallel-bands require the rayon feature"
                 .into(),
         );
     }
@@ -460,10 +2154,46 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut raw_frame = vec![0u8; frame_bytes];
     let mut src = luma_frame(args.width, args.height)?;
     let mut mask = mask_frame(args.width, args.height)?;
+    let mut cleanup_mask = mask_frame(args.width, args.height)?;
+    let mut run_image = RunImage::new(args.width as u32, args.height as u32);
+    let mut bright_run_image = RunImage::new(args.width as u32, args.height as u32);
+    let mut bright_run_scratch = Vec::new();
+    let mut compact_run_image = CompactRunImage::new(args.width as u32, args.height as u32);
+    let mut bitmask_image = BitMaskImage::new(args.width as u32, args.height as u32);
+    let mut weak_compact_run_image = CompactRunImage::new(args.width as u32, args.height as u32);
     let mut mask_prep = ArucoMaskPrep::new(ArucoMaskPrepConfig::default());
     let mut high_pass_threshold = BoxLocalHighPassThreshold::new(BoxLocalHighPassThresholdConfig {
-        radius: ArucoMaskPrepConfig::default().adaptive.radius,
-        dark_contrast: ArucoMaskPrepConfig::default().adaptive.offset,
+        radius: args.mask_radius,
+        dark_contrast: args.mask_offset,
+    });
+    let mut high_pass_run_bands = new_high_pass_run_bands(&args);
+    let mut compact_high_pass_run_bands = new_compact_high_pass_run_bands(&args);
+    let mut compact_high_pass_mask_bands = new_mask_byte_bands(&args);
+    let mut bitmask_high_pass_bands = new_bitmask_high_pass_bands(&args);
+    let mut bright_high_pass_run_bands = new_bright_high_pass_run_bands(&args);
+    let mut dual_high_pass_run_bands = new_dual_high_pass_run_bands(&args);
+    let mut roi_high_pass_threshold =
+        BoxLocalHighPassThreshold::new(BoxLocalHighPassThresholdConfig {
+            radius: args.mask_radius,
+            dark_contrast: args.roi_mask_offset.unwrap_or(args.mask_offset),
+        });
+    let mut bright_high_pass_threshold =
+        BoxLocalHighPassThreshold::new(BoxLocalHighPassThresholdConfig {
+            radius: args.mask_radius,
+            dark_contrast: args.bright_roi_offset.saturating_neg(),
+        });
+    let mut morphology_open3x3 = Morphology::new(MorphologyConfig {
+        op: MorphologyOp::Open,
+        radius: 1,
+    });
+    let neighborhood = NeighborhoodConfig {
+        radius: 1,
+        threshold: args.cleanup_max_area,
+    };
+    let mut sparse_pruner = SparsePruner::new(neighborhood);
+    let mut majority_filter = MajorityFilter::new(neighborhood);
+    let mut remove_small_noise = RemoveSmallNoise::new(AreaCleanupConfig {
+        max_area: args.cleanup_max_area,
     });
     let mut full_detector = if args.compare_full {
         let mut full_config = ArucoDetectorConfig::default();
@@ -478,6 +2208,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let mut run_length =
         ConnectedComponents::with_algorithm(ConnectedComponentsAlgorithm::RunLength);
+    let mut ccl_parallel_workers = (0..args.mask_row_bands.max(1))
+        .map(|_| ConnectedComponents::with_algorithm(ConnectedComponentsAlgorithm::RunLength))
+        .collect::<Vec<_>>();
+    let mut bright_run_length =
+        ConnectedComponents::with_algorithm(ConnectedComponentsAlgorithm::RunLength);
     let mut block2x2 =
         ConnectedComponents::with_algorithm(ConnectedComponentsAlgorithm::Block2x2RunLength);
     let mut block_decision_tree =
@@ -487,16 +2222,118 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         min_height: args.min_height,
         min_points: 4,
         contour_algorithm: args.roi_contour_algorithm,
+        douglas_peucker_fraction_x1000: args.quad_dp_fraction_x1000,
+        douglas_peucker_min_x100: args.quad_dp_min_x100,
+        preserve_contour_points: args.quad_preserve_contour_points,
     });
     if args.roi_timing_diagnostics {
         quad_finder.set_contour_metrics_level(CvMetricsLevel::Detailed);
     }
+    let mut min_rect_contours = ContourFinder::new(ContourFinderConfig {
+        external_only: true,
+        algorithm: args.roi_contour_algorithm,
+        approximation: ContourApproximationMode::None,
+        output_filter: Some(ContourOutputFilterConfig {
+            min_width: args.min_width,
+            min_height: args.min_height,
+            min_points: 4,
+        }),
+        ..ContourFinderConfig::default()
+    });
+    let mut single_trace_contours = ContourFinder::new(ContourFinderConfig {
+        external_only: true,
+        algorithm: args.roi_contour_algorithm,
+        approximation: contour_approximation_for_candidate_source(args),
+        output_filter: Some(ContourOutputFilterConfig {
+            min_width: args.min_width,
+            min_height: args.min_height,
+            min_points: 4,
+        }),
+        ..ContourFinderConfig::default()
+    });
+    let mut single_trace_quad_extractor = ContourQuadExtractor::new(ContourQuadExtractionConfig {
+        min_width: args.min_width,
+        min_height: args.min_height,
+        min_points: 4,
+        douglas_peucker: Some(DouglasPeuckerConfig {
+            epsilon: 0.0,
+            closed: true,
+            epsilon_policy: DouglasPeuckerEpsilonPolicy::PerimeterFraction {
+                fraction: args.quad_dp_fraction_x1000 as f32 / 1000.0,
+                min: args.quad_dp_min_x100 as f32 / 100.0,
+            },
+        }),
+    });
     let dictionary = dictionary(ArucoDictionaryKind::AprilTag36h11);
-    let mut decoder = QuadDetectionDecoder::new(dictionary, dictionary.max_correction_bits);
+    let mut decoder = QuadDetectionDecoder::new_with_config(
+        dictionary,
+        QuadDetectionDecoderConfig {
+            max_correction_bits: args
+                .decode_corrections
+                .unwrap_or(dictionary.max_correction_bits),
+            sampler: BitGridSamplerConfig {
+                marker_size: dictionary.marker_size,
+                threshold: args.decode_threshold,
+                border_bits: args.decode_border_bits,
+                sample_mode: args.decode_sample_mode,
+            },
+        },
+    );
     let mut roi_quads = ArucoQuads::default();
     let mut detections = ArucoDetections::default();
     let mut component_rois = Vec::new();
     let mut scored_rois = Vec::new();
+    let mut hull_dp_scratch = DouglasPeuckerQuadScratch::default();
+    let mut roi_morph_scratch = RoiMorphScratch::default();
+    if args.total_only {
+        return run_total_only(
+            raw_gray,
+            out,
+            arg_value(&raw, "--csv").map(PathBuf::from),
+            arg_value(&raw, "--detections-csv").map(PathBuf::from),
+            arg_value(&raw, "--quads-csv").map(PathBuf::from),
+            arg_value(&raw, "--rois-csv").map(PathBuf::from),
+            arg_value(&raw, "--components-csv").map(PathBuf::from),
+            args,
+            &mut reader,
+            &mut raw_frame,
+            &mut src,
+            &mut mask,
+            &mut cleanup_mask,
+            &mut run_image,
+            &mut bright_run_image,
+            &mut bright_run_scratch,
+            &mut compact_run_image,
+            &mut bitmask_image,
+            &mut weak_compact_run_image,
+            &mut mask_prep,
+            &mut high_pass_threshold,
+            &mut high_pass_run_bands,
+            &mut compact_high_pass_run_bands,
+            &mut compact_high_pass_mask_bands,
+            &mut bitmask_high_pass_bands,
+            &mut bright_high_pass_run_bands,
+            &mut dual_high_pass_run_bands,
+            &mut roi_high_pass_threshold,
+            &mut bright_high_pass_threshold,
+            &mut morphology_open3x3,
+            &mut sparse_pruner,
+            &mut majority_filter,
+            &mut remove_small_noise,
+            &mut run_length,
+            &mut ccl_parallel_workers,
+            &mut bright_run_length,
+            &mut block2x2,
+            &mut block_decision_tree,
+            &mut quad_finder,
+            &mut decoder,
+            &mut roi_quads,
+            &mut detections,
+            &mut roi_morph_scratch,
+            &mut component_rois,
+            &mut scored_rois,
+        );
+    }
     let mut stats = Stats::default();
     let csv_path = arg_value(&raw, "--csv").map(PathBuf::from);
     let count_baseline_csv = arg_value(&raw, "--count-baseline-csv").map(PathBuf::from);
@@ -509,7 +2346,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut writer = BufWriter::new(File::create(path)?);
         writeln!(
             writer,
-            "frame,full_candidates,full_detections,components,prefiltered,pre_merge_rois,pre_merge_roi_area,pre_merge_max_roi_area,merged_rois,merged_roi_area,merged_max_roi_area,roi_quads,roi_detections,bbox_detections,rejected_width,rejected_height,rejected_area_low,rejected_area_high,rejected_extent_low,rejected_extent_high,rejected_aspect,threshold_us,rle_us,block2x2_us,roi_us,total_estimated_us,total_slack_us,mask_slack_us,ccl_slack_us,roi_slack_us,run_count,zero_overlap_runs,single_overlap_runs,multi_overlap_runs,previous_index_advances,overlap_scan_iterations,root_finds,root_canonical_hits,root_full_walks,union_attempts,parent_rewrites"
+            "frame,full_candidates,full_detections,components,prefiltered,pre_merge_rois,pre_merge_roi_area,pre_merge_max_roi_area,merged_rois,merged_roi_area,merged_max_roi_area,roi_quads,roi_detections,bbox_detections,rejected_width,rejected_height,rejected_area_low,rejected_area_high,rejected_extent_low,rejected_extent_high,rejected_aspect,threshold_us,rle_us,block2x2_us,bright_roi_us,roi_us,total_estimated_us,total_slack_us,mask_slack_us,ccl_slack_us,roi_slack_us,run_count,zero_overlap_runs,single_overlap_runs,multi_overlap_runs,previous_index_advances,overlap_scan_iterations,root_finds,root_canonical_hits,root_full_walks,union_attempts,parent_rewrites"
         )?;
         Some(writer)
     } else {
@@ -548,10 +2385,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             stats.full_detector_candidates.push(full_candidates);
         }
 
-        let start = Instant::now();
+        let threshold_start = Instant::now();
+        let mut bright_roi_runs_prepared = false;
         let mut threshold_diagnostics = eidos_mask::AdaptiveMeanThresholdDiagnostics::default();
         match args.mask_mode {
             MaskMode::AdaptiveMean => {
+                if !matches!(
+                    args.binary_path,
+                    BinaryPath::Mask | BinaryPath::BitMask | BinaryPath::MaskCompactRuns
+                ) {
+                    return Err(
+                        "--binary-path runs/compact-runs currently require --mask-mode box-high-pass"
+                            .into(),
+                    );
+                }
                 if args.mask_row_bands == 1 {
                     mask_prep.apply(ArucoMaskPrepArgs {
                         src: src.as_frame(),
@@ -585,20 +2432,126 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             .saturating_add(band_diagnostics.rows_processed);
                     }
                 }
+                if args.binary_path == BinaryPath::MaskCompactRuns {
+                    compact_run_image.rebuild_from_mask(&mask)?;
+                } else if args.binary_path == BinaryPath::BitMask {
+                    bitmask_image.rebuild_from_mask(&mask)?;
+                }
             }
             MaskMode::BoxLocalHighPass => {
-                if args.mask_row_bands != 1 {
-                    return Err("--mask-row-bands currently applies only to adaptive-mean".into());
+                if args.mask_row_bands != 1
+                    && !matches!(
+                        args.binary_path,
+                        BinaryPath::Runs | BinaryPath::CompactRuns | BinaryPath::BitMask
+                    )
+                {
+                    return Err(
+                        "--mask-row-bands currently applies only to adaptive-mean or box-high-pass runs/compact-runs/bitmask"
+                            .into(),
+                    );
                 }
-                high_pass_threshold.apply(ThresholdArgs {
-                    src: src.as_frame(),
-                    dst: &mut mask,
-                })?;
+                match (args.binary_path, args.mask_cleanup) {
+                    (BinaryPath::Runs, cleanup) if cleanup != MaskCleanup::None => {
+                        return Err(
+                            "--mask-cleanup currently supports --binary-path mask, bitmask, or compact-runs"
+                                .into(),
+                        );
+                    }
+                    (BinaryPath::CompactRuns, cleanup) if cleanup != MaskCleanup::None => {
+                        high_pass_threshold.apply(ThresholdArgs {
+                            src: src.as_frame(),
+                            dst: &mut mask,
+                        })?;
+                    }
+                    (BinaryPath::BitMask, cleanup) if cleanup != MaskCleanup::None => {
+                        high_pass_threshold.apply(ThresholdArgs {
+                            src: src.as_frame(),
+                            dst: &mut mask,
+                        })?;
+                    }
+                    _ => match args.binary_path {
+                        BinaryPath::Mask => {
+                            high_pass_threshold.apply(ThresholdArgs {
+                                src: src.as_frame(),
+                                dst: &mut mask,
+                            })?;
+                        }
+                        BinaryPath::MaskCompactRuns => {
+                            high_pass_threshold.apply(ThresholdArgs {
+                                src: src.as_frame(),
+                                dst: &mut mask,
+                            })?;
+                            compact_run_image.rebuild_from_mask(&mask)?;
+                        }
+                        BinaryPath::Runs => {
+                            if args.bright_roi
+                                && args.bright_roi_single_pass
+                                && !args.bright_roi_deferred
+                                && args.bright_roi_fixed_threshold.is_none()
+                            {
+                                apply_high_pass_dark_bright_runs_row_bands(
+                                    &args,
+                                    src.as_frame(),
+                                    &mut run_image,
+                                    None,
+                                    &mut dual_high_pass_run_bands,
+                                )?;
+                                bright_roi_runs_prepared = true;
+                            } else if args.run_bands_direct && args.mask_row_bands > 1 {
+                                apply_high_pass_runs_to_row_bands(
+                                    &args,
+                                    src.as_frame(),
+                                    &mut high_pass_run_bands,
+                                    ThresholdPolarity::BinaryInv,
+                                )?;
+                            } else if args.mask_row_bands == 1 {
+                                high_pass_threshold.apply_runs(src.as_frame(), &mut run_image)?;
+                            } else {
+                                apply_high_pass_runs_row_bands(
+                                    &args,
+                                    src.as_frame(),
+                                    &mut run_image,
+                                    &mut high_pass_run_bands,
+                                )?;
+                            }
+                        }
+                        BinaryPath::CompactRuns => {
+                            if args.run_bands_direct && args.mask_row_bands > 1 {
+                                if mask_raw.is_some() {
+                                    apply_high_pass_compact_runs_to_row_bands_with_mask(
+                                        &args,
+                                        src.as_frame(),
+                                        &mut compact_high_pass_run_bands,
+                                        &mut compact_high_pass_mask_bands,
+                                        ThresholdPolarity::BinaryInv,
+                                    )?;
+                                } else {
+                                    apply_high_pass_compact_runs_to_row_bands(
+                                        &args,
+                                        src.as_frame(),
+                                        &mut compact_high_pass_run_bands,
+                                        ThresholdPolarity::BinaryInv,
+                                    )?;
+                                }
+                            } else {
+                                high_pass_threshold
+                                    .apply_compact_runs(src.as_frame(), &mut compact_run_image)?;
+                            }
+                        }
+                        BinaryPath::BitMask => {
+                            high_pass_threshold
+                                .apply_bitmask(src.as_frame(), &mut bitmask_image)?;
+                        }
+                    },
+                }
                 threshold_diagnostics = high_pass_threshold.diagnostics();
             }
         }
-        let threshold_elapsed = start.elapsed();
-        stats.threshold.push(threshold_elapsed);
+        if args.effective_roi_mask_mode() == RoiMaskMode::FullWeakRuns {
+            roi_high_pass_threshold
+                .apply_compact_runs(src.as_frame(), &mut weak_compact_run_image)?;
+        }
+        let threshold_op_elapsed = threshold_start.elapsed();
         stats.threshold_column_init.push(Duration::from_nanos(
             threshold_diagnostics.column_init_ns as u64,
         ));
@@ -608,13 +2561,117 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         stats.threshold_rows.push(Duration::from_nanos(
             threshold_diagnostics.threshold_rows_ns as u64,
         ));
-        if let Some(writer) = &mut mask_raw {
-            write_mask_visible_rows(writer, &mask, args.width)?;
-        }
-
         let ccl_filter = component_filter_config(args);
         let start = Instant::now();
-        if args.roi_ccl == RoiCcl::RunLengthBanded {
+        if args.binary_path == BinaryPath::Runs {
+            if args.roi_ccl != RoiCcl::RunLength {
+                return Err("--binary-path runs currently requires --roi-ccl run-length".into());
+            }
+            if args.run_bands_direct && args.mask_row_bands > 1 {
+                let band_count = args
+                    .mask_row_bands
+                    .max(1)
+                    .min(args.height)
+                    .min(high_pass_run_bands.len());
+                run_length.apply_sorted_binary_runs_without_label_image_with_component_filter(
+                    args.width as u32,
+                    args.height as u32,
+                    high_pass_run_bands[..band_count]
+                        .iter()
+                        .flat_map(|(_, runs)| runs.iter().copied()),
+                    high_pass_run_count(&high_pass_run_bands, band_count),
+                    ccl_filter,
+                )?;
+            } else {
+                run_length.apply_run_image_without_label_image_with_component_filter(
+                    &run_image, ccl_filter,
+                )?;
+            }
+        } else if args.binary_path == BinaryPath::CompactRuns
+            && args.run_bands_direct
+            && args.mask_row_bands > 1
+        {
+            if args.roi_ccl != RoiCcl::RunLength {
+                return Err(
+                    "--binary-path compact-runs currently requires --roi-ccl run-length".into(),
+                );
+            }
+            let band_count = args
+                .mask_row_bands
+                .max(1)
+                .min(args.height)
+                .min(compact_high_pass_run_bands.len());
+            let bands = compact_high_pass_run_bands[..band_count]
+                .iter()
+                .map(|(_, runs, row_start)| (*row_start, runs));
+            let run_count_hint =
+                compact_high_pass_run_count(&compact_high_pass_run_bands, band_count);
+            if args.ccl_prune_isolated_run_width > 0 {
+                run_length.apply_sorted_binary_runs_without_label_image_with_component_filter(
+                    args.width as u32,
+                    args.height as u32,
+                    PrunedCompactRunBandIter::new(
+                        &compact_high_pass_run_bands,
+                        band_count,
+                        args.ccl_prune_isolated_run_width,
+                        args.ccl_prune_isolated_run_gap,
+                    ),
+                    run_count_hint,
+                    ccl_filter,
+                )?;
+            } else if args.ccl_parallel_bands {
+                #[cfg(feature = "rayon")]
+                {
+                    let worker_count = args
+                        .rayon_threads
+                        .unwrap_or(band_count)
+                        .max(1)
+                        .min(band_count)
+                        .min(ccl_parallel_workers.len());
+                    run_length
+                        .apply_compact_run_bands_parallel_without_label_image_with_component_filter(
+                            args.width as u32,
+                            args.height as u32,
+                            bands,
+                            run_count_hint,
+                            ccl_filter,
+                            &mut ccl_parallel_workers[..worker_count],
+                        )?;
+                }
+                #[cfg(not(feature = "rayon"))]
+                unreachable!("--ccl-parallel-bands is rejected without the rayon feature");
+            } else {
+                run_length.apply_compact_run_bands_without_label_image_with_component_filter(
+                    args.width as u32,
+                    args.height as u32,
+                    bands,
+                    run_count_hint,
+                    ccl_filter,
+                )?;
+            }
+        } else if matches!(
+            args.binary_path,
+            BinaryPath::CompactRuns | BinaryPath::MaskCompactRuns
+        ) {
+            if args.roi_ccl != RoiCcl::RunLength {
+                return Err(
+                    "--binary-path compact-runs/mask-compact-runs currently requires --roi-ccl run-length"
+                        .into(),
+                );
+            }
+            run_length.apply_compact_run_image_without_label_image_with_component_filter(
+                &compact_run_image,
+                ccl_filter,
+            )?;
+        } else if args.binary_path == BinaryPath::BitMask {
+            if args.roi_ccl != RoiCcl::RunLength {
+                return Err("--binary-path bitmask currently requires --roi-ccl run-length".into());
+            }
+            run_length.apply_bitmask_without_label_image_with_component_filter(
+                &bitmask_image,
+                ccl_filter,
+            )?;
+        } else if args.roi_ccl == RoiCcl::RunLengthBanded {
             run_length.apply_run_length_banded_without_label_image_with_component_filter(
                 ConnectedComponentsArgs { mask: &mask },
                 args.ccl_bands,
@@ -694,6 +2751,65 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .run_length_scratch_bytes
             .push(run_length.scratch_capacity_bytes());
 
+        let cleanup_start = Instant::now();
+        if args.mask_cleanup != MaskCleanup::None {
+            apply_mask_cleanup(
+                args.mask_cleanup,
+                &mut mask,
+                &mut cleanup_mask,
+                &mut morphology_open3x3,
+                &mut sparse_pruner,
+                &mut majority_filter,
+                &mut remove_small_noise,
+            )?;
+            if matches!(
+                args.binary_path,
+                BinaryPath::CompactRuns | BinaryPath::MaskCompactRuns
+            ) {
+                compact_run_image.rebuild_from_mask(&mask)?;
+            } else if args.binary_path == BinaryPath::BitMask {
+                bitmask_image.rebuild_from_mask(&mask)?;
+            }
+        }
+        let cleanup_elapsed = cleanup_start.elapsed();
+
+        let materialize_start = Instant::now();
+        if mask_raw.is_some() {
+            match args.binary_path {
+                BinaryPath::Mask => {}
+                BinaryPath::MaskCompactRuns => {}
+                BinaryPath::Runs => run_image.write_mask(&mut mask)?,
+                BinaryPath::CompactRuns if args.run_bands_direct && args.mask_row_bands > 1 => {}
+                BinaryPath::CompactRuns => compact_run_image.write_mask(&mut mask)?,
+                BinaryPath::BitMask => bitmask_image.write_mask(&mut mask)?,
+            }
+        }
+        let materialize_elapsed = materialize_start.elapsed();
+        let threshold_elapsed = threshold_op_elapsed
+            .saturating_add(cleanup_elapsed)
+            .saturating_add(materialize_elapsed);
+        stats.threshold.push(threshold_elapsed);
+        stats.threshold_materialize.push(materialize_elapsed);
+        if let Some(writer) = &mut mask_raw {
+            if args.binary_path == BinaryPath::CompactRuns
+                && args.run_bands_direct
+                && args.mask_row_bands > 1
+            {
+                let band_count = args
+                    .mask_row_bands
+                    .max(1)
+                    .min(args.height)
+                    .min(compact_high_pass_mask_bands.len());
+                write_mask_byte_bands(
+                    writer,
+                    args.width,
+                    &compact_high_pass_mask_bands[..band_count],
+                )?;
+            } else {
+                write_mask_visible_rows(writer, &mask, args.width)?;
+            }
+        }
+
         let start = Instant::now();
         let mut block_filter = FilterStats::default();
         let mut block_elapsed = Duration::ZERO;
@@ -765,6 +2881,55 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .block_decision_tree_scratch_bytes
                 .push(block_decision_tree.scratch_capacity_bytes());
         }
+        let bright_roi_start = Instant::now();
+        if args.bright_roi && !args.bright_roi_deferred {
+            if bright_roi_runs_prepared {
+                let band_count = args
+                    .mask_row_bands
+                    .max(1)
+                    .min(args.height)
+                    .min(dual_high_pass_run_bands.len());
+                bright_run_length
+                    .apply_sorted_binary_runs_without_label_image_with_component_filter(
+                        args.width as u32,
+                        args.height as u32,
+                        dual_high_pass_run_bands[..band_count]
+                            .iter()
+                            .flat_map(|(_, _, runs)| runs.iter().copied()),
+                        dual_bright_run_count(&dual_high_pass_run_bands, band_count),
+                        bright_component_filter_config(args),
+                    )?;
+            } else if let Some(threshold) = args.bright_roi_fixed_threshold {
+                emit_fixed_bright_runs(
+                    &raw_frame,
+                    args.width,
+                    args.height,
+                    threshold,
+                    &mut bright_run_image,
+                    &mut bright_run_scratch,
+                )?;
+            } else {
+                apply_high_pass_runs_row_bands_with_polarity(
+                    &args,
+                    src.as_frame(),
+                    &mut bright_run_image,
+                    &mut bright_high_pass_run_bands,
+                    ThresholdPolarity::Binary,
+                )?;
+            }
+            if !bright_roi_runs_prepared {
+                bright_run_length.apply_run_image_without_label_image_with_component_filter(
+                    &bright_run_image,
+                    bright_component_filter_config(args),
+                )?;
+            }
+        }
+        let bright_roi_elapsed = if args.bright_roi {
+            bright_roi_start.elapsed()
+        } else {
+            Duration::ZERO
+        };
+        stats.bright_roi_proposal.push(bright_roi_elapsed);
 
         let selected_filter = match args.roi_ccl {
             RoiCcl::RunLength | RoiCcl::RunLengthBanded => run_filter,
@@ -809,16 +2974,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             RoiCcl::BlockDecisionTree => block_decision_tree.components(),
         };
         let score_rois = args.max_rois != usize::MAX;
-        for component in roi_components
-            .items
-            .iter()
-            .copied()
-            .filter(|component| component_passes(*component, args))
-        {
-            let roi = component_roi(component, args);
-            component_rois.push(roi);
-            if score_rois {
-                scored_rois.push((component_score(component), roi));
+        if args.rescue_min_extent_percent.is_none() {
+            for component in roi_components.items.iter().copied() {
+                let roi = component_roi(component, args);
+                component_rois.push(roi);
+                if score_rois {
+                    scored_rois.push((component_score(component), roi));
+                }
+            }
+        } else {
+            for component in
+                roi_components.items.iter().copied().filter(|component| {
+                    component_passes_after_component_prefilter(*component, args)
+                })
+            {
+                let roi = component_roi(component, args);
+                component_rois.push(roi);
+                if score_rois {
+                    scored_rois.push((component_score(component), roi));
+                }
             }
         }
 
@@ -826,11 +3000,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if args.compare_bbox_decode {
             let bbox_start = Instant::now();
             roi_quads.items.clear();
-            for component in roi_components
-                .items
-                .iter()
-                .copied()
-                .filter(|component| component_passes(*component, args))
+            for component in
+                roi_components.items.iter().copied().filter(|component| {
+                    component_passes_after_component_prefilter(*component, args)
+                })
             {
                 roi_quads.items.push(component_bbox_quad(component));
             }
@@ -841,6 +3014,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 },
                 &mut detections,
             )?;
+            postprocess_detections(args, &raw_frame, &mut detections);
             stats.bbox_decode_total.push(bbox_start.elapsed());
             stats.bbox_candidate_quads.push(roi_quads.items.len());
             bbox_detections = detections.items.len();
@@ -861,6 +3035,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             merge_rois(&mut component_rois, args);
             dedupe_rois(&mut component_rois, args);
         }
+        append_fragment_cluster_rois(&mut component_rois, roi_components.items.as_slice(), args);
+        if args.bright_roi && !args.bright_roi_deferred {
+            append_bright_component_rois(
+                &mut component_rois,
+                bright_run_length.components().items.as_slice(),
+                args,
+            );
+        }
+        expand_final_rois(&mut component_rois, args);
         let merged_roi_count = component_rois.len();
         let merged_roi_area = total_roi_area(&component_rois);
         let merged_max_roi_area = max_roi_area(&component_rois);
@@ -877,6 +3060,49 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mut contour_label_setup_us = 0u128;
             let mut contour_raster_follow_us = 0u128;
             let mut contour_filter_us = 0u128;
+            prepare_roi_quad_mask(
+                args,
+                src.as_frame(),
+                &raw_frame,
+                &mut mask,
+                roi,
+                Some(&run_image),
+                if args.run_bands_direct && args.mask_row_bands > 1 {
+                    Some((
+                        &high_pass_run_bands,
+                        args.mask_row_bands
+                            .max(1)
+                            .min(args.height)
+                            .min(high_pass_run_bands.len()),
+                    ))
+                } else {
+                    None
+                },
+                if args.binary_path == BinaryPath::CompactRuns
+                    && args.run_bands_direct
+                    && args.mask_row_bands > 1
+                {
+                    Some((
+                        &compact_high_pass_run_bands,
+                        args.mask_row_bands
+                            .max(1)
+                            .min(args.height)
+                            .min(compact_high_pass_run_bands.len()),
+                    ))
+                } else {
+                    None
+                },
+                Some(&bitmask_image),
+                Some(
+                    if args.effective_roi_mask_mode() == RoiMaskMode::FullWeakRuns {
+                        &weak_compact_run_image
+                    } else {
+                        &compact_run_image
+                    },
+                ),
+                &mut roi_high_pass_threshold,
+            )?;
+            apply_roi_fill_if_requested(args, &mut mask, roi, &mut roi_morph_scratch)?;
             let (empty_rows, non_empty_rows, foreground_pixels, foreground_runs, boundary_edges) =
                 if args.roi_timing_diagnostics {
                     roi_activity(&mask, roi)?
@@ -911,6 +3137,139 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         .apply_roi(CandidateQuadFinderRoiArgs { mask: &mask, roi })?
                         .0;
                     roi_quads.items.extend(quads.items.iter().copied());
+                }
+            }
+            match args.quad_proposal_mode {
+                QuadProposalMode::DouglasPeucker => {}
+                QuadProposalMode::MinAreaRect => {
+                    roi_quads.items.truncate(before_quads);
+                    apply_roi_min_area_rect_quads_into(
+                        args,
+                        &mut min_rect_contours,
+                        &mask,
+                        roi,
+                        &mut roi_quads,
+                    )?;
+                }
+                QuadProposalMode::SideLineFit => {
+                    roi_quads.items.truncate(before_quads);
+                    apply_roi_side_line_fit_quads_into(
+                        args,
+                        &mut min_rect_contours,
+                        &mask,
+                        roi,
+                        &mut roi_quads,
+                    )?;
+                }
+                QuadProposalMode::RunBoundaryHullDp
+                | QuadProposalMode::RunBoundaryExtrema
+                | QuadProposalMode::RoiBox
+                | QuadProposalMode::DouglasPeuckerPlusRunBoundaryHullDp
+                | QuadProposalMode::DouglasPeuckerPlusRunBoundaryExtrema
+                | QuadProposalMode::DouglasPeuckerFallbackRunBoundaryHullDp
+                | QuadProposalMode::DouglasPeuckerFallbackRunBoundaryExtrema => {}
+                QuadProposalMode::DouglasPeuckerPlusMinAreaRect => {
+                    apply_roi_min_area_rect_quads_into(
+                        args,
+                        &mut min_rect_contours,
+                        &mask,
+                        roi,
+                        &mut roi_quads,
+                    )?;
+                }
+                QuadProposalMode::DouglasPeuckerPlusSideLineFit => {
+                    apply_roi_side_line_fit_quads_into(
+                        args,
+                        &mut min_rect_contours,
+                        &mask,
+                        roi,
+                        &mut roi_quads,
+                    )?;
+                }
+                QuadProposalMode::DouglasPeuckerPlusHull => {
+                    let dp_quads = roi_quads.items.len().saturating_sub(before_quads);
+                    if should_apply_plus_hull_after_dp(args, roi, dp_quads) {
+                        apply_roi_hull_dp_quads_into(
+                            args,
+                            &mut min_rect_contours,
+                            &mut hull_dp_scratch,
+                            &mut roi_morph_scratch,
+                            &mask,
+                            roi,
+                            &mut roi_quads,
+                        )?;
+                    }
+                }
+                QuadProposalMode::DouglasPeuckerPlusSideLineFitPlusMinAreaRect => {
+                    apply_roi_side_line_fit_quads_into(
+                        args,
+                        &mut min_rect_contours,
+                        &mask,
+                        roi,
+                        &mut roi_quads,
+                    )?;
+                    apply_roi_min_area_rect_quads_into(
+                        args,
+                        &mut min_rect_contours,
+                        &mask,
+                        roi,
+                        &mut roi_quads,
+                    )?;
+                }
+                QuadProposalMode::DouglasPeuckerFallbackMinAreaRect => {
+                    if roi_quads.items.len() == before_quads {
+                        apply_roi_min_area_rect_quads_into(
+                            args,
+                            &mut min_rect_contours,
+                            &mask,
+                            roi,
+                            &mut roi_quads,
+                        )?;
+                    }
+                }
+                QuadProposalMode::DouglasPeuckerFallbackSideLineFit => {
+                    if roi_quads.items.len() == before_quads {
+                        apply_roi_side_line_fit_quads_into(
+                            args,
+                            &mut min_rect_contours,
+                            &mask,
+                            roi,
+                            &mut roi_quads,
+                        )?;
+                    }
+                }
+                QuadProposalMode::DouglasPeuckerFallbackHull => {
+                    if roi_quads.items.len() == before_quads {
+                        apply_roi_hull_dp_quads_into(
+                            args,
+                            &mut min_rect_contours,
+                            &mut hull_dp_scratch,
+                            &mut roi_morph_scratch,
+                            &mask,
+                            roi,
+                            &mut roi_quads,
+                        )?;
+                    }
+                }
+                QuadProposalMode::DouglasPeuckerFallbackCloseHull => {
+                    if roi_quads.items.len() == before_quads {
+                        close5x5_roi(&mut mask, roi, &mut roi_morph_scratch)?;
+                        quad_finder.apply_roi_quads_into(
+                            CandidateQuadFinderRoiArgs { mask: &mask, roi },
+                            &mut roi_quads,
+                        )?;
+                        if roi_quads.items.len() == before_quads {
+                            apply_roi_hull_dp_quads_into(
+                                args,
+                                &mut min_rect_contours,
+                                &mut hull_dp_scratch,
+                                &mut roi_morph_scratch,
+                                &mask,
+                                roi,
+                                &mut roi_quads,
+                            )?;
+                        }
+                    }
                 }
             }
             if let Some(start) = roi_diag_start {
@@ -1015,6 +3374,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
+        append_fragment_projected_quads(&mut roi_quads, roi_components.items.as_slice(), args);
         let roi_elapsed = roi_start.elapsed();
         stats.roi_contours.push(roi_elapsed);
         stats.roi_candidate_quads.push(roi_quads.items.len());
@@ -1027,6 +3387,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             },
             &mut detections,
         )?;
+        postprocess_detections(args, &raw_frame, &mut detections);
         stats.roi_decode.push(decode_start.elapsed());
         stats.roi_detections.push(detections.items.len());
         stats.roi_total.push(roi_total_start.elapsed());
@@ -1038,6 +3399,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             };
             let estimated = threshold_elapsed
                 .saturating_add(ccl_elapsed)
+                .saturating_add(bright_roi_elapsed)
                 .saturating_add(roi_elapsed);
             stats.estimated_total.push(estimated);
             let estimated_us = estimated.as_micros();
@@ -1136,6 +3498,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 estimated_total_us: estimated_us,
                 threshold_us,
                 ccl_us,
+                bright_roi_us: bright_roi_elapsed.as_micros(),
                 roi_us,
                 total_slack_us,
                 mask_slack_us,
@@ -1171,7 +3534,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             });
             writeln!(
                 writer,
-                "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+                "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
                 stats.frames,
                 full_candidates,
                 full_detections,
@@ -1196,6 +3559,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 threshold_us,
                 run_elapsed.as_micros(),
                 block_elapsed.as_micros(),
+                bright_roi_elapsed.as_micros(),
                 roi_us,
                 estimated_us,
                 total_slack_us,
@@ -1222,6 +3586,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             };
             let estimated = threshold_elapsed
                 .saturating_add(ccl_elapsed)
+                .saturating_add(bright_roi_elapsed)
                 .saturating_add(roi_elapsed);
             stats.estimated_total.push(estimated);
             let estimated_us = estimated.as_micros();
@@ -1320,6 +3685,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 estimated_total_us: estimated_us,
                 threshold_us,
                 ccl_us,
+                bright_roi_us: bright_roi_elapsed.as_micros(),
                 roi_us,
                 total_slack_us,
                 mask_slack_us,
@@ -1390,6 +3756,1263 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
+fn run_total_only(
+    raw_gray: PathBuf,
+    out: Option<PathBuf>,
+    csv_path: Option<PathBuf>,
+    detections_csv_path: Option<PathBuf>,
+    quads_csv_path: Option<PathBuf>,
+    rois_csv_path: Option<PathBuf>,
+    components_csv_path: Option<PathBuf>,
+    args: Args,
+    reader: &mut BufReader<File>,
+    raw_frame: &mut [u8],
+    src: &mut LumaFrame,
+    mask: &mut MaskFrame,
+    cleanup_mask: &mut MaskFrame,
+    run_image: &mut RunImage,
+    bright_run_image: &mut RunImage,
+    bright_run_scratch: &mut Vec<BinaryRun>,
+    compact_run_image: &mut CompactRunImage,
+    bitmask_image: &mut BitMaskImage,
+    weak_compact_run_image: &mut CompactRunImage,
+    mask_prep: &mut ArucoMaskPrep,
+    high_pass_threshold: &mut BoxLocalHighPassThreshold,
+    high_pass_run_bands: &mut [HighPassRunBand],
+    compact_high_pass_run_bands: &mut [CompactHighPassRunBand],
+    _compact_high_pass_mask_bands: &mut [Vec<u8>],
+    bitmask_high_pass_bands: &mut [BitmaskHighPassBand],
+    bright_high_pass_run_bands: &mut [HighPassRunBand],
+    dual_high_pass_run_bands: &mut [DualHighPassRunBand],
+    roi_high_pass_threshold: &mut BoxLocalHighPassThreshold,
+    _bright_high_pass_threshold: &mut BoxLocalHighPassThreshold,
+    morphology_open3x3: &mut Morphology,
+    sparse_pruner: &mut SparsePruner,
+    majority_filter: &mut MajorityFilter,
+    remove_small_noise: &mut RemoveSmallNoise,
+    run_length: &mut ConnectedComponents,
+    ccl_parallel_workers: &mut [ConnectedComponents],
+    bright_run_length: &mut ConnectedComponents,
+    block2x2: &mut ConnectedComponents,
+    block_decision_tree: &mut ConnectedComponents,
+    quad_finder: &mut CandidateQuadFinder,
+    decoder: &mut QuadDetectionDecoder,
+    roi_quads: &mut ArucoQuads,
+    detections: &mut ArucoDetections,
+    roi_morph_scratch: &mut RoiMorphScratch,
+    component_rois: &mut Vec<FrameRoi>,
+    scored_rois: &mut Vec<(u64, FrameRoi)>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut totals_ns = Vec::new();
+    let mut mask_ns = Vec::new();
+    let mut ccl_roi_ns = Vec::new();
+    let mut quad_ns = Vec::new();
+    let mut decode_ns = Vec::new();
+    let mut mask_band_ns = (0..args.mask_row_bands.max(1))
+        .map(|_| Vec::new())
+        .collect::<Vec<Vec<u128>>>();
+    let mut frame_mask_band_ns = vec![0u128; args.mask_row_bands.max(1)];
+    let mut ccl_scan_ns = Vec::new();
+    let mut ccl_finalize_ns = Vec::new();
+    let mut ccl_run_counts = Vec::new();
+    let mut ccl_component_counts = Vec::new();
+    let mut ccl_kept_counts = Vec::new();
+    let mut roi_materialize_ns = Vec::new();
+    let mut roi_trace_ns = Vec::new();
+    let mut roi_counts = Vec::new();
+    let mut roi_quad_counts = Vec::new();
+    let mut roi_max_single_ns = Vec::new();
+    let mut roi_max_single_area = Vec::new();
+    let mut roi_max_single_quads = Vec::new();
+    let mut mask_column_init_ns = Vec::new();
+    let mut mask_column_update_ns = Vec::new();
+    let mut mask_threshold_rows_ns = Vec::new();
+    let mut mask_rows_processed = Vec::new();
+    let mut detection_counts = Vec::new();
+    let mut csv = if let Some(path) = &csv_path {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let mut writer = BufWriter::new(File::create(path)?);
+        writeln!(writer, "frame,total_us,detections")?;
+        Some(writer)
+    } else {
+        None
+    };
+    let mut detections_csv = if let Some(path) = &detections_csv_path {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let mut writer = BufWriter::new(File::create(path)?);
+        writeln!(writer, "frame,detections,ids,corners")?;
+        Some(writer)
+    } else {
+        None
+    };
+    let mut quads_csv = if let Some(path) = &quads_csv_path {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let mut writer = BufWriter::new(File::create(path)?);
+        writeln!(writer, "frame,quads,corners")?;
+        Some(writer)
+    } else {
+        None
+    };
+    let mut rois_csv = if let Some(path) = &rois_csv_path {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let mut writer = BufWriter::new(File::create(path)?);
+        writeln!(writer, "frame,rois,boxes")?;
+        Some(writer)
+    } else {
+        None
+    };
+    let mut components_csv = if let Some(path) = &components_csv_path {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let mut writer = BufWriter::new(File::create(path)?);
+        writeln!(
+            writer,
+            "frame,index,x,y,width,height,area,extent_percent,aspect_x100,passes,rescue_only,reject"
+        )?;
+        Some(writer)
+    } else {
+        None
+    };
+    let mut min_rect_contours = ContourFinder::new(ContourFinderConfig {
+        external_only: true,
+        algorithm: args.roi_contour_algorithm,
+        approximation: ContourApproximationMode::None,
+        output_filter: Some(ContourOutputFilterConfig {
+            min_width: args.min_width,
+            min_height: args.min_height,
+            min_points: 4,
+        }),
+        ..ContourFinderConfig::default()
+    });
+    let mut single_trace_contours = ContourFinder::new(ContourFinderConfig {
+        external_only: true,
+        algorithm: args.roi_contour_algorithm,
+        approximation: contour_approximation_for_candidate_source(args),
+        output_filter: Some(ContourOutputFilterConfig {
+            min_width: args.min_width,
+            min_height: args.min_height,
+            min_points: 4,
+        }),
+        ..ContourFinderConfig::default()
+    });
+    let mut single_trace_quad_extractor = ContourQuadExtractor::new(ContourQuadExtractionConfig {
+        min_width: args.min_width,
+        min_height: args.min_height,
+        min_points: 4,
+        douglas_peucker: Some(DouglasPeuckerConfig {
+            epsilon: 0.0,
+            closed: true,
+            epsilon_policy: DouglasPeuckerEpsilonPolicy::PerimeterFraction {
+                fraction: args.quad_dp_fraction_x1000 as f32 / 1000.0,
+                min: args.quad_dp_min_x100 as f32 / 100.0,
+            },
+        }),
+    });
+    let mut hull_dp_scratch = DouglasPeuckerQuadScratch::default();
+    let mut large_roi_tiles = Vec::new();
+    #[cfg(feature = "rayon")]
+    let mut roi_quad_parallel_workers =
+        if args.roi_quads_parallel && roi_quads_parallel_supported(args) {
+            new_roi_quad_parallel_workers(args)?
+        } else {
+            Vec::new()
+        };
+    #[cfg(not(feature = "rayon"))]
+    if args.roi_quads_parallel {
+        return Err("--roi-quads-parallel requires the rayon feature".into());
+    }
+    loop {
+        match reader.read_exact(raw_frame) {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::UnexpectedEof => break,
+            Err(err) => return Err(err.into()),
+        }
+        copy_gray_to_frame(raw_frame, src)?;
+
+        let total_start = Instant::now();
+        let mut stage_start = args.total_stage_timing.then_some(total_start);
+        if args.total_deep_stage_timing {
+            frame_mask_band_ns.fill(0);
+        }
+        let mut bright_roi_runs_prepared = false;
+        match args.mask_mode {
+            MaskMode::AdaptiveMean => {
+                if !matches!(
+                    args.binary_path,
+                    BinaryPath::Mask | BinaryPath::BitMask | BinaryPath::MaskCompactRuns
+                ) {
+                    return Err(
+                        "--binary-path runs/compact-runs currently require --mask-mode box-high-pass"
+                            .into(),
+                    );
+                }
+                if args.mask_row_bands == 1 {
+                    mask_prep.apply(ArucoMaskPrepArgs {
+                        src: src.as_frame(),
+                        dst: mask,
+                    })?;
+                } else {
+                    let band_height = args.height.div_ceil(args.mask_row_bands).max(1);
+                    for row_start in (0..args.height).step_by(band_height) {
+                        let row_end = row_start.saturating_add(band_height).min(args.height);
+                        mask_prep.apply_row_range(
+                            ArucoMaskPrepArgs {
+                                src: src.as_frame(),
+                                dst: mask,
+                            },
+                            row_start,
+                            row_end,
+                        )?;
+                    }
+                }
+                if args.binary_path == BinaryPath::MaskCompactRuns {
+                    compact_run_image.rebuild_from_mask(mask)?;
+                } else if args.binary_path == BinaryPath::BitMask {
+                    bitmask_image.rebuild_from_mask(mask)?;
+                }
+            }
+            MaskMode::BoxLocalHighPass => {
+                if args.mask_row_bands != 1
+                    && !matches!(
+                        args.binary_path,
+                        BinaryPath::Runs | BinaryPath::CompactRuns | BinaryPath::BitMask
+                    )
+                {
+                    return Err(
+                        "--mask-row-bands currently applies only to adaptive-mean or box-high-pass runs/compact-runs/bitmask"
+                            .into(),
+                    );
+                }
+                match (args.binary_path, args.mask_cleanup) {
+                    (BinaryPath::Runs, cleanup) if cleanup != MaskCleanup::None => {
+                        return Err(
+                            "--mask-cleanup currently supports --binary-path mask, bitmask, or compact-runs"
+                                .into(),
+                        );
+                    }
+                    (BinaryPath::CompactRuns, cleanup) if cleanup != MaskCleanup::None => {
+                        high_pass_threshold.apply(ThresholdArgs {
+                            src: src.as_frame(),
+                            dst: mask,
+                        })?;
+                    }
+                    (BinaryPath::BitMask, cleanup) if cleanup != MaskCleanup::None => {
+                        high_pass_threshold.apply(ThresholdArgs {
+                            src: src.as_frame(),
+                            dst: mask,
+                        })?;
+                    }
+                    _ => match args.binary_path {
+                        BinaryPath::Mask => high_pass_threshold.apply(ThresholdArgs {
+                            src: src.as_frame(),
+                            dst: mask,
+                        })?,
+                        BinaryPath::MaskCompactRuns => {
+                            high_pass_threshold.apply(ThresholdArgs {
+                                src: src.as_frame(),
+                                dst: mask,
+                            })?;
+                            compact_run_image.rebuild_from_mask(mask)?;
+                        }
+                        BinaryPath::Runs => {
+                            if args.bright_roi
+                                && args.bright_roi_single_pass
+                                && !args.bright_roi_deferred
+                                && args.bright_roi_fixed_threshold.is_none()
+                            {
+                                apply_high_pass_dark_bright_runs_row_bands(
+                                    &args,
+                                    src.as_frame(),
+                                    run_image,
+                                    None,
+                                    dual_high_pass_run_bands,
+                                )?;
+                                bright_roi_runs_prepared = true;
+                            } else if args.run_bands_direct && args.mask_row_bands > 1 {
+                                apply_high_pass_runs_to_row_bands(
+                                    &args,
+                                    src.as_frame(),
+                                    high_pass_run_bands,
+                                    ThresholdPolarity::BinaryInv,
+                                )?;
+                            } else if args.mask_row_bands == 1 {
+                                high_pass_threshold.apply_runs(src.as_frame(), run_image)?;
+                            } else {
+                                apply_high_pass_runs_row_bands(
+                                    &args,
+                                    src.as_frame(),
+                                    run_image,
+                                    high_pass_run_bands,
+                                )?;
+                            }
+                        }
+                        BinaryPath::CompactRuns => {
+                            if args.run_bands_direct && args.mask_row_bands > 1 {
+                                if args.total_deep_stage_timing {
+                                    apply_high_pass_compact_runs_to_row_bands_timed(
+                                        &args,
+                                        src.as_frame(),
+                                        compact_high_pass_run_bands,
+                                        ThresholdPolarity::BinaryInv,
+                                        &mut frame_mask_band_ns,
+                                    )?;
+                                } else {
+                                    apply_high_pass_compact_runs_to_row_bands(
+                                        &args,
+                                        src.as_frame(),
+                                        compact_high_pass_run_bands,
+                                        ThresholdPolarity::BinaryInv,
+                                    )?;
+                                }
+                            } else {
+                                high_pass_threshold
+                                    .apply_compact_runs(src.as_frame(), compact_run_image)?;
+                            }
+                        }
+                        BinaryPath::BitMask => {
+                            if args.run_bands_direct && args.mask_row_bands > 1 {
+                                apply_high_pass_bitmask_row_bands(
+                                    &args,
+                                    src.as_frame(),
+                                    bitmask_image,
+                                    bitmask_high_pass_bands,
+                                    ThresholdPolarity::BinaryInv,
+                                )?;
+                            } else {
+                                high_pass_threshold.apply_bitmask(src.as_frame(), bitmask_image)?;
+                            }
+                        }
+                    },
+                }
+            }
+        }
+        if args.effective_roi_mask_mode() == RoiMaskMode::FullWeakRuns {
+            roi_high_pass_threshold.apply_compact_runs(src.as_frame(), weak_compact_run_image)?;
+        }
+
+        if args.mask_cleanup != MaskCleanup::None {
+            apply_mask_cleanup(
+                args.mask_cleanup,
+                mask,
+                cleanup_mask,
+                morphology_open3x3,
+                sparse_pruner,
+                majority_filter,
+                remove_small_noise,
+            )?;
+            if matches!(
+                args.binary_path,
+                BinaryPath::CompactRuns | BinaryPath::MaskCompactRuns
+            ) {
+                compact_run_image.rebuild_from_mask(mask)?;
+            } else if args.binary_path == BinaryPath::BitMask {
+                bitmask_image.rebuild_from_mask(mask)?;
+            }
+        }
+        if let Some(start) = stage_start {
+            let now = Instant::now();
+            mask_ns.push(now.duration_since(start).as_nanos());
+            stage_start = Some(now);
+        }
+        if args.total_deep_stage_timing {
+            for (dst, value) in mask_band_ns
+                .iter_mut()
+                .zip(frame_mask_band_ns.iter().copied())
+            {
+                dst.push(value);
+            }
+            let mut column_init_ns = 0u128;
+            let mut column_update_ns = 0u128;
+            let mut threshold_rows_ns = 0u128;
+            let mut rows_processed = 0usize;
+            if args.binary_path == BinaryPath::CompactRuns
+                && args.run_bands_direct
+                && args.mask_row_bands > 1
+            {
+                let band_count = args
+                    .mask_row_bands
+                    .max(1)
+                    .min(args.height)
+                    .min(compact_high_pass_run_bands.len());
+                for (threshold, _, _) in compact_high_pass_run_bands[..band_count].iter() {
+                    let diagnostics = threshold.diagnostics();
+                    column_init_ns = column_init_ns.saturating_add(diagnostics.column_init_ns);
+                    column_update_ns =
+                        column_update_ns.saturating_add(diagnostics.column_update_ns);
+                    threshold_rows_ns =
+                        threshold_rows_ns.saturating_add(diagnostics.threshold_rows_ns);
+                    rows_processed = rows_processed.saturating_add(diagnostics.rows_processed);
+                }
+            }
+            mask_column_init_ns.push(column_init_ns);
+            mask_column_update_ns.push(column_update_ns);
+            mask_threshold_rows_ns.push(threshold_rows_ns);
+            mask_rows_processed.push(rows_processed);
+        }
+
+        let ccl_filter = component_filter_config(args);
+        if args.binary_path == BinaryPath::Runs {
+            if args.roi_ccl != RoiCcl::RunLength {
+                return Err("--binary-path runs currently requires --roi-ccl run-length".into());
+            }
+            if args.run_bands_direct && args.mask_row_bands > 1 {
+                let band_count = args
+                    .mask_row_bands
+                    .max(1)
+                    .min(args.height)
+                    .min(high_pass_run_bands.len());
+                run_length.apply_sorted_binary_runs_without_label_image_with_component_filter(
+                    args.width as u32,
+                    args.height as u32,
+                    HighPassRunBandIter::new(&high_pass_run_bands[..band_count]),
+                    high_pass_run_count(high_pass_run_bands, band_count),
+                    ccl_filter,
+                )?;
+            } else {
+                run_length.apply_run_image_without_label_image_with_component_filter(
+                    run_image, ccl_filter,
+                )?;
+            }
+        } else if matches!(
+            args.binary_path,
+            BinaryPath::CompactRuns | BinaryPath::MaskCompactRuns
+        ) {
+            if args.roi_ccl != RoiCcl::RunLength {
+                return Err(
+                    "--binary-path compact-runs/mask-compact-runs currently requires --roi-ccl run-length"
+                        .into(),
+                );
+            }
+            if args.binary_path == BinaryPath::CompactRuns
+                && args.run_bands_direct
+                && args.mask_row_bands > 1
+            {
+                let band_count = args
+                    .mask_row_bands
+                    .max(1)
+                    .min(args.height)
+                    .min(compact_high_pass_run_bands.len());
+                let bands = compact_high_pass_run_bands[..band_count]
+                    .iter()
+                    .map(|(_, runs, row_start)| (*row_start, runs));
+                let run_count_hint =
+                    compact_high_pass_run_count(compact_high_pass_run_bands, band_count);
+                if args.ccl_prune_isolated_run_width > 0 {
+                    run_length.apply_sorted_binary_runs_without_label_image_with_component_filter(
+                        args.width as u32,
+                        args.height as u32,
+                        PrunedCompactRunBandIter::new(
+                            compact_high_pass_run_bands,
+                            band_count,
+                            args.ccl_prune_isolated_run_width,
+                            args.ccl_prune_isolated_run_gap,
+                        ),
+                        run_count_hint,
+                        ccl_filter,
+                    )?;
+                } else if args.ccl_parallel_bands {
+                    #[cfg(feature = "rayon")]
+                    {
+                        let worker_count = args
+                            .rayon_threads
+                            .unwrap_or(band_count)
+                            .max(1)
+                            .min(band_count)
+                            .min(ccl_parallel_workers.len());
+                        run_length
+                            .apply_compact_run_bands_parallel_without_label_image_with_component_filter(
+                            args.width as u32,
+                            args.height as u32,
+                            bands,
+                            run_count_hint,
+                            ccl_filter,
+                            &mut ccl_parallel_workers[..worker_count],
+                            )?;
+                    }
+                    #[cfg(not(feature = "rayon"))]
+                    unreachable!("--ccl-parallel-bands is rejected without the rayon feature");
+                } else {
+                    run_length.apply_compact_run_bands_without_label_image_with_component_filter(
+                        args.width as u32,
+                        args.height as u32,
+                        bands,
+                        run_count_hint,
+                        ccl_filter,
+                    )?;
+                }
+            } else {
+                run_length.apply_compact_run_image_without_label_image_with_component_filter(
+                    compact_run_image,
+                    ccl_filter,
+                )?;
+            }
+        } else if args.binary_path == BinaryPath::BitMask {
+            if args.roi_ccl != RoiCcl::RunLength {
+                return Err("--binary-path bitmask currently requires --roi-ccl run-length".into());
+            }
+            run_length.apply_bitmask_without_label_image_with_component_filter(
+                bitmask_image,
+                ccl_filter,
+            )?;
+        } else if args.roi_ccl == RoiCcl::RunLengthBanded {
+            run_length.apply_run_length_banded_without_label_image_with_component_filter(
+                ConnectedComponentsArgs { mask },
+                args.ccl_bands,
+                Some(ccl_filter),
+            )?;
+        } else {
+            run_length.apply_without_label_image_with_component_filter(
+                ConnectedComponentsArgs { mask },
+                ccl_filter,
+            )?;
+        }
+
+        if args.compare_block2x2 || args.roi_ccl == RoiCcl::Block2x2 {
+            block2x2.apply_without_label_image_with_component_filter(
+                ConnectedComponentsArgs { mask },
+                ccl_filter,
+            )?;
+        }
+        if args.compare_block_decision_tree || args.roi_ccl == RoiCcl::BlockDecisionTree {
+            block_decision_tree.apply_without_label_image_with_component_filter(
+                ConnectedComponentsArgs { mask },
+                ccl_filter,
+            )?;
+        }
+        if args.bright_roi {
+            if bright_roi_runs_prepared {
+                let band_count = args
+                    .mask_row_bands
+                    .max(1)
+                    .min(args.height)
+                    .min(dual_high_pass_run_bands.len());
+                bright_run_length
+                    .apply_sorted_binary_runs_without_label_image_with_component_filter(
+                        args.width as u32,
+                        args.height as u32,
+                        dual_high_pass_run_bands[..band_count]
+                            .iter()
+                            .flat_map(|(_, _, runs)| runs.iter().copied()),
+                        dual_bright_run_count(dual_high_pass_run_bands, band_count),
+                        bright_component_filter_config(args),
+                    )?;
+            } else if let Some(threshold) = args.bright_roi_fixed_threshold {
+                emit_fixed_bright_runs(
+                    raw_frame,
+                    args.width,
+                    args.height,
+                    threshold,
+                    bright_run_image,
+                    bright_run_scratch,
+                )?;
+            } else {
+                apply_high_pass_runs_row_bands_with_polarity(
+                    &args,
+                    src.as_frame(),
+                    bright_run_image,
+                    bright_high_pass_run_bands,
+                    ThresholdPolarity::Binary,
+                )?;
+            }
+            if !bright_roi_runs_prepared {
+                bright_run_length.apply_run_image_without_label_image_with_component_filter(
+                    bright_run_image,
+                    bright_component_filter_config(args),
+                )?;
+            }
+        }
+
+        roi_quads.items.clear();
+        detections.items.clear();
+        component_rois.clear();
+        scored_rois.clear();
+        let roi_components = match args.roi_ccl {
+            RoiCcl::RunLength | RoiCcl::RunLengthBanded => run_length.components(),
+            RoiCcl::Block2x2 => block2x2.components(),
+            RoiCcl::BlockDecisionTree => block_decision_tree.components(),
+        };
+        if args.total_deep_stage_timing {
+            let diagnostics = match args.roi_ccl {
+                RoiCcl::RunLength | RoiCcl::RunLengthBanded => run_length.diagnostics(),
+                RoiCcl::Block2x2 => block2x2.diagnostics(),
+                RoiCcl::BlockDecisionTree => block_decision_tree.diagnostics(),
+            };
+            ccl_scan_ns.push(diagnostics.scan_ns);
+            ccl_finalize_ns.push(diagnostics.finalize_ns);
+            ccl_run_counts.push(diagnostics.run_count);
+            ccl_component_counts.push(diagnostics.component_count);
+            ccl_kept_counts.push(roi_components.items.len());
+        }
+        if let Some(writer) = &mut components_csv {
+            for (index, component) in roi_components.items.iter().copied().enumerate() {
+                write_component_debug_row(writer, totals_ns.len(), index, component, args)?;
+            }
+        }
+        let score_rois = args.max_rois != usize::MAX;
+        for component in roi_components
+            .items
+            .iter()
+            .copied()
+            .filter(|component| component_passes_after_component_prefilter(*component, args))
+        {
+            let roi = component_roi(component, args);
+            component_rois.push(roi);
+            if score_rois {
+                scored_rois.push((component_score(component), roi));
+            }
+        }
+        merge_rois(component_rois, args);
+        dedupe_rois(component_rois, args);
+        if score_rois && component_rois.len() > args.max_rois {
+            scored_rois.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+            component_rois.clear();
+            for (_, roi) in scored_rois.iter().copied().take(args.max_rois) {
+                component_rois.push(roi);
+            }
+            merge_rois(component_rois, args);
+            dedupe_rois(component_rois, args);
+        }
+        append_fragment_cluster_rois(component_rois, roi_components.items.as_slice(), args);
+        let bright_guard_rois = if args.bright_roi_deferred {
+            component_rois.clone()
+        } else {
+            Vec::new()
+        };
+        if args.bright_roi && !args.bright_roi_deferred {
+            append_bright_component_rois(
+                component_rois,
+                bright_run_length.components().items.as_slice(),
+                args,
+            );
+        }
+        expand_final_rois(component_rois, args);
+        if let Some(writer) = &mut rois_csv {
+            writeln!(
+                writer,
+                "{},{},{}",
+                totals_ns.len(),
+                component_rois.len(),
+                rois_csv_boxes(component_rois)
+            )?;
+        }
+        if let Some(start) = stage_start {
+            let now = Instant::now();
+            ccl_roi_ns.push(now.duration_since(start).as_nanos());
+            stage_start = Some(now);
+        }
+
+        let mut frame_roi_deep_timing = RoiQuadDeepTiming::default();
+        #[cfg(feature = "rayon")]
+        if args.roi_quads_parallel && !roi_quad_parallel_workers.is_empty() {
+            process_roi_quads_parallel_compact_runs(
+                args,
+                compact_high_pass_run_bands,
+                component_rois.as_slice(),
+                &mut roi_quad_parallel_workers,
+                roi_quads,
+                args.total_deep_stage_timing
+                    .then_some(&mut frame_roi_deep_timing),
+            )?;
+        } else {
+            process_roi_quads_serial(
+                args,
+                src.as_frame(),
+                raw_frame,
+                mask,
+                run_image,
+                high_pass_run_bands,
+                compact_high_pass_run_bands,
+                bitmask_image,
+                compact_run_image,
+                weak_compact_run_image,
+                roi_high_pass_threshold,
+                quad_finder,
+                &mut min_rect_contours,
+                &mut single_trace_contours,
+                &mut single_trace_quad_extractor,
+                &mut hull_dp_scratch,
+                &mut large_roi_tiles,
+                component_rois.as_slice(),
+                roi_morph_scratch,
+                roi_quads,
+                args.total_deep_stage_timing
+                    .then_some(&mut frame_roi_deep_timing),
+            )?;
+        }
+        #[cfg(not(feature = "rayon"))]
+        process_roi_quads_serial(
+            args,
+            src.as_frame(),
+            raw_frame,
+            mask,
+            run_image,
+            high_pass_run_bands,
+            compact_high_pass_run_bands,
+            bitmask_image,
+            compact_run_image,
+            weak_compact_run_image,
+            roi_high_pass_threshold,
+            quad_finder,
+            &mut min_rect_contours,
+            &mut single_trace_contours,
+            &mut single_trace_quad_extractor,
+            &mut hull_dp_scratch,
+            &mut large_roi_tiles,
+            component_rois.as_slice(),
+            roi_morph_scratch,
+            roi_quads,
+            args.total_deep_stage_timing
+                .then_some(&mut frame_roi_deep_timing),
+        )?;
+        if args.total_deep_stage_timing {
+            roi_materialize_ns.push(frame_roi_deep_timing.materialize_ns);
+            roi_trace_ns.push(frame_roi_deep_timing.trace_ns);
+            roi_counts.push(frame_roi_deep_timing.roi_count);
+            roi_quad_counts.push(frame_roi_deep_timing.quad_count);
+            roi_max_single_ns.push(frame_roi_deep_timing.max_roi_ns);
+            roi_max_single_area.push(frame_roi_deep_timing.max_roi_area);
+            roi_max_single_quads.push(frame_roi_deep_timing.max_roi_quads);
+        }
+        if let Some(start) = stage_start {
+            let now = Instant::now();
+            quad_ns.push(now.duration_since(start).as_nanos());
+            stage_start = Some(now);
+        }
+        if let Some(writer) = &mut quads_csv {
+            append_fragment_projected_quads(roi_quads, roi_components.items.as_slice(), args);
+            dedup_roi_quads_before_decode(roi_quads);
+            writeln!(
+                writer,
+                "{},{},{}",
+                totals_ns.len(),
+                roi_quads.items.len(),
+                quads_corners_csv(roi_quads)
+            )?;
+        }
+        if quads_csv.is_none() {
+            append_fragment_projected_quads(roi_quads, roi_components.items.as_slice(), args);
+            dedup_roi_quads_before_decode(roi_quads);
+        }
+        decoder.apply_into(
+            DecodeQuadsArgs {
+                frame: src.as_frame(),
+                quads: roi_quads,
+            },
+            detections,
+        )?;
+        postprocess_detections(args, raw_frame, detections);
+        if args.bright_roi
+            && args.bright_roi_deferred
+            && bright_roi_deferred_should_trigger(
+                args,
+                detections.items.len(),
+                roi_components
+                    .items
+                    .iter()
+                    .copied()
+                    .filter(|component| {
+                        component_passes_after_component_prefilter(*component, args)
+                    })
+                    .count(),
+            )
+        {
+            if let Some(threshold) = args.bright_roi_fixed_threshold {
+                emit_fixed_bright_runs(
+                    raw_frame,
+                    args.width,
+                    args.height,
+                    threshold,
+                    bright_run_image,
+                    bright_run_scratch,
+                )?;
+            } else {
+                apply_high_pass_runs_row_bands_with_polarity(
+                    &args,
+                    src.as_frame(),
+                    bright_run_image,
+                    bright_high_pass_run_bands,
+                    ThresholdPolarity::Binary,
+                )?;
+            }
+            bright_run_length.apply_run_image_without_label_image_with_component_filter(
+                bright_run_image,
+                bright_component_filter_config(args),
+            )?;
+            let normal_roi_count = bright_guard_rois.len();
+            let mut bright_rois = bright_guard_rois.clone();
+            append_bright_component_rois(
+                &mut bright_rois,
+                bright_run_length.components().items.as_slice(),
+                args,
+            );
+            let mut added_bright_rois = bright_rois[normal_roi_count..].to_vec();
+            expand_final_rois(&mut added_bright_rois, args);
+            for roi in added_bright_rois {
+                let before_quads = roi_quads.items.len();
+                prepare_roi_quad_mask(
+                    args,
+                    src.as_frame(),
+                    raw_frame,
+                    mask,
+                    roi,
+                    Some(run_image),
+                    if args.run_bands_direct && args.mask_row_bands > 1 {
+                        Some((
+                            high_pass_run_bands,
+                            args.mask_row_bands
+                                .max(1)
+                                .min(args.height)
+                                .min(high_pass_run_bands.len()),
+                        ))
+                    } else {
+                        None
+                    },
+                    if args.binary_path == BinaryPath::CompactRuns
+                        && args.run_bands_direct
+                        && args.mask_row_bands > 1
+                    {
+                        Some((
+                            compact_high_pass_run_bands,
+                            args.mask_row_bands
+                                .max(1)
+                                .min(args.height)
+                                .min(compact_high_pass_run_bands.len()),
+                        ))
+                    } else {
+                        None
+                    },
+                    Some(bitmask_image),
+                    Some(
+                        if args.effective_roi_mask_mode() == RoiMaskMode::FullWeakRuns {
+                            weak_compact_run_image
+                        } else {
+                            compact_run_image
+                        },
+                    ),
+                    roi_high_pass_threshold,
+                )?;
+                apply_roi_fill_if_requested(args, mask, roi, roi_morph_scratch)?;
+                quad_finder
+                    .apply_roi_quads_into(CandidateQuadFinderRoiArgs { mask, roi }, roi_quads)?;
+                if matches!(
+                    args.quad_proposal_mode,
+                    QuadProposalMode::DouglasPeuckerPlusHull
+                ) && should_apply_plus_hull_after_dp(
+                    args,
+                    roi,
+                    roi_quads.items.len().saturating_sub(before_quads),
+                ) {
+                    apply_roi_hull_dp_quads_into(
+                        args,
+                        &mut min_rect_contours,
+                        &mut hull_dp_scratch,
+                        roi_morph_scratch,
+                        mask,
+                        roi,
+                        roi_quads,
+                    )?;
+                } else if roi_quads.items.len() == before_quads
+                    && matches!(
+                        args.quad_proposal_mode,
+                        QuadProposalMode::DouglasPeuckerFallbackHull
+                            | QuadProposalMode::DouglasPeuckerFallbackCloseHull
+                    )
+                {
+                    apply_roi_hull_dp_quads_into(
+                        args,
+                        &mut min_rect_contours,
+                        &mut hull_dp_scratch,
+                        roi_morph_scratch,
+                        mask,
+                        roi,
+                        roi_quads,
+                    )?;
+                }
+            }
+            dedup_roi_quads_before_decode(roi_quads);
+            decoder.apply_into(
+                DecodeQuadsArgs {
+                    frame: src.as_frame(),
+                    quads: roi_quads,
+                },
+                detections,
+            )?;
+            postprocess_detections(args, raw_frame, detections);
+        }
+        if let Some(start) = stage_start {
+            decode_ns.push(start.elapsed().as_nanos());
+        }
+        let total = total_start.elapsed();
+        let detection_count = detections.items.len();
+        if let Some(writer) = &mut csv {
+            writeln!(
+                writer,
+                "{},{},{}",
+                totals_ns.len(),
+                total.as_micros(),
+                detection_count
+            )?;
+        }
+        if let Some(writer) = &mut detections_csv {
+            writeln!(
+                writer,
+                "{},{},{},{}",
+                totals_ns.len(),
+                detection_count,
+                detection_ids_csv(detections),
+                detection_corners_csv(detections)
+            )?;
+        }
+        totals_ns.push(total.as_nanos());
+        detection_counts.push(detection_count);
+
+        if args.max_frames.is_some_and(|max| totals_ns.len() >= max) {
+            break;
+        }
+    }
+
+    let report = render_total_only_report(
+        &raw_gray,
+        args,
+        &totals_ns,
+        &detection_counts,
+        &mask_ns,
+        &ccl_roi_ns,
+        &quad_ns,
+        &decode_ns,
+        &mask_band_ns,
+        &ccl_scan_ns,
+        &ccl_finalize_ns,
+        &ccl_run_counts,
+        &ccl_component_counts,
+        &ccl_kept_counts,
+        &roi_materialize_ns,
+        &roi_trace_ns,
+        &roi_counts,
+        &roi_quad_counts,
+        &roi_max_single_ns,
+        &roi_max_single_area,
+        &roi_max_single_quads,
+        &mask_column_init_ns,
+        &mask_column_update_ns,
+        &mask_threshold_rows_ns,
+        &mask_rows_processed,
+    );
+    if let Some(out) = out {
+        if let Some(parent) = out.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(out, report)?;
+    } else {
+        print!("{report}");
+    }
+    Ok(())
+}
+
+fn render_total_only_report(
+    raw_gray: &PathBuf,
+    args: Args,
+    totals_ns: &[u128],
+    detection_counts: &[usize],
+    mask_ns: &[u128],
+    ccl_roi_ns: &[u128],
+    quad_ns: &[u128],
+    decode_ns: &[u128],
+    mask_band_ns: &[Vec<u128>],
+    ccl_scan_ns: &[u128],
+    ccl_finalize_ns: &[u128],
+    ccl_run_counts: &[usize],
+    ccl_component_counts: &[usize],
+    ccl_kept_counts: &[usize],
+    roi_materialize_ns: &[u128],
+    roi_trace_ns: &[u128],
+    roi_counts: &[usize],
+    roi_quad_counts: &[usize],
+    roi_max_single_ns: &[u128],
+    roi_max_single_area: &[usize],
+    roi_max_single_quads: &[usize],
+    mask_column_init_ns: &[u128],
+    mask_column_update_ns: &[u128],
+    mask_threshold_rows_ns: &[u128],
+    mask_rows_processed: &[usize],
+) -> String {
+    let summary = DurationSummary::from_ns(totals_ns);
+    let detections = detection_counts.iter().sum::<usize>();
+    let detection_frames = detection_counts.iter().filter(|count| **count > 0).count();
+    let max_per_frame = detection_counts.iter().copied().max().unwrap_or(0);
+    let over_2_5 = totals_ns.iter().filter(|ns| **ns > 2_500_000).count();
+    let over_3_0 = totals_ns.iter().filter(|ns| **ns > 3_000_000).count();
+    let over_3_5 = totals_ns.iter().filter(|ns| **ns > 3_500_000).count();
+    let over_4_0 = totals_ns.iter().filter(|ns| **ns > 4_000_000).count();
+    let mut report = format!(
+        "# ArUco Component Prefilter Total-Only Metrics\n\n\
+         - source: `{}`\n\
+         - size: {}x{}\n\
+         - frames: {}\n\
+         - mode: total-only{}\n\n\
+         | Metric | Avg | P50 | P95 | P99 | Max |\n\
+         | --- | ---: | ---: | ---: | ---: | ---: |\n\
+         | detector_total | {} | {} | {} | {} | {} |\n\n\
+         | Count | Value |\n\
+         | --- | ---: |\n\
+         | detections | {} |\n\
+         | detection_frames | {} |\n\
+         | max_detections_per_frame | {} |\n\
+         | frames_over_2.5ms | {} |\n\
+         | frames_over_3.0ms | {} |\n\
+         | frames_over_3.5ms | {} |\n\
+         | frames_over_4.0ms | {} |\n",
+        raw_gray.display(),
+        args.width,
+        args.height,
+        totals_ns.len(),
+        if args.total_stage_timing {
+            " with lightweight stage timing"
+        } else {
+            "; no stage timing, no per-stage stats, no frame attribution"
+        },
+        format_ns(summary.avg),
+        format_ns(summary.p50),
+        format_ns(summary.p95),
+        format_ns(summary.p99),
+        format_ns(summary.max),
+        detections,
+        detection_frames,
+        max_per_frame,
+        over_2_5,
+        over_3_0,
+        over_3_5,
+        over_4_0
+    );
+    if args.total_stage_timing {
+        report
+            .push_str("\n| Stage | Avg | P50 | P95 | P99 | Max |\n| --- | ---: | ---: | ---: | ---: | ---: |\n");
+        for (name, values) in [
+            ("mask_prep", mask_ns),
+            ("ccl_roi_select", ccl_roi_ns),
+            ("roi_quads", quad_ns),
+            ("decode_post", decode_ns),
+        ] {
+            let summary = DurationSummary::from_ns(values);
+            report.push_str(&format!(
+                "| {} | {} | {} | {} | {} | {} |\n",
+                name,
+                format_ns(summary.avg),
+                format_ns(summary.p50),
+                format_ns(summary.p95),
+                format_ns(summary.p99),
+                format_ns(summary.max)
+            ));
+        }
+    }
+    if args.total_deep_stage_timing {
+        report.push_str(
+            "\n## Deep Timing\n\n\
+             These are diagnostic timings on the same full-video path. Mask band timings are per-band worker elapsed time, so they explain thread balance but do not add up to the wall-clock mask stage.\n\n\
+             | Detail | Avg | P50 | P95 | P99 | Max |\n\
+             | --- | ---: | ---: | ---: | ---: | ---: |\n",
+        );
+        for (index, values) in mask_band_ns.iter().enumerate() {
+            if values.iter().any(|value| *value != 0) {
+                append_duration_summary_row(&mut report, &format!("mask_band_{index}"), values);
+            }
+        }
+        if mask_column_init_ns.iter().any(|value| *value != 0)
+            || mask_column_update_ns.iter().any(|value| *value != 0)
+            || mask_threshold_rows_ns.iter().any(|value| *value != 0)
+        {
+            append_duration_summary_row(&mut report, "mask_column_init", mask_column_init_ns);
+            append_duration_summary_row(&mut report, "mask_column_update", mask_column_update_ns);
+            append_duration_summary_row(&mut report, "mask_threshold_rows", mask_threshold_rows_ns);
+        }
+        append_duration_summary_row(&mut report, "ccl_scan", ccl_scan_ns);
+        append_duration_summary_row(&mut report, "ccl_finalize", ccl_finalize_ns);
+        append_duration_summary_row(&mut report, "roi_materialize", roi_materialize_ns);
+        append_duration_summary_row(&mut report, "roi_trace", roi_trace_ns);
+        append_duration_summary_row(&mut report, "roi_max_single", roi_max_single_ns);
+
+        report.push_str(
+            "\n| Work Count | Avg | P50 | P95 | P99 | Max |\n\
+             | --- | ---: | ---: | ---: | ---: | ---: |\n",
+        );
+        append_count_summary_row(&mut report, "ccl_runs", ccl_run_counts);
+        append_count_summary_row(&mut report, "ccl_components", ccl_component_counts);
+        append_count_summary_row(&mut report, "ccl_kept_components", ccl_kept_counts);
+        append_count_summary_row(&mut report, "roi_count", roi_counts);
+        append_count_summary_row(&mut report, "roi_quads", roi_quad_counts);
+        append_count_summary_row(&mut report, "roi_max_single_area", roi_max_single_area);
+        append_count_summary_row(&mut report, "roi_max_single_quads", roi_max_single_quads);
+        if mask_rows_processed.iter().any(|value| *value != 0) {
+            append_count_summary_row(&mut report, "mask_rows_processed", mask_rows_processed);
+        }
+
+        append_total_deep_top_frames(
+            &mut report,
+            "Worst Total Frames",
+            totals_ns,
+            totals_ns,
+            mask_ns,
+            ccl_roi_ns,
+            quad_ns,
+            decode_ns,
+            ccl_scan_ns,
+            ccl_finalize_ns,
+            roi_materialize_ns,
+            roi_trace_ns,
+            ccl_run_counts,
+            ccl_component_counts,
+            roi_counts,
+        );
+        append_total_deep_top_frames(
+            &mut report,
+            "Worst Mask Frames",
+            mask_ns,
+            totals_ns,
+            mask_ns,
+            ccl_roi_ns,
+            quad_ns,
+            decode_ns,
+            ccl_scan_ns,
+            ccl_finalize_ns,
+            roi_materialize_ns,
+            roi_trace_ns,
+            ccl_run_counts,
+            ccl_component_counts,
+            roi_counts,
+        );
+        append_total_deep_top_frames(
+            &mut report,
+            "Worst ROI Frames",
+            quad_ns,
+            totals_ns,
+            mask_ns,
+            ccl_roi_ns,
+            quad_ns,
+            decode_ns,
+            ccl_scan_ns,
+            ccl_finalize_ns,
+            roi_materialize_ns,
+            roi_trace_ns,
+            ccl_run_counts,
+            ccl_component_counts,
+            roi_counts,
+        );
+    }
+    report
+}
+
+fn append_duration_summary_row(report: &mut String, name: &str, values: &[u128]) {
+    let summary = DurationSummary::from_ns(values);
+    report.push_str(&format!(
+        "| {} | {} | {} | {} | {} | {} |\n",
+        name,
+        format_ns(summary.avg),
+        format_ns(summary.p50),
+        format_ns(summary.p95),
+        format_ns(summary.p99),
+        format_ns(summary.max)
+    ));
+}
+
+fn append_count_summary_row(report: &mut String, name: &str, values: &[usize]) {
+    let summary = CountSummary::from_values(values);
+    report.push_str(&format!(
+        "| {} | {:.2} | {} | {} | {} | {} |\n",
+        name, summary.avg, summary.p50, summary.p95, summary.p99, summary.max
+    ));
+}
+
+#[derive(Default)]
+struct CountSummary {
+    avg: f64,
+    p50: usize,
+    p95: usize,
+    p99: usize,
+    max: usize,
+}
+
+impl CountSummary {
+    fn from_values(values: &[usize]) -> Self {
+        if values.is_empty() {
+            return Self::default();
+        }
+        let mut sorted = values.to_vec();
+        sorted.sort_unstable();
+        let total = sorted.iter().sum::<usize>();
+        Self {
+            avg: total as f64 / sorted.len() as f64,
+            p50: percentile_usize(&sorted, 50),
+            p95: percentile_usize(&sorted, 95),
+            p99: percentile_usize(&sorted, 99),
+            max: *sorted.last().unwrap_or(&0),
+        }
+    }
+}
+
+fn percentile_usize(sorted: &[usize], pct: usize) -> usize {
+    if sorted.is_empty() {
+        return 0;
+    }
+    let index = ((sorted.len() - 1) * pct).div_ceil(100);
+    sorted[index.min(sorted.len() - 1)]
+}
+
+#[allow(clippy::too_many_arguments)]
+fn append_total_deep_top_frames(
+    report: &mut String,
+    title: &str,
+    sort_values: &[u128],
+    totals_ns: &[u128],
+    mask_ns: &[u128],
+    ccl_roi_ns: &[u128],
+    quad_ns: &[u128],
+    decode_ns: &[u128],
+    ccl_scan_ns: &[u128],
+    ccl_finalize_ns: &[u128],
+    roi_materialize_ns: &[u128],
+    roi_trace_ns: &[u128],
+    ccl_run_counts: &[usize],
+    ccl_component_counts: &[usize],
+    roi_counts: &[usize],
+) {
+    let mut indices = (0..sort_values.len()).collect::<Vec<_>>();
+    indices.sort_unstable_by_key(|index| std::cmp::Reverse(sort_values[*index]));
+    indices.truncate(8);
+    report.push_str(&format!(
+        "\n### {title}\n\n\
+         | Frame | Total | Mask | CCL+ROI Select | CCL Scan | CCL Finalize | ROI Quads | ROI Materialize | ROI Trace | Decode | CCL Runs | CCL Components | ROIs |\n\
+         | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n",
+    ));
+    for index in indices {
+        report.push_str(&format!(
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+            index,
+            format_ns(totals_ns.get(index).copied().unwrap_or(0)),
+            format_ns(mask_ns.get(index).copied().unwrap_or(0)),
+            format_ns(ccl_roi_ns.get(index).copied().unwrap_or(0)),
+            format_ns(ccl_scan_ns.get(index).copied().unwrap_or(0)),
+            format_ns(ccl_finalize_ns.get(index).copied().unwrap_or(0)),
+            format_ns(quad_ns.get(index).copied().unwrap_or(0)),
+            format_ns(roi_materialize_ns.get(index).copied().unwrap_or(0)),
+            format_ns(roi_trace_ns.get(index).copied().unwrap_or(0)),
+            format_ns(decode_ns.get(index).copied().unwrap_or(0)),
+            ccl_run_counts.get(index).copied().unwrap_or(0),
+            ccl_component_counts.get(index).copied().unwrap_or(0),
+            roi_counts.get(index).copied().unwrap_or(0),
+        ));
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 struct FilterStats {
     kept: usize,
@@ -1414,22 +5037,66 @@ fn component_filter_config(args: Args) -> ComponentFilterConfig {
     if args.disable_component_prefilter {
         return ComponentFilterConfig::default();
     }
+    let min_extent_percent = args
+        .rescue_min_extent_percent
+        .map(|rescue| rescue.min(args.min_extent_percent))
+        .unwrap_or(args.min_extent_percent);
     ComponentFilterConfig {
         min_area: Some(args.min_area),
         max_area: Some(args.max_area),
         min_width: Some(args.min_width),
-        max_width: None,
+        max_width: args.max_width,
         min_height: Some(args.min_height),
-        max_height: None,
-        min_extent_percent: Some(args.min_extent_percent),
+        max_height: args.max_height,
+        min_extent_percent: Some(min_extent_percent),
         max_extent_percent: Some(args.max_extent_percent),
         min_aspect_x100: Some(args.min_aspect_x100),
         max_aspect_x100: Some(args.max_aspect_x100),
     }
 }
 
+fn bright_component_filter_config(args: Args) -> ComponentFilterConfig {
+    ComponentFilterConfig {
+        min_area: Some(args.bright_roi_min_area),
+        max_area: Some(args.bright_roi_max_area),
+        min_width: Some(args.bright_roi_min_side),
+        max_width: None,
+        min_height: Some(args.bright_roi_min_side),
+        max_height: None,
+        min_extent_percent: Some(args.bright_roi_min_extent_percent),
+        max_extent_percent: Some(args.bright_roi_max_extent_percent),
+        min_aspect_x100: Some(100),
+        max_aspect_x100: Some(args.bright_roi_max_aspect_x100),
+    }
+}
+
 fn component_passes(component: eidos_mask::Component, args: Args) -> bool {
     component_reject_reason(component, args).is_none()
+}
+
+fn component_passes_after_component_prefilter(
+    component: eidos_mask::Component,
+    args: Args,
+) -> bool {
+    if args.disable_component_prefilter {
+        return true;
+    }
+    let Some(rescue_min_extent) = args.rescue_min_extent_percent else {
+        return true;
+    };
+    if rescue_min_extent >= args.min_extent_percent {
+        return true;
+    }
+
+    let width = component.width();
+    let height = component.height();
+    let bbox_area = width.saturating_mul(height).max(1);
+    let scaled_area = u64::from(component.area) * 100;
+    let bbox_area = u64::from(bbox_area);
+    if scaled_area >= u64::from(args.min_extent_percent) * bbox_area {
+        return true;
+    }
+    component_passes_rescue_scaled(component, args, scaled_area, bbox_area)
 }
 
 #[derive(Clone, Copy)]
@@ -1462,20 +5129,81 @@ fn component_reject_reason(component: eidos_mask::Component, args: Args) -> Opti
         return Some(RejectReason::AreaHigh);
     }
     let bbox_area = width.saturating_mul(height).max(1);
-    let extent_percent = component.area.saturating_mul(100) / bbox_area;
-    if extent_percent < args.min_extent_percent {
-        return Some(RejectReason::ExtentLow);
+    let scaled_area = u64::from(component.area) * 100;
+    let bbox_area_u64 = u64::from(bbox_area);
+    if scaled_area < u64::from(args.min_extent_percent) * bbox_area_u64 {
+        if !component_passes_rescue_scaled(component, args, scaled_area, bbox_area_u64) {
+            return Some(RejectReason::ExtentLow);
+        }
     }
-    if extent_percent > args.max_extent_percent {
+    if scaled_area >= u64::from(args.max_extent_percent.saturating_add(1)) * bbox_area_u64 {
         return Some(RejectReason::ExtentHigh);
     }
     let min_side = width.min(height).max(1);
     let max_side = width.max(height);
-    let aspect_x100 = max_side.saturating_mul(100) / min_side;
-    if aspect_x100 < args.min_aspect_x100 || aspect_x100 > args.max_aspect_x100 {
+    let scaled_max_side = u64::from(max_side) * 100;
+    let min_side_u64 = u64::from(min_side);
+    if scaled_max_side < u64::from(args.min_aspect_x100) * min_side_u64 {
+        return Some(RejectReason::Aspect);
+    }
+    if args.max_aspect_x100 != u32::MAX
+        && scaled_max_side >= u64::from(args.max_aspect_x100 + 1) * min_side_u64
+    {
         return Some(RejectReason::Aspect);
     }
     None
+}
+
+fn component_extent_percent(component: eidos_mask::Component) -> u32 {
+    let bbox_area = component.width().saturating_mul(component.height()).max(1);
+    component.area.saturating_mul(100) / bbox_area
+}
+
+fn component_passes_rescue(
+    component: eidos_mask::Component,
+    args: Args,
+    extent_percent: u32,
+) -> bool {
+    let Some(rescue_min_extent) = args.rescue_min_extent_percent else {
+        return false;
+    };
+    if extent_percent < rescue_min_extent {
+        return false;
+    }
+    if component.width().min(component.height()) < args.rescue_min_side {
+        return false;
+    }
+    if component.area < args.rescue_min_area {
+        return false;
+    }
+    true
+}
+
+fn component_passes_rescue_scaled(
+    component: eidos_mask::Component,
+    args: Args,
+    scaled_area: u64,
+    bbox_area: u64,
+) -> bool {
+    let Some(rescue_min_extent) = args.rescue_min_extent_percent else {
+        return false;
+    };
+    if scaled_area < u64::from(rescue_min_extent) * bbox_area {
+        return false;
+    }
+    if component.width().min(component.height()) < args.rescue_min_side {
+        return false;
+    }
+    if component.area < args.rescue_min_area {
+        return false;
+    }
+    true
+}
+
+fn component_is_rescue_only(component: eidos_mask::Component, args: Args) -> bool {
+    let extent_percent = component_extent_percent(component);
+    extent_percent < args.min_extent_percent
+        && component_passes_rescue(component, args, extent_percent)
 }
 
 fn compare_counts_to_baseline(
@@ -1668,9 +5396,10 @@ fn render_report(
     out.push_str(&format!("- size: {}x{}\n", args.width, args.height));
     out.push_str(&format!("- frames: {}\n", stats.frames));
     out.push_str(&format!(
-        "- prefilter: roi_ccl={}, mask_mode={}, roi_contour_algorithm={}, roi_report_mode={}, roi_timing_diagnostics={}, min_width={}, min_height={}, min_area={}, max_area={}, min_extent_percent={}, max_extent_percent={}, min_aspect_x100={}, max_aspect_x100={}, roi_pad={}, roi_pad_max={}, roi_pad_divisor={}, merge_gap={}, max_rois={}, mask_row_bands={}, ccl_bands={}\n\n",
+        "- prefilter: roi_ccl={}, mask_mode={}, binary_path={}, roi_contour_algorithm={}, roi_report_mode={}, roi_timing_diagnostics={}, min_width={}, min_height={}, min_area={}, max_area={}, min_extent_percent={}, max_extent_percent={}, min_aspect_x100={}, max_aspect_x100={}, roi_pad={}, roi_pad_max={}, roi_pad_divisor={}, merge_gap={}, max_rois={}, mask_row_bands={}, ccl_bands={}\n\n",
         args.roi_ccl.label(),
         args.mask_mode.label(),
+        args.binary_path.label(),
         contour_algorithm_label(args.roi_contour_algorithm),
         args.roi_report_mode.label(),
         args.roi_timing_diagnostics,
@@ -1696,9 +5425,15 @@ fn render_report(
     out.push_str(&stats.estimated_total.row("estimated_total"));
     out.push_str(&stats.full_detector.row("full_detector_suzuki_external"));
     out.push_str(&stats.threshold.row("mask_prep_adaptive_mean_invert"));
+    out.push_str(
+        &stats
+            .threshold_materialize
+            .row("run_image_materialize_mask"),
+    );
     out.push_str(&stats.threshold_column_init.row("mask_prep_column_init"));
     out.push_str(&stats.threshold_column_update.row("mask_prep_column_update"));
     out.push_str(&stats.threshold_rows.row("mask_prep_threshold_rows"));
+    out.push_str(&stats.bright_roi_proposal.row("bright_roi_proposal"));
     out.push_str(&stats.run_length.row("run_length_ccl_no_label_image"));
     out.push_str(&stats.run_length_scan.row("run_length_ccl_scan"));
     out.push_str(&stats.run_length_finalize.row("run_length_ccl_finalize"));
@@ -3587,6 +7322,18 @@ impl MaskMode {
     }
 }
 
+impl BinaryPath {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Mask => "mask",
+            Self::Runs => "runs",
+            Self::CompactRuns => "compact_runs",
+            Self::BitMask => "bitmask",
+            Self::MaskCompactRuns => "mask_compact_runs",
+        }
+    }
+}
+
 impl RoiReportMode {
     fn label(self) -> &'static str {
         match self {
@@ -3747,6 +7494,86 @@ fn roi_area(roi: FrameRoi) -> usize {
     (roi.width as usize).saturating_mul(roi.height as usize)
 }
 
+fn should_split_large_roi(args: Args, roi: FrameRoi) -> bool {
+    args.large_roi_split_area > 0
+        && roi_area(roi) >= args.large_roi_split_area as usize
+        && args.large_roi_split_tile > 0
+        && matches!(
+            args.quad_proposal_mode,
+            QuadProposalMode::DouglasPeucker | QuadProposalMode::DouglasPeuckerPlusHull
+        )
+}
+
+fn collect_large_roi_active_tiles(
+    mask: &MaskFrame,
+    roi: FrameRoi,
+    args: Args,
+    out: &mut Vec<FrameRoi>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    out.clear();
+    if !should_split_large_roi(args, roi) {
+        out.push(roi);
+        return Ok(());
+    }
+
+    let tile = args.large_roi_split_tile.max(1);
+    let x_end = roi.x.saturating_add(roi.width);
+    let y_end = roi.y.saturating_add(roi.height);
+    let mut y = roi.y;
+    while y < y_end {
+        let tile_y_end = y.saturating_add(tile).min(y_end);
+        let mut x = roi.x;
+        while x < x_end {
+            let tile_x_end = x.saturating_add(tile).min(x_end);
+            if tile_has_foreground(mask, x, tile_x_end, y, tile_y_end)? {
+                out.push(expand_roi(
+                    FrameRoi {
+                        x,
+                        y,
+                        width: tile_x_end.saturating_sub(x),
+                        height: tile_y_end.saturating_sub(y),
+                    },
+                    args.large_roi_split_pad,
+                    args,
+                ));
+            }
+            x = tile_x_end;
+        }
+        y = tile_y_end;
+    }
+
+    if out.is_empty() {
+        out.push(roi);
+    } else {
+        merge_rois(out, args);
+        dedupe_rois(out, args);
+    }
+    Ok(())
+}
+
+fn tile_has_foreground(
+    mask: &MaskFrame,
+    x0: u32,
+    x1: u32,
+    y0: u32,
+    y1: u32,
+) -> Result<bool, Box<dyn std::error::Error>> {
+    let rows = mask.as_frame().visible_rows(0)?;
+    let x0 = x0 as usize;
+    let x1 = x1 as usize;
+    let y0 = y0 as usize;
+    let y1 = (y1 as usize).min(rows.len());
+    for y in y0..y1 {
+        let row = rows.row(y).ok_or("mask row missing")?;
+        let row_data = row.data();
+        let x1 = x1.min(row_data.len());
+        if x0 < x1 && row_data[x0..x1].iter().any(|pixel| *pixel != 0) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn roi_activity(
     mask: &MaskFrame,
     roi: FrameRoi,
@@ -3817,7 +7644,2856 @@ fn roi_activity(
     ))
 }
 
+fn materialize_run_image_roi(
+    runs: &RunImage,
+    dst: &mut MaskFrame,
+    roi: FrameRoi,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let shape = dst.as_frame().plane_shape(0)?;
+    if shape.width != runs.width() as usize || shape.height != runs.height() as usize {
+        return Err("run image dimensions do not match destination mask".into());
+    }
+    let x0 = roi.x as usize;
+    let x1 = roi.x.saturating_add(roi.width).min(runs.width()) as usize;
+    let y0 = roi.y as usize;
+    let y1 = roi.y.saturating_add(roi.height).min(runs.height()) as usize;
+    let mut planes = dst.as_frame_mut().planes_mut();
+    let plane = planes
+        .get_mut(0)
+        .ok_or("destination mask has no writable plane")?;
+    let stride = plane.stride();
+    let data = plane.data();
+    for y in y0..y1 {
+        let row_start = y * stride;
+        let row = &mut data[row_start..row_start + shape.width];
+        row[x0..x1].fill(0);
+        for run in runs.row_runs(y as u32) {
+            let start_x = (run.start_x as usize).max(x0);
+            let end_x = (run.end_x as usize).min(x1);
+            if start_x < end_x {
+                row[start_x..end_x].fill(255);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn materialize_run_bands_roi(
+    bands: &[HighPassRunBand],
+    band_count: usize,
+    width: usize,
+    height: usize,
+    dst: &mut MaskFrame,
+    roi: FrameRoi,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let shape = dst.as_frame().plane_shape(0)?;
+    if shape.width != width || shape.height != height {
+        return Err("run band dimensions do not match destination mask".into());
+    }
+    let x0 = roi.x as usize;
+    let x1 = roi.x.saturating_add(roi.width).min(width as u32) as usize;
+    let y0 = roi.y as usize;
+    let y1 = roi.y.saturating_add(roi.height).min(height as u32) as usize;
+    let mut planes = dst.as_frame_mut().planes_mut();
+    let plane = planes
+        .get_mut(0)
+        .ok_or("destination mask has no writable plane")?;
+    let stride = plane.stride();
+    let data = plane.data();
+    for y in y0..y1 {
+        let row_start = y * stride;
+        data[row_start + x0..row_start + x1].fill(0);
+    }
+    let band_count = band_count.min(bands.len());
+    for (_, runs) in bands[..band_count].iter() {
+        let start = runs.partition_point(|run| (run.y as usize) < y0);
+        for run in runs[start..].iter().copied() {
+            let y = run.y as usize;
+            if y >= y1 {
+                break;
+            }
+            let start_x = (run.start_x as usize).max(x0);
+            let end_x = (run.end_x as usize).min(x1);
+            if start_x < end_x {
+                let row_start = y * stride;
+                data[row_start + start_x..row_start + end_x].fill(255);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn materialize_compact_run_bands_roi(
+    bands: &[CompactHighPassRunBand],
+    band_count: usize,
+    width: usize,
+    height: usize,
+    dst: &mut MaskFrame,
+    roi: FrameRoi,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let shape = dst.as_frame().plane_shape(0)?;
+    if shape.width != width || shape.height != height {
+        return Err("compact run band dimensions do not match destination mask".into());
+    }
+    let x0 = roi.x as usize;
+    let x1 = roi.x.saturating_add(roi.width).min(width as u32) as usize;
+    let y0 = roi.y as usize;
+    let y1 = roi.y.saturating_add(roi.height).min(height as u32) as usize;
+    let mut planes = dst.as_frame_mut().planes_mut();
+    let plane = planes
+        .get_mut(0)
+        .ok_or("destination mask has no writable plane")?;
+    let stride = plane.stride();
+    let data = plane.data();
+    for y in y0..y1 {
+        let row_start = y * stride;
+        data[row_start + x0..row_start + x1].fill(0);
+    }
+    let band_count = band_count.min(bands.len());
+    if band_count == 0 {
+        return Ok(());
+    }
+    for (_, runs, row_start) in bands[..band_count].iter() {
+        let band_y0 = *row_start;
+        let band_y1 = band_y0 + runs.height() as usize;
+        if band_y1 <= y0 || band_y0 >= y1 {
+            continue;
+        }
+        let row_offsets = runs.row_offsets();
+        let all_runs = runs.runs();
+        let local_start = y0.saturating_sub(band_y0);
+        let local_end = y1.min(band_y1).saturating_sub(band_y0);
+        for local_y in local_start..local_end {
+            let y = band_y0 + local_y;
+            let row_start = y * stride;
+            for run in all_runs[row_offsets[local_y]..row_offsets[local_y + 1]]
+                .iter()
+                .copied()
+            {
+                let start_x = (run.start_x as usize).max(x0);
+                let end_x = (run.end_x as usize).min(x1);
+                if start_x < end_x {
+                    data[row_start + start_x..row_start + end_x].fill(255);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn materialize_compact_run_bands_roi_local(
+    bands: &[CompactHighPassRunBand],
+    band_count: usize,
+    width: usize,
+    height: usize,
+    dst: &mut Vec<u8>,
+    roi: FrameRoi,
+) -> Result<(usize, usize, PointI), Box<dyn std::error::Error>> {
+    let x0 = roi.x as usize;
+    let x1 = roi.x.saturating_add(roi.width).min(width as u32) as usize;
+    let y0 = roi.y as usize;
+    let y1 = roi.y.saturating_add(roi.height).min(height as u32) as usize;
+    if x0 >= x1 || y0 >= y1 {
+        return Err("ROI is empty after clipping".into());
+    }
+    let local_width = x1 - x0;
+    let local_height = y1 - y0;
+    dst.resize(local_width.saturating_mul(local_height), 0);
+    dst.fill(0);
+    let band_count = band_count.min(bands.len());
+    if band_count == 0 {
+        return Ok((
+            local_width,
+            local_height,
+            PointI {
+                x: x0 as i32,
+                y: y0 as i32,
+            },
+        ));
+    }
+    for (_, runs, row_start) in bands[..band_count].iter() {
+        let band_y0 = *row_start;
+        let band_y1 = band_y0 + runs.height() as usize;
+        if band_y1 <= y0 || band_y0 >= y1 {
+            continue;
+        }
+        let row_offsets = runs.row_offsets();
+        let all_runs = runs.runs();
+        let local_start = y0.saturating_sub(band_y0);
+        let local_end = y1.min(band_y1).saturating_sub(band_y0);
+        for local_band_y in local_start..local_end {
+            let y = band_y0 + local_band_y;
+            let dst_row_start = (y - y0) * local_width;
+            for run in all_runs[row_offsets[local_band_y]..row_offsets[local_band_y + 1]]
+                .iter()
+                .copied()
+            {
+                let start_x = (run.start_x as usize).max(x0);
+                let end_x = (run.end_x as usize).min(x1);
+                if start_x < end_x {
+                    dst[dst_row_start + start_x - x0..dst_row_start + end_x - x0].fill(255);
+                }
+            }
+        }
+    }
+    Ok((
+        local_width,
+        local_height,
+        PointI {
+            x: x0 as i32,
+            y: y0 as i32,
+        },
+    ))
+}
+
+fn prepare_roi_quad_mask(
+    args: Args,
+    src: &FrameLease,
+    raw_frame: &[u8],
+    dst: &mut MaskFrame,
+    roi: FrameRoi,
+    runs: Option<&RunImage>,
+    run_bands: Option<(&[HighPassRunBand], usize)>,
+    compact_run_bands: Option<(&[CompactHighPassRunBand], usize)>,
+    bitmask: Option<&BitMaskImage>,
+    compact_runs: Option<&CompactRunImage>,
+    roi_high_pass_threshold: &mut BoxLocalHighPassThreshold,
+) -> Result<(), Box<dyn std::error::Error>> {
+    if args.effective_roi_mask_mode() == RoiMaskMode::RoiThreshold {
+        roi_high_pass_threshold.apply_roi(RoiThresholdArgs { src, dst, roi })?;
+        return Ok(());
+    }
+    if args.effective_roi_mask_mode() == RoiMaskMode::FrameRoiThreshold {
+        threshold_roi_full_context_from_gray(
+            raw_frame,
+            args.width,
+            args.height,
+            args.mask_radius,
+            args.roi_mask_offset.unwrap_or(args.mask_offset),
+            dst,
+            roi,
+        )?;
+        return Ok(());
+    }
+
+    match args.binary_path {
+        BinaryPath::Mask | BinaryPath::MaskCompactRuns => {}
+        BinaryPath::Runs => {
+            if let Some((bands, band_count)) = run_bands {
+                materialize_run_bands_roi(bands, band_count, args.width, args.height, dst, roi)?;
+            } else {
+                let runs = runs.ok_or("run image missing for ROI materialization")?;
+                materialize_run_image_roi(runs, dst, roi)?;
+            }
+        }
+        BinaryPath::CompactRuns => {
+            if let Some((bands, band_count)) = compact_run_bands {
+                materialize_compact_run_bands_roi(
+                    bands,
+                    band_count,
+                    args.width,
+                    args.height,
+                    dst,
+                    roi,
+                )?;
+            } else {
+                let compact_runs =
+                    compact_runs.ok_or("compact run image missing for ROI materialization")?;
+                materialize_compact_run_image_roi(compact_runs, dst, roi)?;
+            }
+        }
+        BinaryPath::BitMask => {
+            let bitmask = bitmask.ok_or("bit mask image missing for ROI materialization")?;
+            materialize_bitmask_roi(bitmask, dst, roi)?;
+        }
+    }
+    Ok(())
+}
+
+fn apply_roi_fill_if_requested(
+    args: Args,
+    mask: &mut MaskFrame,
+    roi: FrameRoi,
+    scratch: &mut RoiMorphScratch,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let area = roi_area(roi);
+    if area < args.roi_fill_min_area
+        || (args.roi_fill_max_area > 0 && area > args.roi_fill_max_area)
+    {
+        return Ok(());
+    }
+    match args.roi_fill {
+        RoiFill::None => Ok(()),
+        RoiFill::Close3x3 => close3x3_roi(mask, roi, scratch),
+        RoiFill::OpenClose3x3 => open3x3_close3x3_roi(mask, roi, scratch),
+        RoiFill::DespeckleClose3x3 => despeckle_close3x3_roi(mask, roi, scratch),
+    }
+}
+
+fn close3x3_roi(
+    mask: &mut MaskFrame,
+    roi: FrameRoi,
+    scratch: &mut RoiMorphScratch,
+) -> Result<(), Box<dyn std::error::Error>> {
+    morph_roi(mask, roi, 1, false, scratch)?;
+    morph_roi(mask, roi, 1, true, scratch)
+}
+
+fn close5x5_roi(
+    mask: &mut MaskFrame,
+    roi: FrameRoi,
+    scratch: &mut RoiMorphScratch,
+) -> Result<(), Box<dyn std::error::Error>> {
+    morph_roi(mask, roi, 2, false, scratch)?;
+    morph_roi(mask, roi, 2, true, scratch)
+}
+
+fn open3x3_close3x3_roi(
+    mask: &mut MaskFrame,
+    roi: FrameRoi,
+    scratch: &mut RoiMorphScratch,
+) -> Result<(), Box<dyn std::error::Error>> {
+    morph_roi(mask, roi, 1, true, scratch)?;
+    morph_roi(mask, roi, 1, false, scratch)?;
+    morph_roi(mask, roi, 1, false, scratch)?;
+    morph_roi(mask, roi, 1, true, scratch)
+}
+
+fn despeckle_close3x3_roi(
+    mask: &mut MaskFrame,
+    roi: FrameRoi,
+    scratch: &mut RoiMorphScratch,
+) -> Result<(), Box<dyn std::error::Error>> {
+    remove_isolated_foreground_roi(mask, roi, scratch)?;
+    close3x3_roi(mask, roi, scratch)
+}
+
+fn remove_isolated_foreground_roi(
+    mask: &mut MaskFrame,
+    roi: FrameRoi,
+    scratch: &mut RoiMorphScratch,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let shape = mask.as_frame().plane_shape(0)?;
+    let x0 = roi.x as usize;
+    let y0 = roi.y as usize;
+    let x1 = roi.x.saturating_add(roi.width).min(shape.width as u32) as usize;
+    let y1 = roi.y.saturating_add(roi.height).min(shape.height as u32) as usize;
+    if x0 >= x1 || y0 >= y1 {
+        return Ok(());
+    }
+
+    let halo_x0 = x0.saturating_sub(1);
+    let halo_y0 = y0.saturating_sub(1);
+    let halo_x1 = x1.saturating_add(1).min(shape.width);
+    let halo_y1 = y1.saturating_add(1).min(shape.height);
+    let halo_width = halo_x1 - halo_x0;
+    let roi_width = x1 - x0;
+
+    let rows = mask.as_frame().visible_rows(0)?;
+    let src_len = halo_width * (halo_y1 - halo_y0);
+    scratch.src.resize(src_len, 0);
+    let src = &mut scratch.src[..src_len];
+    for y in halo_y0..halo_y1 {
+        let row = rows.row(y).ok_or("mask row outside plane")?;
+        let dst_offset = (y - halo_y0) * halo_width;
+        src[dst_offset..dst_offset + halo_width].copy_from_slice(&row.data()[halo_x0..halo_x1]);
+    }
+
+    let out_len = roi_width * (y1 - y0);
+    scratch.out.resize(out_len, 0);
+    scratch.out[..out_len].fill(0);
+    let out_roi = &mut scratch.out[..out_len];
+    for y in y0..y1 {
+        let local_y = y - halo_y0;
+        let ny0 = local_y.saturating_sub(1);
+        let ny1 = local_y.saturating_add(1).min(halo_y1 - halo_y0 - 1);
+        for x in x0..x1 {
+            let local_x = x - halo_x0;
+            let idx = local_y * halo_width + local_x;
+            if src[idx] == 0 {
+                continue;
+            }
+            let nx0 = local_x.saturating_sub(1);
+            let nx1 = local_x.saturating_add(1).min(halo_width - 1);
+            let mut neighbors = 0usize;
+            for ny in ny0..=ny1 {
+                for nx in nx0..=nx1 {
+                    if nx == local_x && ny == local_y {
+                        continue;
+                    }
+                    neighbors += (src[ny * halo_width + nx] != 0) as usize;
+                }
+            }
+            out_roi[(y - y0) * roi_width + (x - x0)] = if neighbors == 0 { 0 } else { 255 };
+        }
+    }
+
+    let mut planes = mask.as_frame_mut().planes_mut();
+    let plane = planes.get_mut(0).ok_or("mask has no writable plane")?;
+    let stride = plane.stride();
+    let data = plane.data();
+    for y in y0..y1 {
+        let dst = &mut data[y * stride + x0..y * stride + x1];
+        let src = &out_roi[(y - y0) * roi_width..(y - y0 + 1) * roi_width];
+        dst.copy_from_slice(src);
+    }
+    Ok(())
+}
+
+fn morph_roi(
+    mask: &mut MaskFrame,
+    roi: FrameRoi,
+    radius: usize,
+    erode: bool,
+    scratch: &mut RoiMorphScratch,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let shape = mask.as_frame().plane_shape(0)?;
+    let x0 = roi.x as usize;
+    let y0 = roi.y as usize;
+    let x1 = roi.x.saturating_add(roi.width).min(shape.width as u32) as usize;
+    let y1 = roi.y.saturating_add(roi.height).min(shape.height as u32) as usize;
+    if x0 >= x1 || y0 >= y1 {
+        return Ok(());
+    }
+
+    let radius = radius.max(1);
+    let halo_x0 = x0.saturating_sub(radius);
+    let halo_y0 = y0.saturating_sub(radius);
+    let halo_x1 = x1.saturating_add(radius).min(shape.width);
+    let halo_y1 = y1.saturating_add(radius).min(shape.height);
+    let halo_width = halo_x1 - halo_x0;
+    let halo_height = halo_y1 - halo_y0;
+    let roi_width = x1 - x0;
+
+    let rows = mask.as_frame().visible_rows(0)?;
+    let src_len = halo_width * halo_height;
+    scratch.src.resize(src_len, 0);
+    let src = &mut scratch.src[..src_len];
+    for y in halo_y0..halo_y1 {
+        let row = rows.row(y).ok_or("mask row outside plane")?;
+        let dst_offset = (y - halo_y0) * halo_width;
+        src[dst_offset..dst_offset + halo_width].copy_from_slice(&row.data()[halo_x0..halo_x1]);
+    }
+
+    let out_len = roi_width * (y1 - y0);
+    scratch.out.resize(out_len, 0);
+    scratch.out[..out_len].fill(0);
+    let out_roi = &mut scratch.out[..out_len];
+    let tmp_len = roi_width * halo_height;
+    scratch.tmp.resize(tmp_len, 0);
+    let tmp = &mut scratch.tmp[..tmp_len];
+
+    if radius == 1 && x0 > 0 && y0 > 0 && x1 < shape.width && y1 < shape.height {
+        for hy in 0..halo_height {
+            let src_row = &src[hy * halo_width..(hy + 1) * halo_width];
+            let tmp_row = &mut tmp[hy * roi_width..(hy + 1) * roi_width];
+            for x_index in 0..roi_width {
+                let local_x = x_index + 1;
+                let hit = if erode {
+                    src_row[local_x - 1] != 0 && src_row[local_x] != 0 && src_row[local_x + 1] != 0
+                } else {
+                    src_row[local_x - 1] != 0 || src_row[local_x] != 0 || src_row[local_x + 1] != 0
+                };
+                tmp_row[x_index] = if hit { 255 } else { 0 };
+            }
+        }
+        for y_index in 0..(y1 - y0) {
+            let local_y = y_index + 1;
+            let out_row = &mut out_roi[y_index * roi_width..(y_index + 1) * roi_width];
+            let prev_row = &tmp[(local_y - 1) * roi_width..local_y * roi_width];
+            let row = &tmp[local_y * roi_width..(local_y + 1) * roi_width];
+            let next_row = &tmp[(local_y + 1) * roi_width..(local_y + 2) * roi_width];
+            for x_index in 0..roi_width {
+                let hit = if erode {
+                    prev_row[x_index] != 0 && row[x_index] != 0 && next_row[x_index] != 0
+                } else {
+                    prev_row[x_index] != 0 || row[x_index] != 0 || next_row[x_index] != 0
+                };
+                out_row[x_index] = if hit { 255 } else { 0 };
+            }
+        }
+
+        let mut planes = mask.as_frame_mut().planes_mut();
+        let plane = planes.get_mut(0).ok_or("mask has no writable plane")?;
+        let stride = plane.stride();
+        let data = plane.data();
+        for y in y0..y1 {
+            let dst = &mut data[y * stride + x0..y * stride + x1];
+            let src = &out_roi[(y - y0) * roi_width..(y - y0 + 1) * roi_width];
+            dst.copy_from_slice(src);
+        }
+        return Ok(());
+    }
+
+    for hy in 0..halo_height {
+        let src_row = &src[hy * halo_width..(hy + 1) * halo_width];
+        let tmp_row = &mut tmp[hy * roi_width..(hy + 1) * roi_width];
+        for x in x0..x1 {
+            let local_x = x - halo_x0;
+            let nx0 = local_x.saturating_sub(radius);
+            let nx1 = local_x.saturating_add(radius).min(halo_width - 1);
+            let hit = if erode {
+                src_row[nx0..=nx1].iter().all(|value| *value != 0)
+            } else {
+                src_row[nx0..=nx1].iter().any(|value| *value != 0)
+            };
+            tmp_row[x - x0] = if hit { 255 } else { 0 };
+        }
+    }
+
+    for y in y0..y1 {
+        let local_y = y - halo_y0;
+        let ny0 = local_y.saturating_sub(radius);
+        let ny1 = local_y.saturating_add(radius).min(halo_height - 1);
+        let out_row = &mut out_roi[(y - y0) * roi_width..(y - y0 + 1) * roi_width];
+        for x_index in 0..roi_width {
+            let mut hit = erode;
+            for ny in ny0..=ny1 {
+                let on = tmp[ny * roi_width + x_index] != 0;
+                if erode {
+                    if !on {
+                        hit = false;
+                        break;
+                    }
+                } else if on {
+                    hit = true;
+                    break;
+                }
+            }
+            out_row[x_index] = if hit { 255 } else { 0 };
+        }
+    }
+
+    let mut planes = mask.as_frame_mut().planes_mut();
+    let plane = planes.get_mut(0).ok_or("mask has no writable plane")?;
+    let stride = plane.stride();
+    let data = plane.data();
+    for y in y0..y1 {
+        let dst = &mut data[y * stride + x0..y * stride + x1];
+        let src = &out_roi[(y - y0) * roi_width..(y - y0 + 1) * roi_width];
+        dst.copy_from_slice(src);
+    }
+    Ok(())
+}
+
+fn collect_compact_run_boundary_points(
+    bands: &[CompactHighPassRunBand],
+    band_count: usize,
+    width: usize,
+    height: usize,
+    roi: FrameRoi,
+    out: &mut Vec<PointI>,
+) {
+    out.clear();
+    let x0 = roi.x as usize;
+    let x1 = roi.x.saturating_add(roi.width).min(width as u32) as usize;
+    let y0 = roi.y as usize;
+    let y1 = roi.y.saturating_add(roi.height).min(height as u32) as usize;
+    if x0 >= x1 || y0 >= y1 {
+        return;
+    }
+
+    let band_count = band_count.min(bands.len());
+    for (_, runs, row_start) in bands[..band_count].iter() {
+        let band_y0 = *row_start;
+        let band_y1 = band_y0 + runs.height() as usize;
+        if band_y1 <= y0 || band_y0 >= y1 {
+            continue;
+        }
+        let row_offsets = runs.row_offsets();
+        let all_runs = runs.runs();
+        let local_start = y0.saturating_sub(band_y0);
+        let local_end = y1.min(band_y1).saturating_sub(band_y0);
+        for local_y in local_start..local_end {
+            let y = band_y0 + local_y;
+            for run in all_runs[row_offsets[local_y]..row_offsets[local_y + 1]]
+                .iter()
+                .copied()
+            {
+                let start_x = (run.start_x as usize).max(x0);
+                let end_x = (run.end_x as usize).min(x1);
+                if start_x >= end_x {
+                    continue;
+                }
+                let sx = start_x as i32;
+                let ex = end_x as i32;
+                let y_top = y as i32;
+                let y_bottom = y.saturating_add(1).min(height) as i32;
+                out.push(PointI { x: sx, y: y_top });
+                out.push(PointI { x: ex, y: y_top });
+                if y_bottom != y_top {
+                    out.push(PointI { x: sx, y: y_bottom });
+                    out.push(PointI { x: ex, y: y_bottom });
+                }
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_run_boundary_hull_dp_quads_into(
+    args: Args,
+    bands: &[CompactHighPassRunBand],
+    band_count: usize,
+    points: &mut Vec<PointI>,
+    hull: &mut ConvexHullScratch,
+    hull_points: &mut Vec<PointI>,
+    dp_scratch: &mut DouglasPeuckerQuadScratch,
+    roi: FrameRoi,
+    dst: &mut ArucoQuads,
+) -> usize {
+    collect_compact_run_boundary_points(
+        bands,
+        band_count,
+        args.width,
+        args.height,
+        roi,
+        points,
+    );
+    if points.len() < 4 {
+        return 0;
+    }
+    let source_contour = Contour {
+        points: std::mem::take(points),
+    };
+    convex_hull_into(&source_contour, hull, hull_points);
+    *points = source_contour.points;
+    if hull_points.len() < 4 {
+        return 0;
+    }
+
+    let config = DouglasPeuckerConfig {
+        epsilon: 0.0,
+        closed: true,
+        epsilon_policy: DouglasPeuckerEpsilonPolicy::PerimeterFraction {
+            fraction: args.quad_dp_fraction_x1000 as f32 / 1000.0,
+            min: args.quad_dp_min_x100 as f32 / 100.0,
+        },
+    };
+    let hull_contour = Contour {
+        points: std::mem::take(hull_points),
+    };
+    let candidate = approximate_quad_douglas_peucker(&hull_contour, config, dp_scratch);
+    *hull_points = hull_contour.points;
+    let Some(candidate) = candidate else {
+        return 0;
+    };
+    let quad = ArucoQuad {
+        corners: candidate.quad.corners.map(|point| PointI {
+            x: point.x.round() as i32,
+            y: point.y.round() as i32,
+        }),
+    };
+    if !quad_passes_size_filters(quad, args) {
+        return 0;
+    }
+    dst.items.push(quad);
+    1
+}
+
+fn apply_run_boundary_extrema_quads_into(
+    args: Args,
+    bands: &[CompactHighPassRunBand],
+    band_count: usize,
+    roi: FrameRoi,
+    dst: &mut ArucoQuads,
+) -> usize {
+    let x0 = roi.x as usize;
+    let x1 = roi.x.saturating_add(roi.width).min(args.width as u32) as usize;
+    let y0 = roi.y as usize;
+    let y1 = roi.y.saturating_add(roi.height).min(args.height as u32) as usize;
+    if x0 >= x1 || y0 >= y1 {
+        return 0;
+    }
+
+    let mut min_sum = i32::MAX;
+    let mut max_sum = i32::MIN;
+    let mut min_diff = i32::MAX;
+    let mut max_diff = i32::MIN;
+    let mut min_sum_point = PointI { x: 0, y: 0 };
+    let mut max_sum_point = PointI { x: 0, y: 0 };
+    let mut min_diff_point = PointI { x: 0, y: 0 };
+    let mut max_diff_point = PointI { x: 0, y: 0 };
+    let mut points_seen = 0usize;
+
+    let band_count = band_count.min(bands.len());
+    for (_, runs, row_start) in bands[..band_count].iter() {
+        let band_y0 = *row_start;
+        let band_y1 = band_y0 + runs.height() as usize;
+        if band_y1 <= y0 || band_y0 >= y1 {
+            continue;
+        }
+        let row_offsets = runs.row_offsets();
+        let all_runs = runs.runs();
+        let local_start = y0.saturating_sub(band_y0);
+        let local_end = y1.min(band_y1).saturating_sub(band_y0);
+        for local_y in local_start..local_end {
+            let y = band_y0 + local_y;
+            for run in all_runs[row_offsets[local_y]..row_offsets[local_y + 1]]
+                .iter()
+                .copied()
+            {
+                let start_x = (run.start_x as usize).max(x0);
+                let end_x = (run.end_x as usize).min(x1);
+                if start_x >= end_x {
+                    continue;
+                }
+                let sx = start_x as i32;
+                let ex = end_x as i32;
+                let y_top = y as i32;
+                let y_bottom = y.saturating_add(1).min(args.height) as i32;
+                for point in [
+                    PointI { x: sx, y: y_top },
+                    PointI { x: ex, y: y_top },
+                    PointI { x: sx, y: y_bottom },
+                    PointI { x: ex, y: y_bottom },
+                ] {
+                    points_seen += 1;
+                    let sum = point.x.saturating_add(point.y);
+                    let diff = point.x.saturating_sub(point.y);
+                    if sum < min_sum {
+                        min_sum = sum;
+                        min_sum_point = point;
+                    }
+                    if sum > max_sum {
+                        max_sum = sum;
+                        max_sum_point = point;
+                    }
+                    if diff < min_diff {
+                        min_diff = diff;
+                        min_diff_point = point;
+                    }
+                    if diff > max_diff {
+                        max_diff = diff;
+                        max_diff_point = point;
+                    }
+                }
+            }
+        }
+    }
+    if points_seen < 4 {
+        return 0;
+    }
+
+    let quad = ArucoQuad {
+        corners: [
+            min_sum_point,
+            max_diff_point,
+            max_sum_point,
+            min_diff_point,
+        ],
+    };
+    if !quad_passes_size_filters(quad, args) {
+        return 0;
+    }
+    dst.items.push(quad);
+    1
+}
+
+fn apply_roi_box_quad_into(args: Args, roi: FrameRoi, dst: &mut ArucoQuads) -> usize {
+    if roi.width == 0 || roi.height == 0 {
+        return 0;
+    }
+    let x0 = roi.x.min(args.width.saturating_sub(1) as u32) as i32;
+    let y0 = roi.y.min(args.height.saturating_sub(1) as u32) as i32;
+    let x1 = roi
+        .x
+        .saturating_add(roi.width.saturating_sub(1))
+        .min(args.width.saturating_sub(1) as u32) as i32;
+    let y1 = roi
+        .y
+        .saturating_add(roi.height.saturating_sub(1))
+        .min(args.height.saturating_sub(1) as u32) as i32;
+    if x0 >= x1 || y0 >= y1 {
+        return 0;
+    }
+    let quad = ArucoQuad {
+        corners: [
+            PointI { x: x0, y: y0 },
+            PointI { x: x1, y: y0 },
+            PointI { x: x1, y: y1 },
+            PointI { x: x0, y: y1 },
+        ],
+    };
+    if !quad_passes_size_filters(quad, args) {
+        return 0;
+    }
+    dst.items.push(quad);
+    1
+}
+
+#[allow(clippy::too_many_arguments)]
+#[cfg(feature = "rayon")]
+fn apply_parallel_worker_compact_run_roi(
+    args: Args,
+    compact_high_pass_run_bands: &[CompactHighPassRunBand],
+    band_count: usize,
+    worker: &mut RoiQuadParallelWorker,
+    roi: FrameRoi,
+) -> Result<usize, String> {
+    let (_, _, added) = apply_parallel_worker_compact_run_roi_timed(
+        args,
+        compact_high_pass_run_bands,
+        band_count,
+        worker,
+        roi,
+        false,
+    )?;
+    Ok(added)
+}
+
+#[allow(clippy::too_many_arguments)]
+#[cfg(feature = "rayon")]
+fn apply_parallel_worker_compact_run_roi_timed(
+    args: Args,
+    compact_high_pass_run_bands: &[CompactHighPassRunBand],
+    band_count: usize,
+    worker: &mut RoiQuadParallelWorker,
+    roi: FrameRoi,
+    measure: bool,
+) -> Result<(u128, u128, usize), String> {
+    let before_quads = worker.roi_quads.items.len();
+    if args.quad_proposal_mode == QuadProposalMode::RunBoundaryHullDp {
+        let trace_start = measure.then(Instant::now);
+        let added = apply_run_boundary_hull_dp_quads_into(
+            args,
+            compact_high_pass_run_bands,
+            band_count,
+            &mut worker.run_boundary_points,
+            &mut worker.run_boundary_hull,
+            &mut worker.run_boundary_hull_points,
+            &mut worker.run_boundary_dp_scratch,
+            roi,
+            &mut worker.roi_quads,
+        );
+        let trace_ns = trace_start
+            .map(|start| start.elapsed().as_nanos())
+            .unwrap_or(0);
+        return Ok((0, trace_ns, added));
+    } else if args.quad_proposal_mode == QuadProposalMode::RoiBox {
+        let trace_start = measure.then(Instant::now);
+        let added = apply_roi_box_quad_into(args, roi, &mut worker.roi_quads);
+        let trace_ns = trace_start
+            .map(|start| start.elapsed().as_nanos())
+            .unwrap_or(0);
+        return Ok((0, trace_ns, added));
+    } else if args.quad_proposal_mode == QuadProposalMode::RunBoundaryExtrema {
+        let trace_start = measure.then(Instant::now);
+        let added = apply_run_boundary_extrema_quads_into(
+            args,
+            compact_high_pass_run_bands,
+            band_count,
+            roi,
+            &mut worker.roi_quads,
+        );
+        let trace_ns = trace_start
+            .map(|start| start.elapsed().as_nanos())
+            .unwrap_or(0);
+        return Ok((0, trace_ns, added));
+    }
+
+    let materialize_start = measure.then(Instant::now);
+    if args.roi_quads_local_mask {
+        let (local_width, local_height, offset) = materialize_compact_run_bands_roi_local(
+            compact_high_pass_run_bands,
+            band_count,
+            args.width,
+            args.height,
+            &mut worker.local_mask,
+            roi,
+        )
+        .map_err(|err| err.to_string())?;
+        let materialize_ns = materialize_start
+            .map(|start| start.elapsed().as_nanos())
+            .unwrap_or(0);
+        let trace_start = measure.then(Instant::now);
+        worker
+            .quad_finder
+            .apply_contiguous_roi_quads_into(
+                &worker.local_mask,
+                local_width,
+                local_width,
+                local_height,
+                offset,
+                &mut worker.roi_quads,
+            )
+            .map_err(|err| err.to_string())?;
+        maybe_apply_run_boundary_after_dp(
+            args,
+            compact_high_pass_run_bands,
+            band_count,
+            worker,
+            roi,
+            before_quads,
+        );
+        let trace_ns = trace_start
+            .map(|start| start.elapsed().as_nanos())
+            .unwrap_or(0);
+        return Ok((
+            materialize_ns,
+            trace_ns,
+            worker.roi_quads.items.len().saturating_sub(before_quads),
+        ));
+    }
+
+    materialize_compact_run_bands_roi(
+        compact_high_pass_run_bands,
+        band_count,
+        args.width,
+        args.height,
+        &mut worker.mask,
+        roi,
+    )
+    .map_err(|err| err.to_string())?;
+    let materialize_ns = materialize_start
+        .map(|start| start.elapsed().as_nanos())
+        .unwrap_or(0);
+    let trace_start = measure.then(Instant::now);
+    worker
+        .quad_finder
+        .apply_roi_quads_into(
+            CandidateQuadFinderRoiArgs {
+                mask: &worker.mask,
+                roi,
+            },
+            &mut worker.roi_quads,
+        )
+        .map_err(|err| err.to_string())?;
+    maybe_apply_run_boundary_after_dp(
+        args,
+        compact_high_pass_run_bands,
+        band_count,
+        worker,
+        roi,
+        before_quads,
+    );
+    let trace_ns = trace_start
+        .map(|start| start.elapsed().as_nanos())
+        .unwrap_or(0);
+    Ok((
+        materialize_ns,
+        trace_ns,
+        worker.roi_quads.items.len().saturating_sub(before_quads),
+    ))
+}
+
+#[cfg(feature = "rayon")]
+fn maybe_apply_run_boundary_after_dp(
+    args: Args,
+    compact_high_pass_run_bands: &[CompactHighPassRunBand],
+    band_count: usize,
+    worker: &mut RoiQuadParallelWorker,
+    roi: FrameRoi,
+    before_quads: usize,
+) {
+    match args.quad_proposal_mode {
+        QuadProposalMode::DouglasPeuckerPlusRunBoundaryHullDp => {
+            apply_run_boundary_hull_dp_quads_into(
+                args,
+                compact_high_pass_run_bands,
+                band_count,
+                &mut worker.run_boundary_points,
+                &mut worker.run_boundary_hull,
+                &mut worker.run_boundary_hull_points,
+                &mut worker.run_boundary_dp_scratch,
+                roi,
+                &mut worker.roi_quads,
+            );
+        }
+        QuadProposalMode::DouglasPeuckerPlusRunBoundaryExtrema => {
+            apply_run_boundary_extrema_quads_into(
+                args,
+                compact_high_pass_run_bands,
+                band_count,
+                roi,
+                &mut worker.roi_quads,
+            );
+        }
+        QuadProposalMode::DouglasPeuckerFallbackRunBoundaryHullDp
+            if worker.roi_quads.items.len() == before_quads =>
+        {
+            apply_run_boundary_hull_dp_quads_into(
+                args,
+                compact_high_pass_run_bands,
+                band_count,
+                &mut worker.run_boundary_points,
+                &mut worker.run_boundary_hull,
+                &mut worker.run_boundary_hull_points,
+                &mut worker.run_boundary_dp_scratch,
+                roi,
+                &mut worker.roi_quads,
+            );
+        }
+        QuadProposalMode::DouglasPeuckerFallbackRunBoundaryExtrema
+            if worker.roi_quads.items.len() == before_quads =>
+        {
+            apply_run_boundary_extrema_quads_into(
+                args,
+                compact_high_pass_run_bands,
+                band_count,
+                roi,
+                &mut worker.roi_quads,
+            );
+        }
+        _ => {}
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+#[cfg(feature = "rayon")]
+fn process_roi_quads_parallel_compact_runs(
+    args: Args,
+    compact_high_pass_run_bands: &[CompactHighPassRunBand],
+    component_rois: &[FrameRoi],
+    workers: &mut [RoiQuadParallelWorker],
+    roi_quads: &mut ArucoQuads,
+    mut deep_timing: Option<&mut RoiQuadDeepTiming>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    if component_rois.is_empty() {
+        return Ok(());
+    }
+    let worker_count = workers.len().min(component_rois.len()).max(1);
+    let band_count = args
+        .mask_row_bands
+        .max(1)
+        .min(args.height)
+        .min(compact_high_pass_run_bands.len());
+
+    if worker_count == 2 {
+        let (left, right) = workers.split_at_mut(1);
+        let (left_range, right_range) = area_balanced_two_roi_ranges(component_rois);
+        let process_worker = |worker: &mut RoiQuadParallelWorker,
+                              range: Option<(usize, usize)>|
+         -> Result<(), String> {
+            let Some((start, end)) = range else {
+                worker.roi_quads.items.clear();
+                worker.deep_timing.clear();
+                return Ok(());
+            };
+            worker.roi_quads.items.clear();
+            worker.deep_timing.clear();
+            if args.total_deep_stage_timing {
+                for roi in component_rois[start..end].iter().copied() {
+                    let (materialize_ns, trace_ns, added) =
+                        apply_parallel_worker_compact_run_roi_timed(
+                            args,
+                            compact_high_pass_run_bands,
+                            band_count,
+                            worker,
+                            roi,
+                            true,
+                        )?;
+                    worker
+                        .deep_timing
+                        .record_roi(materialize_ns, trace_ns, roi, added);
+                }
+            } else {
+                for roi in component_rois[start..end].iter().copied() {
+                    apply_parallel_worker_compact_run_roi(
+                        args,
+                        compact_high_pass_run_bands,
+                        band_count,
+                        worker,
+                        roi,
+                    )
+                    .map(|_| ())?;
+                }
+            }
+            Ok(())
+        };
+        let (left_result, right_result) = rayon::join(
+            || process_worker(&mut left[0], left_range),
+            || process_worker(&mut right[0], right_range),
+        );
+        left_result.map_err(|message| std::io::Error::new(std::io::ErrorKind::Other, message))?;
+        right_result.map_err(|message| std::io::Error::new(std::io::ErrorKind::Other, message))?;
+        roi_quads.items.extend_from_slice(&left[0].roi_quads.items);
+        roi_quads.items.extend_from_slice(&right[0].roi_quads.items);
+        if let Some(timing) = deep_timing.as_deref_mut() {
+            timing.clear();
+            timing.merge(left[0].deep_timing);
+            timing.merge(right[0].deep_timing);
+        }
+        return Ok(());
+    }
+
+    let ranges = area_balanced_roi_ranges(component_rois, worker_count);
+    let results: Vec<Result<(), String>> = workers[..worker_count]
+        .par_iter_mut()
+        .enumerate()
+        .map(|(worker_index, worker)| {
+            let Some((start, end)) = ranges.get(worker_index).copied() else {
+                worker.roi_quads.items.clear();
+                worker.deep_timing.clear();
+                return Ok(());
+            };
+            worker.roi_quads.items.clear();
+            worker.deep_timing.clear();
+            if args.total_deep_stage_timing {
+                for roi in component_rois[start..end].iter().copied() {
+                    let (materialize_ns, trace_ns, added) =
+                        apply_parallel_worker_compact_run_roi_timed(
+                            args,
+                            compact_high_pass_run_bands,
+                            band_count,
+                            worker,
+                            roi,
+                            true,
+                        )?;
+                    worker
+                        .deep_timing
+                        .record_roi(materialize_ns, trace_ns, roi, added);
+                }
+            } else {
+                for roi in component_rois[start..end].iter().copied() {
+                    apply_parallel_worker_compact_run_roi(
+                        args,
+                        compact_high_pass_run_bands,
+                        band_count,
+                        worker,
+                        roi,
+                    )
+                    .map(|_| ())?;
+                }
+            }
+            Ok(())
+        })
+        .collect();
+    for result in results {
+        result.map_err(|message| std::io::Error::new(std::io::ErrorKind::Other, message))?;
+    }
+    for worker in workers[..worker_count].iter() {
+        roi_quads.items.extend_from_slice(&worker.roi_quads.items);
+    }
+    if let Some(timing) = deep_timing.as_deref_mut() {
+        timing.clear();
+        for worker in workers[..worker_count].iter() {
+            timing.merge(worker.deep_timing);
+        }
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn process_roi_quads_serial(
+    args: Args,
+    src: &FrameLease,
+    raw_frame: &[u8],
+    mask: &mut MaskFrame,
+    run_image: &RunImage,
+    high_pass_run_bands: &[HighPassRunBand],
+    compact_high_pass_run_bands: &[CompactHighPassRunBand],
+    bitmask_image: &BitMaskImage,
+    compact_run_image: &CompactRunImage,
+    weak_compact_run_image: &CompactRunImage,
+    roi_high_pass_threshold: &mut BoxLocalHighPassThreshold,
+    quad_finder: &mut CandidateQuadFinder,
+    min_rect_contours: &mut ContourFinder,
+    single_trace_contours: &mut ContourFinder,
+    single_trace_quad_extractor: &mut ContourQuadExtractor,
+    hull_dp_scratch: &mut DouglasPeuckerQuadScratch,
+    large_roi_tiles: &mut Vec<FrameRoi>,
+    component_rois: &[FrameRoi],
+    roi_morph_scratch: &mut RoiMorphScratch,
+    roi_quads: &mut ArucoQuads,
+    mut deep_timing: Option<&mut RoiQuadDeepTiming>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    if let Some(timing) = deep_timing.as_deref_mut() {
+        timing.clear();
+    }
+    let roi_fill_enabled = args.roi_fill != RoiFill::None;
+    let large_roi_split_enabled = args.large_roi_split_area > 0
+        && args.large_roi_split_tile > 0
+        && matches!(
+            args.quad_proposal_mode,
+            QuadProposalMode::DouglasPeucker | QuadProposalMode::DouglasPeuckerPlusHull
+        );
+    for roi in component_rois.iter().copied() {
+        let before_quads = roi_quads.items.len();
+        let materialize_start = args.total_deep_stage_timing.then(Instant::now);
+        prepare_roi_quad_mask(
+            args,
+            src,
+            raw_frame,
+            mask,
+            roi,
+            Some(run_image),
+            if args.run_bands_direct && args.mask_row_bands > 1 {
+                Some((
+                    high_pass_run_bands,
+                    args.mask_row_bands
+                        .max(1)
+                        .min(args.height)
+                        .min(high_pass_run_bands.len()),
+                ))
+            } else {
+                None
+            },
+            if args.binary_path == BinaryPath::CompactRuns
+                && args.run_bands_direct
+                && args.mask_row_bands > 1
+            {
+                Some((
+                    compact_high_pass_run_bands,
+                    args.mask_row_bands
+                        .max(1)
+                        .min(args.height)
+                        .min(compact_high_pass_run_bands.len()),
+                ))
+            } else {
+                None
+            },
+            Some(bitmask_image),
+            Some(
+                if args.effective_roi_mask_mode() == RoiMaskMode::FullWeakRuns {
+                    weak_compact_run_image
+                } else {
+                    compact_run_image
+                },
+            ),
+            roi_high_pass_threshold,
+        )?;
+        let materialize_ns = materialize_start
+            .map(|start| start.elapsed().as_nanos())
+            .unwrap_or(0);
+        let trace_start = args.total_deep_stage_timing.then(Instant::now);
+        if roi_fill_enabled {
+            apply_roi_fill_if_requested(args, mask, roi, roi_morph_scratch)?;
+        }
+        if large_roi_split_enabled && roi_area(roi) >= args.large_roi_split_area as usize {
+            collect_large_roi_active_tiles(mask, roi, args, large_roi_tiles)?;
+        } else {
+            large_roi_tiles.clear();
+            large_roi_tiles.push(roi);
+        }
+        for trace_roi in large_roi_tiles.iter().copied() {
+            let trace_before_quads = roi_quads.items.len();
+            if args.quad_single_trace_plus_hull
+                && matches!(
+                    args.quad_proposal_mode,
+                    QuadProposalMode::DouglasPeuckerPlusHull
+                )
+            {
+                let added = apply_roi_dp_plus_hull_single_trace_quads_into(
+                    args,
+                    single_trace_contours,
+                    single_trace_quad_extractor,
+                    hull_dp_scratch,
+                    roi_morph_scratch,
+                    mask,
+                    trace_roi,
+                    roi_quads,
+                )?;
+                if added == 0
+                    && args.effective_roi_mask_mode() == RoiMaskMode::RetryFrameWeakIfNoQuad
+                {
+                    threshold_roi_full_context_from_gray(
+                        raw_frame,
+                        args.width,
+                        args.height,
+                        args.mask_radius,
+                        args.roi_mask_offset.unwrap_or(0),
+                        mask,
+                        trace_roi,
+                    )?;
+                    if roi_fill_enabled {
+                        apply_roi_fill_if_requested(args, mask, trace_roi, roi_morph_scratch)?;
+                    }
+                    apply_roi_dp_plus_hull_single_trace_quads_into(
+                        args,
+                        single_trace_contours,
+                        single_trace_quad_extractor,
+                        hull_dp_scratch,
+                        roi_morph_scratch,
+                        mask,
+                        trace_roi,
+                        roi_quads,
+                    )?;
+                }
+            } else {
+                let added = quad_finder.apply_roi_quads_into(
+                    CandidateQuadFinderRoiArgs {
+                        mask,
+                        roi: trace_roi,
+                    },
+                    roi_quads,
+                )?;
+                if added == 0
+                    && args.effective_roi_mask_mode() == RoiMaskMode::RetryFrameWeakIfNoQuad
+                {
+                    threshold_roi_full_context_from_gray(
+                        raw_frame,
+                        args.width,
+                        args.height,
+                        args.mask_radius,
+                        args.roi_mask_offset.unwrap_or(0),
+                        mask,
+                        trace_roi,
+                    )?;
+                    if roi_fill_enabled {
+                        apply_roi_fill_if_requested(args, mask, trace_roi, roi_morph_scratch)?;
+                    }
+                    quad_finder.apply_roi_quads_into(
+                        CandidateQuadFinderRoiArgs {
+                            mask,
+                            roi: trace_roi,
+                        },
+                        roi_quads,
+                    )?;
+                }
+                apply_quad_proposal_mode(
+                    args,
+                    min_rect_contours,
+                    hull_dp_scratch,
+                    quad_finder,
+                    mask,
+                    trace_roi,
+                    trace_before_quads,
+                    roi_quads,
+                    roi_morph_scratch,
+                )?;
+            }
+        }
+        if let Some(timing) = deep_timing.as_deref_mut() {
+            timing.record_roi(
+                materialize_ns,
+                trace_start
+                    .map(|start| start.elapsed().as_nanos())
+                    .unwrap_or(0),
+                roi,
+                roi_quads.items.len().saturating_sub(before_quads),
+            );
+        }
+    }
+    Ok(())
+}
+
+fn apply_roi_min_area_rect_quads_into(
+    args: Args,
+    contours: &mut ContourFinder,
+    mask: &MaskFrame,
+    roi: FrameRoi,
+    dst: &mut ArucoQuads,
+) -> Result<usize, Box<dyn std::error::Error>> {
+    let (roi_contours, _) =
+        contours.apply_roi_with_measurements(ContourFinderRoiArgs { mask, roi })?;
+    let start_len = dst.items.len();
+    for contour in &roi_contours.items {
+        let Some(rect) = min_area_rect(contour) else {
+            continue;
+        };
+        let width = rect.size.width.abs();
+        let height = rect.size.height.abs();
+        if width < args.min_width as f32 || height < args.min_height as f32 {
+            continue;
+        }
+        let min_side = width.min(height).max(1.0);
+        let max_side = width.max(height);
+        let aspect_x100 = (max_side * 100.0 / min_side).round() as u32;
+        if aspect_x100 < args.min_aspect_x100 || aspect_x100 > args.max_aspect_x100 {
+            continue;
+        }
+        let area = width * height;
+        if area < args.min_area as f32 || area > args.max_area as f32 {
+            continue;
+        }
+        dst.items.push(ArucoQuad {
+            corners: rect.corners().map(|point| PointI {
+                x: point.x.round() as i32,
+                y: point.y.round() as i32,
+            }),
+        });
+    }
+    Ok(dst.items.len().saturating_sub(start_len))
+}
+
+fn apply_roi_side_line_fit_quads_into(
+    args: Args,
+    contours: &mut ContourFinder,
+    mask: &MaskFrame,
+    roi: FrameRoi,
+    dst: &mut ArucoQuads,
+) -> Result<usize, Box<dyn std::error::Error>> {
+    let (roi_contours, _) =
+        contours.apply_roi_with_measurements(ContourFinderRoiArgs { mask, roi })?;
+    let start_len = dst.items.len();
+    for contour in &roi_contours.items {
+        let Some(quad) = contour_side_line_fit_quad(contour) else {
+            continue;
+        };
+        if !quad_passes_size_filters(quad, args) {
+            continue;
+        }
+        dst.items.push(quad);
+    }
+    Ok(dst.items.len().saturating_sub(start_len))
+}
+
+fn apply_roi_hull_dp_quads_into(
+    args: Args,
+    contours: &mut ContourFinder,
+    scratch: &mut DouglasPeuckerQuadScratch,
+    roi_morph_scratch: &mut RoiMorphScratch,
+    mask: &MaskFrame,
+    roi: FrameRoi,
+    dst: &mut ArucoQuads,
+) -> Result<usize, Box<dyn std::error::Error>> {
+    let (roi_contours, _) =
+        contours.apply_roi_with_measurements(ContourFinderRoiArgs { mask, roi })?;
+    let start_len = dst.items.len();
+    let config = DouglasPeuckerConfig {
+        epsilon: 0.0,
+        closed: true,
+        epsilon_policy: DouglasPeuckerEpsilonPolicy::PerimeterFraction {
+            fraction: args.quad_dp_fraction_x1000 as f32 / 1000.0,
+            min: args.quad_dp_min_x100 as f32 / 100.0,
+        },
+    };
+    for contour in &roi_contours.items {
+        if contour.points.len() < args.quad_hull_min_points {
+            continue;
+        }
+        convex_hull_into(
+            contour,
+            &mut roi_morph_scratch.hull,
+            &mut roi_morph_scratch.hull_points,
+        );
+        if roi_morph_scratch.hull_points.len() < 4 {
+            continue;
+        }
+        let hull_contour = Contour {
+            points: std::mem::take(&mut roi_morph_scratch.hull_points),
+        };
+        let candidate = approximate_quad_douglas_peucker(&hull_contour, config, scratch);
+        roi_morph_scratch.hull_points = hull_contour.points;
+        let Some(candidate) = candidate else {
+            continue;
+        };
+        let quad = ArucoQuad {
+            corners: candidate.quad.corners.map(|point| PointI {
+                x: point.x.round() as i32,
+                y: point.y.round() as i32,
+            }),
+        };
+        if !quad_passes_size_filters(quad, args) {
+            continue;
+        }
+        dst.items.push(quad);
+    }
+    Ok(dst.items.len().saturating_sub(start_len))
+}
+
+fn apply_roi_dp_plus_hull_single_trace_quads_into(
+    args: Args,
+    contours: &mut ContourFinder,
+    extractor: &mut ContourQuadExtractor,
+    scratch: &mut DouglasPeuckerQuadScratch,
+    roi_morph_scratch: &mut RoiMorphScratch,
+    mask: &MaskFrame,
+    roi: FrameRoi,
+    dst: &mut ArucoQuads,
+) -> Result<usize, Box<dyn std::error::Error>> {
+    let (roi_contours, measurements) =
+        contours.apply_roi_with_measurements(ContourFinderRoiArgs { mask, roi })?;
+    let start_len = dst.items.len();
+    let (candidates, _) = extractor.apply_with_measurements(roi_contours, measurements)?;
+    dst.items.reserve(candidates.items.len());
+    for candidate in &candidates.items {
+        dst.items.push(ArucoQuad {
+            corners: candidate.quad.corners.map(|point| PointI {
+                x: point.x.round() as i32,
+                y: point.y.round() as i32,
+            }),
+        });
+    }
+    let dp_quads = dst.items.len().saturating_sub(start_len);
+    if should_apply_plus_hull_after_dp(args, roi, dp_quads) {
+        let config = DouglasPeuckerConfig {
+            epsilon: 0.0,
+            closed: true,
+            epsilon_policy: DouglasPeuckerEpsilonPolicy::PerimeterFraction {
+                fraction: args.quad_dp_fraction_x1000 as f32 / 1000.0,
+                min: args.quad_dp_min_x100 as f32 / 100.0,
+            },
+        };
+        for contour in &roi_contours.items {
+            if contour.points.len() < args.quad_hull_min_points {
+                continue;
+            }
+            convex_hull_into(
+                contour,
+                &mut roi_morph_scratch.hull,
+                &mut roi_morph_scratch.hull_points,
+            );
+            if roi_morph_scratch.hull_points.len() < 4 {
+                continue;
+            }
+            let hull_contour = Contour {
+                points: std::mem::take(&mut roi_morph_scratch.hull_points),
+            };
+            let candidate = approximate_quad_douglas_peucker(&hull_contour, config, scratch);
+            roi_morph_scratch.hull_points = hull_contour.points;
+            let Some(candidate) = candidate else {
+                continue;
+            };
+            let quad = ArucoQuad {
+                corners: candidate.quad.corners.map(|point| PointI {
+                    x: point.x.round() as i32,
+                    y: point.y.round() as i32,
+                }),
+            };
+            if !quad_passes_size_filters(quad, args) {
+                continue;
+            }
+            dst.items.push(quad);
+        }
+    }
+    Ok(dst.items.len().saturating_sub(start_len))
+}
+
+fn contour_side_line_fit_quad(contour: &Contour) -> Option<ArucoQuad> {
+    if contour.points.len() < 8 {
+        return None;
+    }
+    let rect = min_area_rect(contour)?;
+    let rect_corners = rect.corners();
+    let mut side_points: [Vec<(f32, f32)>; 4] = std::array::from_fn(|_| Vec::new());
+    for point in &contour.points {
+        let p = (point.x as f32, point.y as f32);
+        let mut best_side = 0usize;
+        let mut best_distance = f32::INFINITY;
+        for i in 0..4 {
+            let a = rect_corners[i];
+            let b = rect_corners[(i + 1) & 3];
+            let distance = point_segment_distance2(p, (a.x, a.y), (b.x, b.y));
+            if distance < best_distance {
+                best_distance = distance;
+                best_side = i;
+            }
+        }
+        side_points[best_side].push(p);
+    }
+
+    let mut lines = [FitLine::default(); 4];
+    for i in 0..4 {
+        if side_points[i].len() < 2 {
+            return None;
+        }
+        lines[i] = fit_line_pca(&side_points[i])?;
+    }
+
+    let mut corners = [PointI { x: 0, y: 0 }; 4];
+    for i in 0..4 {
+        let point = intersect_fit_lines(lines[(i + 3) & 3], lines[i])?;
+        if !point.0.is_finite() || !point.1.is_finite() {
+            return None;
+        }
+        corners[i] = PointI {
+            x: point.0.round() as i32,
+            y: point.1.round() as i32,
+        };
+    }
+    Some(ArucoQuad { corners })
+}
+
+fn quad_passes_size_filters(quad: ArucoQuad, args: Args) -> bool {
+    let mut min_x = i32::MAX;
+    let mut min_y = i32::MAX;
+    let mut max_x = i32::MIN;
+    let mut max_y = i32::MIN;
+    for point in quad.corners {
+        min_x = min_x.min(point.x);
+        min_y = min_y.min(point.y);
+        max_x = max_x.max(point.x);
+        max_y = max_y.max(point.y);
+    }
+    let width = max_x.saturating_sub(min_x) as u32;
+    let height = max_y.saturating_sub(min_y) as u32;
+    if width < args.min_width || height < args.min_height {
+        return false;
+    }
+    let min_side = width.min(height).max(1);
+    let max_side = width.max(height);
+    let aspect_x100 = max_side.saturating_mul(100) / min_side;
+    if aspect_x100 < args.min_aspect_x100 || aspect_x100 > args.max_aspect_x100 {
+        return false;
+    }
+    let area = quad_area(&quad);
+    area >= args.min_area as f32 && area <= args.max_area as f32
+}
+
+#[derive(Clone, Copy, Default)]
+struct FitLine {
+    point: (f32, f32),
+    dir: (f32, f32),
+}
+
+fn point_segment_distance2(p: (f32, f32), a: (f32, f32), b: (f32, f32)) -> f32 {
+    let vx = b.0 - a.0;
+    let vy = b.1 - a.1;
+    let wx = p.0 - a.0;
+    let wy = p.1 - a.1;
+    let len2 = vx * vx + vy * vy;
+    if len2 <= f32::EPSILON {
+        return (p.0 - a.0).powi(2) + (p.1 - a.1).powi(2);
+    }
+    let t = ((wx * vx + wy * vy) / len2).clamp(0.0, 1.0);
+    let q = (a.0 + t * vx, a.1 + t * vy);
+    (p.0 - q.0).powi(2) + (p.1 - q.1).powi(2)
+}
+
+fn fit_line_pca(points: &[(f32, f32)]) -> Option<FitLine> {
+    let inv_len = 1.0 / points.len() as f32;
+    let mut cx = 0.0f32;
+    let mut cy = 0.0f32;
+    for point in points {
+        cx += point.0;
+        cy += point.1;
+    }
+    cx *= inv_len;
+    cy *= inv_len;
+
+    let mut sxx = 0.0f32;
+    let mut sxy = 0.0f32;
+    let mut syy = 0.0f32;
+    for point in points {
+        let x = point.0 - cx;
+        let y = point.1 - cy;
+        sxx += x * x;
+        sxy += x * y;
+        syy += y * y;
+    }
+    let angle = 0.5 * (2.0 * sxy).atan2(sxx - syy);
+    let dir = (angle.cos(), angle.sin());
+    if !dir.0.is_finite() || !dir.1.is_finite() {
+        return None;
+    }
+    Some(FitLine {
+        point: (cx, cy),
+        dir,
+    })
+}
+
+fn intersect_fit_lines(a: FitLine, b: FitLine) -> Option<(f32, f32)> {
+    let cross = a.dir.0 * b.dir.1 - a.dir.1 * b.dir.0;
+    if cross.abs() <= 1.0e-4 {
+        return None;
+    }
+    let dx = b.point.0 - a.point.0;
+    let dy = b.point.1 - a.point.1;
+    let t = (dx * b.dir.1 - dy * b.dir.0) / cross;
+    Some((a.point.0 + t * a.dir.0, a.point.1 + t * a.dir.1))
+}
+
+fn postprocess_detections(args: Args, gray: &[u8], detections: &mut ArucoDetections) {
+    dedup_detections_if_requested(args, detections);
+    dedup_near_duplicate_detection_outputs(detections);
+    filter_detection_ids_if_requested(args, detections);
+    filter_detection_hamming_if_requested(args, detections);
+    filter_detection_border_if_requested(args, gray, detections);
+    refine_detection_border_if_requested(args, gray, detections);
+    refine_detection_grid_if_requested(args, gray, detections);
+    refine_detection_edges_if_requested(args, gray, detections);
+    normalize_detection_corners_if_requested(args, detections);
+    expand_detection_output_quads_if_requested(args, detections);
+}
+
+fn filter_detection_ids_if_requested(args: Args, detections: &mut ArucoDetections) {
+    if args.detection_min_id.is_none() && args.detection_max_id.is_none() {
+        return;
+    }
+    detections.filter_ids(DetectionIdFilterConfig {
+        min_id: args.detection_min_id,
+        max_id: args.detection_max_id,
+    });
+}
+
+fn filter_detection_hamming_if_requested(args: Args, detections: &mut ArucoDetections) {
+    let Some(max_hamming) = args.detection_max_hamming else {
+        return;
+    };
+    detections
+        .items
+        .retain(|detection| detection.hamming_distance <= max_hamming);
+}
+
+fn filter_detection_border_if_requested(args: Args, gray: &[u8], detections: &mut ArucoDetections) {
+    let Some(max_border_mean) = args.detection_max_border_mean else {
+        return;
+    };
+    detections.items.retain(|detection| {
+        quad_border_mean(detection.quad, gray, args.width, args.height)
+            .map(|mean| mean <= f32::from(max_border_mean))
+            .unwrap_or(false)
+    });
+}
+
+fn refine_detection_border_if_requested(args: Args, gray: &[u8], detections: &mut ArucoDetections) {
+    if !args.detection_refine_border {
+        return;
+    }
+    for detection in &mut detections.items {
+        if let Some(refined) =
+            refine_quad_by_border_darkness(detection.quad, gray, args.width, args.height, args)
+        {
+            detection.quad = refined;
+        }
+    }
+}
+
+fn refine_detection_grid_if_requested(args: Args, gray: &[u8], detections: &mut ArucoDetections) {
+    if !args.detection_refine_grid {
+        return;
+    }
+    let dict = dictionary(ArucoDictionaryKind::AprilTag36h11);
+    for detection in &mut detections.items {
+        let Some(grid) = BitGrid::from_marker(dict, detection.id, detection.rotation) else {
+            continue;
+        };
+        if let Some(refined) = refine_quad_by_grid_score(detection.quad, &grid, gray, args) {
+            detection.quad = refined;
+        }
+    }
+}
+
+fn refine_quad_by_grid_score(
+    quad: ArucoQuad,
+    grid: &BitGrid,
+    gray: &[u8],
+    args: Args,
+) -> Option<ArucoQuad> {
+    let mut best_quad = quad;
+    let mut best_score = quad_grid_score(quad, grid, gray, args.width, args.height)?;
+    let center = detection_center(&quad);
+    for scale_x100 in [92, 96, 100, 104, 108, 112] {
+        let scale = scale_x100 as f32 / 100.0;
+        let candidate = scale_quad_about_center(quad, scale);
+        if !quad_passes_size_filters(candidate, args) {
+            continue;
+        }
+        if let Some(score) = quad_grid_score(candidate, grid, gray, args.width, args.height) {
+            if score > best_score + 8.0 {
+                best_score = score;
+                best_quad = candidate;
+            }
+        }
+    }
+
+    for step in [3, 2, 1] {
+        let mut improved = true;
+        while improved {
+            improved = false;
+            for corner in 0..4 {
+                let base = best_quad;
+                for dy in [-step, 0, step] {
+                    for dx in [-step, 0, step] {
+                        if dx == 0 && dy == 0 {
+                            continue;
+                        }
+                        let mut candidate = base;
+                        candidate.corners[corner].x += dx;
+                        candidate.corners[corner].y += dy;
+                        if !quad_passes_size_filters(candidate, args)
+                            || quad_center_distance(candidate, center) > 8.0
+                        {
+                            continue;
+                        }
+                        if let Some(score) =
+                            quad_grid_score(candidate, grid, gray, args.width, args.height)
+                        {
+                            if score > best_score + 4.0 {
+                                best_score = score;
+                                best_quad = candidate;
+                                improved = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    (best_quad != quad).then_some(best_quad)
+}
+
+fn quad_center_distance(quad: ArucoQuad, center: (f32, f32)) -> f32 {
+    let next = detection_center(&quad);
+    ((next.0 - center.0).powi(2) + (next.1 - center.1).powi(2)).sqrt()
+}
+
+fn quad_grid_score(
+    quad: ArucoQuad,
+    grid: &BitGrid,
+    gray: &[u8],
+    width: usize,
+    height: usize,
+) -> Option<f32> {
+    if gray.len() < width.saturating_mul(height) {
+        return None;
+    }
+    let marker_size = grid.size() as usize;
+    let sample_size = marker_size + 2;
+    let mut white_sum = 0u32;
+    let mut white_count = 0u32;
+    let mut black_sum = 0u32;
+    let mut black_count = 0u32;
+    for gy in 0..sample_size {
+        for gx in 0..sample_size {
+            let expected_white =
+                if gx == 0 || gy == 0 || gx + 1 == sample_size || gy + 1 == sample_size {
+                    false
+                } else {
+                    grid.bit(gx - 1, gy - 1)
+                };
+            let u = (gx as f32 + 0.5) / sample_size as f32;
+            let v = (gy as f32 + 0.5) / sample_size as f32;
+            let point = sample_aruco_quad_point(quad, u, v);
+            let value = sample_gray_mean3x3(gray, width, height, point.0, point.1)?;
+            if expected_white {
+                white_sum += u32::from(value);
+                white_count += 1;
+            } else {
+                black_sum += u32::from(value);
+                black_count += 1;
+            }
+        }
+    }
+    if white_count == 0 || black_count == 0 {
+        return None;
+    }
+    let white_mean = white_sum as f32 / white_count as f32;
+    let black_mean = black_sum as f32 / black_count as f32;
+    Some(white_mean - black_mean)
+}
+
+fn sample_gray_mean3x3(gray: &[u8], width: usize, height: usize, x: f32, y: f32) -> Option<u8> {
+    let cx = x.round() as i32;
+    let cy = y.round() as i32;
+    let mut sum = 0u32;
+    let mut count = 0u32;
+    for dy in -1..=1 {
+        for dx in -1..=1 {
+            let x = cx + dx;
+            let y = cy + dy;
+            if x < 0 || y < 0 || x >= width as i32 || y >= height as i32 {
+                return None;
+            }
+            sum += u32::from(gray[y as usize * width + x as usize]);
+            count += 1;
+        }
+    }
+    Some((sum / count) as u8)
+}
+
+fn refine_quad_by_border_darkness(
+    quad: ArucoQuad,
+    gray: &[u8],
+    width: usize,
+    height: usize,
+    args: Args,
+) -> Option<ArucoQuad> {
+    let current = quad_border_mean(quad, gray, width, height)?;
+    if current < args.detection_refine_border_mean_min as f32 {
+        return None;
+    }
+    let max_scale = (args.detection_refine_border_max_scale_x100.max(100) as f32) / 100.0;
+    let mut best_quad = quad;
+    let mut best_score = current;
+    let mut scale = 1.04f32;
+    while scale <= max_scale + 0.001 {
+        let candidate = scale_quad_about_center(quad, scale);
+        if !quad_passes_size_filters(candidate, args) {
+            scale += 0.04;
+            continue;
+        }
+        let Some(score) = quad_border_mean(candidate, gray, width, height) else {
+            scale += 0.04;
+            continue;
+        };
+        if score + 2.0 < best_score {
+            best_score = score;
+            best_quad = candidate;
+        }
+        scale += 0.04;
+    }
+    (best_quad != quad).then_some(best_quad)
+}
+
+fn scale_quad_about_center(quad: ArucoQuad, scale: f32) -> ArucoQuad {
+    let center = detection_center(&quad);
+    let mut corners = [PointI { x: 0, y: 0 }; 4];
+    for (dst, point) in corners.iter_mut().zip(quad.corners) {
+        let x = center.0 + (point.x as f32 - center.0) * scale;
+        let y = center.1 + (point.y as f32 - center.1) * scale;
+        *dst = PointI {
+            x: x.round() as i32,
+            y: y.round() as i32,
+        };
+    }
+    ArucoQuad { corners }
+}
+
+fn quad_border_mean(quad: ArucoQuad, gray: &[u8], width: usize, height: usize) -> Option<f32> {
+    if gray.len() < width.saturating_mul(height) {
+        return None;
+    }
+    let mut sum = 0u32;
+    let mut count = 0u32;
+    const GRID: usize = 8;
+    for gy in 0..GRID {
+        for gx in 0..GRID {
+            if gx != 0 && gy != 0 && gx + 1 != GRID && gy + 1 != GRID {
+                continue;
+            }
+            let u = (gx as f32 + 0.5) / GRID as f32;
+            let v = (gy as f32 + 0.5) / GRID as f32;
+            let point = sample_aruco_quad_point(quad, u, v);
+            sum += u32::from(sample_gray_nearest(gray, width, height, point.0, point.1)?);
+            count += 1;
+        }
+    }
+    (count > 0).then_some(sum as f32 / count as f32)
+}
+
+fn sample_aruco_quad_point(quad: ArucoQuad, u: f32, v: f32) -> (f32, f32) {
+    let p0 = quad.corners[0];
+    let p1 = quad.corners[1];
+    let p2 = quad.corners[2];
+    let p3 = quad.corners[3];
+    let x = (1.0 - u) * (1.0 - v) * p0.x as f32
+        + u * (1.0 - v) * p1.x as f32
+        + u * v * p2.x as f32
+        + (1.0 - u) * v * p3.x as f32;
+    let y = (1.0 - u) * (1.0 - v) * p0.y as f32
+        + u * (1.0 - v) * p1.y as f32
+        + u * v * p2.y as f32
+        + (1.0 - u) * v * p3.y as f32;
+    (x, y)
+}
+
+fn normalize_detection_corners_if_requested(args: Args, detections: &mut ArucoDetections) {
+    if !args.detection_corners_top_left {
+        return;
+    }
+    for detection in &mut detections.items {
+        detection.quad = quad_start_marker_top_left(detection.quad, detection.rotation);
+    }
+}
+
+fn refine_detection_edges_if_requested(args: Args, gray: &[u8], detections: &mut ArucoDetections) {
+    if !args.detection_refine_edges {
+        return;
+    }
+    for detection in &mut detections.items {
+        let refined = if args.detection_refine_side_offset {
+            refine_quad_side_offsets_from_gray(detection.quad, gray, args.width, args.height, args)
+        } else {
+            refine_quad_edges_from_gray(detection.quad, gray, args.width, args.height, args)
+        };
+        if let Some(refined) = refined {
+            detection.quad = refined;
+        }
+        if args.detection_refine_corners_local {
+            if let Some(refined) = refine_quad_corners_local_from_gray(
+                detection.quad,
+                gray,
+                args.width,
+                args.height,
+                args,
+            ) {
+                detection.quad = refined;
+            }
+        }
+    }
+}
+
+fn refine_quad_corners_local_from_gray(
+    quad: ArucoQuad,
+    gray: &[u8],
+    width: usize,
+    height: usize,
+    args: Args,
+) -> Option<ArucoQuad> {
+    if gray.len() < width.saturating_mul(height) {
+        return None;
+    }
+    let mut points = [(0.0f32, 0.0f32); 4];
+    for (dst, src) in points.iter_mut().zip(quad.corners) {
+        *dst = (src.x as f32, src.y as f32);
+    }
+    if signed_area2_points(points).abs() <= f32::EPSILON {
+        return None;
+    }
+
+    let search = args.detection_refine_search_px.clamp(2, 12);
+    let original_center = detection_center(&quad);
+    let mut changed = false;
+    for corner in 0..4 {
+        let original = points[corner];
+        let mut best_point = original;
+        let mut best_score = corner_border_score(points, corner, gray, width, height)?;
+        for dy in -search..=search {
+            for dx in -search..=search {
+                if dx == 0 && dy == 0 {
+                    continue;
+                }
+                let dist2 = (dx * dx + dy * dy) as f32;
+                if dist2 > (search * search) as f32 {
+                    continue;
+                }
+                let candidate_point = (original.0 + dx as f32, original.1 + dy as f32);
+                if candidate_point.0 < -2.0
+                    || candidate_point.1 < -2.0
+                    || candidate_point.0 > width as f32 + 1.0
+                    || candidate_point.1 > height as f32 + 1.0
+                {
+                    continue;
+                }
+                let mut candidate_points = points;
+                candidate_points[corner] = candidate_point;
+                let candidate_quad = points_to_quad(candidate_points);
+                if !quad_passes_size_filters(candidate_quad, args)
+                    || quad_center_distance(candidate_quad, original_center) > 8.0
+                {
+                    continue;
+                }
+                let Some(score) =
+                    corner_border_score(candidate_points, corner, gray, width, height)
+                else {
+                    continue;
+                };
+                let adjusted = score - 0.12 * dist2;
+                if adjusted > best_score + 3.0 {
+                    best_score = adjusted;
+                    best_point = candidate_point;
+                }
+            }
+        }
+        if (best_point.0 - original.0).abs() > f32::EPSILON
+            || (best_point.1 - original.1).abs() > f32::EPSILON
+        {
+            points[corner] = best_point;
+            changed = true;
+        }
+    }
+
+    if !changed {
+        return None;
+    }
+    let refined = points_to_quad(points);
+    quad_passes_size_filters(refined, args).then_some(refined)
+}
+
+fn points_to_quad(points: [(f32, f32); 4]) -> ArucoQuad {
+    ArucoQuad {
+        corners: points.map(|point| PointI {
+            x: point.0.round() as i32,
+            y: point.1.round() as i32,
+        }),
+    }
+}
+
+fn corner_border_score(
+    points: [(f32, f32); 4],
+    corner: usize,
+    gray: &[u8],
+    width: usize,
+    height: usize,
+) -> Option<f32> {
+    let area2 = signed_area2_points(points);
+    if area2.abs() <= f32::EPSILON {
+        return None;
+    }
+    let screen_clockwise = area2 > 0.0;
+    let mut score = 0.0f32;
+    let mut count = 0usize;
+    score += side_segment_border_score(
+        points,
+        corner,
+        0.08,
+        0.34,
+        screen_clockwise,
+        gray,
+        width,
+        height,
+        &mut count,
+    )?;
+    score += side_segment_border_score(
+        points,
+        (corner + 3) & 3,
+        0.66,
+        0.92,
+        screen_clockwise,
+        gray,
+        width,
+        height,
+        &mut count,
+    )?;
+    (count >= 4).then_some(score / count as f32)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn side_segment_border_score(
+    points: [(f32, f32); 4],
+    side: usize,
+    t0: f32,
+    t1: f32,
+    screen_clockwise: bool,
+    gray: &[u8],
+    width: usize,
+    height: usize,
+    count: &mut usize,
+) -> Option<f32> {
+    let a = points[side];
+    let b = points[(side + 1) & 3];
+    let dx = b.0 - a.0;
+    let dy = b.1 - a.1;
+    let len = (dx * dx + dy * dy).sqrt();
+    if len < 8.0 {
+        return None;
+    }
+    let (nx, ny) = if screen_clockwise {
+        (dy / len, -dx / len)
+    } else {
+        (-dy / len, dx / len)
+    };
+    let samples = ((len * (t1 - t0) / 6.0).round() as usize).clamp(3, 12);
+    let mut score = 0.0f32;
+    for sample in 0..samples {
+        let t = t0 + (t1 - t0) * (sample as f32 + 0.5) / samples as f32;
+        let x = a.0 + dx * t;
+        let y = a.1 + dy * t;
+        let inside = sample_gray_nearest(gray, width, height, x - nx * 2.0, y - ny * 2.0)?;
+        let outside = sample_gray_nearest(gray, width, height, x + nx * 2.0, y + ny * 2.0)?;
+        score += f32::from(outside) - f32::from(inside);
+        *count += 1;
+    }
+    Some(score)
+}
+
+fn refine_quad_side_offsets_from_gray(
+    quad: ArucoQuad,
+    gray: &[u8],
+    width: usize,
+    height: usize,
+    args: Args,
+) -> Option<ArucoQuad> {
+    if gray.len() < width.saturating_mul(height) {
+        return None;
+    }
+    let mut points = [(0.0f32, 0.0f32); 4];
+    for (dst, src) in points.iter_mut().zip(quad.corners) {
+        *dst = (src.x as f32, src.y as f32);
+    }
+    let area2 = signed_area2_points(points);
+    if area2.abs() <= f32::EPSILON {
+        return None;
+    }
+    let screen_clockwise = area2 > 0.0;
+    let search = args.detection_refine_search_px.clamp(2, 48);
+    let gap = 2.0f32;
+    let mut lines = [FitLine::default(); 4];
+    for side in 0..4 {
+        let a = points[side];
+        let b = points[(side + 1) & 3];
+        let dx = b.0 - a.0;
+        let dy = b.1 - a.1;
+        let len = (dx * dx + dy * dy).sqrt();
+        if len < 8.0 {
+            return None;
+        }
+        let ux = dx / len;
+        let uy = dy / len;
+        let (nx, ny) = if screen_clockwise {
+            (dy / len, -dx / len)
+        } else {
+            (-dy / len, dx / len)
+        };
+        let sample_count = ((len / 5.0).round() as usize).clamp(8, 48);
+        let min_valid = (sample_count / 2).max(4);
+        let mut best_adjusted = f32::NEG_INFINITY;
+        let mut best_score = f32::NEG_INFINITY;
+        let mut best_offset = 0i32;
+        let mut scored_offsets = Vec::with_capacity((search as usize).saturating_mul(2) + 1);
+        for offset in -search..=search {
+            let offset_f = offset as f32;
+            let mut inside_sum = 0u32;
+            let mut outside_sum = 0u32;
+            let mut valid = 0usize;
+            for sample in 0..sample_count {
+                let t = (sample as f32 + 0.5) / sample_count as f32;
+                let base_x = a.0 + dx * t + nx * offset_f;
+                let base_y = a.1 + dy * t + ny * offset_f;
+                let inside =
+                    sample_gray_nearest(gray, width, height, base_x - nx * gap, base_y - ny * gap);
+                let outside =
+                    sample_gray_nearest(gray, width, height, base_x + nx * gap, base_y + ny * gap);
+                let (Some(inside), Some(outside)) = (inside, outside) else {
+                    continue;
+                };
+                inside_sum += u32::from(inside);
+                outside_sum += u32::from(outside);
+                valid += 1;
+            }
+            if valid < min_valid {
+                continue;
+            }
+            let inside_mean = inside_sum as f32 / valid as f32;
+            let outside_mean = outside_sum as f32 / valid as f32;
+            let score = outside_mean - inside_mean;
+            scored_offsets.push((offset, score));
+            let adjusted = score - 0.25 * offset.unsigned_abs() as f32;
+            if adjusted > best_adjusted {
+                best_adjusted = adjusted;
+                best_score = score;
+                best_offset = offset;
+            }
+        }
+        if args.detection_refine_outermost && best_score >= 8.0 {
+            let min_score = (best_score * 0.65).max(8.0);
+            if let Some((offset, score)) = scored_offsets
+                .iter()
+                .copied()
+                .filter(|(offset, score)| *offset >= 0 && *score >= min_score)
+                .max_by_key(|(offset, _)| *offset)
+            {
+                best_offset = offset;
+                best_score = score;
+            }
+        }
+        if best_score < 8.0 {
+            return None;
+        }
+        let offset = best_offset as f32;
+        lines[side] = FitLine {
+            point: (a.0 + nx * offset, a.1 + ny * offset),
+            dir: (ux, uy),
+        };
+    }
+    let mut corners = [PointI { x: 0, y: 0 }; 4];
+    for index in 0..4 {
+        let point = intersect_fit_lines(lines[(index + 3) & 3], lines[index])?;
+        if point.0 < -2.0
+            || point.1 < -2.0
+            || point.0 > width as f32 + 1.0
+            || point.1 > height as f32 + 1.0
+        {
+            return None;
+        }
+        corners[index] = PointI {
+            x: point.0.round() as i32,
+            y: point.1.round() as i32,
+        };
+    }
+    let refined = ArucoQuad { corners };
+    if !quad_passes_size_filters(refined, args) {
+        return None;
+    }
+    let max_corner_move = search as f32 * 1.5 + 2.0;
+    for (before, after) in quad.corners.iter().zip(refined.corners.iter()) {
+        let dx = (after.x - before.x) as f32;
+        let dy = (after.y - before.y) as f32;
+        if (dx * dx + dy * dy).sqrt() > max_corner_move {
+            return None;
+        }
+    }
+    Some(refined)
+}
+
+fn refine_quad_edges_from_gray(
+    quad: ArucoQuad,
+    gray: &[u8],
+    width: usize,
+    height: usize,
+    args: Args,
+) -> Option<ArucoQuad> {
+    if gray.len() < width.saturating_mul(height) {
+        return None;
+    }
+    let mut points = [(0.0f32, 0.0f32); 4];
+    for (dst, src) in points.iter_mut().zip(quad.corners) {
+        *dst = (src.x as f32, src.y as f32);
+    }
+    let area2 = signed_area2_points(points);
+    if area2.abs() <= f32::EPSILON {
+        return None;
+    }
+    // These quads are stored in screen coordinates. For the observed positive
+    // area ordering, the right-hand normal points out of the marker.
+    let screen_clockwise = area2 > 0.0;
+    let search = args.detection_refine_search_px.clamp(2, 48);
+    let mut lines = [FitLine::default(); 4];
+    for side in 0..4 {
+        let a = points[side];
+        let b = points[(side + 1) & 3];
+        let dx = b.0 - a.0;
+        let dy = b.1 - a.1;
+        let len = (dx * dx + dy * dy).sqrt();
+        if len < 8.0 {
+            return None;
+        }
+        let (nx, ny) = if screen_clockwise {
+            (dy / len, -dx / len)
+        } else {
+            (-dy / len, dx / len)
+        };
+        let sample_count = ((len / 8.0).round() as usize).clamp(6, 40);
+        let mut edge_points = Vec::with_capacity(sample_count);
+        for sample in 0..sample_count {
+            let t = (sample as f32 + 0.5) / sample_count as f32;
+            let base = (a.0 + dx * t, a.1 + dy * t);
+            let mut best_score = -1i32;
+            let mut best_point = None::<(f32, f32)>;
+            let mut outermost_point = None::<(f32, f32)>;
+            let start_offset = if args.detection_refine_closest_strong {
+                -search
+            } else {
+                -2
+            };
+            let mut samples = Vec::new();
+            for offset in start_offset..=search {
+                let before = sample_gray_nearest(
+                    gray,
+                    width,
+                    height,
+                    base.0 + nx * (offset as f32 - 1.0),
+                    base.1 + ny * (offset as f32 - 1.0),
+                )?;
+                let after = sample_gray_nearest(
+                    gray,
+                    width,
+                    height,
+                    base.0 + nx * (offset as f32 + 1.0),
+                    base.1 + ny * (offset as f32 + 1.0),
+                )?;
+                let score = (i32::from(after) - i32::from(before)).abs();
+                if score > best_score {
+                    best_score = score;
+                    best_point = Some((base.0 + nx * offset as f32, base.1 + ny * offset as f32));
+                }
+                samples.push((offset, score));
+                if args.detection_refine_outermost && score >= 12 {
+                    outermost_point =
+                        Some((base.0 + nx * offset as f32, base.1 + ny * offset as f32));
+                }
+            }
+            if args.detection_refine_closest_strong {
+                let min_score = ((best_score.max(0) as f32) * 0.65).round() as i32;
+                if let Some((offset, _)) = samples
+                    .iter()
+                    .copied()
+                    .filter(|(_, score)| *score >= 12 && *score >= min_score)
+                    .min_by_key(|(offset, _)| offset.abs())
+                {
+                    edge_points.push((base.0 + nx * offset as f32, base.1 + ny * offset as f32));
+                }
+            } else if args.detection_refine_outermost {
+                if let Some(point) = outermost_point {
+                    edge_points.push(point);
+                }
+            } else if best_score >= 12 {
+                if let Some(point) = best_point {
+                    edge_points.push(point);
+                }
+            }
+        }
+        if edge_points.len() < 4 {
+            return None;
+        }
+        lines[side] = fit_line_pca(&edge_points)?;
+    }
+    let mut corners = [PointI { x: 0, y: 0 }; 4];
+    for index in 0..4 {
+        let point = intersect_fit_lines(lines[(index + 3) & 3], lines[index])?;
+        if point.0 < -2.0
+            || point.1 < -2.0
+            || point.0 > width as f32 + 1.0
+            || point.1 > height as f32 + 1.0
+        {
+            return None;
+        }
+        corners[index] = PointI {
+            x: point.0.round() as i32,
+            y: point.1.round() as i32,
+        };
+    }
+    let refined = ArucoQuad { corners };
+    if !quad_passes_size_filters(refined, args) {
+        return None;
+    }
+    let max_corner_move = search as f32 * 1.5 + 2.0;
+    for (before, after) in quad.corners.iter().zip(refined.corners.iter()) {
+        let dx = (after.x - before.x) as f32;
+        let dy = (after.y - before.y) as f32;
+        if (dx * dx + dy * dy).sqrt() > max_corner_move {
+            return None;
+        }
+    }
+    Some(refined)
+}
+
+fn sample_gray_nearest(gray: &[u8], width: usize, height: usize, x: f32, y: f32) -> Option<u8> {
+    let xi = x.round() as i32;
+    let yi = y.round() as i32;
+    if xi < 0 || yi < 0 || xi >= width as i32 || yi >= height as i32 {
+        return None;
+    }
+    Some(gray[yi as usize * width + xi as usize])
+}
+
+fn quad_start_marker_top_left(quad: ArucoQuad, rotation: u8) -> ArucoQuad {
+    let corners = quad.corners;
+    let top_left_index = (4usize - usize::from(rotation & 3)) & 3;
+    ArucoQuad {
+        corners: [
+            corners[top_left_index],
+            corners[(top_left_index + 1) & 3],
+            corners[(top_left_index + 2) & 3],
+            corners[(top_left_index + 3) & 3],
+        ],
+    }
+}
+
+fn dedup_detections_if_requested(args: Args, detections: &mut ArucoDetections) {
+    if args.detection_dedup_center_px <= 0.0 {
+        return;
+    }
+    if args.detection_dedup_prefer_first {
+        dedup_detections_prefer_first(
+            detections,
+            args.detection_dedup_center_px,
+            args.detection_dedup_area_ratio_x100 as f32 / 100.0,
+        );
+        return;
+    }
+    detections.dedup_spatial(SpatialMergeConfig {
+        center_dist_px: args.detection_dedup_center_px,
+        min_area_ratio: args.detection_dedup_area_ratio_x100 as f32 / 100.0,
+        max_corner_dist_px: args.detection_dedup_corner_px,
+    });
+}
+
+fn dedup_near_duplicate_detection_outputs(detections: &mut ArucoDetections) {
+    detections.dedup_spatial(SpatialMergeConfig {
+        center_dist_px: 4.0,
+        min_area_ratio: 0.70,
+        max_corner_dist_px: 0.0,
+    });
+}
+
+fn dedup_roi_quads_before_decode(quads: &mut ArucoQuads) {
+    const CENTER_DIST_PX: f32 = 4.0;
+    const MIN_AREA_RATIO: f32 = 0.70;
+    const MAX_CORNER_DIST_PX: f32 = 8.0;
+
+    if quads.items.len() <= 1 {
+        return;
+    }
+
+    let center_dist2 = CENTER_DIST_PX * CENTER_DIST_PX;
+    let max_corner_dist2 = MAX_CORNER_DIST_PX * MAX_CORNER_DIST_PX;
+    let mut kept_len = 0usize;
+    'read: for read_index in 0..quads.items.len() {
+        let quad = quads.items[read_index];
+        let center = detection_center(&quad);
+        let area = quad_area(&quad);
+        for existing_index in 0..kept_len {
+            let existing = quads.items[existing_index];
+            let existing_center = detection_center(&existing);
+            let dx = center.0 - existing_center.0;
+            let dy = center.1 - existing_center.1;
+            if dx * dx + dy * dy > center_dist2 {
+                continue;
+            }
+            let existing_area = quad_area(&existing);
+            let larger = area.max(existing_area);
+            if larger > 0.0 && area.min(existing_area) / larger < MIN_AREA_RATIO {
+                continue;
+            }
+            if quad_avg_corner_dist2(&quad, &existing) > max_corner_dist2 {
+                continue;
+            }
+            if area > existing_area {
+                quads.items[existing_index] = quad;
+            }
+            continue 'read;
+        }
+        if kept_len != read_index {
+            quads.items[kept_len] = quad;
+        }
+        kept_len += 1;
+    }
+    quads.items.truncate(kept_len);
+}
+
+fn quad_avg_corner_dist2(a: &ArucoQuad, b: &ArucoQuad) -> f32 {
+    let mut total = 0.0f32;
+    for index in 0..4 {
+        let dx = a.corners[index].x - b.corners[index].x;
+        let dy = a.corners[index].y - b.corners[index].y;
+        total += (dx * dx + dy * dy) as f32;
+    }
+    total * 0.25
+}
+
+fn dedup_detections_prefer_first(
+    detections: &mut ArucoDetections,
+    center_dist_px: f32,
+    min_area_ratio: f32,
+) {
+    let dist2 = center_dist_px.max(0.0).powi(2);
+    if detections.items.len() <= 1 || dist2 <= 0.0 {
+        return;
+    }
+    let min_area_ratio = min_area_ratio.clamp(0.0, 1.0);
+    let mut kept_len = 0usize;
+    'read: for read_index in 0..detections.items.len() {
+        let detection = detections.items[read_index];
+        let center = detection_center(&detection.quad);
+        let area = quad_area(&detection.quad);
+        for existing in &detections.items[..kept_len] {
+            if existing.id != detection.id {
+                continue;
+            }
+            let existing_center = detection_center(&existing.quad);
+            let dx = center.0 - existing_center.0;
+            let dy = center.1 - existing_center.1;
+            if dx * dx + dy * dy > dist2 {
+                continue;
+            }
+            if min_area_ratio > 0.0 {
+                let existing_area = quad_area(&existing.quad);
+                let larger = area.max(existing_area);
+                if larger > 0.0 && area.min(existing_area) / larger < min_area_ratio {
+                    continue;
+                }
+            }
+            continue 'read;
+        }
+        if kept_len != read_index {
+            detections.items[kept_len] = detection;
+        }
+        kept_len += 1;
+    }
+    detections.items.truncate(kept_len);
+}
+
+fn expand_detection_output_quads_if_requested(args: Args, detections: &mut ArucoDetections) {
+    if args.detection_output_expand_x1000 == 0 {
+        return;
+    }
+    let fraction = args.detection_output_expand_x1000 as f32 / 1000.0;
+    for detection in &mut detections.items {
+        detection.quad = expand_quad_edges(detection.quad, fraction);
+    }
+}
+
+fn expand_quad_edges(quad: ArucoQuad, fraction: f32) -> ArucoQuad {
+    let corners = quad.corners;
+    let mut points = [(0.0f32, 0.0f32); 4];
+    for (dst, src) in points.iter_mut().zip(corners) {
+        *dst = (src.x as f32, src.y as f32);
+    }
+
+    let mut min_edge = f32::INFINITY;
+    for i in 0..4 {
+        let a = points[i];
+        let b = points[(i + 1) & 3];
+        min_edge = min_edge.min(((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt());
+    }
+    if !min_edge.is_finite() || min_edge <= f32::EPSILON {
+        return quad;
+    }
+    let offset = min_edge * fraction.max(0.0);
+    if offset <= f32::EPSILON {
+        return quad;
+    }
+
+    let area2 = signed_area2_points(points);
+    if area2.abs() <= f32::EPSILON {
+        return quad;
+    }
+    // These quads are stored in screen coordinates. For the observed positive
+    // area ordering, the right-hand normal points out of the marker.
+    let screen_clockwise = area2 > 0.0;
+    let mut lines = [OffsetLine::default(); 4];
+    for i in 0..4 {
+        let a = points[i];
+        let b = points[(i + 1) & 3];
+        let dx = b.0 - a.0;
+        let dy = b.1 - a.1;
+        let len = (dx * dx + dy * dy).sqrt();
+        if len <= f32::EPSILON {
+            return quad;
+        }
+        let (nx, ny) = if screen_clockwise {
+            (dy / len, -dx / len)
+        } else {
+            (-dy / len, dx / len)
+        };
+        lines[i] = OffsetLine {
+            point: (a.0 + nx * offset, a.1 + ny * offset),
+            dir: (dx, dy),
+        };
+    }
+
+    let mut expanded = [PointI { x: 0, y: 0 }; 4];
+    let center = detection_center(&quad);
+    for i in 0..4 {
+        let prev = lines[(i + 3) & 3];
+        let current = lines[i];
+        let point = intersect_offset_lines(prev, current).unwrap_or_else(|| {
+            let original = points[i];
+            let vx = original.0 - center.0;
+            let vy = original.1 - center.1;
+            let len = (vx * vx + vy * vy).sqrt();
+            if len <= f32::EPSILON {
+                original
+            } else {
+                (
+                    original.0 + vx / len * offset,
+                    original.1 + vy / len * offset,
+                )
+            }
+        });
+        expanded[i] = PointI {
+            x: point.0.round() as i32,
+            y: point.1.round() as i32,
+        };
+    }
+    ArucoQuad { corners: expanded }
+}
+
+#[derive(Clone, Copy, Default)]
+struct OffsetLine {
+    point: (f32, f32),
+    dir: (f32, f32),
+}
+
+fn signed_area2_points(points: [(f32, f32); 4]) -> f32 {
+    let mut area2 = 0.0f32;
+    for i in 0..4 {
+        let a = points[i];
+        let b = points[(i + 1) & 3];
+        area2 += a.0 * b.1 - b.0 * a.1;
+    }
+    area2
+}
+
+fn intersect_offset_lines(a: OffsetLine, b: OffsetLine) -> Option<(f32, f32)> {
+    let cross = a.dir.0 * b.dir.1 - a.dir.1 * b.dir.0;
+    if cross.abs() <= 1.0e-4 {
+        return None;
+    }
+    let dx = b.point.0 - a.point.0;
+    let dy = b.point.1 - a.point.1;
+    let t = (dx * b.dir.1 - dy * b.dir.0) / cross;
+    Some((a.point.0 + t * a.dir.0, a.point.1 + t * a.dir.1))
+}
+
+fn detection_center(quad: &ArucoQuad) -> (f32, f32) {
+    let mut x = 0i32;
+    let mut y = 0i32;
+    for corner in quad.corners {
+        x = x.saturating_add(corner.x);
+        y = y.saturating_add(corner.y);
+    }
+    (x as f32 * 0.25, y as f32 * 0.25)
+}
+
+fn quad_area(quad: &ArucoQuad) -> f32 {
+    let corners = quad.corners;
+    let mut area2 = 0i64;
+    for index in 0..corners.len() {
+        let a = corners[index];
+        let b = corners[(index + 1) % corners.len()];
+        area2 += a.x as i64 * b.y as i64 - b.x as i64 * a.y as i64;
+    }
+    area2.unsigned_abs() as f32 * 0.5
+}
+
+fn materialize_bitmask_roi(
+    bitmask: &BitMaskImage,
+    dst: &mut MaskFrame,
+    roi: FrameRoi,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let shape = dst.as_frame().plane_shape(0)?;
+    if shape.width != bitmask.width() as usize || shape.height != bitmask.height() as usize {
+        return Err("bit mask dimensions do not match destination mask".into());
+    }
+    let x0 = roi.x as usize;
+    let x1 = roi.x.saturating_add(roi.width).min(bitmask.width()) as usize;
+    let y0 = roi.y as usize;
+    let y1 = roi.y.saturating_add(roi.height).min(bitmask.height()) as usize;
+    let mut planes = dst.as_frame_mut().planes_mut();
+    let plane = planes
+        .get_mut(0)
+        .ok_or("destination mask has no writable plane")?;
+    let stride = plane.stride();
+    let data = plane.data();
+    for y in y0..y1 {
+        let row_start = y * stride;
+        let row = &mut data[row_start..row_start + shape.width];
+        row[x0..x1].fill(0);
+        let words = bitmask.row_words(y as u32);
+        let mut x = x0;
+        while let Some((start_x, end_x)) = next_bitmask_foreground_run_in_range(words, x, x1) {
+            row[start_x..end_x].fill(255);
+            x = end_x;
+        }
+    }
+    Ok(())
+}
+
+#[inline(always)]
+fn next_bitmask_foreground_run_in_range(
+    words: &[u64],
+    x: usize,
+    end_x: usize,
+) -> Option<(usize, usize)> {
+    if x >= end_x {
+        return None;
+    }
+    let mut word_index = x >> 6;
+    let last_word_index = end_x.saturating_sub(1) >> 6;
+    let mut word = *words.get(word_index)? & (!0u64 << (x & 63));
+    while word == 0 {
+        word_index += 1;
+        if word_index > last_word_index {
+            return None;
+        }
+        word = *words.get(word_index)?;
+    }
+
+    let start = ((word_index << 6) + word.trailing_zeros() as usize).min(end_x);
+    if start >= end_x {
+        return None;
+    }
+
+    let mut end_word = word & (!0u64 << (start & 63));
+    let mut valid_mask = !0u64 << (start & 63);
+    loop {
+        if word_index == last_word_index {
+            let last_bits = end_x & 63;
+            if last_bits != 0 {
+                valid_mask &= (1u64 << last_bits) - 1;
+                end_word &= valid_mask;
+            }
+        }
+        let zero_bits = !end_word & valid_mask;
+        if zero_bits != 0 {
+            let end = ((word_index << 6) + zero_bits.trailing_zeros() as usize).min(end_x);
+            return Some((start, end));
+        }
+        word_index += 1;
+        if word_index > last_word_index {
+            return Some((start, end_x));
+        }
+        end_word = *words.get(word_index)?;
+        valid_mask = !0u64;
+    }
+}
+
+fn threshold_roi_full_context_from_gray(
+    src: &[u8],
+    width: usize,
+    height: usize,
+    radius: usize,
+    offset: i16,
+    dst: &mut MaskFrame,
+    roi: FrameRoi,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let shape = dst.as_frame().plane_shape(0)?;
+    if shape.width != width || shape.height != height || src.len() < width.saturating_mul(height) {
+        return Err("ROI threshold source/destination dimensions mismatch".into());
+    }
+    let x0 = roi.x as usize;
+    let x1 = roi.x.saturating_add(roi.width).min(width as u32) as usize;
+    let y0 = roi.y as usize;
+    let y1 = roi.y.saturating_add(roi.height).min(height as u32) as usize;
+    let mut planes = dst.as_frame_mut().planes_mut();
+    let plane = planes
+        .get_mut(0)
+        .ok_or("destination mask has no writable plane")?;
+    let stride = plane.stride();
+    let data = plane.data();
+    for y in y0..y1 {
+        let row_start = y * stride;
+        let row = &mut data[row_start..row_start + shape.width];
+        row[x0..x1].fill(0);
+        let wy0 = y.saturating_sub(radius);
+        let wy1 = y.saturating_add(radius).saturating_add(1).min(height);
+        for x in x0..x1 {
+            let wx0 = x.saturating_sub(radius);
+            let wx1 = x.saturating_add(radius).saturating_add(1).min(width);
+            let mut sum = 0u32;
+            for yy in wy0..wy1 {
+                let base = yy * width;
+                for xx in wx0..wx1 {
+                    sum = sum.saturating_add(u32::from(src[base + xx]));
+                }
+            }
+            let count = ((wy1 - wy0) * (wx1 - wx0)) as u32;
+            let adjusted = i32::from(src[y * width + x]) + i32::from(offset);
+            let foreground = if adjusted < 0 {
+                true
+            } else {
+                let rounded_sum = u64::from(sum) + u64::from(count / 2);
+                let upper = (adjusted as u64 + 1).saturating_mul(u64::from(count));
+                rounded_sum >= upper
+            };
+            if foreground {
+                row[x] = 255;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn materialize_compact_run_image_roi(
+    runs: &CompactRunImage,
+    dst: &mut MaskFrame,
+    roi: FrameRoi,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let shape = dst.as_frame().plane_shape(0)?;
+    if shape.width != runs.width() as usize || shape.height != runs.height() as usize {
+        return Err("compact run image dimensions do not match destination mask".into());
+    }
+    let x0 = roi.x as usize;
+    let x1 = roi.x.saturating_add(roi.width).min(runs.width()) as usize;
+    let y0 = roi.y as usize;
+    let y1 = roi.y.saturating_add(roi.height).min(runs.height()) as usize;
+    let mut planes = dst.as_frame_mut().planes_mut();
+    let plane = planes
+        .get_mut(0)
+        .ok_or("destination mask has no writable plane")?;
+    let stride = plane.stride();
+    let data = plane.data();
+    let row_offsets = runs.row_offsets();
+    let all_runs = runs.runs();
+    for y in y0..y1 {
+        let row_start = y * stride;
+        let row = &mut data[row_start..row_start + shape.width];
+        row[x0..x1].fill(0);
+        for run in all_runs[row_offsets[y]..row_offsets[y + 1]].iter().copied() {
+            let start_x = (run.start_x as usize).max(x0);
+            let end_x = (run.end_x as usize).min(x1);
+            if start_x < end_x {
+                row[start_x..end_x].fill(255);
+            }
+        }
+    }
+    Ok(())
+}
+
 fn component_roi(component: eidos_mask::Component, args: Args) -> FrameRoi {
+    let rescue_min_pad = args.rescue_roi_pad.unwrap_or(args.roi_pad);
+    let rescue_max_pad = args
+        .rescue_roi_pad_max
+        .unwrap_or(args.roi_pad_max)
+        .max(rescue_min_pad);
+    if args.roi_pad == 0 && args.roi_pad_max == 0 && rescue_min_pad == 0 && rescue_max_pad == 0 {
+        return component_roi_unpadded(component, args);
+    }
     let pad = component_roi_pad(component, args);
     let x0 = component.min_x.saturating_sub(pad);
     let y0 = component.min_y.saturating_sub(pad);
@@ -3838,11 +10514,134 @@ fn component_roi(component: eidos_mask::Component, args: Args) -> FrameRoi {
 }
 
 fn component_roi_pad(component: eidos_mask::Component, args: Args) -> u32 {
-    let min_pad = args.roi_pad;
-    let max_pad = args.roi_pad_max.max(min_pad);
-    let divisor = args.roi_pad_divisor.max(1);
+    let rescue_only = component_is_rescue_only(component, args);
+    let min_pad = if rescue_only {
+        args.rescue_roi_pad.unwrap_or(args.roi_pad)
+    } else {
+        args.roi_pad
+    };
+    let max_pad = if rescue_only {
+        args.rescue_roi_pad_max.unwrap_or(args.roi_pad_max)
+    } else {
+        args.roi_pad_max
+    }
+    .max(min_pad);
+    let divisor = if rescue_only {
+        args.rescue_roi_pad_divisor.unwrap_or(args.roi_pad_divisor)
+    } else {
+        args.roi_pad_divisor
+    }
+    .max(1);
     let dynamic = component.width().min(component.height()) / divisor;
     dynamic.clamp(min_pad, max_pad)
+}
+
+fn should_apply_plus_hull(args: Args, roi: FrameRoi) -> bool {
+    args.quad_hull_max_roi_area == 0 || roi_area(roi) as u32 <= args.quad_hull_max_roi_area
+}
+
+fn should_apply_plus_hull_after_dp(args: Args, roi: FrameRoi, dp_quads: usize) -> bool {
+    should_apply_plus_hull(args, roi)
+        && (args.quad_hull_skip_if_dp_quads_ge == 0
+            || dp_quads < args.quad_hull_skip_if_dp_quads_ge)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_quad_proposal_mode(
+    args: Args,
+    min_rect_contours: &mut ContourFinder,
+    hull_dp_scratch: &mut DouglasPeuckerQuadScratch,
+    quad_finder: &mut CandidateQuadFinder,
+    mask: &mut MaskFrame,
+    roi: FrameRoi,
+    before_quads: usize,
+    roi_quads: &mut ArucoQuads,
+    roi_morph_scratch: &mut RoiMorphScratch,
+) -> Result<(), Box<dyn std::error::Error>> {
+    match args.quad_proposal_mode {
+        QuadProposalMode::DouglasPeucker => {}
+        QuadProposalMode::MinAreaRect => {
+            roi_quads.items.truncate(before_quads);
+            apply_roi_min_area_rect_quads_into(args, min_rect_contours, mask, roi, roi_quads)?;
+        }
+        QuadProposalMode::SideLineFit => {
+            roi_quads.items.truncate(before_quads);
+            apply_roi_side_line_fit_quads_into(args, min_rect_contours, mask, roi, roi_quads)?;
+        }
+        QuadProposalMode::RunBoundaryHullDp
+        | QuadProposalMode::RunBoundaryExtrema
+        | QuadProposalMode::RoiBox
+        | QuadProposalMode::DouglasPeuckerPlusRunBoundaryHullDp
+        | QuadProposalMode::DouglasPeuckerPlusRunBoundaryExtrema
+        | QuadProposalMode::DouglasPeuckerFallbackRunBoundaryHullDp
+        | QuadProposalMode::DouglasPeuckerFallbackRunBoundaryExtrema => {}
+        QuadProposalMode::DouglasPeuckerPlusMinAreaRect => {
+            apply_roi_min_area_rect_quads_into(args, min_rect_contours, mask, roi, roi_quads)?;
+        }
+        QuadProposalMode::DouglasPeuckerPlusSideLineFit => {
+            apply_roi_side_line_fit_quads_into(args, min_rect_contours, mask, roi, roi_quads)?;
+        }
+        QuadProposalMode::DouglasPeuckerPlusHull => {
+            let dp_quads = roi_quads.items.len().saturating_sub(before_quads);
+            if should_apply_plus_hull_after_dp(args, roi, dp_quads) {
+                apply_roi_hull_dp_quads_into(
+                    args,
+                    min_rect_contours,
+                    hull_dp_scratch,
+                    roi_morph_scratch,
+                    mask,
+                    roi,
+                    roi_quads,
+                )?;
+            }
+        }
+        QuadProposalMode::DouglasPeuckerPlusSideLineFitPlusMinAreaRect => {
+            apply_roi_side_line_fit_quads_into(args, min_rect_contours, mask, roi, roi_quads)?;
+            apply_roi_min_area_rect_quads_into(args, min_rect_contours, mask, roi, roi_quads)?;
+        }
+        QuadProposalMode::DouglasPeuckerFallbackMinAreaRect => {
+            if roi_quads.items.len() == before_quads {
+                apply_roi_min_area_rect_quads_into(args, min_rect_contours, mask, roi, roi_quads)?;
+            }
+        }
+        QuadProposalMode::DouglasPeuckerFallbackSideLineFit => {
+            if roi_quads.items.len() == before_quads {
+                apply_roi_side_line_fit_quads_into(args, min_rect_contours, mask, roi, roi_quads)?;
+            }
+        }
+        QuadProposalMode::DouglasPeuckerFallbackHull => {
+            if roi_quads.items.len() == before_quads {
+                apply_roi_hull_dp_quads_into(
+                    args,
+                    min_rect_contours,
+                    hull_dp_scratch,
+                    roi_morph_scratch,
+                    mask,
+                    roi,
+                    roi_quads,
+                )?;
+            }
+        }
+        QuadProposalMode::DouglasPeuckerFallbackCloseHull => {
+            if roi_quads.items.len() == before_quads {
+                close5x5_roi(mask, roi, roi_morph_scratch)?;
+                quad_finder
+                    .apply_roi_quads_into(CandidateQuadFinderRoiArgs { mask, roi }, roi_quads)?;
+                if roi_quads.items.len() == before_quads {
+                    apply_roi_hull_dp_quads_into(
+                        args,
+                        min_rect_contours,
+                        hull_dp_scratch,
+                        roi_morph_scratch,
+                        mask,
+                        roi,
+                        roi_quads,
+                    )?;
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn component_bbox_quad(component: eidos_mask::Component) -> ArucoQuad {
@@ -3877,9 +10676,13 @@ fn merge_rois(rois: &mut Vec<FrameRoi>, args: Args) {
         let mut scan = index + 1;
         while scan < rois.len() {
             if rois_touch_or_nearly_touch(rois[index], rois[scan], args.merge_gap) {
-                rois[index] = roi_union(rois[index], rois[scan], args);
-                rois.swap_remove(scan);
-                scan = index + 1;
+                if let Some(merged) = roi_union_if_not_bloated(rois[index], rois[scan], args) {
+                    rois[index] = merged;
+                    rois.swap_remove(scan);
+                    scan = index + 1;
+                } else {
+                    scan += 1;
+                }
             } else {
                 scan += 1;
             }
@@ -3916,6 +10719,338 @@ fn dedupe_rois(rois: &mut Vec<FrameRoi>, args: Args) {
             }
         }
         index += 1;
+    }
+}
+
+#[derive(Clone, Copy)]
+struct FragmentCluster {
+    roi: FrameRoi,
+    fragments: u32,
+    area: u32,
+}
+
+fn append_fragment_cluster_rois(
+    rois: &mut Vec<FrameRoi>,
+    components: &[eidos_mask::Component],
+    args: Args,
+) {
+    if args.fragment_roi_gap == 0 && args.fragment_roi_project_x100 == 0 {
+        return;
+    }
+    let mut clusters = Vec::new();
+    for component in components.iter().copied() {
+        if !component_is_fragment_roi_seed(component, args) {
+            continue;
+        }
+        if let Some(roi) = projected_fragment_roi(component, args) {
+            rois.push(roi);
+        }
+        clusters.push(FragmentCluster {
+            roi: component_roi_unpadded(component, args),
+            fragments: 1,
+            area: component.area,
+        });
+    }
+    if args.fragment_roi_gap == 0 {
+        return;
+    }
+    if clusters.len() < args.fragment_roi_min_fragments as usize {
+        return;
+    }
+    merge_fragment_clusters(&mut clusters, args);
+    for cluster in clusters {
+        if fragment_cluster_passes(cluster, args) {
+            rois.push(cluster.roi);
+        }
+    }
+}
+
+fn append_bright_component_rois(
+    rois: &mut Vec<FrameRoi>,
+    components: &[eidos_mask::Component],
+    args: Args,
+) {
+    let normal_roi_count = rois.len();
+    for component in components.iter().copied() {
+        if !bright_component_passes(component, args) {
+            continue;
+        }
+        let roi = expand_roi(
+            component_roi_unpadded(component, args),
+            args.bright_roi_pad,
+            args,
+        );
+        let overlapping_normal_rois = rois[..normal_roi_count]
+            .iter()
+            .filter(|existing| rois_touch_or_nearly_touch(roi, **existing, args.merge_gap))
+            .take(2)
+            .count();
+        if overlapping_normal_rois >= 2 {
+            continue;
+        }
+        if args.bright_roi_max_overlap_area_ratio_x100 > 0 {
+            let bright_area = roi_area(roi) as u32;
+            let overlaps_existing_too_broad = rois[..normal_roi_count].iter().any(|existing| {
+                if !rois_touch_or_nearly_touch(roi, *existing, args.merge_gap) {
+                    return false;
+                }
+                let existing_area = roi_area(*existing).max(1) as u32;
+                bright_area.saturating_mul(100)
+                    > existing_area.saturating_mul(args.bright_roi_max_overlap_area_ratio_x100)
+            });
+            if overlaps_existing_too_broad {
+                continue;
+            }
+        }
+        if !rois
+            .iter()
+            .any(|existing| roi_contains_with_slop(*existing, roi, args.merge_gap))
+        {
+            rois.push(roi);
+        }
+    }
+}
+
+fn bright_component_passes(component: eidos_mask::Component, args: Args) -> bool {
+    let width = component.width();
+    let height = component.height();
+    if width.min(height) < args.bright_roi_min_side {
+        return false;
+    }
+    if component.area < args.bright_roi_min_area || component.area > args.bright_roi_max_area {
+        return false;
+    }
+    let extent = component_extent_percent(component);
+    if extent < args.bright_roi_min_extent_percent || extent > args.bright_roi_max_extent_percent {
+        return false;
+    }
+    let min_side = width.min(height).max(1);
+    let max_side = width.max(height);
+    let aspect_x100 = max_side.saturating_mul(100) / min_side;
+    aspect_x100 <= args.bright_roi_max_aspect_x100
+}
+
+fn bright_roi_deferred_should_trigger(
+    args: Args,
+    detection_count: usize,
+    prefiltered_count: usize,
+) -> bool {
+    args.bright_roi_trigger_max_detections
+        .is_some_and(|max_detections| detection_count <= max_detections)
+        || args
+            .bright_roi_trigger_min_prefiltered
+            .is_some_and(|min_prefiltered| prefiltered_count >= min_prefiltered)
+}
+
+fn projected_fragment_roi(component: eidos_mask::Component, args: Args) -> Option<FrameRoi> {
+    projected_component_square_roi(
+        component,
+        args,
+        args.fragment_roi_project_x100,
+        args.fragment_roi_project_min_area,
+        args.fragment_roi_project_min_side,
+    )
+}
+
+fn append_fragment_projected_quads(
+    dst: &mut ArucoQuads,
+    components: &[eidos_mask::Component],
+    args: Args,
+) {
+    if args.fragment_quad_project_x100 == 0 {
+        return;
+    }
+    for component in components.iter().copied() {
+        if !component_is_fragment_roi_seed(component, args) {
+            continue;
+        }
+        let Some(roi) = projected_component_square_roi(
+            component,
+            args,
+            args.fragment_quad_project_x100,
+            args.fragment_quad_project_min_area,
+            args.fragment_quad_project_min_side,
+        ) else {
+            continue;
+        };
+        dst.items.push(roi_quad(roi));
+    }
+}
+
+fn projected_component_square_roi(
+    component: eidos_mask::Component,
+    args: Args,
+    project_x100: u32,
+    min_area: u32,
+    min_side: u32,
+) -> Option<FrameRoi> {
+    if project_x100 == 0 {
+        return None;
+    }
+    if component.area < min_area {
+        return None;
+    }
+    let width = component.width();
+    let height = component.height();
+    if width.min(height) < min_side {
+        return None;
+    }
+    let side = width
+        .max(height)
+        .saturating_mul(project_x100)
+        .saturating_add(99)
+        / 100;
+    if side < args.fragment_roi_cluster_min_side {
+        return None;
+    }
+    let cx2 = component.min_x.saturating_add(component.max_x);
+    let cy2 = component.min_y.saturating_add(component.max_y);
+    let half = side / 2;
+    let x0 = (cx2 / 2).saturating_sub(half);
+    let y0 = (cy2 / 2).saturating_sub(half);
+    let x1 = x0
+        .saturating_add(side.saturating_sub(1))
+        .min(args.width.saturating_sub(1) as u32);
+    let y1 = y0
+        .saturating_add(side.saturating_sub(1))
+        .min(args.height.saturating_sub(1) as u32);
+    Some(FrameRoi {
+        x: x0,
+        y: y0,
+        width: x1.saturating_sub(x0).saturating_add(1),
+        height: y1.saturating_sub(y0).saturating_add(1),
+    })
+}
+
+fn roi_quad(roi: FrameRoi) -> ArucoQuad {
+    let x0 = roi.x as i32;
+    let y0 = roi.y as i32;
+    let x1 = roi.x.saturating_add(roi.width.saturating_sub(1)) as i32;
+    let y1 = roi.y.saturating_add(roi.height.saturating_sub(1)) as i32;
+    ArucoQuad {
+        corners: [
+            PointI { x: x0, y: y0 },
+            PointI { x: x1, y: y0 },
+            PointI { x: x1, y: y1 },
+            PointI { x: x0, y: y1 },
+        ],
+    }
+}
+
+fn component_is_fragment_roi_seed(component: eidos_mask::Component, args: Args) -> bool {
+    let width = component.width();
+    let height = component.height();
+    if width.min(height) < args.fragment_roi_min_side {
+        return false;
+    }
+    if component.area < args.fragment_roi_min_area {
+        return false;
+    }
+    let extent = component_extent_percent(component);
+    if extent < args.fragment_roi_min_extent_percent
+        || extent
+            > args
+                .fragment_roi_max_extent_percent
+                .min(args.min_extent_percent)
+    {
+        return false;
+    }
+    let min_side = width.min(height).max(1);
+    let max_side = width.max(height);
+    let aspect_x100 = max_side.saturating_mul(100) / min_side;
+    aspect_x100 <= args.fragment_roi_cluster_max_aspect_x100
+}
+
+fn merge_fragment_clusters(clusters: &mut Vec<FragmentCluster>, args: Args) {
+    let mut index = 0usize;
+    while index < clusters.len() {
+        let mut scan = index + 1;
+        while scan < clusters.len() {
+            if rois_touch_or_nearly_touch(
+                clusters[index].roi,
+                clusters[scan].roi,
+                args.fragment_roi_gap,
+            ) {
+                clusters[index] = FragmentCluster {
+                    roi: roi_union(clusters[index].roi, clusters[scan].roi, args),
+                    fragments: clusters[index]
+                        .fragments
+                        .saturating_add(clusters[scan].fragments),
+                    area: clusters[index].area.saturating_add(clusters[scan].area),
+                };
+                clusters.swap_remove(scan);
+                scan = index + 1;
+            } else {
+                scan += 1;
+            }
+        }
+        index += 1;
+    }
+}
+
+fn fragment_cluster_passes(cluster: FragmentCluster, args: Args) -> bool {
+    if cluster.fragments < args.fragment_roi_min_fragments {
+        return false;
+    }
+    if cluster.area < args.fragment_roi_cluster_min_area {
+        return false;
+    }
+    if cluster.roi.width.min(cluster.roi.height) < args.fragment_roi_cluster_min_side {
+        return false;
+    }
+    let min_side = cluster.roi.width.min(cluster.roi.height).max(1);
+    let max_side = cluster.roi.width.max(cluster.roi.height);
+    let aspect_x100 = max_side.saturating_mul(100) / min_side;
+    aspect_x100 <= args.fragment_roi_cluster_max_aspect_x100
+}
+
+fn component_roi_unpadded(component: eidos_mask::Component, args: Args) -> FrameRoi {
+    FrameRoi {
+        x: component.min_x.min(args.width.saturating_sub(1) as u32),
+        y: component.min_y.min(args.height.saturating_sub(1) as u32),
+        width: component
+            .max_x
+            .min(args.width.saturating_sub(1) as u32)
+            .saturating_sub(component.min_x.min(args.width.saturating_sub(1) as u32))
+            .saturating_add(1),
+        height: component
+            .max_y
+            .min(args.height.saturating_sub(1) as u32)
+            .saturating_sub(component.min_y.min(args.height.saturating_sub(1) as u32))
+            .saturating_add(1),
+    }
+}
+
+fn expand_final_rois(rois: &mut [FrameRoi], args: Args) {
+    let max_pad = args.final_roi_pad_max.max(args.final_roi_pad);
+    if max_pad == 0 {
+        return;
+    }
+    for roi in rois {
+        let dynamic = roi.width.min(roi.height) / args.final_roi_pad_divisor;
+        let pad = dynamic.clamp(args.final_roi_pad, max_pad);
+        *roi = expand_roi(*roi, pad, args);
+    }
+}
+
+fn expand_roi(roi: FrameRoi, pad: u32, args: Args) -> FrameRoi {
+    let x0 = roi.x.saturating_sub(pad);
+    let y0 = roi.y.saturating_sub(pad);
+    let x1 = roi
+        .x
+        .saturating_add(roi.width.saturating_sub(1))
+        .saturating_add(pad)
+        .min(args.width.saturating_sub(1) as u32);
+    let y1 = roi
+        .y
+        .saturating_add(roi.height.saturating_sub(1))
+        .saturating_add(pad)
+        .min(args.height.saturating_sub(1) as u32);
+    FrameRoi {
+        x: x0,
+        y: y0,
+        width: x1.saturating_sub(x0).saturating_add(1),
+        height: y1.saturating_sub(y0).saturating_add(1),
     }
 }
 
@@ -3960,6 +11095,22 @@ fn roi_union(a: FrameRoi, b: FrameRoi, args: Args) -> FrameRoi {
     }
 }
 
+fn roi_union_if_not_bloated(a: FrameRoi, b: FrameRoi, args: Args) -> Option<FrameRoi> {
+    let merged = roi_union(a, b, args);
+    if args.roi_merge_max_bloat_x100 == 0 {
+        return Some(merged);
+    }
+    let source_area = roi_area(a).saturating_add(roi_area(b)).max(1);
+    let merged_area = roi_area(merged);
+    if merged_area.saturating_mul(100)
+        <= source_area.saturating_mul(args.roi_merge_max_bloat_x100 as usize)
+    {
+        Some(merged)
+    } else {
+        None
+    }
+}
+
 impl StageStats {
     fn push(&mut self, duration: Duration) {
         self.values.push(duration.as_nanos());
@@ -3998,6 +11149,7 @@ struct DurationSummary {
     avg: u128,
     p50: u128,
     p95: u128,
+    p99: u128,
     max: u128,
 }
 
@@ -4013,6 +11165,7 @@ impl DurationSummary {
             avg: total / sorted.len() as u128,
             p50: percentile(&sorted, 50),
             p95: percentile(&sorted, 95),
+            p99: percentile(&sorted, 99),
             max: *sorted.last().unwrap_or(&0),
         }
     }
@@ -4110,9 +11263,333 @@ fn write_mask_visible_rows(
     Ok(())
 }
 
+fn write_mask_byte_bands(
+    writer: &mut BufWriter<File>,
+    width: usize,
+    bands: &[Vec<u8>],
+) -> Result<(), Box<dyn std::error::Error>> {
+    for band in bands {
+        let len = band.len() / width * width;
+        writer.write_all(&band[..len])?;
+    }
+    Ok(())
+}
+
+fn emit_fixed_bright_runs(
+    raw: &[u8],
+    width: usize,
+    height: usize,
+    threshold: u8,
+    dst: &mut RunImage,
+    scratch: &mut Vec<BinaryRun>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    scratch.clear();
+    scratch.reserve(width.saturating_mul(height).saturating_div(64));
+    for y in 0..height {
+        let row = &raw[y * width..y * width + width];
+        let mut x = 0usize;
+        while x < width {
+            while x < width && row[x] < threshold {
+                x += 1;
+            }
+            let start = x;
+            while x < width && row[x] >= threshold {
+                x += 1;
+            }
+            if start < x {
+                scratch.push(BinaryRun {
+                    y: y as u32,
+                    start_x: start as u32,
+                    end_x: x as u32,
+                });
+            }
+        }
+    }
+    dst.reset_dimensions(width as u32, height as u32);
+    dst.reserve_runs(scratch.len());
+    dst.rebuild_from_sorted_runs(width as u32, height as u32, scratch.iter().copied())?;
+    Ok(())
+}
+
+fn apply_mask_cleanup(
+    cleanup: MaskCleanup,
+    mask: &mut MaskFrame,
+    cleanup_mask: &mut MaskFrame,
+    morphology_open3x3: &mut Morphology,
+    sparse_pruner: &mut SparsePruner,
+    majority_filter: &mut MajorityFilter,
+    remove_small_noise: &mut RemoveSmallNoise,
+) -> Result<(), Box<dyn std::error::Error>> {
+    match cleanup {
+        MaskCleanup::None => {}
+        MaskCleanup::Open3x3 => {
+            morphology_open3x3.apply(MorphologyArgs {
+                src: mask,
+                dst: cleanup_mask,
+            })?;
+            std::mem::swap(mask, cleanup_mask);
+        }
+        MaskCleanup::SparsePrune => {
+            sparse_pruner.apply(MaskInPlaceArgs { mask })?;
+        }
+        MaskCleanup::Majority3x3 => {
+            majority_filter.apply(MaskInPlaceArgs { mask })?;
+        }
+        MaskCleanup::RemoveSmallNoise => {
+            remove_small_noise.apply(MaskInPlaceArgs { mask })?;
+        }
+    }
+    Ok(())
+}
+
+fn detection_ids_csv(detections: &ArucoDetections) -> String {
+    detections
+        .items
+        .iter()
+        .map(|detection| detection.id.to_string())
+        .collect::<Vec<_>>()
+        .join(";")
+}
+
+fn detection_corners_csv(detections: &ArucoDetections) -> String {
+    detections
+        .items
+        .iter()
+        .map(|detection| {
+            detection
+                .quad
+                .corners
+                .iter()
+                .map(|point| format!("{}:{}", point.x, point.y))
+                .collect::<Vec<_>>()
+                .join("|")
+        })
+        .collect::<Vec<_>>()
+        .join(";")
+}
+
+fn quads_corners_csv(quads: &ArucoQuads) -> String {
+    quads
+        .items
+        .iter()
+        .map(|quad| {
+            quad.corners
+                .iter()
+                .map(|point| format!("{}:{}", point.x, point.y))
+                .collect::<Vec<_>>()
+                .join("|")
+        })
+        .collect::<Vec<_>>()
+        .join(";")
+}
+
+fn rois_csv_boxes(rois: &[FrameRoi]) -> String {
+    rois.iter()
+        .map(|roi| format!("{}:{}:{}:{}", roi.x, roi.y, roi.width, roi.height))
+        .collect::<Vec<_>>()
+        .join(";")
+}
+
+fn write_component_debug_row(
+    writer: &mut BufWriter<File>,
+    frame: usize,
+    index: usize,
+    component: eidos_mask::Component,
+    args: Args,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let width = component.width();
+    let height = component.height();
+    let min_side = width.min(height).max(1);
+    let max_side = width.max(height);
+    let aspect_x100 = max_side.saturating_mul(100) / min_side;
+    let extent_percent = component_extent_percent(component);
+    let reject = component_reject_reason(component, args);
+    writeln!(
+        writer,
+        "{},{},{},{},{},{},{},{},{},{},{},{}",
+        frame,
+        index,
+        component.min_x,
+        component.min_y,
+        width,
+        height,
+        component.area,
+        extent_percent,
+        aspect_x100,
+        reject.is_none(),
+        component_is_rescue_only(component, args),
+        reject_reason_name(reject)
+    )?;
+    Ok(())
+}
+
+fn reject_reason_name(reason: Option<RejectReason>) -> &'static str {
+    match reason {
+        None => "",
+        Some(RejectReason::Width) => "width",
+        Some(RejectReason::Height) => "height",
+        Some(RejectReason::AreaLow) => "area_low",
+        Some(RejectReason::AreaHigh) => "area_high",
+        Some(RejectReason::ExtentLow) => "extent_low",
+        Some(RejectReason::ExtentHigh) => "extent_high",
+        Some(RejectReason::Aspect) => "aspect",
+    }
+}
+
 fn arg_value(args: &[String], name: &str) -> Option<String> {
     args.windows(2)
         .find_map(|pair| (pair[0] == name).then(|| pair[1].clone()))
+}
+
+fn parse_mask_cleanup(value: &str) -> Result<MaskCleanup, Box<dyn std::error::Error>> {
+    match value {
+        "none" | "off" | "false" => Ok(MaskCleanup::None),
+        "open3x3" | "open-3x3" | "open" => Ok(MaskCleanup::Open3x3),
+        "sparse-prune" | "sparse_prune" | "prune" => Ok(MaskCleanup::SparsePrune),
+        "majority3x3" | "majority-3x3" | "majority" => Ok(MaskCleanup::Majority3x3),
+        "remove-small-noise" | "remove_small_noise" | "small-noise" | "small_noise" => {
+            Ok(MaskCleanup::RemoveSmallNoise)
+        }
+        _ => Err(
+            "--mask-cleanup must be none, open3x3, sparse-prune, majority3x3, or remove-small-noise"
+                .into(),
+        ),
+    }
+}
+
+fn parse_decode_sample_mode(value: &str) -> Result<BitGridSampleMode, Box<dyn std::error::Error>> {
+    match value {
+        "point" | "single" => Ok(BitGridSampleMode::Point),
+        "cross5" | "cross-5" | "cross" => Ok(BitGridSampleMode::Cross5Mean),
+        "mean3x3" | "mean-3x3" | "3x3" => Ok(BitGridSampleMode::Mean3x3),
+        "mean3x3-otsu" | "mean3x3_otsu" | "otsu" => Ok(BitGridSampleMode::Mean3x3Otsu),
+        "mean3x3-border" | "mean3x3_border" | "border-adaptive" | "border_adaptive" => {
+            Ok(BitGridSampleMode::Mean3x3BorderAdaptive)
+        }
+        "mean3x3-border-sweep3" | "mean3x3_border_sweep3" | "border-sweep3"
+        | "border_sweep3" => Ok(BitGridSampleMode::Mean3x3BorderSweep3),
+        "mean3x3-minmax" | "mean3x3_minmax" | "minmax" | "min-max" => {
+            Ok(BitGridSampleMode::Mean3x3MinMax)
+        }
+        "mean3x3-sweep5" | "mean3x3_sweep5" | "sweep5" | "threshold-sweep5" => {
+            Ok(BitGridSampleMode::Mean3x3ThresholdSweep5)
+        }
+        "mean3x3-sweep7" | "mean3x3_sweep7" | "sweep7" | "threshold-sweep7" => {
+            Ok(BitGridSampleMode::Mean3x3ThresholdSweep7)
+        }
+        "mean3x3-best-hamming" | "mean3x3_best_hamming" | "best-hamming" | "best_hamming" => {
+            Ok(BitGridSampleMode::Mean3x3BestHamming)
+        }
+        _ => Err(
+            "--decode-sample-mode must be point, cross5, mean3x3, mean3x3-otsu, mean3x3-border, mean3x3-border-sweep3, mean3x3-minmax, mean3x3-sweep5, mean3x3-sweep7, or mean3x3-best-hamming"
+                .into(),
+        ),
+    }
+}
+
+fn parse_quad_proposal_mode(value: &str) -> Result<QuadProposalMode, Box<dyn std::error::Error>> {
+    match value {
+        "douglas-peucker" | "douglas_peucker" | "dp" | "default" => {
+            Ok(QuadProposalMode::DouglasPeucker)
+        }
+        "min-area-rect" | "min_area_rect" | "minrect" | "rect" => Ok(QuadProposalMode::MinAreaRect),
+        "side-line-fit" | "side_line_fit" | "line-fit" | "line_fit" | "fit-lines" => {
+            Ok(QuadProposalMode::SideLineFit)
+        }
+        "run-boundary-hull-dp"
+        | "run_boundary_hull_dp"
+        | "run-boundary"
+        | "run_boundary" => Ok(QuadProposalMode::RunBoundaryHullDp),
+        "run-boundary-extrema"
+        | "run_boundary_extrema"
+        | "run-extrema"
+        | "run_extrema" => Ok(QuadProposalMode::RunBoundaryExtrema),
+        "roi-box" | "roi_box" | "component-roi-box" | "component_roi_box" => {
+            Ok(QuadProposalMode::RoiBox)
+        }
+        "dp-plus-min-area-rect" | "dp_plus_min_area_rect" | "dp+minrect" | "both" => {
+            Ok(QuadProposalMode::DouglasPeuckerPlusMinAreaRect)
+        }
+        "dp-plus-side-line-fit" | "dp_plus_side_line_fit" | "dp+linefit" => {
+            Ok(QuadProposalMode::DouglasPeuckerPlusSideLineFit)
+        }
+        "dp-plus-hull" | "dp_plus_hull" | "dp+hull" => {
+            Ok(QuadProposalMode::DouglasPeuckerPlusHull)
+        }
+        "dp-plus-run-boundary-hull-dp" | "dp_plus_run_boundary_hull_dp" | "dp+run-boundary" => {
+            Ok(QuadProposalMode::DouglasPeuckerPlusRunBoundaryHullDp)
+        }
+        "dp-plus-run-boundary-extrema"
+        | "dp_plus_run_boundary_extrema"
+        | "dp+run-extrema" => Ok(QuadProposalMode::DouglasPeuckerPlusRunBoundaryExtrema),
+        "dp-plus-side-line-fit-plus-min-area-rect"
+        | "dp_plus_side_line_fit_plus_min_area_rect"
+        | "dp+linefit+minrect" => Ok(QuadProposalMode::DouglasPeuckerPlusSideLineFitPlusMinAreaRect),
+        "dp-fallback-min-area-rect"
+        | "dp_fallback_min_area_rect"
+        | "dp-fallback-minrect"
+        | "fallback-minrect" => Ok(QuadProposalMode::DouglasPeuckerFallbackMinAreaRect),
+        "dp-fallback-side-line-fit"
+        | "dp_fallback_side_line_fit"
+        | "dp-fallback-linefit"
+        | "fallback-linefit" => Ok(QuadProposalMode::DouglasPeuckerFallbackSideLineFit),
+        "dp-fallback-hull"
+        | "dp_fallback_hull"
+        | "fallback-hull"
+        | "hull-dp"
+        | "hull_dp" => Ok(QuadProposalMode::DouglasPeuckerFallbackHull),
+        "dp-fallback-close-hull"
+        | "dp_fallback_close_hull"
+        | "fallback-close-hull"
+        | "close-hull-dp"
+        | "close_hull_dp" => Ok(QuadProposalMode::DouglasPeuckerFallbackCloseHull),
+        "dp-fallback-run-boundary-hull-dp"
+        | "dp_fallback_run_boundary_hull_dp"
+        | "fallback-run-boundary" => Ok(QuadProposalMode::DouglasPeuckerFallbackRunBoundaryHullDp),
+        "dp-fallback-run-boundary-extrema"
+        | "dp_fallback_run_boundary_extrema"
+        | "fallback-run-extrema" => Ok(QuadProposalMode::DouglasPeuckerFallbackRunBoundaryExtrema),
+        _ => Err(
+            "--quad-proposal-mode must be douglas-peucker, min-area-rect, side-line-fit, run-boundary-hull-dp, run-boundary-extrema, roi-box, dp-plus-min-area-rect, dp-plus-side-line-fit, dp-plus-hull, dp-plus-run-boundary-hull-dp, dp-plus-run-boundary-extrema, dp-plus-side-line-fit-plus-min-area-rect, dp-fallback-min-area-rect, dp-fallback-side-line-fit, dp-fallback-hull, dp-fallback-close-hull, dp-fallback-run-boundary-hull-dp, or dp-fallback-run-boundary-extrema"
+                .into(),
+        ),
+    }
+}
+
+fn parse_roi_mask_mode(value: &str) -> Result<RoiMaskMode, Box<dyn std::error::Error>> {
+    match value {
+        "auto" | "selected" | "selected-runs" | "selected_runs" => Ok(RoiMaskMode::Selected),
+        "roi-threshold" | "roi_threshold" | "threshold-roi" | "threshold_roi" => {
+            Ok(RoiMaskMode::RoiThreshold)
+        }
+        "frame-roi-threshold" | "frame_roi_threshold" | "full-context-roi" | "full_context_roi" => {
+            Ok(RoiMaskMode::FrameRoiThreshold)
+        }
+        "full-weak-runs" | "full_weak_runs" | "weak-runs" | "weak_runs" => {
+            Ok(RoiMaskMode::FullWeakRuns)
+        }
+        "retry-frame-weak-if-no-quad"
+        | "retry_frame_weak_if_no_quad"
+        | "retry-frame-weak"
+        | "retry_frame_weak" => Ok(RoiMaskMode::RetryFrameWeakIfNoQuad),
+        _ => Err("--roi-mask-mode must be auto, roi-threshold, or full-weak-runs".into()),
+    }
+}
+
+fn parse_roi_fill(value: &str) -> Result<RoiFill, Box<dyn std::error::Error>> {
+    match value {
+        "none" | "off" | "false" => Ok(RoiFill::None),
+        "close3x3" | "close-3x3" | "close" => Ok(RoiFill::Close3x3),
+        "open3x3-close3x3" | "open-close3x3" | "open-close" | "despeckle-close" => {
+            Ok(RoiFill::OpenClose3x3)
+        }
+        "isolated-close3x3" | "isolated-close" | "despeckle1-close" => {
+            Ok(RoiFill::DespeckleClose3x3)
+        }
+        _ => {
+            Err("--roi-fill must be none, close3x3, open3x3-close3x3, or isolated-close3x3".into())
+        }
+    }
 }
 
 fn parse_roi_contour_algorithm(
@@ -4154,4 +11631,58 @@ fn diagnostic_features_active(args: Args) -> bool {
         || cfg!(feature = "ccl-root-hit-diagnostics")
         || cfg!(feature = "threshold-substage-timing")
         || args.roi_timing_diagnostics
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn marker_top_left_reorder_uses_decoded_rotation() {
+        let quad = ArucoQuad {
+            corners: [
+                PointI { x: 0, y: 0 },
+                PointI { x: 1, y: 0 },
+                PointI { x: 2, y: 0 },
+                PointI { x: 3, y: 0 },
+            ],
+        };
+
+        assert_eq!(
+            quad_start_marker_top_left(quad, 0).corners,
+            [
+                PointI { x: 0, y: 0 },
+                PointI { x: 1, y: 0 },
+                PointI { x: 2, y: 0 },
+                PointI { x: 3, y: 0 },
+            ]
+        );
+        assert_eq!(
+            quad_start_marker_top_left(quad, 1).corners,
+            [
+                PointI { x: 3, y: 0 },
+                PointI { x: 0, y: 0 },
+                PointI { x: 1, y: 0 },
+                PointI { x: 2, y: 0 },
+            ]
+        );
+        assert_eq!(
+            quad_start_marker_top_left(quad, 2).corners,
+            [
+                PointI { x: 2, y: 0 },
+                PointI { x: 3, y: 0 },
+                PointI { x: 0, y: 0 },
+                PointI { x: 1, y: 0 },
+            ]
+        );
+        assert_eq!(
+            quad_start_marker_top_left(quad, 3).corners,
+            [
+                PointI { x: 1, y: 0 },
+                PointI { x: 2, y: 0 },
+                PointI { x: 3, y: 0 },
+                PointI { x: 0, y: 0 },
+            ]
+        );
+    }
 }

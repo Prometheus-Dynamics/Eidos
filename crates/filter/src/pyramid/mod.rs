@@ -3,19 +3,59 @@ use crate::{
     LumaFrame,
 };
 use eidos_core::{
-    ColorSpace, EidosError, FourCc, FrameAllocation, FrameLease, FrameMutability, FrameResidency,
-    MediaFormat, Resolution,
+    ColorSpace, CvDimensions, CvInstrumentedOp, CvMetricsLevel, CvMetricsState, CvOperationId,
+    CvOperationMetrics, CvPathDeclaration, CvPathKind, CvPathPolicy, EidosError, FourCc,
+    FrameAllocation, FrameLease, FrameMutability, FrameResidency, MediaFormat, Resolution,
 };
 use eidos_frame::{LumaPolicy, LumaSourceKind, luma_source, packed_luma};
 use eidos_sampling::sample_luma;
 
+const IMAGE_PYRAMID_PATHS: &[CvPathDeclaration] = &[
+    CvPathDeclaration::new(
+        CvOperationId::FilterImagePyramid,
+        CvPathKind::Native,
+        FourCc::R8,
+        FourCc::R8,
+        1,
+        1,
+    ),
+    CvPathDeclaration::new(
+        CvOperationId::FilterImagePyramid,
+        CvPathKind::Native,
+        FourCc::GREY,
+        FourCc::R8,
+        1,
+        1,
+    ),
+    CvPathDeclaration::new(
+        CvOperationId::FilterImagePyramid,
+        CvPathKind::Native,
+        FourCc::NV12,
+        FourCc::R8,
+        1,
+        1,
+    ),
+];
+
 impl ImagePyramid {
     pub fn new(config: ImagePyramidConfig) -> Self {
-        Self { config }
+        Self {
+            config,
+            metrics: CvMetricsState::new(CvOperationId::FilterImagePyramid),
+        }
     }
 
     pub fn config(&self) -> ImagePyramidConfig {
         self.config
+    }
+
+    pub fn supported_paths() -> &'static [CvPathDeclaration] {
+        IMAGE_PYRAMID_PATHS
+    }
+
+    pub fn with_metrics_level(mut self, level: CvMetricsLevel) -> Self {
+        self.set_metrics_level(level);
+        self
     }
 
     pub fn apply(&mut self, args: FrameToOwnedPyramidArgs<'_>) -> EidosResult<ImagePyramidOutput> {
@@ -27,6 +67,37 @@ impl ImagePyramid {
     }
 
     pub fn apply_into(
+        &mut self,
+        args: FrameToOwnedPyramidArgs<'_>,
+        output: &mut ImagePyramidOutput,
+    ) -> EidosResult<()> {
+        let descriptor = args.src.descriptor();
+        let dimensions = CvDimensions {
+            width: descriptor.width,
+            height: descriptor.height,
+        };
+        let timer = self
+            .metrics
+            .begin(descriptor.fourcc, FourCc::R8, dimensions, None);
+        let path = match descriptor.fourcc {
+            FourCc::R8 | FourCc::GREY | FourCc::NV12 => CvPathKind::Native,
+            _ => CvPathKind::DerivedLuma,
+        };
+        self.metrics.select_path(path);
+        let result = self.apply_into_impl(args, output);
+        if result.is_ok() {
+            let (input_pixels, output_pixels) = pyramid_io_pixels(output);
+            self.metrics.record_pixels(input_pixels, output_pixels);
+            self.metrics.record_io_bytes(input_pixels, output_pixels);
+            self.metrics.record_output_items(output.levels.len() as u64);
+            self.metrics
+                .record_retained_buffer_high_water(output.retained_capacity_bytes());
+        }
+        self.metrics.finish(timer);
+        result
+    }
+
+    fn apply_into_impl(
         &mut self,
         args: FrameToOwnedPyramidArgs<'_>,
         output: &mut ImagePyramidOutput,
@@ -74,6 +145,40 @@ impl ImagePyramid {
     }
 }
 
+impl CvInstrumentedOp for ImagePyramid {
+    fn operation_id(&self) -> CvOperationId {
+        CvOperationId::FilterImagePyramid
+    }
+
+    fn supported_paths(&self) -> &'static [CvPathDeclaration] {
+        Self::supported_paths()
+    }
+
+    fn metrics_level(&self) -> CvMetricsLevel {
+        self.metrics.level()
+    }
+
+    fn set_metrics_level(&mut self, level: CvMetricsLevel) {
+        self.metrics.set_level(level);
+    }
+
+    fn path_policy(&self) -> CvPathPolicy {
+        self.metrics.path_policy()
+    }
+
+    fn set_path_policy(&mut self, policy: CvPathPolicy) {
+        self.metrics.set_path_policy(policy);
+    }
+
+    fn metrics(&self) -> &CvOperationMetrics {
+        self.metrics.metrics()
+    }
+
+    fn reset_metrics(&mut self) {
+        self.metrics.reset();
+    }
+}
+
 impl ImagePyramidOutput {
     pub fn retained_capacity_bytes(&self) -> usize {
         self.levels
@@ -87,6 +192,25 @@ impl ImagePyramidOutput {
             })
             .sum()
     }
+}
+
+fn pyramid_io_pixels(output: &ImagePyramidOutput) -> (u64, u64) {
+    let mut output_pixels = 0u64;
+    let mut input_pixels = 0u64;
+    for (level, frame) in output.levels.iter().enumerate() {
+        let descriptor = frame.as_frame().descriptor();
+        let pixels = u64::from(descriptor.width).saturating_mul(u64::from(descriptor.height));
+        output_pixels = output_pixels.saturating_add(pixels);
+        if level == 0 {
+            input_pixels = input_pixels.saturating_add(pixels);
+        } else if let Some(prev) = output.levels.get(level - 1) {
+            let prev_descriptor = prev.as_frame().descriptor();
+            input_pixels = input_pixels.saturating_add(
+                u64::from(prev_descriptor.width).saturating_mul(u64::from(prev_descriptor.height)),
+            );
+        }
+    }
+    (input_pixels, output_pixels)
 }
 
 pub fn downsample_luma_2x_nearest(src: &FrameLease, dst: &mut LumaFrame) -> EidosResult<()> {

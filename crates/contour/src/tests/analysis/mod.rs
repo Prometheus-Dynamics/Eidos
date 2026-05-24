@@ -247,6 +247,311 @@ fn quad_candidate_returns_ordered_generic_quad() {
 }
 
 #[test]
+fn douglas_peucker_quad_approximation_accepts_noisy_quadrilateral() {
+    let contour = Contour {
+        points: vec![
+            PointI { x: 0, y: 0 },
+            PointI { x: 2, y: 0 },
+            PointI { x: 4, y: 0 },
+            PointI { x: 4, y: 2 },
+            PointI { x: 4, y: 4 },
+            PointI { x: 2, y: 4 },
+            PointI { x: 0, y: 4 },
+            PointI { x: 0, y: 2 },
+        ],
+    };
+    let mut scratch = DouglasPeuckerQuadScratch::default();
+
+    let candidate = approximate_quad_douglas_peucker(
+        &contour,
+        DouglasPeuckerConfig {
+            epsilon: 1.0,
+            closed: true,
+            epsilon_policy: Default::default(),
+        },
+        &mut scratch,
+    )
+    .expect("quad");
+
+    assert_eq!(candidate.quad.corners[0], PointF { x: 0.0, y: 0.0 });
+    assert_eq!(candidate.quad.corners.len(), 4);
+    assert_eq!(candidate.area, 16.0);
+}
+
+#[test]
+fn douglas_peucker_quad_approximation_rejects_non_quad_shapes() {
+    let non_convex = Contour {
+        points: vec![
+            PointI { x: 0, y: 0 },
+            PointI { x: 4, y: 0 },
+            PointI { x: 2, y: 2 },
+            PointI { x: 4, y: 4 },
+            PointI { x: 0, y: 4 },
+        ],
+    };
+    let triangle = Contour {
+        points: vec![
+            PointI { x: 0, y: 0 },
+            PointI { x: 4, y: 0 },
+            PointI { x: 2, y: 3 },
+        ],
+    };
+    let mut scratch = DouglasPeuckerQuadScratch::default();
+    let config = DouglasPeuckerConfig {
+        epsilon: 1.0,
+        closed: true,
+        epsilon_policy: Default::default(),
+    };
+
+    assert!(approximate_quad_douglas_peucker(&non_convex, config, &mut scratch).is_none());
+    assert!(approximate_quad_douglas_peucker(&triangle, config, &mut scratch).is_none());
+}
+
+#[test]
+fn douglas_peucker_perimeter_fraction_matches_opencv_approx_poly_dp_cases() {
+    let cases: &[(&str, &[PointI], &[PointI])] = &[
+        (
+            "exact rectangle",
+            &[
+                PointI { x: 0, y: 0 },
+                PointI { x: 10, y: 0 },
+                PointI { x: 10, y: 8 },
+                PointI { x: 0, y: 8 },
+            ],
+            &[
+                PointI { x: 0, y: 0 },
+                PointI { x: 10, y: 0 },
+                PointI { x: 10, y: 8 },
+                PointI { x: 0, y: 8 },
+            ],
+        ),
+        (
+            "rotated quad",
+            &[
+                PointI { x: 5, y: 0 },
+                PointI { x: 12, y: 4 },
+                PointI { x: 8, y: 12 },
+                PointI { x: 0, y: 8 },
+            ],
+            &[
+                PointI { x: 5, y: 0 },
+                PointI { x: 12, y: 4 },
+                PointI { x: 8, y: 12 },
+                PointI { x: 0, y: 8 },
+            ],
+        ),
+        (
+            "noisy quad",
+            &[
+                PointI { x: 0, y: 0 },
+                PointI { x: 3, y: 0 },
+                PointI { x: 6, y: 0 },
+                PointI { x: 10, y: 1 },
+                PointI { x: 10, y: 4 },
+                PointI { x: 10, y: 8 },
+                PointI { x: 6, y: 8 },
+                PointI { x: 3, y: 8 },
+                PointI { x: 0, y: 7 },
+                PointI { x: 0, y: 3 },
+            ],
+            &[
+                PointI { x: 0, y: 0 },
+                PointI { x: 10, y: 1 },
+                PointI { x: 10, y: 8 },
+                PointI { x: 0, y: 7 },
+            ],
+        ),
+        (
+            "zigzag edge",
+            &[
+                PointI { x: 0, y: 0 },
+                PointI { x: 2, y: 1 },
+                PointI { x: 4, y: 0 },
+                PointI { x: 6, y: 1 },
+                PointI { x: 8, y: 0 },
+                PointI { x: 10, y: 0 },
+                PointI { x: 10, y: 8 },
+                PointI { x: 0, y: 8 },
+            ],
+            &[
+                PointI { x: 0, y: 0 },
+                PointI { x: 10, y: 0 },
+                PointI { x: 10, y: 8 },
+                PointI { x: 0, y: 8 },
+            ],
+        ),
+        (
+            "concave",
+            &[
+                PointI { x: 0, y: 0 },
+                PointI { x: 10, y: 0 },
+                PointI { x: 6, y: 4 },
+                PointI { x: 10, y: 8 },
+                PointI { x: 0, y: 8 },
+            ],
+            &[
+                PointI { x: 0, y: 0 },
+                PointI { x: 10, y: 0 },
+                PointI { x: 6, y: 4 },
+                PointI { x: 10, y: 8 },
+                PointI { x: 0, y: 8 },
+            ],
+        ),
+        (
+            "tiny",
+            &[
+                PointI { x: 0, y: 0 },
+                PointI { x: 1, y: 0 },
+                PointI { x: 1, y: 1 },
+                PointI { x: 0, y: 1 },
+            ],
+            &[PointI { x: 0, y: 0 }, PointI { x: 1, y: 1 }],
+        ),
+    ];
+    let config = DouglasPeuckerConfig {
+        epsilon: 0.0,
+        closed: true,
+        epsilon_policy: DouglasPeuckerEpsilonPolicy::PerimeterFraction {
+            fraction: 0.05,
+            min: 1.0,
+        },
+    };
+    let mut output = Vec::new();
+
+    for (name, input, expected) in cases {
+        approximate_contour_douglas_peucker_into(input, config, &mut output);
+        assert_eq!(&output, expected, "{name}");
+    }
+}
+
+#[test]
+fn contour_quad_extractor_reports_accepts_and_rejects() {
+    let contours = Contours {
+        items: vec![
+            Contour {
+                points: vec![
+                    PointI { x: 0, y: 0 },
+                    PointI { x: 3, y: 0 },
+                    PointI { x: 3, y: 3 },
+                    PointI { x: 0, y: 3 },
+                ],
+            },
+            Contour {
+                points: vec![PointI { x: 10, y: 10 }, PointI { x: 11, y: 10 }],
+            },
+            Contour {
+                points: vec![
+                    PointI { x: 20, y: 20 },
+                    PointI { x: 22, y: 20 },
+                    PointI { x: 24, y: 20 },
+                    PointI { x: 24, y: 22 },
+                    PointI { x: 24, y: 24 },
+                    PointI { x: 20, y: 24 },
+                ],
+            },
+        ],
+    };
+    let mut extractor = ContourQuadExtractor::new(ContourQuadExtractionConfig {
+        min_width: 3,
+        min_height: 3,
+        min_points: 4,
+        douglas_peucker: Some(DouglasPeuckerConfig {
+            epsilon: 1.0,
+            closed: true,
+            epsilon_policy: Default::default(),
+        }),
+    });
+
+    let (candidates, report) = extractor.apply(&contours);
+
+    assert_eq!(report.contour_count, 3);
+    assert_eq!(report.accepted_count, 2);
+    assert_eq!(report.rejected_count, 1);
+    assert_eq!(report.below_min_points_count, 1);
+    assert_eq!(report.below_min_bounds_count, 0);
+    assert_eq!(report.approximation_not_four_count, 0);
+    assert_eq!(report.non_convex_count, 0);
+    assert_eq!(report.degenerate_area_count, 0);
+    assert_eq!(candidates.items.len(), 2);
+}
+
+#[test]
+fn quad_extraction_can_consume_precomputed_measurements() {
+    let contours = Contours {
+        items: vec![Contour {
+            points: vec![
+                PointI { x: 0, y: 0 },
+                PointI { x: 4, y: 0 },
+                PointI { x: 4, y: 4 },
+                PointI { x: 0, y: 4 },
+            ],
+        }],
+    };
+    let measurements = ContourMeasurements {
+        items: vec![ContourMeasurement {
+            bounds: RectI {
+                x: 0,
+                y: 0,
+                width: 1,
+                height: 1,
+            },
+            point_count: 4,
+        }],
+    };
+    let mut extractor = ContourQuadExtractor::new(ContourQuadExtractionConfig {
+        min_width: 3,
+        min_height: 3,
+        min_points: 4,
+        douglas_peucker: None,
+    });
+
+    let (candidates, report) = extractor
+        .apply_with_measurements(&contours, &measurements)
+        .expect("precomputed measurements");
+
+    assert!(candidates.items.is_empty());
+    assert_eq!(report.below_min_bounds_count, 1);
+    assert_eq!(report.rejected_count, 1);
+}
+
+#[test]
+fn quad_extraction_rejects_misaligned_precomputed_measurements() {
+    let contours = Contours {
+        items: vec![Contour {
+            points: vec![PointI { x: 0, y: 0 }],
+        }],
+    };
+    let measurements = ContourMeasurements::default();
+    let mut extractor = ContourQuadExtractor::new(ContourQuadExtractionConfig::default());
+
+    let err = extractor
+        .apply_with_measurements(&contours, &measurements)
+        .expect_err("misaligned measurements");
+
+    assert!(matches!(err, EidosError::InvalidFrameDescriptor { .. }));
+}
+
+#[test]
+fn polygon_convexity_accepts_rotated_quad_and_rejects_concave_points() {
+    let rotated = [
+        PointI { x: 2, y: 0 },
+        PointI { x: 4, y: 2 },
+        PointI { x: 2, y: 4 },
+        PointI { x: 0, y: 2 },
+    ];
+    let concave = [
+        PointI { x: 0, y: 0 },
+        PointI { x: 4, y: 0 },
+        PointI { x: 2, y: 1 },
+        PointI { x: 4, y: 4 },
+        PointI { x: 0, y: 4 },
+    ];
+
+    assert!(polygon_is_convex(&rotated));
+    assert!(!polygon_is_convex(&concave));
+}
+
+#[test]
 fn contour_moments_report_spatial_and_hu_values() {
     let contour = Contour {
         points: vec![

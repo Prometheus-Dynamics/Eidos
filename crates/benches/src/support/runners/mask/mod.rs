@@ -100,6 +100,24 @@ pub(crate) fn run_mask_catalog_row(
                 &mut retained_buffer_bytes,
             );
         }
+        "threshold_adaptive_mean_radius8" => {
+            let mut op = AdaptiveMeanThreshold::new(AdaptiveThresholdConfig {
+                radius: 8,
+                offset: 5,
+            });
+            for _ in 0..iterations {
+                op.apply(ThresholdArgs {
+                    src: &src,
+                    dst: &mut dst,
+                })?;
+                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+            }
+            set_scratch_diagnostics(
+                op.scratch_diagnostics(),
+                &mut scratch_high_water_bytes,
+                &mut retained_buffer_bytes,
+            );
+        }
         "threshold_adaptive_gaussian" => {
             let mut op = AdaptiveGaussianThreshold::new(AdaptiveThresholdConfig {
                 radius: 3,

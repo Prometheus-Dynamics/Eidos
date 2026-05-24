@@ -202,11 +202,15 @@ sshpass -p root ssh -o StrictHostKeyChecking=no root@172.31.250.1 \
 
 Run:
 
+Reported ArUco tuning runs should use the full 2042-frame video. Do not use
+the old 200-frame slice for detector changes, ROI tuning, timing comparisons,
+or visual validation; it misses too many close-tag and flicker cases.
+
 ```sh
 sshpass -p root ssh -o StrictHostKeyChecking=no root@172.31.250.1 \
   '/var/lib/helios/eidos-opencv-neon/eidos/bin/video_aruco_component_prefilter \
     --raw-gray /var/lib/helios/eidos-opencv-neon/eidos/input/recording_7d7ca24f_1280x800_gray.raw \
-    --width 1280 --height 800 --max-frames 200 \
+    --width 1280 --height 800 \
     --roi-ccl run-length \
     --min-width 20 --min-height 20 --min-area 300 \
     --min-extent-percent 15 --max-extent-percent 90 --max-aspect-x100 300 \

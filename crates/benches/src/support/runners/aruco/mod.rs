@@ -26,6 +26,8 @@ pub(crate) fn run_aruco_catalog_row(
             let mut op = eidos_aruco::BitGridSampler::new(eidos_aruco::BitGridSamplerConfig {
                 marker_size: dictionary.marker_size,
                 threshold: 128,
+                border_bits: 0,
+                sample_mode: eidos_aruco::BitGridSampleMode::Point,
             });
             for _ in 0..iterations {
                 checksum = checksum.saturating_add(

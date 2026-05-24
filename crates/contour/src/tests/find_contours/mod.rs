@@ -87,6 +87,59 @@ fn contour_finder_extracts_rectangle_boundary_on_padded_mask() {
 }
 
 #[test]
+fn suzuki_abe_external_chain_approx_simple_keeps_bounds_with_fewer_points() {
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 8,
+        height: 6,
+    })
+    .stride_padding(2)
+    .build_mask()
+    .expect("mask");
+    mask.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            if (1..=4).contains(&y) {
+                row.data()[2..=6].fill(255);
+            }
+        });
+
+    let mut full = ContourFinder::new(ContourFinderConfig {
+        external_only: true,
+        algorithm: ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing,
+        approximation: ContourApproximationMode::None,
+        ..ContourFinderConfig::default()
+    });
+    let full_contours = full
+        .apply(ContourFinderArgs { mask: &mask })
+        .expect("full contours")
+        .clone();
+
+    let mut simple = ContourFinder::new(ContourFinderConfig {
+        external_only: true,
+        algorithm: ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing,
+        approximation: ContourApproximationMode::ChainApproxSimple,
+        ..ContourFinderConfig::default()
+    });
+    let simple_contours = simple
+        .apply(ContourFinderArgs { mask: &mask })
+        .expect("simple contours")
+        .clone();
+
+    assert_eq!(full_contours.items.len(), 1);
+    assert_eq!(simple_contours.items.len(), 1);
+    let full_measurement = ContourMeasurer::new().apply(&full_contours).items[0];
+    let simple_measurement = ContourMeasurer::new().apply(&simple_contours).items[0];
+    assert_eq!(simple_measurement.bounds, full_measurement.bounds);
+    assert!(
+        simple_measurement.point_count < full_measurement.point_count,
+        "simple {} should be less than full {}",
+        simple_measurement.point_count,
+        full_measurement.point_count
+    );
+}
+
+#[test]
 fn contour_finder_handles_one_column_vertical_run_on_padded_mask() {
     let mut mask = FrameFixture::new(FixtureSize {
         width: 1,
@@ -880,7 +933,7 @@ fn suzuki_abe_ccomp_border_following_falls_back_after_byte_label_budget() {
         algorithm: ContourTraceAlgorithm::SuzukiAbeCcompBorderFollowing,
         ..ContourFinderConfig::default()
     })
-    .with_metrics_level(CvMetricsLevel::Summary);
+    .with_metrics_level(CvMetricsLevel::Detailed);
 
     let contours = finder
         .apply(ContourFinderArgs { mask: &mask })
@@ -914,12 +967,15 @@ fn suzuki_abe_ccomp_reports_byte_label_storage_metrics() {
             if (1..=3).contains(&y) {
                 row.data()[1..=4].fill(255);
             }
+            if y == 2 {
+                row.data()[2] = 0;
+            }
         });
     let mut finder = ContourFinder::new(ContourFinderConfig {
         algorithm: ContourTraceAlgorithm::SuzukiAbeCcompBorderFollowing,
         ..ContourFinderConfig::default()
     })
-    .with_metrics_level(CvMetricsLevel::Summary);
+    .with_metrics_level(CvMetricsLevel::Detailed);
 
     let contours = finder
         .apply(ContourFinderArgs { mask: &mask })
@@ -934,6 +990,20 @@ fn suzuki_abe_ccomp_reports_byte_label_storage_metrics() {
     assert!(finder.metrics().events.iter().any(|event| {
         event.kind == CvEventKind::SelectedLabelStorage && event.a == 8 && event.b > 0
     }));
+    assert!(
+        finder
+            .metrics()
+            .stage_timings
+            .iter()
+            .any(|timing| timing.stage_id == 2 && timing.elapsed_ns > 0)
+    );
+    assert!(
+        finder
+            .metrics()
+            .stage_timings
+            .iter()
+            .any(|timing| timing.stage_id == 3 && timing.elapsed_ns > 0)
+    );
 }
 
 #[test]
@@ -1338,6 +1408,154 @@ fn contour_finder_reuses_owned_point_buffers_between_extractions() {
             .saturating_mul(std::mem::size_of::<PointI>())
     );
     assert_eq!(finder.reusable_point_buffers(), 0);
+}
+
+#[test]
+fn suzuki_abe_reuses_many_small_contour_buffers_without_capacity_growth() {
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 96,
+        height: 96,
+    })
+    .build_mask()
+    .expect("mask");
+    mask.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            if y % 3 == 1 {
+                for x in (1..96).step_by(3) {
+                    row.data()[x] = 255;
+                }
+            }
+        });
+    let mut finder = ContourFinder::new(ContourFinderConfig {
+        external_only: true,
+        algorithm: ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing,
+        approximation: ContourApproximationMode::ChainApproxSimple,
+        ..ContourFinderConfig::default()
+    });
+
+    let first_count = finder
+        .apply(ContourFinderArgs { mask: &mask })
+        .expect("first contours")
+        .items
+        .len();
+    assert!(first_count > 1_000);
+    let first_capacity = finder.retained_point_capacity_bytes();
+    assert_eq!(
+        finder.metrics().counters.retained_buffer_high_water_bytes,
+        first_capacity
+    );
+
+    let second_count = finder
+        .apply(ContourFinderArgs { mask: &mask })
+        .expect("second contours")
+        .items
+        .len();
+    let second_capacity = finder.retained_point_capacity_bytes();
+    assert_eq!(second_count, first_count);
+    assert_eq!(finder.reusable_point_buffers(), 0);
+    assert_eq!(second_capacity, first_capacity);
+    assert_eq!(
+        finder.metrics().counters.retained_buffer_high_water_bytes,
+        first_capacity
+    );
+
+    let third_count = finder
+        .apply(ContourFinderArgs { mask: &mask })
+        .expect("third contours")
+        .items
+        .len();
+    assert_eq!(third_count, first_count);
+    assert_eq!(finder.retained_point_capacity_bytes(), first_capacity);
+}
+
+#[test]
+fn suzuki_abe_exposes_trace_measurements_aligned_with_contours() {
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: 8,
+        height: 6,
+    })
+    .build_mask()
+    .expect("mask");
+    mask.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            if (1..=4).contains(&y) {
+                row.data()[2..=6].fill(255);
+            }
+        });
+    let mut finder = ContourFinder::new(ContourFinderConfig {
+        external_only: true,
+        algorithm: ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing,
+        approximation: ContourApproximationMode::ChainApproxSimple,
+        ..ContourFinderConfig::default()
+    });
+
+    let output = finder
+        .apply_with_metrics(ContourFinderArgs { mask: &mask })
+        .expect("contours");
+    let measured = ContourMeasurer::new().apply(output.contours).clone();
+
+    assert_eq!(output.contours.items.len(), 1);
+    assert_eq!(output.measurements, &measured);
+
+    let mut extractor = ContourQuadExtractor::new(ContourQuadExtractionConfig {
+        min_width: 3,
+        min_height: 3,
+        min_points: 4,
+        douglas_peucker: Some(DouglasPeuckerConfig {
+            epsilon: 1.0,
+            closed: true,
+            epsilon_policy: Default::default(),
+        }),
+    });
+    let (candidates, report) = extractor
+        .apply_with_measurements(output.contours, output.measurements)
+        .expect("quad extraction");
+
+    assert_eq!(report.contour_count, 1);
+    assert_eq!(report.accepted_count, 1);
+    assert_eq!(candidates.items.len(), 1);
+}
+
+#[test]
+fn contour_finder_release_retained_scratch_drops_pooled_point_buffers() {
+    let mask = FrameFixture::new(FixtureSize {
+        width: 5,
+        height: 1,
+    })
+    .pattern(FixturePattern::Checkerboard {
+        tile: 1,
+        low: 255,
+        high: 0,
+    })
+    .build_mask()
+    .expect("mask");
+    let empty = FrameFixture::new(FixtureSize {
+        width: 5,
+        height: 1,
+    })
+    .pattern(FixturePattern::Zero)
+    .build_mask()
+    .expect("empty mask");
+    let mut finder = ContourFinder::default();
+
+    finder
+        .apply(ContourFinderArgs { mask: &mask })
+        .expect("contours");
+    finder
+        .apply(ContourFinderArgs { mask: &empty })
+        .expect("empty contours");
+
+    assert!(finder.reusable_point_buffers() > 0);
+    assert!(finder.retained_point_capacity_bytes() > 0);
+
+    finder.release_retained_scratch();
+
+    assert_eq!(finder.reusable_point_buffers(), 0);
+    assert_eq!(finder.retained_point_capacity_bytes(), 0);
 }
 
 #[test]

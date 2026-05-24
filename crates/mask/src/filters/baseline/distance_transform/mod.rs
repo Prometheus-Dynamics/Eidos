@@ -852,12 +852,12 @@ fn constant_mask_occupancy(
         }
         if data[0] == 0 {
             has_background = true;
-            if !has_foreground && eidos_frame::slice_has_nonzero_u8(data) {
+            if !has_foreground && !eidos_frame::row_all_zero_u8(data, width) {
                 has_foreground = true;
             }
         } else {
             has_foreground = true;
-            if !has_background && eidos_frame::slice_has_zero_u8(data) {
+            if !has_background && !eidos_frame::row_all_nonzero_u8(data, width) {
                 has_background = true;
             }
         }

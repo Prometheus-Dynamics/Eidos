@@ -4254,7 +4254,8 @@ fn image_pyramid_can_reuse_owned_levels_between_frames() {
     let mut pyramid = ImagePyramid::new(ImagePyramidConfig {
         levels: 3,
         border: BorderMode::Clamp,
-    });
+    })
+    .with_metrics_level(CvMetricsLevel::Summary);
     let mut output = ImagePyramidOutput::default();
 
     pyramid
@@ -4274,6 +4275,13 @@ fn image_pyramid_can_reuse_owned_levels_between_frames() {
     assert_eq!(output.levels.len(), 3);
     assert_eq!(output.retained_capacity_bytes(), 21);
     assert_eq!(output.levels[0].as_frame().descriptor().timestamp, 44);
+    assert_eq!(
+        pyramid.metrics().counters.retained_buffer_high_water_bytes,
+        21
+    );
+    assert_eq!(pyramid.metrics().counters.output_items, 3);
+    assert_eq!(pyramid.metrics().counters.output_pixels_written, 21);
+    assert_eq!(pyramid.metrics().counters.input_pixels_read, 36);
     assert_eq!(
         output
             .levels

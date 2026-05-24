@@ -64,6 +64,9 @@ pub(crate) fn operation_method(crate_name: &str, operation: &str) -> &'static st
         ("mask", "threshold_otsu") => "Otsu between-class variance histogram threshold",
         ("mask", "threshold_triangle") => "Zack-Rogers-Latt triangle histogram threshold",
         ("mask", "threshold_adaptive_mean") => "box-window local mean adaptive threshold",
+        ("mask", "threshold_adaptive_mean_radius8") => {
+            "box-window local mean adaptive threshold, radius 8"
+        }
         ("mask", "threshold_adaptive_gaussian") => "Gaussian-weighted local adaptive threshold",
         ("mask", "threshold_bradley_roth") => "Bradley-Roth integral-image adaptive threshold",
         ("mask", "threshold_hysteresis") => "two-level 8-connected hysteresis threshold",

@@ -1,5 +1,5 @@
 use crate::{PointF, PointI, Quad, RectI};
-use eidos_core::{CvMetricsState, MaskFrame};
+use eidos_core::{CvMetricsState, CvOperationMetrics, MaskFrame};
 use eidos_frame::FrameRoi;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -16,6 +16,7 @@ pub struct Contours {
 pub struct ContourFinderOutput {
     pub contours: Contours,
     pub hierarchy: Vec<ContourHierarchyEntry>,
+    pub measurements: ContourMeasurements,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -34,6 +35,11 @@ pub struct ContourFinderConfig {
     /// Foreground component connectivity used by the flood-fill pass.
     pub connectivity: ContourConnectivity,
     pub algorithm: ContourTraceAlgorithm,
+    pub approximation: ContourApproximationMode,
+    /// Optional output gate for consumers that only need contours large enough
+    /// for a later operation. The gate is applied only in `external_only`
+    /// mode, so hierarchy-producing calls keep a complete contour tree.
+    pub output_filter: Option<ContourOutputFilterConfig>,
 }
 
 pub struct ContourFinderArgs<'a> {
@@ -43,6 +49,12 @@ pub struct ContourFinderArgs<'a> {
 pub struct ContourFinderRoiArgs<'a> {
     pub mask: &'a MaskFrame,
     pub roi: FrameRoi,
+}
+
+pub struct ContourFinderMetricsOutput<'a> {
+    pub contours: &'a Contours,
+    pub measurements: &'a ContourMeasurements,
+    pub metrics: CvOperationMetrics,
 }
 
 /// Finds foreground boundaries in a binary mask.
@@ -84,6 +96,7 @@ pub struct ContourFinder {
     pub(crate) point_buffers: Vec<Vec<PointI>>,
     pub(crate) contours: Contours,
     pub(crate) hierarchy: Vec<ContourHierarchyEntry>,
+    pub(crate) contour_measurements: ContourMeasurements,
     pub(crate) metrics: CvMetricsState,
 }
 
@@ -324,6 +337,22 @@ pub struct ContourMeasurement {
     pub point_count: usize,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ContourOutputFilterConfig {
+    pub min_width: u32,
+    pub min_height: u32,
+    pub min_points: usize,
+}
+
+impl ContourOutputFilterConfig {
+    #[inline]
+    pub fn accepts(self, measurement: ContourMeasurement) -> bool {
+        measurement.point_count >= self.min_points
+            && measurement.bounds.width >= self.min_width
+            && measurement.bounds.height >= self.min_height
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ContourConnectivity {
     Four,
@@ -356,6 +385,15 @@ pub enum ContourTraceAlgorithm {
     /// This is a low-memory external-contour mode. It does not build hole
     /// hierarchy and is not a Suzuki-Abe border follower.
     LinkRunsExternalBoundary,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ContourApproximationMode {
+    #[default]
+    None,
+    /// OpenCV-style CHAIN_APPROX_SIMPLE: store only segment endpoints for
+    /// horizontal, vertical, and diagonal runs while preserving the contour.
+    ChainApproxSimple,
 }
 
 impl Default for ContourTraceAlgorithm {
@@ -566,6 +604,86 @@ pub struct ContourSimplifier {
     pub(crate) scratch: Vec<PointI>,
 }
 
+pub struct ContourQuadExtractor {
+    pub(crate) config: ContourQuadExtractionConfig,
+    pub(crate) candidates: QuadCandidates,
+    pub(crate) approximation_scratch: DouglasPeuckerQuadScratch,
+    pub(crate) last_report: ContourQuadExtractionReport,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ContourQuadExtractionConfig {
+    pub min_width: u32,
+    pub min_height: u32,
+    pub min_points: usize,
+    pub douglas_peucker: Option<DouglasPeuckerConfig>,
+}
+
+impl Default for ContourQuadExtractionConfig {
+    fn default() -> Self {
+        Self {
+            min_width: 1,
+            min_height: 1,
+            min_points: 4,
+            douglas_peucker: None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ContourQuadExtractionReport {
+    pub contour_count: usize,
+    pub contour_point_count: usize,
+    pub accepted_count: usize,
+    pub rejected_count: usize,
+    pub below_min_points_count: usize,
+    pub below_min_bounds_count: usize,
+    pub approximation_not_four_count: usize,
+    pub non_convex_count: usize,
+    pub degenerate_area_count: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct QuadCandidates {
+    pub items: Vec<QuadCandidate>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DouglasPeuckerConfig {
+    pub epsilon: f32,
+    pub closed: bool,
+    pub epsilon_policy: DouglasPeuckerEpsilonPolicy,
+}
+
+impl Default for DouglasPeuckerConfig {
+    fn default() -> Self {
+        Self {
+            epsilon: 1.0,
+            closed: true,
+            epsilon_policy: DouglasPeuckerEpsilonPolicy::Absolute,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DouglasPeuckerEpsilonPolicy {
+    Absolute,
+    PerimeterFraction { fraction: f32, min: f32 },
+}
+
+impl Default for DouglasPeuckerEpsilonPolicy {
+    fn default() -> Self {
+        Self::Absolute
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct DouglasPeuckerQuadScratch {
+    pub(crate) input: Vec<PointI>,
+    pub(crate) output: Vec<PointI>,
+    pub(crate) work: Vec<PointI>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SimplifyMode {
     None,
@@ -603,6 +721,7 @@ pub struct QuadExtractionConfig {
 pub enum QuadRejectionReason {
     NotFourHullPoints,
     DegenerateArea,
+    NonConvex,
     BelowMinimumArea,
     BelowMinimumScore,
 }

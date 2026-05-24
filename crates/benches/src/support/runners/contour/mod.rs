@@ -29,7 +29,7 @@ pub(crate) fn run_connected_component_boundaries_row(
         },
         ..eidos_contour::ContourFinderConfig::default()
     };
-    let mut op = ContourFinder::new(config).with_metrics_level(CvMetricsLevel::Summary);
+    let mut op = ContourFinder::new(config).with_metrics_level(CvMetricsLevel::Detailed);
     let setup_elapsed_ns = setup_start.elapsed().as_nanos();
     let start = Instant::now();
     let mut checksum = 0u64;

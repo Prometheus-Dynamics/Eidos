@@ -70,11 +70,11 @@ fn contour_drawer_draws_expected_luma_polyline_pixels() {
         },
         DrawConfig::default(),
     )
-        .apply(ContourDrawArgs {
-            frame: &mut frame,
-            contours: &contours,
-        })
-        .expect("contours");
+    .apply(ContourDrawArgs {
+        frame: &mut frame,
+        contours: &contours,
+    })
+    .expect("contours");
 
     let plane = frame.planes().pop().expect("plane");
     let expected = [

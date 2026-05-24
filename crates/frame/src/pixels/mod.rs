@@ -2926,6 +2926,16 @@ pub fn slice_has_zero_u8(values: &[u8]) -> bool {
     }
 }
 
+#[inline]
+pub fn row_all_zero_u8(row: &[u8], width: usize) -> bool {
+    !slice_has_nonzero_u8(&row[..width])
+}
+
+#[inline]
+pub fn row_all_nonzero_u8(row: &[u8], width: usize) -> bool {
+    !slice_has_zero_u8(&row[..width])
+}
+
 pub fn packed_luma_difference_mask_row(
     prev_channels: PackedChannels,
     current_channels: PackedChannels,

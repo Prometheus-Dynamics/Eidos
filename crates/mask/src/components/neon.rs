@@ -2,24 +2,24 @@
 #![allow(unsafe_op_in_unsafe_fn)]
 
 use std::arch::aarch64::{
-    uint8x16_t, vaddv_u8, vandq_u8, vceqq_u8, vdupq_n_u8, vget_high_u8, vget_low_u8, vld1q_u8,
-    vmaxvq_u8, vminvq_u8,
+    uint8x16_t, vceqq_u8, vdupq_n_u8, vget_lane_u64, vld1q_u8, vreinterpret_u64_u8,
+    vreinterpretq_u16_u8, vshrn_n_u16,
 };
 
-const MOVEMASK_WEIGHTS: [u8; 16] = [1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128];
-
 pub(crate) fn next_foreground_run(row: &[u8], x: usize, width: usize) -> Option<(usize, usize)> {
-    unsafe { next_foreground_run_neon(row, x, width) }
+    unsafe { next_foreground_run_neon(row, x, width.min(row.len())) }
 }
 
-unsafe fn zero_byte_mask(bytes: uint8x16_t) -> u32 {
+#[inline(always)]
+unsafe fn foreground_nibbles(bytes: uint8x16_t) -> u64 {
     let zero = vdupq_n_u8(0);
-    let eq_zero = vceqq_u8(bytes, zero);
-    let weights = vld1q_u8(MOVEMASK_WEIGHTS.as_ptr());
-    let weighted = vandq_u8(eq_zero, weights);
-    let low = vaddv_u8(vget_low_u8(weighted)) as u32;
-    let high = vaddv_u8(vget_high_u8(weighted)) as u32;
-    low | (high << 8)
+    let zero_nibbles = vshrn_n_u16(vreinterpretq_u16_u8(vceqq_u8(bytes, zero)), 4);
+    !vget_lane_u64(vreinterpret_u64_u8(zero_nibbles), 0)
+}
+
+#[inline(always)]
+fn first_nibble(mask: u64) -> usize {
+    (mask.trailing_zeros() as usize) >> 2
 }
 
 unsafe fn next_foreground_run_neon(
@@ -28,28 +28,25 @@ unsafe fn next_foreground_run_neon(
     width: usize,
 ) -> Option<(usize, usize)> {
     while x + 16 <= width {
-        let bytes: uint8x16_t = vld1q_u8(row.as_ptr().add(x));
-        if vmaxvq_u8(bytes) == 0 {
+        let foreground = foreground_nibbles(vld1q_u8(row.as_ptr().add(x)));
+        if foreground == 0 {
             x += 16;
             continue;
         }
 
-        let zero_mask = zero_byte_mask(bytes);
-        let nonzero_mask = (!zero_mask) & 0xffff;
-        let start_lane = nonzero_mask.trailing_zeros() as usize;
+        let start_lane = first_nibble(foreground);
         let start = x + start_lane;
-        let zero_after_start = zero_mask & (!0u32 << start_lane);
+        let foreground_from_start = foreground & (!0u64 << (start_lane * 4));
+        let zero_after_start = (!foreground_from_start) & (!0u64 << (start_lane * 4));
         if zero_after_start != 0 {
-            let end = x + zero_after_start.trailing_zeros() as usize;
-            return Some((start, end));
+            return Some((start, x + first_nibble(zero_after_start)));
         }
 
         x += 16;
         while x + 16 <= width {
-            let bytes: uint8x16_t = vld1q_u8(row.as_ptr().add(x));
-            if vminvq_u8(bytes) == 0 {
-                let zero_mask = zero_byte_mask(bytes);
-                return Some((start, x + zero_mask.trailing_zeros() as usize));
+            let foreground = foreground_nibbles(vld1q_u8(row.as_ptr().add(x)));
+            if foreground != u64::MAX {
+                return Some((start, x + first_nibble(!foreground)));
             }
             x += 16;
         }

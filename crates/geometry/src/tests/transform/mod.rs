@@ -180,6 +180,28 @@ fn area_resize_downscales_integer_ratios() {
 }
 
 #[test]
+fn luma_area_pyramid_allocates_and_builds_levels() {
+    let src = eidos_core::LumaFrame::from_frame_unchecked(luma_frame(
+        4,
+        4,
+        0,
+        &[0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30],
+    ));
+    let mut pyramid = allocate_luma_area_pyramid(4, 4, 2).expect("pyramid");
+    let mut resizer = NearestResizer::new();
+
+    build_luma_area_pyramid(&mut resizer, &src, &mut pyramid).expect("build pyramid");
+
+    assert_eq!(pyramid.len(), 2);
+    assert_eq!(pyramid[0].as_frame().descriptor().width, 4);
+    assert_eq!(pyramid[1].as_frame().descriptor().width, 2);
+    assert_eq!(
+        visible_luma_bytes(pyramid[1].as_frame(), 2, 2),
+        vec![5, 9, 21, 25]
+    );
+}
+
+#[test]
 fn half_area_resize_reports_specialized_backend() {
     let source = [
         0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150,

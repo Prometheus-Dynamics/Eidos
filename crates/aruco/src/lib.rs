@@ -6,6 +6,7 @@ pub use eidos_geometry::PointI;
 
 pub type EidosResult<T> = Result<T, EidosError>;
 
+mod aruco3;
 #[path = "detect/mod.rs"]
 mod decode;
 mod detections;
@@ -15,9 +16,14 @@ mod geometry;
 mod pose;
 mod types;
 
+pub use aruco3::{
+    Aruco3SegmentationConfig, aruco3_best_decode_level_by_width, aruco3_segmentation_scale,
+    quad_manhattan_perimeter, scale_coord_between_levels,
+};
 pub use decode::{
-    BitGrid, BitGridSampler, BitGridSamplerArgs, BitGridSamplerConfig, DecodeQuadsArgs,
-    DecodeReject, DecodedMarker, QuadDecoder, QuadDetectionDecoder, decode_packed_bytes,
+    BitGrid, BitGridSampleMode, BitGridSampler, BitGridSamplerArgs, BitGridSamplerConfig,
+    DecodeQuadsArgs, DecodeQuadsReport, DecodeReject, DecodedMarker, QuadDecoder,
+    QuadDetectionDecoder, QuadDetectionDecoderConfig, decode_packed_bytes,
 };
 pub use dictionary::{detector_boundary, dictionary, hamming_bytes};
 pub use pose::{

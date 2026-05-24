@@ -26,6 +26,7 @@ pub(crate) fn append_mask_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
     for (operation, native, costly) in [
         ("threshold_otsu", LUMA_NATIVE, LUMA_DERIVED),
         ("threshold_adaptive_mean", LUMA_NATIVE, LUMA_DERIVED),
+        ("threshold_adaptive_mean_radius8", LUMA_NATIVE, LUMA_DERIVED),
         ("threshold_adaptive_gaussian", LUMA_NATIVE, LUMA_DERIVED),
         ("threshold_bradley_roth", LUMA_NATIVE, LUMA_DERIVED),
         ("threshold_hysteresis", LUMA_NATIVE, LUMA_DERIVED),

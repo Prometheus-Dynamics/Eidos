@@ -913,6 +913,7 @@ pub struct CvOperationCounters {
     pub temporary_bytes_allocated: usize,
     pub output_bytes_allocated: usize,
     pub scratch_high_water_bytes: usize,
+    pub retained_buffer_high_water_bytes: usize,
     pub conversions: u32,
     pub materializations: u32,
     pub fallback_paths: u32,
@@ -1292,6 +1293,14 @@ impl CvMetricsState {
         if self.level.records_detailed() {
             self.push_event(CvEventKind::ReusedScratch, bytes as u32, 0);
         }
+    }
+
+    pub fn record_retained_buffer_high_water(&mut self, bytes: usize) {
+        self.metrics.counters.retained_buffer_high_water_bytes = self
+            .metrics
+            .counters
+            .retained_buffer_high_water_bytes
+            .max(bytes);
     }
 
     pub fn record_stage_timing(&mut self, stage_id: u16, elapsed_ns: u128) {

@@ -1,12 +1,12 @@
 use crate::{
     AdaptiveGaussianThreshold, AdaptiveMeanThreshold, AdaptiveMeanThresholdDiagnostics,
-    AdaptiveThresholdConfig, BoxLocalHighPassThreshold, BoxLocalHighPassThresholdConfig,
-    BradleyRothThreshold, BradleyRothThresholdConfig, EidosResult, HysteresisThreshold,
-    HysteresisThresholdConfig, HysteresisThresholdDiagnostics, IntegralNiblackThreshold,
-    IntegralSauvolaThreshold, LocalThresholdConfig, MaskOutput, MaskOutputResult, MaskSpec,
-    MeanSauvolaCascadeThreshold, MeanSauvolaCascadeThresholdConfig, NiblackThreshold,
-    OtsuThresholdArgs, RoiThresholdArgs, SauvolaThreshold, ThresholdArgs, ThresholdConfig,
-    ThresholdLuma, ThresholdOutputArgs, TriangleThreshold,
+    AdaptiveThresholdConfig, BinaryRun, BoxLocalHighPassThreshold, BoxLocalHighPassThresholdConfig,
+    BradleyRothThreshold, BradleyRothThresholdConfig, CompactRunImage, EidosResult,
+    HysteresisThreshold, HysteresisThresholdConfig, HysteresisThresholdDiagnostics,
+    IntegralNiblackThreshold, IntegralSauvolaThreshold, LocalThresholdConfig, MaskOutput,
+    MaskOutputResult, MaskSpec, MeanSauvolaCascadeThreshold, MeanSauvolaCascadeThresholdConfig,
+    NiblackThreshold, OtsuThresholdArgs, RoiThresholdArgs, RowRun, RunImage, SauvolaThreshold,
+    ThresholdArgs, ThresholdConfig, ThresholdLuma, ThresholdOutputArgs, TriangleThreshold,
 };
 use eidos_core::{
     CvBackendKind, CvDimensions, CvInstrumentedOp, CvMetricsLevel, CvOperationId,

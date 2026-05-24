@@ -8,6 +8,7 @@ use eidos_frame::validate_writable;
 use std::time::Instant;
 
 const CLAHE_HISTOGRAM_SCAN_THRESHOLD: usize = 32;
+const CLAHE_FULL_SCAN_TILE_PIXELS: usize = 1024;
 const CLAHE_SMALL_TOTAL_MAX: usize = 64;
 const CLAHE_SMALL_EQUALIZE_TABLE: [[u8; CLAHE_SMALL_TOTAL_MAX + 1]; CLAHE_SMALL_TOTAL_MAX + 1] =
     build_small_equalize_table();
@@ -422,14 +423,15 @@ fn build_tile_histogram_64(
     touched_bins: &mut Vec<u8>,
 ) -> EidosResult<()> {
     touched_bins.clear();
+    let tile_width = x1 - x0;
     for y in y0..y1 {
-        let row_start = y * stride;
-        let row =
-            data.get(row_start..row_start + stride)
-                .ok_or(EidosError::InvalidFrameDescriptor {
-                    reason: "CLAHE 64-bin tile source row is outside frame data",
-                })?;
-        for value in &row[x0..x1] {
+        let row_start = y * stride + x0;
+        let row = data.get(row_start..row_start + tile_width).ok_or(
+            EidosError::InvalidFrameDescriptor {
+                reason: "CLAHE 64-bin tile source row is outside frame data",
+            },
+        )?;
+        for value in row {
             touch_histogram_64_bin(*value, histogram, touched_bins);
         }
     }
@@ -580,14 +582,15 @@ fn apply_tile_table_64(
     y1: usize,
     table: &[u8; 64],
 ) -> EidosResult<()> {
+    let tile_width = x1 - x0;
     for y in y0..y1 {
-        let row_start = y * stride;
-        let row = data.get_mut(row_start..row_start + stride).ok_or(
+        let row_start = y * stride + x0;
+        let row = data.get_mut(row_start..row_start + tile_width).ok_or(
             EidosError::InvalidFrameDescriptor {
                 reason: "CLAHE 64-bin tile destination row is outside frame data",
             },
         )?;
-        for value in &mut row[x0..x1] {
+        for value in row {
             *value = table[(*value >> 2) as usize];
         }
     }
@@ -668,14 +671,23 @@ fn build_tile_histogram(
     touched_bins: &mut Vec<u8>,
 ) -> EidosResult<()> {
     touched_bins.clear();
+    let full_scan = (x1 - x0).saturating_mul(y1 - y0) >= CLAHE_FULL_SCAN_TILE_PIXELS;
+    let tile_width = x1 - x0;
     for y in y0..y1 {
-        let row_start = y * stride;
-        let row =
-            data.get(row_start..row_start + stride)
-                .ok_or(EidosError::InvalidFrameDescriptor {
-                    reason: "CLAHE tile source row is outside frame data",
-                })?;
-        accumulate_histogram_row(&row[x0..x1], histogram, touched_bins);
+        let row_start = y * stride + x0;
+        let row = data.get(row_start..row_start + tile_width).ok_or(
+            EidosError::InvalidFrameDescriptor {
+                reason: "CLAHE tile source row is outside frame data",
+            },
+        )?;
+        if full_scan {
+            accumulate_histogram_row_full_scan(row, histogram);
+        } else {
+            accumulate_histogram_row(row, histogram, touched_bins);
+        }
+    }
+    if full_scan {
+        collect_touched_bins_from_histogram(histogram, touched_bins);
     }
     Ok(())
 }
@@ -684,6 +696,13 @@ fn build_tile_histogram(
 fn accumulate_histogram_row(row: &[u8], histogram: &mut [u32; 256], touched_bins: &mut Vec<u8>) {
     for value in row {
         touch_histogram_bin(*value, histogram, touched_bins);
+    }
+}
+
+#[inline(always)]
+fn accumulate_histogram_row_full_scan(row: &[u8], histogram: &mut [u32; 256]) {
+    for value in row {
+        histogram[*value as usize] += 1;
     }
 }
 
@@ -707,6 +726,15 @@ fn touch_histogram_bin(value: u8, histogram: &mut [u32; 256], touched_bins: &mut
         touched_bins.push(value);
     }
     *count += 1;
+}
+
+fn collect_touched_bins_from_histogram(histogram: &[u32; 256], touched_bins: &mut Vec<u8>) {
+    touched_bins.clear();
+    for (bin, count) in histogram.iter().copied().enumerate() {
+        if count != 0 {
+            touched_bins.push(bin as u8);
+        }
+    }
 }
 
 fn build_touched_equalize_table(
@@ -1019,14 +1047,15 @@ fn apply_tile_table(
     y1: usize,
     table: &[u8; 256],
 ) -> EidosResult<()> {
+    let tile_width = x1 - x0;
     for y in y0..y1 {
-        let row_start = y * stride;
-        let row = data.get_mut(row_start..row_start + stride).ok_or(
+        let row_start = y * stride + x0;
+        let row = data.get_mut(row_start..row_start + tile_width).ok_or(
             EidosError::InvalidFrameDescriptor {
                 reason: "CLAHE tile destination row is outside frame data",
             },
         )?;
-        for value in &mut row[x0..x1] {
+        for value in row {
             *value = table[*value as usize];
         }
     }

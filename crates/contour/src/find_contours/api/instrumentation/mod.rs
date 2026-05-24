@@ -6,6 +6,8 @@ impl Default for ContourFinderConfig {
             roi_offset: PointI { x: 0, y: 0 },
             connectivity: ContourConnectivity::Four,
             algorithm: ContourTraceAlgorithm::ConnectedComponentBoundary,
+            approximation: ContourApproximationMode::None,
+            output_filter: None,
         }
     }
 }

@@ -98,6 +98,7 @@ int main(int argc, char** argv) {
     std::vector<std::string> args(argv + 1, argv + argc);
     const std::string raw_path = arg_value(args, "--raw-gray");
     const std::string out_path = arg_value(args, "--out");
+    const std::string csv_path = arg_value(args, "--csv");
     const std::string dict_name = arg_value(args, "--dictionary");
     const int width = std::stoi(arg_value(args, "--width"));
     const int height = std::stoi(arg_value(args, "--height"));
@@ -123,6 +124,11 @@ int main(int argc, char** argv) {
     Samples detect;
     Counts detections, rejected_candidates;
     int frames = 0;
+    std::ofstream csv;
+    if (!csv_path.empty()) {
+        csv.open(csv_path);
+        csv << "frame,detections,ids,corners\n";
+    }
 
     while (input.read(reinterpret_cast<char*>(raw.data()), static_cast<std::streamsize>(raw.size()))) {
         std::memcpy(gray.data, raw.data(), raw.size());
@@ -136,6 +142,25 @@ int main(int argc, char** argv) {
 
         detections.push(corners.size());
         rejected_candidates.push(rejected.size());
+        if (csv) {
+            csv << frames << "," << corners.size() << ",";
+            if (!ids.empty()) {
+                for (int i = 0; i < ids.rows; ++i) {
+                    if (i > 0) csv << ";";
+                    csv << ids.at<int>(i, 0);
+                }
+            }
+            csv << ",";
+            for (size_t i = 0; i < corners.size(); ++i) {
+                if (i > 0) csv << ";";
+                for (size_t j = 0; j < corners[i].size(); ++j) {
+                    if (j > 0) csv << "|";
+                    csv << std::fixed << std::setprecision(2) << corners[i][j].x << ":"
+                        << corners[i][j].y;
+                }
+            }
+            csv << "\n";
+        }
         ++frames;
         if (max_frames > 0 && frames >= max_frames) break;
     }

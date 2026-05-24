@@ -71,6 +71,12 @@ pub(crate) fn operation_support_catalog() -> Vec<OperationSupportSummary> {
         ("mask", "threshold_adaptive_mean", LUMA_NATIVE, LUMA_DERIVED),
         (
             "mask",
+            "threshold_adaptive_mean_radius8",
+            LUMA_NATIVE,
+            LUMA_DERIVED,
+        ),
+        (
+            "mask",
             "threshold_adaptive_gaussian",
             LUMA_NATIVE,
             LUMA_DERIVED,

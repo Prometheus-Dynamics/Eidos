@@ -100,6 +100,17 @@ fn byte_scan_helpers_match_scalar_positions_for_tail_widths() {
 }
 
 #[test]
+fn row_occupancy_helpers_respect_visible_width() {
+    let row = [0, 0, 0, 255];
+    assert!(row_all_zero_u8(&row, 3));
+    assert!(!row_all_zero_u8(&row, 4));
+
+    let row = [255, 255, 255, 0];
+    assert!(row_all_nonzero_u8(&row, 3));
+    assert!(!row_all_nonzero_u8(&row, 4));
+}
+
+#[test]
 fn median_3x3_u8_clamp_row_matches_scalar_oracle_for_tail_widths() {
     for width in [0usize, 1, 2, 3, 15, 16, 17, 18, 31, 32, 33, 49] {
         let row0: Vec<u8> = (0..width)

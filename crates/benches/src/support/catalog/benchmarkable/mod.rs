@@ -11,6 +11,7 @@ pub(crate) fn is_benchmarkable(
             ("mask", "threshold")
                 | ("mask", "threshold_otsu")
                 | ("mask", "threshold_adaptive_mean")
+                | ("mask", "threshold_adaptive_mean_radius8")
                 | ("mask", "threshold_adaptive_gaussian")
                 | ("mask", "threshold_bradley_roth")
                 | ("mask", "threshold_hysteresis")

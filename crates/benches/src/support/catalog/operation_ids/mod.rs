@@ -2,7 +2,9 @@ use super::*;
 pub(crate) fn mask_operation_id(operation: &str) -> CvOperationId {
     match operation {
         "threshold_otsu" => CvOperationId::MaskOtsuThreshold,
-        "threshold_adaptive_mean" => CvOperationId::MaskAdaptiveMeanThreshold,
+        "threshold_adaptive_mean" | "threshold_adaptive_mean_radius8" => {
+            CvOperationId::MaskAdaptiveMeanThreshold
+        }
         "threshold_adaptive_gaussian" => CvOperationId::MaskAdaptiveGaussianThreshold,
         "threshold_bradley_roth" => CvOperationId::MaskBradleyRothThreshold,
         "threshold_hysteresis" => CvOperationId::MaskHysteresisThreshold,

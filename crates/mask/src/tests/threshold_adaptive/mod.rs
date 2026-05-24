@@ -183,6 +183,67 @@ fn box_local_high_pass_matches_adaptive_mean_binary_inv() {
 }
 
 #[test]
+fn box_local_high_pass_run_output_matches_mask_output() {
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 9,
+        height: 5,
+    })
+    .build()
+    .expect("frame");
+    frame
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            for (x, value) in row.data().iter_mut().enumerate().take(9) {
+                *value = if (2..=6).contains(&x) && (1..=3).contains(&y) {
+                    20
+                } else {
+                    180
+                };
+            }
+        });
+
+    let mut mask_threshold = BoxLocalHighPassThreshold::new(BoxLocalHighPassThresholdConfig {
+        radius: 3,
+        dark_contrast: 7,
+    });
+    let mut run_threshold = BoxLocalHighPassThreshold::new(BoxLocalHighPassThresholdConfig {
+        radius: 3,
+        dark_contrast: 7,
+    });
+    let mut expected = FrameFixture::new(FixtureSize {
+        width: 9,
+        height: 5,
+    })
+    .build_mask()
+    .expect("mask");
+    let mut materialized = FrameFixture::new(FixtureSize {
+        width: 9,
+        height: 5,
+    })
+    .build_mask()
+    .expect("mask");
+    let mut runs = RunImage::default();
+
+    mask_threshold
+        .apply(ThresholdArgs {
+            src: &frame,
+            dst: &mut expected,
+        })
+        .expect("mask threshold");
+    run_threshold
+        .apply_runs(&frame, &mut runs)
+        .expect("run threshold");
+    runs.write_mask(&mut materialized)
+        .expect("materialize runs");
+
+    assert_eq!(
+        visible_mask_bytes(&materialized, 9, 5),
+        visible_mask_bytes(&expected, 9, 5)
+    );
+}
+
+#[test]
 fn adaptive_mean_row_ranges_match_full_frame_output() {
     let mut frame = FrameFixture::new(FixtureSize {
         width: 37,
@@ -244,6 +305,52 @@ fn adaptive_mean_row_ranges_match_full_frame_output() {
     let full_plane = full.as_frame().planes().pop().expect("full plane");
     let banded_plane = banded.as_frame().planes().pop().expect("banded plane");
     assert_eq!(full_plane.data(), banded_plane.data());
+}
+
+#[test]
+fn adaptive_mean_run_ranges_match_full_frame_output() {
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 37,
+        height: 23,
+    })
+    .pattern(FixturePattern::Zero)
+    .build()
+    .expect("frame");
+    frame
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            for (x, value) in row.data()[..37].iter_mut().enumerate() {
+                *value = ((x * 17 + y * 29 + (x * y) * 3 + 19) & 0xff) as u8;
+            }
+        });
+
+    let mut full_threshold = BoxLocalHighPassThreshold::new(BoxLocalHighPassThresholdConfig {
+        radius: 3,
+        dark_contrast: 7,
+    });
+    let mut full = RunImage::new(37, 23);
+    full_threshold
+        .apply_runs(&frame, &mut full)
+        .expect("full runs");
+
+    let mut banded_threshold = BoxLocalHighPassThreshold::new(BoxLocalHighPassThresholdConfig {
+        radius: 3,
+        dark_contrast: 7,
+    });
+    let mut band_runs = Vec::new();
+    for (start, end) in [(0, 5), (5, 11), (11, 17), (17, 23)] {
+        banded_threshold
+            .apply_runs_range(&frame, &mut band_runs, start, end)
+            .expect("band runs");
+    }
+    let mut banded = RunImage::default();
+    banded
+        .rebuild_from_sorted_runs(37, 23, band_runs)
+        .expect("banded runs");
+
+    assert_eq!(full.row_offsets(), banded.row_offsets());
+    assert_eq!(full.runs(), banded.runs());
 }
 
 #[test]

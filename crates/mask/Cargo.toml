@@ -12,6 +12,7 @@ description = "FrameLease-backed mask algorithms for Eidos."
 eidos-core.workspace = true
 eidos-frame.workspace = true
 eidos-scratch.workspace = true
+rayon = { version = "1.11.0", optional = true }
 
 [dev-dependencies]
 eidos-geometry.workspace = true
@@ -21,9 +22,10 @@ eidos-test-fixtures.workspace = true
 default = []
 metrics = ["eidos-core/metrics"]
 ccl-root-hit-diagnostics = ["metrics"]
+ccl-run-counters = ["metrics"]
 ccl-substage-timing = ["metrics"]
 threshold-substage-timing = ["metrics"]
-rayon = []
+rayon = ["dep:rayon"]
 simd = []
 neon = ["eidos-frame/neon", "eidos-scratch/neon"]
 x86 = ["eidos-frame/x86", "eidos-scratch/x86"]

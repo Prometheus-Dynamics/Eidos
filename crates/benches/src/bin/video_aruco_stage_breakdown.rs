@@ -10,10 +10,10 @@ use std::{
 use eidos_aruco::{
     ArucoDetections, ArucoDictionaryKind, DecodeQuadsArgs, QuadDetectionDecoder, dictionary,
 };
+use eidos_contour::ContourTraceAlgorithm;
 use eidos_core::{
     ColorSpace, CvMetricsLevel, FourCc, FrameLease, LumaFrame, MaskFrame, MediaFormat, Resolution,
 };
-use eidos_contour::ContourTraceAlgorithm;
 use eidos_detectors::aruco::{
     ArucoDetectorConfig, ArucoMaskPrep, ArucoMaskPrepArgs, CandidateQuadFinder,
     CandidateQuadFinderArgs,
@@ -22,6 +22,8 @@ use eidos_detectors::aruco::{
 #[derive(Default)]
 struct Timings {
     frames: usize,
+    mode: RunMode,
+    wall_elapsed: Duration,
     mask: Samples,
     contour: Samples,
     contour_background: Samples,
@@ -50,6 +52,48 @@ struct Timings {
     decode_output_capacity_bytes: Counts,
     decode_packed_marker_scratch_bytes: Counts,
     detections: Counts,
+}
+
+impl Timings {
+    fn push_report(&mut self, report: FrameReport) {
+        self.mask.push(report.mask);
+        self.contour.push(report.contour);
+        self.contour_background.push(report.contour_background);
+        self.contour_label_setup.push(report.contour_label_setup);
+        self.contour_raster_follow
+            .push(report.contour_raster_follow);
+        self.filter.push(report.filter);
+        self.candidates_total.push(report.candidates_total);
+        self.decode.push(report.decode);
+        self.total.push(report.total);
+        self.mask_foreground.push(report.mask_foreground);
+        self.contours.push(report.contours);
+        self.contour_points.push(report.contour_points);
+        self.candidates.push(report.candidates);
+        self.accepted.push(report.accepted);
+        self.rejected.push(report.rejected);
+        self.below_min_points.push(report.below_min_points);
+        self.below_min_bounds.push(report.below_min_bounds);
+        self.approximation_not_four
+            .push(report.approximation_not_four);
+        self.non_convex.push(report.non_convex);
+        self.degenerate_area.push(report.degenerate_area);
+        self.decode_rejected.push(report.decode_rejected);
+        self.decode_sampler_out_of_bounds
+            .push(report.decode_sampler_out_of_bounds);
+        self.decode_correction_rejected
+            .push(report.decode_correction_rejected);
+        self.decode_empty_dictionary_rejected
+            .push(report.decode_empty_dictionary_rejected);
+        self.decode_wrong_size_rejected
+            .push(report.decode_wrong_size_rejected);
+        self.decode_output_capacity_bytes
+            .push(report.decode_output_capacity_bytes);
+        self.decode_packed_marker_scratch_bytes
+            .push(report.decode_packed_marker_scratch_bytes);
+        self.detections.push(report.detections);
+        self.frames += 1;
+    }
 }
 
 #[derive(Default)]
@@ -87,16 +131,172 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .transpose()?
         .unwrap_or(config.quads.contour_algorithm);
     config.quads.contour_algorithm = contour_algorithm;
-    let mut mask_prep = ArucoMaskPrep::new(config.mask);
-    let mut quad_finder = CandidateQuadFinder::new(config.quads);
-    quad_finder.set_contour_metrics_level(CvMetricsLevel::Detailed);
-    let mut decoder = QuadDetectionDecoder::new(dictionary, dictionary.max_correction_bits);
+    let wall_start = Instant::now();
+    let mut stats = run_sequential(
+        &raw_gray,
+        width,
+        height,
+        max_frames,
+        config,
+        dictionary,
+        mask_raw_out,
+    )?;
+    stats.wall_elapsed = wall_start.elapsed();
+    stats.mode = RunMode::Sequential;
 
-    let mut reader = BufReader::new(fs::File::open(&raw_gray)?);
-    let mut raw = vec![0u8; width.saturating_mul(height)];
-    let mut frame = luma_frame(width, height)?;
-    let mut mask = mask_frame(width, height)?;
-    let mut detections = ArucoDetections::default();
+    let report = render(&raw_gray, width, height, contour_algorithm, &stats);
+    if let Some(out) = out {
+        if let Some(parent) = out.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(out, report)?;
+    } else {
+        print!("{report}");
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum RunMode {
+    #[default]
+    Sequential,
+}
+
+struct DetectorWorker {
+    frame: LumaFrame,
+    mask: MaskFrame,
+    mask_prep: ArucoMaskPrep,
+    quad_finder: CandidateQuadFinder,
+    decoder: QuadDetectionDecoder,
+    detections: ArucoDetections,
+}
+
+#[derive(Default)]
+struct FrameReport {
+    mask: Duration,
+    contour: Duration,
+    contour_background: Duration,
+    contour_label_setup: Duration,
+    contour_raster_follow: Duration,
+    filter: Duration,
+    candidates_total: Duration,
+    decode: Duration,
+    total: Duration,
+    mask_foreground: usize,
+    contours: usize,
+    contour_points: usize,
+    candidates: usize,
+    accepted: usize,
+    rejected: usize,
+    below_min_points: usize,
+    below_min_bounds: usize,
+    approximation_not_four: usize,
+    non_convex: usize,
+    degenerate_area: usize,
+    decode_rejected: usize,
+    decode_sampler_out_of_bounds: usize,
+    decode_correction_rejected: usize,
+    decode_empty_dictionary_rejected: usize,
+    decode_wrong_size_rejected: usize,
+    decode_output_capacity_bytes: usize,
+    decode_packed_marker_scratch_bytes: usize,
+    detections: usize,
+}
+
+impl DetectorWorker {
+    fn new(
+        width: usize,
+        height: usize,
+        config: ArucoDetectorConfig,
+        dictionary: &'static eidos_aruco::ArucoDictionary,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let mut quad_finder = CandidateQuadFinder::new(config.quads);
+        quad_finder.set_contour_metrics_level(CvMetricsLevel::Detailed);
+        Ok(Self {
+            frame: luma_frame(width, height)?,
+            mask: mask_frame(width, height)?,
+            mask_prep: ArucoMaskPrep::new(config.mask),
+            quad_finder,
+            decoder: QuadDetectionDecoder::new(dictionary, dictionary.max_correction_bits),
+            detections: ArucoDetections::default(),
+        })
+    }
+
+    fn process(&mut self, raw: &[u8]) -> Result<FrameReport, Box<dyn std::error::Error>> {
+        copy_gray_to_frame(raw, &mut self.frame)?;
+        let total_start = Instant::now();
+
+        let start = Instant::now();
+        self.mask_prep.apply(ArucoMaskPrepArgs {
+            src: self.frame.as_frame(),
+            dst: &mut self.mask,
+        })?;
+        let mask = start.elapsed();
+        let mask_foreground = count_mask_foreground(&self.mask)?;
+
+        let start = Instant::now();
+        let (quads_ref, report) = self
+            .quad_finder
+            .apply(CandidateQuadFinderArgs { mask: &self.mask })?;
+        let candidates_total = start.elapsed();
+        let candidates = quads_ref.items.len();
+
+        let start = Instant::now();
+        self.decoder.apply_into(
+            DecodeQuadsArgs {
+                frame: self.frame.as_frame(),
+                quads: quads_ref,
+            },
+            &mut self.detections,
+        )?;
+        let decode = start.elapsed();
+        let decode_report = self.decoder.last_report();
+        Ok(FrameReport {
+            mask,
+            contour: report.contour_elapsed,
+            contour_background: report.contour_background_elapsed,
+            contour_label_setup: report.contour_label_setup_elapsed,
+            contour_raster_follow: report.contour_raster_follow_elapsed,
+            filter: report.filter_elapsed,
+            candidates_total,
+            decode,
+            total: total_start.elapsed(),
+            mask_foreground,
+            contours: report.contour_count,
+            contour_points: report.contour_point_count,
+            candidates,
+            accepted: report.accepted_count,
+            rejected: report.rejected_count,
+            below_min_points: report.below_min_points_count,
+            below_min_bounds: report.below_min_bounds_count,
+            approximation_not_four: report.approximation_not_four_count,
+            non_convex: report.non_convex_count,
+            degenerate_area: report.degenerate_area_count,
+            decode_rejected: decode_report.rejected_count,
+            decode_sampler_out_of_bounds: decode_report.sampler_out_of_bounds_count,
+            decode_correction_rejected: decode_report.correction_reject_count,
+            decode_empty_dictionary_rejected: decode_report.empty_dictionary_reject_count,
+            decode_wrong_size_rejected: decode_report.wrong_size_reject_count,
+            decode_output_capacity_bytes: decode_report.output_capacity_bytes,
+            decode_packed_marker_scratch_bytes: decode_report.packed_marker_scratch_bytes,
+            detections: self.detections.items.len(),
+        })
+    }
+}
+
+fn run_sequential(
+    raw_gray: &PathBuf,
+    width: usize,
+    height: usize,
+    max_frames: Option<usize>,
+    config: ArucoDetectorConfig,
+    dictionary: &'static eidos_aruco::ArucoDictionary,
+    mask_raw_out: Option<PathBuf>,
+) -> Result<Timings, Box<dyn std::error::Error>> {
+    let frame_bytes = width.saturating_mul(height);
+    let mut reader = BufReader::new(fs::File::open(raw_gray)?);
+    let mut raw = vec![0u8; frame_bytes];
+    let mut worker = DetectorWorker::new(width, height, config, dictionary)?;
     let mut stats = Timings::default();
     let mut mask_writer = match mask_raw_out {
         Some(path) => {
@@ -114,95 +314,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Err(err) if err.kind() == std::io::ErrorKind::UnexpectedEof => break,
             Err(err) => return Err(err.into()),
         }
-        copy_gray_to_frame(&raw, &mut frame)?;
-        let total_start = Instant::now();
-
-        let start = Instant::now();
-        mask_prep.apply(ArucoMaskPrepArgs {
-            src: frame.as_frame(),
-            dst: &mut mask,
-        })?;
-        stats.mask.push(start.elapsed());
-        stats.mask_foreground.push(count_mask_foreground(&mask)?);
+        let report = worker.process(&raw)?;
         if let Some(writer) = mask_writer.as_mut() {
-            write_mask_frame(writer, &mask)?;
+            write_mask_frame(writer, &worker.mask)?;
         }
-
-        let start = Instant::now();
-        let (quads_ref, report) = quad_finder.apply(CandidateQuadFinderArgs { mask: &mask })?;
-        stats.candidates_total.push(start.elapsed());
-        stats.contour.push(report.contour_elapsed);
-        stats
-            .contour_background
-            .push(report.contour_background_elapsed);
-        stats
-            .contour_label_setup
-            .push(report.contour_label_setup_elapsed);
-        stats
-            .contour_raster_follow
-            .push(report.contour_raster_follow_elapsed);
-        stats.filter.push(report.filter_elapsed);
-        stats.contours.push(report.contour_count);
-        stats.contour_points.push(report.contour_point_count);
-        stats.candidates.push(quads_ref.items.len());
-        stats.accepted.push(report.accepted_count);
-        stats.rejected.push(report.rejected_count);
-        stats.below_min_points.push(report.below_min_points_count);
-        stats.below_min_bounds.push(report.below_min_bounds_count);
-        stats
-            .approximation_not_four
-            .push(report.approximation_not_four_count);
-        stats.non_convex.push(report.non_convex_count);
-        stats.degenerate_area.push(report.degenerate_area_count);
-
-        let start = Instant::now();
-        decoder.apply_into(
-            DecodeQuadsArgs {
-                frame: frame.as_frame(),
-                quads: quads_ref,
-            },
-            &mut detections,
-        )?;
-        let decode_report = decoder.last_report();
-        stats.decode.push(start.elapsed());
-        stats.decode_rejected.push(decode_report.rejected_count);
-        stats
-            .decode_sampler_out_of_bounds
-            .push(decode_report.sampler_out_of_bounds_count);
-        stats
-            .decode_correction_rejected
-            .push(decode_report.correction_reject_count);
-        stats
-            .decode_empty_dictionary_rejected
-            .push(decode_report.empty_dictionary_reject_count);
-        stats
-            .decode_wrong_size_rejected
-            .push(decode_report.wrong_size_reject_count);
-        stats
-            .decode_output_capacity_bytes
-            .push(decode_report.output_capacity_bytes);
-        stats
-            .decode_packed_marker_scratch_bytes
-            .push(decode_report.packed_marker_scratch_bytes);
-        stats.detections.push(detections.items.len());
-        stats.total.push(total_start.elapsed());
-        stats.frames += 1;
-
+        stats.push_report(report);
         if max_frames.is_some_and(|max| stats.frames >= max) {
             break;
         }
     }
-
-    let report = render(&raw_gray, width, height, contour_algorithm, &stats);
-    if let Some(out) = out {
-        if let Some(parent) = out.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::write(out, report)?;
-    } else {
-        print!("{report}");
-    }
-    Ok(())
+    Ok(stats)
 }
 
 fn render(
@@ -216,8 +337,19 @@ fn render(
     out.push_str("# ArUco Stage Breakdown\n\n");
     out.push_str(&format!("- source: `{}`\n", input.display()));
     out.push_str("- dictionary: `AprilTag36h11`\n");
-    out.push_str("- backend_features: `neon`\n");
+    out.push_str(&format!("- backend_features: `{}`\n", backend_features()));
     out.push_str(&format!("- contour_algorithm: `{contour_algorithm:?}`\n"));
+    out.push_str(&format!("- run_mode: `{:?}`\n", stats.mode));
+    out.push_str(&format!(
+        "- wall_elapsed: `{}`\n",
+        format_ns(stats.wall_elapsed.as_nanos())
+    ));
+    if stats.frames != 0 {
+        out.push_str(&format!(
+            "- wall_time_per_frame: `{}`\n",
+            format_ns(stats.wall_elapsed.as_nanos() / stats.frames as u128)
+        ));
+    }
     out.push_str(&format!("- size: {}x{}\n", width, height));
     out.push_str(&format!("- frames: {}\n\n", stats.frames));
     out.push_str("| Stage | Avg | P50 | P95 | Max |\n");
@@ -285,6 +417,21 @@ fn render(
     out.push_str(&stats.mask_foreground.row("mask_foreground_pixels"));
     out.push_str(&stats.detections.row("detections"));
     out
+}
+
+fn backend_features() -> &'static str {
+    match (
+        cfg!(all(
+            feature = "x86",
+            any(target_arch = "x86", target_arch = "x86_64")
+        )),
+        cfg!(all(feature = "neon", target_arch = "aarch64")),
+    ) {
+        (true, true) => "x86+neon",
+        (true, false) => "x86",
+        (false, true) => "neon",
+        (false, false) => "scalar",
+    }
 }
 
 impl Samples {

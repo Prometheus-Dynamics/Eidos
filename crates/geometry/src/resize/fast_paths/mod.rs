@@ -5,56 +5,6 @@ mod neon;
 #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
 mod x86;
 
-pub(crate) fn resize_nearest_half_fast(
-    src_rows: &eidos_core::VisibleRows<'_>,
-    dst_rows: &mut eidos_core::VisibleRowsMut<'_>,
-    src_width: usize,
-    src_height: usize,
-    dst_width: usize,
-    dst_height: usize,
-    bpp: usize,
-) -> Option<(EidosResult<()>, CvBackendKind)> {
-    if src_width != dst_width.saturating_mul(2)
-        || src_height != dst_height.saturating_mul(2)
-        || !matches!(bpp, 1 | 3 | 4)
-    {
-        return None;
-    }
-
-    let mut result = Ok(());
-    let mut backend = CvBackendKind::ScalarSpecialized;
-    dst_rows.for_each_row_mut(|dy, mut dst_row| {
-        if result.is_err() {
-            return;
-        }
-        let Some(src_row) = src_rows.row(dy * 2) else {
-            result = Err(EidosError::InvalidFrameDescriptor {
-                reason: "resize source row is outside frame data",
-            });
-            return;
-        };
-        let src = src_row.data();
-        let dst = dst_row.data();
-        let needed_src = src_width.saturating_mul(bpp);
-        let needed_dst = dst_width.saturating_mul(bpp);
-        if src.len() < needed_src || dst.len() < needed_dst {
-            result = Err(EidosError::InvalidFrameDescriptor {
-                reason: "resize row is shorter than visible width",
-            });
-            return;
-        }
-
-        let row_backend = match bpp {
-            1 => resize_nearest_half_row_u8(&src[..needed_src], &mut dst[..needed_dst]),
-            3 => resize_nearest_half_row_rgb3(&src[..needed_src], &mut dst[..needed_dst]),
-            4 => resize_nearest_half_row_packed4(&src[..needed_src], &mut dst[..needed_dst]),
-            _ => CvBackendKind::ScalarSpecialized,
-        };
-        backend = strongest_backend(backend, row_backend);
-    });
-    Some((result, backend))
-}
-
 pub(crate) fn resize_area_half_fast(
     src_rows: &eidos_core::VisibleRows<'_>,
     dst_rows: &mut eidos_core::VisibleRowsMut<'_>,
@@ -97,6 +47,57 @@ pub(crate) fn resize_area_half_fast(
             &src1[..src_width],
             &mut dst[..dst_width],
         );
+        backend = strongest_backend(backend, row_backend);
+    });
+    Some((result, backend))
+}
+
+pub(crate) fn resize_nearest_integer_downscale_fast(
+    src_rows: &eidos_core::VisibleRows<'_>,
+    dst_rows: &mut eidos_core::VisibleRowsMut<'_>,
+    src_width: usize,
+    src_height: usize,
+    dst_width: usize,
+    dst_height: usize,
+    bpp: usize,
+) -> Option<(EidosResult<()>, CvBackendKind)> {
+    if !matches!(bpp, 1 | 3 | 4) || dst_width == 0 || dst_height == 0 {
+        return None;
+    }
+    let factor_x = src_width / dst_width;
+    let factor_y = src_height / dst_height;
+    if factor_x < 2
+        || factor_y < 2
+        || src_width != dst_width.saturating_mul(factor_x)
+        || src_height != dst_height.saturating_mul(factor_y)
+    {
+        return None;
+    }
+
+    let mut result = Ok(());
+    let mut backend = CvBackendKind::ScalarSpecialized;
+    dst_rows.for_each_row_mut(|dy, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let Some(src_row) = src_rows.row(dy * factor_y) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "nearest integer downscale source row is outside frame data",
+            });
+            return;
+        };
+        let src = src_row.data();
+        let dst = dst_row.data();
+        let needed_src = src_width.saturating_mul(bpp);
+        let needed_dst = dst_width.saturating_mul(bpp);
+        if src.len() < needed_src || dst.len() < needed_dst {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "nearest integer downscale row is shorter than visible width",
+            });
+            return;
+        }
+        let row_backend =
+            resize_nearest_integer_row(&src[..needed_src], &mut dst[..needed_dst], factor_x, bpp);
         backend = strongest_backend(backend, row_backend);
     });
     Some((result, backend))
@@ -269,6 +270,47 @@ fn vector_resize_nearest_half_row_rgb3(_src: &[u8], _dst: &mut [u8]) -> (usize, 
 fn resize_nearest_half_row_u8_scalar(src: &[u8], dst: &mut [u8]) {
     for (dx, out) in dst.iter_mut().enumerate() {
         *out = src[dx * 2];
+    }
+}
+
+fn resize_nearest_integer_row(
+    src: &[u8],
+    dst: &mut [u8],
+    factor_x: usize,
+    bpp: usize,
+) -> CvBackendKind {
+    if factor_x == 2 {
+        return match bpp {
+            1 => resize_nearest_half_row_u8(src, dst),
+            3 => resize_nearest_half_row_rgb3(src, dst),
+            4 => resize_nearest_half_row_packed4(src, dst),
+            _ => CvBackendKind::ScalarSpecialized,
+        };
+    }
+    resize_nearest_integer_row_scalar(src, dst, factor_x, bpp);
+    CvBackendKind::ScalarSpecialized
+}
+
+fn resize_nearest_integer_row_scalar(src: &[u8], dst: &mut [u8], factor_x: usize, bpp: usize) {
+    match bpp {
+        1 => {
+            for (dx, out) in dst.iter_mut().enumerate() {
+                *out = src[dx * factor_x];
+            }
+        }
+        3 => {
+            for (dx, out) in dst.chunks_exact_mut(3).enumerate() {
+                let start = dx * factor_x * 3;
+                out.copy_from_slice(&src[start..start + 3]);
+            }
+        }
+        4 => {
+            for (dx, out) in dst.chunks_exact_mut(4).enumerate() {
+                let start = dx * factor_x * 4;
+                out.copy_from_slice(&src[start..start + 4]);
+            }
+        }
+        _ => {}
     }
 }
 

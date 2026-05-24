@@ -1,4 +1,5 @@
 pub(crate) use super::*;
+use crate::BitMaskImage;
 use crate::ThresholdPolarity;
 pub(crate) fn adaptive_mean_threshold_rows(
     config: AdaptiveThresholdConfig,
@@ -22,6 +23,378 @@ pub(crate) fn adaptive_mean_threshold_rows(
         0,
         usize::MAX,
     )
+}
+
+pub(crate) fn adaptive_mean_threshold_runs(
+    config: AdaptiveThresholdConfig,
+    polarity: ThresholdPolarity,
+    src: eidos_frame::LumaRows<'_>,
+    dst: &mut RunImage,
+    scratch: &mut Scratch,
+    diagnostics: &mut AdaptiveMeanThresholdDiagnostics,
+) -> EidosResult<()> {
+    if config.radius != 3 {
+        return Err(EidosError::IncompatibleFrames {
+            reason: "adaptive mean run output currently requires radius 3",
+        });
+    }
+    if matches!(src.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12) {
+        return adaptive_mean_radius3_strided_runs_u16::<1>(
+            config,
+            polarity,
+            src,
+            dst,
+            scratch,
+            diagnostics,
+        );
+    }
+    if src.kind() == LumaSourceKind::Yuyv {
+        return adaptive_mean_radius3_strided_runs_u16::<2>(
+            config,
+            polarity,
+            src,
+            dst,
+            scratch,
+            diagnostics,
+        );
+    }
+    Err(EidosError::IncompatibleFrames {
+        reason: "adaptive mean run output currently requires native, NV12, or YUYV luma",
+    })
+}
+
+pub(crate) fn adaptive_mean_threshold_runs_range(
+    config: AdaptiveThresholdConfig,
+    polarity: ThresholdPolarity,
+    src: eidos_frame::LumaRows<'_>,
+    row_start: usize,
+    row_end: usize,
+    dst: &mut Vec<BinaryRun>,
+    scratch: &mut Scratch,
+    diagnostics: &mut AdaptiveMeanThresholdDiagnostics,
+) -> EidosResult<()> {
+    if config.radius != 3 {
+        return Err(EidosError::IncompatibleFrames {
+            reason: "adaptive mean run output currently requires radius 3",
+        });
+    }
+    if matches!(src.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12) {
+        return adaptive_mean_radius3_strided_runs_range_u16::<1>(
+            config,
+            polarity,
+            src,
+            row_start,
+            row_end,
+            dst,
+            scratch,
+            diagnostics,
+        );
+    }
+    if src.kind() == LumaSourceKind::Yuyv {
+        return adaptive_mean_radius3_strided_runs_range_u16::<2>(
+            config,
+            polarity,
+            src,
+            row_start,
+            row_end,
+            dst,
+            scratch,
+            diagnostics,
+        );
+    }
+    Err(EidosError::IncompatibleFrames {
+        reason: "adaptive mean run output currently requires native, NV12, or YUYV luma",
+    })
+}
+
+pub(crate) fn adaptive_mean_threshold_dark_bright_runs_range(
+    dark_config: AdaptiveThresholdConfig,
+    bright_offset: i16,
+    src: eidos_frame::LumaRows<'_>,
+    row_start: usize,
+    row_end: usize,
+    dark_dst: &mut Vec<BinaryRun>,
+    bright_dst: &mut Vec<BinaryRun>,
+    scratch: &mut Scratch,
+    diagnostics: &mut AdaptiveMeanThresholdDiagnostics,
+) -> EidosResult<()> {
+    if dark_config.radius != 3 {
+        return Err(EidosError::IncompatibleFrames {
+            reason: "adaptive mean dual run output currently requires radius 3",
+        });
+    }
+    if matches!(src.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12) {
+        return adaptive_mean_radius3_strided_dark_bright_runs_range_u16::<1>(
+            dark_config,
+            bright_offset,
+            src,
+            row_start,
+            row_end,
+            dark_dst,
+            bright_dst,
+            scratch,
+            diagnostics,
+        );
+    }
+    if src.kind() == LumaSourceKind::Yuyv {
+        return adaptive_mean_radius3_strided_dark_bright_runs_range_u16::<2>(
+            dark_config,
+            bright_offset,
+            src,
+            row_start,
+            row_end,
+            dark_dst,
+            bright_dst,
+            scratch,
+            diagnostics,
+        );
+    }
+    Err(EidosError::IncompatibleFrames {
+        reason: "adaptive mean dual run output currently requires native, NV12, or YUYV luma",
+    })
+}
+
+pub(crate) fn adaptive_mean_threshold_compact_runs(
+    config: AdaptiveThresholdConfig,
+    polarity: ThresholdPolarity,
+    src: eidos_frame::LumaRows<'_>,
+    dst: &mut CompactRunImage,
+    scratch: &mut Scratch,
+    diagnostics: &mut AdaptiveMeanThresholdDiagnostics,
+) -> EidosResult<()> {
+    if matches!(src.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12) {
+        return if config.radius == 3 {
+            adaptive_mean_radius3_strided_compact_runs_u16::<1>(
+                config,
+                polarity,
+                src,
+                dst,
+                scratch,
+                diagnostics,
+            )
+        } else if config.radius == 5 {
+            adaptive_mean_radius5_strided_compact_runs_range_u16::<1>(
+                config,
+                polarity,
+                src,
+                0,
+                usize::MAX,
+                dst,
+                scratch,
+                diagnostics,
+            )
+        } else {
+            adaptive_mean_strided_compact_runs_range_u16::<1>(
+                config,
+                polarity,
+                src,
+                0,
+                usize::MAX,
+                dst,
+                scratch,
+                diagnostics,
+            )
+        };
+    }
+    if src.kind() == LumaSourceKind::Yuyv {
+        return if config.radius == 3 {
+            adaptive_mean_radius3_strided_compact_runs_u16::<2>(
+                config,
+                polarity,
+                src,
+                dst,
+                scratch,
+                diagnostics,
+            )
+        } else if config.radius == 5 {
+            adaptive_mean_radius5_strided_compact_runs_range_u16::<2>(
+                config,
+                polarity,
+                src,
+                0,
+                usize::MAX,
+                dst,
+                scratch,
+                diagnostics,
+            )
+        } else {
+            adaptive_mean_strided_compact_runs_range_u16::<2>(
+                config,
+                polarity,
+                src,
+                0,
+                usize::MAX,
+                dst,
+                scratch,
+                diagnostics,
+            )
+        };
+    }
+    Err(EidosError::IncompatibleFrames {
+        reason: "adaptive mean compact run output currently requires native, NV12, or YUYV luma",
+    })
+}
+
+pub(crate) fn adaptive_mean_threshold_compact_runs_range(
+    config: AdaptiveThresholdConfig,
+    polarity: ThresholdPolarity,
+    src: eidos_frame::LumaRows<'_>,
+    row_start: usize,
+    row_end: usize,
+    dst: &mut CompactRunImage,
+    scratch: &mut Scratch,
+    diagnostics: &mut AdaptiveMeanThresholdDiagnostics,
+) -> EidosResult<()> {
+    if matches!(src.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12) {
+        return if config.radius == 3 {
+            adaptive_mean_radius3_strided_compact_runs_range_u16::<1>(
+                config,
+                polarity,
+                src,
+                row_start,
+                row_end,
+                dst,
+                scratch,
+                diagnostics,
+            )
+        } else if config.radius == 5 {
+            adaptive_mean_radius5_strided_compact_runs_range_u16::<1>(
+                config,
+                polarity,
+                src,
+                row_start,
+                row_end,
+                dst,
+                scratch,
+                diagnostics,
+            )
+        } else {
+            adaptive_mean_strided_compact_runs_range_u16::<1>(
+                config,
+                polarity,
+                src,
+                row_start,
+                row_end,
+                dst,
+                scratch,
+                diagnostics,
+            )
+        };
+    }
+    if src.kind() == LumaSourceKind::Yuyv {
+        return if config.radius == 3 {
+            adaptive_mean_radius3_strided_compact_runs_range_u16::<2>(
+                config,
+                polarity,
+                src,
+                row_start,
+                row_end,
+                dst,
+                scratch,
+                diagnostics,
+            )
+        } else if config.radius == 5 {
+            adaptive_mean_radius5_strided_compact_runs_range_u16::<2>(
+                config,
+                polarity,
+                src,
+                row_start,
+                row_end,
+                dst,
+                scratch,
+                diagnostics,
+            )
+        } else {
+            adaptive_mean_strided_compact_runs_range_u16::<2>(
+                config,
+                polarity,
+                src,
+                row_start,
+                row_end,
+                dst,
+                scratch,
+                diagnostics,
+            )
+        };
+    }
+    Err(EidosError::IncompatibleFrames {
+        reason: "adaptive mean compact run output currently requires native, NV12, or YUYV luma",
+    })
+}
+
+pub(crate) fn adaptive_mean_threshold_compact_runs_mask_range(
+    config: AdaptiveThresholdConfig,
+    polarity: ThresholdPolarity,
+    src: eidos_frame::LumaRows<'_>,
+    row_start: usize,
+    row_end: usize,
+    dst: &mut CompactRunImage,
+    mask_rows: &mut [u8],
+    scratch: &mut Scratch,
+    diagnostics: &mut AdaptiveMeanThresholdDiagnostics,
+) -> EidosResult<()> {
+    if matches!(src.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12) {
+        return adaptive_mean_strided_compact_runs_mask_range_u16::<1>(
+            config,
+            polarity,
+            src,
+            row_start,
+            row_end,
+            dst,
+            mask_rows,
+            scratch,
+            diagnostics,
+        );
+    }
+    if src.kind() == LumaSourceKind::Yuyv {
+        return adaptive_mean_strided_compact_runs_mask_range_u16::<2>(
+            config,
+            polarity,
+            src,
+            row_start,
+            row_end,
+            dst,
+            mask_rows,
+            scratch,
+            diagnostics,
+        );
+    }
+    Err(EidosError::IncompatibleFrames {
+        reason: "adaptive mean compact run mask sidecar output currently requires native, NV12, or YUYV luma",
+    })
+}
+
+pub(crate) fn adaptive_mean_threshold_bitmask(
+    config: AdaptiveThresholdConfig,
+    polarity: ThresholdPolarity,
+    src: eidos_frame::LumaRows<'_>,
+    dst: &mut BitMaskImage,
+    scratch: &mut Scratch,
+    diagnostics: &mut AdaptiveMeanThresholdDiagnostics,
+) -> EidosResult<()> {
+    if matches!(src.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12) {
+        return adaptive_mean_strided_bitmask_u16::<1>(
+            config,
+            polarity,
+            src,
+            dst,
+            scratch,
+            diagnostics,
+        );
+    }
+    if src.kind() == LumaSourceKind::Yuyv {
+        return adaptive_mean_strided_bitmask_u16::<2>(
+            config,
+            polarity,
+            src,
+            dst,
+            scratch,
+            diagnostics,
+        );
+    }
+    Err(EidosError::IncompatibleFrames {
+        reason: "adaptive mean bitmask output currently requires native, NV12, or YUYV luma",
+    })
 }
 
 pub(crate) fn adaptive_mean_threshold_rows_range(
@@ -211,6 +584,1311 @@ pub(crate) fn adaptive_mean_threshold_rows_range(
         }
     });
     result
+}
+
+pub(crate) fn adaptive_mean_radius3_strided_runs_u16<const STRIDE: usize>(
+    config: AdaptiveThresholdConfig,
+    polarity: ThresholdPolarity,
+    src: eidos_frame::LumaRows<'_>,
+    dst: &mut RunImage,
+    scratch: &mut Scratch,
+    diagnostics: &mut AdaptiveMeanThresholdDiagnostics,
+) -> EidosResult<()> {
+    #[cfg(not(all(feature = "metrics", feature = "threshold-substage-timing")))]
+    let _ = diagnostics;
+    const RADIUS: usize = 3;
+    let height = src.len();
+    let width = src.width();
+    dst.reset_dimensions(width as u32, height as u32);
+    dst.reserve_runs(width.saturating_mul(height).saturating_div(32));
+    if height == 0 {
+        return Ok(());
+    }
+
+    let column_sums = scratch.named_u16s("adaptive-radius3-column-sums", width);
+    let full_upper_table = rounded_threshold_upper_table(49, config.offset);
+    #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+    let column_init_start = std::time::Instant::now();
+    column_sums.fill(0);
+    let mut summed_y_min = 0usize;
+    let mut summed_y_max = RADIUS.min(height.saturating_sub(1));
+    for yy in summed_y_min..=summed_y_max {
+        let src_row = src.row(yy)?;
+        add_strided_row_u16::<STRIDE>(src_row.data(), width, column_sums);
+    }
+    #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+    {
+        diagnostics.column_init_ns = diagnostics
+            .column_init_ns
+            .saturating_add(column_init_start.elapsed().as_nanos());
+    }
+
+    for y in 0..height {
+        dst.row_offsets[y] = dst.runs.len();
+        let y_min = y.saturating_sub(RADIUS);
+        let y_max = y.saturating_add(RADIUS).min(height.saturating_sub(1));
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        let column_update_start = std::time::Instant::now();
+        while summed_y_min < y_min && summed_y_max < y_max {
+            let old_row = src.row(summed_y_min)?;
+            summed_y_max += 1;
+            let new_row = src.row(summed_y_max)?;
+            add_sub_strided_rows_u16::<STRIDE>(new_row.data(), old_row.data(), width, column_sums);
+            summed_y_min += 1;
+        }
+        while summed_y_min < y_min {
+            let src_row = src.row(summed_y_min)?;
+            subtract_strided_row_u16::<STRIDE>(src_row.data(), width, column_sums);
+            summed_y_min += 1;
+        }
+        while summed_y_max < y_max {
+            summed_y_max += 1;
+            let src_row = src.row(summed_y_max)?;
+            add_strided_row_u16::<STRIDE>(src_row.data(), width, column_sums);
+        }
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        {
+            diagnostics.column_update_ns = diagnostics
+                .column_update_ns
+                .saturating_add(column_update_start.elapsed().as_nanos());
+        }
+
+        let src_row = src.row(y)?;
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        let threshold_start = std::time::Instant::now();
+        let vertical_count = y_max.saturating_sub(y_min).saturating_add(1) as u32;
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        {
+            adaptive_mean_radius3_threshold_luma_row_runs_u16::<STRIDE>(
+                src_row.data(),
+                column_sums,
+                width,
+                y as u32,
+                vertical_count,
+                config.offset,
+                &full_upper_table,
+                polarity,
+                &mut dst.runs,
+            );
+        }
+        #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+        {
+            adaptive_mean_radius3_threshold_luma_row_runs_u16::<STRIDE>(
+                src_row.data(),
+                column_sums,
+                width,
+                y as u32,
+                vertical_count,
+                config.offset,
+                &full_upper_table,
+                polarity,
+                &mut dst.runs,
+            );
+        }
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        {
+            diagnostics.threshold_rows_ns = diagnostics
+                .threshold_rows_ns
+                .saturating_add(threshold_start.elapsed().as_nanos());
+            diagnostics.rows_processed = diagnostics.rows_processed.saturating_add(1);
+        }
+    }
+    dst.row_offsets[height] = dst.runs.len();
+    Ok(())
+}
+
+pub(crate) fn adaptive_mean_radius3_strided_runs_range_u16<const STRIDE: usize>(
+    config: AdaptiveThresholdConfig,
+    polarity: ThresholdPolarity,
+    src: eidos_frame::LumaRows<'_>,
+    row_start: usize,
+    row_end: usize,
+    dst: &mut Vec<BinaryRun>,
+    scratch: &mut Scratch,
+    diagnostics: &mut AdaptiveMeanThresholdDiagnostics,
+) -> EidosResult<()> {
+    #[cfg(not(all(feature = "metrics", feature = "threshold-substage-timing")))]
+    let _ = diagnostics;
+    const RADIUS: usize = 3;
+    let height = src.len();
+    let width = src.width();
+    let row_start = row_start.min(height);
+    let row_end = row_end.min(height);
+    if row_start >= row_end || height == 0 {
+        return Ok(());
+    }
+
+    let column_sums = scratch.named_u16s("adaptive-radius3-column-sums", width);
+    let full_upper_table = rounded_threshold_upper_table(49, config.offset);
+    #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+    let column_init_start = std::time::Instant::now();
+    column_sums.fill(0);
+    let mut summed_y_min = row_start.saturating_sub(RADIUS);
+    let mut summed_y_max = row_start
+        .saturating_add(RADIUS)
+        .min(height.saturating_sub(1));
+    for yy in summed_y_min..=summed_y_max {
+        let src_row = src.row(yy)?;
+        add_strided_row_u16::<STRIDE>(src_row.data(), width, column_sums);
+    }
+    #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+    {
+        diagnostics.column_init_ns = diagnostics
+            .column_init_ns
+            .saturating_add(column_init_start.elapsed().as_nanos());
+    }
+
+    for y in row_start..row_end {
+        let y_min = y.saturating_sub(RADIUS);
+        let y_max = y.saturating_add(RADIUS).min(height.saturating_sub(1));
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        let column_update_start = std::time::Instant::now();
+        while summed_y_min < y_min && summed_y_max < y_max {
+            let old_row = src.row(summed_y_min)?;
+            summed_y_max += 1;
+            let new_row = src.row(summed_y_max)?;
+            add_sub_strided_rows_u16::<STRIDE>(new_row.data(), old_row.data(), width, column_sums);
+            summed_y_min += 1;
+        }
+        while summed_y_min < y_min {
+            let src_row = src.row(summed_y_min)?;
+            subtract_strided_row_u16::<STRIDE>(src_row.data(), width, column_sums);
+            summed_y_min += 1;
+        }
+        while summed_y_max < y_max {
+            summed_y_max += 1;
+            let src_row = src.row(summed_y_max)?;
+            add_strided_row_u16::<STRIDE>(src_row.data(), width, column_sums);
+        }
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        {
+            diagnostics.column_update_ns = diagnostics
+                .column_update_ns
+                .saturating_add(column_update_start.elapsed().as_nanos());
+        }
+
+        let src_row = src.row(y)?;
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        let threshold_start = std::time::Instant::now();
+        let vertical_count = y_max.saturating_sub(y_min).saturating_add(1) as u32;
+        adaptive_mean_radius3_threshold_luma_row_runs_u16::<STRIDE>(
+            src_row.data(),
+            column_sums,
+            width,
+            y as u32,
+            vertical_count,
+            config.offset,
+            &full_upper_table,
+            polarity,
+            dst,
+        );
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        {
+            diagnostics.threshold_rows_ns = diagnostics
+                .threshold_rows_ns
+                .saturating_add(threshold_start.elapsed().as_nanos());
+            diagnostics.rows_processed = diagnostics.rows_processed.saturating_add(1);
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn adaptive_mean_radius3_strided_dark_bright_runs_range_u16<const STRIDE: usize>(
+    dark_config: AdaptiveThresholdConfig,
+    bright_offset: i16,
+    src: eidos_frame::LumaRows<'_>,
+    row_start: usize,
+    row_end: usize,
+    dark_dst: &mut Vec<BinaryRun>,
+    bright_dst: &mut Vec<BinaryRun>,
+    scratch: &mut Scratch,
+    diagnostics: &mut AdaptiveMeanThresholdDiagnostics,
+) -> EidosResult<()> {
+    #[cfg(not(all(feature = "metrics", feature = "threshold-substage-timing")))]
+    let _ = diagnostics;
+    const RADIUS: usize = 3;
+    let height = src.len();
+    let width = src.width();
+    let row_start = row_start.min(height);
+    let row_end = row_end.min(height);
+    if row_start >= row_end || height == 0 {
+        return Ok(());
+    }
+
+    let column_sums = scratch.named_u16s("adaptive-radius3-column-sums", width);
+    let dark_full_upper_table = rounded_threshold_upper_table(49, dark_config.offset);
+    let bright_full_upper_table = rounded_threshold_upper_table(49, bright_offset);
+    #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+    let column_init_start = std::time::Instant::now();
+    column_sums.fill(0);
+    let mut summed_y_min = row_start.saturating_sub(RADIUS);
+    let mut summed_y_max = row_start
+        .saturating_add(RADIUS)
+        .min(height.saturating_sub(1));
+    for yy in summed_y_min..=summed_y_max {
+        let src_row = src.row(yy)?;
+        add_strided_row_u16::<STRIDE>(src_row.data(), width, column_sums);
+    }
+    #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+    {
+        diagnostics.column_init_ns = diagnostics
+            .column_init_ns
+            .saturating_add(column_init_start.elapsed().as_nanos());
+    }
+
+    for y in row_start..row_end {
+        let y_min = y.saturating_sub(RADIUS);
+        let y_max = y.saturating_add(RADIUS).min(height.saturating_sub(1));
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        let column_update_start = std::time::Instant::now();
+        while summed_y_min < y_min && summed_y_max < y_max {
+            let old_row = src.row(summed_y_min)?;
+            summed_y_max += 1;
+            let new_row = src.row(summed_y_max)?;
+            add_sub_strided_rows_u16::<STRIDE>(new_row.data(), old_row.data(), width, column_sums);
+            summed_y_min += 1;
+        }
+        while summed_y_min < y_min {
+            let src_row = src.row(summed_y_min)?;
+            subtract_strided_row_u16::<STRIDE>(src_row.data(), width, column_sums);
+            summed_y_min += 1;
+        }
+        while summed_y_max < y_max {
+            summed_y_max += 1;
+            let src_row = src.row(summed_y_max)?;
+            add_strided_row_u16::<STRIDE>(src_row.data(), width, column_sums);
+        }
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        {
+            diagnostics.column_update_ns = diagnostics
+                .column_update_ns
+                .saturating_add(column_update_start.elapsed().as_nanos());
+        }
+
+        let src_row = src.row(y)?;
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        let threshold_start = std::time::Instant::now();
+        let vertical_count = y_max.saturating_sub(y_min).saturating_add(1) as u32;
+        adaptive_mean_radius3_threshold_luma_row_dark_bright_runs_u16::<STRIDE>(
+            src_row.data(),
+            column_sums,
+            width,
+            y as u32,
+            vertical_count,
+            dark_config.offset,
+            bright_offset,
+            &dark_full_upper_table,
+            &bright_full_upper_table,
+            dark_dst,
+            bright_dst,
+        );
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        {
+            diagnostics.threshold_rows_ns = diagnostics
+                .threshold_rows_ns
+                .saturating_add(threshold_start.elapsed().as_nanos());
+            diagnostics.rows_processed = diagnostics.rows_processed.saturating_add(1);
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn adaptive_mean_radius3_strided_compact_runs_u16<const STRIDE: usize>(
+    config: AdaptiveThresholdConfig,
+    polarity: ThresholdPolarity,
+    src: eidos_frame::LumaRows<'_>,
+    dst: &mut CompactRunImage,
+    scratch: &mut Scratch,
+    diagnostics: &mut AdaptiveMeanThresholdDiagnostics,
+) -> EidosResult<()> {
+    #[cfg(not(all(feature = "metrics", feature = "threshold-substage-timing")))]
+    let _ = diagnostics;
+    const RADIUS: usize = 3;
+    let height = src.len();
+    let width = src.width();
+    dst.reset_dimensions(width as u32, height as u32)?;
+    dst.reserve_runs(width.saturating_mul(height).saturating_div(32));
+    if height == 0 {
+        return Ok(());
+    }
+
+    let column_sums = scratch.named_u16s("adaptive-radius3-column-sums", width);
+    let full_upper_table = rounded_threshold_upper_table(49, config.offset);
+    #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+    let column_init_start = std::time::Instant::now();
+    column_sums.fill(0);
+    let mut summed_y_min = 0usize;
+    let mut summed_y_max = RADIUS.min(height.saturating_sub(1));
+    for yy in summed_y_min..=summed_y_max {
+        let src_row = src.row(yy)?;
+        add_strided_row_u16::<STRIDE>(src_row.data(), width, column_sums);
+    }
+    #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+    {
+        diagnostics.column_init_ns = diagnostics
+            .column_init_ns
+            .saturating_add(column_init_start.elapsed().as_nanos());
+    }
+
+    for y in 0..height {
+        dst.begin_row(y);
+        let y_min = y.saturating_sub(RADIUS);
+        let y_max = y.saturating_add(RADIUS).min(height.saturating_sub(1));
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        let column_update_start = std::time::Instant::now();
+        while summed_y_min < y_min && summed_y_max < y_max {
+            let old_row = src.row(summed_y_min)?;
+            summed_y_max += 1;
+            let new_row = src.row(summed_y_max)?;
+            add_sub_strided_rows_u16::<STRIDE>(new_row.data(), old_row.data(), width, column_sums);
+            summed_y_min += 1;
+        }
+        while summed_y_min < y_min {
+            let src_row = src.row(summed_y_min)?;
+            subtract_strided_row_u16::<STRIDE>(src_row.data(), width, column_sums);
+            summed_y_min += 1;
+        }
+        while summed_y_max < y_max {
+            summed_y_max += 1;
+            let src_row = src.row(summed_y_max)?;
+            add_strided_row_u16::<STRIDE>(src_row.data(), width, column_sums);
+        }
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        {
+            diagnostics.column_update_ns = diagnostics
+                .column_update_ns
+                .saturating_add(column_update_start.elapsed().as_nanos());
+        }
+
+        let src_row = src.row(y)?;
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        let threshold_start = std::time::Instant::now();
+        let vertical_count = y_max.saturating_sub(y_min).saturating_add(1) as u32;
+        adaptive_mean_radius3_threshold_luma_row_compact_runs_u16::<STRIDE>(
+            src_row.data(),
+            column_sums,
+            width,
+            vertical_count,
+            config.offset,
+            &full_upper_table,
+            polarity,
+            dst,
+        );
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        {
+            diagnostics.threshold_rows_ns = diagnostics
+                .threshold_rows_ns
+                .saturating_add(threshold_start.elapsed().as_nanos());
+            diagnostics.rows_processed = diagnostics.rows_processed.saturating_add(1);
+        }
+    }
+    dst.finish_rows();
+    Ok(())
+}
+
+pub(crate) fn adaptive_mean_radius3_strided_compact_runs_range_u16<const STRIDE: usize>(
+    config: AdaptiveThresholdConfig,
+    polarity: ThresholdPolarity,
+    src: eidos_frame::LumaRows<'_>,
+    row_start: usize,
+    row_end: usize,
+    dst: &mut CompactRunImage,
+    scratch: &mut Scratch,
+    diagnostics: &mut AdaptiveMeanThresholdDiagnostics,
+) -> EidosResult<()> {
+    #[cfg(not(all(feature = "metrics", feature = "threshold-substage-timing")))]
+    let _ = diagnostics;
+    const RADIUS: usize = 3;
+    let height = src.len();
+    let width = src.width();
+    let row_start = row_start.min(height);
+    let row_end = row_end.min(height);
+    let band_height = row_end.saturating_sub(row_start);
+    dst.reset_dimensions(width as u32, band_height as u32)?;
+    dst.reserve_runs(width.saturating_mul(band_height).saturating_div(32));
+    if band_height == 0 || height == 0 {
+        return Ok(());
+    }
+
+    let column_sums = scratch.named_u16s("adaptive-radius3-column-sums", width);
+    let full_upper_table = rounded_threshold_upper_table(49, config.offset);
+    #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+    let column_init_start = std::time::Instant::now();
+    column_sums.fill(0);
+    let mut summed_y_min = row_start.saturating_sub(RADIUS);
+    let mut summed_y_max = row_start
+        .saturating_add(RADIUS)
+        .min(height.saturating_sub(1));
+    for yy in summed_y_min..=summed_y_max {
+        let src_row = src.row(yy)?;
+        add_strided_row_u16::<STRIDE>(src_row.data(), width, column_sums);
+    }
+    #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+    {
+        diagnostics.column_init_ns = diagnostics
+            .column_init_ns
+            .saturating_add(column_init_start.elapsed().as_nanos());
+    }
+
+    for y in row_start..row_end {
+        dst.begin_row(y - row_start);
+        let y_min = y.saturating_sub(RADIUS);
+        let y_max = y.saturating_add(RADIUS).min(height.saturating_sub(1));
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        let column_update_start = std::time::Instant::now();
+        while summed_y_min < y_min && summed_y_max < y_max {
+            let old_row = src.row(summed_y_min)?;
+            summed_y_max += 1;
+            let new_row = src.row(summed_y_max)?;
+            add_sub_strided_rows_u16::<STRIDE>(new_row.data(), old_row.data(), width, column_sums);
+            summed_y_min += 1;
+        }
+        while summed_y_min < y_min {
+            let src_row = src.row(summed_y_min)?;
+            subtract_strided_row_u16::<STRIDE>(src_row.data(), width, column_sums);
+            summed_y_min += 1;
+        }
+        while summed_y_max < y_max {
+            summed_y_max += 1;
+            let src_row = src.row(summed_y_max)?;
+            add_strided_row_u16::<STRIDE>(src_row.data(), width, column_sums);
+        }
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        {
+            diagnostics.column_update_ns = diagnostics
+                .column_update_ns
+                .saturating_add(column_update_start.elapsed().as_nanos());
+        }
+
+        let src_row = src.row(y)?;
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        let threshold_start = std::time::Instant::now();
+        let vertical_count = y_max.saturating_sub(y_min).saturating_add(1) as u32;
+        adaptive_mean_radius3_threshold_luma_row_compact_runs_u16::<STRIDE>(
+            src_row.data(),
+            column_sums,
+            width,
+            vertical_count,
+            config.offset,
+            &full_upper_table,
+            polarity,
+            dst,
+        );
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        {
+            diagnostics.threshold_rows_ns = diagnostics
+                .threshold_rows_ns
+                .saturating_add(threshold_start.elapsed().as_nanos());
+            diagnostics.rows_processed = diagnostics.rows_processed.saturating_add(1);
+        }
+    }
+    dst.finish_rows();
+    Ok(())
+}
+
+pub(crate) fn adaptive_mean_radius5_strided_compact_runs_range_u16<const STRIDE: usize>(
+    config: AdaptiveThresholdConfig,
+    polarity: ThresholdPolarity,
+    src: eidos_frame::LumaRows<'_>,
+    row_start: usize,
+    row_end: usize,
+    dst: &mut CompactRunImage,
+    scratch: &mut Scratch,
+    diagnostics: &mut AdaptiveMeanThresholdDiagnostics,
+) -> EidosResult<()> {
+    if STRIDE == 1 {
+        if let Some(data) = src.contiguous_data() {
+            return adaptive_mean_radius5_contiguous_compact_runs_range_u16(
+                config,
+                polarity,
+                data,
+                src.width(),
+                src.len(),
+                row_start,
+                row_end,
+                dst,
+                scratch,
+                diagnostics,
+            );
+        }
+    }
+    const RADIUS: usize = 5;
+    let height = src.len();
+    let width = src.width();
+    let row_start = row_start.min(height);
+    let row_end = row_end.min(height);
+    let band_height = row_end.saturating_sub(row_start);
+    dst.reset_dimensions(width as u32, band_height as u32)?;
+    dst.reserve_runs(width.saturating_mul(band_height).saturating_div(32));
+    if band_height == 0 || height == 0 {
+        return Ok(());
+    }
+
+    let column_sums = scratch.named_u16s("adaptive-radius5-column-sums", width);
+    let full_upper_table = rounded_threshold_upper_table(121, config.offset);
+    #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+    let column_init_start = std::time::Instant::now();
+    column_sums.fill(0);
+    let mut summed_y_min = row_start.saturating_sub(RADIUS);
+    let mut summed_y_max = row_start
+        .saturating_add(RADIUS)
+        .min(height.saturating_sub(1));
+    for yy in summed_y_min..=summed_y_max {
+        let src_row = src.row(yy)?;
+        add_strided_row_u16::<STRIDE>(src_row.data(), width, column_sums);
+    }
+    #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+    {
+        diagnostics.column_init_ns = diagnostics
+            .column_init_ns
+            .saturating_add(column_init_start.elapsed().as_nanos());
+    }
+
+    for y in row_start..row_end {
+        dst.begin_row(y - row_start);
+        let y_min = y.saturating_sub(RADIUS);
+        let y_max = y.saturating_add(RADIUS).min(height.saturating_sub(1));
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        let column_update_start = std::time::Instant::now();
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        {
+            if STRIDE == 1
+                && summed_y_min.saturating_add(1) == y_min
+                && summed_y_max.saturating_add(1) == y_max
+            {
+                let old_row = src.row(summed_y_min)?;
+                let new_row = src.row(summed_y_max + 1)?;
+                let src_row = src.row(y)?;
+                summed_y_min += 1;
+                summed_y_max += 1;
+                let mut run_start = usize::MAX;
+                super::neon::adaptive_mean_radius5_add_sub_threshold_row_compact_runs_shrn_u16(
+                    src_row.data(),
+                    new_row.data(),
+                    old_row.data(),
+                    STRIDE,
+                    column_sums,
+                    width,
+                    config.offset,
+                    polarity,
+                    &mut run_start,
+                    dst,
+                );
+                #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+                {
+                    diagnostics.column_update_ns = diagnostics
+                        .column_update_ns
+                        .saturating_add(column_update_start.elapsed().as_nanos());
+                    diagnostics.rows_processed = diagnostics.rows_processed.saturating_add(1);
+                }
+                continue;
+            }
+        }
+        while summed_y_min < y_min && summed_y_max < y_max {
+            let old_row = src.row(summed_y_min)?;
+            summed_y_max += 1;
+            let new_row = src.row(summed_y_max)?;
+            add_sub_strided_rows_u16::<STRIDE>(new_row.data(), old_row.data(), width, column_sums);
+            summed_y_min += 1;
+        }
+        while summed_y_min < y_min {
+            let src_row = src.row(summed_y_min)?;
+            subtract_strided_row_u16::<STRIDE>(src_row.data(), width, column_sums);
+            summed_y_min += 1;
+        }
+        while summed_y_max < y_max {
+            summed_y_max += 1;
+            let src_row = src.row(summed_y_max)?;
+            add_strided_row_u16::<STRIDE>(src_row.data(), width, column_sums);
+        }
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        {
+            diagnostics.column_update_ns = diagnostics
+                .column_update_ns
+                .saturating_add(column_update_start.elapsed().as_nanos());
+        }
+
+        let src_row = src.row(y)?;
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        let threshold_start = std::time::Instant::now();
+        let vertical_count = y_max.saturating_sub(y_min).saturating_add(1) as u32;
+        adaptive_mean_radius5_threshold_luma_row_compact_runs_u16::<STRIDE>(
+            src_row.data(),
+            column_sums,
+            width,
+            vertical_count,
+            config.offset,
+            &full_upper_table,
+            polarity,
+            dst,
+        );
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        {
+            diagnostics.threshold_rows_ns = diagnostics
+                .threshold_rows_ns
+                .saturating_add(threshold_start.elapsed().as_nanos());
+            diagnostics.rows_processed = diagnostics.rows_processed.saturating_add(1);
+        }
+    }
+    dst.finish_rows();
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+#[allow(unsafe_code)]
+fn adaptive_mean_radius5_contiguous_compact_runs_range_u16(
+    config: AdaptiveThresholdConfig,
+    polarity: ThresholdPolarity,
+    src_data: &[u8],
+    width: usize,
+    height: usize,
+    row_start: usize,
+    row_end: usize,
+    dst: &mut CompactRunImage,
+    scratch: &mut Scratch,
+    diagnostics: &mut AdaptiveMeanThresholdDiagnostics,
+) -> EidosResult<()> {
+    #[cfg(not(all(feature = "metrics", feature = "threshold-substage-timing")))]
+    let _ = &diagnostics;
+    const RADIUS: usize = 5;
+    let row_start = row_start.min(height);
+    let row_end = row_end.min(height);
+    let band_height = row_end.saturating_sub(row_start);
+    dst.reset_dimensions(width as u32, band_height as u32)?;
+    dst.reserve_runs(width.saturating_mul(band_height).saturating_div(32));
+    if band_height == 0 || height == 0 {
+        return Ok(());
+    }
+
+    let row = |y: usize| -> &[u8] {
+        debug_assert!(y < height);
+        let start = y * width;
+        debug_assert!(start + width <= src_data.len());
+        unsafe { src_data.get_unchecked(start..start + width) }
+    };
+
+    let column_sums = scratch.named_u16s("adaptive-radius5-column-sums", width);
+    let full_upper_table = rounded_threshold_upper_table(121, config.offset);
+    #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+    let column_init_start = std::time::Instant::now();
+    column_sums.fill(0);
+    let mut summed_y_min = row_start.saturating_sub(RADIUS);
+    let mut summed_y_max = row_start
+        .saturating_add(RADIUS)
+        .min(height.saturating_sub(1));
+    for yy in summed_y_min..=summed_y_max {
+        add_strided_row_u16::<1>(row(yy), width, column_sums);
+    }
+    #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+    {
+        diagnostics.column_init_ns = diagnostics
+            .column_init_ns
+            .saturating_add(column_init_start.elapsed().as_nanos());
+    }
+
+    for y in row_start..row_end {
+        dst.begin_row(y - row_start);
+        let y_min = y.saturating_sub(RADIUS);
+        let y_max = y.saturating_add(RADIUS).min(height.saturating_sub(1));
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        let column_update_start = std::time::Instant::now();
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        {
+            if summed_y_min.saturating_add(1) == y_min && summed_y_max.saturating_add(1) == y_max {
+                let old_row = row(summed_y_min);
+                let new_row = row(summed_y_max + 1);
+                let src_row = row(y);
+                summed_y_min += 1;
+                summed_y_max += 1;
+                let mut run_start = usize::MAX;
+                super::neon::adaptive_mean_radius5_add_sub_threshold_row_compact_runs_shrn_u16(
+                    src_row,
+                    new_row,
+                    old_row,
+                    1,
+                    column_sums,
+                    width,
+                    config.offset,
+                    polarity,
+                    &mut run_start,
+                    dst,
+                );
+                #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+                {
+                    diagnostics.column_update_ns = diagnostics
+                        .column_update_ns
+                        .saturating_add(column_update_start.elapsed().as_nanos());
+                    diagnostics.rows_processed = diagnostics.rows_processed.saturating_add(1);
+                }
+                continue;
+            }
+        }
+        while summed_y_min < y_min && summed_y_max < y_max {
+            let old_row = row(summed_y_min);
+            summed_y_max += 1;
+            let new_row = row(summed_y_max);
+            add_sub_strided_rows_u16::<1>(new_row, old_row, width, column_sums);
+            summed_y_min += 1;
+        }
+        while summed_y_min < y_min {
+            subtract_strided_row_u16::<1>(row(summed_y_min), width, column_sums);
+            summed_y_min += 1;
+        }
+        while summed_y_max < y_max {
+            summed_y_max += 1;
+            add_strided_row_u16::<1>(row(summed_y_max), width, column_sums);
+        }
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        {
+            diagnostics.column_update_ns = diagnostics
+                .column_update_ns
+                .saturating_add(column_update_start.elapsed().as_nanos());
+        }
+
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        let threshold_start = std::time::Instant::now();
+        let vertical_count = y_max.saturating_sub(y_min).saturating_add(1) as u32;
+        adaptive_mean_radius5_threshold_luma_row_compact_runs_u16::<1>(
+            row(y),
+            column_sums,
+            width,
+            vertical_count,
+            config.offset,
+            &full_upper_table,
+            polarity,
+            dst,
+        );
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        {
+            diagnostics.threshold_rows_ns = diagnostics
+                .threshold_rows_ns
+                .saturating_add(threshold_start.elapsed().as_nanos());
+            diagnostics.rows_processed = diagnostics.rows_processed.saturating_add(1);
+        }
+    }
+    dst.finish_rows();
+    Ok(())
+}
+
+pub(crate) fn adaptive_mean_strided_compact_runs_range_u16<const STRIDE: usize>(
+    config: AdaptiveThresholdConfig,
+    polarity: ThresholdPolarity,
+    src: eidos_frame::LumaRows<'_>,
+    row_start: usize,
+    row_end: usize,
+    dst: &mut CompactRunImage,
+    scratch: &mut Scratch,
+    diagnostics: &mut AdaptiveMeanThresholdDiagnostics,
+) -> EidosResult<()> {
+    #[cfg(not(all(feature = "metrics", feature = "threshold-substage-timing")))]
+    let _ = diagnostics;
+    let radius = config.radius;
+    let height = src.len();
+    let width = src.width();
+    let row_start = row_start.min(height);
+    let row_end = row_end.min(height);
+    let band_height = row_end.saturating_sub(row_start);
+    dst.reset_dimensions(width as u32, band_height as u32)?;
+    dst.reserve_runs(width.saturating_mul(band_height).saturating_div(32));
+    if band_height == 0 || height == 0 {
+        return Ok(());
+    }
+
+    let column_sums = scratch.named_u16s("adaptive-generic-column-sums", width);
+    #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+    let column_init_start = std::time::Instant::now();
+    column_sums.fill(0);
+    let mut summed_y_min = row_start.saturating_sub(radius);
+    let mut summed_y_max = row_start
+        .saturating_add(radius)
+        .min(height.saturating_sub(1));
+    for yy in summed_y_min..=summed_y_max {
+        let src_row = src.row(yy)?;
+        add_strided_row_u16::<STRIDE>(src_row.data(), width, column_sums);
+    }
+    #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+    {
+        diagnostics.column_init_ns = diagnostics
+            .column_init_ns
+            .saturating_add(column_init_start.elapsed().as_nanos());
+    }
+
+    for y in row_start..row_end {
+        dst.begin_row(y - row_start);
+        let y_min = y.saturating_sub(radius);
+        let y_max = y.saturating_add(radius).min(height.saturating_sub(1));
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        let column_update_start = std::time::Instant::now();
+        while summed_y_min < y_min && summed_y_max < y_max {
+            let old_row = src.row(summed_y_min)?;
+            summed_y_max += 1;
+            let new_row = src.row(summed_y_max)?;
+            add_sub_strided_rows_u16::<STRIDE>(new_row.data(), old_row.data(), width, column_sums);
+            summed_y_min += 1;
+        }
+        while summed_y_min < y_min {
+            let src_row = src.row(summed_y_min)?;
+            subtract_strided_row_u16::<STRIDE>(src_row.data(), width, column_sums);
+            summed_y_min += 1;
+        }
+        while summed_y_max < y_max {
+            summed_y_max += 1;
+            let src_row = src.row(summed_y_max)?;
+            add_strided_row_u16::<STRIDE>(src_row.data(), width, column_sums);
+        }
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        {
+            diagnostics.column_update_ns = diagnostics
+                .column_update_ns
+                .saturating_add(column_update_start.elapsed().as_nanos());
+        }
+
+        let src_row = src.row(y)?;
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        let threshold_start = std::time::Instant::now();
+        let vertical_count = y_max.saturating_sub(y_min).saturating_add(1) as u32;
+        adaptive_mean_threshold_luma_row_compact_runs_u16::<STRIDE>(
+            src_row.data(),
+            column_sums,
+            width,
+            radius,
+            vertical_count,
+            config.offset,
+            polarity,
+            dst,
+        );
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        {
+            diagnostics.threshold_rows_ns = diagnostics
+                .threshold_rows_ns
+                .saturating_add(threshold_start.elapsed().as_nanos());
+            diagnostics.rows_processed = diagnostics.rows_processed.saturating_add(1);
+        }
+    }
+    dst.finish_rows();
+    Ok(())
+}
+
+pub(crate) fn adaptive_mean_strided_compact_runs_mask_range_u16<const STRIDE: usize>(
+    config: AdaptiveThresholdConfig,
+    polarity: ThresholdPolarity,
+    src: eidos_frame::LumaRows<'_>,
+    row_start: usize,
+    row_end: usize,
+    dst: &mut CompactRunImage,
+    mask_rows: &mut [u8],
+    scratch: &mut Scratch,
+    diagnostics: &mut AdaptiveMeanThresholdDiagnostics,
+) -> EidosResult<()> {
+    #[cfg(not(all(feature = "metrics", feature = "threshold-substage-timing")))]
+    let _ = diagnostics;
+    let radius = config.radius;
+    let height = src.len();
+    let width = src.width();
+    let row_start = row_start.min(height);
+    let row_end = row_end.min(height);
+    let band_height = row_end.saturating_sub(row_start);
+    if mask_rows.len() < width.saturating_mul(band_height) {
+        return Err(EidosError::IncompatibleFrames {
+            reason: "compact run mask sidecar is smaller than row band",
+        });
+    }
+    dst.reset_dimensions(width as u32, band_height as u32)?;
+    dst.reserve_runs(width.saturating_mul(band_height).saturating_div(32));
+    if band_height == 0 || height == 0 {
+        return Ok(());
+    }
+
+    let column_sums = scratch.named_u16s("adaptive-generic-column-sums", width);
+    #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+    let column_init_start = std::time::Instant::now();
+    column_sums.fill(0);
+    let mut summed_y_min = row_start.saturating_sub(radius);
+    let mut summed_y_max = row_start
+        .saturating_add(radius)
+        .min(height.saturating_sub(1));
+    for yy in summed_y_min..=summed_y_max {
+        let src_row = src.row(yy)?;
+        add_strided_row_u16::<STRIDE>(src_row.data(), width, column_sums);
+    }
+    #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+    {
+        diagnostics.column_init_ns = diagnostics
+            .column_init_ns
+            .saturating_add(column_init_start.elapsed().as_nanos());
+    }
+
+    for y in row_start..row_end {
+        let local_y = y - row_start;
+        dst.begin_row(local_y);
+        let y_min = y.saturating_sub(radius);
+        let y_max = y.saturating_add(radius).min(height.saturating_sub(1));
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        let column_update_start = std::time::Instant::now();
+        while summed_y_min < y_min && summed_y_max < y_max {
+            let old_row = src.row(summed_y_min)?;
+            summed_y_max += 1;
+            let new_row = src.row(summed_y_max)?;
+            add_sub_strided_rows_u16::<STRIDE>(new_row.data(), old_row.data(), width, column_sums);
+            summed_y_min += 1;
+        }
+        while summed_y_min < y_min {
+            let src_row = src.row(summed_y_min)?;
+            subtract_strided_row_u16::<STRIDE>(src_row.data(), width, column_sums);
+            summed_y_min += 1;
+        }
+        while summed_y_max < y_max {
+            summed_y_max += 1;
+            let src_row = src.row(summed_y_max)?;
+            add_strided_row_u16::<STRIDE>(src_row.data(), width, column_sums);
+        }
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        {
+            diagnostics.column_update_ns = diagnostics
+                .column_update_ns
+                .saturating_add(column_update_start.elapsed().as_nanos());
+        }
+
+        let src_row = src.row(y)?;
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        let threshold_start = std::time::Instant::now();
+        let vertical_count = y_max.saturating_sub(y_min).saturating_add(1) as u32;
+        let mask_row = &mut mask_rows[local_y * width..local_y * width + width];
+        adaptive_mean_threshold_luma_row_compact_runs_mask_u16::<STRIDE>(
+            src_row.data(),
+            column_sums,
+            width,
+            radius,
+            vertical_count,
+            config.offset,
+            polarity,
+            dst,
+            mask_row,
+        );
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        {
+            diagnostics.threshold_rows_ns = diagnostics
+                .threshold_rows_ns
+                .saturating_add(threshold_start.elapsed().as_nanos());
+            diagnostics.rows_processed = diagnostics.rows_processed.saturating_add(1);
+        }
+    }
+    dst.finish_rows();
+    Ok(())
+}
+
+pub(crate) fn adaptive_mean_strided_bitmask_u16<const STRIDE: usize>(
+    config: AdaptiveThresholdConfig,
+    polarity: ThresholdPolarity,
+    src: eidos_frame::LumaRows<'_>,
+    dst: &mut BitMaskImage,
+    scratch: &mut Scratch,
+    diagnostics: &mut AdaptiveMeanThresholdDiagnostics,
+) -> EidosResult<()> {
+    #[cfg(not(all(feature = "metrics", feature = "threshold-substage-timing")))]
+    let _ = diagnostics;
+    let radius = config.radius;
+    let height = src.len();
+    let width = src.width();
+    dst.reset_dimensions_for_overwrite(width as u32, height as u32);
+    if height == 0 {
+        return Ok(());
+    }
+
+    let column_sums = scratch.named_u16s("adaptive-bitmask-column-sums", width);
+    let full_width = radius.saturating_mul(2).saturating_add(1);
+    let full_count = (full_width as u32).saturating_mul(full_width as u32).max(1);
+    let full_upper_table = rounded_threshold_upper_table(full_count, config.offset);
+    #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+    let column_init_start = std::time::Instant::now();
+    column_sums.fill(0);
+    let mut summed_y_min = 0usize;
+    let mut summed_y_max = radius.min(height.saturating_sub(1));
+    for yy in summed_y_min..=summed_y_max {
+        let src_row = src.row(yy)?;
+        add_strided_row_u16::<STRIDE>(src_row.data(), width, column_sums);
+    }
+    #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+    {
+        diagnostics.column_init_ns = diagnostics
+            .column_init_ns
+            .saturating_add(column_init_start.elapsed().as_nanos());
+    }
+
+    for y in 0..height {
+        let y_min = y.saturating_sub(radius);
+        let y_max = y.saturating_add(radius).min(height.saturating_sub(1));
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        let column_update_start = std::time::Instant::now();
+        while summed_y_min < y_min && summed_y_max < y_max {
+            let old_row = src.row(summed_y_min)?;
+            summed_y_max += 1;
+            let new_row = src.row(summed_y_max)?;
+            add_sub_strided_rows_u16::<STRIDE>(new_row.data(), old_row.data(), width, column_sums);
+            summed_y_min += 1;
+        }
+        while summed_y_min < y_min {
+            let src_row = src.row(summed_y_min)?;
+            subtract_strided_row_u16::<STRIDE>(src_row.data(), width, column_sums);
+            summed_y_min += 1;
+        }
+        while summed_y_max < y_max {
+            summed_y_max += 1;
+            let src_row = src.row(summed_y_max)?;
+            add_strided_row_u16::<STRIDE>(src_row.data(), width, column_sums);
+        }
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        {
+            diagnostics.column_update_ns = diagnostics
+                .column_update_ns
+                .saturating_add(column_update_start.elapsed().as_nanos());
+        }
+
+        let src_row = src.row(y)?;
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        let threshold_start = std::time::Instant::now();
+        let vertical_count = y_max.saturating_sub(y_min).saturating_add(1) as u32;
+        let row_words = dst.row_words_mut(y);
+        adaptive_mean_threshold_luma_row_bitmask_u16::<STRIDE>(
+            src_row.data(),
+            column_sums,
+            width,
+            radius,
+            vertical_count,
+            config.offset,
+            &full_upper_table,
+            polarity,
+            row_words,
+        );
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        {
+            diagnostics.threshold_rows_ns = diagnostics
+                .threshold_rows_ns
+                .saturating_add(threshold_start.elapsed().as_nanos());
+            diagnostics.rows_processed = diagnostics.rows_processed.saturating_add(1);
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn adaptive_mean_threshold_bitmask_range(
+    config: AdaptiveThresholdConfig,
+    polarity: ThresholdPolarity,
+    src: eidos_frame::LumaRows<'_>,
+    row_start: usize,
+    row_end: usize,
+    dst: &mut BitMaskImage,
+    scratch: &mut Scratch,
+    diagnostics: &mut AdaptiveMeanThresholdDiagnostics,
+) -> EidosResult<()> {
+    if matches!(src.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12) {
+        return adaptive_mean_strided_bitmask_range_u16::<1>(
+            config,
+            polarity,
+            src,
+            row_start,
+            row_end,
+            dst,
+            scratch,
+            diagnostics,
+        );
+    }
+    if src.kind() == LumaSourceKind::Yuyv {
+        return adaptive_mean_strided_bitmask_range_u16::<2>(
+            config,
+            polarity,
+            src,
+            row_start,
+            row_end,
+            dst,
+            scratch,
+            diagnostics,
+        );
+    }
+    Err(EidosError::IncompatibleFrames {
+        reason: "adaptive mean bitmask range output currently requires native, NV12, or YUYV luma",
+    })
+}
+
+pub(crate) fn adaptive_mean_strided_bitmask_range_u16<const STRIDE: usize>(
+    config: AdaptiveThresholdConfig,
+    polarity: ThresholdPolarity,
+    src: eidos_frame::LumaRows<'_>,
+    row_start: usize,
+    row_end: usize,
+    dst: &mut BitMaskImage,
+    scratch: &mut Scratch,
+    diagnostics: &mut AdaptiveMeanThresholdDiagnostics,
+) -> EidosResult<()> {
+    #[cfg(not(all(feature = "metrics", feature = "threshold-substage-timing")))]
+    let _ = diagnostics;
+    let radius = config.radius;
+    let height = src.len();
+    let width = src.width();
+    let row_start = row_start.min(height);
+    let row_end = row_end.min(height);
+    let band_height = row_end.saturating_sub(row_start);
+    dst.reset_dimensions_for_overwrite(width as u32, band_height as u32);
+    if band_height == 0 || height == 0 {
+        return Ok(());
+    }
+
+    let column_sums = scratch.named_u16s("adaptive-bitmask-column-sums", width);
+    let full_width = radius.saturating_mul(2).saturating_add(1);
+    let full_count = (full_width as u32).saturating_mul(full_width as u32).max(1);
+    let full_upper_table = rounded_threshold_upper_table(full_count, config.offset);
+    #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+    let column_init_start = std::time::Instant::now();
+    column_sums.fill(0);
+    let mut summed_y_min = row_start.saturating_sub(radius);
+    let mut summed_y_max = row_start
+        .saturating_add(radius)
+        .min(height.saturating_sub(1));
+    for yy in summed_y_min..=summed_y_max {
+        let src_row = src.row(yy)?;
+        add_strided_row_u16::<STRIDE>(src_row.data(), width, column_sums);
+    }
+    #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+    {
+        diagnostics.column_init_ns = diagnostics
+            .column_init_ns
+            .saturating_add(column_init_start.elapsed().as_nanos());
+    }
+
+    for y in row_start..row_end {
+        let y_min = y.saturating_sub(radius);
+        let y_max = y.saturating_add(radius).min(height.saturating_sub(1));
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        let column_update_start = std::time::Instant::now();
+        while summed_y_min < y_min && summed_y_max < y_max {
+            let old_row = src.row(summed_y_min)?;
+            summed_y_max += 1;
+            let new_row = src.row(summed_y_max)?;
+            add_sub_strided_rows_u16::<STRIDE>(new_row.data(), old_row.data(), width, column_sums);
+            summed_y_min += 1;
+        }
+        while summed_y_min < y_min {
+            let src_row = src.row(summed_y_min)?;
+            subtract_strided_row_u16::<STRIDE>(src_row.data(), width, column_sums);
+            summed_y_min += 1;
+        }
+        while summed_y_max < y_max {
+            summed_y_max += 1;
+            let src_row = src.row(summed_y_max)?;
+            add_strided_row_u16::<STRIDE>(src_row.data(), width, column_sums);
+        }
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        {
+            diagnostics.column_update_ns = diagnostics
+                .column_update_ns
+                .saturating_add(column_update_start.elapsed().as_nanos());
+        }
+
+        let src_row = src.row(y)?;
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        let threshold_start = std::time::Instant::now();
+        let vertical_count = y_max.saturating_sub(y_min).saturating_add(1) as u32;
+        let row_words = dst.row_words_mut(y - row_start);
+        adaptive_mean_threshold_luma_row_bitmask_u16::<STRIDE>(
+            src_row.data(),
+            column_sums,
+            width,
+            radius,
+            vertical_count,
+            config.offset,
+            &full_upper_table,
+            polarity,
+            row_words,
+        );
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        {
+            diagnostics.threshold_rows_ns = diagnostics
+                .threshold_rows_ns
+                .saturating_add(threshold_start.elapsed().as_nanos());
+            diagnostics.rows_processed = diagnostics.rows_processed.saturating_add(1);
+        }
+    }
+    Ok(())
+}
+
+#[allow(dead_code)]
+pub(crate) fn append_mask_row_runs(
+    mask_row: &[u8],
+    width: usize,
+    y: u32,
+    runs: &mut Vec<BinaryRun>,
+) {
+    const NO_RUN: usize = usize::MAX;
+    const WORD_BYTES: usize = 8;
+    const FULL_WORD: u64 = u64::MAX;
+
+    let mut run_start = NO_RUN;
+    let row = &mask_row[..width.min(mask_row.len())];
+    let mut x = 0usize;
+    let mut chunks = row.chunks_exact(WORD_BYTES);
+
+    for chunk in &mut chunks {
+        let word = u64::from_ne_bytes([
+            chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
+        ]);
+        if word == 0 {
+            if run_start != NO_RUN {
+                runs.push(BinaryRun {
+                    y,
+                    start_x: run_start as u32,
+                    end_x: x as u32,
+                });
+                run_start = NO_RUN;
+            }
+            x += WORD_BYTES;
+            continue;
+        }
+        if word == FULL_WORD {
+            if run_start == NO_RUN {
+                run_start = x;
+            }
+            x += WORD_BYTES;
+            continue;
+        }
+        for value in chunk {
+            if *value != 0 {
+                if run_start == NO_RUN {
+                    run_start = x;
+                }
+            } else if run_start != NO_RUN {
+                runs.push(BinaryRun {
+                    y,
+                    start_x: run_start as u32,
+                    end_x: x as u32,
+                });
+                run_start = NO_RUN;
+            }
+            x += 1;
+        }
+    }
+
+    for value in chunks.remainder() {
+        if *value != 0 {
+            if run_start == NO_RUN {
+                run_start = x;
+            }
+        } else if run_start != NO_RUN {
+            runs.push(BinaryRun {
+                y,
+                start_x: run_start as u32,
+                end_x: x as u32,
+            });
+            run_start = NO_RUN;
+        }
+        x += 1;
+    }
+    if run_start != NO_RUN {
+        runs.push(BinaryRun {
+            y,
+            start_x: run_start as u32,
+            end_x: width as u32,
+        });
+    }
 }
 
 pub(crate) fn adaptive_mean_threshold_packed_rows(
@@ -977,7 +2655,7 @@ pub(crate) fn adaptive_mean_radius3_threshold_luma_row_u16(
         #[cfg(all(feature = "neon", target_arch = "aarch64"))]
         let mut x = if (src_stride == 1 || src_stride == 2)
             && vertical_count == 7
-            && matches!(offset, 5 | 7)
+            && matches!(offset, 2..=10)
         {
             super::neon::adaptive_mean_radius3_offset_threshold_row_u16(
                 src_data,
@@ -998,7 +2676,7 @@ pub(crate) fn adaptive_mean_radius3_threshold_luma_row_u16(
         ))]
         let mut x = if (src_stride == 1 || src_stride == 2)
             && vertical_count == 7
-            && matches!(offset, 5 | 7)
+            && matches!(offset, 2..=10)
         {
             super::x86::adaptive_mean_radius3_offset_threshold_row_u16(
                 src_data,
@@ -1057,6 +2735,1309 @@ pub(crate) fn adaptive_mean_radius3_threshold_luma_row_u16(
             polarity,
         );
     }
+}
+
+pub(crate) fn adaptive_mean_radius3_threshold_luma_row_runs_u16<const STRIDE: usize>(
+    src_data: &[u8],
+    column_sums: &[u16],
+    width: usize,
+    y: u32,
+    vertical_count: u32,
+    offset: i16,
+    full_upper_table: &[u32; 256],
+    polarity: ThresholdPolarity,
+    runs: &mut Vec<BinaryRun>,
+) {
+    const RADIUS: usize = 3;
+    const FULL_WIDTH: u32 = 7;
+    const NO_RUN: usize = usize::MAX;
+    let invert = polarity == ThresholdPolarity::BinaryInv;
+    let mut run_start = NO_RUN;
+
+    let left_end = width.min(RADIUS);
+    for x in 0..left_end {
+        let (window_sum, horizontal_count) = radius3_box_edge_window_u16(column_sums, width, x);
+        let thresholded = rounded_mean_threshold_value(
+            src_data[x * STRIDE],
+            window_sum,
+            horizontal_count.saturating_mul(vertical_count).max(1),
+            offset,
+        );
+        let foreground = (thresholded != 0) ^ invert;
+        if foreground {
+            if run_start == NO_RUN {
+                run_start = x;
+            }
+        } else if run_start != NO_RUN {
+            runs.push(BinaryRun {
+                y,
+                start_x: run_start as u32,
+                end_x: x as u32,
+            });
+            run_start = NO_RUN;
+        }
+    }
+    if width > RADIUS * 2 {
+        let mut window_sum = column_sums[..FULL_WIDTH as usize]
+            .iter()
+            .copied()
+            .map(u32::from)
+            .sum::<u32>();
+        let count = FULL_WIDTH.saturating_mul(vertical_count).max(1);
+        let row_upper_table;
+        let upper_table = if count == 49 {
+            full_upper_table
+        } else {
+            row_upper_table = rounded_threshold_upper_table(count, offset);
+            &row_upper_table
+        };
+        let half_count = count / 2;
+        let interior_end = width - RADIUS;
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        let mut x =
+            if (STRIDE == 1 || STRIDE == 2) && vertical_count == 7 && matches!(offset, 2..=10) {
+                super::neon::adaptive_mean_radius3_offset_threshold_row_runs_shrn_u16(
+                    src_data,
+                    STRIDE,
+                    column_sums,
+                    width,
+                    y,
+                    offset,
+                    polarity,
+                    &mut run_start,
+                    runs,
+                )
+            } else {
+                RADIUS
+            };
+        #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+        let mut x = RADIUS;
+        if x > RADIUS && x < interior_end {
+            window_sum = column_sums[x - RADIUS..=x + RADIUS]
+                .iter()
+                .copied()
+                .map(u32::from)
+                .sum::<u32>();
+        }
+        while x < interior_end {
+            let thresholded = rounded_mean_threshold_value_with_table(
+                src_data[x * STRIDE],
+                window_sum,
+                half_count,
+                upper_table,
+            );
+            let foreground = (thresholded != 0) ^ invert;
+            if foreground {
+                if run_start == NO_RUN {
+                    run_start = x;
+                }
+            } else if run_start != NO_RUN {
+                runs.push(BinaryRun {
+                    y,
+                    start_x: run_start as u32,
+                    end_x: x as u32,
+                });
+                run_start = NO_RUN;
+            }
+            if x + 1 < interior_end {
+                window_sum = window_sum
+                    .saturating_sub(u32::from(column_sums[x - RADIUS]))
+                    .saturating_add(u32::from(column_sums[x + RADIUS + 1]));
+            }
+            x += 1;
+        }
+    }
+    let right_start = if width > RADIUS * 2 {
+        width - RADIUS
+    } else {
+        left_end
+    };
+    for x in right_start..width {
+        let (window_sum, horizontal_count) = radius3_box_edge_window_u16(column_sums, width, x);
+        let thresholded = rounded_mean_threshold_value(
+            src_data[x * STRIDE],
+            window_sum,
+            horizontal_count.saturating_mul(vertical_count).max(1),
+            offset,
+        );
+        let foreground = (thresholded != 0) ^ invert;
+        if foreground {
+            if run_start == NO_RUN {
+                run_start = x;
+            }
+        } else if run_start != NO_RUN {
+            runs.push(BinaryRun {
+                y,
+                start_x: run_start as u32,
+                end_x: x as u32,
+            });
+            run_start = NO_RUN;
+        }
+    }
+    if run_start != NO_RUN {
+        runs.push(BinaryRun {
+            y,
+            start_x: run_start as u32,
+            end_x: width as u32,
+        });
+    }
+}
+
+pub(crate) fn adaptive_mean_radius3_threshold_luma_row_dark_bright_runs_u16<const STRIDE: usize>(
+    src_data: &[u8],
+    column_sums: &[u16],
+    width: usize,
+    y: u32,
+    vertical_count: u32,
+    dark_offset: i16,
+    bright_offset: i16,
+    dark_full_upper_table: &[u32; 256],
+    bright_full_upper_table: &[u32; 256],
+    dark_runs: &mut Vec<BinaryRun>,
+    bright_runs: &mut Vec<BinaryRun>,
+) {
+    const RADIUS: usize = 3;
+    const FULL_WIDTH: u32 = 7;
+    const NO_RUN: usize = usize::MAX;
+    let mut dark_run_start = NO_RUN;
+    let mut bright_run_start = NO_RUN;
+
+    macro_rules! push_dark {
+        ($end_x:expr) => {
+            if dark_run_start != NO_RUN {
+                dark_runs.push(BinaryRun {
+                    y,
+                    start_x: dark_run_start as u32,
+                    end_x: $end_x as u32,
+                });
+                dark_run_start = NO_RUN;
+            }
+        };
+    }
+    macro_rules! push_bright {
+        ($end_x:expr) => {
+            if bright_run_start != NO_RUN {
+                bright_runs.push(BinaryRun {
+                    y,
+                    start_x: bright_run_start as u32,
+                    end_x: $end_x as u32,
+                });
+                bright_run_start = NO_RUN;
+            }
+        };
+    }
+
+    let left_end = width.min(RADIUS);
+    for x in 0..left_end {
+        let (window_sum, horizontal_count) = radius3_box_edge_window_u16(column_sums, width, x);
+        let count = horizontal_count.saturating_mul(vertical_count).max(1);
+        let pixel = src_data[x * STRIDE];
+        let dark_thresholded = rounded_mean_threshold_value(pixel, window_sum, count, dark_offset);
+        let bright_thresholded =
+            rounded_mean_threshold_value(pixel, window_sum, count, bright_offset);
+        if dark_thresholded == 0 {
+            if dark_run_start == NO_RUN {
+                dark_run_start = x;
+            }
+        } else {
+            push_dark!(x);
+        }
+        if bright_thresholded != 0 {
+            if bright_run_start == NO_RUN {
+                bright_run_start = x;
+            }
+        } else {
+            push_bright!(x);
+        }
+    }
+    if width > RADIUS * 2 {
+        let mut window_sum = column_sums[..FULL_WIDTH as usize]
+            .iter()
+            .copied()
+            .map(u32::from)
+            .sum::<u32>();
+        let count = FULL_WIDTH.saturating_mul(vertical_count).max(1);
+        let dark_row_upper_table;
+        let dark_upper_table = if count == 49 {
+            dark_full_upper_table
+        } else {
+            dark_row_upper_table = rounded_threshold_upper_table(count, dark_offset);
+            &dark_row_upper_table
+        };
+        let bright_row_upper_table;
+        let bright_upper_table = if count == 49 {
+            bright_full_upper_table
+        } else {
+            bright_row_upper_table = rounded_threshold_upper_table(count, bright_offset);
+            &bright_row_upper_table
+        };
+        let half_count = count / 2;
+        let interior_end = width - RADIUS;
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        let mut x = if (STRIDE == 1 || STRIDE == 2) && vertical_count == 7 {
+            super::neon::adaptive_mean_radius3_dark_bright_threshold_row_runs_shrn_u16(
+                src_data,
+                STRIDE,
+                column_sums,
+                width,
+                y,
+                dark_offset,
+                bright_offset,
+                &mut dark_run_start,
+                &mut bright_run_start,
+                dark_runs,
+                bright_runs,
+            )
+        } else {
+            RADIUS
+        };
+        #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+        let mut x = RADIUS;
+        if x > RADIUS && x < interior_end {
+            window_sum = column_sums[x - RADIUS..=x + RADIUS]
+                .iter()
+                .copied()
+                .map(u32::from)
+                .sum::<u32>();
+        }
+        while x < interior_end {
+            let pixel = src_data[x * STRIDE];
+            let dark_thresholded = rounded_mean_threshold_value_with_table(
+                pixel,
+                window_sum,
+                half_count,
+                dark_upper_table,
+            );
+            let bright_thresholded = rounded_mean_threshold_value_with_table(
+                pixel,
+                window_sum,
+                half_count,
+                bright_upper_table,
+            );
+            if dark_thresholded == 0 {
+                if dark_run_start == NO_RUN {
+                    dark_run_start = x;
+                }
+            } else {
+                push_dark!(x);
+            }
+            if bright_thresholded != 0 {
+                if bright_run_start == NO_RUN {
+                    bright_run_start = x;
+                }
+            } else {
+                push_bright!(x);
+            }
+            if x + 1 < interior_end {
+                window_sum = window_sum
+                    .saturating_sub(u32::from(column_sums[x - RADIUS]))
+                    .saturating_add(u32::from(column_sums[x + RADIUS + 1]));
+            }
+            x += 1;
+        }
+    }
+    let right_start = if width > RADIUS * 2 {
+        width - RADIUS
+    } else {
+        left_end
+    };
+    for x in right_start..width {
+        let (window_sum, horizontal_count) = radius3_box_edge_window_u16(column_sums, width, x);
+        let count = horizontal_count.saturating_mul(vertical_count).max(1);
+        let pixel = src_data[x * STRIDE];
+        let dark_thresholded = rounded_mean_threshold_value(pixel, window_sum, count, dark_offset);
+        let bright_thresholded =
+            rounded_mean_threshold_value(pixel, window_sum, count, bright_offset);
+        if dark_thresholded == 0 {
+            if dark_run_start == NO_RUN {
+                dark_run_start = x;
+            }
+        } else {
+            push_dark!(x);
+        }
+        if bright_thresholded != 0 {
+            if bright_run_start == NO_RUN {
+                bright_run_start = x;
+            }
+        } else {
+            push_bright!(x);
+        }
+    }
+    if dark_run_start != NO_RUN {
+        dark_runs.push(BinaryRun {
+            y,
+            start_x: dark_run_start as u32,
+            end_x: width as u32,
+        });
+    }
+    if bright_run_start != NO_RUN {
+        bright_runs.push(BinaryRun {
+            y,
+            start_x: bright_run_start as u32,
+            end_x: width as u32,
+        });
+    }
+}
+
+pub(crate) fn adaptive_mean_radius3_threshold_luma_row_compact_runs_u16<const STRIDE: usize>(
+    src_data: &[u8],
+    column_sums: &[u16],
+    width: usize,
+    vertical_count: u32,
+    offset: i16,
+    full_upper_table: &[u32; 256],
+    polarity: ThresholdPolarity,
+    runs: &mut CompactRunImage,
+) {
+    const RADIUS: usize = 3;
+    const FULL_WIDTH: u32 = 7;
+    const NO_RUN: usize = usize::MAX;
+    let invert = polarity == ThresholdPolarity::BinaryInv;
+    let mut run_start = NO_RUN;
+
+    let left_end = width.min(RADIUS);
+    for x in 0..left_end {
+        let (window_sum, horizontal_count) = radius3_box_edge_window_u16(column_sums, width, x);
+        let thresholded = rounded_mean_threshold_value(
+            src_data[x * STRIDE],
+            window_sum,
+            horizontal_count.saturating_mul(vertical_count).max(1),
+            offset,
+        );
+        let foreground = (thresholded != 0) ^ invert;
+        if foreground {
+            if run_start == NO_RUN {
+                run_start = x;
+            }
+        } else if run_start != NO_RUN {
+            runs.push_run_reserved(RowRun {
+                start_x: run_start as u16,
+                end_x: x as u16,
+            });
+            run_start = NO_RUN;
+        }
+    }
+    if width > RADIUS * 2 {
+        let mut window_sum = column_sums[..FULL_WIDTH as usize]
+            .iter()
+            .copied()
+            .map(u32::from)
+            .sum::<u32>();
+        let count = FULL_WIDTH.saturating_mul(vertical_count).max(1);
+        let row_upper_table;
+        let upper_table = if count == 49 {
+            full_upper_table
+        } else {
+            row_upper_table = rounded_threshold_upper_table(count, offset);
+            &row_upper_table
+        };
+        let half_count = count / 2;
+        let interior_end = width - RADIUS;
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        let mut x =
+            if (STRIDE == 1 || STRIDE == 2) && vertical_count == 7 && matches!(offset, 2..=10) {
+                super::neon::adaptive_mean_radius3_offset_threshold_row_compact_runs_shrn_u16(
+                    src_data,
+                    STRIDE,
+                    column_sums,
+                    width,
+                    offset,
+                    polarity,
+                    &mut run_start,
+                    runs,
+                )
+            } else {
+                RADIUS
+            };
+        #[cfg(all(
+            not(all(feature = "neon", target_arch = "aarch64")),
+            feature = "x86",
+            any(target_arch = "x86", target_arch = "x86_64")
+        ))]
+        let mut x = if STRIDE == 1 && vertical_count == 7 && matches!(offset, 2..=10) {
+            super::x86::adaptive_mean_radius3_offset_threshold_row_compact_runs_u16(
+                src_data,
+                STRIDE,
+                column_sums,
+                width,
+                offset,
+                polarity,
+                &mut run_start,
+                runs,
+            )
+        } else {
+            RADIUS
+        };
+        #[cfg(not(any(
+            all(feature = "neon", target_arch = "aarch64"),
+            all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+        )))]
+        let mut x = RADIUS;
+        if x > RADIUS && x < interior_end {
+            window_sum = column_sums[x - RADIUS..=x + RADIUS]
+                .iter()
+                .copied()
+                .map(u32::from)
+                .sum::<u32>();
+        }
+        while x < interior_end {
+            let thresholded = rounded_mean_threshold_value_with_table(
+                src_data[x * STRIDE],
+                window_sum,
+                half_count,
+                upper_table,
+            );
+            let foreground = (thresholded != 0) ^ invert;
+            if foreground {
+                if run_start == NO_RUN {
+                    run_start = x;
+                }
+            } else if run_start != NO_RUN {
+                runs.push_run_reserved(RowRun {
+                    start_x: run_start as u16,
+                    end_x: x as u16,
+                });
+                run_start = NO_RUN;
+            }
+            if x + 1 < interior_end {
+                window_sum = window_sum
+                    .saturating_sub(u32::from(column_sums[x - RADIUS]))
+                    .saturating_add(u32::from(column_sums[x + RADIUS + 1]));
+            }
+            x += 1;
+        }
+    }
+    let right_start = if width > RADIUS * 2 {
+        width - RADIUS
+    } else {
+        left_end
+    };
+    for x in right_start..width {
+        let (window_sum, horizontal_count) = radius3_box_edge_window_u16(column_sums, width, x);
+        let thresholded = rounded_mean_threshold_value(
+            src_data[x * STRIDE],
+            window_sum,
+            horizontal_count.saturating_mul(vertical_count).max(1),
+            offset,
+        );
+        let foreground = (thresholded != 0) ^ invert;
+        if foreground {
+            if run_start == NO_RUN {
+                run_start = x;
+            }
+        } else if run_start != NO_RUN {
+            runs.push_run_reserved(RowRun {
+                start_x: run_start as u16,
+                end_x: x as u16,
+            });
+            run_start = NO_RUN;
+        }
+    }
+    if run_start != NO_RUN {
+        runs.push_run_reserved(RowRun {
+            start_x: run_start as u16,
+            end_x: width as u16,
+        });
+    }
+}
+
+pub(crate) fn adaptive_mean_radius5_threshold_luma_row_compact_runs_u16<const STRIDE: usize>(
+    src_data: &[u8],
+    column_sums: &[u16],
+    width: usize,
+    vertical_count: u32,
+    offset: i16,
+    full_upper_table: &[u32; 256],
+    polarity: ThresholdPolarity,
+    runs: &mut CompactRunImage,
+) {
+    const RADIUS: usize = 5;
+    const FULL_WIDTH: u32 = 11;
+    const NO_RUN: usize = usize::MAX;
+    let invert = polarity == ThresholdPolarity::BinaryInv;
+    let mut run_start = NO_RUN;
+
+    let left_end = width.min(RADIUS);
+    for x in 0..left_end {
+        let (window_sum, horizontal_count) =
+            adaptive_box_edge_window_u16(column_sums, width, RADIUS, x);
+        let thresholded = rounded_mean_threshold_value(
+            src_data[x * STRIDE],
+            window_sum,
+            horizontal_count.saturating_mul(vertical_count).max(1),
+            offset,
+        );
+        let foreground = (thresholded != 0) ^ invert;
+        if foreground {
+            if run_start == NO_RUN {
+                run_start = x;
+            }
+        } else if run_start != NO_RUN {
+            runs.push_run_reserved(RowRun {
+                start_x: run_start as u16,
+                end_x: x as u16,
+            });
+            run_start = NO_RUN;
+        }
+    }
+
+    if width > RADIUS * 2 {
+        let mut window_sum = column_sums[..FULL_WIDTH as usize]
+            .iter()
+            .copied()
+            .map(u32::from)
+            .sum::<u32>();
+        let count = FULL_WIDTH.saturating_mul(vertical_count).max(1);
+        let row_upper_table;
+        let upper_table = if count == 121 {
+            full_upper_table
+        } else {
+            row_upper_table = rounded_threshold_upper_table(count, offset);
+            &row_upper_table
+        };
+        let half_count = count / 2;
+        let interior_end = width - RADIUS;
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        let mut x = if STRIDE == 1 || STRIDE == 2 {
+            super::neon::adaptive_mean_box_offset_threshold_row_compact_runs_shrn_u16::<5>(
+                src_data,
+                STRIDE,
+                column_sums,
+                width,
+                offset,
+                polarity,
+                &mut run_start,
+                runs,
+            )
+        } else {
+            RADIUS
+        };
+        #[cfg(all(
+            not(all(feature = "neon", target_arch = "aarch64")),
+            feature = "x86",
+            any(target_arch = "x86", target_arch = "x86_64")
+        ))]
+        let mut x = if STRIDE == 1 {
+            super::x86::adaptive_mean_box_offset_threshold_row_compact_runs_u16::<5>(
+                src_data,
+                STRIDE,
+                column_sums,
+                width,
+                offset,
+                polarity,
+                &mut run_start,
+                runs,
+            )
+        } else {
+            RADIUS
+        };
+        #[cfg(not(any(
+            all(feature = "neon", target_arch = "aarch64"),
+            all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+        )))]
+        let mut x = RADIUS;
+        if x > RADIUS && x < interior_end {
+            window_sum = column_sums[x - RADIUS..=x + RADIUS]
+                .iter()
+                .copied()
+                .map(u32::from)
+                .sum::<u32>();
+        }
+        while x < interior_end {
+            let thresholded = rounded_mean_threshold_value_with_table(
+                src_data[x * STRIDE],
+                window_sum,
+                half_count,
+                upper_table,
+            );
+            let foreground = (thresholded != 0) ^ invert;
+            if foreground {
+                if run_start == NO_RUN {
+                    run_start = x;
+                }
+            } else if run_start != NO_RUN {
+                runs.push_run_reserved(RowRun {
+                    start_x: run_start as u16,
+                    end_x: x as u16,
+                });
+                run_start = NO_RUN;
+            }
+            if x + 1 < interior_end {
+                window_sum = window_sum
+                    .saturating_sub(u32::from(column_sums[x - RADIUS]))
+                    .saturating_add(u32::from(column_sums[x + RADIUS + 1]));
+            }
+            x += 1;
+        }
+    }
+
+    let right_start = if width > RADIUS * 2 {
+        width - RADIUS
+    } else {
+        left_end
+    };
+    for x in right_start..width {
+        let (window_sum, horizontal_count) =
+            adaptive_box_edge_window_u16(column_sums, width, RADIUS, x);
+        let thresholded = rounded_mean_threshold_value(
+            src_data[x * STRIDE],
+            window_sum,
+            horizontal_count.saturating_mul(vertical_count).max(1),
+            offset,
+        );
+        let foreground = (thresholded != 0) ^ invert;
+        if foreground {
+            if run_start == NO_RUN {
+                run_start = x;
+            }
+        } else if run_start != NO_RUN {
+            runs.push_run_reserved(RowRun {
+                start_x: run_start as u16,
+                end_x: x as u16,
+            });
+            run_start = NO_RUN;
+        }
+    }
+    if run_start != NO_RUN {
+        runs.push_run_reserved(RowRun {
+            start_x: run_start as u16,
+            end_x: width as u16,
+        });
+    }
+}
+
+pub(crate) fn adaptive_mean_threshold_luma_row_compact_runs_u16<const STRIDE: usize>(
+    src_data: &[u8],
+    column_sums: &[u16],
+    width: usize,
+    radius: usize,
+    vertical_count: u32,
+    offset: i16,
+    polarity: ThresholdPolarity,
+    runs: &mut CompactRunImage,
+) {
+    const NO_RUN: usize = usize::MAX;
+    let invert = polarity == ThresholdPolarity::BinaryInv;
+    let mut run_start = NO_RUN;
+
+    let left_end = width.min(radius);
+    for x in 0..left_end {
+        let (window_sum, horizontal_count) =
+            adaptive_box_edge_window_u16(column_sums, width, radius, x);
+        let thresholded = rounded_mean_threshold_value(
+            src_data[x * STRIDE],
+            window_sum,
+            horizontal_count.saturating_mul(vertical_count).max(1),
+            offset,
+        );
+        let foreground = (thresholded != 0) ^ invert;
+        if foreground {
+            if run_start == NO_RUN {
+                run_start = x;
+            }
+        } else if run_start != NO_RUN {
+            runs.push_run_reserved(RowRun {
+                start_x: run_start as u16,
+                end_x: x as u16,
+            });
+            run_start = NO_RUN;
+        }
+    }
+
+    if width > radius.saturating_mul(2) {
+        let full_width = radius.saturating_mul(2).saturating_add(1);
+        let count = (full_width as u32).saturating_mul(vertical_count).max(1);
+        let half_count = count / 2;
+        let interior_end = width - radius;
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        let mut x = if STRIDE == 1 || STRIDE == 2 {
+            match radius {
+                5 => {
+                    super::neon::adaptive_mean_box_offset_threshold_row_compact_runs_shrn_u16::<5>(
+                        src_data,
+                        STRIDE,
+                        column_sums,
+                        width,
+                        offset,
+                        polarity,
+                        &mut run_start,
+                        runs,
+                    )
+                }
+                6 => {
+                    super::neon::adaptive_mean_box_offset_threshold_row_compact_runs_shrn_u16::<6>(
+                        src_data,
+                        STRIDE,
+                        column_sums,
+                        width,
+                        offset,
+                        polarity,
+                        &mut run_start,
+                        runs,
+                    )
+                }
+                7 => {
+                    super::neon::adaptive_mean_box_offset_threshold_row_compact_runs_shrn_u16::<7>(
+                        src_data,
+                        STRIDE,
+                        column_sums,
+                        width,
+                        offset,
+                        polarity,
+                        &mut run_start,
+                        runs,
+                    )
+                }
+                _ => radius,
+            }
+        } else {
+            radius
+        };
+        #[cfg(all(
+            not(all(feature = "neon", target_arch = "aarch64")),
+            feature = "x86",
+            any(target_arch = "x86", target_arch = "x86_64")
+        ))]
+        let mut x = if STRIDE == 1 {
+            match radius {
+                5 => super::x86::adaptive_mean_box_offset_threshold_row_compact_runs_u16::<5>(
+                    src_data,
+                    STRIDE,
+                    column_sums,
+                    width,
+                    offset,
+                    polarity,
+                    &mut run_start,
+                    runs,
+                ),
+                6 => super::x86::adaptive_mean_box_offset_threshold_row_compact_runs_u16::<6>(
+                    src_data,
+                    STRIDE,
+                    column_sums,
+                    width,
+                    offset,
+                    polarity,
+                    &mut run_start,
+                    runs,
+                ),
+                7 => super::x86::adaptive_mean_box_offset_threshold_row_compact_runs_u16::<7>(
+                    src_data,
+                    STRIDE,
+                    column_sums,
+                    width,
+                    offset,
+                    polarity,
+                    &mut run_start,
+                    runs,
+                ),
+                _ => radius,
+            }
+        } else {
+            radius
+        };
+        #[cfg(not(any(
+            all(feature = "neon", target_arch = "aarch64"),
+            all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+        )))]
+        let mut x = radius;
+        if x < interior_end {
+            let mut window_sum = column_sums[x - radius..=x + radius]
+                .iter()
+                .copied()
+                .map(u32::from)
+                .sum::<u32>();
+            if interior_end.saturating_sub(x) <= 16 {
+                while x < interior_end {
+                    let thresholded = rounded_mean_threshold_value(
+                        src_data[x * STRIDE],
+                        window_sum,
+                        count,
+                        offset,
+                    );
+                    let foreground = (thresholded != 0) ^ invert;
+                    if foreground {
+                        if run_start == NO_RUN {
+                            run_start = x;
+                        }
+                    } else if run_start != NO_RUN {
+                        runs.push_run_reserved(RowRun {
+                            start_x: run_start as u16,
+                            end_x: x as u16,
+                        });
+                        run_start = NO_RUN;
+                    }
+                    if x + 1 < interior_end {
+                        window_sum = window_sum
+                            .saturating_sub(u32::from(column_sums[x - radius]))
+                            .saturating_add(u32::from(column_sums[x + radius + 1]));
+                    }
+                    x += 1;
+                }
+            } else {
+                let upper_table = rounded_threshold_upper_table(count, offset);
+                while x < interior_end {
+                    let thresholded = rounded_mean_threshold_value_with_table(
+                        src_data[x * STRIDE],
+                        window_sum,
+                        half_count,
+                        &upper_table,
+                    );
+                    let foreground = (thresholded != 0) ^ invert;
+                    if foreground {
+                        if run_start == NO_RUN {
+                            run_start = x;
+                        }
+                    } else if run_start != NO_RUN {
+                        runs.push_run_reserved(RowRun {
+                            start_x: run_start as u16,
+                            end_x: x as u16,
+                        });
+                        run_start = NO_RUN;
+                    }
+                    if x + 1 < interior_end {
+                        window_sum = window_sum
+                            .saturating_sub(u32::from(column_sums[x - radius]))
+                            .saturating_add(u32::from(column_sums[x + radius + 1]));
+                    }
+                    x += 1;
+                }
+            }
+        }
+    }
+
+    let right_start = if width > radius.saturating_mul(2) {
+        width - radius
+    } else {
+        left_end
+    };
+    for x in right_start..width {
+        let (window_sum, horizontal_count) =
+            adaptive_box_edge_window_u16(column_sums, width, radius, x);
+        let thresholded = rounded_mean_threshold_value(
+            src_data[x * STRIDE],
+            window_sum,
+            horizontal_count.saturating_mul(vertical_count).max(1),
+            offset,
+        );
+        let foreground = (thresholded != 0) ^ invert;
+        if foreground {
+            if run_start == NO_RUN {
+                run_start = x;
+            }
+        } else if run_start != NO_RUN {
+            runs.push_run_reserved(RowRun {
+                start_x: run_start as u16,
+                end_x: x as u16,
+            });
+            run_start = NO_RUN;
+        }
+    }
+    if run_start != NO_RUN {
+        runs.push_run_reserved(RowRun {
+            start_x: run_start as u16,
+            end_x: width as u16,
+        });
+    }
+}
+
+pub(crate) fn adaptive_mean_threshold_luma_row_compact_runs_mask_u16<const STRIDE: usize>(
+    src_data: &[u8],
+    column_sums: &[u16],
+    width: usize,
+    radius: usize,
+    vertical_count: u32,
+    offset: i16,
+    polarity: ThresholdPolarity,
+    runs: &mut CompactRunImage,
+    mask_row: &mut [u8],
+) {
+    const NO_RUN: usize = usize::MAX;
+    let width = width.min(mask_row.len());
+    let invert = polarity == ThresholdPolarity::BinaryInv;
+    let mut run_start = NO_RUN;
+
+    let left_end = width.min(radius);
+    for x in 0..left_end {
+        let (window_sum, horizontal_count) =
+            adaptive_box_edge_window_u16(column_sums, width, radius, x);
+        let thresholded = rounded_mean_threshold_value(
+            src_data[x * STRIDE],
+            window_sum,
+            horizontal_count.saturating_mul(vertical_count).max(1),
+            offset,
+        );
+        let foreground = (thresholded != 0) ^ invert;
+        if foreground {
+            mask_row[x] = 255;
+            if run_start == NO_RUN {
+                run_start = x;
+            }
+        } else {
+            mask_row[x] = 0;
+            if run_start != NO_RUN {
+                runs.push_run_reserved(RowRun {
+                    start_x: run_start as u16,
+                    end_x: x as u16,
+                });
+                run_start = NO_RUN;
+            }
+        }
+    }
+
+    if width > radius.saturating_mul(2) {
+        let full_width = radius.saturating_mul(2).saturating_add(1);
+        let count = (full_width as u32).saturating_mul(vertical_count).max(1);
+        let half_count = count / 2;
+        let interior_end = width - radius;
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        let mut x = if STRIDE == 1 || STRIDE == 2 {
+            match radius {
+                5 => {
+                    super::neon::adaptive_mean_box_offset_threshold_row_compact_runs_mask_shrn_u16::<
+                        5,
+                    >(
+                        src_data,
+                        STRIDE,
+                        column_sums,
+                        width,
+                        offset,
+                        polarity,
+                        &mut run_start,
+                        runs,
+                        mask_row,
+                    )
+                }
+                6 => {
+                    super::neon::adaptive_mean_box_offset_threshold_row_compact_runs_mask_shrn_u16::<
+                        6,
+                    >(
+                        src_data,
+                        STRIDE,
+                        column_sums,
+                        width,
+                        offset,
+                        polarity,
+                        &mut run_start,
+                        runs,
+                        mask_row,
+                    )
+                }
+                7 => {
+                    super::neon::adaptive_mean_box_offset_threshold_row_compact_runs_mask_shrn_u16::<
+                        7,
+                    >(
+                        src_data,
+                        STRIDE,
+                        column_sums,
+                        width,
+                        offset,
+                        polarity,
+                        &mut run_start,
+                        runs,
+                        mask_row,
+                    )
+                }
+                _ => radius,
+            }
+        } else {
+            radius
+        };
+        #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+        let mut x = radius;
+        if x < interior_end {
+            let mut window_sum = column_sums[x - radius..=x + radius]
+                .iter()
+                .copied()
+                .map(u32::from)
+                .sum::<u32>();
+            if interior_end.saturating_sub(x) <= 16 {
+                while x < interior_end {
+                    let thresholded = rounded_mean_threshold_value(
+                        src_data[x * STRIDE],
+                        window_sum,
+                        count,
+                        offset,
+                    );
+                    let foreground = (thresholded != 0) ^ invert;
+                    if foreground {
+                        mask_row[x] = 255;
+                        if run_start == NO_RUN {
+                            run_start = x;
+                        }
+                    } else {
+                        mask_row[x] = 0;
+                        if run_start != NO_RUN {
+                            runs.push_run_reserved(RowRun {
+                                start_x: run_start as u16,
+                                end_x: x as u16,
+                            });
+                            run_start = NO_RUN;
+                        }
+                    }
+                    if x + 1 < interior_end {
+                        window_sum = window_sum
+                            .saturating_sub(u32::from(column_sums[x - radius]))
+                            .saturating_add(u32::from(column_sums[x + radius + 1]));
+                    }
+                    x += 1;
+                }
+            } else {
+                let upper_table = rounded_threshold_upper_table(count, offset);
+                while x < interior_end {
+                    let thresholded = rounded_mean_threshold_value_with_table(
+                        src_data[x * STRIDE],
+                        window_sum,
+                        half_count,
+                        &upper_table,
+                    );
+                    let foreground = (thresholded != 0) ^ invert;
+                    if foreground {
+                        mask_row[x] = 255;
+                        if run_start == NO_RUN {
+                            run_start = x;
+                        }
+                    } else {
+                        mask_row[x] = 0;
+                        if run_start != NO_RUN {
+                            runs.push_run_reserved(RowRun {
+                                start_x: run_start as u16,
+                                end_x: x as u16,
+                            });
+                            run_start = NO_RUN;
+                        }
+                    }
+                    if x + 1 < interior_end {
+                        window_sum = window_sum
+                            .saturating_sub(u32::from(column_sums[x - radius]))
+                            .saturating_add(u32::from(column_sums[x + radius + 1]));
+                    }
+                    x += 1;
+                }
+            }
+        }
+    }
+
+    let right_start = if width > radius.saturating_mul(2) {
+        width - radius
+    } else {
+        left_end
+    };
+    for x in right_start..width {
+        let (window_sum, horizontal_count) =
+            adaptive_box_edge_window_u16(column_sums, width, radius, x);
+        let thresholded = rounded_mean_threshold_value(
+            src_data[x * STRIDE],
+            window_sum,
+            horizontal_count.saturating_mul(vertical_count).max(1),
+            offset,
+        );
+        let foreground = (thresholded != 0) ^ invert;
+        if foreground {
+            mask_row[x] = 255;
+            if run_start == NO_RUN {
+                run_start = x;
+            }
+        } else {
+            mask_row[x] = 0;
+            if run_start != NO_RUN {
+                runs.push_run_reserved(RowRun {
+                    start_x: run_start as u16,
+                    end_x: x as u16,
+                });
+                run_start = NO_RUN;
+            }
+        }
+    }
+    if run_start != NO_RUN {
+        runs.push_run_reserved(RowRun {
+            start_x: run_start as u16,
+            end_x: width as u16,
+        });
+    }
+}
+
+pub(crate) fn adaptive_mean_threshold_luma_row_bitmask_u16<const STRIDE: usize>(
+    src_data: &[u8],
+    column_sums: &[u16],
+    width: usize,
+    radius: usize,
+    vertical_count: u32,
+    offset: i16,
+    full_upper_table: &[u32; 256],
+    polarity: ThresholdPolarity,
+    row_words: &mut [u64],
+) {
+    row_words.fill(0);
+    let invert = polarity == ThresholdPolarity::BinaryInv;
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    let neon_offset_fits = {
+        let adjusted = i32::from(offset).saturating_add(1);
+        adjusted >= 0
+            && (adjusted as u32)
+                .saturating_mul((radius.saturating_mul(2).saturating_add(1) as u32).pow(2))
+                <= u32::from(u16::MAX)
+    };
+
+    let left_end = width.min(radius);
+    for x in 0..left_end {
+        let (window_sum, horizontal_count) =
+            adaptive_box_edge_window_u16(column_sums, width, radius, x);
+        let thresholded = rounded_mean_threshold_value(
+            src_data[x * STRIDE],
+            window_sum,
+            horizontal_count.saturating_mul(vertical_count).max(1),
+            offset,
+        );
+        if (thresholded != 0) ^ invert {
+            set_threshold_bit(row_words, x);
+        }
+    }
+    if width > radius.saturating_mul(2) {
+        let full_width = radius.saturating_mul(2).saturating_add(1);
+        let mut window_sum = column_sums[..full_width]
+            .iter()
+            .copied()
+            .map(u32::from)
+            .sum::<u32>();
+        let count = (full_width as u32).saturating_mul(vertical_count).max(1);
+        let row_upper_table;
+        let full_count = (full_width as u32).saturating_mul(full_width as u32);
+        let upper_table = if count == full_count {
+            full_upper_table
+        } else {
+            row_upper_table = rounded_threshold_upper_table(count, offset);
+            &row_upper_table
+        };
+        let half_count = count / 2;
+        let interior_end = width - radius;
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        let mut x = if STRIDE == 1 || STRIDE == 2 {
+            match radius {
+                3 if vertical_count == 7 && neon_offset_fits => {
+                    super::neon::adaptive_mean_radius3_offset_threshold_row_bitmask_shrn_u16(
+                        src_data,
+                        STRIDE,
+                        column_sums,
+                        width,
+                        offset,
+                        polarity,
+                        row_words,
+                    )
+                }
+                5 if vertical_count == 11 && neon_offset_fits => {
+                    super::neon::adaptive_mean_box_offset_threshold_row_bitmask_shrn_u16::<5>(
+                        src_data,
+                        STRIDE,
+                        column_sums,
+                        width,
+                        offset,
+                        polarity,
+                        row_words,
+                    )
+                }
+                6 if vertical_count == 13 && neon_offset_fits => {
+                    super::neon::adaptive_mean_box_offset_threshold_row_bitmask_shrn_u16::<6>(
+                        src_data,
+                        STRIDE,
+                        column_sums,
+                        width,
+                        offset,
+                        polarity,
+                        row_words,
+                    )
+                }
+                7 if vertical_count == 15 && neon_offset_fits => {
+                    super::neon::adaptive_mean_box_offset_threshold_row_bitmask_shrn_u16::<7>(
+                        src_data,
+                        STRIDE,
+                        column_sums,
+                        width,
+                        offset,
+                        polarity,
+                        row_words,
+                    )
+                }
+                _ => radius,
+            }
+        } else {
+            radius
+        };
+        #[cfg(all(
+            not(all(feature = "neon", target_arch = "aarch64")),
+            feature = "x86",
+            any(target_arch = "x86", target_arch = "x86_64")
+        ))]
+        let mut x = if STRIDE == 1 && radius == 3 && vertical_count == 7 && matches!(offset, 2..=10)
+        {
+            super::x86::adaptive_mean_radius3_offset_threshold_row_bitmask_u16(
+                src_data,
+                STRIDE,
+                column_sums,
+                width,
+                offset,
+                polarity,
+                row_words,
+            )
+        } else {
+            radius
+        };
+        #[cfg(not(any(
+            all(feature = "neon", target_arch = "aarch64"),
+            all(
+                not(all(feature = "neon", target_arch = "aarch64")),
+                feature = "x86",
+                any(target_arch = "x86", target_arch = "x86_64")
+            )
+        )))]
+        let mut x = radius;
+        if x > radius && x < interior_end {
+            window_sum = column_sums[x - radius..=x + radius]
+                .iter()
+                .copied()
+                .map(u32::from)
+                .sum::<u32>();
+        }
+        while x < interior_end {
+            let thresholded = rounded_mean_threshold_value_with_table(
+                src_data[x * STRIDE],
+                window_sum,
+                half_count,
+                upper_table,
+            );
+            if (thresholded != 0) ^ invert {
+                set_threshold_bit(row_words, x);
+            }
+            if x + 1 < interior_end {
+                window_sum = window_sum
+                    .saturating_sub(u32::from(column_sums[x - radius]))
+                    .saturating_add(u32::from(column_sums[x + radius + 1]));
+            }
+            x += 1;
+        }
+    }
+    let right_start = if width > radius.saturating_mul(2) {
+        width - radius
+    } else {
+        left_end
+    };
+    for x in right_start..width {
+        let (window_sum, horizontal_count) =
+            adaptive_box_edge_window_u16(column_sums, width, radius, x);
+        let thresholded = rounded_mean_threshold_value(
+            src_data[x * STRIDE],
+            window_sum,
+            horizontal_count.saturating_mul(vertical_count).max(1),
+            offset,
+        );
+        if (thresholded != 0) ^ invert {
+            set_threshold_bit(row_words, x);
+        }
+    }
+}
+
+#[inline(always)]
+fn set_threshold_bit(row_words: &mut [u64], x: usize) {
+    row_words[x >> 6] |= 1u64 << (x & 63);
 }
 
 pub(crate) fn adaptive_mean_radius3_threshold_luma_row(

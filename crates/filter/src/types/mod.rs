@@ -78,9 +78,49 @@ impl EdgeConfig {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ClaheConfig {
+    /// Width of each CLAHE tile in pixels.
+    ///
+    /// This is not an OpenCV-style tile grid count. Use
+    /// [`ClaheConfig::from_grid`] when translating a grid such as `8x8` into
+    /// pixel tile dimensions for a known frame size.
     pub tile_width: u32,
+    /// Height of each CLAHE tile in pixels.
     pub tile_height: u32,
+    /// Per-bin clip limit. `0` disables clipping.
     pub clip_limit: u32,
+}
+
+impl ClaheConfig {
+    pub fn pixel_tiles(tile_width: u32, tile_height: u32, clip_limit: u32) -> Self {
+        Self {
+            tile_width: tile_width.max(1),
+            tile_height: tile_height.max(1),
+            clip_limit,
+        }
+    }
+
+    pub fn from_grid(
+        frame_width: u32,
+        frame_height: u32,
+        grid_width: u32,
+        grid_height: u32,
+        clip_limit: u32,
+    ) -> Self {
+        let grid_width = grid_width.max(1);
+        let grid_height = grid_height.max(1);
+        Self {
+            tile_width: frame_width.max(1).div_ceil(grid_width),
+            tile_height: frame_height.max(1).div_ceil(grid_height),
+            clip_limit,
+        }
+    }
+
+    pub fn derived_grid(self, frame_width: u32, frame_height: u32) -> (u32, u32) {
+        (
+            frame_width.max(1).div_ceil(self.tile_width.max(1)),
+            frame_height.max(1).div_ceil(self.tile_height.max(1)),
+        )
+    }
 }
 
 pub struct FrameToFrameArgs<'a> {
@@ -433,6 +473,7 @@ pub struct ImagePyramidConfig {
 
 pub struct ImagePyramid {
     pub(crate) config: ImagePyramidConfig,
+    pub(crate) metrics: CvMetricsState,
 }
 
 #[derive(Default)]
