@@ -665,15 +665,44 @@ fn best_threshold_decode(
     if values.is_empty() {
         return decoder.decode_packed_bytes([0u8; 7]);
     }
-    let mut thresholds = [0u8; 256];
-    let threshold_count = candidate_thresholds_into(values, &mut thresholds);
+    let byte_count = packed_marker_bytes(decoder.dictionary.marker_size);
+    let mut sorted = [(0u8, 0usize); 49];
+    for (index, value) in values.iter().copied().enumerate() {
+        sorted[index] = (value, index);
+    }
+    sorted[..values.len()].sort_unstable_by_key(|(value, _)| *value);
+    let mut key = 0u64;
+    for index in 0..values.len() {
+        key |= key_bit_for_index(index, byte_count);
+    }
     let mut best_success = None::<DecodedMarker>;
     let mut best_reject = DecodeReject::TooManyCorrections {
         best_distance: u8::MAX,
         max: decoder.max_correction_bits,
     };
-    for threshold in thresholds[..threshold_count].iter().copied() {
-        match decode_with_threshold(decoder, values, threshold) {
+    let mut unique_start = 0usize;
+    let mut off_start = 0usize;
+    let mut last_threshold = None::<u8>;
+    while unique_start < values.len() {
+        let previous = sorted[unique_start].0;
+        let mut next_start = unique_start + 1;
+        while next_start < values.len() && sorted[next_start].0 == previous {
+            next_start += 1;
+        }
+        if next_start >= values.len() {
+            break;
+        }
+        let current = sorted[next_start].0;
+        let threshold = ((u16::from(previous) + u16::from(current)) / 2) as u8;
+        unique_start = next_start;
+        if last_threshold == Some(threshold) {
+            continue;
+        }
+        while off_start < values.len() && sorted[off_start].0 < threshold {
+            key &= !key_bit_for_index(sorted[off_start].1, byte_count);
+            off_start += 1;
+        }
+        match decoder.decode_packed_key(key) {
             Ok(decoded) => {
                 if decoded.hamming_distance == 0 {
                     return Ok(decoded);
@@ -699,6 +728,33 @@ fn best_threshold_decode(
             }
             Err(rejection) => best_reject = rejection,
         }
+        last_threshold = Some(threshold);
+    }
+    match decode_with_threshold(decoder, values, 128) {
+        Ok(decoded) => {
+            if decoded.hamming_distance == 0 {
+                return Ok(decoded);
+            }
+            if best_success
+                .map(|best| decoded.hamming_distance < best.hamming_distance)
+                .unwrap_or(true)
+            {
+                best_success = Some(decoded);
+            }
+        }
+        Err(DecodeReject::TooManyCorrections { best_distance, max }) => {
+            let replace = match best_reject {
+                DecodeReject::TooManyCorrections {
+                    best_distance: current,
+                    ..
+                } => best_distance < current,
+                _ => false,
+            };
+            if replace {
+                best_reject = DecodeReject::TooManyCorrections { best_distance, max };
+            }
+        }
+        Err(rejection) => best_reject = rejection,
     }
     best_success.ok_or(best_reject)
 }
@@ -708,35 +764,27 @@ fn decode_with_threshold(
     values: &[u8],
     threshold: u8,
 ) -> Result<DecodedMarker, DecodeReject> {
-    let mut packed = [0u8; 7];
-    for (index, value) in values.iter().enumerate() {
-        if *value >= threshold {
-            packed[index / 8] |= 1 << (7 - (index % 8));
-        }
-    }
-    decoder.decode_packed_bytes(packed)
+    let byte_count = packed_marker_bytes(decoder.dictionary.marker_size);
+    decoder.decode_packed_key(threshold_key_from_values(values, threshold, byte_count))
 }
 
-fn candidate_thresholds_into(values: &[u8], out: &mut [u8; 256]) -> usize {
-    let mut present = [false; 256];
-    for value in values {
-        present[*value as usize] = true;
-    }
-    let mut previous = None::<u8>;
-    let mut count = 0usize;
-    for value in 0..=255u16 {
-        if !present[value as usize] {
-            continue;
+fn threshold_key_from_values(values: &[u8], threshold: u8, byte_count: usize) -> u64 {
+    let mut key = 0u64;
+    for (index, value) in values.iter().enumerate() {
+        if *value >= threshold {
+            key |= key_bit_for_index(index, byte_count);
         }
-        let current = value as u8;
-        if let Some(previous) = previous {
-            out[count] = ((u16::from(previous) + u16::from(current)) / 2) as u8;
-            count += 1;
-        }
-        previous = Some(current);
     }
-    out[count] = 128;
-    count + 1
+    key
+}
+
+fn key_bit_for_index(index: usize, byte_count: usize) -> u64 {
+    let byte_index = index / 8;
+    if byte_index >= byte_count {
+        return 0;
+    }
+    let bit_in_byte = 7 - (index & 7);
+    1u64 << ((byte_count - 1 - byte_index) * 8 + bit_in_byte)
 }
 
 impl BitGrid {
@@ -812,6 +860,15 @@ impl QuadDecoder {
         )
     }
 
+    fn decode_packed_key(&self, key: u64) -> Result<DecodedMarker, DecodeReject> {
+        decode_packed_key_with_lookup(
+            self.dictionary,
+            self.max_correction_bits,
+            &self.exact_lookup,
+            key,
+        )
+    }
+
     pub fn decode_bits(&self, bits: &BitGrid) -> Result<DecodedMarker, DecodeReject> {
         if bits.size != self.dictionary.marker_size {
             return Err(DecodeReject::WrongSize {
@@ -841,31 +898,24 @@ fn decode_packed_bytes_with_lookup(
         return Err(DecodeReject::EmptyDictionary);
     }
     let byte_count = packed_marker_bytes(dictionary.marker_size);
-    let candidate_key = if !exact_lookup.is_empty() {
-        let key = exact_lookup_key(candidate, byte_count);
-        if let Ok(index) = exact_lookup.binary_search_by_key(&key, |entry| entry.key) {
-            let entry = exact_lookup[index];
-            return Ok(DecodedMarker {
-                id: entry.id,
-                rotation: entry.rotation,
-                hamming_distance: 0,
-            });
-        }
-        Some(key)
-    } else {
-        None
-    };
+    let candidate_key = exact_lookup_key(candidate, byte_count);
+    if !exact_lookup.is_empty() {
+        return decode_packed_key_with_lookup(
+            dictionary,
+            max_correction_bits,
+            exact_lookup,
+            candidate_key,
+        );
+    }
     if max_correction_bits == 0 {
-        if exact_lookup.is_empty() {
-            for marker in dictionary.marker_iter() {
-                for (rotation, marker_bytes) in marker.rotations.iter().enumerate() {
-                    if candidate[..byte_count] == marker_bytes[..byte_count] {
-                        return Ok(DecodedMarker {
-                            id: marker.id,
-                            rotation: rotation as u8,
-                            hamming_distance: 0,
-                        });
-                    }
+        for marker in dictionary.marker_iter() {
+            for (rotation, marker_bytes) in marker.rotations.iter().enumerate() {
+                if candidate[..byte_count] == marker_bytes[..byte_count] {
+                    return Ok(DecodedMarker {
+                        id: marker.id,
+                        rotation: rotation as u8,
+                        hamming_distance: 0,
+                    });
                 }
             }
         }
@@ -879,14 +929,13 @@ fn decode_packed_bytes_with_lookup(
         rotation: 0,
         hamming_distance: u8::MAX,
     };
-    if !exact_lookup.is_empty() {
-        let candidate_key = candidate_key.expect("candidate key exists when exact lookup is used");
-        for entry in exact_lookup {
-            let distance = (candidate_key ^ entry.key).count_ones() as u8;
+    for marker in dictionary.marker_iter() {
+        for (rotation, marker_bytes) in marker.rotations.iter().enumerate() {
+            let distance = hamming_bytes(candidate, *marker_bytes, byte_count);
             if distance < best.hamming_distance {
                 best = DecodedMarker {
-                    id: entry.id,
-                    rotation: entry.rotation,
+                    id: marker.id,
+                    rotation: rotation as u8,
                     hamming_distance: distance,
                 };
                 if distance == 0 {
@@ -894,20 +943,55 @@ fn decode_packed_bytes_with_lookup(
                 }
             }
         }
-    } else {
-        for marker in dictionary.marker_iter() {
-            for (rotation, marker_bytes) in marker.rotations.iter().enumerate() {
-                let distance = hamming_bytes(candidate, *marker_bytes, byte_count);
-                if distance < best.hamming_distance {
-                    best = DecodedMarker {
-                        id: marker.id,
-                        rotation: rotation as u8,
-                        hamming_distance: distance,
-                    };
-                    if distance == 0 {
-                        return Ok(best);
-                    }
-                }
+    }
+    if best.hamming_distance > max_correction_bits {
+        return Err(DecodeReject::TooManyCorrections {
+            best_distance: best.hamming_distance,
+            max: max_correction_bits,
+        });
+    }
+    Ok(best)
+}
+
+fn decode_packed_key_with_lookup(
+    dictionary: &ArucoDictionary,
+    max_correction_bits: u8,
+    exact_lookup: &[ExactLookupEntry],
+    candidate_key: u64,
+) -> Result<DecodedMarker, DecodeReject> {
+    if dictionary.marker_len() == 0 {
+        return Err(DecodeReject::EmptyDictionary);
+    }
+    if let Ok(index) = exact_lookup.binary_search_by_key(&candidate_key, |entry| entry.key) {
+        let entry = exact_lookup[index];
+        return Ok(DecodedMarker {
+            id: entry.id,
+            rotation: entry.rotation,
+            hamming_distance: 0,
+        });
+    }
+    if max_correction_bits == 0 {
+        return Err(DecodeReject::TooManyCorrections {
+            best_distance: 1,
+            max: 0,
+        });
+    }
+
+    let mut best = DecodedMarker {
+        id: 0,
+        rotation: 0,
+        hamming_distance: u8::MAX,
+    };
+    for entry in exact_lookup {
+        let distance = (candidate_key ^ entry.key).count_ones() as u8;
+        if distance < best.hamming_distance {
+            best = DecodedMarker {
+                id: entry.id,
+                rotation: entry.rotation,
+                hamming_distance: distance,
+            };
+            if distance == 0 {
+                return Ok(best);
             }
         }
     }
