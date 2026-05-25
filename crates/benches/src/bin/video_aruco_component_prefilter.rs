@@ -1683,6 +1683,7 @@ struct Args {
     quad_single_trace_plus_hull: bool,
     quad_preserve_contour_points: bool,
     quad_proposal_mode: QuadProposalMode,
+    fallback_extrema_min_roi_area: usize,
     roi_report_mode: RoiReportMode,
     roi_timing_diagnostics: bool,
     roi_quads_parallel: bool,
@@ -2740,6 +2741,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .unwrap_or_else(|| "dp-fallback-run-boundary-extrema".to_string())
                 .as_str(),
         )?,
+        fallback_extrema_min_roi_area: arg_value(&raw, "--fallback-extrema-min-roi-area")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(0),
         roi_report_mode: match arg_value(&raw, "--roi-report-mode")
             .unwrap_or_else(|| "fast-no-report".to_string())
             .as_str()
@@ -9897,7 +9902,8 @@ fn maybe_apply_run_boundary_after_dp(
         }
         QuadProposalMode::DouglasPeuckerFallbackRunBoundaryExtrema
         | QuadProposalMode::DouglasPeuckerSelectiveRunBoundaryExtrema
-            if worker.roi_quads.items.len() == before_quads =>
+            if worker.roi_quads.items.len() == before_quads
+                && roi_area(roi) >= args.fallback_extrema_min_roi_area =>
         {
             apply_run_boundary_extrema_quads_into(
                 args,
