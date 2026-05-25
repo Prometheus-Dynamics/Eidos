@@ -2,7 +2,7 @@ pub(crate) use crate::dictionary::{hamming_bytes, packed_marker_bytes};
 pub(crate) use crate::{
     ArucoDetection2d, ArucoDetections, ArucoDictionary, ArucoQuad, ArucoQuads, EidosResult,
 };
-pub(crate) use eidos_core::FrameLease;
+pub(crate) use eidos_core::{EidosError, FrameLease};
 pub(crate) use eidos_frame::{LumaPolicy, LumaRows, luma_source};
 pub(crate) use eidos_sampling::{
     BorderMode, SamplePoint, SampleQuad, sample_luma, sample_quad_point,
@@ -340,10 +340,42 @@ impl BitGridSampler {
     ) -> EidosResult<usize> {
         let source = luma_source(args.frame, LumaPolicy::PreferNative)?;
         let rows = source.rows()?;
+        self.sample_payload_values_from_rows(rows, args.quad, values)
+    }
+
+    fn sample_payload_values_from_rows(
+        &self,
+        rows: LumaRows<'_>,
+        quad_arg: &ArucoQuad,
+        values: &mut [u8; 49],
+    ) -> EidosResult<usize> {
+        if matches!(
+            self.config.sample_mode,
+            BitGridSampleMode::Mean3x3
+                | BitGridSampleMode::Mean3x3Otsu
+                | BitGridSampleMode::Mean3x3BorderAdaptive
+                | BitGridSampleMode::Mean3x3BorderSweep3
+                | BitGridSampleMode::Mean3x3MinMax
+                | BitGridSampleMode::Mean3x3ThresholdSweep5
+                | BitGridSampleMode::Mean3x3ThresholdSweep7
+                | BitGridSampleMode::Mean3x3BestHamming
+        ) {
+            if let Some(data) = rows.contiguous_data() {
+                if rows.width() > 0 && rows.len() > 0 {
+                    return self.sample_payload_values_mean3x3_contiguous(
+                        data,
+                        rows.width(),
+                        rows.len(),
+                        quad_arg,
+                        values,
+                    );
+                }
+            }
+        }
         let marker_size = self.config.marker_size as usize;
         let border_bits = self.config.border_bits as usize;
         let sample_size = marker_size + border_bits * 2;
-        let quad = sample_quad_from_aruco(args.quad);
+        let quad = sample_quad_from_aruco(quad_arg);
         let mut count = 0usize;
         for y in 0..marker_size {
             let sample_y = y + border_bits;
@@ -354,6 +386,55 @@ impl BitGridSampler {
                 let sample = sample_quad_point(quad, u, v);
                 values[count] =
                     self.sample_cell(rows, sample.x.round() as i32, sample.y.round() as i32)?;
+                count += 1;
+            }
+        }
+        Ok(count)
+    }
+
+    fn sample_payload_values_mean3x3_contiguous(
+        &self,
+        data: &[u8],
+        width: usize,
+        height: usize,
+        aruco_quad: &ArucoQuad,
+        values: &mut [u8; 49],
+    ) -> EidosResult<usize> {
+        let marker_size = self.config.marker_size as usize;
+        let border_bits = self.config.border_bits as usize;
+        let sample_size = marker_size + border_bits * 2;
+        let required = width
+            .checked_mul(height)
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "contiguous luma byte count overflowed",
+            })?;
+        if data.len() < required {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "contiguous luma data is shorter than visible rows",
+            });
+        }
+
+        let quad = sample_quad_from_aruco(aruco_quad);
+        let p00 = quad.corners[0];
+        let p10 = quad.corners[1];
+        let p11 = quad.corners[2];
+        let p01 = quad.corners[3];
+        let max_x = width as i32 - 1;
+        let max_y = height as i32 - 1;
+        let mut count = 0usize;
+        for y in 0..marker_size {
+            let sample_y = y + border_bits;
+            let v = (sample_y as f32 + 0.5) / sample_size as f32;
+            for x in 0..marker_size {
+                let sample_x = x + border_bits;
+                let u = (sample_x as f32 + 0.5) / sample_size as f32;
+                let top_x = lerp_f32(p00.x, p10.x, u);
+                let top_y = lerp_f32(p00.y, p10.y, u);
+                let bottom_x = lerp_f32(p01.x, p11.x, u);
+                let bottom_y = lerp_f32(p01.y, p11.y, u);
+                let sx = lerp_f32(top_x, bottom_x, v).round() as i32;
+                let sy = lerp_f32(top_y, bottom_y, v).round() as i32;
+                values[count] = mean3x3_clamped_contiguous(data, width, sx, sy, max_x, max_y);
                 count += 1;
             }
         }
@@ -435,6 +516,61 @@ pub(crate) fn sample_quad_from_aruco(quad: &ArucoQuad) -> SampleQuad {
             y: point.y as f32,
         }),
     }
+}
+
+#[inline(always)]
+fn lerp_f32(a: f32, b: f32, t: f32) -> f32 {
+    a.mul_add(1.0 - t, b * t)
+}
+
+#[inline(always)]
+fn mean3x3_clamped_contiguous(
+    data: &[u8],
+    width: usize,
+    sx: i32,
+    sy: i32,
+    max_x: i32,
+    max_y: i32,
+) -> u8 {
+    if sx > 0 && sx < max_x && sy > 0 && sy < max_y {
+        return mean3x3_interior_contiguous(data, width, sx as usize, sy as usize);
+    }
+    let x0 = (sx - 1).clamp(0, max_x) as usize;
+    let x1 = sx.clamp(0, max_x) as usize;
+    let x2 = (sx + 1).clamp(0, max_x) as usize;
+    let y0 = (sy - 1).clamp(0, max_y) as usize * width;
+    let y1 = sy.clamp(0, max_y) as usize * width;
+    let y2 = (sy + 1).clamp(0, max_y) as usize * width;
+    let sum = u16::from(data[y0 + x0])
+        + u16::from(data[y0 + x1])
+        + u16::from(data[y0 + x2])
+        + u16::from(data[y1 + x0])
+        + u16::from(data[y1 + x1])
+        + u16::from(data[y1 + x2])
+        + u16::from(data[y2 + x0])
+        + u16::from(data[y2 + x1])
+        + u16::from(data[y2 + x2]);
+    ((sum + 4) / 9) as u8
+}
+
+#[inline(always)]
+fn mean3x3_interior_contiguous(data: &[u8], width: usize, sx: usize, sy: usize) -> u8 {
+    let y0 = (sy - 1) * width;
+    let y1 = sy * width;
+    let y2 = (sy + 1) * width;
+    let x0 = sx - 1;
+    let x1 = sx;
+    let x2 = sx + 1;
+    let sum = u16::from(data[y0 + x0])
+        + u16::from(data[y0 + x1])
+        + u16::from(data[y0 + x2])
+        + u16::from(data[y1 + x0])
+        + u16::from(data[y1 + x1])
+        + u16::from(data[y1 + x2])
+        + u16::from(data[y2 + x0])
+        + u16::from(data[y2 + x1])
+        + u16::from(data[y2 + x2]);
+    ((sum + 4) / 9) as u8
 }
 
 impl QuadDetectionDecoder {

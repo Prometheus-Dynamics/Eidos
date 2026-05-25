@@ -1,16 +1,18 @@
 #![allow(unsafe_code)]
 #![allow(unsafe_op_in_unsafe_fn)]
 
-use crate::types::{BinaryRun, CompactRunImage, RowRun};
 use crate::ThresholdPolarity;
+use crate::types::{BinaryRun, CompactRunImage, RowRun};
 use std::arch::aarch64::{
-    uint16x4_t, uint16x8_t, uint32x4_t, uint8x16_t, vaddq_u16, vaddq_u32, vandq_u8, vbicq_u8,
-    vceqq_u8, vcgeq_u16, vcgtq_u16, vcgtq_u32, vcgtq_u8, vcombine_u16, vcombine_u8, vdupq_n_u16,
-    vdupq_n_u32, vdupq_n_u8, vextq_u16, vget_high_u16, vget_high_u8, vget_lane_u64, vget_low_u16,
-    vget_low_u8, vld1_u8, vld1q_u16, vld1q_u32, vld1q_u8, vld2q_u8, vmlal_n_u16, vmovl_u16,
-    vmovl_u8, vmull_u16, vmulq_u16, vmulq_u32, vorrq_u8, vqmovn_u16, vqmovn_u32,
-    vreinterpret_u64_u8, vreinterpretq_u16_u8, vshlq_n_u16, vshrn_n_u16, vst1_u8, vst1q_u16,
-    vst1q_u32, vst1q_u8, vsubq_u16, vsubq_u32,
+    int16x8_t, uint8x16_t, uint16x4_t, uint16x8_t, uint32x4_t, vaddq_s16, vaddq_u16, vaddq_u32,
+    vandq_u8, vbicq_u8, vceqq_u8, vcgeq_u16, vcgtq_u8, vcgtq_u16, vcgtq_u32, vcombine_u8,
+    vcombine_u16, vdupq_n_s16, vdupq_n_u8, vdupq_n_u16, vdupq_n_u32, vextq_s16, vextq_u16,
+    vget_high_u8, vget_high_u16, vget_lane_u64, vget_low_u8, vget_low_u16, vgetq_lane_s16, vld1_u8,
+    vld1q_u8, vld1q_u16, vld1q_u32, vld2q_u8, vmlal_n_u16, vmovl_u8, vmovl_u16, vmull_u16,
+    vmulq_u16, vmulq_u32, vorrq_u8, vqmovn_u16, vqmovn_u32, vreinterpret_u64_u8,
+    vreinterpretq_s16_u16, vreinterpretq_u16_s16, vreinterpretq_u16_u8, vshlq_n_u16, vshrn_n_u16,
+    vst1_u8, vst1q_u8, vst1q_u16, vst1q_u32, vsubl_high_u8, vsubl_u8, vsubq_s16, vsubq_u16,
+    vsubq_u32,
 };
 
 pub(crate) fn add_u8_to_u16_row(data: &[u8], stride: usize, column_sums: &mut [u16]) -> usize {
@@ -1732,32 +1734,24 @@ unsafe fn adaptive_mean_radius5_add_sub_threshold_row_compact_runs_1280_inv_offs
 
     for edge_x in 0..RADIUS {
         let foreground = radius5_edge_foreground::<true>(src_data, column_sums, edge_x, OFFSET);
-        append_scalar_foreground_compact_run(foreground, edge_x, run_start, runs);
+        append_scalar_foreground_compact_run_gap1(foreground, edge_x, run_start, runs);
     }
 
-    let count = 121u16;
-    let half_count = vdupq_n_u16(count / 2);
-    let count_vec = vdupq_n_u16(count);
-    let offset_term = vdupq_n_u16(OFFSET.saturating_mul(count));
-    let offset_minus_half_term =
-        vdupq_n_u16(OFFSET.saturating_mul(count).saturating_sub(count / 2));
+    let offset_minus_half_term = vdupq_n_u16(OFFSET * 121 - 60);
     let interior_end = WIDTH - RADIUS;
     let mut x = RADIUS;
     let mut carry0 = vld1q_u16(column_sums.as_ptr());
     let mut carry1 = vld1q_u16(column_sums.as_ptr().add(8));
+    let mut window0 = radius5_window0_sum_u16(column_sums, 0);
 
     while x + LANES * 4 <= interior_end {
         let base = x - RADIUS;
         let c0 = carry0;
         let c1 = carry1;
-        let c2 = add_sub_u8x8_to_u16_vec(add_data, sub_data, column_sums, base + 16);
-        let c3 = add_sub_u8x8_to_u16_vec(add_data, sub_data, column_sums, base + 24);
-        let c4 = add_sub_u8x8_to_u16_vec(add_data, sub_data, column_sums, base + 32);
-        let c5 = add_sub_u8x8_to_u16_vec(add_data, sub_data, column_sums, base + 40);
-        let c6 = add_sub_u8x8_to_u16_vec(add_data, sub_data, column_sums, base + 48);
-        let c7 = add_sub_u8x8_to_u16_vec(add_data, sub_data, column_sums, base + 56);
-        let c8 = add_sub_u8x8_to_u16_vec(add_data, sub_data, column_sums, base + 64);
-        let c9 = add_sub_u8x8_to_u16_vec(add_data, sub_data, column_sums, base + 72);
+        let (c2, c3) = add_sub_u8x16_to_u16_pair_vec(add_data, sub_data, column_sums, base + 16);
+        let (c4, c5) = add_sub_u8x16_to_u16_pair_vec(add_data, sub_data, column_sums, base + 32);
+        let (c6, c7) = add_sub_u8x16_to_u16_pair_vec(add_data, sub_data, column_sums, base + 48);
+        let (c8, c9) = add_sub_u8x16_to_u16_pair_vec(add_data, sub_data, column_sums, base + 64);
 
         vst1q_u16(column_sums.as_mut_ptr().add(base), c0);
         vst1q_u16(column_sums.as_mut_ptr().add(base + 8), c1);
@@ -1768,76 +1762,71 @@ unsafe fn adaptive_mean_radius5_add_sub_threshold_row_compact_runs_1280_inv_offs
         vst1q_u16(column_sums.as_mut_ptr().add(base + 48), c6);
         vst1q_u16(column_sums.as_mut_ptr().add(base + 56), c7);
 
-        let mask = adaptive_mean_radius5_mask_from_windows::<true, true>(
+        let (mask, next_window0) = adaptive_mean_radius5_inv_offset8_mask_from_prefix_windows(
             vld1q_u8(src_data.as_ptr().add(x)),
+            window0,
             c0,
             c1,
             c2,
             c3,
-            half_count,
-            count_vec,
-            offset_term,
             offset_minus_half_term,
         );
-        let nibbles = vget_lane_u64(
+        let nibbles0 = vget_lane_u64(
             vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(mask), 4)),
             0,
         );
-        append_nibble_mask_compact_runs(nibbles, x, run_start, runs);
+        window0 = next_window0;
 
         let next_x = x + LANES;
-        let mask = adaptive_mean_radius5_mask_from_windows::<true, true>(
+        let (mask, next_window0) = adaptive_mean_radius5_inv_offset8_mask_from_prefix_windows(
             vld1q_u8(src_data.as_ptr().add(next_x)),
+            window0,
             c2,
             c3,
             c4,
             c5,
-            half_count,
-            count_vec,
-            offset_term,
             offset_minus_half_term,
         );
-        let nibbles = vget_lane_u64(
+        let nibbles1 = vget_lane_u64(
             vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(mask), 4)),
             0,
         );
-        append_nibble_mask_compact_runs(nibbles, next_x, run_start, runs);
+        window0 = next_window0;
 
         let next_x = x + LANES * 2;
-        let mask = adaptive_mean_radius5_mask_from_windows::<true, true>(
+        let (mask, next_window0) = adaptive_mean_radius5_inv_offset8_mask_from_prefix_windows(
             vld1q_u8(src_data.as_ptr().add(next_x)),
+            window0,
             c4,
             c5,
             c6,
             c7,
-            half_count,
-            count_vec,
-            offset_term,
             offset_minus_half_term,
         );
-        let nibbles = vget_lane_u64(
+        let nibbles2 = vget_lane_u64(
             vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(mask), 4)),
             0,
         );
-        append_nibble_mask_compact_runs(nibbles, next_x, run_start, runs);
+        window0 = next_window0;
 
         let next_x = x + LANES * 3;
-        let mask = adaptive_mean_radius5_mask_from_windows::<true, true>(
+        let (mask, next_window0) = adaptive_mean_radius5_inv_offset8_mask_from_prefix_windows(
             vld1q_u8(src_data.as_ptr().add(next_x)),
+            window0,
             c6,
             c7,
             c8,
             c9,
-            half_count,
-            count_vec,
-            offset_term,
             offset_minus_half_term,
         );
-        let nibbles = vget_lane_u64(
+        let nibbles3 = vget_lane_u64(
             vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(mask), 4)),
             0,
         );
-        append_nibble_mask_compact_runs(nibbles, next_x, run_start, runs);
+        append_neon_nibble_masks64_compact_runs_gap1(
+            nibbles0, nibbles1, nibbles2, nibbles3, x, run_start, runs,
+        );
+        window0 = next_window0;
 
         carry0 = c8;
         carry1 = c9;
@@ -1848,50 +1837,46 @@ unsafe fn adaptive_mean_radius5_add_sub_threshold_row_compact_runs_1280_inv_offs
         let base = x - RADIUS;
         let c0 = carry0;
         let c1 = carry1;
-        let c2 = add_sub_u8x8_to_u16_vec(add_data, sub_data, column_sums, base + 16);
-        let c3 = add_sub_u8x8_to_u16_vec(add_data, sub_data, column_sums, base + 24);
-        let c4 = add_sub_u8x8_to_u16_vec(add_data, sub_data, column_sums, base + 32);
-        let c5 = add_sub_u8x8_to_u16_vec(add_data, sub_data, column_sums, base + 40);
+        let (c2, c3) = add_sub_u8x16_to_u16_pair_vec(add_data, sub_data, column_sums, base + 16);
+        let (c4, c5) = add_sub_u8x16_to_u16_pair_vec(add_data, sub_data, column_sums, base + 32);
 
         vst1q_u16(column_sums.as_mut_ptr().add(base), c0);
         vst1q_u16(column_sums.as_mut_ptr().add(base + 8), c1);
         vst1q_u16(column_sums.as_mut_ptr().add(base + 16), c2);
         vst1q_u16(column_sums.as_mut_ptr().add(base + 24), c3);
 
-        let mask = adaptive_mean_radius5_mask_from_windows::<true, true>(
+        let (mask, next_window0) = adaptive_mean_radius5_inv_offset8_mask_from_prefix_windows(
             vld1q_u8(src_data.as_ptr().add(x)),
+            window0,
             c0,
             c1,
             c2,
             c3,
-            half_count,
-            count_vec,
-            offset_term,
             offset_minus_half_term,
         );
         let nibbles = vget_lane_u64(
             vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(mask), 4)),
             0,
         );
-        append_nibble_mask_compact_runs(nibbles, x, run_start, runs);
+        append_nibble_mask_compact_runs_gap1(nibbles, x, run_start, runs);
+        window0 = next_window0;
 
         let next_x = x + LANES;
-        let mask = adaptive_mean_radius5_mask_from_windows::<true, true>(
+        let (mask, next_window0) = adaptive_mean_radius5_inv_offset8_mask_from_prefix_windows(
             vld1q_u8(src_data.as_ptr().add(next_x)),
+            window0,
             c2,
             c3,
             c4,
             c5,
-            half_count,
-            count_vec,
-            offset_term,
             offset_minus_half_term,
         );
         let nibbles = vget_lane_u64(
             vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(mask), 4)),
             0,
         );
-        append_nibble_mask_compact_runs(nibbles, next_x, run_start, runs);
+        append_nibble_mask_compact_runs_gap1(nibbles, next_x, run_start, runs);
+        window0 = next_window0;
 
         carry0 = c4;
         carry1 = c5;
@@ -1902,29 +1887,26 @@ unsafe fn adaptive_mean_radius5_add_sub_threshold_row_compact_runs_1280_inv_offs
         let base = x - RADIUS;
         let c0 = carry0;
         let c1 = carry1;
-        let c2 = add_sub_u8x8_to_u16_vec(add_data, sub_data, column_sums, base + 16);
-        let c3 = add_sub_u8x8_to_u16_vec(add_data, sub_data, column_sums, base + 24);
+        let (c2, c3) = add_sub_u8x16_to_u16_pair_vec(add_data, sub_data, column_sums, base + 16);
         vst1q_u16(column_sums.as_mut_ptr().add(base), c0);
         vst1q_u16(column_sums.as_mut_ptr().add(base + 8), c1);
         vst1q_u16(column_sums.as_mut_ptr().add(base + 16), c2);
         vst1q_u16(column_sums.as_mut_ptr().add(base + 24), c3);
 
-        let mask = adaptive_mean_radius5_mask_from_windows::<true, true>(
+        let (mask, _) = adaptive_mean_radius5_inv_offset8_mask_from_prefix_windows(
             vld1q_u8(src_data.as_ptr().add(x)),
+            window0,
             c0,
             c1,
             c2,
             c3,
-            half_count,
-            count_vec,
-            offset_term,
             offset_minus_half_term,
         );
         let nibbles = vget_lane_u64(
             vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(mask), 4)),
             0,
         );
-        append_nibble_mask_compact_runs(nibbles, x, run_start, runs);
+        append_nibble_mask_compact_runs_gap1(nibbles, x, run_start, runs);
         x += LANES;
     }
 
@@ -1932,15 +1914,15 @@ unsafe fn adaptive_mean_radius5_add_sub_threshold_row_compact_runs_1280_inv_offs
         let window_sum = radius5_interior_window_sum(column_sums, x);
         let foreground =
             radius5_foreground::<true>(*src_data.get_unchecked(x), window_sum, 121, OFFSET);
-        append_scalar_foreground_compact_run(foreground, x, run_start, runs);
+        append_scalar_foreground_compact_run_gap1(foreground, x, run_start, runs);
         x += 1;
     }
     for edge_x in interior_end..WIDTH {
         let foreground = radius5_edge_foreground::<true>(src_data, column_sums, edge_x, OFFSET);
-        append_scalar_foreground_compact_run(foreground, edge_x, run_start, runs);
+        append_scalar_foreground_compact_run_gap1(foreground, edge_x, run_start, runs);
     }
     if *run_start != usize::MAX {
-        push_compact_run_reserved(
+        push_compact_run_reserved_gap1(
             runs,
             RowRun {
                 start_x: *run_start as u16,
@@ -2336,6 +2318,30 @@ fn append_scalar_foreground_compact_run(
     }
 }
 
+#[inline(always)]
+fn append_scalar_foreground_compact_run_gap1(
+    foreground: bool,
+    x: usize,
+    run_start: &mut usize,
+    runs: &mut CompactRunImage,
+) {
+    const NO_RUN: usize = usize::MAX;
+    if foreground {
+        if *run_start == NO_RUN {
+            *run_start = x;
+        }
+    } else if *run_start != NO_RUN {
+        push_compact_run_reserved_gap1(
+            runs,
+            RowRun {
+                start_x: *run_start as u16,
+                end_x: x as u16,
+            },
+        );
+        *run_start = NO_RUN;
+    }
+}
+
 unsafe fn adaptive_mean_box_offset_threshold_row_compact_runs_mask_shrn_core<
     const RADIUS: usize,
     const INVERT: bool,
@@ -2474,6 +2480,93 @@ unsafe fn adaptive_mean_radius5_mask_from_windows<
         count_vec,
         offset_term,
     )
+}
+
+#[inline(always)]
+unsafe fn adaptive_mean_radius5_inv_offset8_mask_from_prefix_windows(
+    src: uint8x16_t,
+    window0: u16,
+    c0: uint16x8_t,
+    c1: uint16x8_t,
+    c2: uint16x8_t,
+    c3: uint16x8_t,
+    offset_minus_half_term: uint16x8_t,
+) -> (uint8x16_t, u16) {
+    let (lo_window, hi_window, next_window0) =
+        radius5_prefix_window_sums_u16(window0, c0, c1, c2, c3);
+    let src_lo = vaddq_u16(
+        mul_u16_by_121(vmovl_u8(vget_low_u8(src))),
+        offset_minus_half_term,
+    );
+    let src_hi = vaddq_u16(
+        mul_u16_by_121(vmovl_u8(vget_high_u8(src))),
+        offset_minus_half_term,
+    );
+    (
+        vcombine_u8(
+            vqmovn_u16(vcgeq_u16(lo_window, src_lo)),
+            vqmovn_u16(vcgeq_u16(hi_window, src_hi)),
+        ),
+        next_window0,
+    )
+}
+
+unsafe fn radius5_prefix_window_sums_u16(
+    window0: u16,
+    c0: uint16x8_t,
+    c1: uint16x8_t,
+    c2: uint16x8_t,
+    c3: uint16x8_t,
+) -> (uint16x8_t, uint16x8_t, u16) {
+    let d1_8 = vsubq_s16(
+        vreinterpretq_s16_u16(vextq_u16::<3>(c1, c2)),
+        vreinterpretq_s16_u16(c0),
+    );
+    let p1_8 = prefix_sum_i16x8(d1_8);
+    let zero = vdupq_n_s16(0);
+    let lo_offsets = vextq_s16::<7>(zero, p1_8);
+
+    let d9_16 = vsubq_s16(
+        vreinterpretq_s16_u16(vextq_u16::<3>(c2, c3)),
+        vreinterpretq_s16_u16(c1),
+    );
+    let p9_16 = prefix_sum_i16x8(d9_16);
+    let p8 = vdupq_n_s16(vgetq_lane_s16::<7>(p1_8));
+    let hi_offsets = vaddq_s16(p8, vextq_s16::<7>(zero, p9_16));
+
+    let base = vdupq_n_u16(window0);
+    let next_window0 = (window0 as i32
+        + vgetq_lane_s16::<7>(p1_8) as i32
+        + vgetq_lane_s16::<7>(p9_16) as i32) as u16;
+    (
+        vaddq_u16(base, vreinterpretq_u16_s16(lo_offsets)),
+        vaddq_u16(base, vreinterpretq_u16_s16(hi_offsets)),
+        next_window0,
+    )
+}
+
+#[inline(always)]
+unsafe fn prefix_sum_i16x8(values: int16x8_t) -> int16x8_t {
+    let zero = vdupq_n_s16(0);
+    let values = vaddq_s16(values, vextq_s16::<7>(zero, values));
+    let values = vaddq_s16(values, vextq_s16::<6>(zero, values));
+    vaddq_s16(values, vextq_s16::<4>(zero, values))
+}
+
+#[inline(always)]
+unsafe fn radius5_window0_sum_u16(column_sums: &[u16], base: usize) -> u16 {
+    let ptr = column_sums.as_ptr().add(base);
+    *ptr.add(0)
+        + *ptr.add(1)
+        + *ptr.add(2)
+        + *ptr.add(3)
+        + *ptr.add(4)
+        + *ptr.add(5)
+        + *ptr.add(6)
+        + *ptr.add(7)
+        + *ptr.add(8)
+        + *ptr.add(9)
+        + *ptr.add(10)
 }
 
 #[inline(always)]
@@ -3060,16 +3153,166 @@ fn append_nibble_mask_compact_runs(
     }
 }
 
+#[inline(always)]
+fn append_nibble_mask_compact_runs_gap1(
+    nibbles: u64,
+    x_start: usize,
+    run_start: &mut usize,
+    runs: &mut CompactRunImage,
+) {
+    const NO_RUN: usize = usize::MAX;
+    const ALL_FOREGROUND_NIBBLES: u64 = 0x0f0f_0f0f_0f0f_0f0f;
+    const ALL_FOREGROUND_PACKED_BYTES: u64 = u64::MAX;
+    if nibbles == 0 {
+        if *run_start != NO_RUN {
+            push_compact_run_reserved_gap1(
+                runs,
+                RowRun {
+                    start_x: *run_start as u16,
+                    end_x: x_start as u16,
+                },
+            );
+            *run_start = NO_RUN;
+        }
+        return;
+    }
+    if nibbles == ALL_FOREGROUND_NIBBLES || nibbles == ALL_FOREGROUND_PACKED_BYTES {
+        if *run_start == NO_RUN {
+            *run_start = x_start;
+        }
+        return;
+    }
+    let mut transitions = nibbles ^ ((nibbles << 4) | if *run_start != NO_RUN { 0xf } else { 0 });
+    transitions &= 0x1111_1111_1111_1111;
+    let mut in_run = *run_start != NO_RUN;
+    while transitions != 0 {
+        let bit = transitions.trailing_zeros() as usize;
+        let offset = bit >> 2;
+        let x = x_start + offset;
+        if in_run {
+            push_compact_run_reserved_gap1(
+                runs,
+                RowRun {
+                    start_x: *run_start as u16,
+                    end_x: x as u16,
+                },
+            );
+            *run_start = NO_RUN;
+        } else {
+            *run_start = x;
+        }
+        in_run = !in_run;
+        transitions &= transitions - 1;
+    }
+}
+
+#[inline(always)]
+fn append_neon_nibble_masks64_compact_runs_gap1(
+    nibbles0: u64,
+    nibbles1: u64,
+    nibbles2: u64,
+    nibbles3: u64,
+    x_start: usize,
+    run_start: &mut usize,
+    runs: &mut CompactRunImage,
+) {
+    const NO_RUN: usize = usize::MAX;
+    let any_foreground = nibbles0 | nibbles1 | nibbles2 | nibbles3;
+    if any_foreground == 0 {
+        if *run_start != NO_RUN {
+            push_compact_run_reserved_gap1(
+                runs,
+                RowRun {
+                    start_x: *run_start as u16,
+                    end_x: x_start as u16,
+                },
+            );
+            *run_start = NO_RUN;
+        }
+        return;
+    }
+    if (nibbles0 & nibbles1 & nibbles2 & nibbles3) == u64::MAX {
+        if *run_start == NO_RUN {
+            *run_start = x_start;
+        }
+        return;
+    }
+
+    let bits = neon_nibble_mask_to_bits16(nibbles0)
+        | (neon_nibble_mask_to_bits16(nibbles1) << 16)
+        | (neon_nibble_mask_to_bits16(nibbles2) << 32)
+        | (neon_nibble_mask_to_bits16(nibbles3) << 48);
+    append_bits64_compact_runs_gap1(bits, x_start, run_start, runs);
+}
+
+#[inline(always)]
+fn neon_nibble_mask_to_bits16(nibbles: u64) -> u64 {
+    if nibbles == 0 {
+        0
+    } else if nibbles == u64::MAX {
+        0xffff
+    } else {
+        nibble_mask_to_bits(nibbles)
+    }
+}
+
+#[inline(always)]
+fn append_bits64_compact_runs_gap1(
+    bits: u64,
+    x_start: usize,
+    run_start: &mut usize,
+    runs: &mut CompactRunImage,
+) {
+    const NO_RUN: usize = usize::MAX;
+    if bits == 0 {
+        if *run_start != NO_RUN {
+            push_compact_run_reserved_gap1(
+                runs,
+                RowRun {
+                    start_x: *run_start as u16,
+                    end_x: x_start as u16,
+                },
+            );
+            *run_start = NO_RUN;
+        }
+        return;
+    }
+    if bits == u64::MAX {
+        if *run_start == NO_RUN {
+            *run_start = x_start;
+        }
+        return;
+    }
+    let mut local_run_start = *run_start;
+    let mut in_run = local_run_start != NO_RUN;
+    let mut transitions = bits ^ ((bits << 1) | if in_run { 1 } else { 0 });
+    while transitions != 0 {
+        let offset = transitions.trailing_zeros() as usize;
+        let x = x_start + offset;
+        if in_run {
+            push_compact_run_reserved_gap1(
+                runs,
+                RowRun {
+                    start_x: local_run_start as u16,
+                    end_x: x as u16,
+                },
+            );
+            local_run_start = NO_RUN;
+        } else {
+            local_run_start = x;
+        }
+        in_run = !in_run;
+        transitions &= transitions - 1;
+    }
+    *run_start = local_run_start;
+}
+
 fn nibble_mask_to_bits(nibbles: u64) -> u64 {
-    let pairs = (nibbles & 0x0101_0101_0101_0101) | ((nibbles >> 3) & 0x0202_0202_0202_0202);
-    (pairs & 0x0000_0000_0000_0003)
-        | ((pairs >> 6) & 0x0000_0000_0000_000c)
-        | ((pairs >> 12) & 0x0000_0000_0000_0030)
-        | ((pairs >> 18) & 0x0000_0000_0000_00c0)
-        | ((pairs >> 24) & 0x0000_0000_0000_0300)
-        | ((pairs >> 30) & 0x0000_0000_0000_0c00)
-        | ((pairs >> 36) & 0x0000_0000_0000_3000)
-        | ((pairs >> 42) & 0x0000_0000_0000_c000)
+    let mut packed = (nibbles & 0x0101_0101_0101_0101) | ((nibbles >> 3) & 0x0202_0202_0202_0202);
+    packed = (packed | (packed >> 6)) & 0x0f0f_0f0f_0f0f_0f0f;
+    packed = (packed | (packed >> 12)) & 0x00ff_00ff_00ff_00ff;
+    packed = (packed | (packed >> 24)) & 0x0000_ffff_0000_ffff;
+    (packed | (packed >> 48)) & 0x0000_0000_0000_ffff
 }
 
 #[inline(always)]
@@ -3108,6 +3351,29 @@ fn push_compact_run_reserved(runs: &mut CompactRunImage, run: RowRun) {
         }
     } else {
         runs.runs.push(run);
+    }
+}
+
+#[inline(always)]
+fn push_compact_run_reserved_gap1(runs: &mut CompactRunImage, run: RowRun) {
+    debug_assert!(!run.is_empty());
+    debug_assert!(u32::from(run.end_x) <= runs.width);
+    let len = runs.runs.len();
+    if len > runs.current_row_start {
+        unsafe {
+            let last = runs.runs.get_unchecked_mut(len - 1);
+            if u32::from(run.start_x) <= u32::from(last.end_x) + 1 {
+                if run.end_x > last.end_x {
+                    last.end_x = run.end_x;
+                }
+                return;
+            }
+        }
+    }
+    debug_assert!(len < runs.runs.capacity());
+    unsafe {
+        runs.runs.as_mut_ptr().add(len).write(run);
+        runs.runs.set_len(len + 1);
     }
 }
 
@@ -3305,23 +3571,15 @@ unsafe fn add_sub_u8x16_to_u16(
     column_sums: &mut [u16],
     x: usize,
 ) {
-    let add_lo = vmovl_u8(vget_low_u8(add_values));
-    let add_hi = vmovl_u8(vget_high_u8(add_values));
-    let sub_lo = vmovl_u8(vget_low_u8(sub_values));
-    let sub_hi = vmovl_u8(vget_high_u8(sub_values));
+    let delta_lo = vsubl_u8(vget_low_u8(add_values), vget_low_u8(sub_values));
+    let delta_hi = vsubl_high_u8(add_values, sub_values);
     vst1q_u16(
         column_sums.as_mut_ptr().add(x),
-        vsubq_u16(
-            vaddq_u16(vld1q_u16(column_sums.as_ptr().add(x)), add_lo),
-            sub_lo,
-        ),
+        vaddq_u16(vld1q_u16(column_sums.as_ptr().add(x)), delta_lo),
     );
     vst1q_u16(
         column_sums.as_mut_ptr().add(x + 8),
-        vsubq_u16(
-            vaddq_u16(vld1q_u16(column_sums.as_ptr().add(x + 8)), add_hi),
-            sub_hi,
-        ),
+        vaddq_u16(vld1q_u16(column_sums.as_ptr().add(x + 8)), delta_hi),
     );
 }
 
@@ -3332,9 +3590,26 @@ unsafe fn add_sub_u8x8_to_u16_vec(
     column_sums: &[u16],
     x: usize,
 ) -> uint16x8_t {
-    let add = vmovl_u8(vld1_u8(add_data.as_ptr().add(x)));
-    let sub = vmovl_u8(vld1_u8(sub_data.as_ptr().add(x)));
-    vsubq_u16(vaddq_u16(vld1q_u16(column_sums.as_ptr().add(x)), add), sub)
+    let add = vld1_u8(add_data.as_ptr().add(x));
+    let sub = vld1_u8(sub_data.as_ptr().add(x));
+    let delta = vsubl_u8(add, sub);
+    vaddq_u16(vld1q_u16(column_sums.as_ptr().add(x)), delta)
+}
+
+#[inline(always)]
+unsafe fn add_sub_u8x16_to_u16_pair_vec(
+    add_data: &[u8],
+    sub_data: &[u8],
+    column_sums: &[u16],
+    x: usize,
+) -> (uint16x8_t, uint16x8_t) {
+    let add = vld1q_u8(add_data.as_ptr().add(x));
+    let sub = vld1q_u8(sub_data.as_ptr().add(x));
+    let delta_lo = vsubl_u8(vget_low_u8(add), vget_low_u8(sub));
+    let delta_hi = vsubl_high_u8(add, sub);
+    let lo = vaddq_u16(vld1q_u16(column_sums.as_ptr().add(x)), delta_lo);
+    let hi = vaddq_u16(vld1q_u16(column_sums.as_ptr().add(x + 8)), delta_hi);
+    (lo, hi)
 }
 
 #[inline(always)]
@@ -3477,6 +3752,14 @@ unsafe fn weighted_radius3_sum_u16x4(
 unsafe fn mul_u16_by_49(value: uint16x8_t) -> uint16x8_t {
     vaddq_u16(
         vaddq_u16(vshlq_n_u16::<5>(value), vshlq_n_u16::<4>(value)),
+        value,
+    )
+}
+
+#[inline(always)]
+unsafe fn mul_u16_by_121(value: uint16x8_t) -> uint16x8_t {
+    vaddq_u16(
+        vsubq_u16(vshlq_n_u16::<7>(value), vshlq_n_u16::<3>(value)),
         value,
     )
 }

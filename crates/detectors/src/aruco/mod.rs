@@ -675,7 +675,31 @@ impl CandidateQuadFinder {
         roi_offset: PointI,
         dst: &mut ArucoQuads,
     ) -> EidosResult<usize> {
-        let (contours, measurements) = self.contours.apply_contiguous_rows_with_offset(
+        let (contours, measurements) = self
+            .contours
+            .apply_contiguous_rows_with_offset(rows_data, stride, width, height, roi_offset)?;
+        let (candidates, _) = self
+            .extractor
+            .apply_with_measurements(contours, measurements)?;
+        let start_len = dst.items.len();
+        dst.items.reserve(candidates.items.len());
+        for candidate in &candidates.items {
+            dst.items
+                .push(aruco_quad_from_points(candidate.quad.corners));
+        }
+        Ok(dst.items.len().saturating_sub(start_len))
+    }
+
+    pub fn apply_contiguous_roi_quads_into_no_metrics(
+        &mut self,
+        rows_data: &[u8],
+        stride: usize,
+        width: usize,
+        height: usize,
+        roi_offset: PointI,
+        dst: &mut ArucoQuads,
+    ) -> EidosResult<usize> {
+        let (contours, measurements) = self.contours.apply_contiguous_rows_with_offset_no_metrics(
             rows_data, stride, width, height, roi_offset,
         )?;
         let (candidates, _) = self

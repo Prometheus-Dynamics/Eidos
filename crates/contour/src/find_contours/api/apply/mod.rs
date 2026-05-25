@@ -97,9 +97,7 @@ impl ContourFinder {
             width: width as u32,
             height: height as u32,
         };
-        let timer = self
-            .metrics
-            .begin(FourCc::R8, FourCc::R8, dimensions, None);
+        let timer = self.metrics.begin(FourCc::R8, FourCc::R8, dimensions, None);
         let kernel = contour_finder_kernel(FourCc::R8)?;
         let mut mask_rows = SmallVec::<[&[u8]; 2048]>::new();
         for y in 0..height {
@@ -112,6 +110,57 @@ impl ContourFinder {
             y: previous_offset.y.saturating_add(roi_offset.y),
         };
         let result = self.apply_rows(timer, kernel.path_kind, &mask_rows, width, height);
+        self.config.roi_offset = previous_offset;
+        result?;
+        Ok((&self.contours, &self.contour_measurements))
+    }
+
+    pub fn apply_contiguous_rows_with_offset_no_metrics(
+        &mut self,
+        rows_data: &[u8],
+        stride: usize,
+        width: usize,
+        height: usize,
+        roi_offset: PointI,
+    ) -> EidosResult<(&Contours, &ContourMeasurements)> {
+        if self.config.algorithm != ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing {
+            return self
+                .apply_contiguous_rows_with_offset(rows_data, stride, width, height, roi_offset);
+        }
+        if width == 0 || height == 0 {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "contour row view must be non-empty",
+            });
+        }
+        if stride < width {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "contour row stride is smaller than row width",
+            });
+        }
+        let last_row = height - 1;
+        let required = last_row
+            .checked_mul(stride)
+            .and_then(|offset| offset.checked_add(width))
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "contour row view size overflowed",
+            })?;
+        if rows_data.len() < required {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "contour row view data is smaller than dimensions",
+            });
+        }
+
+        let mut mask_rows = SmallVec::<[&[u8]; 2048]>::new();
+        for y in 0..height {
+            let row_start = y * stride;
+            mask_rows.push(&rows_data[row_start..row_start + width]);
+        }
+        let previous_offset = self.config.roi_offset;
+        self.config.roi_offset = PointI {
+            x: previous_offset.x.saturating_add(roi_offset.x),
+            y: previous_offset.y.saturating_add(roi_offset.y),
+        };
+        let result = self.apply_suzuki_external_rows_no_metrics(&mask_rows, width, height);
         self.config.roi_offset = previous_offset;
         result?;
         Ok((&self.contours, &self.contour_measurements))
@@ -321,6 +370,31 @@ impl ContourFinder {
             + self.marked_boundary_indices.capacity() * size_of::<u32>()
             + self.label_to_contour.capacity() * size_of::<Option<usize>>();
         self.finish_contour_metrics(timer, path_kind, pixels, scratch_bytes);
+        Ok(())
+    }
+
+    fn apply_suzuki_external_rows_no_metrics(
+        &mut self,
+        mask_rows: &[&[u8]],
+        width: usize,
+        height: usize,
+    ) -> EidosResult<()> {
+        let pixels = width
+            .checked_mul(height)
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "contour label buffer size overflowed",
+            })?;
+        if pixels >= u32::MAX as usize {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "contour queue index exceeds reserved u32 label capacity",
+            });
+        }
+        self.hierarchy.clear();
+        self.borders_followed = 0;
+        self.border_pixels_visited = 0;
+        self.recycle_active_contour_points();
+        self.trace_suzuki_abe_external_borders(mask_rows, width, height, pixels);
+        self.sync_contour_measurements();
         Ok(())
     }
 

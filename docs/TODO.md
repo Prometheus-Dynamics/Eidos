@@ -2,19 +2,34 @@
 
 ## Current Direction
 
-Primary goal: drive the reusable ArUco/AprilTag primitive path toward a CM5
-average near 1 ms/frame. The hard 3 ms/frame ceiling is only an intermediate
-tail-control gate.
+Primary goal: keep the current 2995-detection full-video golden baseline while
+driving the CM5 native `1280x800` detector toward a p50 below 1 ms/frame. The
+detector must remain stateless, full-resolution, and non-fused.
 
-The old mask -> CCL -> ROI Suzuki rescan path is now the correctness/control
-baseline, not the main optimization plan. Full-frame mask materialization,
-full-frame mask rescanning, and per-ROI mask/contour rescans are too expensive
-for the 1 ms target.
+The current golden profile is encoded in
+`crates/benches/src/bin/video_aruco_component_prefilter.rs` as
+`--profile cm5-golden-2995`. Use the profile instead of copying the long flag
+set by hand.
 
-New work should build a generic multimodal primitive system: operations remain
-separate graph nodes, but producers and consumers can negotiate cheaper reusable
-intermediate representations such as run lists. This should provide fusion-like
-speedups without creating monolithic fused detector operations.
+Golden evidence:
+
+- `metrics/current/golden_2995/README.md`
+- `metrics/current/golden_2995/contract.toml`
+- `metrics/current/visual_2995/eidos_2995_report.md`
+- `metrics/current/visual_2995/eidos_2995_detections.csv`
+- `metrics/current/visual_2995/eidos_2995_detections_overlay.mp4`
+
+Golden detector contract on `recording_7d7ca24f`, full 2042-frame video:
+
+| Width | Height | Detections | Detection Frames | Max Detections/Frame | Avg | P50 | P95 | P99 | Max |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1280 | 800 | 2995 | 1760 | 3 | 1.21 ms | 1.12 ms | 1.75 ms | 3.25 ms | 7.94 ms |
+
+Any detector change that affects candidate selection, quads, decode, corner
+ordering, or ROI handling must run against the full video and compare against
+`metrics/current/visual_2995/eidos_2995_detections.csv`. A speed win that loses
+golden detections is not a replacement unless the miss/false-positive behavior
+is explicitly reviewed and accepted.
 
 Constraints:
 
@@ -22,27 +37,31 @@ Constraints:
   appropriate CV crate.
 - Do not discard detections, cap ROIs, downscale, or skip valid data as a speed
   trick.
-- Do not directly use rayon for this pass. It is fine to make data structures
-  easier to split later.
+- Keep Rayon usage minimal. The current golden uses two worker threads; do not
+  increase beyond two threads unless explicitly requested for a one-off test.
 - Do not turn the whole detector into one fused operation. Optimized paths must
   be exposed through reusable representations and negotiated op edges.
 - Exact modes must prove equivalence against the current baseline by mask bytes,
   component stats, candidate quads, detections, or clearly named comparison
   reports.
-- Run x86 first, then CM5 after local correctness and timing look sane.
+- Run x86 first for correctness, then CM5 after local correctness and timing
+  look sane.
 - Every completed task should produce a report under `metrics/current/`.
 
-Current reference baseline on `recording_7d7ca24f`, 200 predecoded `1280x800`
-gray frames, CM5 NEON:
+Current deep-stage shape for the 2995 golden profile on CM5:
 
-| Path | Avg | P95 | Max | Notes |
-| --- | ---: | ---: | ---: | --- |
-| current guarded baseline | 2.69 ms | 3.16 ms | 3.68 ms | full mask + mask-fed CCL + ROI Suzuki |
-| stricter ROI filter candidate | 2.29 ms | 2.57 ms | 2.57 ms | `min_extent=30`, `max_aspect_x100=220`, same architecture |
+| Stage | P50 | Notes |
+| --- | ---: | --- |
+| mask_prep | ~615 us | biggest cost; radius-5 box-high-pass NEON path, two row bands |
+| ccl_roi_select | ~280 us | compact-run CCL and ROI selection |
+| roi_quads | ~190 us | parallel two-worker ROI quad tracing/proposal |
+| decode_post | ~40 us | decode, corner order, final filtering |
+| detector_total | ~1.12 ms | total-only p50, full video, 2995 detections |
 
-The stricter ROI filter is useful, but it does not change the structural floor:
-mask and CCL still cost about 2 ms combined on CM5. The next meaningful step is
-removing mask materialization and mask rescans from production paths.
+The next speed work should focus on code and data-path reductions, not value
+tuning: reduce mask cycles, reduce CCL bookkeeping, make ROI quad tracing
+cheaper, and keep diagnostics out of timing-sensitive runs unless explicitly
+enabled.
 
 ## Multimodal Binary Representations
 
@@ -170,8 +189,8 @@ removing mask materialization and mask rescans from production paths.
 
 - [ ] Keep the full-video stage visualizer available for debugging.
 
-      The current generated videos for `min_extent=30`, `max_aspect_x100=220`
-      live under `metrics/current/cm5/component_prefilter_stage_videos_full_extent30_asp220/`.
+      The current golden overlay video lives under
+      `metrics/current/visual_2995/eidos_2995_detections_overlay.mp4`.
 
 ## CM5 Device Instructions
 
@@ -189,7 +208,7 @@ Build:
 
 ```sh
 cross build -p eidos-benches --bin video_aruco_component_prefilter \
-  --release --target aarch64-unknown-linux-gnu --features neon
+  --release --target aarch64-unknown-linux-gnu --features rayon,simd,neon
 ```
 
 Deploy:
@@ -208,13 +227,12 @@ or visual validation; it misses too many close-tag and flicker cases.
 
 ```sh
 sshpass -p root ssh -o StrictHostKeyChecking=no root@172.31.250.1 \
-  '/var/lib/helios/eidos-opencv-neon/eidos/bin/video_aruco_component_prefilter \
+  'env RAYON_NUM_THREADS=2 \
+   /var/lib/helios/eidos-opencv-neon/eidos/bin/video_aruco_component_prefilter \
     --raw-gray /var/lib/helios/eidos-opencv-neon/eidos/input/recording_7d7ca24f_1280x800_gray.raw \
     --width 1280 --height 800 \
-    --roi-ccl run-length \
-    --min-width 20 --min-height 20 --min-area 300 \
-    --min-extent-percent 15 --max-extent-percent 90 --max-aspect-x100 300 \
-    --roi-pad 2 --roi-pad-max 2 \
+    --profile cm5-golden-2995 \
+    --total-only \
     --out /var/lib/helios/eidos-opencv-neon/eidos/metrics/<report>.md \
-    --csv /var/lib/helios/eidos-opencv-neon/eidos/metrics/<report>.csv'
+    --detections-csv /var/lib/helios/eidos-opencv-neon/eidos/metrics/<report>.csv'
 ```

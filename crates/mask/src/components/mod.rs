@@ -670,6 +670,8 @@ impl ConnectedComponents {
         self.prepare_run_length_state(width, height, 0, 0, false)?;
         self.compact_parent_labels.push(0);
         self.compact_parent_labels.reserve(run_image.runs.len());
+        self.compact_previous_runs.reserve(width.div_ceil(2));
+        self.compact_current_runs.reserve(width.div_ceil(2));
         self.provisional_components.clear();
         self.provisional_components
             .reserve(run_image.runs.len().min(8192));
@@ -797,7 +799,7 @@ impl ConnectedComponents {
                 }
                 #[cfg(all(feature = "metrics", feature = "ccl-substage-timing"))]
                 let run_emit_start = Instant::now();
-                self.compact_current_runs.push(run);
+                push_compact_component_run_reserved(&mut self.compact_current_runs, run);
                 run_count = run_count.saturating_add(1);
                 #[cfg(all(feature = "metrics", feature = "ccl-substage-timing"))]
                 {
@@ -897,6 +899,8 @@ impl ConnectedComponents {
         self.prepare_run_length_state(width, height, 0, 0, false)?;
         self.compact_parent_labels.push(0);
         self.compact_parent_labels.reserve(run_count_hint);
+        self.compact_previous_runs.reserve(width.div_ceil(2));
+        self.compact_current_runs.reserve(width.div_ceil(2));
         self.provisional_components.clear();
         self.provisional_components
             .reserve(run_count_hint.min(8192));
@@ -1457,11 +1461,13 @@ impl ConnectedComponents {
         let mut filter_ns = 0u128;
         #[cfg(not(all(feature = "metrics", feature = "ccl-substage-timing")))]
         let filter_ns = 0u128;
-        let prepared_filter = filter.map(PreparedComponentFilter::new);
         let scan_start = Instant::now();
         let mut previous_row_end = 0usize;
         let connectivity = self.connectivity;
         let four_connected = connectivity == Connectivity::Four;
+        let prepared_filter = filter.map(PreparedComponentFilter::new);
+        self.compact_previous_runs.reserve(width.div_ceil(2));
+        self.compact_current_runs.reserve(width.div_ceil(2));
 
         for (row_start, run_image) in bands {
             if run_image.width() as usize != width
@@ -1481,20 +1487,87 @@ impl ConnectedComponents {
                 let y = row_start + local_y;
                 self.compact_current_runs.clear();
                 let mut previous_index = 0usize;
-                for row_run in row_runs[row_offsets[local_y]..row_offsets[local_y + 1]]
-                    .iter()
-                    .copied()
-                {
+                let current_start = row_offsets[local_y];
+                let current_end = row_offsets[local_y + 1];
+                run_count += current_end - current_start;
+                #[cfg(not(any(
+                    feature = "ccl-run-counters",
+                    feature = "ccl-root-hit-diagnostics",
+                    all(feature = "metrics", feature = "ccl-substage-timing")
+                )))]
+                if four_connected && self.compact_previous_runs.is_empty() {
+                    for row_run in row_runs[current_start..current_end].iter().copied() {
+                        debug_assert!(u32::from(row_run.end_x) <= run_image.width());
+                        debug_assert!(!row_run.is_empty());
+                        if next_label > u16::MAX as u32 {
+                            return Err(EidosError::InvalidFrameDescriptor {
+                                reason: "compact run band CCL exceeded u16 provisional label capacity",
+                            });
+                        }
+                        let start_x = row_run.start_x;
+                        let end_x = row_run.end_x.saturating_sub(1);
+                        let label = allocate_compact_component_label_fast(
+                            start_x,
+                            end_x,
+                            y as u16,
+                            &mut self.compact_parent_labels,
+                            &mut self.provisional_components,
+                            &mut next_label,
+                        );
+                        push_compact_component_run_unchecked(
+                            &mut self.compact_current_runs,
+                            CompactComponentRun {
+                                start_x,
+                                end_x,
+                                label,
+                            },
+                        );
+                    }
+                    std::mem::swap(
+                        &mut self.compact_previous_runs,
+                        &mut self.compact_current_runs,
+                    );
+                    continue;
+                }
+                for row_run in row_runs[current_start..current_end].iter().copied() {
                     debug_assert!(u32::from(row_run.end_x) <= run_image.width());
                     debug_assert!(!row_run.is_empty());
+                    let start_x = row_run.start_x;
+                    let end_x = row_run.end_x.saturating_sub(1);
                     if next_label > u16::MAX as u32 {
                         return Err(EidosError::InvalidFrameDescriptor {
                             reason: "compact run band CCL exceeded u16 provisional label capacity",
                         });
                     }
+                    #[cfg(not(any(
+                        feature = "ccl-run-counters",
+                        feature = "ccl-root-hit-diagnostics",
+                        all(feature = "metrics", feature = "ccl-substage-timing")
+                    )))]
+                    if four_connected {
+                        let label = assign_compact_run_bounds_four_with_components_fast_no_count(
+                            start_x,
+                            end_x,
+                            y as u16,
+                            &self.compact_previous_runs,
+                            &mut previous_index,
+                            &mut self.compact_parent_labels,
+                            &mut self.provisional_components,
+                            &mut next_label,
+                        );
+                        push_compact_component_run_unchecked(
+                            &mut self.compact_current_runs,
+                            CompactComponentRun {
+                                start_x,
+                                end_x,
+                                label,
+                            },
+                        );
+                        continue;
+                    }
                     let mut run = CompactComponentRun {
-                        start_x: row_run.start_x,
-                        end_x: row_run.end_x.saturating_sub(1),
+                        start_x,
+                        end_x,
                         label: 0,
                     };
                     #[cfg(not(any(
@@ -1503,30 +1576,18 @@ impl ConnectedComponents {
                         all(feature = "metrics", feature = "ccl-substage-timing")
                     )))]
                     {
-                        if four_connected {
-                            assign_compact_run_label_four_with_components_fast_no_count(
-                                &mut run,
-                                y as u16,
-                                &self.compact_previous_runs,
-                                &mut previous_index,
-                                &mut self.compact_parent_labels,
-                                &mut self.provisional_components,
-                                &mut next_label,
-                            );
-                        } else {
-                            let _ = assign_compact_run_label_with_components(
-                                connectivity,
-                                &mut run,
-                                y as u16,
-                                &self.compact_previous_runs,
-                                &mut previous_index,
-                                &mut self.compact_parent_labels,
-                                &mut self.provisional_components,
-                                &mut next_label,
-                                &mut scan_timings,
-                                &mut scan_counters,
-                            );
-                        }
+                        let _ = assign_compact_run_label_with_components(
+                            connectivity,
+                            &mut run,
+                            y as u16,
+                            &self.compact_previous_runs,
+                            &mut previous_index,
+                            &mut self.compact_parent_labels,
+                            &mut self.provisional_components,
+                            &mut next_label,
+                            &mut scan_timings,
+                            &mut scan_counters,
+                        );
                     }
                     #[cfg(any(
                         feature = "ccl-run-counters",
@@ -1575,8 +1636,7 @@ impl ConnectedComponents {
                     }
                     #[cfg(all(feature = "metrics", feature = "ccl-substage-timing"))]
                     let run_emit_start = Instant::now();
-                    self.compact_current_runs.push(run);
-                    run_count = run_count.saturating_add(1);
+                    push_compact_component_run_unchecked(&mut self.compact_current_runs, run);
                     #[cfg(all(feature = "metrics", feature = "ccl-substage-timing"))]
                     {
                         run_emit_ns =
@@ -4470,6 +4530,57 @@ fn assign_compact_run_label_four_with_components_fast_no_count(
     current.label = root;
 }
 
+#[inline(always)]
+fn assign_compact_run_bounds_four_with_components_fast_no_count(
+    current_start: u16,
+    current_end: u16,
+    y: u16,
+    previous_runs: &[CompactComponentRun],
+    previous_index: &mut usize,
+    parent_labels: &mut Vec<u16>,
+    components: &mut Vec<ProvisionalComponent>,
+    next_label: &mut u32,
+) -> u16 {
+    let previous_len = previous_runs.len();
+    while *previous_index < previous_len
+        && compact_run_unchecked(previous_runs, *previous_index).end_x < current_start
+    {
+        *previous_index += 1;
+    }
+
+    let mut scan = *previous_index;
+    if scan >= previous_len || compact_run_unchecked(previous_runs, scan).start_x > current_end {
+        return allocate_compact_component_label_fast(
+            current_start,
+            current_end,
+            y,
+            parent_labels,
+            components,
+            next_label,
+        );
+    }
+
+    let first_label = compact_run_unchecked(previous_runs, scan).label;
+    let mut root = find_label_u16_fast_canonical(parent_labels, first_label);
+    merge_compact_bounds_into_component_fast(current_start, current_end, y, root, components);
+    scan += 1;
+    if scan >= previous_len || compact_run_unchecked(previous_runs, scan).start_x > current_end {
+        return root;
+    }
+
+    while scan < previous_len {
+        let previous = compact_run_unchecked(previous_runs, scan);
+        if previous.start_x > current_end {
+            break;
+        }
+        let right_root = find_label_u16_fast_canonical(parent_labels, previous.label);
+        let (new_root, _) = union_component_roots_fast(parent_labels, root, right_root, components);
+        root = new_root;
+        scan += 1;
+    }
+    root
+}
+
 #[allow(unsafe_code)]
 #[inline(always)]
 fn compact_run_unchecked(runs: &[CompactComponentRun], index: usize) -> CompactComponentRun {
@@ -4477,6 +4588,37 @@ fn compact_run_unchecked(runs: &[CompactComponentRun], index: usize) -> CompactC
     // SAFETY: all call sites guard the index against the cached slice length
     // immediately before loading, and CompactComponentRun is Copy.
     unsafe { *runs.get_unchecked(index) }
+}
+
+#[allow(unsafe_code)]
+#[inline(always)]
+fn push_compact_component_run_reserved(
+    runs: &mut Vec<CompactComponentRun>,
+    run: CompactComponentRun,
+) {
+    if runs.len() < runs.capacity() {
+        unsafe {
+            let len = runs.len();
+            runs.as_mut_ptr().add(len).write(run);
+            runs.set_len(len + 1);
+        }
+    } else {
+        runs.push(run);
+    }
+}
+
+#[allow(unsafe_code)]
+#[inline(always)]
+fn push_compact_component_run_unchecked(
+    runs: &mut Vec<CompactComponentRun>,
+    run: CompactComponentRun,
+) {
+    debug_assert!(runs.len() < runs.capacity());
+    unsafe {
+        let len = runs.len();
+        runs.as_mut_ptr().add(len).write(run);
+        runs.set_len(len + 1);
+    }
 }
 
 #[allow(unsafe_code)]
@@ -4638,15 +4780,49 @@ fn allocate_compact_component_label_fast(
 ) -> u16 {
     let label = *next_label as u16;
     *next_label += 1;
-    parent_labels.push(label);
-    components.push(ProvisionalComponent {
-        area: u32::from(end_x) - u32::from(start_x) + 1,
-        min_x: start_x,
-        min_y: y,
-        max_x: end_x,
-        max_y: y,
-    });
+    push_u16_reserved(parent_labels, label);
+    push_provisional_component_reserved(
+        components,
+        ProvisionalComponent {
+            area: u32::from(end_x) - u32::from(start_x) + 1,
+            min_x: start_x,
+            min_y: y,
+            max_x: end_x,
+            max_y: y,
+        },
+    );
     label
+}
+
+#[allow(unsafe_code)]
+#[inline(always)]
+fn push_u16_reserved(values: &mut Vec<u16>, value: u16) {
+    if values.len() < values.capacity() {
+        unsafe {
+            let len = values.len();
+            values.as_mut_ptr().add(len).write(value);
+            values.set_len(len + 1);
+        }
+    } else {
+        values.push(value);
+    }
+}
+
+#[allow(unsafe_code)]
+#[inline(always)]
+fn push_provisional_component_reserved(
+    values: &mut Vec<ProvisionalComponent>,
+    value: ProvisionalComponent,
+) {
+    if values.len() < values.capacity() {
+        unsafe {
+            let len = values.len();
+            values.as_mut_ptr().add(len).write(value);
+            values.set_len(len + 1);
+        }
+    } else {
+        values.push(value);
+    }
 }
 
 #[allow(unsafe_code)]
@@ -4688,6 +4864,26 @@ fn merge_compact_run_into_component_fast(
         component.area += u32::from(run.end_x) - u32::from(run.start_x) + 1;
         component.min_x = component.min_x.min(run.start_x);
         component.max_x = component.max_x.max(run.end_x);
+        component.max_y = y;
+    }
+}
+
+#[allow(unsafe_code)]
+#[inline(always)]
+fn merge_compact_bounds_into_component_fast(
+    start_x: u16,
+    end_x: u16,
+    y: u16,
+    label: u16,
+    components: &mut [ProvisionalComponent],
+) {
+    debug_assert!((label as usize) < components.len());
+    debug_assert!(end_x >= start_x);
+    unsafe {
+        let component = components.get_unchecked_mut(label as usize);
+        component.area += u32::from(end_x) - u32::from(start_x) + 1;
+        component.min_x = component.min_x.min(start_x);
+        component.max_x = component.max_x.max(end_x);
         component.max_y = y;
     }
 }

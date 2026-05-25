@@ -106,16 +106,37 @@ pub(crate) fn douglas_peucker(points: &[PointI], epsilon: f32, out: &mut Vec<Poi
     }
     let first = points[0];
     let last = points[points.len() - 1];
-    let mut max_distance = 0.0f32;
     let mut index = 0usize;
-    for (i, point) in points.iter().enumerate().take(points.len() - 1).skip(1) {
-        let distance = perpendicular_distance(*point, first, last);
-        if distance > max_distance {
-            max_distance = distance;
-            index = i;
+
+    let dx = (last.x - first.x) as f32;
+    let dy = (last.y - first.y) as f32;
+    let epsilon_sq = epsilon * epsilon;
+    let should_split = if dx == 0.0 && dy == 0.0 {
+        let mut max_distance_sq = 0.0f32;
+        for (i, point) in points.iter().enumerate().take(points.len() - 1).skip(1) {
+            let distance_sq = squared_distance_f32(*point, first);
+            if distance_sq > max_distance_sq {
+                max_distance_sq = distance_sq;
+                index = i;
+            }
         }
-    }
-    if max_distance > epsilon {
+        max_distance_sq > epsilon_sq
+    } else {
+        let line_len_sq = dx * dx + dy * dy;
+        let line_term = (last.x as f32 * first.y as f32) - (last.y as f32 * first.x as f32);
+        let mut max_numerator_sq = 0.0f32;
+        for (i, point) in points.iter().enumerate().take(points.len() - 1).skip(1) {
+            let numerator = ((dy * point.x as f32) - (dx * point.y as f32) + line_term).abs();
+            let numerator_sq = numerator * numerator;
+            if numerator_sq > max_numerator_sq {
+                max_numerator_sq = numerator_sq;
+                index = i;
+            }
+        }
+        max_numerator_sq > epsilon_sq * line_len_sq
+    };
+
+    if should_split {
         douglas_peucker(&points[..=index], epsilon, out);
         out.pop();
         douglas_peucker(&points[index..], epsilon, out);
@@ -123,6 +144,13 @@ pub(crate) fn douglas_peucker(points: &[PointI], epsilon: f32, out: &mut Vec<Poi
         out.push(first);
         out.push(last);
     }
+}
+
+#[inline(always)]
+fn squared_distance_f32(a: PointI, b: PointI) -> f32 {
+    let dx = (a.x - b.x) as f32;
+    let dy = (a.y - b.y) as f32;
+    dx * dx + dy * dy
 }
 
 pub(crate) fn perpendicular_distance(point: PointI, start: PointI, end: PointI) -> f32 {

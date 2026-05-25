@@ -6,33 +6,32 @@ use std::{
 };
 
 use eidos_aruco::{
-    dictionary, ArucoDetections, ArucoDictionaryKind, ArucoQuad, ArucoQuads, BitGrid,
-    BitGridSampleMode, BitGridSamplerConfig, DecodeQuadsArgs, DetectionIdFilterConfig, PointI,
-    QuadDetectionDecoder, QuadDetectionDecoderConfig, SpatialMergeConfig,
+    ArucoDetections, ArucoDictionaryKind, ArucoQuad, ArucoQuads, BitGrid, BitGridSampleMode,
+    BitGridSamplerConfig, DecodeQuadsArgs, DetectionIdFilterConfig, PointI, QuadDetectionDecoder,
+    QuadDetectionDecoderConfig, SpatialMergeConfig, dictionary,
 };
 use eidos_contour::{
-    approximate_quad_douglas_peucker, convex_hull_into, min_area_rect, Contour,
-    ContourApproximationMode, ContourFinder, ContourFinderConfig, ContourFinderRoiArgs,
+    Contour, ContourApproximationMode, ContourFinder, ContourFinderConfig, ContourFinderRoiArgs,
     ContourOutputFilterConfig, ContourQuadExtractionConfig, ContourQuadExtractor,
     ConvexHullScratch, DouglasPeuckerConfig, DouglasPeuckerEpsilonPolicy,
-    DouglasPeuckerQuadScratch,
+    DouglasPeuckerQuadScratch, approximate_quad_douglas_peucker, convex_hull_into, min_area_rect,
 };
 use eidos_core::{
     ColorSpace, CvMetricsLevel, FourCc, FrameLease, LumaFrame, MaskFrame, MediaFormat, Resolution,
 };
+use eidos_detectors::DetectorStage;
 use eidos_detectors::aruco::{
     ArucoDetector, ArucoDetectorConfig, ArucoMaskPrep, ArucoMaskPrepArgs, ArucoMaskPrepConfig,
     CandidateQuadFinder, CandidateQuadFinderConfig, CandidateQuadFinderRoiArgs,
 };
-use eidos_detectors::DetectorStage;
 use eidos_frame::FrameRoi;
 use eidos_mask::{
     AreaCleanupConfig, BinaryRun, BitMaskImage, BoxLocalHighPassThreshold,
-    BoxLocalHighPassThresholdConfig, CompactRunImage, ComponentFilterConfig, ConnectedComponents,
-    ConnectedComponentsAlgorithm, ConnectedComponentsArgs, MajorityFilter, MaskInPlaceArgs,
-    Morphology, MorphologyArgs, MorphologyConfig, MorphologyOp, NeighborhoodConfig,
-    RemoveSmallNoise, RoiThresholdArgs, RowRun, RunImage, SparsePruner, ThresholdArgs,
-    ThresholdPolarity,
+    BoxLocalHighPassThresholdConfig, CompactRunImage, Component, ComponentFilterConfig, Components,
+    ConnectedComponents, ConnectedComponentsAlgorithm, ConnectedComponentsArgs, MajorityFilter,
+    MaskInPlaceArgs, Morphology, MorphologyArgs, MorphologyConfig, MorphologyOp,
+    NeighborhoodConfig, RemoveSmallNoise, RoiThresholdArgs, RowRun, RunImage, SparsePruner,
+    ThresholdArgs, ThresholdPolarity,
 };
 #[cfg(feature = "rayon")]
 use rayon::prelude::*;
@@ -59,6 +58,21 @@ type HighPassRunBand = (BoxLocalHighPassThreshold, Vec<BinaryRun>);
 type CompactHighPassRunBand = (BoxLocalHighPassThreshold, CompactRunImage, usize);
 type BitmaskHighPassBand = (BoxLocalHighPassThreshold, BitMaskImage, usize);
 type DualHighPassRunBand = (BoxLocalHighPassThreshold, Vec<BinaryRun>, Vec<BinaryRun>);
+
+#[derive(Default)]
+struct TileRoiScratch {
+    active: Vec<u8>,
+    foreground_pixels: Vec<u16>,
+    foreground_rows: Vec<u8>,
+    row_seen: Vec<u16>,
+    visited: Vec<u8>,
+    stack: Vec<usize>,
+    component_tiles: Vec<usize>,
+    tile_labels: Vec<u32>,
+    tile_keep: Vec<u8>,
+    components: Components,
+    active_tile_count: usize,
+}
 
 struct HighPassRunBandIter<'a> {
     bands: &'a [HighPassRunBand],
@@ -90,6 +104,75 @@ impl Iterator for HighPassRunBandIter<'_> {
             self.band_index += 1;
             self.run_index = 0;
         }
+    }
+}
+
+struct MergedCompactRunBandIter<'a> {
+    bands: &'a [CompactHighPassRunBand],
+    band_count: usize,
+    max_gap: u16,
+    band_index: usize,
+    local_y: usize,
+    run_index: usize,
+}
+
+impl<'a> MergedCompactRunBandIter<'a> {
+    fn new(bands: &'a [CompactHighPassRunBand], band_count: usize, max_gap: u16) -> Self {
+        Self {
+            bands,
+            band_count: band_count.min(bands.len()),
+            max_gap,
+            band_index: 0,
+            local_y: 0,
+            run_index: 0,
+        }
+    }
+}
+
+impl Iterator for MergedCompactRunBandIter<'_> {
+    type Item = BinaryRun;
+
+    #[inline(always)]
+    fn next(&mut self) -> Option<Self::Item> {
+        while self.band_index < self.band_count {
+            let (_, runs, row_start) = &self.bands[self.band_index];
+            if self.local_y >= runs.height() as usize {
+                self.band_index += 1;
+                self.local_y = 0;
+                self.run_index = 0;
+                continue;
+            }
+
+            let row_offsets = runs.row_offsets();
+            let row_start_offset = row_offsets[self.local_y];
+            let row_end_offset = row_offsets[self.local_y + 1];
+            let row_run_count = row_end_offset.saturating_sub(row_start_offset);
+            if self.run_index >= row_run_count {
+                self.local_y += 1;
+                self.run_index = 0;
+                continue;
+            }
+
+            let row_runs = runs.runs();
+            let mut run = row_runs[row_start_offset + self.run_index];
+            self.run_index += 1;
+            let max_gap = u32::from(self.max_gap);
+            while self.run_index < row_run_count {
+                let next = row_runs[row_start_offset + self.run_index];
+                if u32::from(next.start_x) > u32::from(run.end_x).saturating_add(max_gap) {
+                    break;
+                }
+                run.end_x = run.end_x.max(next.end_x);
+                self.run_index += 1;
+            }
+
+            return Some(BinaryRun {
+                y: (row_start + self.local_y) as u32,
+                start_x: run.start_x as u32,
+                end_x: run.end_x as u32,
+            });
+        }
+        None
     }
 }
 
@@ -147,14 +230,102 @@ impl Iterator for PrunedCompactRunBandIter<'_> {
             self.run_index += 1;
             let y = row_start + self.local_y;
             if run.width() <= self.max_width
-                && !compact_run_has_vertical_neighbor(
-                    self.bands,
-                    self.band_count,
-                    y,
-                    run,
-                    self.gap,
-                )
+                && !compact_run_has_vertical_neighbor(self.bands, self.band_count, y, run, self.gap)
             {
+                continue;
+            }
+            return Some(BinaryRun {
+                y: y as u32,
+                start_x: run.start_x as u32,
+                end_x: run.end_x as u32,
+            });
+        }
+        None
+    }
+}
+
+struct TilePreclipCompactRunBandIter<'a> {
+    bands: &'a [CompactHighPassRunBand],
+    band_count: usize,
+    tile_keep: &'a [u8],
+    tile_cols: usize,
+    tile_w: usize,
+    tile_h: usize,
+    width: usize,
+    band_index: usize,
+    local_y: usize,
+    run_index: usize,
+}
+
+impl<'a> TilePreclipCompactRunBandIter<'a> {
+    fn new(
+        bands: &'a [CompactHighPassRunBand],
+        band_count: usize,
+        scratch: &'a TileRoiScratch,
+        args: Args,
+    ) -> Self {
+        Self {
+            bands,
+            band_count: band_count.min(bands.len()),
+            tile_keep: &scratch.tile_keep,
+            tile_cols: args.width.div_ceil(args.ccl_tile_width.max(1)),
+            tile_w: args.ccl_tile_width.max(1),
+            tile_h: args.ccl_tile_height.max(1),
+            width: args.width,
+            band_index: 0,
+            local_y: 0,
+            run_index: 0,
+        }
+    }
+
+    #[inline(always)]
+    fn run_is_kept(&self, y: usize, run: RowRun) -> bool {
+        if run.is_empty() || self.tile_cols == 0 {
+            return false;
+        }
+        let x0 = (run.start_x as usize).min(self.width);
+        let x1 = (run.end_x as usize).min(self.width);
+        if x0 >= x1 {
+            return false;
+        }
+        let tile_y = y / self.tile_h;
+        let row_base = tile_y.saturating_mul(self.tile_cols);
+        let first_tile = x0 / self.tile_w;
+        let last_tile = (x1 - 1) / self.tile_w;
+        for tile_x in first_tile..=last_tile.min(self.tile_cols.saturating_sub(1)) {
+            if self.tile_keep.get(row_base + tile_x).copied().unwrap_or(0) != 0 {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+impl Iterator for TilePreclipCompactRunBandIter<'_> {
+    type Item = BinaryRun;
+
+    #[inline(always)]
+    fn next(&mut self) -> Option<Self::Item> {
+        while self.band_index < self.band_count {
+            let (_, runs, row_start) = &self.bands[self.band_index];
+            if self.local_y >= runs.height() as usize {
+                self.band_index += 1;
+                self.local_y = 0;
+                self.run_index = 0;
+                continue;
+            }
+            let row_offsets = runs.row_offsets();
+            let row_start_offset = row_offsets[self.local_y];
+            let row_end_offset = row_offsets[self.local_y + 1];
+            if self.run_index >= row_end_offset.saturating_sub(row_start_offset) {
+                self.local_y += 1;
+                self.run_index = 0;
+                continue;
+            }
+            let run = runs.runs()[row_start_offset + self.run_index];
+            self.run_index += 1;
+            let y = row_start + self.local_y;
+            if !self.run_is_kept(y, run) {
                 continue;
             }
             return Some(BinaryRun {
@@ -344,6 +515,446 @@ fn compact_high_pass_run_count(bands: &[CompactHighPassRunBand], band_count: usi
         .iter()
         .map(|(_, runs, _)| runs.runs().len())
         .sum()
+}
+
+fn tile_roi_proposal_supported(args: Args) -> bool {
+    args.binary_path == BinaryPath::CompactRuns && args.run_bands_direct && args.mask_row_bands > 1
+}
+
+fn ccl_tile_preclip_supported(args: Args) -> bool {
+    args.binary_path == BinaryPath::CompactRuns
+        && args.run_bands_direct
+        && args.mask_row_bands > 1
+        && args.roi_ccl == RoiCcl::RunLength
+}
+
+fn ccl_tile_preclip_min_area(args: Args) -> u32 {
+    let mut min_area = args.min_area;
+    if args.rescue_min_extent_percent.is_some() {
+        min_area = min_area.min(args.rescue_min_area);
+    }
+    min_area
+}
+
+fn ccl_tile_preclip_can_drop_components(args: Args) -> bool {
+    !args.disable_component_prefilter
+        && args.fragment_roi_gap == 0
+        && args.fragment_roi_project_x100 == 0
+        && !args.bright_roi_deferred
+}
+
+fn scratch_tile_roi_capacity_bytes(scratch: &TileRoiScratch) -> usize {
+    scratch
+        .active
+        .capacity()
+        .saturating_add(
+            scratch
+                .foreground_pixels
+                .capacity()
+                .saturating_mul(std::mem::size_of::<u16>()),
+        )
+        .saturating_add(scratch.foreground_rows.capacity())
+        .saturating_add(
+            scratch
+                .row_seen
+                .capacity()
+                .saturating_mul(std::mem::size_of::<u16>()),
+        )
+        .saturating_add(scratch.visited.capacity())
+        .saturating_add(
+            scratch
+                .stack
+                .capacity()
+                .saturating_mul(std::mem::size_of::<usize>()),
+        )
+        .saturating_add(
+            scratch
+                .component_tiles
+                .capacity()
+                .saturating_mul(std::mem::size_of::<usize>()),
+        )
+        .saturating_add(
+            scratch
+                .tile_labels
+                .capacity()
+                .saturating_mul(std::mem::size_of::<u32>()),
+        )
+        .saturating_add(scratch.tile_keep.capacity())
+        .saturating_add(
+            scratch
+                .components
+                .items
+                .capacity()
+                .saturating_mul(std::mem::size_of::<Component>()),
+        )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_tile_roi_component(
+    args: Args,
+    components: &mut Components,
+    label: &mut u32,
+    min_tx: usize,
+    max_tx: usize,
+    min_ty: usize,
+    max_ty: usize,
+    tile_w: usize,
+    tile_h: usize,
+) {
+    let unpadded_x0 = min_tx.saturating_mul(tile_w).min(args.width);
+    let unpadded_y0 = min_ty.saturating_mul(tile_h).min(args.height);
+    let unpadded_x1 = ((max_tx + 1).saturating_mul(tile_w)).min(args.width);
+    let unpadded_y1 = ((max_ty + 1).saturating_mul(tile_h)).min(args.height);
+    if unpadded_x0 >= unpadded_x1 || unpadded_y0 >= unpadded_y1 {
+        return;
+    }
+    let pad = args.tile_roi_pad as usize;
+    let x0 = unpadded_x0.saturating_sub(pad);
+    let y0 = unpadded_y0.saturating_sub(pad);
+    let x1 = unpadded_x1.saturating_add(pad).min(args.width);
+    let y1 = unpadded_y1.saturating_add(pad).min(args.height);
+    if x0 >= x1 || y0 >= y1 {
+        return;
+    }
+    let area = (max_tx - min_tx + 1)
+        .saturating_mul(max_ty - min_ty + 1)
+        .saturating_mul(tile_w)
+        .saturating_mul(tile_h)
+        .min(u32::MAX as usize) as u32;
+    components.items.push(Component {
+        label: *label,
+        area: area.max(1),
+        min_x: x0 as u32,
+        min_y: y0 as u32,
+        max_x: x1.saturating_sub(1) as u32,
+        max_y: y1.saturating_sub(1) as u32,
+    });
+    *label = (*label).saturating_add(1);
+}
+
+fn prepare_ccl_tile_preclip_from_compact_run_bands(
+    args: Args,
+    bands: &[CompactHighPassRunBand],
+    scratch: &mut TileRoiScratch,
+) {
+    let tile_w = args.ccl_tile_width.max(1);
+    let tile_h = args.ccl_tile_height.max(1);
+    let tile_cols = args.width.div_ceil(tile_w);
+    let tile_rows = args.height.div_ceil(tile_h);
+    let tile_count = tile_cols.saturating_mul(tile_rows);
+    scratch.active.clear();
+    scratch.active.resize(tile_count, 0);
+    scratch.foreground_pixels.clear();
+    scratch.foreground_pixels.resize(tile_count, 0);
+    scratch.visited.clear();
+    scratch.visited.resize(tile_count, 0);
+    scratch.tile_labels.clear();
+    scratch.tile_labels.resize(tile_count, 0);
+    scratch.tile_keep.clear();
+    scratch.tile_keep.resize(tile_count, 0);
+    scratch.stack.clear();
+    scratch.active_tile_count = 0;
+
+    let band_count = args.mask_row_bands.max(1).min(args.height).min(bands.len());
+    for (_, runs, row_start) in &bands[..band_count] {
+        let row_offsets = runs.row_offsets();
+        let row_runs = runs.runs();
+        let rows = runs.height() as usize;
+        for local_y in 0..rows {
+            let global_y = row_start.saturating_add(local_y);
+            if global_y >= args.height {
+                break;
+            }
+            let tile_y = global_y / tile_h;
+            let row_base = tile_y.saturating_mul(tile_cols);
+            let start = row_offsets[local_y];
+            let end = row_offsets[local_y + 1];
+            for run in &row_runs[start..end] {
+                if run.is_empty() {
+                    continue;
+                }
+                let x0 = (run.start_x as usize).min(args.width);
+                let x1 = (run.end_x as usize).min(args.width);
+                if x0 >= x1 {
+                    continue;
+                }
+                let first_tile = x0 / tile_w;
+                let last_tile = (x1 - 1) / tile_w;
+                for tile_x in first_tile..=last_tile.min(tile_cols.saturating_sub(1)) {
+                    let index = row_base + tile_x;
+                    let tile_x0 = tile_x.saturating_mul(tile_w);
+                    let tile_x1 = tile_x0.saturating_add(tile_w).min(args.width);
+                    let overlap = x1.min(tile_x1).saturating_sub(x0.max(tile_x0));
+                    if overlap == 0 {
+                        continue;
+                    }
+                    if scratch.active[index] == 0 {
+                        scratch.active[index] = 1;
+                        scratch.active_tile_count = scratch.active_tile_count.saturating_add(1);
+                    }
+                    scratch.foreground_pixels[index] = scratch.foreground_pixels[index]
+                        .saturating_add(overlap.min(u16::MAX as usize) as u16);
+                }
+            }
+        }
+    }
+
+    if !ccl_tile_preclip_can_drop_components(args) {
+        scratch.tile_keep.fill(1);
+        return;
+    }
+
+    let min_area = u64::from(ccl_tile_preclip_min_area(args));
+    let min_width = args.min_width as usize;
+    let min_height = args.min_height as usize;
+    let pad = args.ccl_tile_pad as usize;
+    let mut label = 1u32;
+    for index in 0..tile_count {
+        if scratch.active[index] == 0 || scratch.visited[index] != 0 {
+            continue;
+        }
+        scratch.visited[index] = 1;
+        scratch.stack.clear();
+        scratch.component_tiles.clear();
+        scratch.stack.push(index);
+        let mut min_tx = index % tile_cols;
+        let mut max_tx = min_tx;
+        let mut min_ty = index / tile_cols;
+        let mut max_ty = min_ty;
+        let mut foreground = 0u64;
+
+        while let Some(tile_index) = scratch.stack.pop() {
+            scratch.tile_labels[tile_index] = label;
+            scratch.component_tiles.push(tile_index);
+            foreground =
+                foreground.saturating_add(u64::from(scratch.foreground_pixels[tile_index]));
+            let tx = tile_index % tile_cols;
+            let ty = tile_index / tile_cols;
+            min_tx = min_tx.min(tx);
+            max_tx = max_tx.max(tx);
+            min_ty = min_ty.min(ty);
+            max_ty = max_ty.max(ty);
+
+            let x_begin = tx.saturating_sub(1);
+            let x_end = (tx + 1).min(tile_cols.saturating_sub(1));
+            let y_begin = ty.saturating_sub(1);
+            let y_end = (ty + 1).min(tile_rows.saturating_sub(1));
+            for ny in y_begin..=y_end {
+                for nx in x_begin..=x_end {
+                    if nx == tx && ny == ty {
+                        continue;
+                    }
+                    let neighbor = ny * tile_cols + nx;
+                    if scratch.active[neighbor] != 0 && scratch.visited[neighbor] == 0 {
+                        scratch.visited[neighbor] = 1;
+                        scratch.stack.push(neighbor);
+                    }
+                }
+            }
+        }
+
+        let component_w = (max_tx - min_tx + 1)
+            .saturating_mul(tile_w)
+            .saturating_add(pad.saturating_mul(2));
+        let component_h = (max_ty - min_ty + 1)
+            .saturating_mul(tile_h)
+            .saturating_add(pad.saturating_mul(2));
+        let keep = component_w >= min_width && component_h >= min_height && foreground >= min_area;
+        if keep {
+            for tile_index in scratch.component_tiles.iter().copied() {
+                scratch.tile_keep[tile_index] = 1;
+            }
+        }
+        label = label.saturating_add(1);
+    }
+}
+
+fn propose_tile_roi_components_from_compact_run_bands(
+    args: Args,
+    bands: &[CompactHighPassRunBand],
+    scratch: &mut TileRoiScratch,
+) {
+    let tile_w = args.tile_roi_width.max(1);
+    let tile_h = args.tile_roi_height.max(1);
+    let tile_cols = args.width.div_ceil(tile_w);
+    let tile_rows = args.height.div_ceil(tile_h);
+    let tile_count = tile_cols.saturating_mul(tile_rows);
+    scratch.active.clear();
+    scratch.active.resize(tile_count, 0);
+    scratch.foreground_pixels.clear();
+    scratch.foreground_pixels.resize(tile_count, 0);
+    scratch.foreground_rows.clear();
+    scratch.foreground_rows.resize(tile_count, 0);
+    scratch.row_seen.clear();
+    scratch.row_seen.resize(tile_count, 0);
+    scratch.visited.clear();
+    scratch.visited.resize(tile_count, 0);
+    scratch.stack.clear();
+    scratch.component_tiles.clear();
+    scratch.components.items.clear();
+    scratch.active_tile_count = 0;
+
+    let band_count = args.mask_row_bands.max(1).min(args.height).min(bands.len());
+    for (_, runs, row_start) in &bands[..band_count] {
+        let row_offsets = runs.row_offsets();
+        let row_runs = runs.runs();
+        let rows = runs.height() as usize;
+        for local_y in 0..rows {
+            let global_y = row_start.saturating_add(local_y);
+            if global_y >= args.height {
+                break;
+            }
+            let tile_y = global_y / tile_h;
+            let row_base = tile_y.saturating_mul(tile_cols);
+            let row_marker = (global_y + 1).min(u16::MAX as usize) as u16;
+            let start = row_offsets[local_y];
+            let end = row_offsets[local_y + 1];
+            for run in &row_runs[start..end] {
+                if run.is_empty() {
+                    continue;
+                }
+                let x0 = (run.start_x as usize).min(args.width);
+                let x1 = (run.end_x as usize).min(args.width);
+                if x0 >= x1 {
+                    continue;
+                }
+                let first_tile = x0 / tile_w;
+                let last_tile = (x1 - 1) / tile_w;
+                for tile_x in first_tile..=last_tile.min(tile_cols.saturating_sub(1)) {
+                    let index = row_base + tile_x;
+                    let tile_x0 = tile_x.saturating_mul(tile_w);
+                    let tile_x1 = tile_x0.saturating_add(tile_w).min(args.width);
+                    let overlap = x1.min(tile_x1).saturating_sub(x0.max(tile_x0));
+                    if overlap > 0 {
+                        scratch.foreground_pixels[index] = scratch.foreground_pixels[index]
+                            .saturating_add(overlap.min(u16::MAX as usize) as u16);
+                        if scratch.row_seen[index] != row_marker {
+                            scratch.row_seen[index] = row_marker;
+                            scratch.foreground_rows[index] =
+                                scratch.foreground_rows[index].saturating_add(1);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let min_pixels = args.tile_roi_min_pixels.min(u16::MAX as usize) as u16;
+    let min_rows = args.tile_roi_min_rows.min(u8::MAX as usize) as u8;
+    let max_density_percent = args.tile_roi_max_density_percent.min(100);
+    let max_pixels = tile_w
+        .saturating_mul(tile_h)
+        .saturating_mul(max_density_percent as usize)
+        .saturating_add(99)
+        / 100;
+    let max_pixels = max_pixels.max(1).min(u16::MAX as usize) as u16;
+    for index in 0..tile_count {
+        if scratch.foreground_pixels[index] >= min_pixels
+            && scratch.foreground_pixels[index] <= max_pixels
+            && scratch.foreground_rows[index] >= min_rows
+        {
+            scratch.active[index] = 1;
+            scratch.active_tile_count = scratch.active_tile_count.saturating_add(1);
+        }
+    }
+
+    let mut label = 1u32;
+    for index in 0..tile_count {
+        if scratch.active[index] == 0 || scratch.visited[index] != 0 {
+            continue;
+        }
+        scratch.visited[index] = 1;
+        scratch.stack.push(index);
+        scratch.component_tiles.clear();
+        let mut min_tx = index % tile_cols;
+        let mut max_tx = min_tx;
+        let mut min_ty = index / tile_cols;
+        let mut max_ty = min_ty;
+
+        while let Some(tile_index) = scratch.stack.pop() {
+            let tx = tile_index % tile_cols;
+            let ty = tile_index / tile_cols;
+            scratch.component_tiles.push(tile_index);
+            min_tx = min_tx.min(tx);
+            max_tx = max_tx.max(tx);
+            min_ty = min_ty.min(ty);
+            max_ty = max_ty.max(ty);
+
+            let x_begin = tx.saturating_sub(1);
+            let x_end = (tx + 1).min(tile_cols.saturating_sub(1));
+            let y_begin = ty.saturating_sub(1);
+            let y_end = (ty + 1).min(tile_rows.saturating_sub(1));
+            for ny in y_begin..=y_end {
+                for nx in x_begin..=x_end {
+                    let same_tile = nx == tx && ny == ty;
+                    let diagonal = nx != tx && ny != ty;
+                    if same_tile || (args.tile_roi_connect4 && diagonal) {
+                        continue;
+                    }
+                    let neighbor = ny * tile_cols + nx;
+                    if scratch.active[neighbor] != 0 && scratch.visited[neighbor] == 0 {
+                        scratch.visited[neighbor] = 1;
+                        scratch.stack.push(neighbor);
+                    }
+                }
+            }
+        }
+
+        let component_pixel_width = (max_tx - min_tx + 1).saturating_mul(tile_w);
+        let component_pixel_height = (max_ty - min_ty + 1).saturating_mul(tile_h);
+        let component_pixel_area = component_pixel_width.saturating_mul(component_pixel_height);
+        if args.tile_roi_split_area > 0 && component_pixel_area >= args.tile_roi_split_area {
+            let split_tile_w = args.tile_roi_split_width.div_ceil(tile_w).max(1);
+            let split_tile_h = args.tile_roi_split_height.div_ceil(tile_h).max(1);
+            for chunk_ty in (min_ty..=max_ty).step_by(split_tile_h) {
+                let chunk_max_ty = (chunk_ty + split_tile_h - 1).min(max_ty);
+                for chunk_tx in (min_tx..=max_tx).step_by(split_tile_w) {
+                    let chunk_max_tx = (chunk_tx + split_tile_w - 1).min(max_tx);
+                    let mut sub_min_tx = usize::MAX;
+                    let mut sub_max_tx = 0usize;
+                    let mut sub_min_ty = usize::MAX;
+                    let mut sub_max_ty = 0usize;
+                    for tile_index in scratch.component_tiles.iter().copied() {
+                        let tx = tile_index % tile_cols;
+                        let ty = tile_index / tile_cols;
+                        if tx < chunk_tx || tx > chunk_max_tx || ty < chunk_ty || ty > chunk_max_ty
+                        {
+                            continue;
+                        }
+                        sub_min_tx = sub_min_tx.min(tx);
+                        sub_max_tx = sub_max_tx.max(tx);
+                        sub_min_ty = sub_min_ty.min(ty);
+                        sub_max_ty = sub_max_ty.max(ty);
+                    }
+                    if sub_min_tx != usize::MAX {
+                        push_tile_roi_component(
+                            args,
+                            &mut scratch.components,
+                            &mut label,
+                            sub_min_tx,
+                            sub_max_tx,
+                            sub_min_ty,
+                            sub_max_ty,
+                            tile_w,
+                            tile_h,
+                        );
+                    }
+                }
+            }
+        } else {
+            push_tile_roi_component(
+                args,
+                &mut scratch.components,
+                &mut label,
+                min_tx,
+                max_tx,
+                min_ty,
+                max_ty,
+                tile_w,
+                tile_h,
+            );
+        }
+    }
 }
 
 #[cfg(feature = "rayon")]
@@ -1045,8 +1656,24 @@ struct Args {
     binary_path: BinaryPath,
     run_bands_direct: bool,
     ccl_parallel_bands: bool,
+    ccl_row_merge_gap: u16,
     ccl_prune_isolated_run_width: u16,
     ccl_prune_isolated_run_gap: u16,
+    ccl_tile_preclip: bool,
+    ccl_tile_width: usize,
+    ccl_tile_height: usize,
+    ccl_tile_pad: u32,
+    tile_roi_proposal: bool,
+    tile_roi_width: usize,
+    tile_roi_height: usize,
+    tile_roi_pad: u32,
+    tile_roi_min_pixels: usize,
+    tile_roi_min_rows: usize,
+    tile_roi_max_density_percent: u32,
+    tile_roi_connect4: bool,
+    tile_roi_split_area: usize,
+    tile_roi_split_width: usize,
+    tile_roi_split_height: usize,
     roi_contour_algorithm: eidos_contour::ContourTraceAlgorithm,
     quad_dp_fraction_x1000: u32,
     quad_dp_min_x100: u32,
@@ -1061,6 +1688,8 @@ struct Args {
     roi_quads_parallel: bool,
     roi_quads_local_mask: bool,
     roi_quad_workers: usize,
+    roi_quads_parallel_min_count: usize,
+    roi_quads_parallel_min_area: usize,
     decode_threshold: u8,
     decode_sample_mode: BitGridSampleMode,
     decode_corrections: Option<u8>,
@@ -1286,6 +1915,7 @@ impl Args {
 struct RoiQuadParallelWorker {
     mask: MaskFrame,
     local_mask: Vec<u8>,
+    local_mask_filled_spans: Vec<(usize, usize)>,
     run_boundary_points: Vec<PointI>,
     run_boundary_hull: ConvexHullScratch,
     run_boundary_hull_points: Vec<PointI>,
@@ -1316,6 +1946,7 @@ fn new_roi_quad_parallel_workers(
         workers.push(RoiQuadParallelWorker {
             mask: mask_frame(args.width, args.height)?,
             local_mask: Vec::new(),
+            local_mask_filled_spans: Vec::new(),
             run_boundary_points: Vec::new(),
             run_boundary_hull: ConvexHullScratch::default(),
             run_boundary_hull_points: Vec::new(),
@@ -1389,6 +2020,26 @@ fn roi_quads_parallel_supported(args: Args) -> bool {
                 | QuadProposalMode::DouglasPeuckerFallbackRunBoundaryHullDp
                 | QuadProposalMode::DouglasPeuckerFallbackRunBoundaryExtrema
         )
+}
+
+fn should_process_roi_quads_parallel(
+    args: Args,
+    component_rois: &[FrameRoi],
+    workers_available: bool,
+) -> bool {
+    if !args.roi_quads_parallel || !workers_available || component_rois.is_empty() {
+        return false;
+    }
+    if args.roi_quads_parallel_min_count == 0 && args.roi_quads_parallel_min_area == 0 {
+        return true;
+    }
+    if args.roi_quads_parallel_min_count > 0
+        && component_rois.len() >= args.roi_quads_parallel_min_count
+    {
+        return true;
+    }
+    args.roi_quads_parallel_min_area > 0
+        && total_roi_area(component_rois) >= args.roi_quads_parallel_min_area
 }
 
 fn area_balanced_roi_ranges(
@@ -1648,7 +2299,7 @@ fn scaled_area_arg(
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let raw = std::env::args().skip(1).collect::<Vec<_>>();
+    let raw = expand_profile_args(std::env::args().skip(1).collect::<Vec<_>>())?;
     let raw_gray = arg_value(&raw, "--raw-gray")
         .map(PathBuf::from)
         .ok_or("--raw-gray is required")?;
@@ -1986,6 +2637,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         },
         run_bands_direct: flag_present(&raw, "--run-bands-direct"),
         ccl_parallel_bands: flag_present(&raw, "--ccl-parallel-bands"),
+        ccl_row_merge_gap: arg_value(&raw, "--ccl-row-merge-gap")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(0),
         ccl_prune_isolated_run_width: arg_value(&raw, "--ccl-prune-isolated-run-width")
             .map(|value| value.parse())
             .transpose()?
@@ -1994,6 +2649,63 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .map(|value| value.parse())
             .transpose()?
             .unwrap_or(1),
+        ccl_tile_preclip: flag_present(&raw, "--ccl-tile-preclip"),
+        ccl_tile_width: arg_value(&raw, "--ccl-tile-width")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(32)
+            .max(1),
+        ccl_tile_height: arg_value(&raw, "--ccl-tile-height")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(8)
+            .max(1),
+        ccl_tile_pad: arg_value(&raw, "--ccl-tile-pad")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(24),
+        tile_roi_proposal: flag_present(&raw, "--tile-roi-proposal"),
+        tile_roi_width: arg_value(&raw, "--tile-roi-width")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(32)
+            .max(1),
+        tile_roi_height: arg_value(&raw, "--tile-roi-height")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(8)
+            .max(1),
+        tile_roi_pad: arg_value(&raw, "--tile-roi-pad")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(24),
+        tile_roi_min_pixels: arg_value(&raw, "--tile-roi-min-pixels")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(1),
+        tile_roi_min_rows: arg_value(&raw, "--tile-roi-min-rows")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(1),
+        tile_roi_max_density_percent: arg_value(&raw, "--tile-roi-max-density-percent")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(100),
+        tile_roi_connect4: flag_present(&raw, "--tile-roi-connect4"),
+        tile_roi_split_area: arg_value(&raw, "--tile-roi-split-area")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(0),
+        tile_roi_split_width: arg_value(&raw, "--tile-roi-split-width")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(256)
+            .max(1),
+        tile_roi_split_height: arg_value(&raw, "--tile-roi-split-height")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(160)
+            .max(1),
         roi_contour_algorithm: parse_roi_contour_algorithm(
             arg_value(&raw, "--roi-contour-algorithm")
                 .unwrap_or_else(|| "suzuki-external".to_string())
@@ -2041,6 +2753,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .map(|value| value.parse())
             .transpose()?
             .unwrap_or(2),
+        roi_quads_parallel_min_count: arg_value(&raw, "--roi-quads-parallel-min-count")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(0),
+        roi_quads_parallel_min_area: arg_value(&raw, "--roi-quads-parallel-min-area")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(0),
         decode_threshold: arg_value(&raw, "--decode-threshold")
             .map(|value| value.parse())
             .transpose()?
@@ -2149,6 +2869,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if frame_bytes == 0 {
         return Err("width and height must be non-zero".into());
     }
+    if args.tile_roi_proposal && !tile_roi_proposal_supported(args) {
+        return Err(
+            "--tile-roi-proposal currently requires --binary-path compact-runs --run-bands-direct --mask-row-bands > 1"
+                .into(),
+        );
+    }
+    if args.tile_roi_proposal && args.roi_ccl != RoiCcl::RunLength {
+        return Err("--tile-roi-proposal currently requires --roi-ccl run-length".into());
+    }
+    if args.ccl_tile_preclip && !ccl_tile_preclip_supported(args) {
+        return Err(
+            "--ccl-tile-preclip currently requires --binary-path compact-runs --run-bands-direct --mask-row-bands > 1 --roi-ccl run-length"
+                .into(),
+        );
+    }
+    if args.tile_roi_proposal && args.ccl_tile_preclip {
+        return Err("--tile-roi-proposal and --ccl-tile-preclip are separate experiments".into());
+    }
 
     let mut reader = BufReader::new(File::open(&raw_gray)?);
     let mut raw_frame = vec![0u8; frame_bytes];
@@ -2208,6 +2946,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let mut run_length =
         ConnectedComponents::with_algorithm(ConnectedComponentsAlgorithm::RunLength);
+    let mut tile_roi_scratch = TileRoiScratch::default();
     let mut ccl_parallel_workers = (0..args.mask_row_bands.max(1))
         .map(|_| ConnectedComponents::with_algorithm(ConnectedComponentsAlgorithm::RunLength))
         .collect::<Vec<_>>();
@@ -2321,6 +3060,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &mut majority_filter,
             &mut remove_small_noise,
             &mut run_length,
+            &mut tile_roi_scratch,
             &mut ccl_parallel_workers,
             &mut bright_run_length,
             &mut block2x2,
@@ -2563,7 +3303,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ));
         let ccl_filter = component_filter_config(args);
         let start = Instant::now();
-        if args.binary_path == BinaryPath::Runs {
+        if args.tile_roi_proposal {
+            propose_tile_roi_components_from_compact_run_bands(
+                args,
+                &compact_high_pass_run_bands,
+                &mut tile_roi_scratch,
+            );
+        } else if args.binary_path == BinaryPath::Runs {
             if args.roi_ccl != RoiCcl::RunLength {
                 return Err("--binary-path runs currently requires --roi-ccl run-length".into());
             }
@@ -2606,7 +3352,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .map(|(_, runs, row_start)| (*row_start, runs));
             let run_count_hint =
                 compact_high_pass_run_count(&compact_high_pass_run_bands, band_count);
-            if args.ccl_prune_isolated_run_width > 0 {
+            if args.ccl_tile_preclip {
+                prepare_ccl_tile_preclip_from_compact_run_bands(
+                    args,
+                    &compact_high_pass_run_bands,
+                    &mut tile_roi_scratch,
+                );
+                run_length.apply_sorted_binary_runs_without_label_image_with_component_filter(
+                    args.width as u32,
+                    args.height as u32,
+                    TilePreclipCompactRunBandIter::new(
+                        &compact_high_pass_run_bands,
+                        band_count,
+                        &tile_roi_scratch,
+                        args,
+                    ),
+                    run_count_hint,
+                    ccl_filter,
+                )?;
+            } else if args.ccl_row_merge_gap > 0 {
+                run_length.apply_sorted_binary_runs_without_label_image_with_component_filter(
+                    args.width as u32,
+                    args.height as u32,
+                    MergedCompactRunBandIter::new(
+                        &compact_high_pass_run_bands,
+                        band_count,
+                        args.ccl_row_merge_gap,
+                    ),
+                    run_count_hint,
+                    ccl_filter,
+                )?;
+            } else if args.ccl_prune_isolated_run_width > 0 {
                 run_length.apply_sorted_binary_runs_without_label_image_with_component_filter(
                     args.width as u32,
                     args.height as u32,
@@ -2683,73 +3459,163 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 ccl_filter,
             )?;
         }
-        let component_count = run_length.diagnostics().component_count;
-        let kept_components = run_length.components().items.len();
-        let run_filter = filtered_component_stats(kept_components, component_count);
         let run_elapsed = start.elapsed();
-        stats.run_length.push(run_elapsed);
         let run_diagnostics = run_length.diagnostics();
+        let component_count = if args.tile_roi_proposal {
+            tile_roi_scratch.components.items.len()
+        } else {
+            run_diagnostics.component_count
+        };
+        let kept_components = if args.tile_roi_proposal {
+            tile_roi_scratch.components.items.len()
+        } else {
+            run_length.components().items.len()
+        };
+        let run_filter = filtered_component_stats(kept_components, component_count);
+        stats.run_length.push(run_elapsed);
         stats
             .run_length_scan
-            .push(Duration::from_nanos(run_diagnostics.scan_ns as u64));
+            .push(Duration::from_nanos(if args.tile_roi_proposal {
+                run_elapsed.as_nanos().min(u128::from(u64::MAX)) as u64
+            } else {
+                run_diagnostics.scan_ns as u64
+            }));
         stats
             .run_length_finalize
-            .push(Duration::from_nanos(run_diagnostics.finalize_ns as u64));
+            .push(Duration::from_nanos(if args.tile_roi_proposal {
+                0
+            } else {
+                run_diagnostics.finalize_ns as u64
+            }));
         stats
             .run_length_row_scan
-            .push(Duration::from_nanos(run_diagnostics.row_scan_ns as u64));
+            .push(Duration::from_nanos(if args.tile_roi_proposal {
+                0
+            } else {
+                run_diagnostics.row_scan_ns as u64
+            }));
         stats
             .run_length_run_emit
-            .push(Duration::from_nanos(run_diagnostics.run_emit_ns as u64));
-        stats.run_length_overlap_resolve.push(Duration::from_nanos(
-            run_diagnostics.overlap_resolve_ns as u64,
-        ));
-        stats.run_length_component_stats.push(Duration::from_nanos(
-            run_diagnostics.component_stat_update_ns as u64,
-        ));
+            .push(Duration::from_nanos(if args.tile_roi_proposal {
+                0
+            } else {
+                run_diagnostics.run_emit_ns as u64
+            }));
+        stats
+            .run_length_overlap_resolve
+            .push(Duration::from_nanos(if args.tile_roi_proposal {
+                0
+            } else {
+                run_diagnostics.overlap_resolve_ns as u64
+            }));
+        stats
+            .run_length_component_stats
+            .push(Duration::from_nanos(if args.tile_roi_proposal {
+                0
+            } else {
+                run_diagnostics.component_stat_update_ns as u64
+            }));
         stats
             .run_length_filter
-            .push(Duration::from_nanos(run_diagnostics.filter_ns as u64));
-        stats.run_length_final_compact.push(Duration::from_nanos(
-            run_diagnostics.final_compact_ns as u64,
-        ));
+            .push(Duration::from_nanos(if args.tile_roi_proposal {
+                0
+            } else {
+                run_diagnostics.filter_ns as u64
+            }));
+        stats
+            .run_length_final_compact
+            .push(Duration::from_nanos(if args.tile_roi_proposal {
+                0
+            } else {
+                run_diagnostics.final_compact_ns as u64
+            }));
         stats.run_length_components.push(component_count);
         stats.run_length_prefiltered.push(run_filter.kept);
-        stats.run_length_runs.push(run_diagnostics.run_count);
+        stats.run_length_runs.push(if args.tile_roi_proposal {
+            tile_roi_scratch.active_tile_count
+        } else {
+            run_diagnostics.run_count
+        });
         stats
             .run_length_zero_overlap_runs
-            .push(run_diagnostics.zero_overlap_run_count);
+            .push(if args.tile_roi_proposal {
+                tile_roi_scratch.active_tile_count
+            } else {
+                run_diagnostics.zero_overlap_run_count
+            });
         stats
             .run_length_single_overlap_runs
-            .push(run_diagnostics.single_overlap_run_count);
+            .push(if args.tile_roi_proposal {
+                0
+            } else {
+                run_diagnostics.single_overlap_run_count
+            });
         stats
             .run_length_multi_overlap_runs
-            .push(run_diagnostics.multi_overlap_run_count);
-        stats.run_length_unions.push(run_diagnostics.union_count);
+            .push(if args.tile_roi_proposal {
+                0
+            } else {
+                run_diagnostics.multi_overlap_run_count
+            });
+        stats.run_length_unions.push(if args.tile_roi_proposal {
+            0
+        } else {
+            run_diagnostics.union_count
+        });
         stats
             .run_length_previous_index_advances
-            .push(run_diagnostics.previous_index_advance_count);
+            .push(if args.tile_roi_proposal {
+                0
+            } else {
+                run_diagnostics.previous_index_advance_count
+            });
         stats
             .run_length_overlap_scan_iterations
-            .push(run_diagnostics.overlap_scan_iteration_count);
-        stats
-            .run_length_root_finds
-            .push(run_diagnostics.root_find_count);
+            .push(if args.tile_roi_proposal {
+                0
+            } else {
+                run_diagnostics.overlap_scan_iteration_count
+            });
+        stats.run_length_root_finds.push(if args.tile_roi_proposal {
+            0
+        } else {
+            run_diagnostics.root_find_count
+        });
         stats
             .run_length_root_canonical_hits
-            .push(run_diagnostics.root_canonical_hit_count);
+            .push(if args.tile_roi_proposal {
+                0
+            } else {
+                run_diagnostics.root_canonical_hit_count
+            });
         stats
             .run_length_root_full_walks
-            .push(run_diagnostics.root_full_walk_count);
+            .push(if args.tile_roi_proposal {
+                0
+            } else {
+                run_diagnostics.root_full_walk_count
+            });
         stats
             .run_length_union_attempts
-            .push(run_diagnostics.union_attempt_count);
+            .push(if args.tile_roi_proposal {
+                0
+            } else {
+                run_diagnostics.union_attempt_count
+            });
         stats
             .run_length_parent_rewrites
-            .push(run_diagnostics.parent_rewrite_count);
+            .push(if args.tile_roi_proposal {
+                0
+            } else {
+                run_diagnostics.parent_rewrite_count
+            });
         stats
             .run_length_scratch_bytes
-            .push(run_length.scratch_capacity_bytes());
+            .push(if args.tile_roi_proposal {
+                scratch_tile_roi_capacity_bytes(&tile_roi_scratch)
+            } else {
+                run_length.scratch_capacity_bytes()
+            });
 
         let cleanup_start = Instant::now();
         if args.mask_cleanup != MaskCleanup::None {
@@ -2931,15 +3797,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
         stats.bright_roi_proposal.push(bright_roi_elapsed);
 
-        let selected_filter = match args.roi_ccl {
-            RoiCcl::RunLength | RoiCcl::RunLengthBanded => run_filter,
-            RoiCcl::Block2x2 => block_filter,
-            RoiCcl::BlockDecisionTree => bdt_filter,
+        let selected_filter = if args.tile_roi_proposal {
+            run_filter
+        } else {
+            match args.roi_ccl {
+                RoiCcl::RunLength | RoiCcl::RunLengthBanded => run_filter,
+                RoiCcl::Block2x2 => block_filter,
+                RoiCcl::BlockDecisionTree => bdt_filter,
+            }
         };
-        let selected_component_count = match args.roi_ccl {
-            RoiCcl::RunLength | RoiCcl::RunLengthBanded => component_count,
-            RoiCcl::Block2x2 => block2x2.diagnostics().component_count,
-            RoiCcl::BlockDecisionTree => block_decision_tree.diagnostics().component_count,
+        let selected_component_count = if args.tile_roi_proposal {
+            component_count
+        } else {
+            match args.roi_ccl {
+                RoiCcl::RunLength | RoiCcl::RunLengthBanded => component_count,
+                RoiCcl::Block2x2 => block2x2.diagnostics().component_count,
+                RoiCcl::BlockDecisionTree => block_decision_tree.diagnostics().component_count,
+            }
         };
         if args.roi_ccl != RoiCcl::Block2x2 {
             stats.rejected_width.push(selected_filter.rejected_width);
@@ -2968,10 +3842,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut frame_zero_quad_roi_us = 0u128;
         let mut frame_zero_quad_roi_area = 0usize;
         let mut frame_zero_quad_area_bands = [0usize; ROI_AREA_BANDS.len()];
-        let roi_components = match args.roi_ccl {
-            RoiCcl::RunLength | RoiCcl::RunLengthBanded => run_length.components(),
-            RoiCcl::Block2x2 => block2x2.components(),
-            RoiCcl::BlockDecisionTree => block_decision_tree.components(),
+        let roi_components = if args.tile_roi_proposal {
+            &tile_roi_scratch.components
+        } else {
+            match args.roi_ccl {
+                RoiCcl::RunLength | RoiCcl::RunLengthBanded => run_length.components(),
+                RoiCcl::Block2x2 => block2x2.components(),
+                RoiCcl::BlockDecisionTree => block_decision_tree.components(),
+            }
         };
         let score_rois = args.max_rois != usize::MAX;
         if args.rescue_min_extent_percent.is_none() {
@@ -3392,10 +4270,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         stats.roi_detections.push(detections.items.len());
         stats.roi_total.push(roi_total_start.elapsed());
         if let Some(writer) = &mut csv {
-            let ccl_elapsed = match args.roi_ccl {
-                RoiCcl::RunLength | RoiCcl::RunLengthBanded => run_elapsed,
-                RoiCcl::Block2x2 => block_elapsed,
-                RoiCcl::BlockDecisionTree => bdt_elapsed,
+            let ccl_elapsed = if args.tile_roi_proposal {
+                run_elapsed
+            } else {
+                match args.roi_ccl {
+                    RoiCcl::RunLength | RoiCcl::RunLengthBanded => run_elapsed,
+                    RoiCcl::Block2x2 => block_elapsed,
+                    RoiCcl::BlockDecisionTree => bdt_elapsed,
+                }
             };
             let estimated = threshold_elapsed
                 .saturating_add(ccl_elapsed)
@@ -3410,88 +4292,144 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mask_slack_us = stage_slack_us(MASK_TARGET_US, threshold_us);
             let ccl_slack_us = stage_slack_us(CCL_TARGET_US, ccl_us);
             let roi_slack_us = stage_slack_us(ROI_TARGET_US, roi_us);
-            let selected_run_count = match args.roi_ccl {
-                RoiCcl::RunLength | RoiCcl::RunLengthBanded => run_diagnostics.run_count,
-                RoiCcl::Block2x2 => block2x2.diagnostics().run_count,
-                RoiCcl::BlockDecisionTree => block_decision_tree.diagnostics().run_count,
-            };
-            let selected_zero_overlap_runs = match args.roi_ccl {
-                RoiCcl::RunLength | RoiCcl::RunLengthBanded => {
-                    run_diagnostics.zero_overlap_run_count
-                }
-                RoiCcl::Block2x2 => block2x2.diagnostics().zero_overlap_run_count,
-                RoiCcl::BlockDecisionTree => {
-                    block_decision_tree.diagnostics().zero_overlap_run_count
+            let selected_run_count = if args.tile_roi_proposal {
+                tile_roi_scratch.active_tile_count
+            } else {
+                match args.roi_ccl {
+                    RoiCcl::RunLength | RoiCcl::RunLengthBanded => run_diagnostics.run_count,
+                    RoiCcl::Block2x2 => block2x2.diagnostics().run_count,
+                    RoiCcl::BlockDecisionTree => block_decision_tree.diagnostics().run_count,
                 }
             };
-            let selected_single_overlap_runs = match args.roi_ccl {
-                RoiCcl::RunLength | RoiCcl::RunLengthBanded => {
-                    run_diagnostics.single_overlap_run_count
-                }
-                RoiCcl::Block2x2 => block2x2.diagnostics().single_overlap_run_count,
-                RoiCcl::BlockDecisionTree => {
-                    block_decision_tree.diagnostics().single_overlap_run_count
-                }
-            };
-            let selected_multi_overlap_runs = match args.roi_ccl {
-                RoiCcl::RunLength | RoiCcl::RunLengthBanded => {
-                    run_diagnostics.multi_overlap_run_count
-                }
-                RoiCcl::Block2x2 => block2x2.diagnostics().multi_overlap_run_count,
-                RoiCcl::BlockDecisionTree => {
-                    block_decision_tree.diagnostics().multi_overlap_run_count
+            let selected_zero_overlap_runs = if args.tile_roi_proposal {
+                tile_roi_scratch.active_tile_count
+            } else {
+                match args.roi_ccl {
+                    RoiCcl::RunLength | RoiCcl::RunLengthBanded => {
+                        run_diagnostics.zero_overlap_run_count
+                    }
+                    RoiCcl::Block2x2 => block2x2.diagnostics().zero_overlap_run_count,
+                    RoiCcl::BlockDecisionTree => {
+                        block_decision_tree.diagnostics().zero_overlap_run_count
+                    }
                 }
             };
-            let selected_previous_index_advances = match args.roi_ccl {
-                RoiCcl::RunLength | RoiCcl::RunLengthBanded => {
-                    run_diagnostics.previous_index_advance_count
-                }
-                RoiCcl::Block2x2 => block2x2.diagnostics().previous_index_advance_count,
-                RoiCcl::BlockDecisionTree => {
-                    block_decision_tree
-                        .diagnostics()
-                        .previous_index_advance_count
-                }
-            };
-            let selected_overlap_scan_iterations = match args.roi_ccl {
-                RoiCcl::RunLength | RoiCcl::RunLengthBanded => {
-                    run_diagnostics.overlap_scan_iteration_count
-                }
-                RoiCcl::Block2x2 => block2x2.diagnostics().overlap_scan_iteration_count,
-                RoiCcl::BlockDecisionTree => {
-                    block_decision_tree
-                        .diagnostics()
-                        .overlap_scan_iteration_count
+            let selected_single_overlap_runs = if args.tile_roi_proposal {
+                0
+            } else {
+                match args.roi_ccl {
+                    RoiCcl::RunLength | RoiCcl::RunLengthBanded => {
+                        run_diagnostics.single_overlap_run_count
+                    }
+                    RoiCcl::Block2x2 => block2x2.diagnostics().single_overlap_run_count,
+                    RoiCcl::BlockDecisionTree => {
+                        block_decision_tree.diagnostics().single_overlap_run_count
+                    }
                 }
             };
-            let selected_root_finds = match args.roi_ccl {
-                RoiCcl::RunLength | RoiCcl::RunLengthBanded => run_diagnostics.root_find_count,
-                RoiCcl::Block2x2 => block2x2.diagnostics().root_find_count,
-                RoiCcl::BlockDecisionTree => block_decision_tree.diagnostics().root_find_count,
-            };
-            let selected_root_canonical_hits = match args.roi_ccl {
-                RoiCcl::RunLength | RoiCcl::RunLengthBanded => {
-                    run_diagnostics.root_canonical_hit_count
+            let selected_multi_overlap_runs = if args.tile_roi_proposal {
+                0
+            } else {
+                match args.roi_ccl {
+                    RoiCcl::RunLength | RoiCcl::RunLengthBanded => {
+                        run_diagnostics.multi_overlap_run_count
+                    }
+                    RoiCcl::Block2x2 => block2x2.diagnostics().multi_overlap_run_count,
+                    RoiCcl::BlockDecisionTree => {
+                        block_decision_tree.diagnostics().multi_overlap_run_count
+                    }
                 }
-                RoiCcl::Block2x2 => block2x2.diagnostics().root_canonical_hit_count,
-                RoiCcl::BlockDecisionTree => {
-                    block_decision_tree.diagnostics().root_canonical_hit_count
+            };
+            let selected_previous_index_advances = if args.tile_roi_proposal {
+                0
+            } else {
+                match args.roi_ccl {
+                    RoiCcl::RunLength | RoiCcl::RunLengthBanded => {
+                        run_diagnostics.previous_index_advance_count
+                    }
+                    RoiCcl::Block2x2 => block2x2.diagnostics().previous_index_advance_count,
+                    RoiCcl::BlockDecisionTree => {
+                        block_decision_tree
+                            .diagnostics()
+                            .previous_index_advance_count
+                    }
                 }
             };
-            let selected_root_full_walks = match args.roi_ccl {
-                RoiCcl::RunLength | RoiCcl::RunLengthBanded => run_diagnostics.root_full_walk_count,
-                RoiCcl::Block2x2 => block2x2.diagnostics().root_full_walk_count,
-                RoiCcl::BlockDecisionTree => block_decision_tree.diagnostics().root_full_walk_count,
+            let selected_overlap_scan_iterations = if args.tile_roi_proposal {
+                0
+            } else {
+                match args.roi_ccl {
+                    RoiCcl::RunLength | RoiCcl::RunLengthBanded => {
+                        run_diagnostics.overlap_scan_iteration_count
+                    }
+                    RoiCcl::Block2x2 => block2x2.diagnostics().overlap_scan_iteration_count,
+                    RoiCcl::BlockDecisionTree => {
+                        block_decision_tree
+                            .diagnostics()
+                            .overlap_scan_iteration_count
+                    }
+                }
             };
-            let selected_union_attempts = match args.roi_ccl {
-                RoiCcl::RunLength | RoiCcl::RunLengthBanded => run_diagnostics.union_attempt_count,
-                RoiCcl::Block2x2 => block2x2.diagnostics().union_attempt_count,
-                RoiCcl::BlockDecisionTree => block_decision_tree.diagnostics().union_attempt_count,
+            let selected_root_finds = if args.tile_roi_proposal {
+                0
+            } else {
+                match args.roi_ccl {
+                    RoiCcl::RunLength | RoiCcl::RunLengthBanded => run_diagnostics.root_find_count,
+                    RoiCcl::Block2x2 => block2x2.diagnostics().root_find_count,
+                    RoiCcl::BlockDecisionTree => block_decision_tree.diagnostics().root_find_count,
+                }
             };
-            let selected_parent_rewrites = match args.roi_ccl {
-                RoiCcl::RunLength | RoiCcl::RunLengthBanded => run_diagnostics.parent_rewrite_count,
-                RoiCcl::Block2x2 => block2x2.diagnostics().parent_rewrite_count,
-                RoiCcl::BlockDecisionTree => block_decision_tree.diagnostics().parent_rewrite_count,
+            let selected_root_canonical_hits = if args.tile_roi_proposal {
+                0
+            } else {
+                match args.roi_ccl {
+                    RoiCcl::RunLength | RoiCcl::RunLengthBanded => {
+                        run_diagnostics.root_canonical_hit_count
+                    }
+                    RoiCcl::Block2x2 => block2x2.diagnostics().root_canonical_hit_count,
+                    RoiCcl::BlockDecisionTree => {
+                        block_decision_tree.diagnostics().root_canonical_hit_count
+                    }
+                }
+            };
+            let selected_root_full_walks = if args.tile_roi_proposal {
+                0
+            } else {
+                match args.roi_ccl {
+                    RoiCcl::RunLength | RoiCcl::RunLengthBanded => {
+                        run_diagnostics.root_full_walk_count
+                    }
+                    RoiCcl::Block2x2 => block2x2.diagnostics().root_full_walk_count,
+                    RoiCcl::BlockDecisionTree => {
+                        block_decision_tree.diagnostics().root_full_walk_count
+                    }
+                }
+            };
+            let selected_union_attempts = if args.tile_roi_proposal {
+                0
+            } else {
+                match args.roi_ccl {
+                    RoiCcl::RunLength | RoiCcl::RunLengthBanded => {
+                        run_diagnostics.union_attempt_count
+                    }
+                    RoiCcl::Block2x2 => block2x2.diagnostics().union_attempt_count,
+                    RoiCcl::BlockDecisionTree => {
+                        block_decision_tree.diagnostics().union_attempt_count
+                    }
+                }
+            };
+            let selected_parent_rewrites = if args.tile_roi_proposal {
+                0
+            } else {
+                match args.roi_ccl {
+                    RoiCcl::RunLength | RoiCcl::RunLengthBanded => {
+                        run_diagnostics.parent_rewrite_count
+                    }
+                    RoiCcl::Block2x2 => block2x2.diagnostics().parent_rewrite_count,
+                    RoiCcl::BlockDecisionTree => {
+                        block_decision_tree.diagnostics().parent_rewrite_count
+                    }
+                }
             };
             stats.frame_records.push(FrameRecord {
                 frame: stats.frames,
@@ -3579,10 +4517,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 selected_parent_rewrites
             )?;
         } else {
-            let ccl_elapsed = match args.roi_ccl {
-                RoiCcl::RunLength | RoiCcl::RunLengthBanded => run_elapsed,
-                RoiCcl::Block2x2 => block_elapsed,
-                RoiCcl::BlockDecisionTree => bdt_elapsed,
+            let ccl_elapsed = if args.tile_roi_proposal {
+                run_elapsed
+            } else {
+                match args.roi_ccl {
+                    RoiCcl::RunLength | RoiCcl::RunLengthBanded => run_elapsed,
+                    RoiCcl::Block2x2 => block_elapsed,
+                    RoiCcl::BlockDecisionTree => bdt_elapsed,
+                }
             };
             let estimated = threshold_elapsed
                 .saturating_add(ccl_elapsed)
@@ -3597,88 +4539,144 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mask_slack_us = stage_slack_us(MASK_TARGET_US, threshold_us);
             let ccl_slack_us = stage_slack_us(CCL_TARGET_US, ccl_us);
             let roi_slack_us = stage_slack_us(ROI_TARGET_US, roi_us);
-            let selected_run_count = match args.roi_ccl {
-                RoiCcl::RunLength | RoiCcl::RunLengthBanded => run_diagnostics.run_count,
-                RoiCcl::Block2x2 => block2x2.diagnostics().run_count,
-                RoiCcl::BlockDecisionTree => block_decision_tree.diagnostics().run_count,
-            };
-            let selected_zero_overlap_runs = match args.roi_ccl {
-                RoiCcl::RunLength | RoiCcl::RunLengthBanded => {
-                    run_diagnostics.zero_overlap_run_count
-                }
-                RoiCcl::Block2x2 => block2x2.diagnostics().zero_overlap_run_count,
-                RoiCcl::BlockDecisionTree => {
-                    block_decision_tree.diagnostics().zero_overlap_run_count
+            let selected_run_count = if args.tile_roi_proposal {
+                tile_roi_scratch.active_tile_count
+            } else {
+                match args.roi_ccl {
+                    RoiCcl::RunLength | RoiCcl::RunLengthBanded => run_diagnostics.run_count,
+                    RoiCcl::Block2x2 => block2x2.diagnostics().run_count,
+                    RoiCcl::BlockDecisionTree => block_decision_tree.diagnostics().run_count,
                 }
             };
-            let selected_single_overlap_runs = match args.roi_ccl {
-                RoiCcl::RunLength | RoiCcl::RunLengthBanded => {
-                    run_diagnostics.single_overlap_run_count
-                }
-                RoiCcl::Block2x2 => block2x2.diagnostics().single_overlap_run_count,
-                RoiCcl::BlockDecisionTree => {
-                    block_decision_tree.diagnostics().single_overlap_run_count
-                }
-            };
-            let selected_multi_overlap_runs = match args.roi_ccl {
-                RoiCcl::RunLength | RoiCcl::RunLengthBanded => {
-                    run_diagnostics.multi_overlap_run_count
-                }
-                RoiCcl::Block2x2 => block2x2.diagnostics().multi_overlap_run_count,
-                RoiCcl::BlockDecisionTree => {
-                    block_decision_tree.diagnostics().multi_overlap_run_count
+            let selected_zero_overlap_runs = if args.tile_roi_proposal {
+                tile_roi_scratch.active_tile_count
+            } else {
+                match args.roi_ccl {
+                    RoiCcl::RunLength | RoiCcl::RunLengthBanded => {
+                        run_diagnostics.zero_overlap_run_count
+                    }
+                    RoiCcl::Block2x2 => block2x2.diagnostics().zero_overlap_run_count,
+                    RoiCcl::BlockDecisionTree => {
+                        block_decision_tree.diagnostics().zero_overlap_run_count
+                    }
                 }
             };
-            let selected_previous_index_advances = match args.roi_ccl {
-                RoiCcl::RunLength | RoiCcl::RunLengthBanded => {
-                    run_diagnostics.previous_index_advance_count
-                }
-                RoiCcl::Block2x2 => block2x2.diagnostics().previous_index_advance_count,
-                RoiCcl::BlockDecisionTree => {
-                    block_decision_tree
-                        .diagnostics()
-                        .previous_index_advance_count
-                }
-            };
-            let selected_overlap_scan_iterations = match args.roi_ccl {
-                RoiCcl::RunLength | RoiCcl::RunLengthBanded => {
-                    run_diagnostics.overlap_scan_iteration_count
-                }
-                RoiCcl::Block2x2 => block2x2.diagnostics().overlap_scan_iteration_count,
-                RoiCcl::BlockDecisionTree => {
-                    block_decision_tree
-                        .diagnostics()
-                        .overlap_scan_iteration_count
+            let selected_single_overlap_runs = if args.tile_roi_proposal {
+                0
+            } else {
+                match args.roi_ccl {
+                    RoiCcl::RunLength | RoiCcl::RunLengthBanded => {
+                        run_diagnostics.single_overlap_run_count
+                    }
+                    RoiCcl::Block2x2 => block2x2.diagnostics().single_overlap_run_count,
+                    RoiCcl::BlockDecisionTree => {
+                        block_decision_tree.diagnostics().single_overlap_run_count
+                    }
                 }
             };
-            let selected_root_finds = match args.roi_ccl {
-                RoiCcl::RunLength | RoiCcl::RunLengthBanded => run_diagnostics.root_find_count,
-                RoiCcl::Block2x2 => block2x2.diagnostics().root_find_count,
-                RoiCcl::BlockDecisionTree => block_decision_tree.diagnostics().root_find_count,
-            };
-            let selected_root_canonical_hits = match args.roi_ccl {
-                RoiCcl::RunLength | RoiCcl::RunLengthBanded => {
-                    run_diagnostics.root_canonical_hit_count
+            let selected_multi_overlap_runs = if args.tile_roi_proposal {
+                0
+            } else {
+                match args.roi_ccl {
+                    RoiCcl::RunLength | RoiCcl::RunLengthBanded => {
+                        run_diagnostics.multi_overlap_run_count
+                    }
+                    RoiCcl::Block2x2 => block2x2.diagnostics().multi_overlap_run_count,
+                    RoiCcl::BlockDecisionTree => {
+                        block_decision_tree.diagnostics().multi_overlap_run_count
+                    }
                 }
-                RoiCcl::Block2x2 => block2x2.diagnostics().root_canonical_hit_count,
-                RoiCcl::BlockDecisionTree => {
-                    block_decision_tree.diagnostics().root_canonical_hit_count
+            };
+            let selected_previous_index_advances = if args.tile_roi_proposal {
+                0
+            } else {
+                match args.roi_ccl {
+                    RoiCcl::RunLength | RoiCcl::RunLengthBanded => {
+                        run_diagnostics.previous_index_advance_count
+                    }
+                    RoiCcl::Block2x2 => block2x2.diagnostics().previous_index_advance_count,
+                    RoiCcl::BlockDecisionTree => {
+                        block_decision_tree
+                            .diagnostics()
+                            .previous_index_advance_count
+                    }
                 }
             };
-            let selected_root_full_walks = match args.roi_ccl {
-                RoiCcl::RunLength | RoiCcl::RunLengthBanded => run_diagnostics.root_full_walk_count,
-                RoiCcl::Block2x2 => block2x2.diagnostics().root_full_walk_count,
-                RoiCcl::BlockDecisionTree => block_decision_tree.diagnostics().root_full_walk_count,
+            let selected_overlap_scan_iterations = if args.tile_roi_proposal {
+                0
+            } else {
+                match args.roi_ccl {
+                    RoiCcl::RunLength | RoiCcl::RunLengthBanded => {
+                        run_diagnostics.overlap_scan_iteration_count
+                    }
+                    RoiCcl::Block2x2 => block2x2.diagnostics().overlap_scan_iteration_count,
+                    RoiCcl::BlockDecisionTree => {
+                        block_decision_tree
+                            .diagnostics()
+                            .overlap_scan_iteration_count
+                    }
+                }
             };
-            let selected_union_attempts = match args.roi_ccl {
-                RoiCcl::RunLength | RoiCcl::RunLengthBanded => run_diagnostics.union_attempt_count,
-                RoiCcl::Block2x2 => block2x2.diagnostics().union_attempt_count,
-                RoiCcl::BlockDecisionTree => block_decision_tree.diagnostics().union_attempt_count,
+            let selected_root_finds = if args.tile_roi_proposal {
+                0
+            } else {
+                match args.roi_ccl {
+                    RoiCcl::RunLength | RoiCcl::RunLengthBanded => run_diagnostics.root_find_count,
+                    RoiCcl::Block2x2 => block2x2.diagnostics().root_find_count,
+                    RoiCcl::BlockDecisionTree => block_decision_tree.diagnostics().root_find_count,
+                }
             };
-            let selected_parent_rewrites = match args.roi_ccl {
-                RoiCcl::RunLength | RoiCcl::RunLengthBanded => run_diagnostics.parent_rewrite_count,
-                RoiCcl::Block2x2 => block2x2.diagnostics().parent_rewrite_count,
-                RoiCcl::BlockDecisionTree => block_decision_tree.diagnostics().parent_rewrite_count,
+            let selected_root_canonical_hits = if args.tile_roi_proposal {
+                0
+            } else {
+                match args.roi_ccl {
+                    RoiCcl::RunLength | RoiCcl::RunLengthBanded => {
+                        run_diagnostics.root_canonical_hit_count
+                    }
+                    RoiCcl::Block2x2 => block2x2.diagnostics().root_canonical_hit_count,
+                    RoiCcl::BlockDecisionTree => {
+                        block_decision_tree.diagnostics().root_canonical_hit_count
+                    }
+                }
+            };
+            let selected_root_full_walks = if args.tile_roi_proposal {
+                0
+            } else {
+                match args.roi_ccl {
+                    RoiCcl::RunLength | RoiCcl::RunLengthBanded => {
+                        run_diagnostics.root_full_walk_count
+                    }
+                    RoiCcl::Block2x2 => block2x2.diagnostics().root_full_walk_count,
+                    RoiCcl::BlockDecisionTree => {
+                        block_decision_tree.diagnostics().root_full_walk_count
+                    }
+                }
+            };
+            let selected_union_attempts = if args.tile_roi_proposal {
+                0
+            } else {
+                match args.roi_ccl {
+                    RoiCcl::RunLength | RoiCcl::RunLengthBanded => {
+                        run_diagnostics.union_attempt_count
+                    }
+                    RoiCcl::Block2x2 => block2x2.diagnostics().union_attempt_count,
+                    RoiCcl::BlockDecisionTree => {
+                        block_decision_tree.diagnostics().union_attempt_count
+                    }
+                }
+            };
+            let selected_parent_rewrites = if args.tile_roi_proposal {
+                0
+            } else {
+                match args.roi_ccl {
+                    RoiCcl::RunLength | RoiCcl::RunLengthBanded => {
+                        run_diagnostics.parent_rewrite_count
+                    }
+                    RoiCcl::Block2x2 => block2x2.diagnostics().parent_rewrite_count,
+                    RoiCcl::BlockDecisionTree => {
+                        block_decision_tree.diagnostics().parent_rewrite_count
+                    }
+                }
             };
             stats.frame_records.push(FrameRecord {
                 frame: stats.frames,
@@ -3792,6 +4790,7 @@ fn run_total_only(
     majority_filter: &mut MajorityFilter,
     remove_small_noise: &mut RemoveSmallNoise,
     run_length: &mut ConnectedComponents,
+    tile_roi_scratch: &mut TileRoiScratch,
     ccl_parallel_workers: &mut [ConnectedComponents],
     bright_run_length: &mut ConnectedComponents,
     block2x2: &mut ConnectedComponents,
@@ -4161,7 +5160,13 @@ fn run_total_only(
         }
 
         let ccl_filter = component_filter_config(args);
-        if args.binary_path == BinaryPath::Runs {
+        if args.tile_roi_proposal {
+            propose_tile_roi_components_from_compact_run_bands(
+                args,
+                compact_high_pass_run_bands,
+                tile_roi_scratch,
+            );
+        } else if args.binary_path == BinaryPath::Runs {
             if args.roi_ccl != RoiCcl::RunLength {
                 return Err("--binary-path runs currently requires --roi-ccl run-length".into());
             }
@@ -4207,7 +5212,37 @@ fn run_total_only(
                     .map(|(_, runs, row_start)| (*row_start, runs));
                 let run_count_hint =
                     compact_high_pass_run_count(compact_high_pass_run_bands, band_count);
-                if args.ccl_prune_isolated_run_width > 0 {
+                if args.ccl_tile_preclip {
+                    prepare_ccl_tile_preclip_from_compact_run_bands(
+                        args,
+                        compact_high_pass_run_bands,
+                        tile_roi_scratch,
+                    );
+                    run_length.apply_sorted_binary_runs_without_label_image_with_component_filter(
+                        args.width as u32,
+                        args.height as u32,
+                        TilePreclipCompactRunBandIter::new(
+                            compact_high_pass_run_bands,
+                            band_count,
+                            tile_roi_scratch,
+                            args,
+                        ),
+                        run_count_hint,
+                        ccl_filter,
+                    )?;
+                } else if args.ccl_row_merge_gap > 0 {
+                    run_length.apply_sorted_binary_runs_without_label_image_with_component_filter(
+                        args.width as u32,
+                        args.height as u32,
+                        MergedCompactRunBandIter::new(
+                            compact_high_pass_run_bands,
+                            band_count,
+                            args.ccl_row_merge_gap,
+                        ),
+                        run_count_hint,
+                        ccl_filter,
+                    )?;
+                } else if args.ccl_prune_isolated_run_width > 0 {
                     run_length.apply_sorted_binary_runs_without_label_image_with_component_filter(
                         args.width as u32,
                         args.height as u32,
@@ -4336,21 +5371,32 @@ fn run_total_only(
         detections.items.clear();
         component_rois.clear();
         scored_rois.clear();
-        let roi_components = match args.roi_ccl {
-            RoiCcl::RunLength | RoiCcl::RunLengthBanded => run_length.components(),
-            RoiCcl::Block2x2 => block2x2.components(),
-            RoiCcl::BlockDecisionTree => block_decision_tree.components(),
+        let roi_components = if args.tile_roi_proposal {
+            &tile_roi_scratch.components
+        } else {
+            match args.roi_ccl {
+                RoiCcl::RunLength | RoiCcl::RunLengthBanded => run_length.components(),
+                RoiCcl::Block2x2 => block2x2.components(),
+                RoiCcl::BlockDecisionTree => block_decision_tree.components(),
+            }
         };
         if args.total_deep_stage_timing {
-            let diagnostics = match args.roi_ccl {
-                RoiCcl::RunLength | RoiCcl::RunLengthBanded => run_length.diagnostics(),
-                RoiCcl::Block2x2 => block2x2.diagnostics(),
-                RoiCcl::BlockDecisionTree => block_decision_tree.diagnostics(),
-            };
-            ccl_scan_ns.push(diagnostics.scan_ns);
-            ccl_finalize_ns.push(diagnostics.finalize_ns);
-            ccl_run_counts.push(diagnostics.run_count);
-            ccl_component_counts.push(diagnostics.component_count);
+            if args.tile_roi_proposal {
+                ccl_scan_ns.push(0);
+                ccl_finalize_ns.push(0);
+                ccl_run_counts.push(tile_roi_scratch.active_tile_count);
+                ccl_component_counts.push(tile_roi_scratch.components.items.len());
+            } else {
+                let diagnostics = match args.roi_ccl {
+                    RoiCcl::RunLength | RoiCcl::RunLengthBanded => run_length.diagnostics(),
+                    RoiCcl::Block2x2 => block2x2.diagnostics(),
+                    RoiCcl::BlockDecisionTree => block_decision_tree.diagnostics(),
+                };
+                ccl_scan_ns.push(diagnostics.scan_ns);
+                ccl_finalize_ns.push(diagnostics.finalize_ns);
+                ccl_run_counts.push(diagnostics.run_count);
+                ccl_component_counts.push(diagnostics.component_count);
+            }
             ccl_kept_counts.push(roi_components.items.len());
         }
         if let Some(writer) = &mut components_csv {
@@ -4414,11 +5460,20 @@ fn run_total_only(
         let mut frame_roi_deep_timing = RoiQuadDeepTiming::default();
         #[cfg(feature = "rayon")]
         if args.roi_quads_parallel && !roi_quad_parallel_workers.is_empty() {
+            let worker_count = if should_process_roi_quads_parallel(
+                args,
+                component_rois.as_slice(),
+                !roi_quad_parallel_workers.is_empty(),
+            ) {
+                roi_quad_parallel_workers.len()
+            } else {
+                1
+            };
             process_roi_quads_parallel_compact_runs(
                 args,
                 compact_high_pass_run_bands,
                 component_rois.as_slice(),
-                &mut roi_quad_parallel_workers,
+                &mut roi_quad_parallel_workers[..worker_count],
                 roi_quads,
                 args.total_deep_stage_timing
                     .then_some(&mut frame_roi_deep_timing),
@@ -7766,10 +8821,12 @@ fn materialize_compact_run_bands_roi(
         for local_y in local_start..local_end {
             let y = band_y0 + local_y;
             let row_start = y * stride;
-            for run in all_runs[row_offsets[local_y]..row_offsets[local_y + 1]]
-                .iter()
-                .copied()
-            {
+            let row_runs = overlapping_compact_row_runs(
+                &all_runs[row_offsets[local_y]..row_offsets[local_y + 1]],
+                x0,
+                x1,
+            );
+            for run in row_runs.iter().copied() {
                 let start_x = (run.start_x as usize).max(x0);
                 let end_x = (run.end_x as usize).min(x1);
                 if start_x < end_x {
@@ -7787,6 +8844,7 @@ fn materialize_compact_run_bands_roi_local(
     width: usize,
     height: usize,
     dst: &mut Vec<u8>,
+    filled_spans: &mut Vec<(usize, usize)>,
     roi: FrameRoi,
 ) -> Result<(usize, usize, PointI), Box<dyn std::error::Error>> {
     let x0 = roi.x as usize;
@@ -7798,8 +8856,19 @@ fn materialize_compact_run_bands_roi_local(
     }
     let local_width = x1 - x0;
     let local_height = y1 - y0;
-    dst.resize(local_width.saturating_mul(local_height), 0);
-    dst.fill(0);
+    for (start, end) in filled_spans.drain(..) {
+        let dst_len = dst.len();
+        if start >= dst_len {
+            continue;
+        }
+        dst[start..end.min(dst_len)].fill(0);
+    }
+    let len = local_width.saturating_mul(local_height);
+    if dst.len() < len {
+        dst.resize(len, 0);
+    } else {
+        dst.truncate(len);
+    }
     let band_count = band_count.min(bands.len());
     if band_count == 0 {
         return Ok((
@@ -7824,15 +8893,26 @@ fn materialize_compact_run_bands_roi_local(
         for local_band_y in local_start..local_end {
             let y = band_y0 + local_band_y;
             let dst_row_start = (y - y0) * local_width;
-            for run in all_runs[row_offsets[local_band_y]..row_offsets[local_band_y + 1]]
-                .iter()
-                .copied()
-            {
+            let mut filled_start = usize::MAX;
+            let mut filled_end = 0usize;
+            let row_runs = overlapping_compact_row_runs(
+                &all_runs[row_offsets[local_band_y]..row_offsets[local_band_y + 1]],
+                x0,
+                x1,
+            );
+            for run in row_runs.iter().copied() {
                 let start_x = (run.start_x as usize).max(x0);
                 let end_x = (run.end_x as usize).min(x1);
                 if start_x < end_x {
-                    dst[dst_row_start + start_x - x0..dst_row_start + end_x - x0].fill(255);
+                    let start = dst_row_start + start_x - x0;
+                    let end = dst_row_start + end_x - x0;
+                    dst[start..end].fill(255);
+                    filled_start = filled_start.min(start);
+                    filled_end = filled_end.max(end);
                 }
+            }
+            if filled_start != usize::MAX {
+                filled_spans.push((filled_start, filled_end));
             }
         }
     }
@@ -8206,10 +9286,12 @@ fn collect_compact_run_boundary_points(
         let local_end = y1.min(band_y1).saturating_sub(band_y0);
         for local_y in local_start..local_end {
             let y = band_y0 + local_y;
-            for run in all_runs[row_offsets[local_y]..row_offsets[local_y + 1]]
-                .iter()
-                .copied()
-            {
+            let row_runs = overlapping_compact_row_runs(
+                &all_runs[row_offsets[local_y]..row_offsets[local_y + 1]],
+                x0,
+                x1,
+            );
+            for run in row_runs.iter().copied() {
                 let start_x = (run.start_x as usize).max(x0);
                 let end_x = (run.end_x as usize).min(x1);
                 if start_x >= end_x {
@@ -8242,14 +9324,7 @@ fn apply_run_boundary_hull_dp_quads_into(
     roi: FrameRoi,
     dst: &mut ArucoQuads,
 ) -> usize {
-    collect_compact_run_boundary_points(
-        bands,
-        band_count,
-        args.width,
-        args.height,
-        roi,
-        points,
-    );
+    collect_compact_run_boundary_points(bands, band_count, args.width, args.height, roi, points);
     if points.len() < 4 {
         return 0;
     }
@@ -8315,6 +9390,31 @@ fn apply_run_boundary_extrema_quads_into(
     let mut min_diff_point = PointI { x: 0, y: 0 };
     let mut max_diff_point = PointI { x: 0, y: 0 };
     let mut points_seen = 0usize;
+    macro_rules! update_extrema {
+        ($px:expr, $py:expr) => {{
+            let px = $px;
+            let py = $py;
+            points_seen += 1;
+            let sum = px + py;
+            let diff = px - py;
+            if sum < min_sum {
+                min_sum = sum;
+                min_sum_point = PointI { x: px, y: py };
+            }
+            if sum > max_sum {
+                max_sum = sum;
+                max_sum_point = PointI { x: px, y: py };
+            }
+            if diff < min_diff {
+                min_diff = diff;
+                min_diff_point = PointI { x: px, y: py };
+            }
+            if diff > max_diff {
+                max_diff = diff;
+                max_diff_point = PointI { x: px, y: py };
+            }
+        }};
+    }
 
     let band_count = band_count.min(bands.len());
     for (_, runs, row_start) in bands[..band_count].iter() {
@@ -8329,10 +9429,12 @@ fn apply_run_boundary_extrema_quads_into(
         let local_end = y1.min(band_y1).saturating_sub(band_y0);
         for local_y in local_start..local_end {
             let y = band_y0 + local_y;
-            for run in all_runs[row_offsets[local_y]..row_offsets[local_y + 1]]
-                .iter()
-                .copied()
-            {
+            let row_runs = overlapping_compact_row_runs(
+                &all_runs[row_offsets[local_y]..row_offsets[local_y + 1]],
+                x0,
+                x1,
+            );
+            for run in row_runs.iter().copied() {
                 let start_x = (run.start_x as usize).max(x0);
                 let end_x = (run.end_x as usize).min(x1);
                 if start_x >= end_x {
@@ -8342,32 +9444,10 @@ fn apply_run_boundary_extrema_quads_into(
                 let ex = end_x as i32;
                 let y_top = y as i32;
                 let y_bottom = y.saturating_add(1).min(args.height) as i32;
-                for point in [
-                    PointI { x: sx, y: y_top },
-                    PointI { x: ex, y: y_top },
-                    PointI { x: sx, y: y_bottom },
-                    PointI { x: ex, y: y_bottom },
-                ] {
-                    points_seen += 1;
-                    let sum = point.x.saturating_add(point.y);
-                    let diff = point.x.saturating_sub(point.y);
-                    if sum < min_sum {
-                        min_sum = sum;
-                        min_sum_point = point;
-                    }
-                    if sum > max_sum {
-                        max_sum = sum;
-                        max_sum_point = point;
-                    }
-                    if diff < min_diff {
-                        min_diff = diff;
-                        min_diff_point = point;
-                    }
-                    if diff > max_diff {
-                        max_diff = diff;
-                        max_diff_point = point;
-                    }
-                }
+                update_extrema!(sx, y_top);
+                update_extrema!(ex, y_top);
+                update_extrema!(sx, y_bottom);
+                update_extrema!(ex, y_bottom);
             }
         }
     }
@@ -8376,18 +9456,20 @@ fn apply_run_boundary_extrema_quads_into(
     }
 
     let quad = ArucoQuad {
-        corners: [
-            min_sum_point,
-            max_diff_point,
-            max_sum_point,
-            min_diff_point,
-        ],
+        corners: [min_sum_point, max_diff_point, max_sum_point, min_diff_point],
     };
     if !quad_passes_size_filters(quad, args) {
         return 0;
     }
     dst.items.push(quad);
     1
+}
+
+#[inline(always)]
+fn overlapping_compact_row_runs(row_runs: &[RowRun], x0: usize, x1: usize) -> &[RowRun] {
+    let start = row_runs.partition_point(|run| run.end_x as usize <= x0);
+    let end = start + row_runs[start..].partition_point(|run| (run.start_x as usize) < x1);
+    &row_runs[start..end]
 }
 
 fn apply_roi_box_quad_into(args: Args, roi: FrameRoi, dst: &mut ArucoQuads) -> usize {
@@ -8500,6 +9582,7 @@ fn apply_parallel_worker_compact_run_roi_timed(
             args.width,
             args.height,
             &mut worker.local_mask,
+            &mut worker.local_mask_filled_spans,
             roi,
         )
         .map_err(|err| err.to_string())?;
@@ -8509,7 +9592,7 @@ fn apply_parallel_worker_compact_run_roi_timed(
         let trace_start = measure.then(Instant::now);
         worker
             .quad_finder
-            .apply_contiguous_roi_quads_into(
+            .apply_contiguous_roi_quads_into_no_metrics(
                 &worker.local_mask,
                 local_width,
                 local_width,
@@ -8658,6 +9741,45 @@ fn process_roi_quads_parallel_compact_runs(
         .max(1)
         .min(args.height)
         .min(compact_high_pass_run_bands.len());
+
+    if worker_count == 1 {
+        let worker = &mut workers[0];
+        worker.roi_quads.items.clear();
+        worker.deep_timing.clear();
+        if args.total_deep_stage_timing {
+            for roi in component_rois.iter().copied() {
+                let (materialize_ns, trace_ns, added) =
+                    apply_parallel_worker_compact_run_roi_timed(
+                        args,
+                        compact_high_pass_run_bands,
+                        band_count,
+                        worker,
+                        roi,
+                        true,
+                    )?;
+                worker
+                    .deep_timing
+                    .record_roi(materialize_ns, trace_ns, roi, added);
+            }
+        } else {
+            for roi in component_rois.iter().copied() {
+                apply_parallel_worker_compact_run_roi(
+                    args,
+                    compact_high_pass_run_bands,
+                    band_count,
+                    worker,
+                    roi,
+                )
+                .map(|_| ())?;
+            }
+        }
+        roi_quads.items.extend_from_slice(&worker.roi_quads.items);
+        if let Some(timing) = deep_timing.as_deref_mut() {
+            timing.clear();
+            timing.merge(worker.deep_timing);
+        }
+        return Ok(());
+    }
 
     if worker_count == 2 {
         let (left, right) = workers.split_at_mut(1);
@@ -10474,7 +11596,9 @@ fn materialize_compact_run_image_roi(
         let row_start = y * stride;
         let row = &mut data[row_start..row_start + shape.width];
         row[x0..x1].fill(0);
-        for run in all_runs[row_offsets[y]..row_offsets[y + 1]].iter().copied() {
+        let row_runs =
+            overlapping_compact_row_runs(&all_runs[row_offsets[y]..row_offsets[y + 1]], x0, x1);
+        for run in row_runs.iter().copied() {
             let start_x = (run.start_x as usize).max(x0);
             let end_x = (run.end_x as usize).min(x1);
             if start_x < end_x {
@@ -11441,6 +12565,67 @@ fn arg_value(args: &[String], name: &str) -> Option<String> {
         .find_map(|pair| (pair[0] == name).then(|| pair[1].clone()))
 }
 
+// Pinned full-video CM5 golden: 2995 detections on recording_7d7ca24f at 1280x800.
+// Keep metrics/current/golden_2995 in sync before changing this profile.
+const CM5_GOLDEN_2995_PROFILE: &[(&str, Option<&str>)] = &[
+    ("--roi-ccl", Some("run-length")),
+    ("--mask-mode", Some("box-high-pass")),
+    ("--binary-path", Some("compact-runs")),
+    ("--run-bands-direct", None),
+    ("--roi-contour-algorithm", Some("suzuki-external")),
+    (
+        "--quad-proposal-mode",
+        Some("dp-fallback-run-boundary-extrema"),
+    ),
+    ("--max-extent-percent", Some("90")),
+    ("--max-aspect-x100", Some("220")),
+    ("--roi-pad", Some("0")),
+    ("--roi-pad-max", Some("0")),
+    ("--roi-pad-divisor", Some("8")),
+    ("--mask-row-bands", Some("2")),
+    ("--mask-split-y", Some("376")),
+    ("--mask-radius", Some("5")),
+    ("--decode-sample-mode", Some("mean3x3-best-hamming")),
+    ("--detection-corners-top-left", None),
+    ("--min-width", Some("25")),
+    ("--min-height", Some("27")),
+    ("--min-area", Some("360")),
+    ("--min-extent-percent", Some("25")),
+    ("--merge-gap", Some("0")),
+    ("--rayon-threads", Some("2")),
+    ("--roi-quads-parallel", None),
+    ("--roi-quad-workers", Some("2")),
+    ("--roi-quads-local-mask", None),
+];
+
+fn expand_profile_args(mut args: Vec<String>) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let Some(profile) = arg_value(&args, "--profile") else {
+        return Ok(args);
+    };
+    let defaults = match profile.as_str() {
+        "cm5-golden-2995" | "golden-2995" | "cm5-native-2995" | "golden" => CM5_GOLDEN_2995_PROFILE,
+        _ => {
+            return Err(
+                "--profile must be cm5-golden-2995, golden-2995, cm5-native-2995, or golden".into(),
+            );
+        }
+    };
+    for (flag, value) in defaults {
+        append_profile_default(&mut args, flag, *value);
+    }
+    Ok(args)
+}
+
+fn append_profile_default(args: &mut Vec<String>, flag: &str, value: Option<&str>) {
+    if flag_present(args, flag) {
+        return;
+    }
+    args.push(flag.to_string());
+    if let Some(value) = value {
+        args.push(value.to_string());
+    }
+}
+
 fn parse_mask_cleanup(value: &str) -> Result<MaskCleanup, Box<dyn std::error::Error>> {
     match value {
         "none" | "off" | "false" => Ok(MaskCleanup::None),
@@ -11636,6 +12821,126 @@ fn diagnostic_features_active(args: Args) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const GOLDEN_2995_CONTRACT: &str =
+        include_str!("../../../../metrics/current/golden_2995/contract.toml");
+
+    #[test]
+    fn cm5_golden_2995_profile_expands_current_detector_flags() {
+        let args = expand_profile_args(vec![
+            "--profile".to_string(),
+            "cm5-golden-2995".to_string(),
+            "--raw-gray".to_string(),
+            "input.raw".to_string(),
+            "--width".to_string(),
+            "1280".to_string(),
+            "--height".to_string(),
+            "800".to_string(),
+        ])
+        .expect("profile expands");
+
+        assert_eq!(
+            args[8..].iter().map(String::as_str).collect::<Vec<_>>(),
+            golden_2995_expected_profile_defaults()
+        );
+    }
+
+    #[test]
+    fn cm5_golden_2995_profile_allows_explicit_overrides() {
+        let args = expand_profile_args(vec![
+            "--profile".to_string(),
+            "cm5-golden-2995".to_string(),
+            "--mask-radius".to_string(),
+            "7".to_string(),
+        ])
+        .expect("profile expands");
+
+        assert_eq!(arg_value(&args, "--mask-radius").as_deref(), Some("7"));
+    }
+
+    #[test]
+    fn cm5_golden_2995_contract_is_locked_to_profile() {
+        assert!(GOLDEN_2995_CONTRACT.contains("profile = \"cm5-golden-2995\""));
+        assert!(GOLDEN_2995_CONTRACT.contains("detections = 2995"));
+        assert!(GOLDEN_2995_CONTRACT.contains("detection_frames = 1760"));
+        assert!(
+            GOLDEN_2995_CONTRACT
+                .contains("quad_proposal_mode = \"dp-fallback-run-boundary-extrema\"")
+        );
+        assert!(GOLDEN_2995_CONTRACT.contains("decode_sample_mode = \"mean3x3-best-hamming\""));
+        assert!(GOLDEN_2995_CONTRACT.contains("mask_radius = 5"));
+        assert!(GOLDEN_2995_CONTRACT.contains("rayon_threads = 2"));
+        assert!(GOLDEN_2995_CONTRACT.contains("roi_quads_local_mask = true"));
+    }
+
+    #[test]
+    fn cm5_golden_2995_profile_aliases_are_locked_to_same_defaults() {
+        for alias in [
+            "cm5-golden-2995",
+            "golden-2995",
+            "cm5-native-2995",
+            "golden",
+        ] {
+            let args = expand_profile_args(vec!["--profile".to_string(), alias.to_string()])
+                .expect("profile expands");
+
+            assert_eq!(
+                args[2..].iter().map(String::as_str).collect::<Vec<_>>(),
+                golden_2995_expected_profile_defaults()
+            );
+        }
+    }
+
+    fn golden_2995_expected_profile_defaults() -> Vec<&'static str> {
+        vec![
+            "--roi-ccl",
+            "run-length",
+            "--mask-mode",
+            "box-high-pass",
+            "--binary-path",
+            "compact-runs",
+            "--run-bands-direct",
+            "--roi-contour-algorithm",
+            "suzuki-external",
+            "--quad-proposal-mode",
+            "dp-fallback-run-boundary-extrema",
+            "--max-extent-percent",
+            "90",
+            "--max-aspect-x100",
+            "220",
+            "--roi-pad",
+            "0",
+            "--roi-pad-max",
+            "0",
+            "--roi-pad-divisor",
+            "8",
+            "--mask-row-bands",
+            "2",
+            "--mask-split-y",
+            "376",
+            "--mask-radius",
+            "5",
+            "--decode-sample-mode",
+            "mean3x3-best-hamming",
+            "--detection-corners-top-left",
+            "--min-width",
+            "25",
+            "--min-height",
+            "27",
+            "--min-area",
+            "360",
+            "--min-extent-percent",
+            "25",
+            "--merge-gap",
+            "0",
+            "--rayon-threads",
+            "2",
+            "--roi-quads-parallel",
+            "--roi-quad-workers",
+            "2",
+            "--roi-quads-local-mask",
+        ]
+    }
 
     #[test]
     fn marker_top_left_reorder_uses_decoded_rotation() {

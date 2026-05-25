@@ -1119,7 +1119,12 @@ pub(crate) fn adaptive_mean_radius5_strided_compact_runs_range_u16<const STRIDE:
     let row_end = row_end.min(height);
     let band_height = row_end.saturating_sub(row_start);
     dst.reset_dimensions(width as u32, band_height as u32)?;
-    dst.reserve_runs(width.saturating_mul(band_height).saturating_div(32));
+    dst.reserve_runs(
+        width
+            .div_ceil(2)
+            .saturating_mul(band_height)
+            .saturating_add(1),
+    );
     if band_height == 0 || height == 0 {
         return Ok(());
     }
@@ -1255,7 +1260,12 @@ fn adaptive_mean_radius5_contiguous_compact_runs_range_u16(
     let row_end = row_end.min(height);
     let band_height = row_end.saturating_sub(row_start);
     dst.reset_dimensions(width as u32, band_height as u32)?;
-    dst.reserve_runs(width.saturating_mul(band_height).saturating_div(32));
+    dst.reserve_runs(
+        width
+            .div_ceil(2)
+            .saturating_mul(band_height)
+            .saturating_add(1),
+    );
     if band_height == 0 || height == 0 {
         return Ok(());
     }

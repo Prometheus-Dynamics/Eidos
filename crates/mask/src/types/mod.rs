@@ -610,6 +610,7 @@ pub struct CompactRunImage {
     pub(crate) height: u32,
     pub(crate) runs: Vec<RowRun>,
     pub(crate) row_offsets: Vec<usize>,
+    pub(crate) current_row_start: usize,
 }
 
 impl CompactRunImage {
@@ -619,6 +620,7 @@ impl CompactRunImage {
             height,
             runs: Vec::new(),
             row_offsets: vec![0; height as usize + 1],
+            current_row_start: 0,
         }
     }
 
@@ -657,6 +659,7 @@ impl CompactRunImage {
             && self.row_offsets.len() == height as usize + 1
         {
             self.runs.clear();
+            self.current_row_start = 0;
             return Ok(());
         }
         self.width = width;
@@ -664,6 +667,7 @@ impl CompactRunImage {
         self.runs.clear();
         self.row_offsets.clear();
         self.row_offsets.resize(height as usize + 1, 0);
+        self.current_row_start = 0;
         Ok(())
     }
 
@@ -732,6 +736,33 @@ impl CompactRunImage {
 
     pub(crate) fn begin_row(&mut self, y: usize) {
         self.row_offsets[y] = self.runs.len();
+        self.current_row_start = self.runs.len();
+    }
+
+    pub(crate) fn merge_row_runs_gap(&mut self, y: usize, gap: u16) {
+        if y >= self.height as usize {
+            return;
+        }
+        let start = self.row_offsets[y];
+        let end = self.runs.len();
+        if end <= start + 1 {
+            return;
+        }
+
+        let mut write = start;
+        for read in start + 1..end {
+            let run = self.runs[read];
+            let current = &mut self.runs[write];
+            if run.start_x <= current.end_x.saturating_add(gap) {
+                current.end_x = current.end_x.max(run.end_x);
+            } else {
+                write += 1;
+                if write != read {
+                    self.runs[write] = run;
+                }
+            }
+        }
+        self.runs.truncate(write + 1);
     }
 
     pub(crate) fn finish_rows(&mut self) {
