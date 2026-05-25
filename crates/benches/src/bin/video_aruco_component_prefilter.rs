@@ -1889,6 +1889,7 @@ enum QuadProposalMode {
     RunBoundaryHullDp,
     RunBoundaryExtrema,
     RoiBox,
+    DouglasPeuckerSelectiveRunBoundaryExtrema,
     DouglasPeuckerPlusMinAreaRect,
     DouglasPeuckerPlusSideLineFit,
     DouglasPeuckerPlusHull,
@@ -2015,6 +2016,7 @@ fn roi_quads_parallel_supported(args: Args) -> bool {
                 | QuadProposalMode::RunBoundaryHullDp
                 | QuadProposalMode::RunBoundaryExtrema
                 | QuadProposalMode::RoiBox
+                | QuadProposalMode::DouglasPeuckerSelectiveRunBoundaryExtrema
                 | QuadProposalMode::DouglasPeuckerPlusRunBoundaryHullDp
                 | QuadProposalMode::DouglasPeuckerPlusRunBoundaryExtrema
                 | QuadProposalMode::DouglasPeuckerFallbackRunBoundaryHullDp
@@ -4042,6 +4044,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 QuadProposalMode::RunBoundaryHullDp
                 | QuadProposalMode::RunBoundaryExtrema
                 | QuadProposalMode::RoiBox
+                | QuadProposalMode::DouglasPeuckerSelectiveRunBoundaryExtrema
                 | QuadProposalMode::DouglasPeuckerPlusRunBoundaryHullDp
                 | QuadProposalMode::DouglasPeuckerPlusRunBoundaryExtrema
                 | QuadProposalMode::DouglasPeuckerFallbackRunBoundaryHullDp
@@ -9366,19 +9369,18 @@ fn apply_run_boundary_hull_dp_quads_into(
     1
 }
 
-fn apply_run_boundary_extrema_quads_into(
+fn run_boundary_extrema_quad(
     args: Args,
     bands: &[CompactHighPassRunBand],
     band_count: usize,
     roi: FrameRoi,
-    dst: &mut ArucoQuads,
-) -> usize {
+) -> Option<ArucoQuad> {
     let x0 = roi.x as usize;
     let x1 = roi.x.saturating_add(roi.width).min(args.width as u32) as usize;
     let y0 = roi.y as usize;
     let y1 = roi.y.saturating_add(roi.height).min(args.height as u32) as usize;
     if x0 >= x1 || y0 >= y1 {
-        return 0;
+        return None;
     }
 
     let mut min_sum = i32::MAX;
@@ -9452,17 +9454,75 @@ fn apply_run_boundary_extrema_quads_into(
         }
     }
     if points_seen < 4 {
-        return 0;
+        return None;
     }
 
     let quad = ArucoQuad {
         corners: [min_sum_point, max_diff_point, max_sum_point, min_diff_point],
     };
     if !quad_passes_size_filters(quad, args) {
-        return 0;
+        return None;
     }
+    Some(quad)
+}
+
+fn apply_run_boundary_extrema_quads_into(
+    args: Args,
+    bands: &[CompactHighPassRunBand],
+    band_count: usize,
+    roi: FrameRoi,
+    dst: &mut ArucoQuads,
+) -> usize {
+    let Some(quad) = run_boundary_extrema_quad(args, bands, band_count, roi) else {
+        return 0;
+    };
     dst.items.push(quad);
     1
+}
+
+fn should_skip_dp_for_obvious_nontag_roi(roi: FrameRoi, quad: ArucoQuad) -> bool {
+    roi.width <= 26
+        || aspect_ratio_ge_x1000(roi.width, roi.height, 2153)
+        || quad_edge_ratio_ge_x1000(quad, 3588)
+        || quad_diag_ratio_ge_x1000(quad, 1319)
+}
+
+#[inline(always)]
+fn aspect_ratio_ge_x1000(width: u32, height: u32, ratio_x1000: u64) -> bool {
+    let min_side = u64::from(width.min(height)).max(1);
+    let max_side = u64::from(width.max(height));
+    max_side.saturating_mul(1000) >= min_side.saturating_mul(ratio_x1000)
+}
+
+fn quad_edge_ratio_ge_x1000(quad: ArucoQuad, ratio_x1000: u64) -> bool {
+    let mut min_len2 = u64::MAX;
+    let mut max_len2 = 0u64;
+    for index in 0..4 {
+        let len2 = point_distance2_u64(quad.corners[index], quad.corners[(index + 1) & 3]);
+        min_len2 = min_len2.min(len2);
+        max_len2 = max_len2.max(len2);
+    }
+    ratio2_ge_x1000(min_len2, max_len2, ratio_x1000)
+}
+
+fn quad_diag_ratio_ge_x1000(quad: ArucoQuad, ratio_x1000: u64) -> bool {
+    let d0 = point_distance2_u64(quad.corners[0], quad.corners[2]);
+    let d1 = point_distance2_u64(quad.corners[1], quad.corners[3]);
+    ratio2_ge_x1000(d0.min(d1), d0.max(d1), ratio_x1000)
+}
+
+#[inline(always)]
+fn ratio2_ge_x1000(min_len2: u64, max_len2: u64, ratio_x1000: u64) -> bool {
+    min_len2 > 0
+        && max_len2.saturating_mul(1_000_000)
+            >= min_len2.saturating_mul(ratio_x1000.saturating_mul(ratio_x1000))
+}
+
+#[inline(always)]
+fn point_distance2_u64(a: PointI, b: PointI) -> u64 {
+    let dx = i64::from(a.x) - i64::from(b.x);
+    let dy = i64::from(a.y) - i64::from(b.y);
+    (dx * dx + dy * dy) as u64
 }
 
 fn apply_local_mask_span_extrema_quad_into(
@@ -9660,6 +9720,23 @@ fn apply_parallel_worker_compact_run_roi_timed(
         return Ok((0, trace_ns, added));
     }
 
+    if args.quad_proposal_mode == QuadProposalMode::DouglasPeuckerSelectiveRunBoundaryExtrema
+        && (roi.height <= 40 || roi.width <= 26 || aspect_ratio_ge_x1000(roi.width, roi.height, 2153))
+    {
+        let trace_start = measure.then(Instant::now);
+        if let Some(quad) =
+            run_boundary_extrema_quad(args, compact_high_pass_run_bands, band_count, roi)
+        {
+            if should_skip_dp_for_obvious_nontag_roi(roi, quad) {
+                worker.roi_quads.items.push(quad);
+                let trace_ns = trace_start
+                    .map(|start| start.elapsed().as_nanos())
+                    .unwrap_or(0);
+                return Ok((0, trace_ns, 1));
+            }
+        }
+    }
+
     let materialize_start = measure.then(Instant::now);
     if args.roi_quads_local_mask {
         let (local_width, local_height, offset) = materialize_compact_run_bands_roi_local(
@@ -9699,6 +9776,7 @@ fn apply_parallel_worker_compact_run_roi_timed(
                 );
             }
             QuadProposalMode::DouglasPeuckerFallbackRunBoundaryExtrema
+            | QuadProposalMode::DouglasPeuckerSelectiveRunBoundaryExtrema
                 if worker.roi_quads.items.len() == before_quads =>
             {
                 apply_local_mask_span_extrema_quad_into(
@@ -9818,6 +9896,7 @@ fn maybe_apply_run_boundary_after_dp(
             );
         }
         QuadProposalMode::DouglasPeuckerFallbackRunBoundaryExtrema
+        | QuadProposalMode::DouglasPeuckerSelectiveRunBoundaryExtrema
             if worker.roi_quads.items.len() == before_quads =>
         {
             apply_run_boundary_extrema_quads_into(
@@ -11805,6 +11884,7 @@ fn apply_quad_proposal_mode(
         QuadProposalMode::RunBoundaryHullDp
         | QuadProposalMode::RunBoundaryExtrema
         | QuadProposalMode::RoiBox
+        | QuadProposalMode::DouglasPeuckerSelectiveRunBoundaryExtrema
         | QuadProposalMode::DouglasPeuckerPlusRunBoundaryHullDp
         | QuadProposalMode::DouglasPeuckerPlusRunBoundaryExtrema
         | QuadProposalMode::DouglasPeuckerFallbackRunBoundaryHullDp
@@ -12799,6 +12879,10 @@ fn parse_quad_proposal_mode(value: &str) -> Result<QuadProposalMode, Box<dyn std
         | "run_boundary_extrema"
         | "run-extrema"
         | "run_extrema" => Ok(QuadProposalMode::RunBoundaryExtrema),
+        "dp-selective-run-boundary-extrema"
+        | "dp_selective_run_boundary_extrema"
+        | "selective-run-boundary-extrema"
+        | "selective-run-extrema" => Ok(QuadProposalMode::DouglasPeuckerSelectiveRunBoundaryExtrema),
         "roi-box" | "roi_box" | "component-roi-box" | "component_roi_box" => {
             Ok(QuadProposalMode::RoiBox)
         }
@@ -12845,7 +12929,7 @@ fn parse_quad_proposal_mode(value: &str) -> Result<QuadProposalMode, Box<dyn std
         | "dp_fallback_run_boundary_extrema"
         | "fallback-run-extrema" => Ok(QuadProposalMode::DouglasPeuckerFallbackRunBoundaryExtrema),
         _ => Err(
-            "--quad-proposal-mode must be douglas-peucker, min-area-rect, side-line-fit, run-boundary-hull-dp, run-boundary-extrema, roi-box, dp-plus-min-area-rect, dp-plus-side-line-fit, dp-plus-hull, dp-plus-run-boundary-hull-dp, dp-plus-run-boundary-extrema, dp-plus-side-line-fit-plus-min-area-rect, dp-fallback-min-area-rect, dp-fallback-side-line-fit, dp-fallback-hull, dp-fallback-close-hull, dp-fallback-run-boundary-hull-dp, or dp-fallback-run-boundary-extrema"
+            "--quad-proposal-mode must be douglas-peucker, min-area-rect, side-line-fit, run-boundary-hull-dp, run-boundary-extrema, dp-selective-run-boundary-extrema, roi-box, dp-plus-min-area-rect, dp-plus-side-line-fit, dp-plus-hull, dp-plus-run-boundary-hull-dp, dp-plus-run-boundary-extrema, dp-plus-side-line-fit-plus-min-area-rect, dp-fallback-min-area-rect, dp-fallback-side-line-fit, dp-fallback-hull, dp-fallback-close-hull, dp-fallback-run-boundary-hull-dp, or dp-fallback-run-boundary-extrema"
                 .into(),
         ),
     }
