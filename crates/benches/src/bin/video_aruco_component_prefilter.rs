@@ -12755,7 +12755,7 @@ fn arg_value(args: &[String], name: &str) -> Option<String> {
         .find_map(|pair| (pair[0] == name).then(|| pair[1].clone()))
 }
 
-// Pinned full-video CM5 golden: 2995 detections on recording_7d7ca24f at 1280x800.
+// Pinned full-video CM5 golden: 3000 detections on recording_7d7ca24f at 1280x800.
 // Keep metrics/current/golden_2995 in sync before changing this profile.
 const CM5_GOLDEN_2995_PROFILE: &[(&str, Option<&str>)] = &[
     ("--roi-ccl", Some("run-length")),
@@ -12779,7 +12779,7 @@ const CM5_GOLDEN_2995_PROFILE: &[(&str, Option<&str>)] = &[
     ("--detection-corners-top-left", None),
     ("--min-width", Some("25")),
     ("--min-height", Some("27")),
-    ("--min-area", Some("360")),
+    ("--min-area", Some("380")),
     ("--min-extent-percent", Some("25")),
     ("--merge-gap", Some("0")),
     ("--rayon-threads", Some("2")),
@@ -13055,8 +13055,8 @@ mod tests {
     #[test]
     fn cm5_golden_2995_contract_is_locked_to_profile() {
         assert!(GOLDEN_2995_CONTRACT.contains("profile = \"cm5-golden-2995\""));
-        assert!(GOLDEN_2995_CONTRACT.contains("detections = 2995"));
-        assert!(GOLDEN_2995_CONTRACT.contains("detection_frames = 1760"));
+        assert!(GOLDEN_2995_CONTRACT.contains("detections = 3000"));
+        assert!(GOLDEN_2995_CONTRACT.contains("detection_frames = 1763"));
         assert!(
             GOLDEN_2995_CONTRACT
                 .contains("quad_proposal_mode = \"dp-fallback-run-boundary-extrema\"")
@@ -13122,7 +13122,7 @@ mod tests {
             "--min-height",
             "27",
             "--min-area",
-            "360",
+            "380",
             "--min-extent-percent",
             "25",
             "--merge-gap",

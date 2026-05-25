@@ -7,14 +7,14 @@
 
 | Metric | Avg | P50 | P95 | P99 | Max |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| detector_total | 1.22 ms | 1.14 ms | 1.74 ms | 3.56 ms | 5.85 ms |
+| detector_total | 1.16 ms | 1.05 ms | 1.77 ms | 3.19 ms | 5.05 ms |
 
 | Count | Value |
 | --- | ---: |
-| detections | 2995 |
-| detection_frames | 1760 |
+| detections | 3000 |
+| detection_frames | 1763 |
 | max_detections_per_frame | 3 |
-| frames_over_2.5ms | 36 |
-| frames_over_3.0ms | 26 |
-| frames_over_3.5ms | 22 |
-| frames_over_4.0ms | 16 |
+| frames_over_2.5ms | 37 |
+| frames_over_3.0ms | 25 |
+| frames_over_3.5ms | 16 |
+| frames_over_4.0ms | 10 |
