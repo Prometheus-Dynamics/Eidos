@@ -3387,6 +3387,7 @@ fn append_neon_nibble_masks128_compact_runs_gap1(
     runs: &mut CompactRunImage,
 ) {
     const NO_RUN: usize = usize::MAX;
+    const ALL_FOREGROUND_NIBBLES: u64 = 0x0f0f_0f0f_0f0f_0f0f;
     let any_foreground =
         nibbles0 | nibbles1 | nibbles2 | nibbles3 | nibbles4 | nibbles5 | nibbles6 | nibbles7;
     if any_foreground == 0 {
@@ -3402,8 +3403,14 @@ fn append_neon_nibble_masks128_compact_runs_gap1(
         }
         return;
     }
-    if (nibbles0 & nibbles1 & nibbles2 & nibbles3 & nibbles4 & nibbles5 & nibbles6 & nibbles7)
-        == u64::MAX
+    if (nibbles0 == u64::MAX || nibbles0 == ALL_FOREGROUND_NIBBLES)
+        && (nibbles1 == u64::MAX || nibbles1 == ALL_FOREGROUND_NIBBLES)
+        && (nibbles2 == u64::MAX || nibbles2 == ALL_FOREGROUND_NIBBLES)
+        && (nibbles3 == u64::MAX || nibbles3 == ALL_FOREGROUND_NIBBLES)
+        && (nibbles4 == u64::MAX || nibbles4 == ALL_FOREGROUND_NIBBLES)
+        && (nibbles5 == u64::MAX || nibbles5 == ALL_FOREGROUND_NIBBLES)
+        && (nibbles6 == u64::MAX || nibbles6 == ALL_FOREGROUND_NIBBLES)
+        && (nibbles7 == u64::MAX || nibbles7 == ALL_FOREGROUND_NIBBLES)
     {
         if *run_start == NO_RUN {
             *run_start = x_start;
@@ -3436,6 +3443,7 @@ fn append_neon_nibble_masks64_compact_runs_gap1(
     runs: &mut CompactRunImage,
 ) {
     const NO_RUN: usize = usize::MAX;
+    const ALL_FOREGROUND_NIBBLES: u64 = 0x0f0f_0f0f_0f0f_0f0f;
     let any_foreground = nibbles0 | nibbles1 | nibbles2 | nibbles3;
     if any_foreground == 0 {
         if *run_start != NO_RUN {
@@ -3450,7 +3458,11 @@ fn append_neon_nibble_masks64_compact_runs_gap1(
         }
         return;
     }
-    if (nibbles0 & nibbles1 & nibbles2 & nibbles3) == u64::MAX {
+    if (nibbles0 == u64::MAX || nibbles0 == ALL_FOREGROUND_NIBBLES)
+        && (nibbles1 == u64::MAX || nibbles1 == ALL_FOREGROUND_NIBBLES)
+        && (nibbles2 == u64::MAX || nibbles2 == ALL_FOREGROUND_NIBBLES)
+        && (nibbles3 == u64::MAX || nibbles3 == ALL_FOREGROUND_NIBBLES)
+    {
         if *run_start == NO_RUN {
             *run_start = x_start;
         }
@@ -3466,9 +3478,10 @@ fn append_neon_nibble_masks64_compact_runs_gap1(
 
 #[inline(always)]
 fn neon_nibble_mask_to_bits16(nibbles: u64) -> u64 {
+    const ALL_FOREGROUND_NIBBLES: u64 = 0x0f0f_0f0f_0f0f_0f0f;
     if nibbles == 0 {
         0
-    } else if nibbles == u64::MAX {
+    } else if nibbles == u64::MAX || nibbles == ALL_FOREGROUND_NIBBLES {
         0xffff
     } else {
         nibble_mask_to_bits(nibbles)

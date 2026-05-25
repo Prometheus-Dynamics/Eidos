@@ -702,9 +702,9 @@ impl CandidateQuadFinder {
         let (contours, measurements) = self.contours.apply_contiguous_rows_with_offset_no_metrics(
             rows_data, stride, width, height, roi_offset,
         )?;
-        let (candidates, _) = self
+        let candidates = self
             .extractor
-            .apply_with_measurements(contours, measurements)?;
+            .apply_with_measurements_no_report(contours, measurements)?;
         let start_len = dst.items.len();
         dst.items.reserve(candidates.items.len());
         for candidate in &candidates.items {

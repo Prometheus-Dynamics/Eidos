@@ -9465,6 +9465,92 @@ fn apply_run_boundary_extrema_quads_into(
     1
 }
 
+fn apply_local_mask_span_extrema_quad_into(
+    args: Args,
+    local_width: usize,
+    local_height: usize,
+    offset: PointI,
+    filled_spans: &[(usize, usize)],
+    dst: &mut ArucoQuads,
+) -> usize {
+    if local_width == 0 || local_height == 0 || filled_spans.is_empty() {
+        return 0;
+    }
+
+    let mut min_sum = i32::MAX;
+    let mut max_sum = i32::MIN;
+    let mut min_diff = i32::MAX;
+    let mut max_diff = i32::MIN;
+    let mut min_sum_point = PointI { x: 0, y: 0 };
+    let mut max_sum_point = PointI { x: 0, y: 0 };
+    let mut min_diff_point = PointI { x: 0, y: 0 };
+    let mut max_diff_point = PointI { x: 0, y: 0 };
+    let mut points_seen = 0usize;
+    macro_rules! update_extrema {
+        ($px:expr, $py:expr) => {{
+            let px = $px;
+            let py = $py;
+            points_seen += 1;
+            let sum = px + py;
+            let diff = px - py;
+            if sum < min_sum {
+                min_sum = sum;
+                min_sum_point = PointI { x: px, y: py };
+            }
+            if sum > max_sum {
+                max_sum = sum;
+                max_sum_point = PointI { x: px, y: py };
+            }
+            if diff < min_diff {
+                min_diff = diff;
+                min_diff_point = PointI { x: px, y: py };
+            }
+            if diff > max_diff {
+                max_diff = diff;
+                max_diff_point = PointI { x: px, y: py };
+            }
+        }};
+    }
+
+    let local_len = local_width.saturating_mul(local_height);
+    for (start, end) in filled_spans.iter().copied() {
+        if start >= local_len || start >= end {
+            continue;
+        }
+        let local_y = start / local_width;
+        if local_y >= local_height {
+            continue;
+        }
+        let row_start = local_y * local_width;
+        let row_end = row_start + local_width;
+        let end = end.min(row_end).min(local_len);
+        if start >= end {
+            continue;
+        }
+        let sx = offset.x + (start - row_start) as i32;
+        let ex = offset.x + (end - row_start) as i32;
+        let y_top = offset.y + local_y as i32;
+        let y_bottom = (offset.y + local_y.saturating_add(1) as i32).min(args.height as i32);
+        update_extrema!(sx, y_top);
+        update_extrema!(ex, y_top);
+        update_extrema!(sx, y_bottom);
+        update_extrema!(ex, y_bottom);
+    }
+
+    if points_seen < 4 {
+        return 0;
+    }
+
+    let quad = ArucoQuad {
+        corners: [min_sum_point, max_diff_point, max_sum_point, min_diff_point],
+    };
+    if !quad_passes_size_filters(quad, args) {
+        return 0;
+    }
+    dst.items.push(quad);
+    1
+}
+
 #[inline(always)]
 fn overlapping_compact_row_runs(row_runs: &[RowRun], x0: usize, x1: usize) -> &[RowRun] {
     let start = row_runs.partition_point(|run| run.end_x as usize <= x0);
@@ -9601,14 +9687,38 @@ fn apply_parallel_worker_compact_run_roi_timed(
                 &mut worker.roi_quads,
             )
             .map_err(|err| err.to_string())?;
-        maybe_apply_run_boundary_after_dp(
-            args,
-            compact_high_pass_run_bands,
-            band_count,
-            worker,
-            roi,
-            before_quads,
-        );
+        match args.quad_proposal_mode {
+            QuadProposalMode::DouglasPeuckerPlusRunBoundaryExtrema => {
+                apply_local_mask_span_extrema_quad_into(
+                    args,
+                    local_width,
+                    local_height,
+                    offset,
+                    &worker.local_mask_filled_spans,
+                    &mut worker.roi_quads,
+                );
+            }
+            QuadProposalMode::DouglasPeuckerFallbackRunBoundaryExtrema
+                if worker.roi_quads.items.len() == before_quads =>
+            {
+                apply_local_mask_span_extrema_quad_into(
+                    args,
+                    local_width,
+                    local_height,
+                    offset,
+                    &worker.local_mask_filled_spans,
+                    &mut worker.roi_quads,
+                );
+            }
+            _ => maybe_apply_run_boundary_after_dp(
+                args,
+                compact_high_pass_run_bands,
+                band_count,
+                worker,
+                roi,
+                before_quads,
+            ),
+        }
         let trace_ns = trace_start
             .map(|start| start.elapsed().as_nanos())
             .unwrap_or(0);

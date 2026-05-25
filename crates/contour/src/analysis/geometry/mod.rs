@@ -278,6 +278,47 @@ impl ContourQuadExtractor {
         Ok(self.apply_with_measurement_iter(contours, measurements.items.iter().copied()))
     }
 
+    pub fn apply_with_measurements_no_report(
+        &mut self,
+        contours: &Contours,
+        measurements: &ContourMeasurements,
+    ) -> EidosResult<&QuadCandidates> {
+        if contours.items.len() != measurements.items.len() {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "quad extraction contour measurements must align one-to-one with contours",
+            });
+        }
+        self.candidates.items.clear();
+        for (contour, measurement) in contours
+            .items
+            .iter()
+            .zip(measurements.items.iter().copied())
+        {
+            if contour.points.len() < self.config.min_points {
+                continue;
+            }
+            if measurement.bounds.width < self.config.min_width
+                || measurement.bounds.height < self.config.min_height
+            {
+                continue;
+            }
+            let candidate = if let Some(config) = self.config.douglas_peucker {
+                approximate_quad_douglas_peucker_with_rejection(
+                    contour,
+                    config,
+                    &mut self.approximation_scratch,
+                )
+                .candidate
+            } else {
+                quad_candidate(contour)
+            };
+            if let Some(candidate) = candidate {
+                self.candidates.items.push(candidate);
+            }
+        }
+        Ok(&self.candidates)
+    }
+
     fn apply_with_measurement_iter(
         &mut self,
         contours: &Contours,
