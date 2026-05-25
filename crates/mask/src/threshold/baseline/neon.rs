@@ -3575,13 +3575,14 @@ fn push_compact_run_reserved(runs: &mut CompactRunImage, run: RowRun) {
 
 #[inline(always)]
 fn push_compact_run_reserved_gap1(runs: &mut CompactRunImage, run: RowRun) {
+    const MAX_HORIZONTAL_GAP: u32 = 2;
     debug_assert!(!run.is_empty());
     debug_assert!(u32::from(run.end_x) <= runs.width);
     let len = runs.runs.len();
     if len > runs.current_row_start {
         unsafe {
             let last = runs.runs.get_unchecked_mut(len - 1);
-            if u32::from(run.start_x) <= u32::from(last.end_x) + 1 {
+            if u32::from(run.start_x) <= u32::from(last.end_x) + MAX_HORIZONTAL_GAP {
                 if run.end_x > last.end_x {
                     last.end_x = run.end_x;
                 }
