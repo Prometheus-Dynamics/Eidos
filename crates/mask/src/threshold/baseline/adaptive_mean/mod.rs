@@ -1311,33 +1311,18 @@ fn adaptive_mean_radius5_contiguous_compact_runs_range_u16(
                 summed_y_min += 1;
                 summed_y_max += 1;
                 let mut run_start = usize::MAX;
-                if width == 1280 && config.offset == 7 && polarity == ThresholdPolarity::BinaryInv {
-                    // SAFETY: the contiguous row helper above returns exactly width bytes per row,
-                    // and this branch is guarded to the 1280-wide specialized kernel.
-                    unsafe {
-                        super::neon::adaptive_mean_radius5_add_sub_threshold_row_compact_runs_1280_inv_offset8(
-                            src_row,
-                            new_row,
-                            old_row,
-                            column_sums,
-                            &mut run_start,
-                            dst,
-                        );
-                    }
-                } else {
-                    super::neon::adaptive_mean_radius5_add_sub_threshold_row_compact_runs_shrn_u16(
-                        src_row,
-                        new_row,
-                        old_row,
-                        1,
-                        column_sums,
-                        width,
-                        config.offset,
-                        polarity,
-                        &mut run_start,
-                        dst,
-                    );
-                }
+                super::neon::adaptive_mean_radius5_add_sub_threshold_row_compact_runs_shrn_u16(
+                    src_row,
+                    new_row,
+                    old_row,
+                    1,
+                    column_sums,
+                    width,
+                    config.offset,
+                    polarity,
+                    &mut run_start,
+                    dst,
+                );
                 #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
                 {
                     diagnostics.column_update_ns = diagnostics

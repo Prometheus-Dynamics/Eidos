@@ -2856,6 +2856,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(threads) = args.rayon_threads {
         rayon::ThreadPoolBuilder::new()
             .num_threads(threads.max(1))
+            .use_current_thread()
             .build_global()
             .map_err(|err| {
                 std::io::Error::new(

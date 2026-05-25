@@ -1712,8 +1712,8 @@ unsafe fn adaptive_mean_box_offset_threshold_row_compact_runs_shrn_core<
     x
 }
 
-#[inline(never)]
-pub(crate) unsafe fn adaptive_mean_radius5_add_sub_threshold_row_compact_runs_1280_inv_offset8(
+#[inline(always)]
+unsafe fn adaptive_mean_radius5_add_sub_threshold_row_compact_runs_1280_inv_offset8(
     src_data: &[u8],
     add_data: &[u8],
     sub_data: &[u8],
