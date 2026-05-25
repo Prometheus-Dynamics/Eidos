@@ -812,7 +812,7 @@ fn best_threshold_decode(
     for (index, value) in values.iter().copied().enumerate() {
         sorted[index] = (value, index);
     }
-    sorted[..values.len()].sort_unstable_by_key(|(value, _)| *value);
+    sort_threshold_values(&mut sorted[..values.len()]);
     let mut key = 0u64;
     for index in 0..values.len() {
         key |= key_bit_for_index(index, byte_count);
@@ -899,6 +899,25 @@ fn best_threshold_decode(
         Err(rejection) => best_reject = rejection,
     }
     best_success.ok_or(best_reject)
+}
+
+#[inline(always)]
+fn sort_threshold_values(values: &mut [(u8, usize)]) {
+    if values.len() <= 16 {
+        let mut i = 1usize;
+        while i < values.len() {
+            let current = values[i];
+            let mut j = i;
+            while j > 0 && values[j - 1].0 > current.0 {
+                values[j] = values[j - 1];
+                j -= 1;
+            }
+            values[j] = current;
+            i += 1;
+        }
+    } else {
+        values.sort_unstable_by_key(|(value, _)| *value);
+    }
 }
 
 fn decode_with_threshold(
