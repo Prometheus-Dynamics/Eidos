@@ -32,6 +32,7 @@ pub struct QuadDecoder {
     dictionary: &'static ArucoDictionary,
     max_correction_bits: u8,
     exact_lookup: Vec<ExactLookupEntry>,
+    exact_hash: ExactLookupHash,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,6 +40,20 @@ struct ExactLookupEntry {
     key: u64,
     id: u32,
     rotation: u8,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct ExactLookupHash {
+    slots: Vec<ExactLookupHashSlot>,
+    mask: usize,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct ExactLookupHashSlot {
+    key: u64,
+    id: u32,
+    rotation: u8,
+    occupied: bool,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BitGridSamplerConfig {
@@ -1000,10 +1015,12 @@ impl BitGrid {
 impl QuadDecoder {
     pub fn new(dictionary: &'static ArucoDictionary) -> Self {
         let exact_lookup = build_exact_lookup(dictionary);
+        let exact_hash = ExactLookupHash::new(&exact_lookup);
         Self {
             dictionary,
             max_correction_bits: dictionary.max_correction_bits,
             exact_lookup,
+            exact_hash,
         }
     }
 
@@ -1022,10 +1039,11 @@ impl QuadDecoder {
     }
 
     fn decode_packed_key(&self, key: u64) -> Result<DecodedMarker, DecodeReject> {
-        decode_packed_key_with_lookup(
+        decode_packed_key_with_lookup_and_hash(
             self.dictionary,
             self.max_correction_bits,
             &self.exact_lookup,
+            &self.exact_hash,
             key,
         )
     }
@@ -1120,11 +1138,45 @@ fn decode_packed_key_with_lookup(
     exact_lookup: &[ExactLookupEntry],
     candidate_key: u64,
 ) -> Result<DecodedMarker, DecodeReject> {
+    decode_packed_key_with_exact_hit(
+        dictionary,
+        max_correction_bits,
+        exact_lookup,
+        candidate_key,
+        exact_lookup
+            .binary_search_by_key(&candidate_key, |entry| entry.key)
+            .ok()
+            .map(|index| exact_lookup[index]),
+    )
+}
+
+fn decode_packed_key_with_lookup_and_hash(
+    dictionary: &ArucoDictionary,
+    max_correction_bits: u8,
+    exact_lookup: &[ExactLookupEntry],
+    exact_hash: &ExactLookupHash,
+    candidate_key: u64,
+) -> Result<DecodedMarker, DecodeReject> {
+    decode_packed_key_with_exact_hit(
+        dictionary,
+        max_correction_bits,
+        exact_lookup,
+        candidate_key,
+        exact_hash.lookup(candidate_key),
+    )
+}
+
+fn decode_packed_key_with_exact_hit(
+    dictionary: &ArucoDictionary,
+    max_correction_bits: u8,
+    exact_lookup: &[ExactLookupEntry],
+    candidate_key: u64,
+    exact_hit: Option<ExactLookupEntry>,
+) -> Result<DecodedMarker, DecodeReject> {
     if dictionary.marker_len() == 0 {
         return Err(DecodeReject::EmptyDictionary);
     }
-    if let Ok(index) = exact_lookup.binary_search_by_key(&candidate_key, |entry| entry.key) {
-        let entry = exact_lookup[index];
+    if let Some(entry) = exact_hit {
         return Ok(DecodedMarker {
             id: entry.id,
             rotation: entry.rotation,
@@ -1163,6 +1215,70 @@ fn decode_packed_key_with_lookup(
         });
     }
     Ok(best)
+}
+
+impl ExactLookupHash {
+    fn new(entries: &[ExactLookupEntry]) -> Self {
+        if entries.is_empty() {
+            return Self::default();
+        }
+        let slot_count = entries.len().saturating_mul(2).next_power_of_two().max(1);
+        let mut table = Self {
+            slots: vec![ExactLookupHashSlot::default(); slot_count],
+            mask: slot_count - 1,
+        };
+        for entry in entries.iter().copied() {
+            table.insert(entry);
+        }
+        table
+    }
+
+    #[inline(always)]
+    fn lookup(&self, key: u64) -> Option<ExactLookupEntry> {
+        if self.slots.is_empty() {
+            return None;
+        }
+        let mut index = exact_hash_index(key) & self.mask;
+        loop {
+            let slot = &self.slots[index];
+            if !slot.occupied {
+                return None;
+            }
+            if slot.key == key {
+                return Some(ExactLookupEntry {
+                    key: slot.key,
+                    id: slot.id,
+                    rotation: slot.rotation,
+                });
+            }
+            index = (index + 1) & self.mask;
+        }
+    }
+
+    fn insert(&mut self, entry: ExactLookupEntry) {
+        let mut index = exact_hash_index(entry.key) & self.mask;
+        loop {
+            let slot = &mut self.slots[index];
+            if !slot.occupied {
+                *slot = ExactLookupHashSlot {
+                    key: entry.key,
+                    id: entry.id,
+                    rotation: entry.rotation,
+                    occupied: true,
+                };
+                return;
+            }
+            if slot.key == entry.key {
+                return;
+            }
+            index = (index + 1) & self.mask;
+        }
+    }
+}
+
+#[inline(always)]
+fn exact_hash_index(key: u64) -> usize {
+    key.wrapping_mul(0x9E37_79B9_7F4A_7C15) as usize
 }
 
 fn build_exact_lookup(dictionary: &ArucoDictionary) -> Vec<ExactLookupEntry> {
