@@ -421,19 +421,25 @@ impl BitGridSampler {
         let p01 = quad.corners[3];
         let max_x = width as i32 - 1;
         let max_y = height as i32 - 1;
+        let mut top_x = [0.0f32; 7];
+        let mut top_y = [0.0f32; 7];
+        let mut bottom_x = [0.0f32; 7];
+        let mut bottom_y = [0.0f32; 7];
+        for x in 0..marker_size {
+            let sample_x = x + border_bits;
+            let u = (sample_x as f32 + 0.5) / sample_size as f32;
+            top_x[x] = lerp_f32(p00.x, p10.x, u);
+            top_y[x] = lerp_f32(p00.y, p10.y, u);
+            bottom_x[x] = lerp_f32(p01.x, p11.x, u);
+            bottom_y[x] = lerp_f32(p01.y, p11.y, u);
+        }
         let mut count = 0usize;
         for y in 0..marker_size {
             let sample_y = y + border_bits;
             let v = (sample_y as f32 + 0.5) / sample_size as f32;
             for x in 0..marker_size {
-                let sample_x = x + border_bits;
-                let u = (sample_x as f32 + 0.5) / sample_size as f32;
-                let top_x = lerp_f32(p00.x, p10.x, u);
-                let top_y = lerp_f32(p00.y, p10.y, u);
-                let bottom_x = lerp_f32(p01.x, p11.x, u);
-                let bottom_y = lerp_f32(p01.y, p11.y, u);
-                let sx = lerp_f32(top_x, bottom_x, v).round() as i32;
-                let sy = lerp_f32(top_y, bottom_y, v).round() as i32;
+                let sx = lerp_f32(top_x[x], bottom_x[x], v).round() as i32;
+                let sy = lerp_f32(top_y[x], bottom_y[x], v).round() as i32;
                 values[count] = mean3x3_clamped_contiguous(data, width, sx, sy, max_x, max_y);
                 count += 1;
             }
