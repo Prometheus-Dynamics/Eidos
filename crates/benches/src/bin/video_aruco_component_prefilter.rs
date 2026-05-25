@@ -9726,7 +9726,9 @@ fn apply_parallel_worker_compact_run_roi_timed(
     }
 
     if args.quad_proposal_mode == QuadProposalMode::DouglasPeuckerSelectiveRunBoundaryExtrema
-        && (roi.height <= 40 || roi.width <= 26 || aspect_ratio_ge_x1000(roi.width, roi.height, 2153))
+        && (roi.height <= 40
+            || roi.width <= 26
+            || aspect_ratio_ge_x1000(roi.width, roi.height, 2153))
     {
         let trace_start = measure.then(Instant::now);
         if let Some(quad) =
