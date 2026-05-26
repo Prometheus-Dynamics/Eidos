@@ -1,0 +1,6 @@
+*
+!.gitignore
+!README.md
+!input/
+!webcam16h5/
+!webcam16h5/input/

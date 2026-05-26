@@ -1389,6 +1389,22 @@ impl ConnectedComponents {
     where
         I: IntoIterator<Item = (usize, &'a CompactRunImage)>,
     {
+        #[cfg(not(any(
+            feature = "ccl-run-counters",
+            feature = "ccl-root-hit-diagnostics",
+            all(feature = "metrics", feature = "ccl-substage-timing")
+        )))]
+        if self.connectivity == Connectivity::Four && run_count_hint < u16::MAX as usize {
+            return self
+                .apply_compact_run_bands_four_label_safe_fast_without_label_image_with_filter(
+                    width,
+                    height,
+                    bands,
+                    run_count_hint,
+                    filter,
+                );
+        }
+
         self.prepare_run_length_state(width, height, 0, 0, false)?;
         self.compact_parent_labels.push(0);
         self.compact_parent_labels.reserve(run_count_hint);
@@ -1501,7 +1517,8 @@ impl ConnectedComponents {
                         debug_assert!(!row_run.is_empty());
                         if next_label > u16::MAX as u32 {
                             return Err(EidosError::InvalidFrameDescriptor {
-                                reason: "compact run band CCL exceeded u16 provisional label capacity",
+                                reason:
+                                    "compact run band CCL exceeded u16 provisional label capacity",
                             });
                         }
                         let start_x = row_run.start_x;
@@ -1719,6 +1736,201 @@ impl ConnectedComponents {
             component_stat_update_ns: scan_timings.component_stat_update_ns,
             filter_ns,
             final_compact_ns: finalize_ns.saturating_sub(filter_ns),
+        };
+        Ok(&self.components)
+    }
+
+    #[cfg(not(any(
+        feature = "ccl-run-counters",
+        feature = "ccl-root-hit-diagnostics",
+        all(feature = "metrics", feature = "ccl-substage-timing")
+    )))]
+    fn apply_compact_run_bands_four_label_safe_fast_without_label_image_with_filter<'a, I>(
+        &mut self,
+        width: usize,
+        height: usize,
+        bands: I,
+        run_count_hint: usize,
+        filter: Option<ComponentFilterConfig>,
+    ) -> EidosResult<&Components>
+    where
+        I: IntoIterator<Item = (usize, &'a CompactRunImage)>,
+    {
+        debug_assert_eq!(self.connectivity, Connectivity::Four);
+        debug_assert!(run_count_hint < u16::MAX as usize);
+        self.prepare_run_length_state(width, height, 0, 0, false)?;
+        self.compact_parent_labels.push(0);
+        self.compact_parent_labels.reserve(run_count_hint);
+        self.provisional_components.clear();
+        self.provisional_components
+            .reserve(run_count_hint.min(8192));
+        self.provisional_components
+            .push(ProvisionalComponent::default());
+
+        let prepared_filter = filter.map(PreparedComponentFilter::new);
+        self.compact_previous_runs.reserve(width.div_ceil(2));
+        self.compact_current_runs.reserve(width.div_ceil(2));
+
+        #[cfg(all(feature = "metrics", feature = "ccl-substage-timing"))]
+        let scan_start = Instant::now();
+        let mut next_label = 1u32;
+        let mut run_count = 0usize;
+        let mut previous_row_end = 0usize;
+
+        for (row_start, run_image) in bands {
+            if run_image.width() as usize != width
+                || row_start < previous_row_end
+                || row_start.saturating_add(run_image.height() as usize) > height
+            {
+                return Err(EidosError::InvalidFrameDescriptor {
+                    reason: "compact run band dimensions are not compatible",
+                });
+            }
+            if row_start > previous_row_end {
+                self.compact_previous_runs.clear();
+            }
+            let row_offsets = run_image.row_offsets();
+            let row_runs = run_image.runs();
+            for local_y in 0..run_image.height() as usize {
+                let y = row_start + local_y;
+                self.compact_current_runs.clear();
+                let current_start = row_offsets[local_y];
+                let current_end = row_offsets[local_y + 1];
+                run_count += current_end - current_start;
+                if self.compact_previous_runs.is_empty() {
+                    for row_run in row_runs[current_start..current_end].iter().copied() {
+                        debug_assert!(u32::from(row_run.end_x) <= run_image.width());
+                        debug_assert!(!row_run.is_empty());
+                        let start_x = row_run.start_x;
+                        let end_x = row_run.end_x.saturating_sub(1);
+                        let label = allocate_compact_component_label_fast(
+                            start_x,
+                            end_x,
+                            y as u16,
+                            &mut self.compact_parent_labels,
+                            &mut self.provisional_components,
+                            &mut next_label,
+                        );
+                        push_compact_component_run_unchecked(
+                            &mut self.compact_current_runs,
+                            CompactComponentRun {
+                                start_x,
+                                end_x,
+                                label,
+                            },
+                        );
+                    }
+                } else {
+                    let mut previous_index = 0usize;
+                    for row_run in row_runs[current_start..current_end].iter().copied() {
+                        debug_assert!(u32::from(row_run.end_x) <= run_image.width());
+                        debug_assert!(!row_run.is_empty());
+                        let start_x = row_run.start_x;
+                        let end_x = row_run.end_x.saturating_sub(1);
+                        let label = assign_compact_run_bounds_four_with_components_fast_no_count(
+                            start_x,
+                            end_x,
+                            y as u16,
+                            &self.compact_previous_runs,
+                            &mut previous_index,
+                            &mut self.compact_parent_labels,
+                            &mut self.provisional_components,
+                            &mut next_label,
+                        );
+                        push_compact_component_run_unchecked(
+                            &mut self.compact_current_runs,
+                            CompactComponentRun {
+                                start_x,
+                                end_x,
+                                label,
+                            },
+                        );
+                    }
+                }
+                std::mem::swap(
+                    &mut self.compact_previous_runs,
+                    &mut self.compact_current_runs,
+                );
+            }
+            previous_row_end = row_start + run_image.height() as usize;
+        }
+        #[cfg(all(feature = "metrics", feature = "ccl-substage-timing"))]
+        let scan_ns = scan_start.elapsed().as_nanos();
+        #[cfg(not(all(feature = "metrics", feature = "ccl-substage-timing")))]
+        let scan_ns = 0;
+
+        #[cfg(all(feature = "metrics", feature = "ccl-substage-timing"))]
+        let finalize_start = Instant::now();
+        let mut total_component_count = 0usize;
+        self.components.items.clear();
+        if let Some(filter) = prepared_filter {
+            let mut next_final_label = 1u32;
+            for provisional in self.provisional_components.iter().skip(1) {
+                if provisional.area == 0 {
+                    continue;
+                }
+                total_component_count = total_component_count.saturating_add(1);
+                if !filter.matches_provisional(*provisional) {
+                    continue;
+                }
+                self.components.items.push(Component {
+                    label: next_final_label,
+                    area: provisional.area,
+                    min_x: provisional.min_x as u32,
+                    min_y: provisional.min_y as u32,
+                    max_x: provisional.max_x as u32,
+                    max_y: provisional.max_y as u32,
+                });
+                next_final_label += 1;
+            }
+        } else {
+            let mut next_final_label = 1u32;
+            for provisional in self.provisional_components.iter().skip(1) {
+                if provisional.area == 0 {
+                    continue;
+                }
+                total_component_count = total_component_count.saturating_add(1);
+                self.components.items.push(Component {
+                    label: next_final_label,
+                    area: provisional.area,
+                    min_x: provisional.min_x as u32,
+                    min_y: provisional.min_y as u32,
+                    max_x: provisional.max_x as u32,
+                    max_y: provisional.max_y as u32,
+                });
+                next_final_label += 1;
+            }
+        }
+        #[cfg(all(feature = "metrics", feature = "ccl-substage-timing"))]
+        let finalize_ns = finalize_start.elapsed().as_nanos();
+        #[cfg(not(all(feature = "metrics", feature = "ccl-substage-timing")))]
+        let finalize_ns = 0;
+
+        self.diagnostics = ConnectedComponentsDiagnostics {
+            component_count: total_component_count,
+            run_count,
+            zero_overlap_run_count: 0,
+            single_overlap_run_count: 0,
+            multi_overlap_run_count: 0,
+            union_count: 0,
+            previous_index_advance_count: 0,
+            overlap_scan_iteration_count: 0,
+            root_find_count: 0,
+            root_canonical_hit_count: 0,
+            root_full_walk_count: 0,
+            union_attempt_count: 0,
+            parent_rewrite_count: 0,
+            queue_high_water: 0,
+            label_width_bits: 32,
+            label_bytes: 0,
+            scan_ns,
+            finalize_ns,
+            row_scan_ns: 0,
+            run_emit_ns: 0,
+            overlap_resolve_ns: 0,
+            component_stat_update_ns: 0,
+            filter_ns: 0,
+            final_compact_ns: finalize_ns,
         };
         Ok(&self.components)
     }
@@ -4033,6 +4245,49 @@ impl PreparedComponentFilter {
             if scaled_max_side
                 >= u64::from(self.max_aspect_x100.saturating_add(1))
                     .saturating_mul(u64::from(min_side))
+            {
+                return false;
+            }
+        }
+
+        true
+    }
+
+    #[inline(always)]
+    fn matches_provisional(self, component: ProvisionalComponent) -> bool {
+        let width = u32::from(component.max_x - component.min_x) + 1;
+        let height = u32::from(component.max_y - component.min_y) + 1;
+        let area = component.area;
+        if area < self.min_area
+            || area > self.max_area
+            || width < self.min_width
+            || width > self.max_width
+            || height < self.min_height
+            || height > self.max_height
+        {
+            return false;
+        }
+
+        if self.check_extent {
+            let bbox_area = u64::from(width) * u64::from(height);
+            let scaled_area = u64::from(area) * 100;
+            if scaled_area < u64::from(self.min_extent_percent) * bbox_area {
+                return false;
+            }
+            if scaled_area >= u64::from(self.max_extent_percent.saturating_add(1)) * bbox_area {
+                return false;
+            }
+        }
+
+        if self.check_aspect {
+            let min_side = width.min(height).max(1);
+            let max_side = width.max(height);
+            let scaled_max_side = u64::from(max_side) * 100;
+            if scaled_max_side < u64::from(self.min_aspect_x100) * u64::from(min_side) {
+                return false;
+            }
+            if scaled_max_side
+                >= u64::from(self.max_aspect_x100.saturating_add(1)) * u64::from(min_side)
             {
                 return false;
             }

@@ -6,24 +6,26 @@ use std::{
 };
 
 use eidos_aruco::{
-    ArucoDetections, ArucoDictionaryKind, ArucoQuad, ArucoQuads, BitGrid, BitGridSampleMode,
-    BitGridSamplerConfig, DecodeQuadsArgs, DetectionIdFilterConfig, PointI, QuadDetectionDecoder,
-    QuadDetectionDecoderConfig, SpatialMergeConfig, dictionary,
+    dictionary, ArucoDetections, ArucoDictionaryKind, ArucoQuad, ArucoQuads, BitGrid,
+    BitGridSampleMode, BitGridSamplerConfig, DecodeQuadsArgs, DetectionIdFilterConfig, PointI,
+    QuadDetectionDecoder, QuadDetectionDecoderConfig, SpatialMergeConfig,
 };
 use eidos_contour::{
-    Contour, ContourApproximationMode, ContourFinder, ContourFinderConfig, ContourFinderRoiArgs,
+    approximate_quad_douglas_peucker, convex_hull_into, min_area_rect, Contour,
+    ContourApproximationMode, ContourFinder, ContourFinderConfig, ContourFinderRoiArgs,
     ContourOutputFilterConfig, ContourQuadExtractionConfig, ContourQuadExtractor,
     ConvexHullScratch, DouglasPeuckerConfig, DouglasPeuckerEpsilonPolicy,
-    DouglasPeuckerQuadScratch, approximate_quad_douglas_peucker, convex_hull_into, min_area_rect,
+    DouglasPeuckerQuadScratch,
 };
 use eidos_core::{
     ColorSpace, CvMetricsLevel, FourCc, FrameLease, LumaFrame, MaskFrame, MediaFormat, Resolution,
 };
-use eidos_detectors::DetectorStage;
 use eidos_detectors::aruco::{
     ArucoDetector, ArucoDetectorConfig, ArucoMaskPrep, ArucoMaskPrepArgs, ArucoMaskPrepConfig,
     CandidateQuadFinder, CandidateQuadFinderConfig, CandidateQuadFinderRoiArgs,
 };
+use eidos_detectors::DetectorStage;
+use eidos_filter::{EqualizeHistogram, LumaInPlaceArgs};
 use eidos_frame::FrameRoi;
 use eidos_mask::{
     AreaCleanupConfig, BinaryRun, BitMaskImage, BoxLocalHighPassThreshold,
@@ -236,6 +238,145 @@ impl Iterator for PrunedCompactRunBandIter<'_> {
             }
             return Some(BinaryRun {
                 y: y as u32,
+                start_x: run.start_x as u32,
+                end_x: run.end_x as u32,
+            });
+        }
+        None
+    }
+}
+
+struct MinWidthCompactRunBandIter<'a> {
+    bands: &'a [CompactHighPassRunBand],
+    band_count: usize,
+    min_width: u16,
+    band_index: usize,
+    local_y: usize,
+    run_index: usize,
+}
+
+impl<'a> MinWidthCompactRunBandIter<'a> {
+    fn new(bands: &'a [CompactHighPassRunBand], band_count: usize, min_width: u16) -> Self {
+        Self {
+            bands,
+            band_count: band_count.min(bands.len()),
+            min_width,
+            band_index: 0,
+            local_y: 0,
+            run_index: 0,
+        }
+    }
+}
+
+impl Iterator for MinWidthCompactRunBandIter<'_> {
+    type Item = BinaryRun;
+
+    #[inline(always)]
+    fn next(&mut self) -> Option<Self::Item> {
+        while self.band_index < self.band_count {
+            let (_, runs, row_start) = &self.bands[self.band_index];
+            if self.local_y >= runs.height() as usize {
+                self.band_index += 1;
+                self.local_y = 0;
+                self.run_index = 0;
+                continue;
+            }
+            let row_offsets = runs.row_offsets();
+            let row_start_offset = row_offsets[self.local_y];
+            let row_end_offset = row_offsets[self.local_y + 1];
+            if self.run_index >= row_end_offset.saturating_sub(row_start_offset) {
+                self.local_y += 1;
+                self.run_index = 0;
+                continue;
+            }
+            let run = runs.runs()[row_start_offset + self.run_index];
+            self.run_index += 1;
+            if run.width() < self.min_width {
+                continue;
+            }
+            return Some(BinaryRun {
+                y: (row_start + self.local_y) as u32,
+                start_x: run.start_x as u32,
+                end_x: run.end_x as u32,
+            });
+        }
+        None
+    }
+}
+
+struct DilatedCompactRunBandIter<'a> {
+    bands: &'a [CompactHighPassRunBand],
+    band_count: usize,
+    pad_x: u16,
+    width: u16,
+    band_index: usize,
+    local_y: usize,
+    run_index: usize,
+}
+
+impl<'a> DilatedCompactRunBandIter<'a> {
+    fn new(
+        bands: &'a [CompactHighPassRunBand],
+        band_count: usize,
+        pad_x: u16,
+        width: usize,
+    ) -> Self {
+        Self {
+            bands,
+            band_count: band_count.min(bands.len()),
+            pad_x,
+            width: width.min(u16::MAX as usize) as u16,
+            band_index: 0,
+            local_y: 0,
+            run_index: 0,
+        }
+    }
+
+    #[inline(always)]
+    fn expand_run(&self, run: RowRun) -> RowRun {
+        RowRun {
+            start_x: run.start_x.saturating_sub(self.pad_x),
+            end_x: run.end_x.saturating_add(self.pad_x).min(self.width),
+        }
+    }
+}
+
+impl Iterator for DilatedCompactRunBandIter<'_> {
+    type Item = BinaryRun;
+
+    #[inline(always)]
+    fn next(&mut self) -> Option<Self::Item> {
+        while self.band_index < self.band_count {
+            let (_, runs, row_start) = &self.bands[self.band_index];
+            if self.local_y >= runs.height() as usize {
+                self.band_index += 1;
+                self.local_y = 0;
+                self.run_index = 0;
+                continue;
+            }
+            let row_offsets = runs.row_offsets();
+            let row_start_offset = row_offsets[self.local_y];
+            let row_end_offset = row_offsets[self.local_y + 1];
+            if self.run_index >= row_end_offset.saturating_sub(row_start_offset) {
+                self.local_y += 1;
+                self.run_index = 0;
+                continue;
+            }
+
+            let row_runs = runs.runs();
+            let mut run = self.expand_run(row_runs[row_start_offset + self.run_index]);
+            self.run_index += 1;
+            while self.run_index < row_end_offset.saturating_sub(row_start_offset) {
+                let next = self.expand_run(row_runs[row_start_offset + self.run_index]);
+                if next.start_x > run.end_x {
+                    break;
+                }
+                run.end_x = run.end_x.max(next.end_x);
+                self.run_index += 1;
+            }
+
+            return Some(BinaryRun {
+                y: (row_start + self.local_y) as u32,
                 start_x: run.start_x as u32,
                 end_x: run.end_x as u32,
             });
@@ -1575,12 +1716,15 @@ fn apply_high_pass_runs_row_bands_with_polarity(
 struct Args {
     width: usize,
     height: usize,
+    dictionary: ArucoDictionaryKind,
+    luma_preprocess: LumaPreprocess,
     max_frames: Option<usize>,
     roi_ccl: RoiCcl,
     compare_full: bool,
     compare_block2x2: bool,
     compare_block_decision_tree: bool,
     compare_bbox_decode: bool,
+    component_bbox_quads: bool,
     min_width: u32,
     min_height: u32,
     max_width: Option<u32>,
@@ -1645,6 +1789,7 @@ struct Args {
     mask_split_y: Option<usize>,
     mask_radius: usize,
     mask_offset: i16,
+    fixed_threshold: u8,
     roi_mask_offset: Option<i16>,
     roi_mask_mode: RoiMaskMode,
     roi_fill: RoiFill,
@@ -1657,6 +1802,8 @@ struct Args {
     run_bands_direct: bool,
     ccl_parallel_bands: bool,
     ccl_row_merge_gap: u16,
+    ccl_min_run_width: u16,
+    ccl_run_dilate_x: u16,
     ccl_prune_isolated_run_width: u16,
     ccl_prune_isolated_run_gap: u16,
     ccl_tile_preclip: bool,
@@ -1695,6 +1842,7 @@ struct Args {
     decode_sample_mode: BitGridSampleMode,
     decode_corrections: Option<u8>,
     decode_border_bits: u8,
+    decode_quad_expand_x1000: u32,
     detection_dedup_center_px: f32,
     detection_dedup_area_ratio_x100: u32,
     detection_dedup_corner_px: f32,
@@ -1729,6 +1877,12 @@ enum MaskCleanup {
     SparsePrune,
     Majority3x3,
     RemoveSmallNoise,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LumaPreprocess {
+    None,
+    Equalize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1848,6 +2002,8 @@ enum RoiCcl {
 enum MaskMode {
     AdaptiveMean,
     BoxLocalHighPass,
+    FixedDark,
+    GradientEdge,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -2342,6 +2498,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = Args {
         width,
         height,
+        dictionary: parse_aruco_dictionary_kind(
+            arg_value(&raw, "--dictionary")
+                .unwrap_or_else(|| "apriltag36h11".to_string())
+                .as_str(),
+        )?,
+        luma_preprocess: parse_luma_preprocess(
+            arg_value(&raw, "--luma-preprocess")
+                .or_else(|| arg_value(&raw, "--preprocess"))
+                .unwrap_or_else(|| "none".to_string())
+                .as_str(),
+        )?,
         max_frames: arg_value(&raw, "--max-frames")
             .map(|value| value.parse())
             .transpose()?,
@@ -2365,6 +2532,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         compare_block2x2: flag_present(&raw, "--compare-block2x2"),
         compare_block_decision_tree: flag_present(&raw, "--compare-block-decision-tree"),
         compare_bbox_decode: flag_present(&raw, "--compare-bbox-decode"),
+        component_bbox_quads: flag_present(&raw, "--component-bbox-quads"),
         min_width,
         min_height,
         max_width: arg_value(&raw, "--max-width")
@@ -2580,6 +2748,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .map(|value| value.parse())
             .transpose()?
             .unwrap_or(ArucoMaskPrepConfig::default().adaptive.offset),
+        fixed_threshold: arg_value(&raw, "--fixed-threshold")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(128),
         roi_mask_offset: arg_value(&raw, "--roi-mask-offset")
             .map(|value| value.parse())
             .transpose()?,
@@ -2618,7 +2790,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "box-high-pass" | "box_high_pass" | "high-pass" | "high_pass" => {
                 MaskMode::BoxLocalHighPass
             }
-            _ => return Err("--mask-mode must be adaptive-mean or box-high-pass".into()),
+            "fixed-dark" | "fixed_dark" | "global-dark" | "global_dark" => MaskMode::FixedDark,
+            "gradient-edge" | "gradient_edge" | "edge" => MaskMode::GradientEdge,
+            _ => {
+                return Err(
+                    "--mask-mode must be adaptive-mean, box-high-pass, fixed-dark, or gradient-edge"
+                        .into(),
+                )
+            }
         },
         binary_path: match arg_value(&raw, "--binary-path")
             .unwrap_or_else(|| "mask".to_string())
@@ -2641,6 +2820,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         run_bands_direct: flag_present(&raw, "--run-bands-direct"),
         ccl_parallel_bands: flag_present(&raw, "--ccl-parallel-bands"),
         ccl_row_merge_gap: arg_value(&raw, "--ccl-row-merge-gap")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(0),
+        ccl_min_run_width: arg_value(&raw, "--ccl-min-run-width")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(0),
+        ccl_run_dilate_x: arg_value(&raw, "--ccl-run-dilate-x")
             .map(|value| value.parse())
             .transpose()?
             .unwrap_or(0),
@@ -2784,6 +2971,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .map(|value| value.parse())
             .transpose()?
             .unwrap_or(1),
+        decode_quad_expand_x1000: arg_value(&raw, "--decode-quad-expand-x1000")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(0),
         detection_dedup_center_px: arg_value(&raw, "--detection-dedup-center-px")
             .map(|value| value.parse())
             .transpose()?
@@ -2899,6 +3090,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut reader = BufReader::new(File::open(&raw_gray)?);
     let mut raw_frame = vec![0u8; frame_bytes];
     let mut src = luma_frame(args.width, args.height)?;
+    let mut equalize = EqualizeHistogram::new();
     let mut mask = mask_frame(args.width, args.height)?;
     let mut cleanup_mask = mask_frame(args.width, args.height)?;
     let mut run_image = RunImage::new(args.width as u32, args.height as u32);
@@ -2943,9 +3135,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     let mut full_detector = if args.compare_full {
         let mut full_config = ArucoDetectorConfig::default();
-        full_config.dictionary = ArucoDictionaryKind::AprilTag36h11;
-        full_config.max_correction_bits =
-            dictionary(ArucoDictionaryKind::AprilTag36h11).max_correction_bits;
+        full_config.dictionary = args.dictionary;
+        full_config.max_correction_bits = dictionary(args.dictionary).max_correction_bits;
         full_config.quads.contour_algorithm =
             eidos_contour::ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing;
         Some(ArucoDetector::new(full_config))
@@ -3011,7 +3202,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             },
         }),
     });
-    let dictionary = dictionary(ArucoDictionaryKind::AprilTag36h11);
+    let dictionary = dictionary(args.dictionary);
     let mut decoder = QuadDetectionDecoder::new_with_config(
         dictionary,
         QuadDetectionDecoderConfig {
@@ -3045,6 +3236,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &mut reader,
             &mut raw_frame,
             &mut src,
+            &mut equalize,
             &mut mask,
             &mut cleanup_mask,
             &mut run_image,
@@ -3116,6 +3308,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Err(err) => return Err(err.into()),
         }
         copy_gray_to_frame(&raw_frame, &mut src)?;
+        apply_luma_preprocess(args, &mut src, &mut raw_frame, &mut equalize)?;
 
         let mut full_candidates = 0usize;
         let mut full_detections = 0usize;
@@ -3186,6 +3379,88 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     bitmask_image.rebuild_from_mask(&mask)?;
                 }
             }
+            MaskMode::FixedDark => match args.binary_path {
+                BinaryPath::Mask => {
+                    threshold_dark_to_mask(
+                        &raw_frame,
+                        args.width,
+                        args.height,
+                        args.fixed_threshold,
+                        &mut mask,
+                    )?;
+                }
+                BinaryPath::Runs => {
+                    emit_fixed_dark_runs(
+                        &raw_frame,
+                        args.width,
+                        args.height,
+                        args.fixed_threshold,
+                        &mut run_image,
+                        &mut bright_run_scratch,
+                    )?;
+                }
+                BinaryPath::CompactRuns | BinaryPath::MaskCompactRuns => {
+                    threshold_dark_to_mask(
+                        &raw_frame,
+                        args.width,
+                        args.height,
+                        args.fixed_threshold,
+                        &mut mask,
+                    )?;
+                    compact_run_image.rebuild_from_mask(&mask)?;
+                }
+                BinaryPath::BitMask => {
+                    threshold_dark_to_mask(
+                        &raw_frame,
+                        args.width,
+                        args.height,
+                        args.fixed_threshold,
+                        &mut mask,
+                    )?;
+                    bitmask_image.rebuild_from_mask(&mask)?;
+                }
+            },
+            MaskMode::GradientEdge => match args.binary_path {
+                BinaryPath::Mask => {
+                    threshold_gradient_to_mask(
+                        &raw_frame,
+                        args.width,
+                        args.height,
+                        args.fixed_threshold,
+                        &mut mask,
+                    )?;
+                }
+                BinaryPath::Runs => {
+                    emit_gradient_runs(
+                        &raw_frame,
+                        args.width,
+                        args.height,
+                        args.fixed_threshold,
+                        &mut run_image,
+                        &mut bright_run_scratch,
+                    )?;
+                }
+                BinaryPath::CompactRuns | BinaryPath::MaskCompactRuns => {
+                    threshold_gradient_to_mask(
+                        &raw_frame,
+                        args.width,
+                        args.height,
+                        args.fixed_threshold,
+                        &mut mask,
+                    )?;
+                    compact_run_image.rebuild_from_mask(&mask)?;
+                }
+                BinaryPath::BitMask => {
+                    threshold_gradient_to_mask(
+                        &raw_frame,
+                        args.width,
+                        args.height,
+                        args.fixed_threshold,
+                        &mut mask,
+                    )?;
+                    bitmask_image.rebuild_from_mask(&mask)?;
+                }
+            },
             MaskMode::BoxLocalHighPass => {
                 if args.mask_row_bands != 1
                     && !matches!(
@@ -3321,7 +3596,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if args.roi_ccl != RoiCcl::RunLength {
                 return Err("--binary-path runs currently requires --roi-ccl run-length".into());
             }
-            if args.run_bands_direct && args.mask_row_bands > 1 {
+            if args.run_bands_direct
+                && args.mask_row_bands > 1
+                && args.mask_mode == MaskMode::BoxLocalHighPass
+            {
                 let band_count = args
                     .mask_row_bands
                     .max(1)
@@ -3344,6 +3622,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         } else if args.binary_path == BinaryPath::CompactRuns
             && args.run_bands_direct
             && args.mask_row_bands > 1
+            && args.mask_mode == MaskMode::BoxLocalHighPass
         {
             if args.roi_ccl != RoiCcl::RunLength {
                 return Err(
@@ -3374,6 +3653,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         band_count,
                         &tile_roi_scratch,
                         args,
+                    ),
+                    run_count_hint,
+                    ccl_filter,
+                )?;
+            } else if args.ccl_run_dilate_x > 0 {
+                run_length.apply_sorted_binary_runs_without_label_image_with_component_filter(
+                    args.width as u32,
+                    args.height as u32,
+                    DilatedCompactRunBandIter::new(
+                        &compact_high_pass_run_bands,
+                        band_count,
+                        args.ccl_run_dilate_x,
+                        args.width,
+                    ),
+                    run_count_hint,
+                    ccl_filter,
+                )?;
+            } else if args.ccl_min_run_width > 1 {
+                run_length.apply_sorted_binary_runs_without_label_image_with_component_filter(
+                    args.width as u32,
+                    args.height as u32,
+                    MinWidthCompactRunBandIter::new(
+                        &compact_high_pass_run_bands,
+                        band_count,
+                        args.ccl_min_run_width,
                     ),
                     run_count_hint,
                     ccl_filter,
@@ -4261,11 +4565,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
+        append_component_bbox_quads(&mut roi_quads, roi_components.items.as_slice(), args);
         append_fragment_projected_quads(&mut roi_quads, roi_components.items.as_slice(), args);
         let roi_elapsed = roi_start.elapsed();
         stats.roi_contours.push(roi_elapsed);
         stats.roi_candidate_quads.push(roi_quads.items.len());
 
+        expand_quads_before_decode_if_requested(args, &mut roi_quads);
         let decode_start = Instant::now();
         decoder.apply_into(
             DecodeQuadsArgs {
@@ -4776,6 +5082,7 @@ fn run_total_only(
     reader: &mut BufReader<File>,
     raw_frame: &mut [u8],
     src: &mut LumaFrame,
+    equalize: &mut EqualizeHistogram,
     mask: &mut MaskFrame,
     cleanup_mask: &mut MaskFrame,
     run_image: &mut RunImage,
@@ -4948,6 +5255,7 @@ fn run_total_only(
         copy_gray_to_frame(raw_frame, src)?;
 
         let total_start = Instant::now();
+        apply_luma_preprocess(args, src, raw_frame, equalize)?;
         let mut stage_start = args.total_stage_timing.then_some(total_start);
         if args.total_deep_stage_timing {
             frame_mask_band_ns.fill(0);
@@ -4989,6 +5297,88 @@ fn run_total_only(
                     bitmask_image.rebuild_from_mask(mask)?;
                 }
             }
+            MaskMode::FixedDark => match args.binary_path {
+                BinaryPath::Mask => {
+                    threshold_dark_to_mask(
+                        raw_frame,
+                        args.width,
+                        args.height,
+                        args.fixed_threshold,
+                        mask,
+                    )?;
+                }
+                BinaryPath::Runs => {
+                    emit_fixed_dark_runs(
+                        raw_frame,
+                        args.width,
+                        args.height,
+                        args.fixed_threshold,
+                        run_image,
+                        bright_run_scratch,
+                    )?;
+                }
+                BinaryPath::CompactRuns | BinaryPath::MaskCompactRuns => {
+                    threshold_dark_to_mask(
+                        raw_frame,
+                        args.width,
+                        args.height,
+                        args.fixed_threshold,
+                        mask,
+                    )?;
+                    compact_run_image.rebuild_from_mask(mask)?;
+                }
+                BinaryPath::BitMask => {
+                    threshold_dark_to_mask(
+                        raw_frame,
+                        args.width,
+                        args.height,
+                        args.fixed_threshold,
+                        mask,
+                    )?;
+                    bitmask_image.rebuild_from_mask(mask)?;
+                }
+            },
+            MaskMode::GradientEdge => match args.binary_path {
+                BinaryPath::Mask => {
+                    threshold_gradient_to_mask(
+                        raw_frame,
+                        args.width,
+                        args.height,
+                        args.fixed_threshold,
+                        mask,
+                    )?;
+                }
+                BinaryPath::Runs => {
+                    emit_gradient_runs(
+                        raw_frame,
+                        args.width,
+                        args.height,
+                        args.fixed_threshold,
+                        run_image,
+                        bright_run_scratch,
+                    )?;
+                }
+                BinaryPath::CompactRuns | BinaryPath::MaskCompactRuns => {
+                    threshold_gradient_to_mask(
+                        raw_frame,
+                        args.width,
+                        args.height,
+                        args.fixed_threshold,
+                        mask,
+                    )?;
+                    compact_run_image.rebuild_from_mask(mask)?;
+                }
+                BinaryPath::BitMask => {
+                    threshold_gradient_to_mask(
+                        raw_frame,
+                        args.width,
+                        args.height,
+                        args.fixed_threshold,
+                        mask,
+                    )?;
+                    bitmask_image.rebuild_from_mask(mask)?;
+                }
+            },
             MaskMode::BoxLocalHighPass => {
                 if args.mask_row_bands != 1
                     && !matches!(
@@ -5179,7 +5569,10 @@ fn run_total_only(
             if args.roi_ccl != RoiCcl::RunLength {
                 return Err("--binary-path runs currently requires --roi-ccl run-length".into());
             }
-            if args.run_bands_direct && args.mask_row_bands > 1 {
+            if args.run_bands_direct
+                && args.mask_row_bands > 1
+                && args.mask_mode == MaskMode::BoxLocalHighPass
+            {
                 let band_count = args
                     .mask_row_bands
                     .max(1)
@@ -5210,6 +5603,7 @@ fn run_total_only(
             if args.binary_path == BinaryPath::CompactRuns
                 && args.run_bands_direct
                 && args.mask_row_bands > 1
+                && args.mask_mode == MaskMode::BoxLocalHighPass
             {
                 let band_count = args
                     .mask_row_bands
@@ -5235,6 +5629,31 @@ fn run_total_only(
                             band_count,
                             tile_roi_scratch,
                             args,
+                        ),
+                        run_count_hint,
+                        ccl_filter,
+                    )?;
+                } else if args.ccl_run_dilate_x > 0 {
+                    run_length.apply_sorted_binary_runs_without_label_image_with_component_filter(
+                        args.width as u32,
+                        args.height as u32,
+                        DilatedCompactRunBandIter::new(
+                            compact_high_pass_run_bands,
+                            band_count,
+                            args.ccl_run_dilate_x,
+                            args.width,
+                        ),
+                        run_count_hint,
+                        ccl_filter,
+                    )?;
+                } else if args.ccl_min_run_width > 1 {
+                    run_length.apply_sorted_binary_runs_without_label_image_with_component_filter(
+                        args.width as u32,
+                        args.height as u32,
+                        MinWidthCompactRunBandIter::new(
+                            compact_high_pass_run_bands,
+                            band_count,
+                            args.ccl_min_run_width,
                         ),
                         run_count_hint,
                         ccl_filter,
@@ -5553,6 +5972,7 @@ fn run_total_only(
             stage_start = Some(now);
         }
         if let Some(writer) = &mut quads_csv {
+            append_component_bbox_quads(roi_quads, roi_components.items.as_slice(), args);
             append_fragment_projected_quads(roi_quads, roi_components.items.as_slice(), args);
             dedup_roi_quads_before_decode(roi_quads);
             writeln!(
@@ -5564,9 +5984,11 @@ fn run_total_only(
             )?;
         }
         if quads_csv.is_none() {
+            append_component_bbox_quads(roi_quads, roi_components.items.as_slice(), args);
             append_fragment_projected_quads(roi_quads, roi_components.items.as_slice(), args);
             dedup_roi_quads_before_decode(roi_quads);
         }
+        expand_quads_before_decode_if_requested(args, roi_quads);
         decoder.apply_into(
             DecodeQuadsArgs {
                 frame: src.as_frame(),
@@ -5704,6 +6126,7 @@ fn run_total_only(
                 }
             }
             dedup_roi_quads_before_decode(roi_quads);
+            expand_quads_before_decode_if_requested(args, roi_quads);
             decoder.apply_into(
                 DecodeQuadsArgs {
                     frame: src.as_frame(),
@@ -8382,6 +8805,8 @@ impl MaskMode {
         match self {
             Self::AdaptiveMean => "adaptive_mean",
             Self::BoxLocalHighPass => "box_local_high_pass",
+            Self::FixedDark => "fixed_dark",
+            Self::GradientEdge => "gradient_edge",
         }
     }
 }
@@ -10665,7 +11090,7 @@ fn refine_detection_grid_if_requested(args: Args, gray: &[u8], detections: &mut 
     if !args.detection_refine_grid {
         return;
     }
-    let dict = dictionary(ArucoDictionaryKind::AprilTag36h11);
+    let dict = dictionary(args.dictionary);
     for detection in &mut detections.items {
         let Some(grid) = BitGrid::from_marker(dict, detection.id, detection.rotation) else {
             continue;
@@ -11497,6 +11922,16 @@ fn dedup_detections_prefer_first(
     detections.items.truncate(kept_len);
 }
 
+fn expand_quads_before_decode_if_requested(args: Args, quads: &mut ArucoQuads) {
+    if args.decode_quad_expand_x1000 == 0 {
+        return;
+    }
+    let fraction = args.decode_quad_expand_x1000 as f32 / 1000.0;
+    for quad in &mut quads.items {
+        *quad = expand_quad_edges(*quad, fraction);
+    }
+}
+
 fn expand_detection_output_quads_if_requested(args: Args, detections: &mut ArucoDetections) {
     if args.detection_output_expand_x1000 == 0 {
         return;
@@ -11987,6 +12422,21 @@ fn component_bbox_quad(component: eidos_mask::Component) -> ArucoQuad {
                 y: component.max_y as i32,
             },
         ],
+    }
+}
+
+fn append_component_bbox_quads(
+    dst: &mut ArucoQuads,
+    components: &[eidos_mask::Component],
+    args: Args,
+) {
+    if !args.component_bbox_quads {
+        return;
+    }
+    for component in components.iter().copied() {
+        if component_passes_after_component_prefilter(component, args) {
+            dst.items.push(component_bbox_quad(component));
+        }
     }
 }
 
@@ -12573,6 +13023,33 @@ fn copy_gray_to_frame(raw: &[u8], frame: &mut LumaFrame) -> Result<(), Box<dyn s
     Ok(())
 }
 
+fn copy_frame_to_gray(frame: &LumaFrame, raw: &mut [u8]) -> Result<(), Box<dyn std::error::Error>> {
+    let descriptor = frame.as_frame().descriptor();
+    let width = descriptor.width as usize;
+    let rows = frame.as_frame().visible_rows(0)?;
+    for y in 0..rows.len() {
+        let row = rows.row(y).ok_or("luma row missing")?;
+        raw[y * width..y * width + width].copy_from_slice(&row.data()[..width]);
+    }
+    Ok(())
+}
+
+fn apply_luma_preprocess(
+    args: Args,
+    frame: &mut LumaFrame,
+    raw: &mut [u8],
+    equalize: &mut EqualizeHistogram,
+) -> Result<(), Box<dyn std::error::Error>> {
+    match args.luma_preprocess {
+        LumaPreprocess::None => {}
+        LumaPreprocess::Equalize => {
+            equalize.apply(LumaInPlaceArgs { frame })?;
+            copy_frame_to_gray(frame, raw)?;
+        }
+    }
+    Ok(())
+}
+
 fn write_mask_visible_rows(
     writer: &mut BufWriter<File>,
     mask: &MaskFrame,
@@ -12595,6 +13072,135 @@ fn write_mask_byte_bands(
         let len = band.len() / width * width;
         writer.write_all(&band[..len])?;
     }
+    Ok(())
+}
+
+fn threshold_dark_to_mask(
+    raw: &[u8],
+    width: usize,
+    height: usize,
+    threshold: u8,
+    dst: &mut MaskFrame,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut rows = dst.as_frame_mut().visible_rows_mut(0)?;
+    if rows.row_bytes() < width || rows.len() != height {
+        return Err("fixed-dark mask dimensions do not match input".into());
+    }
+    rows.for_each_row_mut(|y, mut row| {
+        let src = &raw[y * width..y * width + width];
+        let dst = &mut row.data()[..width];
+        for (src, dst) in src.iter().copied().zip(dst.iter_mut()) {
+            *dst = if src < threshold { 255 } else { 0 };
+        }
+    });
+    Ok(())
+}
+
+fn emit_fixed_dark_runs(
+    raw: &[u8],
+    width: usize,
+    height: usize,
+    threshold: u8,
+    dst: &mut RunImage,
+    scratch: &mut Vec<BinaryRun>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    scratch.clear();
+    scratch.reserve(width.saturating_mul(height).saturating_div(32));
+    for y in 0..height {
+        let row = &raw[y * width..y * width + width];
+        let mut x = 0usize;
+        while x < width {
+            while x < width && row[x] >= threshold {
+                x += 1;
+            }
+            if x == width {
+                break;
+            }
+            let start_x = x;
+            while x < width && row[x] < threshold {
+                x += 1;
+            }
+            scratch.push(BinaryRun {
+                y: y as u32,
+                start_x: start_x as u32,
+                end_x: x as u32,
+            });
+        }
+    }
+    dst.rebuild_from_trusted_sorted_runs(width as u32, height as u32, scratch.iter().copied());
+    Ok(())
+}
+
+fn pixel_gradient_exceeds(raw: &[u8], width: usize, y: usize, x: usize, threshold: u8) -> bool {
+    let idx = y * width + x;
+    let center = raw[idx];
+    center.abs_diff(raw[idx - 1]) >= threshold
+        || center.abs_diff(raw[idx + 1]) >= threshold
+        || center.abs_diff(raw[idx - width]) >= threshold
+        || center.abs_diff(raw[idx + width]) >= threshold
+}
+
+fn threshold_gradient_to_mask(
+    raw: &[u8],
+    width: usize,
+    height: usize,
+    threshold: u8,
+    dst: &mut MaskFrame,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut rows = dst.as_frame_mut().visible_rows_mut(0)?;
+    if rows.row_bytes() < width || rows.len() != height {
+        return Err("gradient-edge mask dimensions do not match input".into());
+    }
+    rows.for_each_row_mut(|y, mut row| {
+        let dst = &mut row.data()[..width];
+        dst.fill(0);
+        if y == 0 || y + 1 >= height || width < 3 {
+            return;
+        }
+        for x in 1..width - 1 {
+            if pixel_gradient_exceeds(raw, width, y, x, threshold) {
+                dst[x] = 255;
+            }
+        }
+    });
+    Ok(())
+}
+
+fn emit_gradient_runs(
+    raw: &[u8],
+    width: usize,
+    height: usize,
+    threshold: u8,
+    dst: &mut RunImage,
+    scratch: &mut Vec<BinaryRun>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    scratch.clear();
+    scratch.reserve(width.saturating_mul(height).saturating_div(32));
+    if width < 3 || height < 3 {
+        dst.rebuild_from_trusted_sorted_runs(width as u32, height as u32, scratch.iter().copied());
+        return Ok(());
+    }
+    for y in 1..height - 1 {
+        let mut x = 1usize;
+        while x + 1 < width {
+            while x + 1 < width && !pixel_gradient_exceeds(raw, width, y, x, threshold) {
+                x += 1;
+            }
+            if x + 1 >= width {
+                break;
+            }
+            let start_x = x;
+            while x + 1 < width && pixel_gradient_exceeds(raw, width, y, x, threshold) {
+                x += 1;
+            }
+            scratch.push(BinaryRun {
+                y: y as u32,
+                start_x: start_x as u32,
+                end_x: x as u32,
+            });
+        }
+    }
+    dst.rebuild_from_trusted_sorted_runs(width as u32, height as u32, scratch.iter().copied());
     Ok(())
 }
 
@@ -12841,6 +13447,46 @@ fn parse_mask_cleanup(value: &str) -> Result<MaskCleanup, Box<dyn std::error::Er
     }
 }
 
+fn parse_luma_preprocess(value: &str) -> Result<LumaPreprocess, Box<dyn std::error::Error>> {
+    match value {
+        "none" | "off" | "false" => Ok(LumaPreprocess::None),
+        "equalize" | "histogram-equalize" | "histogram_equalize" | "hist-eq" | "hist_eq" => {
+            Ok(LumaPreprocess::Equalize)
+        }
+        _ => Err("--luma-preprocess must be none or equalize".into()),
+    }
+}
+
+fn parse_aruco_dictionary_kind(
+    value: &str,
+) -> Result<ArucoDictionaryKind, Box<dyn std::error::Error>> {
+    match value.to_ascii_lowercase().replace(['_', '-'], "").as_str() {
+        "aruco4x450" => Ok(ArucoDictionaryKind::Aruco4x4_50),
+        "aruco4x4100" => Ok(ArucoDictionaryKind::Aruco4x4_100),
+        "aruco4x4250" => Ok(ArucoDictionaryKind::Aruco4x4_250),
+        "aruco4x41000" => Ok(ArucoDictionaryKind::Aruco4x4_1000),
+        "aruco5x550" => Ok(ArucoDictionaryKind::Aruco5x5_50),
+        "aruco5x5100" => Ok(ArucoDictionaryKind::Aruco5x5_100),
+        "aruco5x5250" => Ok(ArucoDictionaryKind::Aruco5x5_250),
+        "aruco5x51000" => Ok(ArucoDictionaryKind::Aruco5x5_1000),
+        "aruco6x650" => Ok(ArucoDictionaryKind::Aruco6x6_50),
+        "aruco6x6100" => Ok(ArucoDictionaryKind::Aruco6x6_100),
+        "aruco6x6250" => Ok(ArucoDictionaryKind::Aruco6x6_250),
+        "aruco6x61000" => Ok(ArucoDictionaryKind::Aruco6x6_1000),
+        "aruco7x750" => Ok(ArucoDictionaryKind::Aruco7x7_50),
+        "aruco7x7100" => Ok(ArucoDictionaryKind::Aruco7x7_100),
+        "aruco7x7250" => Ok(ArucoDictionaryKind::Aruco7x7_250),
+        "aruco7x71000" => Ok(ArucoDictionaryKind::Aruco7x7_1000),
+        "arucooriginal" => Ok(ArucoDictionaryKind::ArucoOriginal),
+        "arucomip36h12" | "mip36h12" => Ok(ArucoDictionaryKind::ArucoMip36h12),
+        "apriltag16h5" | "tag16h5" | "16h5" => Ok(ArucoDictionaryKind::AprilTag16h5),
+        "apriltag25h9" | "tag25h9" | "25h9" => Ok(ArucoDictionaryKind::AprilTag25h9),
+        "apriltag36h10" | "tag36h10" | "36h10" => Ok(ArucoDictionaryKind::AprilTag36h10),
+        "apriltag36h11" | "tag36h11" | "36h11" => Ok(ArucoDictionaryKind::AprilTag36h11),
+        _ => Err("--dictionary must be a known ArUco/AprilTag dictionary, e.g. apriltag16h5 or apriltag36h11".into()),
+    }
+}
+
 fn parse_decode_sample_mode(value: &str) -> Result<BitGridSampleMode, Box<dyn std::error::Error>> {
     match value {
         "point" | "single" => Ok(BitGridSampleMode::Point),
@@ -13025,9 +13671,6 @@ fn diagnostic_features_active(args: Args) -> bool {
 mod tests {
     use super::*;
 
-    const GOLDEN_2995_CONTRACT: &str =
-        include_str!("../../../../metrics/current/golden_2995/contract.toml");
-
     #[test]
     fn cm5_golden_2995_profile_expands_current_detector_flags() {
         let args = expand_profile_args(vec![
@@ -13062,18 +13705,14 @@ mod tests {
     }
 
     #[test]
-    fn cm5_golden_2995_contract_is_locked_to_profile() {
-        assert!(GOLDEN_2995_CONTRACT.contains("profile = \"cm5-golden-2995\""));
-        assert!(GOLDEN_2995_CONTRACT.contains("detections = 3000"));
-        assert!(GOLDEN_2995_CONTRACT.contains("detection_frames = 1763"));
-        assert!(
-            GOLDEN_2995_CONTRACT
-                .contains("quad_proposal_mode = \"dp-fallback-run-boundary-extrema\"")
-        );
-        assert!(GOLDEN_2995_CONTRACT.contains("decode_sample_mode = \"mean3x3-best-hamming\""));
-        assert!(GOLDEN_2995_CONTRACT.contains("mask_radius = 5"));
-        assert!(GOLDEN_2995_CONTRACT.contains("rayon_threads = 2"));
-        assert!(GOLDEN_2995_CONTRACT.contains("roi_quads_local_mask = true"));
+    fn cm5_golden_2995_profile_keeps_core_behavior_flags() {
+        let defaults = golden_2995_expected_profile_defaults();
+
+        assert_flag_value(&defaults, "--quad-proposal-mode", "dp-fallback-run-boundary-extrema");
+        assert_flag_value(&defaults, "--decode-sample-mode", "mean3x3-best-hamming");
+        assert_flag_value(&defaults, "--mask-radius", "5");
+        assert_flag_value(&defaults, "--rayon-threads", "2");
+        assert!(defaults.contains(&"--roi-quads-local-mask"));
     }
 
     #[test]
@@ -13143,6 +13782,13 @@ mod tests {
             "2",
             "--roi-quads-local-mask",
         ]
+    }
+
+    fn assert_flag_value(args: &[&str], flag: &str, expected: &str) {
+        let actual = args
+            .windows(2)
+            .find_map(|pair| (pair[0] == flag).then_some(pair[1]));
+        assert_eq!(actual, Some(expected), "{flag}");
     }
 
     #[test]

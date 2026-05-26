@@ -5,8 +5,8 @@ use std::{
 };
 
 use eidos_aruco::{
-    ArucoDictionaryKind, ArucoQuad, ArucoQuads, BitGridSampleMode, BitGridSamplerConfig,
-    DecodeQuadsArgs, QuadDetectionDecoder, QuadDetectionDecoderConfig, dictionary,
+    dictionary, ArucoDictionaryKind, ArucoQuad, ArucoQuads, BitGridSampleMode,
+    BitGridSamplerConfig, DecodeQuadsArgs, QuadDetectionDecoder, QuadDetectionDecoderConfig,
 };
 use eidos_core::{ColorSpace, FourCc, FrameLease, LumaFrame, MediaFormat, Resolution};
 use eidos_geometry::PointI;
@@ -32,16 +32,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map(|value| value.parse())
         .transpose()?
         .unwrap_or(128);
+    let decode_sample_mode = parse_decode_sample_mode(
+        arg_value(&raw, "--decode-sample-mode")
+            .unwrap_or_else(|| "point".to_string())
+            .as_str(),
+    )?;
     let decode_corrections = arg_value(&raw, "--decode-corrections")
         .map(|value| value.parse())
         .transpose()?;
+    let dictionary_kind = parse_aruco_dictionary_kind(
+        arg_value(&raw, "--dictionary")
+            .unwrap_or_else(|| "apriltag36h11".to_string())
+            .as_str(),
+    )?;
 
     let detections = read_detection_rows(&detections_csv)?;
     let frame_bytes = width.saturating_mul(height);
     let mut reader = BufReader::new(File::open(raw_gray)?);
     let mut raw_frame = vec![0u8; frame_bytes];
     let mut frame = luma_frame(width, height)?;
-    let dictionary = dictionary(ArucoDictionaryKind::AprilTag36h11);
+    let dictionary = dictionary(dictionary_kind);
     let mut decoder = QuadDetectionDecoder::new_with_config(
         dictionary,
         QuadDetectionDecoderConfig {
@@ -50,7 +60,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 marker_size: dictionary.marker_size,
                 threshold: decode_threshold,
                 border_bits: 1,
-                sample_mode: BitGridSampleMode::Point,
+                sample_mode: decode_sample_mode,
             },
         },
     );
@@ -180,4 +190,61 @@ fn copy_gray_to_frame(raw: &[u8], frame: &mut LumaFrame) -> Result<(), Box<dyn s
 fn arg_value(args: &[String], name: &str) -> Option<String> {
     args.windows(2)
         .find_map(|pair| (pair[0] == name).then(|| pair[1].clone()))
+}
+
+fn parse_decode_sample_mode(value: &str) -> Result<BitGridSampleMode, Box<dyn std::error::Error>> {
+    match value {
+        "point" | "single" => Ok(BitGridSampleMode::Point),
+        "cross5" | "cross-5" | "cross" => Ok(BitGridSampleMode::Cross5Mean),
+        "mean3x3" | "mean-3x3" | "3x3" => Ok(BitGridSampleMode::Mean3x3),
+        "mean3x3-otsu" | "mean3x3_otsu" | "otsu" => Ok(BitGridSampleMode::Mean3x3Otsu),
+        "mean3x3-border" | "mean3x3_border" | "border-adaptive" | "border_adaptive" => {
+            Ok(BitGridSampleMode::Mean3x3BorderAdaptive)
+        }
+        "mean3x3-border-sweep3" | "mean3x3_border_sweep3" | "border-sweep3"
+        | "border_sweep3" => Ok(BitGridSampleMode::Mean3x3BorderSweep3),
+        "mean3x3-minmax" | "mean3x3_minmax" | "minmax" | "min-max" => {
+            Ok(BitGridSampleMode::Mean3x3MinMax)
+        }
+        "mean3x3-sweep5" | "mean3x3_sweep5" | "sweep5" | "threshold-sweep5" => {
+            Ok(BitGridSampleMode::Mean3x3ThresholdSweep5)
+        }
+        "mean3x3-sweep7" | "mean3x3_sweep7" | "sweep7" | "threshold-sweep7" => {
+            Ok(BitGridSampleMode::Mean3x3ThresholdSweep7)
+        }
+        "mean3x3-best-hamming" | "mean3x3_best_hamming" | "best-hamming" | "best_hamming" => {
+            Ok(BitGridSampleMode::Mean3x3BestHamming)
+        }
+        _ => Err("--decode-sample-mode must be point, cross5, mean3x3, mean3x3-otsu, mean3x3-border, mean3x3-border-sweep3, mean3x3-minmax, mean3x3-sweep5, mean3x3-sweep7, or mean3x3-best-hamming".into()),
+    }
+}
+
+fn parse_aruco_dictionary_kind(
+    value: &str,
+) -> Result<ArucoDictionaryKind, Box<dyn std::error::Error>> {
+    match value.to_ascii_lowercase().replace(['_', '-'], "").as_str() {
+        "apriltag16h5" | "tag16h5" | "16h5" => Ok(ArucoDictionaryKind::AprilTag16h5),
+        "apriltag25h9" | "tag25h9" | "25h9" => Ok(ArucoDictionaryKind::AprilTag25h9),
+        "apriltag36h10" | "tag36h10" | "36h10" => Ok(ArucoDictionaryKind::AprilTag36h10),
+        "apriltag36h11" | "tag36h11" | "36h11" => Ok(ArucoDictionaryKind::AprilTag36h11),
+        "aruco4x450" => Ok(ArucoDictionaryKind::Aruco4x4_50),
+        "aruco4x4100" => Ok(ArucoDictionaryKind::Aruco4x4_100),
+        "aruco4x4250" => Ok(ArucoDictionaryKind::Aruco4x4_250),
+        "aruco4x41000" => Ok(ArucoDictionaryKind::Aruco4x4_1000),
+        "aruco5x550" => Ok(ArucoDictionaryKind::Aruco5x5_50),
+        "aruco5x5100" => Ok(ArucoDictionaryKind::Aruco5x5_100),
+        "aruco5x5250" => Ok(ArucoDictionaryKind::Aruco5x5_250),
+        "aruco5x51000" => Ok(ArucoDictionaryKind::Aruco5x5_1000),
+        "aruco6x650" => Ok(ArucoDictionaryKind::Aruco6x6_50),
+        "aruco6x6100" => Ok(ArucoDictionaryKind::Aruco6x6_100),
+        "aruco6x6250" => Ok(ArucoDictionaryKind::Aruco6x6_250),
+        "aruco6x61000" => Ok(ArucoDictionaryKind::Aruco6x6_1000),
+        "aruco7x750" => Ok(ArucoDictionaryKind::Aruco7x7_50),
+        "aruco7x7100" => Ok(ArucoDictionaryKind::Aruco7x7_100),
+        "aruco7x7250" => Ok(ArucoDictionaryKind::Aruco7x7_250),
+        "aruco7x71000" => Ok(ArucoDictionaryKind::Aruco7x7_1000),
+        "arucooriginal" => Ok(ArucoDictionaryKind::ArucoOriginal),
+        "arucomip36h12" | "mip36h12" => Ok(ArucoDictionaryKind::ArucoMip36h12),
+        _ => Err("--dictionary must be a known ArUco/AprilTag dictionary".into()),
+    }
 }
