@@ -87,7 +87,7 @@ impl ContourFinder {
         if bounds.left != 0 || bounds.top != 0 || bounds.right != width || bounds.bottom != height {
             let cropped_width = bounds.right - bounds.left;
             let cropped_height = bounds.bottom - bounds.top;
-            let mut cropped_rows = SmallVec::<[&[u8]; 2048]>::new();
+            let mut cropped_rows = SmallVec::<[&[u8]; 1024]>::new();
             for row in mask_rows.iter().take(bounds.bottom).skip(bounds.top) {
                 cropped_rows.push(&row[bounds.left..bounds.right]);
             }
@@ -202,6 +202,35 @@ impl ContourFinder {
                     } else {
                         None
                     };
+
+                    if self.config.external_only && is_hole {
+                        let measurement = trace_suzuki_abe_border_discard(
+                            &mut self.suzuki_labels,
+                            width,
+                            height,
+                            x as isize,
+                            y as isize,
+                            neighbor_x,
+                            neighbor_y,
+                            nbd,
+                        );
+                        self.borders_followed = self.borders_followed.saturating_add(1);
+                        self.border_pixels_visited = self
+                            .border_pixels_visited
+                            .saturating_add(measurement.point_count as u64);
+
+                        let nbd_index = nbd as usize;
+                        if self.suzuki_nbd_to_contour.len() <= nbd_index {
+                            self.suzuki_nbd_to_contour
+                                .resize(nbd_index + 1, SUZUKI_NO_CONTOUR);
+                            self.suzuki_border_parent_nbd.resize(nbd_index + 1, 1);
+                            self.suzuki_border_is_hole.resize(nbd_index + 1, false);
+                        }
+                        self.suzuki_nbd_to_contour[nbd_index] = SUZUKI_NO_CONTOUR;
+                        self.suzuki_border_parent_nbd[nbd_index] = parent_nbd;
+                        self.suzuki_border_is_hole[nbd_index] = is_hole;
+                        continue;
+                    }
 
                     let contour = if self.config.approximation
                         == ContourApproximationMode::ChainApproxSimple
@@ -357,6 +386,98 @@ impl ContourFinder {
                 .record_stage_timing(CONTOUR_STAGE_LABEL_SETUP, stage.elapsed().as_nanos());
         }
 
+        self.trace_suzuki_abe_ccomp_prepared_u8(padded_width, width, height)
+    }
+
+    pub(crate) fn trace_suzuki_abe_ccomp_borders_compact_run_bands_u8<'a, I>(
+        &mut self,
+        frame_width: usize,
+        frame_height: usize,
+        bands: I,
+        roi: eidos_frame::FrameRoi,
+    ) -> bool
+    where
+        I: IntoIterator<Item = (usize, &'a eidos_mask::CompactRunImage)>,
+    {
+        let width = roi.width as usize;
+        let height = roi.height as usize;
+        let padded_width = width + 2;
+        let padded_height = height + 2;
+        let padded_pixels = padded_width * padded_height;
+        self.suzuki_labels_u8.resize(padded_pixels, 0);
+        self.suzuki_labels_u8.fill(0);
+        self.suzuki_u8_row_states.resize(height, SUZUKI_ROW_EMPTY);
+        self.suzuki_u8_row_states.fill(SUZUKI_ROW_EMPTY);
+
+        let roi_x0 = roi.x as usize;
+        let roi_y0 = roi.y as usize;
+        let roi_x1 = roi_x0.saturating_add(width).min(frame_width);
+        let roi_y1 = roi_y0.saturating_add(height).min(frame_height);
+        for (row_start, runs) in bands {
+            let band_y0 = row_start;
+            let band_y1 = band_y0.saturating_add(runs.height() as usize);
+            if band_y1 <= roi_y0 || band_y0 >= roi_y1 {
+                continue;
+            }
+            let local_start = roi_y0.saturating_sub(band_y0);
+            let local_end = roi_y1.min(band_y1).saturating_sub(band_y0);
+            let row_offsets = runs.row_offsets();
+            let all_runs = runs.runs();
+            for local_y in local_start..local_end {
+                let global_y = band_y0 + local_y;
+                let dst_y = global_y - roi_y0;
+                let row_base = (dst_y + 1) * padded_width + 1;
+                let mut foreground = 0usize;
+                let start = row_offsets[local_y];
+                let end = row_offsets[local_y + 1];
+                for run in &all_runs[start..end] {
+                    let run_x0 = run.start_x as usize;
+                    let run_x1 = run.end_x as usize;
+                    let x0 = run_x0.max(roi_x0);
+                    let x1 = run_x1.min(roi_x1);
+                    if x0 >= x1 {
+                        continue;
+                    }
+                    let dst_x0 = x0 - roi_x0;
+                    let dst_x1 = x1 - roi_x0;
+                    self.suzuki_labels_u8[row_base + dst_x0..row_base + dst_x1].fill(1);
+                    foreground = foreground.saturating_add(dst_x1 - dst_x0);
+                }
+                self.suzuki_u8_row_states[dst_y] = if foreground == 0 {
+                    SUZUKI_ROW_EMPTY
+                } else if foreground >= width {
+                    SUZUKI_ROW_FULL
+                } else {
+                    SUZUKI_ROW_MIXED
+                };
+            }
+        }
+
+        if self
+            .suzuki_u8_row_states
+            .iter()
+            .all(|state| *state == SUZUKI_ROW_FULL)
+        {
+            self.trace_all_foreground_frame_contour(width, height);
+            return false;
+        }
+
+        self.suzuki_nbd_to_contour.clear();
+        self.suzuki_border_parent_nbd.clear();
+        self.suzuki_border_is_hole.clear();
+        self.suzuki_nbd_to_contour.resize(2, SUZUKI_NO_CONTOUR);
+        self.suzuki_border_parent_nbd.resize(2, 1);
+        self.suzuki_border_is_hole.resize(2, false);
+
+        self.trace_suzuki_abe_ccomp_prepared_u8(padded_width, width, height)
+    }
+
+    pub(crate) fn trace_suzuki_abe_ccomp_prepared_u8(
+        &mut self,
+        padded_width: usize,
+        width: usize,
+        height: usize,
+    ) -> bool {
         let mut nbd = 1i32;
         let stage = self.metrics.level().records_detailed().then(Instant::now);
         for y in 1..=height {
@@ -374,9 +495,11 @@ impl ContourFinder {
             let mut lnbd = 1i32;
             let mut x = 1usize;
             while x <= width {
-                while x <= width && suzuki_low_u8(self.suzuki_labels_u8[row_base + x]) == 0 {
-                    x += 1;
-                }
+                x = advance_zero_u8_row(
+                    &self.suzuki_labels_u8[row_base..row_base + width + 2],
+                    x,
+                    width + 1,
+                );
                 if x > width {
                     break;
                 }
@@ -402,13 +525,12 @@ impl ContourFinder {
                     );
                 }
 
-                while x <= width && suzuki_low_u8(self.suzuki_labels_u8[row_base + x]) != 0 {
-                    let value = suzuki_low_u8(self.suzuki_labels_u8[row_base + x]);
-                    if value > 1 {
-                        lnbd = i32::from(value);
-                    }
-                    x += 1;
-                }
+                x = advance_suzuki_foreground_u8_row(
+                    &self.suzuki_labels_u8[row_base..row_base + width + 2],
+                    x,
+                    width + 1,
+                    &mut lnbd,
+                );
 
                 let run_end = x - 1;
                 let right = suzuki_low_u8(self.suzuki_labels_u8[row_base + run_end + 1]);
@@ -517,17 +639,39 @@ impl ContourFinder {
         is_hole: bool,
         lnbd: i32,
     ) {
-        let parent_nbd = suzuki_parent_border_nbd(
-            lnbd,
-            is_hole,
-            &self.suzuki_border_parent_nbd,
-            &self.suzuki_border_is_hole,
-        );
-        let parent = if parent_nbd > 1 {
-            Self::suzuki_nbd_parent_contour(&self.suzuki_nbd_to_contour, parent_nbd)
+        let (parent_nbd, parent) = if self.config.external_only {
+            (1, None)
         } else {
-            None
+            let parent_nbd = suzuki_parent_border_nbd(
+                lnbd,
+                is_hole,
+                &self.suzuki_border_parent_nbd,
+                &self.suzuki_border_is_hole,
+            );
+            let parent = if parent_nbd > 1 {
+                Self::suzuki_nbd_parent_contour(&self.suzuki_nbd_to_contour, parent_nbd)
+            } else {
+                None
+            };
+            (parent_nbd, parent)
         };
+
+        if self.config.external_only && is_hole {
+            let measurement = trace_suzuki_abe_border_u8_discard(
+                &mut self.suzuki_labels_u8,
+                padded_width,
+                start_x,
+                start_y,
+                neighbor_x,
+                neighbor_y,
+                nbd,
+            );
+            self.borders_followed = self.borders_followed.saturating_add(1);
+            self.border_pixels_visited = self
+                .border_pixels_visited
+                .saturating_add(measurement.point_count as u64);
+            return;
+        }
 
         let contour = if self.config.approximation == ContourApproximationMode::ChainApproxSimple {
             trace_suzuki_abe_border_u8::<true>(
@@ -563,20 +707,22 @@ impl ContourFinder {
             if contour.points.is_empty() {
                 None
             } else {
-                let contour_index = self.push_contour(contour);
-                let next_sibling = parent
-                    .and_then(|parent_index| self.hierarchy.get(parent_index))
-                    .and_then(|entry| entry.first_child);
-                self.hierarchy.push(ContourHierarchyEntry {
-                    parent,
-                    first_child: None,
-                    next_sibling,
-                    is_hole,
-                });
-                if let Some(parent_index) = parent {
-                    self.hierarchy[parent_index].first_child = Some(contour_index);
+                let contour_index = self.push_external_contour_if_accepted(contour);
+                if let Some(contour_index) = contour_index {
+                    let next_sibling = parent
+                        .and_then(|parent_index| self.hierarchy.get(parent_index))
+                        .and_then(|entry| entry.first_child);
+                    self.hierarchy.push(ContourHierarchyEntry {
+                        parent,
+                        first_child: None,
+                        next_sibling,
+                        is_hole,
+                    });
+                    if let Some(parent_index) = parent {
+                        self.hierarchy[parent_index].first_child = Some(contour_index);
+                    }
                 }
-                Some(contour_index)
+                contour_index
             }
         } else if !is_hole {
             if contour.points.is_empty() {
@@ -598,17 +744,19 @@ impl ContourFinder {
             None
         };
 
-        let nbd_index = nbd as usize;
-        if self.suzuki_nbd_to_contour.len() <= nbd_index {
-            self.suzuki_nbd_to_contour
-                .resize(nbd_index + 1, SUZUKI_NO_CONTOUR);
-            self.suzuki_border_parent_nbd.resize(nbd_index + 1, 1);
-            self.suzuki_border_is_hole.resize(nbd_index + 1, false);
+        if !self.config.external_only {
+            let nbd_index = nbd as usize;
+            if self.suzuki_nbd_to_contour.len() <= nbd_index {
+                self.suzuki_nbd_to_contour
+                    .resize(nbd_index + 1, SUZUKI_NO_CONTOUR);
+                self.suzuki_border_parent_nbd.resize(nbd_index + 1, 1);
+                self.suzuki_border_is_hole.resize(nbd_index + 1, false);
+            }
+            self.suzuki_nbd_to_contour[nbd_index] =
+                contour_index.map_or(SUZUKI_NO_CONTOUR, |index| index as u32);
+            self.suzuki_border_parent_nbd[nbd_index] = parent_nbd;
+            self.suzuki_border_is_hole[nbd_index] = is_hole;
         }
-        self.suzuki_nbd_to_contour[nbd_index] =
-            contour_index.map_or(SUZUKI_NO_CONTOUR, |index| index as u32);
-        self.suzuki_border_parent_nbd[nbd_index] = parent_nbd;
-        self.suzuki_border_is_hole[nbd_index] = is_hole;
     }
 
     pub(crate) fn trace_suzuki_abe_ccomp_borders_i16(
@@ -768,17 +916,40 @@ impl ContourFinder {
         is_hole: bool,
         lnbd: i32,
     ) {
-        let parent_nbd = suzuki_parent_border_nbd(
-            lnbd,
-            is_hole,
-            &self.suzuki_border_parent_nbd,
-            &self.suzuki_border_is_hole,
-        );
-        let parent = if parent_nbd > 1 {
-            Self::suzuki_nbd_parent_contour(&self.suzuki_nbd_to_contour, parent_nbd)
+        let (parent_nbd, parent) = if self.config.external_only {
+            (1, None)
         } else {
-            None
+            let parent_nbd = suzuki_parent_border_nbd(
+                lnbd,
+                is_hole,
+                &self.suzuki_border_parent_nbd,
+                &self.suzuki_border_is_hole,
+            );
+            let parent = if parent_nbd > 1 {
+                Self::suzuki_nbd_parent_contour(&self.suzuki_nbd_to_contour, parent_nbd)
+            } else {
+                None
+            };
+            (parent_nbd, parent)
         };
+
+        if self.config.external_only && is_hole {
+            let measurement = trace_suzuki_abe_border_i16_discard(
+                &mut self.suzuki_labels_i16,
+                width,
+                height,
+                start_x as isize,
+                start_y as isize,
+                neighbor_x,
+                neighbor_y,
+                nbd,
+            );
+            self.borders_followed = self.borders_followed.saturating_add(1);
+            self.border_pixels_visited = self
+                .border_pixels_visited
+                .saturating_add(measurement.point_count as u64);
+            return;
+        }
 
         let contour = if self.config.approximation == ContourApproximationMode::ChainApproxSimple {
             trace_suzuki_abe_border_i16::<true>(
@@ -851,17 +1022,19 @@ impl ContourFinder {
             None
         };
 
-        let nbd_index = nbd as usize;
-        if self.suzuki_nbd_to_contour.len() <= nbd_index {
-            self.suzuki_nbd_to_contour
-                .resize(nbd_index + 1, SUZUKI_NO_CONTOUR);
-            self.suzuki_border_parent_nbd.resize(nbd_index + 1, 1);
-            self.suzuki_border_is_hole.resize(nbd_index + 1, false);
+        if !self.config.external_only {
+            let nbd_index = nbd as usize;
+            if self.suzuki_nbd_to_contour.len() <= nbd_index {
+                self.suzuki_nbd_to_contour
+                    .resize(nbd_index + 1, SUZUKI_NO_CONTOUR);
+                self.suzuki_border_parent_nbd.resize(nbd_index + 1, 1);
+                self.suzuki_border_is_hole.resize(nbd_index + 1, false);
+            }
+            self.suzuki_nbd_to_contour[nbd_index] =
+                contour_index.map_or(SUZUKI_NO_CONTOUR, |index| index as u32);
+            self.suzuki_border_parent_nbd[nbd_index] = parent_nbd;
+            self.suzuki_border_is_hole[nbd_index] = is_hole;
         }
-        self.suzuki_nbd_to_contour[nbd_index] =
-            contour_index.map_or(SUZUKI_NO_CONTOUR, |index| index as u32);
-        self.suzuki_border_parent_nbd[nbd_index] = parent_nbd;
-        self.suzuki_border_is_hole[nbd_index] = is_hole;
     }
 
     pub(crate) fn suzuki_abe_ccomp_scratch_bytes(&self) -> usize {
@@ -958,6 +1131,59 @@ impl ContourFinder {
     ) -> bool {
         x == 0 || (row[x - 1] == 0 && self.background_marks.is_set(row_base + x - 1))
     }
+}
+
+#[inline(always)]
+fn advance_zero_u8_row(row: &[u8], mut x: usize, end_exclusive: usize) -> usize {
+    while x + 8 <= end_exclusive {
+        let chunk = u64::from_ne_bytes(row[x..x + 8].try_into().expect("8-byte row chunk"));
+        if chunk != 0 {
+            break;
+        }
+        x += 8;
+    }
+    while x < end_exclusive && row[x] == 0 {
+        x += 1;
+    }
+    x
+}
+
+#[inline(always)]
+fn advance_suzuki_foreground_u8_row(
+    row: &[u8],
+    mut x: usize,
+    end_exclusive: usize,
+    lnbd: &mut i32,
+) -> usize {
+    const PLAIN_FOREGROUND_8: u64 = u64::from_ne_bytes([1; 8]);
+    while x + 8 <= end_exclusive {
+        let chunk = u64::from_ne_bytes(row[x..x + 8].try_into().expect("8-byte row chunk"));
+        if chunk == PLAIN_FOREGROUND_8 {
+            x += 8;
+            continue;
+        }
+        for offset in 0..8 {
+            let value = suzuki_low_u8(row[x + offset]);
+            if value == 0 {
+                return x + offset;
+            }
+            if value > 1 {
+                *lnbd = i32::from(value);
+            }
+        }
+        x += 8;
+    }
+    while x < end_exclusive {
+        let value = suzuki_low_u8(row[x]);
+        if value == 0 {
+            break;
+        }
+        if value > 1 {
+            *lnbd = i32::from(value);
+        }
+        x += 1;
+    }
+    x
 }
 
 trait BackgroundRunCoord: Copy {

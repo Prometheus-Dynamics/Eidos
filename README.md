@@ -41,3 +41,4 @@ cargo doc --workspace --no-deps
 - [testing/README.md](testing/README.md): local and CI validation entry points
 - [scripts/ci.sh](scripts/ci.sh): shared local CI entry point
 - [scripts/repo-clean.sh](scripts/repo-clean.sh): pre-commit cleanup and verification entry point
+

@@ -1,24 +1,29 @@
-use eidos_aruco::{
-    dictionary, ArucoDetections, ArucoDictionaryKind, ArucoQuads, DecodeQuadsArgs,
-    QuadDetectionDecoder,
-};
-use eidos_core::{ColorSpace, FourCc, FrameLease, MaskFrame, MediaFormat, Resolution, Rgba8};
-use eidos_detectors::aruco::{
-    ArucoDetectorConfig, ArucoMaskPrep, ArucoMaskPrepArgs, CandidateQuadFinder,
-    CandidateQuadFinderArgs,
-};
+#[path = "video_aruco_component_prefilter.rs"]
+#[allow(dead_code, unused_mut, unused_variables)]
+mod component_prefilter;
+
+use eidos_aruco::{ArucoDetections, ArucoDictionaryKind, ArucoQuads, PointI};
+use eidos_core::{ColorSpace, FourCc, FrameLease, MediaFormat, Resolution, Rgba8};
 use eidos_draw::{DetectionDrawArgs, DetectionDrawer, DrawArgs, DrawConfig, DrawPrimitive};
-use std::error::Error;
-use std::time::{Duration, Instant};
+use eidos_frame::FrameRoi;
+use std::{
+    error::Error,
+    fs,
+    io::BufRead,
+    path::{Path, PathBuf},
+    sync::mpsc,
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
 use styx::extras::preview_window::PreviewWindow;
 use styx::prelude::{
-    probe_all, BackendKind, CameraRequest, Codec, MjpegDecoder, ProbedDevice, RecvOutcome,
-    SelectedCamera, StyxConfig,
+    BackendKind, CameraRequest, Codec, MjpegDecoder, ProbedDevice, RecvOutcome, SelectedCamera,
+    StyxConfig, probe_all,
 };
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args = Args::parse()?;
-    let selected = select_first_camera(args.width, args.height)?;
+    let selected = select_first_camera(args.width, args.height, args.backend)?;
     let mode = selected.mode.format;
     let capture_bytes = mode
         .code
@@ -45,6 +50,13 @@ fn main() -> Result<(), Box<dyn Error>> {
     let active_mode = handle.mode().clone();
     let active_format = active_mode.format;
     let active_res = active_format.resolution;
+    #[cfg(feature = "rayon")]
+    {
+        let _ = rayon::ThreadPoolBuilder::new()
+            .num_threads(2)
+            .use_current_thread()
+            .build_global();
+    }
     println!(
         "opened camera backend={:?} mode={} {}x{} interval={:?}",
         handle.backend(),
@@ -53,42 +65,45 @@ fn main() -> Result<(), Box<dyn Error>> {
         active_res.height,
         handle.interval()
     );
-    println!("detector dictionary=AprilTag16h5; close the window to print the timing report");
     println!(
-        "4-grid: top-left=input top-right=threshold bottom-left=candidate-quads bottom-right=decoded; decoded corners red=0 cyan=1 yellow=2 magenta=3"
+        "detector dictionary={:?}; cm5-universal-3000 compact-runs mask-radius=5 mask-offset=9 row-bands=2 rayon-threads=2 hull-DP fallback plus weak-frame broad rescue; close the window to print the timing report",
+        args.dictionary
     );
+    println!(
+        "4-grid: top-left=input top-right=threshold bottom-left=rois+candidate-quads bottom-right=decoded; decoded corners red=0 cyan=1 yellow=2 magenta=3"
+    );
+    println!(
+        "press Enter in this terminal to save the latest detector luma frame to {}",
+        args.capture_dir.display()
+    );
+    fs::create_dir_all(&args.capture_dir)?;
+    let capture_rx = spawn_enter_capture_thread();
 
     let mut preview = PreviewWindow::new(
-        "Eidos ArUco AprilTag16h5 realtime 4-grid",
+        "Eidos ArUco realtime standard 4-grid",
         active_res.width.get().saturating_mul(2),
         active_res.height.get().saturating_mul(2),
     )?;
 
-    let dict = dictionary(ArucoDictionaryKind::AprilTag16h5);
-    let detector_config = ArucoDetectorConfig {
-        dictionary: ArucoDictionaryKind::AprilTag16h5,
-        max_correction_bits: dict.max_correction_bits,
-        ..ArucoDetectorConfig::default()
-    };
-    let mut mask_prep = ArucoMaskPrep::new(detector_config.mask);
-    let mut quad_finder = CandidateQuadFinder::new(detector_config.quads);
-    let mut decoder = QuadDetectionDecoder::new(dict, detector_config.max_correction_bits);
-    let mut detections = ArucoDetections::default();
-    let mut candidate_quads = ArucoQuads::default();
-    let mut mask_frame = None;
+    let mut detector = component_prefilter::RealtimeComponentPrefilterDetector::new(
+        active_res.width.get() as usize,
+        active_res.height.get() as usize,
+        args.dictionary,
+    )?;
+    let mut raw_luma =
+        vec![0; (active_res.width.get() as usize).saturating_mul(active_res.height.get() as usize)];
     let mut source_display_frame = None;
     let mut mask_display_frame = None;
     let mut quads_display_frame = None;
     let mut detections_display_frame = None;
     let mut grid_display_frame = None;
-    let mut detect_input_frame = None;
-    let mut detect_plane_scratch = Vec::new();
     let mut detector_stats = TimingStats::default();
     let mut capture_frames = 0usize;
     let mut skipped_frames = 0usize;
     let mut decode_errors = 0usize;
     let mut detect_errors = 0usize;
     let mut display_errors = 0usize;
+    let mut saved_frames = 0usize;
     let mut status_timer = Instant::now();
     let mjpg_decoder = MjpegDecoder::new_for_input(FourCc::MJPG, FourCc::RG24);
     let jpeg_decoder = MjpegDecoder::new_for_input(FourCc::JPEG, FourCc::RG24);
@@ -125,58 +140,58 @@ fn main() -> Result<(), Box<dyn Error>> {
                         }
                     }
                 } else {
-                    match materialize_detection_frame(
-                        &frame,
-                        &mut detect_input_frame,
-                        &mut detect_plane_scratch,
-                    ) {
-                        Ok(host_frame) => host_frame,
-                        Err(err) => {
-                            detect_errors += 1;
-                            eprintln!("materialize failed for {}: {err}", frame.meta().format.code);
-                            continue;
-                        }
-                    }
+                    &frame
                 };
 
-                detections.items.clear();
-                candidate_quads.items.clear();
-                let detect_start = Instant::now();
-                let detect_result = (|| -> Result<(), Box<dyn Error>> {
-                    let mask = ensure_mask_frame(&mut mask_frame, detect_frame)?;
-                    mask_prep.apply(ArucoMaskPrepArgs {
-                        src: detect_frame,
-                        dst: mask,
-                    })?;
-                    let (quads, _) = quad_finder.apply(CandidateQuadFinderArgs { mask })?;
-                    candidate_quads.items.extend(quads.items.iter().copied());
-                    decoder.apply_into(
-                        DecodeQuadsArgs {
-                            frame: detect_frame,
-                            quads,
-                        },
-                        &mut detections,
-                    )?;
-                    Ok(())
-                })();
-                if let Err(err) = detect_result {
+                if let Err(err) = copy_frame_to_luma_raw(detect_frame, &mut raw_luma) {
                     detect_errors += 1;
                     eprintln!(
-                        "detect failed for {}: {err}",
+                        "luma materialize failed for {}: {err}",
                         detect_frame.meta().format.code
                     );
                     continue;
                 }
-                detector_stats.record(detect_start.elapsed(), detections.items.len());
+                let detect_output = match detector.detect_luma(&raw_luma) {
+                    Ok(output) => output,
+                    Err(err) => {
+                        detect_errors += 1;
+                        eprintln!(
+                            "detect failed for {}: {err}",
+                            detect_frame.meta().format.code
+                        );
+                        continue;
+                    }
+                };
+                let timing = detect_output.timing;
+                let rois = detect_output.rois.to_vec();
+                let candidate_quads = detect_output.quads.clone();
+                let detections = detect_output.detections.clone();
+                detector_stats.record(timing, detections.items.len());
+                while capture_rx.try_recv().is_ok() {
+                    saved_frames += 1;
+                    match save_luma_capture(
+                        &args,
+                        active_format.code,
+                        active_res.width.get() as usize,
+                        active_res.height.get() as usize,
+                        capture_frames,
+                        saved_frames,
+                        &raw_luma,
+                        &detections,
+                    ) {
+                        Ok(path) => println!("saved detector frame: {}", path.display()),
+                        Err(err) => eprintln!("failed to save detector frame: {err}"),
+                    }
+                }
 
                 let display_result = (|| -> Result<bool, Box<dyn Error>> {
                     let source_display =
                         make_display_frame(detect_frame, &mut source_display_frame)?;
-                    let mask = mask_frame.as_ref().ok_or("mask frame was not allocated")?;
+                    let mask = detector.materialize_threshold_mask()?;
                     let mask_display =
                         make_display_frame(mask.as_frame(), &mut mask_display_frame)?;
                     let quads_display = make_display_frame(detect_frame, &mut quads_display_frame)?;
-                    draw_candidate_quads(quads_display, &candidate_quads)?;
+                    draw_rois_and_candidate_quads(quads_display, &rois, &candidate_quads)?;
                     let detections_display =
                         make_display_frame(detect_frame, &mut detections_display_frame)?;
                     detection_drawer.apply(DetectionDrawArgs {
@@ -184,6 +199,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         detections: &detections,
                     })?;
                     draw_detection_corner_points(detections_display, &detections)?;
+                    draw_detection_ids(detections_display, &detections)?;
                     let grid = make_grid_frame(
                         source_display,
                         mask_display,
@@ -229,16 +245,33 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("decode_errors={decode_errors}");
     println!("detect_errors={detect_errors}");
     println!("display_errors={display_errors}");
+    println!("saved_frames={saved_frames}");
     println!("wall_time_s={:.3}", run_start.elapsed().as_secs_f64());
     detector_stats.print_report();
     Ok(())
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug)]
 struct Args {
     max_frames: Option<usize>,
     width: Option<u32>,
     height: Option<u32>,
+    backend: BackendChoice,
+    dictionary: ArucoDictionaryKind,
+    capture_dir: PathBuf,
+}
+
+impl Default for Args {
+    fn default() -> Self {
+        Self {
+            max_frames: None,
+            width: Some(1280),
+            height: Some(720),
+            backend: BackendChoice::Auto,
+            dictionary: ArucoDictionaryKind::AprilTag16h5,
+            capture_dir: default_capture_dir(),
+        }
+    }
 }
 
 impl Args {
@@ -259,8 +292,23 @@ impl Args {
                     let value = iter.next().ok_or("--height requires a value")?;
                     args.height = Some(value.parse()?);
                 }
+                "--backend" => {
+                    let value = iter.next().ok_or("--backend requires a value")?;
+                    args.backend = parse_backend_choice(&value)?;
+                }
+                "--dictionary" => {
+                    let value = iter.next().ok_or("--dictionary requires a value")?;
+                    args.dictionary = parse_dictionary(&value)?;
+                }
+                "--capture-dir" => {
+                    let value = iter.next().ok_or("--capture-dir requires a value")?;
+                    args.capture_dir = PathBuf::from(value);
+                }
                 "--help" | "-h" => {
-                    println!("usage: styx_aruco16h5_realtime [--frames N] [--width W --height H]");
+                    println!(
+                        "usage: styx_aruco16h5_realtime [--frames N] [--width W --height H] [--backend libcamera|v4l2|auto] [--dictionary apriltag16h5|apriltag36h11] [--capture-dir DIR]\n\
+                         default: --backend auto --width 1280 --height 720"
+                    );
                     std::process::exit(0);
                 }
                 other => return Err(format!("unknown argument `{other}`").into()),
@@ -273,18 +321,96 @@ impl Args {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BackendChoice {
+    Libcamera,
+    V4l2,
+    Auto,
+}
+
+impl BackendChoice {
+    fn priority(self) -> Vec<BackendKind> {
+        match self {
+            Self::Libcamera => vec![BackendKind::Libcamera],
+            Self::V4l2 => vec![BackendKind::V4l2],
+            Self::Auto => vec![BackendKind::Libcamera, BackendKind::V4l2],
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Libcamera => "libcamera",
+            Self::V4l2 => "v4l2",
+            Self::Auto => "auto",
+        }
+    }
+}
+
+fn default_capture_dir() -> PathBuf {
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .map(|home| {
+            home.join("Pictures")
+                .join("Webcam")
+                .join("eidos-live-captures")
+        })
+        .unwrap_or_else(|| PathBuf::from("eidos-live-captures"))
+}
+
+fn parse_dictionary(value: &str) -> Result<ArucoDictionaryKind, Box<dyn Error>> {
+    match value.to_ascii_lowercase().replace(['_', '-'], "").as_str() {
+        "apriltag16h5" | "tag16h5" | "16h5" => Ok(ArucoDictionaryKind::AprilTag16h5),
+        "apriltag36h11" | "tag36h11" | "36h11" => Ok(ArucoDictionaryKind::AprilTag36h11),
+        other => Err(format!("unsupported live dictionary `{other}`").into()),
+    }
+}
+
+fn parse_backend_choice(value: &str) -> Result<BackendChoice, Box<dyn Error>> {
+    match value.to_ascii_lowercase().replace(['_', '-'], "").as_str() {
+        "libcamera" | "libcam" => Ok(BackendChoice::Libcamera),
+        "v4l2" | "video4linux" | "video4linux2" => Ok(BackendChoice::V4l2),
+        "auto" => Ok(BackendChoice::Auto),
+        other => Err(format!("unsupported camera backend `{other}`").into()),
+    }
+}
+
+fn spawn_enter_capture_thread() -> mpsc::Receiver<()> {
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let stdin = std::io::stdin();
+        for line in stdin.lock().lines() {
+            if line.is_err() || tx.send(()).is_err() {
+                break;
+            }
+        }
+    });
+    rx
+}
+
 #[derive(Default)]
 struct TimingStats {
     samples_ns: Vec<u128>,
+    mask_ns: Vec<u128>,
+    ccl_roi_ns: Vec<u128>,
+    roi_quads_ns: Vec<u128>,
+    decode_ns: Vec<u128>,
     total_ns: u128,
     total_detections: usize,
     max_detections: usize,
 }
 
 impl TimingStats {
-    fn record(&mut self, elapsed: Duration, detections: usize) {
-        let ns = elapsed.as_nanos();
+    fn record(
+        &mut self,
+        timing: component_prefilter::RealtimeComponentPrefilterTiming,
+        detections: usize,
+    ) {
+        let ns = timing.total.as_nanos();
         self.samples_ns.push(ns);
+        self.mask_ns.push(timing.mask_prep.as_nanos());
+        self.ccl_roi_ns.push(timing.ccl_roi_select.as_nanos());
+        self.roi_quads_ns.push(timing.roi_quads.as_nanos());
+        self.decode_ns.push(timing.decode_post.as_nanos());
         self.total_ns = self.total_ns.saturating_add(ns);
         self.total_detections = self.total_detections.saturating_add(detections);
         self.max_detections = self.max_detections.max(detections);
@@ -325,25 +451,71 @@ impl TimingStats {
             "max_ms={:.4}",
             ns_to_ms(*self.samples_ns.last().unwrap_or(&0))
         );
+        println!();
+        println!("stage,avg_ms,p50_ms,p95_ms,p99_ms,max_ms");
+        print_stage_report("mask_prep", &mut self.mask_ns);
+        print_stage_report("ccl_roi_select", &mut self.ccl_roi_ns);
+        print_stage_report("roi_quads", &mut self.roi_quads_ns);
+        print_stage_report("decode_post", &mut self.decode_ns);
     }
+}
+
+fn print_stage_report(name: &str, values: &mut [u128]) {
+    if values.is_empty() {
+        return;
+    }
+    values.sort_unstable();
+    let total = values.iter().copied().sum::<u128>();
+    let avg = total / values.len() as u128;
+    println!(
+        "{},{:.4},{:.4},{:.4},{:.4},{:.4}",
+        name,
+        ns_to_ms(avg),
+        percentile_ms(values, 0.50),
+        percentile_ms(values, 0.95),
+        percentile_ms(values, 0.99),
+        ns_to_ms(*values.last().unwrap_or(&0))
+    );
 }
 
 fn select_first_camera(
     width: Option<u32>,
     height: Option<u32>,
+    backend_choice: BackendChoice,
 ) -> Result<SelectedCamera, Box<dyn Error>> {
-    let mut devices = probe_all();
+    let devices = probe_all();
     if devices.is_empty() {
         return Err("Styx found no cameras; check v4l2 permissions and connected cameras".into());
     }
-    let first = devices.remove(0);
-    println!("selected first probed camera: {}", first.identity.display);
+    let backend_priority = backend_choice.priority();
+    let Some(first) = devices.iter().find(|device| {
+        device
+            .backends
+            .iter()
+            .any(|backend| backend_priority.contains(&backend.kind))
+    }) else {
+        for device in &devices {
+            print_supported_modes(device);
+        }
+        return Err(format!(
+            "no first-camera candidate exposes requested backend `{}`",
+            backend_choice.label()
+        )
+        .into());
+    };
+    println!(
+        "selected first {} camera candidate: {}",
+        backend_choice.label(),
+        first.identity.display
+    );
     let mut request = CameraRequest::from_devices(vec![first.clone()])
-        .backend_priority([BackendKind::V4l2, BackendKind::Libcamera])
+        .backend_priority(backend_priority)
         .format_priority([
             FourCc::R8,
             FourCc::GREY,
             FourCc::NV12,
+            FourCc::MJPG,
+            FourCc::JPEG,
             FourCc::YUYV,
             FourCc::RG24,
             FourCc::RGB3,
@@ -351,8 +523,6 @@ fn select_first_camera(
             FourCc::BG24,
             FourCc::RGBA,
             FourCc::BGRA,
-            FourCc::MJPG,
-            FourCc::JPEG,
         ])
         .fastest_interval();
     if let (Some(width), Some(height)) = (width, height) {
@@ -406,30 +576,6 @@ fn make_display_frame<'a>(
     dst.meta_mut().timestamp = src.meta().timestamp;
     copy_to_rg24(src, dst)?;
     Ok(dst)
-}
-
-fn ensure_mask_frame<'a>(
-    cache: &'a mut Option<MaskFrame>,
-    src: &FrameLease,
-) -> Result<&'a mut MaskFrame, Box<dyn Error>> {
-    let descriptor = src.descriptor();
-    let needs_alloc = cache.as_ref().is_none_or(|mask| {
-        let mask_descriptor = mask.as_frame().descriptor();
-        mask_descriptor.width != descriptor.width || mask_descriptor.height != descriptor.height
-    });
-    if needs_alloc {
-        let format = MediaFormat::new(
-            FourCc::R8,
-            src.meta().format.resolution,
-            ColorSpace::Unknown,
-        );
-        *cache = Some(MaskFrame::from_frame_unchecked(
-            FrameLease::allocate_host_owned(format, src.meta().timestamp)?,
-        ));
-    }
-    let mask = cache.as_mut().ok_or("mask frame was not allocated")?;
-    mask.as_frame_mut().meta_mut().timestamp = src.meta().timestamp;
-    Ok(mask)
 }
 
 fn make_grid_frame<'a>(
@@ -521,36 +667,57 @@ fn copy_panel_to_grid(
     Ok(())
 }
 
-fn materialize_detection_frame<'a>(
-    src: &FrameLease,
-    cache: &'a mut Option<FrameLease>,
-    scratch: &mut Vec<u8>,
-) -> Result<&'a FrameLease, Box<dyn Error>> {
+fn copy_frame_to_luma_raw(src: &FrameLease, dst: &mut [u8]) -> Result<(), Box<dyn Error>> {
     let descriptor = src.descriptor();
-    let needs_alloc = cache.as_ref().is_none_or(|frame| {
-        let cached = frame.descriptor();
-        cached.width != descriptor.width
-            || cached.height != descriptor.height
-            || cached.fourcc != descriptor.fourcc
-    });
-    if needs_alloc {
-        *cache = Some(FrameLease::allocate_host_owned(
-            src.meta().format,
-            src.meta().timestamp,
-        )?);
+    let width = descriptor.width as usize;
+    let height = descriptor.height as usize;
+    if dst.len() != width.saturating_mul(height) {
+        return Err("luma destination size does not match frame dimensions".into());
     }
-    let dst = cache
-        .as_mut()
-        .ok_or("detection input frame was not allocated")?;
-    dst.meta_mut().timestamp = src.meta().timestamp;
-    let plane_count = src.layout_slice().len();
-    for plane_index in 0..plane_count {
-        let visible_len = src.visible_rows(plane_index)?.visible_len();
-        scratch.resize(visible_len, 0);
-        src.copy_visible_plane_to_slice(plane_index, scratch)?;
-        dst.copy_slice_to_visible_plane(plane_index, scratch)?;
+    let src_planes = src.planes();
+    let Some(src_plane) = src_planes.first().copied() else {
+        return Err("source frame has no planes".into());
+    };
+    let src_stride = src_plane.stride();
+    let src_data = src_plane.data();
+    match descriptor.fourcc {
+        FourCc::R8 | FourCc::GREY | FourCc::NV12 => {
+            require_rows(src_data, src_stride, width, height, "luma source")?;
+            for y in 0..height {
+                let src_start = y * src_stride;
+                let dst_start = y * width;
+                dst[dst_start..dst_start + width]
+                    .copy_from_slice(&src_data[src_start..src_start + width]);
+            }
+        }
+        FourCc::YUYV => {
+            let src_row_bytes = width.saturating_mul(2);
+            require_rows(src_data, src_stride, src_row_bytes, height, "YUYV source")?;
+            for y in 0..height {
+                let src_start = y * src_stride;
+                let dst_start = y * width;
+                let src_row = &src_data[src_start..src_start + src_row_bytes];
+                let dst_row = &mut dst[dst_start..dst_start + width];
+                for x in 0..width {
+                    dst_row[x] = src_row[x * 2];
+                }
+            }
+        }
+        FourCc::RG24 | FourCc::RGB3 => {
+            copy_rgb_to_luma(src_data, src_stride, dst, width, height, false)?;
+        }
+        FourCc::BGR3 | FourCc::BG24 => {
+            copy_rgb_to_luma(src_data, src_stride, dst, width, height, true)?;
+        }
+        FourCc::RGBA => {
+            copy_rgba_to_luma(src_data, src_stride, dst, width, height, false)?;
+        }
+        FourCc::BGRA => {
+            copy_rgba_to_luma(src_data, src_stride, dst, width, height, true)?;
+        }
+        other => return Err(format!("unsupported detector source format {other}").into()),
     }
-    Ok(dst)
+    Ok(())
 }
 
 fn copy_to_rg24(src: &FrameLease, dst: &mut FrameLease) -> Result<(), Box<dyn Error>> {
@@ -666,6 +833,63 @@ fn copy_rgba_rows(
     Ok(())
 }
 
+fn copy_rgb_to_luma(
+    src: &[u8],
+    src_stride: usize,
+    dst: &mut [u8],
+    width: usize,
+    height: usize,
+    swap_rb: bool,
+) -> Result<(), Box<dyn Error>> {
+    let src_row_bytes = width.saturating_mul(3);
+    require_rows(src, src_stride, src_row_bytes, height, "rgb source")?;
+    for y in 0..height {
+        let src_row = &src[y * src_stride..y * src_stride + src_row_bytes];
+        let dst_row = &mut dst[y * width..y * width + width];
+        for x in 0..width {
+            let i = x * 3;
+            let (r, g, b) = if swap_rb {
+                (src_row[i + 2], src_row[i + 1], src_row[i])
+            } else {
+                (src_row[i], src_row[i + 1], src_row[i + 2])
+            };
+            dst_row[x] = rgb_luma(r, g, b);
+        }
+    }
+    Ok(())
+}
+
+fn copy_rgba_to_luma(
+    src: &[u8],
+    src_stride: usize,
+    dst: &mut [u8],
+    width: usize,
+    height: usize,
+    swap_rb: bool,
+) -> Result<(), Box<dyn Error>> {
+    let src_row_bytes = width.saturating_mul(4);
+    require_rows(src, src_stride, src_row_bytes, height, "rgba source")?;
+    for y in 0..height {
+        let src_row = &src[y * src_stride..y * src_stride + src_row_bytes];
+        let dst_row = &mut dst[y * width..y * width + width];
+        for x in 0..width {
+            let i = x * 4;
+            let (r, g, b) = if swap_rb {
+                (src_row[i + 2], src_row[i + 1], src_row[i])
+            } else {
+                (src_row[i], src_row[i + 1], src_row[i + 2])
+            };
+            dst_row[x] = rgb_luma(r, g, b);
+        }
+    }
+    Ok(())
+}
+
+#[inline]
+fn rgb_luma(r: u8, g: u8, b: u8) -> u8 {
+    ((77u16 * u16::from(r) + 150u16 * u16::from(g) + 29u16 * u16::from(b) + 128) >> 8) as u8
+}
+
 fn copy_luma_rows(
     src: &[u8],
     src_stride: usize,
@@ -707,22 +931,45 @@ fn require_rows(
     Ok(())
 }
 
-fn draw_candidate_quads(frame: &mut FrameLease, quads: &ArucoQuads) -> Result<(), Box<dyn Error>> {
-    let color = Rgba8 {
+fn draw_rois_and_candidate_quads(
+    frame: &mut FrameLease,
+    rois: &[FrameRoi],
+    quads: &ArucoQuads,
+) -> Result<(), Box<dyn Error>> {
+    let roi_color = Rgba8 {
+        r: 0,
+        g: 180,
+        b: 255,
+        a: 255,
+    };
+    let quad_color = Rgba8 {
         r: 255,
         g: 220,
         b: 0,
         a: 255,
     };
-    let primitives = quads
-        .items
-        .iter()
-        .map(|quad| DrawPrimitive::Polyline {
-            points: quad.corners.to_vec(),
+    let mut primitives = Vec::with_capacity(rois.len() + quads.items.len());
+    for roi in rois {
+        let x0 = roi.x as i32;
+        let y0 = roi.y as i32;
+        let x1 = roi.x.saturating_add(roi.width.saturating_sub(1)) as i32;
+        let y1 = roi.y.saturating_add(roi.height.saturating_sub(1)) as i32;
+        primitives.push(DrawPrimitive::Polyline {
+            points: vec![
+                PointI { x: x0, y: y0 },
+                PointI { x: x1, y: y0 },
+                PointI { x: x1, y: y1 },
+                PointI { x: x0, y: y1 },
+            ],
             closed: true,
-            color,
-        })
-        .collect::<Vec<_>>();
+            color: roi_color,
+        });
+    }
+    primitives.extend(quads.items.iter().map(|quad| DrawPrimitive::Polyline {
+        points: quad.corners.to_vec(),
+        closed: true,
+        color: quad_color,
+    }));
     eidos_draw::PrimitiveDrawer::new(DrawConfig::default()).apply(DrawArgs {
         frame,
         primitives: &primitives,
@@ -781,6 +1028,202 @@ fn draw_detection_corner_points(
     Ok(())
 }
 
+fn draw_detection_ids(
+    frame: &mut FrameLease,
+    detections: &ArucoDetections,
+) -> Result<(), Box<dyn Error>> {
+    if detections.items.is_empty() {
+        return Ok(());
+    }
+    let descriptor = frame.descriptor();
+    if descriptor.fourcc != FourCc::RG24 {
+        return Err("detection ID overlay must be RG24".into());
+    }
+    let width = descriptor.width as usize;
+    let height = descriptor.height as usize;
+    let row_bytes = width.saturating_mul(3);
+    let mut planes = frame.planes_mut();
+    let Some(mut plane) = planes.pop() else {
+        return Err("detection ID overlay frame has no planes".into());
+    };
+    let stride = plane.stride();
+    let data = plane.data();
+    require_rows(data, stride, row_bytes, height, "detection ID overlay")?;
+
+    for detection in &detections.items {
+        let mut min_x = i32::MAX;
+        let mut min_y = i32::MAX;
+        for corner in detection.quad.corners {
+            min_x = min_x.min(corner.x);
+            min_y = min_y.min(corner.y);
+        }
+        let label = detection.id.to_string();
+        let (label_width, label_height) = text_5x7_size(&label, DETECTION_ID_TEXT_SCALE);
+        if label_width == 0 || label_height == 0 {
+            continue;
+        }
+        let label_width_i32 = label_width as i32;
+        let label_height_i32 = label_height as i32;
+        let max_x = (width as i32)
+            .saturating_sub(label_width_i32)
+            .saturating_sub(DETECTION_ID_TEXT_PADDING * 2 + 1);
+        let max_y = (height as i32)
+            .saturating_sub(label_height_i32)
+            .saturating_sub(DETECTION_ID_TEXT_PADDING * 2 + 1);
+        let x = min_x
+            .saturating_sub(DETECTION_ID_TEXT_PADDING)
+            .clamp(0, max_x.max(0));
+        let above_y = min_y
+            .saturating_sub(label_height_i32)
+            .saturating_sub(DETECTION_ID_TEXT_PADDING * 3);
+        let fallback_y = min_y.saturating_add(DETECTION_ID_TEXT_PADDING * 2);
+        let y = if above_y >= 0 { above_y } else { fallback_y }.clamp(0, max_y.max(0));
+        let box_width = label_width + (DETECTION_ID_TEXT_PADDING as usize) * 2;
+        let box_height = label_height + (DETECTION_ID_TEXT_PADDING as usize) * 2;
+        fill_rect_rg24(
+            data,
+            stride,
+            width,
+            height,
+            x as usize,
+            y as usize,
+            box_width,
+            box_height,
+            [0, 0, 0],
+        );
+        draw_text_5x7_rg24(
+            data,
+            stride,
+            width,
+            height,
+            x.saturating_add(DETECTION_ID_TEXT_PADDING) as usize,
+            y.saturating_add(DETECTION_ID_TEXT_PADDING) as usize,
+            &label,
+            DETECTION_ID_TEXT_SCALE,
+            [255, 245, 0],
+        );
+    }
+
+    Ok(())
+}
+
+const DETECTION_ID_TEXT_SCALE: usize = 2;
+const DETECTION_ID_TEXT_PADDING: i32 = 2;
+
+fn text_5x7_size(text: &str, scale: usize) -> (usize, usize) {
+    let glyphs = text.chars().count();
+    if glyphs == 0 {
+        return (0, 0);
+    }
+    let width = glyphs
+        .saturating_mul(5 * scale)
+        .saturating_add(glyphs.saturating_sub(1).saturating_mul(scale));
+    (width, 7 * scale)
+}
+
+fn draw_text_5x7_rg24(
+    data: &mut [u8],
+    stride: usize,
+    width: usize,
+    height: usize,
+    x: usize,
+    y: usize,
+    text: &str,
+    scale: usize,
+    color: [u8; 3],
+) {
+    let mut cursor_x = x;
+    for ch in text.chars() {
+        let glyph = glyph_5x7(ch);
+        for (row, bits) in glyph.iter().enumerate() {
+            for col in 0..5 {
+                if bits & (1 << (4 - col)) == 0 {
+                    continue;
+                }
+                fill_rect_rg24(
+                    data,
+                    stride,
+                    width,
+                    height,
+                    cursor_x + col * scale,
+                    y + row * scale,
+                    scale,
+                    scale,
+                    color,
+                );
+            }
+        }
+        cursor_x = cursor_x.saturating_add(6 * scale);
+    }
+}
+
+fn fill_rect_rg24(
+    data: &mut [u8],
+    stride: usize,
+    width: usize,
+    height: usize,
+    x: usize,
+    y: usize,
+    rect_width: usize,
+    rect_height: usize,
+    color: [u8; 3],
+) {
+    let x_end = x.saturating_add(rect_width).min(width);
+    let y_end = y.saturating_add(rect_height).min(height);
+    if x >= x_end || y >= y_end {
+        return;
+    }
+    for row in y..y_end {
+        let row_start = row.saturating_mul(stride);
+        for col in x..x_end {
+            let offset = row_start + col.saturating_mul(3);
+            if offset + 2 < data.len() {
+                data[offset] = color[0];
+                data[offset + 1] = color[1];
+                data[offset + 2] = color[2];
+            }
+        }
+    }
+}
+
+fn glyph_5x7(ch: char) -> [u8; 7] {
+    match ch {
+        '0' => [
+            0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110,
+        ],
+        '1' => [
+            0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110,
+        ],
+        '2' => [
+            0b01110, 0b10001, 0b00001, 0b00010, 0b00100, 0b01000, 0b11111,
+        ],
+        '3' => [
+            0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110,
+        ],
+        '4' => [
+            0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010,
+        ],
+        '5' => [
+            0b11111, 0b10000, 0b10000, 0b11110, 0b00001, 0b00001, 0b11110,
+        ],
+        '6' => [
+            0b00110, 0b01000, 0b10000, 0b11110, 0b10001, 0b10001, 0b01110,
+        ],
+        '7' => [
+            0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000,
+        ],
+        '8' => [
+            0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110,
+        ],
+        '9' => [
+            0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00010, 0b01100,
+        ],
+        _ => [
+            0b11111, 0b10001, 0b00010, 0b00100, 0b00100, 0b00000, 0b00100,
+        ],
+    }
+}
+
 fn detection_ids(detections: &ArucoDetections) -> String {
     if detections.items.is_empty() {
         return "-".to_string();
@@ -793,6 +1236,93 @@ fn detection_ids(detections: &ArucoDetections) -> String {
         ids.push_str(&detection.id.to_string());
     }
     ids
+}
+
+fn save_luma_capture(
+    args: &Args,
+    source_fourcc: FourCc,
+    width: usize,
+    height: usize,
+    frame_index: usize,
+    capture_index: usize,
+    raw_luma: &[u8],
+    detections: &ArucoDetections,
+) -> Result<PathBuf, Box<dyn Error>> {
+    if raw_luma.len() != width.saturating_mul(height) {
+        return Err("raw luma size does not match active camera resolution".into());
+    }
+    fs::create_dir_all(&args.capture_dir)?;
+    let timestamp_ms = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
+    let dictionary = dictionary_label(args.dictionary);
+    let stem = format!(
+        "eidos_live_{timestamp_ms}_frame{frame_index:06}_cap{capture_index:03}_{width}x{height}_{dictionary}"
+    );
+    let raw_path = args.capture_dir.join(format!("{stem}.gray.raw"));
+    let pgm_path = args.capture_dir.join(format!("{stem}.pgm"));
+    let meta_path = args.capture_dir.join(format!("{stem}.txt"));
+
+    fs::write(&raw_path, raw_luma)?;
+    write_pgm(&pgm_path, width, height, raw_luma)?;
+    let ids = detection_ids(detections);
+    let metadata = format!(
+        "width={width}\n\
+         height={height}\n\
+         format=R8\n\
+         source_fourcc={source_fourcc}\n\
+         dictionary={dictionary}\n\
+         frame_index={frame_index}\n\
+         capture_index={capture_index}\n\
+         detections={}\n\
+         ids={ids}\n\
+         raw={}\n\
+         pgm={}\n\
+         bench_command=cargo run --release -p eidos-benches --bin video_aruco_component_prefilter --features x86,simd,rayon -- --raw-gray {} --width {width} --height {height} --dictionary {dictionary} --profile cm5-universal-3000 --total-only\n",
+        detections.items.len(),
+        raw_path.display(),
+        pgm_path.display(),
+        raw_path.display(),
+    );
+    fs::write(meta_path, metadata)?;
+    Ok(raw_path)
+}
+
+fn write_pgm(
+    path: &Path,
+    width: usize,
+    height: usize,
+    raw_luma: &[u8],
+) -> Result<(), Box<dyn Error>> {
+    let mut bytes = format!("P5\n{width} {height}\n255\n").into_bytes();
+    bytes.extend_from_slice(raw_luma);
+    fs::write(path, bytes)?;
+    Ok(())
+}
+
+fn dictionary_label(dictionary: ArucoDictionaryKind) -> &'static str {
+    match dictionary {
+        ArucoDictionaryKind::Aruco4x4_50 => "aruco4x4_50",
+        ArucoDictionaryKind::Aruco4x4_100 => "aruco4x4_100",
+        ArucoDictionaryKind::Aruco4x4_250 => "aruco4x4_250",
+        ArucoDictionaryKind::Aruco4x4_1000 => "aruco4x4_1000",
+        ArucoDictionaryKind::Aruco5x5_50 => "aruco5x5_50",
+        ArucoDictionaryKind::Aruco5x5_100 => "aruco5x5_100",
+        ArucoDictionaryKind::Aruco5x5_250 => "aruco5x5_250",
+        ArucoDictionaryKind::Aruco5x5_1000 => "aruco5x5_1000",
+        ArucoDictionaryKind::Aruco6x6_50 => "aruco6x6_50",
+        ArucoDictionaryKind::Aruco6x6_100 => "aruco6x6_100",
+        ArucoDictionaryKind::Aruco6x6_250 => "aruco6x6_250",
+        ArucoDictionaryKind::Aruco6x6_1000 => "aruco6x6_1000",
+        ArucoDictionaryKind::Aruco7x7_50 => "aruco7x7_50",
+        ArucoDictionaryKind::Aruco7x7_100 => "aruco7x7_100",
+        ArucoDictionaryKind::Aruco7x7_250 => "aruco7x7_250",
+        ArucoDictionaryKind::Aruco7x7_1000 => "aruco7x7_1000",
+        ArucoDictionaryKind::ArucoOriginal => "aruco_original",
+        ArucoDictionaryKind::ArucoMip36h12 => "aruco_mip36h12",
+        ArucoDictionaryKind::AprilTag16h5 => "apriltag16h5",
+        ArucoDictionaryKind::AprilTag25h9 => "apriltag25h9",
+        ArucoDictionaryKind::AprilTag36h10 => "apriltag36h10",
+        ArucoDictionaryKind::AprilTag36h11 => "apriltag36h11",
+    }
 }
 
 fn percentile_ms(sorted_ns: &[u128], q: f64) -> f64 {

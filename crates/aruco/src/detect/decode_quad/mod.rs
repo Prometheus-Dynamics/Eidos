@@ -75,6 +75,7 @@ pub enum BitGridSampleMode {
     Mean3x3ThresholdSweep5,
     Mean3x3ThresholdSweep7,
     Mean3x3BestHamming,
+    Mean3x3BestHammingPerspective,
 }
 
 pub struct BitGridSampler {
@@ -143,6 +144,7 @@ impl BitGridSampler {
             || self.config.sample_mode == BitGridSampleMode::Mean3x3MinMax
             || self.config.sample_mode == BitGridSampleMode::Mean3x3ThresholdSweep5
             || self.config.sample_mode == BitGridSampleMode::Mean3x3ThresholdSweep7
+            || self.config.sample_mode == BitGridSampleMode::Mean3x3BestHammingPerspective
         {
             return self.sample_packed_bytes_adaptive_otsu(
                 rows,
@@ -253,6 +255,7 @@ impl BitGridSampler {
             | BitGridSampleMode::Mean3x3MinMax
             | BitGridSampleMode::Mean3x3ThresholdSweep5
             | BitGridSampleMode::Mean3x3ThresholdSweep7
+            | BitGridSampleMode::Mean3x3BestHammingPerspective
             | BitGridSampleMode::Mean3x3BestHamming => {
                 let mut sum = 0u16;
                 for dy in -1..=1 {
@@ -373,10 +376,20 @@ impl BitGridSampler {
                 | BitGridSampleMode::Mean3x3MinMax
                 | BitGridSampleMode::Mean3x3ThresholdSweep5
                 | BitGridSampleMode::Mean3x3ThresholdSweep7
+                | BitGridSampleMode::Mean3x3BestHammingPerspective
                 | BitGridSampleMode::Mean3x3BestHamming
         ) {
             if let Some(data) = rows.contiguous_data() {
                 if rows.width() > 0 && rows.len() > 0 {
+                    if self.config.sample_mode == BitGridSampleMode::Mean3x3BestHammingPerspective {
+                        return self.sample_payload_values_mean3x3_perspective_contiguous(
+                            data,
+                            rows.width(),
+                            rows.len(),
+                            quad_arg,
+                            values,
+                        );
+                    }
                     return self.sample_payload_values_mean3x3_contiguous(
                         data,
                         rows.width(),
@@ -401,6 +414,56 @@ impl BitGridSampler {
                 let sample = sample_quad_point(quad, u, v);
                 values[count] =
                     self.sample_cell(rows, sample.x.round() as i32, sample.y.round() as i32)?;
+                count += 1;
+            }
+        }
+        Ok(count)
+    }
+
+    fn sample_payload_values_mean3x3_perspective_contiguous(
+        &self,
+        data: &[u8],
+        width: usize,
+        height: usize,
+        aruco_quad: &ArucoQuad,
+        values: &mut [u8; 49],
+    ) -> EidosResult<usize> {
+        let marker_size = self.config.marker_size as usize;
+        let border_bits = self.config.border_bits as usize;
+        let sample_size = marker_size + border_bits * 2;
+        let required = width
+            .checked_mul(height)
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "contiguous luma byte count overflowed",
+            })?;
+        if data.len() < required {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "contiguous luma data is shorter than visible rows",
+            });
+        }
+
+        let Some(map) = PerspectiveQuadMap::from_quad(sample_quad_from_aruco(aruco_quad)) else {
+            return self
+                .sample_payload_values_mean3x3_contiguous(data, width, height, aruco_quad, values);
+        };
+        let max_x = width as i32 - 1;
+        let max_y = height as i32 - 1;
+        let mut count = 0usize;
+        for y in 0..marker_size {
+            let sample_y = y + border_bits;
+            let v = (sample_y as f32 + 0.5) / sample_size as f32;
+            for x in 0..marker_size {
+                let sample_x = x + border_bits;
+                let u = (sample_x as f32 + 0.5) / sample_size as f32;
+                let sample = map.sample(u, v);
+                values[count] = mean3x3_clamped_contiguous(
+                    data,
+                    width,
+                    sample.x.round() as i32,
+                    sample.y.round() as i32,
+                    max_x,
+                    max_y,
+                );
                 count += 1;
             }
         }
@@ -536,6 +599,71 @@ pub(crate) fn sample_quad_from_aruco(quad: &ArucoQuad) -> SampleQuad {
             x: point.x as f32,
             y: point.y as f32,
         }),
+    }
+}
+
+#[derive(Clone, Copy)]
+struct PerspectiveQuadMap {
+    a11: f32,
+    a12: f32,
+    a13: f32,
+    a21: f32,
+    a22: f32,
+    a23: f32,
+    a31: f32,
+    a32: f32,
+}
+
+impl PerspectiveQuadMap {
+    fn from_quad(quad: SampleQuad) -> Option<Self> {
+        let p00 = quad.corners[0];
+        let p10 = quad.corners[1];
+        let p11 = quad.corners[2];
+        let p01 = quad.corners[3];
+        let dx3 = p00.x - p10.x + p11.x - p01.x;
+        let dy3 = p00.y - p10.y + p11.y - p01.y;
+        if dx3.abs() <= f32::EPSILON && dy3.abs() <= f32::EPSILON {
+            return Some(Self {
+                a11: p10.x - p00.x,
+                a12: p01.x - p00.x,
+                a13: p00.x,
+                a21: p10.y - p00.y,
+                a22: p01.y - p00.y,
+                a23: p00.y,
+                a31: 0.0,
+                a32: 0.0,
+            });
+        }
+        let dx1 = p10.x - p11.x;
+        let dx2 = p01.x - p11.x;
+        let dy1 = p10.y - p11.y;
+        let dy2 = p01.y - p11.y;
+        let denom = dx1.mul_add(dy2, -dx2 * dy1);
+        if denom.abs() <= 1.0e-6 {
+            return None;
+        }
+        let a31 = dx3.mul_add(dy2, -dx2 * dy3) / denom;
+        let a32 = dx1.mul_add(dy3, -dx3 * dy1) / denom;
+        Some(Self {
+            a11: p10.x - p00.x + a31 * p10.x,
+            a12: p01.x - p00.x + a32 * p01.x,
+            a13: p00.x,
+            a21: p10.y - p00.y + a31 * p10.y,
+            a22: p01.y - p00.y + a32 * p01.y,
+            a23: p00.y,
+            a31,
+            a32,
+        })
+    }
+
+    #[inline(always)]
+    fn sample(self, u: f32, v: f32) -> SamplePoint {
+        let denom = self.a31.mul_add(u, self.a32.mul_add(v, 1.0));
+        let inv = 1.0 / denom;
+        SamplePoint {
+            x: self.a11.mul_add(u, self.a12.mul_add(v, self.a13)) * inv,
+            y: self.a21.mul_add(u, self.a22.mul_add(v, self.a23)) * inv,
+        }
     }
 }
 
@@ -675,6 +803,7 @@ fn decode_quads_into(
         let sampled = if matches!(
             sampler.config.sample_mode,
             BitGridSampleMode::Mean3x3BestHamming
+                | BitGridSampleMode::Mean3x3BestHammingPerspective
                 | BitGridSampleMode::Mean3x3BorderSweep3
                 | BitGridSampleMode::Mean3x3MinMax
                 | BitGridSampleMode::Mean3x3ThresholdSweep5
@@ -709,6 +838,9 @@ fn decode_quads_into(
                         &[80, 96, 112, 128, 144, 160, 176],
                     ),
                     BitGridSampleMode::Mean3x3BestHamming => {
+                        best_threshold_decode(decoder, &values[..count])
+                    }
+                    BitGridSampleMode::Mean3x3BestHammingPerspective => {
                         best_threshold_decode(decoder, &values[..count])
                     }
                     _ => unreachable!("sample mode checked above"),

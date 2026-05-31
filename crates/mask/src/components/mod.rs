@@ -1517,8 +1517,7 @@ impl ConnectedComponents {
                         debug_assert!(!row_run.is_empty());
                         if next_label > u16::MAX as u32 {
                             return Err(EidosError::InvalidFrameDescriptor {
-                                reason:
-                                    "compact run band CCL exceeded u16 provisional label capacity",
+                                reason: "compact run band CCL exceeded u16 provisional label capacity",
                             });
                         }
                         let start_x = row_run.start_x;
@@ -1797,6 +1796,10 @@ impl ConnectedComponents {
                 let current_start = row_offsets[local_y];
                 let current_end = row_offsets[local_y + 1];
                 run_count += current_end - current_start;
+                if current_start == current_end {
+                    self.compact_previous_runs.clear();
+                    continue;
+                }
                 if self.compact_previous_runs.is_empty() {
                     for row_run in row_runs[current_start..current_end].iter().copied() {
                         debug_assert!(u32::from(row_run.end_x) <= run_image.width());
@@ -4177,14 +4180,16 @@ fn component_matches_filter(component: Component, config: ComponentFilterConfig)
 struct PreparedComponentFilter {
     min_area: u32,
     max_area: u32,
-    min_width: u32,
+    min_width_delta: u32,
     max_width: u32,
-    min_height: u32,
+    min_height_delta: u32,
     max_height: u32,
     min_extent_percent: u32,
     max_extent_percent: u32,
     min_aspect_x100: u32,
     max_aspect_x100: u32,
+    check_min_width: bool,
+    check_min_height: bool,
     check_extent: bool,
     check_aspect: bool,
 }
@@ -4195,14 +4200,16 @@ impl PreparedComponentFilter {
         Self {
             min_area: config.min_area.unwrap_or(0),
             max_area: config.max_area.unwrap_or(u32::MAX),
-            min_width: config.min_width.unwrap_or(0),
+            min_width_delta: config.min_width.unwrap_or(0).saturating_sub(1),
             max_width: config.max_width.unwrap_or(u32::MAX),
-            min_height: config.min_height.unwrap_or(0),
+            min_height_delta: config.min_height.unwrap_or(0).saturating_sub(1),
             max_height: config.max_height.unwrap_or(u32::MAX),
             min_extent_percent: config.min_extent_percent.unwrap_or(0),
             max_extent_percent: config.max_extent_percent.unwrap_or(100),
             min_aspect_x100: config.min_aspect_x100.unwrap_or(100),
             max_aspect_x100: config.max_aspect_x100.unwrap_or(u32::MAX),
+            check_min_width: config.min_width.unwrap_or(0) > 1,
+            check_min_height: config.min_height.unwrap_or(0) > 1,
             check_extent: config.min_extent_percent.is_some()
                 || config.max_extent_percent.is_some(),
             check_aspect: config.min_aspect_x100.is_some() || config.max_aspect_x100.is_some(),
@@ -4211,15 +4218,25 @@ impl PreparedComponentFilter {
 
     #[inline(always)]
     fn matches_stats(self, area: u32, min_x: u32, min_y: u32, max_x: u32, max_y: u32) -> bool {
-        let width = max_x.saturating_sub(min_x).saturating_add(1);
-        let height = max_y.saturating_sub(min_y).saturating_add(1);
-        if area < self.min_area
-            || area > self.max_area
-            || width < self.min_width
-            || width > self.max_width
-            || height < self.min_height
-            || height > self.max_height
-        {
+        let width_delta = max_x.saturating_sub(min_x);
+        if self.check_min_width {
+            if width_delta < self.min_width_delta {
+                return false;
+            }
+        }
+        let width = width_delta.saturating_add(1);
+        if width > self.max_width {
+            return false;
+        }
+        let height_delta = max_y.saturating_sub(min_y);
+        if self.check_min_height && height_delta < self.min_height_delta {
+            return false;
+        }
+        let height = height_delta.saturating_add(1);
+        if height > self.max_height {
+            return false;
+        }
+        if area < self.min_area || area > self.max_area {
             return false;
         }
 
@@ -4255,16 +4272,26 @@ impl PreparedComponentFilter {
 
     #[inline(always)]
     fn matches_provisional(self, component: ProvisionalComponent) -> bool {
-        let width = u32::from(component.max_x - component.min_x) + 1;
-        let height = u32::from(component.max_y - component.min_y) + 1;
+        let width_delta = u32::from(component.max_x - component.min_x);
+        if self.check_min_width {
+            if width_delta < self.min_width_delta {
+                return false;
+            }
+        }
+        let width = width_delta + 1;
+        if width > self.max_width {
+            return false;
+        }
+        let height_delta = u32::from(component.max_y - component.min_y);
+        if self.check_min_height && height_delta < self.min_height_delta {
+            return false;
+        }
+        let height = height_delta + 1;
+        if height > self.max_height {
+            return false;
+        }
         let area = component.area;
-        if area < self.min_area
-            || area > self.max_area
-            || width < self.min_width
-            || width > self.max_width
-            || height < self.min_height
-            || height > self.max_height
-        {
+        if area < self.min_area || area > self.max_area {
             return false;
         }
 

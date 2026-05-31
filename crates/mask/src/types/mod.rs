@@ -734,6 +734,54 @@ impl CompactRunImage {
         Ok(())
     }
 
+    pub fn rebuild_from_sorted_binary_runs<I>(
+        &mut self,
+        width: u32,
+        height: u32,
+        runs: I,
+    ) -> EidosResult<()>
+    where
+        I: IntoIterator<Item = BinaryRun>,
+    {
+        self.reset_dimensions(width, height)?;
+        self.row_offsets.fill(0);
+        let mut previous: Option<BinaryRun> = None;
+        for run in runs {
+            if run.y >= self.height || run.end_x > self.width || run.is_empty() {
+                return Err(EidosError::InvalidFrameDescriptor {
+                    reason: "binary run is outside compact run image bounds",
+                });
+            }
+            if run.end_x > u16::MAX as u32 {
+                return Err(EidosError::InvalidFrameDescriptor {
+                    reason: "compact run image width exceeds u16 coordinates",
+                });
+            }
+            if let Some(previous_run) = previous
+                && (run.y < previous_run.y
+                    || (run.y == previous_run.y && run.start_x < previous_run.end_x))
+            {
+                return Err(EidosError::InvalidFrameDescriptor {
+                    reason: "binary runs must be appended in row-major non-overlapping order",
+                });
+            }
+            self.row_offsets[run.y as usize + 1] += 1;
+            self.runs.push(RowRun {
+                start_x: run.start_x as u16,
+                end_x: run.end_x as u16,
+            });
+            previous = Some(run);
+        }
+
+        let mut total = 0usize;
+        self.row_offsets[0] = 0;
+        for y in 0..height as usize {
+            total = total.saturating_add(self.row_offsets[y + 1]);
+            self.row_offsets[y + 1] = total;
+        }
+        Ok(())
+    }
+
     pub(crate) fn begin_row(&mut self, y: usize) {
         self.row_offsets[y] = self.runs.len();
         self.current_row_start = self.runs.len();

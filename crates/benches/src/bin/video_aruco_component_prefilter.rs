@@ -6,25 +6,25 @@ use std::{
 };
 
 use eidos_aruco::{
-    dictionary, ArucoDetections, ArucoDictionaryKind, ArucoQuad, ArucoQuads, BitGrid,
-    BitGridSampleMode, BitGridSamplerConfig, DecodeQuadsArgs, DetectionIdFilterConfig, PointI,
-    QuadDetectionDecoder, QuadDetectionDecoderConfig, SpatialMergeConfig,
+    ArucoDetections, ArucoDictionaryKind, ArucoQuad, ArucoQuads, BitGrid, BitGridSampleMode,
+    BitGridSamplerConfig, DecodeQuadsArgs, DetectionIdFilterConfig, PointI, QuadDetectionDecoder,
+    QuadDetectionDecoderConfig, SpatialMergeConfig, dictionary,
 };
 use eidos_contour::{
-    approximate_quad_douglas_peucker, convex_hull_into, min_area_rect, Contour,
-    ContourApproximationMode, ContourFinder, ContourFinderConfig, ContourFinderRoiArgs,
+    Contour, ContourApproximationMode, ContourFinder, ContourFinderConfig, ContourFinderRoiArgs,
     ContourOutputFilterConfig, ContourQuadExtractionConfig, ContourQuadExtractor,
     ConvexHullScratch, DouglasPeuckerConfig, DouglasPeuckerEpsilonPolicy,
-    DouglasPeuckerQuadScratch,
+    DouglasPeuckerQuadScratch, approximate_quad_douglas_peucker, convex_hull_into, min_area_rect,
 };
 use eidos_core::{
     ColorSpace, CvMetricsLevel, FourCc, FrameLease, LumaFrame, MaskFrame, MediaFormat, Resolution,
 };
+use eidos_detectors::DetectorStage;
 use eidos_detectors::aruco::{
     ArucoDetector, ArucoDetectorConfig, ArucoMaskPrep, ArucoMaskPrepArgs, ArucoMaskPrepConfig,
-    CandidateQuadFinder, CandidateQuadFinderConfig, CandidateQuadFinderRoiArgs,
+    CandidateQuadFinder, CandidateQuadFinderCompactRunBandsRoiArgs, CandidateQuadFinderConfig,
+    CandidateQuadFinderRoiArgs,
 };
-use eidos_detectors::DetectorStage;
 use eidos_filter::{EqualizeHistogram, LumaInPlaceArgs};
 use eidos_frame::FrameRoi;
 use eidos_mask::{
@@ -74,6 +74,16 @@ struct TileRoiScratch {
     tile_keep: Vec<u8>,
     components: Components,
     active_tile_count: usize,
+}
+
+#[derive(Default)]
+struct LumaTileRoiScratch {
+    means: Vec<u16>,
+    active: Vec<u8>,
+    dilated: Vec<u8>,
+    visited: Vec<u8>,
+    stack: Vec<usize>,
+    proposals: Vec<FrameRoi>,
 }
 
 struct HighPassRunBandIter<'a> {
@@ -173,6 +183,82 @@ impl Iterator for MergedCompactRunBandIter<'_> {
                 start_x: run.start_x as u32,
                 end_x: run.end_x as u32,
             });
+        }
+        None
+    }
+}
+
+struct InverseCompactRunBandIter<'a> {
+    bands: &'a [CompactHighPassRunBand],
+    band_count: usize,
+    width: u32,
+    band_index: usize,
+    local_y: usize,
+    run_index: usize,
+    next_x: u32,
+}
+
+impl<'a> InverseCompactRunBandIter<'a> {
+    fn new(bands: &'a [CompactHighPassRunBand], band_count: usize, width: usize) -> Self {
+        Self {
+            bands,
+            band_count: band_count.min(bands.len()),
+            width: width as u32,
+            band_index: 0,
+            local_y: 0,
+            run_index: 0,
+            next_x: 0,
+        }
+    }
+}
+
+impl Iterator for InverseCompactRunBandIter<'_> {
+    type Item = BinaryRun;
+
+    #[inline(always)]
+    fn next(&mut self) -> Option<Self::Item> {
+        while self.band_index < self.band_count {
+            let (_, runs, row_start) = &self.bands[self.band_index];
+            if self.local_y >= runs.height() as usize {
+                self.band_index += 1;
+                self.local_y = 0;
+                self.run_index = 0;
+                self.next_x = 0;
+                continue;
+            }
+
+            let row_offsets = runs.row_offsets();
+            let row_start_offset = row_offsets[self.local_y];
+            let row_end_offset = row_offsets[self.local_y + 1];
+            let row_runs = runs.runs();
+            while self.run_index < row_end_offset.saturating_sub(row_start_offset) {
+                let run = row_runs[row_start_offset + self.run_index];
+                self.run_index += 1;
+                let gap_start = self.next_x.min(self.width);
+                let run_start = u32::from(run.start_x).min(self.width);
+                self.next_x = u32::from(run.end_x).min(self.width);
+                if gap_start < run_start {
+                    return Some(BinaryRun {
+                        y: (row_start + self.local_y) as u32,
+                        start_x: gap_start,
+                        end_x: run_start,
+                    });
+                }
+            }
+
+            if self.next_x < self.width {
+                let gap_start = self.next_x;
+                self.next_x = self.width;
+                return Some(BinaryRun {
+                    y: (row_start + self.local_y) as u32,
+                    start_x: gap_start,
+                    end_x: self.width,
+                });
+            }
+
+            self.local_y += 1;
+            self.run_index = 0;
+            self.next_x = 0;
         }
         None
     }
@@ -773,6 +859,66 @@ fn push_tile_roi_component(
     *label = (*label).saturating_add(1);
 }
 
+fn reset_tile_roi_scratch(
+    args: Args,
+    scratch: &mut TileRoiScratch,
+) -> (usize, usize, usize, usize) {
+    let tile_w = args.tile_roi_width.max(1);
+    let tile_h = args.tile_roi_height.max(1);
+    let tile_cols = args.width.div_ceil(tile_w);
+    let tile_rows = args.height.div_ceil(tile_h);
+    let tile_count = tile_cols.saturating_mul(tile_rows);
+    scratch.active.clear();
+    scratch.active.resize(tile_count, 0);
+    scratch.foreground_pixels.clear();
+    scratch.foreground_pixels.resize(tile_count, 0);
+    scratch.foreground_rows.clear();
+    scratch.foreground_rows.resize(tile_count, 0);
+    scratch.row_seen.clear();
+    scratch.row_seen.resize(tile_count, 0);
+    scratch.visited.clear();
+    scratch.visited.resize(tile_count, 0);
+    scratch.stack.clear();
+    scratch.component_tiles.clear();
+    scratch.components.items.clear();
+    scratch.active_tile_count = 0;
+    (tile_w, tile_h, tile_cols, tile_rows)
+}
+
+fn accumulate_tile_roi_segment(
+    args: Args,
+    scratch: &mut TileRoiScratch,
+    tile_w: usize,
+    tile_h: usize,
+    tile_cols: usize,
+    global_y: usize,
+    x0: usize,
+    x1: usize,
+) {
+    if global_y >= args.height || x0 >= x1 || tile_cols == 0 {
+        return;
+    }
+    let tile_y = global_y / tile_h;
+    let row_base = tile_y.saturating_mul(tile_cols);
+    let row_marker = (global_y + 1).min(u16::MAX as usize) as u16;
+    let first_tile = x0 / tile_w;
+    let last_tile = (x1 - 1) / tile_w;
+    for tile_x in first_tile..=last_tile.min(tile_cols.saturating_sub(1)) {
+        let index = row_base + tile_x;
+        let tile_x0 = tile_x.saturating_mul(tile_w);
+        let tile_x1 = tile_x0.saturating_add(tile_w).min(args.width);
+        let overlap = x1.min(tile_x1).saturating_sub(x0.max(tile_x0));
+        if overlap > 0 {
+            scratch.foreground_pixels[index] = scratch.foreground_pixels[index]
+                .saturating_add(overlap.min(u16::MAX as usize) as u16);
+            if scratch.row_seen[index] != row_marker {
+                scratch.row_seen[index] = row_marker;
+                scratch.foreground_rows[index] = scratch.foreground_rows[index].saturating_add(1);
+            }
+        }
+    }
+}
+
 fn prepare_ccl_tile_preclip_from_compact_run_bands(
     args: Args,
     bands: &[CompactHighPassRunBand],
@@ -910,6 +1056,133 @@ fn prepare_ccl_tile_preclip_from_compact_run_bands(
     }
 }
 
+fn finalize_tile_roi_components(
+    args: Args,
+    scratch: &mut TileRoiScratch,
+    tile_w: usize,
+    tile_h: usize,
+    tile_cols: usize,
+    tile_rows: usize,
+) {
+    let tile_count = tile_cols.saturating_mul(tile_rows);
+    let min_pixels = args.tile_roi_min_pixels.min(u16::MAX as usize) as u16;
+    let min_rows = args.tile_roi_min_rows.min(u8::MAX as usize) as u8;
+    let max_density_percent = args.tile_roi_max_density_percent.min(100);
+    let max_pixels = tile_w
+        .saturating_mul(tile_h)
+        .saturating_mul(max_density_percent as usize)
+        .saturating_add(99)
+        / 100;
+    let max_pixels = max_pixels.max(1).min(u16::MAX as usize) as u16;
+    for index in 0..tile_count {
+        if scratch.foreground_pixels[index] >= min_pixels
+            && scratch.foreground_pixels[index] <= max_pixels
+            && scratch.foreground_rows[index] >= min_rows
+        {
+            scratch.active[index] = 1;
+            scratch.active_tile_count = scratch.active_tile_count.saturating_add(1);
+        }
+    }
+
+    let mut label = 1u32;
+    for index in 0..tile_count {
+        if scratch.active[index] == 0 || scratch.visited[index] != 0 {
+            continue;
+        }
+        scratch.visited[index] = 1;
+        scratch.stack.push(index);
+        scratch.component_tiles.clear();
+        let mut min_tx = index % tile_cols;
+        let mut max_tx = min_tx;
+        let mut min_ty = index / tile_cols;
+        let mut max_ty = min_ty;
+
+        while let Some(tile_index) = scratch.stack.pop() {
+            let tx = tile_index % tile_cols;
+            let ty = tile_index / tile_cols;
+            scratch.component_tiles.push(tile_index);
+            min_tx = min_tx.min(tx);
+            max_tx = max_tx.max(tx);
+            min_ty = min_ty.min(ty);
+            max_ty = max_ty.max(ty);
+
+            let x_begin = tx.saturating_sub(1);
+            let x_end = (tx + 1).min(tile_cols.saturating_sub(1));
+            let y_begin = ty.saturating_sub(1);
+            let y_end = (ty + 1).min(tile_rows.saturating_sub(1));
+            for ny in y_begin..=y_end {
+                for nx in x_begin..=x_end {
+                    let same_tile = nx == tx && ny == ty;
+                    let diagonal = nx != tx && ny != ty;
+                    if same_tile || (args.tile_roi_connect4 && diagonal) {
+                        continue;
+                    }
+                    let neighbor = ny * tile_cols + nx;
+                    if scratch.active[neighbor] != 0 && scratch.visited[neighbor] == 0 {
+                        scratch.visited[neighbor] = 1;
+                        scratch.stack.push(neighbor);
+                    }
+                }
+            }
+        }
+
+        let component_pixel_width = (max_tx - min_tx + 1).saturating_mul(tile_w);
+        let component_pixel_height = (max_ty - min_ty + 1).saturating_mul(tile_h);
+        let component_pixel_area = component_pixel_width.saturating_mul(component_pixel_height);
+        if args.tile_roi_split_area > 0 && component_pixel_area >= args.tile_roi_split_area {
+            let split_tile_w = args.tile_roi_split_width.div_ceil(tile_w).max(1);
+            let split_tile_h = args.tile_roi_split_height.div_ceil(tile_h).max(1);
+            for chunk_ty in (min_ty..=max_ty).step_by(split_tile_h) {
+                let chunk_max_ty = (chunk_ty + split_tile_h - 1).min(max_ty);
+                for chunk_tx in (min_tx..=max_tx).step_by(split_tile_w) {
+                    let chunk_max_tx = (chunk_tx + split_tile_w - 1).min(max_tx);
+                    let mut sub_min_tx = usize::MAX;
+                    let mut sub_max_tx = 0usize;
+                    let mut sub_min_ty = usize::MAX;
+                    let mut sub_max_ty = 0usize;
+                    for tile_index in scratch.component_tiles.iter().copied() {
+                        let tx = tile_index % tile_cols;
+                        let ty = tile_index / tile_cols;
+                        if tx < chunk_tx || tx > chunk_max_tx || ty < chunk_ty || ty > chunk_max_ty
+                        {
+                            continue;
+                        }
+                        sub_min_tx = sub_min_tx.min(tx);
+                        sub_max_tx = sub_max_tx.max(tx);
+                        sub_min_ty = sub_min_ty.min(ty);
+                        sub_max_ty = sub_max_ty.max(ty);
+                    }
+                    if sub_min_tx != usize::MAX {
+                        push_tile_roi_component(
+                            args,
+                            &mut scratch.components,
+                            &mut label,
+                            sub_min_tx,
+                            sub_max_tx,
+                            sub_min_ty,
+                            sub_max_ty,
+                            tile_w,
+                            tile_h,
+                        );
+                    }
+                }
+            }
+        } else {
+            push_tile_roi_component(
+                args,
+                &mut scratch.components,
+                &mut label,
+                min_tx,
+                max_tx,
+                min_ty,
+                max_ty,
+                tile_w,
+                tile_h,
+            );
+        }
+    }
+}
+
 fn propose_tile_roi_components_from_compact_run_bands(
     args: Args,
     bands: &[CompactHighPassRunBand],
@@ -992,6 +1265,267 @@ fn propose_tile_roi_components_from_compact_run_bands(
     for index in 0..tile_count {
         if scratch.foreground_pixels[index] >= min_pixels
             && scratch.foreground_pixels[index] <= max_pixels
+            && scratch.foreground_rows[index] >= min_rows
+        {
+            scratch.active[index] = 1;
+            scratch.active_tile_count = scratch.active_tile_count.saturating_add(1);
+        }
+    }
+
+    let mut label = 1u32;
+    for index in 0..tile_count {
+        if scratch.active[index] == 0 || scratch.visited[index] != 0 {
+            continue;
+        }
+        scratch.visited[index] = 1;
+        scratch.stack.push(index);
+        scratch.component_tiles.clear();
+        let mut min_tx = index % tile_cols;
+        let mut max_tx = min_tx;
+        let mut min_ty = index / tile_cols;
+        let mut max_ty = min_ty;
+
+        while let Some(tile_index) = scratch.stack.pop() {
+            let tx = tile_index % tile_cols;
+            let ty = tile_index / tile_cols;
+            scratch.component_tiles.push(tile_index);
+            min_tx = min_tx.min(tx);
+            max_tx = max_tx.max(tx);
+            min_ty = min_ty.min(ty);
+            max_ty = max_ty.max(ty);
+
+            let x_begin = tx.saturating_sub(1);
+            let x_end = (tx + 1).min(tile_cols.saturating_sub(1));
+            let y_begin = ty.saturating_sub(1);
+            let y_end = (ty + 1).min(tile_rows.saturating_sub(1));
+            for ny in y_begin..=y_end {
+                for nx in x_begin..=x_end {
+                    let same_tile = nx == tx && ny == ty;
+                    let diagonal = nx != tx && ny != ty;
+                    if same_tile || (args.tile_roi_connect4 && diagonal) {
+                        continue;
+                    }
+                    let neighbor = ny * tile_cols + nx;
+                    if scratch.active[neighbor] != 0 && scratch.visited[neighbor] == 0 {
+                        scratch.visited[neighbor] = 1;
+                        scratch.stack.push(neighbor);
+                    }
+                }
+            }
+        }
+
+        let component_pixel_width = (max_tx - min_tx + 1).saturating_mul(tile_w);
+        let component_pixel_height = (max_ty - min_ty + 1).saturating_mul(tile_h);
+        let component_pixel_area = component_pixel_width.saturating_mul(component_pixel_height);
+        if args.tile_roi_split_area > 0 && component_pixel_area >= args.tile_roi_split_area {
+            let split_tile_w = args.tile_roi_split_width.div_ceil(tile_w).max(1);
+            let split_tile_h = args.tile_roi_split_height.div_ceil(tile_h).max(1);
+            for chunk_ty in (min_ty..=max_ty).step_by(split_tile_h) {
+                let chunk_max_ty = (chunk_ty + split_tile_h - 1).min(max_ty);
+                for chunk_tx in (min_tx..=max_tx).step_by(split_tile_w) {
+                    let chunk_max_tx = (chunk_tx + split_tile_w - 1).min(max_tx);
+                    let mut sub_min_tx = usize::MAX;
+                    let mut sub_max_tx = 0usize;
+                    let mut sub_min_ty = usize::MAX;
+                    let mut sub_max_ty = 0usize;
+                    for tile_index in scratch.component_tiles.iter().copied() {
+                        let tx = tile_index % tile_cols;
+                        let ty = tile_index / tile_cols;
+                        if tx < chunk_tx || tx > chunk_max_tx || ty < chunk_ty || ty > chunk_max_ty
+                        {
+                            continue;
+                        }
+                        sub_min_tx = sub_min_tx.min(tx);
+                        sub_max_tx = sub_max_tx.max(tx);
+                        sub_min_ty = sub_min_ty.min(ty);
+                        sub_max_ty = sub_max_ty.max(ty);
+                    }
+                    if sub_min_tx != usize::MAX {
+                        push_tile_roi_component(
+                            args,
+                            &mut scratch.components,
+                            &mut label,
+                            sub_min_tx,
+                            sub_max_tx,
+                            sub_min_ty,
+                            sub_max_ty,
+                            tile_w,
+                            tile_h,
+                        );
+                    }
+                }
+            }
+        } else {
+            push_tile_roi_component(
+                args,
+                &mut scratch.components,
+                &mut label,
+                min_tx,
+                max_tx,
+                min_ty,
+                max_ty,
+                tile_w,
+                tile_h,
+            );
+        }
+    }
+}
+
+fn compact_row_runs_at<'a>(
+    bands: &'a [CompactHighPassRunBand],
+    band_count: usize,
+    y: usize,
+) -> &'a [RowRun] {
+    let band_count = band_count.min(bands.len());
+    for (_, runs, row_start) in bands[..band_count].iter() {
+        let band_y0 = *row_start;
+        let band_y1 = band_y0 + runs.height() as usize;
+        if y < band_y0 || y >= band_y1 {
+            continue;
+        }
+        let local_y = y - band_y0;
+        return runs.row_runs(local_y as u32);
+    }
+    &[]
+}
+
+fn propose_missing_tile_roi_components_from_compact_run_bands(
+    args: Args,
+    aux_bands: &[CompactHighPassRunBand],
+    primary_bands: &[CompactHighPassRunBand],
+    scratch: &mut TileRoiScratch,
+) {
+    let (tile_w, tile_h, tile_cols, tile_rows) = reset_tile_roi_scratch(args, scratch);
+    let aux_band_count = args
+        .mask_row_bands
+        .max(1)
+        .min(args.height)
+        .min(aux_bands.len());
+    let primary_band_count = args
+        .mask_row_bands
+        .max(1)
+        .min(args.height)
+        .min(primary_bands.len());
+    for (_, aux_runs, row_start) in &aux_bands[..aux_band_count] {
+        let rows = aux_runs.height() as usize;
+        for local_y in 0..rows {
+            let global_y = row_start.saturating_add(local_y);
+            if global_y >= args.height {
+                break;
+            }
+            let primary_runs = compact_row_runs_at(primary_bands, primary_band_count, global_y);
+            for aux_run in aux_runs.row_runs(local_y as u32).iter().copied() {
+                if aux_run.is_empty() {
+                    continue;
+                }
+                let x0 = (aux_run.start_x as usize).min(args.width);
+                let x1 = (aux_run.end_x as usize).min(args.width);
+                if x0 >= x1 {
+                    continue;
+                }
+                let mut cursor = x0;
+                for primary_run in primary_runs.iter().copied() {
+                    let px0 = primary_run.start_x as usize;
+                    let px1 = primary_run.end_x as usize;
+                    if px1 <= cursor {
+                        continue;
+                    }
+                    if px0 >= x1 {
+                        break;
+                    }
+                    let gap_end = px0.min(x1);
+                    if cursor < gap_end {
+                        accumulate_tile_roi_segment(
+                            args, scratch, tile_w, tile_h, tile_cols, global_y, cursor, gap_end,
+                        );
+                    }
+                    cursor = cursor.max(px1.min(x1));
+                    if cursor >= x1 {
+                        break;
+                    }
+                }
+                if cursor < x1 {
+                    accumulate_tile_roi_segment(
+                        args, scratch, tile_w, tile_h, tile_cols, global_y, cursor, x1,
+                    );
+                }
+            }
+        }
+    }
+    finalize_tile_roi_components(args, scratch, tile_w, tile_h, tile_cols, tile_rows);
+}
+
+fn propose_edge_tile_roi_components_from_compact_run_bands(
+    args: Args,
+    bands: &[CompactHighPassRunBand],
+    scratch: &mut TileRoiScratch,
+) {
+    let tile_w = args.tile_roi_width.max(1);
+    let tile_h = args.tile_roi_height.max(1);
+    let tile_cols = args.width.div_ceil(tile_w);
+    let tile_rows = args.height.div_ceil(tile_h);
+    let tile_count = tile_cols.saturating_mul(tile_rows);
+    scratch.active.clear();
+    scratch.active.resize(tile_count, 0);
+    scratch.foreground_pixels.clear();
+    scratch.foreground_pixels.resize(tile_count, 0);
+    scratch.foreground_rows.clear();
+    scratch.foreground_rows.resize(tile_count, 0);
+    scratch.row_seen.clear();
+    scratch.row_seen.resize(tile_count, 0);
+    scratch.visited.clear();
+    scratch.visited.resize(tile_count, 0);
+    scratch.stack.clear();
+    scratch.component_tiles.clear();
+    scratch.components.items.clear();
+    scratch.active_tile_count = 0;
+
+    let band_count = args.mask_row_bands.max(1).min(args.height).min(bands.len());
+    for (_, runs, row_start) in &bands[..band_count] {
+        let row_offsets = runs.row_offsets();
+        let row_runs = runs.runs();
+        let rows = runs.height() as usize;
+        for local_y in 0..rows {
+            let global_y = row_start.saturating_add(local_y);
+            if global_y >= args.height {
+                break;
+            }
+            let tile_y = global_y / tile_h;
+            let row_base = tile_y.saturating_mul(tile_cols);
+            let row_marker = (global_y + 1).min(u16::MAX as usize) as u16;
+            let start = row_offsets[local_y];
+            let end = row_offsets[local_y + 1];
+            for run in &row_runs[start..end] {
+                if run.is_empty() {
+                    continue;
+                }
+                let x0 = (run.start_x as usize).min(args.width);
+                let x1 = (run.end_x as usize).min(args.width);
+                if x0 >= x1 {
+                    continue;
+                }
+                let edge_tiles = [x0 / tile_w, x1.saturating_sub(1) / tile_w];
+                for tile_x in edge_tiles {
+                    if tile_x >= tile_cols {
+                        continue;
+                    }
+                    let index = row_base + tile_x;
+                    scratch.foreground_pixels[index] =
+                        scratch.foreground_pixels[index].saturating_add(1);
+                    if scratch.row_seen[index] != row_marker {
+                        scratch.row_seen[index] = row_marker;
+                        scratch.foreground_rows[index] =
+                            scratch.foreground_rows[index].saturating_add(1);
+                    }
+                }
+            }
+        }
+    }
+
+    let min_edges = args.tile_roi_min_pixels.min(u16::MAX as usize) as u16;
+    let min_rows = args.tile_roi_min_rows.min(u8::MAX as usize) as u8;
+    for index in 0..tile_count {
+        if scratch.foreground_pixels[index] >= min_edges
             && scratch.foreground_rows[index] >= min_rows
         {
             scratch.active[index] = 1;
@@ -1253,6 +1787,7 @@ fn apply_high_pass_compact_runs_row_bands(
     let band_count = args.mask_row_bands.max(1).min(args.height).min(bands.len());
     if band_count <= 1 {
         if let Some((threshold, runs, _)) = bands.first_mut() {
+            ensure_box_high_pass_mask_threshold_config(threshold, args);
             threshold.apply_compact_runs_range_with_polarity(
                 src,
                 runs,
@@ -1275,6 +1810,7 @@ fn apply_high_pass_compact_runs_row_bands(
         .try_for_each(|(band_index, (threshold, runs, row_start))| {
             let (start, end) = mask_band_range(args, band_index, band_count);
             *row_start = start;
+            ensure_box_high_pass_mask_threshold_config(threshold, args);
             threshold.apply_compact_runs_range_with_polarity(src, runs, polarity, start, end)?;
             Ok::<(), eidos_core::EidosError>(())
         })?;
@@ -1300,6 +1836,7 @@ fn apply_high_pass_compact_runs_to_row_bands(
     if band_count <= 1 {
         if let Some((threshold, runs, row_start)) = bands.first_mut() {
             *row_start = 0;
+            ensure_box_high_pass_mask_threshold_config(threshold, args);
             threshold.apply_compact_runs_range_with_polarity(
                 src,
                 runs,
@@ -1318,6 +1855,7 @@ fn apply_high_pass_compact_runs_to_row_bands(
          -> Result<(), eidos_core::EidosError> {
             let (start, end) = mask_band_range(args, band_index, band_count);
             *row_start = start;
+            ensure_box_high_pass_mask_threshold_config(threshold, args);
             threshold.apply_compact_runs_range_with_polarity(src, runs, polarity, start, end)
         };
         let (left_result, right_result) = rayon::join(
@@ -1338,6 +1876,7 @@ fn apply_high_pass_compact_runs_to_row_bands(
          -> Result<(), eidos_core::EidosError> {
             let (start, end) = mask_band_range(args, band_index, band_count);
             *row_start = start;
+            ensure_box_high_pass_mask_threshold_config(threshold, args);
             threshold.apply_compact_runs_range_with_polarity(src, runs, polarity, start, end)
         };
         let (left_result, right_result) = rayon::join(
@@ -1365,6 +1904,7 @@ fn apply_high_pass_compact_runs_to_row_bands(
                 let band_index = base_index + offset;
                 let (start, end) = mask_band_range(args, band_index, band_count);
                 *row_start = start;
+                ensure_box_high_pass_mask_threshold_config(threshold, args);
                 threshold
                     .apply_compact_runs_range_with_polarity(src, runs, polarity, start, end)?;
             }
@@ -1383,6 +1923,7 @@ fn apply_high_pass_compact_runs_to_row_bands(
         .try_for_each(|(band_index, (threshold, runs, row_start))| {
             let (start, end) = mask_band_range(args, band_index, band_count);
             *row_start = start;
+            ensure_box_high_pass_mask_threshold_config(threshold, args);
             threshold.apply_compact_runs_range_with_polarity(src, runs, polarity, start, end)?;
             Ok::<(), eidos_core::EidosError>(())
         })?;
@@ -1408,6 +1949,7 @@ fn apply_high_pass_compact_runs_to_row_bands_timed(
         if let Some((threshold, runs, row_start)) = bands.first_mut() {
             *row_start = 0;
             let start = Instant::now();
+            ensure_box_high_pass_mask_threshold_config(threshold, args);
             threshold.apply_compact_runs_range_with_polarity(
                 src,
                 runs,
@@ -1432,6 +1974,7 @@ fn apply_high_pass_compact_runs_to_row_bands_timed(
             let (start_row, end_row) = mask_band_range(args, band_index, band_count);
             *row_start = start_row;
             let start = Instant::now();
+            ensure_box_high_pass_mask_threshold_config(threshold, args);
             let result = threshold
                 .apply_compact_runs_range_with_polarity(src, runs, polarity, start_row, end_row);
             *ns = start.elapsed().as_nanos();
@@ -1460,6 +2003,7 @@ fn apply_high_pass_compact_runs_to_row_bands_timed(
             let (start_row, end_row) = mask_band_range(args, band_index, band_count);
             *row_start = start_row;
             let start = Instant::now();
+            ensure_box_high_pass_mask_threshold_config(threshold, args);
             let result = threshold
                 .apply_compact_runs_range_with_polarity(src, runs, polarity, start_row, end_row);
             *ns = start.elapsed().as_nanos();
@@ -1495,6 +2039,7 @@ fn apply_high_pass_compact_runs_to_row_bands_timed(
                 let (start_row, end_row) = mask_band_range(args, band_index, band_count);
                 *row_start = start_row;
                 let start = Instant::now();
+                ensure_box_high_pass_mask_threshold_config(threshold, args);
                 threshold.apply_compact_runs_range_with_polarity(
                     src, runs, polarity, start_row, end_row,
                 )?;
@@ -1519,6 +2064,7 @@ fn apply_high_pass_compact_runs_to_row_bands_timed(
             let (start_row, end_row) = mask_band_range(args, band_index, band_count);
             *row_start = start_row;
             let start = Instant::now();
+            ensure_box_high_pass_mask_threshold_config(threshold, args);
             let result = threshold
                 .apply_compact_runs_range_with_polarity(src, runs, polarity, start_row, end_row);
             *ns = start.elapsed().as_nanos();
@@ -1546,6 +2092,7 @@ fn apply_high_pass_compact_runs_to_row_bands_with_mask(
             (bands.first_mut(), mask_bands.first_mut())
         {
             *row_start = 0;
+            ensure_box_high_pass_mask_threshold_config(threshold, args);
             threshold.apply_compact_runs_mask_range_with_polarity(
                 src,
                 runs,
@@ -1565,6 +2112,7 @@ fn apply_high_pass_compact_runs_to_row_bands_with_mask(
         .try_for_each(|(band_index, ((threshold, runs, row_start), mask_band))| {
             let (start, end) = mask_band_range(args, band_index, band_count);
             *row_start = start;
+            ensure_box_high_pass_mask_threshold_config(threshold, args);
             threshold.apply_compact_runs_mask_range_with_polarity(
                 src, runs, mask_band, polarity, start, end,
             )?;
@@ -1585,6 +2133,7 @@ fn apply_high_pass_bitmask_row_bands(
     if band_count <= 1 {
         if let Some((threshold, band, row_start)) = bands.first_mut() {
             *row_start = 0;
+            ensure_box_high_pass_mask_threshold_config(threshold, args);
             threshold.apply_bitmask_range_with_polarity(src, band, polarity, 0, args.height)?;
             dst.rebuild_from_bitmask_row_bands(
                 args.width as u32,
@@ -1601,6 +2150,7 @@ fn apply_high_pass_bitmask_row_bands(
         .try_for_each(|(band_index, (threshold, band, row_start))| {
             let (start, end) = mask_band_range(args, band_index, band_count);
             *row_start = start;
+            ensure_box_high_pass_mask_threshold_config(threshold, args);
             threshold.apply_bitmask_range_with_polarity(src, band, polarity, start, end)?;
             Ok::<(), eidos_core::EidosError>(())
         })?;
@@ -1725,6 +2275,92 @@ struct Args {
     compare_block_decision_tree: bool,
     compare_bbox_decode: bool,
     component_bbox_quads: bool,
+    component_bbox_predecode_skip_rois: bool,
+    component_bbox_predecode_gate_only: bool,
+    component_bbox_predecode_rescue_only: bool,
+    component_bbox_predecode_skip_min_area: u32,
+    run_boundary_predecode_skip_rois: bool,
+    run_boundary_postdecode_rescue_rois: bool,
+    run_boundary_postdecode_rescue_min_rois_after_two_detections: usize,
+    disable_weak_rescue: bool,
+    weak_rescue_component_boundary_quads: bool,
+    weak_rescue_component_boundary_extrema: bool,
+    weak_rescue_component_boundary_line_fit: bool,
+    weak_rescue_component_boundary_merge_detections: bool,
+    weak_rescue_component_boundary_skip_full_min_detections: usize,
+    weak_rescue_component_bbox_quads: bool,
+    weak_rescue_component_bbox_skip_full_min_detections: usize,
+    weak_rescue_component_project_quads: bool,
+    weak_rescue_component_project_trace_rois: bool,
+    weak_rescue_component_project_multi: bool,
+    weak_rescue_component_project_x100: u32,
+    weak_rescue_component_project_skip_full_min_detections: usize,
+    weak_rescue_component_perimeter_quads: bool,
+    weak_rescue_component_perimeter_multi: bool,
+    weak_rescue_component_perimeter_skip_full_min_detections: usize,
+    weak_rescue_component_pca_quads: bool,
+    weak_rescue_component_pca_multi: bool,
+    weak_rescue_component_pca_skip_full_min_detections: usize,
+    weak_rescue_component_grid_quads: bool,
+    weak_rescue_component_grid_multi: bool,
+    weak_rescue_component_grid_skip_full_min_detections: usize,
+    weak_rescue_component_lattice_quads: bool,
+    weak_rescue_component_lattice_multi: bool,
+    weak_rescue_component_lattice_preset: u32,
+    weak_rescue_component_lattice_skip_full_min_detections: usize,
+    weak_rescue_component_neighbor_project_quads: bool,
+    weak_rescue_component_neighbor_project_multi: bool,
+    weak_rescue_component_neighbor_project_x100: u32,
+    weak_rescue_component_neighbor_project_skip_full_min_detections: usize,
+    weak_rescue_detection_lattice_quads: bool,
+    weak_rescue_detection_lattice_iterations: usize,
+    weak_rescue_detection_lattice_max_quads: usize,
+    weak_rescue_disable_tile_proposal: bool,
+    weak_rescue_force_tile_proposal: bool,
+    weak_rescue_sparse_tile_default_proposal: bool,
+    weak_rescue_low_evidence_default_proposal: bool,
+    weak_rescue_missing_tile_proposal: bool,
+    weak_rescue_sparse_tile_merge_gap: Option<u32>,
+    weak_rescue_low_evidence_merge_gap: Option<u32>,
+    weak_rescue_mask_radius: Option<usize>,
+    weak_rescue_mask_offset: Option<i16>,
+    weak_rescue_quad_proposal_mode: Option<QuadProposalMode>,
+    weak_rescue_disable_merge: bool,
+    weak_rescue_merge_gap: Option<u32>,
+    weak_rescue_edge_tile_proposal: bool,
+    weak_rescue_max_component_roi_area_percent: u32,
+    weak_rescue_hole_quads: bool,
+    weak_rescue_hole_project_x100: u32,
+    weak_rescue_hole_project_multi: bool,
+    weak_rescue_hole_extrema_quads: bool,
+    weak_rescue_inverse_contour_quads: bool,
+    weak_rescue_hole_min_side: u32,
+    weak_rescue_hole_min_area: u32,
+    weak_rescue_hole_max_area: u32,
+    weak_rescue_hole_min_extent_percent: u32,
+    weak_rescue_hole_max_extent_percent: u32,
+    weak_rescue_hole_max_aspect_x100: u32,
+    weak_rescue_hole_skip_full_min_detections: usize,
+    weak_rescue_hole_source_normal: bool,
+    weak_rescue_hole_rois: bool,
+    weak_rescue_hole_cluster_quads: bool,
+    weak_rescue_hole_cluster_gap: u32,
+    weak_rescue_hole_cluster_max_area: usize,
+    weak_rescue_split_full_roi: bool,
+    weak_rescue_split_full_roi_overlap: u32,
+    weak_rescue_split_full_roi_tile_width: u32,
+    weak_rescue_split_full_roi_tile_height: u32,
+    weak_rescue_split_full_roi_min_area: usize,
+    weak_rescue_skip_sparse_full_when_roi_only_unchanged: bool,
+    weak_rescue_trim_frame_rois: bool,
+    weak_rescue_trim_edge_rois: bool,
+    weak_rescue_trim_row_density_x1000: u32,
+    weak_rescue_trim_col_density_x1000: u32,
+    weak_rescue_trim_row_edges: u32,
+    weak_rescue_trim_col_edges: u32,
+    weak_rescue_trim_pad: u32,
+    component_bbox_fallback_quads: bool,
+    component_bbox_fallback_rescue_only: bool,
     min_width: u32,
     min_height: u32,
     max_width: Option<u32>,
@@ -1785,11 +2421,13 @@ struct Args {
     large_roi_split_area: u32,
     large_roi_split_tile: u32,
     large_roi_split_pad: u32,
+    large_roi_split_no_merge: bool,
     mask_row_bands: usize,
     mask_split_y: Option<usize>,
     mask_radius: usize,
     mask_offset: i16,
     fixed_threshold: u8,
+    roi_mask_radius: Option<usize>,
     roi_mask_offset: Option<i16>,
     roi_mask_mode: RoiMaskMode,
     roi_fill: RoiFill,
@@ -1821,7 +2459,51 @@ struct Args {
     tile_roi_split_area: usize,
     tile_roi_split_width: usize,
     tile_roi_split_height: usize,
+    aux_tile_roi: bool,
+    aux_tile_missing_only: bool,
+    aux_tile_mask_radius: Option<usize>,
+    aux_tile_mask_offset: Option<i16>,
+    aux_tile_trace_aux_mask: bool,
+    aux_merge_runs: bool,
+    aux_merge_run_gap: u16,
+    direct_hole_quads: bool,
+    direct_hole_cluster_rois: bool,
+    horizontal_edge_rois: bool,
+    horizontal_edge_min_run: u32,
+    horizontal_edge_max_run: u32,
+    horizontal_edge_pad: u32,
+    horizontal_edge_x_slop: u32,
+    horizontal_edge_max_rois: usize,
+    luma_tile_rois: bool,
+    luma_tile_width: usize,
+    luma_tile_height: usize,
+    luma_tile_local_radius: usize,
+    luma_tile_dark_delta: u16,
+    luma_tile_min_contrast: u16,
+    luma_tile_dilate: usize,
+    luma_tile_min_tiles: usize,
+    luma_tile_min_side: u32,
+    luma_tile_pad: u32,
+    luma_tile_max_rois: usize,
+    tile_roi_rescue: bool,
+    tile_roi_rescue_min_rois: usize,
+    tile_roi_rescue_min_rois_min_area: usize,
+    tile_roi_rescue_max_rois: usize,
+    tile_roi_rescue_max_normal_roi_area: usize,
+    tile_roi_rescue_band_min_rois: usize,
+    tile_roi_rescue_band_max_rois: usize,
+    tile_roi_rescue_band_min_area: usize,
+    tile_roi_rescue_band_max_area: usize,
+    tile_roi_rescue_band_max_single_roi_area: usize,
+    tile_roi_rescue_alt_band_min_rois: usize,
+    tile_roi_rescue_alt_band_max_rois: usize,
+    tile_roi_rescue_alt_band_min_area: usize,
+    tile_roi_rescue_alt_band_max_area: usize,
+    tile_roi_rescue_alt_band_max_single_roi_area: usize,
+    tile_roi_rescue_mask_radius: Option<usize>,
+    tile_roi_rescue_mask_offset: Option<i16>,
     roi_contour_algorithm: eidos_contour::ContourTraceAlgorithm,
+    roi_contour_hierarchy: bool,
     quad_dp_fraction_x1000: u32,
     quad_dp_min_x100: u32,
     quad_hull_max_roi_area: u32,
@@ -1847,8 +2529,10 @@ struct Args {
     detection_dedup_area_ratio_x100: u32,
     detection_dedup_corner_px: f32,
     detection_dedup_prefer_first: bool,
+    detection_dedup_quality: bool,
     detection_min_id: Option<u32>,
     detection_max_id: Option<u32>,
+    detection_edge_margin_px: i32,
     detection_corners_top_left: bool,
     detection_refine_edges: bool,
     detection_refine_outermost: bool,
@@ -1858,10 +2542,12 @@ struct Args {
     detection_refine_search_px: i32,
     detection_refine_grid: bool,
     detection_refine_border: bool,
+    predecode_refine_edges: bool,
     detection_refine_border_mean_min: u8,
     detection_refine_border_max_scale_x100: u32,
     detection_max_hamming: Option<u8>,
     detection_max_border_mean: Option<u8>,
+    detection_min_grid_score_x100: Option<i32>,
     detection_output_expand_x1000: u32,
     require_production_comparable: bool,
     rayon_threads: Option<usize>,
@@ -1890,6 +2576,8 @@ enum RoiMaskMode {
     Selected,
     RoiThreshold,
     FrameRoiThreshold,
+    RoiMinMaxDark,
+    RoiOtsuDark,
     FullWeakRuns,
     RetryFrameWeakIfNoQuad,
 }
@@ -2025,6 +2713,7 @@ enum RoiReportMode {
 enum RoiFill {
     None,
     Close3x3,
+    Close5x5,
     OpenClose3x3,
     DespeckleClose3x3,
 }
@@ -2062,16 +2751,2847 @@ enum QuadProposalMode {
 }
 
 impl Args {
+    fn roi_contour_external_only(self) -> bool {
+        !self.roi_contour_hierarchy
+    }
+
     fn effective_roi_mask_mode(self) -> RoiMaskMode {
         match self.roi_mask_mode {
-            RoiMaskMode::Selected if self.roi_mask_offset.is_some() => RoiMaskMode::RoiThreshold,
+            RoiMaskMode::Selected
+                if self.roi_mask_offset.is_some() || self.roi_mask_radius.is_some() =>
+            {
+                RoiMaskMode::RoiThreshold
+            }
             mode => mode,
+        }
+    }
+
+    fn effective_roi_mask_radius(self) -> usize {
+        self.roi_mask_radius.unwrap_or(self.mask_radius)
+    }
+
+    fn tile_roi_rescue_args(self) -> Args {
+        let mut args = self;
+        args.roi_mask_radius = self.tile_roi_rescue_mask_radius.or(self.roi_mask_radius);
+        args.roi_mask_offset = self.tile_roi_rescue_mask_offset.or(self.roi_mask_offset);
+        args.roi_quads_parallel = false;
+        args
+    }
+
+    fn tile_roi_rescue_mask_args(self) -> Args {
+        let mut args = self;
+        if let Some(radius) = self.tile_roi_rescue_mask_radius {
+            args.mask_radius = radius;
+        }
+        if let Some(offset) = self.tile_roi_rescue_mask_offset {
+            args.mask_offset = offset;
+        }
+        args
+    }
+}
+
+fn roi_area_sum(rois: &[FrameRoi]) -> usize {
+    rois.iter()
+        .copied()
+        .map(roi_area)
+        .fold(0usize, usize::saturating_add)
+}
+
+fn roi_max_area(rois: &[FrameRoi]) -> usize {
+    rois.iter().copied().map(roi_area).max().unwrap_or(0)
+}
+
+fn rois_are_only_edge_fragments(args: Args, rois: &[FrameRoi]) -> bool {
+    if rois.is_empty() {
+        return false;
+    }
+    let margin = scaled_native_side_threshold(args, 24) as u32;
+    let width = args.width as u32;
+    let height = args.height as u32;
+    rois.iter().copied().all(|roi| {
+        roi.x <= margin
+            || roi.y <= margin
+            || roi.x.saturating_add(roi.width).saturating_add(margin) >= width
+            || roi.y.saturating_add(roi.height).saturating_add(margin) >= height
+    })
+}
+
+fn rois_span_rescue_sheet(args: Args, rois: &[FrameRoi]) -> bool {
+    let Some(first) = rois.first().copied() else {
+        return false;
+    };
+    let mut min_x = first.x;
+    let mut min_y = first.y;
+    let mut max_x = first.x.saturating_add(first.width);
+    let mut max_y = first.y.saturating_add(first.height);
+    for roi in rois.iter().copied().skip(1) {
+        min_x = min_x.min(roi.x);
+        min_y = min_y.min(roi.y);
+        max_x = max_x.max(roi.x.saturating_add(roi.width));
+        max_y = max_y.max(roi.y.saturating_add(roi.height));
+    }
+    let span_w = max_x.saturating_sub(min_x) as usize;
+    let span_h = max_y.saturating_sub(min_y) as usize;
+    span_w >= scaled_native_side_threshold(args, 240)
+        && span_h >= scaled_native_side_threshold(args, 160)
+}
+
+fn rois_span_frame_fraction(
+    args: Args,
+    rois: &[FrameRoi],
+    min_width_x100: usize,
+    min_height_x100: usize,
+) -> bool {
+    let Some(first) = rois.first().copied() else {
+        return false;
+    };
+    let mut min_x = first.x;
+    let mut min_y = first.y;
+    let mut max_x = first.x.saturating_add(first.width);
+    let mut max_y = first.y.saturating_add(first.height);
+    for roi in rois.iter().copied().skip(1) {
+        min_x = min_x.min(roi.x);
+        min_y = min_y.min(roi.y);
+        max_x = max_x.max(roi.x.saturating_add(roi.width));
+        max_y = max_y.max(roi.y.saturating_add(roi.height));
+    }
+    let span_w = max_x.saturating_sub(min_x) as usize;
+    let span_h = max_y.saturating_sub(min_y) as usize;
+    span_w.saturating_mul(100) >= args.width.saturating_mul(min_width_x100)
+        && span_h.saturating_mul(100) >= args.height.saturating_mul(min_height_x100)
+}
+
+fn tile_roi_rescue_should_trigger(args: Args, normal_rois: &[FrameRoi]) -> bool {
+    if !args.tile_roi_rescue || args.tile_roi_proposal {
+        return false;
+    }
+    let roi_count = normal_rois.len();
+    if roi_count == 0 {
+        return false;
+    }
+    let area_sum = roi_area_sum(normal_rois);
+    let only_edge_fragments = rois_are_only_edge_fragments(args, normal_rois);
+    let spans_rescue_sheet = rois_span_rescue_sheet(args, normal_rois);
+    let max_normal_roi_area =
+        scaled_native_area_threshold(args, args.tile_roi_rescue_max_normal_roi_area);
+    if !only_edge_fragments
+        && spans_rescue_sheet
+        && args.tile_roi_rescue_max_rois > 0
+        && roi_count <= args.tile_roi_rescue_max_rois
+    {
+        if args.tile_roi_rescue_max_normal_roi_area == 0 || area_sum <= max_normal_roi_area {
+            return true;
+        }
+    }
+    if args.tile_roi_rescue_min_rois > 0 && roi_count >= args.tile_roi_rescue_min_rois {
+        let min_rois_min_area =
+            scaled_native_area_threshold(args, args.tile_roi_rescue_min_rois_min_area);
+        if args.tile_roi_rescue_min_rois_min_area == 0 || area_sum >= min_rois_min_area {
+            return true;
+        }
+    }
+    if !only_edge_fragments
+        && spans_rescue_sheet
+        && args.tile_roi_rescue_band_min_rois > 0
+        && args.tile_roi_rescue_band_max_rois > 0
+        && roi_count >= args.tile_roi_rescue_band_min_rois
+        && roi_count <= args.tile_roi_rescue_band_max_rois
+        && area_sum >= scaled_native_area_threshold(args, args.tile_roi_rescue_band_min_area)
+        && (args.tile_roi_rescue_band_max_area == 0
+            || area_sum <= scaled_native_area_threshold(args, args.tile_roi_rescue_band_max_area))
+    {
+        return args.tile_roi_rescue_band_max_single_roi_area == 0
+            || roi_max_area(normal_rois)
+                <= scaled_native_area_threshold(
+                    args,
+                    args.tile_roi_rescue_band_max_single_roi_area,
+                );
+    }
+    if !only_edge_fragments
+        && spans_rescue_sheet
+        && args.tile_roi_rescue_alt_band_min_rois > 0
+        && args.tile_roi_rescue_alt_band_max_rois > 0
+        && roi_count >= args.tile_roi_rescue_alt_band_min_rois
+        && roi_count <= args.tile_roi_rescue_alt_band_max_rois
+        && area_sum >= scaled_native_area_threshold(args, args.tile_roi_rescue_alt_band_min_area)
+        && (args.tile_roi_rescue_alt_band_max_area == 0
+            || area_sum
+                <= scaled_native_area_threshold(args, args.tile_roi_rescue_alt_band_max_area))
+    {
+        return args.tile_roi_rescue_alt_band_max_single_roi_area == 0
+            || roi_max_area(normal_rois)
+                <= scaled_native_area_threshold(
+                    args,
+                    args.tile_roi_rescue_alt_band_max_single_roi_area,
+                );
+    }
+    false
+}
+
+fn append_tile_roi_rescue_rois(
+    args: Args,
+    compact_high_pass_run_bands: &[CompactHighPassRunBand],
+    tile_roi_scratch: &mut TileRoiScratch,
+    normal_rois: &[FrameRoi],
+    out: &mut Vec<FrameRoi>,
+) {
+    out.clear();
+    propose_tile_roi_components_from_compact_run_bands(
+        args,
+        compact_high_pass_run_bands,
+        tile_roi_scratch,
+    );
+    for component in tile_roi_scratch.components.items.iter().copied() {
+        let roi = component_roi_unpadded(component, args);
+        if normal_rois
+            .iter()
+            .copied()
+            .any(|normal| roi_contains_with_slop(normal, roi, args.merge_gap))
+        {
+            continue;
+        }
+        out.push(roi);
+    }
+    merge_rois(out, args);
+    dedupe_rois(out, args);
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+#[allow(dead_code)]
+pub(crate) struct RealtimeComponentPrefilterTiming {
+    pub total: Duration,
+    pub mask_prep: Duration,
+    pub ccl_roi_select: Duration,
+    pub roi_quads: Duration,
+    pub decode_post: Duration,
+}
+
+#[allow(dead_code)]
+pub(crate) struct RealtimeComponentPrefilterOutput<'a> {
+    pub rois: &'a [FrameRoi],
+    pub quads: &'a ArucoQuads,
+    pub detections: &'a ArucoDetections,
+    pub timing: RealtimeComponentPrefilterTiming,
+}
+
+#[allow(dead_code)]
+pub(crate) struct RealtimeComponentPrefilterDetector {
+    args: Args,
+    raw_frame: Vec<u8>,
+    src: LumaFrame,
+    mask: MaskFrame,
+    run_image: RunImage,
+    compact_run_image: CompactRunImage,
+    bitmask_image: BitMaskImage,
+    weak_compact_run_image: CompactRunImage,
+    high_pass_run_bands: Vec<HighPassRunBand>,
+    compact_high_pass_run_bands: Vec<CompactHighPassRunBand>,
+    roi_quad_compact_high_pass_run_bands: Vec<CompactHighPassRunBand>,
+    bitmask_high_pass_bands: Vec<BitmaskHighPassBand>,
+    high_pass_threshold: BoxLocalHighPassThreshold,
+    roi_high_pass_threshold: BoxLocalHighPassThreshold,
+    run_length: ConnectedComponents,
+    quad_finder: CandidateQuadFinder,
+    min_rect_contours: ContourFinder,
+    single_trace_contours: ContourFinder,
+    single_trace_quad_extractor: ContourQuadExtractor,
+    hull_dp_scratch: DouglasPeuckerQuadScratch,
+    roi_morph_scratch: RoiMorphScratch,
+    large_roi_tiles: Vec<FrameRoi>,
+    decoder: QuadDetectionDecoder,
+    roi_quads: ArucoQuads,
+    detections: ArucoDetections,
+    bbox_predecode_quads: ArucoQuads,
+    bbox_predecode_detections: ArucoDetections,
+    component_rois: Vec<FrameRoi>,
+    scored_rois: Vec<(u64, FrameRoi)>,
+    tile_rescue_rois: Vec<FrameRoi>,
+    tile_rescue_scratch: TileRoiScratch,
+    tile_rescue_compact_high_pass_run_bands: Vec<CompactHighPassRunBand>,
+    tile_rescue_roi_high_pass_threshold: BoxLocalHighPassThreshold,
+    output_rois: Vec<FrameRoi>,
+    weak_rescue_run_length: ConnectedComponents,
+    weak_rescue_hole_run_length: ConnectedComponents,
+    weak_rescue_rois: Vec<FrameRoi>,
+    weak_rescue_hole_rois: Vec<FrameRoi>,
+    weak_rescue_boundary_points: Vec<PointI>,
+    weak_rescue_quads: ArucoQuads,
+    weak_rescue_detections: ArucoDetections,
+    weak_rescue_hole_detections: ArucoDetections,
+    weak_rescue_compact_high_pass_run_bands: Vec<CompactHighPassRunBand>,
+    weak_rescue_roi_high_pass_threshold: BoxLocalHighPassThreshold,
+    #[cfg(feature = "rayon")]
+    roi_quad_parallel_workers: Vec<RoiQuadParallelWorker>,
+}
+
+impl RealtimeComponentPrefilterDetector {
+    pub(crate) fn new(
+        width: usize,
+        height: usize,
+        dictionary_kind: ArucoDictionaryKind,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let args = realtime_standard_args(width, height, dictionary_kind);
+        let dictionary = dictionary(args.dictionary);
+        let decoder = QuadDetectionDecoder::new_with_config(
+            dictionary,
+            QuadDetectionDecoderConfig {
+                max_correction_bits: dictionary.max_correction_bits,
+                sampler: BitGridSamplerConfig {
+                    marker_size: dictionary.marker_size,
+                    threshold: args.decode_threshold,
+                    border_bits: args.decode_border_bits,
+                    sample_mode: args.decode_sample_mode,
+                },
+            },
+        );
+        let quad_finder = CandidateQuadFinder::new_with_external_only(
+            CandidateQuadFinderConfig {
+                min_width: args.min_width,
+                min_height: args.min_height,
+                min_points: 4,
+                contour_algorithm: args.roi_contour_algorithm,
+                douglas_peucker_fraction_x1000: args.quad_dp_fraction_x1000,
+                douglas_peucker_min_x100: args.quad_dp_min_x100,
+                preserve_contour_points: args.quad_preserve_contour_points,
+            },
+            args.roi_contour_external_only(),
+        );
+        let min_rect_contours = ContourFinder::new(ContourFinderConfig {
+            external_only: args.roi_contour_external_only(),
+            algorithm: args.roi_contour_algorithm,
+            approximation: ContourApproximationMode::None,
+            output_filter: Some(ContourOutputFilterConfig {
+                min_width: args.min_width,
+                min_height: args.min_height,
+                min_points: 4,
+            }),
+            ..ContourFinderConfig::default()
+        });
+        let single_trace_contours = ContourFinder::new(ContourFinderConfig {
+            external_only: args.roi_contour_external_only(),
+            algorithm: args.roi_contour_algorithm,
+            approximation: contour_approximation_for_candidate_source(args),
+            output_filter: Some(ContourOutputFilterConfig {
+                min_width: args.min_width,
+                min_height: args.min_height,
+                min_points: 4,
+            }),
+            ..ContourFinderConfig::default()
+        });
+        let single_trace_quad_extractor = ContourQuadExtractor::new(ContourQuadExtractionConfig {
+            min_width: args.min_width,
+            min_height: args.min_height,
+            min_points: 4,
+            douglas_peucker: Some(DouglasPeuckerConfig {
+                epsilon: 0.0,
+                closed: true,
+                epsilon_policy: DouglasPeuckerEpsilonPolicy::PerimeterFraction {
+                    fraction: args.quad_dp_fraction_x1000 as f32 / 1000.0,
+                    min: args.quad_dp_min_x100 as f32 / 100.0,
+                },
+            }),
+        });
+        #[cfg(feature = "rayon")]
+        let roi_quad_parallel_workers =
+            if args.roi_quads_parallel && roi_quads_parallel_supported(args) {
+                new_roi_quad_parallel_workers(args)?
+            } else {
+                Vec::new()
+            };
+        let rescue_roi_args = args.tile_roi_rescue_args();
+        let tile_rescue_mask_args = args.tile_roi_rescue_mask_args();
+        let roi_quad_mask_args = roi_quad_compact_run_args(args);
+        let weak_rescue_args = realtime_default_weak_rescue_args(args);
+
+        Ok(Self {
+            args,
+            raw_frame: vec![0; width.saturating_mul(height)],
+            src: luma_frame(width, height)?,
+            mask: mask_frame(width, height)?,
+            run_image: RunImage::new(width as u32, height as u32),
+            compact_run_image: CompactRunImage::new(width as u32, height as u32),
+            bitmask_image: BitMaskImage::new(width as u32, height as u32),
+            weak_compact_run_image: CompactRunImage::new(width as u32, height as u32),
+            high_pass_run_bands: new_high_pass_run_bands(&args),
+            compact_high_pass_run_bands: new_compact_high_pass_run_bands(&args),
+            roi_quad_compact_high_pass_run_bands: new_compact_high_pass_run_bands(
+                &roi_quad_mask_args,
+            ),
+            bitmask_high_pass_bands: new_bitmask_high_pass_bands(&args),
+            high_pass_threshold: BoxLocalHighPassThreshold::new(BoxLocalHighPassThresholdConfig {
+                radius: args.mask_radius,
+                dark_contrast: args.mask_offset,
+            }),
+            roi_high_pass_threshold: BoxLocalHighPassThreshold::new(
+                BoxLocalHighPassThresholdConfig {
+                    radius: args.roi_mask_radius.unwrap_or(args.mask_radius),
+                    dark_contrast: args.roi_mask_offset.unwrap_or(args.mask_offset),
+                },
+            ),
+            run_length: ConnectedComponents::with_algorithm(
+                ConnectedComponentsAlgorithm::RunLength,
+            ),
+            quad_finder,
+            min_rect_contours,
+            single_trace_contours,
+            single_trace_quad_extractor,
+            hull_dp_scratch: DouglasPeuckerQuadScratch::default(),
+            roi_morph_scratch: RoiMorphScratch::default(),
+            large_roi_tiles: Vec::new(),
+            decoder,
+            roi_quads: ArucoQuads::default(),
+            detections: ArucoDetections::default(),
+            bbox_predecode_quads: ArucoQuads::default(),
+            bbox_predecode_detections: ArucoDetections::default(),
+            component_rois: Vec::new(),
+            scored_rois: Vec::new(),
+            tile_rescue_rois: Vec::new(),
+            tile_rescue_scratch: TileRoiScratch::default(),
+            tile_rescue_compact_high_pass_run_bands: new_compact_high_pass_run_bands(
+                &tile_rescue_mask_args,
+            ),
+            tile_rescue_roi_high_pass_threshold: BoxLocalHighPassThreshold::new(
+                BoxLocalHighPassThresholdConfig {
+                    radius: rescue_roi_args.effective_roi_mask_radius(),
+                    dark_contrast: rescue_roi_args
+                        .roi_mask_offset
+                        .unwrap_or(rescue_roi_args.mask_offset),
+                },
+            ),
+            output_rois: Vec::new(),
+            weak_rescue_run_length: ConnectedComponents::with_algorithm(
+                ConnectedComponentsAlgorithm::RunLength,
+            ),
+            weak_rescue_hole_run_length: ConnectedComponents::with_algorithm(
+                ConnectedComponentsAlgorithm::RunLength,
+            ),
+            weak_rescue_rois: Vec::new(),
+            weak_rescue_hole_rois: Vec::new(),
+            weak_rescue_boundary_points: Vec::new(),
+            weak_rescue_quads: ArucoQuads::default(),
+            weak_rescue_detections: ArucoDetections::default(),
+            weak_rescue_hole_detections: ArucoDetections::default(),
+            weak_rescue_compact_high_pass_run_bands: new_compact_high_pass_run_bands(
+                &weak_rescue_args,
+            ),
+            weak_rescue_roi_high_pass_threshold: BoxLocalHighPassThreshold::new(
+                BoxLocalHighPassThresholdConfig {
+                    radius: weak_rescue_args.effective_roi_mask_radius(),
+                    dark_contrast: weak_rescue_args
+                        .roi_mask_offset
+                        .unwrap_or(weak_rescue_args.mask_offset),
+                },
+            ),
+            #[cfg(feature = "rayon")]
+            roi_quad_parallel_workers,
+        })
+    }
+
+    pub(crate) fn detect_luma(
+        &mut self,
+        raw_luma: &[u8],
+    ) -> Result<RealtimeComponentPrefilterOutput<'_>, Box<dyn std::error::Error>> {
+        if raw_luma.len() != self.raw_frame.len() {
+            return Err("live luma frame dimensions do not match detector".into());
+        }
+        self.raw_frame.copy_from_slice(raw_luma);
+        copy_gray_to_frame(&self.raw_frame, &mut self.src)?;
+
+        let total_start = Instant::now();
+        let mask_start = total_start;
+        apply_high_pass_compact_runs_to_row_bands(
+            &self.args,
+            self.src.as_frame(),
+            &mut self.compact_high_pass_run_bands,
+            ThresholdPolarity::BinaryInv,
+        )?;
+        if roi_quad_uses_alternate_compact_runs(self.args) {
+            let roi_quad_mask_args = roi_quad_compact_run_args(self.args);
+            apply_high_pass_compact_runs_to_row_bands(
+                &roi_quad_mask_args,
+                self.src.as_frame(),
+                &mut self.roi_quad_compact_high_pass_run_bands,
+                ThresholdPolarity::BinaryInv,
+            )?;
+        }
+        let mask_prep = mask_start.elapsed();
+
+        let ccl_start = Instant::now();
+        let ccl_filter = component_filter_config(self.args);
+        let band_count = self
+            .args
+            .mask_row_bands
+            .max(1)
+            .min(self.args.height)
+            .min(self.compact_high_pass_run_bands.len());
+        let run_count_hint =
+            compact_high_pass_run_count(&self.compact_high_pass_run_bands, band_count);
+        let bands = self.compact_high_pass_run_bands[..band_count]
+            .iter()
+            .map(|(_, runs, row_start)| (*row_start, runs));
+        self.run_length
+            .apply_compact_run_bands_without_label_image_with_component_filter(
+                self.args.width as u32,
+                self.args.height as u32,
+                bands,
+                run_count_hint,
+                ccl_filter,
+            )?;
+
+        self.roi_quads.items.clear();
+        self.detections.items.clear();
+        self.bbox_predecode_quads.items.clear();
+        self.bbox_predecode_detections.items.clear();
+        self.component_rois.clear();
+        self.scored_rois.clear();
+
+        let roi_components = self.run_length.components();
+        if self.args.component_bbox_predecode_skip_rois {
+            append_component_bbox_predecode_quads(
+                &mut self.bbox_predecode_quads,
+                roi_components.items.as_slice(),
+                self.args,
+            );
+            self.decoder.apply_into(
+                DecodeQuadsArgs {
+                    frame: self.src.as_frame(),
+                    quads: &self.bbox_predecode_quads,
+                },
+                &mut self.bbox_predecode_detections,
+            )?;
+        }
+
+        let score_rois = self.args.max_rois != usize::MAX;
+        let skip_predecoded_components = !self.bbox_predecode_detections.items.is_empty();
+        let filter_roi_components = component_roi_proposal_filter_needed(self.args);
+        for component in roi_components.items.iter().copied() {
+            if filter_roi_components && !component_passes_for_roi_proposal(component, self.args) {
+                continue;
+            }
+            if skip_predecoded_components
+                && component.area >= self.args.component_bbox_predecode_skip_min_area
+                && component_has_decoded_detection(component, &self.bbox_predecode_detections)
+            {
+                continue;
+            }
+            let roi = component_roi(component, self.args);
+            self.component_rois.push(roi);
+            if score_rois {
+                self.scored_rois.push((component_score(component), roi));
+            }
+        }
+        merge_rois(&mut self.component_rois, self.args);
+        dedupe_rois(&mut self.component_rois, self.args);
+        if score_rois && self.component_rois.len() > self.args.max_rois {
+            self.scored_rois
+                .sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+            self.component_rois.clear();
+            for (_, roi) in self.scored_rois.iter().copied().take(self.args.max_rois) {
+                self.component_rois.push(roi);
+            }
+            merge_rois(&mut self.component_rois, self.args);
+            dedupe_rois(&mut self.component_rois, self.args);
+        }
+        append_fragment_cluster_rois(
+            &mut self.component_rois,
+            roi_components.items.as_slice(),
+            self.args,
+        );
+        expand_final_rois(&mut self.component_rois, self.args);
+
+        self.tile_rescue_rois.clear();
+        let rescue_roi_args = self.args.tile_roi_rescue_args();
+        if tile_roi_rescue_should_trigger(self.args, &self.component_rois)
+            && !realtime_should_defer_low_res_tile_rescue(self.args, self.component_rois.len())
+        {
+            let tile_rescue_run_bands = if self.args.tile_roi_rescue_mask_radius.is_some()
+                || self.args.tile_roi_rescue_mask_offset.is_some()
+            {
+                let tile_rescue_mask_args = self.args.tile_roi_rescue_mask_args();
+                apply_high_pass_compact_runs_to_row_bands(
+                    &tile_rescue_mask_args,
+                    self.src.as_frame(),
+                    &mut self.tile_rescue_compact_high_pass_run_bands,
+                    ThresholdPolarity::BinaryInv,
+                )?;
+                self.tile_rescue_compact_high_pass_run_bands.as_slice()
+            } else {
+                self.compact_high_pass_run_bands.as_slice()
+            };
+            append_tile_roi_rescue_rois(
+                self.args,
+                tile_rescue_run_bands,
+                &mut self.tile_rescue_scratch,
+                &self.component_rois,
+                &mut self.tile_rescue_rois,
+            );
+        }
+        let ccl_roi_select = ccl_start.elapsed();
+
+        let roi_start = Instant::now();
+        let roi_quad_compact_high_pass_run_bands =
+            if roi_quad_uses_alternate_compact_runs(self.args) {
+                self.roi_quad_compact_high_pass_run_bands.as_slice()
+            } else {
+                self.compact_high_pass_run_bands.as_slice()
+            };
+        #[cfg(feature = "rayon")]
+        if self.args.roi_quads_parallel && !self.roi_quad_parallel_workers.is_empty() {
+            let worker_count = if should_process_roi_quads_parallel(
+                self.args,
+                &self.component_rois,
+                !self.roi_quad_parallel_workers.is_empty(),
+            ) {
+                self.roi_quad_parallel_workers.len()
+            } else {
+                1
+            };
+            process_roi_quads_parallel_compact_runs(
+                self.args,
+                self.src.as_frame(),
+                roi_quad_compact_high_pass_run_bands,
+                &self.component_rois,
+                &mut self.roi_quad_parallel_workers[..worker_count],
+                &mut self.roi_quads,
+                None,
+            )?;
+        } else {
+            process_roi_quads_serial(
+                self.args,
+                self.src.as_frame(),
+                &self.raw_frame,
+                &mut self.mask,
+                &mut self.run_image,
+                &mut self.high_pass_run_bands,
+                &mut self.compact_high_pass_run_bands,
+                &mut self.bitmask_image,
+                &mut self.compact_run_image,
+                &mut self.weak_compact_run_image,
+                &mut self.roi_high_pass_threshold,
+                &mut self.quad_finder,
+                &mut self.min_rect_contours,
+                &mut self.single_trace_contours,
+                &mut self.single_trace_quad_extractor,
+                &mut self.hull_dp_scratch,
+                &mut self.large_roi_tiles,
+                &self.component_rois,
+                &mut self.roi_morph_scratch,
+                &mut self.roi_quads,
+                None,
+            )?;
+        }
+        if !self.tile_rescue_rois.is_empty() {
+            process_roi_quads_serial(
+                rescue_roi_args,
+                self.src.as_frame(),
+                &self.raw_frame,
+                &mut self.mask,
+                &mut self.run_image,
+                &mut self.high_pass_run_bands,
+                &mut self.compact_high_pass_run_bands,
+                &mut self.bitmask_image,
+                &mut self.compact_run_image,
+                &mut self.weak_compact_run_image,
+                &mut self.tile_rescue_roi_high_pass_threshold,
+                &mut self.quad_finder,
+                &mut self.min_rect_contours,
+                &mut self.single_trace_contours,
+                &mut self.single_trace_quad_extractor,
+                &mut self.hull_dp_scratch,
+                &mut self.large_roi_tiles,
+                self.tile_rescue_rois.as_slice(),
+                &mut self.roi_morph_scratch,
+                &mut self.roi_quads,
+                None,
+            )?;
+        }
+        #[cfg(not(feature = "rayon"))]
+        process_roi_quads_serial(
+            self.args,
+            self.src.as_frame(),
+            &self.raw_frame,
+            &mut self.mask,
+            &mut self.run_image,
+            &mut self.high_pass_run_bands,
+            &mut self.compact_high_pass_run_bands,
+            &mut self.bitmask_image,
+            &mut self.compact_run_image,
+            &mut self.weak_compact_run_image,
+            &mut self.roi_high_pass_threshold,
+            &mut self.quad_finder,
+            &mut self.min_rect_contours,
+            &mut self.single_trace_contours,
+            &mut self.single_trace_quad_extractor,
+            &mut self.hull_dp_scratch,
+            &mut self.large_roi_tiles,
+            &self.component_rois,
+            &mut self.roi_morph_scratch,
+            &mut self.roi_quads,
+            None,
+        )?;
+        let roi_quads = roi_start.elapsed();
+
+        let decode_start = Instant::now();
+        append_component_bbox_quads(
+            &mut self.roi_quads,
+            roi_components.items.as_slice(),
+            self.args,
+        );
+        append_component_bbox_fallback_quads(
+            &mut self.roi_quads,
+            roi_components.items.as_slice(),
+            self.args,
+        );
+        append_fragment_projected_quads(
+            &mut self.roi_quads,
+            roi_components.items.as_slice(),
+            self.args,
+        );
+        dedup_roi_quads_before_decode(self.args, &mut self.roi_quads);
+        expand_quads_before_decode_if_requested(self.args, &mut self.roi_quads);
+        self.decoder.apply_into(
+            DecodeQuadsArgs {
+                frame: self.src.as_frame(),
+                quads: &self.roi_quads,
+            },
+            &mut self.detections,
+        )?;
+        if self.args.component_bbox_predecode_skip_rois
+            && !self.args.component_bbox_predecode_gate_only
+        {
+            self.detections
+                .items
+                .extend(self.bbox_predecode_detections.items.iter().copied());
+        }
+        if should_run_boundary_postdecode_rescue(
+            self.args,
+            self.detections.items.len(),
+            self.component_rois.len(),
+        ) {
+            self.bbox_predecode_quads.items.clear();
+            let postdecode_compact_high_pass_run_bands =
+                if roi_quad_uses_alternate_compact_runs(self.args) {
+                    self.roi_quad_compact_high_pass_run_bands.as_slice()
+                } else {
+                    self.compact_high_pass_run_bands.as_slice()
+                };
+            let band_count = self
+                .args
+                .mask_row_bands
+                .max(1)
+                .min(self.args.height)
+                .min(postdecode_compact_high_pass_run_bands.len());
+            for roi in self.component_rois.iter().copied() {
+                if roi_has_decoded_detection(roi, &self.detections) {
+                    continue;
+                }
+                if let Some(quad) = run_boundary_extrema_quad(
+                    self.args,
+                    postdecode_compact_high_pass_run_bands,
+                    band_count,
+                    roi,
+                ) {
+                    self.bbox_predecode_quads.items.push(quad);
+                }
+            }
+            if !self.bbox_predecode_quads.items.is_empty() {
+                self.bbox_predecode_detections.items.clear();
+                self.decoder.apply_into(
+                    DecodeQuadsArgs {
+                        frame: self.src.as_frame(),
+                        quads: &self.bbox_predecode_quads,
+                    },
+                    &mut self.bbox_predecode_detections,
+                )?;
+                self.detections
+                    .items
+                    .extend(self.bbox_predecode_detections.items.iter().copied());
+            }
+        }
+        postprocess_detections_for_rescue_trigger(self.args, &self.raw_frame, &mut self.detections);
+        if !self.args.disable_weak_rescue
+            && let Some(weak_rescue_plan) = realtime_weak_rescue_plan(
+                self.args,
+                &self.raw_frame,
+                self.detections.items.len(),
+                &self.component_rois,
+            )
+        {
+            let weak_rescue_args = weak_rescue_plan.args;
+            ensure_box_high_pass_threshold_config(
+                &mut self.weak_rescue_roi_high_pass_threshold,
+                weak_rescue_args,
+            );
+            let sparse_wide_rescue = realtime_sparse_wide_sheet_under_detected(
+                self.args,
+                self.detections.items.len(),
+                &self.component_rois,
+            );
+            let mut weak_rescue_satisfied = false;
+            let weak_rescue_detection_count_before = self.detections.items.len();
+            let mut weak_rescue_roi_only_detection_count = 0usize;
+            if !self.component_rois.is_empty() {
+                let mut roi_only_args = weak_rescue_args;
+                roi_only_args.roi_mask_mode = RoiMaskMode::FrameRoiThreshold;
+                roi_only_args.roi_quads_local_mask = false;
+                roi_only_args.roi_quads_parallel = false;
+                if self.component_rois.len() > 8 {
+                    roi_only_args.mask_radius = roi_only_args.mask_radius.min(7);
+                    roi_only_args.mask_offset = roi_only_args.mask_offset.max(3);
+                }
+
+                self.weak_rescue_rois.clear();
+                self.weak_rescue_rois
+                    .extend(self.component_rois.iter().copied());
+                self.weak_rescue_quads.items.clear();
+                process_roi_quads_serial(
+                    roi_only_args,
+                    self.src.as_frame(),
+                    &self.raw_frame,
+                    &mut self.mask,
+                    &mut self.run_image,
+                    &mut self.high_pass_run_bands,
+                    &mut self.weak_rescue_compact_high_pass_run_bands,
+                    &mut self.bitmask_image,
+                    &mut self.compact_run_image,
+                    &mut self.weak_compact_run_image,
+                    &mut self.weak_rescue_roi_high_pass_threshold,
+                    &mut self.quad_finder,
+                    &mut self.min_rect_contours,
+                    &mut self.single_trace_contours,
+                    &mut self.single_trace_quad_extractor,
+                    &mut self.hull_dp_scratch,
+                    &mut self.large_roi_tiles,
+                    self.weak_rescue_rois.as_slice(),
+                    &mut self.roi_morph_scratch,
+                    &mut self.weak_rescue_quads,
+                    None,
+                )?;
+                dedup_roi_quads_before_decode(roi_only_args, &mut self.weak_rescue_quads);
+                expand_quads_before_decode_if_requested(roi_only_args, &mut self.weak_rescue_quads);
+                if !self.weak_rescue_quads.items.is_empty() {
+                    self.weak_rescue_detections.items.clear();
+                    self.decoder.apply_into(
+                        DecodeQuadsArgs {
+                            frame: self.src.as_frame(),
+                            quads: &self.weak_rescue_quads,
+                        },
+                        &mut self.weak_rescue_detections,
+                    )?;
+                    weak_rescue_roi_only_detection_count =
+                        self.weak_rescue_detections.items.len();
+                    if !self.weak_rescue_detections.items.is_empty() {
+                        let before_roi_only_detections = self.detections.items.len();
+                        let mut candidate_detections = self.detections.clone();
+                        candidate_detections
+                            .items
+                            .extend(self.weak_rescue_detections.items.iter().copied());
+                        postprocess_detections_for_rescue_trigger(
+                            self.args,
+                            &self.raw_frame,
+                            &mut candidate_detections,
+                        );
+                        let after_roi_only_detections = candidate_detections.items.len();
+                        self.detections = candidate_detections;
+                        self.roi_quads
+                            .items
+                            .extend(self.weak_rescue_quads.items.iter().copied());
+                        dedup_roi_quads_before_decode(self.args, &mut self.roi_quads);
+                        weak_rescue_satisfied = weak_rescue_roi_only_should_skip_full(
+                            self.args,
+                            weak_rescue_plan.kind,
+                            &self.raw_frame,
+                            before_roi_only_detections,
+                            after_roi_only_detections,
+                            weak_rescue_roi_only_detection_count,
+                            &self.component_rois,
+                        );
+                    }
+                }
+            }
+            if !weak_rescue_satisfied {
+                weak_rescue_satisfied = weak_rescue_roi_only_should_skip_full(
+                    self.args,
+                    weak_rescue_plan.kind,
+                    &self.raw_frame,
+                    weak_rescue_detection_count_before,
+                    self.detections.items.len(),
+                    weak_rescue_roi_only_detection_count,
+                    &self.component_rois,
+                );
+            }
+            if !weak_rescue_satisfied
+                && self.args.weak_rescue_hole_source_normal
+                && self.args.weak_rescue_hole_skip_full_min_detections > 0
+            {
+                self.weak_rescue_quads.items.clear();
+                let normal_band_count = self
+                    .args
+                    .mask_row_bands
+                    .max(1)
+                    .min(self.args.height)
+                    .min(self.compact_high_pass_run_bands.len());
+                append_weak_rescue_hole_quads(
+                    self.args,
+                    &self.compact_high_pass_run_bands,
+                    normal_band_count,
+                    &mut self.weak_rescue_hole_run_length,
+                    &mut self.weak_rescue_quads,
+                )?;
+                append_weak_rescue_hole_cluster_quads(
+                    self.args,
+                    &self.compact_high_pass_run_bands,
+                    normal_band_count,
+                    &mut self.weak_rescue_hole_run_length,
+                    &mut self.weak_rescue_quads,
+                )?;
+                if !self.weak_rescue_quads.items.is_empty() {
+                    dedup_roi_quads_before_decode(self.args, &mut self.weak_rescue_quads);
+                    expand_quads_before_decode_if_requested(self.args, &mut self.weak_rescue_quads);
+                    self.weak_rescue_hole_detections.items.clear();
+                    self.decoder.apply_into(
+                        DecodeQuadsArgs {
+                            frame: self.src.as_frame(),
+                            quads: &self.weak_rescue_quads,
+                        },
+                        &mut self.weak_rescue_hole_detections,
+                    )?;
+                    if self.weak_rescue_hole_detections.items.len()
+                        >= self.args.weak_rescue_hole_skip_full_min_detections
+                    {
+                        self.detections
+                            .items
+                            .extend(self.weak_rescue_hole_detections.items.iter().copied());
+                        self.roi_quads
+                            .items
+                            .extend(self.weak_rescue_quads.items.iter().copied());
+                        dedup_roi_quads_before_decode(self.args, &mut self.roi_quads);
+                        weak_rescue_satisfied = true;
+                    } else {
+                        self.weak_rescue_quads.items.clear();
+                    }
+                }
+            }
+            if !weak_rescue_satisfied && !sparse_wide_rescue {
+                apply_high_pass_compact_runs_to_row_bands(
+                    &weak_rescue_args,
+                    self.src.as_frame(),
+                    &mut self.weak_rescue_compact_high_pass_run_bands,
+                    ThresholdPolarity::BinaryInv,
+                )?;
+                let band_count = weak_rescue_args
+                    .mask_row_bands
+                    .max(1)
+                    .min(weak_rescue_args.height)
+                    .min(self.weak_rescue_compact_high_pass_run_bands.len());
+                self.weak_rescue_rois.clear();
+                if weak_rescue_args.weak_rescue_edge_tile_proposal {
+                    propose_edge_tile_roi_components_from_compact_run_bands(
+                        weak_rescue_args,
+                        &self.weak_rescue_compact_high_pass_run_bands,
+                        &mut self.tile_rescue_scratch,
+                    );
+                    for component in self.tile_rescue_scratch.components.items.iter().copied() {
+                        if component_passes_for_weak_rescue_roi_proposal(
+                            component,
+                            weak_rescue_args,
+                        ) {
+                            self.weak_rescue_rois
+                                .push(component_roi(component, weak_rescue_args));
+                        }
+                    }
+                } else if weak_rescue_args.tile_roi_proposal {
+                    propose_tile_roi_components_from_compact_run_bands(
+                        weak_rescue_args,
+                        &self.weak_rescue_compact_high_pass_run_bands,
+                        &mut self.tile_rescue_scratch,
+                    );
+                    for component in self.tile_rescue_scratch.components.items.iter().copied() {
+                        if component_passes_for_weak_rescue_roi_proposal(
+                            component,
+                            weak_rescue_args,
+                        ) {
+                            self.weak_rescue_rois
+                                .push(component_roi(component, weak_rescue_args));
+                        }
+                    }
+                } else if weak_rescue_args.weak_rescue_missing_tile_proposal {
+                    propose_missing_tile_roi_components_from_compact_run_bands(
+                        weak_rescue_args,
+                        &self.weak_rescue_compact_high_pass_run_bands,
+                        &self.compact_high_pass_run_bands,
+                        &mut self.tile_rescue_scratch,
+                    );
+                    for component in self.tile_rescue_scratch.components.items.iter().copied() {
+                        if component_passes_for_weak_rescue_roi_proposal(
+                            component,
+                            weak_rescue_args,
+                        ) {
+                            self.weak_rescue_rois
+                                .push(component_roi(component, weak_rescue_args));
+                        }
+                    }
+                } else {
+                    let run_count_hint = compact_high_pass_run_count(
+                        &self.weak_rescue_compact_high_pass_run_bands,
+                        band_count,
+                    );
+                    let bands = self.weak_rescue_compact_high_pass_run_bands[..band_count]
+                        .iter()
+                        .map(|(_, runs, row_start)| (*row_start, runs));
+                    if weak_rescue_args.ccl_run_dilate_x > 0 {
+                        self.weak_rescue_run_length
+                            .apply_sorted_binary_runs_without_label_image_with_component_filter(
+                                weak_rescue_args.width as u32,
+                                weak_rescue_args.height as u32,
+                                DilatedCompactRunBandIter::new(
+                                    &self.weak_rescue_compact_high_pass_run_bands,
+                                    band_count,
+                                    weak_rescue_args.ccl_run_dilate_x,
+                                    weak_rescue_args.width,
+                                ),
+                                run_count_hint,
+                                component_filter_config(weak_rescue_args),
+                            )?;
+                    } else if weak_rescue_args.ccl_min_run_width > 1 {
+                        self.weak_rescue_run_length
+                            .apply_sorted_binary_runs_without_label_image_with_component_filter(
+                                weak_rescue_args.width as u32,
+                                weak_rescue_args.height as u32,
+                                MinWidthCompactRunBandIter::new(
+                                    &self.weak_rescue_compact_high_pass_run_bands,
+                                    band_count,
+                                    weak_rescue_args.ccl_min_run_width,
+                                ),
+                                run_count_hint,
+                                component_filter_config(weak_rescue_args),
+                            )?;
+                    } else if weak_rescue_args.ccl_row_merge_gap > 0 {
+                        self.weak_rescue_run_length
+                            .apply_sorted_binary_runs_without_label_image_with_component_filter(
+                                weak_rescue_args.width as u32,
+                                weak_rescue_args.height as u32,
+                                MergedCompactRunBandIter::new(
+                                    &self.weak_rescue_compact_high_pass_run_bands,
+                                    band_count,
+                                    weak_rescue_args.ccl_row_merge_gap,
+                                ),
+                                run_count_hint,
+                                component_filter_config(weak_rescue_args),
+                            )?;
+                    } else if weak_rescue_args.ccl_prune_isolated_run_width > 0 {
+                        self.weak_rescue_run_length
+                            .apply_sorted_binary_runs_without_label_image_with_component_filter(
+                                weak_rescue_args.width as u32,
+                                weak_rescue_args.height as u32,
+                                PrunedCompactRunBandIter::new(
+                                    &self.weak_rescue_compact_high_pass_run_bands,
+                                    band_count,
+                                    weak_rescue_args.ccl_prune_isolated_run_width,
+                                    weak_rescue_args.ccl_prune_isolated_run_gap,
+                                ),
+                                run_count_hint,
+                                component_filter_config(weak_rescue_args),
+                            )?;
+                    } else {
+                        self.weak_rescue_run_length
+                            .apply_compact_run_bands_without_label_image_with_component_filter(
+                                weak_rescue_args.width as u32,
+                                weak_rescue_args.height as u32,
+                                bands,
+                                run_count_hint,
+                                component_filter_config(weak_rescue_args),
+                            )?;
+                    }
+
+                    for component in self
+                        .weak_rescue_run_length
+                        .components()
+                        .items
+                        .iter()
+                        .copied()
+                    {
+                        if component_passes_for_weak_rescue_roi_proposal(
+                            component,
+                            weak_rescue_args,
+                        ) {
+                            self.weak_rescue_rois
+                                .push(component_roi(component, weak_rescue_args));
+                        }
+                    }
+                }
+                self.weak_rescue_quads.items.clear();
+                let mut weak_rescue_hole_skip_full = false;
+                if weak_rescue_args.weak_rescue_component_project_quads
+                    && weak_rescue_args.weak_rescue_component_project_skip_full_min_detections > 0
+                    && !weak_rescue_args.tile_roi_proposal
+                    && !weak_rescue_args.weak_rescue_edge_tile_proposal
+                    && !weak_rescue_args.weak_rescue_missing_tile_proposal
+                {
+                    append_weak_rescue_component_project_quads(
+                        &mut self.weak_rescue_quads,
+                        self.weak_rescue_run_length.components().items.as_slice(),
+                        weak_rescue_args,
+                    );
+                    dedup_roi_quads_before_decode(weak_rescue_args, &mut self.weak_rescue_quads);
+                    expand_quads_before_decode_if_requested(
+                        weak_rescue_args,
+                        &mut self.weak_rescue_quads,
+                    );
+                    if !self.weak_rescue_quads.items.is_empty() {
+                        self.weak_rescue_detections.items.clear();
+                        self.decoder.apply_into(
+                            DecodeQuadsArgs {
+                                frame: self.src.as_frame(),
+                                quads: &self.weak_rescue_quads,
+                            },
+                            &mut self.weak_rescue_detections,
+                        )?;
+                        let mut candidate_detections = self.detections.clone();
+                        candidate_detections
+                            .items
+                            .extend(self.weak_rescue_detections.items.iter().copied());
+                        postprocess_detections_for_rescue_trigger(
+                            self.args,
+                            &self.raw_frame,
+                            &mut candidate_detections,
+                        );
+                        if candidate_detections.items.len()
+                            >= weak_rescue_args
+                                .weak_rescue_component_project_skip_full_min_detections
+                        {
+                            self.detections = candidate_detections;
+                            self.roi_quads
+                                .items
+                                .extend(self.weak_rescue_quads.items.iter().copied());
+                            dedup_roi_quads_before_decode(self.args, &mut self.roi_quads);
+                            weak_rescue_hole_skip_full = true;
+                        }
+                    }
+                    if !weak_rescue_hole_skip_full {
+                        self.weak_rescue_quads.items.clear();
+                    }
+                }
+                if !weak_rescue_hole_skip_full
+                    && weak_rescue_args.weak_rescue_component_perimeter_quads
+                    && weak_rescue_args.weak_rescue_component_perimeter_skip_full_min_detections > 0
+                    && !weak_rescue_args.tile_roi_proposal
+                    && !weak_rescue_args.weak_rescue_edge_tile_proposal
+                    && !weak_rescue_args.weak_rescue_missing_tile_proposal
+                {
+                    append_weak_rescue_component_perimeter_quads(
+                        &mut self.weak_rescue_quads,
+                        self.weak_rescue_run_length.components().items.as_slice(),
+                        weak_rescue_args,
+                    );
+                    dedup_roi_quads_before_decode(weak_rescue_args, &mut self.weak_rescue_quads);
+                    expand_quads_before_decode_if_requested(
+                        weak_rescue_args,
+                        &mut self.weak_rescue_quads,
+                    );
+                    if !self.weak_rescue_quads.items.is_empty() {
+                        self.weak_rescue_detections.items.clear();
+                        self.decoder.apply_into(
+                            DecodeQuadsArgs {
+                                frame: self.src.as_frame(),
+                                quads: &self.weak_rescue_quads,
+                            },
+                            &mut self.weak_rescue_detections,
+                        )?;
+                        let mut candidate_detections = self.detections.clone();
+                        candidate_detections
+                            .items
+                            .extend(self.weak_rescue_detections.items.iter().copied());
+                        postprocess_detections_for_rescue_trigger(
+                            self.args,
+                            &self.raw_frame,
+                            &mut candidate_detections,
+                        );
+                        if candidate_detections.items.len()
+                            >= weak_rescue_args
+                                .weak_rescue_component_perimeter_skip_full_min_detections
+                        {
+                            self.detections = candidate_detections;
+                            self.roi_quads
+                                .items
+                                .extend(self.weak_rescue_quads.items.iter().copied());
+                            dedup_roi_quads_before_decode(self.args, &mut self.roi_quads);
+                            weak_rescue_hole_skip_full = true;
+                        }
+                    }
+                    if !weak_rescue_hole_skip_full {
+                        self.weak_rescue_quads.items.clear();
+                    }
+                }
+                if !weak_rescue_hole_skip_full
+                    && weak_rescue_args.weak_rescue_component_pca_quads
+                    && weak_rescue_args.weak_rescue_component_pca_skip_full_min_detections > 0
+                    && !weak_rescue_args.tile_roi_proposal
+                    && !weak_rescue_args.weak_rescue_edge_tile_proposal
+                    && !weak_rescue_args.weak_rescue_missing_tile_proposal
+                {
+                    append_weak_rescue_component_pca_quads(
+                        &mut self.weak_rescue_quads,
+                        self.weak_rescue_run_length.components().items.as_slice(),
+                        weak_rescue_args,
+                    );
+                    dedup_roi_quads_before_decode(weak_rescue_args, &mut self.weak_rescue_quads);
+                    expand_quads_before_decode_if_requested(
+                        weak_rescue_args,
+                        &mut self.weak_rescue_quads,
+                    );
+                    if !self.weak_rescue_quads.items.is_empty() {
+                        self.weak_rescue_detections.items.clear();
+                        self.decoder.apply_into(
+                            DecodeQuadsArgs {
+                                frame: self.src.as_frame(),
+                                quads: &self.weak_rescue_quads,
+                            },
+                            &mut self.weak_rescue_detections,
+                        )?;
+                        let mut candidate_detections = self.detections.clone();
+                        candidate_detections
+                            .items
+                            .extend(self.weak_rescue_detections.items.iter().copied());
+                        postprocess_detections_for_rescue_trigger(
+                            self.args,
+                            &self.raw_frame,
+                            &mut candidate_detections,
+                        );
+                        if candidate_detections.items.len()
+                            >= weak_rescue_args.weak_rescue_component_pca_skip_full_min_detections
+                        {
+                            self.detections = candidate_detections;
+                            self.roi_quads
+                                .items
+                                .extend(self.weak_rescue_quads.items.iter().copied());
+                            dedup_roi_quads_before_decode(self.args, &mut self.roi_quads);
+                            weak_rescue_hole_skip_full = true;
+                        }
+                    }
+                    if !weak_rescue_hole_skip_full {
+                        self.weak_rescue_quads.items.clear();
+                    }
+                }
+                if !weak_rescue_hole_skip_full
+                    && weak_rescue_args.weak_rescue_component_grid_quads
+                    && weak_rescue_args.weak_rescue_component_grid_skip_full_min_detections > 0
+                    && !weak_rescue_args.tile_roi_proposal
+                    && !weak_rescue_args.weak_rescue_edge_tile_proposal
+                    && !weak_rescue_args.weak_rescue_missing_tile_proposal
+                {
+                    append_weak_rescue_component_grid_quads(
+                        &mut self.weak_rescue_quads,
+                        self.weak_rescue_run_length.components().items.as_slice(),
+                        weak_rescue_args,
+                    );
+                    dedup_roi_quads_before_decode(weak_rescue_args, &mut self.weak_rescue_quads);
+                    expand_quads_before_decode_if_requested(
+                        weak_rescue_args,
+                        &mut self.weak_rescue_quads,
+                    );
+                    if !self.weak_rescue_quads.items.is_empty() {
+                        self.weak_rescue_detections.items.clear();
+                        self.decoder.apply_into(
+                            DecodeQuadsArgs {
+                                frame: self.src.as_frame(),
+                                quads: &self.weak_rescue_quads,
+                            },
+                            &mut self.weak_rescue_detections,
+                        )?;
+                        let mut candidate_detections = self.detections.clone();
+                        candidate_detections
+                            .items
+                            .extend(self.weak_rescue_detections.items.iter().copied());
+                        postprocess_detections_for_rescue_trigger(
+                            self.args,
+                            &self.raw_frame,
+                            &mut candidate_detections,
+                        );
+                        if candidate_detections.items.len()
+                            >= weak_rescue_args.weak_rescue_component_grid_skip_full_min_detections
+                        {
+                            self.detections = candidate_detections;
+                            self.roi_quads
+                                .items
+                                .extend(self.weak_rescue_quads.items.iter().copied());
+                            dedup_roi_quads_before_decode(self.args, &mut self.roi_quads);
+                            weak_rescue_hole_skip_full = true;
+                        }
+                    }
+                    if !weak_rescue_hole_skip_full {
+                        self.weak_rescue_quads.items.clear();
+                    }
+                }
+                if !weak_rescue_hole_skip_full
+                    && weak_rescue_args.weak_rescue_component_neighbor_project_quads
+                    && weak_rescue_args
+                        .weak_rescue_component_neighbor_project_skip_full_min_detections
+                        > 0
+                    && !weak_rescue_args.tile_roi_proposal
+                    && !weak_rescue_args.weak_rescue_edge_tile_proposal
+                    && !weak_rescue_args.weak_rescue_missing_tile_proposal
+                {
+                    append_weak_rescue_component_neighbor_project_quads(
+                        &mut self.weak_rescue_quads,
+                        self.weak_rescue_run_length.components().items.as_slice(),
+                        &self.detections,
+                        weak_rescue_args,
+                    );
+                    dedup_roi_quads_before_decode(weak_rescue_args, &mut self.weak_rescue_quads);
+                    expand_quads_before_decode_if_requested(
+                        weak_rescue_args,
+                        &mut self.weak_rescue_quads,
+                    );
+                    if !self.weak_rescue_quads.items.is_empty() {
+                        self.weak_rescue_detections.items.clear();
+                        self.decoder.apply_into(
+                            DecodeQuadsArgs {
+                                frame: self.src.as_frame(),
+                                quads: &self.weak_rescue_quads,
+                            },
+                            &mut self.weak_rescue_detections,
+                        )?;
+                        let mut candidate_detections = self.detections.clone();
+                        candidate_detections
+                            .items
+                            .extend(self.weak_rescue_detections.items.iter().copied());
+                        postprocess_detections_for_rescue_trigger(
+                            self.args,
+                            &self.raw_frame,
+                            &mut candidate_detections,
+                        );
+                        if candidate_detections.items.len()
+                            >= weak_rescue_args
+                                .weak_rescue_component_neighbor_project_skip_full_min_detections
+                        {
+                            self.detections = candidate_detections;
+                            self.roi_quads
+                                .items
+                                .extend(self.weak_rescue_quads.items.iter().copied());
+                            dedup_roi_quads_before_decode(self.args, &mut self.roi_quads);
+                            weak_rescue_hole_skip_full = true;
+                        }
+                    }
+                    if !weak_rescue_hole_skip_full {
+                        self.weak_rescue_quads.items.clear();
+                    }
+                }
+                if !weak_rescue_hole_skip_full
+                    && weak_rescue_args.weak_rescue_component_lattice_quads
+                    && weak_rescue_args.weak_rescue_component_lattice_skip_full_min_detections > 0
+                    && !weak_rescue_args.tile_roi_proposal
+                    && !weak_rescue_args.weak_rescue_edge_tile_proposal
+                    && !weak_rescue_args.weak_rescue_missing_tile_proposal
+                {
+                    append_weak_rescue_component_lattice_quads(
+                        &mut self.weak_rescue_quads,
+                        self.weak_rescue_run_length.components().items.as_slice(),
+                        &self.detections,
+                        weak_rescue_args,
+                    );
+                    expand_quads_before_decode_if_requested(
+                        weak_rescue_args,
+                        &mut self.weak_rescue_quads,
+                    );
+                    if !self.weak_rescue_quads.items.is_empty() {
+                        self.weak_rescue_detections.items.clear();
+                        self.decoder.apply_into(
+                            DecodeQuadsArgs {
+                                frame: self.src.as_frame(),
+                                quads: &self.weak_rescue_quads,
+                            },
+                            &mut self.weak_rescue_detections,
+                        )?;
+                        let mut candidate_detections = self.detections.clone();
+                        candidate_detections
+                            .items
+                            .extend(self.weak_rescue_detections.items.iter().copied());
+                        postprocess_detections_for_rescue_trigger(
+                            self.args,
+                            &self.raw_frame,
+                            &mut candidate_detections,
+                        );
+                        if candidate_detections.items.len()
+                            >= weak_rescue_args
+                                .weak_rescue_component_lattice_skip_full_min_detections
+                        {
+                            self.detections = candidate_detections;
+                            self.roi_quads
+                                .items
+                                .extend(self.weak_rescue_quads.items.iter().copied());
+                            dedup_roi_quads_before_decode(self.args, &mut self.roi_quads);
+                            weak_rescue_hole_skip_full = true;
+                        }
+                    }
+                    if !weak_rescue_hole_skip_full {
+                        self.weak_rescue_quads.items.clear();
+                    }
+                }
+                if weak_rescue_args.weak_rescue_component_boundary_quads
+                    && !self.weak_rescue_rois.is_empty()
+                {
+                    if weak_rescue_args.weak_rescue_component_boundary_line_fit {
+                        append_run_boundary_line_fit_quads_for_rois(
+                            weak_rescue_args,
+                            &self.weak_rescue_compact_high_pass_run_bands,
+                            &mut self.weak_rescue_boundary_points,
+                            self.weak_rescue_rois.as_slice(),
+                            &mut self.weak_rescue_quads,
+                        );
+                    } else if weak_rescue_args.weak_rescue_component_boundary_extrema {
+                        append_run_boundary_rescue_quads_for_rois(
+                            weak_rescue_args,
+                            &self.weak_rescue_compact_high_pass_run_bands,
+                            self.weak_rescue_rois.as_slice(),
+                            &mut self.weak_rescue_quads,
+                        );
+                    } else {
+                        append_run_boundary_hull_dp_quads_for_rois(
+                            weak_rescue_args,
+                            &self.weak_rescue_compact_high_pass_run_bands,
+                            &mut self.weak_rescue_boundary_points,
+                            &mut self.roi_morph_scratch.hull,
+                            &mut self.roi_morph_scratch.hull_points,
+                            &mut self.hull_dp_scratch,
+                            self.weak_rescue_rois.as_slice(),
+                            &mut self.weak_rescue_quads,
+                        );
+                    }
+                    if !self.weak_rescue_quads.items.is_empty() {
+                        dedup_roi_quads_before_decode(
+                            weak_rescue_args,
+                            &mut self.weak_rescue_quads,
+                        );
+                        expand_quads_before_decode_if_requested(
+                            weak_rescue_args,
+                            &mut self.weak_rescue_quads,
+                        );
+                        self.weak_rescue_detections.items.clear();
+                        self.decoder.apply_into(
+                            DecodeQuadsArgs {
+                                frame: self.src.as_frame(),
+                                quads: &self.weak_rescue_quads,
+                            },
+                            &mut self.weak_rescue_detections,
+                        )?;
+                        if weak_rescue_args.weak_rescue_component_boundary_merge_detections
+                            || weak_rescue_args
+                                .weak_rescue_component_boundary_skip_full_min_detections
+                                > 0
+                        {
+                            let mut candidate_detections = self.detections.clone();
+                            candidate_detections
+                                .items
+                                .extend(self.weak_rescue_detections.items.iter().copied());
+                            postprocess_detections_for_rescue_trigger(
+                                self.args,
+                                &self.raw_frame,
+                                &mut candidate_detections,
+                            );
+                            let should_skip_full = weak_rescue_args
+                                .weak_rescue_component_boundary_skip_full_min_detections
+                                > 0
+                                && candidate_detections.items.len()
+                                    >= weak_rescue_args
+                                        .weak_rescue_component_boundary_skip_full_min_detections;
+                            if weak_rescue_args.weak_rescue_component_boundary_merge_detections
+                                || should_skip_full
+                            {
+                                self.detections = candidate_detections;
+                                self.component_rois
+                                    .extend(self.weak_rescue_rois.iter().copied());
+                                dedupe_rois(&mut self.component_rois, self.args);
+                                self.roi_quads
+                                    .items
+                                    .extend(self.weak_rescue_quads.items.iter().copied());
+                                dedup_roi_quads_before_decode(self.args, &mut self.roi_quads);
+                                weak_rescue_hole_skip_full = should_skip_full;
+                            }
+                        }
+                    }
+                    if !weak_rescue_hole_skip_full {
+                        self.weak_rescue_quads.items.clear();
+                    }
+                }
+
+                if !weak_rescue_hole_skip_full {
+                    if !weak_rescue_args.weak_rescue_disable_merge {
+                        merge_rois(&mut self.weak_rescue_rois, weak_rescue_args);
+                        dedupe_rois(&mut self.weak_rescue_rois, weak_rescue_args);
+                    }
+                    expand_final_rois(&mut self.weak_rescue_rois, weak_rescue_args);
+                    split_single_full_rescue_roi_if_requested(
+                        weak_rescue_args,
+                        &mut self.weak_rescue_rois,
+                    );
+                    trim_frame_like_weak_rescue_rois_from_compact_runs(
+                        weak_rescue_args,
+                        &self.weak_rescue_compact_high_pass_run_bands,
+                        band_count,
+                        &mut self.weak_rescue_rois,
+                    );
+                }
+
+                if !weak_rescue_hole_skip_full {
+                    append_weak_rescue_hole_quads(
+                        weak_rescue_args,
+                        &self.weak_rescue_compact_high_pass_run_bands,
+                        band_count,
+                        &mut self.weak_rescue_hole_run_length,
+                        &mut self.weak_rescue_quads,
+                    )?;
+                    append_weak_rescue_hole_cluster_quads(
+                        weak_rescue_args,
+                        &self.weak_rescue_compact_high_pass_run_bands,
+                        band_count,
+                        &mut self.weak_rescue_hole_run_length,
+                        &mut self.weak_rescue_quads,
+                    )?;
+                    if self.args.weak_rescue_hole_skip_full_min_detections > 0
+                        && !self.weak_rescue_quads.items.is_empty()
+                    {
+                        dedup_roi_quads_before_decode(
+                            weak_rescue_args,
+                            &mut self.weak_rescue_quads,
+                        );
+                        expand_quads_before_decode_if_requested(
+                            weak_rescue_args,
+                            &mut self.weak_rescue_quads,
+                        );
+                        self.weak_rescue_hole_detections.items.clear();
+                        self.decoder.apply_into(
+                            DecodeQuadsArgs {
+                                frame: self.src.as_frame(),
+                                quads: &self.weak_rescue_quads,
+                            },
+                            &mut self.weak_rescue_hole_detections,
+                        )?;
+                        if self.weak_rescue_hole_detections.items.len()
+                            >= self.args.weak_rescue_hole_skip_full_min_detections
+                        {
+                            self.detections
+                                .items
+                                .extend(self.weak_rescue_hole_detections.items.iter().copied());
+                            self.component_rois
+                                .extend(self.weak_rescue_rois.iter().copied());
+                            dedupe_rois(&mut self.component_rois, self.args);
+                            self.roi_quads
+                                .items
+                                .extend(self.weak_rescue_quads.items.iter().copied());
+                            dedup_roi_quads_before_decode(self.args, &mut self.roi_quads);
+                            weak_rescue_hole_skip_full = true;
+                        } else {
+                            self.weak_rescue_quads.items.clear();
+                        }
+                    }
+                }
+                if !weak_rescue_hole_skip_full
+                    && !weak_rescue_run_boundary_only_candidate(
+                        self.args,
+                        self.detections.items.len(),
+                        &self.component_rois,
+                        weak_rescue_args,
+                    )
+                {
+                    let trace_args = weak_rescue_args;
+                    let trace_rois = self.weak_rescue_rois.as_slice();
+                    #[cfg(feature = "rayon")]
+                    if trace_args.roi_quads_parallel
+                        && !self.roi_quad_parallel_workers.is_empty()
+                        && roi_quads_parallel_supported(trace_args)
+                    {
+                        let worker_count = if should_process_roi_quads_parallel(
+                            trace_args,
+                            trace_rois,
+                            !self.roi_quad_parallel_workers.is_empty(),
+                        ) {
+                            self.roi_quad_parallel_workers.len()
+                        } else {
+                            1
+                        };
+                        process_roi_quads_parallel_compact_runs(
+                            trace_args,
+                            self.src.as_frame(),
+                            &self.weak_rescue_compact_high_pass_run_bands,
+                            trace_rois,
+                            &mut self.roi_quad_parallel_workers[..worker_count],
+                            &mut self.weak_rescue_quads,
+                            None,
+                        )?;
+                    } else {
+                        process_roi_quads_serial(
+                            trace_args,
+                            self.src.as_frame(),
+                            &self.raw_frame,
+                            &mut self.mask,
+                            &mut self.run_image,
+                            &mut self.high_pass_run_bands,
+                            &mut self.weak_rescue_compact_high_pass_run_bands,
+                            &mut self.bitmask_image,
+                            &mut self.compact_run_image,
+                            &mut self.weak_compact_run_image,
+                            &mut self.weak_rescue_roi_high_pass_threshold,
+                            &mut self.quad_finder,
+                            &mut self.min_rect_contours,
+                            &mut self.single_trace_contours,
+                            &mut self.single_trace_quad_extractor,
+                            &mut self.hull_dp_scratch,
+                            &mut self.large_roi_tiles,
+                            trace_rois,
+                            &mut self.roi_morph_scratch,
+                            &mut self.weak_rescue_quads,
+                            None,
+                        )?;
+                    }
+                    #[cfg(not(feature = "rayon"))]
+                    process_roi_quads_serial(
+                        trace_args,
+                        self.src.as_frame(),
+                        &self.raw_frame,
+                        &mut self.mask,
+                        &mut self.run_image,
+                        &mut self.high_pass_run_bands,
+                        &mut self.weak_rescue_compact_high_pass_run_bands,
+                        &mut self.bitmask_image,
+                        &mut self.compact_run_image,
+                        &mut self.weak_compact_run_image,
+                        &mut self.weak_rescue_roi_high_pass_threshold,
+                        &mut self.quad_finder,
+                        &mut self.min_rect_contours,
+                        &mut self.single_trace_contours,
+                        &mut self.single_trace_quad_extractor,
+                        &mut self.hull_dp_scratch,
+                        &mut self.large_roi_tiles,
+                        trace_rois,
+                        &mut self.roi_morph_scratch,
+                        &mut self.weak_rescue_quads,
+                        None,
+                    )?;
+                }
+                if !weak_rescue_hole_skip_full {
+                    append_run_boundary_rescue_quads_for_rois(
+                        weak_rescue_args,
+                        &self.weak_rescue_compact_high_pass_run_bands,
+                        self.weak_rescue_rois.as_slice(),
+                        &mut self.weak_rescue_quads,
+                    );
+                    if !weak_rescue_args.tile_roi_proposal
+                        && !weak_rescue_args.weak_rescue_edge_tile_proposal
+                        && !weak_rescue_args.weak_rescue_missing_tile_proposal
+                    {
+                        append_weak_rescue_component_candidate_quads(
+                            &mut self.weak_rescue_quads,
+                            self.weak_rescue_run_length.components().items.as_slice(),
+                            &self.detections,
+                            weak_rescue_args,
+                        );
+                    }
+                    dedup_roi_quads_before_decode(weak_rescue_args, &mut self.weak_rescue_quads);
+                    expand_quads_before_decode_if_requested(
+                        weak_rescue_args,
+                        &mut self.weak_rescue_quads,
+                    );
+                }
+                if !weak_rescue_hole_skip_full && !self.weak_rescue_quads.items.is_empty() {
+                    self.weak_rescue_detections.items.clear();
+                    self.decoder.apply_into(
+                        DecodeQuadsArgs {
+                            frame: self.src.as_frame(),
+                            quads: &self.weak_rescue_quads,
+                        },
+                        &mut self.weak_rescue_detections,
+                    )?;
+                    self.detections
+                        .items
+                        .extend(self.weak_rescue_detections.items.iter().copied());
+                    if weak_rescue_args.tile_roi_proposal {
+                        postprocess_detections_for_rescue_trigger(
+                            weak_rescue_args,
+                            &self.raw_frame,
+                            &mut self.detections,
+                        );
+                    }
+                    self.component_rois
+                        .extend(self.weak_rescue_rois.iter().copied());
+                    dedupe_rois(&mut self.component_rois, self.args);
+                    self.roi_quads
+                        .items
+                        .extend(self.weak_rescue_quads.items.iter().copied());
+                    dedup_roi_quads_before_decode(self.args, &mut self.roi_quads);
+                }
+            }
+        }
+        postprocess_detections(self.args, &self.raw_frame, &mut self.detections);
+        let decode_post = decode_start.elapsed();
+
+        self.output_rois.clear();
+        self.output_rois.extend(self.component_rois.iter().copied());
+        self.output_rois
+            .extend(self.tile_rescue_rois.iter().copied());
+
+        Ok(RealtimeComponentPrefilterOutput {
+            rois: &self.output_rois,
+            quads: &self.roi_quads,
+            detections: &self.detections,
+            timing: RealtimeComponentPrefilterTiming {
+                total: total_start.elapsed(),
+                mask_prep,
+                ccl_roi_select,
+                roi_quads,
+                decode_post,
+            },
+        })
+    }
+
+    pub(crate) fn materialize_threshold_mask(
+        &mut self,
+    ) -> Result<&MaskFrame, Box<dyn std::error::Error>> {
+        let band_count = self
+            .args
+            .mask_row_bands
+            .max(1)
+            .min(self.args.height)
+            .min(self.compact_high_pass_run_bands.len());
+        materialize_compact_run_bands_roi(
+            &self.compact_high_pass_run_bands,
+            band_count,
+            self.args.width,
+            self.args.height,
+            &mut self.mask,
+            FrameRoi {
+                x: 0,
+                y: 0,
+                width: self.args.width as u32,
+                height: self.args.height as u32,
+            },
+        )?;
+        Ok(&self.mask)
+    }
+}
+
+#[allow(dead_code)]
+fn realtime_standard_args(width: usize, height: usize, dictionary: ArucoDictionaryKind) -> Args {
+    Args {
+        width,
+        height,
+        dictionary,
+        luma_preprocess: LumaPreprocess::None,
+        max_frames: None,
+        roi_ccl: RoiCcl::RunLength,
+        compare_full: false,
+        compare_block2x2: false,
+        compare_block_decision_tree: false,
+        compare_bbox_decode: false,
+        component_bbox_quads: false,
+        component_bbox_predecode_skip_rois: false,
+        component_bbox_predecode_gate_only: false,
+        component_bbox_predecode_rescue_only: false,
+        component_bbox_predecode_skip_min_area: 0,
+        run_boundary_predecode_skip_rois: false,
+        run_boundary_postdecode_rescue_rois: true,
+        run_boundary_postdecode_rescue_min_rois_after_two_detections: 4,
+        disable_weak_rescue: false,
+        weak_rescue_component_boundary_quads: false,
+        weak_rescue_component_boundary_extrema: false,
+        weak_rescue_component_boundary_line_fit: false,
+        weak_rescue_component_boundary_merge_detections: false,
+        weak_rescue_component_boundary_skip_full_min_detections: 0,
+        weak_rescue_component_bbox_quads: false,
+        weak_rescue_component_bbox_skip_full_min_detections: 0,
+        weak_rescue_component_project_quads: false,
+        weak_rescue_component_project_trace_rois: false,
+        weak_rescue_component_project_multi: false,
+        weak_rescue_component_project_x100: 150,
+        weak_rescue_component_project_skip_full_min_detections: 0,
+        weak_rescue_component_perimeter_quads: false,
+        weak_rescue_component_perimeter_multi: false,
+        weak_rescue_component_perimeter_skip_full_min_detections: 0,
+        weak_rescue_component_pca_quads: false,
+        weak_rescue_component_pca_multi: false,
+        weak_rescue_component_pca_skip_full_min_detections: 0,
+        weak_rescue_component_grid_quads: false,
+        weak_rescue_component_grid_multi: false,
+        weak_rescue_component_grid_skip_full_min_detections: 0,
+        weak_rescue_component_lattice_quads: false,
+        weak_rescue_component_lattice_multi: false,
+        weak_rescue_component_lattice_preset: 0,
+        weak_rescue_component_lattice_skip_full_min_detections: 0,
+        weak_rescue_component_neighbor_project_quads: false,
+        weak_rescue_component_neighbor_project_multi: false,
+        weak_rescue_component_neighbor_project_x100: 150,
+        weak_rescue_component_neighbor_project_skip_full_min_detections: 0,
+        weak_rescue_detection_lattice_quads: false,
+        weak_rescue_detection_lattice_iterations: 1,
+        weak_rescue_detection_lattice_max_quads: 96,
+        weak_rescue_disable_tile_proposal: false,
+        weak_rescue_force_tile_proposal: false,
+        weak_rescue_sparse_tile_default_proposal: true,
+        weak_rescue_low_evidence_default_proposal: true,
+        weak_rescue_missing_tile_proposal: false,
+        weak_rescue_sparse_tile_merge_gap: None,
+        weak_rescue_low_evidence_merge_gap: None,
+        weak_rescue_mask_radius: None,
+        weak_rescue_mask_offset: None,
+        weak_rescue_quad_proposal_mode: None,
+        weak_rescue_disable_merge: false,
+        weak_rescue_merge_gap: None,
+        weak_rescue_edge_tile_proposal: false,
+        weak_rescue_max_component_roi_area_percent: 0,
+        weak_rescue_hole_quads: false,
+        weak_rescue_hole_project_x100: 140,
+        weak_rescue_hole_project_multi: false,
+        weak_rescue_hole_extrema_quads: false,
+        weak_rescue_inverse_contour_quads: false,
+        weak_rescue_hole_min_side: 18,
+        weak_rescue_hole_min_area: 200,
+        weak_rescue_hole_max_area: 240_000,
+        weak_rescue_hole_min_extent_percent: 20,
+        weak_rescue_hole_max_extent_percent: 98,
+        weak_rescue_hole_max_aspect_x100: 260,
+        weak_rescue_hole_skip_full_min_detections: 0,
+        weak_rescue_hole_source_normal: false,
+        weak_rescue_hole_rois: false,
+        weak_rescue_hole_cluster_quads: false,
+        weak_rescue_hole_cluster_gap: 32,
+        weak_rescue_hole_cluster_max_area: 80_000,
+        weak_rescue_split_full_roi: false,
+        weak_rescue_split_full_roi_overlap: 96,
+        weak_rescue_split_full_roi_tile_width: 0,
+        weak_rescue_split_full_roi_tile_height: 0,
+        weak_rescue_split_full_roi_min_area: 240_000,
+        weak_rescue_skip_sparse_full_when_roi_only_unchanged: false,
+        weak_rescue_trim_frame_rois: false,
+        weak_rescue_trim_edge_rois: false,
+        weak_rescue_trim_row_density_x1000: 25,
+        weak_rescue_trim_col_density_x1000: 25,
+        weak_rescue_trim_row_edges: 4,
+        weak_rescue_trim_col_edges: 4,
+        weak_rescue_trim_pad: 32,
+        component_bbox_fallback_quads: false,
+        component_bbox_fallback_rescue_only: false,
+        min_width: 25,
+        min_height: 18,
+        max_width: None,
+        max_height: None,
+        min_area: 380,
+        max_area: u32::MAX,
+        min_extent_percent: 22,
+        rescue_min_extent_percent: Some(20),
+        rescue_min_side: 60,
+        rescue_min_area: 1600,
+        max_extent_percent: 90,
+        min_aspect_x100: 0,
+        max_aspect_x100: 240,
+        max_rois: usize::MAX,
+        disable_component_prefilter: false,
+        ccl_bands: 4,
+        roi_pad: 0,
+        roi_pad_max: 0,
+        roi_pad_divisor: 8,
+        rescue_roi_pad: None,
+        rescue_roi_pad_max: None,
+        rescue_roi_pad_divisor: None,
+        final_roi_pad: 0,
+        final_roi_pad_max: 0,
+        final_roi_pad_divisor: 8,
+        fragment_roi_gap: 0,
+        fragment_roi_min_side: 24,
+        fragment_roi_min_area: 300,
+        fragment_roi_min_extent_percent: 12,
+        fragment_roi_max_extent_percent: 24,
+        fragment_roi_min_fragments: 2,
+        fragment_roi_cluster_min_side: 70,
+        fragment_roi_cluster_min_area: 4000,
+        fragment_roi_cluster_max_aspect_x100: 220,
+        fragment_roi_project_x100: 0,
+        fragment_roi_project_min_area: 450,
+        fragment_roi_project_min_side: 32,
+        fragment_quad_project_x100: 0,
+        fragment_quad_project_min_area: 450,
+        fragment_quad_project_min_side: 32,
+        bright_roi: false,
+        bright_roi_single_pass: false,
+        bright_roi_offset: 12,
+        bright_roi_fixed_threshold: None,
+        bright_roi_min_side: 58,
+        bright_roi_min_area: 1800,
+        bright_roi_max_area: 160_000,
+        bright_roi_min_extent_percent: 35,
+        bright_roi_max_extent_percent: 98,
+        bright_roi_max_aspect_x100: 200,
+        bright_roi_pad: 8,
+        bright_roi_max_overlap_area_ratio_x100: 220,
+        bright_roi_deferred: false,
+        bright_roi_trigger_max_detections: None,
+        bright_roi_trigger_min_prefiltered: None,
+        merge_gap: 0,
+        roi_merge_max_bloat_x100: 0,
+        large_roi_split_area: 0,
+        large_roi_split_tile: 192,
+        large_roi_split_pad: 24,
+        large_roi_split_no_merge: false,
+        mask_row_bands: 2,
+        mask_split_y: Some(376),
+        mask_radius: 5,
+        mask_offset: 9,
+        fixed_threshold: 128,
+        roi_mask_radius: None,
+        roi_mask_offset: None,
+        roi_mask_mode: RoiMaskMode::Selected,
+        roi_fill: RoiFill::None,
+        roi_fill_min_area: 0,
+        roi_fill_max_area: 0,
+        mask_cleanup: MaskCleanup::None,
+        cleanup_max_area: 1,
+        mask_mode: MaskMode::BoxLocalHighPass,
+        binary_path: BinaryPath::CompactRuns,
+        run_bands_direct: true,
+        ccl_parallel_bands: false,
+        ccl_row_merge_gap: 0,
+        ccl_min_run_width: 0,
+        ccl_run_dilate_x: 0,
+        ccl_prune_isolated_run_width: 0,
+        ccl_prune_isolated_run_gap: 1,
+        ccl_tile_preclip: false,
+        ccl_tile_width: 32,
+        ccl_tile_height: 8,
+        ccl_tile_pad: 24,
+        tile_roi_proposal: false,
+        tile_roi_width: 32,
+        tile_roi_height: 8,
+        tile_roi_pad: 64,
+        tile_roi_min_pixels: 1,
+        tile_roi_min_rows: 1,
+        tile_roi_max_density_percent: 100,
+        tile_roi_connect4: false,
+        tile_roi_split_area: 40_000,
+        tile_roi_split_width: 256,
+        tile_roi_split_height: 160,
+        aux_tile_roi: false,
+        aux_tile_missing_only: true,
+        aux_tile_mask_radius: None,
+        aux_tile_mask_offset: None,
+        aux_tile_trace_aux_mask: true,
+        aux_merge_runs: false,
+        aux_merge_run_gap: 0,
+        direct_hole_quads: false,
+        direct_hole_cluster_rois: false,
+        horizontal_edge_rois: false,
+        horizontal_edge_min_run: 24,
+        horizontal_edge_max_run: 240,
+        horizontal_edge_pad: 12,
+        horizontal_edge_x_slop: 16,
+        horizontal_edge_max_rois: 512,
+        luma_tile_rois: false,
+        luma_tile_width: 16,
+        luma_tile_height: 16,
+        luma_tile_local_radius: 2,
+        luma_tile_dark_delta: 6,
+        luma_tile_min_contrast: 18,
+        luma_tile_dilate: 1,
+        luma_tile_min_tiles: 2,
+        luma_tile_min_side: 24,
+        luma_tile_pad: 24,
+        luma_tile_max_rois: 512,
+        tile_roi_rescue: false,
+        tile_roi_rescue_min_rois: 16,
+        tile_roi_rescue_min_rois_min_area: 70_000,
+        tile_roi_rescue_max_rois: 1,
+        tile_roi_rescue_max_normal_roi_area: 5_000,
+        tile_roi_rescue_band_min_rois: 10,
+        tile_roi_rescue_band_max_rois: 10,
+        tile_roi_rescue_band_min_area: 20_000,
+        tile_roi_rescue_band_max_area: 30_000,
+        tile_roi_rescue_band_max_single_roi_area: 4_000,
+        tile_roi_rescue_alt_band_min_rois: 2,
+        tile_roi_rescue_alt_band_max_rois: 2,
+        tile_roi_rescue_alt_band_min_area: 3_000,
+        tile_roi_rescue_alt_band_max_area: 9_000,
+        tile_roi_rescue_alt_band_max_single_roi_area: 5_000,
+        tile_roi_rescue_mask_radius: Some(11),
+        tile_roi_rescue_mask_offset: Some(2),
+        roi_contour_algorithm:
+            eidos_contour::ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing,
+        roi_contour_hierarchy: false,
+        quad_dp_fraction_x1000: 50,
+        quad_dp_min_x100: 100,
+        quad_hull_max_roi_area: 0,
+        quad_hull_min_points: 8,
+        quad_hull_skip_if_dp_quads_ge: 0,
+        quad_single_trace_plus_hull: false,
+        quad_preserve_contour_points: false,
+        quad_proposal_mode: QuadProposalMode::DouglasPeuckerFallbackRunBoundaryHullDp,
+        fallback_extrema_min_roi_area: 0,
+        roi_report_mode: RoiReportMode::FastNoReport,
+        roi_timing_diagnostics: false,
+        roi_quads_parallel: cfg!(feature = "rayon"),
+        roi_quads_local_mask: true,
+        roi_quad_workers: 2,
+        roi_quads_parallel_min_count: 0,
+        roi_quads_parallel_min_area: 0,
+        decode_threshold: 128,
+        decode_sample_mode: BitGridSampleMode::Mean3x3BestHamming,
+        decode_corrections: None,
+        decode_border_bits: 1,
+        decode_quad_expand_x1000: 0,
+        detection_dedup_center_px: 20.0,
+        detection_dedup_area_ratio_x100: 40,
+        detection_dedup_corner_px: 40.0,
+        detection_dedup_prefer_first: true,
+        detection_dedup_quality: false,
+        detection_min_id: None,
+        detection_max_id: None,
+        detection_edge_margin_px: 4,
+        detection_corners_top_left: true,
+        detection_refine_edges: false,
+        detection_refine_outermost: false,
+        detection_refine_closest_strong: false,
+        detection_refine_side_offset: false,
+        detection_refine_corners_local: false,
+        detection_refine_search_px: 16,
+        detection_refine_grid: false,
+        detection_refine_border: false,
+        predecode_refine_edges: false,
+        detection_refine_border_mean_min: 80,
+        detection_refine_border_max_scale_x100: 130,
+        detection_max_hamming: None,
+        detection_max_border_mean: None,
+        detection_min_grid_score_x100: None,
+        detection_output_expand_x1000: 0,
+        require_production_comparable: false,
+        rayon_threads: if cfg!(feature = "rayon") {
+            Some(2)
+        } else {
+            None
+        },
+        total_only: false,
+        total_stage_timing: false,
+        total_deep_stage_timing: false,
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum WeakRescueKind {
+    SparseWideSheet,
+    NearlyCompleteSheet,
+    TileRoiSheet,
+    SparseTileRoiSheet,
+    LowEvidenceLowContrastBoard,
+    ManyFragment,
+    PartialSheet,
+    CloseOrDimCluster,
+    DimLowOffsetCluster,
+    LowEvidenceDimFrame,
+    LowEvidenceBrightBoard,
+    BrightBoardCluster,
+    CloseCrop,
+    LargeCloseCrop,
+    FragmentedSheet,
+}
+
+impl WeakRescueKind {
+    const ALL: [Self; 15] = [
+        Self::SparseWideSheet,
+        Self::NearlyCompleteSheet,
+        Self::TileRoiSheet,
+        Self::SparseTileRoiSheet,
+        Self::LowEvidenceLowContrastBoard,
+        Self::ManyFragment,
+        Self::PartialSheet,
+        Self::CloseOrDimCluster,
+        Self::DimLowOffsetCluster,
+        Self::LowEvidenceDimFrame,
+        Self::LowEvidenceBrightBoard,
+        Self::BrightBoardCluster,
+        Self::CloseCrop,
+        Self::LargeCloseCrop,
+        Self::FragmentedSheet,
+    ];
+
+    fn index(self) -> usize {
+        Self::ALL
+            .iter()
+            .position(|kind| *kind == self)
+            .map(|index| index + 1)
+            .unwrap_or(0)
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::SparseWideSheet => "sparse_wide_sheet",
+            Self::NearlyCompleteSheet => "nearly_complete_sheet",
+            Self::TileRoiSheet => "tile_roi_sheet",
+            Self::SparseTileRoiSheet => "sparse_tile_roi_sheet",
+            Self::LowEvidenceLowContrastBoard => "low_evidence_low_contrast_board",
+            Self::ManyFragment => "many_fragment",
+            Self::PartialSheet => "partial_sheet",
+            Self::CloseOrDimCluster => "close_or_dim_cluster",
+            Self::DimLowOffsetCluster => "dim_low_offset_cluster",
+            Self::LowEvidenceDimFrame => "low_evidence_dim_frame",
+            Self::LowEvidenceBrightBoard => "low_evidence_bright_board",
+            Self::BrightBoardCluster => "bright_board_cluster",
+            Self::CloseCrop => "close_crop",
+            Self::LargeCloseCrop => "large_close_crop",
+            Self::FragmentedSheet => "fragmented_sheet",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct WeakRescuePlan {
+    args: Args,
+    kind: WeakRescueKind,
+}
+
+fn weak_rescue_plan(args: Args, kind: WeakRescueKind) -> WeakRescuePlan {
+    WeakRescuePlan { args, kind }
+}
+
+fn realtime_weak_rescue_should_trigger(
+    args: Args,
+    gray: &[u8],
+    detections: usize,
+    normal_rois: &[FrameRoi],
+) -> Option<Args> {
+    realtime_weak_rescue_plan(args, gray, detections, normal_rois).map(|plan| plan.args)
+}
+
+fn realtime_weak_rescue_plan(
+    args: Args,
+    gray: &[u8],
+    detections: usize,
+    normal_rois: &[FrameRoi],
+) -> Option<WeakRescuePlan> {
+    let roi_count = normal_rois.len();
+    let max_roi_area = roi_max_area(normal_rois);
+    let area_sum = roi_area_sum(normal_rois);
+    let fragmented_sheet_max_roi_area = scaled_frame_area_threshold(args, 4_500);
+    let fragmented_sheet_min_area = scaled_frame_area_threshold(args, 20_000);
+    let close_crop_min_roi_area = scaled_frame_area_threshold(args, 5_000);
+
+    let fragmented_sheet_under_detected = detections <= 24
+        && roi_count >= 24
+        && max_roi_area <= fragmented_sheet_max_roi_area
+        && area_sum >= fragmented_sheet_min_area
+        && rois_span_frame_fraction(args, normal_rois, 55, 40);
+    let close_crop_under_detected =
+        detections < 9 && (4..=8).contains(&roi_count) && max_roi_area >= close_crop_min_roi_area;
+    let large_close_crop_under_detected =
+        detections <= 2 && roi_count >= 12 && max_roi_area >= close_crop_min_roi_area;
+    let partial_sheet_candidate = detections < 25
+        && roi_count >= 8
+        && area_sum >= scaled_frame_area_threshold(args, 8_000)
+        && rois_span_frame_fraction(args, normal_rois, 25, 20);
+    let close_or_dim_cluster_candidate = detections < 9
+        && roi_count >= 3
+        && area_sum >= scaled_frame_area_threshold(args, 9_000)
+        && max_roi_area >= scaled_frame_area_threshold(args, 2_500);
+    let dim_low_offset_cluster_candidate = detections < 9
+        && roi_count >= 2
+        && area_sum >= scaled_frame_area_threshold(args, 3_000)
+        && max_roi_area >= scaled_frame_area_threshold(args, 1_500);
+    let low_evidence_dim_frame_candidate = detections == 0 && roi_count <= 2;
+    let low_evidence_bright_board_candidate =
+        detections <= 2 && roi_count <= 2 && area_sum >= scaled_frame_area_threshold(args, 1_800);
+    let bright_board_cluster_candidate = detections <= 4
+        && (3..=6).contains(&roi_count)
+        && area_sum >= scaled_frame_area_threshold(args, 4_000);
+    let many_fragment_under_detected =
+        detections < 5 && roi_count >= 18 && area_sum >= scaled_frame_area_threshold(args, 8_000);
+    let tile_roi_sheet_candidate = (4..15).contains(&detections)
+        && roi_count >= 8
+        && area_sum >= scaled_frame_area_threshold(args, 8_000);
+    let tile_roi_sheet_spans_frame =
+        tile_roi_sheet_candidate && rois_span_frame_fraction(args, normal_rois, 20, 15);
+    let sparse_tile_roi_sheet_candidate = detections < 3
+        && (3..8).contains(&roi_count)
+        && area_sum >= scaled_frame_area_threshold(args, 2_500)
+        && (detections == 0 || area_sum >= scaled_native_area_threshold(args, 18_000));
+    let low_evidence_low_contrast_board_candidate = detections <= 1 && roi_count <= 2;
+    let needs_luma_gate = partial_sheet_candidate
+        || close_or_dim_cluster_candidate
+        || dim_low_offset_cluster_candidate
+        || low_evidence_dim_frame_candidate
+        || low_evidence_bright_board_candidate
+        || bright_board_cluster_candidate
+        || tile_roi_sheet_candidate
+        || sparse_tile_roi_sheet_candidate
+        || low_evidence_low_contrast_board_candidate;
+    let luma_stats = needs_luma_gate
+        .then(|| sample_frame_luma_stats(args, gray))
+        .flatten();
+    let dim_or_close_luma = luma_stats.is_some_and(frame_luma_stats_suggests_dim_or_close_tag);
+    let bright_board_luma = luma_stats.is_some_and(frame_luma_stats_suggests_bright_board_tag);
+    let mixed_contrast_luma = luma_stats.is_some_and(frame_luma_stats_suggests_mixed_contrast_tag);
+    let dim_board_luma = luma_stats.is_some_and(frame_luma_stats_suggests_dim_board_tag);
+    let low_contrast_board_luma =
+        luma_stats.is_some_and(frame_luma_stats_suggests_low_contrast_board_tag);
+    let board_rescue_luma = dim_or_close_luma
+        || bright_board_luma
+        || mixed_contrast_luma
+        || dim_board_luma
+        || low_contrast_board_luma;
+    let partial_sheet_under_detected = partial_sheet_candidate && dim_or_close_luma;
+    let close_or_dim_cluster_under_detected =
+        close_or_dim_cluster_candidate && (dim_or_close_luma || mixed_contrast_luma);
+    let dim_low_offset_cluster_under_detected =
+        dim_low_offset_cluster_candidate && dim_or_close_luma;
+    let low_evidence_dim_frame_under_detected =
+        low_evidence_dim_frame_candidate && dim_or_close_luma;
+    let low_evidence_bright_board_under_detected =
+        low_evidence_bright_board_candidate && bright_board_luma;
+    let bright_board_cluster_under_detected = bright_board_cluster_candidate
+        && luma_stats.is_some_and(frame_luma_stats_suggests_strong_bright_board_tag);
+    let tile_roi_sheet_under_detected = tile_roi_sheet_candidate
+        && (tile_roi_sheet_spans_frame
+            || mixed_contrast_luma
+            || dim_board_luma
+            || low_contrast_board_luma)
+        && board_rescue_luma;
+    let sparse_tile_roi_sheet_under_detected = sparse_tile_roi_sheet_candidate && board_rescue_luma;
+    let low_evidence_low_contrast_board_under_detected =
+        low_evidence_low_contrast_board_candidate && board_rescue_luma;
+    let sparse_wide_sheet_under_detected =
+        realtime_sparse_wide_sheet_under_detected(args, detections, normal_rois);
+    let nearly_complete_sheet_under_detected = (27..30).contains(&detections)
+        && roi_count >= 25
+        && rois_span_rescue_sheet(args, normal_rois);
+
+    if std::env::var_os("EIDOS_WEAK_RESCUE_DEBUG").is_some() {
+        eprintln!(
+            "weak_rescue_probe detections={} roi_count={} area_sum={} max_roi_area={} close_min={} fragmented={} many_fragment={} partial={} close={} large_close={} close_dim={} dim_low_offset={} low_evidence_dim={} bright_board={} bright_cluster={} tile_sheet={} sparse_tile_sheet={} low_evidence_low_contrast={} sparse={} nearly={}",
+            detections,
+            roi_count,
+            area_sum,
+            max_roi_area,
+            close_crop_min_roi_area,
+            fragmented_sheet_under_detected,
+            many_fragment_under_detected,
+            partial_sheet_under_detected,
+            close_crop_under_detected,
+            large_close_crop_under_detected,
+            close_or_dim_cluster_under_detected,
+            dim_low_offset_cluster_under_detected,
+            low_evidence_dim_frame_under_detected,
+            low_evidence_bright_board_under_detected,
+            bright_board_cluster_under_detected,
+            tile_roi_sheet_under_detected,
+            sparse_tile_roi_sheet_under_detected,
+            low_evidence_low_contrast_board_under_detected,
+            sparse_wide_sheet_under_detected,
+            nearly_complete_sheet_under_detected
+        );
+    }
+
+    if sparse_wide_sheet_under_detected {
+        let mut rescue = realtime_default_weak_rescue_args(args);
+        rescue.mask_radius = 11;
+        rescue.mask_offset = -2;
+        return Some(weak_rescue_plan(rescue, WeakRescueKind::SparseWideSheet));
+    }
+
+    if nearly_complete_sheet_under_detected {
+        let mut rescue = realtime_default_weak_rescue_args(args);
+        rescue.mask_radius = 15;
+        rescue.mask_offset = 4;
+        rescue.merge_gap = args.merge_gap;
+        return Some(weak_rescue_plan(
+            rescue,
+            WeakRescueKind::NearlyCompleteSheet,
+        ));
+    }
+
+    if tile_roi_sheet_under_detected {
+        return Some(weak_rescue_plan(
+            realtime_tile_proposal_weak_rescue_args(args),
+            WeakRescueKind::TileRoiSheet,
+        ));
+    }
+
+    if sparse_tile_roi_sheet_under_detected {
+        let mut rescue = if args.weak_rescue_force_tile_proposal {
+            realtime_tile_proposal_weak_rescue_args(args)
+        } else if args.weak_rescue_sparse_tile_default_proposal {
+            realtime_default_weak_rescue_args(args)
+        } else {
+            realtime_tile_proposal_weak_rescue_args(args)
+        };
+        if let Some(merge_gap) = args.weak_rescue_sparse_tile_merge_gap {
+            rescue.merge_gap = merge_gap;
+        }
+        return Some(weak_rescue_plan(rescue, WeakRescueKind::SparseTileRoiSheet));
+    }
+
+    if low_evidence_low_contrast_board_under_detected {
+        let mut rescue = if args.weak_rescue_force_tile_proposal {
+            realtime_tile_proposal_weak_rescue_args(args)
+        } else if args.weak_rescue_low_evidence_default_proposal {
+            realtime_default_weak_rescue_args(args)
+        } else {
+            realtime_tile_proposal_weak_rescue_args(args)
+        };
+        if let Some(merge_gap) = args.weak_rescue_low_evidence_merge_gap {
+            rescue.merge_gap = merge_gap;
+        }
+        return Some(weak_rescue_plan(
+            rescue,
+            WeakRescueKind::LowEvidenceLowContrastBoard,
+        ));
+    }
+
+    if many_fragment_under_detected {
+        return Some(weak_rescue_plan(
+            realtime_low_offset_weak_rescue_args(args),
+            WeakRescueKind::ManyFragment,
+        ));
+    }
+
+    if partial_sheet_under_detected {
+        return Some(weak_rescue_plan(
+            realtime_default_weak_rescue_args(args),
+            WeakRescueKind::PartialSheet,
+        ));
+    }
+
+    if close_or_dim_cluster_under_detected {
+        return Some(weak_rescue_plan(
+            realtime_default_weak_rescue_args(args),
+            WeakRescueKind::CloseOrDimCluster,
+        ));
+    }
+
+    if dim_low_offset_cluster_under_detected {
+        return Some(weak_rescue_plan(
+            realtime_low_offset_weak_rescue_args(args),
+            WeakRescueKind::DimLowOffsetCluster,
+        ));
+    }
+
+    if low_evidence_dim_frame_under_detected {
+        return Some(weak_rescue_plan(
+            realtime_default_weak_rescue_args(args),
+            WeakRescueKind::LowEvidenceDimFrame,
+        ));
+    }
+
+    if low_evidence_bright_board_under_detected {
+        let mut rescue = realtime_default_weak_rescue_args(args);
+        if detections == 0 {
+            rescue.mask_radius = 11;
+            rescue.mask_offset = -2;
+        }
+        return Some(weak_rescue_plan(
+            rescue,
+            WeakRescueKind::LowEvidenceBrightBoard,
+        ));
+    }
+
+    if bright_board_cluster_under_detected {
+        let mut rescue = realtime_default_weak_rescue_args(args);
+        rescue.mask_radius = 11;
+        rescue.mask_offset = -2;
+        return Some(weak_rescue_plan(rescue, WeakRescueKind::BrightBoardCluster));
+    }
+
+    if close_crop_under_detected {
+        let mut rescue = realtime_default_weak_rescue_args(args);
+        rescue.mask_radius = 7;
+        rescue.mask_offset = 3;
+        return Some(weak_rescue_plan(rescue, WeakRescueKind::CloseCrop));
+    }
+
+    if large_close_crop_under_detected {
+        let mut rescue = realtime_default_weak_rescue_args(args);
+        rescue.mask_radius = 7;
+        rescue.mask_offset = 3;
+        return Some(weak_rescue_plan(rescue, WeakRescueKind::LargeCloseCrop));
+    }
+
+    if fragmented_sheet_under_detected {
+        return Some(weak_rescue_plan(
+            realtime_default_weak_rescue_args(args),
+            WeakRescueKind::FragmentedSheet,
+        ));
+    }
+
+    None
+}
+
+fn realtime_sparse_wide_sheet_under_detected(
+    args: Args,
+    detections: usize,
+    normal_rois: &[FrameRoi],
+) -> bool {
+    let roi_count = normal_rois.len();
+    let area_sum = roi_area_sum(normal_rois);
+    let sparse_sheet_max_area = scaled_native_area_threshold(args, 90_000);
+    detections == 0
+        && (2..=12).contains(&roi_count)
+        && area_sum <= sparse_sheet_max_area
+        && rois_span_frame_fraction(args, normal_rois, 80, 70)
+}
+
+fn weak_rescue_roi_only_should_skip_full(
+    args: Args,
+    weak_rescue_kind: WeakRescueKind,
+    gray: &[u8],
+    before_detections: usize,
+    after_detections: usize,
+    roi_only_detection_count: usize,
+    normal_rois: &[FrameRoi],
+) -> bool {
+    if after_detections != before_detections {
+        return false;
+    }
+    if args.weak_rescue_skip_sparse_full_when_roi_only_unchanged
+        && before_detections > 0
+        && roi_only_detection_count == 0
+        && weak_rescue_kind == WeakRescueKind::SparseTileRoiSheet
+    {
+        return true;
+    }
+    if weak_rescue_duplicate_roi_only_can_skip_full(args, before_detections, normal_rois) {
+        return true;
+    }
+    weak_rescue_sparse_tile_roi_only_can_skip_full(
+        args,
+        weak_rescue_kind,
+        gray,
+        before_detections,
+        normal_rois,
+    )
+}
+
+fn weak_rescue_sparse_tile_roi_only_can_skip_full(
+    args: Args,
+    weak_rescue_kind: WeakRescueKind,
+    gray: &[u8],
+    detections: usize,
+    normal_rois: &[FrameRoi],
+) -> bool {
+    if weak_rescue_kind != WeakRescueKind::SparseTileRoiSheet || detections > 2 {
+        return false;
+    }
+    let roi_count = normal_rois.len();
+    if !(3..=8).contains(&roi_count) {
+        return false;
+    }
+    let area_sum = roi_area_sum(normal_rois);
+    let max_roi_area = roi_max_area(normal_rois);
+    if area_sum > scaled_native_area_threshold(args, 45_000)
+        || max_roi_area > scaled_frame_area_threshold(args, 12_000)
+        || rois_span_frame_fraction(args, normal_rois, 80, 70)
+    {
+        return false;
+    }
+
+    let Some(luma_stats) = sample_frame_luma_stats(args, gray) else {
+        return false;
+    };
+    !frame_luma_stats_suggests_dim_or_close_tag(luma_stats)
+        && !frame_luma_stats_suggests_dim_board_tag(luma_stats)
+}
+
+fn weak_rescue_run_boundary_only_candidate(
+    args: Args,
+    detections: usize,
+    normal_rois: &[FrameRoi],
+    weak_rescue_args: Args,
+) -> bool {
+    if !weak_rescue_args.tile_roi_proposal || detections > 1 {
+        return false;
+    }
+    let roi_count = normal_rois.len();
+    if !(5..=8).contains(&roi_count) {
+        return false;
+    }
+    let area_sum = roi_area_sum(normal_rois);
+    let max_roi_area = roi_max_area(normal_rois);
+    area_sum >= scaled_frame_area_threshold(args, 9_000)
+        && area_sum <= scaled_frame_area_threshold(args, 18_500)
+        && max_roi_area <= scaled_frame_area_threshold(args, 8_500)
+        && !rois_span_frame_fraction(args, normal_rois, 45, 45)
+}
+
+fn weak_rescue_duplicate_roi_only_can_skip_full(
+    args: Args,
+    detections: usize,
+    normal_rois: &[FrameRoi],
+) -> bool {
+    if detections == 0 || detections > 3 {
+        return false;
+    }
+    let roi_count = normal_rois.len();
+    let area_sum = roi_area_sum(normal_rois);
+    let max_roi_area = roi_max_area(normal_rois);
+    roi_count >= 8
+        && area_sum >= scaled_frame_area_threshold(args, 9_000)
+        && area_sum <= scaled_frame_area_threshold(args, 22_000)
+        && max_roi_area >= scaled_frame_area_threshold(args, 2_500)
+}
+
+fn frame_luma_suggests_dim_or_close_tag(args: Args, gray: &[u8]) -> bool {
+    sample_frame_luma_stats(args, gray).is_some_and(frame_luma_stats_suggests_dim_or_close_tag)
+}
+
+fn frame_luma_stats_suggests_dim_or_close_tag(stats: FrameLumaStats) -> bool {
+    (stats.dark_x1000 >= 200 && stats.bright_x1000 <= 60)
+        || stats.dark_x1000 >= 520
+        || stats.mean <= 70
+}
+
+fn frame_luma_suggests_bright_board_tag(args: Args, gray: &[u8]) -> bool {
+    sample_frame_luma_stats(args, gray).is_some_and(frame_luma_stats_suggests_bright_board_tag)
+}
+
+fn frame_luma_stats_suggests_bright_board_tag(stats: FrameLumaStats) -> bool {
+    stats.bright_x1000 >= 120 && stats.dark_x1000 <= 105 && stats.variance >= 35 * 35
+}
+
+fn frame_luma_suggests_strong_bright_board_tag(args: Args, gray: &[u8]) -> bool {
+    sample_frame_luma_stats(args, gray)
+        .is_some_and(frame_luma_stats_suggests_strong_bright_board_tag)
+}
+
+fn frame_luma_stats_suggests_strong_bright_board_tag(stats: FrameLumaStats) -> bool {
+    stats.bright_x1000 >= 300 && stats.dark_x1000 <= 120 && stats.variance >= 35 * 35
+}
+
+fn frame_luma_suggests_mixed_contrast_tag(args: Args, gray: &[u8]) -> bool {
+    sample_frame_luma_stats(args, gray).is_some_and(frame_luma_stats_suggests_mixed_contrast_tag)
+}
+
+fn frame_luma_stats_suggests_mixed_contrast_tag(stats: FrameLumaStats) -> bool {
+    stats.dark_x1000 >= 180 && stats.bright_x1000 >= 80 && stats.variance >= 35 * 35
+}
+
+fn frame_luma_suggests_dim_board_tag(args: Args, gray: &[u8]) -> bool {
+    sample_frame_luma_stats(args, gray).is_some_and(frame_luma_stats_suggests_dim_board_tag)
+}
+
+fn frame_luma_stats_suggests_dim_board_tag(stats: FrameLumaStats) -> bool {
+    stats.dark_x1000 >= 300 && stats.bright_x1000 <= 110 && stats.variance >= 30 * 30
+}
+
+fn frame_luma_suggests_low_contrast_board_tag(args: Args, gray: &[u8]) -> bool {
+    sample_frame_luma_stats(args, gray)
+        .is_some_and(frame_luma_stats_suggests_low_contrast_board_tag)
+}
+
+fn frame_luma_stats_suggests_low_contrast_board_tag(stats: FrameLumaStats) -> bool {
+    stats.mean >= 90
+        && stats.mean <= 150
+        && stats.dark_x1000 >= 80
+        && stats.dark_x1000 <= 260
+        && stats.bright_x1000 <= 90
+        && stats.variance >= 25 * 25
+        && stats.variance <= 45 * 45
+}
+
+#[derive(Clone, Copy)]
+struct FrameLumaStats {
+    mean: usize,
+    variance: usize,
+    dark_x1000: usize,
+    bright_x1000: usize,
+}
+
+fn sample_frame_luma_stats(args: Args, gray: &[u8]) -> Option<FrameLumaStats> {
+    let pixels = args.width.saturating_mul(args.height);
+    if pixels == 0 || gray.len() < pixels {
+        return None;
+    }
+
+    let step = (pixels / 20_000).max(1);
+    let mut count = 0usize;
+    let mut sum = 0usize;
+    let mut sum_squares = 0usize;
+    let mut dark = 0usize;
+    let mut bright = 0usize;
+    for index in (0..pixels).step_by(step) {
+        let value = gray[index] as usize;
+        count += 1;
+        sum += value;
+        sum_squares += value * value;
+        dark += usize::from(value < 80);
+        bright += usize::from(value > 180);
+    }
+    if count == 0 {
+        return None;
+    }
+
+    let mean = sum / count;
+    let mean_square = sum_squares / count;
+    let variance = mean_square.saturating_sub(mean * mean);
+    let dark_x1000 = dark.saturating_mul(1000) / count;
+    let bright_x1000 = bright.saturating_mul(1000) / count;
+    Some(FrameLumaStats {
+        mean,
+        variance,
+        dark_x1000,
+        bright_x1000,
+    })
+}
+
+fn realtime_should_defer_low_res_tile_rescue(_args: Args, _normal_rois: usize) -> bool {
+    false
+}
+
+fn realtime_default_weak_rescue_args(args: Args) -> Args {
+    let mut rescue = args;
+    rescue.mask_radius = args.weak_rescue_mask_radius.unwrap_or(15);
+    rescue.mask_offset = args.weak_rescue_mask_offset.unwrap_or(1);
+    if let Some(mode) = args.weak_rescue_quad_proposal_mode {
+        rescue.quad_proposal_mode = mode;
+    }
+    rescue.merge_gap = rescue
+        .merge_gap
+        .max(scaled_frame_side_threshold(rescue, 24) as u32);
+    if args.weak_rescue_disable_merge {
+        rescue.merge_gap = args.merge_gap;
+    }
+    if let Some(merge_gap) = args.weak_rescue_merge_gap {
+        rescue.merge_gap = merge_gap;
+    }
+    rescue.tile_roi_rescue = false;
+    rescue.tile_roi_rescue_min_rois = usize::MAX;
+    rescue.roi_quads_parallel = args.roi_quads_parallel;
+    rescue
+}
+
+fn realtime_tile_proposal_weak_rescue_args(args: Args) -> Args {
+    if args.weak_rescue_disable_tile_proposal {
+        return realtime_default_weak_rescue_args(args);
+    }
+
+    let mut rescue = realtime_default_weak_rescue_args(args);
+    rescue.mask_radius = 15;
+    rescue.mask_offset = 4;
+    rescue.tile_roi_proposal = true;
+    rescue.ccl_run_dilate_x = 0;
+    rescue.tile_roi_connect4 = true;
+    rescue.large_roi_split_area = rescue.large_roi_split_area.max(40_000);
+    rescue.tile_roi_rescue = false;
+    rescue.tile_roi_rescue_min_rois = usize::MAX;
+    rescue.detection_dedup_center_px = rescue.detection_dedup_center_px.max(50.0);
+    rescue.detection_dedup_corner_px = rescue.detection_dedup_corner_px.max(50.0);
+    rescue.detection_dedup_quality = true;
+    rescue
+}
+
+fn realtime_low_offset_weak_rescue_args(args: Args) -> Args {
+    let mut rescue = realtime_default_weak_rescue_args(args);
+    rescue.mask_radius = 5;
+    rescue.mask_offset = 0;
+    rescue.merge_gap = args.merge_gap;
+    rescue.tile_roi_rescue = args.tile_roi_rescue;
+    rescue.tile_roi_rescue_min_rois = args.tile_roi_rescue_min_rois;
+    rescue
+}
+
+fn scaled_frame_area_threshold(args: Args, base_area: usize) -> usize {
+    scaled_area_threshold(args, base_area, 640, 480)
+}
+
+fn scaled_native_area_threshold(args: Args, base_area: usize) -> usize {
+    scaled_area_threshold(args, base_area, 1280, 800)
+}
+
+fn scaled_area_threshold(
+    args: Args,
+    base_area: usize,
+    base_width: usize,
+    base_height: usize,
+) -> usize {
+    if base_area == 0 {
+        return 0;
+    }
+    let base_frame_area = (base_width as u128).saturating_mul(base_height as u128);
+    let frame_area = (args.width as u128).saturating_mul(args.height as u128);
+    let scaled = (base_area as u128)
+        .saturating_mul(frame_area)
+        .saturating_add(base_frame_area - 1)
+        / base_frame_area;
+    scaled.min(usize::MAX as u128) as usize
+}
+
+fn scaled_frame_side_threshold(args: Args, base_side: usize) -> usize {
+    scaled_side_threshold(args, base_side, 480)
+}
+
+fn scaled_native_side_threshold(args: Args, base_side: usize) -> usize {
+    scaled_side_threshold(args, base_side, 800)
+}
+
+fn scaled_side_threshold(args: Args, base_side: usize, base_min_side: usize) -> usize {
+    if base_side == 0 {
+        return 0;
+    }
+    let base_min_side = base_min_side as u128;
+    let min_side = args.width.min(args.height) as u128;
+    let scaled = (base_side as u128)
+        .saturating_mul(min_side)
+        .saturating_add(base_min_side - 1)
+        / base_min_side;
+    scaled.min(usize::MAX as u128) as usize
+}
+
+fn ensure_box_high_pass_threshold_config(threshold: &mut BoxLocalHighPassThreshold, args: Args) {
+    let config = BoxLocalHighPassThresholdConfig {
+        radius: args.effective_roi_mask_radius(),
+        dark_contrast: args.roi_mask_offset.unwrap_or(args.mask_offset),
+    };
+    if threshold.config() != config {
+        *threshold = BoxLocalHighPassThreshold::new(config);
+    }
+}
+
+fn ensure_box_high_pass_mask_threshold_config(
+    threshold: &mut BoxLocalHighPassThreshold,
+    args: &Args,
+) {
+    let config = BoxLocalHighPassThresholdConfig {
+        radius: args.mask_radius,
+        dark_contrast: args.mask_offset,
+    };
+    if threshold.config() != config {
+        *threshold = BoxLocalHighPassThreshold::new(config);
+    }
+}
+
+fn roi_quad_uses_alternate_compact_runs(args: Args) -> bool {
+    args.roi_quads_local_mask
+        && args.binary_path == BinaryPath::CompactRuns
+        && args.run_bands_direct
+        && args.mask_row_bands > 1
+        && (args.roi_mask_radius.is_some() || args.roi_mask_offset.is_some())
+}
+
+fn roi_quad_compact_run_args(args: Args) -> Args {
+    let mut roi_args = args;
+    if let Some(radius) = args.roi_mask_radius {
+        roi_args.mask_radius = radius;
+    }
+    if let Some(offset) = args.roi_mask_offset {
+        roi_args.mask_offset = offset;
+    }
+    roi_args
+}
+
+fn aux_tile_mask_args(args: Args) -> Args {
+    let mut aux_args = args;
+    if let Some(radius) = args.aux_tile_mask_radius {
+        aux_args.mask_radius = radius;
+    }
+    if let Some(offset) = args.aux_tile_mask_offset {
+        aux_args.mask_offset = offset;
+    }
+    aux_args.tile_roi_proposal = true;
+    aux_args.tile_roi_rescue = false;
+    aux_args
+}
+
+fn rebuild_union_compact_run_bands(
+    primary_bands: &[CompactHighPassRunBand],
+    aux_bands: &[CompactHighPassRunBand],
+    dst_bands: &mut [CompactHighPassRunBand],
+    band_count: usize,
+    merge_gap: u16,
+    scratch: &mut Vec<BinaryRun>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let band_count = band_count
+        .min(primary_bands.len())
+        .min(aux_bands.len())
+        .min(dst_bands.len());
+    for band_index in 0..band_count {
+        let (_, primary_runs, primary_row_start) = &primary_bands[band_index];
+        let (_, aux_runs, aux_row_start) = &aux_bands[band_index];
+        if primary_row_start != aux_row_start
+            || primary_runs.width() != aux_runs.width()
+            || primary_runs.height() != aux_runs.height()
+        {
+            return Err("aux merged run bands must match primary band geometry".into());
+        }
+        scratch.clear();
+        append_union_compact_runs_local(primary_runs, aux_runs, merge_gap, scratch);
+        let (_, dst_runs, dst_row_start) = &mut dst_bands[band_index];
+        *dst_row_start = *primary_row_start;
+        dst_runs.rebuild_from_sorted_binary_runs(
+            primary_runs.width(),
+            primary_runs.height(),
+            scratch.iter().copied(),
+        )?;
+    }
+    Ok(())
+}
+
+fn append_union_compact_runs_local(
+    primary: &CompactRunImage,
+    aux: &CompactRunImage,
+    merge_gap: u16,
+    dst: &mut Vec<BinaryRun>,
+) {
+    let height = primary.height().min(aux.height()) as usize;
+    for y in 0..height {
+        let primary_row = primary.row_runs(y as u32);
+        let aux_row = aux.row_runs(y as u32);
+        let mut primary_index = 0usize;
+        let mut aux_index = 0usize;
+        let mut current: Option<RowRun> = None;
+        loop {
+            let next = match (
+                primary_row.get(primary_index).copied(),
+                aux_row.get(aux_index).copied(),
+            ) {
+                (Some(primary_run), Some(aux_run)) => {
+                    if primary_run.start_x <= aux_run.start_x {
+                        primary_index += 1;
+                        primary_run
+                    } else {
+                        aux_index += 1;
+                        aux_run
+                    }
+                }
+                (Some(primary_run), None) => {
+                    primary_index += 1;
+                    primary_run
+                }
+                (None, Some(aux_run)) => {
+                    aux_index += 1;
+                    aux_run
+                }
+                (None, None) => break,
+            };
+            if next.is_empty() {
+                continue;
+            }
+            if let Some(run) = &mut current {
+                if next.start_x <= run.end_x.saturating_add(merge_gap) {
+                    run.end_x = run.end_x.max(next.end_x);
+                    continue;
+                }
+                dst.push(BinaryRun {
+                    y: y as u32,
+                    start_x: run.start_x as u32,
+                    end_x: run.end_x as u32,
+                });
+            }
+            current = Some(next);
+        }
+        if let Some(run) = current {
+            dst.push(BinaryRun {
+                y: y as u32,
+                start_x: run.start_x as u32,
+                end_x: run.end_x as u32,
+            });
         }
     }
 }
 
 struct RoiQuadParallelWorker {
     mask: MaskFrame,
+    roi_high_pass_threshold: BoxLocalHighPassThreshold,
     local_mask: Vec<u8>,
     local_mask_filled_spans: Vec<(usize, usize)>,
     run_boundary_points: Vec<PointI>,
@@ -2089,20 +5609,29 @@ fn new_roi_quad_parallel_workers(
     let worker_count = args.roi_quad_workers.max(1);
     let mut workers = Vec::with_capacity(worker_count);
     for _ in 0..worker_count {
-        let mut quad_finder = CandidateQuadFinder::new(CandidateQuadFinderConfig {
-            min_width: args.min_width,
-            min_height: args.min_height,
-            min_points: 4,
-            contour_algorithm: args.roi_contour_algorithm,
-            douglas_peucker_fraction_x1000: args.quad_dp_fraction_x1000,
-            douglas_peucker_min_x100: args.quad_dp_min_x100,
-            preserve_contour_points: args.quad_preserve_contour_points,
-        });
+        let mut quad_finder = CandidateQuadFinder::new_with_external_only(
+            CandidateQuadFinderConfig {
+                min_width: args.min_width,
+                min_height: args.min_height,
+                min_points: 4,
+                contour_algorithm: args.roi_contour_algorithm,
+                douglas_peucker_fraction_x1000: args.quad_dp_fraction_x1000,
+                douglas_peucker_min_x100: args.quad_dp_min_x100,
+                preserve_contour_points: args.quad_preserve_contour_points,
+            },
+            args.roi_contour_external_only(),
+        );
         if args.roi_timing_diagnostics {
             quad_finder.set_contour_metrics_level(CvMetricsLevel::Detailed);
         }
         workers.push(RoiQuadParallelWorker {
             mask: mask_frame(args.width, args.height)?,
+            roi_high_pass_threshold: BoxLocalHighPassThreshold::new(
+                BoxLocalHighPassThresholdConfig {
+                    radius: args.effective_roi_mask_radius(),
+                    dark_contrast: args.roi_mask_offset.unwrap_or(args.mask_offset),
+                },
+            ),
             local_mask: Vec::new(),
             local_mask_filled_spans: Vec::new(),
             run_boundary_points: Vec::new(),
@@ -2123,6 +5652,9 @@ struct RoiQuadDeepTiming {
     trace_ns: u128,
     roi_count: usize,
     quad_count: usize,
+    trace_roi_count: usize,
+    trace_roi_area: usize,
+    max_trace_roi_area: usize,
     max_roi_ns: u128,
     max_roi_area: usize,
     max_roi_quads: usize,
@@ -2146,11 +5678,23 @@ impl RoiQuadDeepTiming {
         }
     }
 
+    fn record_trace_rois(&mut self, rois: &[FrameRoi]) {
+        self.trace_roi_count = self.trace_roi_count.saturating_add(rois.len());
+        for roi in rois.iter().copied() {
+            let area = roi_area(roi);
+            self.trace_roi_area = self.trace_roi_area.saturating_add(area);
+            self.max_trace_roi_area = self.max_trace_roi_area.max(area);
+        }
+    }
+
     fn merge(&mut self, other: Self) {
         self.materialize_ns = self.materialize_ns.saturating_add(other.materialize_ns);
         self.trace_ns = self.trace_ns.saturating_add(other.trace_ns);
         self.roi_count = self.roi_count.saturating_add(other.roi_count);
         self.quad_count = self.quad_count.saturating_add(other.quad_count);
+        self.trace_roi_count = self.trace_roi_count.saturating_add(other.trace_roi_count);
+        self.trace_roi_area = self.trace_roi_area.saturating_add(other.trace_roi_area);
+        self.max_trace_roi_area = self.max_trace_roi_area.max(other.max_trace_roi_area);
         if other.max_roi_ns > self.max_roi_ns {
             self.max_roi_ns = other.max_roi_ns;
             self.max_roi_area = other.max_roi_area;
@@ -2245,20 +5789,8 @@ fn area_balanced_two_roi_ranges(
         0 => (None, None),
         1 => (Some((0, 1)), None),
         len => {
-            let total_area = component_rois
-                .iter()
-                .copied()
-                .map(|roi| roi_area(roi).max(1))
-                .sum::<usize>();
-            let target_area = total_area.div_ceil(2).max(1);
-            let mut area = 0usize;
-            for (index, roi) in component_rois.iter().copied().enumerate() {
-                area = area.saturating_add(roi_area(roi).max(1));
-                if area >= target_area && index + 1 < len {
-                    return (Some((0, index + 1)), Some((index + 1, len)));
-                }
-            }
-            (Some((0, len - 1)), Some((len - 1, len)))
+            let split = len / 2;
+            (Some((0, split)), Some((split, len)))
         }
     }
 }
@@ -2267,12 +5799,7 @@ fn contour_approximation_for_candidate_source(args: Args) -> ContourApproximatio
     if args.quad_preserve_contour_points {
         return ContourApproximationMode::None;
     }
-    match args.roi_contour_algorithm {
-        eidos_contour::ContourTraceAlgorithm::SuzukiAbeCcompBorderFollowing => {
-            ContourApproximationMode::None
-        }
-        _ => ContourApproximationMode::ChainApproxSimple,
-    }
+    ContourApproximationMode::ChainApproxSimple
 }
 
 #[derive(Default)]
@@ -2533,6 +6060,353 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         compare_block_decision_tree: flag_present(&raw, "--compare-block-decision-tree"),
         compare_bbox_decode: flag_present(&raw, "--compare-bbox-decode"),
         component_bbox_quads: flag_present(&raw, "--component-bbox-quads"),
+        component_bbox_predecode_skip_rois: flag_present(
+            &raw,
+            "--component-bbox-predecode-skip-rois",
+        ),
+        component_bbox_predecode_gate_only: flag_present(
+            &raw,
+            "--component-bbox-predecode-gate-only",
+        ),
+        component_bbox_predecode_rescue_only: flag_present(
+            &raw,
+            "--component-bbox-predecode-rescue-only",
+        ),
+        component_bbox_predecode_skip_min_area: arg_value(
+            &raw,
+            "--component-bbox-predecode-skip-min-area",
+        )
+        .map(|value| value.parse())
+        .transpose()?
+        .unwrap_or(0),
+        run_boundary_predecode_skip_rois: flag_present(&raw, "--run-boundary-predecode-skip-rois"),
+        run_boundary_postdecode_rescue_rois: flag_present(
+            &raw,
+            "--run-boundary-postdecode-rescue-rois",
+        ),
+        run_boundary_postdecode_rescue_min_rois_after_two_detections: arg_value(
+            &raw,
+            "--run-boundary-postdecode-rescue-min-rois-after-two-detections",
+        )
+        .map(|value| value.parse())
+        .transpose()?
+        .unwrap_or(0),
+        disable_weak_rescue: flag_present(&raw, "--disable-weak-rescue"),
+        weak_rescue_component_boundary_quads: flag_present(
+            &raw,
+            "--weak-rescue-component-boundary-quads",
+        ),
+        weak_rescue_component_boundary_extrema: flag_present(
+            &raw,
+            "--weak-rescue-component-boundary-extrema",
+        ),
+        weak_rescue_component_boundary_line_fit: flag_present(
+            &raw,
+            "--weak-rescue-component-boundary-line-fit",
+        ),
+        weak_rescue_component_boundary_merge_detections: flag_present(
+            &raw,
+            "--weak-rescue-component-boundary-merge-detections",
+        ),
+        weak_rescue_component_boundary_skip_full_min_detections: arg_value(
+            &raw,
+            "--weak-rescue-component-boundary-skip-full-min-detections",
+        )
+        .map(|value| value.parse())
+        .transpose()?
+        .unwrap_or(0),
+        weak_rescue_component_bbox_quads: flag_present(&raw, "--weak-rescue-component-bbox-quads"),
+        weak_rescue_component_bbox_skip_full_min_detections: arg_value(
+            &raw,
+            "--weak-rescue-component-bbox-skip-full-min-detections",
+        )
+        .map(|value| value.parse())
+        .transpose()?
+        .unwrap_or(0),
+        weak_rescue_component_project_quads: flag_present(
+            &raw,
+            "--weak-rescue-component-project-quads",
+        ),
+        weak_rescue_component_project_trace_rois: flag_present(
+            &raw,
+            "--weak-rescue-component-project-trace-rois",
+        ),
+        weak_rescue_component_project_multi: flag_present(
+            &raw,
+            "--weak-rescue-component-project-multi",
+        ),
+        weak_rescue_component_project_x100: arg_value(&raw, "--weak-rescue-component-project-x100")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(150),
+        weak_rescue_component_project_skip_full_min_detections: arg_value(
+            &raw,
+            "--weak-rescue-component-project-skip-full-min-detections",
+        )
+        .map(|value| value.parse())
+        .transpose()?
+        .unwrap_or(0),
+        weak_rescue_component_perimeter_quads: flag_present(
+            &raw,
+            "--weak-rescue-component-perimeter-quads",
+        ),
+        weak_rescue_component_perimeter_multi: flag_present(
+            &raw,
+            "--weak-rescue-component-perimeter-multi",
+        ),
+        weak_rescue_component_perimeter_skip_full_min_detections: arg_value(
+            &raw,
+            "--weak-rescue-component-perimeter-skip-full-min-detections",
+        )
+        .map(|value| value.parse())
+        .transpose()?
+        .unwrap_or(0),
+        weak_rescue_component_pca_quads: flag_present(&raw, "--weak-rescue-component-pca-quads"),
+        weak_rescue_component_pca_multi: flag_present(&raw, "--weak-rescue-component-pca-multi"),
+        weak_rescue_component_pca_skip_full_min_detections: arg_value(
+            &raw,
+            "--weak-rescue-component-pca-skip-full-min-detections",
+        )
+        .map(|value| value.parse())
+        .transpose()?
+        .unwrap_or(0),
+        weak_rescue_component_grid_quads: flag_present(&raw, "--weak-rescue-component-grid-quads"),
+        weak_rescue_component_grid_multi: flag_present(&raw, "--weak-rescue-component-grid-multi"),
+        weak_rescue_component_grid_skip_full_min_detections: arg_value(
+            &raw,
+            "--weak-rescue-component-grid-skip-full-min-detections",
+        )
+        .map(|value| value.parse())
+        .transpose()?
+        .unwrap_or(0),
+        weak_rescue_component_lattice_quads: flag_present(
+            &raw,
+            "--weak-rescue-component-lattice-quads",
+        ),
+        weak_rescue_component_lattice_multi: flag_present(
+            &raw,
+            "--weak-rescue-component-lattice-multi",
+        ),
+        weak_rescue_component_lattice_preset: arg_value(
+            &raw,
+            "--weak-rescue-component-lattice-preset",
+        )
+        .map(|value| value.parse())
+        .transpose()?
+        .unwrap_or(0),
+        weak_rescue_component_lattice_skip_full_min_detections: arg_value(
+            &raw,
+            "--weak-rescue-component-lattice-skip-full-min-detections",
+        )
+        .map(|value| value.parse())
+        .transpose()?
+        .unwrap_or(0),
+        weak_rescue_component_neighbor_project_quads: flag_present(
+            &raw,
+            "--weak-rescue-component-neighbor-project-quads",
+        ),
+        weak_rescue_component_neighbor_project_multi: flag_present(
+            &raw,
+            "--weak-rescue-component-neighbor-project-multi",
+        ),
+        weak_rescue_component_neighbor_project_x100: arg_value(
+            &raw,
+            "--weak-rescue-component-neighbor-project-x100",
+        )
+        .map(|value| value.parse())
+        .transpose()?
+        .unwrap_or(150),
+        weak_rescue_component_neighbor_project_skip_full_min_detections: arg_value(
+            &raw,
+            "--weak-rescue-component-neighbor-project-skip-full-min-detections",
+        )
+        .map(|value| value.parse())
+        .transpose()?
+        .unwrap_or(0),
+        weak_rescue_detection_lattice_quads: flag_present(
+            &raw,
+            "--weak-rescue-detection-lattice-quads",
+        ),
+        weak_rescue_detection_lattice_iterations: arg_value(
+            &raw,
+            "--weak-rescue-detection-lattice-iterations",
+        )
+        .map(|value| value.parse())
+        .transpose()?
+        .unwrap_or(1),
+        weak_rescue_detection_lattice_max_quads: arg_value(
+            &raw,
+            "--weak-rescue-detection-lattice-max-quads",
+        )
+        .map(|value| value.parse())
+        .transpose()?
+        .unwrap_or(96),
+        weak_rescue_disable_tile_proposal: flag_present(
+            &raw,
+            "--weak-rescue-disable-tile-proposal",
+        ),
+        weak_rescue_force_tile_proposal: flag_present(&raw, "--weak-rescue-force-tile-proposal"),
+        weak_rescue_sparse_tile_default_proposal: flag_present(
+            &raw,
+            "--weak-rescue-sparse-tile-default-proposal",
+        ),
+        weak_rescue_low_evidence_default_proposal: flag_present(
+            &raw,
+            "--weak-rescue-low-evidence-default-proposal",
+        ),
+        weak_rescue_missing_tile_proposal: flag_present(
+            &raw,
+            "--weak-rescue-missing-tile-proposal",
+        ),
+        weak_rescue_sparse_tile_merge_gap: arg_value(&raw, "--weak-rescue-sparse-tile-merge-gap")
+            .map(|value| value.parse())
+            .transpose()?,
+        weak_rescue_low_evidence_merge_gap: arg_value(&raw, "--weak-rescue-low-evidence-merge-gap")
+            .map(|value| value.parse())
+            .transpose()?,
+        weak_rescue_mask_radius: arg_value(&raw, "--weak-rescue-mask-radius")
+            .map(|value| value.parse())
+            .transpose()?,
+        weak_rescue_mask_offset: arg_value(&raw, "--weak-rescue-mask-offset")
+            .map(|value| value.parse())
+            .transpose()?,
+        weak_rescue_quad_proposal_mode: arg_value(&raw, "--weak-rescue-quad-proposal-mode")
+            .map(|value| parse_quad_proposal_mode(value.as_str()))
+            .transpose()?,
+        weak_rescue_disable_merge: flag_present(&raw, "--weak-rescue-disable-merge"),
+        weak_rescue_merge_gap: arg_value(&raw, "--weak-rescue-merge-gap")
+            .map(|value| value.parse())
+            .transpose()?,
+        weak_rescue_edge_tile_proposal: flag_present(&raw, "--weak-rescue-edge-tile-proposal"),
+        weak_rescue_max_component_roi_area_percent: arg_value(
+            &raw,
+            "--weak-rescue-max-component-roi-area-percent",
+        )
+        .map(|value| value.parse())
+        .transpose()?
+        .unwrap_or(0),
+        weak_rescue_hole_quads: flag_present(&raw, "--weak-rescue-hole-quads"),
+        weak_rescue_hole_project_x100: arg_value(&raw, "--weak-rescue-hole-project-x100")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(140),
+        weak_rescue_hole_project_multi: flag_present(&raw, "--weak-rescue-hole-project-multi"),
+        weak_rescue_hole_extrema_quads: flag_present(&raw, "--weak-rescue-hole-extrema-quads"),
+        weak_rescue_inverse_contour_quads: flag_present(
+            &raw,
+            "--weak-rescue-inverse-contour-quads",
+        ),
+        weak_rescue_hole_min_side: arg_value(&raw, "--weak-rescue-hole-min-side")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(18),
+        weak_rescue_hole_min_area: arg_value(&raw, "--weak-rescue-hole-min-area")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(200),
+        weak_rescue_hole_max_area: arg_value(&raw, "--weak-rescue-hole-max-area")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(240_000),
+        weak_rescue_hole_min_extent_percent: arg_value(
+            &raw,
+            "--weak-rescue-hole-min-extent-percent",
+        )
+        .map(|value| value.parse())
+        .transpose()?
+        .unwrap_or(20),
+        weak_rescue_hole_max_extent_percent: arg_value(
+            &raw,
+            "--weak-rescue-hole-max-extent-percent",
+        )
+        .map(|value| value.parse())
+        .transpose()?
+        .unwrap_or(98),
+        weak_rescue_hole_max_aspect_x100: arg_value(&raw, "--weak-rescue-hole-max-aspect-x100")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(260),
+        weak_rescue_hole_skip_full_min_detections: arg_value(
+            &raw,
+            "--weak-rescue-hole-skip-full-min-detections",
+        )
+        .map(|value| value.parse())
+        .transpose()?
+        .unwrap_or(0),
+        weak_rescue_hole_source_normal: flag_present(&raw, "--weak-rescue-hole-source-normal"),
+        weak_rescue_hole_rois: flag_present(&raw, "--weak-rescue-hole-rois"),
+        weak_rescue_hole_cluster_quads: flag_present(&raw, "--weak-rescue-hole-cluster-quads"),
+        weak_rescue_hole_cluster_gap: arg_value(&raw, "--weak-rescue-hole-cluster-gap")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(32),
+        weak_rescue_hole_cluster_max_area: arg_value(&raw, "--weak-rescue-hole-cluster-max-area")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(80_000),
+        weak_rescue_split_full_roi: flag_present(&raw, "--weak-rescue-split-full-roi"),
+        weak_rescue_split_full_roi_overlap: arg_value(&raw, "--weak-rescue-split-full-roi-overlap")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(96),
+        weak_rescue_split_full_roi_tile_width: arg_value(
+            &raw,
+            "--weak-rescue-split-full-roi-tile-width",
+        )
+        .map(|value| value.parse())
+        .transpose()?
+        .unwrap_or(0),
+        weak_rescue_split_full_roi_tile_height: arg_value(
+            &raw,
+            "--weak-rescue-split-full-roi-tile-height",
+        )
+        .map(|value| value.parse())
+        .transpose()?
+        .unwrap_or(0),
+        weak_rescue_split_full_roi_min_area: arg_value(
+            &raw,
+            "--weak-rescue-split-full-roi-min-area",
+        )
+        .map(|value| value.parse())
+        .transpose()?
+        .unwrap_or(240_000),
+        weak_rescue_skip_sparse_full_when_roi_only_unchanged: flag_present(
+            &raw,
+            "--weak-rescue-skip-sparse-full-when-roi-only-unchanged",
+        ),
+        weak_rescue_trim_frame_rois: flag_present(&raw, "--weak-rescue-trim-frame-rois"),
+        weak_rescue_trim_edge_rois: flag_present(&raw, "--weak-rescue-trim-edge-rois"),
+        weak_rescue_trim_row_density_x1000: arg_value(
+            &raw,
+            "--weak-rescue-trim-row-density-x1000",
+        )
+        .map(|value| value.parse())
+        .transpose()?
+        .unwrap_or(25),
+        weak_rescue_trim_col_density_x1000: arg_value(
+            &raw,
+            "--weak-rescue-trim-col-density-x1000",
+        )
+        .map(|value| value.parse())
+        .transpose()?
+        .unwrap_or(25),
+        weak_rescue_trim_row_edges: arg_value(&raw, "--weak-rescue-trim-row-edges")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(4),
+        weak_rescue_trim_col_edges: arg_value(&raw, "--weak-rescue-trim-col-edges")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(4),
+        weak_rescue_trim_pad: arg_value(&raw, "--weak-rescue-trim-pad")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(32),
+        component_bbox_fallback_quads: flag_present(&raw, "--component-bbox-fallback-quads"),
+        component_bbox_fallback_rescue_only: flag_present(
+            &raw,
+            "--component-bbox-fallback-rescue-only",
+        ),
         min_width,
         min_height,
         max_width: arg_value(&raw, "--max-width")
@@ -2735,6 +6609,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .map(|value| value.parse())
             .transpose()?
             .unwrap_or(24),
+        large_roi_split_no_merge: flag_present(&raw, "--large-roi-split-no-merge"),
         mask_row_bands: arg_value(&raw, "--mask-row-bands")
             .map(|value| value.parse())
             .transpose()?
@@ -2752,6 +6627,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .map(|value| value.parse())
             .transpose()?
             .unwrap_or(128),
+        roi_mask_radius: arg_value(&raw, "--roi-mask-radius")
+            .map(|value| value.parse())
+            .transpose()?,
         roi_mask_offset: arg_value(&raw, "--roi-mask-offset")
             .map(|value| value.parse())
             .transpose()?,
@@ -2792,12 +6670,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             "fixed-dark" | "fixed_dark" | "global-dark" | "global_dark" => MaskMode::FixedDark,
             "gradient-edge" | "gradient_edge" | "edge" => MaskMode::GradientEdge,
-            _ => {
-                return Err(
-                    "--mask-mode must be adaptive-mean, box-high-pass, fixed-dark, or gradient-edge"
-                        .into(),
-                )
-            }
+            _ => return Err(
+                "--mask-mode must be adaptive-mean, box-high-pass, fixed-dark, or gradient-edge"
+                    .into(),
+            ),
         },
         binary_path: match arg_value(&raw, "--binary-path")
             .unwrap_or_else(|| "mask".to_string())
@@ -2896,11 +6772,164 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .transpose()?
             .unwrap_or(160)
             .max(1),
+        aux_tile_roi: flag_present(&raw, "--aux-tile-roi"),
+        aux_tile_missing_only: !flag_present(&raw, "--aux-tile-include-primary"),
+        aux_tile_mask_radius: arg_value(&raw, "--aux-tile-mask-radius")
+            .map(|value| value.parse())
+            .transpose()?,
+        aux_tile_mask_offset: arg_value(&raw, "--aux-tile-mask-offset")
+            .map(|value| value.parse())
+            .transpose()?,
+        aux_tile_trace_aux_mask: !flag_present(&raw, "--aux-tile-trace-primary-mask"),
+        aux_merge_runs: flag_present(&raw, "--aux-merge-runs"),
+        aux_merge_run_gap: arg_value(&raw, "--aux-merge-run-gap")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(0),
+        direct_hole_quads: flag_present(&raw, "--direct-hole-quads"),
+        direct_hole_cluster_rois: flag_present(&raw, "--direct-hole-cluster-rois"),
+        horizontal_edge_rois: flag_present(&raw, "--horizontal-edge-rois"),
+        horizontal_edge_min_run: arg_value(&raw, "--horizontal-edge-min-run")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(24),
+        horizontal_edge_max_run: arg_value(&raw, "--horizontal-edge-max-run")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(240),
+        horizontal_edge_pad: arg_value(&raw, "--horizontal-edge-pad")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(12),
+        horizontal_edge_x_slop: arg_value(&raw, "--horizontal-edge-x-slop")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(16),
+        horizontal_edge_max_rois: arg_value(&raw, "--horizontal-edge-max-rois")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(512),
+        luma_tile_rois: flag_present(&raw, "--luma-tile-rois"),
+        luma_tile_width: arg_value(&raw, "--luma-tile-width")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(16)
+            .max(1),
+        luma_tile_height: arg_value(&raw, "--luma-tile-height")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(16)
+            .max(1),
+        luma_tile_local_radius: arg_value(&raw, "--luma-tile-local-radius")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(2),
+        luma_tile_dark_delta: arg_value(&raw, "--luma-tile-dark-delta")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(6),
+        luma_tile_min_contrast: arg_value(&raw, "--luma-tile-min-contrast")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(18),
+        luma_tile_dilate: arg_value(&raw, "--luma-tile-dilate")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(1),
+        luma_tile_min_tiles: arg_value(&raw, "--luma-tile-min-tiles")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(2),
+        luma_tile_min_side: arg_value(&raw, "--luma-tile-min-side")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(24),
+        luma_tile_pad: arg_value(&raw, "--luma-tile-pad")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(24),
+        luma_tile_max_rois: arg_value(&raw, "--luma-tile-max-rois")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(512),
+        tile_roi_rescue: flag_present(&raw, "--tile-roi-rescue"),
+        tile_roi_rescue_min_rois: arg_value(&raw, "--tile-roi-rescue-min-rois")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(0),
+        tile_roi_rescue_min_rois_min_area: arg_value(&raw, "--tile-roi-rescue-min-rois-min-area")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(0),
+        tile_roi_rescue_max_rois: arg_value(&raw, "--tile-roi-rescue-max-rois")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(0),
+        tile_roi_rescue_max_normal_roi_area: arg_value(
+            &raw,
+            "--tile-roi-rescue-max-normal-roi-area",
+        )
+        .map(|value| value.parse())
+        .transpose()?
+        .unwrap_or(0),
+        tile_roi_rescue_band_min_rois: arg_value(&raw, "--tile-roi-rescue-band-min-rois")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(0),
+        tile_roi_rescue_band_max_rois: arg_value(&raw, "--tile-roi-rescue-band-max-rois")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(0),
+        tile_roi_rescue_band_min_area: arg_value(&raw, "--tile-roi-rescue-band-min-area")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(0),
+        tile_roi_rescue_band_max_area: arg_value(&raw, "--tile-roi-rescue-band-max-area")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(0),
+        tile_roi_rescue_band_max_single_roi_area: arg_value(
+            &raw,
+            "--tile-roi-rescue-band-max-single-roi-area",
+        )
+        .map(|value| value.parse())
+        .transpose()?
+        .unwrap_or(0),
+        tile_roi_rescue_alt_band_min_rois: arg_value(&raw, "--tile-roi-rescue-alt-band-min-rois")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(0),
+        tile_roi_rescue_alt_band_max_rois: arg_value(&raw, "--tile-roi-rescue-alt-band-max-rois")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(0),
+        tile_roi_rescue_alt_band_min_area: arg_value(&raw, "--tile-roi-rescue-alt-band-min-area")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(0),
+        tile_roi_rescue_alt_band_max_area: arg_value(&raw, "--tile-roi-rescue-alt-band-max-area")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(0),
+        tile_roi_rescue_alt_band_max_single_roi_area: arg_value(
+            &raw,
+            "--tile-roi-rescue-alt-band-max-single-roi-area",
+        )
+        .map(|value| value.parse())
+        .transpose()?
+        .unwrap_or(0),
+        tile_roi_rescue_mask_radius: arg_value(&raw, "--tile-roi-rescue-mask-radius")
+            .map(|value| value.parse())
+            .transpose()?,
+        tile_roi_rescue_mask_offset: arg_value(&raw, "--tile-roi-rescue-mask-offset")
+            .map(|value| value.parse())
+            .transpose()?,
         roi_contour_algorithm: parse_roi_contour_algorithm(
             arg_value(&raw, "--roi-contour-algorithm")
                 .unwrap_or_else(|| "suzuki-external".to_string())
                 .as_str(),
         )?,
+        roi_contour_hierarchy: flag_present(&raw, "--roi-contour-hierarchy"),
         quad_dp_fraction_x1000: arg_value(&raw, "--quad-dp-fraction-x1000")
             .map(|value| value.parse())
             .transpose()?
@@ -2925,7 +6954,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         quad_preserve_contour_points: flag_present(&raw, "--quad-preserve-contour-points"),
         quad_proposal_mode: parse_quad_proposal_mode(
             arg_value(&raw, "--quad-proposal-mode")
-                .unwrap_or_else(|| "dp-fallback-run-boundary-extrema".to_string())
+                .unwrap_or_else(|| "dp-fallback-run-boundary-hull-dp".to_string())
                 .as_str(),
         )?,
         fallback_extrema_min_roi_area: arg_value(&raw, "--fallback-extrema-min-roi-area")
@@ -2988,12 +7017,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .transpose()?
             .unwrap_or(0.0),
         detection_dedup_prefer_first: flag_present(&raw, "--detection-dedup-prefer-first"),
+        detection_dedup_quality: flag_present(&raw, "--detection-dedup-quality"),
         detection_min_id: arg_value(&raw, "--detection-min-id")
             .map(|value| value.parse())
             .transpose()?,
         detection_max_id: arg_value(&raw, "--detection-max-id")
             .map(|value| value.parse())
             .transpose()?,
+        detection_edge_margin_px: arg_value(&raw, "--detection-edge-margin-px")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or(0),
         detection_corners_top_left: flag_present(&raw, "--detection-corners-top-left"),
         detection_refine_edges: flag_present(&raw, "--detection-refine-edges"),
         detection_refine_outermost: flag_present(&raw, "--detection-refine-outermost"),
@@ -3006,6 +7040,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .unwrap_or(16),
         detection_refine_grid: flag_present(&raw, "--detection-refine-grid"),
         detection_refine_border: flag_present(&raw, "--detection-refine-border"),
+        predecode_refine_edges: flag_present(&raw, "--predecode-refine-edges"),
         detection_refine_border_mean_min: arg_value(&raw, "--detection-refine-border-mean-min")
             .map(|value| value.parse())
             .transpose()?
@@ -3021,6 +7056,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .map(|value| value.parse())
             .transpose()?,
         detection_max_border_mean: arg_value(&raw, "--detection-max-border-mean")
+            .map(|value| value.parse())
+            .transpose()?,
+        detection_min_grid_score_x100: arg_value(&raw, "--detection-min-grid-score-x100")
             .map(|value| value.parse())
             .transpose()?,
         detection_output_expand_x1000: arg_value(&raw, "--detection-output-expand-x1000")
@@ -3074,8 +7112,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .into(),
         );
     }
+    if args.tile_roi_rescue && !tile_roi_proposal_supported(args) {
+        return Err(
+            "--tile-roi-rescue currently requires --binary-path compact-runs --run-bands-direct --mask-row-bands > 1"
+                .into(),
+        );
+    }
     if args.tile_roi_proposal && args.roi_ccl != RoiCcl::RunLength {
         return Err("--tile-roi-proposal currently requires --roi-ccl run-length".into());
+    }
+    if args.tile_roi_rescue && args.roi_ccl != RoiCcl::RunLength {
+        return Err("--tile-roi-rescue currently requires --roi-ccl run-length".into());
     }
     if args.ccl_tile_preclip && !ccl_tile_preclip_supported(args) {
         return Err(
@@ -3085,6 +7132,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if args.tile_roi_proposal && args.ccl_tile_preclip {
         return Err("--tile-roi-proposal and --ccl-tile-preclip are separate experiments".into());
+    }
+    if args.tile_roi_proposal && args.tile_roi_rescue {
+        return Err(
+            "--tile-roi-proposal replaces normal ROIs; --tile-roi-rescue adds to them".into(),
+        );
     }
 
     let mut reader = BufReader::new(File::open(&raw_gray)?);
@@ -3112,7 +7164,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut dual_high_pass_run_bands = new_dual_high_pass_run_bands(&args);
     let mut roi_high_pass_threshold =
         BoxLocalHighPassThreshold::new(BoxLocalHighPassThresholdConfig {
-            radius: args.mask_radius,
+            radius: args.roi_mask_radius.unwrap_or(args.mask_radius),
             dark_contrast: args.roi_mask_offset.unwrap_or(args.mask_offset),
         });
     let mut bright_high_pass_threshold =
@@ -3146,6 +7198,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut run_length =
         ConnectedComponents::with_algorithm(ConnectedComponentsAlgorithm::RunLength);
     let mut tile_roi_scratch = TileRoiScratch::default();
+    let mut luma_tile_scratch = LumaTileRoiScratch::default();
     let mut ccl_parallel_workers = (0..args.mask_row_bands.max(1))
         .map(|_| ConnectedComponents::with_algorithm(ConnectedComponentsAlgorithm::RunLength))
         .collect::<Vec<_>>();
@@ -3155,20 +7208,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ConnectedComponents::with_algorithm(ConnectedComponentsAlgorithm::Block2x2RunLength);
     let mut block_decision_tree =
         ConnectedComponents::with_algorithm(ConnectedComponentsAlgorithm::BlockDecisionTree);
-    let mut quad_finder = CandidateQuadFinder::new(CandidateQuadFinderConfig {
-        min_width: args.min_width,
-        min_height: args.min_height,
-        min_points: 4,
-        contour_algorithm: args.roi_contour_algorithm,
-        douglas_peucker_fraction_x1000: args.quad_dp_fraction_x1000,
-        douglas_peucker_min_x100: args.quad_dp_min_x100,
-        preserve_contour_points: args.quad_preserve_contour_points,
-    });
+    let mut quad_finder = CandidateQuadFinder::new_with_external_only(
+        CandidateQuadFinderConfig {
+            min_width: args.min_width,
+            min_height: args.min_height,
+            min_points: 4,
+            contour_algorithm: args.roi_contour_algorithm,
+            douglas_peucker_fraction_x1000: args.quad_dp_fraction_x1000,
+            douglas_peucker_min_x100: args.quad_dp_min_x100,
+            preserve_contour_points: args.quad_preserve_contour_points,
+        },
+        args.roi_contour_external_only(),
+    );
     if args.roi_timing_diagnostics {
         quad_finder.set_contour_metrics_level(CvMetricsLevel::Detailed);
     }
     let mut min_rect_contours = ContourFinder::new(ContourFinderConfig {
-        external_only: true,
+        external_only: args.roi_contour_external_only(),
         algorithm: args.roi_contour_algorithm,
         approximation: ContourApproximationMode::None,
         output_filter: Some(ContourOutputFilterConfig {
@@ -3179,7 +7235,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ..ContourFinderConfig::default()
     });
     let mut single_trace_contours = ContourFinder::new(ContourFinderConfig {
-        external_only: true,
+        external_only: args.roi_contour_external_only(),
         algorithm: args.roi_contour_algorithm,
         approximation: contour_approximation_for_candidate_source(args),
         output_filter: Some(ContourOutputFilterConfig {
@@ -4173,10 +8229,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         } else {
-            for component in
-                roi_components.items.iter().copied().filter(|component| {
-                    component_passes_after_component_prefilter(*component, args)
-                })
+            for component in roi_components
+                .items
+                .iter()
+                .copied()
+                .filter(|component| component_passes_for_roi_proposal(*component, args))
             {
                 let roi = component_roi(component, args);
                 component_rois.push(roi);
@@ -4232,6 +8289,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 bright_run_length.components().items.as_slice(),
                 args,
             );
+        }
+        if args.luma_tile_rois {
+            append_luma_tile_rois(
+                args,
+                &raw_frame,
+                &mut luma_tile_scratch,
+                &mut component_rois,
+            );
+            dedupe_rois(&mut component_rois, args);
         }
         expand_final_rois(&mut component_rois, args);
         let merged_roi_count = component_rois.len();
@@ -4566,6 +8632,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         append_component_bbox_quads(&mut roi_quads, roi_components.items.as_slice(), args);
+        append_component_bbox_fallback_quads(&mut roi_quads, roi_components.items.as_slice(), args);
         append_fragment_projected_quads(&mut roi_quads, roi_components.items.as_slice(), args);
         let roi_elapsed = roi_start.elapsed();
         stats.roi_contours.push(roi_elapsed);
@@ -5137,14 +9204,41 @@ fn run_total_only(
     let mut roi_trace_ns = Vec::new();
     let mut roi_counts = Vec::new();
     let mut roi_quad_counts = Vec::new();
+    let mut roi_trace_roi_counts = Vec::new();
+    let mut roi_trace_roi_area = Vec::new();
+    let mut roi_max_trace_roi_area = Vec::new();
     let mut roi_max_single_ns = Vec::new();
     let mut roi_max_single_area = Vec::new();
     let mut roi_max_single_quads = Vec::new();
+    let mut weak_rescue_ns = Vec::new();
+    let mut weak_rescue_roi_only_ns = Vec::new();
+    let mut weak_rescue_mask_ns = Vec::new();
+    let mut weak_rescue_proposal_ns = Vec::new();
+    let mut weak_rescue_trace_ns = Vec::new();
+    let mut weak_rescue_decode_ns = Vec::new();
+    let mut weak_rescue_post_ns = Vec::new();
+    let mut weak_rescue_triggered = Vec::new();
+    let mut weak_rescue_kinds = Vec::new();
+    let mut weak_rescue_sparse = Vec::new();
+    let mut weak_rescue_added_detections = Vec::new();
+    let mut weak_rescue_roi_counts = Vec::new();
+    let mut weak_rescue_quad_counts = Vec::new();
+    let mut weak_rescue_detection_counts = Vec::new();
+    let mut weak_rescue_roi_only_quad_counts = Vec::new();
+    let mut weak_rescue_roi_only_detection_counts = Vec::new();
+    let mut weak_rescue_trace_roi_counts = Vec::new();
+    let mut weak_rescue_trace_roi_area = Vec::new();
+    let mut weak_rescue_max_trace_roi_area = Vec::new();
     let mut mask_column_init_ns = Vec::new();
     let mut mask_column_update_ns = Vec::new();
     let mut mask_threshold_rows_ns = Vec::new();
     let mut mask_rows_processed = Vec::new();
     let mut detection_counts = Vec::new();
+    let mut bbox_predecode_quads = ArucoQuads::default();
+    let mut bbox_predecode_detections = ArucoDetections::default();
+    let mut run_boundary_predecode_quads = ArucoQuads::default();
+    let mut run_boundary_predecode_detections = ArucoDetections::default();
+    let mut run_boundary_trace_rois = Vec::new();
     let mut csv = if let Some(path) = &csv_path {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
@@ -5160,7 +9254,7 @@ fn run_total_only(
             fs::create_dir_all(parent)?;
         }
         let mut writer = BufWriter::new(File::create(path)?);
-        writeln!(writer, "frame,detections,ids,corners")?;
+        writeln!(writer, "frame,detections,ids,rotations,hamming,corners")?;
         Some(writer)
     } else {
         None
@@ -5199,7 +9293,7 @@ fn run_total_only(
         None
     };
     let mut min_rect_contours = ContourFinder::new(ContourFinderConfig {
-        external_only: true,
+        external_only: args.roi_contour_external_only(),
         algorithm: args.roi_contour_algorithm,
         approximation: ContourApproximationMode::None,
         output_filter: Some(ContourOutputFilterConfig {
@@ -5210,7 +9304,7 @@ fn run_total_only(
         ..ContourFinderConfig::default()
     });
     let mut single_trace_contours = ContourFinder::new(ContourFinderConfig {
-        external_only: true,
+        external_only: args.roi_contour_external_only(),
         algorithm: args.roi_contour_algorithm,
         approximation: contour_approximation_for_candidate_source(args),
         output_filter: Some(ContourOutputFilterConfig {
@@ -5235,6 +9329,80 @@ fn run_total_only(
     });
     let mut hull_dp_scratch = DouglasPeuckerQuadScratch::default();
     let mut large_roi_tiles = Vec::new();
+    let mut tile_rescue_rois = Vec::new();
+    let mut tile_rescue_scratch = TileRoiScratch::default();
+    let rescue_roi_args = args.tile_roi_rescue_args();
+    let tile_rescue_mask_args = args.tile_roi_rescue_mask_args();
+    let aux_tile_mask_args = aux_tile_mask_args(args);
+    let mut aux_tile_compact_high_pass_run_bands =
+        new_compact_high_pass_run_bands(&aux_tile_mask_args);
+    let mut aux_merged_compact_high_pass_run_bands = new_compact_high_pass_run_bands(&args);
+    let mut aux_merged_run_scratch = Vec::<BinaryRun>::new();
+    let mut aux_tile_rois = Vec::new();
+    let mut horizontal_edge_rois = Vec::new();
+    let mut aux_tile_scratch = TileRoiScratch::default();
+    let mut luma_tile_scratch = LumaTileRoiScratch::default();
+    let use_roi_quad_alternate_compact_runs = roi_quad_uses_alternate_compact_runs(args);
+    let roi_quad_mask_args = roi_quad_compact_run_args(args);
+    let mut roi_quad_compact_high_pass_run_bands =
+        new_compact_high_pass_run_bands(&roi_quad_mask_args);
+    let mut tile_rescue_compact_high_pass_run_bands =
+        new_compact_high_pass_run_bands(&tile_rescue_mask_args);
+    let mut tile_rescue_roi_high_pass_threshold =
+        BoxLocalHighPassThreshold::new(BoxLocalHighPassThresholdConfig {
+            radius: rescue_roi_args.effective_roi_mask_radius(),
+            dark_contrast: rescue_roi_args
+                .roi_mask_offset
+                .unwrap_or(rescue_roi_args.mask_offset),
+        });
+    let weak_rescue_args = realtime_default_weak_rescue_args(args);
+    let mut weak_rescue_run_length =
+        ConnectedComponents::with_algorithm(ConnectedComponentsAlgorithm::RunLength);
+    let mut weak_rescue_hole_run_length =
+        ConnectedComponents::with_algorithm(ConnectedComponentsAlgorithm::RunLength);
+    let mut weak_rescue_rois = Vec::new();
+    let mut weak_rescue_hole_rois = Vec::new();
+    let mut weak_rescue_boundary_points = Vec::new();
+    let mut weak_rescue_quads = ArucoQuads::default();
+    let mut weak_rescue_detections = ArucoDetections::default();
+    let mut weak_rescue_hole_detections = ArucoDetections::default();
+    let mut weak_rescue_lattice_quads = ArucoQuads::default();
+    let mut weak_rescue_lattice_detections = ArucoDetections::default();
+    let mut weak_rescue_inverse_contours = ContourFinder::new(ContourFinderConfig {
+        external_only: true,
+        algorithm: eidos_contour::ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing,
+        approximation: contour_approximation_for_candidate_source(weak_rescue_args),
+        output_filter: Some(ContourOutputFilterConfig {
+            min_width: weak_rescue_args.weak_rescue_hole_min_side,
+            min_height: weak_rescue_args.weak_rescue_hole_min_side,
+            min_points: 4,
+        }),
+        ..ContourFinderConfig::default()
+    });
+    let mut weak_rescue_inverse_quad_extractor =
+        ContourQuadExtractor::new(ContourQuadExtractionConfig {
+            min_width: weak_rescue_args.weak_rescue_hole_min_side,
+            min_height: weak_rescue_args.weak_rescue_hole_min_side,
+            min_points: 4,
+            douglas_peucker: Some(DouglasPeuckerConfig {
+                epsilon: 0.0,
+                closed: true,
+                epsilon_policy: DouglasPeuckerEpsilonPolicy::PerimeterFraction {
+                    fraction: weak_rescue_args.quad_dp_fraction_x1000 as f32 / 1000.0,
+                    min: weak_rescue_args.quad_dp_min_x100 as f32 / 100.0,
+                },
+            }),
+        });
+    let mut weak_rescue_compact_high_pass_run_bands =
+        new_compact_high_pass_run_bands(&weak_rescue_args);
+    let mut weak_rescue_tile_scratch = TileRoiScratch::default();
+    let mut weak_rescue_roi_high_pass_threshold =
+        BoxLocalHighPassThreshold::new(BoxLocalHighPassThresholdConfig {
+            radius: weak_rescue_args.effective_roi_mask_radius(),
+            dark_contrast: weak_rescue_args
+                .roi_mask_offset
+                .unwrap_or(weak_rescue_args.mask_offset),
+        });
     #[cfg(feature = "rayon")]
     let mut roi_quad_parallel_workers =
         if args.roi_quads_parallel && roi_quads_parallel_supported(args) {
@@ -5497,6 +9665,41 @@ fn run_total_only(
         if args.effective_roi_mask_mode() == RoiMaskMode::FullWeakRuns {
             roi_high_pass_threshold.apply_compact_runs(src.as_frame(), weak_compact_run_image)?;
         }
+        if use_roi_quad_alternate_compact_runs {
+            apply_high_pass_compact_runs_to_row_bands(
+                &roi_quad_mask_args,
+                src.as_frame(),
+                &mut roi_quad_compact_high_pass_run_bands,
+                ThresholdPolarity::BinaryInv,
+            )?;
+        }
+        let direct_hole_cluster_uses_aux_tile = args.direct_hole_cluster_rois
+            && !args.aux_merge_runs
+            && (args.aux_tile_mask_radius.is_some() || args.aux_tile_mask_offset.is_some());
+        if args.aux_tile_roi || args.aux_merge_runs || direct_hole_cluster_uses_aux_tile {
+            apply_high_pass_compact_runs_to_row_bands(
+                &aux_tile_mask_args,
+                src.as_frame(),
+                &mut aux_tile_compact_high_pass_run_bands,
+                ThresholdPolarity::BinaryInv,
+            )?;
+        }
+        if args.aux_merge_runs {
+            let band_count = args
+                .mask_row_bands
+                .max(1)
+                .min(args.height)
+                .min(compact_high_pass_run_bands.len())
+                .min(aux_tile_compact_high_pass_run_bands.len());
+            rebuild_union_compact_run_bands(
+                compact_high_pass_run_bands,
+                &aux_tile_compact_high_pass_run_bands,
+                &mut aux_merged_compact_high_pass_run_bands,
+                band_count,
+                args.aux_merge_run_gap,
+                &mut aux_merged_run_scratch,
+            )?;
+        }
 
         if args.mask_cleanup != MaskCleanup::None {
             apply_mask_cleanup(
@@ -5605,27 +9808,33 @@ fn run_total_only(
                 && args.mask_row_bands > 1
                 && args.mask_mode == MaskMode::BoxLocalHighPass
             {
+                let ccl_compact_high_pass_run_bands: &[CompactHighPassRunBand] =
+                    if args.aux_merge_runs {
+                        &aux_merged_compact_high_pass_run_bands
+                    } else {
+                        &*compact_high_pass_run_bands
+                    };
                 let band_count = args
                     .mask_row_bands
                     .max(1)
                     .min(args.height)
-                    .min(compact_high_pass_run_bands.len());
-                let bands = compact_high_pass_run_bands[..band_count]
+                    .min(ccl_compact_high_pass_run_bands.len());
+                let bands = ccl_compact_high_pass_run_bands[..band_count]
                     .iter()
                     .map(|(_, runs, row_start)| (*row_start, runs));
                 let run_count_hint =
-                    compact_high_pass_run_count(compact_high_pass_run_bands, band_count);
+                    compact_high_pass_run_count(ccl_compact_high_pass_run_bands, band_count);
                 if args.ccl_tile_preclip {
                     prepare_ccl_tile_preclip_from_compact_run_bands(
                         args,
-                        compact_high_pass_run_bands,
+                        ccl_compact_high_pass_run_bands,
                         tile_roi_scratch,
                     );
                     run_length.apply_sorted_binary_runs_without_label_image_with_component_filter(
                         args.width as u32,
                         args.height as u32,
                         TilePreclipCompactRunBandIter::new(
-                            compact_high_pass_run_bands,
+                            ccl_compact_high_pass_run_bands,
                             band_count,
                             tile_roi_scratch,
                             args,
@@ -5638,7 +9847,7 @@ fn run_total_only(
                         args.width as u32,
                         args.height as u32,
                         DilatedCompactRunBandIter::new(
-                            compact_high_pass_run_bands,
+                            ccl_compact_high_pass_run_bands,
                             band_count,
                             args.ccl_run_dilate_x,
                             args.width,
@@ -5651,7 +9860,7 @@ fn run_total_only(
                         args.width as u32,
                         args.height as u32,
                         MinWidthCompactRunBandIter::new(
-                            compact_high_pass_run_bands,
+                            ccl_compact_high_pass_run_bands,
                             band_count,
                             args.ccl_min_run_width,
                         ),
@@ -5663,7 +9872,7 @@ fn run_total_only(
                         args.width as u32,
                         args.height as u32,
                         MergedCompactRunBandIter::new(
-                            compact_high_pass_run_bands,
+                            ccl_compact_high_pass_run_bands,
                             band_count,
                             args.ccl_row_merge_gap,
                         ),
@@ -5675,7 +9884,7 @@ fn run_total_only(
                         args.width as u32,
                         args.height as u32,
                         PrunedCompactRunBandIter::new(
-                            compact_high_pass_run_bands,
+                            ccl_compact_high_pass_run_bands,
                             band_count,
                             args.ccl_prune_isolated_run_width,
                             args.ccl_prune_isolated_run_gap,
@@ -5832,13 +10041,35 @@ fn run_total_only(
                 write_component_debug_row(writer, totals_ns.len(), index, component, args)?;
             }
         }
+        bbox_predecode_detections.items.clear();
+        if args.component_bbox_predecode_skip_rois {
+            bbox_predecode_quads.items.clear();
+            append_component_bbox_predecode_quads(
+                &mut bbox_predecode_quads,
+                roi_components.items.as_slice(),
+                args,
+            );
+            decoder.apply_into(
+                DecodeQuadsArgs {
+                    frame: src.as_frame(),
+                    quads: &bbox_predecode_quads,
+                },
+                &mut bbox_predecode_detections,
+            )?;
+        }
         let score_rois = args.max_rois != usize::MAX;
-        for component in roi_components
-            .items
-            .iter()
-            .copied()
-            .filter(|component| component_passes_after_component_prefilter(*component, args))
-        {
+        let skip_predecoded_components = !bbox_predecode_detections.items.is_empty();
+        let filter_roi_components = component_roi_proposal_filter_needed(args);
+        for component in roi_components.items.iter().copied() {
+            if filter_roi_components && !component_passes_for_roi_proposal(component, args) {
+                continue;
+            }
+            if skip_predecoded_components
+                && component.area >= args.component_bbox_predecode_skip_min_area
+                && component_has_decoded_detection(component, &bbox_predecode_detections)
+            {
+                continue;
+            }
             let roi = component_roi(component, args);
             component_rois.push(roi);
             if score_rois {
@@ -5870,13 +10101,129 @@ fn run_total_only(
             );
         }
         expand_final_rois(component_rois, args);
+        aux_tile_rois.clear();
+        if args.aux_tile_roi {
+            if args.aux_tile_missing_only {
+                propose_missing_tile_roi_components_from_compact_run_bands(
+                    aux_tile_mask_args,
+                    &aux_tile_compact_high_pass_run_bands,
+                    compact_high_pass_run_bands,
+                    &mut aux_tile_scratch,
+                );
+            } else {
+                propose_tile_roi_components_from_compact_run_bands(
+                    aux_tile_mask_args,
+                    &aux_tile_compact_high_pass_run_bands,
+                    &mut aux_tile_scratch,
+                );
+            }
+            for component in aux_tile_scratch.components.items.iter().copied() {
+                aux_tile_rois.push(component_roi(component, aux_tile_mask_args));
+            }
+            merge_rois(&mut aux_tile_rois, aux_tile_mask_args);
+            dedupe_rois(&mut aux_tile_rois, aux_tile_mask_args);
+        }
+        if args.horizontal_edge_rois {
+            horizontal_edge_rois.clear();
+            append_horizontal_edge_pair_rois(
+                args,
+                compact_high_pass_run_bands,
+                &mut horizontal_edge_rois,
+            );
+            component_rois.extend(horizontal_edge_rois.iter().copied());
+            dedupe_rois(component_rois, args);
+        }
+        if args.luma_tile_rois {
+            append_luma_tile_rois(args, raw_frame, &mut luma_tile_scratch, component_rois);
+            dedupe_rois(component_rois, args);
+        }
+        tile_rescue_rois.clear();
+        if tile_roi_rescue_should_trigger(args, component_rois)
+            && !realtime_should_defer_low_res_tile_rescue(args, component_rois.len())
+        {
+            let tile_rescue_run_bands = if args.tile_roi_rescue_mask_radius.is_some()
+                || args.tile_roi_rescue_mask_offset.is_some()
+            {
+                apply_high_pass_compact_runs_to_row_bands(
+                    &tile_rescue_mask_args,
+                    src.as_frame(),
+                    &mut tile_rescue_compact_high_pass_run_bands,
+                    ThresholdPolarity::BinaryInv,
+                )?;
+                tile_rescue_compact_high_pass_run_bands.as_slice()
+            } else {
+                &*compact_high_pass_run_bands
+            };
+            append_tile_roi_rescue_rois(
+                args,
+                tile_rescue_run_bands,
+                &mut tile_rescue_scratch,
+                component_rois,
+                &mut tile_rescue_rois,
+            );
+        }
+        run_boundary_predecode_detections.items.clear();
+        let roi_trace_rois: &[FrameRoi] = if args.run_boundary_predecode_skip_rois {
+            run_boundary_predecode_quads.items.clear();
+            let predecode_compact_high_pass_run_bands = if use_roi_quad_alternate_compact_runs {
+                roi_quad_compact_high_pass_run_bands.as_slice()
+            } else if args.aux_merge_runs {
+                aux_merged_compact_high_pass_run_bands.as_slice()
+            } else {
+                &*compact_high_pass_run_bands
+            };
+            let band_count = args
+                .mask_row_bands
+                .max(1)
+                .min(args.height)
+                .min(predecode_compact_high_pass_run_bands.len());
+            for roi in component_rois.iter().copied() {
+                if let Some(quad) = run_boundary_extrema_quad(
+                    args,
+                    predecode_compact_high_pass_run_bands,
+                    band_count,
+                    roi,
+                ) {
+                    run_boundary_predecode_quads.items.push(quad);
+                }
+            }
+            if !run_boundary_predecode_quads.items.is_empty() {
+                decoder.apply_into(
+                    DecodeQuadsArgs {
+                        frame: src.as_frame(),
+                        quads: &run_boundary_predecode_quads,
+                    },
+                    &mut run_boundary_predecode_detections,
+                )?;
+            }
+            run_boundary_trace_rois.clear();
+            for roi in component_rois.iter().copied() {
+                if !roi_has_decoded_detection(roi, &run_boundary_predecode_detections) {
+                    run_boundary_trace_rois.push(roi);
+                }
+            }
+            run_boundary_trace_rois.as_slice()
+        } else {
+            component_rois.as_slice()
+        };
         if let Some(writer) = &mut rois_csv {
+            let rescue_debug_rois;
+            let rois_for_csv = if tile_rescue_rois.is_empty() {
+                component_rois.as_slice()
+            } else {
+                rescue_debug_rois = component_rois
+                    .iter()
+                    .copied()
+                    .chain(tile_rescue_rois.iter().copied())
+                    .collect::<Vec<_>>();
+                rescue_debug_rois.as_slice()
+            };
             writeln!(
                 writer,
                 "{},{},{}",
                 totals_ns.len(),
-                component_rois.len(),
-                rois_csv_boxes(component_rois)
+                rois_for_csv.len(),
+                rois_csv_boxes(rois_for_csv)
             )?;
         }
         if let Some(start) = stage_start {
@@ -5890,23 +10237,39 @@ fn run_total_only(
         if args.roi_quads_parallel && !roi_quad_parallel_workers.is_empty() {
             let worker_count = if should_process_roi_quads_parallel(
                 args,
-                component_rois.as_slice(),
+                roi_trace_rois,
                 !roi_quad_parallel_workers.is_empty(),
             ) {
                 roi_quad_parallel_workers.len()
             } else {
                 1
             };
+            let roi_quad_compact_high_pass_run_bands_ref = if use_roi_quad_alternate_compact_runs {
+                roi_quad_compact_high_pass_run_bands.as_slice()
+            } else if args.aux_merge_runs {
+                aux_merged_compact_high_pass_run_bands.as_slice()
+            } else {
+                &*compact_high_pass_run_bands
+            };
             process_roi_quads_parallel_compact_runs(
                 args,
-                compact_high_pass_run_bands,
-                component_rois.as_slice(),
+                src.as_frame(),
+                roi_quad_compact_high_pass_run_bands_ref,
+                roi_trace_rois,
                 &mut roi_quad_parallel_workers[..worker_count],
                 roi_quads,
                 args.total_deep_stage_timing
                     .then_some(&mut frame_roi_deep_timing),
             )?;
         } else {
+            let serial_compact_high_pass_run_bands: &mut [CompactHighPassRunBand] =
+                if use_roi_quad_alternate_compact_runs {
+                    &mut roi_quad_compact_high_pass_run_bands
+                } else if args.aux_merge_runs {
+                    &mut aux_merged_compact_high_pass_run_bands
+                } else {
+                    &mut *compact_high_pass_run_bands
+                };
             process_roi_quads_serial(
                 args,
                 src.as_frame(),
@@ -5914,7 +10277,7 @@ fn run_total_only(
                 mask,
                 run_image,
                 high_pass_run_bands,
-                compact_high_pass_run_bands,
+                serial_compact_high_pass_run_bands,
                 bitmask_image,
                 compact_run_image,
                 weak_compact_run_image,
@@ -5925,7 +10288,7 @@ fn run_total_only(
                 &mut single_trace_quad_extractor,
                 &mut hull_dp_scratch,
                 &mut large_roi_tiles,
-                component_rois.as_slice(),
+                roi_trace_rois,
                 roi_morph_scratch,
                 roi_quads,
                 args.total_deep_stage_timing
@@ -5933,35 +10296,234 @@ fn run_total_only(
             )?;
         }
         #[cfg(not(feature = "rayon"))]
-        process_roi_quads_serial(
-            args,
-            src.as_frame(),
-            raw_frame,
-            mask,
-            run_image,
-            high_pass_run_bands,
-            compact_high_pass_run_bands,
-            bitmask_image,
-            compact_run_image,
-            weak_compact_run_image,
-            roi_high_pass_threshold,
-            quad_finder,
-            &mut min_rect_contours,
-            &mut single_trace_contours,
-            &mut single_trace_quad_extractor,
-            &mut hull_dp_scratch,
-            &mut large_roi_tiles,
-            component_rois.as_slice(),
-            roi_morph_scratch,
-            roi_quads,
-            args.total_deep_stage_timing
-                .then_some(&mut frame_roi_deep_timing),
-        )?;
+        {
+            let serial_compact_high_pass_run_bands: &mut [CompactHighPassRunBand] =
+                if use_roi_quad_alternate_compact_runs {
+                    &mut roi_quad_compact_high_pass_run_bands
+                } else if args.aux_merge_runs {
+                    &mut aux_merged_compact_high_pass_run_bands
+                } else {
+                    &mut *compact_high_pass_run_bands
+                };
+            process_roi_quads_serial(
+                args,
+                src.as_frame(),
+                raw_frame,
+                mask,
+                run_image,
+                high_pass_run_bands,
+                serial_compact_high_pass_run_bands,
+                bitmask_image,
+                compact_run_image,
+                weak_compact_run_image,
+                roi_high_pass_threshold,
+                quad_finder,
+                &mut min_rect_contours,
+                &mut single_trace_contours,
+                &mut single_trace_quad_extractor,
+                &mut hull_dp_scratch,
+                &mut large_roi_tiles,
+                roi_trace_rois,
+                roi_morph_scratch,
+                roi_quads,
+                args.total_deep_stage_timing
+                    .then_some(&mut frame_roi_deep_timing),
+            )?;
+        }
+        if args.aux_tile_roi && !aux_tile_rois.is_empty() {
+            let aux_trace_args = if args.aux_tile_trace_aux_mask {
+                aux_tile_mask_args
+            } else {
+                args
+            };
+            let aux_trace_bands: &mut [CompactHighPassRunBand] = if args.aux_tile_trace_aux_mask {
+                &mut aux_tile_compact_high_pass_run_bands
+            } else if use_roi_quad_alternate_compact_runs {
+                &mut roi_quad_compact_high_pass_run_bands
+            } else {
+                &mut *compact_high_pass_run_bands
+            };
+            #[cfg(feature = "rayon")]
+            if aux_trace_args.roi_quads_parallel && !roi_quad_parallel_workers.is_empty() {
+                let worker_count = if should_process_roi_quads_parallel(
+                    aux_trace_args,
+                    aux_tile_rois.as_slice(),
+                    !roi_quad_parallel_workers.is_empty(),
+                ) {
+                    roi_quad_parallel_workers.len()
+                } else {
+                    1
+                };
+                process_roi_quads_parallel_compact_runs(
+                    aux_trace_args,
+                    src.as_frame(),
+                    aux_trace_bands,
+                    aux_tile_rois.as_slice(),
+                    &mut roi_quad_parallel_workers[..worker_count],
+                    roi_quads,
+                    None,
+                )?;
+            } else {
+                process_roi_quads_serial(
+                    aux_trace_args,
+                    src.as_frame(),
+                    raw_frame,
+                    mask,
+                    run_image,
+                    high_pass_run_bands,
+                    aux_trace_bands,
+                    bitmask_image,
+                    compact_run_image,
+                    weak_compact_run_image,
+                    roi_high_pass_threshold,
+                    quad_finder,
+                    &mut min_rect_contours,
+                    &mut single_trace_contours,
+                    &mut single_trace_quad_extractor,
+                    &mut hull_dp_scratch,
+                    &mut large_roi_tiles,
+                    aux_tile_rois.as_slice(),
+                    roi_morph_scratch,
+                    roi_quads,
+                    None,
+                )?;
+            }
+            #[cfg(not(feature = "rayon"))]
+            process_roi_quads_serial(
+                aux_trace_args,
+                src.as_frame(),
+                raw_frame,
+                mask,
+                run_image,
+                high_pass_run_bands,
+                aux_trace_bands,
+                bitmask_image,
+                compact_run_image,
+                weak_compact_run_image,
+                roi_high_pass_threshold,
+                quad_finder,
+                &mut min_rect_contours,
+                &mut single_trace_contours,
+                &mut single_trace_quad_extractor,
+                &mut hull_dp_scratch,
+                &mut large_roi_tiles,
+                aux_tile_rois.as_slice(),
+                roi_morph_scratch,
+                roi_quads,
+                None,
+            )?;
+        }
+        if !tile_rescue_rois.is_empty() {
+            process_roi_quads_serial(
+                rescue_roi_args,
+                src.as_frame(),
+                raw_frame,
+                mask,
+                run_image,
+                high_pass_run_bands,
+                compact_high_pass_run_bands,
+                bitmask_image,
+                compact_run_image,
+                weak_compact_run_image,
+                &mut tile_rescue_roi_high_pass_threshold,
+                quad_finder,
+                &mut min_rect_contours,
+                &mut single_trace_contours,
+                &mut single_trace_quad_extractor,
+                &mut hull_dp_scratch,
+                &mut large_roi_tiles,
+                tile_rescue_rois.as_slice(),
+                roi_morph_scratch,
+                roi_quads,
+                args.total_deep_stage_timing
+                    .then_some(&mut frame_roi_deep_timing),
+            )?;
+        }
+        if args.direct_hole_quads {
+            let mut direct_hole_args = args;
+            direct_hole_args.weak_rescue_hole_quads = true;
+            let direct_hole_bands = if args.aux_merge_runs {
+                aux_merged_compact_high_pass_run_bands.as_slice()
+            } else {
+                &*compact_high_pass_run_bands
+            };
+            let band_count = direct_hole_args
+                .mask_row_bands
+                .max(1)
+                .min(direct_hole_args.height)
+                .min(direct_hole_bands.len());
+            append_weak_rescue_hole_quads(
+                direct_hole_args,
+                direct_hole_bands,
+                band_count,
+                &mut weak_rescue_hole_run_length,
+                roi_quads,
+            )?;
+            append_weak_rescue_hole_cluster_quads(
+                direct_hole_args,
+                direct_hole_bands,
+                band_count,
+                &mut weak_rescue_hole_run_length,
+                roi_quads,
+            )?;
+        }
+        if args.direct_hole_cluster_rois {
+            let direct_hole_args = args;
+            let direct_hole_bands = if args.aux_merge_runs {
+                aux_merged_compact_high_pass_run_bands.as_slice()
+            } else if direct_hole_cluster_uses_aux_tile {
+                aux_tile_compact_high_pass_run_bands.as_slice()
+            } else {
+                &*compact_high_pass_run_bands
+            };
+            let band_count = direct_hole_args
+                .mask_row_bands
+                .max(1)
+                .min(direct_hole_args.height)
+                .min(direct_hole_bands.len());
+            weak_rescue_hole_rois.clear();
+            append_weak_rescue_hole_cluster_rois(
+                direct_hole_args,
+                direct_hole_bands,
+                band_count,
+                &mut weak_rescue_hole_run_length,
+                &mut weak_rescue_hole_rois,
+            )?;
+            if !weak_rescue_hole_rois.is_empty() {
+                process_roi_quads_serial(
+                    direct_hole_args,
+                    src.as_frame(),
+                    raw_frame,
+                    mask,
+                    run_image,
+                    high_pass_run_bands,
+                    direct_hole_bands,
+                    bitmask_image,
+                    compact_run_image,
+                    weak_compact_run_image,
+                    &mut weak_rescue_roi_high_pass_threshold,
+                    quad_finder,
+                    &mut min_rect_contours,
+                    &mut single_trace_contours,
+                    &mut single_trace_quad_extractor,
+                    &mut hull_dp_scratch,
+                    &mut large_roi_tiles,
+                    weak_rescue_hole_rois.as_slice(),
+                    roi_morph_scratch,
+                    roi_quads,
+                    args.total_deep_stage_timing
+                        .then_some(&mut frame_roi_deep_timing),
+                )?;
+            }
+        }
         if args.total_deep_stage_timing {
             roi_materialize_ns.push(frame_roi_deep_timing.materialize_ns);
             roi_trace_ns.push(frame_roi_deep_timing.trace_ns);
             roi_counts.push(frame_roi_deep_timing.roi_count);
             roi_quad_counts.push(frame_roi_deep_timing.quad_count);
+            roi_trace_roi_counts.push(frame_roi_deep_timing.trace_roi_count);
+            roi_trace_roi_area.push(frame_roi_deep_timing.trace_roi_area);
+            roi_max_trace_roi_area.push(frame_roi_deep_timing.max_trace_roi_area);
             roi_max_single_ns.push(frame_roi_deep_timing.max_roi_ns);
             roi_max_single_area.push(frame_roi_deep_timing.max_roi_area);
             roi_max_single_quads.push(frame_roi_deep_timing.max_roi_quads);
@@ -5973,8 +10535,9 @@ fn run_total_only(
         }
         if let Some(writer) = &mut quads_csv {
             append_component_bbox_quads(roi_quads, roi_components.items.as_slice(), args);
+            append_component_bbox_fallback_quads(roi_quads, roi_components.items.as_slice(), args);
             append_fragment_projected_quads(roi_quads, roi_components.items.as_slice(), args);
-            dedup_roi_quads_before_decode(roi_quads);
+            dedup_roi_quads_before_decode(args, roi_quads);
             writeln!(
                 writer,
                 "{},{},{}",
@@ -5985,10 +10548,12 @@ fn run_total_only(
         }
         if quads_csv.is_none() {
             append_component_bbox_quads(roi_quads, roi_components.items.as_slice(), args);
+            append_component_bbox_fallback_quads(roi_quads, roi_components.items.as_slice(), args);
             append_fragment_projected_quads(roi_quads, roi_components.items.as_slice(), args);
-            dedup_roi_quads_before_decode(roi_quads);
+            dedup_roi_quads_before_decode(args, roi_quads);
         }
         expand_quads_before_decode_if_requested(args, roi_quads);
+        predecode_refine_quads_if_requested(args, raw_frame, roi_quads);
         decoder.apply_into(
             DecodeQuadsArgs {
                 frame: src.as_frame(),
@@ -5996,6 +10561,1715 @@ fn run_total_only(
             },
             detections,
         )?;
+        if args.component_bbox_predecode_skip_rois && !args.component_bbox_predecode_gate_only {
+            detections
+                .items
+                .extend(bbox_predecode_detections.items.iter().copied());
+        }
+        if args.run_boundary_predecode_skip_rois {
+            detections
+                .items
+                .extend(run_boundary_predecode_detections.items.iter().copied());
+        }
+        if should_run_boundary_postdecode_rescue(args, detections.items.len(), roi_trace_rois.len())
+        {
+            run_boundary_predecode_quads.items.clear();
+            let postdecode_compact_high_pass_run_bands = if use_roi_quad_alternate_compact_runs {
+                roi_quad_compact_high_pass_run_bands.as_slice()
+            } else {
+                &*compact_high_pass_run_bands
+            };
+            let band_count = args
+                .mask_row_bands
+                .max(1)
+                .min(args.height)
+                .min(postdecode_compact_high_pass_run_bands.len());
+            for roi in roi_trace_rois.iter().copied() {
+                if roi_has_decoded_detection(roi, detections) {
+                    continue;
+                }
+                if let Some(quad) = run_boundary_extrema_quad(
+                    args,
+                    postdecode_compact_high_pass_run_bands,
+                    band_count,
+                    roi,
+                ) {
+                    run_boundary_predecode_quads.items.push(quad);
+                }
+            }
+            if !run_boundary_predecode_quads.items.is_empty() {
+                run_boundary_predecode_detections.items.clear();
+                decoder.apply_into(
+                    DecodeQuadsArgs {
+                        frame: src.as_frame(),
+                        quads: &run_boundary_predecode_quads,
+                    },
+                    &mut run_boundary_predecode_detections,
+                )?;
+                detections
+                    .items
+                    .extend(run_boundary_predecode_detections.items.iter().copied());
+            }
+        }
+        postprocess_detections_for_rescue_trigger(args, raw_frame, detections);
+        let weak_rescue_start = Instant::now();
+        let weak_rescue_detection_count_before = detections.items.len();
+        let mut frame_weak_rescue_triggered = 0usize;
+        let mut frame_weak_rescue_kind = 0usize;
+        let mut frame_weak_rescue_sparse = 0usize;
+        let mut frame_weak_rescue_roi_only_ns = 0u128;
+        let mut frame_weak_rescue_mask_ns = 0u128;
+        let mut frame_weak_rescue_proposal_ns = 0u128;
+        let mut frame_weak_rescue_trace_ns = 0u128;
+        let mut frame_weak_rescue_decode_ns = 0u128;
+        let mut frame_weak_rescue_post_ns = 0u128;
+        let mut frame_weak_rescue_roi_count = 0usize;
+        let mut frame_weak_rescue_quad_count = 0usize;
+        let mut frame_weak_rescue_detection_count = 0usize;
+        let mut frame_weak_rescue_roi_only_quad_count = 0usize;
+        let mut frame_weak_rescue_roi_only_detection_count = 0usize;
+        let mut frame_weak_rescue_roi_deep_timing = RoiQuadDeepTiming::default();
+        if !args.disable_weak_rescue
+            && let Some(weak_rescue_plan) =
+                realtime_weak_rescue_plan(args, raw_frame, detections.items.len(), component_rois)
+        {
+            let weak_rescue_args = weak_rescue_plan.args;
+            frame_weak_rescue_triggered = 1;
+            frame_weak_rescue_kind = weak_rescue_plan.kind.index();
+            ensure_box_high_pass_threshold_config(
+                &mut weak_rescue_roi_high_pass_threshold,
+                weak_rescue_args,
+            );
+            let sparse_wide_rescue = weak_rescue_plan.kind == WeakRescueKind::SparseWideSheet;
+            frame_weak_rescue_sparse = usize::from(sparse_wide_rescue);
+            let mut weak_rescue_satisfied = false;
+            if !component_rois.is_empty() {
+                let roi_only_start = args.total_deep_stage_timing.then(Instant::now);
+                let mut roi_only_args = weak_rescue_args;
+                roi_only_args.roi_mask_mode = RoiMaskMode::FrameRoiThreshold;
+                roi_only_args.roi_quads_local_mask = false;
+                roi_only_args.roi_quads_parallel = false;
+                if component_rois.len() > 8 {
+                    roi_only_args.mask_radius = roi_only_args.mask_radius.min(7);
+                    roi_only_args.mask_offset = roi_only_args.mask_offset.max(3);
+                }
+
+                weak_rescue_rois.clear();
+                weak_rescue_rois.extend(component_rois.iter().copied());
+                weak_rescue_quads.items.clear();
+                process_roi_quads_serial(
+                    roi_only_args,
+                    src.as_frame(),
+                    raw_frame,
+                    mask,
+                    run_image,
+                    high_pass_run_bands,
+                    &mut weak_rescue_compact_high_pass_run_bands,
+                    bitmask_image,
+                    compact_run_image,
+                    weak_compact_run_image,
+                    &mut weak_rescue_roi_high_pass_threshold,
+                    quad_finder,
+                    &mut min_rect_contours,
+                    &mut single_trace_contours,
+                    &mut single_trace_quad_extractor,
+                    &mut hull_dp_scratch,
+                    &mut large_roi_tiles,
+                    weak_rescue_rois.as_slice(),
+                    roi_morph_scratch,
+                    &mut weak_rescue_quads,
+                    args.total_deep_stage_timing
+                        .then_some(&mut frame_weak_rescue_roi_deep_timing),
+                )?;
+                dedup_roi_quads_before_decode(roi_only_args, &mut weak_rescue_quads);
+                expand_quads_before_decode_if_requested(roi_only_args, &mut weak_rescue_quads);
+                predecode_refine_quads_if_requested(
+                    roi_only_args,
+                    raw_frame,
+                    &mut weak_rescue_quads,
+                );
+                frame_weak_rescue_roi_only_quad_count = weak_rescue_quads.items.len();
+                if !weak_rescue_quads.items.is_empty() {
+                    weak_rescue_detections.items.clear();
+                    let decode_start = args.total_deep_stage_timing.then(Instant::now);
+                    decoder.apply_into(
+                        DecodeQuadsArgs {
+                            frame: src.as_frame(),
+                            quads: &weak_rescue_quads,
+                        },
+                        &mut weak_rescue_detections,
+                    )?;
+                    if let Some(start) = decode_start {
+                        frame_weak_rescue_decode_ns =
+                            frame_weak_rescue_decode_ns.saturating_add(start.elapsed().as_nanos());
+                    }
+                    frame_weak_rescue_roi_only_detection_count = weak_rescue_detections.items.len();
+                    if !weak_rescue_detections.items.is_empty() {
+                        let before_roi_only_detections = detections.items.len();
+                        let mut candidate_detections = detections.clone();
+                        candidate_detections
+                            .items
+                            .extend(weak_rescue_detections.items.iter().copied());
+                        let post_start = args.total_deep_stage_timing.then(Instant::now);
+                        postprocess_detections_for_rescue_trigger(
+                            args,
+                            raw_frame,
+                            &mut candidate_detections,
+                        );
+                        if let Some(start) = post_start {
+                            frame_weak_rescue_post_ns = frame_weak_rescue_post_ns
+                                .saturating_add(start.elapsed().as_nanos());
+                        }
+                        let after_roi_only_detections = candidate_detections.items.len();
+                        *detections = candidate_detections;
+                        roi_quads
+                            .items
+                            .extend(weak_rescue_quads.items.iter().copied());
+                        dedup_roi_quads_before_decode(args, roi_quads);
+                        weak_rescue_satisfied = weak_rescue_roi_only_should_skip_full(
+                            args,
+                            weak_rescue_plan.kind,
+                            raw_frame,
+                            before_roi_only_detections,
+                            after_roi_only_detections,
+                            frame_weak_rescue_roi_only_detection_count,
+                            component_rois,
+                        );
+                    }
+                }
+                if let Some(start) = roi_only_start {
+                    frame_weak_rescue_roi_only_ns = start.elapsed().as_nanos();
+                }
+            }
+            if !weak_rescue_satisfied {
+                weak_rescue_satisfied = weak_rescue_roi_only_should_skip_full(
+                    args,
+                    weak_rescue_plan.kind,
+                    raw_frame,
+                    weak_rescue_detection_count_before,
+                    detections.items.len(),
+                    frame_weak_rescue_roi_only_detection_count,
+                    component_rois,
+                );
+            }
+            if !weak_rescue_satisfied
+                && args.weak_rescue_hole_source_normal
+                && args.weak_rescue_hole_skip_full_min_detections > 0
+            {
+                weak_rescue_quads.items.clear();
+                let normal_band_count = args
+                    .mask_row_bands
+                    .max(1)
+                    .min(args.height)
+                    .min(compact_high_pass_run_bands.len());
+                let proposal_start = args.total_deep_stage_timing.then(Instant::now);
+                append_weak_rescue_hole_quads(
+                    args,
+                    compact_high_pass_run_bands,
+                    normal_band_count,
+                    &mut weak_rescue_hole_run_length,
+                    &mut weak_rescue_quads,
+                )?;
+                append_weak_rescue_hole_cluster_quads(
+                    args,
+                    compact_high_pass_run_bands,
+                    normal_band_count,
+                    &mut weak_rescue_hole_run_length,
+                    &mut weak_rescue_quads,
+                )?;
+                if let Some(start) = proposal_start {
+                    frame_weak_rescue_proposal_ns =
+                        frame_weak_rescue_proposal_ns.saturating_add(start.elapsed().as_nanos());
+                }
+                if !weak_rescue_quads.items.is_empty() {
+                    dedup_roi_quads_before_decode(args, &mut weak_rescue_quads);
+                    expand_quads_before_decode_if_requested(args, &mut weak_rescue_quads);
+                    weak_rescue_hole_detections.items.clear();
+                    let decode_start = args.total_deep_stage_timing.then(Instant::now);
+                    decoder.apply_into(
+                        DecodeQuadsArgs {
+                            frame: src.as_frame(),
+                            quads: &weak_rescue_quads,
+                        },
+                        &mut weak_rescue_hole_detections,
+                    )?;
+                    if let Some(start) = decode_start {
+                        frame_weak_rescue_decode_ns =
+                            frame_weak_rescue_decode_ns.saturating_add(start.elapsed().as_nanos());
+                    }
+                    if weak_rescue_hole_detections.items.len()
+                        >= args.weak_rescue_hole_skip_full_min_detections
+                    {
+                        frame_weak_rescue_quad_count = weak_rescue_quads.items.len();
+                        frame_weak_rescue_detection_count = weak_rescue_hole_detections.items.len();
+                        detections
+                            .items
+                            .extend(weak_rescue_hole_detections.items.iter().copied());
+                        roi_quads
+                            .items
+                            .extend(weak_rescue_quads.items.iter().copied());
+                        dedup_roi_quads_before_decode(args, roi_quads);
+                        weak_rescue_satisfied = true;
+                    } else {
+                        weak_rescue_quads.items.clear();
+                    }
+                }
+            }
+            if weak_rescue_satisfied {
+                if std::env::var_os("EIDOS_WEAK_RESCUE_DEBUG").is_some() {
+                    eprintln!(
+                        "weak_rescue_roi_only_result rois={} quads={} detections={}",
+                        weak_rescue_rois.len(),
+                        weak_rescue_quads.items.len(),
+                        weak_rescue_detections.items.len()
+                    );
+                }
+            } else if !sparse_wide_rescue {
+                let mask_start = args.total_deep_stage_timing.then(Instant::now);
+                apply_high_pass_compact_runs_to_row_bands(
+                    &weak_rescue_args,
+                    src.as_frame(),
+                    &mut weak_rescue_compact_high_pass_run_bands,
+                    ThresholdPolarity::BinaryInv,
+                )?;
+                if let Some(start) = mask_start {
+                    frame_weak_rescue_mask_ns = start.elapsed().as_nanos();
+                }
+                let band_count = weak_rescue_args
+                    .mask_row_bands
+                    .max(1)
+                    .min(weak_rescue_args.height)
+                    .min(weak_rescue_compact_high_pass_run_bands.len());
+                weak_rescue_rois.clear();
+                let proposal_start = args.total_deep_stage_timing.then(Instant::now);
+                if weak_rescue_args.weak_rescue_edge_tile_proposal {
+                    propose_edge_tile_roi_components_from_compact_run_bands(
+                        weak_rescue_args,
+                        &weak_rescue_compact_high_pass_run_bands,
+                        &mut tile_rescue_scratch,
+                    );
+                    for component in tile_rescue_scratch.components.items.iter().copied() {
+                        if component_passes_for_weak_rescue_roi_proposal(
+                            component,
+                            weak_rescue_args,
+                        ) {
+                            weak_rescue_rois.push(component_roi(component, weak_rescue_args));
+                        }
+                    }
+                    if std::env::var_os("EIDOS_WEAK_RESCUE_DEBUG").is_some() {
+                        eprintln!(
+                            "weak_rescue_premerge_edge_tile_components={}",
+                            components_csv_boxes(tile_rescue_scratch.components.items.as_slice())
+                        );
+                        eprintln!(
+                            "weak_rescue_premerge_rois={}",
+                            rois_csv_boxes(&weak_rescue_rois)
+                        );
+                    }
+                } else if weak_rescue_args.tile_roi_proposal {
+                    propose_tile_roi_components_from_compact_run_bands(
+                        weak_rescue_args,
+                        &weak_rescue_compact_high_pass_run_bands,
+                        &mut weak_rescue_tile_scratch,
+                    );
+                    for component in weak_rescue_tile_scratch.components.items.iter().copied() {
+                        if component_passes_for_weak_rescue_roi_proposal(
+                            component,
+                            weak_rescue_args,
+                        ) {
+                            weak_rescue_rois.push(component_roi(component, weak_rescue_args));
+                        }
+                    }
+                    if std::env::var_os("EIDOS_WEAK_RESCUE_DEBUG").is_some() {
+                        eprintln!(
+                            "weak_rescue_premerge_tile_components={}",
+                            components_csv_boxes(
+                                weak_rescue_tile_scratch.components.items.as_slice()
+                            )
+                        );
+                        eprintln!(
+                            "weak_rescue_premerge_rois={}",
+                            rois_csv_boxes(&weak_rescue_rois)
+                        );
+                    }
+                } else if weak_rescue_args.weak_rescue_missing_tile_proposal {
+                    propose_missing_tile_roi_components_from_compact_run_bands(
+                        weak_rescue_args,
+                        &weak_rescue_compact_high_pass_run_bands,
+                        compact_high_pass_run_bands,
+                        &mut weak_rescue_tile_scratch,
+                    );
+                    for component in weak_rescue_tile_scratch.components.items.iter().copied() {
+                        if component_passes_for_weak_rescue_roi_proposal(
+                            component,
+                            weak_rescue_args,
+                        ) {
+                            weak_rescue_rois.push(component_roi(component, weak_rescue_args));
+                        }
+                    }
+                    if std::env::var_os("EIDOS_WEAK_RESCUE_DEBUG").is_some() {
+                        eprintln!(
+                            "weak_rescue_premerge_missing_tile_components={}",
+                            components_csv_boxes(
+                                weak_rescue_tile_scratch.components.items.as_slice()
+                            )
+                        );
+                        eprintln!(
+                            "weak_rescue_premerge_rois={}",
+                            rois_csv_boxes(&weak_rescue_rois)
+                        );
+                    }
+                } else {
+                    let run_count_hint = compact_high_pass_run_count(
+                        &weak_rescue_compact_high_pass_run_bands,
+                        band_count,
+                    );
+                    let bands = weak_rescue_compact_high_pass_run_bands[..band_count]
+                        .iter()
+                        .map(|(_, runs, row_start)| (*row_start, runs));
+                    if weak_rescue_args.ccl_run_dilate_x > 0 {
+                        weak_rescue_run_length
+                            .apply_sorted_binary_runs_without_label_image_with_component_filter(
+                                weak_rescue_args.width as u32,
+                                weak_rescue_args.height as u32,
+                                DilatedCompactRunBandIter::new(
+                                    &weak_rescue_compact_high_pass_run_bands,
+                                    band_count,
+                                    weak_rescue_args.ccl_run_dilate_x,
+                                    weak_rescue_args.width,
+                                ),
+                                run_count_hint,
+                                component_filter_config(weak_rescue_args),
+                            )?;
+                    } else if weak_rescue_args.ccl_min_run_width > 1 {
+                        weak_rescue_run_length
+                            .apply_sorted_binary_runs_without_label_image_with_component_filter(
+                                weak_rescue_args.width as u32,
+                                weak_rescue_args.height as u32,
+                                MinWidthCompactRunBandIter::new(
+                                    &weak_rescue_compact_high_pass_run_bands,
+                                    band_count,
+                                    weak_rescue_args.ccl_min_run_width,
+                                ),
+                                run_count_hint,
+                                component_filter_config(weak_rescue_args),
+                            )?;
+                    } else if weak_rescue_args.ccl_row_merge_gap > 0 {
+                        weak_rescue_run_length
+                            .apply_sorted_binary_runs_without_label_image_with_component_filter(
+                                weak_rescue_args.width as u32,
+                                weak_rescue_args.height as u32,
+                                MergedCompactRunBandIter::new(
+                                    &weak_rescue_compact_high_pass_run_bands,
+                                    band_count,
+                                    weak_rescue_args.ccl_row_merge_gap,
+                                ),
+                                run_count_hint,
+                                component_filter_config(weak_rescue_args),
+                            )?;
+                    } else if weak_rescue_args.ccl_prune_isolated_run_width > 0 {
+                        weak_rescue_run_length
+                            .apply_sorted_binary_runs_without_label_image_with_component_filter(
+                                weak_rescue_args.width as u32,
+                                weak_rescue_args.height as u32,
+                                PrunedCompactRunBandIter::new(
+                                    &weak_rescue_compact_high_pass_run_bands,
+                                    band_count,
+                                    weak_rescue_args.ccl_prune_isolated_run_width,
+                                    weak_rescue_args.ccl_prune_isolated_run_gap,
+                                ),
+                                run_count_hint,
+                                component_filter_config(weak_rescue_args),
+                            )?;
+                    } else {
+                        weak_rescue_run_length
+                            .apply_compact_run_bands_without_label_image_with_component_filter(
+                                weak_rescue_args.width as u32,
+                                weak_rescue_args.height as u32,
+                                bands,
+                                run_count_hint,
+                                component_filter_config(weak_rescue_args),
+                            )?;
+                    }
+
+                    for component in weak_rescue_run_length.components().items.iter().copied() {
+                        if component_passes_for_weak_rescue_roi_proposal(
+                            component,
+                            weak_rescue_args,
+                        ) {
+                            weak_rescue_rois.push(component_roi(component, weak_rescue_args));
+                        }
+                    }
+                    if std::env::var_os("EIDOS_WEAK_RESCUE_DEBUG").is_some() {
+                        eprintln!(
+                            "weak_rescue_premerge_components={}",
+                            components_csv_boxes(
+                                weak_rescue_run_length.components().items.as_slice()
+                            )
+                        );
+                        eprintln!(
+                            "weak_rescue_premerge_rois={}",
+                            rois_csv_boxes(&weak_rescue_rois)
+                        );
+                    }
+                }
+                weak_rescue_quads.items.clear();
+                let mut weak_rescue_hole_skip_full = false;
+                if weak_rescue_args.weak_rescue_component_bbox_quads
+                    && weak_rescue_args.weak_rescue_component_bbox_skip_full_min_detections > 0
+                    && !weak_rescue_args.tile_roi_proposal
+                    && !weak_rescue_args.weak_rescue_edge_tile_proposal
+                    && !weak_rescue_args.weak_rescue_missing_tile_proposal
+                {
+                    let bbox_start = args.total_deep_stage_timing.then(Instant::now);
+                    for component in weak_rescue_run_length.components().items.iter().copied() {
+                        if component_passes_for_weak_rescue_roi_proposal(
+                            component,
+                            weak_rescue_args,
+                        ) {
+                            weak_rescue_quads.items.push(component_bbox_quad(component));
+                        }
+                    }
+                    dedup_roi_quads_before_decode(weak_rescue_args, &mut weak_rescue_quads);
+                    if let Some(start) = bbox_start {
+                        frame_weak_rescue_proposal_ns = frame_weak_rescue_proposal_ns
+                            .saturating_add(start.elapsed().as_nanos());
+                    }
+                    if !weak_rescue_quads.items.is_empty() {
+                        weak_rescue_detections.items.clear();
+                        let decode_start = args.total_deep_stage_timing.then(Instant::now);
+                        decoder.apply_into(
+                            DecodeQuadsArgs {
+                                frame: src.as_frame(),
+                                quads: &weak_rescue_quads,
+                            },
+                            &mut weak_rescue_detections,
+                        )?;
+                        if let Some(start) = decode_start {
+                            frame_weak_rescue_decode_ns = frame_weak_rescue_decode_ns
+                                .saturating_add(start.elapsed().as_nanos());
+                        }
+                        let mut candidate_detections = detections.clone();
+                        candidate_detections
+                            .items
+                            .extend(weak_rescue_detections.items.iter().copied());
+                        let post_start = args.total_deep_stage_timing.then(Instant::now);
+                        postprocess_detections_for_rescue_trigger(
+                            args,
+                            raw_frame,
+                            &mut candidate_detections,
+                        );
+                        if let Some(start) = post_start {
+                            frame_weak_rescue_post_ns = frame_weak_rescue_post_ns
+                                .saturating_add(start.elapsed().as_nanos());
+                        }
+                        if candidate_detections.items.len()
+                            >= weak_rescue_args.weak_rescue_component_bbox_skip_full_min_detections
+                        {
+                            frame_weak_rescue_quad_count = weak_rescue_quads.items.len();
+                            frame_weak_rescue_detection_count = weak_rescue_detections.items.len();
+                            *detections = candidate_detections;
+                            component_rois.extend(weak_rescue_rois.iter().copied());
+                            dedupe_rois(component_rois, args);
+                            roi_quads
+                                .items
+                                .extend(weak_rescue_quads.items.iter().copied());
+                            dedup_roi_quads_before_decode(args, roi_quads);
+                            weak_rescue_hole_skip_full = true;
+                        }
+                    }
+                    if !weak_rescue_hole_skip_full {
+                        weak_rescue_quads.items.clear();
+                    }
+                }
+                if !weak_rescue_hole_skip_full
+                    && weak_rescue_args.weak_rescue_component_project_quads
+                    && weak_rescue_args.weak_rescue_component_project_skip_full_min_detections > 0
+                    && !weak_rescue_args.tile_roi_proposal
+                    && !weak_rescue_args.weak_rescue_edge_tile_proposal
+                    && !weak_rescue_args.weak_rescue_missing_tile_proposal
+                {
+                    let project_start = args.total_deep_stage_timing.then(Instant::now);
+                    append_weak_rescue_component_project_quads(
+                        &mut weak_rescue_quads,
+                        weak_rescue_run_length.components().items.as_slice(),
+                        weak_rescue_args,
+                    );
+                    dedup_roi_quads_before_decode(weak_rescue_args, &mut weak_rescue_quads);
+                    expand_quads_before_decode_if_requested(
+                        weak_rescue_args,
+                        &mut weak_rescue_quads,
+                    );
+                    if let Some(start) = project_start {
+                        frame_weak_rescue_proposal_ns = frame_weak_rescue_proposal_ns
+                            .saturating_add(start.elapsed().as_nanos());
+                    }
+                    if !weak_rescue_quads.items.is_empty() {
+                        weak_rescue_detections.items.clear();
+                        let decode_start = args.total_deep_stage_timing.then(Instant::now);
+                        decoder.apply_into(
+                            DecodeQuadsArgs {
+                                frame: src.as_frame(),
+                                quads: &weak_rescue_quads,
+                            },
+                            &mut weak_rescue_detections,
+                        )?;
+                        if let Some(start) = decode_start {
+                            frame_weak_rescue_decode_ns = frame_weak_rescue_decode_ns
+                                .saturating_add(start.elapsed().as_nanos());
+                        }
+                        let mut candidate_detections = detections.clone();
+                        candidate_detections
+                            .items
+                            .extend(weak_rescue_detections.items.iter().copied());
+                        let post_start = args.total_deep_stage_timing.then(Instant::now);
+                        postprocess_detections_for_rescue_trigger(
+                            args,
+                            raw_frame,
+                            &mut candidate_detections,
+                        );
+                        if let Some(start) = post_start {
+                            frame_weak_rescue_post_ns = frame_weak_rescue_post_ns
+                                .saturating_add(start.elapsed().as_nanos());
+                        }
+                        if candidate_detections.items.len()
+                            >= weak_rescue_args
+                                .weak_rescue_component_project_skip_full_min_detections
+                        {
+                            frame_weak_rescue_quad_count = weak_rescue_quads.items.len();
+                            frame_weak_rescue_detection_count = weak_rescue_detections.items.len();
+                            *detections = candidate_detections;
+                            component_rois.extend(weak_rescue_rois.iter().copied());
+                            dedupe_rois(component_rois, args);
+                            roi_quads
+                                .items
+                                .extend(weak_rescue_quads.items.iter().copied());
+                            dedup_roi_quads_before_decode(args, roi_quads);
+                            weak_rescue_hole_skip_full = true;
+                        }
+                    }
+                    if !weak_rescue_hole_skip_full {
+                        weak_rescue_quads.items.clear();
+                    }
+                }
+                if !weak_rescue_hole_skip_full
+                    && weak_rescue_args.weak_rescue_component_perimeter_quads
+                    && weak_rescue_args.weak_rescue_component_perimeter_skip_full_min_detections > 0
+                    && !weak_rescue_args.tile_roi_proposal
+                    && !weak_rescue_args.weak_rescue_edge_tile_proposal
+                    && !weak_rescue_args.weak_rescue_missing_tile_proposal
+                {
+                    let perimeter_start = args.total_deep_stage_timing.then(Instant::now);
+                    append_weak_rescue_component_perimeter_quads(
+                        &mut weak_rescue_quads,
+                        weak_rescue_run_length.components().items.as_slice(),
+                        weak_rescue_args,
+                    );
+                    dedup_roi_quads_before_decode(weak_rescue_args, &mut weak_rescue_quads);
+                    expand_quads_before_decode_if_requested(
+                        weak_rescue_args,
+                        &mut weak_rescue_quads,
+                    );
+                    if let Some(start) = perimeter_start {
+                        frame_weak_rescue_proposal_ns = frame_weak_rescue_proposal_ns
+                            .saturating_add(start.elapsed().as_nanos());
+                    }
+                    if !weak_rescue_quads.items.is_empty() {
+                        weak_rescue_detections.items.clear();
+                        let decode_start = args.total_deep_stage_timing.then(Instant::now);
+                        decoder.apply_into(
+                            DecodeQuadsArgs {
+                                frame: src.as_frame(),
+                                quads: &weak_rescue_quads,
+                            },
+                            &mut weak_rescue_detections,
+                        )?;
+                        if let Some(start) = decode_start {
+                            frame_weak_rescue_decode_ns = frame_weak_rescue_decode_ns
+                                .saturating_add(start.elapsed().as_nanos());
+                        }
+                        let mut candidate_detections = detections.clone();
+                        candidate_detections
+                            .items
+                            .extend(weak_rescue_detections.items.iter().copied());
+                        let post_start = args.total_deep_stage_timing.then(Instant::now);
+                        postprocess_detections_for_rescue_trigger(
+                            args,
+                            raw_frame,
+                            &mut candidate_detections,
+                        );
+                        if let Some(start) = post_start {
+                            frame_weak_rescue_post_ns = frame_weak_rescue_post_ns
+                                .saturating_add(start.elapsed().as_nanos());
+                        }
+                        if candidate_detections.items.len()
+                            >= weak_rescue_args
+                                .weak_rescue_component_perimeter_skip_full_min_detections
+                        {
+                            frame_weak_rescue_quad_count = weak_rescue_quads.items.len();
+                            frame_weak_rescue_detection_count = weak_rescue_detections.items.len();
+                            *detections = candidate_detections;
+                            component_rois.extend(weak_rescue_rois.iter().copied());
+                            dedupe_rois(component_rois, args);
+                            roi_quads
+                                .items
+                                .extend(weak_rescue_quads.items.iter().copied());
+                            dedup_roi_quads_before_decode(args, roi_quads);
+                            weak_rescue_hole_skip_full = true;
+                        }
+                    }
+                    if !weak_rescue_hole_skip_full {
+                        weak_rescue_quads.items.clear();
+                    }
+                }
+                if !weak_rescue_hole_skip_full
+                    && weak_rescue_args.weak_rescue_component_pca_quads
+                    && weak_rescue_args.weak_rescue_component_pca_skip_full_min_detections > 0
+                    && !weak_rescue_args.tile_roi_proposal
+                    && !weak_rescue_args.weak_rescue_edge_tile_proposal
+                    && !weak_rescue_args.weak_rescue_missing_tile_proposal
+                {
+                    let pca_start = args.total_deep_stage_timing.then(Instant::now);
+                    append_weak_rescue_component_pca_quads(
+                        &mut weak_rescue_quads,
+                        weak_rescue_run_length.components().items.as_slice(),
+                        weak_rescue_args,
+                    );
+                    dedup_roi_quads_before_decode(weak_rescue_args, &mut weak_rescue_quads);
+                    expand_quads_before_decode_if_requested(
+                        weak_rescue_args,
+                        &mut weak_rescue_quads,
+                    );
+                    if let Some(start) = pca_start {
+                        frame_weak_rescue_proposal_ns = frame_weak_rescue_proposal_ns
+                            .saturating_add(start.elapsed().as_nanos());
+                    }
+                    if !weak_rescue_quads.items.is_empty() {
+                        weak_rescue_detections.items.clear();
+                        let decode_start = args.total_deep_stage_timing.then(Instant::now);
+                        decoder.apply_into(
+                            DecodeQuadsArgs {
+                                frame: src.as_frame(),
+                                quads: &weak_rescue_quads,
+                            },
+                            &mut weak_rescue_detections,
+                        )?;
+                        if let Some(start) = decode_start {
+                            frame_weak_rescue_decode_ns = frame_weak_rescue_decode_ns
+                                .saturating_add(start.elapsed().as_nanos());
+                        }
+                        let mut candidate_detections = detections.clone();
+                        candidate_detections
+                            .items
+                            .extend(weak_rescue_detections.items.iter().copied());
+                        let post_start = args.total_deep_stage_timing.then(Instant::now);
+                        postprocess_detections_for_rescue_trigger(
+                            args,
+                            raw_frame,
+                            &mut candidate_detections,
+                        );
+                        if let Some(start) = post_start {
+                            frame_weak_rescue_post_ns = frame_weak_rescue_post_ns
+                                .saturating_add(start.elapsed().as_nanos());
+                        }
+                        if candidate_detections.items.len()
+                            >= weak_rescue_args.weak_rescue_component_pca_skip_full_min_detections
+                        {
+                            frame_weak_rescue_quad_count = weak_rescue_quads.items.len();
+                            frame_weak_rescue_detection_count = weak_rescue_detections.items.len();
+                            *detections = candidate_detections;
+                            component_rois.extend(weak_rescue_rois.iter().copied());
+                            dedupe_rois(component_rois, args);
+                            roi_quads
+                                .items
+                                .extend(weak_rescue_quads.items.iter().copied());
+                            dedup_roi_quads_before_decode(args, roi_quads);
+                            weak_rescue_hole_skip_full = true;
+                        }
+                    }
+                    if !weak_rescue_hole_skip_full {
+                        weak_rescue_quads.items.clear();
+                    }
+                }
+                if !weak_rescue_hole_skip_full
+                    && weak_rescue_args.weak_rescue_component_grid_quads
+                    && weak_rescue_args.weak_rescue_component_grid_skip_full_min_detections > 0
+                    && !weak_rescue_args.tile_roi_proposal
+                    && !weak_rescue_args.weak_rescue_edge_tile_proposal
+                    && !weak_rescue_args.weak_rescue_missing_tile_proposal
+                {
+                    let grid_start = args.total_deep_stage_timing.then(Instant::now);
+                    append_weak_rescue_component_grid_quads(
+                        &mut weak_rescue_quads,
+                        weak_rescue_run_length.components().items.as_slice(),
+                        weak_rescue_args,
+                    );
+                    dedup_roi_quads_before_decode(weak_rescue_args, &mut weak_rescue_quads);
+                    expand_quads_before_decode_if_requested(
+                        weak_rescue_args,
+                        &mut weak_rescue_quads,
+                    );
+                    if let Some(start) = grid_start {
+                        frame_weak_rescue_proposal_ns = frame_weak_rescue_proposal_ns
+                            .saturating_add(start.elapsed().as_nanos());
+                    }
+                    if !weak_rescue_quads.items.is_empty() {
+                        weak_rescue_detections.items.clear();
+                        let decode_start = args.total_deep_stage_timing.then(Instant::now);
+                        decoder.apply_into(
+                            DecodeQuadsArgs {
+                                frame: src.as_frame(),
+                                quads: &weak_rescue_quads,
+                            },
+                            &mut weak_rescue_detections,
+                        )?;
+                        if let Some(start) = decode_start {
+                            frame_weak_rescue_decode_ns = frame_weak_rescue_decode_ns
+                                .saturating_add(start.elapsed().as_nanos());
+                        }
+                        let mut candidate_detections = detections.clone();
+                        candidate_detections
+                            .items
+                            .extend(weak_rescue_detections.items.iter().copied());
+                        let post_start = args.total_deep_stage_timing.then(Instant::now);
+                        postprocess_detections_for_rescue_trigger(
+                            args,
+                            raw_frame,
+                            &mut candidate_detections,
+                        );
+                        if let Some(start) = post_start {
+                            frame_weak_rescue_post_ns = frame_weak_rescue_post_ns
+                                .saturating_add(start.elapsed().as_nanos());
+                        }
+                        if candidate_detections.items.len()
+                            >= weak_rescue_args.weak_rescue_component_grid_skip_full_min_detections
+                        {
+                            frame_weak_rescue_quad_count = weak_rescue_quads.items.len();
+                            frame_weak_rescue_detection_count = weak_rescue_detections.items.len();
+                            *detections = candidate_detections;
+                            component_rois.extend(weak_rescue_rois.iter().copied());
+                            dedupe_rois(component_rois, args);
+                            roi_quads
+                                .items
+                                .extend(weak_rescue_quads.items.iter().copied());
+                            dedup_roi_quads_before_decode(args, roi_quads);
+                            weak_rescue_hole_skip_full = true;
+                        }
+                    }
+                    if !weak_rescue_hole_skip_full {
+                        weak_rescue_quads.items.clear();
+                    }
+                }
+                if !weak_rescue_hole_skip_full
+                    && weak_rescue_args.weak_rescue_component_neighbor_project_quads
+                    && weak_rescue_args
+                        .weak_rescue_component_neighbor_project_skip_full_min_detections
+                        > 0
+                    && !weak_rescue_args.tile_roi_proposal
+                    && !weak_rescue_args.weak_rescue_edge_tile_proposal
+                    && !weak_rescue_args.weak_rescue_missing_tile_proposal
+                {
+                    let neighbor_start = args.total_deep_stage_timing.then(Instant::now);
+                    append_weak_rescue_component_neighbor_project_quads(
+                        &mut weak_rescue_quads,
+                        weak_rescue_run_length.components().items.as_slice(),
+                        detections,
+                        weak_rescue_args,
+                    );
+                    dedup_roi_quads_before_decode(weak_rescue_args, &mut weak_rescue_quads);
+                    expand_quads_before_decode_if_requested(
+                        weak_rescue_args,
+                        &mut weak_rescue_quads,
+                    );
+                    if let Some(start) = neighbor_start {
+                        frame_weak_rescue_proposal_ns = frame_weak_rescue_proposal_ns
+                            .saturating_add(start.elapsed().as_nanos());
+                    }
+                    if !weak_rescue_quads.items.is_empty() {
+                        weak_rescue_detections.items.clear();
+                        let decode_start = args.total_deep_stage_timing.then(Instant::now);
+                        decoder.apply_into(
+                            DecodeQuadsArgs {
+                                frame: src.as_frame(),
+                                quads: &weak_rescue_quads,
+                            },
+                            &mut weak_rescue_detections,
+                        )?;
+                        if let Some(start) = decode_start {
+                            frame_weak_rescue_decode_ns = frame_weak_rescue_decode_ns
+                                .saturating_add(start.elapsed().as_nanos());
+                        }
+                        let mut candidate_detections = detections.clone();
+                        candidate_detections
+                            .items
+                            .extend(weak_rescue_detections.items.iter().copied());
+                        let post_start = args.total_deep_stage_timing.then(Instant::now);
+                        postprocess_detections_for_rescue_trigger(
+                            args,
+                            raw_frame,
+                            &mut candidate_detections,
+                        );
+                        if let Some(start) = post_start {
+                            frame_weak_rescue_post_ns = frame_weak_rescue_post_ns
+                                .saturating_add(start.elapsed().as_nanos());
+                        }
+                        if candidate_detections.items.len()
+                            >= weak_rescue_args
+                                .weak_rescue_component_neighbor_project_skip_full_min_detections
+                        {
+                            frame_weak_rescue_quad_count = weak_rescue_quads.items.len();
+                            frame_weak_rescue_detection_count = weak_rescue_detections.items.len();
+                            *detections = candidate_detections;
+                            component_rois.extend(weak_rescue_rois.iter().copied());
+                            dedupe_rois(component_rois, args);
+                            roi_quads
+                                .items
+                                .extend(weak_rescue_quads.items.iter().copied());
+                            dedup_roi_quads_before_decode(args, roi_quads);
+                            weak_rescue_hole_skip_full = true;
+                        }
+                    }
+                    if !weak_rescue_hole_skip_full {
+                        weak_rescue_quads.items.clear();
+                    }
+                }
+                if !weak_rescue_hole_skip_full
+                    && weak_rescue_args.weak_rescue_component_lattice_quads
+                    && weak_rescue_args.weak_rescue_component_lattice_skip_full_min_detections > 0
+                    && !weak_rescue_args.tile_roi_proposal
+                    && !weak_rescue_args.weak_rescue_edge_tile_proposal
+                    && !weak_rescue_args.weak_rescue_missing_tile_proposal
+                {
+                    let lattice_start = args.total_deep_stage_timing.then(Instant::now);
+                    append_weak_rescue_component_lattice_quads(
+                        &mut weak_rescue_quads,
+                        weak_rescue_run_length.components().items.as_slice(),
+                        detections,
+                        weak_rescue_args,
+                    );
+                    expand_quads_before_decode_if_requested(
+                        weak_rescue_args,
+                        &mut weak_rescue_quads,
+                    );
+                    if let Some(start) = lattice_start {
+                        frame_weak_rescue_proposal_ns = frame_weak_rescue_proposal_ns
+                            .saturating_add(start.elapsed().as_nanos());
+                    }
+                    if !weak_rescue_quads.items.is_empty() {
+                        weak_rescue_detections.items.clear();
+                        let decode_start = args.total_deep_stage_timing.then(Instant::now);
+                        decoder.apply_into(
+                            DecodeQuadsArgs {
+                                frame: src.as_frame(),
+                                quads: &weak_rescue_quads,
+                            },
+                            &mut weak_rescue_detections,
+                        )?;
+                        if let Some(start) = decode_start {
+                            frame_weak_rescue_decode_ns = frame_weak_rescue_decode_ns
+                                .saturating_add(start.elapsed().as_nanos());
+                        }
+                        let mut candidate_detections = detections.clone();
+                        candidate_detections
+                            .items
+                            .extend(weak_rescue_detections.items.iter().copied());
+                        let post_start = args.total_deep_stage_timing.then(Instant::now);
+                        postprocess_detections_for_rescue_trigger(
+                            args,
+                            raw_frame,
+                            &mut candidate_detections,
+                        );
+                        if let Some(start) = post_start {
+                            frame_weak_rescue_post_ns = frame_weak_rescue_post_ns
+                                .saturating_add(start.elapsed().as_nanos());
+                        }
+                        if candidate_detections.items.len()
+                            >= weak_rescue_args
+                                .weak_rescue_component_lattice_skip_full_min_detections
+                        {
+                            frame_weak_rescue_quad_count = weak_rescue_quads.items.len();
+                            frame_weak_rescue_detection_count = weak_rescue_detections.items.len();
+                            *detections = candidate_detections;
+                            component_rois.extend(weak_rescue_rois.iter().copied());
+                            dedupe_rois(component_rois, args);
+                            roi_quads
+                                .items
+                                .extend(weak_rescue_quads.items.iter().copied());
+                            dedup_roi_quads_before_decode(args, roi_quads);
+                            weak_rescue_hole_skip_full = true;
+                        }
+                    }
+                    if !weak_rescue_hole_skip_full {
+                        weak_rescue_quads.items.clear();
+                    }
+                }
+                if !weak_rescue_hole_skip_full
+                    && weak_rescue_args.weak_rescue_component_project_trace_rois
+                    && weak_rescue_args.weak_rescue_component_project_skip_full_min_detections > 0
+                    && !weak_rescue_args.tile_roi_proposal
+                    && !weak_rescue_args.weak_rescue_edge_tile_proposal
+                    && !weak_rescue_args.weak_rescue_missing_tile_proposal
+                {
+                    let project_trace_proposal_start =
+                        args.total_deep_stage_timing.then(Instant::now);
+                    weak_rescue_hole_rois.clear();
+                    append_weak_rescue_component_project_rois(
+                        &mut weak_rescue_hole_rois,
+                        weak_rescue_run_length.components().items.as_slice(),
+                        detections,
+                        weak_rescue_args,
+                    );
+                    dedupe_rois(&mut weak_rescue_hole_rois, weak_rescue_args);
+                    if let Some(start) = project_trace_proposal_start {
+                        frame_weak_rescue_proposal_ns = frame_weak_rescue_proposal_ns
+                            .saturating_add(start.elapsed().as_nanos());
+                    }
+                    if !weak_rescue_hole_rois.is_empty() {
+                        weak_rescue_quads.items.clear();
+                        let trace_start = args.total_deep_stage_timing.then(Instant::now);
+                        let trace_rois = weak_rescue_hole_rois.as_slice();
+                        #[cfg(feature = "rayon")]
+                        if weak_rescue_args.roi_quads_parallel
+                            && !roi_quad_parallel_workers.is_empty()
+                            && roi_quads_parallel_supported(weak_rescue_args)
+                        {
+                            let worker_count = if should_process_roi_quads_parallel(
+                                weak_rescue_args,
+                                trace_rois,
+                                !roi_quad_parallel_workers.is_empty(),
+                            ) {
+                                roi_quad_parallel_workers.len()
+                            } else {
+                                1
+                            };
+                            process_roi_quads_parallel_compact_runs(
+                                weak_rescue_args,
+                                src.as_frame(),
+                                &weak_rescue_compact_high_pass_run_bands,
+                                trace_rois,
+                                &mut roi_quad_parallel_workers[..worker_count],
+                                &mut weak_rescue_quads,
+                                args.total_deep_stage_timing
+                                    .then_some(&mut frame_weak_rescue_roi_deep_timing),
+                            )?;
+                        } else {
+                            process_roi_quads_serial(
+                                weak_rescue_args,
+                                src.as_frame(),
+                                raw_frame,
+                                mask,
+                                run_image,
+                                high_pass_run_bands,
+                                &mut weak_rescue_compact_high_pass_run_bands,
+                                bitmask_image,
+                                compact_run_image,
+                                weak_compact_run_image,
+                                &mut weak_rescue_roi_high_pass_threshold,
+                                quad_finder,
+                                &mut min_rect_contours,
+                                &mut single_trace_contours,
+                                &mut single_trace_quad_extractor,
+                                &mut hull_dp_scratch,
+                                &mut large_roi_tiles,
+                                trace_rois,
+                                roi_morph_scratch,
+                                &mut weak_rescue_quads,
+                                args.total_deep_stage_timing
+                                    .then_some(&mut frame_weak_rescue_roi_deep_timing),
+                            )?;
+                        }
+                        #[cfg(not(feature = "rayon"))]
+                        process_roi_quads_serial(
+                            weak_rescue_args,
+                            src.as_frame(),
+                            raw_frame,
+                            mask,
+                            run_image,
+                            high_pass_run_bands,
+                            &mut weak_rescue_compact_high_pass_run_bands,
+                            bitmask_image,
+                            compact_run_image,
+                            weak_compact_run_image,
+                            &mut weak_rescue_roi_high_pass_threshold,
+                            quad_finder,
+                            &mut min_rect_contours,
+                            &mut single_trace_contours,
+                            &mut single_trace_quad_extractor,
+                            &mut hull_dp_scratch,
+                            &mut large_roi_tiles,
+                            trace_rois,
+                            roi_morph_scratch,
+                            &mut weak_rescue_quads,
+                            args.total_deep_stage_timing
+                                .then_some(&mut frame_weak_rescue_roi_deep_timing),
+                        )?;
+                        if let Some(start) = trace_start {
+                            frame_weak_rescue_trace_ns = frame_weak_rescue_trace_ns
+                                .saturating_add(start.elapsed().as_nanos());
+                        }
+                        append_run_boundary_rescue_quads_for_rois(
+                            weak_rescue_args,
+                            &weak_rescue_compact_high_pass_run_bands,
+                            trace_rois,
+                            &mut weak_rescue_quads,
+                        );
+                        dedup_roi_quads_before_decode(weak_rescue_args, &mut weak_rescue_quads);
+                        expand_quads_before_decode_if_requested(
+                            weak_rescue_args,
+                            &mut weak_rescue_quads,
+                        );
+                        if !weak_rescue_quads.items.is_empty() {
+                            weak_rescue_detections.items.clear();
+                            let decode_start = args.total_deep_stage_timing.then(Instant::now);
+                            decoder.apply_into(
+                                DecodeQuadsArgs {
+                                    frame: src.as_frame(),
+                                    quads: &weak_rescue_quads,
+                                },
+                                &mut weak_rescue_detections,
+                            )?;
+                            if let Some(start) = decode_start {
+                                frame_weak_rescue_decode_ns =
+                                    frame_weak_rescue_decode_ns.saturating_add(
+                                        start.elapsed().as_nanos(),
+                                    );
+                            }
+                            let mut candidate_detections = detections.clone();
+                            candidate_detections
+                                .items
+                                .extend(weak_rescue_detections.items.iter().copied());
+                            let post_start = args.total_deep_stage_timing.then(Instant::now);
+                            postprocess_detections_for_rescue_trigger(
+                                args,
+                                raw_frame,
+                                &mut candidate_detections,
+                            );
+                            if let Some(start) = post_start {
+                                frame_weak_rescue_post_ns = frame_weak_rescue_post_ns
+                                    .saturating_add(start.elapsed().as_nanos());
+                            }
+                            if candidate_detections.items.len()
+                                >= weak_rescue_args
+                                    .weak_rescue_component_project_skip_full_min_detections
+                            {
+                                frame_weak_rescue_quad_count = weak_rescue_quads.items.len();
+                                frame_weak_rescue_detection_count =
+                                    weak_rescue_detections.items.len();
+                                *detections = candidate_detections;
+                                component_rois.extend(weak_rescue_hole_rois.iter().copied());
+                                dedupe_rois(component_rois, args);
+                                roi_quads
+                                    .items
+                                    .extend(weak_rescue_quads.items.iter().copied());
+                                dedup_roi_quads_before_decode(args, roi_quads);
+                                weak_rescue_hole_skip_full = true;
+                            }
+                        }
+                    }
+                    if !weak_rescue_hole_skip_full {
+                        weak_rescue_quads.items.clear();
+                    }
+                }
+                if !weak_rescue_hole_skip_full
+                    && weak_rescue_args.weak_rescue_component_boundary_quads
+                    && !weak_rescue_rois.is_empty()
+                {
+                    let boundary_start = args.total_deep_stage_timing.then(Instant::now);
+                    if weak_rescue_args.weak_rescue_component_boundary_line_fit {
+                        append_run_boundary_line_fit_quads_for_rois(
+                            weak_rescue_args,
+                            &weak_rescue_compact_high_pass_run_bands,
+                            &mut weak_rescue_boundary_points,
+                            weak_rescue_rois.as_slice(),
+                            &mut weak_rescue_quads,
+                        );
+                    } else if weak_rescue_args.weak_rescue_component_boundary_extrema {
+                        append_run_boundary_rescue_quads_for_rois(
+                            weak_rescue_args,
+                            &weak_rescue_compact_high_pass_run_bands,
+                            weak_rescue_rois.as_slice(),
+                            &mut weak_rescue_quads,
+                        );
+                    } else {
+                        append_run_boundary_hull_dp_quads_for_rois(
+                            weak_rescue_args,
+                            &weak_rescue_compact_high_pass_run_bands,
+                            &mut weak_rescue_boundary_points,
+                            &mut roi_morph_scratch.hull,
+                            &mut roi_morph_scratch.hull_points,
+                            &mut hull_dp_scratch,
+                            weak_rescue_rois.as_slice(),
+                            &mut weak_rescue_quads,
+                        );
+                    }
+                    if let Some(start) = boundary_start {
+                        frame_weak_rescue_proposal_ns = frame_weak_rescue_proposal_ns
+                            .saturating_add(start.elapsed().as_nanos());
+                    }
+                    if !weak_rescue_quads.items.is_empty() {
+                        dedup_roi_quads_before_decode(weak_rescue_args, &mut weak_rescue_quads);
+                        expand_quads_before_decode_if_requested(
+                            weak_rescue_args,
+                            &mut weak_rescue_quads,
+                        );
+                        weak_rescue_detections.items.clear();
+                        let decode_start = args.total_deep_stage_timing.then(Instant::now);
+                        decoder.apply_into(
+                            DecodeQuadsArgs {
+                                frame: src.as_frame(),
+                                quads: &weak_rescue_quads,
+                            },
+                            &mut weak_rescue_detections,
+                        )?;
+                        if let Some(start) = decode_start {
+                            frame_weak_rescue_decode_ns = frame_weak_rescue_decode_ns
+                                .saturating_add(start.elapsed().as_nanos());
+                        }
+                        if weak_rescue_args.weak_rescue_component_boundary_merge_detections
+                            || weak_rescue_args
+                                .weak_rescue_component_boundary_skip_full_min_detections
+                                > 0
+                        {
+                            let mut candidate_detections = detections.clone();
+                            candidate_detections
+                                .items
+                                .extend(weak_rescue_detections.items.iter().copied());
+                            let post_start = args.total_deep_stage_timing.then(Instant::now);
+                            postprocess_detections_for_rescue_trigger(
+                                args,
+                                raw_frame,
+                                &mut candidate_detections,
+                            );
+                            if let Some(start) = post_start {
+                                frame_weak_rescue_post_ns = frame_weak_rescue_post_ns
+                                    .saturating_add(start.elapsed().as_nanos());
+                            }
+                            let should_skip_full = weak_rescue_args
+                                .weak_rescue_component_boundary_skip_full_min_detections
+                                > 0
+                                && candidate_detections.items.len()
+                                    >= weak_rescue_args
+                                        .weak_rescue_component_boundary_skip_full_min_detections;
+                            if weak_rescue_args.weak_rescue_component_boundary_merge_detections
+                                || should_skip_full
+                            {
+                                frame_weak_rescue_quad_count = weak_rescue_quads.items.len();
+                                frame_weak_rescue_detection_count =
+                                    weak_rescue_detections.items.len();
+                                *detections = candidate_detections;
+                                component_rois.extend(weak_rescue_rois.iter().copied());
+                                dedupe_rois(component_rois, args);
+                                roi_quads
+                                    .items
+                                    .extend(weak_rescue_quads.items.iter().copied());
+                                dedup_roi_quads_before_decode(args, roi_quads);
+                                weak_rescue_hole_skip_full = should_skip_full;
+                            }
+                        }
+                    }
+                    if !weak_rescue_hole_skip_full {
+                        weak_rescue_quads.items.clear();
+                    }
+                }
+
+                if !weak_rescue_hole_skip_full {
+                    if !weak_rescue_args.weak_rescue_disable_merge {
+                        merge_rois(&mut weak_rescue_rois, weak_rescue_args);
+                        dedupe_rois(&mut weak_rescue_rois, weak_rescue_args);
+                    }
+                    expand_final_rois(&mut weak_rescue_rois, weak_rescue_args);
+                    split_single_full_rescue_roi_if_requested(
+                        weak_rescue_args,
+                        &mut weak_rescue_rois,
+                    );
+                    trim_frame_like_weak_rescue_rois_from_compact_runs(
+                        weak_rescue_args,
+                        &weak_rescue_compact_high_pass_run_bands,
+                        band_count,
+                        &mut weak_rescue_rois,
+                    );
+                }
+                if let Some(start) = proposal_start {
+                    frame_weak_rescue_proposal_ns = start.elapsed().as_nanos();
+                }
+                frame_weak_rescue_roi_count = weak_rescue_rois.len();
+
+                if args.weak_rescue_hole_rois && args.weak_rescue_hole_skip_full_min_detections > 0
+                {
+                    weak_rescue_hole_rois.clear();
+                    let hole_proposal_start = args.total_deep_stage_timing.then(Instant::now);
+                    append_weak_rescue_hole_rois(
+                        weak_rescue_args,
+                        &weak_rescue_compact_high_pass_run_bands,
+                        band_count,
+                        &mut weak_rescue_hole_run_length,
+                        &mut weak_rescue_hole_rois,
+                    )?;
+                    if let Some(start) = hole_proposal_start {
+                        frame_weak_rescue_proposal_ns = frame_weak_rescue_proposal_ns
+                            .saturating_add(start.elapsed().as_nanos());
+                    }
+                    if !weak_rescue_hole_rois.is_empty() {
+                        let trace_args = weak_rescue_args;
+                        let trace_rois = weak_rescue_hole_rois.as_slice();
+                        let trace_start = args.total_deep_stage_timing.then(Instant::now);
+                        #[cfg(feature = "rayon")]
+                        if trace_args.roi_quads_parallel
+                            && !roi_quad_parallel_workers.is_empty()
+                            && roi_quads_parallel_supported(trace_args)
+                        {
+                            let worker_count = if should_process_roi_quads_parallel(
+                                trace_args,
+                                trace_rois,
+                                !roi_quad_parallel_workers.is_empty(),
+                            ) {
+                                roi_quad_parallel_workers.len()
+                            } else {
+                                1
+                            };
+                            process_roi_quads_parallel_compact_runs(
+                                trace_args,
+                                src.as_frame(),
+                                &weak_rescue_compact_high_pass_run_bands,
+                                trace_rois,
+                                &mut roi_quad_parallel_workers[..worker_count],
+                                &mut weak_rescue_quads,
+                                args.total_deep_stage_timing
+                                    .then_some(&mut frame_weak_rescue_roi_deep_timing),
+                            )?;
+                        } else {
+                            process_roi_quads_serial(
+                                trace_args,
+                                src.as_frame(),
+                                raw_frame,
+                                mask,
+                                run_image,
+                                high_pass_run_bands,
+                                &mut weak_rescue_compact_high_pass_run_bands,
+                                bitmask_image,
+                                compact_run_image,
+                                weak_compact_run_image,
+                                &mut weak_rescue_roi_high_pass_threshold,
+                                quad_finder,
+                                &mut min_rect_contours,
+                                &mut single_trace_contours,
+                                &mut single_trace_quad_extractor,
+                                &mut hull_dp_scratch,
+                                &mut large_roi_tiles,
+                                trace_rois,
+                                roi_morph_scratch,
+                                &mut weak_rescue_quads,
+                                args.total_deep_stage_timing
+                                    .then_some(&mut frame_weak_rescue_roi_deep_timing),
+                            )?;
+                        }
+                        #[cfg(not(feature = "rayon"))]
+                        process_roi_quads_serial(
+                            trace_args,
+                            src.as_frame(),
+                            raw_frame,
+                            mask,
+                            run_image,
+                            high_pass_run_bands,
+                            &mut weak_rescue_compact_high_pass_run_bands,
+                            bitmask_image,
+                            compact_run_image,
+                            weak_compact_run_image,
+                            &mut weak_rescue_roi_high_pass_threshold,
+                            quad_finder,
+                            &mut min_rect_contours,
+                            &mut single_trace_contours,
+                            &mut single_trace_quad_extractor,
+                            &mut hull_dp_scratch,
+                            &mut large_roi_tiles,
+                            trace_rois,
+                            roi_morph_scratch,
+                            &mut weak_rescue_quads,
+                            args.total_deep_stage_timing
+                                .then_some(&mut frame_weak_rescue_roi_deep_timing),
+                        )?;
+                        if let Some(start) = trace_start {
+                            frame_weak_rescue_trace_ns = frame_weak_rescue_trace_ns
+                                .saturating_add(start.elapsed().as_nanos());
+                        }
+                        append_run_boundary_rescue_quads_for_rois(
+                            weak_rescue_args,
+                            &weak_rescue_compact_high_pass_run_bands,
+                            trace_rois,
+                            &mut weak_rescue_quads,
+                        );
+                        dedup_roi_quads_before_decode(weak_rescue_args, &mut weak_rescue_quads);
+                        expand_quads_before_decode_if_requested(
+                            weak_rescue_args,
+                            &mut weak_rescue_quads,
+                        );
+                        if !weak_rescue_quads.items.is_empty() {
+                            weak_rescue_hole_detections.items.clear();
+                            let decode_start = args.total_deep_stage_timing.then(Instant::now);
+                            decoder.apply_into(
+                                DecodeQuadsArgs {
+                                    frame: src.as_frame(),
+                                    quads: &weak_rescue_quads,
+                                },
+                                &mut weak_rescue_hole_detections,
+                            )?;
+                            if let Some(start) = decode_start {
+                                frame_weak_rescue_decode_ns = frame_weak_rescue_decode_ns
+                                    .saturating_add(start.elapsed().as_nanos());
+                            }
+                            if weak_rescue_hole_detections.items.len()
+                                >= args.weak_rescue_hole_skip_full_min_detections
+                            {
+                                frame_weak_rescue_detection_count =
+                                    weak_rescue_hole_detections.items.len();
+                                detections
+                                    .items
+                                    .extend(weak_rescue_hole_detections.items.iter().copied());
+                                component_rois.extend(weak_rescue_hole_rois.iter().copied());
+                                dedupe_rois(component_rois, args);
+                                roi_quads
+                                    .items
+                                    .extend(weak_rescue_quads.items.iter().copied());
+                                dedup_roi_quads_before_decode(args, roi_quads);
+                                weak_rescue_hole_skip_full = true;
+                            } else {
+                                weak_rescue_quads.items.clear();
+                            }
+                        }
+                    }
+                }
+                if !weak_rescue_hole_skip_full {
+                    append_weak_rescue_hole_quads(
+                        weak_rescue_args,
+                        &weak_rescue_compact_high_pass_run_bands,
+                        band_count,
+                        &mut weak_rescue_hole_run_length,
+                        &mut weak_rescue_quads,
+                    )?;
+                    append_weak_rescue_hole_cluster_quads(
+                        weak_rescue_args,
+                        &weak_rescue_compact_high_pass_run_bands,
+                        band_count,
+                        &mut weak_rescue_hole_run_length,
+                        &mut weak_rescue_quads,
+                    )?;
+                    append_weak_rescue_inverse_contour_quads(
+                        weak_rescue_args,
+                        &weak_rescue_compact_high_pass_run_bands,
+                        band_count,
+                        mask,
+                        &mut weak_rescue_inverse_contours,
+                        &mut weak_rescue_inverse_quad_extractor,
+                        weak_rescue_rois.as_slice(),
+                        &mut weak_rescue_quads,
+                    )?;
+                }
+                if args.weak_rescue_hole_skip_full_min_detections > 0
+                    && !weak_rescue_quads.items.is_empty()
+                {
+                    dedup_roi_quads_before_decode(weak_rescue_args, &mut weak_rescue_quads);
+                    expand_quads_before_decode_if_requested(
+                        weak_rescue_args,
+                        &mut weak_rescue_quads,
+                    );
+                    weak_rescue_hole_detections.items.clear();
+                    let decode_start = args.total_deep_stage_timing.then(Instant::now);
+                    decoder.apply_into(
+                        DecodeQuadsArgs {
+                            frame: src.as_frame(),
+                            quads: &weak_rescue_quads,
+                        },
+                        &mut weak_rescue_hole_detections,
+                    )?;
+                    if let Some(start) = decode_start {
+                        frame_weak_rescue_decode_ns =
+                            frame_weak_rescue_decode_ns.saturating_add(start.elapsed().as_nanos());
+                    }
+                    if weak_rescue_hole_detections.items.len()
+                        >= args.weak_rescue_hole_skip_full_min_detections
+                    {
+                        frame_weak_rescue_detection_count = weak_rescue_hole_detections.items.len();
+                        detections
+                            .items
+                            .extend(weak_rescue_hole_detections.items.iter().copied());
+                        component_rois.extend(weak_rescue_rois.iter().copied());
+                        dedupe_rois(component_rois, args);
+                        roi_quads
+                            .items
+                            .extend(weak_rescue_quads.items.iter().copied());
+                        dedup_roi_quads_before_decode(args, roi_quads);
+                        weak_rescue_hole_skip_full = true;
+                    } else {
+                        weak_rescue_quads.items.clear();
+                    }
+                }
+                if !weak_rescue_hole_skip_full
+                    && !weak_rescue_run_boundary_only_candidate(
+                        args,
+                        detections.items.len(),
+                        component_rois,
+                        weak_rescue_args,
+                    )
+                {
+                    let trace_args = weak_rescue_args;
+                    let trace_rois = weak_rescue_rois.as_slice();
+                    let trace_start = args.total_deep_stage_timing.then(Instant::now);
+                    #[cfg(feature = "rayon")]
+                    if trace_args.roi_quads_parallel
+                        && !roi_quad_parallel_workers.is_empty()
+                        && roi_quads_parallel_supported(trace_args)
+                    {
+                        let worker_count = if should_process_roi_quads_parallel(
+                            trace_args,
+                            trace_rois,
+                            !roi_quad_parallel_workers.is_empty(),
+                        ) {
+                            roi_quad_parallel_workers.len()
+                        } else {
+                            1
+                        };
+                        process_roi_quads_parallel_compact_runs(
+                            trace_args,
+                            src.as_frame(),
+                            &weak_rescue_compact_high_pass_run_bands,
+                            trace_rois,
+                            &mut roi_quad_parallel_workers[..worker_count],
+                            &mut weak_rescue_quads,
+                            args.total_deep_stage_timing
+                                .then_some(&mut frame_weak_rescue_roi_deep_timing),
+                        )?;
+                    } else {
+                        process_roi_quads_serial(
+                            trace_args,
+                            src.as_frame(),
+                            raw_frame,
+                            mask,
+                            run_image,
+                            high_pass_run_bands,
+                            &mut weak_rescue_compact_high_pass_run_bands,
+                            bitmask_image,
+                            compact_run_image,
+                            weak_compact_run_image,
+                            &mut weak_rescue_roi_high_pass_threshold,
+                            quad_finder,
+                            &mut min_rect_contours,
+                            &mut single_trace_contours,
+                            &mut single_trace_quad_extractor,
+                            &mut hull_dp_scratch,
+                            &mut large_roi_tiles,
+                            trace_rois,
+                            roi_morph_scratch,
+                            &mut weak_rescue_quads,
+                            args.total_deep_stage_timing
+                                .then_some(&mut frame_weak_rescue_roi_deep_timing),
+                        )?;
+                    }
+                    #[cfg(not(feature = "rayon"))]
+                    process_roi_quads_serial(
+                        trace_args,
+                        src.as_frame(),
+                        raw_frame,
+                        mask,
+                        run_image,
+                        high_pass_run_bands,
+                        &mut weak_rescue_compact_high_pass_run_bands,
+                        bitmask_image,
+                        compact_run_image,
+                        weak_compact_run_image,
+                        &mut weak_rescue_roi_high_pass_threshold,
+                        quad_finder,
+                        &mut min_rect_contours,
+                        &mut single_trace_contours,
+                        &mut single_trace_quad_extractor,
+                        &mut hull_dp_scratch,
+                        &mut large_roi_tiles,
+                        trace_rois,
+                        roi_morph_scratch,
+                        &mut weak_rescue_quads,
+                        args.total_deep_stage_timing
+                            .then_some(&mut frame_weak_rescue_roi_deep_timing),
+                    )?;
+                    if let Some(start) = trace_start {
+                        frame_weak_rescue_trace_ns = start.elapsed().as_nanos();
+                    }
+                }
+                if !weak_rescue_hole_skip_full {
+                    append_run_boundary_rescue_quads_for_rois(
+                        weak_rescue_args,
+                        &weak_rescue_compact_high_pass_run_bands,
+                        weak_rescue_rois.as_slice(),
+                        &mut weak_rescue_quads,
+                    );
+                    if !weak_rescue_args.tile_roi_proposal
+                        && !weak_rescue_args.weak_rescue_edge_tile_proposal
+                        && !weak_rescue_args.weak_rescue_missing_tile_proposal
+                    {
+                        let component_candidate_start =
+                            args.total_deep_stage_timing.then(Instant::now);
+                        append_weak_rescue_component_candidate_quads(
+                            &mut weak_rescue_quads,
+                            weak_rescue_run_length.components().items.as_slice(),
+                            detections,
+                            weak_rescue_args,
+                        );
+                        if let Some(start) = component_candidate_start {
+                            frame_weak_rescue_proposal_ns = frame_weak_rescue_proposal_ns
+                                .saturating_add(start.elapsed().as_nanos());
+                        }
+                    }
+                    dedup_roi_quads_before_decode(weak_rescue_args, &mut weak_rescue_quads);
+                    expand_quads_before_decode_if_requested(
+                        weak_rescue_args,
+                        &mut weak_rescue_quads,
+                    );
+                    predecode_refine_quads_if_requested(
+                        weak_rescue_args,
+                        raw_frame,
+                        &mut weak_rescue_quads,
+                    );
+                }
+                frame_weak_rescue_quad_count = weak_rescue_quads.items.len();
+                if !weak_rescue_hole_skip_full && !weak_rescue_quads.items.is_empty() {
+                    weak_rescue_detections.items.clear();
+                    let decode_start = args.total_deep_stage_timing.then(Instant::now);
+                    decoder.apply_into(
+                        DecodeQuadsArgs {
+                            frame: src.as_frame(),
+                            quads: &weak_rescue_quads,
+                        },
+                        &mut weak_rescue_detections,
+                    )?;
+                    if let Some(start) = decode_start {
+                        frame_weak_rescue_decode_ns =
+                            frame_weak_rescue_decode_ns.saturating_add(start.elapsed().as_nanos());
+                    }
+                    if weak_rescue_args.weak_rescue_detection_lattice_quads {
+                        for _ in 0..weak_rescue_args
+                            .weak_rescue_detection_lattice_iterations
+                            .clamp(1, 3)
+                        {
+                            weak_rescue_lattice_quads.items.clear();
+                            let lattice_added = append_weak_rescue_detection_lattice_quads(
+                                &mut weak_rescue_lattice_quads,
+                                &weak_rescue_detections,
+                                weak_rescue_args,
+                            );
+                            if lattice_added == 0 {
+                                break;
+                            }
+                            weak_rescue_lattice_detections.items.clear();
+                            let lattice_decode_start =
+                                args.total_deep_stage_timing.then(Instant::now);
+                            decoder.apply_into(
+                                DecodeQuadsArgs {
+                                    frame: src.as_frame(),
+                                    quads: &weak_rescue_lattice_quads,
+                                },
+                                &mut weak_rescue_lattice_detections,
+                            )?;
+                            if let Some(start) = lattice_decode_start {
+                                frame_weak_rescue_decode_ns = frame_weak_rescue_decode_ns
+                                    .saturating_add(start.elapsed().as_nanos());
+                            }
+                            if weak_rescue_lattice_detections.items.is_empty() {
+                                break;
+                            }
+                            let before_lattice_merge = weak_rescue_detections.items.len();
+                            weak_rescue_detections
+                                .items
+                                .extend(weak_rescue_lattice_detections.items.iter().copied());
+                            postprocess_detections_for_rescue_trigger(
+                                weak_rescue_args,
+                                raw_frame,
+                                &mut weak_rescue_detections,
+                            );
+                            weak_rescue_quads
+                                .items
+                                .extend(weak_rescue_lattice_quads.items.iter().copied());
+                            dedup_roi_quads_before_decode(
+                                weak_rescue_args,
+                                &mut weak_rescue_quads,
+                            );
+                            if weak_rescue_detections.items.len() <= before_lattice_merge {
+                                break;
+                            }
+                        }
+                    }
+                    frame_weak_rescue_detection_count = weak_rescue_detections.items.len();
+                    detections
+                        .items
+                        .extend(weak_rescue_detections.items.iter().copied());
+                    if weak_rescue_args.tile_roi_proposal {
+                        let post_start = args.total_deep_stage_timing.then(Instant::now);
+                        postprocess_detections_for_rescue_trigger(
+                            weak_rescue_args,
+                            raw_frame,
+                            detections,
+                        );
+                        if let Some(start) = post_start {
+                            frame_weak_rescue_post_ns = frame_weak_rescue_post_ns
+                                .saturating_add(start.elapsed().as_nanos());
+                        }
+                    }
+                    component_rois.extend(weak_rescue_rois.iter().copied());
+                    dedupe_rois(component_rois, args);
+                    roi_quads
+                        .items
+                        .extend(weak_rescue_quads.items.iter().copied());
+                    dedup_roi_quads_before_decode(args, roi_quads);
+                }
+                if std::env::var_os("EIDOS_WEAK_RESCUE_DEBUG").is_some() {
+                    eprintln!(
+                        "weak_rescue_result components={} rois={} quads={} detections={}",
+                        weak_rescue_run_length.components().items.len(),
+                        weak_rescue_rois.len(),
+                        weak_rescue_quads.items.len(),
+                        weak_rescue_detections.items.len()
+                    );
+                    eprintln!(
+                        "weak_rescue_ids={}",
+                        detection_ids_csv(&weak_rescue_detections)
+                    );
+                    eprintln!("weak_rescue_final_ids={}", detection_ids_csv(detections));
+                    eprintln!("weak_rescue_rois={}", rois_csv_boxes(&weak_rescue_rois));
+                    eprintln!(
+                        "weak_rescue_quads={}",
+                        quads_corners_csv(&weak_rescue_quads)
+                    );
+                }
+            }
+        }
+        if args.total_deep_stage_timing {
+            weak_rescue_ns.push(if frame_weak_rescue_triggered == 0 {
+                0
+            } else {
+                weak_rescue_start.elapsed().as_nanos()
+            });
+            weak_rescue_roi_only_ns.push(frame_weak_rescue_roi_only_ns);
+            weak_rescue_mask_ns.push(frame_weak_rescue_mask_ns);
+            weak_rescue_proposal_ns.push(frame_weak_rescue_proposal_ns);
+            weak_rescue_trace_ns.push(frame_weak_rescue_trace_ns);
+            weak_rescue_decode_ns.push(frame_weak_rescue_decode_ns);
+            weak_rescue_post_ns.push(frame_weak_rescue_post_ns);
+            weak_rescue_triggered.push(frame_weak_rescue_triggered);
+            weak_rescue_kinds.push(frame_weak_rescue_kind);
+            weak_rescue_sparse.push(frame_weak_rescue_sparse);
+            weak_rescue_added_detections.push(
+                detections
+                    .items
+                    .len()
+                    .saturating_sub(weak_rescue_detection_count_before),
+            );
+            weak_rescue_roi_counts.push(frame_weak_rescue_roi_count);
+            weak_rescue_quad_counts.push(frame_weak_rescue_quad_count);
+            weak_rescue_detection_counts.push(frame_weak_rescue_detection_count);
+            weak_rescue_roi_only_quad_counts.push(frame_weak_rescue_roi_only_quad_count);
+            weak_rescue_roi_only_detection_counts.push(frame_weak_rescue_roi_only_detection_count);
+            weak_rescue_trace_roi_counts.push(frame_weak_rescue_roi_deep_timing.trace_roi_count);
+            weak_rescue_trace_roi_area.push(frame_weak_rescue_roi_deep_timing.trace_roi_area);
+            weak_rescue_max_trace_roi_area
+                .push(frame_weak_rescue_roi_deep_timing.max_trace_roi_area);
+        }
         postprocess_detections(args, raw_frame, detections);
         if args.bright_roi
             && args.bright_roi_deferred
@@ -6125,7 +12399,7 @@ fn run_total_only(
                     )?;
                 }
             }
-            dedup_roi_quads_before_decode(roi_quads);
+            dedup_roi_quads_before_decode(args, roi_quads);
             expand_quads_before_decode_if_requested(args, roi_quads);
             decoder.apply_into(
                 DecodeQuadsArgs {
@@ -6153,10 +12427,12 @@ fn run_total_only(
         if let Some(writer) = &mut detections_csv {
             writeln!(
                 writer,
-                "{},{},{},{}",
+                "{},{},{},{},{},{}",
                 totals_ns.len(),
                 detection_count,
                 detection_ids_csv(detections),
+                detection_rotations_csv(detections),
+                detection_hamming_csv(detections),
                 detection_corners_csv(detections)
             )?;
         }
@@ -6187,9 +12463,31 @@ fn run_total_only(
         &roi_trace_ns,
         &roi_counts,
         &roi_quad_counts,
+        &roi_trace_roi_counts,
+        &roi_trace_roi_area,
+        &roi_max_trace_roi_area,
         &roi_max_single_ns,
         &roi_max_single_area,
         &roi_max_single_quads,
+        &weak_rescue_ns,
+        &weak_rescue_roi_only_ns,
+        &weak_rescue_mask_ns,
+        &weak_rescue_proposal_ns,
+        &weak_rescue_trace_ns,
+        &weak_rescue_decode_ns,
+        &weak_rescue_post_ns,
+        &weak_rescue_triggered,
+        &weak_rescue_kinds,
+        &weak_rescue_sparse,
+        &weak_rescue_added_detections,
+        &weak_rescue_roi_counts,
+        &weak_rescue_quad_counts,
+        &weak_rescue_detection_counts,
+        &weak_rescue_roi_only_quad_counts,
+        &weak_rescue_roi_only_detection_counts,
+        &weak_rescue_trace_roi_counts,
+        &weak_rescue_trace_roi_area,
+        &weak_rescue_max_trace_roi_area,
         &mask_column_init_ns,
         &mask_column_update_ns,
         &mask_threshold_rows_ns,
@@ -6225,9 +12523,31 @@ fn render_total_only_report(
     roi_trace_ns: &[u128],
     roi_counts: &[usize],
     roi_quad_counts: &[usize],
+    roi_trace_roi_counts: &[usize],
+    roi_trace_roi_area: &[usize],
+    roi_max_trace_roi_area: &[usize],
     roi_max_single_ns: &[u128],
     roi_max_single_area: &[usize],
     roi_max_single_quads: &[usize],
+    weak_rescue_ns: &[u128],
+    weak_rescue_roi_only_ns: &[u128],
+    weak_rescue_mask_ns: &[u128],
+    weak_rescue_proposal_ns: &[u128],
+    weak_rescue_trace_ns: &[u128],
+    weak_rescue_decode_ns: &[u128],
+    weak_rescue_post_ns: &[u128],
+    weak_rescue_triggered: &[usize],
+    weak_rescue_kinds: &[usize],
+    weak_rescue_sparse: &[usize],
+    weak_rescue_added_detections: &[usize],
+    weak_rescue_roi_counts: &[usize],
+    weak_rescue_quad_counts: &[usize],
+    weak_rescue_detection_counts: &[usize],
+    weak_rescue_roi_only_quad_counts: &[usize],
+    weak_rescue_roi_only_detection_counts: &[usize],
+    weak_rescue_trace_roi_counts: &[usize],
+    weak_rescue_trace_roi_area: &[usize],
+    weak_rescue_max_trace_roi_area: &[usize],
     mask_column_init_ns: &[u128],
     mask_column_update_ns: &[u128],
     mask_threshold_rows_ns: &[u128],
@@ -6327,6 +12647,21 @@ fn render_total_only_report(
         append_duration_summary_row(&mut report, "roi_materialize", roi_materialize_ns);
         append_duration_summary_row(&mut report, "roi_trace", roi_trace_ns);
         append_duration_summary_row(&mut report, "roi_max_single", roi_max_single_ns);
+        append_duration_summary_row(&mut report, "weak_rescue", weak_rescue_ns);
+        append_duration_summary_row(&mut report, "weak_rescue_roi_only", weak_rescue_roi_only_ns);
+        append_duration_summary_row(&mut report, "weak_rescue_mask", weak_rescue_mask_ns);
+        append_duration_summary_row(&mut report, "weak_rescue_proposal", weak_rescue_proposal_ns);
+        append_duration_summary_row(&mut report, "weak_rescue_trace", weak_rescue_trace_ns);
+        append_duration_summary_row(&mut report, "weak_rescue_decode", weak_rescue_decode_ns);
+        append_duration_summary_row(&mut report, "weak_rescue_post", weak_rescue_post_ns);
+        append_weak_rescue_kind_summary(
+            &mut report,
+            weak_rescue_kinds,
+            weak_rescue_ns,
+            weak_rescue_trace_ns,
+            weak_rescue_added_detections,
+            weak_rescue_roi_counts,
+        );
 
         report.push_str(
             "\n| Work Count | Avg | P50 | P95 | P99 | Max |\n\
@@ -6337,8 +12672,54 @@ fn render_total_only_report(
         append_count_summary_row(&mut report, "ccl_kept_components", ccl_kept_counts);
         append_count_summary_row(&mut report, "roi_count", roi_counts);
         append_count_summary_row(&mut report, "roi_quads", roi_quad_counts);
+        append_count_summary_row(&mut report, "roi_trace_rois", roi_trace_roi_counts);
+        append_count_summary_row(&mut report, "roi_trace_area", roi_trace_roi_area);
+        append_count_summary_row(
+            &mut report,
+            "roi_max_trace_roi_area",
+            roi_max_trace_roi_area,
+        );
         append_count_summary_row(&mut report, "roi_max_single_area", roi_max_single_area);
         append_count_summary_row(&mut report, "roi_max_single_quads", roi_max_single_quads);
+        append_count_summary_row(&mut report, "weak_rescue_triggered", weak_rescue_triggered);
+        append_count_summary_row(&mut report, "weak_rescue_sparse", weak_rescue_sparse);
+        append_count_summary_row(
+            &mut report,
+            "weak_rescue_added_detections",
+            weak_rescue_added_detections,
+        );
+        append_count_summary_row(&mut report, "weak_rescue_rois", weak_rescue_roi_counts);
+        append_count_summary_row(&mut report, "weak_rescue_quads", weak_rescue_quad_counts);
+        append_count_summary_row(
+            &mut report,
+            "weak_rescue_detections",
+            weak_rescue_detection_counts,
+        );
+        append_count_summary_row(
+            &mut report,
+            "weak_rescue_roi_only_quads",
+            weak_rescue_roi_only_quad_counts,
+        );
+        append_count_summary_row(
+            &mut report,
+            "weak_rescue_roi_only_detections",
+            weak_rescue_roi_only_detection_counts,
+        );
+        append_count_summary_row(
+            &mut report,
+            "weak_rescue_trace_rois",
+            weak_rescue_trace_roi_counts,
+        );
+        append_count_summary_row(
+            &mut report,
+            "weak_rescue_trace_area",
+            weak_rescue_trace_roi_area,
+        );
+        append_count_summary_row(
+            &mut report,
+            "weak_rescue_max_trace_roi_area",
+            weak_rescue_max_trace_roi_area,
+        );
         if mask_rows_processed.iter().any(|value| *value != 0) {
             append_count_summary_row(&mut report, "mask_rows_processed", mask_rows_processed);
         }
@@ -6356,6 +12737,8 @@ fn render_total_only_report(
             ccl_finalize_ns,
             roi_materialize_ns,
             roi_trace_ns,
+            weak_rescue_ns,
+            weak_rescue_kinds,
             ccl_run_counts,
             ccl_component_counts,
             roi_counts,
@@ -6373,6 +12756,8 @@ fn render_total_only_report(
             ccl_finalize_ns,
             roi_materialize_ns,
             roi_trace_ns,
+            weak_rescue_ns,
+            weak_rescue_kinds,
             ccl_run_counts,
             ccl_component_counts,
             roi_counts,
@@ -6390,6 +12775,8 @@ fn render_total_only_report(
             ccl_finalize_ns,
             roi_materialize_ns,
             roi_trace_ns,
+            weak_rescue_ns,
+            weak_rescue_kinds,
             ccl_run_counts,
             ccl_component_counts,
             roi_counts,
@@ -6417,6 +12804,64 @@ fn append_count_summary_row(report: &mut String, name: &str, values: &[usize]) {
         "| {} | {:.2} | {} | {} | {} | {} |\n",
         name, summary.avg, summary.p50, summary.p95, summary.p99, summary.max
     ));
+}
+
+fn append_weak_rescue_kind_summary(
+    report: &mut String,
+    weak_rescue_kinds: &[usize],
+    weak_rescue_ns: &[u128],
+    weak_rescue_trace_ns: &[u128],
+    weak_rescue_added_detections: &[usize],
+    weak_rescue_roi_counts: &[usize],
+) {
+    if weak_rescue_kinds.iter().all(|kind| *kind == 0) {
+        return;
+    }
+    report.push_str(
+        "\n## Weak Rescue By Trigger\n\n\
+         | Trigger | Frames | Total Avg | Total P50 | Total P95 | Total Max | Trace Avg | Trace Max | Added Avg | ROI Avg |\n\
+         | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n",
+    );
+    for kind in WeakRescueKind::ALL {
+        let kind_index = kind.index();
+        let mut totals = Vec::new();
+        let mut traces = Vec::new();
+        let mut added = Vec::new();
+        let mut rois = Vec::new();
+        for (frame, frame_kind) in weak_rescue_kinds.iter().copied().enumerate() {
+            if frame_kind == kind_index {
+                totals.push(weak_rescue_ns.get(frame).copied().unwrap_or(0));
+                traces.push(weak_rescue_trace_ns.get(frame).copied().unwrap_or(0));
+                added.push(
+                    weak_rescue_added_detections
+                        .get(frame)
+                        .copied()
+                        .unwrap_or(0),
+                );
+                rois.push(weak_rescue_roi_counts.get(frame).copied().unwrap_or(0));
+            }
+        }
+        if totals.is_empty() {
+            continue;
+        }
+        let total_summary = DurationSummary::from_ns(&totals);
+        let trace_summary = DurationSummary::from_ns(&traces);
+        let added_summary = CountSummary::from_values(&added);
+        let roi_summary = CountSummary::from_values(&rois);
+        report.push_str(&format!(
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {:.2} | {:.2} |\n",
+            kind.name(),
+            totals.len(),
+            format_ns(total_summary.avg),
+            format_ns(total_summary.p50),
+            format_ns(total_summary.p95),
+            format_ns(total_summary.max),
+            format_ns(trace_summary.avg),
+            format_ns(trace_summary.max),
+            added_summary.avg,
+            roi_summary.avg,
+        ));
+    }
 }
 
 #[derive(Default)]
@@ -6468,6 +12913,8 @@ fn append_total_deep_top_frames(
     ccl_finalize_ns: &[u128],
     roi_materialize_ns: &[u128],
     roi_trace_ns: &[u128],
+    weak_rescue_ns: &[u128],
+    weak_rescue_kinds: &[usize],
     ccl_run_counts: &[usize],
     ccl_component_counts: &[usize],
     roi_counts: &[usize],
@@ -6477,12 +12924,22 @@ fn append_total_deep_top_frames(
     indices.truncate(8);
     report.push_str(&format!(
         "\n### {title}\n\n\
-         | Frame | Total | Mask | CCL+ROI Select | CCL Scan | CCL Finalize | ROI Quads | ROI Materialize | ROI Trace | Decode | CCL Runs | CCL Components | ROIs |\n\
-         | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n",
+         | Frame | Total | Mask | CCL+ROI Select | CCL Scan | CCL Finalize | ROI Quads | ROI Materialize | ROI Trace | Decode | Weak Rescue | Rescue Trigger | CCL Runs | CCL Components | ROIs |\n\
+         | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: |\n",
     ));
     for index in indices {
+        let trigger = weak_rescue_kinds
+            .get(index)
+            .copied()
+            .and_then(|kind_index| {
+                kind_index
+                    .checked_sub(1)
+                    .and_then(|kind_index| WeakRescueKind::ALL.get(kind_index).copied())
+            })
+            .map(WeakRescueKind::name)
+            .unwrap_or("none");
         report.push_str(&format!(
-            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
             index,
             format_ns(totals_ns.get(index).copied().unwrap_or(0)),
             format_ns(mask_ns.get(index).copied().unwrap_or(0)),
@@ -6493,6 +12950,8 @@ fn append_total_deep_top_frames(
             format_ns(roi_materialize_ns.get(index).copied().unwrap_or(0)),
             format_ns(roi_trace_ns.get(index).copied().unwrap_or(0)),
             format_ns(decode_ns.get(index).copied().unwrap_or(0)),
+            format_ns(weak_rescue_ns.get(index).copied().unwrap_or(0)),
+            trigger,
             ccl_run_counts.get(index).copied().unwrap_or(0),
             ccl_component_counts.get(index).copied().unwrap_or(0),
             roi_counts.get(index).copied().unwrap_or(0),
@@ -6557,6 +13016,21 @@ fn bright_component_filter_config(args: Args) -> ComponentFilterConfig {
     }
 }
 
+fn weak_rescue_hole_component_filter_config(args: Args) -> ComponentFilterConfig {
+    ComponentFilterConfig {
+        min_area: Some(args.weak_rescue_hole_min_area),
+        max_area: Some(args.weak_rescue_hole_max_area),
+        min_width: Some(args.weak_rescue_hole_min_side),
+        max_width: None,
+        min_height: Some(args.weak_rescue_hole_min_side),
+        max_height: None,
+        min_extent_percent: Some(args.weak_rescue_hole_min_extent_percent),
+        max_extent_percent: Some(args.weak_rescue_hole_max_extent_percent),
+        min_aspect_x100: Some(0),
+        max_aspect_x100: Some(args.weak_rescue_hole_max_aspect_x100),
+    }
+}
+
 fn component_passes(component: eidos_mask::Component, args: Args) -> bool {
     component_reject_reason(component, args).is_none()
 }
@@ -6584,6 +13058,39 @@ fn component_passes_after_component_prefilter(
         return true;
     }
     component_passes_rescue_scaled(component, args, scaled_area, bbox_area)
+}
+
+fn component_passes_for_roi_proposal(component: eidos_mask::Component, args: Args) -> bool {
+    if !component_passes_after_component_prefilter(component, args) {
+        return false;
+    }
+    if args.component_bbox_fallback_rescue_only && component_is_rescue_only(component, args) {
+        return false;
+    }
+    true
+}
+
+fn component_passes_for_weak_rescue_roi_proposal(
+    component: eidos_mask::Component,
+    args: Args,
+) -> bool {
+    if !component_passes_for_roi_proposal(component, args) {
+        return false;
+    }
+    let max_percent = args.weak_rescue_max_component_roi_area_percent;
+    if max_percent == 0 {
+        return true;
+    }
+    let bbox_area = u128::from(component.width()).saturating_mul(u128::from(component.height()));
+    let frame_area = (args.width as u128).saturating_mul(args.height as u128);
+    bbox_area.saturating_mul(100) < frame_area.saturating_mul(u128::from(max_percent))
+}
+
+fn component_passes_bbox_predecode(component: eidos_mask::Component, args: Args) -> bool {
+    if !component_passes_after_component_prefilter(component, args) {
+        return false;
+    }
+    !args.component_bbox_predecode_rescue_only || component_is_rescue_only(component, args)
 }
 
 #[derive(Clone, Copy)]
@@ -8983,13 +15490,338 @@ fn roi_area(roi: FrameRoi) -> usize {
     (roi.width as usize).saturating_mul(roi.height as usize)
 }
 
+fn split_single_full_rescue_roi_if_requested(args: Args, rois: &mut Vec<FrameRoi>) {
+    if !args.weak_rescue_split_full_roi || rois.len() != 1 {
+        return;
+    }
+    let roi = rois[0];
+    if roi_area(roi) < args.weak_rescue_split_full_roi_min_area {
+        return;
+    }
+    let frame_like_width = (args.width as u32).saturating_mul(3) / 4;
+    let frame_like_height = (args.height as u32).saturating_mul(3) / 4;
+    if roi.width < frame_like_width || roi.height < frame_like_height {
+        return;
+    }
+
+    if args.weak_rescue_split_full_roi_tile_width > 0
+        && args.weak_rescue_split_full_roi_tile_height > 0
+    {
+        split_large_rescue_roi_into_grid(args, roi, rois);
+        return;
+    }
+
+    let overlap = args.weak_rescue_split_full_roi_overlap.min(roi.width / 2);
+    if overlap == 0 || roi.width < 2 {
+        return;
+    }
+    let mid = roi.x.saturating_add(roi.width / 2);
+    let left_end = mid
+        .saturating_add(overlap / 2)
+        .min(roi.x.saturating_add(roi.width));
+    let right_start = mid.saturating_sub((overlap + 1) / 2).max(roi.x);
+    if left_end <= roi.x || right_start >= roi.x.saturating_add(roi.width) {
+        return;
+    }
+
+    rois.clear();
+    rois.push(FrameRoi {
+        x: roi.x,
+        y: roi.y,
+        width: left_end.saturating_sub(roi.x),
+        height: roi.height,
+    });
+    rois.push(FrameRoi {
+        x: right_start,
+        y: roi.y,
+        width: roi.x.saturating_add(roi.width).saturating_sub(right_start),
+        height: roi.height,
+    });
+}
+
+fn split_large_rescue_roi_into_grid(args: Args, roi: FrameRoi, rois: &mut Vec<FrameRoi>) {
+    let tile_w = args
+        .weak_rescue_split_full_roi_tile_width
+        .max(1)
+        .min(roi.width);
+    let tile_h = args
+        .weak_rescue_split_full_roi_tile_height
+        .max(1)
+        .min(roi.height);
+    if tile_w >= roi.width && tile_h >= roi.height {
+        return;
+    }
+
+    let overlap_x = args
+        .weak_rescue_split_full_roi_overlap
+        .min(tile_w.saturating_sub(1));
+    let overlap_y = args
+        .weak_rescue_split_full_roi_overlap
+        .min(tile_h.saturating_sub(1));
+    let step_x = tile_w.saturating_sub(overlap_x).max(1);
+    let step_y = tile_h.saturating_sub(overlap_y).max(1);
+    let roi_x_end = roi.x.saturating_add(roi.width);
+    let roi_y_end = roi.y.saturating_add(roi.height);
+
+    rois.clear();
+    let mut y = roi.y;
+    loop {
+        let mut tile_y = y;
+        if tile_y.saturating_add(tile_h) > roi_y_end {
+            tile_y = roi_y_end.saturating_sub(tile_h);
+        }
+
+        let mut x = roi.x;
+        loop {
+            let mut tile_x = x;
+            if tile_x.saturating_add(tile_w) > roi_x_end {
+                tile_x = roi_x_end.saturating_sub(tile_w);
+            }
+            let next = FrameRoi {
+                x: tile_x,
+                y: tile_y,
+                width: tile_w,
+                height: tile_h,
+            };
+            if rois.last().copied() != Some(next) {
+                rois.push(next);
+            }
+
+            if x.saturating_add(tile_w) >= roi_x_end {
+                break;
+            }
+            x = x.saturating_add(step_x);
+        }
+
+        if y.saturating_add(tile_h) >= roi_y_end {
+            break;
+        }
+        y = y.saturating_add(step_y);
+    }
+}
+
+fn trim_frame_like_weak_rescue_rois_from_compact_runs(
+    args: Args,
+    bands: &[CompactHighPassRunBand],
+    band_count: usize,
+    rois: &mut [FrameRoi],
+) {
+    if !args.weak_rescue_trim_frame_rois {
+        return;
+    }
+    let frame_like_width = (args.width as u32).saturating_mul(3) / 4;
+    let frame_like_height = (args.height as u32).saturating_mul(3) / 4;
+    let band_count = band_count.min(bands.len());
+    for roi in rois.iter_mut() {
+        if roi.width < frame_like_width
+            || roi.height < frame_like_height
+            || roi_area(*roi) < args.weak_rescue_split_full_roi_min_area
+        {
+            continue;
+        }
+        let trimmed = if args.weak_rescue_trim_edge_rois {
+            edge_compact_run_roi_bounds(args, bands, band_count, *roi)
+        } else {
+            dense_compact_run_roi_bounds(args, bands, band_count, *roi)
+        };
+        let Some(trimmed) = trimmed else {
+            continue;
+        };
+        if roi_area(trimmed).saturating_mul(100) <= roi_area(*roi).saturating_mul(92) {
+            *roi = trimmed;
+        }
+    }
+}
+
+fn dense_compact_run_roi_bounds(
+    args: Args,
+    bands: &[CompactHighPassRunBand],
+    band_count: usize,
+    roi: FrameRoi,
+) -> Option<FrameRoi> {
+    let width = roi.width as usize;
+    let height = roi.height as usize;
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let mut row_counts = vec![0u32; height];
+    let mut col_delta = vec![0i32; width + 1];
+    let roi_x0 = roi.x as usize;
+    let roi_y0 = roi.y as usize;
+    let roi_x1 = roi_x0.saturating_add(width);
+    let roi_y1 = roi_y0.saturating_add(height);
+
+    for (_, runs, row_start) in bands.iter().take(band_count) {
+        let band_y0 = *row_start;
+        let band_y1 = band_y0.saturating_add(runs.height() as usize);
+        if band_y1 <= roi_y0 || band_y0 >= roi_y1 {
+            continue;
+        }
+        let local_y0 = roi_y0.saturating_sub(band_y0);
+        let local_y1 = roi_y1.min(band_y1).saturating_sub(band_y0);
+        let row_offsets = runs.row_offsets();
+        let all_runs = runs.runs();
+        for local_y in local_y0..local_y1 {
+            let global_y = band_y0 + local_y;
+            let row_index = global_y - roi_y0;
+            let start = row_offsets[local_y];
+            let end = row_offsets[local_y + 1];
+            for run in &all_runs[start..end] {
+                let x0 = (run.start_x as usize).max(roi_x0);
+                let x1 = (run.end_x as usize).min(roi_x1);
+                if x0 >= x1 {
+                    continue;
+                }
+                let local_x0 = x0 - roi_x0;
+                let local_x1 = x1 - roi_x0;
+                row_counts[row_index] =
+                    row_counts[row_index].saturating_add((local_x1 - local_x0) as u32);
+                col_delta[local_x0] = col_delta[local_x0].saturating_add(1);
+                col_delta[local_x1] = col_delta[local_x1].saturating_sub(1);
+            }
+        }
+    }
+
+    let row_threshold = ((width as u128)
+        .saturating_mul(args.weak_rescue_trim_row_density_x1000 as u128)
+        / 1000)
+        .max(1) as u32;
+    let col_threshold = ((height as u128)
+        .saturating_mul(args.weak_rescue_trim_col_density_x1000 as u128)
+        / 1000)
+        .max(1) as i32;
+    let y0 = row_counts
+        .iter()
+        .position(|count| *count >= row_threshold)?;
+    let y1 = row_counts
+        .iter()
+        .rposition(|count| *count >= row_threshold)?
+        .saturating_add(1);
+
+    let mut active = 0i32;
+    let mut x0 = None;
+    let mut x1 = None;
+    for (x, delta) in col_delta.iter().take(width).enumerate() {
+        active = active.saturating_add(*delta);
+        if active >= col_threshold {
+            if x0.is_none() {
+                x0 = Some(x);
+            }
+            x1 = Some(x + 1);
+        }
+    }
+    let x0 = x0?;
+    let x1 = x1?;
+    if x1 <= x0 || y1 <= y0 {
+        return None;
+    }
+
+    let pad = args.weak_rescue_trim_pad;
+    Some(expand_roi(
+        FrameRoi {
+            x: roi.x.saturating_add(x0 as u32),
+            y: roi.y.saturating_add(y0 as u32),
+            width: (x1 - x0) as u32,
+            height: (y1 - y0) as u32,
+        },
+        pad,
+        args,
+    ))
+}
+
+fn edge_compact_run_roi_bounds(
+    args: Args,
+    bands: &[CompactHighPassRunBand],
+    band_count: usize,
+    roi: FrameRoi,
+) -> Option<FrameRoi> {
+    let width = roi.width as usize;
+    let height = roi.height as usize;
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let mut row_edges = vec![0u32; height];
+    let mut col_edges = vec![0u32; width];
+    let roi_x0 = roi.x as usize;
+    let roi_y0 = roi.y as usize;
+    let roi_x1 = roi_x0.saturating_add(width);
+    let roi_y1 = roi_y0.saturating_add(height);
+
+    for (_, runs, row_start) in bands.iter().take(band_count) {
+        let band_y0 = *row_start;
+        let band_y1 = band_y0.saturating_add(runs.height() as usize);
+        if band_y1 <= roi_y0 || band_y0 >= roi_y1 {
+            continue;
+        }
+        let local_y0 = roi_y0.saturating_sub(band_y0);
+        let local_y1 = roi_y1.min(band_y1).saturating_sub(band_y0);
+        let row_offsets = runs.row_offsets();
+        let all_runs = runs.runs();
+        for local_y in local_y0..local_y1 {
+            let global_y = band_y0 + local_y;
+            let row_index = global_y - roi_y0;
+            let start = row_offsets[local_y];
+            let end = row_offsets[local_y + 1];
+            for run in &all_runs[start..end] {
+                let x0 = (run.start_x as usize).max(roi_x0);
+                let x1 = (run.end_x as usize).min(roi_x1);
+                if x0 >= x1 {
+                    continue;
+                }
+                let local_x0 = x0 - roi_x0;
+                let local_x1 = x1 - roi_x0;
+                row_edges[row_index] = row_edges[row_index].saturating_add(2);
+                col_edges[local_x0] = col_edges[local_x0].saturating_add(1);
+                if local_x1 < width {
+                    col_edges[local_x1] = col_edges[local_x1].saturating_add(1);
+                } else if width > 0 {
+                    col_edges[width - 1] = col_edges[width - 1].saturating_add(1);
+                }
+            }
+        }
+    }
+
+    let row_threshold = args.weak_rescue_trim_row_edges.max(1);
+    let col_threshold = args.weak_rescue_trim_col_edges.max(1);
+    let y0 = row_edges
+        .iter()
+        .position(|count| *count >= row_threshold)?;
+    let y1 = row_edges
+        .iter()
+        .rposition(|count| *count >= row_threshold)?
+        .saturating_add(1);
+    let x0 = col_edges
+        .iter()
+        .position(|count| *count >= col_threshold)?;
+    let x1 = col_edges
+        .iter()
+        .rposition(|count| *count >= col_threshold)?
+        .saturating_add(1);
+    if x1 <= x0 || y1 <= y0 {
+        return None;
+    }
+
+    Some(expand_roi(
+        FrameRoi {
+            x: roi.x.saturating_add(x0 as u32),
+            y: roi.y.saturating_add(y0 as u32),
+            width: (x1 - x0) as u32,
+            height: (y1 - y0) as u32,
+        },
+        args.weak_rescue_trim_pad,
+        args,
+    ))
+}
+
 fn should_split_large_roi(args: Args, roi: FrameRoi) -> bool {
     args.large_roi_split_area > 0
         && roi_area(roi) >= args.large_roi_split_area as usize
         && args.large_roi_split_tile > 0
         && matches!(
             args.quad_proposal_mode,
-            QuadProposalMode::DouglasPeucker | QuadProposalMode::DouglasPeuckerPlusHull
+            QuadProposalMode::DouglasPeucker
+                | QuadProposalMode::DouglasPeuckerPlusHull
+                | QuadProposalMode::DouglasPeuckerFallbackRunBoundaryHullDp
         )
 }
 
@@ -9033,7 +15865,7 @@ fn collect_large_roi_active_tiles(
 
     if out.is_empty() {
         out.push(roi);
-    } else {
+    } else if !args.large_roi_split_no_merge {
         merge_rois(out, args);
         dedupe_rois(out, args);
     }
@@ -9272,6 +16104,66 @@ fn materialize_compact_run_bands_roi(
     Ok(())
 }
 
+fn materialize_inverse_compact_run_bands_roi(
+    bands: &[CompactHighPassRunBand],
+    band_count: usize,
+    width: usize,
+    height: usize,
+    dst: &mut MaskFrame,
+    roi: FrameRoi,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let shape = dst.as_frame().plane_shape(0)?;
+    if shape.width != width || shape.height != height {
+        return Err("compact run band dimensions do not match destination mask".into());
+    }
+    let x0 = roi.x as usize;
+    let x1 = roi.x.saturating_add(roi.width).min(width as u32) as usize;
+    let y0 = roi.y as usize;
+    let y1 = roi.y.saturating_add(roi.height).min(height as u32) as usize;
+    let mut planes = dst.as_frame_mut().planes_mut();
+    let plane = planes
+        .get_mut(0)
+        .ok_or("destination mask has no writable plane")?;
+    let stride = plane.stride();
+    let data = plane.data();
+    for y in y0..y1 {
+        let row_start = y * stride;
+        data[row_start + x0..row_start + x1].fill(255);
+    }
+    let band_count = band_count.min(bands.len());
+    if band_count == 0 {
+        return Ok(());
+    }
+    for (_, runs, row_start) in bands[..band_count].iter() {
+        let band_y0 = *row_start;
+        let band_y1 = band_y0 + runs.height() as usize;
+        if band_y1 <= y0 || band_y0 >= y1 {
+            continue;
+        }
+        let row_offsets = runs.row_offsets();
+        let all_runs = runs.runs();
+        let local_start = y0.saturating_sub(band_y0);
+        let local_end = y1.min(band_y1).saturating_sub(band_y0);
+        for local_y in local_start..local_end {
+            let y = band_y0 + local_y;
+            let row_start = y * stride;
+            let row_runs = overlapping_compact_row_runs(
+                &all_runs[row_offsets[local_y]..row_offsets[local_y + 1]],
+                x0,
+                x1,
+            );
+            for run in row_runs.iter().copied() {
+                let start_x = (run.start_x as usize).max(x0);
+                let end_x = (run.end_x as usize).min(x1);
+                if start_x < end_x {
+                    data[row_start + start_x..row_start + end_x].fill(0);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 fn materialize_compact_run_bands_roi_local(
     bands: &[CompactHighPassRunBand],
     band_count: usize,
@@ -9373,7 +16265,7 @@ fn prepare_roi_quad_mask(
     compact_runs: Option<&CompactRunImage>,
     roi_high_pass_threshold: &mut BoxLocalHighPassThreshold,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    if args.effective_roi_mask_mode() == RoiMaskMode::RoiThreshold {
+    if !args.roi_quads_local_mask && args.effective_roi_mask_mode() == RoiMaskMode::RoiThreshold {
         roi_high_pass_threshold.apply_roi(RoiThresholdArgs { src, dst, roi })?;
         return Ok(());
     }
@@ -9382,11 +16274,19 @@ fn prepare_roi_quad_mask(
             raw_frame,
             args.width,
             args.height,
-            args.mask_radius,
+            args.effective_roi_mask_radius(),
             args.roi_mask_offset.unwrap_or(args.mask_offset),
             dst,
             roi,
         )?;
+        return Ok(());
+    }
+    if args.effective_roi_mask_mode() == RoiMaskMode::RoiMinMaxDark {
+        threshold_roi_minmax_dark_from_gray(raw_frame, args.width, args.height, dst, roi)?;
+        return Ok(());
+    }
+    if args.effective_roi_mask_mode() == RoiMaskMode::RoiOtsuDark {
+        threshold_roi_otsu_dark_from_gray(raw_frame, args.width, args.height, dst, roi)?;
         return Ok(());
     }
 
@@ -9439,6 +16339,7 @@ fn apply_roi_fill_if_requested(
     match args.roi_fill {
         RoiFill::None => Ok(()),
         RoiFill::Close3x3 => close3x3_roi(mask, roi, scratch),
+        RoiFill::Close5x5 => close5x5_roi(mask, roi, scratch),
         RoiFill::OpenClose3x3 => open3x3_close3x3_roi(mask, roi, scratch),
         RoiFill::DespeckleClose3x3 => despeckle_close3x3_roi(mask, roi, scratch),
     }
@@ -9897,6 +16798,33 @@ fn run_boundary_extrema_quad(
     Some(quad)
 }
 
+fn apply_run_boundary_line_fit_quads_into(
+    args: Args,
+    bands: &[CompactHighPassRunBand],
+    band_count: usize,
+    points: &mut Vec<PointI>,
+    roi: FrameRoi,
+    dst: &mut ArucoQuads,
+) -> usize {
+    collect_compact_run_boundary_points(bands, band_count, args.width, args.height, roi, points);
+    if points.len() < 8 {
+        return 0;
+    }
+    let contour = Contour {
+        points: std::mem::take(points),
+    };
+    let quad = contour_side_line_fit_quad(&contour);
+    *points = contour.points;
+    let Some(quad) = quad else {
+        return 0;
+    };
+    if !quad_passes_size_filters(quad, args) {
+        return 0;
+    }
+    dst.items.push(quad);
+    1
+}
+
 fn apply_run_boundary_extrema_quads_into(
     args: Args,
     bands: &[CompactHighPassRunBand],
@@ -9909,6 +16837,64 @@ fn apply_run_boundary_extrema_quads_into(
     };
     dst.items.push(quad);
     1
+}
+
+fn append_run_boundary_rescue_quads_for_rois(
+    args: Args,
+    bands: &[CompactHighPassRunBand],
+    rois: &[FrameRoi],
+    dst: &mut ArucoQuads,
+) {
+    let band_count = args.mask_row_bands.max(1).min(args.height).min(bands.len());
+    for roi in rois.iter().copied() {
+        if let Some(quad) = run_boundary_extrema_quad(args, bands, band_count, roi) {
+            dst.items.push(quad);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn append_run_boundary_hull_dp_quads_for_rois(
+    args: Args,
+    bands: &[CompactHighPassRunBand],
+    points: &mut Vec<PointI>,
+    hull: &mut ConvexHullScratch,
+    hull_points: &mut Vec<PointI>,
+    dp_scratch: &mut DouglasPeuckerQuadScratch,
+    rois: &[FrameRoi],
+    dst: &mut ArucoQuads,
+) -> usize {
+    let before = dst.items.len();
+    let band_count = args.mask_row_bands.max(1).min(args.height).min(bands.len());
+    for roi in rois.iter().copied() {
+        apply_run_boundary_hull_dp_quads_into(
+            args,
+            bands,
+            band_count,
+            points,
+            hull,
+            hull_points,
+            dp_scratch,
+            roi,
+            dst,
+        );
+    }
+    dst.items.len().saturating_sub(before)
+}
+
+fn append_run_boundary_line_fit_quads_for_rois(
+    args: Args,
+    bands: &[CompactHighPassRunBand],
+    points: &mut Vec<PointI>,
+    rois: &[FrameRoi],
+    dst: &mut ArucoQuads,
+) -> usize {
+    let before = dst.items.len();
+    let band_count = args.mask_row_bands.max(1).min(args.height).min(bands.len());
+    for roi in rois.iter().copied() {
+        apply_run_boundary_line_fit_quads_into(args, bands, band_count, points, roi, dst);
+    }
+    dst.items.len().saturating_sub(before)
 }
 
 fn should_skip_dp_for_obvious_nontag_roi(roi: FrameRoi, quad: ArucoQuad) -> bool {
@@ -10085,6 +17071,7 @@ fn apply_roi_box_quad_into(args: Args, roi: FrameRoi, dst: &mut ArucoQuads) -> u
 #[cfg(feature = "rayon")]
 fn apply_parallel_worker_compact_run_roi(
     args: Args,
+    src: &FrameLease,
     compact_high_pass_run_bands: &[CompactHighPassRunBand],
     band_count: usize,
     worker: &mut RoiQuadParallelWorker,
@@ -10092,6 +17079,7 @@ fn apply_parallel_worker_compact_run_roi(
 ) -> Result<usize, String> {
     let (_, _, added) = apply_parallel_worker_compact_run_roi_timed(
         args,
+        src,
         compact_high_pass_run_bands,
         band_count,
         worker,
@@ -10105,6 +17093,7 @@ fn apply_parallel_worker_compact_run_roi(
 #[cfg(feature = "rayon")]
 fn apply_parallel_worker_compact_run_roi_timed(
     args: Args,
+    src: &FrameLease,
     compact_high_pass_run_bands: &[CompactHighPassRunBand],
     band_count: usize,
     worker: &mut RoiQuadParallelWorker,
@@ -10171,6 +17160,92 @@ fn apply_parallel_worker_compact_run_roi_timed(
     }
 
     let materialize_start = measure.then(Instant::now);
+    if args.roi_quads_local_mask
+        && args.effective_roi_mask_mode() == RoiMaskMode::Selected
+        && args.roi_fill == RoiFill::None
+        && args.roi_contour_algorithm
+            == eidos_contour::ContourTraceAlgorithm::SuzukiAbeCcompBorderFollowing
+    {
+        let trace_start = measure.then(Instant::now);
+        let bands = compact_high_pass_run_bands[..band_count]
+            .iter()
+            .map(|(_, runs, row_start)| (*row_start, runs));
+        match worker
+            .quad_finder
+            .apply_compact_run_bands_roi_quads_into_no_metrics(
+                CandidateQuadFinderCompactRunBandsRoiArgs {
+                    frame_width: args.width,
+                    frame_height: args.height,
+                    bands,
+                    roi,
+                },
+                &mut worker.roi_quads,
+            ) {
+            Ok(_) => {
+                maybe_apply_run_boundary_after_dp(
+                    args,
+                    compact_high_pass_run_bands,
+                    band_count,
+                    worker,
+                    roi,
+                    before_quads,
+                );
+                let trace_ns = trace_start
+                    .map(|start| start.elapsed().as_nanos())
+                    .unwrap_or(0);
+                return Ok((
+                    0,
+                    trace_ns,
+                    worker.roi_quads.items.len().saturating_sub(before_quads),
+                ));
+            }
+            Err(_) => {
+                worker.roi_quads.items.truncate(before_quads);
+            }
+        }
+    }
+    if args.effective_roi_mask_mode() == RoiMaskMode::RoiThreshold {
+        ensure_box_high_pass_threshold_config(&mut worker.roi_high_pass_threshold, args);
+        worker
+            .roi_high_pass_threshold
+            .apply_roi(RoiThresholdArgs {
+                src,
+                dst: &mut worker.mask,
+                roi,
+            })
+            .map_err(|err| err.to_string())?;
+        let materialize_ns = materialize_start
+            .map(|start| start.elapsed().as_nanos())
+            .unwrap_or(0);
+        let trace_start = measure.then(Instant::now);
+        worker
+            .quad_finder
+            .apply_roi_quads_into(
+                CandidateQuadFinderRoiArgs {
+                    mask: &worker.mask,
+                    roi,
+                },
+                &mut worker.roi_quads,
+            )
+            .map_err(|err| err.to_string())?;
+        maybe_apply_run_boundary_after_dp(
+            args,
+            compact_high_pass_run_bands,
+            band_count,
+            worker,
+            roi,
+            before_quads,
+        );
+        let trace_ns = trace_start
+            .map(|start| start.elapsed().as_nanos())
+            .unwrap_or(0);
+        return Ok((
+            materialize_ns,
+            trace_ns,
+            worker.roi_quads.items.len().saturating_sub(before_quads),
+        ));
+    }
+
     if args.roi_quads_local_mask {
         let (local_width, local_height, offset) = materialize_compact_run_bands_roi_local(
             compact_high_pass_run_bands,
@@ -10210,7 +17285,8 @@ fn apply_parallel_worker_compact_run_roi_timed(
             }
             QuadProposalMode::DouglasPeuckerFallbackRunBoundaryExtrema
             | QuadProposalMode::DouglasPeuckerSelectiveRunBoundaryExtrema
-                if worker.roi_quads.items.len() == before_quads =>
+                if worker.roi_quads.items.len() == before_quads
+                    && roi_area(roi) >= args.fallback_extrema_min_roi_area =>
             {
                 apply_local_mask_span_extrema_quad_into(
                     args,
@@ -10349,6 +17425,7 @@ fn maybe_apply_run_boundary_after_dp(
 #[cfg(feature = "rayon")]
 fn process_roi_quads_parallel_compact_runs(
     args: Args,
+    src: &FrameLease,
     compact_high_pass_run_bands: &[CompactHighPassRunBand],
     component_rois: &[FrameRoi],
     workers: &mut [RoiQuadParallelWorker],
@@ -10374,6 +17451,7 @@ fn process_roi_quads_parallel_compact_runs(
                 let (materialize_ns, trace_ns, added) =
                     apply_parallel_worker_compact_run_roi_timed(
                         args,
+                        src,
                         compact_high_pass_run_bands,
                         band_count,
                         worker,
@@ -10383,11 +17461,15 @@ fn process_roi_quads_parallel_compact_runs(
                 worker
                     .deep_timing
                     .record_roi(materialize_ns, trace_ns, roi, added);
+                worker
+                    .deep_timing
+                    .record_trace_rois(std::slice::from_ref(&roi));
             }
         } else {
             for roi in component_rois.iter().copied() {
                 apply_parallel_worker_compact_run_roi(
                     args,
+                    src,
                     compact_high_pass_run_bands,
                     band_count,
                     worker,
@@ -10422,6 +17504,7 @@ fn process_roi_quads_parallel_compact_runs(
                     let (materialize_ns, trace_ns, added) =
                         apply_parallel_worker_compact_run_roi_timed(
                             args,
+                            src,
                             compact_high_pass_run_bands,
                             band_count,
                             worker,
@@ -10431,11 +17514,15 @@ fn process_roi_quads_parallel_compact_runs(
                     worker
                         .deep_timing
                         .record_roi(materialize_ns, trace_ns, roi, added);
+                    worker
+                        .deep_timing
+                        .record_trace_rois(std::slice::from_ref(&roi));
                 }
             } else {
                 for roi in component_rois[start..end].iter().copied() {
                     apply_parallel_worker_compact_run_roi(
                         args,
+                        src,
                         compact_high_pass_run_bands,
                         band_count,
                         worker,
@@ -10479,6 +17566,7 @@ fn process_roi_quads_parallel_compact_runs(
                     let (materialize_ns, trace_ns, added) =
                         apply_parallel_worker_compact_run_roi_timed(
                             args,
+                            src,
                             compact_high_pass_run_bands,
                             band_count,
                             worker,
@@ -10488,11 +17576,15 @@ fn process_roi_quads_parallel_compact_runs(
                     worker
                         .deep_timing
                         .record_roi(materialize_ns, trace_ns, roi, added);
+                    worker
+                        .deep_timing
+                        .record_trace_rois(std::slice::from_ref(&roi));
                 }
             } else {
                 for roi in component_rois[start..end].iter().copied() {
                     apply_parallel_worker_compact_run_roi(
                         args,
+                        src,
                         compact_high_pass_run_bands,
                         band_count,
                         worker,
@@ -10551,7 +17643,9 @@ fn process_roi_quads_serial(
         && args.large_roi_split_tile > 0
         && matches!(
             args.quad_proposal_mode,
-            QuadProposalMode::DouglasPeucker | QuadProposalMode::DouglasPeuckerPlusHull
+            QuadProposalMode::DouglasPeucker
+                | QuadProposalMode::DouglasPeuckerPlusHull
+                | QuadProposalMode::DouglasPeuckerFallbackRunBoundaryHullDp
         );
     for roi in component_rois.iter().copied() {
         let before_quads = roi_quads.items.len();
@@ -10611,6 +17705,9 @@ fn process_roi_quads_serial(
             large_roi_tiles.clear();
             large_roi_tiles.push(roi);
         }
+        if let Some(timing) = deep_timing.as_deref_mut() {
+            timing.record_trace_rois(large_roi_tiles);
+        }
         for trace_roi in large_roi_tiles.iter().copied() {
             let trace_before_quads = roi_quads.items.len();
             if args.quad_single_trace_plus_hull
@@ -10636,7 +17733,7 @@ fn process_roi_quads_serial(
                         raw_frame,
                         args.width,
                         args.height,
-                        args.mask_radius,
+                        args.effective_roi_mask_radius(),
                         args.roi_mask_offset.unwrap_or(0),
                         mask,
                         trace_roi,
@@ -10656,13 +17753,45 @@ fn process_roi_quads_serial(
                     )?;
                 }
             } else {
-                let added = quad_finder.apply_roi_quads_into(
-                    CandidateQuadFinderRoiArgs {
-                        mask,
-                        roi: trace_roi,
-                    },
-                    roi_quads,
-                )?;
+                let added = if std::env::var_os("EIDOS_WEAK_RESCUE_DEBUG").is_some()
+                    && roi_area(trace_roi) >= 200_000
+                {
+                    quad_finder.set_contour_metrics_level(CvMetricsLevel::Detailed);
+                    let (added, report) = quad_finder.apply_roi_quads_into_with_report(
+                        CandidateQuadFinderRoiArgs {
+                            mask,
+                            roi: trace_roi,
+                        },
+                        roi_quads,
+                    )?;
+                    eprintln!(
+                        "roi_trace_report roi={}:{}:{}:{} contours={} points={} accepted={} rejected={} contour_us={} label_us={} raster_us={} filter_us={} bg_us={} bg_clear_us={} bg_scan_us={}",
+                        trace_roi.x,
+                        trace_roi.y,
+                        trace_roi.width,
+                        trace_roi.height,
+                        report.contour_count,
+                        report.contour_point_count,
+                        report.accepted_count,
+                        report.rejected_count,
+                        report.contour_elapsed.as_micros(),
+                        report.contour_label_setup_elapsed.as_micros(),
+                        report.contour_raster_follow_elapsed.as_micros(),
+                        report.filter_elapsed.as_micros(),
+                        report.contour_background_elapsed.as_micros(),
+                        report.contour_background_clear_elapsed.as_micros(),
+                        report.contour_background_scan_elapsed.as_micros()
+                    );
+                    added
+                } else {
+                    quad_finder.apply_roi_quads_into(
+                        CandidateQuadFinderRoiArgs {
+                            mask,
+                            roi: trace_roi,
+                        },
+                        roi_quads,
+                    )?
+                };
                 if added == 0
                     && args.effective_roi_mask_mode() == RoiMaskMode::RetryFrameWeakIfNoQuad
                 {
@@ -10670,7 +17799,7 @@ fn process_roi_quads_serial(
                         raw_frame,
                         args.width,
                         args.height,
-                        args.mask_radius,
+                        args.effective_roi_mask_radius(),
                         args.roi_mask_offset.unwrap_or(0),
                         mask,
                         trace_roi,
@@ -11030,17 +18159,122 @@ fn intersect_fit_lines(a: FitLine, b: FitLine) -> Option<(f32, f32)> {
     Some((a.point.0 + t * a.dir.0, a.point.1 + t * a.dir.1))
 }
 
-fn postprocess_detections(args: Args, gray: &[u8], detections: &mut ArucoDetections) {
-    dedup_detections_if_requested(args, detections);
+fn postprocess_detections_for_rescue_trigger(
+    args: Args,
+    gray: &[u8],
+    detections: &mut ArucoDetections,
+) {
+    let debug = std::env::var_os("EIDOS_POSTPROCESS_DEBUG").is_some();
+    if debug {
+        eprintln!("post_rescue_start={}", detection_ids_csv(detections));
+    }
+    dedup_detections_if_requested(args, gray, detections);
+    if debug {
+        eprintln!("post_rescue_after_dedup={}", detection_ids_csv(detections));
+    }
     dedup_near_duplicate_detection_outputs(detections);
+    if debug {
+        eprintln!(
+            "post_rescue_after_near_dedup={}",
+            detection_ids_csv(detections)
+        );
+    }
+    filter_edge_clipped_detections(args, gray, detections);
+    if debug {
+        eprintln!("post_rescue_after_edge={}", detection_ids_csv(detections));
+    }
     filter_detection_ids_if_requested(args, detections);
+    if debug {
+        eprintln!("post_rescue_after_id={}", detection_ids_csv(detections));
+    }
     filter_detection_hamming_if_requested(args, detections);
+    if debug {
+        eprintln!("post_rescue_after_hamming={}", detection_ids_csv(detections));
+    }
+    filter_detection_grid_score_if_requested(args, gray, detections);
+    if debug {
+        eprintln!("post_rescue_after_grid={}", detection_ids_csv(detections));
+    }
     filter_detection_border_if_requested(args, gray, detections);
+    if debug {
+        eprintln!("post_rescue_after_border={}", detection_ids_csv(detections));
+    }
+}
+
+fn postprocess_detections(args: Args, gray: &[u8], detections: &mut ArucoDetections) {
+    let debug = std::env::var_os("EIDOS_POSTPROCESS_DEBUG").is_some();
+    if debug {
+        eprintln!("post_final_start={}", detection_ids_csv(detections));
+    }
+    postprocess_detections_for_rescue_trigger(args, gray, detections);
+    if debug {
+        eprintln!("post_final_after_trigger={}", detection_ids_csv(detections));
+    }
     refine_detection_border_if_requested(args, gray, detections);
+    if debug {
+        eprintln!("post_final_after_refine_border={}", detection_ids_csv(detections));
+    }
     refine_detection_grid_if_requested(args, gray, detections);
+    if debug {
+        eprintln!("post_final_after_refine_grid={}", detection_ids_csv(detections));
+    }
     refine_detection_edges_if_requested(args, gray, detections);
+    if debug {
+        eprintln!("post_final_after_refine_edges={}", detection_ids_csv(detections));
+    }
     normalize_detection_corners_if_requested(args, detections);
+    if debug {
+        eprintln!("post_final_after_normalize={}", detection_ids_csv(detections));
+    }
+    dedup_detections_spatial_if_requested(args, detections);
+    if debug {
+        eprintln!("post_final_after_spatial={}", detection_ids_csv(detections));
+    }
+    dedup_near_duplicate_detection_outputs(detections);
+    if debug {
+        eprintln!("post_final_after_near={}", detection_ids_csv(detections));
+    }
     expand_detection_output_quads_if_requested(args, detections);
+    if debug {
+        eprintln!("post_final_after_expand={}", detection_ids_csv(detections));
+    }
+}
+
+fn filter_edge_clipped_detections(args: Args, gray: &[u8], detections: &mut ArucoDetections) {
+    let margin = args.detection_edge_margin_px.max(0);
+    let max_x = args.width.saturating_sub(1) as i32;
+    let max_y = args.height.saturating_sub(1) as i32;
+    detections.items.retain(|detection| {
+        let mut near_margin = false;
+        let mut boundary_corners = 0usize;
+        for corner in detection.quad.corners {
+            if corner.x < 0 || corner.y < 0 || corner.x > max_x || corner.y > max_y {
+                return false;
+            }
+            let on_boundary =
+                corner.x == 0 || corner.y == 0 || corner.x == max_x || corner.y == max_y;
+            if on_boundary {
+                boundary_corners += 1;
+            }
+            near_margin |= on_boundary
+                || (margin > 0
+                    && (corner.x <= margin
+                        || corner.y <= margin
+                        || corner.x >= max_x - margin
+                        || corner.y >= max_y - margin));
+        }
+        if boundary_corners >= 2 {
+            return false;
+        }
+
+        if !near_margin {
+            return true;
+        }
+
+        quad_border_mean(detection.quad, gray, args.width, args.height)
+            .map(|mean| mean <= 80.0)
+            .unwrap_or(false)
+    });
 }
 
 fn filter_detection_ids_if_requested(args: Args, detections: &mut ArucoDetections) {
@@ -11060,6 +18294,26 @@ fn filter_detection_hamming_if_requested(args: Args, detections: &mut ArucoDetec
     detections
         .items
         .retain(|detection| detection.hamming_distance <= max_hamming);
+}
+
+fn filter_detection_grid_score_if_requested(
+    args: Args,
+    gray: &[u8],
+    detections: &mut ArucoDetections,
+) {
+    let Some(min_score_x100) = args.detection_min_grid_score_x100 else {
+        return;
+    };
+    let dict = dictionary(args.dictionary);
+    let min_score = min_score_x100 as f32 / 100.0;
+    detections.items.retain(|detection| {
+        let Some(grid) = BitGrid::from_marker(dict, detection.id, detection.rotation) else {
+            return false;
+        };
+        quad_grid_score(detection.quad, &grid, gray, args.width, args.height)
+            .map(|score| score >= min_score)
+            .unwrap_or(false)
+    });
 }
 
 fn filter_detection_border_if_requested(args: Args, gray: &[u8], detections: &mut ArucoDetections) {
@@ -11351,6 +18605,22 @@ fn refine_detection_edges_if_requested(args: Args, gray: &[u8], detections: &mut
     }
 }
 
+fn predecode_refine_quads_if_requested(args: Args, gray: &[u8], quads: &mut ArucoQuads) {
+    if !args.predecode_refine_edges {
+        return;
+    }
+    for quad in &mut quads.items {
+        let refined = if args.detection_refine_side_offset {
+            refine_quad_side_offsets_from_gray(*quad, gray, args.width, args.height, args)
+        } else {
+            refine_quad_edges_from_gray(*quad, gray, args.width, args.height, args)
+        };
+        if let Some(refined) = refined {
+            *quad = refined;
+        }
+    }
+}
+
 fn refine_quad_corners_local_from_gray(
     quad: ArucoQuad,
     gray: &[u8],
@@ -11593,7 +18863,18 @@ fn refine_quad_side_offsets_from_gray(
                 best_offset = offset;
             }
         }
-        if args.detection_refine_outermost && best_score >= 8.0 {
+        if args.detection_refine_closest_strong && best_score >= 8.0 {
+            let min_score = (best_score * 0.65).max(8.0);
+            if let Some((offset, score)) = scored_offsets
+                .iter()
+                .copied()
+                .filter(|(_, score)| *score >= min_score)
+                .min_by_key(|(offset, _)| offset.abs())
+            {
+                best_offset = offset;
+                best_score = score;
+            }
+        } else if args.detection_refine_outermost && best_score >= 8.0 {
             let min_score = (best_score * 0.65).max(8.0);
             if let Some((offset, score)) = scored_offsets
                 .iter()
@@ -11798,7 +19079,15 @@ fn quad_start_marker_top_left(quad: ArucoQuad, rotation: u8) -> ArucoQuad {
     }
 }
 
-fn dedup_detections_if_requested(args: Args, detections: &mut ArucoDetections) {
+fn dedup_detections_if_requested(args: Args, gray: &[u8], detections: &mut ArucoDetections) {
+    if args.detection_dedup_quality {
+        dedup_detections_by_decode_quality(args, gray, detections);
+        return;
+    }
+    dedup_detections_spatial_if_requested(args, detections);
+}
+
+fn dedup_detections_spatial_if_requested(args: Args, detections: &mut ArucoDetections) {
     if args.detection_dedup_center_px <= 0.0 {
         return;
     }
@@ -11817,6 +19106,130 @@ fn dedup_detections_if_requested(args: Args, detections: &mut ArucoDetections) {
     });
 }
 
+#[derive(Clone, Copy)]
+struct DetectionQuality {
+    center: (f32, f32),
+    area: f32,
+    grid_score: f32,
+    original_index: usize,
+}
+
+fn dedup_detections_by_decode_quality(args: Args, gray: &[u8], detections: &mut ArucoDetections) {
+    if args.detection_dedup_center_px <= 0.0 || detections.items.len() <= 1 {
+        return;
+    }
+    let dict = dictionary(args.dictionary);
+    let dist2 = args.detection_dedup_center_px.max(0.0).powi(2);
+    let min_area_ratio = (args.detection_dedup_area_ratio_x100 as f32 / 100.0).clamp(0.0, 1.0);
+    let max_corner_dist2 = args.detection_dedup_corner_px.max(0.0).powi(2);
+    let mut kept: Vec<(eidos_aruco::ArucoDetection2d, DetectionQuality)> =
+        Vec::with_capacity(detections.items.len());
+
+    'read: for (index, detection) in detections.items.iter().copied().enumerate() {
+        let quality = DetectionQuality {
+            center: detection_center(&detection.quad),
+            area: quad_area(&detection.quad),
+            grid_score: BitGrid::from_marker(dict, detection.id, detection.rotation)
+                .and_then(|grid| {
+                    quad_grid_score(detection.quad, &grid, gray, args.width, args.height)
+                })
+                .unwrap_or(f32::NEG_INFINITY),
+            original_index: index,
+        };
+        for (existing, existing_quality) in &mut kept {
+            if !detections_are_spatial_duplicates(
+                detection.quad,
+                quality,
+                existing.quad,
+                *existing_quality,
+                dist2,
+                min_area_ratio,
+                max_corner_dist2,
+            ) {
+                continue;
+            }
+            if detection_quality_is_better(detection, quality, *existing, *existing_quality) {
+                *existing = detection;
+                *existing_quality = quality;
+            }
+            continue 'read;
+        }
+        kept.push((detection, quality));
+    }
+
+    detections.items.clear();
+    detections
+        .items
+        .extend(kept.into_iter().map(|(detection, _)| detection));
+    detections.items.sort_by_key(|detection| detection.id);
+}
+
+fn detections_are_spatial_duplicates(
+    quad: ArucoQuad,
+    quality: DetectionQuality,
+    existing_quad: ArucoQuad,
+    existing_quality: DetectionQuality,
+    dist2: f32,
+    min_area_ratio: f32,
+    max_corner_dist2: f32,
+) -> bool {
+    let dx = quality.center.0 - existing_quality.center.0;
+    let dy = quality.center.1 - existing_quality.center.1;
+    if dx * dx + dy * dy > dist2 {
+        return false;
+    }
+    if min_area_ratio > 0.0 {
+        let larger = quality.area.max(existing_quality.area);
+        if larger > 0.0 && quality.area.min(existing_quality.area) / larger < min_area_ratio {
+            return false;
+        }
+    }
+    max_corner_dist2 <= 0.0
+        || quad_min_avg_corner_dist2_any_order(quad, existing_quad) <= max_corner_dist2
+}
+
+fn detection_quality_is_better(
+    candidate: eidos_aruco::ArucoDetection2d,
+    quality: DetectionQuality,
+    existing: eidos_aruco::ArucoDetection2d,
+    existing_quality: DetectionQuality,
+) -> bool {
+    if candidate.hamming_distance != existing.hamming_distance {
+        return candidate.hamming_distance < existing.hamming_distance;
+    }
+    if (quality.grid_score - existing_quality.grid_score).abs() > 2.0 {
+        return quality.grid_score > existing_quality.grid_score;
+    }
+    if (quality.area - existing_quality.area).abs() > 32.0 {
+        return quality.area > existing_quality.area;
+    }
+    quality.original_index < existing_quality.original_index
+}
+
+fn quad_min_avg_corner_dist2_any_order(a: ArucoQuad, b: ArucoQuad) -> f32 {
+    let mut best = f32::INFINITY;
+    for shift in 0..4usize {
+        let mut sum = 0.0;
+        for i in 0..4 {
+            let j = (i + shift) & 3;
+            let dx = a.corners[i].x - b.corners[j].x;
+            let dy = a.corners[i].y - b.corners[j].y;
+            sum += (dx * dx + dy * dy) as f32;
+        }
+        best = best.min(sum * 0.25);
+
+        let mut sum_rev = 0.0;
+        for i in 0..4 {
+            let j = (shift + 4 - i) & 3;
+            let dx = a.corners[i].x - b.corners[j].x;
+            let dy = a.corners[i].y - b.corners[j].y;
+            sum_rev += (dx * dx + dy * dy) as f32;
+        }
+        best = best.min(sum_rev * 0.25);
+    }
+    best
+}
+
 fn dedup_near_duplicate_detection_outputs(detections: &mut ArucoDetections) {
     detections.dedup_spatial(SpatialMergeConfig {
         center_dist_px: 4.0,
@@ -11825,7 +19238,7 @@ fn dedup_near_duplicate_detection_outputs(detections: &mut ArucoDetections) {
     });
 }
 
-fn dedup_roi_quads_before_decode(quads: &mut ArucoQuads) {
+fn dedup_roi_quads_before_decode(args: Args, quads: &mut ArucoQuads) {
     const CENTER_DIST_PX: f32 = 4.0;
     const MIN_AREA_RATIO: f32 = 0.70;
     const MAX_CORNER_DIST_PX: f32 = 8.0;
@@ -11836,6 +19249,7 @@ fn dedup_roi_quads_before_decode(quads: &mut ArucoQuads) {
 
     let center_dist2 = CENTER_DIST_PX * CENTER_DIST_PX;
     let max_corner_dist2 = MAX_CORNER_DIST_PX * MAX_CORNER_DIST_PX;
+    let prefer_first = roi_quad_dedup_prefers_first(args);
     let mut kept_len = 0usize;
     'read: for read_index in 0..quads.items.len() {
         let quad = quads.items[read_index];
@@ -11857,7 +19271,7 @@ fn dedup_roi_quads_before_decode(quads: &mut ArucoQuads) {
             if quad_avg_corner_dist2(&quad, &existing) > max_corner_dist2 {
                 continue;
             }
-            if area > existing_area {
+            if !prefer_first && area > existing_area {
                 quads.items[existing_index] = quad;
             }
             continue 'read;
@@ -11868,6 +19282,18 @@ fn dedup_roi_quads_before_decode(quads: &mut ArucoQuads) {
         kept_len += 1;
     }
     quads.items.truncate(kept_len);
+}
+
+fn roi_quad_dedup_prefers_first(args: Args) -> bool {
+    matches!(
+        args.quad_proposal_mode,
+        QuadProposalMode::DouglasPeuckerPlusMinAreaRect
+            | QuadProposalMode::DouglasPeuckerPlusSideLineFit
+            | QuadProposalMode::DouglasPeuckerPlusHull
+            | QuadProposalMode::DouglasPeuckerPlusRunBoundaryHullDp
+            | QuadProposalMode::DouglasPeuckerPlusRunBoundaryExtrema
+            | QuadProposalMode::DouglasPeuckerPlusSideLineFitPlusMinAreaRect
+    )
 }
 
 fn quad_avg_corner_dist2(a: &ArucoQuad, b: &ArucoQuad) -> f32 {
@@ -12171,32 +19597,199 @@ fn threshold_roi_full_context_from_gray(
         .ok_or("destination mask has no writable plane")?;
     let stride = plane.stride();
     let data = plane.data();
+
+    let ctx_x0 = x0.saturating_sub(radius);
+    let ctx_x1 = x1.saturating_add(radius).min(width);
+    let ctx_width = ctx_x1.saturating_sub(ctx_x0);
+    if ctx_width == 0 {
+        return Ok(());
+    }
+
+    let mut col_sums = vec![0u32; ctx_width];
+    let mut sum_y0 = y0.saturating_sub(radius);
+    let mut sum_y1 = y0.saturating_add(radius).saturating_add(1).min(height);
+    for yy in sum_y0..sum_y1 {
+        let row = &src[yy * width + ctx_x0..yy * width + ctx_x1];
+        for (sum, value) in col_sums.iter_mut().zip(row.iter().copied()) {
+            *sum += u32::from(value);
+        }
+    }
+
     for y in y0..y1 {
         let row_start = y * stride;
         let row = &mut data[row_start..row_start + shape.width];
         row[x0..x1].fill(0);
+
         let wy0 = y.saturating_sub(radius);
         let wy1 = y.saturating_add(radius).saturating_add(1).min(height);
+        while sum_y0 < wy0 {
+            let row = &src[sum_y0 * width + ctx_x0..sum_y0 * width + ctx_x1];
+            for (sum, value) in col_sums.iter_mut().zip(row.iter().copied()) {
+                *sum -= u32::from(value);
+            }
+            sum_y0 += 1;
+        }
+        while sum_y1 < wy1 {
+            let row = &src[sum_y1 * width + ctx_x0..sum_y1 * width + ctx_x1];
+            for (sum, value) in col_sums.iter_mut().zip(row.iter().copied()) {
+                *sum += u32::from(value);
+            }
+            sum_y1 += 1;
+        }
+
+        let y_count = (sum_y1 - sum_y0) as u32;
+        let mut sum_x0 = x0.saturating_sub(radius);
+        let mut sum_x1 = x0.saturating_add(radius).saturating_add(1).min(width);
+        let mut window_sum = col_sums[sum_x0 - ctx_x0..sum_x1 - ctx_x0]
+            .iter()
+            .copied()
+            .sum::<u32>();
+
         for x in x0..x1 {
             let wx0 = x.saturating_sub(radius);
             let wx1 = x.saturating_add(radius).saturating_add(1).min(width);
-            let mut sum = 0u32;
-            for yy in wy0..wy1 {
-                let base = yy * width;
-                for xx in wx0..wx1 {
-                    sum = sum.saturating_add(u32::from(src[base + xx]));
-                }
+            while sum_x0 < wx0 {
+                window_sum -= col_sums[sum_x0 - ctx_x0];
+                sum_x0 += 1;
             }
-            let count = ((wy1 - wy0) * (wx1 - wx0)) as u32;
+            while sum_x1 < wx1 {
+                window_sum += col_sums[sum_x1 - ctx_x0];
+                sum_x1 += 1;
+            }
+
+            let count = y_count * (sum_x1 - sum_x0) as u32;
             let adjusted = i32::from(src[y * width + x]) + i32::from(offset);
             let foreground = if adjusted < 0 {
                 true
             } else {
-                let rounded_sum = u64::from(sum) + u64::from(count / 2);
+                let rounded_sum = u64::from(window_sum) + u64::from(count / 2);
                 let upper = (adjusted as u64 + 1).saturating_mul(u64::from(count));
                 rounded_sum >= upper
             };
             if foreground {
+                row[x] = 255;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn threshold_roi_minmax_dark_from_gray(
+    src: &[u8],
+    width: usize,
+    height: usize,
+    dst: &mut MaskFrame,
+    roi: FrameRoi,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let shape = dst.as_frame().plane_shape(0)?;
+    if shape.width != width || shape.height != height || src.len() < width.saturating_mul(height) {
+        return Err("ROI min/max threshold source/destination dimensions mismatch".into());
+    }
+    let x0 = roi.x as usize;
+    let x1 = roi.x.saturating_add(roi.width).min(width as u32) as usize;
+    let y0 = roi.y as usize;
+    let y1 = roi.y.saturating_add(roi.height).min(height as u32) as usize;
+    if x0 >= x1 || y0 >= y1 {
+        return Ok(());
+    }
+
+    let mut min_value = u8::MAX;
+    let mut max_value = u8::MIN;
+    for y in y0..y1 {
+        for value in &src[y * width + x0..y * width + x1] {
+            min_value = min_value.min(*value);
+            max_value = max_value.max(*value);
+        }
+    }
+    let threshold = ((u16::from(min_value) + u16::from(max_value)) / 2) as u8;
+
+    let mut planes = dst.as_frame_mut().planes_mut();
+    let plane = planes
+        .get_mut(0)
+        .ok_or("destination mask has no writable plane")?;
+    let stride = plane.stride();
+    let data = plane.data();
+    for y in y0..y1 {
+        let row_start = y * stride;
+        let row = &mut data[row_start..row_start + shape.width];
+        row[x0..x1].fill(0);
+        for x in x0..x1 {
+            if src[y * width + x] < threshold {
+                row[x] = 255;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn threshold_roi_otsu_dark_from_gray(
+    src: &[u8],
+    width: usize,
+    height: usize,
+    dst: &mut MaskFrame,
+    roi: FrameRoi,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let shape = dst.as_frame().plane_shape(0)?;
+    if shape.width != width || shape.height != height || src.len() < width.saturating_mul(height) {
+        return Err("ROI Otsu threshold source/destination dimensions mismatch".into());
+    }
+    let x0 = roi.x as usize;
+    let x1 = roi.x.saturating_add(roi.width).min(width as u32) as usize;
+    let y0 = roi.y as usize;
+    let y1 = roi.y.saturating_add(roi.height).min(height as u32) as usize;
+    if x0 >= x1 || y0 >= y1 {
+        return Ok(());
+    }
+
+    let mut hist = [0u32; 256];
+    let mut total = 0u32;
+    let mut sum_total = 0u32;
+    for y in y0..y1 {
+        for value in &src[y * width + x0..y * width + x1] {
+            hist[*value as usize] += 1;
+            total += 1;
+            sum_total += u32::from(*value);
+        }
+    }
+    let mut best_threshold = 128u8;
+    let mut best_score = 0u64;
+    let mut weight_bg = 0u32;
+    let mut sum_bg = 0u32;
+    for (threshold, count) in hist.iter().copied().enumerate() {
+        weight_bg += count;
+        if weight_bg == 0 || weight_bg == total {
+            sum_bg += count * threshold as u32;
+            continue;
+        }
+        sum_bg += count * threshold as u32;
+        let weight_fg = total - weight_bg;
+        let mean_bg_num = sum_bg as u64;
+        let mean_fg_num = (sum_total - sum_bg) as u64;
+        let diff_num = mean_bg_num
+            .saturating_mul(weight_fg as u64)
+            .abs_diff(mean_fg_num * weight_bg as u64);
+        let score = diff_num.saturating_mul(diff_num)
+            / (u64::from(weight_bg)
+                .saturating_mul(u64::from(weight_fg))
+                .max(1));
+        if score > best_score {
+            best_score = score;
+            best_threshold = threshold as u8;
+        }
+    }
+
+    let mut planes = dst.as_frame_mut().planes_mut();
+    let plane = planes
+        .get_mut(0)
+        .ok_or("destination mask has no writable plane")?;
+    let stride = plane.stride();
+    let data = plane.data();
+    for y in y0..y1 {
+        let row_start = y * stride;
+        let row = &mut data[row_start..row_start + shape.width];
+        row[x0..x1].fill(0);
+        for x in x0..x1 {
+            if src[y * width + x] < best_threshold {
                 row[x] = 255;
             }
         }
@@ -12425,6 +20018,37 @@ fn component_bbox_quad(component: eidos_mask::Component) -> ArucoQuad {
     }
 }
 
+fn component_extra_extent_filter_needed(args: Args) -> bool {
+    args.rescue_min_extent_percent
+        .is_some_and(|rescue| rescue < args.min_extent_percent)
+}
+
+fn component_roi_proposal_filter_needed(args: Args) -> bool {
+    component_extra_extent_filter_needed(args) || args.component_bbox_fallback_rescue_only
+}
+
+fn component_bbox_predecode_filter_needed(args: Args) -> bool {
+    component_extra_extent_filter_needed(args) || args.component_bbox_predecode_rescue_only
+}
+
+fn append_component_bbox_predecode_quads(
+    dst: &mut ArucoQuads,
+    components: &[eidos_mask::Component],
+    args: Args,
+) {
+    if component_bbox_predecode_filter_needed(args) {
+        for component in components.iter().copied() {
+            if component_passes_bbox_predecode(component, args) {
+                dst.items.push(component_bbox_quad(component));
+            }
+        }
+        return;
+    }
+
+    dst.items
+        .extend(components.iter().copied().map(component_bbox_quad));
+}
+
 fn append_component_bbox_quads(
     dst: &mut ArucoQuads,
     components: &[eidos_mask::Component],
@@ -12438,6 +20062,2613 @@ fn append_component_bbox_quads(
             dst.items.push(component_bbox_quad(component));
         }
     }
+}
+
+fn append_component_bbox_fallback_quads(
+    dst: &mut ArucoQuads,
+    components: &[eidos_mask::Component],
+    args: Args,
+) {
+    if !args.component_bbox_fallback_quads {
+        return;
+    }
+    for component in components.iter().copied() {
+        if !component_passes_after_component_prefilter(component, args) {
+            continue;
+        }
+        let rescue_only = component_is_rescue_only(component, args);
+        if !rescue_only
+            && dst
+                .items
+                .iter()
+                .any(|quad| quad_center_inside_component(*quad, component))
+        {
+            continue;
+        }
+        dst.items.push(component_bbox_quad(component));
+    }
+}
+
+fn append_weak_rescue_component_candidate_quads(
+    dst: &mut ArucoQuads,
+    components: &[eidos_mask::Component],
+    detections: &ArucoDetections,
+    args: Args,
+) -> usize {
+    let before = dst.items.len();
+    if args.weak_rescue_component_bbox_quads
+        && args.weak_rescue_component_bbox_skip_full_min_detections == 0
+    {
+        for component in components.iter().copied() {
+            if component_passes_for_weak_rescue_roi_proposal(component, args) {
+                dst.items.push(component_bbox_quad(component));
+            }
+        }
+    }
+    if args.weak_rescue_component_project_quads
+        && args.weak_rescue_component_project_skip_full_min_detections == 0
+    {
+        append_weak_rescue_component_project_quads(dst, components, args);
+    }
+    if args.weak_rescue_component_perimeter_quads
+        && args.weak_rescue_component_perimeter_skip_full_min_detections == 0
+    {
+        append_weak_rescue_component_perimeter_quads(dst, components, args);
+    }
+    if args.weak_rescue_component_pca_quads
+        && args.weak_rescue_component_pca_skip_full_min_detections == 0
+    {
+        append_weak_rescue_component_pca_quads(dst, components, args);
+    }
+    if args.weak_rescue_component_grid_quads
+        && args.weak_rescue_component_grid_skip_full_min_detections == 0
+    {
+        append_weak_rescue_component_grid_quads(dst, components, args);
+    }
+    if args.weak_rescue_component_neighbor_project_quads
+        && args.weak_rescue_component_neighbor_project_skip_full_min_detections == 0
+    {
+        append_weak_rescue_component_neighbor_project_quads(dst, components, detections, args);
+    }
+    if args.weak_rescue_component_lattice_quads
+        && args.weak_rescue_component_lattice_skip_full_min_detections == 0
+    {
+        append_weak_rescue_component_lattice_quads(dst, components, detections, args);
+    }
+    dst.items.len().saturating_sub(before)
+}
+
+fn append_weak_rescue_component_project_quads(
+    dst: &mut ArucoQuads,
+    components: &[eidos_mask::Component],
+    args: Args,
+) -> usize {
+    if !args.weak_rescue_component_project_quads {
+        return 0;
+    }
+    const PROJECT_VARIANTS_X100: [u32; 7] = [110, 130, 150, 170, 200, 240, 300];
+    let before = dst.items.len();
+    for component in components.iter().copied() {
+        if !component_passes_for_weak_rescue_roi_proposal(component, args) {
+            continue;
+        }
+        if args.weak_rescue_component_project_multi {
+            for project_x100 in PROJECT_VARIANTS_X100 {
+                if let Some(roi) = projected_component_square_roi_with_min(
+                    component,
+                    args,
+                    project_x100,
+                    args.rescue_min_area,
+                    args.rescue_min_side,
+                ) {
+                    dst.items.push(roi_quad(roi));
+                }
+            }
+        } else if let Some(roi) = projected_component_square_roi_with_min(
+            component,
+            args,
+            args.weak_rescue_component_project_x100,
+            args.rescue_min_area,
+            args.rescue_min_side,
+        ) {
+            dst.items.push(roi_quad(roi));
+        }
+    }
+    dst.items.len().saturating_sub(before)
+}
+
+fn append_weak_rescue_component_project_rois(
+    dst: &mut Vec<FrameRoi>,
+    components: &[eidos_mask::Component],
+    detections: &ArucoDetections,
+    args: Args,
+) -> usize {
+    if !args.weak_rescue_component_project_trace_rois {
+        return 0;
+    }
+    const PROJECT_VARIANTS_X100: [u32; 7] = [110, 130, 150, 170, 200, 240, 300];
+    let before = dst.len();
+    for component in components.iter().copied() {
+        if !component_passes_for_weak_rescue_roi_proposal(component, args)
+            || component_has_decoded_detection(component, detections)
+        {
+            continue;
+        }
+        if args.weak_rescue_component_project_multi {
+            for project_x100 in PROJECT_VARIANTS_X100 {
+                if let Some(roi) = projected_component_square_roi_with_min(
+                    component,
+                    args,
+                    project_x100,
+                    args.rescue_min_area,
+                    args.rescue_min_side,
+                ) {
+                    dst.push(roi);
+                }
+            }
+        } else if let Some(roi) = projected_component_square_roi_with_min(
+            component,
+            args,
+            args.weak_rescue_component_project_x100,
+            args.rescue_min_area,
+            args.rescue_min_side,
+        ) {
+            dst.push(roi);
+        }
+    }
+    dst.len().saturating_sub(before)
+}
+
+fn append_weak_rescue_component_pca_quads(
+    dst: &mut ArucoQuads,
+    components: &[eidos_mask::Component],
+    args: Args,
+) -> usize {
+    if !args.weak_rescue_component_pca_quads {
+        return 0;
+    }
+
+    let mut count = 0usize;
+    let mut mean_x = 0.0f32;
+    let mut mean_y = 0.0f32;
+    for component in components.iter().copied() {
+        if !component_passes_for_weak_rescue_roi_proposal(component, args) {
+            continue;
+        }
+        count += 1;
+        mean_x += (component.min_x + component.max_x) as f32 * 0.5;
+        mean_y += (component.min_y + component.max_y) as f32 * 0.5;
+    }
+    if count < 2 {
+        return 0;
+    }
+    let inv_count = 1.0 / count as f32;
+    mean_x *= inv_count;
+    mean_y *= inv_count;
+
+    let mut xx = 0.0f32;
+    let mut xy = 0.0f32;
+    let mut yy = 0.0f32;
+    for component in components.iter().copied() {
+        if !component_passes_for_weak_rescue_roi_proposal(component, args) {
+            continue;
+        }
+        let cx = (component.min_x + component.max_x) as f32 * 0.5;
+        let cy = (component.min_y + component.max_y) as f32 * 0.5;
+        let dx = cx - mean_x;
+        let dy = cy - mean_y;
+        xx += dx * dx;
+        xy += dx * dy;
+        yy += dy * dy;
+    }
+
+    let angle = 0.5 * (2.0 * xy).atan2(xx - yy);
+    let mut ux = angle.cos();
+    let mut uy = angle.sin();
+    if ux < 0.0 {
+        ux = -ux;
+        uy = -uy;
+    }
+    let vx = -uy;
+    let vy = ux;
+    const SCALES_X100: [u32; 5] = [100, 112, 125, 140, 160];
+    let before = dst.items.len();
+    for component in components.iter().copied() {
+        if !component_passes_for_weak_rescue_roi_proposal(component, args) {
+            continue;
+        }
+        if args.weak_rescue_component_pca_multi {
+            for scale_x100 in SCALES_X100 {
+                append_component_pca_quad(dst, component, args, ux, uy, vx, vy, scale_x100);
+            }
+        } else {
+            append_component_pca_quad(dst, component, args, ux, uy, vx, vy, 125);
+        }
+    }
+    dst.items.len().saturating_sub(before)
+}
+
+fn append_weak_rescue_component_perimeter_quads(
+    dst: &mut ArucoQuads,
+    components: &[eidos_mask::Component],
+    args: Args,
+) -> usize {
+    if !args.weak_rescue_component_perimeter_quads {
+        return 0;
+    }
+    const INSET_PERCENTS: [u32; 8] = [0, 8, 12, 16, 20, 24, 28, 32];
+    let before = dst.items.len();
+    for component in components.iter().copied() {
+        if !component_passes_for_weak_rescue_roi_proposal(component, args) {
+            continue;
+        }
+        if args.weak_rescue_component_perimeter_multi {
+            for percent in INSET_PERCENTS {
+                append_component_perimeter_quad(dst, component, args, percent, false);
+                append_component_perimeter_quad(dst, component, args, percent, true);
+            }
+        } else {
+            append_component_perimeter_quad(dst, component, args, 16, false);
+            append_component_perimeter_quad(dst, component, args, 16, true);
+        }
+    }
+    dst.items.len().saturating_sub(before)
+}
+
+fn append_component_perimeter_quad(
+    dst: &mut ArucoQuads,
+    component: eidos_mask::Component,
+    args: Args,
+    inset_percent: u32,
+    flipped: bool,
+) {
+    let x0 = component.min_x as f32;
+    let y0 = component.min_y as f32;
+    let x1 = component.max_x as f32;
+    let y1 = component.max_y as f32;
+    let width = (x1 - x0).max(1.0);
+    let height = (y1 - y0).max(1.0);
+    let inset = inset_percent.min(45) as f32 / 100.0;
+    let ix = width * inset;
+    let iy = height * inset;
+    let corners = if flipped {
+        [
+            PointI {
+                x: (x1 - ix).round() as i32,
+                y: y0.round() as i32,
+            },
+            PointI {
+                x: x1.round() as i32,
+                y: (y1 - iy).round() as i32,
+            },
+            PointI {
+                x: (x0 + ix).round() as i32,
+                y: y1.round() as i32,
+            },
+            PointI {
+                x: x0.round() as i32,
+                y: (y0 + iy).round() as i32,
+            },
+        ]
+    } else {
+        [
+            PointI {
+                x: (x0 + ix).round() as i32,
+                y: y0.round() as i32,
+            },
+            PointI {
+                x: x1.round() as i32,
+                y: (y0 + iy).round() as i32,
+            },
+            PointI {
+                x: (x1 - ix).round() as i32,
+                y: y1.round() as i32,
+            },
+            PointI {
+                x: x0.round() as i32,
+                y: (y1 - iy).round() as i32,
+            },
+        ]
+    };
+    let quad = ArucoQuad { corners };
+    if quad_passes_size_filters(quad, args) {
+        dst.items.push(quad);
+    }
+}
+
+#[derive(Clone, Copy)]
+struct WeakGridComponent {
+    component: eidos_mask::Component,
+    cx: f32,
+    cy: f32,
+}
+
+#[derive(Clone, Copy)]
+struct WeakNeighborQuadSeed {
+    cx: f32,
+    cy: f32,
+    ux: f32,
+    uy: f32,
+    vx: f32,
+    vy: f32,
+}
+
+fn append_weak_rescue_component_neighbor_project_quads(
+    dst: &mut ArucoQuads,
+    components: &[eidos_mask::Component],
+    seeds: &ArucoDetections,
+    args: Args,
+) -> usize {
+    if !args.weak_rescue_component_neighbor_project_quads || seeds.items.is_empty() {
+        return 0;
+    }
+
+    let mut seed_bases = Vec::with_capacity(seeds.items.len());
+    for detection in &seeds.items {
+        if let Some(seed) = weak_neighbor_quad_seed(detection.quad) {
+            seed_bases.push(seed);
+        }
+    }
+    if seed_bases.is_empty() {
+        return 0;
+    }
+
+    const NEAREST_SEEDS: usize = 3;
+    const MULTI_SCALES_X100: [u32; 7] = [115, 130, 150, 175, 205, 245, 295];
+    let before = dst.items.len();
+    for component in components.iter().copied() {
+        if !component_passes_for_weak_rescue_roi_proposal(component, args)
+            || component_has_decoded_detection(component, seeds)
+        {
+            continue;
+        }
+
+        let cx = (component.min_x + component.max_x) as f32 * 0.5;
+        let cy = (component.min_y + component.max_y) as f32 * 0.5;
+        let mut nearest: [Option<(f32, WeakNeighborQuadSeed)>; NEAREST_SEEDS] =
+            [None; NEAREST_SEEDS];
+        for seed in seed_bases.iter().copied() {
+            let dx = cx - seed.cx;
+            let dy = cy - seed.cy;
+            let dist2 = dx.mul_add(dx, dy * dy);
+            insert_nearest_weak_neighbor_seed(&mut nearest, dist2, seed);
+        }
+
+        for (_, seed) in nearest.into_iter().flatten() {
+            if args.weak_rescue_component_neighbor_project_multi {
+                for scale_x100 in MULTI_SCALES_X100 {
+                    append_component_neighbor_project_quad(dst, component, args, seed, scale_x100);
+                }
+            } else {
+                append_component_neighbor_project_quad(
+                    dst,
+                    component,
+                    args,
+                    seed,
+                    args.weak_rescue_component_neighbor_project_x100,
+                );
+            }
+        }
+    }
+    dst.items.len().saturating_sub(before)
+}
+
+fn weak_neighbor_quad_seed(quad: ArucoQuad) -> Option<WeakNeighborQuadSeed> {
+    let center = detection_center(&quad);
+    let left_mid_x = (quad.corners[0].x + quad.corners[3].x) as f32 * 0.5;
+    let left_mid_y = (quad.corners[0].y + quad.corners[3].y) as f32 * 0.5;
+    let right_mid_x = (quad.corners[1].x + quad.corners[2].x) as f32 * 0.5;
+    let right_mid_y = (quad.corners[1].y + quad.corners[2].y) as f32 * 0.5;
+    let top_mid_x = (quad.corners[0].x + quad.corners[1].x) as f32 * 0.5;
+    let top_mid_y = (quad.corners[0].y + quad.corners[1].y) as f32 * 0.5;
+    let bottom_mid_x = (quad.corners[2].x + quad.corners[3].x) as f32 * 0.5;
+    let bottom_mid_y = (quad.corners[2].y + quad.corners[3].y) as f32 * 0.5;
+    let ux = right_mid_x - left_mid_x;
+    let uy = right_mid_y - left_mid_y;
+    let vx = bottom_mid_x - top_mid_x;
+    let vy = bottom_mid_y - top_mid_y;
+    let u_len = ux.hypot(uy);
+    let v_len = vx.hypot(vy);
+    if u_len < 2.0 || v_len < 2.0 {
+        return None;
+    }
+    let ux = ux / u_len;
+    let uy = uy / u_len;
+    let mut vx = vx / v_len;
+    let mut vy = vy / v_len;
+    let cross = ux.mul_add(vy, -uy * vx);
+    if cross.abs() < 0.20 {
+        return None;
+    }
+    if cross < 0.0 {
+        vx = -vx;
+        vy = -vy;
+    }
+    Some(WeakNeighborQuadSeed {
+        cx: center.0,
+        cy: center.1,
+        ux,
+        uy,
+        vx,
+        vy,
+    })
+}
+
+fn insert_nearest_weak_neighbor_seed(
+    nearest: &mut [Option<(f32, WeakNeighborQuadSeed)>],
+    dist2: f32,
+    seed: WeakNeighborQuadSeed,
+) {
+    let mut slot = nearest.len();
+    for index in 0..nearest.len() {
+        if nearest[index].is_none_or(|(best, _)| dist2 < best) {
+            slot = index;
+            break;
+        }
+    }
+    if slot == nearest.len() {
+        return;
+    }
+    for index in (slot + 1..nearest.len()).rev() {
+        nearest[index] = nearest[index - 1];
+    }
+    nearest[slot] = Some((dist2, seed));
+}
+
+fn append_component_neighbor_project_quad(
+    dst: &mut ArucoQuads,
+    component: eidos_mask::Component,
+    args: Args,
+    seed: WeakNeighborQuadSeed,
+    scale_x100: u32,
+) {
+    if scale_x100 == 0 {
+        return;
+    }
+    let cx = (component.min_x + component.max_x) as f32 * 0.5;
+    let cy = (component.min_y + component.max_y) as f32 * 0.5;
+    let bounds = [
+        (component.min_x as f32, component.min_y as f32),
+        (component.max_x as f32, component.min_y as f32),
+        (component.max_x as f32, component.max_y as f32),
+        (component.min_x as f32, component.max_y as f32),
+    ];
+    let mut min_u = f32::INFINITY;
+    let mut max_u = f32::NEG_INFINITY;
+    let mut min_v = f32::INFINITY;
+    let mut max_v = f32::NEG_INFINITY;
+    for (x, y) in bounds {
+        let dx = x - cx;
+        let dy = y - cy;
+        let pu = dx.mul_add(seed.ux, dy * seed.uy);
+        let pv = dx.mul_add(seed.vx, dy * seed.vy);
+        min_u = min_u.min(pu);
+        max_u = max_u.max(pu);
+        min_v = min_v.min(pv);
+        max_v = max_v.max(pv);
+    }
+    let scale = scale_x100 as f32 / 100.0;
+    let half_u = (max_u - min_u).abs() * 0.5 * scale;
+    let half_v = (max_v - min_v).abs() * 0.5 * scale;
+    if half_u < 1.0 || half_v < 1.0 {
+        return;
+    }
+    let quad = ArucoQuad {
+        corners: [
+            point_from_basis(cx, cy, seed.ux, seed.uy, seed.vx, seed.vy, -half_u, -half_v),
+            point_from_basis(cx, cy, seed.ux, seed.uy, seed.vx, seed.vy, half_u, -half_v),
+            point_from_basis(cx, cy, seed.ux, seed.uy, seed.vx, seed.vy, half_u, half_v),
+            point_from_basis(cx, cy, seed.ux, seed.uy, seed.vx, seed.vy, -half_u, half_v),
+        ],
+    };
+    if quad_passes_size_filters(quad, args) {
+        dst.items.push(quad);
+    }
+}
+
+fn append_weak_rescue_component_grid_quads(
+    dst: &mut ArucoQuads,
+    components: &[eidos_mask::Component],
+    args: Args,
+) -> usize {
+    if !args.weak_rescue_component_grid_quads {
+        return 0;
+    }
+
+    let mut grid_components = Vec::with_capacity(components.len());
+    for component in components.iter().copied() {
+        if !component_passes_for_weak_rescue_roi_proposal(component, args) {
+            continue;
+        }
+        grid_components.push(WeakGridComponent {
+            component,
+            cx: (component.min_x + component.max_x) as f32 * 0.5,
+            cy: (component.min_y + component.max_y) as f32 * 0.5,
+        });
+    }
+    if grid_components.len() < 3 {
+        return 0;
+    }
+
+    let Some((ux, uy, vx, vy)) = estimate_component_grid_axes(&grid_components) else {
+        return 0;
+    };
+
+    const GRID_MULTI_SCALES_X100: [u32; 7] = [105, 118, 132, 150, 175, 210, 250];
+    let before = dst.items.len();
+    for (component_index, grid_component) in grid_components.iter().copied().enumerate() {
+        let (local_ux, local_uy, local_vx, local_vy) =
+            estimate_component_local_grid_axes(&grid_components, component_index, ux, uy, vx, vy);
+        if args.weak_rescue_component_grid_multi {
+            for scale_x100 in GRID_MULTI_SCALES_X100 {
+                append_component_skew_basis_quad(
+                    dst,
+                    grid_component.component,
+                    args,
+                    local_ux,
+                    local_uy,
+                    local_vx,
+                    local_vy,
+                    scale_x100,
+                );
+            }
+        } else {
+            append_component_skew_basis_quad(
+                dst,
+                grid_component.component,
+                args,
+                local_ux,
+                local_uy,
+                local_vx,
+                local_vy,
+                150,
+            );
+        }
+    }
+    dst.items.len().saturating_sub(before)
+}
+
+fn append_weak_rescue_component_lattice_quads(
+    dst: &mut ArucoQuads,
+    components: &[eidos_mask::Component],
+    detections: &ArucoDetections,
+    args: Args,
+) -> usize {
+    if !args.weak_rescue_component_lattice_quads {
+        return 0;
+    }
+
+    let mut grid_components = Vec::with_capacity(components.len());
+    for component in components.iter().copied() {
+        if !component_passes_for_weak_rescue_roi_proposal(component, args) {
+            continue;
+        }
+        grid_components.push(WeakGridComponent {
+            component,
+            cx: (component.min_x + component.max_x) as f32 * 0.5,
+            cy: (component.min_y + component.max_y) as f32 * 0.5,
+        });
+    }
+    if grid_components.len() < 4 {
+        return 0;
+    }
+
+    let Some((ux, uy, vx, vy)) = estimate_component_grid_axes(&grid_components) else {
+        return 0;
+    };
+    let Some(spacing_u) = estimate_component_axis_spacing(&grid_components, ux, uy, vx, vy, true)
+    else {
+        return 0;
+    };
+    let Some(spacing_v) = estimate_component_axis_spacing(&grid_components, ux, uy, vx, vy, false)
+    else {
+        return 0;
+    };
+
+    const LATTICE_FULL_SCALES_X100: [u32; 5] = [60, 70, 80, 90, 102];
+    const LATTICE_FULL_SHIFTS_X100: [(i32, i32); 9] = [
+        (0, 0),
+        (-8, 0),
+        (8, 0),
+        (0, -8),
+        (0, 8),
+        (-8, -8),
+        (8, -8),
+        (-8, 8),
+        (8, 8),
+    ];
+    const LATTICE_FULL_PERIMETER_INSETS: [u32; 8] = [0, 8, 12, 16, 20, 24, 28, 32];
+    const LATTICE_COMPACT_SCALES_X100: [u32; 3] = [70, 82, 96];
+    const LATTICE_COMPACT_SHIFTS_X100: [(i32, i32); 5] =
+        [(0, 0), (-7, 0), (7, 0), (0, -7), (0, 7)];
+    const LATTICE_COMPACT_PERIMETER_INSETS: [u32; 3] = [8, 16, 24];
+    const LATTICE_CENTER_SCALES_X100: [u32; 5] = [60, 70, 80, 90, 102];
+    const LATTICE_CENTER_SHIFTS_X100: [(i32, i32); 1] = [(0, 0)];
+    const LATTICE_SHIFT_FIXED_SCALES_X100: [u32; 2] = [74, 90];
+    const LATTICE_SHIFT_FIXED_PERIMETER_INSETS: [u32; 1] = [16];
+    const LATTICE_NO_PERIMETER_INSETS: [u32; 0] = [];
+    let (multi_scales, multi_shifts, perimeter_insets): (&[u32], &[(i32, i32)], &[u32]) =
+        match args.weak_rescue_component_lattice_preset {
+            1 => (
+                &LATTICE_COMPACT_SCALES_X100,
+                &LATTICE_COMPACT_SHIFTS_X100,
+                &LATTICE_COMPACT_PERIMETER_INSETS,
+            ),
+            2 => (
+                &LATTICE_CENTER_SCALES_X100,
+                &LATTICE_CENTER_SHIFTS_X100,
+                &LATTICE_COMPACT_PERIMETER_INSETS,
+            ),
+            3 => (
+                &LATTICE_SHIFT_FIXED_SCALES_X100,
+                &LATTICE_FULL_SHIFTS_X100,
+                &LATTICE_SHIFT_FIXED_PERIMETER_INSETS,
+            ),
+            4 => (
+                &LATTICE_COMPACT_SCALES_X100,
+                &LATTICE_COMPACT_SHIFTS_X100,
+                &LATTICE_NO_PERIMETER_INSETS,
+            ),
+            _ => (
+                &LATTICE_FULL_SCALES_X100,
+                &LATTICE_FULL_SHIFTS_X100,
+                &LATTICE_FULL_PERIMETER_INSETS,
+            ),
+        };
+    let before = dst.items.len();
+    for (component_index, grid_component) in grid_components.iter().copied().enumerate() {
+        if component_has_decoded_detection(grid_component.component, detections) {
+            continue;
+        }
+        if args.weak_rescue_component_lattice_multi {
+            for &inset_percent in perimeter_insets {
+                append_component_perimeter_quad(
+                    dst,
+                    grid_component.component,
+                    args,
+                    inset_percent,
+                    false,
+                );
+                append_component_perimeter_quad(
+                    dst,
+                    grid_component.component,
+                    args,
+                    inset_percent,
+                    true,
+                );
+            }
+        } else {
+            append_component_perimeter_quad(dst, grid_component.component, args, 16, false);
+            append_component_perimeter_quad(dst, grid_component.component, args, 16, true);
+        }
+
+        let (local_ux, local_uy, local_vx, local_vy) =
+            estimate_component_local_grid_axes(&grid_components, component_index, ux, uy, vx, vy);
+        let (local_spacing_u, local_spacing_v) = estimate_component_local_axis_spacings(
+            &grid_components,
+            component_index,
+            local_ux,
+            local_uy,
+            local_vx,
+            local_vy,
+            spacing_u,
+            spacing_v,
+        );
+        if args.weak_rescue_component_lattice_multi {
+            for &scale_x100 in multi_scales {
+                for &(shift_u_x100, shift_v_x100) in multi_shifts {
+                    append_component_lattice_quad(
+                        dst,
+                        grid_component,
+                        args,
+                        local_ux,
+                        local_uy,
+                        local_vx,
+                        local_vy,
+                        local_spacing_u,
+                        local_spacing_v,
+                        scale_x100,
+                        shift_u_x100,
+                        shift_v_x100,
+                    );
+                }
+            }
+        } else {
+            append_component_lattice_quad(
+                dst,
+                grid_component,
+                args,
+                local_ux,
+                local_uy,
+                local_vx,
+                local_vy,
+                local_spacing_u,
+                local_spacing_v,
+                74,
+                0,
+                0,
+            );
+        }
+    }
+    dst.items.len().saturating_sub(before)
+}
+
+fn estimate_component_axis_spacing(
+    components: &[WeakGridComponent],
+    ux: f32,
+    uy: f32,
+    vx: f32,
+    vy: f32,
+    use_u_axis: bool,
+) -> Option<f32> {
+    let mut spacings = Vec::with_capacity(components.len());
+    for (index, component) in components.iter().copied().enumerate() {
+        let mut best = f32::INFINITY;
+        for (other_index, other) in components.iter().copied().enumerate() {
+            if index == other_index {
+                continue;
+            }
+            let dx = other.cx - component.cx;
+            let dy = other.cy - component.cy;
+            let pu = dx.mul_add(ux, dy * uy).abs();
+            let pv = dx.mul_add(vx, dy * vy).abs();
+            let (along, across) = if use_u_axis { (pu, pv) } else { (pv, pu) };
+            if along <= 4.0 || across * 100.0 > along * 48.0 {
+                continue;
+            }
+            best = best.min(along);
+        }
+        if best.is_finite() {
+            spacings.push(best);
+        }
+    }
+    median_f32(&mut spacings)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn estimate_component_local_axis_spacings(
+    components: &[WeakGridComponent],
+    index: usize,
+    ux: f32,
+    uy: f32,
+    vx: f32,
+    vy: f32,
+    fallback_u: f32,
+    fallback_v: f32,
+) -> (f32, f32) {
+    let component = components[index];
+    let mut best_u = f32::INFINITY;
+    let mut best_v = f32::INFINITY;
+    for (other_index, other) in components.iter().copied().enumerate() {
+        if other_index == index {
+            continue;
+        }
+        let dx = other.cx - component.cx;
+        let dy = other.cy - component.cy;
+        let pu = dx.mul_add(ux, dy * uy).abs();
+        let pv = dx.mul_add(vx, dy * vy).abs();
+        if pu > 4.0 && pv * 100.0 <= pu * 48.0 {
+            best_u = best_u.min(pu);
+        }
+        if pv > 4.0 && pu * 100.0 <= pv * 48.0 {
+            best_v = best_v.min(pv);
+        }
+    }
+    let min_u = fallback_u * 0.55;
+    let max_u = fallback_u * 1.85;
+    let min_v = fallback_v * 0.55;
+    let max_v = fallback_v * 1.85;
+    (
+        if best_u.is_finite() {
+            best_u.clamp(min_u, max_u)
+        } else {
+            fallback_u
+        },
+        if best_v.is_finite() {
+            best_v.clamp(min_v, max_v)
+        } else {
+            fallback_v
+        },
+    )
+}
+
+fn median_f32(values: &mut [f32]) -> Option<f32> {
+    if values.is_empty() {
+        return None;
+    }
+    values.sort_by(|a, b| a.total_cmp(b));
+    Some(values[values.len() / 2])
+}
+
+#[allow(clippy::too_many_arguments)]
+fn append_component_lattice_quad(
+    dst: &mut ArucoQuads,
+    component: WeakGridComponent,
+    args: Args,
+    ux: f32,
+    uy: f32,
+    vx: f32,
+    vy: f32,
+    spacing_u: f32,
+    spacing_v: f32,
+    scale_x100: u32,
+    shift_u_x100: i32,
+    shift_v_x100: i32,
+) {
+    if scale_x100 == 0 {
+        return;
+    }
+    let scale = scale_x100 as f32 / 100.0;
+    let half_u = spacing_u * scale * 0.5;
+    let half_v = spacing_v * scale * 0.5;
+    if half_u < 1.0 || half_v < 1.0 {
+        return;
+    }
+    let center_x = component.cx
+        + ux * (spacing_u * shift_u_x100 as f32 / 100.0)
+        + vx * (spacing_v * shift_v_x100 as f32 / 100.0);
+    let center_y = component.cy
+        + uy * (spacing_u * shift_u_x100 as f32 / 100.0)
+        + vy * (spacing_v * shift_v_x100 as f32 / 100.0);
+    let quad = ArucoQuad {
+        corners: [
+            point_from_basis(center_x, center_y, ux, uy, vx, vy, -half_u, -half_v),
+            point_from_basis(center_x, center_y, ux, uy, vx, vy, half_u, -half_v),
+            point_from_basis(center_x, center_y, ux, uy, vx, vy, half_u, half_v),
+            point_from_basis(center_x, center_y, ux, uy, vx, vy, -half_u, half_v),
+        ],
+    };
+    if quad_passes_size_filters(quad, args) {
+        dst.items.push(quad);
+    }
+}
+
+fn estimate_component_local_grid_axes(
+    components: &[WeakGridComponent],
+    index: usize,
+    ux: f32,
+    uy: f32,
+    vx: f32,
+    vy: f32,
+) -> (f32, f32, f32, f32) {
+    let component = components[index];
+    let mut right = (f32::INFINITY, 0.0f32, 0.0f32);
+    let mut left = (f32::INFINITY, 0.0f32, 0.0f32);
+    let mut down = (f32::INFINITY, 0.0f32, 0.0f32);
+    let mut up = (f32::INFINITY, 0.0f32, 0.0f32);
+
+    for (other_index, other) in components.iter().copied().enumerate() {
+        if other_index == index {
+            continue;
+        }
+        let dx = other.cx - component.cx;
+        let dy = other.cy - component.cy;
+        let pu = dx * ux + dy * uy;
+        let pv = dx * vx + dy * vy;
+        let abs_u = pu.abs();
+        let abs_v = pv.abs();
+        let dist2 = dx.mul_add(dx, dy * dy);
+        if dist2 <= 1.0 {
+            continue;
+        }
+
+        if abs_v * 100.0 <= abs_u * 45.0 {
+            if pu > 0.0 && dist2 < right.0 {
+                right = (dist2, dx, dy);
+            } else if pu < 0.0 && dist2 < left.0 {
+                left = (dist2, dx, dy);
+            }
+        }
+        if abs_u * 100.0 <= abs_v * 45.0 {
+            if pv > 0.0 && dist2 < down.0 {
+                down = (dist2, dx, dy);
+            } else if pv < 0.0 && dist2 < up.0 {
+                up = (dist2, dx, dy);
+            }
+        }
+    }
+
+    let (local_ux, local_uy) = local_axis_from_neighbors(right, left, ux, uy);
+    let (mut local_vx, mut local_vy) = local_axis_from_neighbors(down, up, vx, vy);
+    let cross = local_ux.mul_add(local_vy, -local_uy * local_vx);
+    if cross.abs() < 0.20 {
+        return (ux, uy, vx, vy);
+    }
+    if cross < 0.0 {
+        local_vx = -local_vx;
+        local_vy = -local_vy;
+    }
+    (local_ux, local_uy, local_vx, local_vy)
+}
+
+fn local_axis_from_neighbors(
+    positive: (f32, f32, f32),
+    negative: (f32, f32, f32),
+    fallback_x: f32,
+    fallback_y: f32,
+) -> (f32, f32) {
+    let mut x = 0.0f32;
+    let mut y = 0.0f32;
+    if positive.0.is_finite() {
+        x += positive.1;
+        y += positive.2;
+    }
+    if negative.0.is_finite() {
+        x -= negative.1;
+        y -= negative.2;
+    }
+    let len = x.hypot(y);
+    if len > 1.0 {
+        return (x / len, y / len);
+    }
+    (fallback_x, fallback_y)
+}
+
+fn estimate_component_grid_axes(components: &[WeakGridComponent]) -> Option<(f32, f32, f32, f32)> {
+    const BINS: usize = 36;
+    const NEIGHBORS: usize = 4;
+    let mut hist = [0.0f32; BINS];
+    let mut cos2 = [0.0f32; BINS];
+    let mut sin2 = [0.0f32; BINS];
+
+    for (i, component) in components.iter().copied().enumerate() {
+        let mut nearest = [(f32::INFINITY, 0.0f32, 0.0f32); NEIGHBORS];
+        for (j, other) in components.iter().copied().enumerate() {
+            if i == j {
+                continue;
+            }
+            let dx = other.cx - component.cx;
+            let dy = other.cy - component.cy;
+            let dist2 = dx.mul_add(dx, dy * dy);
+            if dist2 <= 1.0 {
+                continue;
+            }
+            let mut slot = NEIGHBORS;
+            for index in 0..NEIGHBORS {
+                if dist2 < nearest[index].0 {
+                    slot = index;
+                    break;
+                }
+            }
+            if slot == NEIGHBORS {
+                continue;
+            }
+            for index in (slot + 1..NEIGHBORS).rev() {
+                nearest[index] = nearest[index - 1];
+            }
+            nearest[slot] = (dist2, dx, dy);
+        }
+
+        for (dist2, dx, dy) in nearest {
+            if !dist2.is_finite() {
+                continue;
+            }
+            let mut angle = dy.atan2(dx);
+            if angle < 0.0 {
+                angle += std::f32::consts::PI;
+            }
+            if angle >= std::f32::consts::PI {
+                angle -= std::f32::consts::PI;
+            }
+            let bin = ((angle * BINS as f32 / std::f32::consts::PI).round() as usize) % BINS;
+            let weight = 1.0 / dist2.sqrt().max(1.0);
+            hist[bin] += weight;
+            cos2[bin] += (angle * 2.0).cos() * weight;
+            sin2[bin] += (angle * 2.0).sin() * weight;
+        }
+    }
+
+    let first = hist
+        .iter()
+        .copied()
+        .enumerate()
+        .max_by(|a, b| a.1.total_cmp(&b.1))?;
+    if first.1 <= 0.0 {
+        return None;
+    }
+
+    let mut second: Option<(usize, f32)> = None;
+    for (bin, score) in hist.iter().copied().enumerate() {
+        if score <= 0.0 {
+            continue;
+        }
+        let diff = bin.abs_diff(first.0);
+        let wrapped = diff.min(BINS - diff);
+        if !(7..=29).contains(&wrapped) {
+            continue;
+        }
+        if second.is_none_or(|(_, best)| score > best) {
+            second = Some((bin, score));
+        }
+    }
+    let second = second?;
+
+    let angle0 = component_grid_bin_angle(first.0, cos2[first.0], sin2[first.0]);
+    let angle1 = component_grid_bin_angle(second.0, cos2[second.0], sin2[second.0]);
+    let ux = angle0.cos();
+    let uy = angle0.sin();
+    let mut vx = angle1.cos();
+    let mut vy = angle1.sin();
+    let cross = ux.mul_add(vy, -uy * vx);
+    if cross.abs() < 0.25 {
+        return None;
+    }
+    if cross < 0.0 {
+        vx = -vx;
+        vy = -vy;
+    }
+    Some((ux, uy, vx, vy))
+}
+
+fn component_grid_bin_angle(bin: usize, cos2: f32, sin2: f32) -> f32 {
+    if cos2 != 0.0 || sin2 != 0.0 {
+        let mut angle = 0.5 * sin2.atan2(cos2);
+        if angle < 0.0 {
+            angle += std::f32::consts::PI;
+        }
+        angle
+    } else {
+        (bin as f32 + 0.5) * std::f32::consts::PI / 36.0
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn append_component_skew_basis_quad(
+    dst: &mut ArucoQuads,
+    component: eidos_mask::Component,
+    args: Args,
+    ux: f32,
+    uy: f32,
+    vx: f32,
+    vy: f32,
+    scale_x100: u32,
+) {
+    let det = ux.mul_add(vy, -uy * vx);
+    if det.abs() < 0.25 {
+        return;
+    }
+    let cx = (component.min_x + component.max_x) as f32 * 0.5;
+    let cy = (component.min_y + component.max_y) as f32 * 0.5;
+    let bounds = [
+        (component.min_x as f32, component.min_y as f32),
+        (component.max_x as f32, component.min_y as f32),
+        (component.max_x as f32, component.max_y as f32),
+        (component.min_x as f32, component.max_y as f32),
+    ];
+    let mut min_u = f32::INFINITY;
+    let mut max_u = f32::NEG_INFINITY;
+    let mut min_v = f32::INFINITY;
+    let mut max_v = f32::NEG_INFINITY;
+    for (x, y) in bounds {
+        let dx = x - cx;
+        let dy = y - cy;
+        let pu = dx.mul_add(vy, -dy * vx) / det;
+        let pv = ux.mul_add(dy, -uy * dx) / det;
+        min_u = min_u.min(pu);
+        max_u = max_u.max(pu);
+        min_v = min_v.min(pv);
+        max_v = max_v.max(pv);
+    }
+    let scale = scale_x100 as f32 / 100.0;
+    let half_u = (max_u - min_u).abs() * 0.5 * scale;
+    let half_v = (max_v - min_v).abs() * 0.5 * scale;
+    if half_u < 1.0 || half_v < 1.0 {
+        return;
+    }
+    let quad = ArucoQuad {
+        corners: [
+            point_from_basis(cx, cy, ux, uy, vx, vy, -half_u, -half_v),
+            point_from_basis(cx, cy, ux, uy, vx, vy, half_u, -half_v),
+            point_from_basis(cx, cy, ux, uy, vx, vy, half_u, half_v),
+            point_from_basis(cx, cy, ux, uy, vx, vy, -half_u, half_v),
+        ],
+    };
+    if quad_passes_size_filters(quad, args) {
+        dst.items.push(quad);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn append_component_pca_quad(
+    dst: &mut ArucoQuads,
+    component: eidos_mask::Component,
+    args: Args,
+    ux: f32,
+    uy: f32,
+    vx: f32,
+    vy: f32,
+    scale_x100: u32,
+) {
+    let cx = (component.min_x + component.max_x) as f32 * 0.5;
+    let cy = (component.min_y + component.max_y) as f32 * 0.5;
+    let bounds = [
+        (component.min_x as f32, component.min_y as f32),
+        (component.max_x as f32, component.min_y as f32),
+        (component.max_x as f32, component.max_y as f32),
+        (component.min_x as f32, component.max_y as f32),
+    ];
+    let mut min_u = f32::INFINITY;
+    let mut max_u = f32::NEG_INFINITY;
+    let mut min_v = f32::INFINITY;
+    let mut max_v = f32::NEG_INFINITY;
+    for (x, y) in bounds {
+        let dx = x - cx;
+        let dy = y - cy;
+        let pu = dx * ux + dy * uy;
+        let pv = dx * vx + dy * vy;
+        min_u = min_u.min(pu);
+        max_u = max_u.max(pu);
+        min_v = min_v.min(pv);
+        max_v = max_v.max(pv);
+    }
+    let scale = scale_x100 as f32 / 100.0;
+    let half_u = (max_u - min_u).abs() * 0.5 * scale;
+    let half_v = (max_v - min_v).abs() * 0.5 * scale;
+    if half_u < 1.0 || half_v < 1.0 {
+        return;
+    }
+    let quad = ArucoQuad {
+        corners: [
+            point_from_basis(cx, cy, ux, uy, vx, vy, -half_u, -half_v),
+            point_from_basis(cx, cy, ux, uy, vx, vy, half_u, -half_v),
+            point_from_basis(cx, cy, ux, uy, vx, vy, half_u, half_v),
+            point_from_basis(cx, cy, ux, uy, vx, vy, -half_u, half_v),
+        ],
+    };
+    if quad_passes_size_filters(quad, args) {
+        dst.items.push(quad);
+    }
+}
+
+fn point_from_basis(
+    cx: f32,
+    cy: f32,
+    ux: f32,
+    uy: f32,
+    vx: f32,
+    vy: f32,
+    du: f32,
+    dv: f32,
+) -> PointI {
+    PointI {
+        x: (cx + ux * du + vx * dv).round() as i32,
+        y: (cy + uy * du + vy * dv).round() as i32,
+    }
+}
+
+fn append_weak_rescue_hole_quads(
+    args: Args,
+    compact_high_pass_run_bands: &[CompactHighPassRunBand],
+    band_count: usize,
+    hole_run_length: &mut ConnectedComponents,
+    dst: &mut ArucoQuads,
+) -> Result<usize, Box<dyn std::error::Error>> {
+    if !args.weak_rescue_hole_quads || args.weak_rescue_hole_project_x100 == 0 {
+        return Ok(0);
+    }
+    let run_count_hint = compact_high_pass_run_count(compact_high_pass_run_bands, band_count)
+        .saturating_add(args.height);
+    let components = hole_run_length
+        .apply_sorted_binary_runs_without_label_image_with_component_filter(
+            args.width as u32,
+            args.height as u32,
+            InverseCompactRunBandIter::new(compact_high_pass_run_bands, band_count, args.width),
+            run_count_hint,
+            weak_rescue_hole_component_filter_config(args),
+        )?;
+    if std::env::var_os("EIDOS_WEAK_RESCUE_HOLE_DEBUG").is_some() {
+        eprintln!(
+            "weak_rescue_hole_components={}",
+            components_csv_boxes(components.items.as_slice())
+        );
+    }
+    let before = dst.items.len();
+    const PROJECT_VARIANTS_X100: [u32; 7] = [130, 150, 170, 190, 220, 260, 300];
+    for component in components.items.iter().copied() {
+        if component_touches_frame_edge(component, args) {
+            continue;
+        }
+        if args.weak_rescue_hole_extrema_quads {
+            if args.weak_rescue_hole_project_multi {
+                for project_x100 in PROJECT_VARIANTS_X100 {
+                    if let Some(quad) = inverse_component_extrema_projected_quad(
+                        args,
+                        compact_high_pass_run_bands,
+                        band_count,
+                        component,
+                        project_x100,
+                    ) {
+                        dst.items.push(quad);
+                    }
+                }
+            } else if let Some(quad) = inverse_component_extrema_projected_quad(
+                args,
+                compact_high_pass_run_bands,
+                band_count,
+                component,
+                args.weak_rescue_hole_project_x100,
+            ) {
+                dst.items.push(quad);
+            }
+        } else if args.weak_rescue_hole_project_multi {
+            for project_x100 in PROJECT_VARIANTS_X100 {
+                let Some(roi) = projected_component_square_roi_with_min(
+                    component,
+                    args,
+                    project_x100,
+                    args.weak_rescue_hole_min_area,
+                    args.weak_rescue_hole_min_side,
+                ) else {
+                    continue;
+                };
+                dst.items.push(roi_quad(roi));
+            }
+        } else {
+            let Some(roi) = projected_component_square_roi_with_min(
+                component,
+                args,
+                args.weak_rescue_hole_project_x100,
+                args.weak_rescue_hole_min_area,
+                args.weak_rescue_hole_min_side,
+            ) else {
+                continue;
+            };
+            dst.items.push(roi_quad(roi));
+        }
+    }
+    Ok(dst.items.len().saturating_sub(before))
+}
+
+#[derive(Clone, Copy)]
+struct HoleCluster {
+    roi: FrameRoi,
+    area: u32,
+    members: u32,
+}
+
+#[derive(Clone, Copy)]
+struct HorizontalEdgeRun {
+    x0: u32,
+    x1: u32,
+    y: u32,
+}
+
+fn append_weak_rescue_hole_cluster_quads(
+    args: Args,
+    compact_high_pass_run_bands: &[CompactHighPassRunBand],
+    band_count: usize,
+    hole_run_length: &mut ConnectedComponents,
+    dst: &mut ArucoQuads,
+) -> Result<usize, Box<dyn std::error::Error>> {
+    if !args.weak_rescue_hole_cluster_quads || args.weak_rescue_hole_project_x100 == 0 {
+        return Ok(0);
+    }
+    let run_count_hint = compact_high_pass_run_count(compact_high_pass_run_bands, band_count)
+        .saturating_add(args.height);
+    let components = hole_run_length
+        .apply_sorted_binary_runs_without_label_image_with_component_filter(
+            args.width as u32,
+            args.height as u32,
+            InverseCompactRunBandIter::new(compact_high_pass_run_bands, band_count, args.width),
+            run_count_hint,
+            weak_rescue_hole_component_filter_config(args),
+        )?;
+    let mut clusters = Vec::<HoleCluster>::new();
+    for component in components.items.iter().copied() {
+        if component_touches_frame_edge(component, args) {
+            continue;
+        }
+        let roi = component_roi_unpadded(component, args);
+        if !hole_cluster_roi_bounds_reasonable(args, roi) {
+            continue;
+        }
+        clusters.push(HoleCluster {
+            roi,
+            area: component.area,
+            members: 1,
+        });
+    }
+    merge_hole_clusters(args, &mut clusters);
+
+    if std::env::var_os("EIDOS_WEAK_RESCUE_HOLE_DEBUG").is_some() {
+        eprintln!(
+            "weak_rescue_hole_clusters={}",
+            hole_clusters_csv_boxes(clusters.as_slice())
+        );
+    }
+
+    let before = dst.items.len();
+    const PROJECT_VARIANTS_X100: [u32; 7] = [130, 150, 170, 190, 220, 260, 300];
+    for cluster in clusters.iter().copied() {
+        if cluster.members < 2 || !hole_cluster_final_passes(args, cluster) {
+            continue;
+        }
+        if args.weak_rescue_hole_project_multi {
+            for project_x100 in PROJECT_VARIANTS_X100 {
+                let Some(roi) = projected_square_roi_from_roi(
+                    cluster.roi,
+                    args,
+                    project_x100,
+                    args.weak_rescue_hole_min_area,
+                    args.weak_rescue_hole_min_side,
+                ) else {
+                    continue;
+                };
+                dst.items.push(roi_quad(roi));
+            }
+        } else {
+            let Some(roi) = projected_square_roi_from_roi(
+                cluster.roi,
+                args,
+                args.weak_rescue_hole_project_x100,
+                args.weak_rescue_hole_min_area,
+                args.weak_rescue_hole_min_side,
+            ) else {
+                continue;
+            };
+            dst.items.push(roi_quad(roi));
+        }
+    }
+    Ok(dst.items.len().saturating_sub(before))
+}
+
+fn append_luma_tile_rois(
+    args: Args,
+    gray: &[u8],
+    scratch: &mut LumaTileRoiScratch,
+    dst: &mut Vec<FrameRoi>,
+) -> usize {
+    if !args.luma_tile_rois || gray.len() < args.width.saturating_mul(args.height) {
+        return 0;
+    }
+    let tile_w = args.luma_tile_width.max(1);
+    let tile_h = args.luma_tile_height.max(1);
+    let tile_cols = args.width.div_ceil(tile_w).max(1);
+    let tile_rows = args.height.div_ceil(tile_h).max(1);
+    let tile_count = tile_cols.saturating_mul(tile_rows);
+    scratch.means.resize(tile_count, 0);
+    scratch.active.resize(tile_count, 0);
+    scratch.dilated.resize(tile_count, 0);
+    scratch.visited.resize(tile_count, 0);
+    scratch.active.fill(0);
+    scratch.dilated.fill(0);
+    scratch.visited.fill(0);
+    scratch.proposals.clear();
+
+    for ty in 0..tile_rows {
+        let y0 = ty.saturating_mul(tile_h);
+        let y1 = y0.saturating_add(tile_h).min(args.height);
+        for tx in 0..tile_cols {
+            let x0 = tx.saturating_mul(tile_w);
+            let x1 = x0.saturating_add(tile_w).min(args.width);
+            let mut sum = 0u32;
+            for y in y0..y1 {
+                let start = y.saturating_mul(args.width).saturating_add(x0);
+                let end = y.saturating_mul(args.width).saturating_add(x1);
+                for value in &gray[start..end] {
+                    sum = sum.saturating_add(u32::from(*value));
+                }
+            }
+            let count = (x1 - x0).saturating_mul(y1 - y0).max(1) as u32;
+            scratch.means[ty * tile_cols + tx] = (sum / count) as u16;
+        }
+    }
+
+    let local_radius = args.luma_tile_local_radius;
+    for ty in 0..tile_rows {
+        let y0 = ty.saturating_sub(local_radius);
+        let y1 = ty
+            .saturating_add(local_radius)
+            .saturating_add(1)
+            .min(tile_rows);
+        for tx in 0..tile_cols {
+            let x0 = tx.saturating_sub(local_radius);
+            let x1 = tx
+                .saturating_add(local_radius)
+                .saturating_add(1)
+                .min(tile_cols);
+            let idx = ty * tile_cols + tx;
+            let mean = scratch.means[idx];
+            let mut local_sum = 0u32;
+            let mut local_count = 0u32;
+            let mut local_max = 0u16;
+            for ny in y0..y1 {
+                for nx in x0..x1 {
+                    if ny == ty && nx == tx {
+                        continue;
+                    }
+                    let neighbor = scratch.means[ny * tile_cols + nx];
+                    local_sum = local_sum.saturating_add(u32::from(neighbor));
+                    local_count = local_count.saturating_add(1);
+                    local_max = local_max.max(neighbor);
+                }
+            }
+            if local_count == 0 {
+                continue;
+            }
+            let local_mean = (local_sum / local_count) as u16;
+            let contrast_to_mean = local_mean.saturating_sub(mean);
+            let contrast_to_max = local_max.saturating_sub(mean);
+            if contrast_to_max >= args.luma_tile_min_contrast
+                && (contrast_to_mean >= args.luma_tile_dark_delta
+                    || contrast_to_max >= args.luma_tile_min_contrast.saturating_mul(2))
+            {
+                scratch.active[idx] = 1;
+            }
+        }
+    }
+
+    let dilate = args.luma_tile_dilate;
+    if dilate == 0 {
+        scratch.dilated.copy_from_slice(&scratch.active);
+    } else {
+        for ty in 0..tile_rows {
+            for tx in 0..tile_cols {
+                if scratch.active[ty * tile_cols + tx] == 0 {
+                    continue;
+                }
+                let y0 = ty.saturating_sub(dilate);
+                let y1 = ty.saturating_add(dilate).saturating_add(1).min(tile_rows);
+                let x0 = tx.saturating_sub(dilate);
+                let x1 = tx.saturating_add(dilate).saturating_add(1).min(tile_cols);
+                for ny in y0..y1 {
+                    for nx in x0..x1 {
+                        scratch.dilated[ny * tile_cols + nx] = 1;
+                    }
+                }
+            }
+        }
+    }
+
+    let min_tiles = args.luma_tile_min_tiles.max(1);
+    let before = dst.len();
+    for start in 0..tile_count {
+        if scratch.dilated[start] == 0 || scratch.visited[start] != 0 {
+            continue;
+        }
+        scratch.stack.clear();
+        scratch.stack.push(start);
+        scratch.visited[start] = 1;
+        let mut min_tx = tile_cols;
+        let mut min_ty = tile_rows;
+        let mut max_tx = 0usize;
+        let mut max_ty = 0usize;
+        let mut count = 0usize;
+        while let Some(idx) = scratch.stack.pop() {
+            let tx = idx % tile_cols;
+            let ty = idx / tile_cols;
+            min_tx = min_tx.min(tx);
+            min_ty = min_ty.min(ty);
+            max_tx = max_tx.max(tx);
+            max_ty = max_ty.max(ty);
+            count += 1;
+            let y0 = ty.saturating_sub(1);
+            let y1 = ty.saturating_add(2).min(tile_rows);
+            let x0 = tx.saturating_sub(1);
+            let x1 = tx.saturating_add(2).min(tile_cols);
+            for ny in y0..y1 {
+                for nx in x0..x1 {
+                    let next = ny * tile_cols + nx;
+                    if scratch.dilated[next] != 0 && scratch.visited[next] == 0 {
+                        scratch.visited[next] = 1;
+                        scratch.stack.push(next);
+                    }
+                }
+            }
+        }
+        if count < min_tiles {
+            continue;
+        }
+        let x0 = min_tx.saturating_mul(tile_w).min(args.width);
+        let y0 = min_ty.saturating_mul(tile_h).min(args.height);
+        let x1 = (max_tx + 1).saturating_mul(tile_w).min(args.width);
+        let y1 = (max_ty + 1).saturating_mul(tile_h).min(args.height);
+        let width = x1.saturating_sub(x0);
+        let height = y1.saturating_sub(y0);
+        if width == 0 || height == 0 || width.min(height) < args.luma_tile_min_side as usize {
+            continue;
+        }
+        scratch.proposals.push(expand_roi(
+            FrameRoi {
+                x: x0 as u32,
+                y: y0 as u32,
+                width: width as u32,
+                height: height as u32,
+            },
+            args.luma_tile_pad,
+            args,
+        ));
+    }
+
+    if scratch.proposals.len() > args.luma_tile_max_rois {
+        scratch
+            .proposals
+            .sort_unstable_by_key(|roi| std::cmp::Reverse(roi_area(*roi)));
+        scratch.proposals.truncate(args.luma_tile_max_rois);
+    }
+    dst.extend(scratch.proposals.iter().copied());
+    dst.len().saturating_sub(before)
+}
+
+fn append_horizontal_edge_pair_rois(
+    args: Args,
+    compact_high_pass_run_bands: &[CompactHighPassRunBand],
+    dst: &mut Vec<FrameRoi>,
+) -> usize {
+    if !args.horizontal_edge_rois {
+        return 0;
+    }
+    let band_count = args
+        .mask_row_bands
+        .max(1)
+        .min(args.height)
+        .min(compact_high_pass_run_bands.len());
+    let min_run = args.horizontal_edge_min_run.max(args.min_width);
+    let max_run = args.horizontal_edge_max_run.max(min_run);
+    let mut edges = Vec::<HorizontalEdgeRun>::new();
+    for (_, runs, row_start) in &compact_high_pass_run_bands[..band_count] {
+        let row_offsets = runs.row_offsets();
+        let all_runs = runs.runs();
+        for local_y in 0..runs.height() as usize {
+            let global_y = row_start.saturating_add(local_y);
+            if global_y >= args.height {
+                break;
+            }
+            let start = row_offsets[local_y];
+            let end = row_offsets[local_y + 1];
+            for run in all_runs[start..end].iter().copied() {
+                let x0 = run.start_x as u32;
+                let x1 = run.end_x as u32;
+                let len = x1.saturating_sub(x0);
+                if len >= min_run && len <= max_run {
+                    edges.push(HorizontalEdgeRun {
+                        x0,
+                        x1: x1.saturating_sub(1),
+                        y: global_y as u32,
+                    });
+                }
+            }
+        }
+    }
+    if edges.len() < 2 {
+        return 0;
+    }
+    edges.sort_unstable_by_key(|edge| (edge.y, edge.x0));
+
+    let before = dst.len();
+    let x_slop = args.horizontal_edge_x_slop;
+    let max_rois = args.horizontal_edge_max_rois;
+    for (index, top) in edges.iter().copied().enumerate() {
+        if dst.len().saturating_sub(before) >= max_rois {
+            break;
+        }
+        let top_len = top.x1.saturating_sub(top.x0).saturating_add(1);
+        for bottom in edges[index + 1..].iter().copied() {
+            let dy = bottom.y.saturating_sub(top.y);
+            if dy < args.min_height {
+                continue;
+            }
+            let bottom_len = bottom.x1.saturating_sub(bottom.x0).saturating_add(1);
+            let avg_len = top_len.saturating_add(bottom_len) / 2;
+            let max_dy = avg_len
+                .saturating_mul(args.max_aspect_x100.max(100))
+                .saturating_add(99)
+                / 100;
+            if dy > max_dy.max(args.min_height) {
+                break;
+            }
+            let min_len = top_len.min(bottom_len).max(1);
+            let max_len = top_len.max(bottom_len);
+            if max_len.saturating_mul(100) > min_len.saturating_mul(args.max_aspect_x100.max(100)) {
+                continue;
+            }
+            let overlap_left = top.x0.max(bottom.x0);
+            let overlap_right = top.x1.min(bottom.x1);
+            let overlap = overlap_right
+                .saturating_add(x_slop)
+                .saturating_sub(overlap_left.saturating_sub(x_slop));
+            if overlap.saturating_mul(2) < min_len {
+                continue;
+            }
+            let x0 = top.x0.min(bottom.x0);
+            let x1 = top.x1.max(bottom.x1);
+            let width = x1.saturating_sub(x0).saturating_add(1);
+            let height = dy.saturating_add(1);
+            if width < args.min_width || height < args.min_height {
+                continue;
+            }
+            let side_min = width.min(height).max(1);
+            let side_max = width.max(height);
+            let aspect_x100 = side_max.saturating_mul(100) / side_min;
+            if aspect_x100 > args.max_aspect_x100.max(100) {
+                continue;
+            }
+            let area = width.saturating_mul(height);
+            if area < args.min_area || area > args.max_area {
+                continue;
+            }
+            dst.push(expand_roi(
+                FrameRoi {
+                    x: x0,
+                    y: top.y,
+                    width,
+                    height,
+                },
+                args.horizontal_edge_pad,
+                args,
+            ));
+            if dst.len().saturating_sub(before) >= max_rois {
+                break;
+            }
+        }
+    }
+    let mut dedupe_args = args;
+    dedupe_args.merge_gap = 0;
+    dedupe_rois(dst, dedupe_args);
+    dst.len().saturating_sub(before)
+}
+
+fn append_weak_rescue_hole_cluster_rois(
+    args: Args,
+    compact_high_pass_run_bands: &[CompactHighPassRunBand],
+    band_count: usize,
+    hole_run_length: &mut ConnectedComponents,
+    dst: &mut Vec<FrameRoi>,
+) -> Result<usize, Box<dyn std::error::Error>> {
+    if !args.direct_hole_cluster_rois || args.weak_rescue_hole_project_x100 == 0 {
+        return Ok(0);
+    }
+    let run_count_hint = compact_high_pass_run_count(compact_high_pass_run_bands, band_count)
+        .saturating_add(args.height);
+    let components = hole_run_length
+        .apply_sorted_binary_runs_without_label_image_with_component_filter(
+            args.width as u32,
+            args.height as u32,
+            InverseCompactRunBandIter::new(compact_high_pass_run_bands, band_count, args.width),
+            run_count_hint,
+            weak_rescue_hole_component_filter_config(args),
+        )?;
+    let mut clusters = Vec::<HoleCluster>::new();
+    for component in components.items.iter().copied() {
+        if component_touches_frame_edge(component, args) {
+            continue;
+        }
+        let roi = component_roi_unpadded(component, args);
+        if !hole_cluster_roi_bounds_reasonable(args, roi) {
+            continue;
+        }
+        clusters.push(HoleCluster {
+            roi,
+            area: component.area,
+            members: 1,
+        });
+    }
+    merge_hole_clusters(args, &mut clusters);
+
+    if std::env::var_os("EIDOS_WEAK_RESCUE_HOLE_DEBUG").is_some() {
+        eprintln!(
+            "direct_hole_cluster_rois={}",
+            hole_clusters_csv_boxes(clusters.as_slice())
+        );
+    }
+
+    let before = dst.len();
+    const PROJECT_VARIANTS_X100: [u32; 7] = [130, 150, 170, 190, 220, 260, 300];
+    for cluster in clusters.iter().copied() {
+        if cluster.members < 2 || !hole_cluster_final_passes(args, cluster) {
+            continue;
+        }
+        if args.weak_rescue_hole_project_multi {
+            for project_x100 in PROJECT_VARIANTS_X100 {
+                let Some(roi) = projected_square_roi_from_roi(
+                    cluster.roi,
+                    args,
+                    project_x100,
+                    args.weak_rescue_hole_min_area,
+                    args.weak_rescue_hole_min_side,
+                ) else {
+                    continue;
+                };
+                dst.push(roi);
+            }
+        } else {
+            let Some(roi) = projected_square_roi_from_roi(
+                cluster.roi,
+                args,
+                args.weak_rescue_hole_project_x100,
+                args.weak_rescue_hole_min_area,
+                args.weak_rescue_hole_min_side,
+            ) else {
+                continue;
+            };
+            dst.push(roi);
+        }
+    }
+    let mut dedupe_args = args;
+    dedupe_args.merge_gap = 0;
+    dedupe_rois(dst, dedupe_args);
+    Ok(dst.len().saturating_sub(before))
+}
+
+fn merge_hole_clusters(args: Args, clusters: &mut Vec<HoleCluster>) {
+    if clusters.len() < 2 {
+        return;
+    }
+    let gap = args.weak_rescue_hole_cluster_gap;
+    let mut index = 0usize;
+    while index < clusters.len() {
+        let mut scan = index + 1;
+        while scan < clusters.len() {
+            if !rois_touch_or_nearly_touch(clusters[index].roi, clusters[scan].roi, gap) {
+                scan += 1;
+                continue;
+            }
+            let merged_roi = roi_union(clusters[index].roi, clusters[scan].roi, args);
+            let merged = HoleCluster {
+                roi: merged_roi,
+                area: clusters[index].area.saturating_add(clusters[scan].area),
+                members: clusters[index]
+                    .members
+                    .saturating_add(clusters[scan].members),
+            };
+            if hole_cluster_roi_bounds_reasonable(args, merged_roi) {
+                clusters[index] = merged;
+                clusters.swap_remove(scan);
+                scan = index + 1;
+            } else {
+                scan += 1;
+            }
+        }
+        index += 1;
+    }
+}
+
+fn hole_cluster_roi_bounds_reasonable(args: Args, roi: FrameRoi) -> bool {
+    let area_limit = scaled_native_area_threshold(args, args.weak_rescue_hole_cluster_max_area);
+    if area_limit > 0 && roi_area(roi) > area_limit {
+        return false;
+    }
+    let min_side = roi.width.min(roi.height).max(1);
+    let max_side = roi.width.max(roi.height);
+    let aspect_x100 = max_side.saturating_mul(100) / min_side;
+    aspect_x100 <= args.weak_rescue_hole_max_aspect_x100
+}
+
+fn hole_cluster_final_passes(args: Args, cluster: HoleCluster) -> bool {
+    if cluster.area < args.weak_rescue_hole_min_area {
+        return false;
+    }
+    if cluster.roi.width.min(cluster.roi.height) < args.weak_rescue_hole_min_side {
+        return false;
+    }
+    hole_cluster_roi_bounds_reasonable(args, cluster.roi)
+}
+
+fn hole_clusters_csv_boxes(clusters: &[HoleCluster]) -> String {
+    clusters
+        .iter()
+        .map(|cluster| {
+            format!(
+                "{}:{}:{}:{}:{}:{}",
+                cluster.roi.x,
+                cluster.roi.y,
+                cluster.roi.width,
+                cluster.roi.height,
+                cluster.area,
+                cluster.members
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(";")
+}
+
+fn inverse_component_extrema_projected_quad(
+    args: Args,
+    bands: &[CompactHighPassRunBand],
+    band_count: usize,
+    component: eidos_mask::Component,
+    project_x100: u32,
+) -> Option<ArucoQuad> {
+    let x0 = component.min_x as usize;
+    let x1 = component.max_x.saturating_add(1).min(args.width as u32) as usize;
+    let y0 = component.min_y as usize;
+    let y1 = component.max_y.saturating_add(1).min(args.height as u32) as usize;
+    if x0 >= x1 || y0 >= y1 {
+        return None;
+    }
+
+    let mut min_sum = i32::MAX;
+    let mut max_sum = i32::MIN;
+    let mut min_diff = i32::MAX;
+    let mut max_diff = i32::MIN;
+    let mut min_sum_point = PointI { x: 0, y: 0 };
+    let mut max_sum_point = PointI { x: 0, y: 0 };
+    let mut min_diff_point = PointI { x: 0, y: 0 };
+    let mut max_diff_point = PointI { x: 0, y: 0 };
+    let mut points_seen = 0usize;
+
+    macro_rules! update_extrema {
+        ($px:expr, $py:expr) => {{
+            let px = $px;
+            let py = $py;
+            points_seen += 1;
+            let sum = px + py;
+            let diff = px - py;
+            if sum < min_sum {
+                min_sum = sum;
+                min_sum_point = PointI { x: px, y: py };
+            }
+            if sum > max_sum {
+                max_sum = sum;
+                max_sum_point = PointI { x: px, y: py };
+            }
+            if diff < min_diff {
+                min_diff = diff;
+                min_diff_point = PointI { x: px, y: py };
+            }
+            if diff > max_diff {
+                max_diff = diff;
+                max_diff_point = PointI { x: px, y: py };
+            }
+        }};
+    }
+
+    let band_count = band_count.min(bands.len());
+    for (_, runs, row_start) in bands[..band_count].iter() {
+        let band_y0 = *row_start;
+        let band_y1 = band_y0 + runs.height() as usize;
+        if band_y1 <= y0 || band_y0 >= y1 {
+            continue;
+        }
+        let row_offsets = runs.row_offsets();
+        let all_runs = runs.runs();
+        let local_start = y0.saturating_sub(band_y0);
+        let local_end = y1.min(band_y1).saturating_sub(band_y0);
+        for local_y in local_start..local_end {
+            let y = band_y0 + local_y;
+            let y_top = y as i32;
+            let y_bottom = y.saturating_add(1).min(args.height) as i32;
+            let row_runs = overlapping_compact_row_runs(
+                &all_runs[row_offsets[local_y]..row_offsets[local_y + 1]],
+                x0,
+                x1,
+            );
+            let mut cursor = x0;
+            for run in row_runs.iter().copied() {
+                let start_x = (run.start_x as usize).max(x0);
+                let end_x = (run.end_x as usize).min(x1);
+                if cursor < start_x {
+                    let sx = cursor as i32;
+                    let ex = start_x as i32;
+                    update_extrema!(sx, y_top);
+                    update_extrema!(ex, y_top);
+                    update_extrema!(sx, y_bottom);
+                    update_extrema!(ex, y_bottom);
+                }
+                cursor = cursor.max(end_x);
+            }
+            if cursor < x1 {
+                let sx = cursor as i32;
+                let ex = x1 as i32;
+                update_extrema!(sx, y_top);
+                update_extrema!(ex, y_top);
+                update_extrema!(sx, y_bottom);
+                update_extrema!(ex, y_bottom);
+            }
+        }
+    }
+    if points_seen < 4 {
+        return None;
+    }
+
+    let center_x2 = i64::from(min_sum_point.x)
+        + i64::from(max_diff_point.x)
+        + i64::from(max_sum_point.x)
+        + i64::from(min_diff_point.x);
+    let center_y2 = i64::from(min_sum_point.y)
+        + i64::from(max_diff_point.y)
+        + i64::from(max_sum_point.y)
+        + i64::from(min_diff_point.y);
+    let quad = ArucoQuad {
+        corners: [
+            project_point_from_quad_center(min_sum_point, center_x2, center_y2, project_x100),
+            project_point_from_quad_center(max_diff_point, center_x2, center_y2, project_x100),
+            project_point_from_quad_center(max_sum_point, center_x2, center_y2, project_x100),
+            project_point_from_quad_center(min_diff_point, center_x2, center_y2, project_x100),
+        ],
+    };
+    quad_passes_size_filters(quad, args).then_some(quad)
+}
+
+#[inline(always)]
+fn project_point_from_quad_center(
+    point: PointI,
+    center_x4: i64,
+    center_y4: i64,
+    project_x100: u32,
+) -> PointI {
+    let scale = i64::from(project_x100);
+    let px4 = i64::from(point.x) * 4;
+    let py4 = i64::from(point.y) * 4;
+    let x4 = center_x4 + (px4 - center_x4).saturating_mul(scale) / 100;
+    let y4 = center_y4 + (py4 - center_y4).saturating_mul(scale) / 100;
+    PointI {
+        x: ((x4 + 2) / 4).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
+        y: ((y4 + 2) / 4).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn append_weak_rescue_inverse_contour_quads(
+    args: Args,
+    compact_high_pass_run_bands: &[CompactHighPassRunBand],
+    band_count: usize,
+    mask: &mut MaskFrame,
+    contours: &mut ContourFinder,
+    extractor: &mut ContourQuadExtractor,
+    rois: &[FrameRoi],
+    dst: &mut ArucoQuads,
+) -> Result<usize, Box<dyn std::error::Error>> {
+    if !args.weak_rescue_inverse_contour_quads {
+        return Ok(0);
+    }
+    const PROJECT_VARIANTS_X100: [u32; 5] = [130, 150, 170, 200, 240];
+    let before = dst.items.len();
+    let band_count = band_count.min(compact_high_pass_run_bands.len());
+    for roi in rois.iter().copied() {
+        materialize_inverse_compact_run_bands_roi(
+            compact_high_pass_run_bands,
+            band_count,
+            args.width,
+            args.height,
+            mask,
+            roi,
+        )?;
+        let (roi_contours, measurements) =
+            contours.apply_roi_with_measurements(ContourFinderRoiArgs { mask, roi })?;
+        let (candidates, _) = extractor.apply_with_measurements(roi_contours, measurements)?;
+        for candidate in &candidates.items {
+            let inner = ArucoQuad {
+                corners: candidate.quad.corners.map(|point| PointI {
+                    x: point.x.round() as i32,
+                    y: point.y.round() as i32,
+                }),
+            };
+            if quad_touches_roi_edge(inner, roi, 2) {
+                continue;
+            }
+            if args.weak_rescue_hole_project_multi {
+                for project_x100 in PROJECT_VARIANTS_X100 {
+                    let quad = project_quad_from_center(inner, project_x100);
+                    if quad_passes_size_filters(quad, args) {
+                        dst.items.push(quad);
+                    }
+                }
+            } else {
+                let quad = project_quad_from_center(inner, args.weak_rescue_hole_project_x100);
+                if quad_passes_size_filters(quad, args) {
+                    dst.items.push(quad);
+                }
+            }
+        }
+    }
+    Ok(dst.items.len().saturating_sub(before))
+}
+
+fn quad_touches_roi_edge(quad: ArucoQuad, roi: FrameRoi, margin: i32) -> bool {
+    let left = roi.x as i32 + margin;
+    let top = roi.y as i32 + margin;
+    let right = roi.x.saturating_add(roi.width) as i32 - 1 - margin;
+    let bottom = roi.y.saturating_add(roi.height) as i32 - 1 - margin;
+    quad.corners.iter().any(|corner| {
+        corner.x <= left || corner.y <= top || corner.x >= right || corner.y >= bottom
+    })
+}
+
+fn project_quad_from_center(quad: ArucoQuad, project_x100: u32) -> ArucoQuad {
+    let center_x4 = quad
+        .corners
+        .iter()
+        .fold(0i64, |sum, point| sum + i64::from(point.x));
+    let center_y4 = quad
+        .corners
+        .iter()
+        .fold(0i64, |sum, point| sum + i64::from(point.y));
+    ArucoQuad {
+        corners: quad
+            .corners
+            .map(|point| project_point_from_quad_center(point, center_x4, center_y4, project_x100)),
+    }
+}
+
+fn append_weak_rescue_hole_rois(
+    args: Args,
+    compact_high_pass_run_bands: &[CompactHighPassRunBand],
+    band_count: usize,
+    hole_run_length: &mut ConnectedComponents,
+    dst: &mut Vec<FrameRoi>,
+) -> Result<usize, Box<dyn std::error::Error>> {
+    if !args.weak_rescue_hole_rois || args.weak_rescue_hole_project_x100 == 0 {
+        return Ok(0);
+    }
+    let run_count_hint = compact_high_pass_run_count(compact_high_pass_run_bands, band_count)
+        .saturating_add(args.height);
+    let components = hole_run_length
+        .apply_sorted_binary_runs_without_label_image_with_component_filter(
+            args.width as u32,
+            args.height as u32,
+            InverseCompactRunBandIter::new(compact_high_pass_run_bands, band_count, args.width),
+            run_count_hint,
+            weak_rescue_hole_component_filter_config(args),
+        )?;
+    let before = dst.len();
+    for component in components.items.iter().copied() {
+        if component_touches_frame_edge(component, args) {
+            continue;
+        }
+        let Some(roi) = projected_component_square_roi_with_min(
+            component,
+            args,
+            args.weak_rescue_hole_project_x100,
+            args.weak_rescue_hole_min_area,
+            args.weak_rescue_hole_min_side,
+        ) else {
+            continue;
+        };
+        dst.push(roi);
+    }
+    let mut dedupe_args = args;
+    dedupe_args.merge_gap = 0;
+    dedupe_rois(dst, dedupe_args);
+    Ok(dst.len().saturating_sub(before))
+}
+
+fn component_touches_frame_edge(component: eidos_mask::Component, args: Args) -> bool {
+    component.min_x == 0
+        || component.min_y == 0
+        || component.max_x as usize + 1 >= args.width
+        || component.max_y as usize + 1 >= args.height
+}
+
+fn quad_center_inside_component(quad: ArucoQuad, component: eidos_mask::Component) -> bool {
+    let (cx, cy) = detection_center(&quad);
+    let pad = 4.0f32;
+    cx >= component.min_x as f32 - pad
+        && cx <= component.max_x as f32 + pad
+        && cy >= component.min_y as f32 - pad
+        && cy <= component.max_y as f32 + pad
+}
+
+fn component_has_decoded_detection(
+    component: eidos_mask::Component,
+    detections: &ArucoDetections,
+) -> bool {
+    detections
+        .items
+        .iter()
+        .any(|detection| quad_center_inside_component(detection.quad, component))
+}
+
+fn append_weak_rescue_detection_lattice_quads(
+    dst: &mut ArucoQuads,
+    detections: &ArucoDetections,
+    args: Args,
+) -> usize {
+    if !args.weak_rescue_detection_lattice_quads || detections.items.len() < 4 {
+        return 0;
+    }
+    let max_added = args.weak_rescue_detection_lattice_max_quads;
+    if max_added == 0 {
+        return 0;
+    }
+
+    let mut grid_components = Vec::with_capacity(detections.items.len());
+    let mut seed_quads = Vec::with_capacity(detections.items.len());
+    let mut seed_ids = Vec::with_capacity(detections.items.len());
+    for detection in detections.items.iter().copied() {
+        if detection.hamming_distance != 0 || !quad_passes_size_filters(detection.quad, args) {
+            continue;
+        }
+        let (cx, cy) = detection_center(&detection.quad);
+        if !cx.is_finite()
+            || !cy.is_finite()
+            || cx < -8.0
+            || cy < -8.0
+            || cx > args.width as f32 + 8.0
+            || cy > args.height as f32 + 8.0
+        {
+            continue;
+        }
+        grid_components.push(WeakGridComponent {
+            component: component_from_quad_bbox(detection.quad),
+            cx,
+            cy,
+        });
+        seed_quads.push(detection.quad);
+        seed_ids.push(detection.id);
+    }
+    if grid_components.len() < 4 {
+        return 0;
+    }
+
+    let Some((ux, uy, vx, vy)) = estimate_component_grid_axes(&grid_components) else {
+        return 0;
+    };
+    let Some(spacing_u) = estimate_component_axis_spacing(&grid_components, ux, uy, vx, vy, true)
+    else {
+        return 0;
+    };
+    let Some(spacing_v) = estimate_component_axis_spacing(&grid_components, ux, uy, vx, vy, false)
+    else {
+        return 0;
+    };
+    if spacing_u < args.min_width as f32 || spacing_v < args.min_height as f32 {
+        return 0;
+    }
+
+    const DIRECTIONS: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+    const BASIS_SCALES_X100: [u32; 3] = [86, 100, 114];
+    let before = dst.items.len();
+    'seed: for index in 0..grid_components.len() {
+        let seed = grid_components[index];
+        let seed_quad = seed_quads[index];
+        let (local_ux, local_uy, local_vx, local_vy) =
+            estimate_component_local_grid_axes(&grid_components, index, ux, uy, vx, vy);
+        let (local_spacing_u, local_spacing_v) = estimate_component_local_axis_spacings(
+            &grid_components,
+            index,
+            local_ux,
+            local_uy,
+            local_vx,
+            local_vy,
+            spacing_u,
+            spacing_v,
+        );
+        let occupied_radius2 =
+            (local_spacing_u.min(local_spacing_v).max(1.0) * 0.42).powi(2);
+        for (du, dv) in DIRECTIONS {
+            let target_x = seed.cx
+                + local_ux * local_spacing_u * du as f32
+                + local_vx * local_spacing_v * dv as f32;
+            let target_y = seed.cy
+                + local_uy * local_spacing_u * du as f32
+                + local_vy * local_spacing_v * dv as f32;
+            if target_x < -16.0
+                || target_y < -16.0
+                || target_x > args.width as f32 + 16.0
+                || target_y > args.height as f32 + 16.0
+                || detection_lattice_center_is_occupied(
+                    target_x,
+                    target_y,
+                    occupied_radius2,
+                    &grid_components,
+                    dst,
+                )
+            {
+                continue;
+            }
+
+            let dx = target_x - seed.cx;
+            let dy = target_y - seed.cy;
+            let translated = translate_quad_f32(seed_quad, dx, dy);
+            if quad_passes_size_filters(translated, args)
+                && !quad_center_is_occupied_by_quads(
+                    target_x,
+                    target_y,
+                    occupied_radius2,
+                    dst,
+                )
+            {
+                dst.items.push(translated);
+                if dst.items.len().saturating_sub(before) >= max_added {
+                    break 'seed;
+                }
+            }
+
+            let (half_u, half_v) =
+                detection_lattice_half_extents(seed_quad, seed.cx, seed.cy, local_ux, local_uy, local_vx, local_vy);
+            for scale_x100 in BASIS_SCALES_X100 {
+                let quad = detection_lattice_basis_quad(
+                    args,
+                    target_x,
+                    target_y,
+                    local_ux,
+                    local_uy,
+                    local_vx,
+                    local_vy,
+                    half_u * scale_x100 as f32 / 100.0,
+                    half_v * scale_x100 as f32 / 100.0,
+                );
+                if quad_passes_size_filters(quad, args) {
+                    dst.items.push(quad);
+                    if dst.items.len().saturating_sub(before) >= max_added {
+                        break 'seed;
+                    }
+                }
+            }
+        }
+    }
+    append_detection_id_grid_lattice_quads(
+        dst,
+        &grid_components,
+        &seed_quads,
+        &seed_ids,
+        args,
+        before,
+        max_added,
+    );
+    dst.items.len().saturating_sub(before)
+}
+
+fn append_detection_id_grid_lattice_quads(
+    dst: &mut ArucoQuads,
+    seeds: &[WeakGridComponent],
+    seed_quads: &[ArucoQuad],
+    seed_ids: &[u32],
+    args: Args,
+    global_before: usize,
+    max_added: usize,
+) {
+    let marker_count = dictionary(args.dictionary).marker_count;
+    if marker_count == 0 || marker_count > 128 || seeds.len() < 6 || seed_quads.len() != seeds.len()
+    {
+        return;
+    }
+    let Some(model) = fit_best_row_major_id_grid_model(seeds, seed_ids, marker_count) else {
+        return;
+    };
+    if model.rmse > 28.0 {
+        return;
+    }
+
+    const SCALES_X100: [u32; 3] = [92, 100, 108];
+    let mut id_present = vec![false; marker_count];
+    for id in seed_ids.iter().copied() {
+        if let Some(slot) = id_present.get_mut(id as usize) {
+            *slot = true;
+        }
+    }
+
+    for id in 0..marker_count {
+        if id_present[id] {
+            continue;
+        }
+        let col = (id % model.columns) as f32;
+        let row = (id / model.columns) as f32;
+        let target_x = model.ax.mul_add(col, model.bx.mul_add(row, model.cx));
+        let target_y = model.ay.mul_add(col, model.by.mul_add(row, model.cy));
+        if target_x < -16.0
+            || target_y < -16.0
+            || target_x > args.width as f32 + 16.0
+            || target_y > args.height as f32 + 16.0
+        {
+            continue;
+        }
+        let Some((nearest_index, nearest_dist2)) = nearest_lattice_seed(seeds, target_x, target_y)
+        else {
+            continue;
+        };
+        if nearest_dist2.sqrt() > model.spacing * 2.75 {
+            continue;
+        }
+        let occupied_radius2 = (model.spacing * 0.42).powi(2);
+        if detection_lattice_center_is_occupied(target_x, target_y, occupied_radius2, seeds, dst) {
+            continue;
+        }
+        let seed = seeds[nearest_index];
+        let seed_quad = seed_quads[nearest_index];
+        for scale_x100 in SCALES_X100 {
+            let quad = translate_and_scale_quad_f32(
+                seed_quad,
+                seed.cx,
+                seed.cy,
+                target_x,
+                target_y,
+                scale_x100 as f32 / 100.0,
+            );
+            if quad_passes_size_filters(quad, args) {
+                dst.items.push(quad);
+                if dst.items.len().saturating_sub(global_before) >= max_added {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct IdGridModel {
+    columns: usize,
+    ax: f32,
+    bx: f32,
+    cx: f32,
+    ay: f32,
+    by: f32,
+    cy: f32,
+    spacing: f32,
+    rmse: f32,
+}
+
+fn fit_best_row_major_id_grid_model(
+    seeds: &[WeakGridComponent],
+    seed_ids: &[u32],
+    marker_count: usize,
+) -> Option<IdGridModel> {
+    let max_columns = marker_count.min(10).max(2);
+    let mut best = None::<IdGridModel>;
+    for columns in 2..=max_columns {
+        let rows = marker_count.div_ceil(columns);
+        if rows < 2 {
+            continue;
+        }
+        let Some((ax, bx, cx, ay, by, cy)) =
+            fit_affine_id_grid(seeds, seed_ids, columns, marker_count)
+        else {
+            continue;
+        };
+        let mut err = 0.0f32;
+        let mut samples = 0usize;
+        for (seed, id) in seeds.iter().copied().zip(seed_ids.iter().copied()) {
+            let id = id as usize;
+            if id >= marker_count {
+                continue;
+            }
+            let col = (id % columns) as f32;
+            let row = (id / columns) as f32;
+            let px = ax.mul_add(col, bx.mul_add(row, cx));
+            let py = ay.mul_add(col, by.mul_add(row, cy));
+            let dx = px - seed.cx;
+            let dy = py - seed.cy;
+            err += dx.mul_add(dx, dy * dy);
+            samples += 1;
+        }
+        if samples < 6 {
+            continue;
+        }
+        let rmse = (err / samples as f32).sqrt();
+        let spacing = ((ax * ax + ay * ay).sqrt() + (bx * bx + by * by).sqrt()) * 0.5;
+        if spacing < 8.0 {
+            continue;
+        }
+        let model = IdGridModel {
+            columns,
+            ax,
+            bx,
+            cx,
+            ay,
+            by,
+            cy,
+            spacing,
+            rmse,
+        };
+        if best.is_none_or(|best| model.rmse < best.rmse) {
+            best = Some(model);
+        }
+    }
+    best
+}
+
+fn fit_affine_id_grid(
+    seeds: &[WeakGridComponent],
+    seed_ids: &[u32],
+    columns: usize,
+    marker_count: usize,
+) -> Option<(f32, f32, f32, f32, f32, f32)> {
+    let mut scc = 0.0f32;
+    let mut scr = 0.0f32;
+    let mut sc = 0.0f32;
+    let mut srr = 0.0f32;
+    let mut sr = 0.0f32;
+    let mut n = 0.0f32;
+    let mut sxc = 0.0f32;
+    let mut sxr = 0.0f32;
+    let mut sx = 0.0f32;
+    let mut syc = 0.0f32;
+    let mut syr = 0.0f32;
+    let mut sy = 0.0f32;
+
+    for (seed, id) in seeds.iter().copied().zip(seed_ids.iter().copied()) {
+        let id = id as usize;
+        if id >= marker_count {
+            continue;
+        }
+        let col = (id % columns) as f32;
+        let row = (id / columns) as f32;
+        scc += col * col;
+        scr += col * row;
+        sc += col;
+        srr += row * row;
+        sr += row;
+        n += 1.0;
+        sxc += seed.cx * col;
+        sxr += seed.cx * row;
+        sx += seed.cx;
+        syc += seed.cy * col;
+        syr += seed.cy * row;
+        sy += seed.cy;
+    }
+    if n < 6.0 {
+        return None;
+    }
+    let matrix = [[scc, scr, sc], [scr, srr, sr], [sc, sr, n]];
+    let x = solve_3x3(matrix, [sxc, sxr, sx])?;
+    let y = solve_3x3(matrix, [syc, syr, sy])?;
+    Some((x[0], x[1], x[2], y[0], y[1], y[2]))
+}
+
+fn solve_3x3(m: [[f32; 3]; 3], b: [f32; 3]) -> Option<[f32; 3]> {
+    let det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+        - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+        + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+    if det.abs() <= 1.0e-4 {
+        return None;
+    }
+    let det_x = b[0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+        - m[0][1] * (b[1] * m[2][2] - m[1][2] * b[2])
+        + m[0][2] * (b[1] * m[2][1] - m[1][1] * b[2]);
+    let det_y = m[0][0] * (b[1] * m[2][2] - m[1][2] * b[2])
+        - b[0] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+        + m[0][2] * (m[1][0] * b[2] - b[1] * m[2][0]);
+    let det_z = m[0][0] * (m[1][1] * b[2] - b[1] * m[2][1])
+        - m[0][1] * (m[1][0] * b[2] - b[1] * m[2][0])
+        + b[0] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+    Some([det_x / det, det_y / det, det_z / det])
+}
+
+fn nearest_lattice_seed(seeds: &[WeakGridComponent], x: f32, y: f32) -> Option<(usize, f32)> {
+    seeds
+        .iter()
+        .copied()
+        .enumerate()
+        .map(|(index, seed)| {
+            let dx = seed.cx - x;
+            let dy = seed.cy - y;
+            (index, dx.mul_add(dx, dy * dy))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+}
+
+fn translate_and_scale_quad_f32(
+    quad: ArucoQuad,
+    seed_cx: f32,
+    seed_cy: f32,
+    target_cx: f32,
+    target_cy: f32,
+    scale: f32,
+) -> ArucoQuad {
+    ArucoQuad {
+        corners: quad.corners.map(|point| PointI {
+            x: (target_cx + (point.x as f32 - seed_cx) * scale).round() as i32,
+            y: (target_cy + (point.y as f32 - seed_cy) * scale).round() as i32,
+        }),
+    }
+}
+
+fn component_from_quad_bbox(quad: ArucoQuad) -> eidos_mask::Component {
+    let mut min_x = i32::MAX;
+    let mut min_y = i32::MAX;
+    let mut max_x = i32::MIN;
+    let mut max_y = i32::MIN;
+    for point in quad.corners {
+        min_x = min_x.min(point.x);
+        min_y = min_y.min(point.y);
+        max_x = max_x.max(point.x);
+        max_y = max_y.max(point.y);
+    }
+    let min_x = min_x.max(0) as u32;
+    let min_y = min_y.max(0) as u32;
+    let max_x = max_x.max(min_x as i32) as u32;
+    let max_y = max_y.max(min_y as i32) as u32;
+    eidos_mask::Component {
+        label: 0,
+        area: 0,
+        min_x,
+        min_y,
+        max_x,
+        max_y,
+    }
+}
+
+fn detection_lattice_center_is_occupied(
+    x: f32,
+    y: f32,
+    max_dist2: f32,
+    detections: &[WeakGridComponent],
+    quads: &ArucoQuads,
+) -> bool {
+    detections.iter().any(|detection| {
+        let dx = detection.cx - x;
+        let dy = detection.cy - y;
+        dx.mul_add(dx, dy * dy) <= max_dist2
+    }) || quad_center_is_occupied_by_quads(x, y, max_dist2, quads)
+}
+
+fn quad_center_is_occupied_by_quads(x: f32, y: f32, max_dist2: f32, quads: &ArucoQuads) -> bool {
+    quads.items.iter().any(|quad| {
+        let (cx, cy) = detection_center(quad);
+        let dx = cx - x;
+        let dy = cy - y;
+        dx.mul_add(dx, dy * dy) <= max_dist2
+    })
+}
+
+fn translate_quad_f32(quad: ArucoQuad, dx: f32, dy: f32) -> ArucoQuad {
+    ArucoQuad {
+        corners: quad.corners.map(|point| PointI {
+            x: (point.x as f32 + dx).round() as i32,
+            y: (point.y as f32 + dy).round() as i32,
+        }),
+    }
+}
+
+fn detection_lattice_half_extents(
+    quad: ArucoQuad,
+    cx: f32,
+    cy: f32,
+    ux: f32,
+    uy: f32,
+    vx: f32,
+    vy: f32,
+) -> (f32, f32) {
+    let mut max_u = 1.0f32;
+    let mut max_v = 1.0f32;
+    for point in quad.corners {
+        let dx = point.x as f32 - cx;
+        let dy = point.y as f32 - cy;
+        max_u = max_u.max((dx * ux + dy * uy).abs());
+        max_v = max_v.max((dx * vx + dy * vy).abs());
+    }
+    (max_u, max_v)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn detection_lattice_basis_quad(
+    args: Args,
+    cx: f32,
+    cy: f32,
+    ux: f32,
+    uy: f32,
+    vx: f32,
+    vy: f32,
+    half_u: f32,
+    half_v: f32,
+) -> ArucoQuad {
+    let half_u = half_u.clamp(args.min_width as f32 * 0.5, args.width as f32);
+    let half_v = half_v.clamp(args.min_height as f32 * 0.5, args.height as f32);
+    ArucoQuad {
+        corners: [
+            point_from_basis(cx, cy, ux, uy, vx, vy, -half_u, -half_v),
+            point_from_basis(cx, cy, ux, uy, vx, vy, half_u, -half_v),
+            point_from_basis(cx, cy, ux, uy, vx, vy, half_u, half_v),
+            point_from_basis(cx, cy, ux, uy, vx, vy, -half_u, half_v),
+        ],
+    }
+}
+
+fn should_run_boundary_postdecode_rescue(
+    args: Args,
+    detection_count: usize,
+    roi_count: usize,
+) -> bool {
+    if !args.run_boundary_postdecode_rescue_rois {
+        return false;
+    }
+    if detection_count < 2 {
+        return true;
+    }
+    detection_count == 2
+        && args.run_boundary_postdecode_rescue_min_rois_after_two_detections > 0
+        && roi_count >= args.run_boundary_postdecode_rescue_min_rois_after_two_detections
+}
+
+fn roi_has_decoded_detection(roi: FrameRoi, detections: &ArucoDetections) -> bool {
+    detections.items.iter().any(|detection| {
+        let (cx, cy) = detection_center(&detection.quad);
+        cx >= roi.x as f32
+            && cy >= roi.y as f32
+            && cx <= roi.x.saturating_add(roi.width) as f32
+            && cy <= roi.y.saturating_add(roi.height) as f32
+    })
 }
 
 fn merge_rois(rois: &mut Vec<FrameRoi>, args: Args) {
@@ -12468,7 +22699,7 @@ fn dedupe_rois(rois: &mut Vec<FrameRoi>, args: Args) {
     if rois.len() < 2 {
         return;
     }
-    rois.sort_by_key(|roi| {
+    rois.sort_unstable_by_key(|roi| {
         (
             roi.x,
             roi.y,
@@ -12481,11 +22712,18 @@ fn dedupe_rois(rois: &mut Vec<FrameRoi>, args: Args) {
     while index < rois.len() {
         let mut scan = index + 1;
         while scan < rois.len() {
+            let index_right = rois[index]
+                .x
+                .saturating_add(rois[index].width)
+                .saturating_add(args.merge_gap);
+            if rois[scan].x > index_right {
+                break;
+            }
             if roi_contains_with_slop(rois[index], rois[scan], args.merge_gap)
                 || roi_contains_with_slop(rois[scan], rois[index], args.merge_gap)
             {
                 rois[index] = roi_union(rois[index], rois[scan], args);
-                rois.swap_remove(scan);
+                rois.remove(scan);
                 scan = index + 1;
             } else {
                 scan += 1;
@@ -12678,6 +22916,96 @@ fn projected_component_square_roi(
     }
     let cx2 = component.min_x.saturating_add(component.max_x);
     let cy2 = component.min_y.saturating_add(component.max_y);
+    let half = side / 2;
+    let x0 = (cx2 / 2).saturating_sub(half);
+    let y0 = (cy2 / 2).saturating_sub(half);
+    let x1 = x0
+        .saturating_add(side.saturating_sub(1))
+        .min(args.width.saturating_sub(1) as u32);
+    let y1 = y0
+        .saturating_add(side.saturating_sub(1))
+        .min(args.height.saturating_sub(1) as u32);
+    Some(FrameRoi {
+        x: x0,
+        y: y0,
+        width: x1.saturating_sub(x0).saturating_add(1),
+        height: y1.saturating_sub(y0).saturating_add(1),
+    })
+}
+
+fn projected_component_square_roi_with_min(
+    component: eidos_mask::Component,
+    args: Args,
+    project_x100: u32,
+    min_area: u32,
+    min_side: u32,
+) -> Option<FrameRoi> {
+    if project_x100 == 0 || component.area < min_area {
+        return None;
+    }
+    let width = component.width();
+    let height = component.height();
+    if width.min(height) < min_side {
+        return None;
+    }
+    let side = width
+        .max(height)
+        .saturating_mul(project_x100)
+        .saturating_add(99)
+        / 100;
+    if side < min_side {
+        return None;
+    }
+    let cx2 = component.min_x.saturating_add(component.max_x);
+    let cy2 = component.min_y.saturating_add(component.max_y);
+    let half = side / 2;
+    let x0 = (cx2 / 2).saturating_sub(half);
+    let y0 = (cy2 / 2).saturating_sub(half);
+    let x1 = x0
+        .saturating_add(side.saturating_sub(1))
+        .min(args.width.saturating_sub(1) as u32);
+    let y1 = y0
+        .saturating_add(side.saturating_sub(1))
+        .min(args.height.saturating_sub(1) as u32);
+    Some(FrameRoi {
+        x: x0,
+        y: y0,
+        width: x1.saturating_sub(x0).saturating_add(1),
+        height: y1.saturating_sub(y0).saturating_add(1),
+    })
+}
+
+fn projected_square_roi_from_roi(
+    roi: FrameRoi,
+    args: Args,
+    project_x100: u32,
+    min_area: u32,
+    min_side: u32,
+) -> Option<FrameRoi> {
+    if project_x100 == 0 || roi_area(roi) < min_area as usize {
+        return None;
+    }
+    let width = roi.width;
+    let height = roi.height;
+    if width.min(height) < min_side {
+        return None;
+    }
+    let side = width
+        .max(height)
+        .saturating_mul(project_x100)
+        .saturating_add(99)
+        / 100;
+    if side < min_side {
+        return None;
+    }
+    let cx2 = roi
+        .x
+        .saturating_mul(2)
+        .saturating_add(width.saturating_sub(1));
+    let cy2 = roi
+        .y
+        .saturating_mul(2)
+        .saturating_add(height.saturating_sub(1));
     let half = side / 2;
     let x0 = (cx2 / 2).saturating_sub(half);
     let y0 = (cy2 / 2).saturating_sub(half);
@@ -13280,6 +23608,24 @@ fn detection_ids_csv(detections: &ArucoDetections) -> String {
         .join(";")
 }
 
+fn detection_rotations_csv(detections: &ArucoDetections) -> String {
+    detections
+        .items
+        .iter()
+        .map(|detection| detection.rotation.to_string())
+        .collect::<Vec<_>>()
+        .join(";")
+}
+
+fn detection_hamming_csv(detections: &ArucoDetections) -> String {
+    detections
+        .items
+        .iter()
+        .map(|detection| detection.hamming_distance.to_string())
+        .collect::<Vec<_>>()
+        .join(";")
+}
+
 fn detection_corners_csv(detections: &ArucoDetections) -> String {
     detections
         .items
@@ -13315,6 +23661,23 @@ fn quads_corners_csv(quads: &ArucoQuads) -> String {
 fn rois_csv_boxes(rois: &[FrameRoi]) -> String {
     rois.iter()
         .map(|roi| format!("{}:{}:{}:{}", roi.x, roi.y, roi.width, roi.height))
+        .collect::<Vec<_>>()
+        .join(";")
+}
+
+fn components_csv_boxes(components: &[eidos_mask::Component]) -> String {
+    components
+        .iter()
+        .map(|component| {
+            format!(
+                "{}:{}:{}:{}:{}",
+                component.min_x,
+                component.min_y,
+                component.width(),
+                component.height(),
+                component.area
+            )
+        })
         .collect::<Vec<_>>()
         .join(";")
 }
@@ -13371,8 +23734,8 @@ fn arg_value(args: &[String], name: &str) -> Option<String> {
 }
 
 // Pinned full-video CM5 golden: 3000 detections on recording_7d7ca24f at 1280x800.
-// Keep metrics/current/golden_2995 in sync before changing this profile.
-const CM5_GOLDEN_2995_PROFILE: &[(&str, Option<&str>)] = &[
+// Older higher-count robot runs are treated as suspect until revalidated against false positives.
+const CM5_GOLDEN_3000_PROFILE: &[(&str, Option<&str>)] = &[
     ("--roi-ccl", Some("run-length")),
     ("--mask-mode", Some("box-high-pass")),
     ("--binary-path", Some("compact-runs")),
@@ -13380,20 +23743,21 @@ const CM5_GOLDEN_2995_PROFILE: &[(&str, Option<&str>)] = &[
     ("--roi-contour-algorithm", Some("suzuki-external")),
     (
         "--quad-proposal-mode",
-        Some("dp-fallback-run-boundary-extrema"),
+        Some("dp-fallback-run-boundary-hull-dp"),
     ),
     ("--max-extent-percent", Some("90")),
-    ("--max-aspect-x100", Some("220")),
+    ("--max-aspect-x100", Some("240")),
     ("--roi-pad", Some("0")),
     ("--roi-pad-max", Some("0")),
     ("--roi-pad-divisor", Some("8")),
     ("--mask-row-bands", Some("2")),
-    ("--mask-split-y", Some("376")),
+    ("--mask-split-y", Some("384")),
     ("--mask-radius", Some("5")),
+    ("--mask-offset", Some("4")),
     ("--decode-sample-mode", Some("mean3x3-best-hamming")),
     ("--detection-corners-top-left", None),
     ("--min-width", Some("25")),
-    ("--min-height", Some("27")),
+    ("--min-height", Some("18")),
     ("--min-area", Some("380")),
     ("--min-extent-percent", Some("25")),
     ("--merge-gap", Some("0")),
@@ -13401,6 +23765,86 @@ const CM5_GOLDEN_2995_PROFILE: &[(&str, Option<&str>)] = &[
     ("--roi-quads-parallel", None),
     ("--roi-quad-workers", Some("2")),
     ("--roi-quads-local-mask", None),
+    ("--detection-dedup-center-px", Some("20")),
+    ("--detection-dedup-area-ratio-x100", Some("40")),
+    ("--detection-dedup-corner-px", Some("20")),
+];
+
+// Universal still-image candidate. The robot-video gate is a soft-reset 3000
+// detections; higher counts are investigation data until explicitly accepted.
+const CM5_UNIVERSAL_3000_PROFILE: &[(&str, Option<&str>)] = &[
+    ("--roi-ccl", Some("run-length")),
+    ("--mask-mode", Some("box-high-pass")),
+    ("--binary-path", Some("compact-runs")),
+    ("--run-bands-direct", None),
+    ("--roi-contour-algorithm", Some("suzuki-ccomp")),
+    (
+        "--quad-proposal-mode",
+        Some("dp-fallback-run-boundary-hull-dp"),
+    ),
+    ("--max-extent-percent", Some("90")),
+    ("--max-aspect-x100", Some("240")),
+    ("--roi-pad", Some("0")),
+    ("--roi-pad-max", Some("0")),
+    ("--roi-pad-divisor", Some("8")),
+    ("--mask-row-bands", Some("2")),
+    ("--mask-split-y", Some("376")),
+    ("--mask-radius", Some("5")),
+    ("--mask-offset", Some("9")),
+    ("--decode-sample-mode", Some("mean3x3-best-hamming")),
+    ("--detection-corners-top-left", None),
+    ("--min-width", Some("25")),
+    ("--min-height", Some("18")),
+    ("--min-area", Some("380")),
+    ("--min-extent-percent", Some("22")),
+    ("--rescue-min-extent-percent", Some("20")),
+    ("--rescue-min-side", Some("60")),
+    ("--rescue-min-area", Some("1600")),
+    ("--merge-gap", Some("0")),
+    ("--rayon-threads", Some("2")),
+    ("--roi-quads-parallel", None),
+    ("--roi-quad-workers", Some("2")),
+    ("--roi-quads-local-mask", None),
+    ("--run-boundary-postdecode-rescue-rois", None),
+    (
+        "--run-boundary-postdecode-rescue-min-rois-after-two-detections",
+        Some("4"),
+    ),
+    ("--tile-roi-rescue-max-rois", Some("1")),
+    ("--tile-roi-rescue-max-normal-roi-area", Some("5000")),
+    ("--tile-roi-rescue-min-rois", Some("16")),
+    ("--tile-roi-rescue-min-rois-min-area", Some("70000")),
+    ("--tile-roi-rescue-band-min-rois", Some("10")),
+    ("--tile-roi-rescue-band-max-rois", Some("10")),
+    ("--tile-roi-rescue-band-min-area", Some("20000")),
+    ("--tile-roi-rescue-band-max-area", Some("30000")),
+    ("--tile-roi-rescue-band-max-single-roi-area", Some("4000")),
+    ("--tile-roi-rescue-alt-band-min-rois", Some("2")),
+    ("--tile-roi-rescue-alt-band-max-rois", Some("2")),
+    ("--tile-roi-rescue-alt-band-min-area", Some("3000")),
+    ("--tile-roi-rescue-alt-band-max-area", Some("9000")),
+    (
+        "--tile-roi-rescue-alt-band-max-single-roi-area",
+        Some("5000"),
+    ),
+    ("--tile-roi-width", Some("32")),
+    ("--tile-roi-height", Some("8")),
+    ("--tile-roi-pad", Some("64")),
+    ("--tile-roi-min-pixels", Some("1")),
+    ("--tile-roi-min-rows", Some("1")),
+    ("--tile-roi-split-area", Some("40000")),
+    ("--tile-roi-split-width", Some("256")),
+    ("--tile-roi-split-height", Some("160")),
+    ("--tile-roi-rescue-mask-radius", Some("11")),
+    ("--tile-roi-rescue-mask-offset", Some("2")),
+    ("--weak-rescue-sparse-tile-default-proposal", None),
+    ("--weak-rescue-low-evidence-default-proposal", None),
+    ("--weak-rescue-skip-sparse-full-when-roi-only-unchanged", None),
+    ("--detection-dedup-center-px", Some("20")),
+    ("--detection-dedup-area-ratio-x100", Some("40")),
+    ("--detection-dedup-corner-px", Some("40")),
+    ("--detection-dedup-prefer-first", None),
+    ("--detection-edge-margin-px", Some("4")),
 ];
 
 fn expand_profile_args(mut args: Vec<String>) -> Result<Vec<String>, Box<dyn std::error::Error>> {
@@ -13408,10 +23852,11 @@ fn expand_profile_args(mut args: Vec<String>) -> Result<Vec<String>, Box<dyn std
         return Ok(args);
     };
     let defaults = match profile.as_str() {
-        "cm5-golden-2995" | "golden-2995" | "cm5-native-2995" | "golden" => CM5_GOLDEN_2995_PROFILE,
+        "cm5-universal-3000" | "universal-3000" | "universal" => CM5_UNIVERSAL_3000_PROFILE,
+        "cm5-golden-3000" | "golden-3000" | "cm5-native-3000" | "golden" => CM5_GOLDEN_3000_PROFILE,
         _ => {
             return Err(
-                "--profile must be cm5-golden-2995, golden-2995, cm5-native-2995, or golden".into(),
+                "--profile must be cm5-universal-3000, universal-3000, universal, cm5-golden-3000, golden-3000, cm5-native-3000, or golden".into(),
             );
         }
     };
@@ -13510,8 +23955,14 @@ fn parse_decode_sample_mode(value: &str) -> Result<BitGridSampleMode, Box<dyn st
         "mean3x3-best-hamming" | "mean3x3_best_hamming" | "best-hamming" | "best_hamming" => {
             Ok(BitGridSampleMode::Mean3x3BestHamming)
         }
+        "mean3x3-best-hamming-perspective"
+        | "mean3x3_best_hamming_perspective"
+        | "best-hamming-perspective"
+        | "best_hamming_perspective"
+        | "perspective-best-hamming"
+        | "perspective_best_hamming" => Ok(BitGridSampleMode::Mean3x3BestHammingPerspective),
         _ => Err(
-            "--decode-sample-mode must be point, cross5, mean3x3, mean3x3-otsu, mean3x3-border, mean3x3-border-sweep3, mean3x3-minmax, mean3x3-sweep5, mean3x3-sweep7, or mean3x3-best-hamming"
+            "--decode-sample-mode must be point, cross5, mean3x3, mean3x3-otsu, mean3x3-border, mean3x3-border-sweep3, mean3x3-minmax, mean3x3-sweep5, mean3x3-sweep7, mean3x3-best-hamming, or mean3x3-best-hamming-perspective"
                 .into(),
         ),
     }
@@ -13599,6 +24050,12 @@ fn parse_roi_mask_mode(value: &str) -> Result<RoiMaskMode, Box<dyn std::error::E
         "frame-roi-threshold" | "frame_roi_threshold" | "full-context-roi" | "full_context_roi" => {
             Ok(RoiMaskMode::FrameRoiThreshold)
         }
+        "roi-minmax-dark" | "roi_minmax_dark" | "minmax-dark" | "minmax_dark" => {
+            Ok(RoiMaskMode::RoiMinMaxDark)
+        }
+        "roi-otsu-dark" | "roi_otsu_dark" | "otsu-dark" | "otsu_dark" => {
+            Ok(RoiMaskMode::RoiOtsuDark)
+        }
         "full-weak-runs" | "full_weak_runs" | "weak-runs" | "weak_runs" => {
             Ok(RoiMaskMode::FullWeakRuns)
         }
@@ -13614,6 +24071,7 @@ fn parse_roi_fill(value: &str) -> Result<RoiFill, Box<dyn std::error::Error>> {
     match value {
         "none" | "off" | "false" => Ok(RoiFill::None),
         "close3x3" | "close-3x3" | "close" => Ok(RoiFill::Close3x3),
+        "close5x5" | "close-5x5" => Ok(RoiFill::Close5x5),
         "open3x3-close3x3" | "open-close3x3" | "open-close" | "despeckle-close" => {
             Ok(RoiFill::OpenClose3x3)
         }
@@ -13621,7 +24079,7 @@ fn parse_roi_fill(value: &str) -> Result<RoiFill, Box<dyn std::error::Error>> {
             Ok(RoiFill::DespeckleClose3x3)
         }
         _ => {
-            Err("--roi-fill must be none, close3x3, open3x3-close3x3, or isolated-close3x3".into())
+            Err("--roi-fill must be none, close3x3, close5x5, open3x3-close3x3, or isolated-close3x3".into())
         }
     }
 }
@@ -13633,14 +24091,20 @@ fn parse_roi_contour_algorithm(
         "suzuki-external" | "suzuki_external" | "suzuki" => {
             Ok(eidos_contour::ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing)
         }
+        "suzuki-ccomp" | "suzuki_ccomp" | "ccomp" => {
+            Ok(eidos_contour::ContourTraceAlgorithm::SuzukiAbeCcompBorderFollowing)
+        }
         "link-runs-external" | "link_runs_external" | "link-runs" | "link_runs" => {
             Ok(eidos_contour::ContourTraceAlgorithm::LinkRunsExternalBoundary)
         }
         "component-external" | "component_external" => {
             Ok(eidos_contour::ContourTraceAlgorithm::ConnectedComponentBoundary)
         }
+        "raster-boundary" | "raster_boundary" | "raster" => {
+            Ok(eidos_contour::ContourTraceAlgorithm::RasterBoundaryScan)
+        }
         _ => Err(
-            "--roi-contour-algorithm must be suzuki-external, link-runs-external, or component-external"
+            "--roi-contour-algorithm must be suzuki-external, suzuki-ccomp, link-runs-external, component-external, or raster-boundary"
                 .into(),
         ),
     }
@@ -13672,10 +24136,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cm5_golden_2995_profile_expands_current_detector_flags() {
+    fn cm5_golden_3000_profile_expands_current_detector_flags() {
         let args = expand_profile_args(vec![
             "--profile".to_string(),
-            "cm5-golden-2995".to_string(),
+            "cm5-golden-3000".to_string(),
             "--raw-gray".to_string(),
             "input.raw".to_string(),
             "--width".to_string(),
@@ -13687,15 +24151,15 @@ mod tests {
 
         assert_eq!(
             args[8..].iter().map(String::as_str).collect::<Vec<_>>(),
-            golden_2995_expected_profile_defaults()
+            golden_3000_expected_profile_defaults()
         );
     }
 
     #[test]
-    fn cm5_golden_2995_profile_allows_explicit_overrides() {
+    fn cm5_golden_3000_profile_allows_explicit_overrides() {
         let args = expand_profile_args(vec![
             "--profile".to_string(),
-            "cm5-golden-2995".to_string(),
+            "cm5-golden-3000".to_string(),
             "--mask-radius".to_string(),
             "7".to_string(),
         ])
@@ -13705,22 +24169,30 @@ mod tests {
     }
 
     #[test]
-    fn cm5_golden_2995_profile_keeps_core_behavior_flags() {
-        let defaults = golden_2995_expected_profile_defaults();
+    fn cm5_golden_3000_profile_keeps_core_behavior_flags() {
+        let defaults = golden_3000_expected_profile_defaults();
 
-        assert_flag_value(&defaults, "--quad-proposal-mode", "dp-fallback-run-boundary-extrema");
+        assert_flag_value(
+            &defaults,
+            "--quad-proposal-mode",
+            "dp-fallback-run-boundary-hull-dp",
+        );
         assert_flag_value(&defaults, "--decode-sample-mode", "mean3x3-best-hamming");
         assert_flag_value(&defaults, "--mask-radius", "5");
+        assert_flag_value(&defaults, "--mask-offset", "4");
+        assert!(defaults.contains(&"--detection-corners-top-left"));
+        assert!(!defaults.contains(&"--detection-refine-edges"));
+        assert!(!defaults.contains(&"--detection-refine-side-offset"));
         assert_flag_value(&defaults, "--rayon-threads", "2");
         assert!(defaults.contains(&"--roi-quads-local-mask"));
     }
 
     #[test]
-    fn cm5_golden_2995_profile_aliases_are_locked_to_same_defaults() {
+    fn cm5_golden_3000_profile_aliases_are_locked_to_same_defaults() {
         for alias in [
-            "cm5-golden-2995",
-            "golden-2995",
-            "cm5-native-2995",
+            "cm5-golden-3000",
+            "golden-3000",
+            "cm5-native-3000",
             "golden",
         ] {
             let args = expand_profile_args(vec!["--profile".to_string(), alias.to_string()])
@@ -13728,12 +24200,290 @@ mod tests {
 
             assert_eq!(
                 args[2..].iter().map(String::as_str).collect::<Vec<_>>(),
-                golden_2995_expected_profile_defaults()
+                golden_3000_expected_profile_defaults()
             );
         }
     }
 
-    fn golden_2995_expected_profile_defaults() -> Vec<&'static str> {
+    #[test]
+    fn old_2995_profile_aliases_are_rejected_after_soft_reset() {
+        for alias in ["cm5-golden-2995", "golden-2995", "cm5-native-2995"] {
+            let result = expand_profile_args(vec!["--profile".to_string(), alias.to_string()]);
+
+            assert!(result.is_err(), "{alias} should not select a baseline");
+        }
+    }
+
+    #[test]
+    fn cm5_universal_3000_profile_locks_rescue_and_speed_flags() {
+        let args = expand_profile_args(vec![
+            "--profile".to_string(),
+            "cm5-universal-3000".to_string(),
+        ])
+        .expect("profile expands");
+        let defaults = args[2..].iter().map(String::as_str).collect::<Vec<_>>();
+
+        assert_flag_value(
+            &defaults,
+            "--quad-proposal-mode",
+            "dp-fallback-run-boundary-hull-dp",
+        );
+        assert_flag_value(&defaults, "--roi-contour-algorithm", "suzuki-ccomp");
+        assert_flag_value(&defaults, "--mask-radius", "5");
+        assert_flag_value(&defaults, "--mask-offset", "9");
+        assert_flag_value(&defaults, "--max-aspect-x100", "240");
+        assert!(defaults.contains(&"--detection-corners-top-left"));
+        assert!(!defaults.contains(&"--detection-refine-edges"));
+        assert!(!defaults.contains(&"--detection-refine-side-offset"));
+        assert_flag_value(&defaults, "--min-extent-percent", "22");
+        assert_flag_value(&defaults, "--rescue-min-extent-percent", "20");
+        assert_flag_value(&defaults, "--rescue-min-side", "60");
+        assert_flag_value(&defaults, "--rescue-min-area", "1600");
+        assert!(!defaults.contains(&"--component-bbox-predecode-skip-rois"));
+        assert!(defaults.contains(&"--run-boundary-postdecode-rescue-rois"));
+        assert_flag_value(
+            &defaults,
+            "--run-boundary-postdecode-rescue-min-rois-after-two-detections",
+            "4",
+        );
+        assert!(!defaults.contains(&"--tile-roi-rescue"));
+        assert_flag_value(&defaults, "--tile-roi-rescue-max-rois", "1");
+        assert_flag_value(&defaults, "--tile-roi-rescue-max-normal-roi-area", "5000");
+        assert_flag_value(&defaults, "--tile-roi-rescue-min-rois", "16");
+        assert_flag_value(&defaults, "--tile-roi-rescue-min-rois-min-area", "70000");
+        assert_flag_value(&defaults, "--tile-roi-rescue-band-min-rois", "10");
+        assert_flag_value(&defaults, "--tile-roi-rescue-band-max-rois", "10");
+        assert_flag_value(&defaults, "--tile-roi-rescue-mask-radius", "11");
+        assert_flag_value(&defaults, "--tile-roi-rescue-alt-band-min-rois", "2");
+        assert_flag_value(&defaults, "--tile-roi-rescue-alt-band-max-rois", "2");
+        assert_flag_value(&defaults, "--tile-roi-rescue-alt-band-max-area", "9000");
+        assert_flag_value(
+            &defaults,
+            "--tile-roi-rescue-alt-band-max-single-roi-area",
+            "5000",
+        );
+        assert_flag_value(&defaults, "--rayon-threads", "2");
+        assert!(defaults.contains(&"--detection-dedup-prefer-first"));
+    }
+
+    #[test]
+    fn realtime_standard_args_use_universal_3000_core_settings() {
+        let args = realtime_standard_args(1280, 800, ArucoDictionaryKind::AprilTag16h5);
+
+        assert_eq!(args.dictionary, ArucoDictionaryKind::AprilTag16h5);
+        assert_eq!(args.mask_radius, 5);
+        assert_eq!(args.mask_offset, 9);
+        assert_eq!(args.mask_split_y, Some(376));
+        assert_eq!(args.min_extent_percent, 22);
+        assert_eq!(args.rescue_min_extent_percent, Some(20));
+        assert_eq!(args.rescue_min_side, 60);
+        assert_eq!(args.rescue_min_area, 1600);
+        assert!(matches!(
+            args.quad_proposal_mode,
+            QuadProposalMode::DouglasPeuckerFallbackRunBoundaryHullDp
+        ));
+        assert!(!args.component_bbox_predecode_skip_rois);
+        assert!(args.run_boundary_postdecode_rescue_rois);
+        assert_eq!(
+            args.run_boundary_postdecode_rescue_min_rois_after_two_detections,
+            4
+        );
+        assert!(!args.tile_roi_rescue);
+        assert_eq!(args.tile_roi_rescue_max_rois, 1);
+        assert_eq!(args.tile_roi_rescue_min_rois, 16);
+        assert_eq!(args.tile_roi_rescue_alt_band_max_area, 9000);
+        assert_eq!(args.tile_roi_rescue_alt_band_max_single_roi_area, 5000);
+        assert_eq!(args.tile_roi_rescue_mask_radius, Some(11));
+        assert_eq!(args.tile_roi_rescue_mask_offset, Some(2));
+        assert_eq!(args.mask_row_bands, 2);
+        assert_eq!(args.rayon_threads, Some(2));
+        assert!(args.detection_corners_top_left);
+        assert!(args.detection_dedup_prefer_first);
+        assert!(!args.detection_refine_edges);
+        assert!(!args.detection_refine_side_offset);
+        assert_eq!(args.detection_refine_search_px, 16);
+        assert!(!args.detection_refine_outermost);
+    }
+
+    #[test]
+    fn tile_roi_rescue_trigger_avoids_robot_sheet_sweep_tail() {
+        let mut args = realtime_standard_args(1280, 800, ArucoDictionaryKind::AprilTag36h11);
+        args.tile_roi_rescue = true;
+        let rois = [
+            FrameRoi {
+                x: 751,
+                y: 4,
+                width: 31,
+                height: 52,
+            },
+            FrameRoi {
+                x: 1170,
+                y: 5,
+                width: 56,
+                height: 26,
+            },
+        ];
+
+        assert!(!tile_roi_rescue_should_trigger(args, &[]));
+        assert!(!tile_roi_rescue_should_trigger(args, &rois));
+    }
+
+    #[test]
+    fn tile_roi_rescue_trigger_keeps_sheet_sweep_from_roi_evidence() {
+        let mut args = realtime_standard_args(1280, 960, ArucoDictionaryKind::AprilTag16h5);
+        args.tile_roi_rescue = true;
+        let rois = [
+            FrameRoi {
+                x: 818,
+                y: 720,
+                width: 52,
+                height: 66,
+            },
+            FrameRoi {
+                x: 1066,
+                y: 443,
+                width: 67,
+                height: 72,
+            },
+        ];
+
+        assert!(!tile_roi_rescue_should_trigger(args, &[]));
+        assert!(tile_roi_rescue_should_trigger(args, &rois));
+    }
+
+    #[test]
+    fn tile_roi_rescue_trigger_keeps_many_roi_rescue() {
+        let mut args = realtime_standard_args(1280, 800, ArucoDictionaryKind::AprilTag36h11);
+        args.tile_roi_rescue = true;
+        let rois = (0..16)
+            .map(|index| FrameRoi {
+                x: (index % 4) * 96,
+                y: (index / 4) * 96,
+                width: 80,
+                height: 80,
+            })
+            .collect::<Vec<_>>();
+
+        assert!(tile_roi_rescue_should_trigger(args, &rois));
+    }
+
+    #[test]
+    fn tile_rescue_is_not_deferred_by_resolution_only() {
+        let low_res = realtime_standard_args(640, 480, ArucoDictionaryKind::AprilTag16h5);
+        let native = realtime_standard_args(1280, 800, ArucoDictionaryKind::AprilTag36h11);
+
+        assert!(!realtime_should_defer_low_res_tile_rescue(low_res, 32));
+        assert!(!realtime_should_defer_low_res_tile_rescue(native, 32));
+    }
+
+    #[test]
+    fn under_detected_uses_large_radius_weak_rescue() {
+        let args = realtime_standard_args(640, 480, ArucoDictionaryKind::AprilTag16h5);
+        let rois = (0..24)
+            .map(|index| FrameRoi {
+                x: (index % 6) * 108,
+                y: (index / 6) * 64,
+                width: 30,
+                height: 30,
+            })
+            .collect::<Vec<_>>();
+        let rescue = realtime_weak_rescue_should_trigger(args, &[], 9, &rois)
+            .expect("under-detected frame should run weak rescue");
+
+        assert_eq!(rescue.mask_radius, 15);
+        assert_eq!(rescue.mask_offset, 1);
+        assert_eq!(rescue.merge_gap, 24);
+        assert!(!rescue.tile_roi_rescue);
+        assert_eq!(rescue.tile_roi_rescue_min_rois, usize::MAX);
+    }
+
+    #[test]
+    fn fragmented_sheet_at_twenty_four_detections_runs_weak_rescue() {
+        let args = realtime_standard_args(640, 480, ArucoDictionaryKind::AprilTag16h5);
+        let rois = (0..24)
+            .map(|index| FrameRoi {
+                x: (index % 6) * 108,
+                y: (index / 6) * 64,
+                width: 30,
+                height: 30,
+            })
+            .collect::<Vec<_>>();
+
+        assert!(realtime_weak_rescue_should_trigger(args, &[], 24, &rois).is_some());
+        assert!(realtime_weak_rescue_should_trigger(args, &[], 25, &rois).is_none());
+    }
+
+    #[test]
+    fn weak_rescue_scales_to_720p_from_roi_evidence() {
+        let args = realtime_standard_args(1280, 720, ArucoDictionaryKind::AprilTag16h5);
+        let rois = (0..24)
+            .map(|index| FrameRoi {
+                x: (index % 8) * 144,
+                y: (index / 8) * 128,
+                width: 52,
+                height: 52,
+            })
+            .collect::<Vec<_>>();
+
+        let rescue = realtime_weak_rescue_should_trigger(args, &[], 24, &rois)
+            .expect("720p fragmented sheet should run weak rescue");
+
+        assert_eq!(rescue.mask_radius, 15);
+        assert_eq!(rescue.mask_offset, 1);
+        assert_eq!(rescue.merge_gap, 36);
+    }
+
+    #[test]
+    fn sparse_wide_sheet_uses_low_offset_rescue() {
+        let args = realtime_standard_args(1280, 960, ArucoDictionaryKind::AprilTag16h5);
+        let rois = [
+            FrameRoi {
+                x: 0,
+                y: 16,
+                width: 224,
+                height: 260,
+            },
+            FrameRoi {
+                x: 473,
+                y: 717,
+                width: 26,
+                height: 20,
+            },
+            FrameRoi {
+                x: 1227,
+                y: 733,
+                width: 53,
+                height: 27,
+            },
+        ];
+
+        let rescue = realtime_weak_rescue_should_trigger(args, &[], 0, &rois)
+            .expect("sparse wide sheet should run the low-offset rescue");
+
+        assert_eq!(rescue.mask_radius, 11);
+        assert_eq!(rescue.mask_offset, -2);
+    }
+
+    #[test]
+    fn nearly_complete_sheet_uses_fill_in_rescue() {
+        let args = realtime_standard_args(640, 480, ArucoDictionaryKind::AprilTag16h5);
+        let rois = (0..30)
+            .map(|index| FrameRoi {
+                x: (index % 6) * 90,
+                y: (index / 6) * 80,
+                width: 56,
+                height: 56,
+            })
+            .collect::<Vec<_>>();
+
+        let rescue = realtime_weak_rescue_should_trigger(args, &[], 29, &rois)
+            .expect("near-complete sheet should run the fill-in rescue");
+
+        assert_eq!(rescue.mask_radius, 15);
+        assert_eq!(rescue.mask_offset, 4);
+    }
+
+    fn golden_3000_expected_profile_defaults() -> Vec<&'static str> {
         vec![
             "--roi-ccl",
             "run-length",
@@ -13745,11 +24495,11 @@ mod tests {
             "--roi-contour-algorithm",
             "suzuki-external",
             "--quad-proposal-mode",
-            "dp-fallback-run-boundary-extrema",
+            "dp-fallback-run-boundary-hull-dp",
             "--max-extent-percent",
             "90",
             "--max-aspect-x100",
-            "220",
+            "240",
             "--roi-pad",
             "0",
             "--roi-pad-max",
@@ -13759,16 +24509,18 @@ mod tests {
             "--mask-row-bands",
             "2",
             "--mask-split-y",
-            "376",
+            "384",
             "--mask-radius",
             "5",
+            "--mask-offset",
+            "4",
             "--decode-sample-mode",
             "mean3x3-best-hamming",
             "--detection-corners-top-left",
             "--min-width",
             "25",
             "--min-height",
-            "27",
+            "18",
             "--min-area",
             "380",
             "--min-extent-percent",
@@ -13781,6 +24533,12 @@ mod tests {
             "--roi-quad-workers",
             "2",
             "--roi-quads-local-mask",
+            "--detection-dedup-center-px",
+            "20",
+            "--detection-dedup-area-ratio-x100",
+            "40",
+            "--detection-dedup-corner-px",
+            "20",
         ]
     }
 
@@ -13837,6 +24595,37 @@ mod tests {
                 PointI { x: 3, y: 0 },
                 PointI { x: 0, y: 0 },
             ]
+        );
+    }
+
+    #[test]
+    fn rescue_trigger_postprocess_does_not_normalize_corners() {
+        let args = realtime_standard_args(200, 200, ArucoDictionaryKind::AprilTag16h5);
+        let gray = vec![128; args.width * args.height];
+        let raw_quad = ArucoQuad {
+            corners: [
+                PointI { x: 20, y: 20 },
+                PointI { x: 70, y: 20 },
+                PointI { x: 70, y: 70 },
+                PointI { x: 20, y: 70 },
+            ],
+        };
+        let mut detections = ArucoDetections {
+            items: vec![eidos_aruco::ArucoDetection2d {
+                id: 1,
+                rotation: 3,
+                hamming_distance: 0,
+                quad: raw_quad,
+            }],
+        };
+
+        postprocess_detections_for_rescue_trigger(args, &gray, &mut detections);
+        assert_eq!(detections.items[0].quad, raw_quad);
+
+        postprocess_detections(args, &gray, &mut detections);
+        assert_eq!(
+            detections.items[0].quad,
+            quad_start_marker_top_left(raw_quad, 3)
         );
     }
 }

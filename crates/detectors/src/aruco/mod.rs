@@ -19,7 +19,7 @@ use eidos_core::{
 use eidos_frame::FrameRoi;
 use eidos_mask::{
     AdaptiveMeanThreshold, AdaptiveMeanThresholdDiagnostics, AdaptiveThresholdConfig,
-    ThresholdArgs, ThresholdPolarity,
+    CompactRunImage, ThresholdArgs, ThresholdPolarity,
 };
 use std::time::Duration;
 
@@ -128,6 +128,16 @@ pub struct CandidateQuadFinderArgs<'a> {
 
 pub struct CandidateQuadFinderRoiArgs<'a> {
     pub mask: &'a MaskFrame,
+    pub roi: FrameRoi,
+}
+
+pub struct CandidateQuadFinderCompactRunBandsRoiArgs<'a, I>
+where
+    I: IntoIterator<Item = (usize, &'a CompactRunImage)>,
+{
+    pub frame_width: usize,
+    pub frame_height: usize,
+    pub bands: I,
     pub roi: FrameRoi,
 }
 
@@ -543,9 +553,13 @@ impl ArucoMaskPrep {
 
 impl CandidateQuadFinder {
     pub fn new(config: CandidateQuadFinderConfig) -> Self {
+        Self::new_with_external_only(config, true)
+    }
+
+    pub fn new_with_external_only(config: CandidateQuadFinderConfig, external_only: bool) -> Self {
         Self {
             contours: ContourFinder::new(ContourFinderConfig {
-                external_only: true,
+                external_only,
                 algorithm: config.contour_algorithm,
                 approximation: contour_approximation_for_candidate_source(
                     config.contour_algorithm,
@@ -714,6 +728,34 @@ impl CandidateQuadFinder {
         Ok(dst.items.len().saturating_sub(start_len))
     }
 
+    pub fn apply_compact_run_bands_roi_quads_into_no_metrics<'a, I>(
+        &mut self,
+        args: CandidateQuadFinderCompactRunBandsRoiArgs<'a, I>,
+        dst: &mut ArucoQuads,
+    ) -> EidosResult<usize>
+    where
+        I: IntoIterator<Item = (usize, &'a CompactRunImage)>,
+    {
+        let (contours, measurements) = self
+            .contours
+            .apply_compact_run_bands_roi_with_offset_no_metrics(
+                args.frame_width,
+                args.frame_height,
+                args.bands,
+                args.roi,
+            )?;
+        let candidates = self
+            .extractor
+            .apply_with_measurements_no_report(contours, measurements)?;
+        let start_len = dst.items.len();
+        dst.items.reserve(candidates.items.len());
+        for candidate in &candidates.items {
+            dst.items
+                .push(aruco_quad_from_points(candidate.quad.corners));
+        }
+        Ok(dst.items.len().saturating_sub(start_len))
+    }
+
     pub fn apply_roi_quads_into_with_report(
         &mut self,
         args: CandidateQuadFinderRoiArgs<'_>,
@@ -764,16 +806,13 @@ impl CandidateQuadFinder {
 }
 
 fn contour_approximation_for_candidate_source(
-    algorithm: ContourTraceAlgorithm,
+    _algorithm: ContourTraceAlgorithm,
     preserve_contour_points: bool,
 ) -> ContourApproximationMode {
     if preserve_contour_points {
         return ContourApproximationMode::None;
     }
-    match algorithm {
-        ContourTraceAlgorithm::SuzukiAbeCcompBorderFollowing => ContourApproximationMode::None,
-        _ => ContourApproximationMode::ChainApproxSimple,
-    }
+    ContourApproximationMode::ChainApproxSimple
 }
 
 fn apply_candidate_contours<'a>(

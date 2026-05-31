@@ -1130,7 +1130,6 @@ pub(crate) fn adaptive_mean_radius5_strided_compact_runs_range_u16<const STRIDE:
     }
 
     let column_sums = scratch.named_u16s("adaptive-radius5-column-sums", width);
-    let full_upper_table = rounded_threshold_upper_table(121, config.offset);
     #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
     let column_init_start = std::time::Instant::now();
     column_sums.fill(0);
@@ -1223,7 +1222,6 @@ pub(crate) fn adaptive_mean_radius5_strided_compact_runs_range_u16<const STRIDE:
             width,
             vertical_count,
             config.offset,
-            &full_upper_table,
             polarity,
             dst,
         );
@@ -1278,7 +1276,6 @@ fn adaptive_mean_radius5_contiguous_compact_runs_range_u16(
     };
 
     let column_sums = scratch.named_u16s("adaptive-radius5-column-sums", width);
-    let full_upper_table = rounded_threshold_upper_table(121, config.offset);
     #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
     let column_init_start = std::time::Instant::now();
     column_sums.fill(0);
@@ -1364,7 +1361,6 @@ fn adaptive_mean_radius5_contiguous_compact_runs_range_u16(
             width,
             vertical_count,
             config.offset,
-            &full_upper_table,
             polarity,
             dst,
         );
@@ -1429,6 +1425,64 @@ pub(crate) fn adaptive_mean_strided_compact_runs_range_u16<const STRIDE: usize>(
         let y_max = y.saturating_add(radius).min(height.saturating_sub(1));
         #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
         let column_update_start = std::time::Instant::now();
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        {
+            if STRIDE == 1
+                && (radius == 6 || radius == 7)
+                && summed_y_min.saturating_add(1) == y_min
+                && summed_y_max.saturating_add(1) == y_max
+            {
+                let old_row = src.row(summed_y_min)?;
+                let new_row = src.row(summed_y_max + 1)?;
+                let src_row = src.row(y)?;
+                summed_y_min += 1;
+                summed_y_max += 1;
+                let mut run_start = usize::MAX;
+                match radius {
+                    6 => {
+                        super::neon::adaptive_mean_box_add_sub_threshold_row_compact_runs_shrn_u16::<
+                            6,
+                        >(
+                            src_row.data(),
+                            new_row.data(),
+                            old_row.data(),
+                            STRIDE,
+                            column_sums,
+                            width,
+                            config.offset,
+                            polarity,
+                            &mut run_start,
+                            dst,
+                        );
+                    }
+                    7 => {
+                        super::neon::adaptive_mean_box_add_sub_threshold_row_compact_runs_shrn_u16::<
+                            7,
+                        >(
+                            src_row.data(),
+                            new_row.data(),
+                            old_row.data(),
+                            STRIDE,
+                            column_sums,
+                            width,
+                            config.offset,
+                            polarity,
+                            &mut run_start,
+                            dst,
+                        );
+                    }
+                    _ => unreachable!("radius is checked above"),
+                }
+                #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+                {
+                    diagnostics.column_update_ns = diagnostics
+                        .column_update_ns
+                        .saturating_add(column_update_start.elapsed().as_nanos());
+                    diagnostics.rows_processed = diagnostics.rows_processed.saturating_add(1);
+                }
+                continue;
+            }
+        }
         while summed_y_min < y_min && summed_y_max < y_max {
             let old_row = src.row(summed_y_min)?;
             summed_y_max += 1;
@@ -3257,7 +3311,6 @@ pub(crate) fn adaptive_mean_radius5_threshold_luma_row_compact_runs_u16<const ST
     width: usize,
     vertical_count: u32,
     offset: i16,
-    full_upper_table: &[u32; 256],
     polarity: ThresholdPolarity,
     runs: &mut CompactRunImage,
 ) {
@@ -3298,13 +3351,6 @@ pub(crate) fn adaptive_mean_radius5_threshold_luma_row_compact_runs_u16<const ST
             .map(u32::from)
             .sum::<u32>();
         let count = FULL_WIDTH.saturating_mul(vertical_count).max(1);
-        let row_upper_table;
-        let upper_table = if count == 121 {
-            full_upper_table
-        } else {
-            row_upper_table = rounded_threshold_upper_table(count, offset);
-            &row_upper_table
-        };
         let half_count = count / 2;
         let interior_end = width - RADIUS;
         #[cfg(all(feature = "neon", target_arch = "aarch64"))]
@@ -3353,31 +3399,34 @@ pub(crate) fn adaptive_mean_radius5_threshold_luma_row_compact_runs_u16<const ST
                 .map(u32::from)
                 .sum::<u32>();
         }
-        while x < interior_end {
-            let thresholded = rounded_mean_threshold_value_with_table(
-                src_data[x * STRIDE],
-                window_sum,
-                half_count,
-                upper_table,
-            );
-            let foreground = (thresholded != 0) ^ invert;
-            if foreground {
-                if run_start == NO_RUN {
-                    run_start = x;
+        if x < interior_end {
+            let upper_table = rounded_threshold_upper_table(count, offset);
+            while x < interior_end {
+                let thresholded = rounded_mean_threshold_value_with_table(
+                    src_data[x * STRIDE],
+                    window_sum,
+                    half_count,
+                    &upper_table,
+                );
+                let foreground = (thresholded != 0) ^ invert;
+                if foreground {
+                    if run_start == NO_RUN {
+                        run_start = x;
+                    }
+                } else if run_start != NO_RUN {
+                    runs.push_run_reserved(RowRun {
+                        start_x: run_start as u16,
+                        end_x: x as u16,
+                    });
+                    run_start = NO_RUN;
                 }
-            } else if run_start != NO_RUN {
-                runs.push_run_reserved(RowRun {
-                    start_x: run_start as u16,
-                    end_x: x as u16,
-                });
-                run_start = NO_RUN;
+                if x + 1 < interior_end {
+                    window_sum = window_sum
+                        .saturating_sub(u32::from(column_sums[x - RADIUS]))
+                        .saturating_add(u32::from(column_sums[x + RADIUS + 1]));
+                }
+                x += 1;
             }
-            if x + 1 < interior_end {
-                window_sum = window_sum
-                    .saturating_sub(u32::from(column_sums[x - RADIUS]))
-                    .saturating_add(u32::from(column_sums[x + RADIUS + 1]));
-            }
-            x += 1;
         }
     }
 
@@ -3498,6 +3547,369 @@ pub(crate) fn adaptive_mean_threshold_luma_row_compact_runs_u16<const STRIDE: us
                         runs,
                     )
                 }
+                8..=31 => match radius {
+                    8 => {
+                        super::neon::adaptive_mean_large_box_offset_threshold_row_compact_runs_u16::<
+                            8,
+                        >(
+                            src_data,
+                            STRIDE,
+                            column_sums,
+                            width,
+                            offset,
+                            polarity,
+                            &mut run_start,
+                            runs,
+                            vertical_count,
+                        )
+                    }
+                    9 => {
+                        super::neon::adaptive_mean_large_box_offset_threshold_row_compact_runs_u16::<
+                            9,
+                        >(
+                            src_data,
+                            STRIDE,
+                            column_sums,
+                            width,
+                            offset,
+                            polarity,
+                            &mut run_start,
+                            runs,
+                            vertical_count,
+                        )
+                    }
+                    10 => {
+                        super::neon::adaptive_mean_large_box_offset_threshold_row_compact_runs_u16::<
+                            10,
+                        >(
+                            src_data,
+                            STRIDE,
+                            column_sums,
+                            width,
+                            offset,
+                            polarity,
+                            &mut run_start,
+                            runs,
+                            vertical_count,
+                        )
+                    }
+                    11 => {
+                        super::neon::adaptive_mean_large_box_offset_threshold_row_compact_runs_u16::<
+                            11,
+                        >(
+                            src_data,
+                            STRIDE,
+                            column_sums,
+                            width,
+                            offset,
+                            polarity,
+                            &mut run_start,
+                            runs,
+                            vertical_count,
+                        )
+                    }
+                    12 => {
+                        super::neon::adaptive_mean_large_box_offset_threshold_row_compact_runs_u16::<
+                            12,
+                        >(
+                            src_data,
+                            STRIDE,
+                            column_sums,
+                            width,
+                            offset,
+                            polarity,
+                            &mut run_start,
+                            runs,
+                            vertical_count,
+                        )
+                    }
+                    13 => {
+                        super::neon::adaptive_mean_large_box_offset_threshold_row_compact_runs_u16::<
+                            13,
+                        >(
+                            src_data,
+                            STRIDE,
+                            column_sums,
+                            width,
+                            offset,
+                            polarity,
+                            &mut run_start,
+                            runs,
+                            vertical_count,
+                        )
+                    }
+                    14 => {
+                        super::neon::adaptive_mean_large_box_offset_threshold_row_compact_runs_u16::<
+                            14,
+                        >(
+                            src_data,
+                            STRIDE,
+                            column_sums,
+                            width,
+                            offset,
+                            polarity,
+                            &mut run_start,
+                            runs,
+                            vertical_count,
+                        )
+                    }
+                    15 => {
+                        super::neon::adaptive_mean_large_box_offset_threshold_row_compact_runs_u16::<
+                            15,
+                        >(
+                            src_data,
+                            STRIDE,
+                            column_sums,
+                            width,
+                            offset,
+                            polarity,
+                            &mut run_start,
+                            runs,
+                            vertical_count,
+                        )
+                    }
+                    16 => {
+                        super::neon::adaptive_mean_large_box_offset_threshold_row_compact_runs_u16::<
+                            16,
+                        >(
+                            src_data,
+                            STRIDE,
+                            column_sums,
+                            width,
+                            offset,
+                            polarity,
+                            &mut run_start,
+                            runs,
+                            vertical_count,
+                        )
+                    }
+                    17 => {
+                        super::neon::adaptive_mean_large_box_offset_threshold_row_compact_runs_u16::<
+                            17,
+                        >(
+                            src_data,
+                            STRIDE,
+                            column_sums,
+                            width,
+                            offset,
+                            polarity,
+                            &mut run_start,
+                            runs,
+                            vertical_count,
+                        )
+                    }
+                    18 => {
+                        super::neon::adaptive_mean_large_box_offset_threshold_row_compact_runs_u16::<
+                            18,
+                        >(
+                            src_data,
+                            STRIDE,
+                            column_sums,
+                            width,
+                            offset,
+                            polarity,
+                            &mut run_start,
+                            runs,
+                            vertical_count,
+                        )
+                    }
+                    19 => {
+                        super::neon::adaptive_mean_large_box_offset_threshold_row_compact_runs_u16::<
+                            19,
+                        >(
+                            src_data,
+                            STRIDE,
+                            column_sums,
+                            width,
+                            offset,
+                            polarity,
+                            &mut run_start,
+                            runs,
+                            vertical_count,
+                        )
+                    }
+                    20 => {
+                        super::neon::adaptive_mean_large_box_offset_threshold_row_compact_runs_u16::<
+                            20,
+                        >(
+                            src_data,
+                            STRIDE,
+                            column_sums,
+                            width,
+                            offset,
+                            polarity,
+                            &mut run_start,
+                            runs,
+                            vertical_count,
+                        )
+                    }
+                    21 => {
+                        super::neon::adaptive_mean_large_box_offset_threshold_row_compact_runs_u16::<
+                            21,
+                        >(
+                            src_data,
+                            STRIDE,
+                            column_sums,
+                            width,
+                            offset,
+                            polarity,
+                            &mut run_start,
+                            runs,
+                            vertical_count,
+                        )
+                    }
+                    22 => {
+                        super::neon::adaptive_mean_large_box_offset_threshold_row_compact_runs_u16::<
+                            22,
+                        >(
+                            src_data,
+                            STRIDE,
+                            column_sums,
+                            width,
+                            offset,
+                            polarity,
+                            &mut run_start,
+                            runs,
+                            vertical_count,
+                        )
+                    }
+                    23 => {
+                        super::neon::adaptive_mean_large_box_offset_threshold_row_compact_runs_u16::<
+                            23,
+                        >(
+                            src_data,
+                            STRIDE,
+                            column_sums,
+                            width,
+                            offset,
+                            polarity,
+                            &mut run_start,
+                            runs,
+                            vertical_count,
+                        )
+                    }
+                    24 => {
+                        super::neon::adaptive_mean_large_box_offset_threshold_row_compact_runs_u16::<
+                            24,
+                        >(
+                            src_data,
+                            STRIDE,
+                            column_sums,
+                            width,
+                            offset,
+                            polarity,
+                            &mut run_start,
+                            runs,
+                            vertical_count,
+                        )
+                    }
+                    25 => {
+                        super::neon::adaptive_mean_large_box_offset_threshold_row_compact_runs_u16::<
+                            25,
+                        >(
+                            src_data,
+                            STRIDE,
+                            column_sums,
+                            width,
+                            offset,
+                            polarity,
+                            &mut run_start,
+                            runs,
+                            vertical_count,
+                        )
+                    }
+                    26 => {
+                        super::neon::adaptive_mean_large_box_offset_threshold_row_compact_runs_u16::<
+                            26,
+                        >(
+                            src_data,
+                            STRIDE,
+                            column_sums,
+                            width,
+                            offset,
+                            polarity,
+                            &mut run_start,
+                            runs,
+                            vertical_count,
+                        )
+                    }
+                    27 => {
+                        super::neon::adaptive_mean_large_box_offset_threshold_row_compact_runs_u16::<
+                            27,
+                        >(
+                            src_data,
+                            STRIDE,
+                            column_sums,
+                            width,
+                            offset,
+                            polarity,
+                            &mut run_start,
+                            runs,
+                            vertical_count,
+                        )
+                    }
+                    28 => {
+                        super::neon::adaptive_mean_large_box_offset_threshold_row_compact_runs_u16::<
+                            28,
+                        >(
+                            src_data,
+                            STRIDE,
+                            column_sums,
+                            width,
+                            offset,
+                            polarity,
+                            &mut run_start,
+                            runs,
+                            vertical_count,
+                        )
+                    }
+                    29 => {
+                        super::neon::adaptive_mean_large_box_offset_threshold_row_compact_runs_u16::<
+                            29,
+                        >(
+                            src_data,
+                            STRIDE,
+                            column_sums,
+                            width,
+                            offset,
+                            polarity,
+                            &mut run_start,
+                            runs,
+                            vertical_count,
+                        )
+                    }
+                    30 => {
+                        super::neon::adaptive_mean_large_box_offset_threshold_row_compact_runs_u16::<
+                            30,
+                        >(
+                            src_data,
+                            STRIDE,
+                            column_sums,
+                            width,
+                            offset,
+                            polarity,
+                            &mut run_start,
+                            runs,
+                            vertical_count,
+                        )
+                    }
+                    31 => {
+                        super::neon::adaptive_mean_large_box_offset_threshold_row_compact_runs_u16::<
+                            31,
+                        >(
+                            src_data,
+                            STRIDE,
+                            column_sums,
+                            width,
+                            offset,
+                            polarity,
+                            &mut run_start,
+                            runs,
+                            vertical_count,
+                        )
+                    }
+                    _ => radius,
+                },
                 _ => radius,
             }
         } else {

@@ -5,8 +5,8 @@ use std::{
 };
 
 use eidos_aruco::{
-    dictionary, ArucoDictionaryKind, ArucoQuad, ArucoQuads, BitGridSampleMode,
-    BitGridSamplerConfig, DecodeQuadsArgs, QuadDetectionDecoder, QuadDetectionDecoderConfig,
+    ArucoDictionaryKind, ArucoQuad, ArucoQuads, BitGridSampleMode, BitGridSamplerConfig,
+    DecodeQuadsArgs, QuadDetectionDecoder, QuadDetectionDecoderConfig, dictionary,
 };
 use eidos_core::{ColorSpace, FourCc, FrameLease, LumaFrame, MediaFormat, Resolution};
 use eidos_geometry::PointI;

@@ -7,29 +7,20 @@ use std::{
     time::Instant,
 };
 
-use eidos_aruco::{
-    ArucoDetection2d, ArucoDetections, ArucoDictionaryKind, ArucoQuads, BitGridSampleMode,
-    BitGridSamplerConfig, DecodeQuadsArgs, QuadDetectionDecoder, QuadDetectionDecoderConfig,
-    dictionary,
-};
-use eidos_core::{ColorSpace, FourCc, FrameLease, LumaFrame, MaskFrame, MediaFormat, Resolution};
-use eidos_detectors::aruco::{
-    ArucoDetector, ArucoDetectorConfig, ArucoMaskPrep, ArucoMaskPrepArgs, ArucoMaskPrepConfig,
-    CandidateQuadFinder, CandidateQuadFinderConfig, CandidateQuadFinderRoiArgs,
-};
+#[path = "video_aruco_component_prefilter.rs"]
+#[allow(dead_code, unused_mut, unused_variables)]
+mod component_prefilter;
+
+use eidos_aruco::{ArucoDetection2d, ArucoDictionaryKind, ArucoQuad};
+use eidos_core::{ColorSpace, FourCc, MaskFrame, MediaFormat, Resolution};
 use eidos_frame::FrameRoi;
-use eidos_mask::{
-    BinaryRun, BoxLocalHighPassThreshold, BoxLocalHighPassThresholdConfig, ConnectedComponents,
-    ConnectedComponentsAlgorithm, ConnectedComponentsArgs, RunImage, ThresholdArgs,
-};
-#[cfg(feature = "rayon")]
-use rayon::prelude::*;
 
 #[derive(Clone, Copy)]
 struct Args {
     width: usize,
     height: usize,
     max_frames: Option<usize>,
+    dictionary: ArucoDictionaryKind,
     min_width: u32,
     min_height: u32,
     min_area: u32,
@@ -53,9 +44,7 @@ struct Args {
     quad_dp_fraction_x1000: u32,
     decode_threshold: u8,
     decode_border_bits: u8,
-    decode_sample_mode: BitGridSampleMode,
     decode_corrections: Option<u8>,
-    mask_mode: MaskMode,
     skip_baseline: bool,
     raw_rgb_stage: Option<OutputStage>,
 }
@@ -77,94 +66,11 @@ enum InputSource {
 }
 
 #[derive(Clone, Copy)]
-enum MaskMode {
-    AdaptiveMean,
-    BoxLocalHighPass,
-}
-
-#[derive(Clone, Copy)]
 enum OutputStage {
     Regions,
     Threshold,
     ThresholdRegions,
     Detections,
-}
-
-type HighPassRunBand = (BoxLocalHighPassThreshold, Vec<BinaryRun>);
-
-fn new_high_pass_run_bands(args: Args) -> Vec<HighPassRunBand> {
-    let band_count = args.mask_row_bands.max(1);
-    (0..band_count)
-        .map(|_| {
-            (
-                BoxLocalHighPassThreshold::new(BoxLocalHighPassThresholdConfig {
-                    radius: args.mask_radius,
-                    dark_contrast: args.mask_offset,
-                }),
-                Vec::new(),
-            )
-        })
-        .collect()
-}
-
-#[cfg(feature = "rayon")]
-fn apply_high_pass_runs_row_bands(
-    args: Args,
-    src: &FrameLease,
-    dst: &mut RunImage,
-    bands: &mut [HighPassRunBand],
-) -> Result<(), Box<dyn std::error::Error>> {
-    let band_count = args.mask_row_bands.max(1).min(args.height).min(bands.len());
-    if band_count <= 1 {
-        if let Some((threshold, _)) = bands.first_mut() {
-            threshold.apply_runs(src, dst)?;
-            return Ok(());
-        }
-    }
-
-    let band_height = args.height.div_ceil(band_count).max(1);
-    bands[..band_count]
-        .par_iter_mut()
-        .enumerate()
-        .try_for_each(|(band_index, (threshold, runs))| {
-            runs.clear();
-            let row_start = band_index.saturating_mul(band_height).min(args.height);
-            let row_end = row_start.saturating_add(band_height).min(args.height);
-            if row_start < row_end {
-                runs.reserve(
-                    args.width
-                        .saturating_mul(row_end - row_start)
-                        .saturating_div(32),
-                );
-                threshold.apply_runs_range(src, runs, row_start, row_end)?;
-            }
-            Ok::<(), eidos_core::EidosError>(())
-        })?;
-
-    let total_runs = bands[..band_count]
-        .iter()
-        .map(|(_, runs)| runs.len())
-        .sum::<usize>();
-    dst.reset_dimensions(args.width as u32, args.height as u32);
-    dst.reserve_runs(total_runs);
-    dst.rebuild_from_sorted_runs(
-        args.width as u32,
-        args.height as u32,
-        bands[..band_count]
-            .iter()
-            .flat_map(|(_, runs)| runs.iter().copied()),
-    )?;
-    Ok(())
-}
-
-#[cfg(not(feature = "rayon"))]
-fn apply_high_pass_runs_row_bands(
-    _args: Args,
-    _src: &FrameLease,
-    _dst: &mut RunImage,
-    _bands: &mut [HighPassRunBand],
-) -> Result<(), Box<dyn std::error::Error>> {
-    Err("--mask-row-bands for box-high-pass requires the rayon feature".into())
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -184,6 +90,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         height: arg_value(&raw, "--height")
             .ok_or("--height is required")?
             .parse()?,
+        dictionary: arg_value(&raw, "--dictionary")
+            .map(|value| parse_dictionary(&value))
+            .transpose()?
+            .unwrap_or(ArucoDictionaryKind::AprilTag36h11),
         max_frames: arg_value(&raw, "--max-frames")
             .map(|value| value.parse())
             .transpose()?,
@@ -254,11 +164,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         mask_radius: arg_value(&raw, "--mask-radius")
             .map(|value| value.parse())
             .transpose()?
-            .unwrap_or(ArucoMaskPrepConfig::default().adaptive.radius),
+            .unwrap_or(5),
         mask_offset: arg_value(&raw, "--mask-offset")
             .map(|value| value.parse())
             .transpose()?
-            .unwrap_or(ArucoMaskPrepConfig::default().adaptive.offset),
+            .unwrap_or(8),
         mask_row_bands: arg_value(&raw, "--mask-row-bands")
             .map(|value| value.parse())
             .transpose()?
@@ -266,7 +176,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         quad_dp_fraction_x1000: arg_value(&raw, "--quad-dp-fraction-x1000")
             .map(|value| value.parse())
             .transpose()?
-            .unwrap_or(CandidateQuadFinderConfig::default().douglas_peucker_fraction_x1000),
+            .unwrap_or(50),
         decode_threshold: arg_value(&raw, "--decode-threshold")
             .map(|value| value.parse())
             .transpose()?
@@ -275,22 +185,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .map(|value| value.parse())
             .transpose()?
             .unwrap_or(1),
-        decode_sample_mode: parse_decode_sample_mode(
-            &arg_value(&raw, "--decode-sample-mode").unwrap_or_else(|| "point".to_string()),
-        )?,
         decode_corrections: arg_value(&raw, "--decode-corrections")
             .map(|value| value.parse())
             .transpose()?,
-        mask_mode: match arg_value(&raw, "--mask-mode")
-            .unwrap_or_else(|| "adaptive-mean".to_string())
-            .as_str()
-        {
-            "adaptive-mean" | "adaptive_mean" => MaskMode::AdaptiveMean,
-            "box-high-pass" | "box_high_pass" | "high-pass" | "high_pass" => {
-                MaskMode::BoxLocalHighPass
-            }
-            _ => return Err("--mask-mode must be adaptive-mean or box-high-pass".into()),
-        },
         skip_baseline: flag_present(&raw, "--skip-baseline"),
         raw_rgb_stage: arg_value(&raw, "--raw-rgb-stage")
             .map(|value| parse_output_stage(&value))
@@ -353,47 +250,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut rgb = vec![0u8; rgb_bytes];
     let mut gray = vec![0u8; frame_pixels];
     let mut mask_rgb = vec![0u8; rgb_bytes];
-    let mut src = luma_frame(args.width, args.height)?;
-    let mut mask = mask_frame(args.width, args.height)?;
-    let mut run_image = RunImage::new(args.width as u32, args.height as u32);
-    let mut mask_prep = ArucoMaskPrep::new(ArucoMaskPrepConfig::default());
-    let mut ccl = ConnectedComponents::with_algorithm(ConnectedComponentsAlgorithm::RunLength);
-    let mut quad_finder = CandidateQuadFinder::new(CandidateQuadFinderConfig {
-        min_width: args.min_width,
-        min_height: args.min_height,
-        min_points: 4,
-        contour_algorithm: eidos_contour::ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing,
-        douglas_peucker_fraction_x1000: args.quad_dp_fraction_x1000,
-        ..CandidateQuadFinderConfig::default()
-    });
-    let mut high_pass_threshold = BoxLocalHighPassThreshold::new(BoxLocalHighPassThresholdConfig {
-        radius: args.mask_radius,
-        dark_contrast: args.mask_offset,
-    });
-    let mut high_pass_run_bands = new_high_pass_run_bands(args);
-    let dictionary = dictionary(ArucoDictionaryKind::AprilTag36h11);
-    let mut decoder = QuadDetectionDecoder::new_with_config(
-        dictionary,
-        QuadDetectionDecoderConfig {
-            max_correction_bits: args
-                .decode_corrections
-                .unwrap_or(dictionary.max_correction_bits),
-            sampler: BitGridSamplerConfig {
-                marker_size: dictionary.marker_size,
-                threshold: args.decode_threshold,
-                border_bits: args.decode_border_bits,
-                sample_mode: args.decode_sample_mode,
-            },
-        },
-    );
-    let mut roi_quads = ArucoQuads::default();
-    let mut detections = ArucoDetections::default();
-    let mut baseline_config = ArucoDetectorConfig::default();
-    baseline_config.dictionary = ArucoDictionaryKind::AprilTag36h11;
-    baseline_config.max_correction_bits = dictionary.max_correction_bits;
-    baseline_config.quads.contour_algorithm =
-        eidos_contour::ContourTraceAlgorithm::SuzukiAbeExternalBorderFollowing;
-    let mut baseline = (!args.skip_baseline).then(|| ArucoDetector::new(baseline_config));
+    let mut detector = component_prefilter::RealtimeComponentPrefilterDetector::new(
+        args.width,
+        args.height,
+        args.dictionary,
+    )?;
 
     let mut frames = 0usize;
     let mut component_detection_frames = 0usize;
@@ -404,66 +265,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if !read_frame(&mut input, &mut rgb, &mut gray)? {
             break;
         }
-        copy_gray_to_frame(&gray, &mut src)?;
-
-        if let Some(baseline) = &mut baseline {
-            let baseline_output = baseline.apply_with_report(src.as_frame())?;
-            baseline_detection_total =
-                baseline_detection_total.saturating_add(baseline_output.detections.items.len());
-        }
-
-        match args.mask_mode {
-            MaskMode::AdaptiveMean => {
-                if args.mask_row_bands != 1 {
-                    return Err("--mask-row-bands currently applies only to box-high-pass".into());
-                }
-                mask_prep.apply(ArucoMaskPrepArgs {
-                    src: src.as_frame(),
-                    dst: &mut mask,
-                })?;
-                ccl.apply_without_label_image(ConnectedComponentsArgs { mask: &mask })?;
-            }
-            MaskMode::BoxLocalHighPass => {
-                if args.mask_row_bands == 1 {
-                    high_pass_threshold.apply(ThresholdArgs {
-                        src: src.as_frame(),
-                        dst: &mut mask,
-                    })?;
-                    ccl.apply_without_label_image(ConnectedComponentsArgs { mask: &mask })?;
-                } else {
-                    apply_high_pass_runs_row_bands(
-                        args,
-                        src.as_frame(),
-                        &mut run_image,
-                        &mut high_pass_run_bands,
-                    )?;
-                    run_image.write_mask(&mut mask)?;
-                    ccl.apply_run_image_without_label_image(&run_image)?;
-                }
-            }
-        }
+        let (rois, roi_quads, detections) = {
+            let output = detector.detect_luma(&gray)?;
+            (
+                output.rois.to_vec(),
+                output.quads.clone(),
+                output.detections.clone(),
+            )
+        };
+        let mask = detector.materialize_threshold_mask()?;
         mask_to_rgb(&mask, args.width, args.height, &mut mask_rgb)?;
-        roi_quads.items.clear();
-        let survivors = ccl
-            .components()
-            .items
-            .iter()
-            .copied()
-            .filter(|component| component_passes(*component, args))
-            .collect::<Vec<_>>();
-        for component in &survivors {
-            let roi = component_roi(*component, args);
-            let (quads, _) =
-                quad_finder.apply_roi(CandidateQuadFinderRoiArgs { mask: &mask, roi })?;
-            roi_quads.items.extend(quads.items.iter().copied());
-        }
-        decoder.apply_into(
-            DecodeQuadsArgs {
-                frame: src.as_frame(),
-                quads: &roi_quads,
-            },
-            &mut detections,
-        )?;
 
         if !detections.items.is_empty() {
             component_detection_frames = component_detection_frames.saturating_add(1);
@@ -472,24 +283,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             component_detection_total.saturating_add(detections.items.len());
 
         let mut regions_overlay = rgb.clone();
-        for component in &survivors {
+        for roi in &rois {
             draw_rect(
                 &mut regions_overlay,
                 args.width,
                 args.height,
-                component_roi(*component, args),
+                *roi,
                 [0, 255, 0],
             );
         }
         let mut threshold_regions = mask_rgb.clone();
-        for component in &survivors {
+        for roi in &rois {
             draw_rect(
                 &mut threshold_regions,
                 args.width,
                 args.height,
-                component_roi(*component, args),
+                *roi,
                 [0, 255, 0],
             );
+        }
+        for quad in &roi_quads.items {
+            draw_candidate_quad(&mut threshold_regions, args.width, args.height, quad);
         }
         let mut detections_overlay = rgb.clone();
         draw_detections(
@@ -704,13 +518,46 @@ fn gray_to_rgb(gray: &[u8], rgb: &mut [u8]) {
 }
 
 fn draw_detections(rgb: &mut [u8], width: usize, height: usize, detections: &[ArucoDetection2d]) {
+    const OUTLINE: [u8; 3] = [0, 255, 0];
+    const CORNER_COLORS: [[u8; 3]; 4] = [[255, 0, 0], [0, 255, 255], [255, 220, 0], [255, 0, 255]];
     for detection in detections {
         for edge in 0..4 {
             let a = detection.quad.corners[edge];
             let b = detection.quad.corners[(edge + 1) & 3];
-            draw_line(rgb, width, height, a.x, a.y, b.x, b.y, [255, 0, 0]);
-            draw_line(rgb, width, height, a.x + 1, a.y, b.x + 1, b.y, [255, 0, 0]);
+            draw_line(rgb, width, height, a.x, a.y, b.x, b.y, OUTLINE);
+            draw_line(rgb, width, height, a.x + 1, a.y, b.x + 1, b.y, OUTLINE);
         }
+        for (index, corner) in detection.quad.corners.iter().enumerate() {
+            if index == 0 {
+                draw_crosshair(
+                    rgb,
+                    width,
+                    height,
+                    corner.x,
+                    corner.y,
+                    5,
+                    CORNER_COLORS[index],
+                );
+            } else {
+                draw_filled_circle(
+                    rgb,
+                    width,
+                    height,
+                    corner.x,
+                    corner.y,
+                    3,
+                    CORNER_COLORS[index],
+                );
+            }
+        }
+    }
+}
+
+fn draw_candidate_quad(rgb: &mut [u8], width: usize, height: usize, quad: &ArucoQuad) {
+    for edge in 0..4 {
+        let a = quad.corners[edge];
+        let b = quad.corners[(edge + 1) & 3];
+        draw_line(rgb, width, height, a.x, a.y, b.x, b.y, [255, 220, 0]);
     }
 }
 
@@ -763,6 +610,40 @@ fn put_pixel(rgb: &mut [u8], width: usize, height: usize, x: i32, y: i32, color:
     }
     let offset = (y as usize * width + x as usize) * 3;
     rgb[offset..offset + 3].copy_from_slice(&color);
+}
+
+fn draw_crosshair(
+    rgb: &mut [u8],
+    width: usize,
+    height: usize,
+    x: i32,
+    y: i32,
+    arm: i32,
+    color: [u8; 3],
+) {
+    draw_line(rgb, width, height, x - arm, y, x + arm, y, color);
+    draw_line(rgb, width, height, x, y - arm, x, y + arm, color);
+}
+
+fn draw_filled_circle(
+    rgb: &mut [u8],
+    width: usize,
+    height: usize,
+    cx: i32,
+    cy: i32,
+    radius: i32,
+    color: [u8; 3],
+) {
+    let radius2 = radius.saturating_mul(radius);
+    for y in cy - radius..=cy + radius {
+        for x in cx - radius..=cx + radius {
+            let dx = x - cx;
+            let dy = y - cy;
+            if dx.saturating_mul(dx).saturating_add(dy.saturating_mul(dy)) <= radius2 {
+                put_pixel(rgb, width, height, x, y, color);
+            }
+        }
+    }
 }
 
 fn component_roi(component: eidos_mask::Component, args: Args) -> FrameRoi {
@@ -876,32 +757,6 @@ fn mask_to_rgb(
     Ok(())
 }
 
-fn luma_frame(width: usize, height: usize) -> Result<LumaFrame, Box<dyn std::error::Error>> {
-    let resolution = Resolution::new(width as u32, height as u32).ok_or("invalid resolution")?;
-    let format = MediaFormat::new(FourCc::R8, resolution, ColorSpace::Unknown);
-    Ok(LumaFrame::from_frame_unchecked(
-        FrameLease::allocate_host_owned(format, 0)?,
-    ))
-}
-
-fn mask_frame(width: usize, height: usize) -> Result<MaskFrame, Box<dyn std::error::Error>> {
-    let resolution = Resolution::new(width as u32, height as u32).ok_or("invalid resolution")?;
-    let format = MediaFormat::new(FourCc::R8, resolution, ColorSpace::Unknown);
-    Ok(MaskFrame::from_frame_unchecked(
-        FrameLease::allocate_host_owned(format, 0)?,
-    ))
-}
-
-fn copy_gray_to_frame(raw: &[u8], frame: &mut LumaFrame) -> Result<(), Box<dyn std::error::Error>> {
-    let descriptor = frame.as_frame().descriptor();
-    let width = descriptor.width as usize;
-    let mut rows = frame.as_frame_mut().visible_rows_mut(0)?;
-    rows.for_each_row_mut(|y, mut row| {
-        row.data()[..width].copy_from_slice(&raw[y * width..y * width + width]);
-    });
-    Ok(())
-}
-
 fn arg_value(args: &[String], name: &str) -> Option<String> {
     args.windows(2)
         .find_map(|pair| (pair[0] == name).then(|| pair[1].clone()))
@@ -911,31 +766,11 @@ fn flag_present(args: &[String], name: &str) -> bool {
     args.iter().any(|arg| arg == name)
 }
 
-fn parse_decode_sample_mode(value: &str) -> Result<BitGridSampleMode, Box<dyn std::error::Error>> {
-    match value {
-        "point" | "single" => Ok(BitGridSampleMode::Point),
-        "cross5" | "cross-5" | "cross" => Ok(BitGridSampleMode::Cross5Mean),
-        "mean3x3" | "mean-3x3" | "3x3" => Ok(BitGridSampleMode::Mean3x3),
-        "mean3x3-otsu" | "mean3x3_otsu" | "otsu" => Ok(BitGridSampleMode::Mean3x3Otsu),
-        "mean3x3-border" | "mean3x3_border" | "border-adaptive" | "border_adaptive" => {
-            Ok(BitGridSampleMode::Mean3x3BorderAdaptive)
-        }
-        "mean3x3-border-sweep3" | "mean3x3_border_sweep3" | "border-sweep3" | "border_sweep3" => {
-            Ok(BitGridSampleMode::Mean3x3BorderSweep3)
-        }
-        "mean3x3-minmax" | "mean3x3_minmax" | "minmax" | "min-max" => {
-            Ok(BitGridSampleMode::Mean3x3MinMax)
-        }
-        "mean3x3-sweep5" | "mean3x3_sweep5" | "sweep5" | "threshold-sweep5" => {
-            Ok(BitGridSampleMode::Mean3x3ThresholdSweep5)
-        }
-        "mean3x3-sweep7" | "mean3x3_sweep7" | "sweep7" | "threshold-sweep7" => {
-            Ok(BitGridSampleMode::Mean3x3ThresholdSweep7)
-        }
-        "mean3x3-best-hamming" | "mean3x3_best_hamming" | "best-hamming" | "best_hamming" => {
-            Ok(BitGridSampleMode::Mean3x3BestHamming)
-        }
-        _ => Err("--decode-sample-mode is not recognized".into()),
+fn parse_dictionary(value: &str) -> Result<ArucoDictionaryKind, Box<dyn std::error::Error>> {
+    match value.to_ascii_lowercase().replace(['_', '-'], "").as_str() {
+        "apriltag16h5" | "tag16h5" | "16h5" => Ok(ArucoDictionaryKind::AprilTag16h5),
+        "apriltag36h11" | "tag36h11" | "36h11" => Ok(ArucoDictionaryKind::AprilTag36h11),
+        other => Err(format!("unsupported dictionary `{other}`").into()),
     }
 }
 

@@ -273,6 +273,9 @@ impl ArucoDetections {
     }
 
     pub fn dedup_spatial(&mut self, config: SpatialMergeConfig) {
+        if self.items.len() <= 1 {
+            return;
+        }
         let mut scratch = SpatialMergeScratch::default();
         self.dedup_spatial_with_scratch(config, &mut scratch);
     }
@@ -282,8 +285,15 @@ impl ArucoDetections {
         config: SpatialMergeConfig,
         scratch: &mut SpatialMergeScratch,
     ) {
+        if self.items.len() <= 1 {
+            return;
+        }
         let dist = config.center_dist_px.max(0.0);
         if dist <= 0.0 {
+            return;
+        }
+        if self.items.len() <= 8 {
+            dedup_spatial_small(&mut self.items, config, dist);
             return;
         }
         let dist2 = dist * dist;
@@ -374,4 +384,47 @@ impl ArucoDetections {
             .max_by(|a, b| compare_detection_select(a, b, mode))
             .cloned()
     }
+}
+
+fn dedup_spatial_small(items: &mut Vec<ArucoDetection2d>, config: SpatialMergeConfig, dist: f32) {
+    let dist2 = dist * dist;
+    let max_corner_dist2 = config.max_corner_dist_px.max(0.0).powi(2);
+    let min_area_ratio = config.min_area_ratio.clamp(0.0, 1.0);
+    items.sort_by(|a, b| detection_area(b).total_cmp(&detection_area(a)));
+
+    let mut kept_len = 0usize;
+    'read: for read_index in 0..items.len() {
+        let (cx, cy) = detection_center(&items[read_index]);
+        let area = detection_area(&items[read_index]);
+        for existing_index in 0..kept_len {
+            let existing = items[existing_index];
+            let (ex, ey) = detection_center(&existing);
+            let dx = cx - ex;
+            let dy = cy - ey;
+            if dx * dx + dy * dy > dist2 {
+                continue;
+            }
+            let existing_area = detection_area(&existing);
+            let larger = area.max(existing_area);
+            if min_area_ratio > 0.0
+                && larger > 0.0
+                && area.min(existing_area) / larger < min_area_ratio
+            {
+                continue;
+            }
+            if max_corner_dist2 > 0.0
+                && quad_min_avg_corner_dist2(&items[read_index].quad, &existing.quad)
+                    > max_corner_dist2
+            {
+                continue;
+            }
+            continue 'read;
+        }
+        if kept_len != read_index {
+            items.swap(kept_len, read_index);
+        }
+        kept_len += 1;
+    }
+    items.truncate(kept_len);
+    items.sort_by_key(|detection| detection.id);
 }
