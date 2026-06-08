@@ -1,0 +1,2 @@
+frame,detections,ids,rotations,hamming,corners
+0,1,10,2,0,480:399|210:391|209:123|480:121

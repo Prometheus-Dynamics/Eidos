@@ -1,0 +1,79 @@
+label,group,width,height,expected,detections,total_us,luma_mean,luma_p05,luma_p10,luma_p50,luma_p90,luma_p95,luma_p90_p10
+j1,j,1280,960,32 tags expected.,30,15181,149.59,79,103,150,190,217,87
+j2,j,1280,960,30 tags expected.,30,11413,54.81,5,7,27,188,222,181
+j3,j,1280,960,30 tags expected. This image has been contentious; do not overfit the detector solely around this case.,30,18607,164.50,71,82,172,237,255,155
+j4,j,1280,960,30 tags expected.,30,10922,128.24,62,64,99,239,244,175
+j5,j,1280,960,30 tags expected.,30,11059,122.22,61,62,99,210,213,148
+c1,c,640,480,13 or 14 tags expected.,15,4189,121.82,47,54,149,163,165,109
+c2,c,640,480,9 tags expected.,9,2585,120.03,47,51,149,163,165,112
+c3,c,640,480,30 tags expected.,30,4567,107.57,36,44,72,236,236,192
+c4,c,640,480,30 tags expected.,30,4441,93.01,30,37,63,192,218,155
+c5,c,640,480,"Not many expected; source is too blurry, do not stress this case heavily.",24,4527,93.52,30,37,63,191,217,154
+c6,c,640,480,30 tags expected.,30,5069,91.61,27,32,63,194,224,162
+c7,c,640,480,30 tags expected.,30,4102,92.67,30,38,61,215,235,177
+c8,c,640,480,30 tags expected.,30,4567,91.24,30,38,60,212,235,174
+c9,c,640,480,Around 30 expected; image is somewhat blurry and decoding may reasonably fail for some.,28,3884,90.90,32,38,59,212,235,174
+n1,n,640,480,30 tags expected.,30,2565,128.74,45,57,152,170,228,113
+n2,n,640,480,9 tags expected.,9,3646,123.33,44,49,154,168,170,119
+n3,n,640,480,9 tags expected.,9,2586,123.33,44,49,154,168,170,119
+n4,n,640,480,9 tags expected.,9,2325,123.53,44,49,153,167,170,118
+n5,n,640,480,9 tags expected.,9,2645,123.22,44,49,153,167,170,118
+n6,n,640,480,9 tags expected.,9,3081,123.60,44,49,153,167,170,118
+n7,n,640,480,9 tags expected.,9,2581,123.24,44,49,153,168,170,119
+n8,n,640,480,7 to 9 tags expected; two tags are very close to the image edge.,9,2636,122.63,44,49,154,167,170,118
+n9,n,640,480,6 to 9 tags expected; three tags are very close to the image edge.,9,2145,123.33,44,49,152,167,170,118
+n10,n,640,480,At least 3 tags expected; the other 6 tags are blurry but may be reasonable.,9,3488,125.10,45,51,151,168,170,117
+n11,n,640,480,9 tags expected.,9,2175,123.01,44,50,153,168,170,118
+n12,n,640,480,At least 3 tags expected; the other 6 tags are blurry but may be reasonable.,9,2368,124.47,46,51,153,168,170,117
+n13,n,640,480,4 tags expected.,4,2289,130.23,47,51,160,175,178,124
+n14,n,640,480,4 tags expected.,4,2174,130.30,46,50,160,176,178,126
+n15,n,640,480,4 tags expected.,4,2377,130.30,46,49,160,176,178,127
+n16,n,640,480,2 tags expected.,2,1974,126.60,43,46,156,170,173,124
+n17,n,640,480,2 tags expected.,2,1708,128.25,44,46,156,170,172,124
+n18,n,640,480,2 tags expected.,2,2002,128.60,44,47,156,170,173,123
+n19,n,640,480,1 tag expected.,1,2216,134.28,41,45,161,176,179,131
+n20,n,640,480,1 tag expected.,1,2339,134.59,43,46,162,177,180,131
+n21,n,640,480,20 tags expected.,20,2336,54.86,21,23,34,113,203,90
+n22,n,640,480,At least 6 tags expected; the other 3 are a bit blurry.,9,2173,39.00,20,22,38,56,58,34
+n23,n,640,480,4 tags expected.,4,2284,34.01,18,20,30,49,50,29
+n24,n,640,480,2 tags expected.,2,2674,32.17,16,17,37,44,44,27
+n25,n,640,480,1 tag expected.,1,2626,30.02,17,18,33,40,41,22
+m1,m,640,480,29 tags expected. If id 29 is found here it is considered wrong because one of its corners is cut off.,29,5089,92.06,23,27,56,204,227,177
+m2,m,640,480,29 tags expected. If id 29 is found here it is considered wrong because one of its corners is cut off.,29,4193,92.57,23,27,56,205,228,178
+m3,m,640,480,29 tags expected. If id 29 is found here it is considered wrong because one of its corners is cut off.,29,4186,92.13,23,27,56,203,227,176
+m4,m,640,480,29 tags expected. If id 29 is found here it is considered wrong because one of its corners is cut off.,29,7348,92.32,23,27,56,204,226,177
+m5,m,640,480,29 tags expected. If id 29 is found here it is considered wrong because one of its corners is cut off.,29,5064,92.68,23,27,57,205,228,178
+m6,m,640,480,30 tags expected.,30,3932,99.64,24,34,64,236,236,202
+m7,m,640,480,30 tags expected.,30,3173,108.64,33,37,67,236,236,199
+m8,m,640,480,30 tags expected.,30,4157,77.66,17,19,44,236,236,217
+g5-cap001,g-cap,1280,720,Expected count not provided in the conversation. Keep in the suite as an unscored regression image until labeled.,20,7518,81.83,4,8,40,204,217,196
+g5-cap002,g-cap,1280,720,Expected count not provided in the conversation. Keep in the suite as an unscored regression image until labeled.,17,10302,81.44,4,8,40,203,216,195
+g5-cap003,g-cap,1280,720,Expected count not provided in the conversation. Keep in the suite as an unscored regression image until labeled.,19,8640,83.22,4,8,42,205,218,197
+g5-cap004,g-cap,1280,720,Expected count not provided in the conversation. Keep in the suite as an unscored regression image until labeled.,19,7770,82.99,4,8,41,204,218,196
+g5-cap005,g-cap,1280,720,Expected count not provided in the conversation. Keep in the suite as an unscored regression image until labeled.,18,10305,87.65,6,8,48,206,218,198
+g5-cap006,g-cap,1280,720,Expected count not provided in the conversation. Keep in the suite as an unscored regression image until labeled.,18,11168,76.69,4,7,37,194,210,187
+g5-cap007,g-cap,1280,720,Expected count not provided in the conversation. Keep in the suite as an unscored regression image until labeled.,19,10155,76.83,4,6,37,194,208,188
+g5-cap008,g-cap,1280,720,Expected count not provided in the conversation. Keep in the suite as an unscored regression image until labeled.,18,7721,78.90,5,8,43,192,208,184
+g5-cap009,g-cap,1280,720,Expected count not provided in the conversation. Keep in the suite as an unscored regression image until labeled.,19,8064,74.92,4,8,35,194,210,186
+cap001,cap,1280,720,30 tags expected.,30,12945,105.26,16,19,96,216,252,197
+cap002,cap,1280,720,30 tags expected.,29,9057,122.83,11,20,132,230,252,210
+cap003,cap,1280,720,12 to 14 tags expected.,13,4946,147.44,39,46,138,252,252,206
+cap004,cap,1280,720,14 to 18 tags expected.,17,12172,150.50,49,57,160,252,252,195
+cap005,cap,1280,720,4 tags expected.,4,10494,106.83,24,27,118,182,192,155
+cap006,cap,1280,720,4 tags expected.,4,9554,116.23,26,28,140,178,188,150
+cap007,cap,1280,720,10 tags expected.,10,9426,106.87,26,28,120,178,188,150
+cap008,cap,1280,720,20 tags expected.,20,11784,99.45,28,30,119,183,200,153
+cap009,cap,1280,720,25 tags expected.,25,7059,106.31,32,35,131,163,220,128
+cap010,cap,1280,720,30 tags expected.,30,9250,76.28,12,14,34,252,252,238
+cap011,cap,1280,720,30 tags expected.,30,12185,59.46,8,10,30,186,245,176
+cap012,cap,1280,720,30 tags expected.,30,10179,58.04,6,8,29,182,234,174
+cap013,cap,1280,720,9 to 14 tags expected.,13,9439,77.60,2,4,71,156,190,152
+cap014,cap,1280,720,10 to 14 tags expected.,16,7648,82.19,4,4,84,158,196,154
+cap015,cap,1280,720,10 to 14 tags expected.,16,7115,82.89,2,4,86,160,199,156
+cap016,cap,1280,720,12 to 14 tags expected.,14,9917,81.16,2,2,84,158,191,156
+cap017,cap,1280,720,2 tags expected.,2,7229,118.29,18,31,136,174,194,143
+cap018,cap,1280,720,6 tags expected.,6,6556,114.61,17,22,156,186,188,164
+cap019,cap,1280,720,6 tags expected.,6,8497,122.42,14,30,160,178,184,148
+cap020,cap,1280,720,14 tags expected.,14,6669,127.04,44,70,137,156,166,86
+cap021,cap,1280,720,29 tags expected.,29,11106,127.05,45,69,138,158,171,89
+cap022,cap,1280,720,18 to 19 tags expected.,18,8050,122.13,44,66,132,154,162,88

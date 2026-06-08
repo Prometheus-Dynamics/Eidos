@@ -5,10 +5,12 @@ pub type EidosResult<T> = Result<T, EidosError>;
 mod components;
 mod filters;
 mod ops;
+mod tile_mean;
 mod threshold;
 mod types;
 
 pub use ops::InvertMask;
+pub use tile_mean::{TileMeanMaskConfig, threshold_tile_mean_to_mask};
 pub use threshold::OtsuThreshold;
 pub use types::{
     AdaptiveGaussianThreshold, AdaptiveMeanThreshold, AdaptiveMeanThresholdDiagnostics,

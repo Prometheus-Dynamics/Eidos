@@ -66,7 +66,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         handle.interval()
     );
     println!(
-        "detector dictionary={:?}; cm5-universal-3000 compact-runs mask-radius=5 mask-offset=9 row-bands=2 rayon-threads=2 hull-DP fallback plus weak-frame broad rescue; close the window to print the timing report",
+        "detector mode=SINGLE_DETECTOR_PROFILE dictionary={:?}; config=cm5-universal-3000; same RealtimeComponentPrefilterDetector path as video/still benchmark profile",
         args.dictionary
     );
     println!(
@@ -1265,7 +1265,11 @@ fn save_luma_capture(
     write_pgm(&pgm_path, width, height, raw_luma)?;
     let ids = detection_ids(detections);
     let metadata = format!(
-        "width={width}\n\
+        "mode=SINGLE_DETECTOR_PROFILE\n\
+         detector=RealtimeComponentPrefilterDetector::detect_luma\n\
+         profile=cm5-universal-3000\n\
+         hybrid_wrapper=false\n\
+         width={width}\n\
          height={height}\n\
          format=R8\n\
          source_fourcc={source_fourcc}\n\
@@ -1276,7 +1280,7 @@ fn save_luma_capture(
          ids={ids}\n\
          raw={}\n\
          pgm={}\n\
-         bench_command=cargo run --release -p eidos-benches --bin video_aruco_component_prefilter --features x86,simd,rayon -- --raw-gray {} --width {width} --height {height} --dictionary {dictionary} --profile cm5-universal-3000 --total-only\n",
+         bench_command=cargo run --release -p eidos-benches --features rayon --bin video_aruco_component_prefilter -- --raw-gray {} --width {width} --height {height} --dictionary {dictionary} --profile cm5-universal-3000 --total-only\n",
         detections.items.len(),
         raw_path.display(),
         pgm_path.display(),

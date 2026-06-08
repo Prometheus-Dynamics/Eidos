@@ -14,6 +14,10 @@ name = "styx_aruco16h5_realtime"
 path = "src/bin/styx_aruco16h5_realtime.rs"
 required-features = ["styx-realtime"]
 
+[[bin]]
+name = "detector_manager"
+path = "src/bin/detector_manager.rs"
+
 [dependencies]
 eidos-core.workspace = true
 eidos-aruco.workspace = true
