@@ -85,7 +85,9 @@ pub fn convex_hull_into(
             .saturating_sub(scratch.sorted.capacity()),
     );
     scratch.sorted.extend_from_slice(&contour.points);
-    scratch.sorted.sort_by_key(|point| (point.x, point.y));
+    scratch
+        .sorted
+        .sort_unstable_by_key(|point| (point.x, point.y));
     scratch.sorted.dedup();
     if scratch.sorted.len() <= 1 {
         output.extend_from_slice(&scratch.sorted);

@@ -7,6 +7,8 @@ pub(crate) use eidos_frame::{LumaPolicy, LumaRows, luma_source};
 pub(crate) use eidos_sampling::{
     BorderMode, SamplePoint, SampleQuad, sample_luma, sample_quad_point,
 };
+#[cfg(feature = "rayon")]
+use rayon::prelude::*;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BitGrid {
@@ -110,6 +112,14 @@ pub struct DecodeQuadsReport {
     pub output_capacity: usize,
     pub output_capacity_bytes: usize,
     pub packed_marker_scratch_bytes: usize,
+}
+
+#[cfg(feature = "rayon")]
+#[derive(Clone, Copy, Debug)]
+struct ParallelDecodeOutcome {
+    quad: ArucoQuad,
+    out_of_bounds: bool,
+    sampled: Result<DecodedMarker, DecodeReject>,
 }
 
 pub struct QuadDetectionDecoder {
@@ -532,12 +542,21 @@ impl BitGridSampler {
     ) -> EidosResult<(usize, u8)> {
         let source = luma_source(args.frame, LumaPolicy::PreferNative)?;
         let rows = source.rows()?;
+        self.sample_payload_values_with_border_threshold_from_rows(rows, args.quad, values)
+    }
+
+    fn sample_payload_values_with_border_threshold_from_rows(
+        &self,
+        rows: LumaRows<'_>,
+        quad_arg: &ArucoQuad,
+        values: &mut [u8; 49],
+    ) -> EidosResult<(usize, u8)> {
         let marker_size = self.config.marker_size as usize;
         let border_bits = self.config.border_bits as usize;
         let sample_size = marker_size + border_bits * 2;
         self.sample_payload_and_border_threshold(
             rows,
-            sample_quad_from_aruco(args.quad),
+            sample_quad_from_aruco(quad_arg),
             border_bits,
             sample_size,
             values,
@@ -791,6 +810,49 @@ fn decode_quads_into(
     let descriptor = args.frame.descriptor();
     let width = descriptor.width as i32;
     let height = descriptor.height as i32;
+    let adaptive_sample_mode = matches!(
+        sampler.config.sample_mode,
+        BitGridSampleMode::Mean3x3BestHamming
+            | BitGridSampleMode::Mean3x3BestHammingPerspective
+            | BitGridSampleMode::Mean3x3BorderSweep3
+            | BitGridSampleMode::Mean3x3MinMax
+            | BitGridSampleMode::Mean3x3ThresholdSweep5
+            | BitGridSampleMode::Mean3x3ThresholdSweep7
+    );
+    let adaptive_rows = if adaptive_sample_mode {
+        Some(luma_source(args.frame, LumaPolicy::PreferNative)?.rows()?)
+    } else {
+        None
+    };
+    #[cfg(feature = "rayon")]
+    if adaptive_sample_mode
+        && parallel_adaptive_contiguous_supported(sampler.config.sample_mode)
+        && args.quads.items.len() >= 512
+    {
+        if let Some(rows) = adaptive_rows.as_ref() {
+            if let Some(data) = rows.contiguous_data() {
+                let data_width = rows.width();
+                let data_height = rows.len();
+                if data_width > 0
+                    && data_height > 0
+                    && data.len() >= data_width.saturating_mul(data_height)
+                {
+                    return decode_quads_into_parallel_adaptive_contiguous(
+                        decoder,
+                        sampler.config,
+                        args.quads,
+                        detections,
+                        report,
+                        width,
+                        height,
+                        data,
+                        data_width,
+                        data_height,
+                    );
+                }
+            }
+        }
+    }
     for quad in &args.quads.items {
         if quad
             .corners
@@ -800,23 +862,16 @@ fn decode_quads_into(
             report.sampler_out_of_bounds_count =
                 report.sampler_out_of_bounds_count.saturating_add(1);
         }
-        let sampled = if matches!(
-            sampler.config.sample_mode,
-            BitGridSampleMode::Mean3x3BestHamming
-                | BitGridSampleMode::Mean3x3BestHammingPerspective
-                | BitGridSampleMode::Mean3x3BorderSweep3
-                | BitGridSampleMode::Mean3x3MinMax
-                | BitGridSampleMode::Mean3x3ThresholdSweep5
-                | BitGridSampleMode::Mean3x3ThresholdSweep7
-        ) {
+        let sampled = if adaptive_sample_mode {
             let mut values = [0u8; 49];
-            let sampler_args = BitGridSamplerArgs {
-                frame: args.frame,
-                quad,
-            };
+            let rows = adaptive_rows.expect("adaptive rows are initialized");
             if sampler.config.sample_mode == BitGridSampleMode::Mean3x3BorderSweep3 {
                 let (count, threshold) = sampler
-                    .sample_payload_values_with_border_threshold(sampler_args, &mut values)?;
+                    .sample_payload_values_with_border_threshold_from_rows(
+                        rows,
+                        quad,
+                        &mut values,
+                    )?;
                 let thresholds = [
                     threshold.saturating_sub(16),
                     threshold,
@@ -824,7 +879,7 @@ fn decode_quads_into(
                 ];
                 fixed_threshold_decode(decoder, &values[..count], &thresholds)
             } else {
-                let count = sampler.sample_payload_values(sampler_args, &mut values)?;
+                let count = sampler.sample_payload_values_from_rows(rows, quad, &mut values)?;
                 match sampler.config.sample_mode {
                     BitGridSampleMode::Mean3x3MinMax => {
                         min_max_threshold_decode(decoder, &values[..count])
@@ -887,6 +942,140 @@ fn decode_quads_into(
         detections.items.capacity() * std::mem::size_of::<ArucoDetection2d>();
     report.packed_marker_scratch_bytes = std::mem::size_of::<[u8; 7]>();
     Ok(report)
+}
+
+#[cfg(feature = "rayon")]
+fn parallel_adaptive_contiguous_supported(mode: BitGridSampleMode) -> bool {
+    matches!(
+        mode,
+        BitGridSampleMode::Mean3x3BestHamming
+            | BitGridSampleMode::Mean3x3BestHammingPerspective
+            | BitGridSampleMode::Mean3x3MinMax
+            | BitGridSampleMode::Mean3x3ThresholdSweep5
+            | BitGridSampleMode::Mean3x3ThresholdSweep7
+    )
+}
+
+#[cfg(feature = "rayon")]
+#[allow(clippy::too_many_arguments)]
+fn decode_quads_into_parallel_adaptive_contiguous(
+    decoder: &QuadDecoder,
+    sampler_config: BitGridSamplerConfig,
+    quads: &ArucoQuads,
+    detections: &mut ArucoDetections,
+    mut report: DecodeQuadsReport,
+    frame_width: i32,
+    frame_height: i32,
+    data: &[u8],
+    data_width: usize,
+    data_height: usize,
+) -> EidosResult<DecodeQuadsReport> {
+    let outcomes = quads
+        .items
+        .par_iter()
+        .copied()
+        .map(|quad| {
+            let out_of_bounds = quad.corners.iter().any(|point| {
+                point.x < 0 || point.y < 0 || point.x >= frame_width || point.y >= frame_height
+            });
+            decode_adaptive_contiguous_quad(
+                decoder,
+                sampler_config,
+                data,
+                data_width,
+                data_height,
+                &quad,
+            )
+            .map(|sampled| ParallelDecodeOutcome {
+                quad,
+                out_of_bounds,
+                sampled,
+            })
+        })
+        .collect::<Vec<_>>();
+
+    for outcome in outcomes {
+        let outcome = outcome?;
+        if outcome.out_of_bounds {
+            report.sampler_out_of_bounds_count =
+                report.sampler_out_of_bounds_count.saturating_add(1);
+        }
+        let decoded = match outcome.sampled {
+            Ok(decoded) => decoded,
+            Err(rejection) => {
+                report.rejected_count = report.rejected_count.saturating_add(1);
+                match rejection {
+                    DecodeReject::TooManyCorrections { .. } => {
+                        report.correction_reject_count =
+                            report.correction_reject_count.saturating_add(1);
+                    }
+                    DecodeReject::EmptyDictionary => {
+                        report.empty_dictionary_reject_count =
+                            report.empty_dictionary_reject_count.saturating_add(1);
+                    }
+                    DecodeReject::WrongSize { .. } => {
+                        report.wrong_size_reject_count =
+                            report.wrong_size_reject_count.saturating_add(1);
+                    }
+                }
+                continue;
+            }
+        };
+        detections.items.push(ArucoDetection2d {
+            id: decoded.id,
+            rotation: decoded.rotation,
+            hamming_distance: decoded.hamming_distance,
+            quad: outcome.quad,
+        });
+        report.decoded_count = report.decoded_count.saturating_add(1);
+    }
+
+    report.output_capacity = detections.items.capacity();
+    report.output_capacity_bytes =
+        detections.items.capacity() * std::mem::size_of::<ArucoDetection2d>();
+    report.packed_marker_scratch_bytes = std::mem::size_of::<[u8; 7]>();
+    Ok(report)
+}
+
+#[cfg(feature = "rayon")]
+fn decode_adaptive_contiguous_quad(
+    decoder: &QuadDecoder,
+    sampler_config: BitGridSamplerConfig,
+    data: &[u8],
+    width: usize,
+    height: usize,
+    quad: &ArucoQuad,
+) -> EidosResult<Result<DecodedMarker, DecodeReject>> {
+    let sampler = BitGridSampler::new(sampler_config);
+    let mut values = [0u8; 49];
+    let count = if sampler_config.sample_mode == BitGridSampleMode::Mean3x3BestHammingPerspective {
+        sampler.sample_payload_values_mean3x3_perspective_contiguous(
+            data,
+            width,
+            height,
+            quad,
+            &mut values,
+        )?
+    } else {
+        sampler.sample_payload_values_mean3x3_contiguous(data, width, height, quad, &mut values)?
+    };
+    let sampled = match sampler_config.sample_mode {
+        BitGridSampleMode::Mean3x3MinMax => min_max_threshold_decode(decoder, &values[..count]),
+        BitGridSampleMode::Mean3x3ThresholdSweep5 => {
+            fixed_threshold_decode(decoder, &values[..count], &[96, 112, 128, 144, 160])
+        }
+        BitGridSampleMode::Mean3x3ThresholdSweep7 => fixed_threshold_decode(
+            decoder,
+            &values[..count],
+            &[80, 96, 112, 128, 144, 160, 176],
+        ),
+        BitGridSampleMode::Mean3x3BestHamming
+        | BitGridSampleMode::Mean3x3BestHammingPerspective => {
+            best_threshold_decode(decoder, &values[..count])
+        }
+        _ => unreachable!("parallel adaptive contiguous mode checked above"),
+    };
+    Ok(sampled)
 }
 
 fn min_max_threshold_decode(
@@ -953,6 +1142,10 @@ fn best_threshold_decode(
 ) -> Result<DecodedMarker, DecodeReject> {
     if values.is_empty() {
         return decoder.decode_packed_bytes([0u8; 7]);
+    }
+    if decoder.max_correction_bits == 0 && decoder.dictionary.marker_size == 4 && values.len() == 16
+    {
+        return best_threshold_decode_exact16(decoder, values);
     }
     let byte_count = packed_marker_bytes(decoder.dictionary.marker_size);
     let mut sorted = [(0u8, 0usize); 49];
@@ -1046,6 +1239,79 @@ fn best_threshold_decode(
         Err(rejection) => best_reject = rejection,
     }
     best_success.ok_or(best_reject)
+}
+
+fn best_threshold_decode_exact16(
+    decoder: &QuadDecoder,
+    values: &[u8],
+) -> Result<DecodedMarker, DecodeReject> {
+    let mut sorted = [(0u8, 0usize); 16];
+    for (index, value) in values.iter().copied().enumerate() {
+        sorted[index] = (value, index);
+    }
+    let mut i = 1usize;
+    while i < sorted.len() {
+        let current = sorted[i];
+        let mut j = i;
+        while j > 0 && sorted[j - 1].0 > current.0 {
+            sorted[j] = sorted[j - 1];
+            j -= 1;
+        }
+        sorted[j] = current;
+        i += 1;
+    }
+
+    let mut key = u16::MAX;
+    let mut unique_start = 0usize;
+    let mut off_start = 0usize;
+    let mut last_threshold = None::<u8>;
+    while unique_start < sorted.len() {
+        let previous = sorted[unique_start].0;
+        let mut next_start = unique_start + 1;
+        while next_start < sorted.len() && sorted[next_start].0 == previous {
+            next_start += 1;
+        }
+        if next_start >= sorted.len() {
+            break;
+        }
+        let current = sorted[next_start].0;
+        let threshold = ((u16::from(previous) + u16::from(current)) / 2) as u8;
+        unique_start = next_start;
+        if last_threshold == Some(threshold) {
+            continue;
+        }
+        while off_start < sorted.len() && sorted[off_start].0 < threshold {
+            key &= !(1u16 << (15 - sorted[off_start].1));
+            off_start += 1;
+        }
+        if let Some(entry) = decoder.exact_hash.lookup(u64::from(key)) {
+            return Ok(DecodedMarker {
+                id: entry.id,
+                rotation: entry.rotation,
+                hamming_distance: 0,
+            });
+        }
+        last_threshold = Some(threshold);
+    }
+
+    let mut key128 = 0u16;
+    for (index, value) in values.iter().copied().enumerate() {
+        if value >= 128 {
+            key128 |= 1u16 << (15 - index);
+        }
+    }
+    if let Some(entry) = decoder.exact_hash.lookup(u64::from(key128)) {
+        return Ok(DecodedMarker {
+            id: entry.id,
+            rotation: entry.rotation,
+            hamming_distance: 0,
+        });
+    }
+
+    Err(DecodeReject::TooManyCorrections {
+        best_distance: 1,
+        max: 0,
+    })
 }
 
 #[inline(always)]

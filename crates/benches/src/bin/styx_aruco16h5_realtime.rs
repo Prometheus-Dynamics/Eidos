@@ -66,8 +66,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         handle.interval()
     );
     println!(
-        "detector mode=SINGLE_DETECTOR_PROFILE dictionary={:?}; config=cm5-universal-3000; same RealtimeComponentPrefilterDetector path as video/still benchmark profile",
-        args.dictionary
+        "detector mode=SINGLE_DETECTOR_PROFILE dictionary={:?}; profile={}; weak_rescue=false for current-no-rescue",
+        args.dictionary,
+        args.profile.label()
     );
     println!(
         "4-grid: top-left=input top-right=threshold bottom-left=rois+candidate-quads bottom-right=decoded; decoded corners red=0 cyan=1 yellow=2 magenta=3"
@@ -85,11 +86,29 @@ fn main() -> Result<(), Box<dyn Error>> {
         active_res.height.get().saturating_mul(2),
     )?;
 
-    let mut detector = component_prefilter::RealtimeComponentPrefilterDetector::new(
-        active_res.width.get() as usize,
-        active_res.height.get() as usize,
-        args.dictionary,
-    )?;
+    let mut detector = match args.profile {
+        DetectorProfile::CurrentNoRescue => {
+            component_prefilter::RealtimeComponentPrefilterDetector::new_current_no_rescue(
+                active_res.width.get() as usize,
+                active_res.height.get() as usize,
+                args.dictionary,
+            )?
+        }
+        DetectorProfile::TestedStillFast => {
+            component_prefilter::RealtimeComponentPrefilterDetector::new_tested_still_fast(
+                active_res.width.get() as usize,
+                active_res.height.get() as usize,
+                args.dictionary,
+            )?
+        }
+        DetectorProfile::LegacyUniversal => {
+            component_prefilter::RealtimeComponentPrefilterDetector::new(
+                active_res.width.get() as usize,
+                active_res.height.get() as usize,
+                args.dictionary,
+            )?
+        }
+    };
     let mut raw_luma =
         vec![0; (active_res.width.get() as usize).saturating_mul(active_res.height.get() as usize)];
     let mut source_display_frame = None;
@@ -259,6 +278,7 @@ struct Args {
     backend: BackendChoice,
     dictionary: ArucoDictionaryKind,
     capture_dir: PathBuf,
+    profile: DetectorProfile,
 }
 
 impl Default for Args {
@@ -270,6 +290,7 @@ impl Default for Args {
             backend: BackendChoice::Auto,
             dictionary: ArucoDictionaryKind::AprilTag16h5,
             capture_dir: default_capture_dir(),
+            profile: DetectorProfile::CurrentNoRescue,
         }
     }
 }
@@ -304,10 +325,14 @@ impl Args {
                     let value = iter.next().ok_or("--capture-dir requires a value")?;
                     args.capture_dir = PathBuf::from(value);
                 }
+                "--profile" => {
+                    let value = iter.next().ok_or("--profile requires a value")?;
+                    args.profile = parse_detector_profile(&value)?;
+                }
                 "--help" | "-h" => {
                     println!(
-                        "usage: styx_aruco16h5_realtime [--frames N] [--width W --height H] [--backend libcamera|v4l2|auto] [--dictionary apriltag16h5|apriltag36h11] [--capture-dir DIR]\n\
-                         default: --backend auto --width 1280 --height 720"
+                        "usage: styx_aruco16h5_realtime [--frames N] [--width W --height H] [--backend libcamera|v4l2|auto] [--dictionary apriltag16h5|apriltag36h11] [--profile current-no-rescue|tested-still-fast|legacy-universal] [--capture-dir DIR]\n\
+                         default: --backend auto --width 1280 --height 720 --profile current-no-rescue"
                     );
                     std::process::exit(0);
                 }
@@ -318,6 +343,42 @@ impl Args {
             return Err("--width and --height must be supplied together".into());
         }
         Ok(args)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DetectorProfile {
+    CurrentNoRescue,
+    TestedStillFast,
+    LegacyUniversal,
+}
+
+impl DetectorProfile {
+    fn label(self) -> &'static str {
+        match self {
+            Self::CurrentNoRescue => "current-no-rescue",
+            Self::TestedStillFast => "tested-still-fast",
+            Self::LegacyUniversal => "legacy-universal",
+        }
+    }
+
+    fn raw_runner_profile(self) -> &'static str {
+        match self {
+            Self::CurrentNoRescue => "current-no-rescue",
+            Self::TestedStillFast => "cm5-universal-3000",
+            Self::LegacyUniversal => "cm5-universal-3000",
+        }
+    }
+}
+
+fn parse_detector_profile(value: &str) -> Result<DetectorProfile, Box<dyn Error>> {
+    match value.to_ascii_lowercase().replace(['_', '-'], "").as_str() {
+        "currentnorescue" | "currentfast" | "norescuefast" => Ok(DetectorProfile::CurrentNoRescue),
+        "testedstillfast" | "stillfast" => Ok(DetectorProfile::TestedStillFast),
+        "legacyuniversal" | "universal" | "cm5universal3000" => {
+            Ok(DetectorProfile::LegacyUniversal)
+        }
+        other => Err(format!("unsupported detector profile `{other}`").into()),
     }
 }
 
@@ -1264,10 +1325,12 @@ fn save_luma_capture(
     fs::write(&raw_path, raw_luma)?;
     write_pgm(&pgm_path, width, height, raw_luma)?;
     let ids = detection_ids(detections);
+    let profile = args.profile.label();
+    let raw_runner_profile = args.profile.raw_runner_profile();
     let metadata = format!(
         "mode=SINGLE_DETECTOR_PROFILE\n\
          detector=RealtimeComponentPrefilterDetector::detect_luma\n\
-         profile=cm5-universal-3000\n\
+         profile={profile}\n\
          hybrid_wrapper=false\n\
          width={width}\n\
          height={height}\n\
@@ -1280,7 +1343,7 @@ fn save_luma_capture(
          ids={ids}\n\
          raw={}\n\
          pgm={}\n\
-         bench_command=cargo run --release -p eidos-benches --features rayon --bin video_aruco_component_prefilter -- --raw-gray {} --width {width} --height {height} --dictionary {dictionary} --profile cm5-universal-3000 --total-only\n",
+         bench_command=cargo run --release -p eidos-benches --features rayon --bin video_aruco_component_prefilter -- --raw-gray {} --width {width} --height {height} --dictionary {dictionary} --profile {raw_runner_profile} --total-only\n",
         detections.items.len(),
         raw_path.display(),
         pgm_path.display(),

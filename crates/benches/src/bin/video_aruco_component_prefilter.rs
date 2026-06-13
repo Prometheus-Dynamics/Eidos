@@ -2887,12 +2887,7 @@ fn apply_high_pass_dual_compact_runs_to_row_bands(
         .min(weak_args.height)
         .min(weak_bands.len());
     if primary_band_count != weak_band_count {
-        apply_high_pass_compact_runs_to_row_bands(
-            primary_args,
-            src,
-            primary_bands,
-            polarity,
-        )?;
+        apply_high_pass_compact_runs_to_row_bands(primary_args, src, primary_bands, polarity)?;
         apply_high_pass_compact_runs_to_row_bands(weak_args, src, weak_bands, polarity)?;
         return Ok(());
     }
@@ -2931,8 +2926,7 @@ fn apply_high_pass_dual_compact_runs_to_row_bands(
      -> Result<(), eidos_core::EidosError> {
         let (primary_threshold, primary_runs, primary_row_start) = primary_band;
         let (weak_threshold, weak_runs, weak_row_start) = weak_band;
-        let (primary_start, primary_end) =
-            mask_band_range(primary_args, band_index, band_count);
+        let (primary_start, primary_end) = mask_band_range(primary_args, band_index, band_count);
         let (weak_start, weak_end) = mask_band_range(weak_args, band_index, band_count);
         *primary_row_start = primary_start;
         *weak_row_start = weak_start;
@@ -2945,13 +2939,8 @@ fn apply_high_pass_dual_compact_runs_to_row_bands(
             primary_start,
             primary_end,
         )?;
-        weak_threshold.apply_compact_runs_range_with_polarity(
-            src,
-            weak_runs,
-            polarity,
-            weak_start,
-            weak_end,
-        )
+        weak_threshold
+            .apply_compact_runs_range_with_polarity(src, weak_runs, polarity, weak_start, weak_end)
     };
 
     if band_count == 2 {
@@ -3020,7 +3009,7 @@ fn apply_high_pass_dual_compact_runs_to_row_bands(
         .enumerate()
         .try_for_each(|(band_index, (primary_band, weak_band))| {
             process_pair(band_index, primary_band, weak_band)
-    })?;
+        })?;
     Ok(())
 }
 
@@ -4473,6 +4462,15 @@ impl RealtimeComponentPrefilterDetector {
         Self::new_with_args(args)
     }
 
+    pub(crate) fn new_current_no_rescue(
+        width: usize,
+        height: usize,
+        dictionary_kind: ArucoDictionaryKind,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let args = realtime_current_no_rescue_args(width, height, dictionary_kind);
+        Self::new_with_args(args)
+    }
+
     fn new_with_args(args: Args) -> Result<Self, Box<dyn std::error::Error>> {
         let width = args.width;
         let height = args.height;
@@ -4978,7 +4976,8 @@ impl RealtimeComponentPrefilterDetector {
         }
         postprocess_detections_for_rescue_trigger(self.args, &self.raw_frame, &mut self.detections);
         if detection_id_grid_lattice_post_weak_enabled(self.args, &self.detections) {
-            let added = append_detection_id_grid_lattice_detections(&mut self.detections, self.args);
+            let added =
+                append_detection_id_grid_lattice_detections(&mut self.detections, self.args);
             if added > 0 {
                 postprocess_detections_for_rescue_trigger(
                     self.args,
@@ -6275,7 +6274,8 @@ impl RealtimeComponentPrefilterDetector {
         }
         postprocess_detections(self.args, &self.raw_frame, &mut self.detections);
         if detection_id_grid_lattice_post_weak_enabled(self.args, &self.detections) {
-            let added = append_detection_id_grid_lattice_detections(&mut self.detections, self.args);
+            let added =
+                append_detection_id_grid_lattice_detections(&mut self.detections, self.args);
             if added > 0 {
                 postprocess_detections(self.args, &self.raw_frame, &mut self.detections);
             }
@@ -6928,6 +6928,31 @@ fn realtime_tested_still_fast_args(
     args.min_height = 10;
     args.min_area = 340;
     args.min_extent_percent = 4;
+    args
+}
+
+#[allow(dead_code)]
+fn realtime_current_no_rescue_args(
+    width: usize,
+    height: usize,
+    dictionary: ArucoDictionaryKind,
+) -> Args {
+    let mut args = realtime_standard_args(width, height, dictionary);
+    args.disable_weak_rescue = true;
+    args.run_boundary_postdecode_rescue_rois = false;
+    args.run_boundary_postdecode_rescue_min_rois_after_two_detections = 0;
+    args.tile_roi_rescue = false;
+    args.weak_rescue_detection_lattice_direct = false;
+    args.weak_rescue_detection_lattice_quads = false;
+    args.weak_rescue_sparse_tile_default_proposal = false;
+    args.weak_rescue_low_evidence_default_proposal = false;
+    args.weak_rescue_split_full_roi = false;
+    args.weak_rescue_split_large_trace_rois = false;
+    args.rescue_min_extent_percent = None;
+    args.min_height = 10;
+    args.min_area = 340;
+    args.min_extent_percent = 4;
+    args.quad_proposal_mode = QuadProposalMode::RunBoundaryHullDp;
     args
 }
 
@@ -13850,9 +13875,9 @@ fn run_total_only(
     };
     let weak_rescue_clip_fast_evidence_rois =
         std::env::var_os("EIDOS_WEAK_RESCUE_CLIP_FAST_EVIDENCE_ROIS").is_some();
-    let fast_evidence_tile_active_rois =
-        std::env::var_os("EIDOS_FAST_EVIDENCE_TILE_ROIS").is_some()
-            || weak_rescue_clip_fast_evidence_rois;
+    let fast_evidence_tile_active_rois = std::env::var_os("EIDOS_FAST_EVIDENCE_TILE_ROIS")
+        .is_some()
+        || weak_rescue_clip_fast_evidence_rois;
     let seed_roi_probe_csv_path = std::env::var_os("EIDOS_SEED_ROI_PROBE_CSV").map(PathBuf::from);
     let mut seed_roi_probe_csv = if let Some(path) = &seed_roi_probe_csv_path {
         if let Some(parent) = path.parent() {
@@ -13899,36 +13924,36 @@ fn run_total_only(
     };
     let tile_seed_directional_quad_csv_path =
         std::env::var_os("EIDOS_TILE_SEED_DIRECTIONAL_QUAD_CSV").map(PathBuf::from);
-    let mut tile_seed_directional_quad_csv =
-        if let Some(path) = &tile_seed_directional_quad_csv_path {
-            if let Some(parent) = path.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            let mut writer = BufWriter::new(File::create(path)?);
-            writeln!(
-                writer,
-                "frame,source,elapsed_us,evidence_us,quad_us,decode_us,refine_us,seed_rois,generated,scored,decoded,unique,refined_decoded,refined_unique,rank,seed_rank,roi,raw_id,raw_rotation,raw_hamming,near_id,near_rotation,near_hamming,refined_id,refined_rotation,refined_hamming,topology_score,h_count,v_count,min_side,max_side,corners,refined_corners"
-            )?;
-            Some(writer)
-        } else {
-            None
-        };
+    let mut tile_seed_directional_quad_csv = if let Some(path) =
+        &tile_seed_directional_quad_csv_path
+    {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let mut writer = BufWriter::new(File::create(path)?);
+        writeln!(
+            writer,
+            "frame,source,elapsed_us,evidence_us,quad_us,decode_us,refine_us,seed_rois,generated,scored,decoded,unique,refined_decoded,refined_unique,rank,seed_rank,roi,raw_id,raw_rotation,raw_hamming,near_id,near_rotation,near_hamming,refined_id,refined_rotation,refined_hamming,topology_score,h_count,v_count,min_side,max_side,corners,refined_corners"
+        )?;
+        Some(writer)
+    } else {
+        None
+    };
     let tile_seed_projection_fit_csv_path =
         std::env::var_os("EIDOS_TILE_SEED_PROJECTION_FIT_CSV").map(PathBuf::from);
-    let mut tile_seed_projection_fit_csv =
-        if let Some(path) = &tile_seed_projection_fit_csv_path {
-            if let Some(parent) = path.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            let mut writer = BufWriter::new(File::create(path)?);
-            writeln!(
-                writer,
-                "frame,source,elapsed_us,fit_us,decode_us,seed_rois,generated,decoded,unique,near_unique,refined_unique,rank,seed_rank,seed_roi,fit_roi,scale_x100,raw_id,raw_rotation,raw_hamming,near_id,near_rotation,near_hamming,refined_id,refined_rotation,refined_hamming,corners,refined_corners"
-            )?;
-            Some(writer)
-        } else {
-            None
-        };
+    let mut tile_seed_projection_fit_csv = if let Some(path) = &tile_seed_projection_fit_csv_path {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let mut writer = BufWriter::new(File::create(path)?);
+        writeln!(
+            writer,
+            "frame,source,elapsed_us,fit_us,decode_us,seed_rois,generated,decoded,unique,near_unique,refined_unique,rank,seed_rank,seed_roi,fit_roi,scale_x100,raw_id,raw_rotation,raw_hamming,near_id,near_rotation,near_hamming,refined_id,refined_rotation,refined_hamming,corners,refined_corners"
+        )?;
+        Some(writer)
+    } else {
+        None
+    };
     let tile_seed_local_quad_csv_path =
         std::env::var_os("EIDOS_TILE_SEED_LOCAL_QUAD_CSV").map(PathBuf::from);
     let mut tile_seed_local_quad_csv = if let Some(path) = &tile_seed_local_quad_csv_path {
@@ -14104,20 +14129,19 @@ fn run_total_only(
     };
     let weak_rescue_mask_stats_csv_path =
         std::env::var_os("EIDOS_WEAK_RESCUE_MASK_STATS_CSV").map(PathBuf::from);
-    let mut weak_rescue_mask_stats_csv =
-        if let Some(path) = &weak_rescue_mask_stats_csv_path {
-            if let Some(parent) = path.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            let mut writer = BufWriter::new(File::create(path)?);
-            writeln!(
-                writer,
-                "frame,width,height,primary_radius,primary_offset,primary_bands,primary_runs,primary_pixels,primary_density_x1000,primary_populated_rows,primary_max_row_runs,primary_max_row_pixels,primary_components,primary_rois,primary_roi_area,primary_max_roi_area,primary_detections_before_weak,weak_triggered,weak_kind,weak_radius,weak_offset,weak_bands,weak_mask_ran,weak_runs,weak_pixels,weak_density_x1000,weak_populated_rows,weak_max_row_runs,weak_max_row_pixels,weak_rois,weak_roi_area,weak_max_roi_area,weak_quads,weak_detections,weak_added,weak_roi_only_materialize_us,weak_mask_us,weak_proposal_us,weak_trace_us,weak_trace_rois,weak_trace_area,weak_max_trace_area"
-            )?;
-            Some(writer)
-        } else {
-            None
-        };
+    let mut weak_rescue_mask_stats_csv = if let Some(path) = &weak_rescue_mask_stats_csv_path {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let mut writer = BufWriter::new(File::create(path)?);
+        writeln!(
+            writer,
+            "frame,width,height,primary_radius,primary_offset,primary_bands,primary_runs,primary_pixels,primary_density_x1000,primary_populated_rows,primary_max_row_runs,primary_max_row_pixels,primary_components,primary_rois,primary_roi_area,primary_max_roi_area,primary_detections_before_weak,weak_triggered,weak_kind,weak_radius,weak_offset,weak_bands,weak_mask_ran,weak_runs,weak_pixels,weak_density_x1000,weak_populated_rows,weak_max_row_runs,weak_max_row_pixels,weak_rois,weak_roi_area,weak_max_roi_area,weak_quads,weak_detections,weak_added,weak_roi_only_materialize_us,weak_mask_us,weak_proposal_us,weak_trace_us,weak_trace_rois,weak_trace_area,weak_max_trace_area"
+        )?;
+        Some(writer)
+    } else {
+        None
+    };
     let weak_rescue_mask_stats_enabled = weak_rescue_mask_stats_csv.is_some();
     let roi_source_csv_path = std::env::var_os("EIDOS_ROI_SOURCE_CSV").map(PathBuf::from);
     let mut roi_source_csv = if let Some(path) = &roi_source_csv_path {
@@ -14151,8 +14175,7 @@ fn run_total_only(
         None
     };
     let add_rescue_timing_csv_path =
-        std::env::var_os("EIDOS_TILE_SEED_PROJECTION_FIT_ADD_RESCUE_TIMING_CSV")
-            .map(PathBuf::from);
+        std::env::var_os("EIDOS_TILE_SEED_PROJECTION_FIT_ADD_RESCUE_TIMING_CSV").map(PathBuf::from);
     let mut add_rescue_timing_csv = if let Some(path) = &add_rescue_timing_csv_path {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
@@ -14692,11 +14715,10 @@ fn run_total_only(
             clahe64_16_clip75,
         )?;
         let preprocess_us = preprocess_start.elapsed().as_micros();
-        let frame_fast_evidence_tile_timing =
-            if fast_evidence_tile_csv.is_some()
-                || fast_evidence_tile_active_rois
-                || mask_only_csv.is_some()
-            {
+        let frame_fast_evidence_tile_timing = if fast_evidence_tile_csv.is_some()
+            || fast_evidence_tile_active_rois
+            || mask_only_csv.is_some()
+        {
             append_fast_evidence_tile_rois(
                 args,
                 raw_frame,
@@ -14907,17 +14929,18 @@ fn run_total_only(
                 probe_args.weak_tile_summary_sample_x = probe_sample;
                 probe_args.weak_tile_summary_sample_y = probe_sample;
                 compute_weak_tile_summary(raw_frame, probe_args, &mut weak_tile_summary_scratch);
-                used_probe_summary = weak_tile_summary_scratch
-                    .components
-                    .iter()
-                    .copied()
-                    .any(|component| {
-                        weak_tile_summary_full_frame_component_should_skip(
-                            args,
-                            weak_tile_summary_scratch.components.len(),
-                            component,
-                        )
-                    });
+                used_probe_summary =
+                    weak_tile_summary_scratch
+                        .components
+                        .iter()
+                        .copied()
+                        .any(|component| {
+                            weak_tile_summary_full_frame_component_should_skip(
+                                args,
+                                weak_tile_summary_scratch.components.len(),
+                                component,
+                            )
+                        });
             }
             if !used_probe_summary {
                 compute_weak_tile_summary(raw_frame, args, &mut weak_tile_summary_scratch);
@@ -15336,7 +15359,8 @@ fn run_total_only(
                                         ThresholdPolarity::BinaryInv,
                                     )?;
                                     frame_fused_weak_mask_prepared = true;
-                                    frame_fused_weak_mask_ns = fused_mask_start.elapsed().as_nanos();
+                                    frame_fused_weak_mask_ns =
+                                        fused_mask_start.elapsed().as_nanos();
                                 } else if args.total_deep_stage_timing {
                                     apply_high_pass_compact_runs_to_row_bands_timed(
                                         &args,
@@ -15483,10 +15507,7 @@ fn run_total_only(
             mask_rows_processed.push(rows_processed);
         }
         if let Some(writer) = &mut mask_only_csv {
-            let band_count = args
-                .mask_row_bands
-                .max(1)
-                .min(args.height.max(1));
+            let band_count = args.mask_row_bands.max(1).min(args.height.max(1));
             let (primary_runs, primary_pixels) = match args.binary_path {
                 BinaryPath::Runs => {
                     if args.run_bands_direct && args.mask_row_bands > 1 {
@@ -18441,8 +18462,7 @@ fn run_total_only(
                                     args,
                                     &candidate_detections,
                                 );
-                            if low_res_can_skip_full
-                            {
+                            if low_res_can_skip_full {
                                 frame_weak_rescue_roi_count = weak_rescue_rois.len();
                                 frame_weak_rescue_quad_count = weak_rescue_quads.items.len();
                                 frame_weak_rescue_detection_count =
@@ -18570,7 +18590,7 @@ fn run_total_only(
                 let mask_start = (args.total_deep_stage_timing
                     || weak_rescue_mask_stats_enabled
                     || mask_oracle_csv.is_some())
-                    .then(Instant::now);
+                .then(Instant::now);
                 let weak_rescue_mask_args =
                     weak_rescue_full_mask_args_if_requested(weak_rescue_args);
                 frame_weak_rescue_mask_ran = 1;
@@ -26228,9 +26248,14 @@ fn roi_contains_point(roi: FrameRoi, x: f32, y: f32) -> bool {
     x >= x0 && x < x1 && y >= y0 && y < y1
 }
 
-fn rois_cover_detection_center(rois: &[FrameRoi], detection: eidos_aruco::ArucoDetection2d) -> bool {
+fn rois_cover_detection_center(
+    rois: &[FrameRoi],
+    detection: eidos_aruco::ArucoDetection2d,
+) -> bool {
     let (cx, cy) = detection_center(&detection.quad);
-    rois.iter().copied().any(|roi| roi_contains_point(roi, cx, cy))
+    rois.iter()
+        .copied()
+        .any(|roi| roi_contains_point(roi, cx, cy))
 }
 
 fn rois_covered_detection_count(rois: &[FrameRoi], detections: &ArucoDetections) -> usize {
@@ -27404,8 +27429,7 @@ fn write_mask_oracle_score_rows(
     } else {
         build_mask_oracle(args, detections, scratch);
     }
-    let tag_min_cover_x1000 =
-        fast_evidence_env_usize("EIDOS_MASK_ORACLE_TAG_MIN_COVER_X1000", 50);
+    let tag_min_cover_x1000 = fast_evidence_env_usize("EIDOS_MASK_ORACLE_TAG_MIN_COVER_X1000", 50);
 
     let primary_score = if primary_band_count > 0 {
         score_compact_bands_against_oracle(
@@ -27417,12 +27441,7 @@ fn write_mask_oracle_score_rows(
             tag_min_cover_x1000,
         )
     } else {
-        score_compact_image_against_oracle(
-            compact_run_image,
-            None,
-            scratch,
-            tag_min_cover_x1000,
-        )
+        score_compact_image_against_oracle(compact_run_image, None, scratch, tag_min_cover_x1000)
     };
     write_mask_oracle_score_row(
         writer,
@@ -27435,11 +27454,8 @@ fn write_mask_oracle_score_rows(
     clear_mask_oracle_dense(&mut scratch.gate, args);
     mark_rois_dense(args, fast_evidence_rois, &mut scratch.gate);
     let fast_gate = scratch.gate.clone();
-    let fast_roi_score = score_dense_candidate_against_oracle(
-        &fast_gate,
-        scratch,
-        tag_min_cover_x1000,
-    );
+    let fast_roi_score =
+        score_dense_candidate_against_oracle(&fast_gate, scratch, tag_min_cover_x1000);
     write_mask_oracle_score_row(
         writer,
         frame_index,
@@ -27534,11 +27550,8 @@ fn write_mask_oracle_score_rows(
             &mut scratch.candidate,
         );
         let fused_candidate = scratch.candidate.clone();
-        let fused_score = score_dense_candidate_against_oracle(
-            &fused_candidate,
-            scratch,
-            tag_min_cover_x1000,
-        );
+        let fused_score =
+            score_dense_candidate_against_oracle(&fused_candidate, scratch, tag_min_cover_x1000);
         write_mask_oracle_score_row(
             writer,
             frame_index,
@@ -27692,8 +27705,7 @@ fn rasterize_detection_quad_to_oracle(
     tag_index: usize,
     scratch: &mut MaskOracleScratch,
 ) {
-    let Some((min_x, max_x, min_y, max_y)) =
-        detection_quad_bounds(args, detection.quad.corners)
+    let Some((min_x, max_x, min_y, max_y)) = detection_quad_bounds(args, detection.quad.corners)
     else {
         return;
     };
@@ -27719,8 +27731,7 @@ fn rasterize_detection_quad_labels(
     label: u16,
     scratch: &mut MaskOracleScratch,
 ) {
-    let Some((min_x, max_x, min_y, max_y)) =
-        detection_quad_bounds(args, detection.quad.corners)
+    let Some((min_x, max_x, min_y, max_y)) = detection_quad_bounds(args, detection.quad.corners)
     else {
         return;
     };
@@ -27738,10 +27749,7 @@ fn rasterize_detection_quad_labels(
     }
 }
 
-fn detection_quad_bounds(
-    args: Args,
-    corners: [PointI; 4],
-) -> Option<(usize, usize, usize, usize)> {
+fn detection_quad_bounds(args: Args, corners: [PointI; 4]) -> Option<(usize, usize, usize, usize)> {
     if args.width == 0 || args.height == 0 {
         return None;
     }
@@ -27946,14 +27954,7 @@ fn write_tile_dark_candidate_score_rows(
         return Ok(());
     }
     for (name, tile, sample, margin_div, min_delta, include_bright) in [
-        (
-            "tile_dark32_s8_r4_d6",
-            32usize,
-            8usize,
-            4u16,
-            6u16,
-            false,
-        ),
+        ("tile_dark32_s8_r4_d6", 32usize, 8usize, 4u16, 6u16, false),
         ("tile_dark32_s8_r4_d10", 32, 8, 4, 10, false),
         ("tile_dark32_s8_r3_d6", 32, 8, 3, 6, false),
         ("tile_dark32_s8_r6_d4", 32, 8, 6, 4, false),
@@ -27995,13 +27996,7 @@ fn write_tile_dark_candidate_score_rows(
                 tag_min_cover_x1000,
             );
             let gated_name = format!("{name}_fast_roi");
-            write_mask_oracle_score_row(
-                writer,
-                frame_index,
-                &gated_name,
-                detections,
-                gated_score,
-            )?;
+            write_mask_oracle_score_row(writer, frame_index, &gated_name, detections, gated_score)?;
         }
     }
 
@@ -28017,17 +28012,7 @@ fn write_tile_dark_candidate_score_rows(
         ("primary_or_tile_dark24_s6_r6_d4", 24, 6, 6, 4),
     ] {
         build_tile_dark_candidate_dense(
-            args,
-            gray,
-            tile,
-            tile,
-            sample,
-            sample,
-            margin_div,
-            min_delta,
-            false,
-            None,
-            scratch,
+            args, gray, tile, tile, sample, sample, margin_div, min_delta, false, None, scratch,
         );
         mark_primary_mask_dense(
             args,
@@ -28282,7 +28267,13 @@ fn mark_primary_mask_dense(
     dst: &mut [u8],
 ) {
     if primary_band_count > 0 {
-        mark_compact_bands_dense(args, compact_high_pass_run_bands, primary_band_count, None, dst);
+        mark_compact_bands_dense(
+            args,
+            compact_high_pass_run_bands,
+            primary_band_count,
+            None,
+            dst,
+        );
     } else {
         mark_compact_image_dense(compact_run_image, None, dst);
     }
@@ -28370,7 +28361,8 @@ fn mark_compact_bands_dense(
             }
             let row_base = y.saturating_mul(args.width);
             for run in image.row_runs(local_y as u32).iter().copied() {
-                for x in (run.start_x as usize).min(args.width)..(run.end_x as usize).min(args.width)
+                for x in
+                    (run.start_x as usize).min(args.width)..(run.end_x as usize).min(args.width)
                 {
                     let idx = row_base + x;
                     if gate.is_some_and(|gate| gate.get(idx).copied().unwrap_or(0) == 0) {
@@ -28401,20 +28393,11 @@ fn mark_compact_image_dense(image: &CompactRunImage, gate: Option<&[u8]>, dst: &
     }
 }
 
-fn mark_compact_image_as_oracle_evidence(
-    image: &CompactRunImage,
-    scratch: &mut MaskOracleScratch,
-) {
+fn mark_compact_image_as_oracle_evidence(image: &CompactRunImage, scratch: &mut MaskOracleScratch) {
     let width = image.width() as usize;
     for y in 0..image.height() as usize {
         for run in image.row_runs(y as u32).iter().copied() {
-            mark_oracle_evidence_run(
-                y,
-                run.start_x as usize,
-                run.end_x as usize,
-                width,
-                scratch,
-            );
+            mark_oracle_evidence_run(y, run.start_x as usize, run.end_x as usize, width, scratch);
         }
     }
 }
@@ -28497,11 +28480,14 @@ fn append_split_rescue_roi_seam_tiles(
     let seam = FrameRoi {
         x: seam_x,
         y: roi.y,
-        width: seam_width.min(args.width as u32).min(roi_x_end.saturating_sub(seam_x)),
+        width: seam_width
+            .min(args.width as u32)
+            .min(roi_x_end.saturating_sub(seam_x)),
         height,
     };
     if let Some(row_height) = weak_rescue_split_full_roi_seam_row_height() {
-        let overlap = weak_rescue_split_full_roi_seam_row_overlap().min(row_height.saturating_sub(1));
+        let overlap =
+            weak_rescue_split_full_roi_seam_row_overlap().min(row_height.saturating_sub(1));
         for next in [left, seam, right] {
             append_split_rescue_roi_seam_rows(next, row_height, overlap, out);
         }
@@ -40834,8 +40820,7 @@ fn append_fast_evidence_tile_rois(
     dst: &mut Vec<FrameRoi>,
 ) -> FastEvidenceTileTiming {
     dst.clear();
-    if gray.len() < args.width.saturating_mul(args.height) || args.width == 0 || args.height == 0
-    {
+    if gray.len() < args.width.saturating_mul(args.height) || args.width == 0 || args.height == 0 {
         return FastEvidenceTileTiming::default();
     }
 
@@ -40990,9 +40975,8 @@ fn append_fast_evidence_tile_rois(
                 .saturating_add(mixed_x100.saturating_mul(2));
             scratch.scores[idx] = score;
 
-            let enough_dark = local_dark >= dark_delta
-                || local_peak_dark >= min_range
-                || dark_x100 >= 8;
+            let enough_dark =
+                local_dark >= dark_delta || local_peak_dark >= min_range || dark_x100 >= 8;
             let enough_structure = mixed_x100 >= 3 || edge_x100 >= 8;
             if score >= min_score && enough_dark && enough_structure {
                 scratch.active[idx] = 1;
@@ -42588,16 +42572,16 @@ fn write_sampled_tag_direct_grid_rows(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let start = Instant::now();
     let dict = dictionary(args.dictionary);
-    let mut rows = Vec::<(usize, FrameRoi, u32, i32, i32, eidos_aruco::ArucoDetection2d)>::new();
+    let mut rows = Vec::<(
+        usize,
+        FrameRoi,
+        u32,
+        i32,
+        i32,
+        eidos_aruco::ArucoDetection2d,
+    )>::new();
     for (rank, roi) in rois.iter().copied().enumerate() {
-        append_sampled_tag_direct_grid_hits_for_roi(
-            &mut rows,
-            rank,
-            roi,
-            args,
-            gray,
-            dict,
-        );
+        append_sampled_tag_direct_grid_hits_for_roi(&mut rows, rank, roi, args, gray, dict);
     }
     let elapsed_us = start.elapsed().as_micros();
     let hits = rows.len();
@@ -42836,7 +42820,8 @@ fn write_tile_seed_directional_quad_rows(
     let mut decoded_count = 0usize;
     let mut seen_ids = Vec::<u32>::new();
     for candidate in &candidates {
-        let detection = direct_grid_decode_quad(candidate.quad, dict, gray, args.width, args.height);
+        let detection =
+            direct_grid_decode_quad(candidate.quad, dict, gray, args.width, args.height);
         if let Some(detection) = detection {
             decoded_count = decoded_count.saturating_add(1);
             if !seen_ids.contains(&detection.id) {
@@ -43079,11 +43064,12 @@ fn write_tile_seed_projection_fit_rows(
         .unwrap_or(usize::MAX);
     let refine_unique_near =
         std::env::var_os("EIDOS_TILE_SEED_PROJECTION_FIT_REFINE_UNIQUE_NEAR").is_some();
-    let refine_max_per_near_id = std::env::var("EIDOS_TILE_SEED_PROJECTION_FIT_REFINE_MAX_PER_NEAR_ID")
-        .ok()
-        .and_then(|value| value.parse::<usize>().ok())
-        .unwrap_or(if refine_unique_near { 1 } else { usize::MAX })
-        .max(1);
+    let refine_max_per_near_id =
+        std::env::var("EIDOS_TILE_SEED_PROJECTION_FIT_REFINE_MAX_PER_NEAR_ID")
+            .ok()
+            .and_then(|value| value.parse::<usize>().ok())
+            .unwrap_or(if refine_unique_near { 1 } else { usize::MAX })
+            .max(1);
     let refine_max_micro_per_near_id =
         std::env::var("EIDOS_TILE_SEED_PROJECTION_FIT_REFINE_MAX_MICRO_PER_NEAR_ID")
             .ok()
@@ -43101,8 +43087,14 @@ fn write_tile_seed_projection_fit_rows(
             {
                 decoded_seen.push(detection.id);
             }
-            let near =
-                direct_grid_decode_quad_with_corrections(quad, dict, gray, args.width, args.height, 2);
+            let near = direct_grid_decode_quad_with_corrections(
+                quad,
+                dict,
+                gray,
+                args.width,
+                args.height,
+                2,
+            );
             if let Some(detection) = near
                 && !near_seen.contains(&detection.id)
             {
@@ -43201,48 +43193,54 @@ fn write_tile_seed_projection_fit_rows(
             }
         }
     } else {
-    for (rank, (_, _, fit_roi, _)) in candidates.iter().enumerate() {
-        let quad = roi_quad(*fit_roi);
-        let exact = direct_grid_decode_quad(quad, dict, gray, args.width, args.height);
-        if let Some(detection) = exact
-            && !decoded_seen.contains(&detection.id)
-        {
-            decoded_seen.push(detection.id);
-        }
-        let near = direct_grid_decode_quad_with_corrections(quad, dict, gray, args.width, args.height, 2);
-        if let Some(detection) = near
-            && !near_seen.contains(&detection.id)
-        {
-            near_seen.push(detection.id);
-        }
-        let should_refine = if let Some(near_detection) = near {
-            if rank >= refine_limit {
-                false
-            } else {
-                let mut attempt_index = refined_near_attempted
-                    .iter()
-                    .position(|(id, _)| *id == near_detection.id);
-                if attempt_index.is_none() {
-                    refined_near_attempted.push((near_detection.id, 0));
-                    attempt_index = Some(refined_near_attempted.len() - 1);
-                }
-                let index = attempt_index.expect("attempt index is initialized");
-                if refined_near_attempted[index].1 >= refine_max_per_near_id {
+        for (rank, (_, _, fit_roi, _)) in candidates.iter().enumerate() {
+            let quad = roi_quad(*fit_roi);
+            let exact = direct_grid_decode_quad(quad, dict, gray, args.width, args.height);
+            if let Some(detection) = exact
+                && !decoded_seen.contains(&detection.id)
+            {
+                decoded_seen.push(detection.id);
+            }
+            let near = direct_grid_decode_quad_with_corrections(
+                quad,
+                dict,
+                gray,
+                args.width,
+                args.height,
+                2,
+            );
+            if let Some(detection) = near
+                && !near_seen.contains(&detection.id)
+            {
+                near_seen.push(detection.id);
+            }
+            let should_refine = if let Some(near_detection) = near {
+                if rank >= refine_limit {
                     false
                 } else {
-                    refined_near_attempted[index].1 += 1;
-                    true
+                    let mut attempt_index = refined_near_attempted
+                        .iter()
+                        .position(|(id, _)| *id == near_detection.id);
+                    if attempt_index.is_none() {
+                        refined_near_attempted.push((near_detection.id, 0));
+                        attempt_index = Some(refined_near_attempted.len() - 1);
+                    }
+                    let index = attempt_index.expect("attempt index is initialized");
+                    if refined_near_attempted[index].1 >= refine_max_per_near_id {
+                        false
+                    } else {
+                        refined_near_attempted[index].1 += 1;
+                        true
+                    }
                 }
-            }
-        } else {
-            false
-        };
-        let (refined_exact, refined_quad) = if should_refine
-            && let Some(near_detection) = near
-        {
-            if let Some(grid) = BitGrid::from_marker(dict, near_detection.id, near_detection.rotation)
-                && let Some(refined_quad) =
-                    if projection_fit_refine_mode_is_variant_topk() {
+            } else {
+                false
+            };
+            let (refined_exact, refined_quad) = if should_refine && let Some(near_detection) = near
+            {
+                if let Some(grid) =
+                    BitGrid::from_marker(dict, near_detection.id, near_detection.rotation)
+                    && let Some(refined_quad) = if projection_fit_refine_mode_is_variant_topk() {
                         refine_quad_by_packed_variant_topk_decode(
                             quad,
                             &grid,
@@ -43276,35 +43274,31 @@ fn write_tile_seed_projection_fit_rows(
                         )
                     } else if projection_fit_refine_mode_is_fast_joint_micro_decode_gate() {
                         refine_quad_by_fast_joint_then_micro_decode_gate(
-                            quad,
-                            &grid,
-                            dict,
-                            gray,
-                            args,
+                            quad, &grid, dict, gray, args,
                         )
                     } else {
                         refine_projection_quad_by_grid_score(quad, &grid, gray, args)
                     }
-            {
-                let refined =
-                    direct_grid_decode_quad(refined_quad, dict, gray, args.width, args.height);
-                (refined, Some(refined_quad))
+                {
+                    let refined =
+                        direct_grid_decode_quad(refined_quad, dict, gray, args.width, args.height);
+                    (refined, Some(refined_quad))
+                } else {
+                    (None, None)
+                }
             } else {
                 (None, None)
+            };
+            if let Some(detection) = refined_exact
+                && !refined_seen.contains(&detection.id)
+            {
+                refined_seen.push(detection.id);
             }
-        } else {
-            (None, None)
-        };
-        if let Some(detection) = refined_exact
-            && !refined_seen.contains(&detection.id)
-        {
-            refined_seen.push(detection.id);
+            decoded.push(exact);
+            near_decoded.push(near);
+            refined_decoded.push(refined_exact);
+            refined_quads.push(refined_quad);
         }
-        decoded.push(exact);
-        near_decoded.push(near);
-        refined_decoded.push(refined_exact);
-        refined_quads.push(refined_quad);
-    }
     }
     let decode_us = decode_start.elapsed().as_micros();
     let elapsed_us = start.elapsed().as_micros();
@@ -43386,7 +43380,9 @@ fn write_tile_seed_projection_fit_rows(
             refined_rotation,
             refined_hamming,
             quad_corners_csv(roi_quad(fit_roi)),
-            refined_quad.map(quad_corners_csv).unwrap_or_else(String::new)
+            refined_quad
+                .map(quad_corners_csv)
+                .unwrap_or_else(String::new)
         )?;
     }
     Ok(())
@@ -43403,36 +43399,31 @@ fn projection_add_rescue_trigger_guard_allows(
     if mode != "mid_roi_window" {
         return true;
     }
-    let min_detections = std::env::var(
-        "EIDOS_TILE_SEED_PROJECTION_FIT_ADD_RESCUE_TRIGGER_MIN_DETECTIONS",
-    )
-    .ok()
-    .and_then(|value| value.parse::<usize>().ok())
-    .unwrap_or(2);
-    let max_detections = std::env::var(
-        "EIDOS_TILE_SEED_PROJECTION_FIT_ADD_RESCUE_TRIGGER_MAX_DETECTIONS",
-    )
-    .ok()
-    .and_then(|value| value.parse::<usize>().ok())
-    .unwrap_or(4);
-    let min_component_rois = std::env::var(
-        "EIDOS_TILE_SEED_PROJECTION_FIT_ADD_RESCUE_TRIGGER_MIN_COMPONENT_ROIS",
-    )
-    .ok()
-    .and_then(|value| value.parse::<usize>().ok())
-    .unwrap_or(8);
-    let max_component_rois = std::env::var(
-        "EIDOS_TILE_SEED_PROJECTION_FIT_ADD_RESCUE_TRIGGER_MAX_COMPONENT_ROIS",
-    )
-    .ok()
-    .and_then(|value| value.parse::<usize>().ok())
-    .unwrap_or(12);
-    let min_main_components = std::env::var(
-        "EIDOS_TILE_SEED_PROJECTION_FIT_ADD_RESCUE_TRIGGER_MIN_MAIN_COMPONENTS",
-    )
-    .ok()
-    .and_then(|value| value.parse::<usize>().ok())
-    .unwrap_or(0);
+    let min_detections =
+        std::env::var("EIDOS_TILE_SEED_PROJECTION_FIT_ADD_RESCUE_TRIGGER_MIN_DETECTIONS")
+            .ok()
+            .and_then(|value| value.parse::<usize>().ok())
+            .unwrap_or(2);
+    let max_detections =
+        std::env::var("EIDOS_TILE_SEED_PROJECTION_FIT_ADD_RESCUE_TRIGGER_MAX_DETECTIONS")
+            .ok()
+            .and_then(|value| value.parse::<usize>().ok())
+            .unwrap_or(4);
+    let min_component_rois =
+        std::env::var("EIDOS_TILE_SEED_PROJECTION_FIT_ADD_RESCUE_TRIGGER_MIN_COMPONENT_ROIS")
+            .ok()
+            .and_then(|value| value.parse::<usize>().ok())
+            .unwrap_or(8);
+    let max_component_rois =
+        std::env::var("EIDOS_TILE_SEED_PROJECTION_FIT_ADD_RESCUE_TRIGGER_MAX_COMPONENT_ROIS")
+            .ok()
+            .and_then(|value| value.parse::<usize>().ok())
+            .unwrap_or(12);
+    let min_main_components =
+        std::env::var("EIDOS_TILE_SEED_PROJECTION_FIT_ADD_RESCUE_TRIGGER_MIN_MAIN_COMPONENTS")
+            .ok()
+            .and_then(|value| value.parse::<usize>().ok())
+            .unwrap_or(0);
     (min_detections..=max_detections).contains(&detections)
         && (min_component_rois..=max_component_rois).contains(&component_rois)
         && main_component_count >= min_main_components
@@ -43487,11 +43478,10 @@ fn append_tile_seed_projection_fit_rescue_detections(
                 .ok()
                 .and_then(|value| value.parse::<usize>().ok())
                 .unwrap_or(seed_args.sampled_tag_max_run_seeds);
-        seed_args.sampled_tag_min_score =
-            std::env::var("EIDOS_TILE_SEED_PROJECTION_FIT_MIN_SCORE")
-                .ok()
-                .and_then(|value| value.parse::<i32>().ok())
-                .unwrap_or(seed_args.sampled_tag_min_score);
+        seed_args.sampled_tag_min_score = std::env::var("EIDOS_TILE_SEED_PROJECTION_FIT_MIN_SCORE")
+            .ok()
+            .and_then(|value| value.parse::<i32>().ok())
+            .unwrap_or(seed_args.sampled_tag_min_score);
     }
 
     let stage_start = Instant::now();
@@ -43589,7 +43579,8 @@ fn append_tile_seed_projection_fit_rescue_detections(
             .and_then(|value| value.parse::<usize>().ok())
             .unwrap_or(usize::MAX)
             .max(1);
-    let mut near_decoded = Vec::<Option<eidos_aruco::ArucoDetection2d>>::with_capacity(candidates.len());
+    let mut near_decoded =
+        Vec::<Option<eidos_aruco::ArucoDetection2d>>::with_capacity(candidates.len());
     let mut fast_refined_quads = vec![None::<ArucoQuad>; candidates.len()];
     let mut refined_decoded = vec![None::<eidos_aruco::ArucoDetection2d>; candidates.len()];
     let mut refined_quads = vec![None::<ArucoQuad>; candidates.len()];
@@ -43622,7 +43613,10 @@ fn append_tile_seed_projection_fit_rescue_detections(
         };
         if std::env::var_os("EIDOS_TILE_SEED_PROJECTION_FIT_ADD_RESCUE_SKIP_EXISTING_NEAR_ID")
             .is_some()
-            && (existing.items.iter().any(|item| item.id == near_detection.id)
+            && (existing
+                .items
+                .iter()
+                .any(|item| item.id == near_detection.id)
                 || dst.items.iter().any(|item| item.id == near_detection.id))
         {
             skipped_existing_near[rank] = true;
@@ -43680,7 +43674,10 @@ fn append_tile_seed_projection_fit_rescue_detections(
         };
         if std::env::var_os("EIDOS_TILE_SEED_PROJECTION_FIT_ADD_RESCUE_SKIP_EXISTING_NEAR_ID")
             .is_some()
-            && (existing.items.iter().any(|item| item.id == near_detection.id)
+            && (existing
+                .items
+                .iter()
+                .any(|item| item.id == near_detection.id)
                 || dst.items.iter().any(|item| item.id == near_detection.id))
         {
             skipped_existing_near[rank] = true;
@@ -43784,8 +43781,14 @@ fn append_tile_seed_projection_fit_rescue_detections(
         seed_rois.len(),
         candidates.len(),
         pre_refine_passed.iter().filter(|passed| **passed).count(),
-        fast_attempted.iter().filter(|attempted| **attempted).count(),
-        micro_attempted.iter().filter(|attempted| **attempted).count(),
+        fast_attempted
+            .iter()
+            .filter(|attempted| **attempted)
+            .count(),
+        micro_attempted
+            .iter()
+            .filter(|attempted| **attempted)
+            .count(),
         dst.items.len().saturating_sub(before),
     );
     dst.items.len().saturating_sub(before)
@@ -43807,8 +43810,7 @@ fn write_projection_add_rescue_stage_timing_row(
     micro_attempted: usize,
     appended: usize,
 ) {
-    let Some(path) = std::env::var_os("EIDOS_TILE_SEED_PROJECTION_FIT_ADD_RESCUE_STAGE_CSV")
-    else {
+    let Some(path) = std::env::var_os("EIDOS_TILE_SEED_PROJECTION_FIT_ADD_RESCUE_STAGE_CSV") else {
         return;
     };
     let path = PathBuf::from(path);
@@ -43862,8 +43864,7 @@ fn write_projection_add_rescue_merge_diag_row(
     candidate_unique_gain: bool,
     merge_accepted: bool,
 ) {
-    let Some(path) = std::env::var_os("EIDOS_TILE_SEED_PROJECTION_FIT_ADD_RESCUE_MERGE_CSV")
-    else {
+    let Some(path) = std::env::var_os("EIDOS_TILE_SEED_PROJECTION_FIT_ADD_RESCUE_MERGE_CSV") else {
         return;
     };
     let path = PathBuf::from(path);
@@ -43884,7 +43885,9 @@ fn write_projection_add_rescue_merge_diag_row(
             "frame,elapsed_us,before_count,before_unique,projection_added,projection_unique,candidate_count,candidate_unique,final_count,final_unique,candidate_skip_full,candidate_unique_gain,merge_accepted,before_ids,projection_ids,candidate_ids,final_ids"
         );
     }
-    let candidate_count = candidate.map(|detections| detections.items.len()).unwrap_or(0);
+    let candidate_count = candidate
+        .map(|detections| detections.items.len())
+        .unwrap_or(0);
     let candidate_unique = candidate.map(detection_unique_id_count).unwrap_or(0);
     let candidate_ids = candidate.map(detection_ids_csv).unwrap_or_default();
     let _ = writeln!(
@@ -43930,8 +43933,7 @@ fn write_projection_add_rescue_candidate_trace_rows(
     accepted_quality: &[bool],
     appended: &[bool],
 ) {
-    let Some(path) = std::env::var_os("EIDOS_TILE_SEED_PROJECTION_FIT_ADD_RESCUE_TRACE_CSV")
-    else {
+    let Some(path) = std::env::var_os("EIDOS_TILE_SEED_PROJECTION_FIT_ADD_RESCUE_TRACE_CSV") else {
         return;
     };
     let path = PathBuf::from(path);
@@ -43952,66 +43954,77 @@ fn write_projection_add_rescue_candidate_trace_rows(
             "frame,rank,seed_rank,scale_x100,fit_roi,pre_refine_passed,near_id,near_rotation,near_hamming,skipped_existing_near,fast_attempted,fast_us,fast_id,fast_rotation,fast_hamming,micro_attempted,micro_us,refined_id,refined_rotation,refined_hamming,grid_score,geo_stable,boundary_mean,boundary_max_offset,quiet_contrast,min_side,max_side,side_ratio,diag_ratio,max_angle_error_deg,bbox_fill,accepted_quality,appended,candidate_corners,refined_corners"
         );
     }
-    for (rank, (seed_rank, _seed_roi, fit_roi, scale_x100)) in candidates.iter().copied().enumerate()
+    for (rank, (seed_rank, _seed_roi, fit_roi, scale_x100)) in
+        candidates.iter().copied().enumerate()
     {
         let near = near_decoded.get(rank).copied().flatten();
         let fast = fast_exact.get(rank).copied().flatten();
         let refined = refined_decoded.get(rank).copied().flatten();
         let refined_quad = refined_quads.get(rank).copied().flatten();
         let quality_quad = refined_quad.or_else(|| refined.map(|detection| detection.quad));
-        let (grid_score, geo_stable, boundary_mean, boundary_max_offset, quiet_contrast, min_side, max_side, side_ratio, diag_ratio, max_angle_error_deg, bbox_fill) =
-            if let (Some(detection), Some(quad)) = (refined, quality_quad) {
-                let grid_score = BitGrid::from_marker(dict, detection.id, detection.rotation)
-                    .and_then(|grid| quad_grid_score(quad, &grid, gray, args.width, args.height))
-                    .unwrap_or(f32::NAN);
-                let geo_stable = quad_geometric_threshold_stability(
-                    quad,
-                    detection.id,
-                    detection.rotation,
-                    dict,
-                    gray,
-                    args.width,
-                    args.height,
-                    args,
-                );
-                let boundary = quad_boundary_alignment(quad, gray, args.width, args.height);
-                let quiet =
-                    quad_quiet_zone_contrast(quad, gray, args.width, args.height, dict)
-                        .unwrap_or(f32::NAN);
-                let (min_side, max_side) = quad_side_length_range(quad);
-                let geometry = quad_geometry_summary(quad);
-                (
-                    grid_score,
-                    geo_stable as i64,
-                    boundary
-                        .map(|alignment| alignment.best_mean)
-                        .unwrap_or(f32::NAN),
-                    boundary
-                        .map(|alignment| alignment.max_abs_offset)
-                        .unwrap_or(f32::NAN),
-                    quiet,
-                    min_side,
-                    max_side,
-                    geometry.side_ratio,
-                    geometry.diag_ratio,
-                    geometry.max_angle_error_deg,
-                    geometry.bbox_fill,
-                )
-            } else {
-                (
-                    f32::NAN,
-                    -1,
-                    f32::NAN,
-                    f32::NAN,
-                    f32::NAN,
-                    f32::NAN,
-                    f32::NAN,
-                    f32::NAN,
-                    f32::NAN,
-                    f32::NAN,
-                    f32::NAN,
-                )
-            };
+        let (
+            grid_score,
+            geo_stable,
+            boundary_mean,
+            boundary_max_offset,
+            quiet_contrast,
+            min_side,
+            max_side,
+            side_ratio,
+            diag_ratio,
+            max_angle_error_deg,
+            bbox_fill,
+        ) = if let (Some(detection), Some(quad)) = (refined, quality_quad) {
+            let grid_score = BitGrid::from_marker(dict, detection.id, detection.rotation)
+                .and_then(|grid| quad_grid_score(quad, &grid, gray, args.width, args.height))
+                .unwrap_or(f32::NAN);
+            let geo_stable = quad_geometric_threshold_stability(
+                quad,
+                detection.id,
+                detection.rotation,
+                dict,
+                gray,
+                args.width,
+                args.height,
+                args,
+            );
+            let boundary = quad_boundary_alignment(quad, gray, args.width, args.height);
+            let quiet = quad_quiet_zone_contrast(quad, gray, args.width, args.height, dict)
+                .unwrap_or(f32::NAN);
+            let (min_side, max_side) = quad_side_length_range(quad);
+            let geometry = quad_geometry_summary(quad);
+            (
+                grid_score,
+                geo_stable as i64,
+                boundary
+                    .map(|alignment| alignment.best_mean)
+                    .unwrap_or(f32::NAN),
+                boundary
+                    .map(|alignment| alignment.max_abs_offset)
+                    .unwrap_or(f32::NAN),
+                quiet,
+                min_side,
+                max_side,
+                geometry.side_ratio,
+                geometry.diag_ratio,
+                geometry.max_angle_error_deg,
+                geometry.bbox_fill,
+            )
+        } else {
+            (
+                f32::NAN,
+                -1,
+                f32::NAN,
+                f32::NAN,
+                f32::NAN,
+                f32::NAN,
+                f32::NAN,
+                f32::NAN,
+                f32::NAN,
+                f32::NAN,
+                f32::NAN,
+            )
+        };
         let _ = writeln!(
             writer,
             "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{:.3},{},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{},{},{},{}",
@@ -44022,19 +44035,27 @@ fn write_projection_add_rescue_candidate_trace_rows(
             roi_csv_box(fit_roi),
             pre_refine_passed.get(rank).copied().unwrap_or(false),
             near.map(|detection| detection.id as i64).unwrap_or(-1),
-            near.map(|detection| detection.rotation as i64).unwrap_or(-1),
-            near.map(|detection| detection.hamming_distance as i64).unwrap_or(-1),
+            near.map(|detection| detection.rotation as i64)
+                .unwrap_or(-1),
+            near.map(|detection| detection.hamming_distance as i64)
+                .unwrap_or(-1),
             skipped_existing_near.get(rank).copied().unwrap_or(false),
             fast_attempted.get(rank).copied().unwrap_or(false),
             fast_us.get(rank).copied().unwrap_or(0),
             fast.map(|detection| detection.id as i64).unwrap_or(-1),
-            fast.map(|detection| detection.rotation as i64).unwrap_or(-1),
-            fast.map(|detection| detection.hamming_distance as i64).unwrap_or(-1),
+            fast.map(|detection| detection.rotation as i64)
+                .unwrap_or(-1),
+            fast.map(|detection| detection.hamming_distance as i64)
+                .unwrap_or(-1),
             micro_attempted.get(rank).copied().unwrap_or(false),
             micro_us.get(rank).copied().unwrap_or(0),
             refined.map(|detection| detection.id as i64).unwrap_or(-1),
-            refined.map(|detection| detection.rotation as i64).unwrap_or(-1),
-            refined.map(|detection| detection.hamming_distance as i64).unwrap_or(-1),
+            refined
+                .map(|detection| detection.rotation as i64)
+                .unwrap_or(-1),
+            refined
+                .map(|detection| detection.hamming_distance as i64)
+                .unwrap_or(-1),
             grid_score,
             geo_stable,
             boundary_mean,
@@ -44054,7 +44075,10 @@ fn write_projection_add_rescue_candidate_trace_rows(
     }
 }
 
-fn tile_seed_projection_fit_add_rescue_pre_refine_passes_quality(args: Args, quad: ArucoQuad) -> bool {
+fn tile_seed_projection_fit_add_rescue_pre_refine_passes_quality(
+    args: Args,
+    quad: ArucoQuad,
+) -> bool {
     let max_side = std::env::var("EIDOS_TILE_SEED_PROJECTION_FIT_ADD_RESCUE_MAX_SIDE")
         .ok()
         .and_then(|value| value.parse::<f32>().ok());
@@ -44079,22 +44103,19 @@ fn tile_seed_projection_fit_add_rescue_passes_quality(
         .ok()
         .and_then(|value| value.parse::<f32>().ok())
         .map(|value| value / 100.0);
-    let min_geo =
-        std::env::var("EIDOS_TILE_SEED_PROJECTION_FIT_ADD_RESCUE_MIN_GEO_STABLE")
-            .ok()
-            .and_then(|value| value.parse::<usize>().ok());
-    let min_boundary =
-        std::env::var("EIDOS_TILE_SEED_PROJECTION_FIT_ADD_RESCUE_MIN_BOUNDARY_MEAN")
-            .ok()
-            .and_then(|value| value.parse::<f32>().ok());
+    let min_geo = std::env::var("EIDOS_TILE_SEED_PROJECTION_FIT_ADD_RESCUE_MIN_GEO_STABLE")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok());
+    let min_boundary = std::env::var("EIDOS_TILE_SEED_PROJECTION_FIT_ADD_RESCUE_MIN_BOUNDARY_MEAN")
+        .ok()
+        .and_then(|value| value.parse::<f32>().ok());
     let max_boundary_offset =
         std::env::var("EIDOS_TILE_SEED_PROJECTION_FIT_ADD_RESCUE_MAX_BOUNDARY_OFFSET")
             .ok()
             .and_then(|value| value.parse::<f32>().ok());
-    let min_quiet =
-        std::env::var("EIDOS_TILE_SEED_PROJECTION_FIT_ADD_RESCUE_MIN_QUIET_CONTRAST")
-            .ok()
-            .and_then(|value| value.parse::<f32>().ok());
+    let min_quiet = std::env::var("EIDOS_TILE_SEED_PROJECTION_FIT_ADD_RESCUE_MIN_QUIET_CONTRAST")
+        .ok()
+        .and_then(|value| value.parse::<f32>().ok());
     let max_side = std::env::var("EIDOS_TILE_SEED_PROJECTION_FIT_ADD_RESCUE_MAX_SIDE")
         .ok()
         .and_then(|value| value.parse::<f32>().ok());
@@ -44108,10 +44129,9 @@ fn tile_seed_projection_fit_add_rescue_passes_quality(
             .ok()
             .and_then(|value| value.parse::<f32>().ok())
             .map(|value| value / 1000.0);
-    let max_angle =
-        std::env::var("EIDOS_TILE_SEED_PROJECTION_FIT_ADD_RESCUE_MAX_ANGLE_ERROR_DEG")
-            .ok()
-            .and_then(|value| value.parse::<f32>().ok());
+    let max_angle = std::env::var("EIDOS_TILE_SEED_PROJECTION_FIT_ADD_RESCUE_MAX_ANGLE_ERROR_DEG")
+        .ok()
+        .and_then(|value| value.parse::<f32>().ok());
     let min_bbox_fill =
         std::env::var("EIDOS_TILE_SEED_PROJECTION_FIT_ADD_RESCUE_MIN_BBOX_FILL_X1000")
             .ok()
@@ -44136,9 +44156,7 @@ fn tile_seed_projection_fit_add_rescue_passes_quality(
     };
     let grid_score = quad_grid_score(quad, &grid, gray, args.width, args.height);
     if let Some(min_grid) = min_grid
-        && !grid_score
-            .map(|score| score >= min_grid)
-            .unwrap_or(false)
+        && !grid_score.map(|score| score >= min_grid).unwrap_or(false)
     {
         return false;
     }
@@ -44286,8 +44304,16 @@ fn write_tile_seed_local_quad_rows(
     );
     let dict = dictionary(args.dictionary);
     let mut quads = ArucoQuads::default();
-    let mut rows =
-        Vec::<(usize, usize, usize, FrameRoi, FrameRoi, ArucoQuad, Option<eidos_aruco::ArucoDetection2d>, Option<eidos_aruco::ArucoDetection2d>)>::new();
+    let mut rows = Vec::<(
+        usize,
+        usize,
+        usize,
+        FrameRoi,
+        FrameRoi,
+        ArucoQuad,
+        Option<eidos_aruco::ArucoDetection2d>,
+        Option<eidos_aruco::ArucoDetection2d>,
+    )>::new();
     let mut materialize_us = 0u128;
     let mut quad_us = 0u128;
     let mut decode_us = 0u128;
@@ -44462,10 +44488,7 @@ fn append_projection_fit_rois_for_seed(
             let Some(roi) = scale_roi_about_center(base, scale_x100, args) else {
                 continue;
             };
-            if out
-                .iter()
-                .any(|(_, _, existing, _)| *existing == roi)
-            {
+            if out.iter().any(|(_, _, existing, _)| *existing == roi) {
                 continue;
             }
             out.push((seed_rank, seed_roi, roi, scale_x100));
@@ -44549,18 +44572,25 @@ fn refine_projection_quad_by_mode(
             }
             "hamming" | "hamming_margin" | "hamming-margin" | "payload_hamming"
             | "payload-hamming" => refine_quad_by_hamming_margin(candidate, grid, gray, args),
-            "fast_hamming_search" | "fast-hamming-search" | "hamming_fast_search"
+            "fast_hamming_search"
+            | "fast-hamming-search"
+            | "hamming_fast_search"
             | "hamming-fast-search" => {
                 refine_quad_by_fast_hamming_search(candidate, grid, gray, args)
             }
-            "cached_hamming_search" | "cached-hamming-search" | "hamming_cached_search"
+            "cached_hamming_search"
+            | "cached-hamming-search"
+            | "hamming_cached_search"
             | "hamming-cached-search" => {
                 refine_quad_by_cached_hamming_search(candidate, grid, gray, args)
             }
-            "micro_hamming" | "micro-hamming" | "local_hamming_micro"
-            | "local-hamming-micro" => refine_quad_by_micro_hamming(candidate, grid, gray, args),
+            "micro_hamming" | "micro-hamming" | "local_hamming_micro" | "local-hamming-micro" => {
+                refine_quad_by_micro_hamming(candidate, grid, gray, args)
+            }
             "micro_fast_hamming" | "micro-fast-hamming" | "fast_micro_hamming"
-            | "fast-micro-hamming" => refine_quad_by_micro_fast_hamming(candidate, grid, gray, args),
+            | "fast-micro-hamming" => {
+                refine_quad_by_micro_fast_hamming(candidate, grid, gray, args)
+            }
             "border_hamming" | "border-hamming" | "side_hamming" | "side-hamming" => {
                 refine_quad_by_border_offsets_hamming(candidate, grid, gray, args)
             }
@@ -44571,12 +44601,18 @@ fn refine_projection_quad_by_mode(
                 refine_quad_by_structure_profile(candidate, grid, gray, args)
             }
             "joint_side_hamming" | "joint-side-hamming" | "side_hamming_joint"
-            | "side-hamming-joint" => refine_quad_by_joint_side_hamming(candidate, grid, gray, args),
-            "joint_side_cached_hamming" | "joint-side-cached-hamming" | "cached_joint_hamming"
+            | "side-hamming-joint" => {
+                refine_quad_by_joint_side_hamming(candidate, grid, gray, args)
+            }
+            "joint_side_cached_hamming"
+            | "joint-side-cached-hamming"
+            | "cached_joint_hamming"
             | "cached-joint-hamming" => {
                 refine_quad_by_joint_side_cached_hamming(candidate, grid, gray, args)
             }
-            "joint_side_fast_hamming" | "joint-side-fast-hamming" | "fast_joint_hamming"
+            "joint_side_fast_hamming"
+            | "joint-side-fast-hamming"
+            | "fast_joint_hamming"
             | "fast-joint-hamming" => {
                 refine_quad_by_joint_side_fast_hamming(candidate, grid, gray, args)
             }
@@ -44590,7 +44626,13 @@ fn refine_projection_quad_by_mode(
                 refine_quad_edges_from_gray(candidate, gray, args.width, args.height, edge_args)
             }
             "side_offset" | "side-offset" | "side_offsets" | "side-offsets" => {
-                refine_quad_side_offsets_from_gray(candidate, gray, args.width, args.height, edge_args)
+                refine_quad_side_offsets_from_gray(
+                    candidate,
+                    gray,
+                    args.width,
+                    args.height,
+                    edge_args,
+                )
             }
             "relaxed" | "relaxed_side_offset" | "relaxed-side-offset" => {
                 refine_quad_side_offsets_relaxed_from_gray(
@@ -44602,7 +44644,13 @@ fn refine_projection_quad_by_mode(
                 )
             }
             "corners" | "corner" | "local_corners" | "local-corners" => {
-                refine_quad_corners_local_from_gray(candidate, gray, args.width, args.height, edge_args)
+                refine_quad_corners_local_from_gray(
+                    candidate,
+                    gray,
+                    args.width,
+                    args.height,
+                    edge_args,
+                )
             }
             "" => None,
             _ => None,
@@ -44837,9 +44885,13 @@ fn refine_quad_by_hamming_margin(
                         {
                             continue;
                         }
-                        if let Some(score) =
-                            quad_hamming_margin_score(candidate, grid, gray, args.width, args.height)
-                        {
+                        if let Some(score) = quad_hamming_margin_score(
+                            candidate,
+                            grid,
+                            gray,
+                            args.width,
+                            args.height,
+                        ) {
                             score_evals += 1;
                             if score.better_than(best_score) {
                                 best_score = score;
@@ -44896,7 +44948,9 @@ fn append_hamming_trace_row(
     {
         return;
     }
-    let needs_header = fs::metadata(&path).map(|meta| meta.len() == 0).unwrap_or(true);
+    let needs_header = fs::metadata(&path)
+        .map(|meta| meta.len() == 0)
+        .unwrap_or(true);
     let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&path) else {
         return;
     };
@@ -45066,19 +45120,26 @@ fn refine_quad_by_cached_hamming_search(
 ) -> Option<ArucoQuad> {
     let thresholds = quad_cached_hamming_thresholds(quad, grid, gray, args.width, args.height)?;
     let mut best_quad = quad;
-    let mut best_score =
-        quad_hamming_margin_score_with_thresholds(quad, grid, gray, args.width, args.height, thresholds)?;
+    let mut best_score = quad_hamming_margin_score_with_thresholds(
+        quad,
+        grid,
+        gray,
+        args.width,
+        args.height,
+        thresholds,
+    )?;
     let center = detection_center(&quad);
-    let max_center_dist = std::env::var("EIDOS_TILE_SEED_PROJECTION_FIT_CACHED_HAMMING_CENTER_DIST")
-        .ok()
-        .and_then(|value| value.parse::<f32>().ok())
-        .or_else(|| {
-            std::env::var("EIDOS_TILE_SEED_PROJECTION_FIT_HAMMING_CENTER_DIST")
-                .ok()
-                .and_then(|value| value.parse::<f32>().ok())
-        })
-        .unwrap_or(18.0)
-        .max(1.0);
+    let max_center_dist =
+        std::env::var("EIDOS_TILE_SEED_PROJECTION_FIT_CACHED_HAMMING_CENTER_DIST")
+            .ok()
+            .and_then(|value| value.parse::<f32>().ok())
+            .or_else(|| {
+                std::env::var("EIDOS_TILE_SEED_PROJECTION_FIT_HAMMING_CENTER_DIST")
+                    .ok()
+                    .and_then(|value| value.parse::<f32>().ok())
+            })
+            .unwrap_or(18.0)
+            .max(1.0);
     let translate = std::env::var("EIDOS_TILE_SEED_PROJECTION_FIT_CACHED_HAMMING_TRANSLATE")
         .ok()
         .and_then(|value| value.parse::<i32>().ok())
@@ -45260,9 +45321,13 @@ fn refine_quad_by_micro_hamming(
                         {
                             continue;
                         }
-                        if let Some(score) =
-                            quad_hamming_margin_score(candidate, grid, gray, args.width, args.height)
-                            && score.better_than(best_score)
+                        if let Some(score) = quad_hamming_margin_score(
+                            candidate,
+                            grid,
+                            gray,
+                            args.width,
+                            args.height,
+                        ) && score.better_than(best_score)
                         {
                             best_score = score;
                             best_quad = candidate;
@@ -45728,10 +45793,7 @@ fn refine_quad_by_border_offsets_hamming(
             moved = true;
         }
         lines[side] = FitLine {
-            point: (
-                a.0 + nx * best_offset as f32,
-                a.1 + ny * best_offset as f32,
-            ),
+            point: (a.0 + nx * best_offset as f32, a.1 + ny * best_offset as f32),
             dir: (ux, uy),
         };
     }
@@ -46208,8 +46270,7 @@ fn refine_quad_by_joint_side_cached_hamming(
     if gray.len() < args.width.saturating_mul(args.height) {
         return None;
     }
-    let thresholds =
-        quad_cached_hamming_thresholds(quad, grid, gray, args.width, args.height)?;
+    let thresholds = quad_cached_hamming_thresholds(quad, grid, gray, args.width, args.height)?;
     let search = std::env::var("EIDOS_TILE_SEED_PROJECTION_FIT_CACHED_JOINT_SEARCH")
         .ok()
         .and_then(|value| value.parse::<i32>().ok())
@@ -46228,8 +46289,14 @@ fn refine_quad_by_joint_side_cached_hamming(
         .max(1.0);
     let mut offsets = [0i32; 4];
     let mut best_quad = quad;
-    let mut best_score =
-        quad_hamming_margin_score_with_thresholds(quad, grid, gray, args.width, args.height, thresholds)?;
+    let mut best_score = quad_hamming_margin_score_with_thresholds(
+        quad,
+        grid,
+        gray,
+        args.width,
+        args.height,
+        thresholds,
+    )?;
     let mut step = search.max(1);
 
     for _ in 0..rounds {
@@ -46429,10 +46496,34 @@ fn refine_quad_by_packed_variant_hamming(
         push_side_offset_variant(&mut variants, quad, [0, offset, 0, 0], args, max_variants);
         push_side_offset_variant(&mut variants, quad, [0, 0, offset, 0], args, max_variants);
         push_side_offset_variant(&mut variants, quad, [0, 0, 0, offset], args, max_variants);
-        push_side_offset_variant(&mut variants, quad, [offset, 0, offset, 0], args, max_variants);
-        push_side_offset_variant(&mut variants, quad, [0, offset, 0, offset], args, max_variants);
-        push_side_offset_variant(&mut variants, quad, [offset, -offset, offset, -offset], args, max_variants);
-        push_side_offset_variant(&mut variants, quad, [-offset, offset, -offset, offset], args, max_variants);
+        push_side_offset_variant(
+            &mut variants,
+            quad,
+            [offset, 0, offset, 0],
+            args,
+            max_variants,
+        );
+        push_side_offset_variant(
+            &mut variants,
+            quad,
+            [0, offset, 0, offset],
+            args,
+            max_variants,
+        );
+        push_side_offset_variant(
+            &mut variants,
+            quad,
+            [offset, -offset, offset, -offset],
+            args,
+            max_variants,
+        );
+        push_side_offset_variant(
+            &mut variants,
+            quad,
+            [-offset, offset, -offset, offset],
+            args,
+            max_variants,
+        );
     }
 
     if corner_step > 0 {
@@ -46688,8 +46779,20 @@ fn collect_packed_variant_hamming_variants(
         push_side_offset_variant(variants, quad, [0, 0, 0, offset], args, max_variants);
         push_side_offset_variant(variants, quad, [offset, 0, offset, 0], args, max_variants);
         push_side_offset_variant(variants, quad, [0, offset, 0, offset], args, max_variants);
-        push_side_offset_variant(variants, quad, [offset, -offset, offset, -offset], args, max_variants);
-        push_side_offset_variant(variants, quad, [-offset, offset, -offset, offset], args, max_variants);
+        push_side_offset_variant(
+            variants,
+            quad,
+            [offset, -offset, offset, -offset],
+            args,
+            max_variants,
+        );
+        push_side_offset_variant(
+            variants,
+            quad,
+            [-offset, offset, -offset, offset],
+            args,
+            max_variants,
+        );
     }
 
     if corner_step > 0 {
@@ -46924,13 +47027,9 @@ fn refine_quad_by_module_shape_hamming(
                         break;
                     }
                     tested += 1;
-                    let Some(candidate) = module_shape_quad(
-                        quad,
-                        scale_x100,
-                        *aspect_x100,
-                        *skew_x100,
-                        *yskew_x100,
-                    ) else {
+                    let Some(candidate) =
+                        module_shape_quad(quad, scale_x100, *aspect_x100, *skew_x100, *yskew_x100)
+                    else {
                         continue;
                     };
                     if !quad_passes_size_filters(candidate, args) {
@@ -47160,8 +47259,14 @@ fn projection_fit_base_roi(
 ) -> Option<FrameRoi> {
     let x0 = seed_roi.x as usize;
     let y0 = seed_roi.y as usize;
-    let x1 = seed_roi.x.saturating_add(seed_roi.width).min(args.width as u32) as usize;
-    let y1 = seed_roi.y.saturating_add(seed_roi.height).min(args.height as u32) as usize;
+    let x1 = seed_roi
+        .x
+        .saturating_add(seed_roi.width)
+        .min(args.width as u32) as usize;
+    let y1 = seed_roi
+        .y
+        .saturating_add(seed_roi.height)
+        .min(args.height as u32) as usize;
     if x1 <= x0 || y1 <= y0 {
         return None;
     }
@@ -47315,7 +47420,14 @@ fn scale_roi_about_center(roi: FrameRoi, scale_x100: u32, args: Args) -> Option<
 }
 
 fn append_sampled_tag_direct_grid_hits_for_roi(
-    out: &mut Vec<(usize, FrameRoi, u32, i32, i32, eidos_aruco::ArucoDetection2d)>,
+    out: &mut Vec<(
+        usize,
+        FrameRoi,
+        u32,
+        i32,
+        i32,
+        eidos_aruco::ArucoDetection2d,
+    )>,
     rank: usize,
     roi: FrameRoi,
     args: Args,
@@ -47352,12 +47464,12 @@ fn append_sampled_tag_direct_grid_hits_for_roi(
         for (offset_x, offset_y) in offsets {
             let cx2 = (roi_cx2 as i64).saturating_add(i64::from(offset_x) * 2);
             let cy2 = (roi_cy2 as i64).saturating_add(i64::from(offset_y) * 2);
-            let Some(candidate_roi) = centered_square_roi_from_center2(args, cx2, cy2, side)
-            else {
+            let Some(candidate_roi) = centered_square_roi_from_center2(args, cx2, cy2, side) else {
                 continue;
             };
             let quad = roi_quad(candidate_roi);
-            let Some(detection) = direct_grid_decode_quad(quad, dict, gray, args.width, args.height)
+            let Some(detection) =
+                direct_grid_decode_quad(quad, dict, gray, args.width, args.height)
             else {
                 continue;
             };
@@ -47365,7 +47477,14 @@ fn append_sampled_tag_direct_grid_hits_for_roi(
                 continue;
             }
             seen_ids.push(detection.id);
-            out.push((rank, candidate_roi, scale_x100, offset_x, offset_y, detection));
+            out.push((
+                rank,
+                candidate_roi,
+                scale_x100,
+                offset_x,
+                offset_y,
+                detection,
+            ));
         }
     }
 }
@@ -49531,8 +49650,10 @@ fn append_two_seed_id_grid_lattice_detections(
         let quad = detection_lattice_basis_quad(
             args, target_x, target_y, unit_u.0, unit_u.1, unit_v.0, unit_v.1, half_u, half_v,
         );
-        let center_inside =
-            target_x >= 0.0 && target_y >= 0.0 && target_x <= args.width as f32 && target_y <= args.height as f32;
+        let center_inside = target_x >= 0.0
+            && target_y >= 0.0
+            && target_x <= args.width as f32
+            && target_y <= args.height as f32;
         if !quad_passes_size_filters(quad, args)
             && !(model.visible == marker_count
                 && center_inside
@@ -49744,12 +49865,8 @@ fn collect_two_seed_axis_models(
                 if det.abs() <= 1.0e-3 {
                     continue;
                 }
-                let pitch_u = (dx * (dr as f32 * vy_unit)
-                    - (dr as f32 * vx_unit) * dy)
-                    / det;
-                let pitch_v = ((dc as f32 * ux_unit) * dy
-                    - dx * (dc as f32 * uy_unit))
-                    / det;
+                let pitch_u = (dx * (dr as f32 * vy_unit) - (dr as f32 * vx_unit) * dy) / det;
+                let pitch_v = ((dc as f32 * ux_unit) * dy - dx * (dc as f32 * uy_unit)) / det;
                 if pitch_u <= 0.0 || pitch_v <= 0.0 {
                     continue;
                 }
@@ -49941,9 +50058,8 @@ fn two_seed_quad_extent_ratio(
 ) -> Option<f32> {
     let primary = quad_axis_half_extent(seed_quads[a], seeds[a].cx, seeds[a].cy, primary_axis)
         + quad_axis_half_extent(seed_quads[b], seeds[b].cx, seeds[b].cy, primary_axis);
-    let secondary =
-        quad_axis_half_extent(seed_quads[a], seeds[a].cx, seeds[a].cy, secondary_axis)
-            + quad_axis_half_extent(seed_quads[b], seeds[b].cx, seeds[b].cy, secondary_axis);
+    let secondary = quad_axis_half_extent(seed_quads[a], seeds[a].cx, seeds[a].cy, secondary_axis)
+        + quad_axis_half_extent(seed_quads[b], seeds[b].cx, seeds[b].cy, secondary_axis);
     if primary <= 1.0 || secondary <= 1.0 {
         return None;
     }
@@ -50221,11 +50337,9 @@ fn fit_best_row_major_id_grid_model(
             continue;
         }
         let homography =
-            if std::env::var_os("EIDOS_DETECTION_ID_GRID_DISABLE_HOMOGRAPHY").is_some()
-            {
+            if std::env::var_os("EIDOS_DETECTION_ID_GRID_DISABLE_HOMOGRAPHY").is_some() {
                 None
-            } else if std::env::var_os("EIDOS_DETECTION_ID_GRID_ROBUST_HOMOGRAPHY").is_some()
-            {
+            } else if std::env::var_os("EIDOS_DETECTION_ID_GRID_ROBUST_HOMOGRAPHY").is_some() {
                 fit_robust_homography_id_grid(seeds, seed_ids, columns, marker_count, min_samples)
                     .map(|(homography, robust_rmse)| {
                         rmse = robust_rmse;
@@ -59024,9 +59138,7 @@ const CM5_UNIVERSAL_3000_PROFILE: &[(&str, Option<&str>)] = &[
     ),
     (
         "--weak-rescue-skip-roi-only-prepass-kinds",
-        Some(
-            "many_fragment,bright_board_cluster,tile_roi_sheet,low_evidence_low_contrast_board",
-        ),
+        Some("many_fragment,bright_board_cluster,tile_roi_sheet,low_evidence_low_contrast_board"),
     ),
     ("--weak-rescue-low-evidence-relaxed-luma", None),
     (
@@ -59063,18 +59175,52 @@ const CM5_UNIVERSAL_3000_PROFILE: &[(&str, Option<&str>)] = &[
     ("--dark-weak-blackhat-new-ids-only", None),
 ];
 
+const CM5_CURRENT_NO_RESCUE_PROFILE: &[(&str, Option<&str>)] = &[
+    ("--roi-ccl", Some("run-length")),
+    ("--mask-mode", Some("box-high-pass")),
+    ("--binary-path", Some("compact-runs")),
+    ("--run-bands-direct", None),
+    ("--roi-contour-algorithm", Some("suzuki-external")),
+    ("--quad-proposal-mode", Some("run-boundary-hull-dp")),
+    ("--max-extent-percent", Some("90")),
+    ("--max-aspect-x100", Some("240")),
+    ("--roi-pad", Some("0")),
+    ("--roi-pad-max", Some("0")),
+    ("--roi-pad-divisor", Some("8")),
+    ("--mask-row-bands", Some("2")),
+    ("--mask-split-y", Some("376")),
+    ("--mask-radius", Some("5")),
+    ("--mask-offset", Some("9")),
+    ("--decode-sample-mode", Some("mean3x3-best-hamming")),
+    ("--detection-corners-top-left", None),
+    ("--min-width", Some("25")),
+    ("--min-height", Some("10")),
+    ("--min-area", Some("340")),
+    ("--min-extent-percent", Some("4")),
+    ("--merge-gap", Some("0")),
+    ("--rayon-threads", Some("2")),
+    ("--roi-quads-parallel", None),
+    ("--roi-quad-workers", Some("2")),
+    ("--roi-quads-local-mask", None),
+    ("--detection-edge-margin-px", Some("4")),
+    ("--disable-weak-rescue", None),
+];
+
 fn expand_profile_args(mut args: Vec<String>) -> Result<Vec<String>, Box<dyn std::error::Error>> {
     let Some(profile) = arg_value(&args, "--profile") else {
         return Ok(args);
     };
     let defaults = match profile.as_str() {
+        "cm5-current-no-rescue" | "current-no-rescue" | "no-rescue-fast" | "current-fast" => {
+            CM5_CURRENT_NO_RESCUE_PROFILE
+        }
         "cm5-universal-3000" | "universal-3000" | "universal" => CM5_UNIVERSAL_3000_PROFILE,
         "cm5-golden-3000" | "golden-3000" | "cm5-native-3000" | "cm5-golden-2995"
         | "golden-2995" | "cm5-native-2995" | "fast-3000" | "cm5-fast-3000" | "fast"
         | "cm5-fast-bbox" | "fast-bbox" | "robot-bbox" | "golden" => CM5_GOLDEN_3000_PROFILE,
         _ => {
             return Err(
-                "--profile must be cm5-universal-3000, universal-3000, universal, cm5-golden-3000, golden-3000, cm5-native-3000, cm5-fast-3000, fast-3000, fast, cm5-fast-bbox, fast-bbox, robot-bbox, cm5-golden-2995, golden-2995, cm5-native-2995, or golden".into(),
+                "--profile must be cm5-current-no-rescue, current-no-rescue, no-rescue-fast, current-fast, cm5-universal-3000, universal-3000, universal, cm5-golden-3000, golden-3000, cm5-native-3000, cm5-fast-3000, fast-3000, fast, cm5-fast-bbox, fast-bbox, robot-bbox, cm5-golden-2995, golden-2995, cm5-native-2995, or golden".into(),
             );
         }
     };
@@ -59599,6 +59745,29 @@ mod tests {
     }
 
     #[test]
+    fn current_no_rescue_profile_has_no_rescue_flags() {
+        let args = expand_profile_args(vec![
+            "--profile".to_string(),
+            "current-no-rescue".to_string(),
+        ])
+        .expect("profile expands");
+        let defaults = args[2..].iter().map(String::as_str).collect::<Vec<_>>();
+
+        assert_flag_value(&defaults, "--quad-proposal-mode", "run-boundary-hull-dp");
+        assert_flag_value(&defaults, "--mask-row-bands", "2");
+        assert_flag_value(&defaults, "--mask-split-y", "376");
+        assert_flag_value(&defaults, "--min-height", "10");
+        assert_flag_value(&defaults, "--min-area", "340");
+        assert_flag_value(&defaults, "--min-extent-percent", "4");
+        assert_flag_value(&defaults, "--rayon-threads", "2");
+        assert!(defaults.contains(&"--disable-weak-rescue"));
+        assert!(!defaults.contains(&"--run-boundary-postdecode-rescue-rois"));
+        assert!(!defaults.contains(&"--tile-roi-rescue"));
+        assert!(!defaults.contains(&"--weak-rescue-split-full-roi"));
+        assert!(!defaults.contains(&"--weak-rescue-detection-lattice-direct"));
+    }
+
+    #[test]
     fn realtime_standard_args_use_universal_3000_core_settings() {
         let args = realtime_standard_args(1280, 800, ArucoDictionaryKind::AprilTag16h5);
 
@@ -59654,6 +59823,28 @@ mod tests {
         assert_eq!(args.min_height, 10);
         assert_eq!(args.min_area, 340);
         assert_eq!(args.min_extent_percent, 4);
+    }
+
+    #[test]
+    fn realtime_current_no_rescue_args_disable_rescue_paths() {
+        let args = realtime_current_no_rescue_args(1280, 720, ArucoDictionaryKind::AprilTag16h5);
+
+        assert_eq!(args.dictionary, ArucoDictionaryKind::AprilTag16h5);
+        assert!(args.disable_weak_rescue);
+        assert!(!args.run_boundary_postdecode_rescue_rois);
+        assert_eq!(
+            args.run_boundary_postdecode_rescue_min_rois_after_two_detections,
+            0
+        );
+        assert!(!args.tile_roi_rescue);
+        assert!(!args.weak_rescue_detection_lattice_direct);
+        assert!(!args.weak_rescue_detection_lattice_quads);
+        assert!(!args.weak_rescue_split_full_roi);
+        assert!(args.rescue_min_extent_percent.is_none());
+        assert!(matches!(
+            args.quad_proposal_mode,
+            QuadProposalMode::RunBoundaryHullDp
+        ));
     }
 
     #[test]

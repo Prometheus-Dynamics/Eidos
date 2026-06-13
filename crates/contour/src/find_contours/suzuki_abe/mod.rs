@@ -55,6 +55,17 @@ impl TraceMeasurement {
     }
 }
 
+#[inline]
+fn translate_contour_points(points: &mut [PointI], roi_offset: PointI) {
+    if roi_offset.x == 0 && roi_offset.y == 0 {
+        return;
+    }
+    for point in points {
+        point.x = point.x.saturating_add(roi_offset.x);
+        point.y = point.y.saturating_add(roi_offset.y);
+    }
+}
+
 pub(crate) fn trace_suzuki_abe_border_u8<const CHAIN_APPROX_SIMPLE: bool>(
     labels: &mut [u8],
     point_buffers: &mut Vec<Vec<PointI>>,
@@ -68,6 +79,8 @@ pub(crate) fn trace_suzuki_abe_border_u8<const CHAIN_APPROX_SIMPLE: bool>(
 ) -> Contour {
     let mut points = point_buffers.pop().unwrap_or_default();
     points.clear();
+    let point_offset_x = roi_offset.x.saturating_sub(1);
+    let point_offset_y = roi_offset.y.saturating_sub(1);
 
     let start_index = start_y * padded_width + start_x;
     let direction_offsets = suzuki_u8_direction_offsets(padded_width);
@@ -87,8 +100,8 @@ pub(crate) fn trace_suzuki_abe_border_u8<const CHAIN_APPROX_SIMPLE: bool>(
         push_contour_point::<CHAIN_APPROX_SIMPLE>(
             &mut points,
             PointI {
-                x: (start_x as i32 - 1).saturating_add(roi_offset.x),
-                y: (start_y as i32 - 1).saturating_add(roi_offset.y),
+                x: (start_x as i32).saturating_add(point_offset_x),
+                y: (start_y as i32).saturating_add(point_offset_y),
             },
         );
         return Contour { points };
@@ -98,8 +111,12 @@ pub(crate) fn trace_suzuki_abe_border_u8<const CHAIN_APPROX_SIMPLE: bool>(
     let mut current_index = start_index;
     let mut current_x = start_x;
     let mut current_y = start_y;
+    #[cfg(debug_assertions)]
     let max_steps = labels.len().saturating_mul(8).max(1);
+    #[cfg(debug_assertions)]
     let mut steps = 0usize;
+    let mut incoming_direction = SUZUKI_NO_DIRECTION;
+    let mut emitted_direction = SUZUKI_NO_DIRECTION;
 
     loop {
         let Some((next_index, next_direction)) = suzuki_nonzero_counter_clockwise_u8_linear(
@@ -111,12 +128,14 @@ pub(crate) fn trace_suzuki_abe_border_u8<const CHAIN_APPROX_SIMPLE: bool>(
             break;
         };
 
-        push_contour_point::<CHAIN_APPROX_SIMPLE>(
+        push_contour_point_with_known_direction::<CHAIN_APPROX_SIMPLE>(
             &mut points,
             PointI {
-                x: (current_x as i32 - 1).saturating_add(roi_offset.x),
-                y: (current_y as i32 - 1).saturating_add(roi_offset.y),
+                x: (current_x as i32).saturating_add(point_offset_x),
+                y: (current_y as i32).saturating_add(point_offset_y),
             },
+            incoming_direction,
+            &mut emitted_direction,
         );
 
         if suzuki_low_u8(labels[current_index + 1]) == 0 {
@@ -134,9 +153,13 @@ pub(crate) fn trace_suzuki_abe_border_u8<const CHAIN_APPROX_SIMPLE: bool>(
         current_x = (current_x as isize + direction.x) as usize;
         current_y = (current_y as isize + direction.y) as usize;
         previous_direction = (next_direction + 4) & 7;
-        steps = steps.saturating_add(1);
-        if steps > max_steps {
-            break;
+        incoming_direction = next_direction;
+        #[cfg(debug_assertions)]
+        {
+            steps += 1;
+            if steps > max_steps {
+                break;
+            }
         }
     }
 
@@ -176,7 +199,9 @@ pub(crate) fn trace_suzuki_abe_border_u8_discard(
     let mut current_index = start_index;
     let mut current_x = start_x;
     let mut current_y = start_y;
+    #[cfg(debug_assertions)]
     let max_steps = labels.len().saturating_mul(8).max(1);
+    #[cfg(debug_assertions)]
     let mut steps = 0usize;
     let mut measurement = TraceMeasurement::new();
 
@@ -207,13 +232,87 @@ pub(crate) fn trace_suzuki_abe_border_u8_discard(
         current_x = (current_x as isize + direction.x) as usize;
         current_y = (current_y as isize + direction.y) as usize;
         previous_direction = (next_direction + 4) & 7;
-        steps = steps.saturating_add(1);
-        if steps > max_steps {
-            break;
+        #[cfg(debug_assertions)]
+        {
+            steps += 1;
+            if steps > max_steps {
+                break;
+            }
         }
     }
 
     measurement.finish()
+}
+
+pub(crate) fn trace_suzuki_abe_border_u8_mark_only(
+    labels: &mut [u8],
+    padded_width: usize,
+    start_x: usize,
+    start_y: usize,
+    neighbor_x: usize,
+    neighbor_y: usize,
+    nbd: u8,
+) -> usize {
+    let start_index = start_y * padded_width + start_x;
+    let direction_offsets = suzuki_u8_direction_offsets(padded_width);
+    let start_direction = suzuki_direction_index_unchecked(
+        start_x as isize,
+        start_y as isize,
+        neighbor_x as isize,
+        neighbor_y as isize,
+    );
+    let Some((first_index, first_direction)) = suzuki_nonzero_clockwise_u8_linear(
+        labels,
+        start_index,
+        start_direction,
+        &direction_offsets,
+    ) else {
+        labels[start_index] = nbd | SUZUKI_U8_RIGHT_FLAG;
+        return 1;
+    };
+
+    let mut previous_direction = first_direction;
+    let mut current_index = start_index;
+    #[cfg(debug_assertions)]
+    let max_steps = labels.len().saturating_mul(8).max(1);
+    #[cfg(debug_assertions)]
+    let mut steps = 0usize;
+    let mut point_count = 0usize;
+
+    loop {
+        let Some((next_index, next_direction)) = suzuki_nonzero_counter_clockwise_u8_linear(
+            labels,
+            current_index,
+            previous_direction,
+            &direction_offsets,
+        ) else {
+            break;
+        };
+
+        point_count += 1;
+
+        if suzuki_low_u8(labels[current_index + 1]) == 0 {
+            labels[current_index] = nbd | SUZUKI_U8_RIGHT_FLAG;
+        } else if labels[current_index] == 1 {
+            labels[current_index] = nbd;
+        }
+
+        if next_index == start_index && current_index == first_index {
+            break;
+        }
+
+        current_index = next_index;
+        previous_direction = (next_direction + 4) & 7;
+        #[cfg(debug_assertions)]
+        {
+            steps += 1;
+            if steps > max_steps {
+                break;
+            }
+        }
+    }
+
+    point_count
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -240,11 +339,12 @@ pub(crate) fn trace_suzuki_abe_border<const CHAIN_APPROX_SIMPLE: bool>(
             push_contour_point::<CHAIN_APPROX_SIMPLE>(
                 &mut points,
                 PointI {
-                    x: (start_x as i32).saturating_add(roi_offset.x),
-                    y: (start_y as i32).saturating_add(roi_offset.y),
+                    x: start_x as i32,
+                    y: start_y as i32,
                 },
             );
         }
+        translate_contour_points(&mut points, roi_offset);
         return Contour { points };
     };
 
@@ -253,7 +353,9 @@ pub(crate) fn trace_suzuki_abe_border<const CHAIN_APPROX_SIMPLE: bool>(
         x: start_x,
         y: start_y,
     };
+    #[cfg(debug_assertions)]
     let max_steps = width.saturating_mul(height).saturating_mul(8).max(1);
+    #[cfg(debug_assertions)]
     let mut steps = 0usize;
 
     loop {
@@ -266,8 +368,8 @@ pub(crate) fn trace_suzuki_abe_border<const CHAIN_APPROX_SIMPLE: bool>(
         push_contour_point::<CHAIN_APPROX_SIMPLE>(
             &mut points,
             PointI {
-                x: (current.x as i32).saturating_add(roi_offset.x),
-                y: (current.y as i32).saturating_add(roi_offset.y),
+                x: current.x as i32,
+                y: current.y as i32,
             },
         );
 
@@ -285,12 +387,16 @@ pub(crate) fn trace_suzuki_abe_border<const CHAIN_APPROX_SIMPLE: bool>(
 
         previous = current;
         current = next;
-        steps = steps.saturating_add(1);
-        if steps > max_steps {
-            break;
+        #[cfg(debug_assertions)]
+        {
+            steps += 1;
+            if steps > max_steps {
+                break;
+            }
         }
     }
 
+    translate_contour_points(&mut points, roi_offset);
     Contour { points }
 }
 
@@ -322,7 +428,9 @@ pub(crate) fn trace_suzuki_abe_border_discard(
         x: start_x,
         y: start_y,
     };
+    #[cfg(debug_assertions)]
     let max_steps = width.saturating_mul(height).saturating_mul(8).max(1);
+    #[cfg(debug_assertions)]
     let mut steps = 0usize;
     let mut measurement = TraceMeasurement::new();
 
@@ -349,9 +457,12 @@ pub(crate) fn trace_suzuki_abe_border_discard(
 
         previous = current;
         current = next;
-        steps = steps.saturating_add(1);
-        if steps > max_steps {
-            break;
+        #[cfg(debug_assertions)]
+        {
+            steps += 1;
+            if steps > max_steps {
+                break;
+            }
         }
     }
 
@@ -392,11 +503,12 @@ pub(crate) fn trace_suzuki_abe_border_i16<const CHAIN_APPROX_SIMPLE: bool>(
             push_contour_point::<CHAIN_APPROX_SIMPLE>(
                 &mut points,
                 PointI {
-                    x: (start_x as i32).saturating_add(roi_offset.x),
-                    y: (start_y as i32).saturating_add(roi_offset.y),
+                    x: start_x as i32,
+                    y: start_y as i32,
                 },
             );
         }
+        translate_contour_points(&mut points, roi_offset);
         return Contour { points };
     };
 
@@ -406,7 +518,9 @@ pub(crate) fn trace_suzuki_abe_border_i16<const CHAIN_APPROX_SIMPLE: bool>(
         y: start_y,
     };
     let mut current_index = start_index;
+    #[cfg(debug_assertions)]
     let max_steps = width.saturating_mul(height).saturating_mul(8).max(1);
+    #[cfg(debug_assertions)]
     let mut steps = 0usize;
 
     loop {
@@ -425,8 +539,8 @@ pub(crate) fn trace_suzuki_abe_border_i16<const CHAIN_APPROX_SIMPLE: bool>(
         push_contour_point::<CHAIN_APPROX_SIMPLE>(
             &mut points,
             PointI {
-                x: (current.x as i32).saturating_add(roi_offset.x),
-                y: (current.y as i32).saturating_add(roi_offset.y),
+                x: current.x as i32,
+                y: current.y as i32,
             },
         );
 
@@ -443,12 +557,16 @@ pub(crate) fn trace_suzuki_abe_border_i16<const CHAIN_APPROX_SIMPLE: bool>(
         previous = current;
         current = next;
         current_index = next_index;
-        steps = steps.saturating_add(1);
-        if steps > max_steps {
-            break;
+        #[cfg(debug_assertions)]
+        {
+            steps += 1;
+            if steps > max_steps {
+                break;
+            }
         }
     }
 
+    translate_contour_points(&mut points, roi_offset);
     Contour { points }
 }
 
@@ -491,7 +609,9 @@ pub(crate) fn trace_suzuki_abe_border_i16_discard(
         y: start_y,
     };
     let mut current_index = start_index;
+    #[cfg(debug_assertions)]
     let max_steps = width.saturating_mul(height).saturating_mul(8).max(1);
+    #[cfg(debug_assertions)]
     let mut steps = 0usize;
     let mut measurement = TraceMeasurement::new();
 
@@ -523,13 +643,99 @@ pub(crate) fn trace_suzuki_abe_border_i16_discard(
         previous = current;
         current = next;
         current_index = next_index;
-        steps = steps.saturating_add(1);
-        if steps > max_steps {
-            break;
+        #[cfg(debug_assertions)]
+        {
+            steps += 1;
+            if steps > max_steps {
+                break;
+            }
         }
     }
 
     measurement.finish()
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn trace_suzuki_abe_border_i16_mark_only(
+    labels: &mut [i16],
+    width: usize,
+    height: usize,
+    start_x: isize,
+    start_y: isize,
+    neighbor_x: isize,
+    neighbor_y: isize,
+    nbd: i16,
+) -> usize {
+    let start_index = start_y as usize * width + start_x as usize;
+    let direction_offsets = suzuki_i16_direction_offsets(width);
+    let Some(first) = suzuki_first_clockwise_i16(
+        labels,
+        width,
+        height,
+        start_x,
+        start_y,
+        start_index,
+        neighbor_x,
+        neighbor_y,
+        &direction_offsets,
+    ) else {
+        if let Some(index) = suzuki_index(width, height, start_x, start_y) {
+            labels[index] = -nbd;
+            return 1;
+        }
+        return 0;
+    };
+
+    let mut previous = first;
+    let mut current = BorderPoint {
+        x: start_x,
+        y: start_y,
+    };
+    let mut current_index = start_index;
+    #[cfg(debug_assertions)]
+    let max_steps = width.saturating_mul(height).saturating_mul(8).max(1);
+    #[cfg(debug_assertions)]
+    let mut steps = 0usize;
+    let mut point_count = 0usize;
+
+    loop {
+        let Some((next, next_index)) = suzuki_next_counter_clockwise_i16(
+            labels,
+            width,
+            height,
+            current,
+            current_index,
+            previous,
+            &direction_offsets,
+        ) else {
+            break;
+        };
+
+        point_count += 1;
+
+        if current.x as usize + 1 >= width || labels[current_index + 1] == 0 {
+            labels[current_index] = -nbd;
+        } else if labels[current_index] == 1 {
+            labels[current_index] = nbd;
+        }
+
+        if next.x == start_x && next.y == start_y && current == first {
+            break;
+        }
+
+        previous = current;
+        current = next;
+        current_index = next_index;
+        #[cfg(debug_assertions)]
+        {
+            steps += 1;
+            if steps > max_steps {
+                break;
+            }
+        }
+    }
+
+    point_count
 }
 
 pub(crate) fn suzuki_parent_border_nbd(
@@ -609,18 +815,203 @@ pub(crate) fn suzuki_u8_direction_offsets(padded_width: usize) -> [isize; 8] {
     [1, row + 1, row, row - 1, -1, -row - 1, -row, 1 - row]
 }
 
-#[inline]
+#[inline(always)]
 pub(crate) fn suzuki_nonzero_clockwise_u8_linear(
     labels: &[u8],
     center_index: usize,
     start: usize,
     direction_offsets: &[isize; 8],
 ) -> Option<(usize, usize)> {
-    for step in 0..8 {
-        let direction = (start + 16 - step) & 7;
-        let candidate_index = center_index.wrapping_add_signed(direction_offsets[direction]);
-        if suzuki_low_u8(labels[candidate_index]) != 0 {
-            return Some((candidate_index, direction));
+    macro_rules! check {
+        ($direction:expr) => {{
+            let direction = $direction;
+            let candidate_index = center_index.wrapping_add_signed(direction_offsets[direction]);
+            if suzuki_low_u8(labels[candidate_index]) != 0 {
+                return Some((candidate_index, direction));
+            }
+        }};
+    }
+    match start & 7 {
+        0 => {
+            check!(0);
+            check!(7);
+            check!(6);
+            check!(5);
+            check!(4);
+            check!(3);
+            check!(2);
+            check!(1);
+        }
+        1 => {
+            check!(1);
+            check!(0);
+            check!(7);
+            check!(6);
+            check!(5);
+            check!(4);
+            check!(3);
+            check!(2);
+        }
+        2 => {
+            check!(2);
+            check!(1);
+            check!(0);
+            check!(7);
+            check!(6);
+            check!(5);
+            check!(4);
+            check!(3);
+        }
+        3 => {
+            check!(3);
+            check!(2);
+            check!(1);
+            check!(0);
+            check!(7);
+            check!(6);
+            check!(5);
+            check!(4);
+        }
+        4 => {
+            check!(4);
+            check!(3);
+            check!(2);
+            check!(1);
+            check!(0);
+            check!(7);
+            check!(6);
+            check!(5);
+        }
+        5 => {
+            check!(5);
+            check!(4);
+            check!(3);
+            check!(2);
+            check!(1);
+            check!(0);
+            check!(7);
+            check!(6);
+        }
+        6 => {
+            check!(6);
+            check!(5);
+            check!(4);
+            check!(3);
+            check!(2);
+            check!(1);
+            check!(0);
+            check!(7);
+        }
+        _ => {
+            check!(7);
+            check!(6);
+            check!(5);
+            check!(4);
+            check!(3);
+            check!(2);
+            check!(1);
+            check!(0);
+        }
+    }
+    None
+}
+
+#[inline(always)]
+pub(crate) fn suzuki_nonzero_counter_clockwise_u8_linear(
+    labels: &[u8],
+    center_index: usize,
+    start: usize,
+    direction_offsets: &[isize; 8],
+) -> Option<(usize, usize)> {
+    macro_rules! check {
+        ($direction:expr) => {{
+            let direction = $direction;
+            let candidate_index = center_index.wrapping_add_signed(direction_offsets[direction]);
+            if suzuki_low_u8(labels[candidate_index]) != 0 {
+                return Some((candidate_index, direction));
+            }
+        }};
+    }
+    match start & 7 {
+        0 => {
+            check!(1);
+            check!(2);
+            check!(3);
+            check!(4);
+            check!(5);
+            check!(6);
+            check!(7);
+            check!(0);
+        }
+        1 => {
+            check!(2);
+            check!(3);
+            check!(4);
+            check!(5);
+            check!(6);
+            check!(7);
+            check!(0);
+            check!(1);
+        }
+        2 => {
+            check!(3);
+            check!(4);
+            check!(5);
+            check!(6);
+            check!(7);
+            check!(0);
+            check!(1);
+            check!(2);
+        }
+        3 => {
+            check!(4);
+            check!(5);
+            check!(6);
+            check!(7);
+            check!(0);
+            check!(1);
+            check!(2);
+            check!(3);
+        }
+        4 => {
+            check!(5);
+            check!(6);
+            check!(7);
+            check!(0);
+            check!(1);
+            check!(2);
+            check!(3);
+            check!(4);
+        }
+        5 => {
+            check!(6);
+            check!(7);
+            check!(0);
+            check!(1);
+            check!(2);
+            check!(3);
+            check!(4);
+            check!(5);
+        }
+        6 => {
+            check!(7);
+            check!(0);
+            check!(1);
+            check!(2);
+            check!(3);
+            check!(4);
+            check!(5);
+            check!(6);
+        }
+        _ => {
+            check!(0);
+            check!(1);
+            check!(2);
+            check!(3);
+            check!(4);
+            check!(5);
+            check!(6);
+            check!(7);
         }
     }
     None
@@ -669,23 +1060,6 @@ pub(crate) fn suzuki_nonzero_clockwise_i16(
         };
         if suzuki_label_i16(labels, width, height, candidate.x, candidate.y) != 0 {
             return Some(candidate);
-        }
-    }
-    None
-}
-
-#[inline]
-pub(crate) fn suzuki_nonzero_counter_clockwise_u8_linear(
-    labels: &[u8],
-    center_index: usize,
-    start: usize,
-    direction_offsets: &[isize; 8],
-) -> Option<(usize, usize)> {
-    for step in 1..=8 {
-        let direction = (start + step) & 7;
-        let candidate_index = center_index.wrapping_add_signed(direction_offsets[direction]);
-        if suzuki_low_u8(labels[candidate_index]) != 0 {
-            return Some((candidate_index, direction));
         }
     }
     None
@@ -841,7 +1215,7 @@ pub(crate) fn suzuki_label(labels: &[i32], width: usize, height: usize, x: isize
     suzuki_index(width, height, x, y).map_or(0, |index| labels[index])
 }
 
-#[inline]
+#[inline(always)]
 pub(crate) fn suzuki_low_u8(value: u8) -> u8 {
     value & SUZUKI_U8_LOW_MASK
 }
@@ -864,6 +1238,30 @@ fn push_contour_point<const CHAIN_APPROX_SIMPLE: bool>(points: &mut Vec<PointI>,
     } else {
         points.push(point);
     }
+}
+
+#[inline(always)]
+fn push_contour_point_with_known_direction<const CHAIN_APPROX_SIMPLE: bool>(
+    points: &mut Vec<PointI>,
+    point: PointI,
+    incoming_direction: usize,
+    emitted_direction: &mut usize,
+) {
+    if !CHAIN_APPROX_SIMPLE {
+        points.push(point);
+        return;
+    }
+    if points.len() >= 2 {
+        if incoming_direction != SUZUKI_NO_DIRECTION && *emitted_direction == incoming_direction {
+            let last_index = points.len() - 1;
+            points[last_index] = point;
+            return;
+        }
+    }
+    if !points.is_empty() {
+        *emitted_direction = incoming_direction;
+    }
+    points.push(point);
 }
 
 #[inline]
@@ -957,11 +1355,53 @@ pub(crate) fn mask_foreground_bounds(
     })
 }
 
+pub(crate) fn mask_foreground_bounds_contiguous(
+    rows_data: &[u8],
+    stride: usize,
+    width: usize,
+    height: usize,
+) -> Option<MaskForegroundBounds> {
+    let mut left = width;
+    let mut top = height;
+    let mut right = 0usize;
+    let mut bottom = 0usize;
+    for y in 0..height {
+        let row_start = y * stride;
+        let row = &rows_data[row_start..row_start + width];
+        let Some(row_left) = first_nonzero_u8(row) else {
+            continue;
+        };
+        let row_right = last_nonzero_u8(row).expect("row has a foreground pixel") + 1;
+        left = left.min(row_left);
+        right = right.max(row_right);
+        top = top.min(y);
+        bottom = y + 1;
+    }
+    (top < bottom).then_some(MaskForegroundBounds {
+        left,
+        top,
+        right,
+        bottom,
+    })
+}
+
 pub(crate) fn mask_all_nonzero(mask_rows: &[&[u8]], width: usize, height: usize) -> bool {
     mask_rows
         .iter()
         .take(height)
         .all(|row| !slice_has_zero_u8(&row[..width]))
+}
+
+pub(crate) fn mask_all_nonzero_contiguous(
+    rows_data: &[u8],
+    stride: usize,
+    width: usize,
+    height: usize,
+) -> bool {
+    (0..height).all(|y| {
+        let row_start = y * stride;
+        !slice_has_zero_u8(&rows_data[row_start..row_start + width])
+    })
 }
 
 #[inline]

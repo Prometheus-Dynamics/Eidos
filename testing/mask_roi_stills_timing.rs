@@ -1,7 +1,7 @@
 use std::cmp::min;
 use std::env;
 use std::fs;
-use std::sync::{mpsc, Arc};
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Instant;
 
@@ -15,44 +15,39 @@ const MASK_TILE: usize = 32;
 const TREE_TILE: usize = 8;
 
 const CHEAP_TREE_FEATURE: [i16; 61] = [
-    4, 4, 2, 4, 2, -2, -2, -2, 4, 1, -2, -2, 2, -2, -2, 2, 1, 2, -2, -2, 2, -2, -2, 1,
-    2, -2, -2, 3, -2, -2, 4, 0, 2, 1, -2, -2, 3, -2, -2, 2, 0, -2, -2, 1, -2, -2,
-    2, 1, 2, -2, -2, 0, -2, -2, 0, 4, -2, -2, 1, -2, -2,
+    4, 4, 2, 4, 2, -2, -2, -2, 4, 1, -2, -2, 2, -2, -2, 2, 1, 2, -2, -2, 2, -2, -2, 1, 2, -2, -2,
+    3, -2, -2, 4, 0, 2, 1, -2, -2, 3, -2, -2, 2, 0, -2, -2, 1, -2, -2, 2, 1, 2, -2, -2, 0, -2, -2,
+    0, 4, -2, -2, 1, -2, -2,
 ];
 const CHEAP_TREE_THRESHOLD: [f32; 61] = [
-    6.5, 1.5, 3.92969, 0.5, 1.0, -2.0, -2.0, -2.0, 0.5, 11.5, -2.0, -2.0,
-    20.0391, -2.0, -2.0, 17.9922, 1.5, 3.0, -2.0, -2.0, 15.9922, -2.0, -2.0, 63.5,
-    21.9922, -2.0, -2.0, 0.5, -2.0, -2.0, 10.5, 2.5, 27.9922, 7.5, -2.0, -2.0,
-    0.5, -2.0, -2.0, 23.9922, 63.5, -2.0, -2.0, 20.5, -2.0, -2.0, 144.07, 74.5,
-    74.0078, -2.0, -2.0, 7.5, -2.0, -2.0, 38.5, 15.5, -2.0, -2.0, 74.5, -2.0,
+    6.5, 1.5, 3.92969, 0.5, 1.0, -2.0, -2.0, -2.0, 0.5, 11.5, -2.0, -2.0, 20.0391, -2.0, -2.0,
+    17.9922, 1.5, 3.0, -2.0, -2.0, 15.9922, -2.0, -2.0, 63.5, 21.9922, -2.0, -2.0, 0.5, -2.0, -2.0,
+    10.5, 2.5, 27.9922, 7.5, -2.0, -2.0, 0.5, -2.0, -2.0, 23.9922, 63.5, -2.0, -2.0, 20.5, -2.0,
+    -2.0, 144.07, 74.5, 74.0078, -2.0, -2.0, 7.5, -2.0, -2.0, 38.5, 15.5, -2.0, -2.0, 74.5, -2.0,
     -2.0,
 ];
 const CHEAP_TREE_THRESHOLD_INT: [i32; 61] = [
-    6, 1, 251, 0, 64, -2, -2, -2, 0, 11, -2, -2, 1282, -2, -2, 1151, 1,
-    192, -2, -2, 1023, -2, -2, 63, 1407, -2, -2, 0, -2, -2, 10, 2, 1791,
-    7, -2, -2, 0, -2, -2, 1535, 63, -2, -2, 20, -2, -2, 9220, 74, 4736,
-    -2, -2, 7, -2, -2, 38, 15, -2, -2, 74, -2, -2,
+    6, 1, 251, 0, 64, -2, -2, -2, 0, 11, -2, -2, 1282, -2, -2, 1151, 1, 192, -2, -2, 1023, -2, -2,
+    63, 1407, -2, -2, 0, -2, -2, 10, 2, 1791, 7, -2, -2, 0, -2, -2, 1535, 63, -2, -2, 20, -2, -2,
+    9220, 74, 4736, -2, -2, 7, -2, -2, 38, 15, -2, -2, 74, -2, -2,
 ];
 const CHEAP_TREE_LEFT: [i16; 61] = [
-    1, 2, 3, 4, 5, -1, -1, -1, 9, 10, -1, -1, 13, -1, -1, 16, 17, 18, -1, -1, 21,
-    -1, -1, 24, 25, -1, -1, 28, -1, -1, 31, 32, 33, 34, -1, -1, 37, -1, -1, 40,
-    41, -1, -1, 44, -1, -1, 47, 48, 49, -1, -1, 52, -1, -1, 55, 56, -1, -1, 59,
-    -1, -1,
+    1, 2, 3, 4, 5, -1, -1, -1, 9, 10, -1, -1, 13, -1, -1, 16, 17, 18, -1, -1, 21, -1, -1, 24, 25,
+    -1, -1, 28, -1, -1, 31, 32, 33, 34, -1, -1, 37, -1, -1, 40, 41, -1, -1, 44, -1, -1, 47, 48, 49,
+    -1, -1, 52, -1, -1, 55, 56, -1, -1, 59, -1, -1,
 ];
 const CHEAP_TREE_RIGHT: [i16; 61] = [
-    30, 15, 8, 7, 6, -1, -1, -1, 12, 11, -1, -1, 14, -1, -1, 23, 20, 19, -1, -1,
-    22, -1, -1, 27, 26, -1, -1, 29, -1, -1, 46, 39, 36, 35, -1, -1, 38, -1, -1,
-    43, 42, -1, -1, 45, -1, -1, 54, 51, 50, -1, -1, 53, -1, -1, 58, 57, -1, -1,
-    60, -1, -1,
+    30, 15, 8, 7, 6, -1, -1, -1, 12, 11, -1, -1, 14, -1, -1, 23, 20, 19, -1, -1, 22, -1, -1, 27,
+    26, -1, -1, 29, -1, -1, 46, 39, 36, 35, -1, -1, 38, -1, -1, 43, 42, -1, -1, 45, -1, -1, 54, 51,
+    50, -1, -1, 53, -1, -1, 58, 57, -1, -1, 60, -1, -1,
 ];
 const CHEAP_TREE_PROB_POS: [f32; 61] = [
-    0.60219, 0.115795, 0.0345979, 0.296835, 0.258856, 0.0, 0.27045, 0.911765,
-    0.0258581, 0.0191767, 0.0172185, 0.0749097, 0.115533, 0.427673, 0.0685839,
-    0.277454, 0.749604, 0.605485, 0.934638, 0.267322, 0.852701, 0.89165, 0.667823,
-    0.210086, 0.179703, 0.428139, 0.167027, 0.679752, 0.0283286, 0.731001, 0.826969,
-    0.622224, 0.442572, 0.677347, 0.568852, 0.807453, 0.391095, 0.673768, 0.338309,
-    0.797223, 0.911008, 0.938935, 0.834887, 0.761552, 0.355042, 0.812026, 0.877015,
-    0.884739, 0.870173, 0.883689, 0.820054, 0.931158, 0.813953, 0.933111, 0.777216,
+    0.60219, 0.115795, 0.0345979, 0.296835, 0.258856, 0.0, 0.27045, 0.911765, 0.0258581, 0.0191767,
+    0.0172185, 0.0749097, 0.115533, 0.427673, 0.0685839, 0.277454, 0.749604, 0.605485, 0.934638,
+    0.267322, 0.852701, 0.89165, 0.667823, 0.210086, 0.179703, 0.428139, 0.167027, 0.679752,
+    0.0283286, 0.731001, 0.826969, 0.622224, 0.442572, 0.677347, 0.568852, 0.807453, 0.391095,
+    0.673768, 0.338309, 0.797223, 0.911008, 0.938935, 0.834887, 0.761552, 0.355042, 0.812026,
+    0.877015, 0.884739, 0.870173, 0.883689, 0.820054, 0.931158, 0.813953, 0.933111, 0.777216,
     0.810815, 0.776898, 0.886564, 0.58691, 0.447861, 0.783989,
 ];
 
@@ -75,6 +70,8 @@ struct CountRowsResult {
     tree_y_start: usize,
     counts: Vec<u8>,
     mask_pixels: usize,
+    mask_y_start: usize,
+    mask_rows: Vec<u8>,
 }
 
 #[derive(Default)]
@@ -91,6 +88,14 @@ struct Scratch {
     cell_mins: Vec<u8>,
     cell_maxs: Vec<u8>,
     mask: Vec<u8>,
+    mask_ready: bool,
+    mask_cc_runs_ready: bool,
+    mask_cc_labels_ready: bool,
+    mask_cc_bounds_ready: bool,
+    mask_pixels_cached: usize,
+    mask_profile_cell_us: f64,
+    mask_profile_grid_us: f64,
+    mask_profile_emit_us: f64,
     tree_count: Vec<u8>,
     tree_mean: Vec<f32>,
     tree_range: Vec<f32>,
@@ -106,6 +111,10 @@ struct Scratch {
     tree_active: Vec<u8>,
     tree_seed: Vec<u8>,
     tree_tmp: Vec<u8>,
+    direct_active_indices: Vec<usize>,
+    direct_active_indices_b: Vec<usize>,
+    direct_active_cells: Vec<DirectActiveCell>,
+    direct_active_cells_b: Vec<DirectActiveCell>,
     morph_a: Vec<u8>,
     morph_b: Vec<u8>,
     split_active: Vec<u8>,
@@ -115,12 +124,39 @@ struct Scratch {
     cc_runs: Vec<CcRun>,
     cc_prev_runs: Vec<CcRowRun>,
     cc_curr_runs: Vec<CcRowRun>,
+    cc_row_offsets: Vec<usize>,
+    trace_runs: Vec<CcRun>,
+    trace_binary_runs: Vec<TraceRun>,
+    trace_row_offsets: Vec<usize>,
+    cc_fg_runs: Vec<CcRun>,
+    cc_fg_prev_runs: Vec<CcRowRun>,
+    cc_fg_curr_runs: Vec<CcRowRun>,
     cc_x0: Vec<usize>,
     cc_y0: Vec<usize>,
     cc_x1: Vec<usize>,
     cc_y1: Vec<usize>,
     cc_pixels: Vec<usize>,
     cc_max_count: Vec<u8>,
+    trace_min_sum: Vec<i32>,
+    trace_max_sum: Vec<i32>,
+    trace_min_diff: Vec<i32>,
+    trace_max_diff: Vec<i32>,
+    trace_min_sum_point: Vec<PointI>,
+    trace_max_sum_point: Vec<PointI>,
+    trace_min_diff_point: Vec<PointI>,
+    trace_max_diff_point: Vec<PointI>,
+    trace_points_seen: Vec<usize>,
+    trace_touched_roots: Vec<usize>,
+    trace_root_run_heads: Vec<usize>,
+    trace_root_run_tails: Vec<usize>,
+    trace_root_run_next: Vec<usize>,
+    trace_hull_run_heads: Vec<usize>,
+    trace_hull_run_tails: Vec<usize>,
+    trace_hull_run_next: Vec<usize>,
+    trace_hull_span_counts: Vec<usize>,
+    trace_support_bits: Vec<u8>,
+    trace_hull_row_spans: Vec<HullRowSpan>,
+    trace_fused_runs: Vec<FusedRun>,
     seed_parent: Vec<usize>,
     seed_runs: Vec<CcRun>,
     seed_x0: Vec<usize>,
@@ -155,8 +191,36 @@ struct CcRun {
     x0: usize,
     x1: usize,
     label: usize,
-    support: usize,
     max_count: u8,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct DirectActiveCell {
+    index: u16,
+    cutoff: u8,
+    full_cell: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct HullRowSpan {
+    y: usize,
+    min_x: i32,
+    max_x: i32,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct FusedRun {
+    y: u16,
+    x0: u16,
+    x1: u16,
+    label: u32,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct TraceRun {
+    y: u32,
+    x0: u32,
+    x1: u32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -203,6 +267,7 @@ enum GridWorkerJob {
         shifted_backgrounds: Arc<[u32]>,
         shifted_ranges: Arc<[u8]>,
         shifted_mins: Arc<[u8]>,
+        emit_mask: bool,
         reply: mpsc::SyncSender<CountRowsResult>,
     },
     Stop,
@@ -250,6 +315,7 @@ impl GridWorker {
                         shifted_backgrounds,
                         shifted_ranges,
                         shifted_mins,
+                        emit_mask,
                         reply,
                     } => {
                         let tree_cols = width / TREE_TILE;
@@ -276,6 +342,8 @@ impl GridWorker {
                                 tree_y_start: 0,
                                 counts: scratch.tree_count[..len].to_vec(),
                                 mask_pixels,
+                                mask_y_start: 0,
+                                mask_rows: Vec::new(),
                             }
                         } else {
                             let tree_y_start = y_start / TREE_TILE;
@@ -283,25 +351,49 @@ impl GridWorker {
                             let len = tree_cols * tree_y_end.saturating_sub(tree_y_start);
                             scratch.tree_count.resize(len, 0);
                             scratch.tree_count[..len].fill(0);
-                            let mask_pixels = count_fastedge_rows_from_grids(
-                                &gray,
-                                width,
-                                height,
-                                y_start,
-                                y_end,
-                                &tile_backgrounds,
-                                &tile_ranges,
-                                &tile_mins,
-                                &shifted_backgrounds,
-                                &shifted_ranges,
-                                &shifted_mins,
-                                &mut scratch.tree_count[..len],
-                                tree_y_start,
-                            );
+                            let mut mask_rows = Vec::new();
+                            let mask_pixels = if emit_mask {
+                                mask_rows.resize(y_end.saturating_sub(y_start) * width, 0);
+                                count_fastedge_rows_from_grids_emit_mask(
+                                    &gray,
+                                    width,
+                                    height,
+                                    y_start,
+                                    y_end,
+                                    &tile_backgrounds,
+                                    &tile_ranges,
+                                    &tile_mins,
+                                    &shifted_backgrounds,
+                                    &shifted_ranges,
+                                    &shifted_mins,
+                                    &mut scratch.tree_count[..len],
+                                    tree_y_start,
+                                    &mut mask_rows,
+                                    y_start,
+                                )
+                            } else {
+                                count_fastedge_rows_from_grids(
+                                    &gray,
+                                    width,
+                                    height,
+                                    y_start,
+                                    y_end,
+                                    &tile_backgrounds,
+                                    &tile_ranges,
+                                    &tile_mins,
+                                    &shifted_backgrounds,
+                                    &shifted_ranges,
+                                    &shifted_mins,
+                                    &mut scratch.tree_count[..len],
+                                    tree_y_start,
+                                )
+                            };
                             CountRowsResult {
                                 tree_y_start,
                                 counts: scratch.tree_count[..len].to_vec(),
                                 mask_pixels,
+                                mask_y_start: y_start,
+                                mask_rows,
                             }
                         };
                         let _ = reply.send(result);
@@ -357,6 +449,43 @@ impl GridWorker {
                 shifted_backgrounds,
                 shifted_ranges,
                 shifted_mins,
+                emit_mask: false,
+                reply,
+            })
+            .expect("grid worker stopped");
+        receiver
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn start_count_rows_emit_mask(
+        &self,
+        frame: &Frame,
+        y_start: usize,
+        y_end: usize,
+        tile_backgrounds: Arc<[u32]>,
+        tile_ranges: Arc<[u8]>,
+        tile_mins: Arc<[u8]>,
+        shifted_backgrounds: Arc<[u32]>,
+        shifted_ranges: Arc<[u8]>,
+        shifted_mins: Arc<[u8]>,
+    ) -> mpsc::Receiver<CountRowsResult> {
+        let (reply, receiver) = mpsc::sync_channel(0);
+        self.sender
+            .send(GridWorkerJob::CountRows {
+                gray: Arc::clone(&frame.gray),
+                width: frame.width,
+                height: frame.height,
+                y_start,
+                y_end,
+                band_mod: 0,
+                band_stride: 1,
+                tile_backgrounds,
+                tile_ranges,
+                tile_mins,
+                shifted_backgrounds,
+                shifted_ranges,
+                shifted_mins,
+                emit_mask: true,
                 reply,
             })
             .expect("grid worker stopped");
@@ -391,6 +520,7 @@ impl GridWorker {
                 shifted_backgrounds,
                 shifted_ranges,
                 shifted_mins,
+                emit_mask: false,
                 reply,
             })
             .expect("grid worker stopped");
@@ -556,6 +686,41 @@ unsafe fn neon_tile_stats_u8(
         return (sum, min_value, max_value);
     }
 
+    if x1 - x0 == 16 {
+        let mut sum_acc = vdupq_n_u16(0);
+        let mut min_acc = vdupq_n_u8(u8::MAX);
+        let mut max_acc = vdupq_n_u8(0);
+        let mut y = y0;
+        while y + 4 <= y1 {
+            let base0 = src.as_ptr().add(y * stride + x0);
+            let base1 = src.as_ptr().add((y + 1) * stride + x0);
+            let base2 = src.as_ptr().add((y + 2) * stride + x0);
+            let base3 = src.as_ptr().add((y + 3) * stride + x0);
+            let v0 = vld1q_u8(base0);
+            let v1 = vld1q_u8(base1);
+            let v2 = vld1q_u8(base2);
+            let v3 = vld1q_u8(base3);
+            sum_acc = vpadalq_u8(sum_acc, v0);
+            sum_acc = vpadalq_u8(sum_acc, v1);
+            sum_acc = vpadalq_u8(sum_acc, v2);
+            sum_acc = vpadalq_u8(sum_acc, v3);
+            min_acc = vminq_u8(min_acc, vminq_u8(vminq_u8(v0, v1), vminq_u8(v2, v3)));
+            max_acc = vmaxq_u8(max_acc, vmaxq_u8(vmaxq_u8(v0, v1), vmaxq_u8(v2, v3)));
+            y += 4;
+        }
+        while y < y1 {
+            let v = vld1q_u8(src.as_ptr().add(y * stride + x0));
+            sum_acc = vpadalq_u8(sum_acc, v);
+            min_acc = vminq_u8(min_acc, v);
+            max_acc = vmaxq_u8(max_acc, v);
+            y += 1;
+        }
+        let sum = vaddlvq_u16(sum_acc) as u32;
+        let min_value = vminvq_u8(min_acc);
+        let max_value = vmaxvq_u8(max_acc);
+        return (sum, min_value, max_value);
+    }
+
     let mut sum = 0u32;
     let mut min_value = u8::MAX;
     let mut max_value = 0u8;
@@ -602,7 +767,12 @@ unsafe fn neon_tile_stats_u8(
     (sum, min_value, max_value)
 }
 
-fn build_shifted_grid(gray: &[u8], width: usize, height: usize, scratch: &mut Scratch) -> ShiftedGridResult {
+fn build_shifted_grid(
+    gray: &[u8],
+    width: usize,
+    height: usize,
+    scratch: &mut Scratch,
+) -> ShiftedGridResult {
     const RADIUS: usize = 1;
 
     let shift = MASK_TILE / 2;
@@ -617,7 +787,9 @@ fn build_shifted_grid(gray: &[u8], width: usize, height: usize, scratch: &mut Sc
     for ty in 0..shifted_th {
         let padded_y0 = ty * MASK_TILE;
         let padded_y1 = min(padded_y0 + MASK_TILE, height + shift);
-        let y0 = padded_y0.saturating_sub(shift).min(height.saturating_sub(1));
+        let y0 = padded_y0
+            .saturating_sub(shift)
+            .min(height.saturating_sub(1));
         let y1 = padded_y1.saturating_sub(shift).max(y0 + 1).min(height);
         for tx in 0..shifted_tw {
             let padded_x0 = tx * MASK_TILE;
@@ -625,7 +797,8 @@ fn build_shifted_grid(gray: &[u8], width: usize, height: usize, scratch: &mut Sc
             let x0 = padded_x0.saturating_sub(shift).min(width.saturating_sub(1));
             let x1 = padded_x1.saturating_sub(shift).max(x0 + 1).min(width);
             #[cfg(target_arch = "aarch64")]
-            let (sum, tile_min, tile_max) = unsafe { neon_tile_stats_u8(gray, width, x0, x1, y0, y1) };
+            let (sum, tile_min, tile_max) =
+                unsafe { neon_tile_stats_u8(gray, width, x0, x1, y0, y1) };
             #[cfg(not(target_arch = "aarch64"))]
             let (sum, tile_min, tile_max) = {
                 let mut sum = 0u32;
@@ -686,14 +859,85 @@ fn build_cell16_stats(frame: &Frame, scratch: &mut Scratch) -> (usize, usize) {
     scratch.cell_mins.resize(cells, 0);
     scratch.cell_maxs.resize(cells, 0);
 
-    for cy in 0..cell_rows {
+    let parallel_cell16 = env::var("FASTEDGE_PAR_CELL16")
+        .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
+    if parallel_cell16 && width.saturating_mul(height) >= 640 * 720 && cell_rows >= 4 {
+        let split_cy = cell_rows / 2;
+        let split_index = split_cy * cell_cols;
+        let (sums_top, sums_bottom) = scratch.cell_sums.split_at_mut(split_index);
+        let (mins_top, mins_bottom) = scratch.cell_mins.split_at_mut(split_index);
+        let (maxs_top, maxs_bottom) = scratch.cell_maxs.split_at_mut(split_index);
+        rayon::join(
+            || fill_cell16_stats_rows(frame, cell_cols, 0, split_cy, sums_top, mins_top, maxs_top),
+            || {
+                fill_cell16_stats_rows(
+                    frame,
+                    cell_cols,
+                    split_cy,
+                    cell_rows,
+                    sums_bottom,
+                    mins_bottom,
+                    maxs_bottom,
+                )
+            },
+        );
+    } else {
+        fill_cell16_stats_rows(
+            frame,
+            cell_cols,
+            0,
+            cell_rows,
+            &mut scratch.cell_sums,
+            &mut scratch.cell_mins,
+            &mut scratch.cell_maxs,
+        );
+    }
+
+    (cell_cols, cell_rows)
+}
+
+fn fill_cell16_stats_rows(
+    frame: &Frame,
+    cell_cols: usize,
+    cy_start: usize,
+    cy_end: usize,
+    cell_sums: &mut [u32],
+    cell_mins: &mut [u8],
+    cell_maxs: &mut [u8],
+) {
+    const CELL: usize = 16;
+
+    let width = frame.width;
+    let height = frame.height;
+    let pair_cell16 = env::var("FASTEDGE_PAIR_CELL16")
+        .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
+    for cy in cy_start..cy_end {
         let y0 = cy * CELL;
         let y1 = min(y0 + CELL, height);
-        for cx in 0..cell_cols {
+        let mut cx = 0usize;
+        while cx < cell_cols {
             let x0 = cx * CELL;
             let x1 = min(x0 + CELL, width);
             #[cfg(target_arch = "aarch64")]
-            let (sum, cell_min, cell_max) = unsafe { neon_tile_stats_u8(&frame.gray, width, x0, x1, y0, y1) };
+            if pair_cell16 && cx + 1 < cell_cols && x0 + CELL * 2 <= width {
+                let ((sum0, min0, max0), (sum1, min1, max1)) =
+                    unsafe { neon_two_cell16_stats_u8(&frame.gray, width, x0, y0, y1) };
+                let index0 = (cy - cy_start) * cell_cols + cx;
+                let index1 = index0 + 1;
+                cell_sums[index0] = sum0;
+                cell_mins[index0] = min0;
+                cell_maxs[index0] = max0;
+                cell_sums[index1] = sum1;
+                cell_mins[index1] = min1;
+                cell_maxs[index1] = max1;
+                cx += 2;
+                continue;
+            }
+            #[cfg(target_arch = "aarch64")]
+            let (sum, cell_min, cell_max) =
+                unsafe { neon_tile_stats_u8(&frame.gray, width, x0, x1, y0, y1) };
             #[cfg(not(target_arch = "aarch64"))]
             let (sum, cell_min, cell_max) = {
                 let mut sum = 0u32;
@@ -710,14 +954,13 @@ fn build_cell16_stats(frame: &Frame, scratch: &mut Scratch) -> (usize, usize) {
                 }
                 (sum, mn, mx)
             };
-            let index = cy * cell_cols + cx;
-            scratch.cell_sums[index] = sum;
-            scratch.cell_mins[index] = cell_min;
-            scratch.cell_maxs[index] = cell_max;
+            let index = (cy - cy_start) * cell_cols + cx;
+            cell_sums[index] = sum;
+            cell_mins[index] = cell_min;
+            cell_maxs[index] = cell_max;
+            cx += 1;
         }
     }
-
-    (cell_cols, cell_rows)
 }
 
 #[inline(always)]
@@ -760,6 +1003,7 @@ fn merged_cell_stats(
 fn build_fastedge_grids_from_cell16(frame: &Frame, scratch: &mut Scratch) {
     const RADIUS: usize = 1;
 
+    let cell_start = Instant::now();
     let width = frame.width;
     let height = frame.height;
     let shift = MASK_TILE / 2;
@@ -770,6 +1014,8 @@ fn build_fastedge_grids_from_cell16(frame: &Frame, scratch: &mut Scratch) {
     let shifted_th = (height + shift).div_ceil(MASK_TILE);
     let shifted_tiles = shifted_tw * shifted_th;
     let (cell_cols, _) = build_cell16_stats(frame, scratch);
+    scratch.mask_profile_cell_us = cell_start.elapsed().as_secs_f64() * 1_000_000.0;
+    let grid_start = Instant::now();
 
     scratch.tile_means.resize(tiles, 0);
     scratch.tile_backgrounds.resize(tiles, 0);
@@ -816,7 +1062,9 @@ fn build_fastedge_grids_from_cell16(frame: &Frame, scratch: &mut Scratch) {
     for ty in 0..shifted_th {
         let padded_y0 = ty * MASK_TILE;
         let padded_y1 = min(padded_y0 + MASK_TILE, height + shift);
-        let y0 = padded_y0.saturating_sub(shift).min(height.saturating_sub(1));
+        let y0 = padded_y0
+            .saturating_sub(shift)
+            .min(height.saturating_sub(1));
         let y1 = padded_y1.saturating_sub(shift).max(y0 + 1).min(height);
         for tx in 0..shifted_tw {
             let padded_x0 = tx * MASK_TILE;
@@ -849,6 +1097,134 @@ fn build_fastedge_grids_from_cell16(frame: &Frame, scratch: &mut Scratch) {
             scratch.shifted_backgrounds[ty * shifted_tw + tx] = (sum + n / 2) / n.max(1);
         }
     }
+    scratch.mask_profile_grid_us = grid_start.elapsed().as_secs_f64() * 1_000_000.0;
+}
+
+fn build_fastedge_regular_grid_from_cell16(frame: &Frame, scratch: &mut Scratch) {
+    const RADIUS: usize = 1;
+
+    let cell_start = Instant::now();
+    let width = frame.width;
+    let height = frame.height;
+    let tw = width.div_ceil(MASK_TILE);
+    let th = height.div_ceil(MASK_TILE);
+    let tiles = tw * th;
+    let (cell_cols, _) = build_cell16_stats(frame, scratch);
+    scratch.mask_profile_cell_us = cell_start.elapsed().as_secs_f64() * 1_000_000.0;
+    let grid_start = Instant::now();
+
+    scratch.tile_means.resize(tiles, 0);
+    scratch.tile_backgrounds.resize(tiles, 0);
+    scratch.tile_ranges.resize(tiles, 0);
+    scratch.tile_mins.resize(tiles, 0);
+    scratch.shifted_means.clear();
+    scratch.shifted_backgrounds.clear();
+    scratch.shifted_ranges.clear();
+    scratch.shifted_mins.clear();
+
+    for ty in 0..th {
+        let y0 = ty * MASK_TILE;
+        let y1 = min(y0 + MASK_TILE, height);
+        for tx in 0..tw {
+            let x0 = tx * MASK_TILE;
+            let x1 = min(x0 + MASK_TILE, width);
+            let (sum, tile_min, tile_max, n) =
+                merged_cell_stats(scratch, cell_cols, width, height, x0, x1, y0, y1);
+            let index = ty * tw + tx;
+            scratch.tile_means[index] = (sum + n / 2) / n.max(1);
+            scratch.tile_mins[index] = tile_min;
+            scratch.tile_ranges[index] = tile_max.saturating_sub(tile_min);
+        }
+    }
+
+    for ty in 0..th {
+        let y0 = ty.saturating_sub(RADIUS);
+        let y1 = min(ty + RADIUS, th - 1);
+        for tx in 0..tw {
+            let x0 = tx.saturating_sub(RADIUS);
+            let x1 = min(tx + RADIUS, tw - 1);
+            let mut sum = 0u32;
+            let mut n = 0u32;
+            for yy in y0..=y1 {
+                for xx in x0..=x1 {
+                    sum += scratch.tile_means[yy * tw + xx];
+                    n += 1;
+                }
+            }
+            scratch.tile_backgrounds[ty * tw + tx] = (sum + n / 2) / n.max(1);
+        }
+    }
+    scratch.mask_profile_grid_us = grid_start.elapsed().as_secs_f64() * 1_000_000.0;
+}
+
+#[cfg(target_arch = "aarch64")]
+unsafe fn neon_two_cell16_stats_u8(
+    src: &[u8],
+    stride: usize,
+    x0: usize,
+    y0: usize,
+    y1: usize,
+) -> ((u32, u8, u8), (u32, u8, u8)) {
+    use std::arch::aarch64::*;
+
+    let mut sum_acc0 = vdupq_n_u16(0);
+    let mut sum_acc1 = vdupq_n_u16(0);
+    let mut min_acc0 = vdupq_n_u8(u8::MAX);
+    let mut min_acc1 = vdupq_n_u8(u8::MAX);
+    let mut max_acc0 = vdupq_n_u8(0);
+    let mut max_acc1 = vdupq_n_u8(0);
+    let mut y = y0;
+    while y + 4 <= y1 {
+        let base0 = src.as_ptr().add(y * stride + x0);
+        let base1 = src.as_ptr().add((y + 1) * stride + x0);
+        let base2 = src.as_ptr().add((y + 2) * stride + x0);
+        let base3 = src.as_ptr().add((y + 3) * stride + x0);
+        let v00 = vld1q_u8(base0);
+        let v01 = vld1q_u8(base0.add(16));
+        let v10 = vld1q_u8(base1);
+        let v11 = vld1q_u8(base1.add(16));
+        let v20 = vld1q_u8(base2);
+        let v21 = vld1q_u8(base2.add(16));
+        let v30 = vld1q_u8(base3);
+        let v31 = vld1q_u8(base3.add(16));
+        sum_acc0 = vpadalq_u8(sum_acc0, v00);
+        sum_acc1 = vpadalq_u8(sum_acc1, v01);
+        sum_acc0 = vpadalq_u8(sum_acc0, v10);
+        sum_acc1 = vpadalq_u8(sum_acc1, v11);
+        sum_acc0 = vpadalq_u8(sum_acc0, v20);
+        sum_acc1 = vpadalq_u8(sum_acc1, v21);
+        sum_acc0 = vpadalq_u8(sum_acc0, v30);
+        sum_acc1 = vpadalq_u8(sum_acc1, v31);
+        min_acc0 = vminq_u8(min_acc0, vminq_u8(vminq_u8(v00, v10), vminq_u8(v20, v30)));
+        min_acc1 = vminq_u8(min_acc1, vminq_u8(vminq_u8(v01, v11), vminq_u8(v21, v31)));
+        max_acc0 = vmaxq_u8(max_acc0, vmaxq_u8(vmaxq_u8(v00, v10), vmaxq_u8(v20, v30)));
+        max_acc1 = vmaxq_u8(max_acc1, vmaxq_u8(vmaxq_u8(v01, v11), vmaxq_u8(v21, v31)));
+        y += 4;
+    }
+    while y < y1 {
+        let base = src.as_ptr().add(y * stride + x0);
+        let v0 = vld1q_u8(base);
+        let v1 = vld1q_u8(base.add(16));
+        sum_acc0 = vpadalq_u8(sum_acc0, v0);
+        sum_acc1 = vpadalq_u8(sum_acc1, v1);
+        min_acc0 = vminq_u8(min_acc0, v0);
+        min_acc1 = vminq_u8(min_acc1, v1);
+        max_acc0 = vmaxq_u8(max_acc0, v0);
+        max_acc1 = vmaxq_u8(max_acc1, v1);
+        y += 1;
+    }
+    (
+        (
+            vaddlvq_u16(sum_acc0) as u32,
+            vminvq_u8(min_acc0),
+            vmaxvq_u8(max_acc0),
+        ),
+        (
+            vaddlvq_u16(sum_acc1) as u32,
+            vminvq_u8(min_acc1),
+            vmaxvq_u8(max_acc1),
+        ),
+    )
 }
 
 #[cfg(target_arch = "aarch64")]
@@ -1152,12 +1528,7 @@ unsafe fn neon_tile8_sum_u8(src: &[u8], stride: usize, x0: usize, y0: usize) -> 
 
 #[cfg(target_arch = "aarch64")]
 #[inline(always)]
-unsafe fn neon_tile8_pair_sum_u8(
-    src: &[u8],
-    stride: usize,
-    x0: usize,
-    y0: usize,
-) -> [u16; 2] {
+unsafe fn neon_tile8_pair_sum_u8(src: &[u8], stride: usize, x0: usize, y0: usize) -> [u16; 2] {
     use std::arch::aarch64::*;
 
     let mut sum_acc = vdupq_n_u16(0);
@@ -1204,7 +1575,8 @@ fn run_fastedge_mask(frame: &Frame, scratch: &mut Scratch, worker: Option<&GridW
             let x0 = tx * MASK_TILE;
             let x1 = min(x0 + MASK_TILE, width);
             #[cfg(target_arch = "aarch64")]
-            let (sum, tile_min, tile_max) = unsafe { neon_tile_stats_u8(&frame.gray, width, x0, x1, y0, y1) };
+            let (sum, tile_min, tile_max) =
+                unsafe { neon_tile_stats_u8(&frame.gray, width, x0, x1, y0, y1) };
             #[cfg(not(target_arch = "aarch64"))]
             let (sum, tile_min, tile_max) = {
                 let mut sum = 0u32;
@@ -1252,7 +1624,9 @@ fn run_fastedge_mask(frame: &Frame, scratch: &mut Scratch, worker: Option<&GridW
         for ty in 0..shifted_th {
             let padded_y0 = ty * MASK_TILE;
             let padded_y1 = min(padded_y0 + MASK_TILE, height + shift);
-            let y0 = padded_y0.saturating_sub(shift).min(height.saturating_sub(1));
+            let y0 = padded_y0
+                .saturating_sub(shift)
+                .min(height.saturating_sub(1));
             let y1 = padded_y1.saturating_sub(shift).max(y0 + 1).min(height);
             for tx in 0..shifted_tw {
                 let padded_x0 = tx * MASK_TILE;
@@ -1260,7 +1634,8 @@ fn run_fastedge_mask(frame: &Frame, scratch: &mut Scratch, worker: Option<&GridW
                 let x0 = padded_x0.saturating_sub(shift).min(width.saturating_sub(1));
                 let x1 = padded_x1.saturating_sub(shift).max(x0 + 1).min(width);
                 #[cfg(target_arch = "aarch64")]
-                let (sum, tile_min, tile_max) = unsafe { neon_tile_stats_u8(&frame.gray, width, x0, x1, y0, y1) };
+                let (sum, tile_min, tile_max) =
+                    unsafe { neon_tile_stats_u8(&frame.gray, width, x0, x1, y0, y1) };
                 #[cfg(not(target_arch = "aarch64"))]
                 let (sum, tile_min, tile_max) = {
                     let mut sum = 0u32;
@@ -1321,7 +1696,9 @@ fn run_fastedge_mask(frame: &Frame, scratch: &mut Scratch, worker: Option<&GridW
             let a_bg = scratch.tile_backgrounds[a_index];
             let b_bg = shifted
                 .as_ref()
-                .map_or(scratch.shifted_backgrounds[b_index], |grid| grid.backgrounds[b_index]);
+                .map_or(scratch.shifted_backgrounds[b_index], |grid| {
+                    grid.backgrounds[b_index]
+                });
             let b_range = shifted
                 .as_ref()
                 .map_or(scratch.shifted_ranges[b_index], |grid| grid.ranges[b_index]);
@@ -1380,10 +1757,121 @@ fn run_fastedge_mask(frame: &Frame, scratch: &mut Scratch, worker: Option<&GridW
         }
         y0 += shift;
     }
+    scratch.mask_ready = true;
+    scratch.mask_pixels_cached = mask_pixels;
     mask_pixels
 }
 
-fn run_fastedge_mask_counts(frame: &Frame, scratch: &mut Scratch, worker: Option<&GridWorker>) -> usize {
+fn emit_fastedge_mask_from_cached_grids(frame: &Frame, scratch: &mut Scratch) -> Option<usize> {
+    emit_fastedge_mask_from_cached_grids_with_params(frame, scratch, 6, 12)
+}
+
+fn emit_fastedge_mask_from_cached_grids_with_params(
+    frame: &Frame,
+    scratch: &mut Scratch,
+    threshold: u8,
+    min_range: u8,
+) -> Option<usize> {
+    let width = frame.width;
+    let height = frame.height;
+    let pixels = width.checked_mul(height)?;
+    let shift = MASK_TILE / 2;
+    let tw = width.div_ceil(MASK_TILE);
+    let th = height.div_ceil(MASK_TILE);
+    let shifted_tw = (width + shift).div_ceil(MASK_TILE);
+    let shifted_th = (height + shift).div_ceil(MASK_TILE);
+    let tiles = tw.checked_mul(th)?;
+    let shifted_tiles = shifted_tw.checked_mul(shifted_th)?;
+    if scratch.tile_backgrounds.len() < tiles
+        || scratch.tile_ranges.len() < tiles
+        || scratch.tile_mins.len() < tiles
+        || scratch.shifted_backgrounds.len() < shifted_tiles
+        || scratch.shifted_ranges.len() < shifted_tiles
+        || scratch.shifted_mins.len() < shifted_tiles
+    {
+        return None;
+    }
+
+    scratch.mask.resize(pixels, 0);
+    scratch.mask.fill(0);
+    let threshold_u32 = u32::from(threshold);
+    let mut mask_pixels = 0usize;
+    let mut y0 = 0usize;
+    while y0 < height {
+        let y1 = min(y0 + shift, height);
+        let tya = min(y0 / MASK_TILE, th - 1);
+        let tyb = min((y0 + shift) / MASK_TILE, shifted_th - 1);
+        let mut x0 = 0usize;
+        while x0 < width {
+            let x1 = min(x0 + shift, width);
+            let txa = min(x0 / MASK_TILE, tw - 1);
+            let txb = min((x0 + shift) / MASK_TILE, shifted_tw - 1);
+            let a_index = tya * tw + txa;
+            let b_index = tyb * shifted_tw + txb;
+            let a_bg = scratch.tile_backgrounds[a_index];
+            let b_bg = scratch.shifted_backgrounds[b_index];
+            if scratch.tile_ranges[a_index] < min_range
+                || scratch.shifted_ranges[b_index] < min_range
+                || a_bg < threshold_u32
+                || b_bg < threshold_u32
+            {
+                x0 += shift;
+                continue;
+            }
+            let cutoff = min(a_bg - threshold_u32, b_bg - threshold_u32).min(255) as u8;
+            if scratch.tile_mins[a_index] > cutoff || scratch.shifted_mins[b_index] > cutoff {
+                x0 += shift;
+                continue;
+            }
+            #[cfg(target_arch = "aarch64")]
+            unsafe {
+                use std::arch::aarch64::*;
+                let cutv = vdupq_n_u8(cutoff);
+                for y in y0..y1 {
+                    let row = y * width;
+                    let mut x = x0;
+                    while x + 16 <= x1 {
+                        let v = vld1q_u8(frame.gray.as_ptr().add(row + x));
+                        let mask = vcleq_u8(v, cutv);
+                        mask_pixels += (vaddlvq_u8(mask) as usize) / 255;
+                        vst1q_u8(scratch.mask.as_mut_ptr().add(row + x), mask);
+                        x += 16;
+                    }
+                    while x < x1 {
+                        if frame.gray[row + x] <= cutoff {
+                            scratch.mask[row + x] = 255;
+                            mask_pixels += 1;
+                        }
+                        x += 1;
+                    }
+                }
+            }
+            #[cfg(not(target_arch = "aarch64"))]
+            {
+                for y in y0..y1 {
+                    let row = y * width;
+                    for x in x0..x1 {
+                        if frame.gray[row + x] <= cutoff {
+                            scratch.mask[row + x] = 255;
+                            mask_pixels += 1;
+                        }
+                    }
+                }
+            }
+            x0 += shift;
+        }
+        y0 += shift;
+    }
+    scratch.mask_ready = true;
+    scratch.mask_pixels_cached = mask_pixels;
+    Some(mask_pixels)
+}
+
+fn run_fastedge_mask_counts(
+    frame: &Frame,
+    scratch: &mut Scratch,
+    worker: Option<&GridWorker>,
+) -> usize {
     const RADIUS: usize = 1;
     const THRESHOLD: u8 = 6;
     const MIN_RANGE: u8 = 12;
@@ -1405,6 +1893,8 @@ fn run_fastedge_mask_counts(frame: &Frame, scratch: &mut Scratch, worker: Option
     scratch.tile_mins.resize(tiles, 0);
     scratch.tree_count.resize(tree_cols * tree_rows, 0);
     scratch.tree_count.fill(0);
+    scratch.mask_ready = false;
+    scratch.mask_pixels_cached = 0;
 
     for ty in 0..th {
         let y0 = ty * MASK_TILE;
@@ -1413,7 +1903,8 @@ fn run_fastedge_mask_counts(frame: &Frame, scratch: &mut Scratch, worker: Option
             let x0 = tx * MASK_TILE;
             let x1 = min(x0 + MASK_TILE, width);
             #[cfg(target_arch = "aarch64")]
-            let (sum, tile_min, tile_max) = unsafe { neon_tile_stats_u8(&frame.gray, width, x0, x1, y0, y1) };
+            let (sum, tile_min, tile_max) =
+                unsafe { neon_tile_stats_u8(&frame.gray, width, x0, x1, y0, y1) };
             #[cfg(not(target_arch = "aarch64"))]
             let (sum, tile_min, tile_max) = {
                 let mut sum = 0u32;
@@ -1497,8 +1988,10 @@ fn run_fastedge_mask_counts(frame: &Frame, scratch: &mut Scratch, worker: Option
                 scratch.tree_count[base + 1] = counts[1] as u8;
                 scratch.tree_count[base + tree_cols] = counts[2] as u8;
                 scratch.tree_count[base + tree_cols + 1] = counts[3] as u8;
-                mask_pixels +=
-                    counts[0] as usize + counts[1] as usize + counts[2] as usize + counts[3] as usize;
+                mask_pixels += counts[0] as usize
+                    + counts[1] as usize
+                    + counts[2] as usize
+                    + counts[3] as usize;
             } else {
                 let mut sy = y0;
                 while sy < y1 {
@@ -1583,8 +2076,10 @@ fn count_fastedge_rows_from_grids(
                 out_counts[base + 1] = counts[1] as u8;
                 out_counts[base + tree_cols] = counts[2] as u8;
                 out_counts[base + tree_cols + 1] = counts[3] as u8;
-                mask_pixels +=
-                    counts[0] as usize + counts[1] as usize + counts[2] as usize + counts[3] as usize;
+                mask_pixels += counts[0] as usize
+                    + counts[1] as usize
+                    + counts[2] as usize
+                    + counts[3] as usize;
             } else {
                 let mut sy = y0;
                 while sy < y1 {
@@ -1597,6 +2092,219 @@ fn count_fastedge_rows_from_grids(
                         let index = tree_y * tree_cols + sx / TREE_TILE;
                         out_counts[index] = count as u8;
                         mask_pixels += count as usize;
+                        sx += TREE_TILE;
+                    }
+                    sy += TREE_TILE;
+                }
+            }
+            x0 += shift;
+        }
+        y0 += shift;
+    }
+    mask_pixels
+}
+
+#[inline(always)]
+fn emit_count_le_u8(
+    src: &[u8],
+    dst: &mut [u8],
+    stride: usize,
+    x0: usize,
+    x1: usize,
+    y0: usize,
+    y1: usize,
+    dst_y_start: usize,
+    cutoff: u8,
+) -> u16 {
+    #[cfg(target_arch = "aarch64")]
+    unsafe {
+        use std::arch::aarch64::*;
+
+        let cutv = vdupq_n_u8(cutoff);
+        let mut count = 0usize;
+        for y in y0..y1 {
+            let src_row = y * stride;
+            let dst_row = (y - dst_y_start) * stride;
+            let mut x = x0;
+            while x + 16 <= x1 {
+                let values = vld1q_u8(src.as_ptr().add(src_row + x));
+                let mask = vcleq_u8(values, cutv);
+                count += (vaddlvq_u8(mask) as usize) / 255;
+                vst1q_u8(dst.as_mut_ptr().add(dst_row + x), mask);
+                x += 16;
+            }
+            while x < x1 {
+                if src[src_row + x] <= cutoff {
+                    dst[dst_row + x] = 255;
+                    count += 1;
+                }
+                x += 1;
+            }
+        }
+        count as u16
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        let mut count = 0u16;
+        for y in y0..y1 {
+            let src_row = y * stride;
+            let dst_row = (y - dst_y_start) * stride;
+            for x in x0..x1 {
+                if src[src_row + x] <= cutoff {
+                    dst[dst_row + x] = 255;
+                    count += 1;
+                }
+            }
+        }
+        count
+    }
+}
+
+#[inline(always)]
+fn emit_count16_quads_le_u8(
+    src: &[u8],
+    dst: &mut [u8],
+    stride: usize,
+    x0: usize,
+    y0: usize,
+    dst_y_start: usize,
+    cutoff: u8,
+) -> [u16; 4] {
+    #[cfg(target_arch = "aarch64")]
+    unsafe {
+        use std::arch::aarch64::*;
+
+        let cutv = vdupq_n_u8(cutoff);
+        let mut counts = [0u16; 4];
+        for dy in 0..16 {
+            let src_row = (y0 + dy) * stride + x0;
+            let dst_row = (y0 + dy - dst_y_start) * stride + x0;
+            let values = vld1q_u8(src.as_ptr().add(src_row));
+            let mask = vcleq_u8(values, cutv);
+            vst1q_u8(dst.as_mut_ptr().add(dst_row), mask);
+            let left = (vaddlv_u8(vget_low_u8(mask)) / 255) as u16;
+            let right = (vaddlv_u8(vget_high_u8(mask)) / 255) as u16;
+            let offset = if dy < 8 { 0 } else { 2 };
+            counts[offset] += left;
+            counts[offset + 1] += right;
+        }
+        counts
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        let mut counts = [0u16; 4];
+        for dy in 0..16 {
+            let src_row = (y0 + dy) * stride;
+            let dst_row = (y0 + dy - dst_y_start) * stride;
+            for dx in 0..16 {
+                if src[src_row + x0 + dx] <= cutoff {
+                    dst[dst_row + x0 + dx] = 255;
+                    let offset = if dy < 8 { 0 } else { 2 };
+                    counts[offset + usize::from(dx >= 8)] += 1;
+                }
+            }
+        }
+        counts
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn count_fastedge_rows_from_grids_emit_mask(
+    gray: &[u8],
+    width: usize,
+    height: usize,
+    y_start: usize,
+    y_end: usize,
+    tile_backgrounds: &[u32],
+    tile_ranges: &[u8],
+    tile_mins: &[u8],
+    shifted_backgrounds: &[u32],
+    shifted_ranges: &[u8],
+    shifted_mins: &[u8],
+    out_counts: &mut [u8],
+    out_tree_y_start: usize,
+    out_mask: &mut [u8],
+    out_mask_y_start: usize,
+) -> usize {
+    const THRESHOLD: u8 = 6;
+    const MIN_RANGE: u8 = 12;
+
+    let shift = MASK_TILE / 2;
+    let tw = width.div_ceil(MASK_TILE);
+    let th = height.div_ceil(MASK_TILE);
+    let shifted_tw = (width + shift).div_ceil(MASK_TILE);
+    let shifted_th = (height + shift).div_ceil(MASK_TILE);
+    let tree_cols = width / TREE_TILE;
+    let threshold_u32 = u32::from(THRESHOLD);
+    let mut mask_pixels = 0usize;
+    let mut y0 = y_start;
+    while y0 < y_end {
+        let y1 = min(y0 + shift, height).min(y_end);
+        let tya = min(y0 / MASK_TILE, th - 1);
+        let tyb = min((y0 + shift) / MASK_TILE, shifted_th - 1);
+        let mut x0 = 0usize;
+        while x0 < width {
+            let x1 = min(x0 + shift, width);
+            let txa = min(x0 / MASK_TILE, tw - 1);
+            let txb = min((x0 + shift) / MASK_TILE, shifted_tw - 1);
+            let a_index = tya * tw + txa;
+            let b_index = tyb * shifted_tw + txb;
+            let a_bg = tile_backgrounds[a_index];
+            let b_bg = shifted_backgrounds[b_index];
+            if tile_ranges[a_index] < MIN_RANGE
+                || shifted_ranges[b_index] < MIN_RANGE
+                || a_bg < threshold_u32
+                || b_bg < threshold_u32
+            {
+                x0 += shift;
+                continue;
+            }
+            let cutoff = min(a_bg - threshold_u32, b_bg - threshold_u32).min(255) as u8;
+            if tile_mins[a_index] > cutoff || shifted_mins[b_index] > cutoff {
+                x0 += shift;
+                continue;
+            }
+            if x1 - x0 == shift && y1 - y0 == shift {
+                let counts = emit_count16_quads_le_u8(
+                    gray,
+                    out_mask,
+                    width,
+                    x0,
+                    y0,
+                    out_mask_y_start,
+                    cutoff,
+                );
+                let base = (y0 / TREE_TILE - out_tree_y_start) * tree_cols + x0 / TREE_TILE;
+                out_counts[base] = counts[0] as u8;
+                out_counts[base + 1] = counts[1] as u8;
+                out_counts[base + tree_cols] = counts[2] as u8;
+                out_counts[base + tree_cols + 1] = counts[3] as u8;
+                mask_pixels += counts
+                    .iter()
+                    .map(|count| usize::from(*count))
+                    .sum::<usize>();
+            } else {
+                let mut sy = y0;
+                while sy < y1 {
+                    let ey = min(sy + TREE_TILE, y1);
+                    let tree_y = sy / TREE_TILE - out_tree_y_start;
+                    let mut sx = x0;
+                    while sx < x1 {
+                        let ex = min(sx + TREE_TILE, x1);
+                        let count = emit_count_le_u8(
+                            gray,
+                            out_mask,
+                            width,
+                            sx,
+                            ex,
+                            sy,
+                            ey,
+                            out_mask_y_start,
+                            cutoff,
+                        );
+                        let index = tree_y * tree_cols + sx / TREE_TILE;
+                        out_counts[index] = count as u8;
+                        mask_pixels += usize::from(count);
                         sx += TREE_TILE;
                     }
                     sy += TREE_TILE;
@@ -1669,8 +2377,10 @@ fn count_fastedge_bands_from_grids(
                 out_counts[base + 1] = counts[1] as u8;
                 out_counts[base + tree_cols] = counts[2] as u8;
                 out_counts[base + tree_cols + 1] = counts[3] as u8;
-                mask_pixels +=
-                    counts[0] as usize + counts[1] as usize + counts[2] as usize + counts[3] as usize;
+                mask_pixels += counts[0] as usize
+                    + counts[1] as usize
+                    + counts[2] as usize
+                    + counts[3] as usize;
             } else {
                 let mut sy = y0;
                 while sy < y1 {
@@ -1813,6 +2523,8 @@ fn run_fastedge_mask_counts_split(
     scratch.tile_mins.resize(tiles, 0);
     scratch.tree_count.resize(tree_cols * tree_rows, 0);
     scratch.tree_count.fill(0);
+    scratch.mask_ready = false;
+    scratch.mask_pixels_cached = 0;
 
     for ty in 0..th {
         let y0 = ty * MASK_TILE;
@@ -1821,7 +2533,8 @@ fn run_fastedge_mask_counts_split(
             let x0 = tx * MASK_TILE;
             let x1 = min(x0 + MASK_TILE, width);
             #[cfg(target_arch = "aarch64")]
-            let (sum, tile_min, tile_max) = unsafe { neon_tile_stats_u8(&frame.gray, width, x0, x1, y0, y1) };
+            let (sum, tile_min, tile_max) =
+                unsafe { neon_tile_stats_u8(&frame.gray, width, x0, x1, y0, y1) };
             #[cfg(not(target_arch = "aarch64"))]
             let (sum, tile_min, tile_max) = {
                 let mut sum = 0u32;
@@ -1864,6 +2577,9 @@ fn run_fastedge_mask_counts_split(
     }
 
     let shifted = shifted_rx.recv().expect("shifted grid worker stopped");
+    scratch.shifted_backgrounds = shifted.backgrounds;
+    scratch.shifted_ranges = shifted.ranges;
+    scratch.shifted_mins = shifted.mins;
     let split_y = if balanced_split {
         estimate_balanced_count_split_y(
             width,
@@ -1871,9 +2587,9 @@ fn run_fastedge_mask_counts_split(
             &scratch.tile_backgrounds,
             &scratch.tile_ranges,
             &scratch.tile_mins,
-            &shifted.backgrounds,
-            &shifted.ranges,
-            &shifted.mins,
+            &scratch.shifted_backgrounds,
+            &scratch.shifted_ranges,
+            &scratch.shifted_mins,
         )
     } else {
         let percent = split_percent.clamp(10, 90);
@@ -1889,9 +2605,9 @@ fn run_fastedge_mask_counts_split(
             &scratch.tile_backgrounds,
             &scratch.tile_ranges,
             &scratch.tile_mins,
-            &shifted.backgrounds,
-            &shifted.ranges,
-            &shifted.mins,
+            &scratch.shifted_backgrounds,
+            &scratch.shifted_ranges,
+            &scratch.shifted_mins,
             &mut scratch.tree_count,
             0,
         );
@@ -1900,9 +2616,9 @@ fn run_fastedge_mask_counts_split(
     let tile_backgrounds: Arc<[u32]> = scratch.tile_backgrounds[..tiles].to_vec().into();
     let tile_ranges: Arc<[u8]> = scratch.tile_ranges[..tiles].to_vec().into();
     let tile_mins: Arc<[u8]> = scratch.tile_mins[..tiles].to_vec().into();
-    let shifted_backgrounds: Arc<[u32]> = shifted.backgrounds.into();
-    let shifted_ranges: Arc<[u8]> = shifted.ranges.into();
-    let shifted_mins: Arc<[u8]> = shifted.mins.into();
+    let shifted_backgrounds: Arc<[u32]> = scratch.shifted_backgrounds.clone().into();
+    let shifted_ranges: Arc<[u8]> = scratch.shifted_ranges.clone().into();
+    let shifted_mins: Arc<[u8]> = scratch.shifted_mins.clone().into();
     if stripe_split {
         let count_rx = worker.start_count_bands(
             frame,
@@ -1980,6 +2696,163 @@ fn run_fastedge_mask_counts_split(
     mask_pixels
 }
 
+fn run_fastedge_mask_counts_mask_rows_split(
+    frame: &Frame,
+    scratch: &mut Scratch,
+    worker: &GridWorker,
+) -> usize {
+    const RADIUS: usize = 1;
+
+    let width = frame.width;
+    let height = frame.height;
+    let pixels = width * height;
+    let tw = width.div_ceil(MASK_TILE);
+    let th = height.div_ceil(MASK_TILE);
+    let tiles = tw * th;
+    let tree_cols = width / TREE_TILE;
+    let tree_rows = height / TREE_TILE;
+    let shifted_rx = worker.start_shifted(frame);
+    scratch.tile_means.resize(tiles, 0);
+    scratch.tile_backgrounds.resize(tiles, 0);
+    scratch.tile_ranges.resize(tiles, 0);
+    scratch.tile_mins.resize(tiles, 0);
+    scratch.tree_count.resize(tree_cols * tree_rows, 0);
+    scratch.tree_count.fill(0);
+    scratch.mask.resize(pixels, 0);
+    scratch.mask.fill(0);
+    scratch.mask_ready = false;
+    scratch.mask_pixels_cached = 0;
+
+    for ty in 0..th {
+        let y0 = ty * MASK_TILE;
+        let y1 = min(y0 + MASK_TILE, height);
+        for tx in 0..tw {
+            let x0 = tx * MASK_TILE;
+            let x1 = min(x0 + MASK_TILE, width);
+            #[cfg(target_arch = "aarch64")]
+            let (sum, tile_min, tile_max) =
+                unsafe { neon_tile_stats_u8(&frame.gray, width, x0, x1, y0, y1) };
+            #[cfg(not(target_arch = "aarch64"))]
+            let (sum, tile_min, tile_max) = {
+                let mut sum = 0u32;
+                let mut mn = u8::MAX;
+                let mut mx = 0u8;
+                for y in y0..y1 {
+                    for x in x0..x1 {
+                        let value = frame.gray[y * width + x];
+                        sum += u32::from(value);
+                        mn = mn.min(value);
+                        mx = mx.max(value);
+                    }
+                }
+                (sum, mn, mx)
+            };
+            let n = ((y1 - y0) * (x1 - x0)) as u32;
+            let index = ty * tw + tx;
+            scratch.tile_means[index] = (sum + n / 2) / n.max(1);
+            scratch.tile_mins[index] = tile_min;
+            scratch.tile_ranges[index] = tile_max.saturating_sub(tile_min);
+        }
+    }
+
+    for ty in 0..th {
+        let y0 = ty.saturating_sub(RADIUS);
+        let y1 = min(ty + RADIUS, th - 1);
+        for tx in 0..tw {
+            let x0 = tx.saturating_sub(RADIUS);
+            let x1 = min(tx + RADIUS, tw - 1);
+            let mut sum = 0u32;
+            let mut n = 0u32;
+            for yy in y0..=y1 {
+                for xx in x0..=x1 {
+                    sum += scratch.tile_means[yy * tw + xx];
+                    n += 1;
+                }
+            }
+            scratch.tile_backgrounds[ty * tw + tx] = (sum + n / 2) / n.max(1);
+        }
+    }
+
+    let shifted = shifted_rx.recv().expect("shifted grid worker stopped");
+    scratch.shifted_backgrounds = shifted.backgrounds;
+    scratch.shifted_ranges = shifted.ranges;
+    scratch.shifted_mins = shifted.mins;
+
+    let split_y = ((height / 2) / (MASK_TILE / 2)) * (MASK_TILE / 2);
+    if split_y == 0 || split_y >= height {
+        let mask_pixels = count_fastedge_rows_from_grids_emit_mask(
+            &frame.gray,
+            width,
+            height,
+            0,
+            height,
+            &scratch.tile_backgrounds,
+            &scratch.tile_ranges,
+            &scratch.tile_mins,
+            &scratch.shifted_backgrounds,
+            &scratch.shifted_ranges,
+            &scratch.shifted_mins,
+            &mut scratch.tree_count,
+            0,
+            &mut scratch.mask,
+            0,
+        );
+        scratch.mask_ready = true;
+        scratch.mask_pixels_cached = mask_pixels;
+        return mask_pixels;
+    }
+
+    let tile_backgrounds: Arc<[u32]> = scratch.tile_backgrounds[..tiles].to_vec().into();
+    let tile_ranges: Arc<[u8]> = scratch.tile_ranges[..tiles].to_vec().into();
+    let tile_mins: Arc<[u8]> = scratch.tile_mins[..tiles].to_vec().into();
+    let shifted_backgrounds: Arc<[u32]> = scratch.shifted_backgrounds.clone().into();
+    let shifted_ranges: Arc<[u8]> = scratch.shifted_ranges.clone().into();
+    let shifted_mins: Arc<[u8]> = scratch.shifted_mins.clone().into();
+
+    let count_rx = worker.start_count_rows_emit_mask(
+        frame,
+        split_y,
+        height,
+        Arc::clone(&tile_backgrounds),
+        Arc::clone(&tile_ranges),
+        Arc::clone(&tile_mins),
+        Arc::clone(&shifted_backgrounds),
+        Arc::clone(&shifted_ranges),
+        Arc::clone(&shifted_mins),
+    );
+    let mut mask_pixels = count_fastedge_rows_from_grids_emit_mask(
+        &frame.gray,
+        width,
+        height,
+        0,
+        split_y,
+        &tile_backgrounds,
+        &tile_ranges,
+        &tile_mins,
+        &shifted_backgrounds,
+        &shifted_ranges,
+        &shifted_mins,
+        &mut scratch.tree_count,
+        0,
+        &mut scratch.mask,
+        0,
+    );
+    let worker_counts = count_rx.recv().expect("count rows worker stopped");
+    let start = worker_counts.tree_y_start * tree_cols;
+    let end = start + worker_counts.counts.len();
+    scratch.tree_count[start..end].copy_from_slice(&worker_counts.counts);
+    if !worker_counts.mask_rows.is_empty() {
+        let y0 = worker_counts.mask_y_start;
+        let dst_start = y0 * width;
+        let dst_end = dst_start + worker_counts.mask_rows.len();
+        scratch.mask[dst_start..dst_end].copy_from_slice(&worker_counts.mask_rows);
+    }
+    mask_pixels += worker_counts.mask_pixels;
+    scratch.mask_ready = true;
+    scratch.mask_pixels_cached = mask_pixels;
+    mask_pixels
+}
+
 fn run_fastedge_mask_counts_cellstats(frame: &Frame, scratch: &mut Scratch) -> usize {
     const THRESHOLD: u8 = 6;
     const MIN_RANGE: u8 = 12;
@@ -2034,8 +2907,10 @@ fn run_fastedge_mask_counts_cellstats(frame: &Frame, scratch: &mut Scratch) -> u
                 scratch.tree_count[base + 1] = counts[1] as u8;
                 scratch.tree_count[base + tree_cols] = counts[2] as u8;
                 scratch.tree_count[base + tree_cols + 1] = counts[3] as u8;
-                mask_pixels +=
-                    counts[0] as usize + counts[1] as usize + counts[2] as usize + counts[3] as usize;
+                mask_pixels += counts[0] as usize
+                    + counts[1] as usize
+                    + counts[2] as usize
+                    + counts[3] as usize;
             } else {
                 let mut sy = y0;
                 while sy < y1 {
@@ -2097,7 +2972,8 @@ fn ensure_tree_gray_stats(index: usize, frame: &Frame, scratch: &mut Scratch, co
     let x0 = (index % cols) * TREE_TILE;
     let y0 = (index / cols) * TREE_TILE;
     #[cfg(target_arch = "aarch64")]
-    let (sum, min_value, max_value) = unsafe { neon_tile8_stats_u8(&frame.gray, frame.width, x0, y0) };
+    let (sum, min_value, max_value) =
+        unsafe { neon_tile8_stats_u8(&frame.gray, frame.width, x0, y0) };
     #[cfg(not(target_arch = "aarch64"))]
     let (sum, min_value, max_value) = {
         let mut sum = 0u32;
@@ -2120,7 +2996,13 @@ fn ensure_tree_gray_stats(index: usize, frame: &Frame, scratch: &mut Scratch, co
 }
 
 #[inline(always)]
-fn tile_tree_feature_lazy(feature: i16, index: usize, frame: &Frame, scratch: &mut Scratch, cols: usize) -> f32 {
+fn tile_tree_feature_lazy(
+    feature: i16,
+    index: usize,
+    frame: &Frame,
+    scratch: &mut Scratch,
+    cols: usize,
+) -> f32 {
     match feature {
         0 => scratch.tree_count[index] as f32,
         1 => {
@@ -2475,7 +3357,14 @@ fn run_roi_tree_from_counts(frame: &Frame, scratch: &mut Scratch) -> usize {
                 let right_count = scratch.tree_count[index + 1];
                 let left_n3 = n3;
                 let left_n5 = n5;
-                advance_neighborhood(tx, cols, &scratch.tree_col3, &scratch.tree_col5, &mut n3, &mut n5);
+                advance_neighborhood(
+                    tx,
+                    cols,
+                    &scratch.tree_col3,
+                    &scratch.tree_col5,
+                    &mut n3,
+                    &mut n5,
+                );
                 let right_n3 = n3;
                 let right_n5 = n5;
                 let left_kind = seed_gray_kind(left_count, left_n3, left_n5);
@@ -2495,7 +3384,8 @@ fn run_roi_tree_from_counts(frame: &Frame, scratch: &mut Scratch) -> usize {
                             left_n5,
                         );
                     } else if left_kind == 1 {
-                        left_seed = eval_tile_tree_seed_values(left_count, 0, sums[0], left_n3, left_n5);
+                        left_seed =
+                            eval_tile_tree_seed_values(left_count, 0, sums[0], left_n3, left_n5);
                     }
                     if right_kind == 2 {
                         right_seed = eval_tile_tree_seed_values(
@@ -2506,21 +3396,31 @@ fn run_roi_tree_from_counts(frame: &Frame, scratch: &mut Scratch) -> usize {
                             right_n5,
                         );
                     } else if right_kind == 1 {
-                        right_seed = eval_tile_tree_seed_values(right_count, 0, sums[1], right_n3, right_n5);
+                        right_seed =
+                            eval_tile_tree_seed_values(right_count, 0, sums[1], right_n3, right_n5);
                     }
                 } else if left_kind == 1 || right_kind == 1 {
                     let x0 = tx * TREE_TILE;
                     let sums = neon_tile8_pair_sum_u8(&frame.gray, width, x0, y0);
                     if left_kind == 1 {
-                        left_seed = eval_tile_tree_seed_values(left_count, 0, sums[0], left_n3, left_n5);
+                        left_seed =
+                            eval_tile_tree_seed_values(left_count, 0, sums[0], left_n3, left_n5);
                     }
                     if right_kind == 1 {
-                        right_seed = eval_tile_tree_seed_values(right_count, 0, sums[1], right_n3, right_n5);
+                        right_seed =
+                            eval_tile_tree_seed_values(right_count, 0, sums[1], right_n3, right_n5);
                     }
                 }
                 scratch.tree_seed[seed_base + tx] = left_seed;
                 scratch.tree_seed[seed_base + tx + 1] = right_seed;
-                advance_neighborhood(tx + 1, cols, &scratch.tree_col3, &scratch.tree_col5, &mut n3, &mut n5);
+                advance_neighborhood(
+                    tx + 1,
+                    cols,
+                    &scratch.tree_col3,
+                    &scratch.tree_col5,
+                    &mut n3,
+                    &mut n5,
+                );
                 tx += 2;
             }
             if tx < cols {
@@ -2535,8 +3435,15 @@ fn run_roi_tree_from_counts(frame: &Frame, scratch: &mut Scratch) -> usize {
                     eval_tile_tree_seed_values(count, 0, sum, n3, n5)
                 } else {
                     let x0 = tx * TREE_TILE;
-                    let (sum, min_value, max_value) = neon_tile8_stats_u8(&frame.gray, width, x0, y0);
-                    eval_tile_tree_seed_values(count, max_value.saturating_sub(min_value), sum as u16, n3, n5)
+                    let (sum, min_value, max_value) =
+                        neon_tile8_stats_u8(&frame.gray, width, x0, y0);
+                    eval_tile_tree_seed_values(
+                        count,
+                        max_value.saturating_sub(min_value),
+                        sum as u16,
+                        n3,
+                        n5,
+                    )
                 };
                 scratch.tree_seed[seed_base + tx] = seed;
             }
@@ -2575,10 +3482,23 @@ fn run_roi_tree_from_counts(frame: &Frame, scratch: &mut Scratch) -> usize {
                             max_value = max_value.max(value);
                         }
                     }
-                    eval_tile_tree_seed_values(count, max_value.saturating_sub(min_value), sum as u16, n3, n5)
+                    eval_tile_tree_seed_values(
+                        count,
+                        max_value.saturating_sub(min_value),
+                        sum as u16,
+                        n3,
+                        n5,
+                    )
                 };
                 scratch.tree_seed[seed_base + tx] = seed;
-                advance_neighborhood(tx, cols, &scratch.tree_col3, &scratch.tree_col5, &mut n3, &mut n5);
+                advance_neighborhood(
+                    tx,
+                    cols,
+                    &scratch.tree_col3,
+                    &scratch.tree_col5,
+                    &mut n3,
+                    &mut n5,
+                );
             }
         }
 
@@ -2849,21 +3769,43 @@ fn pixel_component_boxes_gap16(frame: &Frame, scratch: &mut Scratch) -> Vec<RoiB
         *dst = if *src != 0 { 255 } else { 0 };
     }
     for _ in 0..3 {
-        morph_dilate3(&scratch.morph_a, &mut scratch.morph_b, frame.width, frame.height);
+        morph_dilate3(
+            &scratch.morph_a,
+            &mut scratch.morph_b,
+            frame.width,
+            frame.height,
+        );
         std::mem::swap(&mut scratch.morph_a, &mut scratch.morph_b);
     }
     for _ in 0..3 {
-        morph_erode3(&scratch.morph_a, &mut scratch.morph_b, frame.width, frame.height);
+        morph_erode3(
+            &scratch.morph_a,
+            &mut scratch.morph_b,
+            frame.width,
+            frame.height,
+        );
         std::mem::swap(&mut scratch.morph_a, &mut scratch.morph_b);
     }
     for _ in 0..3 {
-        morph_dilate3(&scratch.morph_a, &mut scratch.morph_b, frame.width, frame.height);
+        morph_dilate3(
+            &scratch.morph_a,
+            &mut scratch.morph_b,
+            frame.width,
+            frame.height,
+        );
         std::mem::swap(&mut scratch.morph_a, &mut scratch.morph_b);
     }
     pixel_component_boxes_from_prepared(&scratch.morph_a, frame.width, frame.height)
 }
 
-fn active_count_in(active: &[u8], cols: usize, x0: usize, y0: usize, x1: usize, y1: usize) -> usize {
+fn active_count_in(
+    active: &[u8],
+    cols: usize,
+    x0: usize,
+    y0: usize,
+    x1: usize,
+    y1: usize,
+) -> usize {
     let mut n = 0usize;
     for y in y0..y1 {
         for x in x0..x1 {
@@ -2873,7 +3815,12 @@ fn active_count_in(active: &[u8], cols: usize, x0: usize, y0: usize, x1: usize, 
     n
 }
 
-fn best_split(values: &[u32], min_part: usize, valley_frac_num: u32, valley_frac_den: u32) -> Option<usize> {
+fn best_split(
+    values: &[u32],
+    min_part: usize,
+    valley_frac_num: u32,
+    valley_frac_den: u32,
+) -> Option<usize> {
     if values.len() < min_part * 2 + 1 {
         return None;
     }
@@ -2883,13 +3830,20 @@ fn best_split(values: &[u32], min_part: usize, valley_frac_num: u32, valley_frac
     }
     let mut best_index = min_part;
     let mut best_value = values[min_part];
-    for (index, value) in values.iter().enumerate().take(values.len() - min_part).skip(min_part + 1) {
+    for (index, value) in values
+        .iter()
+        .enumerate()
+        .take(values.len() - min_part)
+        .skip(min_part + 1)
+    {
         if *value < best_value {
             best_value = *value;
             best_index = index;
         }
     }
-    if best_value.saturating_mul(values.len() as u32).saturating_mul(valley_frac_den)
+    if best_value
+        .saturating_mul(values.len() as u32)
+        .saturating_mul(valley_frac_den)
         <= total.saturating_mul(valley_frac_num)
     {
         Some(best_index)
@@ -2930,7 +3884,10 @@ fn forced_split(
         .saturating_mul(valley_frac_den)
         <= total.saturating_mul(valley_frac_num)
     {
-        return Some((best_index, best_value as f64 * values.len() as f64 / total as f64));
+        return Some((
+            best_index,
+            best_value as f64 * values.len() as f64 / total as f64,
+        ));
     }
     if values.len() <= max_span {
         return None;
@@ -2950,7 +3907,10 @@ fn forced_split(
             forced_index = lo + offset;
         }
     }
-    Some((forced_index, forced_value as f64 * values.len() as f64 / total as f64))
+    Some((
+        forced_index,
+        forced_value as f64 * values.len() as f64 / total as f64,
+    ))
 }
 
 fn valley_split(
@@ -2984,7 +3944,10 @@ fn valley_split(
         .saturating_mul(valley_frac_den)
         <= total.saturating_mul(valley_frac_num)
     {
-        Some((best_index, best_value as f64 * values.len() as f64 / total as f64))
+        Some((
+            best_index,
+            best_value as f64 * values.len() as f64 / total as f64,
+        ))
     } else {
         None
     }
@@ -3046,8 +4009,12 @@ fn recurse_split_boxes(
         (Some(cx), Some(ry)) => {
             let col_total: u32 = col_values.iter().sum();
             let row_total: u32 = row_values.iter().sum();
-            let col_scaled = col_values[cx].saturating_mul(col_values.len() as u32).saturating_mul(row_total.max(1));
-            let row_scaled = row_values[ry].saturating_mul(row_values.len() as u32).saturating_mul(col_total.max(1));
+            let col_scaled = col_values[cx]
+                .saturating_mul(col_values.len() as u32)
+                .saturating_mul(row_total.max(1));
+            let row_scaled = row_values[ry]
+                .saturating_mul(row_values.len() as u32)
+                .saturating_mul(col_total.max(1));
             if col_scaled <= row_scaled {
                 recurse_split_boxes(ctx, x0, y0, x0 + cx, y1, depth + 1, out);
                 recurse_split_boxes(ctx, x0 + cx, y0, x1, y1, depth + 1, out);
@@ -3715,7 +4682,9 @@ fn remove_contained_child_boxes_with_limit(
             }
             let parent = boxes[parent_index];
             let parent_area = roi_box_area(parent);
-            if parent_area <= child_area || parent_area * 100 > frame_area * parent_max_frame_percent {
+            if parent_area <= child_area
+                || parent_area * 100 > frame_area * parent_max_frame_percent
+            {
                 continue;
             }
             if roi_intersection_area(child, parent) * 100 >= child_area * 85 {
@@ -3738,7 +4707,12 @@ fn expand_boxes(boxes: Vec<RoiBox>, width: usize, height: usize, pad: usize) -> 
         .collect()
 }
 
-fn merge_boxes_by_gap(mut boxes: Vec<RoiBox>, width: usize, height: usize, gap: usize) -> Vec<RoiBox> {
+fn merge_boxes_by_gap(
+    mut boxes: Vec<RoiBox>,
+    width: usize,
+    height: usize,
+    gap: usize,
+) -> Vec<RoiBox> {
     if gap == 0 || boxes.len() <= 1 {
         return boxes;
     }
@@ -3781,7 +4755,11 @@ fn merge_boxes_by_gap(mut boxes: Vec<RoiBox>, width: usize, height: usize, gap: 
     boxes
 }
 
-fn strict_merge_countgrid_boxes(mut boxes: Vec<RoiBox>, width: usize, height: usize) -> Vec<RoiBox> {
+fn strict_merge_countgrid_boxes(
+    mut boxes: Vec<RoiBox>,
+    width: usize,
+    height: usize,
+) -> Vec<RoiBox> {
     if boxes.len() <= 1 {
         return boxes;
     }
@@ -3838,7 +4816,11 @@ fn strict_merge_countgrid_boxes(mut boxes: Vec<RoiBox>, width: usize, height: us
     boxes
 }
 
-fn strict_merge_countgrid_hyst_boxes(mut boxes: Vec<RoiBox>, width: usize, height: usize) -> Vec<RoiBox> {
+fn strict_merge_countgrid_hyst_boxes(
+    mut boxes: Vec<RoiBox>,
+    width: usize,
+    height: usize,
+) -> Vec<RoiBox> {
     if boxes.len() <= 1 {
         return boxes;
     }
@@ -3909,7 +4891,11 @@ fn interval_gap(a0: usize, a1: usize, b0: usize, b1: usize) -> usize {
     }
 }
 
-fn aligned_bridge_countgrid_hyst_axis24(mut boxes: Vec<RoiBox>, width: usize, height: usize) -> Vec<RoiBox> {
+fn aligned_bridge_countgrid_hyst_axis24(
+    mut boxes: Vec<RoiBox>,
+    width: usize,
+    height: usize,
+) -> Vec<RoiBox> {
     if boxes.len() <= 1 {
         return boxes;
     }
@@ -3938,7 +4924,8 @@ fn aligned_bridge_countgrid_hyst_axis24(mut boxes: Vec<RoiBox>, width: usize, he
                 let y_gap = interval_gap(current.y0, current.y1, other.y0, other.y1);
                 let x_overlap = interval_overlap(current.x0, current.x1, other.x0, other.x1);
                 let y_overlap = interval_overlap(current.y0, current.y1, other.y0, other.y1);
-                let horizontal_bridge = x_gap <= 24 && y_overlap * 100 >= current_h.min(other_h) * 60;
+                let horizontal_bridge =
+                    x_gap <= 24 && y_overlap * 100 >= current_h.min(other_h) * 60;
                 let vertical_bridge = y_gap <= 24 && x_overlap * 100 >= current_w.min(other_w) * 60;
                 if !horizontal_bridge && !vertical_bridge {
                     continue;
@@ -4037,14 +5024,8 @@ fn countgrid_bridge_supported(frame: &Frame, scratch: &Scratch, a: RoiBox, b: Ro
             (a.x0.max(b.x0), a.x1.min(b.x1))
         };
         if x1 > x0 {
-            let (sum, active, area) = countgrid_bridge_density(
-                frame,
-                scratch,
-                x0,
-                a.y0.max(b.y0),
-                x1,
-                a.y1.min(b.y1),
-            );
+            let (sum, active, area) =
+                countgrid_bridge_density(frame, scratch, x0, a.y0.max(b.y0), x1, a.y1.min(b.y1));
             if sum >= area * 4 && active * 100 >= area * 4 {
                 return true;
             }
@@ -4060,14 +5041,8 @@ fn countgrid_bridge_supported(frame: &Frame, scratch: &Scratch, a: RoiBox, b: Ro
             (a.y0.max(b.y0), a.y1.min(b.y1))
         };
         if y1 > y0 {
-            let (sum, active, area) = countgrid_bridge_density(
-                frame,
-                scratch,
-                a.x0.max(b.x0),
-                y0,
-                a.x1.min(b.x1),
-                y1,
-            );
+            let (sum, active, area) =
+                countgrid_bridge_density(frame, scratch, a.x0.max(b.x0), y0, a.x1.min(b.x1), y1);
             if sum >= area * 4 && active * 100 >= area * 4 {
                 return true;
             }
@@ -4409,7 +5384,10 @@ fn run_countgrid_roi_parts_from_counts(frame: &Frame, scratch: &mut Scratch) -> 
     }
 }
 
-fn run_countgrid_hyst_roi_parts_from_counts(frame: &Frame, scratch: &mut Scratch) -> CountGridParts {
+fn run_countgrid_hyst_roi_parts_from_counts(
+    frame: &Frame,
+    scratch: &mut Scratch,
+) -> CountGridParts {
     let split_start = Instant::now();
     let boxes = countgrid_hyst_projection_boxes(frame, scratch);
     let split_us = split_start.elapsed().as_secs_f64() * 1_000_000.0;
@@ -4426,7 +5404,10 @@ fn run_countgrid_hyst_roi_parts_from_counts(frame: &Frame, scratch: &mut Scratch
     }
 }
 
-fn run_countgrid_hyst_axis_d6_roi_parts_from_counts(frame: &Frame, scratch: &mut Scratch) -> CountGridParts {
+fn run_countgrid_hyst_axis_d6_roi_parts_from_counts(
+    frame: &Frame,
+    scratch: &mut Scratch,
+) -> CountGridParts {
     let split_start = Instant::now();
     let boxes = countgrid_hyst_projection_boxes(frame, scratch);
     let split_us = split_start.elapsed().as_secs_f64() * 1_000_000.0;
@@ -4443,7 +5424,10 @@ fn run_countgrid_hyst_axis_d6_roi_parts_from_counts(frame: &Frame, scratch: &mut
     }
 }
 
-fn run_countgrid_hyst_support_sm_roi_parts_from_counts(frame: &Frame, scratch: &mut Scratch) -> CountGridParts {
+fn run_countgrid_hyst_support_sm_roi_parts_from_counts(
+    frame: &Frame,
+    scratch: &mut Scratch,
+) -> CountGridParts {
     let split_start = Instant::now();
     let boxes = countgrid_hyst_projection_boxes(frame, scratch);
     let split_us = split_start.elapsed().as_secs_f64() * 1_000_000.0;
@@ -4460,7 +5444,10 @@ fn run_countgrid_hyst_support_sm_roi_parts_from_counts(frame: &Frame, scratch: &
     }
 }
 
-fn run_countgrid_hyst_noforce_support_sm_roi_parts_from_counts(frame: &Frame, scratch: &mut Scratch) -> CountGridParts {
+fn run_countgrid_hyst_noforce_support_sm_roi_parts_from_counts(
+    frame: &Frame,
+    scratch: &mut Scratch,
+) -> CountGridParts {
     let split_start = Instant::now();
     let boxes = countgrid_hyst_noforce_projection_boxes(frame, scratch);
     let split_us = split_start.elapsed().as_secs_f64() * 1_000_000.0;
@@ -4477,7 +5464,10 @@ fn run_countgrid_hyst_noforce_support_sm_roi_parts_from_counts(frame: &Frame, sc
     }
 }
 
-fn run_countgrid_hyst_noforce_support_sm_overlap_roi_parts_from_counts(frame: &Frame, scratch: &mut Scratch) -> CountGridParts {
+fn run_countgrid_hyst_noforce_support_sm_overlap_roi_parts_from_counts(
+    frame: &Frame,
+    scratch: &mut Scratch,
+) -> CountGridParts {
     let split_start = Instant::now();
     let boxes = countgrid_hyst_noforce_projection_boxes(frame, scratch);
     let split_us = split_start.elapsed().as_secs_f64() * 1_000_000.0;
@@ -4558,7 +5548,6 @@ fn rawcc_p128_a6_pad12_boxes_from_mask(frame: &Frame, scratch: &mut Scratch) -> 
                 x0,
                 x1,
                 label,
-                support: x1 - x0,
                 max_count: 0,
             });
         }
@@ -4613,7 +5602,9 @@ fn rawcc_p128_a6_pad12_boxes_from_mask(frame: &Frame, scratch: &mut Scratch) -> 
         let box_x1 = (x1 + PAD).min(width);
         let box_y1 = (y1 + PAD).min(height);
         let box_area = (box_x1 - box_x0) * (box_y1 - box_y0);
-        if box_area.saturating_mul(MAX_FRAME_AREA_DEN) > frame_area.saturating_mul(MAX_FRAME_AREA_NUM) {
+        if box_area.saturating_mul(MAX_FRAME_AREA_DEN)
+            > frame_area.saturating_mul(MAX_FRAME_AREA_NUM)
+        {
             continue;
         }
         boxes.push(RoiBox {
@@ -4706,7 +5697,9 @@ fn run_tilecc_t24_s256_a4_p8_from_counts(frame: &Frame, scratch: &mut Scratch) -
         let x1 = ((max_x + 1) * TREE_TILE + PAD).min(frame.width);
         let y1 = ((max_y + 1) * TREE_TILE + PAD).min(frame.height);
         let box_area = (x1 - x0) * (y1 - y0);
-        if box_area.saturating_mul(MAX_FRAME_AREA_DEN) > frame_area.saturating_mul(MAX_FRAME_AREA_NUM) {
+        if box_area.saturating_mul(MAX_FRAME_AREA_DEN)
+            > frame_area.saturating_mul(MAX_FRAME_AREA_NUM)
+        {
             continue;
         }
         roi_count += 1;
@@ -4756,11 +5749,9 @@ fn build_tile_count_runs(frame: &Frame, scratch: &mut Scratch, threshold: u8) ->
                 break;
             }
             let x0 = x;
-            let mut support = 0usize;
             let mut max_count = 0u8;
             while x < cols && scratch.tree_count[row + x] >= threshold {
                 let count = scratch.tree_count[row + x];
-                support += count as usize;
                 max_count = max_count.max(count);
                 x += 1;
             }
@@ -4778,7 +5769,6 @@ fn build_tile_count_runs(frame: &Frame, scratch: &mut Scratch, threshold: u8) ->
                 x0,
                 x1,
                 label,
-                support,
                 max_count,
             });
         }
@@ -4808,7 +5798,7 @@ fn build_tile_count_runs(frame: &Frame, scratch: &mut Scratch, threshold: u8) ->
         scratch.cc_y0[root] = scratch.cc_y0[root].min(run.y);
         scratch.cc_x1[root] = scratch.cc_x1[root].max(run.x1);
         scratch.cc_y1[root] = scratch.cc_y1[root].max(run.y + 1);
-        scratch.cc_pixels[root] += run.support;
+        scratch.cc_pixels[root] += run.x1.saturating_sub(run.x0);
         scratch.cc_max_count[root] = scratch.cc_max_count[root].max(run.max_count);
     }
     labels
@@ -4892,7 +5882,6 @@ fn build_seed_count_runs_for_root(
                 x0,
                 x1,
                 label,
-                support,
                 max_count,
             });
         }
@@ -4917,13 +5906,16 @@ fn build_seed_count_runs_for_root(
         scratch.seed_y0[seed_root] = scratch.seed_y0[seed_root].min(run.y);
         scratch.seed_x1[seed_root] = scratch.seed_x1[seed_root].max(run.x1);
         scratch.seed_y1[seed_root] = scratch.seed_y1[seed_root].max(run.y + 1);
-        scratch.seed_pixels[seed_root] += run.support;
+        scratch.seed_pixels[seed_root] += run.x1.saturating_sub(run.x0);
     }
 
     labels
 }
 
-fn run_tilecc_t24_s256_a4_p8_rowrun_from_counts(frame: &Frame, scratch: &mut Scratch) -> RawCcParts {
+fn run_tilecc_t24_s256_a4_p8_rowrun_from_counts(
+    frame: &Frame,
+    scratch: &mut Scratch,
+) -> RawCcParts {
     const TILE_THRESHOLD: u8 = 24;
     const SUPPORT_MIN: usize = 256;
     const MAX_ASPECT_NUM: usize = 4;
@@ -4954,9 +5946,19 @@ fn run_tilecc_t24_s256_a4_p8_rowrun_from_counts(frame: &Frame, scratch: &mut Scr
         {
             continue;
         }
-        let b = tile_roi_box(min_x, min_y, max_x - 1, max_y - 1, frame.width, frame.height, PAD);
+        let b = tile_roi_box(
+            min_x,
+            min_y,
+            max_x - 1,
+            max_y - 1,
+            frame.width,
+            frame.height,
+            PAD,
+        );
         let box_area = roi_box_area(b);
-        if box_area.saturating_mul(MAX_FRAME_AREA_DEN) > frame_area.saturating_mul(MAX_FRAME_AREA_NUM) {
+        if box_area.saturating_mul(MAX_FRAME_AREA_DEN)
+            > frame_area.saturating_mul(MAX_FRAME_AREA_NUM)
+        {
             continue;
         }
         roi_count += 1;
@@ -4968,7 +5970,10 @@ fn run_tilecc_t24_s256_a4_p8_rowrun_from_counts(frame: &Frame, scratch: &mut Scr
     }
 }
 
-fn run_tilecc_hybrid_cap20_h56_g3_p16_w128p112c08_from_counts(frame: &Frame, scratch: &mut Scratch) -> RawCcParts {
+fn run_tilecc_hybrid_cap20_h56_g3_p16_w128p112c08_from_counts(
+    frame: &Frame,
+    scratch: &mut Scratch,
+) -> RawCcParts {
     const TILE_THRESHOLD: u8 = 24;
     const SUPPORT_MIN: usize = 256;
     const MAX_ASPECT_NUM: usize = 4;
@@ -5059,7 +6064,15 @@ fn run_tilecc_hybrid_cap20_h56_g3_p16_w128p112c08_from_counts(frame: &Frame, scr
 
         if support < SUPPORT_MIN {
             if support >= WEAK_SUPPORT_MIN && has_seed {
-                let weak_box = tile_roi_box(min_x, min_y, max_x, max_y, frame.width, frame.height, WEAK_PAD);
+                let weak_box = tile_roi_box(
+                    min_x,
+                    min_y,
+                    max_x,
+                    max_y,
+                    frame.width,
+                    frame.height,
+                    WEAK_PAD,
+                );
                 if roi_box_area(weak_box).saturating_mul(WEAK_CAP_DEN)
                     <= frame_area.saturating_mul(WEAK_CAP_NUM)
                 {
@@ -5072,7 +6085,15 @@ fn run_tilecc_hybrid_cap20_h56_g3_p16_w128p112c08_from_counts(frame: &Frame, scr
             continue;
         }
 
-        let base_box = tile_roi_box(min_x, min_y, max_x, max_y, frame.width, frame.height, BASE_PAD);
+        let base_box = tile_roi_box(
+            min_x,
+            min_y,
+            max_x,
+            max_y,
+            frame.width,
+            frame.height,
+            BASE_PAD,
+        );
         let base_area = roi_box_area(base_box);
         if base_area.saturating_mul(SPLIT_CAP_DEN) <= frame_area.saturating_mul(SPLIT_CAP_NUM) {
             scratch.roi_boxes.push(base_box);
@@ -5085,7 +6106,8 @@ fn run_tilecc_hybrid_cap20_h56_g3_p16_w128p112c08_from_counts(frame: &Frame, scr
         scratch.seed_boxes.clear();
         scratch.seed_seen_indices.clear();
         for seed_start in scratch.cc_parent.iter().copied() {
-            if scratch.tree_count[seed_start] < SEED_THRESHOLD || scratch.tree_tmp[seed_start] != 0 {
+            if scratch.tree_count[seed_start] < SEED_THRESHOLD || scratch.tree_tmp[seed_start] != 0
+            {
                 continue;
             }
             scratch.tree_tmp[seed_start] = 1;
@@ -5143,7 +6165,9 @@ fn run_tilecc_hybrid_cap20_h56_g3_p16_w128p112c08_from_counts(frame: &Frame, scr
                 let row = y * cols;
                 for x in grow_x0..=grow_x1 {
                     let current = row + x;
-                    if scratch.split_active[current] != 0 && scratch.tree_count[current] >= TILE_THRESHOLD {
+                    if scratch.split_active[current] != 0
+                        && scratch.tree_count[current] >= TILE_THRESHOLD
+                    {
                         found = true;
                         box_min_x = box_min_x.min(x);
                         box_max_x = box_max_x.max(x);
@@ -5248,7 +6272,15 @@ fn run_tilecc_hybrid_rowrun_cap20_h56_g3_p16_w128p112c08_from_counts(
 
         if support < SUPPORT_MIN {
             if support >= WEAK_SUPPORT_MIN && scratch.cc_max_count[root] >= SEED_THRESHOLD {
-                let weak_box = tile_roi_box(min_x, min_y, max_x - 1, max_y - 1, frame.width, frame.height, WEAK_PAD);
+                let weak_box = tile_roi_box(
+                    min_x,
+                    min_y,
+                    max_x - 1,
+                    max_y - 1,
+                    frame.width,
+                    frame.height,
+                    WEAK_PAD,
+                );
                 if roi_box_area(weak_box).saturating_mul(WEAK_CAP_DEN)
                     <= frame_area.saturating_mul(WEAK_CAP_NUM)
                 {
@@ -5258,7 +6290,15 @@ fn run_tilecc_hybrid_rowrun_cap20_h56_g3_p16_w128p112c08_from_counts(
             continue;
         }
 
-        let base_box = tile_roi_box(min_x, min_y, max_x - 1, max_y - 1, frame.width, frame.height, BASE_PAD);
+        let base_box = tile_roi_box(
+            min_x,
+            min_y,
+            max_x - 1,
+            max_y - 1,
+            frame.width,
+            frame.height,
+            BASE_PAD,
+        );
         let base_area = roi_box_area(base_box);
         if base_area.saturating_mul(SPLIT_CAP_DEN) <= frame_area.saturating_mul(SPLIT_CAP_NUM) {
             scratch.roi_boxes.push(base_box);
@@ -5342,7 +6382,9 @@ fn run_tilecc_hybrid_rowrun_cap20_h56_g3_p16_w128p112c08_from_counts(
                 let row = y * cols;
                 for x in grow_x0..=grow_x1 {
                     let current = row + x;
-                    if scratch.split_active[current] != 0 && scratch.tree_count[current] >= TILE_THRESHOLD {
+                    if scratch.split_active[current] != 0
+                        && scratch.tree_count[current] >= TILE_THRESHOLD
+                    {
                         found = true;
                         box_min_x = box_min_x.min(x);
                         box_max_x = box_max_x.max(x);
@@ -5466,7 +6508,15 @@ fn run_tilecc_hybrid_seedrun_cap20_h56_g3_p16_w128p112c08_from_counts(
             continue;
         }
 
-        let base_box = tile_roi_box(min_x, min_y, max_x - 1, max_y - 1, frame.width, frame.height, BASE_PAD);
+        let base_box = tile_roi_box(
+            min_x,
+            min_y,
+            max_x - 1,
+            max_y - 1,
+            frame.width,
+            frame.height,
+            BASE_PAD,
+        );
         let base_area = roi_box_area(base_box);
         if base_area.saturating_mul(SPLIT_CAP_DEN) <= frame_area.saturating_mul(SPLIT_CAP_NUM) {
             scratch.roi_boxes.push(base_box);
@@ -5474,8 +6524,7 @@ fn run_tilecc_hybrid_seedrun_cap20_h56_g3_p16_w128p112c08_from_counts(
         }
 
         scratch.seed_boxes.clear();
-        let seed_labels =
-            build_seed_count_runs_for_root(root, scratch, cols, rows, SEED_THRESHOLD);
+        let seed_labels = build_seed_count_runs_for_root(root, scratch, cols, rows, SEED_THRESHOLD);
         for seed_root in 0..seed_labels {
             let seed_support = scratch.seed_pixels[seed_root];
             if seed_support < SEED_SUPPORT_MIN {
@@ -5550,7 +6599,10 @@ fn split_csv_line(line: &str) -> Vec<String> {
     out
 }
 
-fn read_frames(manifest: &str, stills_root: &str) -> Result<Vec<Frame>, Box<dyn std::error::Error>> {
+fn read_frames(
+    manifest: &str,
+    stills_root: &str,
+) -> Result<Vec<Frame>, Box<dyn std::error::Error>> {
     let text = fs::read_to_string(manifest)?;
     let mut frames = Vec::new();
     let mut new_manifest = false;
@@ -5577,7 +6629,11 @@ fn read_frames(manifest: &str, stills_root: &str) -> Result<Vec<Frame>, Box<dyn 
                 .ok_or_else(|| format!("bad resolution in manifest line: {line}"))?;
             (
                 label,
-                if group.is_empty() { "stills".to_string() } else { group },
+                if group.is_empty() {
+                    "stills".to_string()
+                } else {
+                    group
+                },
                 width.parse()?,
                 height.parse()?,
                 parts[6].as_str(),
@@ -5598,10 +6654,17 @@ fn read_frames(manifest: &str, stills_root: &str) -> Result<Vec<Frame>, Box<dyn 
         let gray_bytes = fs::read(&path)?;
         let gray: Arc<[u8]> = gray_bytes.into();
         if gray.len() != width * height {
-            return Err(format!("{path} has {} bytes, expected {}", gray.len(), width * height).into());
+            return Err(format!(
+                "{path} has {} bytes, expected {}",
+                gray.len(),
+                width * height
+            )
+            .into());
         }
         if width % TREE_TILE != 0 || height % TREE_TILE != 0 {
-            return Err(format!("{label} size {width}x{height} is not divisible by {TREE_TILE}").into());
+            return Err(
+                format!("{label} size {width}x{height} is not divisible by {TREE_TILE}").into(),
+            );
         }
         frames.push(Frame {
             label,
@@ -5736,7 +6799,10 @@ fn print_tilecc_rowrun_frame_samples(frame: &GapFrameSamples) {
     for (stage, values) in [
         ("mask_counts_fused", frame.mask.as_slice()),
         ("roi_tilecc_t24_s256_a4_p8_rowrun", frame.pixel.as_slice()),
-        ("total_tilecc_t24_s256_a4_p8_rowrun_fused", frame.total.as_slice()),
+        (
+            "total_tilecc_t24_s256_a4_p8_rowrun_fused",
+            frame.total.as_slice(),
+        ),
     ] {
         println!(
             "frame_timing,{},{},{},{},{stage},{},{:.3},{:.3},{:.3},{:.3},{:.1},{:.1}",
@@ -5760,8 +6826,14 @@ fn print_tilecc_hybrid_frame_samples(frame: &GapFrameSamples) {
     let roi_count_avg = frame.roi_count_sum as f64 / frame.total.len().max(1) as f64;
     for (stage, values) in [
         ("mask_counts_fused", frame.mask.as_slice()),
-        ("roi_tilecc_hybrid_cap20_h56_g3_p16_w128p112c08", frame.pixel.as_slice()),
-        ("total_tilecc_hybrid_cap20_h56_g3_p16_w128p112c08_fused", frame.total.as_slice()),
+        (
+            "roi_tilecc_hybrid_cap20_h56_g3_p16_w128p112c08",
+            frame.pixel.as_slice(),
+        ),
+        (
+            "total_tilecc_hybrid_cap20_h56_g3_p16_w128p112c08_fused",
+            frame.total.as_slice(),
+        ),
     ] {
         println!(
             "frame_timing,{},{},{},{},{stage},{},{:.3},{:.3},{:.3},{:.3},{:.1},{:.1}",
@@ -5785,8 +6857,14 @@ fn print_tilecc_hybrid_rowrun_frame_samples(frame: &GapFrameSamples) {
     let roi_count_avg = frame.roi_count_sum as f64 / frame.total.len().max(1) as f64;
     for (stage, values) in [
         ("mask_counts_fused", frame.mask.as_slice()),
-        ("roi_tilecc_hybrid_rowrun_cap20_h56_g3_p16_w128p112c08", frame.pixel.as_slice()),
-        ("total_tilecc_hybrid_rowrun_cap20_h56_g3_p16_w128p112c08_fused", frame.total.as_slice()),
+        (
+            "roi_tilecc_hybrid_rowrun_cap20_h56_g3_p16_w128p112c08",
+            frame.pixel.as_slice(),
+        ),
+        (
+            "total_tilecc_hybrid_rowrun_cap20_h56_g3_p16_w128p112c08_fused",
+            frame.total.as_slice(),
+        ),
     ] {
         println!(
             "frame_timing,{},{},{},{},{stage},{},{:.3},{:.3},{:.3},{:.3},{:.1},{:.1}",
@@ -5810,8 +6888,14 @@ fn print_tilecc_hybrid_seedrun_frame_samples(frame: &GapFrameSamples) {
     let roi_count_avg = frame.roi_count_sum as f64 / frame.total.len().max(1) as f64;
     for (stage, values) in [
         ("mask_counts_fused", frame.mask.as_slice()),
-        ("roi_tilecc_hybrid_seedrun_s160_cap20_h56_g3_p16_w128p112c08", frame.pixel.as_slice()),
-        ("total_tilecc_hybrid_seedrun_s160_cap20_h56_g3_p16_w128p112c08_fused", frame.total.as_slice()),
+        (
+            "roi_tilecc_hybrid_seedrun_s160_cap20_h56_g3_p16_w128p112c08",
+            frame.pixel.as_slice(),
+        ),
+        (
+            "total_tilecc_hybrid_seedrun_s160_cap20_h56_g3_p16_w128p112c08_fused",
+            frame.total.as_slice(),
+        ),
     ] {
         println!(
             "frame_timing,{},{},{},{},{stage},{},{:.3},{:.3},{:.3},{:.3},{:.1},{:.1}",
@@ -5835,8 +6919,14 @@ fn print_tilecc_hybrid_seedrun_cellstats_frame_samples(frame: &GapFrameSamples) 
     let roi_count_avg = frame.roi_count_sum as f64 / frame.total.len().max(1) as f64;
     for (stage, values) in [
         ("mask_counts_cell16_fused", frame.mask.as_slice()),
-        ("roi_tilecc_hybrid_seedrun_s160_cap20_h56_g3_p16_w128p112c08", frame.pixel.as_slice()),
-        ("total_tilecc_hybrid_seedrun_s160_cellstats_cap20_h56_g3_p16_w128p112c08_fused", frame.total.as_slice()),
+        (
+            "roi_tilecc_hybrid_seedrun_s160_cap20_h56_g3_p16_w128p112c08",
+            frame.pixel.as_slice(),
+        ),
+        (
+            "total_tilecc_hybrid_seedrun_s160_cellstats_cap20_h56_g3_p16_w128p112c08_fused",
+            frame.total.as_slice(),
+        ),
     ] {
         println!(
             "frame_timing,{},{},{},{},{stage},{},{:.3},{:.3},{:.3},{:.3},{:.1},{:.1}",
@@ -5860,8 +6950,14 @@ fn print_tilecc_hybrid_seedrun_splitcount_frame_samples(frame: &GapFrameSamples)
     let roi_count_avg = frame.roi_count_sum as f64 / frame.total.len().max(1) as f64;
     for (stage, values) in [
         ("mask_counts_split2_fused", frame.mask.as_slice()),
-        ("roi_tilecc_hybrid_seedrun_s160_cap20_h56_g3_p16_w128p112c08", frame.pixel.as_slice()),
-        ("total_tilecc_hybrid_seedrun_s160_split2_cap20_h56_g3_p16_w128p112c08_fused", frame.total.as_slice()),
+        (
+            "roi_tilecc_hybrid_seedrun_s160_cap20_h56_g3_p16_w128p112c08",
+            frame.pixel.as_slice(),
+        ),
+        (
+            "total_tilecc_hybrid_seedrun_s160_split2_cap20_h56_g3_p16_w128p112c08_fused",
+            frame.total.as_slice(),
+        ),
     ] {
         println!(
             "frame_timing,{},{},{},{},{stage},{},{:.3},{:.3},{:.3},{:.3},{:.1},{:.1}",
@@ -5885,8 +6981,14 @@ fn print_tilecc_hybrid_seedrun_splitcount_balanced_frame_samples(frame: &GapFram
     let roi_count_avg = frame.roi_count_sum as f64 / frame.total.len().max(1) as f64;
     for (stage, values) in [
         ("mask_counts_split2_balanced_fused", frame.mask.as_slice()),
-        ("roi_tilecc_hybrid_seedrun_s160_cap20_h56_g3_p16_w128p112c08", frame.pixel.as_slice()),
-        ("total_tilecc_hybrid_seedrun_s160_split2_balanced_cap20_h56_g3_p16_w128p112c08_fused", frame.total.as_slice()),
+        (
+            "roi_tilecc_hybrid_seedrun_s160_cap20_h56_g3_p16_w128p112c08",
+            frame.pixel.as_slice(),
+        ),
+        (
+            "total_tilecc_hybrid_seedrun_s160_split2_balanced_cap20_h56_g3_p16_w128p112c08_fused",
+            frame.total.as_slice(),
+        ),
     ] {
         println!(
             "frame_timing,{},{},{},{},{stage},{},{:.3},{:.3},{:.3},{:.3},{:.1},{:.1}",
@@ -6047,9 +7149,15 @@ fn print_countgrid_hyst_support_sm_fused_frame_samples(frame: &GapFrameSamples) 
     let roi_count_avg = frame.roi_count_sum as f64 / frame.total.len().max(1) as f64;
     for (stage, values) in [
         ("mask_counts_fused", frame.mask.as_slice()),
-        ("roi_countgrid_hyst_support_sm_split", frame.split.as_slice()),
+        (
+            "roi_countgrid_hyst_support_sm_split",
+            frame.split.as_slice(),
+        ),
         ("roi_countgrid_hyst_support_sm_post", frame.post.as_slice()),
-        ("total_countgrid_hyst_support_sm_fused", frame.total.as_slice()),
+        (
+            "total_countgrid_hyst_support_sm_fused",
+            frame.total.as_slice(),
+        ),
     ] {
         println!(
             "frame_timing,{},{},{},{},{stage},{},{:.3},{:.3},{:.3},{:.3},{:.1},{:.1}",
@@ -6073,9 +7181,18 @@ fn print_countgrid_hyst_noforce_support_sm_fused_frame_samples(frame: &GapFrameS
     let roi_count_avg = frame.roi_count_sum as f64 / frame.total.len().max(1) as f64;
     for (stage, values) in [
         ("mask_counts_fused", frame.mask.as_slice()),
-        ("roi_countgrid_hyst_noforce_support_sm_split", frame.split.as_slice()),
-        ("roi_countgrid_hyst_noforce_support_sm_post", frame.post.as_slice()),
-        ("total_countgrid_hyst_noforce_support_sm_fused", frame.total.as_slice()),
+        (
+            "roi_countgrid_hyst_noforce_support_sm_split",
+            frame.split.as_slice(),
+        ),
+        (
+            "roi_countgrid_hyst_noforce_support_sm_post",
+            frame.post.as_slice(),
+        ),
+        (
+            "total_countgrid_hyst_noforce_support_sm_fused",
+            frame.total.as_slice(),
+        ),
     ] {
         println!(
             "frame_timing,{},{},{},{},{stage},{},{:.3},{:.3},{:.3},{:.3},{:.1},{:.1}",
@@ -6099,9 +7216,18 @@ fn print_countgrid_hyst_noforce_support_sm_overlap_fused_frame_samples(frame: &G
     let roi_count_avg = frame.roi_count_sum as f64 / frame.total.len().max(1) as f64;
     for (stage, values) in [
         ("mask_counts_fused", frame.mask.as_slice()),
-        ("roi_countgrid_hyst_noforce_support_sm_overlap_split", frame.split.as_slice()),
-        ("roi_countgrid_hyst_noforce_support_sm_overlap_post", frame.post.as_slice()),
-        ("total_countgrid_hyst_noforce_support_sm_overlap_fused", frame.total.as_slice()),
+        (
+            "roi_countgrid_hyst_noforce_support_sm_overlap_split",
+            frame.split.as_slice(),
+        ),
+        (
+            "roi_countgrid_hyst_noforce_support_sm_overlap_post",
+            frame.post.as_slice(),
+        ),
+        (
+            "total_countgrid_hyst_noforce_support_sm_overlap_fused",
+            frame.total.as_slice(),
+        ),
     ] {
         println!(
             "frame_timing,{},{},{},{},{stage},{},{:.3},{:.3},{:.3},{:.3},{:.1},{:.1}",
@@ -6196,7 +7322,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             manifest
         );
         println!("kind,scope,stage,samples,avg_us,p50_us,p90_us,p95_us,p99_us,max_us");
-        println!("kind,label,group,width,height,stage,samples,avg_us,p50_us,p95_us,max_us,mask_pixels_avg,roi_count_avg");
+        println!(
+            "kind,label,group,width,height,stage,samples,avg_us,p50_us,p95_us,max_us,mask_pixels_avg,roi_count_avg"
+        );
 
         for _ in 0..warmup {
             for frame in &frames {
@@ -6209,7 +7337,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut all_mask = Vec::with_capacity(frames.len() * repeats);
         let mut all_rawcc = Vec::with_capacity(frames.len() * repeats);
         let mut all_total = Vec::with_capacity(frames.len() * repeats);
-        let mut frame_samples: Vec<GapFrameSamples> = frames.iter().map(GapFrameSamples::new).collect();
+        let mut frame_samples: Vec<GapFrameSamples> =
+            frames.iter().map(GapFrameSamples::new).collect();
 
         for _ in 0..repeats {
             for (index, frame) in frames.iter().enumerate() {
@@ -6251,7 +7380,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             manifest
         );
         println!("kind,scope,stage,samples,avg_us,p50_us,p90_us,p95_us,p99_us,max_us");
-        println!("kind,label,group,width,height,stage,samples,avg_us,p50_us,p95_us,max_us,mask_pixels_avg,roi_count_avg");
+        println!(
+            "kind,label,group,width,height,stage,samples,avg_us,p50_us,p95_us,max_us,mask_pixels_avg,roi_count_avg"
+        );
 
         for _ in 0..warmup {
             for frame in &frames {
@@ -6264,7 +7395,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut all_mask = Vec::with_capacity(frames.len() * repeats);
         let mut all_tilecc = Vec::with_capacity(frames.len() * repeats);
         let mut all_total = Vec::with_capacity(frames.len() * repeats);
-        let mut frame_samples: Vec<GapFrameSamples> = frames.iter().map(GapFrameSamples::new).collect();
+        let mut frame_samples: Vec<GapFrameSamples> =
+            frames.iter().map(GapFrameSamples::new).collect();
 
         for _ in 0..repeats {
             for (index, frame) in frames.iter().enumerate() {
@@ -6291,7 +7423,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         print_timing("all_stills", "mask_counts_fused", &all_mask);
         print_timing("all_stills", "roi_tilecc_t24_s256_a4_p8", &all_tilecc);
-        print_timing("all_stills", "total_tilecc_t24_s256_a4_p8_fused", &all_total);
+        print_timing(
+            "all_stills",
+            "total_tilecc_t24_s256_a4_p8_fused",
+            &all_total,
+        );
         frame_samples.sort_by(|a, b| avg(&b.total).total_cmp(&avg(&a.total)));
         for frame in &frame_samples {
             print_tilecc_counts_frame_samples(frame);
@@ -6306,7 +7442,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             manifest
         );
         println!("kind,scope,stage,samples,avg_us,p50_us,p90_us,p95_us,p99_us,max_us");
-        println!("kind,label,group,width,height,stage,samples,avg_us,p50_us,p95_us,max_us,mask_pixels_avg,roi_count_avg");
+        println!(
+            "kind,label,group,width,height,stage,samples,avg_us,p50_us,p95_us,max_us,mask_pixels_avg,roi_count_avg"
+        );
 
         for _ in 0..warmup {
             for frame in &frames {
@@ -6319,7 +7457,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut all_mask = Vec::with_capacity(frames.len() * repeats);
         let mut all_tilecc = Vec::with_capacity(frames.len() * repeats);
         let mut all_total = Vec::with_capacity(frames.len() * repeats);
-        let mut frame_samples: Vec<GapFrameSamples> = frames.iter().map(GapFrameSamples::new).collect();
+        let mut frame_samples: Vec<GapFrameSamples> =
+            frames.iter().map(GapFrameSamples::new).collect();
 
         for _ in 0..repeats {
             for (index, frame) in frames.iter().enumerate() {
@@ -6345,8 +7484,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
 
         print_timing("all_stills", "mask_counts_fused", &all_mask);
-        print_timing("all_stills", "roi_tilecc_t24_s256_a4_p8_rowrun", &all_tilecc);
-        print_timing("all_stills", "total_tilecc_t24_s256_a4_p8_rowrun_fused", &all_total);
+        print_timing(
+            "all_stills",
+            "roi_tilecc_t24_s256_a4_p8_rowrun",
+            &all_tilecc,
+        );
+        print_timing(
+            "all_stills",
+            "total_tilecc_t24_s256_a4_p8_rowrun_fused",
+            &all_total,
+        );
         frame_samples.sort_by(|a, b| avg(&b.total).total_cmp(&avg(&a.total)));
         for frame in &frame_samples {
             print_tilecc_rowrun_frame_samples(frame);
@@ -6361,12 +7508,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             manifest
         );
         println!("kind,scope,stage,samples,avg_us,p50_us,p90_us,p95_us,p99_us,max_us");
-        println!("kind,label,group,width,height,stage,samples,avg_us,p50_us,p95_us,max_us,mask_pixels_avg,roi_count_avg");
+        println!(
+            "kind,label,group,width,height,stage,samples,avg_us,p50_us,p95_us,max_us,mask_pixels_avg,roi_count_avg"
+        );
 
         for _ in 0..warmup {
             for frame in &frames {
                 let _ = run_fastedge_mask_counts(frame, &mut scratch, Some(&grid_worker));
-                let parts = run_tilecc_hybrid_cap20_h56_g3_p16_w128p112c08_from_counts(frame, &mut scratch);
+                let parts =
+                    run_tilecc_hybrid_cap20_h56_g3_p16_w128p112c08_from_counts(frame, &mut scratch);
                 std::hint::black_box(parts.roi_count);
             }
         }
@@ -6374,7 +7524,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut all_mask = Vec::with_capacity(frames.len() * repeats);
         let mut all_tilecc = Vec::with_capacity(frames.len() * repeats);
         let mut all_total = Vec::with_capacity(frames.len() * repeats);
-        let mut frame_samples: Vec<GapFrameSamples> = frames.iter().map(GapFrameSamples::new).collect();
+        let mut frame_samples: Vec<GapFrameSamples> =
+            frames.iter().map(GapFrameSamples::new).collect();
 
         for _ in 0..repeats {
             for (index, frame) in frames.iter().enumerate() {
@@ -6382,7 +7533,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let mask_start = Instant::now();
                 let mask_pixels = run_fastedge_mask_counts(frame, &mut scratch, Some(&grid_worker));
                 let mask_us = mask_start.elapsed().as_secs_f64() * 1_000_000.0;
-                let parts = run_tilecc_hybrid_cap20_h56_g3_p16_w128p112c08_from_counts(frame, &mut scratch);
+                let parts =
+                    run_tilecc_hybrid_cap20_h56_g3_p16_w128p112c08_from_counts(frame, &mut scratch);
                 let total_us = total_start.elapsed().as_secs_f64() * 1_000_000.0;
 
                 all_mask.push(mask_us);
@@ -6400,7 +7552,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
 
         print_timing("all_stills", "mask_counts_fused", &all_mask);
-        print_timing("all_stills", "roi_tilecc_hybrid_cap20_h56_g3_p16_w128p112c08", &all_tilecc);
+        print_timing(
+            "all_stills",
+            "roi_tilecc_hybrid_cap20_h56_g3_p16_w128p112c08",
+            &all_tilecc,
+        );
         print_timing(
             "all_stills",
             "total_tilecc_hybrid_cap20_h56_g3_p16_w128p112c08_fused",
@@ -6420,12 +7576,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             manifest
         );
         println!("kind,scope,stage,samples,avg_us,p50_us,p90_us,p95_us,p99_us,max_us");
-        println!("kind,label,group,width,height,stage,samples,avg_us,p50_us,p95_us,max_us,mask_pixels_avg,roi_count_avg");
+        println!(
+            "kind,label,group,width,height,stage,samples,avg_us,p50_us,p95_us,max_us,mask_pixels_avg,roi_count_avg"
+        );
 
         for _ in 0..warmup {
             for frame in &frames {
                 let _ = run_fastedge_mask_counts(frame, &mut scratch, Some(&grid_worker));
-                let parts = run_tilecc_hybrid_rowrun_cap20_h56_g3_p16_w128p112c08_from_counts(frame, &mut scratch);
+                let parts = run_tilecc_hybrid_rowrun_cap20_h56_g3_p16_w128p112c08_from_counts(
+                    frame,
+                    &mut scratch,
+                );
                 std::hint::black_box(parts.roi_count);
             }
         }
@@ -6433,7 +7594,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut all_mask = Vec::with_capacity(frames.len() * repeats);
         let mut all_tilecc = Vec::with_capacity(frames.len() * repeats);
         let mut all_total = Vec::with_capacity(frames.len() * repeats);
-        let mut frame_samples: Vec<GapFrameSamples> = frames.iter().map(GapFrameSamples::new).collect();
+        let mut frame_samples: Vec<GapFrameSamples> =
+            frames.iter().map(GapFrameSamples::new).collect();
 
         for _ in 0..repeats {
             for (index, frame) in frames.iter().enumerate() {
@@ -6441,7 +7603,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let mask_start = Instant::now();
                 let mask_pixels = run_fastedge_mask_counts(frame, &mut scratch, Some(&grid_worker));
                 let mask_us = mask_start.elapsed().as_secs_f64() * 1_000_000.0;
-                let parts = run_tilecc_hybrid_rowrun_cap20_h56_g3_p16_w128p112c08_from_counts(frame, &mut scratch);
+                let parts = run_tilecc_hybrid_rowrun_cap20_h56_g3_p16_w128p112c08_from_counts(
+                    frame,
+                    &mut scratch,
+                );
                 let total_us = total_start.elapsed().as_secs_f64() * 1_000_000.0;
 
                 all_mask.push(mask_us);
@@ -6485,38 +7650,63 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         || roi_mode == "tilecc_hybrid_seedrun_s160_split2p70_cap20_h56_g3_p16_w128p112c08_fused"
         || roi_mode == "tilecc_hybrid_seedrun_s160_split2p75_cap20_h56_g3_p16_w128p112c08_fused"
         || roi_mode == "tilecc_hybrid_seedrun_s160_split2stripe_cap20_h56_g3_p16_w128p112c08_fused"
-        || roi_mode == "tilecc_hybrid_seedrun_s160_split2_balanced_cap20_h56_g3_p16_w128p112c08_fused"
+        || roi_mode
+            == "tilecc_hybrid_seedrun_s160_split2_balanced_cap20_h56_g3_p16_w128p112c08_fused"
         || roi_mode == "tilecc_hybrid_seedrun_cap20_h56_g3_p16_w128p112c08_fused"
     {
         let use_cellstats =
             roi_mode == "tilecc_hybrid_seedrun_s160_cellstats_cap20_h56_g3_p16_w128p112c08_fused";
-        let use_split_counts = roi_mode == "tilecc_hybrid_seedrun_s160_split2_cap20_h56_g3_p16_w128p112c08_fused"
-            || roi_mode == "tilecc_hybrid_seedrun_s160_split2p40_cap20_h56_g3_p16_w128p112c08_fused"
-            || roi_mode == "tilecc_hybrid_seedrun_s160_split2p45_cap20_h56_g3_p16_w128p112c08_fused"
-            || roi_mode == "tilecc_hybrid_seedrun_s160_split2p55_cap20_h56_g3_p16_w128p112c08_fused"
-            || roi_mode == "tilecc_hybrid_seedrun_s160_split2p60_cap20_h56_g3_p16_w128p112c08_fused"
-            || roi_mode == "tilecc_hybrid_seedrun_s160_split2p65_cap20_h56_g3_p16_w128p112c08_fused"
-            || roi_mode == "tilecc_hybrid_seedrun_s160_split2p70_cap20_h56_g3_p16_w128p112c08_fused"
-            || roi_mode == "tilecc_hybrid_seedrun_s160_split2p75_cap20_h56_g3_p16_w128p112c08_fused"
-            || roi_mode == "tilecc_hybrid_seedrun_s160_split2stripe_cap20_h56_g3_p16_w128p112c08_fused"
-            || roi_mode == "tilecc_hybrid_seedrun_s160_split2_balanced_cap20_h56_g3_p16_w128p112c08_fused";
-        let use_balanced_split =
-            roi_mode == "tilecc_hybrid_seedrun_s160_split2_balanced_cap20_h56_g3_p16_w128p112c08_fused";
-        let use_stripe_split =
-            roi_mode == "tilecc_hybrid_seedrun_s160_split2stripe_cap20_h56_g3_p16_w128p112c08_fused";
-        let split_percent = if roi_mode == "tilecc_hybrid_seedrun_s160_split2p40_cap20_h56_g3_p16_w128p112c08_fused" {
+        let use_split_counts = roi_mode
+            == "tilecc_hybrid_seedrun_s160_split2_cap20_h56_g3_p16_w128p112c08_fused"
+            || roi_mode
+                == "tilecc_hybrid_seedrun_s160_split2p40_cap20_h56_g3_p16_w128p112c08_fused"
+            || roi_mode
+                == "tilecc_hybrid_seedrun_s160_split2p45_cap20_h56_g3_p16_w128p112c08_fused"
+            || roi_mode
+                == "tilecc_hybrid_seedrun_s160_split2p55_cap20_h56_g3_p16_w128p112c08_fused"
+            || roi_mode
+                == "tilecc_hybrid_seedrun_s160_split2p60_cap20_h56_g3_p16_w128p112c08_fused"
+            || roi_mode
+                == "tilecc_hybrid_seedrun_s160_split2p65_cap20_h56_g3_p16_w128p112c08_fused"
+            || roi_mode
+                == "tilecc_hybrid_seedrun_s160_split2p70_cap20_h56_g3_p16_w128p112c08_fused"
+            || roi_mode
+                == "tilecc_hybrid_seedrun_s160_split2p75_cap20_h56_g3_p16_w128p112c08_fused"
+            || roi_mode
+                == "tilecc_hybrid_seedrun_s160_split2stripe_cap20_h56_g3_p16_w128p112c08_fused"
+            || roi_mode
+                == "tilecc_hybrid_seedrun_s160_split2_balanced_cap20_h56_g3_p16_w128p112c08_fused";
+        let use_balanced_split = roi_mode
+            == "tilecc_hybrid_seedrun_s160_split2_balanced_cap20_h56_g3_p16_w128p112c08_fused";
+        let use_stripe_split = roi_mode
+            == "tilecc_hybrid_seedrun_s160_split2stripe_cap20_h56_g3_p16_w128p112c08_fused";
+        let split_percent = if roi_mode
+            == "tilecc_hybrid_seedrun_s160_split2p40_cap20_h56_g3_p16_w128p112c08_fused"
+        {
             40
-        } else if roi_mode == "tilecc_hybrid_seedrun_s160_split2p45_cap20_h56_g3_p16_w128p112c08_fused" {
+        } else if roi_mode
+            == "tilecc_hybrid_seedrun_s160_split2p45_cap20_h56_g3_p16_w128p112c08_fused"
+        {
             45
-        } else if roi_mode == "tilecc_hybrid_seedrun_s160_split2p55_cap20_h56_g3_p16_w128p112c08_fused" {
+        } else if roi_mode
+            == "tilecc_hybrid_seedrun_s160_split2p55_cap20_h56_g3_p16_w128p112c08_fused"
+        {
             55
-        } else if roi_mode == "tilecc_hybrid_seedrun_s160_split2p60_cap20_h56_g3_p16_w128p112c08_fused" {
+        } else if roi_mode
+            == "tilecc_hybrid_seedrun_s160_split2p60_cap20_h56_g3_p16_w128p112c08_fused"
+        {
             60
-        } else if roi_mode == "tilecc_hybrid_seedrun_s160_split2p65_cap20_h56_g3_p16_w128p112c08_fused" {
+        } else if roi_mode
+            == "tilecc_hybrid_seedrun_s160_split2p65_cap20_h56_g3_p16_w128p112c08_fused"
+        {
             65
-        } else if roi_mode == "tilecc_hybrid_seedrun_s160_split2p70_cap20_h56_g3_p16_w128p112c08_fused" {
+        } else if roi_mode
+            == "tilecc_hybrid_seedrun_s160_split2p70_cap20_h56_g3_p16_w128p112c08_fused"
+        {
             70
-        } else if roi_mode == "tilecc_hybrid_seedrun_s160_split2p75_cap20_h56_g3_p16_w128p112c08_fused" {
+        } else if roi_mode
+            == "tilecc_hybrid_seedrun_s160_split2p75_cap20_h56_g3_p16_w128p112c08_fused"
+        {
             75
         } else {
             50
@@ -6538,7 +7728,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "mask_counts_fused".to_string()
         };
         let total_stage = if use_cellstats {
-            "total_tilecc_hybrid_seedrun_s160_cellstats_cap20_h56_g3_p16_w128p112c08_fused".to_string()
+            "total_tilecc_hybrid_seedrun_s160_cellstats_cap20_h56_g3_p16_w128p112c08_fused"
+                .to_string()
         } else if use_split_counts {
             format!(
                 "total_tilecc_hybrid_seedrun_s160_{split_suffix}_cap20_h56_g3_p16_w128p112c08_fused"
@@ -6551,13 +7742,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             std::env::consts::ARCH,
             frames.len(),
             repeats,
-            if use_cellstats { "fastedge_t32_r1_thr6_rng12_counts_cell16_fused".to_string() }
-                else if use_split_counts { format!("fastedge_t32_r1_thr6_rng12_counts_{split_suffix}_fused") }
-                else { "fastedge_t32_r1_thr6_rng12_counts_fused".to_string() },
+            if use_cellstats {
+                "fastedge_t32_r1_thr6_rng12_counts_cell16_fused".to_string()
+            } else if use_split_counts {
+                format!("fastedge_t32_r1_thr6_rng12_counts_{split_suffix}_fused")
+            } else {
+                "fastedge_t32_r1_thr6_rng12_counts_fused".to_string()
+            },
             manifest
         );
         println!("kind,scope,stage,samples,avg_us,p50_us,p90_us,p95_us,p99_us,max_us");
-        println!("kind,label,group,width,height,stage,samples,avg_us,p50_us,p95_us,max_us,mask_pixels_avg,roi_count_avg");
+        println!(
+            "kind,label,group,width,height,stage,samples,avg_us,p50_us,p95_us,max_us,mask_pixels_avg,roi_count_avg"
+        );
 
         for _ in 0..warmup {
             for frame in &frames {
@@ -6575,7 +7772,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 } else {
                     run_fastedge_mask_counts(frame, &mut scratch, Some(&grid_worker))
                 };
-                let parts = run_tilecc_hybrid_seedrun_cap20_h56_g3_p16_w128p112c08_from_counts(frame, &mut scratch);
+                let parts = run_tilecc_hybrid_seedrun_cap20_h56_g3_p16_w128p112c08_from_counts(
+                    frame,
+                    &mut scratch,
+                );
                 std::hint::black_box(parts.roi_count);
             }
         }
@@ -6583,7 +7783,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut all_mask = Vec::with_capacity(frames.len() * repeats);
         let mut all_tilecc = Vec::with_capacity(frames.len() * repeats);
         let mut all_total = Vec::with_capacity(frames.len() * repeats);
-        let mut frame_samples: Vec<GapFrameSamples> = frames.iter().map(GapFrameSamples::new).collect();
+        let mut frame_samples: Vec<GapFrameSamples> =
+            frames.iter().map(GapFrameSamples::new).collect();
 
         for _ in 0..repeats {
             for (index, frame) in frames.iter().enumerate() {
@@ -6604,7 +7805,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     run_fastedge_mask_counts(frame, &mut scratch, Some(&grid_worker))
                 };
                 let mask_us = mask_start.elapsed().as_secs_f64() * 1_000_000.0;
-                let parts = run_tilecc_hybrid_seedrun_cap20_h56_g3_p16_w128p112c08_from_counts(frame, &mut scratch);
+                let parts = run_tilecc_hybrid_seedrun_cap20_h56_g3_p16_w128p112c08_from_counts(
+                    frame,
+                    &mut scratch,
+                );
                 let total_us = total_start.elapsed().as_secs_f64() * 1_000_000.0;
 
                 all_mask.push(mask_us);
@@ -6621,21 +7825,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
 
-        print_timing(
-            "all_stills",
-            &mask_stage,
-            &all_mask,
-        );
+        print_timing("all_stills", &mask_stage, &all_mask);
         print_timing(
             "all_stills",
             "roi_tilecc_hybrid_seedrun_s160_cap20_h56_g3_p16_w128p112c08",
             &all_tilecc,
         );
-        print_timing(
-            "all_stills",
-            &total_stage,
-            &all_total,
-        );
+        print_timing("all_stills", &total_stage, &all_total);
         frame_samples.sort_by(|a, b| avg(&b.total).total_cmp(&avg(&a.total)));
         for frame in &frame_samples {
             if use_cellstats {
@@ -6660,7 +7856,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             manifest
         );
         println!("kind,scope,stage,samples,avg_us,p50_us,p90_us,p95_us,p99_us,max_us");
-        println!("kind,label,group,width,height,stage,samples,avg_us,p50_us,p95_us,max_us,mask_pixels_avg,roi_count_avg");
+        println!(
+            "kind,label,group,width,height,stage,samples,avg_us,p50_us,p95_us,max_us,mask_pixels_avg,roi_count_avg"
+        );
 
         for _ in 0..warmup {
             for frame in &frames {
@@ -6676,7 +7874,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut all_split = Vec::with_capacity(frames.len() * repeats);
         let mut all_post = Vec::with_capacity(frames.len() * repeats);
         let mut all_total = Vec::with_capacity(frames.len() * repeats);
-        let mut frame_samples: Vec<GapFrameSamples> = frames.iter().map(GapFrameSamples::new).collect();
+        let mut frame_samples: Vec<GapFrameSamples> =
+            frames.iter().map(GapFrameSamples::new).collect();
 
         for _ in 0..repeats {
             for (index, frame) in frames.iter().enumerate() {
@@ -6736,13 +7935,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             manifest
         );
         println!("kind,scope,stage,samples,avg_us,p50_us,p90_us,p95_us,p99_us,max_us");
-        println!("kind,label,group,width,height,stage,samples,avg_us,p50_us,p95_us,max_us,mask_pixels_avg,roi_count_avg");
+        println!(
+            "kind,label,group,width,height,stage,samples,avg_us,p50_us,p95_us,max_us,mask_pixels_avg,roi_count_avg"
+        );
 
         for _ in 0..warmup {
             for frame in &frames {
                 let _ = run_fastedge_mask_counts(frame, &mut scratch, Some(&grid_worker));
                 let parts = if overlap_mode {
-                    run_countgrid_hyst_noforce_support_sm_overlap_roi_parts_from_counts(frame, &mut scratch)
+                    run_countgrid_hyst_noforce_support_sm_overlap_roi_parts_from_counts(
+                        frame,
+                        &mut scratch,
+                    )
                 } else {
                     run_countgrid_hyst_noforce_support_sm_roi_parts_from_counts(frame, &mut scratch)
                 };
@@ -6754,7 +7958,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut all_split = Vec::with_capacity(frames.len() * repeats);
         let mut all_post = Vec::with_capacity(frames.len() * repeats);
         let mut all_total = Vec::with_capacity(frames.len() * repeats);
-        let mut frame_samples: Vec<GapFrameSamples> = frames.iter().map(GapFrameSamples::new).collect();
+        let mut frame_samples: Vec<GapFrameSamples> =
+            frames.iter().map(GapFrameSamples::new).collect();
 
         for _ in 0..repeats {
             for (index, frame) in frames.iter().enumerate() {
@@ -6763,7 +7968,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let mask_pixels = run_fastedge_mask_counts(frame, &mut scratch, Some(&grid_worker));
                 let mask_us = mask_start.elapsed().as_secs_f64() * 1_000_000.0;
                 let parts = if overlap_mode {
-                    run_countgrid_hyst_noforce_support_sm_overlap_roi_parts_from_counts(frame, &mut scratch)
+                    run_countgrid_hyst_noforce_support_sm_overlap_roi_parts_from_counts(
+                        frame,
+                        &mut scratch,
+                    )
                 } else {
                     run_countgrid_hyst_noforce_support_sm_roi_parts_from_counts(frame, &mut scratch)
                 };
@@ -6787,13 +7995,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         print_timing("all_stills", "mask_counts_fused", &all_mask);
         if overlap_mode {
-            print_timing("all_stills", "roi_countgrid_hyst_noforce_support_sm_overlap_split", &all_split);
-            print_timing("all_stills", "roi_countgrid_hyst_noforce_support_sm_overlap_post", &all_post);
-            print_timing("all_stills", "total_countgrid_hyst_noforce_support_sm_overlap_fused", &all_total);
+            print_timing(
+                "all_stills",
+                "roi_countgrid_hyst_noforce_support_sm_overlap_split",
+                &all_split,
+            );
+            print_timing(
+                "all_stills",
+                "roi_countgrid_hyst_noforce_support_sm_overlap_post",
+                &all_post,
+            );
+            print_timing(
+                "all_stills",
+                "total_countgrid_hyst_noforce_support_sm_overlap_fused",
+                &all_total,
+            );
         } else {
-            print_timing("all_stills", "roi_countgrid_hyst_noforce_support_sm_split", &all_split);
-            print_timing("all_stills", "roi_countgrid_hyst_noforce_support_sm_post", &all_post);
-            print_timing("all_stills", "total_countgrid_hyst_noforce_support_sm_fused", &all_total);
+            print_timing(
+                "all_stills",
+                "roi_countgrid_hyst_noforce_support_sm_split",
+                &all_split,
+            );
+            print_timing(
+                "all_stills",
+                "roi_countgrid_hyst_noforce_support_sm_post",
+                &all_post,
+            );
+            print_timing(
+                "all_stills",
+                "total_countgrid_hyst_noforce_support_sm_fused",
+                &all_total,
+            );
         }
         frame_samples.sort_by(|a, b| avg(&b.total).total_cmp(&avg(&a.total)));
         for frame in &frame_samples {
@@ -6813,12 +8045,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             manifest
         );
         println!("kind,scope,stage,samples,avg_us,p50_us,p90_us,p95_us,p99_us,max_us");
-        println!("kind,label,group,width,height,stage,samples,avg_us,p50_us,p95_us,max_us,mask_pixels_avg,roi_count_avg");
+        println!(
+            "kind,label,group,width,height,stage,samples,avg_us,p50_us,p95_us,max_us,mask_pixels_avg,roi_count_avg"
+        );
 
         for _ in 0..warmup {
             for frame in &frames {
                 let _ = run_fastedge_mask_counts(frame, &mut scratch, Some(&grid_worker));
-                let parts = run_countgrid_hyst_support_sm_roi_parts_from_counts(frame, &mut scratch);
+                let parts =
+                    run_countgrid_hyst_support_sm_roi_parts_from_counts(frame, &mut scratch);
                 std::hint::black_box(parts.roi_count);
             }
         }
@@ -6827,7 +8062,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut all_split = Vec::with_capacity(frames.len() * repeats);
         let mut all_post = Vec::with_capacity(frames.len() * repeats);
         let mut all_total = Vec::with_capacity(frames.len() * repeats);
-        let mut frame_samples: Vec<GapFrameSamples> = frames.iter().map(GapFrameSamples::new).collect();
+        let mut frame_samples: Vec<GapFrameSamples> =
+            frames.iter().map(GapFrameSamples::new).collect();
 
         for _ in 0..repeats {
             for (index, frame) in frames.iter().enumerate() {
@@ -6835,7 +8071,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let mask_start = Instant::now();
                 let mask_pixels = run_fastedge_mask_counts(frame, &mut scratch, Some(&grid_worker));
                 let mask_us = mask_start.elapsed().as_secs_f64() * 1_000_000.0;
-                let parts = run_countgrid_hyst_support_sm_roi_parts_from_counts(frame, &mut scratch);
+                let parts =
+                    run_countgrid_hyst_support_sm_roi_parts_from_counts(frame, &mut scratch);
                 let total_us = total_start.elapsed().as_secs_f64() * 1_000_000.0;
 
                 all_mask.push(mask_us);
@@ -6855,9 +8092,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
 
         print_timing("all_stills", "mask_counts_fused", &all_mask);
-        print_timing("all_stills", "roi_countgrid_hyst_support_sm_split", &all_split);
-        print_timing("all_stills", "roi_countgrid_hyst_support_sm_post", &all_post);
-        print_timing("all_stills", "total_countgrid_hyst_support_sm_fused", &all_total);
+        print_timing(
+            "all_stills",
+            "roi_countgrid_hyst_support_sm_split",
+            &all_split,
+        );
+        print_timing(
+            "all_stills",
+            "roi_countgrid_hyst_support_sm_post",
+            &all_post,
+        );
+        print_timing(
+            "all_stills",
+            "total_countgrid_hyst_support_sm_fused",
+            &all_total,
+        );
         frame_samples.sort_by(|a, b| avg(&b.total).total_cmp(&avg(&a.total)));
         for frame in &frame_samples {
             print_countgrid_hyst_support_sm_fused_frame_samples(frame);
@@ -6872,7 +8121,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             manifest
         );
         println!("kind,scope,stage,samples,avg_us,p50_us,p90_us,p95_us,p99_us,max_us");
-        println!("kind,label,group,width,height,stage,samples,avg_us,p50_us,p95_us,max_us,mask_pixels_avg,roi_count_avg");
+        println!(
+            "kind,label,group,width,height,stage,samples,avg_us,p50_us,p95_us,max_us,mask_pixels_avg,roi_count_avg"
+        );
 
         for _ in 0..warmup {
             for frame in &frames {
@@ -6886,7 +8137,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut all_split = Vec::with_capacity(frames.len() * repeats);
         let mut all_post = Vec::with_capacity(frames.len() * repeats);
         let mut all_total = Vec::with_capacity(frames.len() * repeats);
-        let mut frame_samples: Vec<GapFrameSamples> = frames.iter().map(GapFrameSamples::new).collect();
+        let mut frame_samples: Vec<GapFrameSamples> =
+            frames.iter().map(GapFrameSamples::new).collect();
 
         for _ in 0..repeats {
             for (index, frame) in frames.iter().enumerate() {
@@ -6916,7 +8168,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         print_timing("all_stills", "mask_counts_fused", &all_mask);
         print_timing("all_stills", "roi_countgrid_hyst_axis_d6_split", &all_split);
         print_timing("all_stills", "roi_countgrid_hyst_axis_d6_post", &all_post);
-        print_timing("all_stills", "total_countgrid_hyst_axis_d6_fused", &all_total);
+        print_timing(
+            "all_stills",
+            "total_countgrid_hyst_axis_d6_fused",
+            &all_total,
+        );
         frame_samples.sort_by(|a, b| avg(&b.total).total_cmp(&avg(&a.total)));
         for frame in &frame_samples {
             print_countgrid_hyst_axis_d6_fused_frame_samples(frame);
@@ -6931,7 +8187,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             manifest
         );
         println!("kind,scope,stage,samples,avg_us,p50_us,p90_us,p95_us,p99_us,max_us");
-        println!("kind,label,group,width,height,stage,samples,avg_us,p50_us,p95_us,max_us,mask_pixels_avg,roi_count_avg");
+        println!(
+            "kind,label,group,width,height,stage,samples,avg_us,p50_us,p95_us,max_us,mask_pixels_avg,roi_count_avg"
+        );
 
         for _ in 0..warmup {
             for frame in &frames {
@@ -6945,7 +8203,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut all_split = Vec::with_capacity(frames.len() * repeats);
         let mut all_post = Vec::with_capacity(frames.len() * repeats);
         let mut all_total = Vec::with_capacity(frames.len() * repeats);
-        let mut frame_samples: Vec<GapFrameSamples> = frames.iter().map(GapFrameSamples::new).collect();
+        let mut frame_samples: Vec<GapFrameSamples> =
+            frames.iter().map(GapFrameSamples::new).collect();
 
         for _ in 0..repeats {
             for (index, frame) in frames.iter().enumerate() {
@@ -6990,7 +8249,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             manifest
         );
         println!("kind,scope,stage,samples,avg_us,p50_us,p90_us,p95_us,p99_us,max_us");
-        println!("kind,label,group,width,height,stage,samples,avg_us,p50_us,p95_us,max_us,mask_pixels_avg,roi_count_avg");
+        println!(
+            "kind,label,group,width,height,stage,samples,avg_us,p50_us,p95_us,max_us,mask_pixels_avg,roi_count_avg"
+        );
 
         for _ in 0..warmup {
             for frame in &frames {
@@ -7004,7 +8265,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut all_split = Vec::with_capacity(frames.len() * repeats);
         let mut all_post = Vec::with_capacity(frames.len() * repeats);
         let mut all_total = Vec::with_capacity(frames.len() * repeats);
-        let mut frame_samples: Vec<GapFrameSamples> = frames.iter().map(GapFrameSamples::new).collect();
+        let mut frame_samples: Vec<GapFrameSamples> =
+            frames.iter().map(GapFrameSamples::new).collect();
 
         for _ in 0..repeats {
             for (index, frame) in frames.iter().enumerate() {
@@ -7049,7 +8311,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             manifest
         );
         println!("kind,scope,stage,samples,avg_us,p50_us,p90_us,p95_us,p99_us,max_us");
-        println!("kind,label,group,width,height,stage,samples,avg_us,p50_us,p95_us,max_us,mask_pixels_avg,roi_count_avg");
+        println!(
+            "kind,label,group,width,height,stage,samples,avg_us,p50_us,p95_us,max_us,mask_pixels_avg,roi_count_avg"
+        );
 
         for _ in 0..warmup {
             for frame in &frames {
@@ -7064,7 +8328,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut all_split = Vec::with_capacity(frames.len() * repeats);
         let mut all_post = Vec::with_capacity(frames.len() * repeats);
         let mut all_total = Vec::with_capacity(frames.len() * repeats);
-        let mut frame_samples: Vec<GapFrameSamples> = frames.iter().map(GapFrameSamples::new).collect();
+        let mut frame_samples: Vec<GapFrameSamples> =
+            frames.iter().map(GapFrameSamples::new).collect();
 
         for _ in 0..repeats {
             for (index, frame) in frames.iter().enumerate() {
@@ -7115,7 +8380,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         manifest
     );
     println!("kind,scope,stage,samples,avg_us,p50_us,p90_us,p95_us,p99_us,max_us");
-    println!("kind,label,group,width,height,stage,samples,avg_us,p50_us,p95_us,max_us,mask_pixels_avg,roi_count_avg");
+    println!(
+        "kind,label,group,width,height,stage,samples,avg_us,p50_us,p95_us,max_us,mask_pixels_avg,roi_count_avg"
+    );
 
     for _ in 0..warmup {
         for frame in &frames {

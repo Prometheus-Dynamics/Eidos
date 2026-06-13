@@ -103,6 +103,19 @@ pub struct CandidateQuadFinder {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CandidateQuadTiming {
+    pub quads_added: usize,
+    pub contours: usize,
+    pub borders_followed: u64,
+    pub border_pixels_visited: u64,
+    pub points_emitted: u64,
+    pub contour_ns: u128,
+    pub label_setup_ns: u128,
+    pub raster_follow_ns: u128,
+    pub extract_ns: u128,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CandidateQuadFinderReport {
     pub contour_count: usize,
     pub contour_point_count: usize,
@@ -728,7 +741,78 @@ impl CandidateQuadFinder {
         Ok(dst.items.len().saturating_sub(start_len))
     }
 
+    pub fn apply_contiguous_roi_quads_into_no_metrics_timed(
+        &mut self,
+        rows_data: &[u8],
+        stride: usize,
+        width: usize,
+        height: usize,
+        roi_offset: PointI,
+        dst: &mut ArucoQuads,
+    ) -> EidosResult<CandidateQuadTiming> {
+        let contour_start = std::time::Instant::now();
+        let contour_output = self
+            .contours
+            .apply_contiguous_rows_with_offset_metrics_output(
+                rows_data, stride, width, height, roi_offset,
+            )?;
+        let contour_ns = contour_start.elapsed().as_nanos();
+        let contour_stage_timings = contour_stage_timings(&contour_output.metrics);
+        let contour_count = contour_output.contours.items.len();
+        let extract_start = std::time::Instant::now();
+        let candidates = self.extractor.apply_with_measurements_no_report(
+            contour_output.contours,
+            contour_output.measurements,
+        )?;
+        let extract_ns = extract_start.elapsed().as_nanos();
+        let start_len = dst.items.len();
+        dst.items.reserve(candidates.items.len());
+        for candidate in &candidates.items {
+            dst.items
+                .push(aruco_quad_from_points(candidate.quad.corners));
+        }
+        Ok(CandidateQuadTiming {
+            quads_added: dst.items.len().saturating_sub(start_len),
+            contours: contour_count,
+            borders_followed: contour_output.metrics.counters.borders_followed,
+            border_pixels_visited: contour_output.metrics.counters.border_pixels_visited,
+            points_emitted: contour_output.metrics.counters.points_emitted,
+            contour_ns,
+            label_setup_ns: contour_stage_timings.label_setup_elapsed.as_nanos(),
+            raster_follow_ns: contour_stage_timings.raster_follow_elapsed.as_nanos(),
+            extract_ns,
+        })
+    }
+
     pub fn apply_compact_run_bands_roi_quads_into_no_metrics<'a, I>(
+        &mut self,
+        args: CandidateQuadFinderCompactRunBandsRoiArgs<'a, I>,
+        dst: &mut ArucoQuads,
+    ) -> EidosResult<usize>
+    where
+        I: Clone + IntoIterator<Item = (usize, &'a CompactRunImage)>,
+    {
+        let (contours, measurements) = self
+            .contours
+            .apply_compact_run_bands_roi_with_offset_no_metrics(
+                args.frame_width,
+                args.frame_height,
+                args.bands,
+                args.roi,
+            )?;
+        let candidates = self
+            .extractor
+            .apply_with_measurements_no_report(contours, measurements)?;
+        let start_len = dst.items.len();
+        dst.items.reserve(candidates.items.len());
+        for candidate in &candidates.items {
+            dst.items
+                .push(aruco_quad_from_points(candidate.quad.corners));
+        }
+        Ok(dst.items.len().saturating_sub(start_len))
+    }
+
+    pub fn apply_compact_run_bands_roi_quads_i16_into_no_metrics<'a, I>(
         &mut self,
         args: CandidateQuadFinderCompactRunBandsRoiArgs<'a, I>,
         dst: &mut ArucoQuads,
@@ -738,7 +822,7 @@ impl CandidateQuadFinder {
     {
         let (contours, measurements) = self
             .contours
-            .apply_compact_run_bands_roi_with_offset_no_metrics(
+            .apply_compact_run_bands_roi_with_offset_i16_no_metrics(
                 args.frame_width,
                 args.frame_height,
                 args.bands,

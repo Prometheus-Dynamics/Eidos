@@ -219,6 +219,7 @@ dependencies = [
  "eidos-sampling",
  "eidos-scratch",
  "eidos-test-fixtures",
+ "rayon",
 ]
 
 [[package]]

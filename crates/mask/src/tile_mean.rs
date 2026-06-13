@@ -153,14 +153,7 @@ fn threshold_tile_mean_to_mask_scalar(
             tile_ranges[index] = tile_max.saturating_sub(tile_min);
         }
     }
-    compute_tile_mean_backgrounds(
-        width,
-        height,
-        tile,
-        radius,
-        tile_means,
-        tile_backgrounds,
-    );
+    compute_tile_mean_backgrounds(width, height, tile, radius, tile_means, tile_backgrounds);
 
     let mut planes = dst.as_frame_mut().planes_mut();
     let plane = planes

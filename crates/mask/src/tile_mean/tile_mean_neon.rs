@@ -5,9 +5,9 @@ use super::compute_tile_mean_backgrounds;
 use crate::EidosResult;
 use eidos_core::{EidosError, MaskFrame};
 use std::arch::aarch64::{
-    vaddlv_u16, vaddlvq_u16, vcleq_u8, vdup_n_u16, vdup_n_u8, vdupq_n_u16, vdupq_n_u8,
-    vld1_u8, vld1q_u8, vmax_u8, vmaxq_u8, vmaxv_u8, vmaxvq_u8, vmin_u8, vminq_u8,
-    vminv_u8, vminvq_u8, vpadal_u8, vpadalq_u8, vst1q_u8,
+    vaddlv_u16, vaddlvq_u16, vcleq_u8, vdup_n_u8, vdup_n_u16, vdupq_n_u8, vdupq_n_u16, vld1_u8,
+    vld1q_u8, vmax_u8, vmaxq_u8, vmaxv_u8, vmaxvq_u8, vmin_u8, vminq_u8, vminv_u8, vminvq_u8,
+    vpadal_u8, vpadalq_u8, vst1q_u8,
 };
 
 #[allow(clippy::too_many_arguments)]
@@ -118,14 +118,7 @@ unsafe fn threshold_tile_mean_to_mask_neon(
             tile_ranges[index] = tile_max.saturating_sub(tile_min);
         }
     }
-    compute_tile_mean_backgrounds(
-        width,
-        height,
-        tile,
-        radius,
-        tile_means,
-        tile_backgrounds,
-    );
+    compute_tile_mean_backgrounds(width, height, tile, radius, tile_means, tile_backgrounds);
 
     let mut planes = dst.as_frame_mut().planes_mut();
     let plane = planes

@@ -149,6 +149,7 @@ pub(crate) const SUZUKI_DIRECTIONS: [BorderPoint; 8] = [
     BorderPoint { x: 1, y: -1 },
 ];
 
+pub(crate) const SUZUKI_NO_DIRECTION: usize = usize::MAX;
 pub(crate) const SUZUKI_U8_RIGHT_FLAG: u8 = 0x80;
 pub(crate) const SUZUKI_U8_LOW_MASK: u8 = 0x7f;
 pub(crate) const SUZUKI_U8_MAX_LABEL: u8 = SUZUKI_U8_LOW_MASK;
