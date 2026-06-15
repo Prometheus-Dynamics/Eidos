@@ -3,9 +3,10 @@
 mod component_prefilter;
 
 use eidos_aruco::{ArucoDetections, ArucoDictionaryKind, ArucoQuads, PointI};
-use eidos_core::{ColorSpace, FourCc, FrameLease, MediaFormat, Resolution, Rgba8};
+use eidos_core::{ColorSpace, FourCc, FrameLease, MaskFrame, MediaFormat, Resolution, Rgba8};
 use eidos_draw::{DetectionDrawArgs, DetectionDrawer, DrawArgs, DrawConfig, DrawPrimitive};
 use eidos_frame::FrameRoi;
+use fastedge_roi_quad_timing::fastedge_roi;
 use std::{
     error::Error,
     fs,
@@ -23,6 +24,9 @@ use styx::prelude::{
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args = Args::parse()?;
+    if args.profile == DetectorProfile::CurrentNoRescue {
+        fastedge_roi::install_live_fastedge_env_defaults();
+    }
     let selected = select_first_camera(args.width, args.height, args.backend)?;
     let mode = selected.mode.format;
     let capture_bytes = mode
@@ -66,7 +70,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         handle.interval()
     );
     println!(
-        "detector mode=SINGLE_DETECTOR_PROFILE dictionary={:?}; profile={}; weak_rescue=false for current-no-rescue",
+        "detector mode=SINGLE_DETECTOR_PROFILE dictionary={:?}; profile={}; current-no-rescue=fastedge-reviewed-no-fallback",
         args.dictionary,
         args.profile.label()
     );
@@ -86,29 +90,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         active_res.height.get().saturating_mul(2),
     )?;
 
-    let mut detector = match args.profile {
-        DetectorProfile::CurrentNoRescue => {
-            component_prefilter::RealtimeComponentPrefilterDetector::new_current_no_rescue(
-                active_res.width.get() as usize,
-                active_res.height.get() as usize,
-                args.dictionary,
-            )?
-        }
-        DetectorProfile::TestedStillFast => {
-            component_prefilter::RealtimeComponentPrefilterDetector::new_tested_still_fast(
-                active_res.width.get() as usize,
-                active_res.height.get() as usize,
-                args.dictionary,
-            )?
-        }
-        DetectorProfile::LegacyUniversal => {
-            component_prefilter::RealtimeComponentPrefilterDetector::new(
-                active_res.width.get() as usize,
-                active_res.height.get() as usize,
-                args.dictionary,
-            )?
-        }
-    };
+    let mut detector = RealtimeDetector::new(
+        args.profile,
+        active_res.width.get() as usize,
+        active_res.height.get() as usize,
+        args.dictionary,
+    )?;
     let mut raw_luma =
         vec![0; (active_res.width.get() as usize).saturating_mul(active_res.height.get() as usize)];
     let mut source_display_frame = None;
@@ -448,6 +435,108 @@ fn spawn_enter_capture_thread() -> mpsc::Receiver<()> {
     rx
 }
 
+enum RealtimeDetector {
+    FastedgeCurrent(fastedge_roi::LiveFastedgeDetector),
+    Component(component_prefilter::RealtimeComponentPrefilterDetector),
+}
+
+struct RealtimeDetectorOutput {
+    rois: Vec<FrameRoi>,
+    quads: ArucoQuads,
+    detections: ArucoDetections,
+    timing: RealtimeTiming,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct RealtimeTiming {
+    total: Duration,
+    mask_prep: Duration,
+    ccl_roi_select: Duration,
+    roi_quads: Duration,
+    decode_post: Duration,
+}
+
+impl RealtimeDetector {
+    fn new(
+        profile: DetectorProfile,
+        width: usize,
+        height: usize,
+        dictionary: ArucoDictionaryKind,
+    ) -> Result<Self, Box<dyn Error>> {
+        match profile {
+            DetectorProfile::CurrentNoRescue => Ok(Self::FastedgeCurrent(
+                fastedge_roi::LiveFastedgeDetector::new_current_reviewed(
+                    width, height, dictionary,
+                )?,
+            )),
+            DetectorProfile::TestedStillFast => Ok(Self::Component(
+                component_prefilter::RealtimeComponentPrefilterDetector::new_tested_still_fast(
+                    width, height, dictionary,
+                )?,
+            )),
+            DetectorProfile::LegacyUniversal => Ok(Self::Component(
+                component_prefilter::RealtimeComponentPrefilterDetector::new(
+                    width, height, dictionary,
+                )?,
+            )),
+        }
+    }
+
+    fn detect_luma(&mut self, raw_luma: &[u8]) -> Result<RealtimeDetectorOutput, Box<dyn Error>> {
+        match self {
+            Self::FastedgeCurrent(detector) => {
+                let output = detector.detect_luma(raw_luma)?;
+                Ok(RealtimeDetectorOutput {
+                    rois: output.rois.to_vec(),
+                    quads: output.quads.clone(),
+                    detections: output.detections.clone(),
+                    timing: output.timing.into(),
+                })
+            }
+            Self::Component(detector) => {
+                let output = detector.detect_luma(raw_luma)?;
+                Ok(RealtimeDetectorOutput {
+                    rois: output.rois.to_vec(),
+                    quads: output.quads.clone(),
+                    detections: output.detections.clone(),
+                    timing: output.timing.into(),
+                })
+            }
+        }
+    }
+
+    fn materialize_threshold_mask(&mut self) -> Result<&MaskFrame, Box<dyn Error>> {
+        match self {
+            Self::FastedgeCurrent(detector) => detector.materialize_threshold_mask(),
+            Self::Component(detector) => detector.materialize_threshold_mask(),
+        }
+    }
+}
+
+impl From<fastedge_roi::LiveFastedgeTiming> for RealtimeTiming {
+    fn from(timing: fastedge_roi::LiveFastedgeTiming) -> Self {
+        Self {
+            total: timing.total,
+            mask_prep: timing.mask_prep,
+            ccl_roi_select: timing.ccl_roi_select,
+            roi_quads: timing.roi_quads,
+            decode_post: timing.decode_post,
+        }
+    }
+}
+
+impl From<component_prefilter::RealtimeComponentPrefilterTiming> for RealtimeTiming {
+    fn from(timing: component_prefilter::RealtimeComponentPrefilterTiming) -> Self {
+        Self {
+            total: timing.total,
+            mask_prep: timing.mask_prep,
+            ccl_roi_select: timing.ccl_roi_select,
+            roi_quads: timing.roi_quads,
+            decode_post: timing.decode_post,
+        }
+    }
+}
+
 #[derive(Default)]
 struct TimingStats {
     samples_ns: Vec<u128>,
@@ -461,11 +550,7 @@ struct TimingStats {
 }
 
 impl TimingStats {
-    fn record(
-        &mut self,
-        timing: component_prefilter::RealtimeComponentPrefilterTiming,
-        detections: usize,
-    ) {
+    fn record(&mut self, timing: RealtimeTiming, detections: usize) {
         let ns = timing.total.as_nanos();
         self.samples_ns.push(ns);
         self.mask_ns.push(timing.mask_prep.as_nanos());

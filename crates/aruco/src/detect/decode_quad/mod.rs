@@ -825,9 +825,13 @@ fn decode_quads_into(
         None
     };
     #[cfg(feature = "rayon")]
+    let parallel_min_quads = std::env::var("EIDOS_DECODE_PARALLEL_ADAPTIVE_MIN_QUADS")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(512);
     if adaptive_sample_mode
         && parallel_adaptive_contiguous_supported(sampler.config.sample_mode)
-        && args.quads.items.len() >= 512
+        && args.quads.items.len() >= parallel_min_quads
     {
         if let Some(rows) = adaptive_rows.as_ref() {
             if let Some(data) = rows.contiguous_data() {
@@ -1245,6 +1249,42 @@ fn best_threshold_decode_exact16(
     decoder: &QuadDecoder,
     values: &[u8],
 ) -> Result<DecodedMarker, DecodeReject> {
+    let fast_probe_mode = exact16_fast_probe_mode();
+    match fast_probe_mode {
+        Exact16FastProbeMode::Fixed128 | Exact16FastProbeMode::Fixed128ThenMinMax => {
+            if let Some(decoded) = exact16_lookup_fixed_threshold(decoder, values, 128) {
+                return Ok(decoded);
+            }
+            if matches!(fast_probe_mode, Exact16FastProbeMode::Fixed128ThenMinMax) {
+                if let Some(decoded) = exact16_lookup_minmax_threshold(decoder, values) {
+                    return Ok(decoded);
+                }
+            }
+        }
+        Exact16FastProbeMode::MinMax => {
+            if let Some(decoded) = exact16_lookup_minmax_threshold(decoder, values) {
+                return Ok(decoded);
+            }
+        }
+        Exact16FastProbeMode::ValueSweep => {
+            if let Some(decoded) = exact16_lookup_value_sweep(decoder, values) {
+                return Ok(decoded);
+            }
+        }
+        Exact16FastProbeMode::Fixed128ThenMinMaxThenValueSweep => {
+            if let Some(decoded) = exact16_lookup_fixed_threshold(decoder, values, 128) {
+                return Ok(decoded);
+            }
+            if let Some(decoded) = exact16_lookup_minmax_threshold(decoder, values) {
+                return Ok(decoded);
+            }
+            if let Some(decoded) = exact16_lookup_value_sweep(decoder, values) {
+                return Ok(decoded);
+            }
+        }
+        Exact16FastProbeMode::Off => {}
+    }
+
     let mut sorted = [(0u8, 0usize); 16];
     for (index, value) in values.iter().copied().enumerate() {
         sorted[index] = (value, index);
@@ -1311,6 +1351,82 @@ fn best_threshold_decode_exact16(
     Err(DecodeReject::TooManyCorrections {
         best_distance: 1,
         max: 0,
+    })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Exact16FastProbeMode {
+    Off,
+    Fixed128,
+    MinMax,
+    Fixed128ThenMinMax,
+    ValueSweep,
+    Fixed128ThenMinMaxThenValueSweep,
+}
+
+fn exact16_fast_probe_mode() -> Exact16FastProbeMode {
+    static MODE: std::sync::OnceLock<Exact16FastProbeMode> = std::sync::OnceLock::new();
+    *MODE.get_or_init(|| {
+        let value = std::env::var("EIDOS_DECODE_EXACT16_FAST_PROBE").unwrap_or_default();
+        match value.as_str() {
+            "128" | "fixed128" | "fixed-128" => Exact16FastProbeMode::Fixed128,
+            "minmax" | "min-max" => Exact16FastProbeMode::MinMax,
+            "both" | "128-minmax" | "fixed128-minmax" => Exact16FastProbeMode::Fixed128ThenMinMax,
+            "values" | "value-sweep" | "value_sweep" => Exact16FastProbeMode::ValueSweep,
+            "both-values" | "both_values" | "128-minmax-values" => {
+                Exact16FastProbeMode::Fixed128ThenMinMaxThenValueSweep
+            }
+            _ => Exact16FastProbeMode::Off,
+        }
+    })
+}
+
+#[inline(always)]
+fn exact16_lookup_fixed_threshold(
+    decoder: &QuadDecoder,
+    values: &[u8],
+    threshold: u8,
+) -> Option<DecodedMarker> {
+    let mut key = 0u16;
+    for (index, value) in values.iter().copied().enumerate() {
+        if value >= threshold {
+            key |= 1u16 << (15 - index);
+        }
+    }
+    exact16_lookup_key(decoder, key)
+}
+
+#[inline(always)]
+fn exact16_lookup_minmax_threshold(
+    decoder: &QuadDecoder,
+    values: &[u8],
+) -> Option<DecodedMarker> {
+    let mut min_value = u8::MAX;
+    let mut max_value = u8::MIN;
+    for value in values.iter().copied() {
+        min_value = min_value.min(value);
+        max_value = max_value.max(value);
+    }
+    let threshold = ((u16::from(min_value) + u16::from(max_value)) / 2) as u8;
+    exact16_lookup_fixed_threshold(decoder, values, threshold)
+}
+
+#[inline(always)]
+fn exact16_lookup_value_sweep(decoder: &QuadDecoder, values: &[u8]) -> Option<DecodedMarker> {
+    for threshold in values.iter().copied() {
+        if let Some(decoded) = exact16_lookup_fixed_threshold(decoder, values, threshold) {
+            return Some(decoded);
+        }
+    }
+    None
+}
+
+#[inline(always)]
+fn exact16_lookup_key(decoder: &QuadDecoder, key: u16) -> Option<DecodedMarker> {
+    decoder.exact_hash.lookup(u64::from(key)).map(|entry| DecodedMarker {
+        id: entry.id,
+        rotation: entry.rotation,
+        hamming_distance: 0,
     })
 }
 

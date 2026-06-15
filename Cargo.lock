@@ -242,6 +242,7 @@ dependencies = [
  "eidos-scratch",
  "eidos-temporal",
  "eidos-test-fixtures",
+ "fastedge-roi-quad-timing",
  "rayon",
  "styx",
 ]
@@ -450,6 +451,19 @@ checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "fastedge-roi-quad-timing"
+version = "0.1.0"
+dependencies = [
+ "eidos-aruco",
+ "eidos-contour",
+ "eidos-core",
+ "eidos-detectors",
+ "eidos-frame",
+ "eidos-mask",
+ "rayon",
 ]
 
 [[package]]

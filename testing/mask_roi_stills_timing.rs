@@ -1,7 +1,7 @@
 use std::cmp::min;
 use std::env;
 use std::fs;
-use std::sync::{Arc, mpsc};
+use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::Instant;
 
@@ -91,7 +91,11 @@ struct Scratch {
     mask_ready: bool,
     mask_cc_runs_ready: bool,
     mask_cc_labels_ready: bool,
+    mask_cc_run_labels_rooted: bool,
     mask_cc_bounds_ready: bool,
+    trace_current_geom_ready: bool,
+    trace_current_chains_ready: bool,
+    trace_current_extrema_ready: bool,
     mask_pixels_cached: usize,
     mask_profile_cell_us: f64,
     mask_profile_grid_us: f64,
@@ -115,6 +119,12 @@ struct Scratch {
     direct_active_indices_b: Vec<usize>,
     direct_active_cells: Vec<DirectActiveCell>,
     direct_active_cells_b: Vec<DirectActiveCell>,
+    direct_active_cells_c: Vec<DirectActiveCell>,
+    direct_active_cells_d: Vec<DirectActiveCell>,
+    direct_cached_masks: Vec<u16>,
+    direct_cached_masks_b: Vec<u16>,
+    direct_cached_masks_c: Vec<u16>,
+    direct_cached_masks_d: Vec<u16>,
     morph_a: Vec<u8>,
     morph_b: Vec<u8>,
     split_active: Vec<u8>,
@@ -128,6 +138,16 @@ struct Scratch {
     trace_runs: Vec<CcRun>,
     trace_binary_runs: Vec<TraceRun>,
     trace_row_offsets: Vec<usize>,
+    direct_band_c_runs: Vec<CcRun>,
+    direct_band_c_parent: Vec<usize>,
+    direct_band_c_prev_runs: Vec<CcRowRun>,
+    direct_band_c_curr_runs: Vec<CcRowRun>,
+    direct_band_c_row_offsets: Vec<usize>,
+    direct_band_d_runs: Vec<CcRun>,
+    direct_band_d_parent: Vec<usize>,
+    direct_band_d_prev_runs: Vec<CcRowRun>,
+    direct_band_d_curr_runs: Vec<CcRowRun>,
+    direct_band_d_row_offsets: Vec<usize>,
     cc_fg_runs: Vec<CcRun>,
     cc_fg_prev_runs: Vec<CcRowRun>,
     cc_fg_curr_runs: Vec<CcRowRun>,
@@ -191,7 +211,6 @@ struct CcRun {
     x0: usize,
     x1: usize,
     label: usize,
-    max_count: u8,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -199,6 +218,7 @@ struct DirectActiveCell {
     index: u16,
     cutoff: u8,
     full_cell: bool,
+    group_len: u8,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -623,6 +643,7 @@ fn max_value(values: &[f64]) -> f64 {
 }
 
 #[cfg(target_arch = "aarch64")]
+#[inline(always)]
 unsafe fn neon_tile_stats_u8(
     src: &[u8],
     stride: usize,
@@ -862,6 +883,23 @@ fn build_cell16_stats(frame: &Frame, scratch: &mut Scratch) -> (usize, usize) {
     let parallel_cell16 = env::var("FASTEDGE_PAR_CELL16")
         .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
         .unwrap_or(false);
+    #[cfg(target_arch = "aarch64")]
+    if !parallel_cell16
+        && env::var("FASTEDGE_CELL16_STATS_HOT4")
+            .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
+            .unwrap_or(false)
+    {
+        fill_cell16_stats_rows_hot4(
+            frame,
+            cell_cols,
+            0,
+            cell_rows,
+            &mut scratch.cell_sums,
+            &mut scratch.cell_mins,
+            &mut scratch.cell_maxs,
+        );
+        return (cell_cols, cell_rows);
+    }
     if parallel_cell16 && width.saturating_mul(height) >= 640 * 720 && cell_rows >= 4 {
         let split_cy = cell_rows / 2;
         let split_index = split_cy * cell_cols;
@@ -897,6 +935,7 @@ fn build_cell16_stats(frame: &Frame, scratch: &mut Scratch) -> (usize, usize) {
     (cell_cols, cell_rows)
 }
 
+#[inline(always)]
 fn fill_cell16_stats_rows(
     frame: &Frame,
     cell_cols: usize,
@@ -913,6 +952,19 @@ fn fill_cell16_stats_rows(
     let pair_cell16 = env::var("FASTEDGE_PAIR_CELL16")
         .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
         .unwrap_or(false);
+    let approx_cell16 = env::var("FASTEDGE_CELL16_APPROX_MEAN")
+        .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
+    let approx_bias_x256 = env::var("FASTEDGE_CELL16_APPROX_BIAS_X256")
+        .ok()
+        .and_then(|value| value.parse::<u32>().ok())
+        .unwrap_or(128)
+        .min(256);
+    #[cfg(target_arch = "aarch64")]
+    let quad_cell16 = pair_cell16
+        && env::var("FASTEDGE_QUAD_CELL16")
+            .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
+            .unwrap_or(false);
     for cy in cy_start..cy_end {
         let y0 = cy * CELL;
         let y1 = min(y0 + CELL, height);
@@ -920,6 +972,34 @@ fn fill_cell16_stats_rows(
         while cx < cell_cols {
             let x0 = cx * CELL;
             let x1 = min(x0 + CELL, width);
+            #[cfg(target_arch = "aarch64")]
+            if approx_cell16 && pair_cell16 && cx + 1 < cell_cols && x0 + CELL * 2 <= width {
+                let ((min0, max0), (min1, max1)) =
+                    unsafe { neon_two_cell16_minmax_u8(&frame.gray, width, x0, y0, y1) };
+                let index0 = (cy - cy_start) * cell_cols + cx;
+                let index1 = index0 + 1;
+                let n = ((y1 - y0) * CELL) as u32;
+                cell_sums[index0] = estimate_cell16_sum_from_minmax(min0, max0, n, approx_bias_x256);
+                cell_mins[index0] = min0;
+                cell_maxs[index0] = max0;
+                cell_sums[index1] = estimate_cell16_sum_from_minmax(min1, max1, n, approx_bias_x256);
+                cell_mins[index1] = min1;
+                cell_maxs[index1] = max1;
+                cx += 2;
+                continue;
+            }
+            #[cfg(target_arch = "aarch64")]
+            if quad_cell16 && cx + 3 < cell_cols && x0 + CELL * 4 <= width {
+                let stats = unsafe { neon_four_cell16_stats_u8(&frame.gray, width, x0, y0, y1) };
+                let index = (cy - cy_start) * cell_cols + cx;
+                for (offset, (sum, cell_min, cell_max)) in stats.into_iter().enumerate() {
+                    cell_sums[index + offset] = sum;
+                    cell_mins[index + offset] = cell_min;
+                    cell_maxs[index + offset] = cell_max;
+                }
+                cx += 4;
+                continue;
+            }
             #[cfg(target_arch = "aarch64")]
             if pair_cell16 && cx + 1 < cell_cols && x0 + CELL * 2 <= width {
                 let ((sum0, min0, max0), (sum1, min1, max1)) =
@@ -939,7 +1019,7 @@ fn fill_cell16_stats_rows(
             let (sum, cell_min, cell_max) =
                 unsafe { neon_tile_stats_u8(&frame.gray, width, x0, x1, y0, y1) };
             #[cfg(not(target_arch = "aarch64"))]
-            let (sum, cell_min, cell_max) = {
+            let (mut sum, cell_min, cell_max) = {
                 let mut sum = 0u32;
                 let mut mn = u8::MAX;
                 let mut mx = 0u8;
@@ -954,7 +1034,69 @@ fn fill_cell16_stats_rows(
                 }
                 (sum, mn, mx)
             };
+            #[cfg(target_arch = "aarch64")]
+            let mut sum = sum;
+            if approx_cell16 {
+                let n = ((y1 - y0) * (x1 - x0)) as u32;
+                sum = estimate_cell16_sum_from_minmax(cell_min, cell_max, n, approx_bias_x256);
+            }
             let index = (cy - cy_start) * cell_cols + cx;
+            cell_sums[index] = sum;
+            cell_mins[index] = cell_min;
+            cell_maxs[index] = cell_max;
+            cx += 1;
+        }
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+#[inline(always)]
+fn fill_cell16_stats_rows_hot4(
+    frame: &Frame,
+    cell_cols: usize,
+    cy_start: usize,
+    cy_end: usize,
+    cell_sums: &mut [u32],
+    cell_mins: &mut [u8],
+    cell_maxs: &mut [u8],
+) {
+    const CELL: usize = 16;
+
+    let width = frame.width;
+    let height = frame.height;
+    for cy in cy_start..cy_end {
+        let y0 = cy * CELL;
+        let y1 = min(y0 + CELL, height);
+        let row_base = (cy - cy_start) * cell_cols;
+        let mut cx = 0usize;
+        while cx + 3 < cell_cols && cx * CELL + CELL * 4 <= width {
+            let stats = unsafe { neon_four_cell16_stats_u8(&frame.gray, width, cx * CELL, y0, y1) };
+            let index = row_base + cx;
+            for (offset, (sum, cell_min, cell_max)) in stats.into_iter().enumerate() {
+                cell_sums[index + offset] = sum;
+                cell_mins[index + offset] = cell_min;
+                cell_maxs[index + offset] = cell_max;
+            }
+            cx += 4;
+        }
+        if cx + 1 < cell_cols && cx * CELL + CELL * 2 <= width {
+            let ((sum0, min0, max0), (sum1, min1, max1)) =
+                unsafe { neon_two_cell16_stats_u8(&frame.gray, width, cx * CELL, y0, y1) };
+            let index = row_base + cx;
+            cell_sums[index] = sum0;
+            cell_mins[index] = min0;
+            cell_maxs[index] = max0;
+            cell_sums[index + 1] = sum1;
+            cell_mins[index + 1] = min1;
+            cell_maxs[index + 1] = max1;
+            cx += 2;
+        }
+        while cx < cell_cols {
+            let x0 = cx * CELL;
+            let x1 = min(x0 + CELL, width);
+            let (sum, cell_min, cell_max) =
+                unsafe { neon_tile_stats_u8(&frame.gray, width, x0, x1, y0, y1) };
+            let index = row_base + cx;
             cell_sums[index] = sum;
             cell_mins[index] = cell_min;
             cell_maxs[index] = cell_max;
@@ -975,6 +1117,34 @@ fn merged_cell_stats(
     y1: usize,
 ) -> (u32, u8, u8, u32) {
     const CELL: usize = 16;
+
+    if x1.saturating_sub(x0) == MASK_TILE
+        && y1.saturating_sub(y0) == MASK_TILE
+        && x0 % CELL == 0
+        && y0 % CELL == 0
+        && x1 <= width
+        && y1 <= height
+    {
+        let cx = x0 / CELL;
+        let cy = y0 / CELL;
+        let i0 = cy * cell_cols + cx;
+        let i1 = i0 + 1;
+        let i2 = i0 + cell_cols;
+        let i3 = i2 + 1;
+        let sum = scratch.cell_sums[i0]
+            .saturating_add(scratch.cell_sums[i1])
+            .saturating_add(scratch.cell_sums[i2])
+            .saturating_add(scratch.cell_sums[i3]);
+        let mn = scratch.cell_mins[i0]
+            .min(scratch.cell_mins[i1])
+            .min(scratch.cell_mins[i2])
+            .min(scratch.cell_mins[i3]);
+        let mx = scratch.cell_maxs[i0]
+            .max(scratch.cell_maxs[i1])
+            .max(scratch.cell_maxs[i2])
+            .max(scratch.cell_maxs[i3]);
+        return (sum, mn, mx, (MASK_TILE * MASK_TILE) as u32);
+    }
 
     let cx0 = x0 / CELL;
     let cx1 = x1.div_ceil(CELL);
@@ -1000,9 +1170,78 @@ fn merged_cell_stats(
     (sum, mn, mx, n)
 }
 
-fn build_fastedge_grids_from_cell16(frame: &Frame, scratch: &mut Scratch) {
-    const RADIUS: usize = 1;
+fn fill_tile_backgrounds_radius1(means: &[u32], cols: usize, rows: usize, backgrounds: &mut [u32]) {
+    if cols == 0 || rows == 0 {
+        return;
+    }
+    if cols < 3 || rows < 3 {
+        for ty in 0..rows {
+            let y0 = ty.saturating_sub(1);
+            let y1 = min(ty + 1, rows - 1);
+            for tx in 0..cols {
+                let x0 = tx.saturating_sub(1);
+                let x1 = min(tx + 1, cols - 1);
+                let mut sum = 0u32;
+                let mut n = 0u32;
+                for yy in y0..=y1 {
+                    for xx in x0..=x1 {
+                        sum += means[yy * cols + xx];
+                        n += 1;
+                    }
+                }
+                backgrounds[ty * cols + tx] = (sum + n / 2) / n.max(1);
+            }
+        }
+        return;
+    }
 
+    for tx in 0..cols {
+        let x0 = tx.saturating_sub(1);
+        let x1 = min(tx + 1, cols - 1);
+        let mut sum_top = 0u32;
+        let mut sum_bottom = 0u32;
+        let mut x_count = 0u32;
+        for xx in x0..=x1 {
+            sum_top += means[xx];
+            sum_top += means[cols + xx];
+            sum_bottom += means[(rows - 2) * cols + xx] + means[(rows - 1) * cols + xx];
+            x_count += 1;
+        }
+        let n = x_count * 2;
+        backgrounds[tx] = (sum_top + n / 2) / n.max(1);
+        backgrounds[(rows - 1) * cols + tx] = (sum_bottom + n / 2) / n.max(1);
+    }
+
+    for ty in 1..rows - 1 {
+        let prev = (ty - 1) * cols;
+        let curr = ty * cols;
+        let next = (ty + 1) * cols;
+        let left_sum = means[prev] + means[prev + 1] + means[curr] + means[curr + 1] + means[next] + means[next + 1];
+        backgrounds[curr] = (left_sum + 3) / 6;
+        for tx in 1..cols - 1 {
+            let sum = means[prev + tx - 1]
+                + means[prev + tx]
+                + means[prev + tx + 1]
+                + means[curr + tx - 1]
+                + means[curr + tx]
+                + means[curr + tx + 1]
+                + means[next + tx - 1]
+                + means[next + tx]
+                + means[next + tx + 1];
+            backgrounds[curr + tx] = (sum + 4) / 9;
+        }
+        let right = cols - 1;
+        let right_sum = means[prev + right - 1]
+            + means[prev + right]
+            + means[curr + right - 1]
+            + means[curr + right]
+            + means[next + right - 1]
+            + means[next + right];
+        backgrounds[curr + right] = (right_sum + 3) / 6;
+    }
+}
+
+fn build_fastedge_grids_from_cell16(frame: &Frame, scratch: &mut Scratch) {
     let cell_start = Instant::now();
     let width = frame.width;
     let height = frame.height;
@@ -1041,23 +1280,7 @@ fn build_fastedge_grids_from_cell16(frame: &Frame, scratch: &mut Scratch) {
         }
     }
 
-    for ty in 0..th {
-        let y0 = ty.saturating_sub(RADIUS);
-        let y1 = min(ty + RADIUS, th - 1);
-        for tx in 0..tw {
-            let x0 = tx.saturating_sub(RADIUS);
-            let x1 = min(tx + RADIUS, tw - 1);
-            let mut sum = 0u32;
-            let mut n = 0u32;
-            for yy in y0..=y1 {
-                for xx in x0..=x1 {
-                    sum += scratch.tile_means[yy * tw + xx];
-                    n += 1;
-                }
-            }
-            scratch.tile_backgrounds[ty * tw + tx] = (sum + n / 2) / n.max(1);
-        }
-    }
+    fill_tile_backgrounds_radius1(&scratch.tile_means, tw, th, &mut scratch.tile_backgrounds);
 
     for ty in 0..shifted_th {
         let padded_y0 = ty * MASK_TILE;
@@ -1080,29 +1303,16 @@ fn build_fastedge_grids_from_cell16(frame: &Frame, scratch: &mut Scratch) {
         }
     }
 
-    for ty in 0..shifted_th {
-        let y0 = ty.saturating_sub(RADIUS);
-        let y1 = min(ty + RADIUS, shifted_th - 1);
-        for tx in 0..shifted_tw {
-            let x0 = tx.saturating_sub(RADIUS);
-            let x1 = min(tx + RADIUS, shifted_tw - 1);
-            let mut sum = 0u32;
-            let mut n = 0u32;
-            for yy in y0..=y1 {
-                for xx in x0..=x1 {
-                    sum += scratch.shifted_means[yy * shifted_tw + xx];
-                    n += 1;
-                }
-            }
-            scratch.shifted_backgrounds[ty * shifted_tw + tx] = (sum + n / 2) / n.max(1);
-        }
-    }
+    fill_tile_backgrounds_radius1(
+        &scratch.shifted_means,
+        shifted_tw,
+        shifted_th,
+        &mut scratch.shifted_backgrounds,
+    );
     scratch.mask_profile_grid_us = grid_start.elapsed().as_secs_f64() * 1_000_000.0;
 }
 
 fn build_fastedge_regular_grid_from_cell16(frame: &Frame, scratch: &mut Scratch) {
-    const RADIUS: usize = 1;
-
     let cell_start = Instant::now();
     let width = frame.width;
     let height = frame.height;
@@ -1137,27 +1347,168 @@ fn build_fastedge_regular_grid_from_cell16(frame: &Frame, scratch: &mut Scratch)
         }
     }
 
-    for ty in 0..th {
-        let y0 = ty.saturating_sub(RADIUS);
-        let y1 = min(ty + RADIUS, th - 1);
-        for tx in 0..tw {
-            let x0 = tx.saturating_sub(RADIUS);
-            let x1 = min(tx + RADIUS, tw - 1);
-            let mut sum = 0u32;
-            let mut n = 0u32;
-            for yy in y0..=y1 {
-                for xx in x0..=x1 {
-                    sum += scratch.tile_means[yy * tw + xx];
-                    n += 1;
-                }
-            }
-            scratch.tile_backgrounds[ty * tw + tx] = (sum + n / 2) / n.max(1);
-        }
-    }
+    fill_tile_backgrounds_radius1(&scratch.tile_means, tw, th, &mut scratch.tile_backgrounds);
     scratch.mask_profile_grid_us = grid_start.elapsed().as_secs_f64() * 1_000_000.0;
 }
 
+#[inline(always)]
+fn estimate_cell16_sum_from_minmax(cell_min: u8, cell_max: u8, n: u32, bias_x256: u32) -> u32 {
+    let min_value = u32::from(cell_min);
+    let range = u32::from(cell_max.saturating_sub(cell_min));
+    let estimate = min_value + ((range.saturating_mul(bias_x256) + 128) >> 8);
+    estimate.saturating_mul(n)
+}
+
 #[cfg(target_arch = "aarch64")]
+#[inline(always)]
+unsafe fn neon_two_cell16_minmax_u8(
+    src: &[u8],
+    stride: usize,
+    x0: usize,
+    y0: usize,
+    y1: usize,
+) -> ((u8, u8), (u8, u8)) {
+    use std::arch::aarch64::*;
+
+    let mut min_acc0 = vdupq_n_u8(u8::MAX);
+    let mut min_acc1 = vdupq_n_u8(u8::MAX);
+    let mut max_acc0 = vdupq_n_u8(0);
+    let mut max_acc1 = vdupq_n_u8(0);
+    let mut y = y0;
+    while y + 4 <= y1 {
+        let base0 = src.as_ptr().add(y * stride + x0);
+        let base1 = src.as_ptr().add((y + 1) * stride + x0);
+        let base2 = src.as_ptr().add((y + 2) * stride + x0);
+        let base3 = src.as_ptr().add((y + 3) * stride + x0);
+        let v00 = vld1q_u8(base0);
+        let v01 = vld1q_u8(base0.add(16));
+        let v10 = vld1q_u8(base1);
+        let v11 = vld1q_u8(base1.add(16));
+        let v20 = vld1q_u8(base2);
+        let v21 = vld1q_u8(base2.add(16));
+        let v30 = vld1q_u8(base3);
+        let v31 = vld1q_u8(base3.add(16));
+        min_acc0 = vminq_u8(min_acc0, vminq_u8(vminq_u8(v00, v10), vminq_u8(v20, v30)));
+        min_acc1 = vminq_u8(min_acc1, vminq_u8(vminq_u8(v01, v11), vminq_u8(v21, v31)));
+        max_acc0 = vmaxq_u8(max_acc0, vmaxq_u8(vmaxq_u8(v00, v10), vmaxq_u8(v20, v30)));
+        max_acc1 = vmaxq_u8(max_acc1, vmaxq_u8(vmaxq_u8(v01, v11), vmaxq_u8(v21, v31)));
+        y += 4;
+    }
+    while y < y1 {
+        let base = src.as_ptr().add(y * stride + x0);
+        let v0 = vld1q_u8(base);
+        let v1 = vld1q_u8(base.add(16));
+        min_acc0 = vminq_u8(min_acc0, v0);
+        min_acc1 = vminq_u8(min_acc1, v1);
+        max_acc0 = vmaxq_u8(max_acc0, v0);
+        max_acc1 = vmaxq_u8(max_acc1, v1);
+        y += 1;
+    }
+    (
+        (vminvq_u8(min_acc0), vmaxvq_u8(max_acc0)),
+        (vminvq_u8(min_acc1), vmaxvq_u8(max_acc1)),
+    )
+}
+
+#[cfg(target_arch = "aarch64")]
+#[inline(always)]
+unsafe fn neon_four_cell16_stats_u8(
+    src: &[u8],
+    stride: usize,
+    x0: usize,
+    y0: usize,
+    y1: usize,
+) -> [(u32, u8, u8); 4] {
+    use std::arch::aarch64::*;
+
+    let mut sum_acc0 = vdupq_n_u16(0);
+    let mut sum_acc1 = vdupq_n_u16(0);
+    let mut sum_acc2 = vdupq_n_u16(0);
+    let mut sum_acc3 = vdupq_n_u16(0);
+    let mut min_acc0 = vdupq_n_u8(u8::MAX);
+    let mut min_acc1 = vdupq_n_u8(u8::MAX);
+    let mut min_acc2 = vdupq_n_u8(u8::MAX);
+    let mut min_acc3 = vdupq_n_u8(u8::MAX);
+    let mut max_acc0 = vdupq_n_u8(0);
+    let mut max_acc1 = vdupq_n_u8(0);
+    let mut max_acc2 = vdupq_n_u8(0);
+    let mut max_acc3 = vdupq_n_u8(0);
+    let mut y = y0;
+    while y + 2 <= y1 {
+        let base0 = src.as_ptr().add(y * stride + x0);
+        let base1 = src.as_ptr().add((y + 1) * stride + x0);
+        let v00 = vld1q_u8(base0);
+        let v01 = vld1q_u8(base0.add(16));
+        let v02 = vld1q_u8(base0.add(32));
+        let v03 = vld1q_u8(base0.add(48));
+        let v10 = vld1q_u8(base1);
+        let v11 = vld1q_u8(base1.add(16));
+        let v12 = vld1q_u8(base1.add(32));
+        let v13 = vld1q_u8(base1.add(48));
+        sum_acc0 = vpadalq_u8(sum_acc0, v00);
+        sum_acc0 = vpadalq_u8(sum_acc0, v10);
+        sum_acc1 = vpadalq_u8(sum_acc1, v01);
+        sum_acc1 = vpadalq_u8(sum_acc1, v11);
+        sum_acc2 = vpadalq_u8(sum_acc2, v02);
+        sum_acc2 = vpadalq_u8(sum_acc2, v12);
+        sum_acc3 = vpadalq_u8(sum_acc3, v03);
+        sum_acc3 = vpadalq_u8(sum_acc3, v13);
+        min_acc0 = vminq_u8(min_acc0, vminq_u8(v00, v10));
+        min_acc1 = vminq_u8(min_acc1, vminq_u8(v01, v11));
+        min_acc2 = vminq_u8(min_acc2, vminq_u8(v02, v12));
+        min_acc3 = vminq_u8(min_acc3, vminq_u8(v03, v13));
+        max_acc0 = vmaxq_u8(max_acc0, vmaxq_u8(v00, v10));
+        max_acc1 = vmaxq_u8(max_acc1, vmaxq_u8(v01, v11));
+        max_acc2 = vmaxq_u8(max_acc2, vmaxq_u8(v02, v12));
+        max_acc3 = vmaxq_u8(max_acc3, vmaxq_u8(v03, v13));
+        y += 2;
+    }
+    while y < y1 {
+        let base = src.as_ptr().add(y * stride + x0);
+        let v0 = vld1q_u8(base);
+        let v1 = vld1q_u8(base.add(16));
+        let v2 = vld1q_u8(base.add(32));
+        let v3 = vld1q_u8(base.add(48));
+        sum_acc0 = vpadalq_u8(sum_acc0, v0);
+        sum_acc1 = vpadalq_u8(sum_acc1, v1);
+        sum_acc2 = vpadalq_u8(sum_acc2, v2);
+        sum_acc3 = vpadalq_u8(sum_acc3, v3);
+        min_acc0 = vminq_u8(min_acc0, v0);
+        min_acc1 = vminq_u8(min_acc1, v1);
+        min_acc2 = vminq_u8(min_acc2, v2);
+        min_acc3 = vminq_u8(min_acc3, v3);
+        max_acc0 = vmaxq_u8(max_acc0, v0);
+        max_acc1 = vmaxq_u8(max_acc1, v1);
+        max_acc2 = vmaxq_u8(max_acc2, v2);
+        max_acc3 = vmaxq_u8(max_acc3, v3);
+        y += 1;
+    }
+    [
+        (
+            vaddlvq_u16(sum_acc0) as u32,
+            vminvq_u8(min_acc0),
+            vmaxvq_u8(max_acc0),
+        ),
+        (
+            vaddlvq_u16(sum_acc1) as u32,
+            vminvq_u8(min_acc1),
+            vmaxvq_u8(max_acc1),
+        ),
+        (
+            vaddlvq_u16(sum_acc2) as u32,
+            vminvq_u8(min_acc2),
+            vmaxvq_u8(max_acc2),
+        ),
+        (
+            vaddlvq_u16(sum_acc3) as u32,
+            vminvq_u8(min_acc3),
+            vmaxvq_u8(max_acc3),
+        ),
+    ]
+}
+
+#[cfg(target_arch = "aarch64")]
+#[inline(always)]
 unsafe fn neon_two_cell16_stats_u8(
     src: &[u8],
     stride: usize,
@@ -5548,7 +5899,6 @@ fn rawcc_p128_a6_pad12_boxes_from_mask(frame: &Frame, scratch: &mut Scratch) -> 
                 x0,
                 x1,
                 label,
-                max_count: 0,
             });
         }
         scratch.cc_prev_runs.clear();
@@ -5769,7 +6119,6 @@ fn build_tile_count_runs(frame: &Frame, scratch: &mut Scratch, threshold: u8) ->
                 x0,
                 x1,
                 label,
-                max_count,
             });
         }
         scratch.cc_prev_runs.clear();
@@ -5799,7 +6148,6 @@ fn build_tile_count_runs(frame: &Frame, scratch: &mut Scratch, threshold: u8) ->
         scratch.cc_x1[root] = scratch.cc_x1[root].max(run.x1);
         scratch.cc_y1[root] = scratch.cc_y1[root].max(run.y + 1);
         scratch.cc_pixels[root] += run.x1.saturating_sub(run.x0);
-        scratch.cc_max_count[root] = scratch.cc_max_count[root].max(run.max_count);
     }
     labels
 }
@@ -5882,7 +6230,6 @@ fn build_seed_count_runs_for_root(
                 x0,
                 x1,
                 label,
-                max_count,
             });
         }
     }

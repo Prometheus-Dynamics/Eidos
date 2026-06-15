@@ -98,9 +98,17 @@ struct Config {
     predecode_scaled_single_side_scales_x100: Vec<i32>,
     predecode_scaled_single_side_offsets: Vec<i32>,
     predecode_translate_offsets: Vec<i32>,
+    predecode_scaled_translate_scales_x100: Vec<i32>,
+    predecode_scaled_translate_offsets: Vec<i32>,
     predecode_bbox_rect_variants: bool,
     predecode_bbox_square_scales_x100: Vec<i32>,
     predecode_parallelogram_corner_variants: bool,
+    predecode_corner_offsets: Vec<i32>,
+    predecode_module_shape_variants: bool,
+    predecode_module_shape_scales_x100: Vec<i32>,
+    predecode_module_shape_aspects_x100: Vec<i32>,
+    predecode_module_shape_skews_x100: Vec<i32>,
+    predecode_module_shape_yskews_x100: Vec<i32>,
     predecode_split_quad_variants: bool,
     predecode_split_segments: Vec<i32>,
     predecode_split_segments_by_aspect: bool,
@@ -270,15 +278,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         hull_dp_max_sampled_rows: 0,
         predecode_variants: false,
         predecode_scales_x100: vec![88, 94, 98, 104, 110, 118],
-        predecode_all_side_offsets: vec![-16, -8, 8, 16],
-        predecode_pair_side_offsets: vec![-12, 12],
-        predecode_single_side_offsets: vec![-8, 8],
+        predecode_all_side_offsets: Vec::new(),
+        predecode_pair_side_offsets: Vec::new(),
+        predecode_single_side_offsets: Vec::new(),
         predecode_scaled_single_side_scales_x100: Vec::new(),
         predecode_scaled_single_side_offsets: Vec::new(),
         predecode_translate_offsets: Vec::new(),
+        predecode_scaled_translate_scales_x100: Vec::new(),
+        predecode_scaled_translate_offsets: Vec::new(),
         predecode_bbox_rect_variants: false,
         predecode_bbox_square_scales_x100: Vec::new(),
         predecode_parallelogram_corner_variants: false,
+        predecode_corner_offsets: Vec::new(),
+        predecode_module_shape_variants: false,
+        predecode_module_shape_scales_x100: Vec::new(),
+        predecode_module_shape_aspects_x100: Vec::new(),
+        predecode_module_shape_skews_x100: Vec::new(),
+        predecode_module_shape_yskews_x100: Vec::new(),
         predecode_split_quad_variants: false,
         predecode_split_segments: vec![2],
         predecode_split_segments_by_aspect: false,
@@ -766,6 +782,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         .ok_or("missing --predecode-translate-offsets value")?,
                 )?
             }
+            "--predecode-scaled-translate-scales-x100" => {
+                config.predecode_scaled_translate_scales_x100 = parse_i32_list(
+                    &args
+                        .next()
+                        .ok_or("missing --predecode-scaled-translate-scales-x100 value")?,
+                )?
+            }
+            "--predecode-scaled-translate-offsets" => {
+                config.predecode_scaled_translate_offsets = parse_i32_list(
+                    &args
+                        .next()
+                        .ok_or("missing --predecode-scaled-translate-offsets value")?,
+                )?
+            }
             "--predecode-bbox-rect-variants" => config.predecode_bbox_rect_variants = true,
             "--predecode-bbox-square-scales-x100" => {
                 config.predecode_bbox_square_scales_x100 = parse_i32_list(
@@ -776,6 +806,42 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             "--predecode-parallelogram-corner-variants" => {
                 config.predecode_parallelogram_corner_variants = true
+            }
+            "--predecode-corner-offsets" => {
+                config.predecode_corner_offsets = parse_i32_list(
+                    &args
+                        .next()
+                        .ok_or("missing --predecode-corner-offsets value")?,
+                )?
+            }
+            "--predecode-module-shape-variants" => config.predecode_module_shape_variants = true,
+            "--predecode-module-shape-scales-x100" => {
+                config.predecode_module_shape_scales_x100 = parse_i32_list(
+                    &args
+                        .next()
+                        .ok_or("missing --predecode-module-shape-scales-x100 value")?,
+                )?
+            }
+            "--predecode-module-shape-aspects-x100" => {
+                config.predecode_module_shape_aspects_x100 = parse_i32_list(
+                    &args
+                        .next()
+                        .ok_or("missing --predecode-module-shape-aspects-x100 value")?,
+                )?
+            }
+            "--predecode-module-shape-skews-x100" => {
+                config.predecode_module_shape_skews_x100 = parse_i32_list(
+                    &args
+                        .next()
+                        .ok_or("missing --predecode-module-shape-skews-x100 value")?,
+                )?
+            }
+            "--predecode-module-shape-yskews-x100" => {
+                config.predecode_module_shape_yskews_x100 = parse_i32_list(
+                    &args
+                        .next()
+                        .ok_or("missing --predecode-module-shape-yskews-x100 value")?,
+                )?
             }
             "--predecode-split-quad-variants" => config.predecode_split_quad_variants = true,
             "--predecode-split-segments-by-aspect" => {
@@ -1218,12 +1284,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     fastedge_roi::run(config)
 }
 
-mod fastedge_roi {
+pub mod fastedge_roi {
     use super::Config;
     use eidos_aruco::{
-        ArucoDetections, ArucoDictionaryKind, ArucoQuad, ArucoQuads, BitGridSampleMode,
-        BitGridSamplerConfig, DecodeQuadsArgs, DictionaryLookupTable, PointI, QuadDetectionDecoder,
-        QuadDetectionDecoderConfig, SpatialMergeConfig, dictionary,
+        ArucoDetection2d, ArucoDetections, ArucoDictionaryKind, ArucoQuad, ArucoQuads,
+        BitGridSampleMode, BitGridSamplerConfig, DecodeQuadsArgs, DictionaryLookupTable, PointI,
+        QuadDetectionDecoder, QuadDetectionDecoderConfig, dictionary,
     };
     use eidos_contour::{
         Contour, ContourTraceAlgorithm, ConvexHullScratch, DouglasPeuckerConfig,
@@ -1244,10 +1310,7 @@ mod fastedge_roi {
     };
     use std::io::Write;
 
-    include!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../mask_roi_stills_timing.rs"
-    ));
+    include!("../../mask_roi_stills_timing.rs");
 
     #[derive(Clone, Copy)]
     enum RoiFrontendMode {
@@ -1363,6 +1426,12 @@ mod fastedge_roi {
             .unwrap_or(false)
     }
 
+    fn env_flag_default(name: &str, default: bool) -> bool {
+        std::env::var(name)
+            .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
+            .unwrap_or(default)
+    }
+
     fn env_usize(name: &str, default: usize) -> usize {
         std::env::var(name)
             .ok()
@@ -1375,6 +1444,70 @@ mod fastedge_roi {
             .ok()
             .and_then(|value| value.parse::<u8>().ok())
             .unwrap_or(default)
+    }
+
+    fn env_f32(name: &str, default: f32) -> f32 {
+        std::env::var(name)
+            .ok()
+            .and_then(|value| value.parse::<f32>().ok())
+            .unwrap_or(default)
+    }
+
+    fn env_i16(name: &str, default: i16) -> i16 {
+        std::env::var(name)
+            .ok()
+            .and_then(|value| value.parse::<i16>().ok())
+            .unwrap_or(default)
+    }
+
+    fn env_split_ys(name: &str, height: usize) -> Option<[usize; 3]> {
+        let value = std::env::var(name).ok()?;
+        let mut splits = [0usize; 3];
+        let mut count = 0usize;
+        for part in value.split([',', ':', ';']) {
+            let split = part.trim().parse::<usize>().ok()?;
+            if split == 0 || split >= height {
+                return None;
+            }
+            splits[count] = split;
+            count += 1;
+            if count == splits.len() {
+                break;
+            }
+        }
+        if count == splits.len() && splits[0] < splits[1] && splits[1] < splits[2] {
+            Some(splits)
+        } else {
+            None
+        }
+    }
+
+    fn env_split_pcts(name: &str, height: usize) -> Option<[usize; 3]> {
+        let value = std::env::var(name).ok()?;
+        let shift = MASK_TILE / 2;
+        let mut splits = [0usize; 3];
+        let mut count = 0usize;
+        for part in value.split([',', ':', ';']) {
+            let pct = part.trim().parse::<usize>().ok()?;
+            if pct == 0 || pct >= 100 {
+                return None;
+            }
+            let mut split = height.saturating_mul(pct) / 100;
+            split = (split / shift) * shift;
+            if split == 0 || split >= height {
+                return None;
+            }
+            splits[count] = split;
+            count += 1;
+            if count == splits.len() {
+                break;
+            }
+        }
+        if count == splits.len() && splits[0] < splits[1] && splits[1] < splits[2] {
+            Some(splits)
+        } else {
+            None
+        }
     }
 
     fn ensure_tree_count_from_mask(frame: &Frame, scratch: &mut Scratch) {
@@ -2381,6 +2514,375 @@ mod fastedge_roi {
                     | Self::FillUnionDirectHGap4NoiseBMin512Shape3Run
             )
         }
+    }
+
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct LiveFastedgeTiming {
+        pub total: std::time::Duration,
+        pub mask_prep: std::time::Duration,
+        pub ccl_roi_select: std::time::Duration,
+        pub roi_quads: std::time::Duration,
+        pub decode_post: std::time::Duration,
+    }
+
+    pub struct LiveFastedgeOutput<'a> {
+        pub rois: &'a [FrameRoi],
+        pub quads: &'a ArucoQuads,
+        pub detections: &'a ArucoDetections,
+        pub timing: LiveFastedgeTiming,
+    }
+
+    pub struct LiveFastedgeDetector {
+        width: usize,
+        height: usize,
+        frame: Frame,
+        source_frame: FrameLease,
+        mask_frame: MaskFrame,
+        scratch: Scratch,
+        grid_worker: GridWorker,
+        compact_runs: CompactRunImage,
+        component_finder: ConnectedComponents,
+        boundary_points: Vec<PointI>,
+        hull: ConvexHullScratch,
+        hull_points: Vec<PointI>,
+        dp_scratch: DouglasPeuckerQuadScratch,
+        trace_rois: Vec<RoiBox>,
+        output_rois: Vec<FrameRoi>,
+        decoder: QuadDetectionDecoder,
+        roi_quads: ArucoQuads,
+        detections: ArucoDetections,
+    }
+
+    impl LiveFastedgeDetector {
+        pub fn new_current_reviewed(
+            width: usize,
+            height: usize,
+            dictionary_kind: ArucoDictionaryKind,
+        ) -> Result<Self, Box<dyn std::error::Error>> {
+            if dictionary_kind != ArucoDictionaryKind::AprilTag16h5 {
+                return Err("fastedge live profile is currently tuned for AprilTag16h5".into());
+            }
+            install_live_fastedge_env_defaults();
+            let pixels = width
+                .checked_mul(height)
+                .ok_or("live frame dimensions overflowed")?;
+            let frame = Frame {
+                label: "live".to_string(),
+                group: "live".to_string(),
+                width,
+                height,
+                gray: std::sync::Arc::from(vec![0u8; pixels]),
+            };
+            let source_frame = gray_frame(&frame)?;
+            let dictionary = dictionary(ArucoDictionaryKind::AprilTag16h5);
+            let decoder = QuadDetectionDecoder::new_with_config(
+                dictionary,
+                QuadDetectionDecoderConfig {
+                    max_correction_bits: 0,
+                    sampler: BitGridSamplerConfig {
+                        marker_size: dictionary.marker_size,
+                        threshold: 128,
+                        border_bits: 1,
+                        sample_mode: BitGridSampleMode::Mean3x3BestHamming,
+                    },
+                },
+            );
+
+            Ok(Self {
+                width,
+                height,
+                frame,
+                source_frame,
+                mask_frame: mask_frame(width, height)?,
+                scratch: Scratch::default(),
+                grid_worker: GridWorker::new(),
+                compact_runs: CompactRunImage::new(width as u32, height as u32),
+                component_finder: ConnectedComponents::with_algorithm(
+                    ConnectedComponentsAlgorithm::RunLength,
+                ),
+                boundary_points: Vec::new(),
+                hull: ConvexHullScratch::default(),
+                hull_points: Vec::new(),
+                dp_scratch: DouglasPeuckerQuadScratch::default(),
+                trace_rois: Vec::new(),
+                output_rois: Vec::new(),
+                decoder,
+                roi_quads: ArucoQuads::default(),
+                detections: ArucoDetections::default(),
+            })
+        }
+
+        pub fn detect_luma(
+            &mut self,
+            raw_luma: &[u8],
+        ) -> Result<LiveFastedgeOutput<'_>, Box<dyn std::error::Error>> {
+            if raw_luma.len() != self.width.saturating_mul(self.height) {
+                return Err("live luma frame dimensions do not match fastedge detector".into());
+            }
+            self.frame.gray = std::sync::Arc::from(raw_luma);
+            copy_live_luma_to_frame(raw_luma, self.width, &mut self.source_frame)?;
+
+            const TRACE_MASK_MODE: TraceMaskMode =
+                TraceMaskMode::FullFastedgeThr5Range10CellGridMaskOnlyFusedCompact;
+            const ROI_FRONTEND_CONFIG: RoiFrontendConfig = RoiFrontendConfig {
+                mode: RoiFrontendMode::FullFrame,
+                weak_pad: 112,
+                weak_support_min: 128,
+                weak_cap_x1000: 80,
+            };
+            const COMPONENT_GATE_MODE: ComponentGateMode = ComponentGateMode::NoiseStrict;
+            const HULL_DP_MIN_BBOX_AREA: usize = 700;
+            const HULL_DP_ROW_POINTS: usize = 2;
+            const HULL_DP_ROW4_MAX_ROWS: usize = 12;
+            const HULL_DP_MAX_SAMPLED_ROWS: usize = 11;
+
+            let total_start = Instant::now();
+
+            let mask_start = Instant::now();
+            let _ = run_initial_mask_counts_for_pipeline(
+                &self.frame,
+                &mut self.scratch,
+                &self.grid_worker,
+                TRACE_MASK_MODE,
+                true,
+                ROI_FRONTEND_CONFIG.mode.needs_tree_count(),
+            );
+            let mask_prep = mask_start.elapsed();
+
+            let roi_start = Instant::now();
+            let _ =
+                run_roi_frontend_from_counts(&self.frame, &mut self.scratch, ROI_FRONTEND_CONFIG);
+            let ccl_roi_select = roi_start.elapsed();
+
+            prepare_trace_rois(
+                self.scratch.roi_boxes.as_slice(),
+                self.width,
+                self.height,
+                0,
+                0,
+                0,
+                16,
+                &mut self.trace_rois,
+            );
+            self.output_rois.clear();
+            self.output_rois
+                .extend(self.trace_rois.iter().copied().map(frame_roi_from_box));
+
+            let quad_start = Instant::now();
+            if env_flag("FASTEDGE_FUSED_COMPONENT_QUADS") {
+                trace_fastedge_fused_component_hull_dp_quads(
+                    &self.frame,
+                    &mut self.scratch,
+                    TRACE_MASK_MODE,
+                    self.trace_rois.as_slice(),
+                    true,
+                    COMPONENT_GATE_MODE,
+                    HULL_DP_MIN_BBOX_AREA,
+                    HULL_DP_ROW_POINTS,
+                    HULL_DP_ROW4_MAX_ROWS,
+                    HULL_DP_MAX_SAMPLED_ROWS,
+                    &mut self.boundary_points,
+                    &mut self.hull,
+                    &mut self.hull_points,
+                    &mut self.dp_scratch,
+                    &mut self.roi_quads,
+                )?;
+            } else {
+                let _ = emit_fastedge_mask_cc_runs_from_cached_grids_for_mode_scoped(
+                    &self.frame,
+                    &mut self.scratch,
+                    TRACE_MASK_MODE,
+                    self.trace_rois.as_slice(),
+                );
+                trace_mask_component_boundary_extrema_hull_dp_quads(
+                    &self.frame,
+                    &mut self.scratch,
+                    &mut self.component_finder,
+                    self.width,
+                    self.height,
+                    &self.compact_runs,
+                    true,
+                    self.trace_rois.as_slice(),
+                    true,
+                    COMPONENT_GATE_MODE,
+                    HULL_DP_MIN_BBOX_AREA,
+                    HULL_DP_ROW_POINTS,
+                    HULL_DP_ROW4_MAX_ROWS,
+                    HULL_DP_MAX_SAMPLED_ROWS,
+                    &mut self.boundary_points,
+                    &mut self.hull,
+                    &mut self.hull_points,
+                    &mut self.dp_scratch,
+                    &mut self.roi_quads,
+                )?;
+            }
+            let roi_quads = quad_start.elapsed();
+
+            let decode_start = Instant::now();
+            if !env_flag("FASTEDGE_SKIP_QUAD_DEDUP") {
+                dedup_roi_quads_before_decode(&mut self.roi_quads);
+            }
+            self.decoder.apply_into(
+                DecodeQuadsArgs {
+                    frame: &self.source_frame,
+                    quads: &self.roi_quads,
+                },
+                &mut self.detections,
+            )?;
+            dedup_detections_after_decode(&mut self.detections, true, true);
+            let decode_post = decode_start.elapsed();
+
+            let timing = LiveFastedgeTiming {
+                total: total_start.elapsed(),
+                mask_prep,
+                ccl_roi_select,
+                roi_quads,
+                decode_post,
+            };
+            Ok(LiveFastedgeOutput {
+                rois: self.output_rois.as_slice(),
+                quads: &self.roi_quads,
+                detections: &self.detections,
+                timing,
+            })
+        }
+
+        pub fn materialize_threshold_mask(
+            &mut self,
+        ) -> Result<&MaskFrame, Box<dyn std::error::Error>> {
+            materialize_live_cc_runs_mask(
+                self.width,
+                self.height,
+                &mut self.scratch,
+                &mut self.mask_frame,
+            )?;
+            Ok(&self.mask_frame)
+        }
+    }
+
+    pub fn install_live_fastedge_env_defaults() {
+        set_live_env_default("RAYON_NUM_THREADS", "2");
+        set_live_env_default("GRID_WORKER_CPU", "3");
+        set_live_env_default("FASTEDGE_PAR_CELL16", "0");
+        set_live_env_default("FASTEDGE_PAIR_CELL16", "1");
+        set_live_env_default("FASTEDGE_QUAD_CELL16", "1");
+        set_live_env_default("FASTEDGE_CELL16_STATS_HOT4", "1");
+        set_live_env_default("FASTEDGE_CELL16_APPROX_MEAN", "0");
+        set_live_env_default("FASTEDGE_DIRECT_NATIVE_PREPARE", "1");
+        set_live_env_default("FASTEDGE_DIRECT_RUNS_NOMASK", "1");
+        set_live_env_default("FASTEDGE_DIRECT_RUNS_NOMASK_PAR", "1");
+        set_live_env_default("FASTEDGE_DIRECT_LABEL_RUNS", "1");
+        set_live_env_default("FASTEDGE_DIRECT_REUSE_PREV_LABELS", "1");
+        set_live_env_default("FASTEDGE_DIRECT_REUSE_RAW_PREV_LABELS", "1");
+        set_live_env_default("FASTEDGE_DIRECT_COMPRESS_LABELS", "1");
+        set_live_env_default("FASTEDGE_DIRECT_SPLIT_DEN", "5");
+        set_live_env_default("FASTEDGE_DIRECT_SPLIT_NUM", "3");
+        set_live_env_default("FASTEDGE_DIRECT_LABEL_FROM_RUNS", "1");
+        set_live_env_default("FASTEDGE_DIRECT_RUN_MERGE_GAP", "1");
+        set_live_env_default("FASTEDGE_DIRECT_THRESHOLD", "6");
+        set_live_env_default("FASTEDGE_DIRECT_MIN_RANGE", "11");
+        set_live_env_default("FASTEDGE_DIRECT_CELL_MIN_DARK", "0");
+        set_live_env_default("FASTEDGE_DIRECT_MIXED_CELL_MIN_RANGE", "10");
+        set_live_env_default("FASTEDGE_DIRECT_SPECIALIZE_DEFAULTS", "1");
+        set_live_env_default("FASTEDGE_DIRECT_LEAN_DEFAULT", "1");
+        set_live_env_default("FASTEDGE_DIRECT_LEAN_PAIR_PENDING", "1");
+        set_live_env_default("FASTEDGE_DIRECT_LEAN_PAIR_ANY_PENDING", "1");
+        set_live_env_default("FASTEDGE_DIRECT_LEAN_QUAD_PENDING", "1");
+        set_live_env_default("FASTEDGE_DIRECT_LEAN_QUAD_MIN", "3");
+        set_live_env_default("FASTEDGE_DIRECT_LEAN_GAP2_INNER", "1");
+        set_live_env_default("FASTEDGE_DIRECT_SPLIT_BANDS", "2");
+        set_live_env_default("FASTEDGE_DIRECT_RELABEL_ROOTS", "1");
+        set_live_env_default("FASTEDGE_DIRECT_RELABEL_BOUNDS", "1");
+        set_live_env_default("FASTEDGE_DIRECT_RELABEL_LAZY_BOUNDS", "0");
+        set_live_env_default("FASTEDGE_DIRECT_RELABEL_FAST_BOUNDS", "1");
+        set_live_env_default("FASTEDGE_DIRECT_LEAN_GAP1_LUT", "0");
+        set_live_env_default("FASTEDGE_FUSED_COMPONENT_QUADS", "0");
+        set_live_env_default("TRACE_USE_CURRENT_FUSED_RUNS", "1");
+        set_live_env_default("TRACE_COMPACT_HULL_MIN_DENSITY_X1000", "220");
+        set_live_env_default("TRACE_COMPACT_HULL_MAX_AREA", "100000");
+        set_live_env_default("TRACE_COMPACT_SCAN_CC_RUNS", "1");
+        set_live_env_default("TRACE_COMPACT_PARENT_LABELS_COMPRESSED", "1");
+        set_live_env_default("TRACE_COMPACT_HULL_LARGE_AREA", "100000");
+        set_live_env_default("TRACE_COMPACT_HULL_LARGE_MAX_ROWS", "8");
+        set_live_env_default("TRACE_COMPACT_PACK_RUN_FLAGS", "1");
+        set_live_env_default("TRACE_REUSE_BOUNDS_TOUCHED_ROOTS", "1");
+        set_live_env_default("TRACE_COMPACT_LAZY_CANDIDATE_RESET", "1");
+        set_live_env_default("TRACE_COMPACT_FORCE_BBOX_ACTIVE_EXTREMA", "1");
+        set_live_env_default("TRACE_COMPACT_BBOX_ACTIVE_EXTREMA_ACTIVE_MAX_AREA", "24000");
+    }
+
+    fn set_live_env_default(name: &str, value: &str) {
+        if std::env::var_os(name).is_none() {
+            // The live binary installs these before detector work starts so the harness
+            // fast path follows the same direct-run settings as the CM5 review run.
+            unsafe {
+                std::env::set_var(name, value);
+            }
+        }
+    }
+
+    fn frame_roi_from_box(roi: RoiBox) -> FrameRoi {
+        FrameRoi {
+            x: roi.x0 as u32,
+            y: roi.y0 as u32,
+            width: roi.x1.saturating_sub(roi.x0) as u32,
+            height: roi.y1.saturating_sub(roi.y0) as u32,
+        }
+    }
+
+    fn copy_live_luma_to_frame(
+        raw_luma: &[u8],
+        width: usize,
+        dst: &mut FrameLease,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let mut rows = dst.visible_rows_mut(0)?;
+        rows.for_each_row_mut(|y, mut row| {
+            let start = y * width;
+            row.data()[..width].copy_from_slice(&raw_luma[start..start + width]);
+        });
+        Ok(())
+    }
+
+    fn materialize_live_cc_runs_mask(
+        width: usize,
+        height: usize,
+        scratch: &mut Scratch,
+        dst: &mut MaskFrame,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        scratch.mask.resize(width.saturating_mul(height), 0);
+        scratch.mask.fill(0);
+        if scratch.cc_runs.is_empty() && !scratch.trace_fused_runs.is_empty() {
+            for run in scratch.trace_fused_runs.iter().copied() {
+                let y = usize::from(run.y);
+                if y >= height {
+                    continue;
+                }
+                let x0 = usize::from(run.x0).min(width);
+                let x1 = usize::from(run.x1).min(width);
+                if x0 >= x1 {
+                    continue;
+                }
+                let start = y * width + x0;
+                let end = y * width + x1;
+                scratch.mask[start..end].fill(255);
+            }
+        } else {
+            for run in scratch.cc_runs.iter().copied() {
+                if run.y >= height {
+                    continue;
+                }
+                let x0 = run.x0.min(width);
+                let x1 = run.x1.min(width);
+                if x0 >= x1 {
+                    continue;
+                }
+                let start = run.y * width + x0;
+                let end = run.y * width + x1;
+                scratch.mask[start..end].fill(255);
+            }
+        }
+        scratch.mask_ready = true;
+        copy_scratch_mask_to_frame(scratch, width, dst)
     }
 
     #[derive(Clone, Copy, Eq, PartialEq)]
@@ -3498,7 +4000,7 @@ mod fastedge_roi {
         let mut extra_detections = ArucoDetections::default();
 
         println!(
-            "target_arch={},frames={},repeats={},roi_frontend=tilecc_hybrid_seedrun_s160_split2stripe_cap20_h56_g3_p16_w128p112c08,roi_frontend_mode={},roi_weak_pad={},roi_weak_support_min={},roi_weak_cap_x1000={},trace_mask={},trace_mask_cleanup={},quad_mode={},component_gate_mode={},contour_algorithm={},trace_roi_min_area={},trace_roi_max_area={},trace_roi_merge_gap={},trace_roi_contained_prune_parent_max_frame_percent={},trace_roi_split_size={},trace_roi_split_pad={},trace_roi_refine={},trace_roi_refine_pad={},trace_roi_refine_split_gap={},trace_roi_refine_low_gap_x100={},trace_roi_refine_min_mask_pixels={},trace_roi_refine_min_density_x1000={},trace_roi_refine_max_density_x1000={},trace_roi_refine_max_depth={},trace_roi_refine_tile_threshold={},trace_roi_refine_min_tiles={},trace_roi_refine_max_aspect_x100={},trace_roi_refine_min_side_coverage_x100={},trace_roi_refine_min_shape_sides={},trace_roi_refine_min_corner_coverage_x100={},trace_roi_refine_min_shape_corners={},trace_roi_cover_prune_x100={},trace_roi_cover_prune_min_area={},trace_roi_cover_prune_tile={},trace_roi_shape_prune_min_frame_area_x10000={},trace_roi_shape_prune_min_density_x1000={},trace_roi_shape_prune_max_aspect_x100={},trace_roi_evidence_prune_x100={},trace_roi_evidence_prune_min_area={},trace_roi_tag_gate_mode={},trace_roi_tag_gate_min_range={},trace_roi_tag_gate_min_transitions={},trace_roi_tag_gate_min_score={},trace_roi_rank_mode={},trace_roi_rank_cap={},large_roi_component_area={},pretrace_roi_box_decode_max_area={},pretrace_roi_box_decode_max_hamming={},pretrace_roi_box_before_rank={},pretrace_component_extrema_decode={},pretrace_run_extrema_decode={},pretrace_component_extrema_max_hamming={},pretrace_component_extrema_skip_min_cover_x100={},parallel_roi_trace={},parallel_roi_trace_lpt={},parallel_roi_trace_min_count={},parallel_roi_trace_min_area={},hull_dp_min_bbox_area={},hull_dp_row_points={},hull_dp_row4_max_rows={},hull_dp_max_sampled_rows={},dark_hole_quads={},dark_hole_scales_x100={},dark_hole_min_area={},dark_hole_min_side={},dark_hole_max_side={},dark_hole_max_aspect_x100={},dark_hole_min_density_x1000={},dark_hole_min_ring_sides={},dark_hole_min_ring_pixels={},dark_hole_max_quads={},dark_hole_supplemental_only={},roi_box_quads={},roi_box_scales_x100={},roi_box_single_side_offsets={},roi_box_pair_side_offsets={},predecode_variants={},predecode_variant_source={},predecode_supplemental_variant_source={},predecode_supplemental_scales_x100={},predecode_supplemental_parallelogram_corner_variants={},predecode_supplemental_split_quad_variants={},predecode_supplemental_split_segments={},predecode_supplemental_split_segments_by_aspect={},predecode_supplemental_split_min_aspect_x100={},predecode_supplemental_split_scales_x100={},predecode_supplemental_split_extra_scales_x100={},predecode_supplemental_split_extra_scale_segments={},predecode_supplemental_split_translate_offsets={},predecode_supplemental_split_translate_base={},predecode_supplemental_split_translate_scaled={},predecode_supplemental_max_variants={},predecode_supplemental_variant_grid_gate_min_total={},predecode_supplemental_variant_grid_gate_min_border={},predecode_supplemental_variant_outer_border_min_delta={},predecode_trace_variant_min_area={},predecode_trace_variant_max_area={},predecode_trace_variant_min_side={},predecode_trace_variant_max_side={},predecode_trace_variant_max_aspect_x100={},predecode_scales_x100={},predecode_all_side_offsets={},predecode_pair_side_offsets={},predecode_single_side_offsets={},predecode_scaled_single_side_scales_x100={},predecode_scaled_single_side_offsets={},predecode_translate_offsets={},predecode_bbox_rect_variants={},predecode_bbox_square_scales_x100={},predecode_parallelogram_corner_variants={},predecode_split_quad_variants={},predecode_split_segments={},predecode_split_segments_by_aspect={},predecode_split_min_aspect_x100={},predecode_split_scales_x100={},predecode_split_extra_scales_x100={},predecode_split_extra_scale_segments={},predecode_split_translate_offsets={},predecode_split_translate_base={},predecode_split_translate_scaled={},predecode_max_variants={},predecode_variants_after_base={},predecode_extra_decode_variants={},predecode_skip_detected_variants_center_px={:.1},predecode_supplemental_skip_detected_variants_center_px={:.1},predecode_variant_min_support={},predecode_variant_grid_gate_min_total={},predecode_variant_grid_gate_min_border={},predecode_variant_pregate_min_delta={},predecode_variant_pregate_min_range={},predecode_variant_pregate_point_exact={},predecode_supplemental_source_pregate_min_delta={},predecode_supplemental_source_pregate_min_range={},predecode_supplemental_variant_pregate_min_delta={},predecode_supplemental_variant_pregate_min_range={},predecode_supplemental_variant_pregate_point_exact={},decode_max_correction_bits={},decode_extra_max_correction_bits={},decode_corrected_border_gate={},decode_fast_fp_gate={},detection_dedup={},dedup_cross_id_overlap={},decode_border_min_delta={},decode=apriltag16h5_{},post=quad_dedup4px_detection_dedup20px,manifest={}",
+            "target_arch={},frames={},repeats={},roi_frontend=tilecc_hybrid_seedrun_s160_split2stripe_cap20_h56_g3_p16_w128p112c08,roi_frontend_mode={},roi_weak_pad={},roi_weak_support_min={},roi_weak_cap_x1000={},trace_mask={},trace_mask_cleanup={},quad_mode={},component_gate_mode={},contour_algorithm={},trace_roi_min_area={},trace_roi_max_area={},trace_roi_merge_gap={},trace_roi_contained_prune_parent_max_frame_percent={},trace_roi_split_size={},trace_roi_split_pad={},trace_roi_refine={},trace_roi_refine_pad={},trace_roi_refine_split_gap={},trace_roi_refine_low_gap_x100={},trace_roi_refine_min_mask_pixels={},trace_roi_refine_min_density_x1000={},trace_roi_refine_max_density_x1000={},trace_roi_refine_max_depth={},trace_roi_refine_tile_threshold={},trace_roi_refine_min_tiles={},trace_roi_refine_max_aspect_x100={},trace_roi_refine_min_side_coverage_x100={},trace_roi_refine_min_shape_sides={},trace_roi_refine_min_corner_coverage_x100={},trace_roi_refine_min_shape_corners={},trace_roi_cover_prune_x100={},trace_roi_cover_prune_min_area={},trace_roi_cover_prune_tile={},trace_roi_shape_prune_min_frame_area_x10000={},trace_roi_shape_prune_min_density_x1000={},trace_roi_shape_prune_max_aspect_x100={},trace_roi_evidence_prune_x100={},trace_roi_evidence_prune_min_area={},trace_roi_tag_gate_mode={},trace_roi_tag_gate_min_range={},trace_roi_tag_gate_min_transitions={},trace_roi_tag_gate_min_score={},trace_roi_rank_mode={},trace_roi_rank_cap={},large_roi_component_area={},pretrace_roi_box_decode_max_area={},pretrace_roi_box_decode_max_hamming={},pretrace_roi_box_before_rank={},pretrace_component_extrema_decode={},pretrace_run_extrema_decode={},pretrace_component_extrema_max_hamming={},pretrace_component_extrema_skip_min_cover_x100={},parallel_roi_trace={},parallel_roi_trace_lpt={},parallel_roi_trace_min_count={},parallel_roi_trace_min_area={},hull_dp_min_bbox_area={},hull_dp_row_points={},hull_dp_row4_max_rows={},hull_dp_max_sampled_rows={},dark_hole_quads={},dark_hole_scales_x100={},dark_hole_min_area={},dark_hole_min_side={},dark_hole_max_side={},dark_hole_max_aspect_x100={},dark_hole_min_density_x1000={},dark_hole_min_ring_sides={},dark_hole_min_ring_pixels={},dark_hole_max_quads={},dark_hole_supplemental_only={},roi_box_quads={},roi_box_scales_x100={},roi_box_single_side_offsets={},roi_box_pair_side_offsets={},predecode_variants={},predecode_variant_source={},predecode_supplemental_variant_source={},predecode_supplemental_scales_x100={},predecode_supplemental_parallelogram_corner_variants={},predecode_supplemental_split_quad_variants={},predecode_supplemental_split_segments={},predecode_supplemental_split_segments_by_aspect={},predecode_supplemental_split_min_aspect_x100={},predecode_supplemental_split_scales_x100={},predecode_supplemental_split_extra_scales_x100={},predecode_supplemental_split_extra_scale_segments={},predecode_supplemental_split_translate_offsets={},predecode_supplemental_split_translate_base={},predecode_supplemental_split_translate_scaled={},predecode_supplemental_max_variants={},predecode_supplemental_variant_grid_gate_min_total={},predecode_supplemental_variant_grid_gate_min_border={},predecode_supplemental_variant_outer_border_min_delta={},predecode_trace_variant_min_area={},predecode_trace_variant_max_area={},predecode_trace_variant_min_side={},predecode_trace_variant_max_side={},predecode_trace_variant_max_aspect_x100={},predecode_scales_x100={},predecode_all_side_offsets={},predecode_pair_side_offsets={},predecode_single_side_offsets={},predecode_scaled_single_side_scales_x100={},predecode_scaled_single_side_offsets={},predecode_translate_offsets={},predecode_scaled_translate_scales_x100={},predecode_scaled_translate_offsets={},predecode_bbox_rect_variants={},predecode_bbox_square_scales_x100={},predecode_parallelogram_corner_variants={},predecode_split_quad_variants={},predecode_split_segments={},predecode_split_segments_by_aspect={},predecode_split_min_aspect_x100={},predecode_split_scales_x100={},predecode_split_extra_scales_x100={},predecode_split_extra_scale_segments={},predecode_split_translate_offsets={},predecode_split_translate_base={},predecode_split_translate_scaled={},predecode_max_variants={},predecode_variants_after_base={},predecode_extra_decode_variants={},predecode_skip_detected_variants_center_px={:.1},predecode_supplemental_skip_detected_variants_center_px={:.1},predecode_variant_min_support={},predecode_variant_grid_gate_min_total={},predecode_variant_grid_gate_min_border={},predecode_variant_pregate_min_delta={},predecode_variant_pregate_min_range={},predecode_variant_pregate_point_exact={},predecode_supplemental_source_pregate_min_delta={},predecode_supplemental_source_pregate_min_range={},predecode_supplemental_variant_pregate_min_delta={},predecode_supplemental_variant_pregate_min_range={},predecode_supplemental_variant_pregate_point_exact={},decode_max_correction_bits={},decode_extra_max_correction_bits={},decode_corrected_border_gate={},decode_fast_fp_gate={},detection_dedup={},dedup_cross_id_overlap={},decode_border_min_delta={},decode=apriltag16h5_{},post=quad_dedup4px_detection_dedup20px,manifest={}",
             std::env::consts::ARCH,
             frames.len(),
             config.repeats,
@@ -3610,6 +4112,8 @@ mod fastedge_roi {
             super::format_i32_list(&config.predecode_scaled_single_side_scales_x100),
             super::format_i32_list(&config.predecode_scaled_single_side_offsets),
             super::format_i32_list(&config.predecode_translate_offsets),
+            super::format_i32_list(&config.predecode_scaled_translate_scales_x100),
+            super::format_i32_list(&config.predecode_scaled_translate_offsets),
             config.predecode_bbox_rect_variants,
             super::format_i32_list(&config.predecode_bbox_square_scales_x100),
             config.predecode_parallelogram_corner_variants,
@@ -4154,6 +4658,13 @@ mod fastedge_roi {
                     mask_pixels
                 };
                 if !config.dark_hole_supplemental_only {
+                    if dark_hole_quad_config.enabled {
+                        materialize_scratch_mask_from_binary_runs(
+                            frame,
+                            &mut scratch,
+                            binary_runs.as_slice(),
+                        );
+                    }
                     append_dark_hole_quads(
                         frame,
                         &mut scratch,
@@ -4185,7 +4696,9 @@ mod fastedge_roi {
                         &mut roi_quads,
                     );
                 }
-                dedup_roi_quads_before_decode(&mut roi_quads);
+                if !env_flag("FASTEDGE_SKIP_QUAD_DEDUP") {
+                    dedup_roi_quads_before_decode(&mut roi_quads);
+                }
                 let decode_quads = if config.predecode_variants {
                     let predecode_source_quads =
                         if predecode_variant_source == PredecodeVariantSource::All {
@@ -4206,9 +4719,17 @@ mod fastedge_roi {
                         &config.predecode_scaled_single_side_scales_x100,
                         &config.predecode_scaled_single_side_offsets,
                         &config.predecode_translate_offsets,
+                        &config.predecode_scaled_translate_scales_x100,
+                        &config.predecode_scaled_translate_offsets,
                         config.predecode_bbox_rect_variants,
                         &config.predecode_bbox_square_scales_x100,
                         config.predecode_parallelogram_corner_variants,
+                        &config.predecode_corner_offsets,
+                        config.predecode_module_shape_variants,
+                        &config.predecode_module_shape_scales_x100,
+                        &config.predecode_module_shape_aspects_x100,
+                        &config.predecode_module_shape_skews_x100,
+                        &config.predecode_module_shape_yskews_x100,
                         config.predecode_split_quad_variants,
                         &config.predecode_split_segments,
                         config.predecode_split_segments_by_aspect,
@@ -4254,6 +4775,9 @@ mod fastedge_roi {
                     let decode_variant_quads = if predecode_grid_pregate_enabled(
                         config.predecode_variant_pregate_min_delta,
                         config.predecode_variant_pregate_min_range,
+                    ) || predecode_point_pregate_enabled(
+                        config.predecode_variant_pregate_point_exact,
+                        config.predecode_variant_pregate_point_max_hamming,
                     ) {
                         filter_predecode_quads_by_grid_pregate(
                             &source_frames[index],
@@ -4336,9 +4860,17 @@ mod fastedge_roi {
                                 &config.predecode_scaled_single_side_scales_x100,
                                 &config.predecode_scaled_single_side_offsets,
                                 &config.predecode_translate_offsets,
+                                &config.predecode_scaled_translate_scales_x100,
+                                &config.predecode_scaled_translate_offsets,
                                 config.predecode_bbox_rect_variants,
                                 &config.predecode_bbox_square_scales_x100,
                                 supplemental_predecode_build.parallelogram_corner_variants,
+                                &config.predecode_corner_offsets,
+                                config.predecode_module_shape_variants,
+                                &config.predecode_module_shape_scales_x100,
+                                &config.predecode_module_shape_aspects_x100,
+                                &config.predecode_module_shape_skews_x100,
+                                &config.predecode_module_shape_yskews_x100,
                                 supplemental_predecode_build.split_quad_variants,
                                 supplemental_predecode_build.split_segments,
                                 supplemental_predecode_build.split_segments_by_aspect,
@@ -4361,10 +4893,13 @@ mod fastedge_roi {
                             )?;
                         let supplemental_decode_quads = &supplemental_variant_quads;
                         let supplemental_decode_quads = if !supplemental_variant_pregate_fused
-                            && predecode_grid_pregate_enabled(
+                            && (predecode_grid_pregate_enabled(
                                 config.predecode_supplemental_variant_pregate_min_delta,
                                 config.predecode_supplemental_variant_pregate_min_range,
-                            ) {
+                            ) || predecode_point_pregate_enabled(
+                                config.predecode_supplemental_variant_pregate_point_exact,
+                                config.predecode_supplemental_variant_pregate_point_max_hamming,
+                            )) {
                             filter_predecode_quads_by_grid_pregate(
                                 &source_frames[index],
                                 supplemental_decode_quads,
@@ -4430,6 +4965,14 @@ mod fastedge_roi {
                 }
                 if config.decode_fast_fp_gate {
                     filter_detections_by_fast_false_positive_gate(
+                        &source_frames[index],
+                        &mut detections,
+                        &dictionary_lookup,
+                    )?;
+                }
+                replace_detections_with_same_id_geometry_alternates(&mut detections);
+                if config.dedup_cross_id_overlap {
+                    dedup_cross_id_overlaps_by_grid_evidence(
                         &source_frames[index],
                         &mut detections,
                         &dictionary_lookup,
@@ -5145,6 +5688,13 @@ mod fastedge_roi {
                     }
                 }
                 if !config.dark_hole_supplemental_only {
+                    if dark_hole_quad_config.enabled {
+                        materialize_scratch_mask_from_binary_runs(
+                            frame,
+                            &mut scratch,
+                            binary_runs.as_slice(),
+                        );
+                    }
                     append_dark_hole_quads(
                         frame,
                         &mut scratch,
@@ -5181,7 +5731,9 @@ mod fastedge_roi {
                 let quad_count = roi_quads.items.len();
 
                 let quad_dedup_start = Instant::now();
-                dedup_roi_quads_before_decode(&mut roi_quads);
+                if !env_flag("FASTEDGE_SKIP_QUAD_DEDUP") {
+                    dedup_roi_quads_before_decode(&mut roi_quads);
+                }
                 let quad_dedup_us = elapsed_us(quad_dedup_start);
                 let dedup_quad_count = roi_quads.items.len();
 
@@ -5206,9 +5758,17 @@ mod fastedge_roi {
                         &config.predecode_scaled_single_side_scales_x100,
                         &config.predecode_scaled_single_side_offsets,
                         &config.predecode_translate_offsets,
+                        &config.predecode_scaled_translate_scales_x100,
+                        &config.predecode_scaled_translate_offsets,
                         config.predecode_bbox_rect_variants,
                         &config.predecode_bbox_square_scales_x100,
                         config.predecode_parallelogram_corner_variants,
+                        &config.predecode_corner_offsets,
+                        config.predecode_module_shape_variants,
+                        &config.predecode_module_shape_scales_x100,
+                        &config.predecode_module_shape_aspects_x100,
+                        &config.predecode_module_shape_skews_x100,
+                        &config.predecode_module_shape_yskews_x100,
                         config.predecode_split_quad_variants,
                         &config.predecode_split_segments,
                         config.predecode_split_segments_by_aspect,
@@ -5245,8 +5805,35 @@ mod fastedge_roi {
                 let mut supplemental_variant_skip_us = 0.0f64;
                 let mut supplemental_variant_pregate_us = 0.0f64;
                 let mut decode_supplemental_variants_us = 0.0f64;
+                let base_pregate_min_delta = env_i16("PREDECODE_BASE_PREGATE_MIN_DELTA", 0);
+                let base_pregate_min_range = env_i16("PREDECODE_BASE_PREGATE_MIN_RANGE", 0);
+                let base_pregate_point_exact = env_flag("PREDECODE_BASE_PREGATE_POINT_EXACT");
+                let base_pregate_point_max_hamming =
+                    env_i16("PREDECODE_BASE_PREGATE_POINT_MAX_HAMMING", -1);
                 if config.predecode_variants && config.predecode_variants_after_base {
                     let decode_base_start = Instant::now();
+                    let base_decode_quads = if predecode_grid_pregate_enabled(
+                        base_pregate_min_delta,
+                        base_pregate_min_range,
+                    ) || predecode_point_pregate_enabled(
+                        base_pregate_point_exact,
+                        base_pregate_point_max_hamming,
+                    ) {
+                        filter_predecode_quads_by_grid_pregate(
+                            &source_frames[index],
+                            &roi_quads,
+                            base_pregate_min_delta,
+                            base_pregate_min_range,
+                            base_pregate_point_exact,
+                            base_pregate_point_max_hamming,
+                            &dictionary_key_bits16,
+                            &dictionary_min_hamming16,
+                            &mut pregated_variant_quads,
+                        )?;
+                        &pregated_variant_quads
+                    } else {
+                        &roi_quads
+                    };
                     decode_quads_into_union(
                         &mut decoder,
                         extra_decoder.as_mut(),
@@ -5254,7 +5841,7 @@ mod fastedge_roi {
                         &mut base_extra_decode_quads,
                         &mut base_primary_decode_keys,
                         &source_frames[index],
-                        &roi_quads,
+                        base_decode_quads,
                         &mut detections,
                     )?;
                     decode_base_us = elapsed_us(decode_base_start);
@@ -5273,6 +5860,9 @@ mod fastedge_roi {
                     let decode_variant_quads = if predecode_grid_pregate_enabled(
                         config.predecode_variant_pregate_min_delta,
                         config.predecode_variant_pregate_min_range,
+                    ) || predecode_point_pregate_enabled(
+                        config.predecode_variant_pregate_point_exact,
+                        config.predecode_variant_pregate_point_max_hamming,
                     ) {
                         filter_predecode_quads_by_grid_pregate(
                             &source_frames[index],
@@ -5363,9 +5953,17 @@ mod fastedge_roi {
                                 &config.predecode_scaled_single_side_scales_x100,
                                 &config.predecode_scaled_single_side_offsets,
                                 &config.predecode_translate_offsets,
+                                &config.predecode_scaled_translate_scales_x100,
+                                &config.predecode_scaled_translate_offsets,
                                 config.predecode_bbox_rect_variants,
                                 &config.predecode_bbox_square_scales_x100,
                                 supplemental_predecode_build.parallelogram_corner_variants,
+                                &config.predecode_corner_offsets,
+                                config.predecode_module_shape_variants,
+                                &config.predecode_module_shape_scales_x100,
+                                &config.predecode_module_shape_aspects_x100,
+                                &config.predecode_module_shape_skews_x100,
+                                &config.predecode_module_shape_yskews_x100,
                                 supplemental_predecode_build.split_quad_variants,
                                 supplemental_predecode_build.split_segments,
                                 supplemental_predecode_build.split_segments_by_aspect,
@@ -5393,10 +5991,13 @@ mod fastedge_roi {
                         supplemental_variant_skip_us = elapsed_us(supplemental_variant_skip_start);
                         let supplemental_variant_pregate_start = Instant::now();
                         let supplemental_decode_quads = if !supplemental_variant_pregate_fused
-                            && predecode_grid_pregate_enabled(
+                            && (predecode_grid_pregate_enabled(
                                 config.predecode_supplemental_variant_pregate_min_delta,
                                 config.predecode_supplemental_variant_pregate_min_range,
-                            ) {
+                            ) || predecode_point_pregate_enabled(
+                                config.predecode_supplemental_variant_pregate_point_exact,
+                                config.predecode_supplemental_variant_pregate_point_max_hamming,
+                            )) {
                             filter_predecode_quads_by_grid_pregate(
                                 &source_frames[index],
                                 supplemental_decode_quads,
@@ -5441,6 +6042,28 @@ mod fastedge_roi {
                     }
                 } else {
                     let decode_base_start = Instant::now();
+                    let base_decode_quads = if predecode_grid_pregate_enabled(
+                        base_pregate_min_delta,
+                        base_pregate_min_range,
+                    ) || predecode_point_pregate_enabled(
+                        base_pregate_point_exact,
+                        base_pregate_point_max_hamming,
+                    ) {
+                        filter_predecode_quads_by_grid_pregate(
+                            &source_frames[index],
+                            decode_quads,
+                            base_pregate_min_delta,
+                            base_pregate_min_range,
+                            base_pregate_point_exact,
+                            base_pregate_point_max_hamming,
+                            &dictionary_key_bits16,
+                            &dictionary_min_hamming16,
+                            &mut pregated_variant_quads,
+                        )?;
+                        &pregated_variant_quads
+                    } else {
+                        decode_quads
+                    };
                     decode_quads_into_union(
                         &mut decoder,
                         extra_decoder.as_mut(),
@@ -5448,7 +6071,7 @@ mod fastedge_roi {
                         &mut base_extra_decode_quads,
                         &mut base_primary_decode_keys,
                         &source_frames[index],
-                        decode_quads,
+                        base_decode_quads,
                         &mut detections,
                     )?;
                     decode_base_us = elapsed_us(decode_base_start);
@@ -5477,6 +6100,14 @@ mod fastedge_roi {
                 }
                 if config.decode_fast_fp_gate {
                     filter_detections_by_fast_false_positive_gate(
+                        &source_frames[index],
+                        &mut detections,
+                        &dictionary_lookup,
+                    )?;
+                }
+                replace_detections_with_same_id_geometry_alternates(&mut detections);
+                if config.dedup_cross_id_overlap {
+                    dedup_cross_id_overlaps_by_grid_evidence(
                         &source_frames[index],
                         &mut detections,
                         &dictionary_lookup,
@@ -7286,6 +7917,13 @@ mod fastedge_roi {
                 }
             }
             if !config.dark_hole_supplemental_only {
+                if dark_hole_quad_config.enabled {
+                    materialize_scratch_mask_from_binary_runs(
+                        frame,
+                        scratch,
+                        binary_runs.as_slice(),
+                    );
+                }
                 append_dark_hole_quads(
                     frame,
                     scratch,
@@ -7318,7 +7956,9 @@ mod fastedge_roi {
                 );
             }
 
-            dedup_roi_quads_before_decode(roi_quads);
+            if !env_flag("FASTEDGE_SKIP_QUAD_DEDUP") {
+                dedup_roi_quads_before_decode(roi_quads);
+            }
             let decode_quads = if config.predecode_variants {
                 let predecode_source_quads =
                     if predecode_variant_source == PredecodeVariantSource::All {
@@ -7339,9 +7979,17 @@ mod fastedge_roi {
                     &config.predecode_scaled_single_side_scales_x100,
                     &config.predecode_scaled_single_side_offsets,
                     &config.predecode_translate_offsets,
+                    &config.predecode_scaled_translate_scales_x100,
+                    &config.predecode_scaled_translate_offsets,
                     config.predecode_bbox_rect_variants,
                     &config.predecode_bbox_square_scales_x100,
                     config.predecode_parallelogram_corner_variants,
+                    &config.predecode_corner_offsets,
+                    config.predecode_module_shape_variants,
+                    &config.predecode_module_shape_scales_x100,
+                    &config.predecode_module_shape_aspects_x100,
+                    &config.predecode_module_shape_skews_x100,
+                    &config.predecode_module_shape_yskews_x100,
                     config.predecode_split_quad_variants,
                     &config.predecode_split_segments,
                     config.predecode_split_segments_by_aspect,
@@ -7466,6 +8114,9 @@ mod fastedge_roi {
                 let decode_variant_quads = if predecode_grid_pregate_enabled(
                     config.predecode_variant_pregate_min_delta,
                     config.predecode_variant_pregate_min_range,
+                ) || predecode_point_pregate_enabled(
+                    config.predecode_variant_pregate_point_exact,
+                    config.predecode_variant_pregate_point_max_hamming,
                 ) {
                     filter_predecode_quads_by_grid_pregate(
                         &source_frames[frame_index],
@@ -7586,9 +8237,17 @@ mod fastedge_roi {
                             &config.predecode_scaled_single_side_scales_x100,
                             &config.predecode_scaled_single_side_offsets,
                             &config.predecode_translate_offsets,
+                            &config.predecode_scaled_translate_scales_x100,
+                            &config.predecode_scaled_translate_offsets,
                             config.predecode_bbox_rect_variants,
                             &config.predecode_bbox_square_scales_x100,
                             supplemental_predecode_build.parallelogram_corner_variants,
+                            &config.predecode_corner_offsets,
+                            config.predecode_module_shape_variants,
+                            &config.predecode_module_shape_scales_x100,
+                            &config.predecode_module_shape_aspects_x100,
+                            &config.predecode_module_shape_skews_x100,
+                            &config.predecode_module_shape_yskews_x100,
                             supplemental_predecode_build.split_quad_variants,
                             supplemental_predecode_build.split_segments,
                             supplemental_predecode_build.split_segments_by_aspect,
@@ -7611,10 +8270,13 @@ mod fastedge_roi {
                         )?;
                     let supplemental_decode_quads = &supplemental_variant_quads;
                     let supplemental_decode_quads = if !supplemental_variant_pregate_fused
-                        && predecode_grid_pregate_enabled(
+                        && (predecode_grid_pregate_enabled(
                             config.predecode_supplemental_variant_pregate_min_delta,
                             config.predecode_supplemental_variant_pregate_min_range,
-                        ) {
+                        ) || predecode_point_pregate_enabled(
+                            config.predecode_supplemental_variant_pregate_point_exact,
+                            config.predecode_supplemental_variant_pregate_point_max_hamming,
+                        )) {
                         filter_predecode_quads_by_grid_pregate(
                             &source_frames[frame_index],
                             supplemental_decode_quads,
@@ -7714,6 +8376,14 @@ mod fastedge_roi {
             }
             if config.decode_fast_fp_gate {
                 filter_detections_by_fast_false_positive_gate(
+                    &source_frames[frame_index],
+                    detections,
+                    &dictionary_lookup,
+                )?;
+            }
+            replace_detections_with_same_id_geometry_alternates(detections);
+            if config.dedup_cross_id_overlap {
+                dedup_cross_id_overlaps_by_grid_evidence(
                     &source_frames[frame_index],
                     detections,
                     &dictionary_lookup,
@@ -10629,16 +11299,15 @@ mod fastedge_roi {
     }
 
     fn dedup_roi_quads_before_decode(quads: &mut ArucoQuads) {
-        const CENTER_DIST_PX: f32 = 4.0;
-        const MIN_AREA_RATIO: f32 = 0.70;
-        const MAX_CORNER_DIST_PX: f32 = 8.0;
-
         if quads.items.len() <= 1 {
             return;
         }
 
-        let center_dist2 = CENTER_DIST_PX * CENTER_DIST_PX;
-        let max_corner_dist2 = MAX_CORNER_DIST_PX * MAX_CORNER_DIST_PX;
+        let center_dist_px = env_f32("FASTEDGE_QUAD_DEDUP_CENTER_PX", 4.0);
+        let min_area_ratio = env_f32("FASTEDGE_QUAD_DEDUP_MIN_AREA_RATIO", 0.70);
+        let max_corner_dist_px = env_f32("FASTEDGE_QUAD_DEDUP_MAX_CORNER_PX", 8.0);
+        let center_dist2 = center_dist_px * center_dist_px;
+        let max_corner_dist2 = max_corner_dist_px * max_corner_dist_px;
         let mut kept_len = 0usize;
         'read: for read_index in 0..quads.items.len() {
             let quad = quads.items[read_index];
@@ -10654,7 +11323,7 @@ mod fastedge_roi {
                 }
                 let existing_area = quad_area(&existing);
                 let larger = area.max(existing_area);
-                if larger > 0.0 && area.min(existing_area) / larger < MIN_AREA_RATIO {
+                if larger > 0.0 && area.min(existing_area) / larger < min_area_ratio {
                     continue;
                 }
                 if quad_avg_corner_dist2(&quad, &existing) > max_corner_dist2 {
@@ -10760,10 +11429,24 @@ mod fastedge_roi {
             return Ok(());
         }
 
+        let interior_margin = env_usize("EIDOS_DECODE_OUTER_BORDER_GATE_INTERIOR_MARGIN", 0) as i32;
         detections.items.retain(|detection| {
+            if interior_margin > 0
+                && quad_frame_border_margin(detection.quad, width, height) <= interior_margin
+            {
+                return true;
+            }
             detection_outer_border_contrast_passes(data, width, height, detection.quad, min_delta)
         });
         Ok(())
+    }
+
+    fn quad_frame_border_margin(quad: ArucoQuad, width: usize, height: usize) -> i32 {
+        let (min_x, min_y, max_x, max_y) = quad_bbox(quad);
+        min_x
+            .min(min_y)
+            .min(width.saturating_sub(1) as i32 - max_x)
+            .min(height.saturating_sub(1) as i32 - max_y)
     }
 
     fn detection_outer_border_contrast_passes(
@@ -10880,8 +11563,9 @@ mod fastedge_roi {
         if clipped_top_partial || clipped_bottom_partial {
             return true;
         }
-        let clipped_right_partial =
-            max_x >= width as i32 - 1 && center_x > width as f32 * 0.94 && quad_poly_area < 8_000.0;
+        let clipped_right_partial = max_x >= width as i32 - 1
+            && center_x > width as f32 * 0.94
+            && quad_poly_area < 20_000.0;
         if clipped_right_partial {
             return true;
         }
@@ -11163,6 +11847,221 @@ mod fastedge_roi {
         marker_bytes[index / 8] & (1 << (7 - (index % 8))) != 0
     }
 
+    #[derive(Clone, Copy, Debug, Default)]
+    struct DetectionGridEvidenceScore {
+        total_correct: u8,
+        border_correct: u8,
+        p10_margin2: i16,
+        median_margin2: i16,
+    }
+
+    fn dedup_cross_id_overlaps_by_grid_evidence(
+        frame: &FrameLease,
+        detections: &mut ArucoDetections,
+        lookup: &DictionaryLookupTable,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        if detections.items.len() <= 1 {
+            return Ok(());
+        }
+
+        let mut has_cross_id_overlap = false;
+        'scan: for left_index in 0..detections.items.len() {
+            let left = detections.items[left_index];
+            for right in detections.items[(left_index + 1)..].iter().copied() {
+                if left.id != right.id
+                    && detections_likely_share_physical_tag(left.quad, right.quad)
+                {
+                    has_cross_id_overlap = true;
+                    break 'scan;
+                }
+            }
+        }
+        if !has_cross_id_overlap {
+            return Ok(());
+        }
+
+        let source = luma_source(frame, LumaPolicy::PreferNative)?;
+        let rows = source.rows()?;
+        let Some(data) = rows.contiguous_data() else {
+            return Ok(());
+        };
+        let width = rows.width();
+        let height = rows.len();
+        if width == 0 || height == 0 || data.len() < width.saturating_mul(height) {
+            return Ok(());
+        }
+
+        let mut scores = Vec::with_capacity(detections.items.len());
+        scores.extend(detections.items.iter().copied().map(|detection| {
+            detection_grid_evidence_score(
+                data,
+                width,
+                height,
+                detection.quad,
+                detection.id,
+                detection.rotation,
+                lookup,
+            )
+        }));
+
+        let mut kept_scores = Vec::with_capacity(detections.items.len());
+        let mut kept_len = 0usize;
+        'read: for read_index in 0..detections.items.len() {
+            let detection = detections.items[read_index];
+            let score = scores[read_index];
+            for kept_index in 0..kept_len {
+                let existing = detections.items[kept_index];
+                if existing.id == detection.id
+                    || !detections_likely_share_physical_tag(existing.quad, detection.quad)
+                {
+                    continue;
+                }
+                if detection_grid_evidence_prefer(
+                    detection,
+                    score,
+                    existing,
+                    kept_scores[kept_index],
+                ) {
+                    detections.items[kept_index] = detection;
+                    kept_scores[kept_index] = score;
+                }
+                continue 'read;
+            }
+            if kept_len != read_index {
+                detections.items[kept_len] = detection;
+            }
+            if kept_scores.len() == kept_len {
+                kept_scores.push(score);
+            } else {
+                kept_scores[kept_len] = score;
+            }
+            kept_len += 1;
+        }
+        detections.items.truncate(kept_len);
+        Ok(())
+    }
+
+    fn detection_grid_evidence_prefer(
+        candidate: ArucoDetection2d,
+        candidate_score: DetectionGridEvidenceScore,
+        existing: ArucoDetection2d,
+        existing_score: DetectionGridEvidenceScore,
+    ) -> bool {
+        if candidate.hamming_distance != existing.hamming_distance {
+            return candidate.hamming_distance < existing.hamming_distance;
+        }
+        let candidate_rank = (
+            candidate_score.total_correct,
+            candidate_score.border_correct,
+            candidate_score.p10_margin2,
+            candidate_score.median_margin2,
+        );
+        let existing_rank = (
+            existing_score.total_correct,
+            existing_score.border_correct,
+            existing_score.p10_margin2,
+            existing_score.median_margin2,
+        );
+        candidate_rank > existing_rank
+    }
+
+    fn detection_grid_evidence_score(
+        data: &[u8],
+        width: usize,
+        height: usize,
+        quad: ArucoQuad,
+        id: u32,
+        rotation: u8,
+        lookup: &DictionaryLookupTable,
+    ) -> DetectionGridEvidenceScore {
+        let Some(marker_bytes) = lookup_marker_bytes(lookup, id, rotation) else {
+            return DetectionGridEvidenceScore::default();
+        };
+
+        let mut border_values = [0u8; 20];
+        let mut border_count = 0usize;
+        let mut payload_values = [0u8; 16];
+        let mut payload_count = 0usize;
+        for gy in 0..6 {
+            let v = (gy as f32 + 0.5) / 6.0;
+            for gx in 0..6 {
+                let u = (gx as f32 + 0.5) / 6.0;
+                let (sx, sy) = aruco_quad_sample_point(quad, u, v);
+                let value =
+                    mean3x3_clamped_u8(data, width, height, sx.round() as i32, sy.round() as i32);
+                if gx == 0 || gy == 0 || gx == 5 || gy == 5 {
+                    border_values[border_count] = value;
+                    border_count += 1;
+                } else {
+                    payload_values[payload_count] = value;
+                    payload_count += 1;
+                }
+            }
+        }
+        if border_count != 20 || payload_count != 16 {
+            return DetectionGridEvidenceScore::default();
+        }
+
+        let mut dark_values = [0u8; 36];
+        let mut dark_count = 0usize;
+        let mut white_values = [0u8; 16];
+        let mut white_count = 0usize;
+        for (index, value) in payload_values[..payload_count].iter().copied().enumerate() {
+            if marker_bit(marker_bytes, index) {
+                white_values[white_count] = value;
+                white_count += 1;
+            } else {
+                dark_values[dark_count] = value;
+                dark_count += 1;
+            }
+        }
+        for value in border_values[..border_count].iter().copied() {
+            dark_values[dark_count] = value;
+            dark_count += 1;
+        }
+        if dark_count == 0 || white_count == 0 {
+            return DetectionGridEvidenceScore::default();
+        }
+
+        dark_values[..dark_count].sort_unstable();
+        white_values[..white_count].sort_unstable();
+        let threshold2 =
+            i16::from(dark_values[dark_count / 2]) + i16::from(white_values[white_count / 2]);
+
+        let mut payload_correct = 0u8;
+        let mut border_correct = 0u8;
+        let mut margins2 = [0i16; 36];
+        let mut margin_count = 0usize;
+        for (index, value) in payload_values[..payload_count].iter().copied().enumerate() {
+            let value2 = i16::from(value) * 2;
+            let is_white = marker_bit(marker_bytes, index);
+            if (value2 >= threshold2) == is_white {
+                payload_correct = payload_correct.saturating_add(1);
+            }
+            margins2[margin_count] = if is_white {
+                value2 - threshold2
+            } else {
+                threshold2 - value2
+            };
+            margin_count += 1;
+        }
+        for value in border_values[..border_count].iter().copied() {
+            let margin2 = threshold2 - i16::from(value) * 2;
+            if margin2 > 0 {
+                border_correct = border_correct.saturating_add(1);
+            }
+            margins2[margin_count] = margin2;
+            margin_count += 1;
+        }
+        margins2[..margin_count].sort_unstable();
+        DetectionGridEvidenceScore {
+            total_correct: payload_correct.saturating_add(border_correct),
+            border_correct,
+            p10_margin2: margins2[3.min(margin_count.saturating_sub(1))],
+            median_margin2: margins2[margin_count / 2],
+        }
+    }
+
     fn quad_diagonal_ratio(quad: ArucoQuad) -> f32 {
         let diag0 = point_distance(quad.corners[0], quad.corners[2]);
         let diag1 = point_distance(quad.corners[1], quad.corners[3]);
@@ -11228,6 +12127,94 @@ mod fastedge_roi {
         ((sum + 4) / 9) as u8
     }
 
+    fn replace_detections_with_same_id_geometry_alternates(detections: &mut ArucoDetections) {
+        if !env_flag("EIDOS_DECODE_SAME_ID_GEOM_ALT_REPLACE") || detections.items.len() <= 1 {
+            return;
+        }
+
+        let center_px = env_f32("EIDOS_DECODE_GEOM_ALT_CENTER_PX", 90.0).max(0.0);
+        let center_dist2 = center_px * center_px;
+        let min_iou = env_f32("EIDOS_DECODE_GEOM_ALT_MIN_IOU", 0.35).clamp(0.0, 1.0);
+        let min_area_ratio = env_f32("EIDOS_DECODE_GEOM_ALT_MIN_AREA_RATIO", 0.55).clamp(0.0, 1.0);
+        let max_area_ratio = env_f32("EIDOS_DECODE_GEOM_ALT_MAX_AREA_RATIO", 1.35).max(1.0);
+        let mut drop = vec![false; detections.items.len()];
+
+        for index in 0..detections.items.len() {
+            if drop[index] {
+                continue;
+            }
+            let current = detections.items[index];
+            if !quad_is_axis_aligned_bbox_like(current.quad) {
+                continue;
+            }
+            let current_center = quad_center(&current.quad);
+            let current_area = quad_area(&current.quad).max(1.0);
+            let mut best_index = None;
+            let mut best_score = f32::MIN;
+            for candidate_index in (index + 1)..detections.items.len() {
+                if drop[candidate_index] {
+                    continue;
+                }
+                let candidate = detections.items[candidate_index];
+                if candidate.id != current.id
+                    || candidate.hamming_distance > current.hamming_distance
+                    || quad_is_axis_aligned_bbox_like(candidate.quad)
+                {
+                    continue;
+                }
+                let candidate_area = quad_area(&candidate.quad).max(1.0);
+                let area_ratio = candidate_area / current_area;
+                if area_ratio < min_area_ratio || area_ratio > max_area_ratio {
+                    continue;
+                }
+                let candidate_center = quad_center(&candidate.quad);
+                let dx = candidate_center.0 - current_center.0;
+                let dy = candidate_center.1 - current_center.1;
+                let dist2 = dx * dx + dy * dy;
+                if dist2 > center_dist2 {
+                    continue;
+                }
+                let iou = quad_bbox_iou(current.quad, candidate.quad);
+                if iou < min_iou {
+                    continue;
+                }
+                let score = iou - dist2 / center_dist2.max(1.0);
+                if score > best_score {
+                    best_score = score;
+                    best_index = Some(candidate_index);
+                }
+            }
+            if let Some(candidate_index) = best_index {
+                detections.items[index] = detections.items[candidate_index];
+                drop[candidate_index] = true;
+            }
+        }
+
+        let mut kept_len = 0usize;
+        for read_index in 0..detections.items.len() {
+            if drop[read_index] {
+                continue;
+            }
+            if kept_len != read_index {
+                detections.items[kept_len] = detections.items[read_index];
+            }
+            kept_len += 1;
+        }
+        detections.items.truncate(kept_len);
+    }
+
+    fn quad_is_axis_aligned_bbox_like(quad: ArucoQuad) -> bool {
+        let (x0, y0, x1, y1) = quad_bbox(quad);
+        for point in quad.corners {
+            let on_x_edge = (point.x - x0).abs() <= 1 || (point.x - x1).abs() <= 1;
+            let on_y_edge = (point.y - y0).abs() <= 1 || (point.y - y1).abs() <= 1;
+            if !on_x_edge || !on_y_edge {
+                return false;
+            }
+        }
+        true
+    }
+
     fn dedup_detections_after_decode(
         detections: &mut ArucoDetections,
         detection_dedup: bool,
@@ -11236,15 +12223,232 @@ mod fastedge_roi {
         if !detection_dedup {
             return;
         }
+        if env_flag("FASTEDGE_FAST_DETECTION_DEDUP") {
+            dedup_detections_after_decode_cached(detections, dedup_cross_id_overlap);
+            return;
+        }
         dedup_detections_prefer_first(detections, 20.0, 0.40);
         if dedup_cross_id_overlap {
             dedup_overlapping_detections_prefer_first_any_id(detections);
         }
-        detections.dedup_spatial(SpatialMergeConfig {
-            center_dist_px: 4.0,
-            min_area_ratio: 0.70,
-            max_corner_dist_px: 0.0,
-        });
+        dedup_detections_spatial_local(detections, 4.0, 0.70);
+    }
+
+    #[derive(Clone, Copy)]
+    struct DetectionDedupMeta {
+        detection: ArucoDetection2d,
+        center_x: f32,
+        center_y: f32,
+        area: f32,
+        bbox: (i32, i32, i32, i32),
+        bbox_w: usize,
+        bbox_h: usize,
+    }
+
+    fn dedup_detections_after_decode_cached(
+        detections: &mut ArucoDetections,
+        dedup_cross_id_overlap: bool,
+    ) {
+        if detections.items.len() <= 1 {
+            return;
+        }
+        let mut metas = Vec::with_capacity(detections.items.len());
+        metas.extend(detections.items.iter().copied().map(detection_dedup_meta));
+        dedup_detection_metas_prefer_first(&mut metas, 20.0, 0.40, true);
+        if dedup_cross_id_overlap {
+            dedup_detection_metas_overlapping_any_id(&mut metas);
+        }
+        dedup_detection_metas_spatial_local(&mut metas, 4.0, 0.70);
+        detections.items.clear();
+        detections.items.reserve(metas.len());
+        detections
+            .items
+            .extend(metas.into_iter().map(|meta| meta.detection));
+    }
+
+    #[inline(always)]
+    fn detection_dedup_meta(detection: ArucoDetection2d) -> DetectionDedupMeta {
+        let center = quad_center(&detection.quad);
+        let area = quad_area(&detection.quad);
+        let bbox = quad_bbox(detection.quad);
+        let bbox_w = bbox.2.saturating_sub(bbox.0).max(0) as usize;
+        let bbox_h = bbox.3.saturating_sub(bbox.1).max(0) as usize;
+        DetectionDedupMeta {
+            detection,
+            center_x: center.0,
+            center_y: center.1,
+            area,
+            bbox,
+            bbox_w,
+            bbox_h,
+        }
+    }
+
+    fn dedup_detection_metas_prefer_first(
+        metas: &mut Vec<DetectionDedupMeta>,
+        center_dist_px: f32,
+        min_area_ratio: f32,
+        require_same_id: bool,
+    ) {
+        let dist2 = center_dist_px.max(0.0).powi(2);
+        if metas.len() <= 1 || dist2 <= 0.0 {
+            return;
+        }
+        let min_area_ratio = min_area_ratio.clamp(0.0, 1.0);
+        let mut kept_len = 0usize;
+        'read: for read_index in 0..metas.len() {
+            let detection = metas[read_index];
+            for existing in &metas[..kept_len] {
+                if require_same_id && existing.detection.id != detection.detection.id {
+                    continue;
+                }
+                let dx = detection.center_x - existing.center_x;
+                let dy = detection.center_y - existing.center_y;
+                if dx * dx + dy * dy > dist2 {
+                    continue;
+                }
+                if min_area_ratio > 0.0 {
+                    let larger = detection.area.max(existing.area);
+                    if larger > 0.0 && detection.area.min(existing.area) / larger < min_area_ratio {
+                        continue;
+                    }
+                }
+                continue 'read;
+            }
+            if kept_len != read_index {
+                metas[kept_len] = detection;
+            }
+            kept_len += 1;
+        }
+        metas.truncate(kept_len);
+    }
+
+    fn dedup_detection_metas_overlapping_any_id(metas: &mut Vec<DetectionDedupMeta>) {
+        if metas.len() <= 1 {
+            return;
+        }
+        let mut kept_len = 0usize;
+        'read: for read_index in 0..metas.len() {
+            let detection = metas[read_index];
+            for existing_index in 0..kept_len {
+                let existing = metas[existing_index];
+                if detection_metas_likely_share_physical_tag(existing, detection) {
+                    if detection.detection.hamming_distance < existing.detection.hamming_distance {
+                        metas[existing_index] = detection;
+                    }
+                    continue 'read;
+                }
+            }
+            if kept_len != read_index {
+                metas[kept_len] = detection;
+            }
+            kept_len += 1;
+        }
+        metas.truncate(kept_len);
+    }
+
+    fn dedup_detection_metas_spatial_local(
+        metas: &mut Vec<DetectionDedupMeta>,
+        center_dist_px: f32,
+        min_area_ratio: f32,
+    ) {
+        if metas.len() <= 1 {
+            return;
+        }
+        metas.sort_by(|a, b| b.area.total_cmp(&a.area));
+        dedup_detection_metas_prefer_first(metas, center_dist_px, min_area_ratio, false);
+        metas.sort_by_key(|meta| meta.detection.id);
+    }
+
+    #[inline(always)]
+    fn detection_metas_likely_share_physical_tag(
+        a: DetectionDedupMeta,
+        b: DetectionDedupMeta,
+    ) -> bool {
+        let a_area = a.bbox_w.saturating_mul(a.bbox_h) as f32;
+        let b_area = b.bbox_w.saturating_mul(b.bbox_h) as f32;
+        if a_area <= 0.0 || b_area <= 0.0 {
+            return false;
+        }
+        if a_area.min(b_area) / a_area.max(b_area) < 0.35 {
+            return false;
+        }
+
+        let dx = a.center_x - b.center_x;
+        let dy = a.center_y - b.center_y;
+        let side_scale =
+            ((a.bbox_w + a.bbox_h + b.bbox_w + b.bbox_h) as f32 * 0.125).clamp(8.0, 34.0);
+        if dx * dx + dy * dy > side_scale * side_scale {
+            return false;
+        }
+
+        quad_bbox_iou_from_boxes(a.bbox, b.bbox) >= 0.18
+    }
+
+    #[inline(always)]
+    fn quad_bbox_iou_from_boxes(a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)) -> f32 {
+        let ix0 = a.0.max(b.0);
+        let iy0 = a.1.max(b.1);
+        let ix1 = a.2.min(b.2);
+        let iy1 = a.3.min(b.3);
+        if ix1 <= ix0 || iy1 <= iy0 {
+            return 0.0;
+        }
+        let inter = ix1.saturating_sub(ix0) as f32 * iy1.saturating_sub(iy0) as f32;
+        let area_a = a.2.saturating_sub(a.0) as f32 * a.3.saturating_sub(a.1) as f32;
+        let area_b = b.2.saturating_sub(b.0) as f32 * b.3.saturating_sub(b.1) as f32;
+        let union = area_a + area_b - inter;
+        if union <= 0.0 { 0.0 } else { inter / union }
+    }
+
+    fn dedup_detections_spatial_local(
+        detections: &mut ArucoDetections,
+        center_dist_px: f32,
+        min_area_ratio: f32,
+    ) {
+        if detections.items.len() <= 1 {
+            return;
+        }
+        let dist = center_dist_px.max(0.0);
+        if dist <= 0.0 {
+            return;
+        }
+        let dist2 = dist * dist;
+        let min_area_ratio = min_area_ratio.clamp(0.0, 1.0);
+        detections
+            .items
+            .sort_by(|a, b| quad_area(&b.quad).total_cmp(&quad_area(&a.quad)));
+
+        let mut kept_len = 0usize;
+        'read: for read_index in 0..detections.items.len() {
+            let detection = detections.items[read_index];
+            let center = quad_center(&detection.quad);
+            let area = quad_area(&detection.quad);
+            for existing_index in 0..kept_len {
+                let existing = detections.items[existing_index];
+                let existing_center = quad_center(&existing.quad);
+                let dx = center.0 - existing_center.0;
+                let dy = center.1 - existing_center.1;
+                if dx * dx + dy * dy > dist2 {
+                    continue;
+                }
+                let existing_area = quad_area(&existing.quad);
+                let larger = area.max(existing_area);
+                if min_area_ratio > 0.0
+                    && larger > 0.0
+                    && area.min(existing_area) / larger < min_area_ratio
+                {
+                    continue;
+                }
+                continue 'read;
+            }
+            if kept_len != read_index {
+                detections.items[kept_len] = detection;
+            }
+            kept_len += 1;
+        }
+        detections.items.truncate(kept_len);
+        detections.items.sort_by_key(|detection| detection.id);
     }
 
     fn decode_quads_into_union(
@@ -11858,6 +13062,19 @@ mod fastedge_roi {
         }
     }
 
+    fn apriltag16h5_predecode_tables() -> &'static ([u64; 1024], Box<[u8; 65536]>) {
+        static TABLES: std::sync::OnceLock<([u64; 1024], Box<[u8; 65536]>)> =
+            std::sync::OnceLock::new();
+        TABLES.get_or_init(|| {
+            let dictionary = dictionary(ArucoDictionaryKind::AprilTag16h5);
+            let lookup = dictionary.compact_lookup_table();
+            (
+                build_dictionary_key_bits16(&lookup),
+                build_dictionary_min_hamming16(&lookup),
+            )
+        })
+    }
+
     fn dedup_detections_prefer_first(
         detections: &mut ArucoDetections,
         center_dist_px: f32,
@@ -12118,6 +13335,10 @@ mod fastedge_roi {
         scratch.mask_pixels_cached = 0;
         scratch.trace_binary_runs.clear();
         scratch.trace_row_offsets.clear();
+        scratch.mask_cc_run_labels_rooted = false;
+        scratch.trace_current_geom_ready = false;
+        scratch.trace_current_chains_ready = false;
+        scratch.trace_current_extrema_ready = false;
         0
     }
 
@@ -12140,7 +13361,11 @@ mod fastedge_roi {
         scratch.mask_pixels_cached = 0;
         scratch.mask_cc_runs_ready = false;
         scratch.mask_cc_labels_ready = false;
+        scratch.mask_cc_run_labels_rooted = false;
         scratch.mask_cc_bounds_ready = false;
+        scratch.trace_current_geom_ready = false;
+        scratch.trace_current_chains_ready = false;
+        scratch.trace_current_extrema_ready = false;
         if width == 0 || height == 0 || tree_cols == 0 || tree_rows == 0 {
             scratch.mask_profile_emit_us = elapsed_us(emit_start);
             return 0;
@@ -12271,8 +13496,13 @@ mod fastedge_roi {
             .expect("direct cc-run fastedge mode must have params");
         let pad = env_usize("FASTEDGE_DIRECT_TRACE_ROI_PAD", 0);
         let max_area_x1000 = env_usize("FASTEDGE_DIRECT_TRACE_ROI_MAX_AREA_X1000", 950);
+        let roi_area_x1000 = if env_flag("FASTEDGE_DIRECT_TRACE_ROI_UNION_GATE") {
+            roi_union_area_x1000(rois, frame.width, frame.height, pad)
+        } else {
+            roi_sum_area_x1000(rois, frame.width, frame.height, pad)
+        };
         if rois_cover_full_frame(rois, frame.width, frame.height)
-            || roi_sum_area_x1000(rois, frame.width, frame.height, pad) >= max_area_x1000
+            || roi_area_x1000 >= max_area_x1000
         {
             return emit_fastedge_mask_cc_runs_from_cached_grids(
                 frame, scratch, threshold, min_range,
@@ -12300,6 +13530,68 @@ mod fastedge_roi {
             let y1 = roi.y1.saturating_add(pad).min(height);
             sum.saturating_add(x1.saturating_sub(x0).saturating_mul(y1.saturating_sub(y0)))
         });
+        area.saturating_mul(1000) / frame_area
+    }
+
+    fn roi_union_area_x1000(rois: &[RoiBox], width: usize, height: usize, pad: usize) -> usize {
+        let frame_area = width.saturating_mul(height).max(1);
+        if rois.is_empty() || width == 0 || height == 0 {
+            return 0;
+        }
+
+        let mut boxes = Vec::with_capacity(rois.len());
+        let mut y_edges = Vec::with_capacity(rois.len().saturating_mul(2));
+        for roi in rois.iter().copied() {
+            let x0 = roi.x0.saturating_sub(pad).min(width);
+            let y0 = roi.y0.saturating_sub(pad).min(height);
+            let x1 = roi.x1.saturating_add(pad).min(width);
+            let y1 = roi.y1.saturating_add(pad).min(height);
+            if x0 >= x1 || y0 >= y1 {
+                continue;
+            }
+            boxes.push(RoiBox { x0, y0, x1, y1 });
+            y_edges.push(y0);
+            y_edges.push(y1);
+        }
+        if boxes.is_empty() {
+            return 0;
+        }
+        y_edges.sort_unstable();
+        y_edges.dedup();
+
+        let mut intervals = Vec::<(usize, usize)>::with_capacity(boxes.len());
+        let mut area = 0usize;
+        for band in y_edges.windows(2) {
+            let y0 = band[0];
+            let y1 = band[1];
+            if y0 >= y1 {
+                continue;
+            }
+            intervals.clear();
+            for roi in boxes.iter().copied() {
+                if roi.y0 < y1 && roi.y1 > y0 {
+                    intervals.push((roi.x0, roi.x1));
+                }
+            }
+            if intervals.is_empty() {
+                continue;
+            }
+            intervals.sort_unstable_by_key(|interval| interval.0);
+            let mut merged_x0 = intervals[0].0;
+            let mut merged_x1 = intervals[0].1;
+            let mut width_sum = 0usize;
+            for (x0, x1) in intervals.iter().copied().skip(1) {
+                if x0 <= merged_x1 {
+                    merged_x1 = merged_x1.max(x1);
+                } else {
+                    width_sum = width_sum.saturating_add(merged_x1.saturating_sub(merged_x0));
+                    merged_x0 = x0;
+                    merged_x1 = x1;
+                }
+            }
+            width_sum = width_sum.saturating_add(merged_x1.saturating_sub(merged_x0));
+            area = area.saturating_add(width_sum.saturating_mul(y1 - y0));
+        }
         area.saturating_mul(1000) / frame_area
     }
 
@@ -12763,6 +14055,9 @@ mod fastedge_roi {
         scratch.mask_cc_runs_ready = false;
         scratch.mask_cc_labels_ready = false;
         scratch.mask_cc_bounds_ready = false;
+        scratch.trace_current_geom_ready = false;
+        scratch.trace_current_chains_ready = false;
+        scratch.trace_current_extrema_ready = false;
         if !direct_runs_nomask {
             scratch.mask.resize(pixels, 0);
         }
@@ -12972,6 +14267,9 @@ mod fastedge_roi {
             .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
             .unwrap_or(false);
         if label_direct && parallel_direct {
+            if env_flag("FASTEDGE_DIRECT_INLINE_FUSED_RUNS") {
+                scratch.trace_fused_runs.clear();
+            }
             let pixels = emit_fastedge_mask_only_labeled_rowruns_nomask_parallel_from_cached_grids(
                 frame,
                 scratch,
@@ -12981,7 +14279,26 @@ mod fastedge_roi {
             );
             scratch.mask_cc_runs_ready = true;
             scratch.mask_cc_labels_ready = true;
-            scratch.mask_cc_bounds_ready = bound_direct;
+            scratch.mask_cc_run_labels_rooted =
+                scratch.mask_cc_run_labels_rooted && env_flag("FASTEDGE_DIRECT_RELABEL_ROOTS");
+            let prebuilt_geom = env_flag("FASTEDGE_DIRECT_PREBUILD_GEOM")
+                || env_flag("FASTEDGE_DIRECT_RELABEL_GEOM");
+            let prebuilt_chains = env_flag("FASTEDGE_DIRECT_PREBUILD_CHAINS")
+                || env_flag("FASTEDGE_DIRECT_RELABEL_CHAINS");
+            let prebuilt_extrema = prebuilt_geom
+                || (prebuilt_chains && env_flag("FASTEDGE_DIRECT_PREBUILD_CHAIN_EXTREMA"));
+            scratch.mask_cc_bounds_ready = bound_direct
+                || env_flag("FASTEDGE_DIRECT_LEAN_BOUNDS")
+                || (scratch.mask_cc_run_labels_rooted
+                    && env_flag("FASTEDGE_DIRECT_RELABEL_BOUNDS"))
+                || env_flag("FASTEDGE_DIRECT_POST_COMPACT")
+                || scratch.trace_current_geom_ready
+                || scratch.trace_current_chains_ready;
+            scratch.trace_current_geom_ready = prebuilt_geom && scratch.trace_current_geom_ready;
+            scratch.trace_current_chains_ready =
+                prebuilt_chains && scratch.trace_current_chains_ready;
+            scratch.trace_current_extrema_ready =
+                prebuilt_extrema && scratch.trace_current_extrema_ready;
             return pixels;
         }
         if label_direct && !parallel_direct {
@@ -12994,7 +14311,11 @@ mod fastedge_roi {
             );
             scratch.mask_cc_runs_ready = true;
             scratch.mask_cc_labels_ready = true;
+            scratch.mask_cc_run_labels_rooted = false;
             scratch.mask_cc_bounds_ready = bound_direct;
+            scratch.trace_current_geom_ready = false;
+            scratch.trace_current_chains_ready = false;
+            scratch.trace_current_extrema_ready = false;
             return pixels;
         }
         let split_y = ((height / 2) / (MASK_TILE / 2)) * (MASK_TILE / 2);
@@ -13115,7 +14436,11 @@ mod fastedge_roi {
         scratch.mask_pixels_cached = 0;
         scratch.mask_cc_runs_ready = false;
         scratch.mask_cc_labels_ready = false;
+        scratch.mask_cc_run_labels_rooted = false;
         scratch.mask_cc_bounds_ready = false;
+        scratch.trace_current_geom_ready = false;
+        scratch.trace_current_chains_ready = false;
+        scratch.trace_current_extrema_ready = false;
         if width == 0 || height == 0 || rois.is_empty() {
             scratch.cc_row_offsets.fill(0);
             scratch.mask_cc_runs_ready = true;
@@ -13453,6 +14778,7 @@ mod fastedge_roi {
                                 index: cell_index as u16,
                                 cutoff,
                                 full_cell,
+                                group_len: 1,
                             });
                         }
                     }
@@ -13545,6 +14871,328 @@ mod fastedge_roi {
         mask_pixels
     }
 
+    fn prepare_fastedge_direct_cell_gate_from_cached_grids(
+        frame: &Frame,
+        scratch: &mut Scratch,
+        threshold: u8,
+        min_range: u8,
+        min_bbox_area: usize,
+    ) {
+        let width = frame.width;
+        let height = frame.height;
+        let shift = MASK_TILE / 2;
+        let cells_x = width.div_ceil(shift);
+        let cells_y = height.div_ceil(shift);
+        let cell_count = cells_x.saturating_mul(cells_y);
+        scratch.tree_seed.resize(cell_count, 0);
+        scratch.tree_seed.fill(0);
+        if width == 0 || height == 0 || cells_x == 0 || cells_y == 0 {
+            return;
+        }
+
+        let tw = width.div_ceil(MASK_TILE);
+        let th = height.div_ceil(MASK_TILE);
+        let shifted_tw = (width + shift).div_ceil(MASK_TILE);
+        let shifted_th = (height + shift).div_ceil(MASK_TILE);
+        let threshold_u32 = u32::from(threshold);
+        let min_dark_pixels = env_usize("FASTEDGE_DIRECT_CELL_MIN_DARK", 0);
+        let min_mixed_cell_range = env_u8("FASTEDGE_DIRECT_MIXED_CELL_MIN_RANGE", 0);
+
+        scratch.seed_parent.clear();
+        scratch.seed_runs.clear();
+        scratch.seed_x0.clear();
+        scratch.seed_y0.clear();
+        scratch.seed_x1.clear();
+        scratch.seed_y1.clear();
+        scratch.seed_pixels.clear();
+        scratch.cc_prev_runs.clear();
+        scratch.cc_curr_runs.clear();
+
+        for cy in 0..cells_y {
+            scratch.cc_curr_runs.clear();
+            let y0 = cy * shift;
+            let tya = min(y0 / MASK_TILE, th - 1);
+            let tyb = min((y0 + shift) / MASK_TILE, shifted_th - 1);
+            let cell_row_base = cy * cells_x;
+            let mut cx = 0usize;
+            let mut prev_start = 0usize;
+            while cx < cells_x {
+                while cx < cells_x
+                    && !fastedge_direct_cell_active_from_cached_grids(
+                        frame,
+                        cx,
+                        cy,
+                        shift,
+                        tw,
+                        tya,
+                        shifted_tw,
+                        tyb,
+                        &scratch.tile_backgrounds,
+                        &scratch.tile_ranges,
+                        &scratch.tile_mins,
+                        &scratch.shifted_backgrounds,
+                        &scratch.shifted_ranges,
+                        &scratch.shifted_mins,
+                        &scratch.cell_mins,
+                        &scratch.cell_maxs,
+                        threshold_u32,
+                        min_range,
+                        min_dark_pixels,
+                        min_mixed_cell_range,
+                    )
+                {
+                    cx += 1;
+                }
+                if cx >= cells_x {
+                    break;
+                }
+                let run_start = cx;
+                while cx < cells_x
+                    && fastedge_direct_cell_active_from_cached_grids(
+                        frame,
+                        cx,
+                        cy,
+                        shift,
+                        tw,
+                        tya,
+                        shifted_tw,
+                        tyb,
+                        &scratch.tile_backgrounds,
+                        &scratch.tile_ranges,
+                        &scratch.tile_mins,
+                        &scratch.shifted_backgrounds,
+                        &scratch.shifted_ranges,
+                        &scratch.shifted_mins,
+                        &scratch.cell_mins,
+                        &scratch.cell_maxs,
+                        threshold_u32,
+                        min_range,
+                        min_dark_pixels,
+                        min_mixed_cell_range,
+                    )
+                {
+                    scratch.tree_seed[cell_row_base + cx] = 1;
+                    cx += 1;
+                }
+                let run_end = cx;
+                let label = scratch.seed_parent.len();
+                scratch.seed_parent.push(label);
+                scratch.seed_x0.push(run_start);
+                scratch.seed_y0.push(cy);
+                scratch.seed_x1.push(run_end);
+                scratch.seed_y1.push(cy + 1);
+                scratch.seed_pixels.push(run_end.saturating_sub(run_start));
+                let mut root = label;
+                while prev_start < scratch.cc_prev_runs.len()
+                    && scratch.cc_prev_runs[prev_start].x1.saturating_add(1) < run_start
+                {
+                    prev_start += 1;
+                }
+                let mut prev_index = prev_start;
+                while prev_index < scratch.cc_prev_runs.len()
+                    && scratch.cc_prev_runs[prev_index].x0 <= run_end.saturating_add(1)
+                {
+                    let prev = scratch.cc_prev_runs[prev_index];
+                    if prev.x1.saturating_add(1) >= run_start
+                        && run_end.saturating_add(1) >= prev.x0
+                    {
+                        root = cc_union_new_label_min_root_with_stats(
+                            &mut scratch.seed_parent,
+                            &mut scratch.seed_x0,
+                            &mut scratch.seed_y0,
+                            &mut scratch.seed_x1,
+                            &mut scratch.seed_y1,
+                            &mut scratch.seed_pixels,
+                            root,
+                            prev.label,
+                        );
+                    }
+                    prev_index += 1;
+                }
+                scratch.cc_curr_runs.push(CcRowRun {
+                    x0: run_start,
+                    x1: run_end,
+                    label,
+                });
+                scratch.seed_runs.push(CcRun {
+                    y: cy,
+                    x0: run_start,
+                    x1: run_end,
+                    label,
+                });
+            }
+            scratch.cc_prev_runs.clear();
+            std::mem::swap(&mut scratch.cc_prev_runs, &mut scratch.cc_curr_runs);
+        }
+
+        let labels = scratch.seed_parent.len();
+        scratch.split_seen.resize(labels, 0);
+        scratch.split_seen[..labels].fill(0);
+        for label in 0..labels {
+            if scratch.seed_parent[label] != label || scratch.seed_pixels[label] == 0 {
+                continue;
+            }
+            let x0 = scratch.seed_x0[label].saturating_mul(shift).min(width);
+            let y0 = scratch.seed_y0[label].saturating_mul(shift).min(height);
+            let x1 = scratch.seed_x1[label].saturating_mul(shift).min(width);
+            let y1 = scratch.seed_y1[label].saturating_mul(shift).min(height);
+            let bbox_area = x1.saturating_sub(x0).saturating_mul(y1.saturating_sub(y0));
+            if bbox_area >= min_bbox_area {
+                scratch.split_seen[label] = 1;
+            }
+        }
+
+        scratch.tree_seed.fill(0);
+        for run in scratch.seed_runs.iter().copied() {
+            let root = cc_find_readonly(&scratch.seed_parent, run.label);
+            if scratch.split_seen.get(root).copied().unwrap_or(0) == 0 {
+                continue;
+            }
+            let row_base = run.y.saturating_mul(cells_x);
+            for cx in run.x0..run.x1 {
+                if let Some(cell) = scratch.tree_seed.get_mut(row_base + cx) {
+                    *cell = 1;
+                }
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    fn fastedge_direct_cell_active_from_cached_grids(
+        frame: &Frame,
+        cx: usize,
+        cy: usize,
+        shift: usize,
+        tw: usize,
+        tya: usize,
+        shifted_tw: usize,
+        tyb: usize,
+        tile_backgrounds: &[u32],
+        tile_ranges: &[u8],
+        tile_mins: &[u8],
+        shifted_backgrounds: &[u32],
+        shifted_ranges: &[u8],
+        shifted_mins: &[u8],
+        cell_mins: &[u8],
+        cell_maxs: &[u8],
+        threshold_u32: u32,
+        min_range: u8,
+        min_dark_pixels: usize,
+        min_mixed_cell_range: u8,
+    ) -> bool {
+        let x0 = cx * shift;
+        let a_index = tya * tw + min(x0 / MASK_TILE, tw - 1);
+        let b_index = tyb * shifted_tw + min((x0 + shift) / MASK_TILE, shifted_tw - 1);
+        let a_bg = tile_backgrounds[a_index];
+        let b_bg = shifted_backgrounds[b_index];
+        if tile_ranges[a_index] < min_range
+            || shifted_ranges[b_index] < min_range
+            || a_bg < threshold_u32
+            || b_bg < threshold_u32
+        {
+            return false;
+        }
+        let cutoff = min(a_bg - threshold_u32, b_bg - threshold_u32).min(255) as u8;
+        if tile_mins[a_index] > cutoff || shifted_mins[b_index] > cutoff {
+            return false;
+        }
+        let cells_x = frame.width.div_ceil(shift);
+        let cell_stat_index = cy.saturating_mul(cells_x).saturating_add(cx);
+        let cell_min = cell_mins.get(cell_stat_index).copied().unwrap_or(u8::MAX);
+        if cell_min > cutoff {
+            return false;
+        }
+        let cell_max = cell_maxs.get(cell_stat_index).copied().unwrap_or(u8::MAX);
+        if cell_max > cutoff
+            && min_mixed_cell_range != 0
+            && cell_max.saturating_sub(cell_min) < min_mixed_cell_range
+        {
+            return false;
+        }
+        min_dark_pixels == 0
+            || count_cell_dark_le_u8(
+                &frame.gray,
+                frame.width,
+                x0,
+                min(x0 + shift, frame.width),
+                cy.saturating_mul(shift),
+                min(cy.saturating_add(1).saturating_mul(shift), frame.height),
+                cutoff,
+                min_dark_pixels,
+            )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    fn relabel_fast_bounds_runs_local(
+        runs: &mut [CcRun],
+        label_offset: usize,
+        parent: &[usize],
+        width: usize,
+        height: usize,
+        cc_x0: &mut [usize],
+        cc_y0: &mut [usize],
+        cc_x1: &mut [usize],
+        cc_y1: &mut [usize],
+        cc_pixels: &mut [usize],
+        touched_roots: &mut Vec<usize>,
+    ) {
+        for run in runs {
+            let root = parent[run.label.saturating_add(label_offset)];
+            run.label = root;
+            let pixels = run.x1.saturating_sub(run.x0);
+            if cc_pixels[root] == 0 {
+                touched_roots.push(root);
+                cc_x0[root] = run.x0.min(width);
+                cc_y0[root] = run.y.min(height);
+                cc_x1[root] = run.x1.min(width);
+                cc_y1[root] = run.y.saturating_add(1).min(height);
+                cc_pixels[root] = pixels;
+            } else {
+                cc_x0[root] = cc_x0[root].min(run.x0);
+                cc_y0[root] = cc_y0[root].min(run.y);
+                cc_x1[root] = cc_x1[root].max(run.x1);
+                cc_y1[root] = cc_y1[root].max(run.y.saturating_add(1));
+                cc_pixels[root] = cc_pixels[root].saturating_add(pixels);
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    fn merge_relabel_fast_bounds_local(
+        src_touched_roots: &[usize],
+        src_x0: &[usize],
+        src_y0: &[usize],
+        src_x1: &[usize],
+        src_y1: &[usize],
+        src_pixels: &[usize],
+        dst_x0: &mut [usize],
+        dst_y0: &mut [usize],
+        dst_x1: &mut [usize],
+        dst_y1: &mut [usize],
+        dst_pixels: &mut [usize],
+        dst_touched_roots: &mut Vec<usize>,
+    ) {
+        for root in src_touched_roots.iter().copied() {
+            if dst_pixels[root] == 0 {
+                dst_touched_roots.push(root);
+                dst_x0[root] = src_x0[root];
+                dst_y0[root] = src_y0[root];
+                dst_x1[root] = src_x1[root];
+                dst_y1[root] = src_y1[root];
+                dst_pixels[root] = src_pixels[root];
+            } else {
+                dst_x0[root] = dst_x0[root].min(src_x0[root]);
+                dst_y0[root] = dst_y0[root].min(src_y0[root]);
+                dst_x1[root] = dst_x1[root].max(src_x1[root]);
+                dst_y1[root] = dst_y1[root].max(src_y1[root]);
+                dst_pixels[root] = dst_pixels[root].saturating_add(src_pixels[root]);
+            }
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn emit_fastedge_mask_only_labeled_rowruns_nomask_parallel_from_cached_grids(
         frame: &Frame,
@@ -13556,18 +15204,169 @@ mod fastedge_roi {
         let width = frame.width;
         let height = frame.height;
         let shift = MASK_TILE / 2;
+        scratch.mask_cc_run_labels_rooted = false;
+        let lean_bounds = !build_bounds && env_flag("FASTEDGE_DIRECT_LEAN_BOUNDS");
+        let effective_build_bounds = build_bounds || lean_bounds;
+        let min_dark_pixels = env_usize("FASTEDGE_DIRECT_CELL_MIN_DARK", 0);
+        let min_mixed_cell_range = std::env::var("FASTEDGE_DIRECT_MIXED_CELL_MIN_RANGE")
+            .ok()
+            .and_then(|value| value.parse::<u8>().ok())
+            .unwrap_or(0);
         let split_den = env_usize("FASTEDGE_DIRECT_SPLIT_DEN", 2).max(1);
         let split_num = env_usize("FASTEDGE_DIRECT_SPLIT_NUM", 1).min(split_den);
         let requested_split = height.saturating_mul(split_num) / split_den;
-        let split_y = (requested_split / shift) * shift;
-        if width.saturating_mul(height) < 640 * 720 || split_y == 0 || split_y >= height {
-            return emit_fastedge_mask_only_labeled_rowruns_nomask_from_cached_grids(
+        let fixed_split_y = (requested_split / shift) * shift;
+        let split_y = if env_flag("FASTEDGE_DIRECT_AUTO_SPLIT") && min_dark_pixels == 0 {
+            choose_fastedge_direct_auto_split_y(
                 frame,
                 scratch,
                 threshold,
                 min_range,
-                build_bounds,
+                min_dark_pixels,
+                min_mixed_cell_range,
+            )
+            .unwrap_or(fixed_split_y)
+        } else {
+            fixed_split_y
+        };
+        if width.saturating_mul(height) < 640 * 720 || split_y == 0 || split_y >= height {
+            if env_flag("FASTEDGE_DIRECT_POST_COMPACT") {
+                scratch.trace_fused_runs.clear();
+                scratch.trace_touched_roots.clear();
+            }
+            let pixels = emit_fastedge_mask_only_labeled_rowruns_nomask_from_cached_grids(
+                frame,
+                scratch,
+                threshold,
+                min_range,
+                effective_build_bounds,
             );
+            if env_flag("FASTEDGE_DIRECT_RELABEL_ROOTS") {
+                let inline_fused_runs = env_flag("FASTEDGE_DIRECT_INLINE_FUSED_RUNS")
+                    && env_flag("TRACE_USE_POST_COMPACT_RUNS")
+                    && frame.width <= u16::MAX as usize
+                    && frame.height <= u16::MAX as usize;
+                if inline_fused_runs {
+                    scratch.trace_fused_runs.clear();
+                    if scratch.trace_fused_runs.capacity() < scratch.cc_runs.len() {
+                        scratch.trace_fused_runs.reserve(scratch.cc_runs.len());
+                    }
+                }
+                for label in 0..scratch.cc_parent.len() {
+                    let root = cc_find(&mut scratch.cc_parent, label);
+                    scratch.cc_parent[label] = root;
+                }
+                let relabel_bounds = env_flag("FASTEDGE_DIRECT_RELABEL_BOUNDS")
+                    && !effective_build_bounds
+                    && !env_flag("FASTEDGE_DIRECT_POST_COMPACT");
+                if relabel_bounds {
+                    let labels = scratch.cc_parent.len();
+                    scratch.cc_x0.clear();
+                    scratch.cc_y0.clear();
+                    scratch.cc_x1.clear();
+                    scratch.cc_y1.clear();
+                    scratch.cc_pixels.clear();
+                    scratch.cc_x0.resize(labels, width);
+                    scratch.cc_y0.resize(labels, height);
+                    scratch.cc_x1.resize(labels, 0);
+                    scratch.cc_y1.resize(labels, 0);
+                    scratch.cc_pixels.resize(labels, 0);
+                    scratch.trace_touched_roots.clear();
+                }
+                for run in &mut scratch.cc_runs {
+                    run.label = scratch.cc_parent[run.label];
+                    if inline_fused_runs {
+                        scratch.trace_fused_runs.push(FusedRun {
+                            y: run.y as u16,
+                            x0: run.x0 as u16,
+                            x1: run.x1 as u16,
+                            label: run.label as u32,
+                        });
+                    }
+                    if relabel_bounds {
+                        let root = run.label;
+                        let pixels = run.x1.saturating_sub(run.x0);
+                        if scratch.cc_pixels[root] == 0 {
+                            scratch.trace_touched_roots.push(root);
+                            scratch.cc_x0[root] = run.x0;
+                            scratch.cc_y0[root] = run.y;
+                            scratch.cc_x1[root] = run.x1;
+                            scratch.cc_y1[root] = run.y.saturating_add(1);
+                            scratch.cc_pixels[root] = pixels;
+                        } else {
+                            scratch.cc_x0[root] = scratch.cc_x0[root].min(run.x0);
+                            scratch.cc_y0[root] = scratch.cc_y0[root].min(run.y);
+                            scratch.cc_x1[root] = scratch.cc_x1[root].max(run.x1);
+                            scratch.cc_y1[root] = scratch.cc_y1[root].max(run.y.saturating_add(1));
+                            scratch.cc_pixels[root] =
+                                scratch.cc_pixels[root].saturating_add(pixels);
+                        }
+                    }
+                }
+                scratch.mask_cc_run_labels_rooted = true;
+            }
+            if env_flag("FASTEDGE_DIRECT_PREBUILD_GEOM") {
+                prebuild_current_labeled_run_geometry(width, height, scratch);
+            } else if env_flag("FASTEDGE_DIRECT_PREBUILD_CHAINS") {
+                prebuild_current_labeled_run_chains(width, height, scratch);
+            } else {
+                scratch.trace_current_geom_ready = false;
+                scratch.trace_current_chains_ready = false;
+                scratch.trace_current_extrema_ready = false;
+            }
+            return pixels;
+        }
+
+        let mut cell_keep = if env_flag("FASTEDGE_DIRECT_CELL_GATE") {
+            prepare_fastedge_direct_cell_gate_from_cached_grids(
+                frame,
+                scratch,
+                threshold,
+                min_range,
+                env_usize("FASTEDGE_DIRECT_CELL_GATE_MIN_BBOX_AREA", 700),
+            );
+            std::mem::take(&mut scratch.tree_seed)
+        } else {
+            Vec::new()
+        };
+        let cell_keep_slice = if cell_keep.is_empty() {
+            None
+        } else {
+            Some(cell_keep.as_slice())
+        };
+        if env_usize("FASTEDGE_DIRECT_SPLIT_BANDS", 2) >= 8
+            && !build_bounds
+            && cell_keep_slice.is_none()
+        {
+            if let Some(split_ys) = fastedge_direct_equal_eight_band_splits_y(height) {
+                scratch.tree_seed = cell_keep;
+                return emit_fastedge_mask_only_labeled_rowruns_nomask_eight_bands_from_cached_grids(
+                    frame, scratch, threshold, min_range, split_ys,
+                );
+            }
+        }
+        if env_usize("FASTEDGE_DIRECT_SPLIT_BANDS", 2) >= 4
+            && !build_bounds
+            && cell_keep_slice.is_none()
+        {
+            let split_ys = if env_flag("FASTEDGE_DIRECT_AUTO_SPLIT") && min_dark_pixels == 0 {
+                choose_fastedge_direct_auto_band_splits_y(
+                    frame,
+                    scratch,
+                    threshold,
+                    min_range,
+                    min_dark_pixels,
+                    min_mixed_cell_range,
+                )
+            } else {
+                fastedge_direct_equal_band_splits_y(height)
+            };
+            if let Some(split_ys) = split_ys {
+                scratch.tree_seed = cell_keep;
+                return emit_fastedge_mask_only_labeled_rowruns_nomask_four_bands_from_cached_grids(
+                    frame, scratch, threshold, min_range, split_ys,
+                );
+            }
         }
 
         let mut top_runs = std::mem::take(&mut scratch.cc_runs);
@@ -13582,6 +15381,8 @@ mod fastedge_roi {
         let mut bottom_curr = std::mem::take(&mut scratch.cc_fg_curr_runs);
         let mut top_active_cells = std::mem::take(&mut scratch.direct_active_cells);
         let mut bottom_active_cells = std::mem::take(&mut scratch.direct_active_cells_b);
+        let mut top_cached_masks = std::mem::take(&mut scratch.direct_cached_masks);
+        let mut bottom_cached_masks = std::mem::take(&mut scratch.direct_cached_masks_b);
         let mut top_x0 = std::mem::take(&mut scratch.cc_x0);
         let mut top_y0 = std::mem::take(&mut scratch.cc_y0);
         let mut top_x1 = std::mem::take(&mut scratch.cc_x1);
@@ -13592,6 +15393,11 @@ mod fastedge_roi {
         let mut bottom_x1 = std::mem::take(&mut scratch.seed_x1);
         let mut bottom_y1 = std::mem::take(&mut scratch.seed_y1);
         let mut bottom_pixels = std::mem::take(&mut scratch.seed_pixels);
+        let mut fused_runs = std::mem::take(&mut scratch.trace_fused_runs);
+        let mut touched_roots = std::mem::take(&mut scratch.trace_touched_roots);
+        let mut root_run_heads = std::mem::take(&mut scratch.trace_root_run_heads);
+        let mut root_run_tails = std::mem::take(&mut scratch.trace_root_run_tails);
+        let mut root_run_next = std::mem::take(&mut scratch.trace_root_run_next);
         let tile_backgrounds = scratch.tile_backgrounds.as_slice();
         let tile_ranges = scratch.tile_ranges.as_slice();
         let tile_mins = scratch.tile_mins.as_slice();
@@ -13601,6 +15407,17 @@ mod fastedge_roi {
         let cell_mins = scratch.cell_mins.as_slice();
         let cell_maxs = scratch.cell_maxs.as_slice();
 
+        let join_profile_enabled = env_flag("FASTEDGE_DIRECT_JOIN_PROFILE");
+        let join_profile_total_start = if join_profile_enabled {
+            Some(Instant::now())
+        } else {
+            None
+        };
+        let join_profile_join_start = if join_profile_enabled {
+            Some(Instant::now())
+        } else {
+            None
+        };
         let (top_mask_pixels, bottom_mask_pixels) = rayon::join(
             || {
                 emit_fastedge_mask_only_labeled_rowruns_nomask_range(
@@ -13617,7 +15434,8 @@ mod fastedge_roi {
                     cell_maxs,
                     threshold,
                     min_range,
-                    build_bounds,
+                    effective_build_bounds,
+                    cell_keep_slice,
                     &mut top_runs,
                     &mut top_parent,
                     &mut top_x0,
@@ -13629,6 +15447,7 @@ mod fastedge_roi {
                     &mut top_prev,
                     &mut top_curr,
                     &mut top_active_cells,
+                    &mut top_cached_masks,
                 )
             },
             || {
@@ -13646,7 +15465,8 @@ mod fastedge_roi {
                     cell_maxs,
                     threshold,
                     min_range,
-                    build_bounds,
+                    effective_build_bounds,
+                    cell_keep_slice,
                     &mut bottom_runs,
                     &mut bottom_parent,
                     &mut bottom_x0,
@@ -13658,14 +15478,43 @@ mod fastedge_roi {
                     &mut bottom_prev,
                     &mut bottom_curr,
                     &mut bottom_active_cells,
+                    &mut bottom_cached_masks,
                 )
             },
         );
+        let join_profile_join_us = join_profile_join_start.map(elapsed_us).unwrap_or(0.0);
+        let root_run_labels = env_flag("FASTEDGE_DIRECT_RELABEL_ROOTS");
+        let compressed_labels = env_flag("FASTEDGE_DIRECT_COMPRESS_LABELS");
+        let relabel_bounds = root_run_labels
+            && env_flag("FASTEDGE_DIRECT_RELABEL_BOUNDS")
+            && !effective_build_bounds
+            && !env_flag("FASTEDGE_DIRECT_POST_COMPACT");
+        let relabel_chains = relabel_bounds && env_flag("FASTEDGE_DIRECT_RELABEL_CHAINS");
+        let relabel_geom =
+            relabel_bounds && !relabel_chains && env_flag("FASTEDGE_DIRECT_RELABEL_GEOM");
+        let relabel_extrema = relabel_bounds
+            && !relabel_chains
+            && !relabel_geom
+            && env_flag("FASTEDGE_DIRECT_RELABEL_EXTREMA");
+        let defer_bottom_label_offset = env_flag("FASTEDGE_DIRECT_DEFER_BOTTOM_LABEL_OFFSET")
+            && root_run_labels
+            && relabel_bounds
+            && compressed_labels
+            && !relabel_chains
+            && !relabel_geom
+            && !relabel_extrema;
 
+        let join_profile_append_start = if join_profile_enabled {
+            Some(Instant::now())
+        } else {
+            None
+        };
         let top_run_len = top_runs.len();
         let top_label_len = top_parent.len();
-        for run in &mut bottom_runs {
-            run.label = run.label.saturating_add(top_label_len);
+        if !defer_bottom_label_offset {
+            for run in &mut bottom_runs {
+                run.label = run.label.saturating_add(top_label_len);
+            }
         }
         top_runs.append(&mut bottom_runs);
         top_offsets.resize(height + 1, 0);
@@ -13676,32 +15525,479 @@ mod fastedge_roi {
         for parent in bottom_parent.iter().copied() {
             top_parent.push(parent.saturating_add(top_label_len));
         }
-        if build_bounds {
+        if effective_build_bounds {
             top_x0.append(&mut bottom_x0);
             top_y0.append(&mut bottom_y0);
             top_x1.append(&mut bottom_x1);
             top_y1.append(&mut bottom_y1);
             top_pixels.append(&mut bottom_pixels);
         }
+        let join_profile_append_us = join_profile_append_start.map(elapsed_us).unwrap_or(0.0);
 
-        merge_labeled_run_split_boundary(
-            split_y,
-            &top_offsets,
-            &top_runs,
-            &mut top_parent,
-            &mut top_x0,
-            &mut top_y0,
-            &mut top_x1,
-            &mut top_y1,
-            &mut top_pixels,
-            build_bounds,
-        );
-        if env_flag("FASTEDGE_DIRECT_COMPRESS_LABELS") {
+        let join_profile_boundary_start = if join_profile_enabled {
+            Some(Instant::now())
+        } else {
+            None
+        };
+        if defer_bottom_label_offset {
+            merge_labeled_run_split_boundary_with_current_label_offset(
+                split_y,
+                top_label_len,
+                &top_offsets,
+                &top_runs,
+                &mut top_parent,
+                &mut top_x0,
+                &mut top_y0,
+                &mut top_x1,
+                &mut top_y1,
+                &mut top_pixels,
+                effective_build_bounds,
+            );
+        } else {
+            merge_labeled_run_split_boundary(
+                split_y,
+                &top_offsets,
+                &top_runs,
+                &mut top_parent,
+                &mut top_x0,
+                &mut top_y0,
+                &mut top_x1,
+                &mut top_y1,
+                &mut top_pixels,
+                effective_build_bounds,
+            );
+        }
+        let join_profile_boundary_us = join_profile_boundary_start.map(elapsed_us).unwrap_or(0.0);
+
+        let join_profile_compress_start = if join_profile_enabled {
+            Some(Instant::now())
+        } else {
+            None
+        };
+        if compressed_labels {
             for label in 0..top_parent.len() {
                 let root = cc_find(&mut top_parent, label);
                 top_parent[label] = root;
             }
         }
+        let join_profile_compress_us = join_profile_compress_start.map(elapsed_us).unwrap_or(0.0);
+
+        let join_profile_relabel_start = if join_profile_enabled {
+            Some(Instant::now())
+        } else {
+            None
+        };
+        let inline_fused_runs = env_flag("FASTEDGE_DIRECT_INLINE_FUSED_RUNS")
+            && env_flag("TRACE_USE_POST_COMPACT_RUNS")
+            && root_run_labels
+            && relabel_bounds
+            && !relabel_chains
+            && !relabel_geom
+            && !relabel_extrema
+            && width <= u16::MAX as usize
+            && height <= u16::MAX as usize;
+        let relabel_run_len = top_runs.len();
+        let skip_bounds_prefill = env_flag("FASTEDGE_DIRECT_RELABEL_SKIP_BOUNDS_PREFILL")
+            && root_run_labels
+            && compressed_labels
+            && env_flag("FASTEDGE_DIRECT_RELABEL_FAST_BOUNDS")
+            && !relabel_chains
+            && !relabel_geom
+            && !relabel_extrema;
+        if inline_fused_runs {
+            fused_runs.clear();
+            if fused_runs.capacity() < relabel_run_len {
+                fused_runs.reserve(relabel_run_len);
+            }
+        } else if env_flag("FASTEDGE_DIRECT_INLINE_FUSED_RUNS") {
+            fused_runs.clear();
+        }
+        if relabel_bounds {
+            let labels = top_parent.len();
+            if env_flag("FASTEDGE_DIRECT_RELABEL_LAZY_BOUNDS") {
+                for &root in &touched_roots {
+                    if root < top_pixels.len() {
+                        top_pixels[root] = 0;
+                    }
+                }
+                if top_x0.len() < labels {
+                    top_x0.resize(labels, 0);
+                }
+                if top_y0.len() < labels {
+                    top_y0.resize(labels, 0);
+                }
+                if top_x1.len() < labels {
+                    top_x1.resize(labels, 0);
+                }
+                if top_y1.len() < labels {
+                    top_y1.resize(labels, 0);
+                }
+                top_pixels.resize(labels, 0);
+            } else if skip_bounds_prefill {
+                if top_x0.len() < labels {
+                    top_x0.resize(labels, 0);
+                } else {
+                    top_x0.truncate(labels);
+                }
+                if top_y0.len() < labels {
+                    top_y0.resize(labels, 0);
+                } else {
+                    top_y0.truncate(labels);
+                }
+                if top_x1.len() < labels {
+                    top_x1.resize(labels, 0);
+                } else {
+                    top_x1.truncate(labels);
+                }
+                if top_y1.len() < labels {
+                    top_y1.resize(labels, 0);
+                } else {
+                    top_y1.truncate(labels);
+                }
+                top_pixels.clear();
+                top_pixels.resize(labels, 0);
+            } else {
+                top_x0.clear();
+                top_y0.clear();
+                top_x1.clear();
+                top_y1.clear();
+                top_pixels.clear();
+                top_x0.resize(labels, width);
+                top_y0.resize(labels, height);
+                top_x1.resize(labels, 0);
+                top_y1.resize(labels, 0);
+                top_pixels.resize(labels, 0);
+            }
+            touched_roots.clear();
+            if relabel_chains {
+                if root_run_heads.len() < labels {
+                    root_run_heads.resize(labels, usize::MAX);
+                    root_run_tails.resize(labels, usize::MAX);
+                }
+                if root_run_next.len() < top_runs.len() {
+                    root_run_next.resize(top_runs.len(), usize::MAX);
+                }
+            }
+            if relabel_geom {
+                prepare_current_labeled_run_geometry_from_relabel(labels, top_runs.len(), scratch);
+            } else if relabel_extrema {
+                prepare_current_labeled_run_extrema_from_relabel(labels, scratch);
+            }
+        }
+        if root_run_labels
+            && relabel_bounds
+            && compressed_labels
+            && !relabel_chains
+            && env_flag("FASTEDGE_DIRECT_RELABEL_FAST_BOUNDS")
+        {
+            macro_rules! relabel_fast_bounds_runs {
+                ($runs:expr, $label_offset:expr) => {{
+                    for run in $runs {
+                        let root = top_parent[run.label.saturating_add($label_offset)];
+                        run.label = root;
+                        if inline_fused_runs {
+                            fused_runs.push(FusedRun {
+                                y: run.y as u16,
+                                x0: run.x0 as u16,
+                                x1: run.x1 as u16,
+                                label: root as u32,
+                            });
+                        }
+                        let pixels = run.x1.saturating_sub(run.x0);
+                        if top_pixels[root] == 0 {
+                            touched_roots.push(root);
+                            top_x0[root] = run.x0;
+                            top_y0[root] = run.y;
+                            top_x1[root] = run.x1;
+                            top_y1[root] = run.y.saturating_add(1);
+                            top_pixels[root] = pixels;
+                            if relabel_geom {
+                                reset_current_labeled_run_geometry_root(root, scratch);
+                            } else if relabel_extrema {
+                                reset_current_extrema_root(root, scratch);
+                            }
+                        } else {
+                            top_x0[root] = top_x0[root].min(run.x0);
+                            top_y0[root] = top_y0[root].min(run.y);
+                            top_x1[root] = top_x1[root].max(run.x1);
+                            top_y1[root] = top_y1[root].max(run.y.saturating_add(1));
+                            top_pixels[root] = top_pixels[root].saturating_add(pixels);
+                        }
+                        if relabel_geom {
+                            append_current_labeled_run_geometry(
+                                root, run.y, run.x0, run.x1, height, scratch,
+                            );
+                        } else if relabel_extrema {
+                            append_current_extrema_run(
+                                root, run.y, run.x0, run.x1, height, scratch,
+                            );
+                        }
+                    }
+                }};
+            }
+            if defer_bottom_label_offset
+                && !inline_fused_runs
+                && !relabel_geom
+                && !relabel_extrema
+                && env_flag("FASTEDGE_DIRECT_PAR_RELABEL_FAST_BOUNDS")
+            {
+                if skip_bounds_prefill {
+                    if bottom_x0.len() < top_parent.len() {
+                        bottom_x0.resize(top_parent.len(), 0);
+                    } else {
+                        bottom_x0.truncate(top_parent.len());
+                    }
+                    if bottom_y0.len() < top_parent.len() {
+                        bottom_y0.resize(top_parent.len(), 0);
+                    } else {
+                        bottom_y0.truncate(top_parent.len());
+                    }
+                    if bottom_x1.len() < top_parent.len() {
+                        bottom_x1.resize(top_parent.len(), 0);
+                    } else {
+                        bottom_x1.truncate(top_parent.len());
+                    }
+                    if bottom_y1.len() < top_parent.len() {
+                        bottom_y1.resize(top_parent.len(), 0);
+                    } else {
+                        bottom_y1.truncate(top_parent.len());
+                    }
+                    bottom_pixels.clear();
+                    bottom_pixels.resize(top_parent.len(), 0);
+                } else {
+                    bottom_x0.clear();
+                    bottom_y0.clear();
+                    bottom_x1.clear();
+                    bottom_y1.clear();
+                    bottom_pixels.clear();
+                    bottom_x0.resize(top_parent.len(), width);
+                    bottom_y0.resize(top_parent.len(), height);
+                    bottom_x1.resize(top_parent.len(), 0);
+                    bottom_y1.resize(top_parent.len(), 0);
+                    bottom_pixels.resize(top_parent.len(), 0);
+                }
+                let mut bottom_touched_roots = std::mem::take(&mut scratch.direct_active_indices_b);
+                bottom_touched_roots.clear();
+                let parent = top_parent.as_slice();
+                let (top_slice, bottom_slice) = top_runs.split_at_mut(top_run_len);
+                rayon::join(
+                    || {
+                        relabel_fast_bounds_runs_local(
+                            top_slice,
+                            0,
+                            parent,
+                            width,
+                            height,
+                            &mut top_x0,
+                            &mut top_y0,
+                            &mut top_x1,
+                            &mut top_y1,
+                            &mut top_pixels,
+                            &mut touched_roots,
+                        );
+                    },
+                    || {
+                        relabel_fast_bounds_runs_local(
+                            bottom_slice,
+                            top_label_len,
+                            parent,
+                            width,
+                            height,
+                            &mut bottom_x0,
+                            &mut bottom_y0,
+                            &mut bottom_x1,
+                            &mut bottom_y1,
+                            &mut bottom_pixels,
+                            &mut bottom_touched_roots,
+                        );
+                    },
+                );
+                merge_relabel_fast_bounds_local(
+                    bottom_touched_roots.as_slice(),
+                    &bottom_x0,
+                    &bottom_y0,
+                    &bottom_x1,
+                    &bottom_y1,
+                    &bottom_pixels,
+                    &mut top_x0,
+                    &mut top_y0,
+                    &mut top_x1,
+                    &mut top_y1,
+                    &mut top_pixels,
+                    &mut touched_roots,
+                );
+                scratch.direct_active_indices_b = bottom_touched_roots;
+            } else if defer_bottom_label_offset {
+                let (top_slice, bottom_slice) = top_runs.split_at_mut(top_run_len);
+                relabel_fast_bounds_runs!(top_slice, 0usize);
+                relabel_fast_bounds_runs!(bottom_slice, top_label_len);
+            } else {
+                relabel_fast_bounds_runs!(&mut top_runs, 0usize);
+            }
+        } else if root_run_labels {
+            macro_rules! relabel_general_runs {
+                ($runs:expr, $label_offset:expr, $run_index_offset:expr) => {{
+                    for (local_run_index, run) in $runs.iter_mut().enumerate() {
+                        let run_index = local_run_index.saturating_add($run_index_offset);
+                        let raw_label = run.label.saturating_add($label_offset);
+                        run.label = if compressed_labels {
+                            top_parent[raw_label]
+                        } else {
+                            cc_find_readonly(&top_parent, raw_label)
+                        };
+                        if inline_fused_runs {
+                            fused_runs.push(FusedRun {
+                                y: run.y as u16,
+                                x0: run.x0 as u16,
+                                x1: run.x1 as u16,
+                                label: run.label as u32,
+                            });
+                        }
+                        if relabel_bounds {
+                            let root = run.label;
+                            let pixels = run.x1.saturating_sub(run.x0);
+                            let first_root_run = top_pixels[root] == 0;
+                            if first_root_run {
+                                touched_roots.push(root);
+                                top_x0[root] = run.x0;
+                                top_y0[root] = run.y;
+                                top_x1[root] = run.x1;
+                                top_y1[root] = run.y.saturating_add(1);
+                                top_pixels[root] = pixels;
+                                if relabel_geom {
+                                    reset_current_labeled_run_geometry_root(root, scratch);
+                                } else if relabel_extrema {
+                                    reset_current_extrema_root(root, scratch);
+                                }
+                            } else {
+                                top_x0[root] = top_x0[root].min(run.x0);
+                                top_y0[root] = top_y0[root].min(run.y);
+                                top_x1[root] = top_x1[root].max(run.x1);
+                                top_y1[root] = top_y1[root].max(run.y.saturating_add(1));
+                                top_pixels[root] = top_pixels[root].saturating_add(pixels);
+                            }
+                            if relabel_geom {
+                                append_current_labeled_run_geometry(
+                                    root, run.y, run.x0, run.x1, height, scratch,
+                                );
+                            } else if relabel_extrema {
+                                append_current_extrema_run(
+                                    root, run.y, run.x0, run.x1, height, scratch,
+                                );
+                            }
+                            if relabel_chains {
+                                root_run_next[run_index] = usize::MAX;
+                                if first_root_run {
+                                    root_run_heads[root] = run_index;
+                                } else {
+                                    let tail = root_run_tails[root];
+                                    root_run_next[tail] = run_index;
+                                }
+                                root_run_tails[root] = run_index;
+                            }
+                        }
+                    }
+                }};
+            }
+            if defer_bottom_label_offset {
+                let (top_slice, bottom_slice) = top_runs.split_at_mut(top_run_len);
+                relabel_general_runs!(top_slice, 0usize, 0usize);
+                relabel_general_runs!(bottom_slice, top_label_len, top_run_len);
+            } else {
+                relabel_general_runs!(&mut top_runs, 0usize, 0usize);
+            }
+        }
+        if effective_build_bounds && env_flag("FASTEDGE_DIRECT_LEAN_BOUNDS_ROOTS") {
+            touched_roots.clear();
+            let limit = top_parent.len().min(top_pixels.len());
+            for root in 0..limit {
+                if top_pixels[root] != 0 && top_parent[root] == root {
+                    touched_roots.push(root);
+                }
+            }
+        }
+        let build_fast_chains = root_run_labels
+            && relabel_bounds
+            && !relabel_chains
+            && !relabel_geom
+            && !relabel_extrema
+            && !env_flag("FASTEDGE_DIRECT_POST_COMPACT")
+            && env_flag("FASTEDGE_DIRECT_BUILD_FAST_CHAINS");
+        if build_fast_chains {
+            let labels = top_parent.len();
+            root_run_heads.clear();
+            root_run_tails.clear();
+            root_run_next.clear();
+            root_run_heads.resize(labels, usize::MAX);
+            root_run_tails.resize(labels, usize::MAX);
+            root_run_next.resize(top_runs.len(), usize::MAX);
+            for (run_index, run) in top_runs.iter().enumerate() {
+                let root = run.label;
+                if root >= labels {
+                    continue;
+                }
+                let tail = root_run_tails[root];
+                if tail == usize::MAX {
+                    root_run_heads[root] = run_index;
+                } else {
+                    root_run_next[tail] = run_index;
+                }
+                root_run_tails[root] = run_index;
+            }
+        }
+        let join_profile_relabel_us = join_profile_relabel_start.map(elapsed_us).unwrap_or(0.0);
+
+        let join_profile_postcompact_start = if join_profile_enabled {
+            Some(Instant::now())
+        } else {
+            None
+        };
+        if env_flag("FASTEDGE_DIRECT_POST_COMPACT") {
+            fused_runs.clear();
+            if fused_runs.capacity() < top_runs.len() {
+                fused_runs.reserve(top_runs.len());
+            }
+            touched_roots.clear();
+            let labels = top_parent.len();
+            top_x0.clear();
+            top_y0.clear();
+            top_x1.clear();
+            top_y1.clear();
+            top_pixels.clear();
+            top_x0.resize(labels, width);
+            top_y0.resize(labels, height);
+            top_x1.resize(labels, 0);
+            top_y1.resize(labels, 0);
+            top_pixels.resize(labels, 0);
+            for run in &mut top_runs {
+                let root = cc_find_readonly(&top_parent, run.label);
+                run.label = root;
+                let pixels = run.x1.saturating_sub(run.x0);
+                if top_pixels[root] == 0 {
+                    touched_roots.push(root);
+                    top_x0[root] = run.x0;
+                    top_y0[root] = run.y;
+                    top_x1[root] = run.x1;
+                    top_y1[root] = run.y.saturating_add(1);
+                    top_pixels[root] = pixels;
+                } else {
+                    top_x0[root] = top_x0[root].min(run.x0);
+                    top_y0[root] = top_y0[root].min(run.y);
+                    top_x1[root] = top_x1[root].max(run.x1);
+                    top_y1[root] = top_y1[root].max(run.y.saturating_add(1));
+                    top_pixels[root] = top_pixels[root].saturating_add(pixels);
+                }
+                fused_runs.push(FusedRun {
+                    y: run.y as u16,
+                    x0: run.x0 as u16,
+                    x1: run.x1 as u16,
+                    label: root as u32,
+                });
+            }
+        }
+        let join_profile_postcompact_us = join_profile_postcompact_start
+            .map(elapsed_us)
+            .unwrap_or(0.0);
 
         scratch.cc_runs = top_runs;
         scratch.trace_runs = bottom_runs;
@@ -13715,18 +16011,1677 @@ mod fastedge_roi {
         scratch.cc_fg_curr_runs = bottom_curr;
         scratch.direct_active_cells = top_active_cells;
         scratch.direct_active_cells_b = bottom_active_cells;
+        scratch.direct_cached_masks = top_cached_masks;
+        scratch.direct_cached_masks_b = bottom_cached_masks;
         scratch.cc_x0 = top_x0;
         scratch.cc_y0 = top_y0;
         scratch.cc_x1 = top_x1;
         scratch.cc_y1 = top_y1;
         scratch.cc_pixels = top_pixels;
+        scratch.mask_cc_run_labels_rooted = root_run_labels;
         scratch.seed_x0 = bottom_x0;
         scratch.seed_y0 = bottom_y0;
         scratch.seed_x1 = bottom_x1;
         scratch.seed_y1 = bottom_y1;
         scratch.seed_pixels = bottom_pixels;
+        scratch.trace_fused_runs = fused_runs;
+        scratch.trace_touched_roots = touched_roots;
+        scratch.trace_root_run_heads = root_run_heads;
+        scratch.trace_root_run_tails = root_run_tails;
+        scratch.trace_root_run_next = root_run_next;
+        scratch.tree_seed = cell_keep;
+        if relabel_geom {
+            scratch.trace_current_geom_ready = true;
+            scratch.trace_current_chains_ready = false;
+            scratch.trace_current_extrema_ready = true;
+        } else if relabel_extrema {
+            scratch.trace_current_geom_ready = false;
+            scratch.trace_current_chains_ready = false;
+            scratch.trace_current_extrema_ready = true;
+        } else if relabel_chains {
+            scratch.trace_current_geom_ready = false;
+            scratch.trace_current_chains_ready = true;
+            scratch.trace_current_extrema_ready = false;
+        } else if build_fast_chains {
+            scratch.trace_current_geom_ready = false;
+            scratch.trace_current_chains_ready = true;
+            scratch.trace_current_extrema_ready = false;
+        } else if env_flag("FASTEDGE_DIRECT_PREBUILD_GEOM") {
+            prebuild_current_labeled_run_geometry(width, height, scratch);
+        } else if env_flag("FASTEDGE_DIRECT_PREBUILD_CHAINS") {
+            prebuild_current_labeled_run_chains(width, height, scratch);
+        } else {
+            scratch.trace_current_geom_ready = false;
+            scratch.trace_current_chains_ready = false;
+            scratch.trace_current_extrema_ready = false;
+        }
+        if lean_bounds || relabel_bounds {
+            scratch.mask_cc_bounds_ready = true;
+        }
+        if join_profile_enabled {
+            println!(
+                "fastedge_direct_join_profile,{},{},{},{},{},{},{},{},{},{},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3}",
+                frame.label,
+                width,
+                height,
+                split_y,
+                scratch.cc_runs.len(),
+                scratch.cc_parent.len(),
+                scratch.trace_touched_roots.len(),
+                if root_run_labels { 1 } else { 0 },
+                if relabel_bounds { 1 } else { 0 },
+                if scratch.mask_cc_bounds_ready { 1 } else { 0 },
+                join_profile_join_us,
+                join_profile_append_us,
+                join_profile_boundary_us,
+                join_profile_compress_us,
+                join_profile_relabel_us,
+                join_profile_postcompact_us,
+                join_profile_total_start.map(elapsed_us).unwrap_or(0.0),
+            );
+        }
 
         top_mask_pixels + bottom_mask_pixels
+    }
+
+    struct DirectRunBand {
+        y_start: usize,
+        mask_pixels: usize,
+        runs: Vec<CcRun>,
+        parent: Vec<usize>,
+        offsets: Vec<usize>,
+        prev: Vec<CcRowRun>,
+        curr: Vec<CcRowRun>,
+        active: Vec<DirectActiveCell>,
+        cached_masks: Vec<u16>,
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn emit_fastedge_direct_run_band(
+        frame: &Frame,
+        y_start: usize,
+        y_end: usize,
+        tile_backgrounds: &[u32],
+        tile_ranges: &[u8],
+        tile_mins: &[u8],
+        shifted_backgrounds: &[u32],
+        shifted_ranges: &[u8],
+        shifted_mins: &[u8],
+        cell_mins: &[u8],
+        cell_maxs: &[u8],
+        threshold: u8,
+        min_range: u8,
+    ) -> DirectRunBand {
+        let mut band = DirectRunBand {
+            y_start,
+            mask_pixels: 0,
+            runs: Vec::new(),
+            parent: Vec::new(),
+            offsets: Vec::new(),
+            prev: Vec::new(),
+            curr: Vec::new(),
+            active: Vec::new(),
+            cached_masks: Vec::new(),
+        };
+        let mut x0 = Vec::new();
+        let mut y0 = Vec::new();
+        let mut x1 = Vec::new();
+        let mut y1 = Vec::new();
+        let mut pixels = Vec::new();
+        band.mask_pixels = emit_fastedge_mask_only_labeled_rowruns_nomask_range(
+            frame,
+            y_start,
+            y_end,
+            tile_backgrounds,
+            tile_ranges,
+            tile_mins,
+            shifted_backgrounds,
+            shifted_ranges,
+            shifted_mins,
+            cell_mins,
+            cell_maxs,
+            threshold,
+            min_range,
+            false,
+            None,
+            &mut band.runs,
+            &mut band.parent,
+            &mut x0,
+            &mut y0,
+            &mut x1,
+            &mut y1,
+            &mut pixels,
+            &mut band.offsets,
+            &mut band.prev,
+            &mut band.curr,
+            &mut band.active,
+            &mut band.cached_masks,
+        );
+        band
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn emit_fastedge_mask_only_labeled_rowruns_nomask_eight_bands_from_cached_grids(
+        frame: &Frame,
+        scratch: &mut Scratch,
+        threshold: u8,
+        min_range: u8,
+        split_ys: [usize; 7],
+    ) -> usize {
+        let width = frame.width;
+        let height = frame.height;
+        let starts = [
+            0usize,
+            split_ys[0],
+            split_ys[1],
+            split_ys[2],
+            split_ys[3],
+            split_ys[4],
+            split_ys[5],
+            split_ys[6],
+        ];
+        let ends = [
+            split_ys[0],
+            split_ys[1],
+            split_ys[2],
+            split_ys[3],
+            split_ys[4],
+            split_ys[5],
+            split_ys[6],
+            height,
+        ];
+        if starts
+            .iter()
+            .copied()
+            .zip(ends.iter().copied())
+            .any(|(start, end)| start >= end || end > height)
+        {
+            return emit_fastedge_mask_only_labeled_rowruns_nomask_from_cached_grids(
+                frame, scratch, threshold, min_range, false,
+            );
+        }
+
+        scratch.mask_cc_run_labels_rooted = false;
+        let tile_backgrounds = scratch.tile_backgrounds.as_slice();
+        let tile_ranges = scratch.tile_ranges.as_slice();
+        let tile_mins = scratch.tile_mins.as_slice();
+        let shifted_backgrounds = scratch.shifted_backgrounds.as_slice();
+        let shifted_ranges = scratch.shifted_ranges.as_slice();
+        let shifted_mins = scratch.shifted_mins.as_slice();
+        let cell_mins = scratch.cell_mins.as_slice();
+        let cell_maxs = scratch.cell_maxs.as_slice();
+
+        let make_band = |index: usize| {
+            emit_fastedge_direct_run_band(
+                frame,
+                starts[index],
+                ends[index],
+                tile_backgrounds,
+                tile_ranges,
+                tile_mins,
+                shifted_backgrounds,
+                shifted_ranges,
+                shifted_mins,
+                cell_mins,
+                cell_maxs,
+                threshold,
+                min_range,
+            )
+        };
+
+        let ((mut band0, mut band1), (mut band2, mut band3)) = rayon::join(
+            || rayon::join(|| make_band(0), || make_band(1)),
+            || rayon::join(|| make_band(2), || make_band(3)),
+        );
+        let ((mut band4, mut band5), (mut band6, mut band7)) = rayon::join(
+            || rayon::join(|| make_band(4), || make_band(5)),
+            || rayon::join(|| make_band(6), || make_band(7)),
+        );
+
+        let total_pixels = band0
+            .mask_pixels
+            .saturating_add(band1.mask_pixels)
+            .saturating_add(band2.mask_pixels)
+            .saturating_add(band3.mask_pixels)
+            .saturating_add(band4.mask_pixels)
+            .saturating_add(band5.mask_pixels)
+            .saturating_add(band6.mask_pixels)
+            .saturating_add(band7.mask_pixels);
+
+        band0.offsets.resize(height + 1, 0);
+        for band in [
+            &mut band1, &mut band2, &mut band3, &mut band4, &mut band5, &mut band6, &mut band7,
+        ] {
+            append_fastedge_labeled_run_band(
+                &mut band0.runs,
+                &mut band0.parent,
+                &mut band0.offsets,
+                band.y_start,
+                &mut band.runs,
+                &mut band.parent,
+                &band.offsets,
+            );
+        }
+        for split_y in split_ys {
+            merge_labeled_run_split_boundary(
+                split_y,
+                &band0.offsets,
+                &band0.runs,
+                &mut band0.parent,
+                &mut scratch.cc_x0,
+                &mut scratch.cc_y0,
+                &mut scratch.cc_x1,
+                &mut scratch.cc_y1,
+                &mut scratch.cc_pixels,
+                false,
+            );
+        }
+        if env_flag("FASTEDGE_DIRECT_COMPRESS_LABELS") {
+            for label in 0..band0.parent.len() {
+                let root = cc_find(&mut band0.parent, label);
+                band0.parent[label] = root;
+            }
+        }
+        let root_run_labels = env_flag("FASTEDGE_DIRECT_RELABEL_ROOTS");
+        if root_run_labels {
+            for run in &mut band0.runs {
+                run.label = cc_find_readonly(&band0.parent, run.label);
+            }
+        }
+
+        scratch.cc_runs = band0.runs;
+        scratch.cc_parent = band0.parent;
+        scratch.cc_row_offsets = band0.offsets;
+        scratch.cc_prev_runs = band0.prev;
+        scratch.cc_curr_runs = band0.curr;
+        scratch.trace_runs = band1.runs;
+        scratch.seed_parent = band1.parent;
+        scratch.trace_row_offsets = band1.offsets;
+        scratch.cc_fg_prev_runs = band1.prev;
+        scratch.cc_fg_curr_runs = band1.curr;
+        scratch.direct_band_c_runs = band2.runs;
+        scratch.direct_band_c_parent = band2.parent;
+        scratch.direct_band_c_row_offsets = band2.offsets;
+        scratch.direct_band_c_prev_runs = band2.prev;
+        scratch.direct_band_c_curr_runs = band2.curr;
+        scratch.direct_band_d_runs = band3.runs;
+        scratch.direct_band_d_parent = band3.parent;
+        scratch.direct_band_d_row_offsets = band3.offsets;
+        scratch.direct_band_d_prev_runs = band3.prev;
+        scratch.direct_band_d_curr_runs = band3.curr;
+        scratch.direct_active_cells = band0.active;
+        scratch.direct_active_cells_b = band1.active;
+        scratch.direct_active_cells_c = band2.active;
+        scratch.direct_active_cells_d = band3.active;
+        scratch.mask_cc_run_labels_rooted = root_run_labels;
+        scratch.trace_current_geom_ready = false;
+        scratch.trace_current_chains_ready = false;
+        scratch.trace_current_extrema_ready = false;
+        total_pixels
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn emit_fastedge_mask_only_labeled_rowruns_nomask_four_bands_from_cached_grids(
+        frame: &Frame,
+        scratch: &mut Scratch,
+        threshold: u8,
+        min_range: u8,
+        split_ys: [usize; 3],
+    ) -> usize {
+        let width = frame.width;
+        let height = frame.height;
+        let s0 = 0usize;
+        let s1 = split_ys[0];
+        let s2 = split_ys[1];
+        let s3 = split_ys[2];
+        let s4 = height;
+        if !(s0 < s1 && s1 < s2 && s2 < s3 && s3 < s4) {
+            return emit_fastedge_mask_only_labeled_rowruns_nomask_from_cached_grids(
+                frame, scratch, threshold, min_range, false,
+            );
+        }
+
+        scratch.mask_cc_run_labels_rooted = false;
+        let mut band0_runs = std::mem::take(&mut scratch.cc_runs);
+        let mut band1_runs = std::mem::take(&mut scratch.trace_runs);
+        let mut band2_runs = std::mem::take(&mut scratch.direct_band_c_runs);
+        let mut band3_runs = std::mem::take(&mut scratch.direct_band_d_runs);
+        let mut band0_parent = std::mem::take(&mut scratch.cc_parent);
+        let mut band1_parent = std::mem::take(&mut scratch.seed_parent);
+        let mut band2_parent = std::mem::take(&mut scratch.direct_band_c_parent);
+        let mut band3_parent = std::mem::take(&mut scratch.direct_band_d_parent);
+        let mut band0_offsets = std::mem::take(&mut scratch.cc_row_offsets);
+        let mut band1_offsets = std::mem::take(&mut scratch.trace_row_offsets);
+        let mut band2_offsets = std::mem::take(&mut scratch.direct_band_c_row_offsets);
+        let mut band3_offsets = std::mem::take(&mut scratch.direct_band_d_row_offsets);
+        let mut band0_prev = std::mem::take(&mut scratch.cc_prev_runs);
+        let mut band0_curr = std::mem::take(&mut scratch.cc_curr_runs);
+        let mut band1_prev = std::mem::take(&mut scratch.cc_fg_prev_runs);
+        let mut band1_curr = std::mem::take(&mut scratch.cc_fg_curr_runs);
+        let mut band2_prev = std::mem::take(&mut scratch.direct_band_c_prev_runs);
+        let mut band2_curr = std::mem::take(&mut scratch.direct_band_c_curr_runs);
+        let mut band3_prev = std::mem::take(&mut scratch.direct_band_d_prev_runs);
+        let mut band3_curr = std::mem::take(&mut scratch.direct_band_d_curr_runs);
+        let mut band0_active = std::mem::take(&mut scratch.direct_active_cells);
+        let mut band1_active = std::mem::take(&mut scratch.direct_active_cells_b);
+        let mut band2_active = std::mem::take(&mut scratch.direct_active_cells_c);
+        let mut band3_active = std::mem::take(&mut scratch.direct_active_cells_d);
+        let mut band0_cached_masks = std::mem::take(&mut scratch.direct_cached_masks);
+        let mut band1_cached_masks = std::mem::take(&mut scratch.direct_cached_masks_b);
+        let mut band2_cached_masks = std::mem::take(&mut scratch.direct_cached_masks_c);
+        let mut band3_cached_masks = std::mem::take(&mut scratch.direct_cached_masks_d);
+        let mut top_x0 = std::mem::take(&mut scratch.cc_x0);
+        let mut top_y0 = std::mem::take(&mut scratch.cc_y0);
+        let mut top_x1 = std::mem::take(&mut scratch.cc_x1);
+        let mut top_y1 = std::mem::take(&mut scratch.cc_y1);
+        let mut top_pixels = std::mem::take(&mut scratch.cc_pixels);
+        let mut fused_runs = std::mem::take(&mut scratch.trace_fused_runs);
+        let mut touched_roots = std::mem::take(&mut scratch.trace_touched_roots);
+        let mut root_run_heads = std::mem::take(&mut scratch.trace_root_run_heads);
+        let mut root_run_tails = std::mem::take(&mut scratch.trace_root_run_tails);
+        let mut root_run_next = std::mem::take(&mut scratch.trace_root_run_next);
+        let tile_backgrounds = scratch.tile_backgrounds.as_slice();
+        let tile_ranges = scratch.tile_ranges.as_slice();
+        let tile_mins = scratch.tile_mins.as_slice();
+        let shifted_backgrounds = scratch.shifted_backgrounds.as_slice();
+        let shifted_ranges = scratch.shifted_ranges.as_slice();
+        let shifted_mins = scratch.shifted_mins.as_slice();
+        let cell_mins = scratch.cell_mins.as_slice();
+        let cell_maxs = scratch.cell_maxs.as_slice();
+
+        let four_band_profile_enabled = env_flag("FASTEDGE_DIRECT_FOUR_BAND_PROFILE");
+        let four_band_profile_total_start = if four_band_profile_enabled {
+            Some(Instant::now())
+        } else {
+            None
+        };
+        let four_band_profile_emit_start = if four_band_profile_enabled {
+            Some(Instant::now())
+        } else {
+            None
+        };
+        let ((band0_pixels, band1_pixels), (band2_pixels, band3_pixels)) = rayon::join(
+            || {
+                rayon::join(
+                    || {
+                        emit_fastedge_mask_only_labeled_rowruns_nomask_range(
+                            frame,
+                            s0,
+                            s1,
+                            tile_backgrounds,
+                            tile_ranges,
+                            tile_mins,
+                            shifted_backgrounds,
+                            shifted_ranges,
+                            shifted_mins,
+                            cell_mins,
+                            cell_maxs,
+                            threshold,
+                            min_range,
+                            false,
+                            None,
+                            &mut band0_runs,
+                            &mut band0_parent,
+                            &mut top_x0,
+                            &mut top_y0,
+                            &mut top_x1,
+                            &mut top_y1,
+                            &mut top_pixels,
+                            &mut band0_offsets,
+                            &mut band0_prev,
+                            &mut band0_curr,
+                            &mut band0_active,
+                            &mut band0_cached_masks,
+                        )
+                    },
+                    || {
+                        let mut x0 = Vec::new();
+                        let mut y0 = Vec::new();
+                        let mut x1 = Vec::new();
+                        let mut y1 = Vec::new();
+                        let mut pixels = Vec::new();
+                        emit_fastedge_mask_only_labeled_rowruns_nomask_range(
+                            frame,
+                            s1,
+                            s2,
+                            tile_backgrounds,
+                            tile_ranges,
+                            tile_mins,
+                            shifted_backgrounds,
+                            shifted_ranges,
+                            shifted_mins,
+                            cell_mins,
+                            cell_maxs,
+                            threshold,
+                            min_range,
+                            false,
+                            None,
+                            &mut band1_runs,
+                            &mut band1_parent,
+                            &mut x0,
+                            &mut y0,
+                            &mut x1,
+                            &mut y1,
+                            &mut pixels,
+                            &mut band1_offsets,
+                            &mut band1_prev,
+                            &mut band1_curr,
+                            &mut band1_active,
+                            &mut band1_cached_masks,
+                        )
+                    },
+                )
+            },
+            || {
+                rayon::join(
+                    || {
+                        let mut x0 = Vec::new();
+                        let mut y0 = Vec::new();
+                        let mut x1 = Vec::new();
+                        let mut y1 = Vec::new();
+                        let mut pixels = Vec::new();
+                        emit_fastedge_mask_only_labeled_rowruns_nomask_range(
+                            frame,
+                            s2,
+                            s3,
+                            tile_backgrounds,
+                            tile_ranges,
+                            tile_mins,
+                            shifted_backgrounds,
+                            shifted_ranges,
+                            shifted_mins,
+                            cell_mins,
+                            cell_maxs,
+                            threshold,
+                            min_range,
+                            false,
+                            None,
+                            &mut band2_runs,
+                            &mut band2_parent,
+                            &mut x0,
+                            &mut y0,
+                            &mut x1,
+                            &mut y1,
+                            &mut pixels,
+                            &mut band2_offsets,
+                            &mut band2_prev,
+                            &mut band2_curr,
+                            &mut band2_active,
+                            &mut band2_cached_masks,
+                        )
+                    },
+                    || {
+                        let mut x0 = Vec::new();
+                        let mut y0 = Vec::new();
+                        let mut x1 = Vec::new();
+                        let mut y1 = Vec::new();
+                        let mut pixels = Vec::new();
+                        emit_fastedge_mask_only_labeled_rowruns_nomask_range(
+                            frame,
+                            s3,
+                            s4,
+                            tile_backgrounds,
+                            tile_ranges,
+                            tile_mins,
+                            shifted_backgrounds,
+                            shifted_ranges,
+                            shifted_mins,
+                            cell_mins,
+                            cell_maxs,
+                            threshold,
+                            min_range,
+                            false,
+                            None,
+                            &mut band3_runs,
+                            &mut band3_parent,
+                            &mut x0,
+                            &mut y0,
+                            &mut x1,
+                            &mut y1,
+                            &mut pixels,
+                            &mut band3_offsets,
+                            &mut band3_prev,
+                            &mut band3_curr,
+                            &mut band3_active,
+                            &mut band3_cached_masks,
+                        )
+                    },
+                )
+            },
+        );
+        let four_band_profile_emit_us = four_band_profile_emit_start.map(elapsed_us).unwrap_or(0.0);
+
+        let four_band_profile_append_start = if four_band_profile_enabled {
+            Some(Instant::now())
+        } else {
+            None
+        };
+        band0_offsets.resize(height + 1, 0);
+        append_fastedge_labeled_run_band(
+            &mut band0_runs,
+            &mut band0_parent,
+            &mut band0_offsets,
+            s1,
+            &mut band1_runs,
+            &mut band1_parent,
+            &band1_offsets,
+        );
+        append_fastedge_labeled_run_band(
+            &mut band0_runs,
+            &mut band0_parent,
+            &mut band0_offsets,
+            s2,
+            &mut band2_runs,
+            &mut band2_parent,
+            &band2_offsets,
+        );
+        append_fastedge_labeled_run_band(
+            &mut band0_runs,
+            &mut band0_parent,
+            &mut band0_offsets,
+            s3,
+            &mut band3_runs,
+            &mut band3_parent,
+            &band3_offsets,
+        );
+        let four_band_profile_append_us = four_band_profile_append_start
+            .map(elapsed_us)
+            .unwrap_or(0.0);
+
+        let four_band_profile_boundary_start = if four_band_profile_enabled {
+            Some(Instant::now())
+        } else {
+            None
+        };
+        for split_y in split_ys {
+            merge_labeled_run_split_boundary(
+                split_y,
+                &band0_offsets,
+                &band0_runs,
+                &mut band0_parent,
+                &mut top_x0,
+                &mut top_y0,
+                &mut top_x1,
+                &mut top_y1,
+                &mut top_pixels,
+                false,
+            );
+        }
+        let four_band_profile_boundary_us = four_band_profile_boundary_start
+            .map(elapsed_us)
+            .unwrap_or(0.0);
+
+        let four_band_profile_compress_start = if four_band_profile_enabled {
+            Some(Instant::now())
+        } else {
+            None
+        };
+        let compressed_labels = env_flag("FASTEDGE_DIRECT_COMPRESS_LABELS");
+        if compressed_labels {
+            for label in 0..band0_parent.len() {
+                let root = cc_find(&mut band0_parent, label);
+                band0_parent[label] = root;
+            }
+        }
+        let four_band_profile_compress_us = four_band_profile_compress_start
+            .map(elapsed_us)
+            .unwrap_or(0.0);
+
+        let four_band_profile_relabel_start = if four_band_profile_enabled {
+            Some(Instant::now())
+        } else {
+            None
+        };
+        let root_run_labels = env_flag("FASTEDGE_DIRECT_RELABEL_ROOTS");
+        let relabel_bounds = root_run_labels
+            && env_flag("FASTEDGE_DIRECT_RELABEL_BOUNDS")
+            && !env_flag("FASTEDGE_DIRECT_POST_COMPACT");
+        let relabel_chains = relabel_bounds && env_flag("FASTEDGE_DIRECT_RELABEL_CHAINS");
+        let relabel_geom =
+            relabel_bounds && !relabel_chains && env_flag("FASTEDGE_DIRECT_RELABEL_GEOM");
+        if relabel_bounds {
+            let labels = band0_parent.len();
+            if env_flag("FASTEDGE_DIRECT_RELABEL_LAZY_BOUNDS") {
+                for &root in &touched_roots {
+                    if root < top_pixels.len() {
+                        top_pixels[root] = 0;
+                    }
+                }
+                if top_x0.len() < labels {
+                    top_x0.resize(labels, 0);
+                }
+                if top_y0.len() < labels {
+                    top_y0.resize(labels, 0);
+                }
+                if top_x1.len() < labels {
+                    top_x1.resize(labels, 0);
+                }
+                if top_y1.len() < labels {
+                    top_y1.resize(labels, 0);
+                }
+                top_pixels.resize(labels, 0);
+            } else {
+                top_x0.clear();
+                top_y0.clear();
+                top_x1.clear();
+                top_y1.clear();
+                top_pixels.clear();
+                top_x0.resize(labels, width);
+                top_y0.resize(labels, height);
+                top_x1.resize(labels, 0);
+                top_y1.resize(labels, 0);
+                top_pixels.resize(labels, 0);
+            }
+            touched_roots.clear();
+            if relabel_geom {
+                prepare_current_labeled_run_geometry_from_relabel(
+                    labels,
+                    band0_runs.len(),
+                    scratch,
+                );
+            }
+            if relabel_chains {
+                if root_run_heads.len() < labels {
+                    root_run_heads.resize(labels, usize::MAX);
+                    root_run_tails.resize(labels, usize::MAX);
+                }
+                if root_run_next.len() < band0_runs.len() {
+                    root_run_next.resize(band0_runs.len(), usize::MAX);
+                }
+            }
+        }
+        if root_run_labels {
+            for (run_index, run) in band0_runs.iter_mut().enumerate() {
+                run.label = if compressed_labels {
+                    band0_parent[run.label]
+                } else {
+                    cc_find_readonly(&band0_parent, run.label)
+                };
+                if relabel_bounds {
+                    let root = run.label;
+                    let pixels = run.x1.saturating_sub(run.x0);
+                    let first_root_run = top_pixels[root] == 0;
+                    if first_root_run {
+                        touched_roots.push(root);
+                        top_x0[root] = run.x0;
+                        top_y0[root] = run.y;
+                        top_x1[root] = run.x1;
+                        top_y1[root] = run.y.saturating_add(1);
+                        top_pixels[root] = pixels;
+                        if relabel_geom {
+                            reset_current_labeled_run_geometry_root(root, scratch);
+                        }
+                    } else {
+                        top_x0[root] = top_x0[root].min(run.x0);
+                        top_y0[root] = top_y0[root].min(run.y);
+                        top_x1[root] = top_x1[root].max(run.x1);
+                        top_y1[root] = top_y1[root].max(run.y.saturating_add(1));
+                        top_pixels[root] = top_pixels[root].saturating_add(pixels);
+                    }
+                    if relabel_geom {
+                        append_current_labeled_run_geometry(
+                            root, run.y, run.x0, run.x1, height, scratch,
+                        );
+                    }
+                    if relabel_chains {
+                        root_run_next[run_index] = usize::MAX;
+                        if first_root_run {
+                            root_run_heads[root] = run_index;
+                        } else {
+                            let tail = root_run_tails[root];
+                            root_run_next[tail] = run_index;
+                        }
+                        root_run_tails[root] = run_index;
+                    }
+                }
+            }
+        }
+        let four_band_profile_relabel_us = four_band_profile_relabel_start
+            .map(elapsed_us)
+            .unwrap_or(0.0);
+
+        let four_band_profile_postcompact_start = if four_band_profile_enabled {
+            Some(Instant::now())
+        } else {
+            None
+        };
+        if env_flag("FASTEDGE_DIRECT_POST_COMPACT") {
+            fused_runs.clear();
+            if fused_runs.capacity() < band0_runs.len() {
+                fused_runs.reserve(band0_runs.len());
+            }
+            touched_roots.clear();
+            let labels = band0_parent.len();
+            top_x0.clear();
+            top_y0.clear();
+            top_x1.clear();
+            top_y1.clear();
+            top_pixels.clear();
+            top_x0.resize(labels, width);
+            top_y0.resize(labels, height);
+            top_x1.resize(labels, 0);
+            top_y1.resize(labels, 0);
+            top_pixels.resize(labels, 0);
+            for run in &mut band0_runs {
+                let root = cc_find_readonly(&band0_parent, run.label);
+                run.label = root;
+                let pixels = run.x1.saturating_sub(run.x0);
+                if top_pixels[root] == 0 {
+                    touched_roots.push(root);
+                    top_x0[root] = run.x0;
+                    top_y0[root] = run.y;
+                    top_x1[root] = run.x1;
+                    top_y1[root] = run.y.saturating_add(1);
+                    top_pixels[root] = pixels;
+                } else {
+                    top_x0[root] = top_x0[root].min(run.x0);
+                    top_y0[root] = top_y0[root].min(run.y);
+                    top_x1[root] = top_x1[root].max(run.x1);
+                    top_y1[root] = top_y1[root].max(run.y.saturating_add(1));
+                    top_pixels[root] = top_pixels[root].saturating_add(pixels);
+                }
+                fused_runs.push(FusedRun {
+                    y: run.y as u16,
+                    x0: run.x0 as u16,
+                    x1: run.x1 as u16,
+                    label: root as u32,
+                });
+            }
+        }
+        let four_band_profile_postcompact_us = four_band_profile_postcompact_start
+            .map(elapsed_us)
+            .unwrap_or(0.0);
+
+        let four_band_profile_store_start = if four_band_profile_enabled {
+            Some(Instant::now())
+        } else {
+            None
+        };
+        scratch.cc_runs = band0_runs;
+        scratch.trace_runs = band1_runs;
+        scratch.direct_band_c_runs = band2_runs;
+        scratch.direct_band_d_runs = band3_runs;
+        scratch.cc_parent = band0_parent;
+        scratch.seed_parent = band1_parent;
+        scratch.direct_band_c_parent = band2_parent;
+        scratch.direct_band_d_parent = band3_parent;
+        scratch.cc_row_offsets = band0_offsets;
+        scratch.trace_row_offsets = band1_offsets;
+        scratch.direct_band_c_row_offsets = band2_offsets;
+        scratch.direct_band_d_row_offsets = band3_offsets;
+        scratch.cc_prev_runs = band0_prev;
+        scratch.cc_curr_runs = band0_curr;
+        scratch.cc_fg_prev_runs = band1_prev;
+        scratch.cc_fg_curr_runs = band1_curr;
+        scratch.direct_band_c_prev_runs = band2_prev;
+        scratch.direct_band_c_curr_runs = band2_curr;
+        scratch.direct_band_d_prev_runs = band3_prev;
+        scratch.direct_band_d_curr_runs = band3_curr;
+        scratch.direct_active_cells = band0_active;
+        scratch.direct_active_cells_b = band1_active;
+        scratch.direct_active_cells_c = band2_active;
+        scratch.direct_active_cells_d = band3_active;
+        scratch.direct_cached_masks = band0_cached_masks;
+        scratch.direct_cached_masks_b = band1_cached_masks;
+        scratch.direct_cached_masks_c = band2_cached_masks;
+        scratch.direct_cached_masks_d = band3_cached_masks;
+        scratch.cc_x0 = top_x0;
+        scratch.cc_y0 = top_y0;
+        scratch.cc_x1 = top_x1;
+        scratch.cc_y1 = top_y1;
+        scratch.cc_pixels = top_pixels;
+        scratch.mask_cc_run_labels_rooted = root_run_labels;
+        scratch.trace_fused_runs = fused_runs;
+        scratch.trace_touched_roots = touched_roots;
+        scratch.trace_root_run_heads = root_run_heads;
+        scratch.trace_root_run_tails = root_run_tails;
+        scratch.trace_root_run_next = root_run_next;
+        if relabel_bounds {
+            scratch.mask_cc_bounds_ready = true;
+        }
+        if relabel_geom {
+            scratch.trace_current_geom_ready = true;
+            scratch.trace_current_chains_ready = false;
+            scratch.trace_current_extrema_ready = true;
+        } else if relabel_chains {
+            scratch.trace_current_geom_ready = false;
+            scratch.trace_current_chains_ready = true;
+            scratch.trace_current_extrema_ready = false;
+        } else if env_flag("FASTEDGE_DIRECT_PREBUILD_GEOM") {
+            prebuild_current_labeled_run_geometry(width, height, scratch);
+        } else if env_flag("FASTEDGE_DIRECT_PREBUILD_CHAINS") {
+            prebuild_current_labeled_run_chains(width, height, scratch);
+        } else {
+            scratch.trace_current_geom_ready = false;
+            scratch.trace_current_chains_ready = false;
+            scratch.trace_current_extrema_ready = false;
+        }
+        let four_band_profile_store_us =
+            four_band_profile_store_start.map(elapsed_us).unwrap_or(0.0);
+        if four_band_profile_enabled {
+            println!(
+                "fastedge_direct_four_band_profile,{},{},{},{},{},{},{},{},{},{},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3}",
+                frame.label,
+                width,
+                height,
+                scratch.cc_runs.len(),
+                scratch.cc_parent.len(),
+                scratch.trace_touched_roots.len(),
+                if root_run_labels { 1 } else { 0 },
+                if relabel_bounds { 1 } else { 0 },
+                if relabel_geom { 1 } else { 0 },
+                if scratch.trace_current_geom_ready {
+                    1
+                } else {
+                    0
+                },
+                four_band_profile_emit_us,
+                four_band_profile_append_us,
+                four_band_profile_boundary_us,
+                four_band_profile_compress_us,
+                four_band_profile_relabel_us,
+                four_band_profile_postcompact_us,
+                four_band_profile_store_us,
+                four_band_profile_total_start.map(elapsed_us).unwrap_or(0.0),
+            );
+        }
+
+        band0_pixels
+            .saturating_add(band1_pixels)
+            .saturating_add(band2_pixels)
+            .saturating_add(band3_pixels)
+    }
+
+    fn append_fastedge_labeled_run_band(
+        dst_runs: &mut Vec<CcRun>,
+        dst_parent: &mut Vec<usize>,
+        dst_offsets: &mut [usize],
+        y_start: usize,
+        src_runs: &mut Vec<CcRun>,
+        src_parent: &mut Vec<usize>,
+        src_offsets: &[usize],
+    ) {
+        let run_offset = dst_runs.len();
+        let label_offset = dst_parent.len();
+        for (index, offset) in src_offsets.iter().copied().enumerate() {
+            let dst_index = y_start.saturating_add(index);
+            if dst_index < dst_offsets.len() {
+                dst_offsets[dst_index] = run_offset.saturating_add(offset);
+            }
+        }
+        for run in src_runs.iter_mut() {
+            run.label = run.label.saturating_add(label_offset);
+        }
+        dst_runs.append(src_runs);
+        dst_parent.reserve(src_parent.len());
+        for parent in src_parent.iter().copied() {
+            dst_parent.push(parent.saturating_add(label_offset));
+        }
+        src_parent.clear();
+    }
+
+    fn prepare_current_labeled_run_geometry_from_relabel(
+        labels: usize,
+        run_capacity: usize,
+        scratch: &mut Scratch,
+    ) {
+        let no_span = usize::MAX;
+        scratch.trace_min_sum.resize(labels, i32::MAX);
+        scratch.trace_max_sum.resize(labels, i32::MIN);
+        scratch.trace_min_diff.resize(labels, i32::MAX);
+        scratch.trace_max_diff.resize(labels, i32::MIN);
+        scratch
+            .trace_min_sum_point
+            .resize(labels, PointI { x: 0, y: 0 });
+        scratch
+            .trace_max_sum_point
+            .resize(labels, PointI { x: 0, y: 0 });
+        scratch
+            .trace_min_diff_point
+            .resize(labels, PointI { x: 0, y: 0 });
+        scratch
+            .trace_max_diff_point
+            .resize(labels, PointI { x: 0, y: 0 });
+        scratch.trace_points_seen.resize(labels, 0);
+        scratch.trace_hull_run_heads.resize(labels, no_span);
+        scratch.trace_hull_run_tails.resize(labels, no_span);
+        scratch.trace_hull_span_counts.resize(labels, 0);
+        scratch.trace_hull_run_next.clear();
+        scratch.trace_hull_row_spans.clear();
+        if scratch.trace_hull_run_next.capacity() < run_capacity {
+            scratch.trace_hull_run_next.reserve(run_capacity);
+        }
+        if scratch.trace_hull_row_spans.capacity() < run_capacity {
+            scratch.trace_hull_row_spans.reserve(run_capacity);
+        }
+    }
+
+    fn prepare_current_labeled_run_extrema_from_relabel(labels: usize, scratch: &mut Scratch) {
+        scratch.trace_min_sum.resize(labels, i32::MAX);
+        scratch.trace_max_sum.resize(labels, i32::MIN);
+        scratch.trace_min_diff.resize(labels, i32::MAX);
+        scratch.trace_max_diff.resize(labels, i32::MIN);
+        scratch
+            .trace_min_sum_point
+            .resize(labels, PointI { x: 0, y: 0 });
+        scratch
+            .trace_max_sum_point
+            .resize(labels, PointI { x: 0, y: 0 });
+        scratch
+            .trace_min_diff_point
+            .resize(labels, PointI { x: 0, y: 0 });
+        scratch
+            .trace_max_diff_point
+            .resize(labels, PointI { x: 0, y: 0 });
+        scratch.trace_points_seen.resize(labels, 0);
+    }
+
+    #[inline(always)]
+    fn reset_current_extrema_root(root: usize, scratch: &mut Scratch) {
+        scratch.trace_min_sum[root] = i32::MAX;
+        scratch.trace_max_sum[root] = i32::MIN;
+        scratch.trace_min_diff[root] = i32::MAX;
+        scratch.trace_max_diff[root] = i32::MIN;
+        scratch.trace_min_sum_point[root] = PointI { x: 0, y: 0 };
+        scratch.trace_max_sum_point[root] = PointI { x: 0, y: 0 };
+        scratch.trace_min_diff_point[root] = PointI { x: 0, y: 0 };
+        scratch.trace_max_diff_point[root] = PointI { x: 0, y: 0 };
+        scratch.trace_points_seen[root] = 0;
+    }
+
+    #[inline(always)]
+    fn reset_current_labeled_run_geometry_root(root: usize, scratch: &mut Scratch) {
+        let no_span = usize::MAX;
+        reset_current_extrema_root(root, scratch);
+        scratch.trace_hull_run_heads[root] = no_span;
+        scratch.trace_hull_run_tails[root] = no_span;
+        scratch.trace_hull_span_counts[root] = 0;
+    }
+
+    #[inline(always)]
+    fn append_current_extrema_run(
+        root: usize,
+        y: usize,
+        x0: usize,
+        x1: usize,
+        frame_height: usize,
+        scratch: &mut Scratch,
+    ) {
+        if x0 >= x1 || y >= frame_height {
+            return;
+        }
+        let sx = x0 as i32;
+        let ex = x1 as i32;
+        let y_top = y as i32;
+        let y_bottom = y.saturating_add(1).min(frame_height) as i32;
+        scratch.trace_points_seen[root] += 4;
+
+        let min_sum = sx + y_top;
+        if min_sum < scratch.trace_min_sum[root] {
+            scratch.trace_min_sum[root] = min_sum;
+            scratch.trace_min_sum_point[root] = PointI { x: sx, y: y_top };
+        }
+
+        let max_sum = ex + y_bottom;
+        if max_sum > scratch.trace_max_sum[root] {
+            scratch.trace_max_sum[root] = max_sum;
+            scratch.trace_max_sum_point[root] = PointI { x: ex, y: y_bottom };
+        }
+
+        let min_diff = sx - y_bottom;
+        if min_diff < scratch.trace_min_diff[root] {
+            scratch.trace_min_diff[root] = min_diff;
+            scratch.trace_min_diff_point[root] = PointI { x: sx, y: y_bottom };
+        }
+
+        let max_diff = ex - y_top;
+        if max_diff > scratch.trace_max_diff[root] {
+            scratch.trace_max_diff[root] = max_diff;
+            scratch.trace_max_diff_point[root] = PointI { x: ex, y: y_top };
+        }
+    }
+
+    #[inline(always)]
+    fn append_current_labeled_run_geometry(
+        root: usize,
+        y: usize,
+        x0: usize,
+        x1: usize,
+        frame_height: usize,
+        scratch: &mut Scratch,
+    ) {
+        let no_span = usize::MAX;
+        if x0 >= x1 || y >= frame_height {
+            return;
+        }
+        append_current_extrema_run(root, y, x0, x1, frame_height, scratch);
+        let sx = x0 as i32;
+        let ex = x1 as i32;
+
+        let tail = scratch.trace_hull_run_tails[root];
+        if tail != no_span && scratch.trace_hull_row_spans[tail].y == y {
+            scratch.trace_hull_row_spans[tail].min_x =
+                scratch.trace_hull_row_spans[tail].min_x.min(sx);
+            scratch.trace_hull_row_spans[tail].max_x =
+                scratch.trace_hull_row_spans[tail].max_x.max(ex);
+        } else {
+            let span_index = scratch.trace_hull_row_spans.len();
+            scratch.trace_hull_row_spans.push(HullRowSpan {
+                y,
+                min_x: sx,
+                max_x: ex,
+            });
+            scratch.trace_hull_run_next.push(no_span);
+            if scratch.trace_hull_run_heads[root] == no_span {
+                scratch.trace_hull_run_heads[root] = span_index;
+            } else {
+                scratch.trace_hull_run_next[scratch.trace_hull_run_tails[root]] = span_index;
+            }
+            scratch.trace_hull_run_tails[root] = span_index;
+            scratch.trace_hull_span_counts[root] =
+                scratch.trace_hull_span_counts[root].saturating_add(1);
+        }
+    }
+
+    fn prebuild_current_labeled_run_geometry(width: usize, height: usize, scratch: &mut Scratch) {
+        let profile_start = if env_flag("FASTEDGE_PREBUILD_PROFILE") {
+            Some(Instant::now())
+        } else {
+            None
+        };
+        let labels = scratch.cc_parent.len();
+        let no_span = usize::MAX;
+        scratch.trace_current_geom_ready = false;
+        scratch.trace_current_extrema_ready = false;
+        scratch.mask_cc_bounds_ready = false;
+        if labels == 0 {
+            scratch.trace_touched_roots.clear();
+            scratch.trace_hull_run_next.clear();
+            scratch.trace_hull_row_spans.clear();
+            return;
+        }
+
+        let labels_compressed = env_flag("FASTEDGE_DIRECT_COMPRESS_LABELS");
+        if labels_compressed {
+            for label in 0..labels {
+                let root = cc_find(&mut scratch.cc_parent, label);
+                scratch.cc_parent[label] = root;
+            }
+        }
+
+        scratch.cc_x0.resize(labels, width);
+        scratch.cc_y0.resize(labels, height);
+        scratch.cc_x1.resize(labels, 0);
+        scratch.cc_y1.resize(labels, 0);
+        scratch.cc_pixels.resize(labels, 0);
+        scratch.cc_x0[..labels].fill(width);
+        scratch.cc_y0[..labels].fill(height);
+        scratch.cc_x1[..labels].fill(0);
+        scratch.cc_y1[..labels].fill(0);
+        scratch.cc_pixels[..labels].fill(0);
+
+        scratch.trace_min_sum.resize(labels, i32::MAX);
+        scratch.trace_max_sum.resize(labels, i32::MIN);
+        scratch.trace_min_diff.resize(labels, i32::MAX);
+        scratch.trace_max_diff.resize(labels, i32::MIN);
+        scratch
+            .trace_min_sum_point
+            .resize(labels, PointI { x: 0, y: 0 });
+        scratch
+            .trace_max_sum_point
+            .resize(labels, PointI { x: 0, y: 0 });
+        scratch
+            .trace_min_diff_point
+            .resize(labels, PointI { x: 0, y: 0 });
+        scratch
+            .trace_max_diff_point
+            .resize(labels, PointI { x: 0, y: 0 });
+        scratch.trace_points_seen.resize(labels, 0);
+        scratch.trace_min_sum[..labels].fill(i32::MAX);
+        scratch.trace_max_sum[..labels].fill(i32::MIN);
+        scratch.trace_min_diff[..labels].fill(i32::MAX);
+        scratch.trace_max_diff[..labels].fill(i32::MIN);
+        scratch.trace_points_seen[..labels].fill(0);
+
+        scratch.trace_touched_roots.clear();
+        scratch.trace_hull_run_heads.resize(labels, no_span);
+        scratch.trace_hull_run_tails.resize(labels, no_span);
+        scratch.trace_hull_span_counts.resize(labels, 0);
+        scratch.trace_hull_run_heads[..labels].fill(no_span);
+        scratch.trace_hull_run_tails[..labels].fill(no_span);
+        scratch.trace_hull_span_counts[..labels].fill(0);
+        scratch.trace_hull_run_next.clear();
+        scratch.trace_hull_row_spans.clear();
+        if scratch.trace_hull_run_next.capacity() < scratch.cc_runs.len() {
+            scratch.trace_hull_run_next.reserve(scratch.cc_runs.len());
+        }
+        if scratch.trace_hull_row_spans.capacity() < scratch.cc_runs.len() {
+            scratch.trace_hull_row_spans.reserve(scratch.cc_runs.len());
+        }
+
+        for run_index in 0..scratch.cc_runs.len() {
+            let run = scratch.cc_runs[run_index];
+            let x0 = run.x0.min(width);
+            let x1 = run.x1.min(width);
+            if x0 >= x1 || run.y >= height {
+                continue;
+            }
+            let root = if labels_compressed {
+                scratch.cc_parent[run.label]
+            } else {
+                cc_find(&mut scratch.cc_parent, run.label)
+            };
+            scratch.cc_runs[run_index].label = root;
+            let pixels = x1 - x0;
+            if scratch.cc_pixels[root] == 0 {
+                scratch.trace_touched_roots.push(root);
+                scratch.cc_x0[root] = x0;
+                scratch.cc_y0[root] = run.y;
+                scratch.cc_x1[root] = x1;
+                scratch.cc_y1[root] = run.y + 1;
+                scratch.cc_pixels[root] = pixels;
+            } else {
+                scratch.cc_x0[root] = scratch.cc_x0[root].min(x0);
+                scratch.cc_y0[root] = scratch.cc_y0[root].min(run.y);
+                scratch.cc_x1[root] = scratch.cc_x1[root].max(x1);
+                scratch.cc_y1[root] = scratch.cc_y1[root].max(run.y + 1);
+                scratch.cc_pixels[root] = scratch.cc_pixels[root].saturating_add(pixels);
+            }
+
+            let sx = x0 as i32;
+            let ex = x1 as i32;
+            let y_top = run.y as i32;
+            let y_bottom = run.y.saturating_add(1).min(height) as i32;
+            for (px, py) in [(sx, y_top), (ex, y_top), (sx, y_bottom), (ex, y_bottom)] {
+                scratch.trace_points_seen[root] += 1;
+                let sum = px + py;
+                let diff = px - py;
+                if sum < scratch.trace_min_sum[root] {
+                    scratch.trace_min_sum[root] = sum;
+                    scratch.trace_min_sum_point[root] = PointI { x: px, y: py };
+                }
+                if sum > scratch.trace_max_sum[root] {
+                    scratch.trace_max_sum[root] = sum;
+                    scratch.trace_max_sum_point[root] = PointI { x: px, y: py };
+                }
+                if diff < scratch.trace_min_diff[root] {
+                    scratch.trace_min_diff[root] = diff;
+                    scratch.trace_min_diff_point[root] = PointI { x: px, y: py };
+                }
+                if diff > scratch.trace_max_diff[root] {
+                    scratch.trace_max_diff[root] = diff;
+                    scratch.trace_max_diff_point[root] = PointI { x: px, y: py };
+                }
+            }
+
+            let tail = scratch.trace_hull_run_tails[root];
+            if tail != no_span && scratch.trace_hull_row_spans[tail].y == run.y {
+                scratch.trace_hull_row_spans[tail].min_x =
+                    scratch.trace_hull_row_spans[tail].min_x.min(sx);
+                scratch.trace_hull_row_spans[tail].max_x =
+                    scratch.trace_hull_row_spans[tail].max_x.max(ex);
+            } else {
+                let span_index = scratch.trace_hull_row_spans.len();
+                scratch.trace_hull_row_spans.push(HullRowSpan {
+                    y: run.y,
+                    min_x: sx,
+                    max_x: ex,
+                });
+                scratch.trace_hull_run_next.push(no_span);
+                if scratch.trace_hull_run_heads[root] == no_span {
+                    scratch.trace_hull_run_heads[root] = span_index;
+                } else {
+                    scratch.trace_hull_run_next[scratch.trace_hull_run_tails[root]] = span_index;
+                }
+                scratch.trace_hull_run_tails[root] = span_index;
+                scratch.trace_hull_span_counts[root] =
+                    scratch.trace_hull_span_counts[root].saturating_add(1);
+            }
+        }
+
+        scratch.mask_cc_bounds_ready = true;
+        scratch.trace_current_geom_ready = true;
+        scratch.trace_current_extrema_ready = true;
+        if let Some(start) = profile_start {
+            println!(
+                "fastedge_prebuild_profile,{},{},{},{},{},{:.3}",
+                width,
+                height,
+                scratch.cc_runs.len(),
+                labels,
+                scratch.trace_touched_roots.len(),
+                elapsed_us(start),
+            );
+        }
+    }
+
+    fn prebuild_current_labeled_run_chains(width: usize, height: usize, scratch: &mut Scratch) {
+        let profile_start = if env_flag("FASTEDGE_PREBUILD_CHAIN_PROFILE") {
+            Some(Instant::now())
+        } else {
+            None
+        };
+        let labels = scratch.cc_parent.len();
+        let no_span = usize::MAX;
+        scratch.trace_current_geom_ready = false;
+        scratch.trace_current_chains_ready = false;
+        scratch.trace_current_extrema_ready = false;
+        scratch.mask_cc_bounds_ready = false;
+        if labels == 0 {
+            scratch.trace_touched_roots.clear();
+            scratch.trace_root_run_heads.clear();
+            scratch.trace_root_run_tails.clear();
+            scratch.trace_root_run_next.clear();
+            return;
+        }
+
+        let labels_compressed = env_flag("FASTEDGE_DIRECT_COMPRESS_LABELS");
+        if labels_compressed {
+            for label in 0..labels {
+                let root = cc_find(&mut scratch.cc_parent, label);
+                scratch.cc_parent[label] = root;
+            }
+        }
+
+        scratch.cc_x0.resize(labels, width);
+        scratch.cc_y0.resize(labels, height);
+        scratch.cc_x1.resize(labels, 0);
+        scratch.cc_y1.resize(labels, 0);
+        scratch.cc_pixels.resize(labels, 0);
+        scratch.cc_x0[..labels].fill(width);
+        scratch.cc_y0[..labels].fill(height);
+        scratch.cc_x1[..labels].fill(0);
+        scratch.cc_y1[..labels].fill(0);
+        scratch.cc_pixels[..labels].fill(0);
+
+        let prebuild_extrema = env_flag("FASTEDGE_DIRECT_PREBUILD_CHAIN_EXTREMA");
+        if prebuild_extrema {
+            scratch.trace_min_sum.resize(labels, i32::MAX);
+            scratch.trace_max_sum.resize(labels, i32::MIN);
+            scratch.trace_min_diff.resize(labels, i32::MAX);
+            scratch.trace_max_diff.resize(labels, i32::MIN);
+            scratch
+                .trace_min_sum_point
+                .resize(labels, PointI { x: 0, y: 0 });
+            scratch
+                .trace_max_sum_point
+                .resize(labels, PointI { x: 0, y: 0 });
+            scratch
+                .trace_min_diff_point
+                .resize(labels, PointI { x: 0, y: 0 });
+            scratch
+                .trace_max_diff_point
+                .resize(labels, PointI { x: 0, y: 0 });
+            scratch.trace_points_seen.resize(labels, 0);
+        }
+
+        scratch.trace_touched_roots.clear();
+        scratch.trace_root_run_heads.resize(labels, no_span);
+        scratch.trace_root_run_tails.resize(labels, no_span);
+        scratch.trace_root_run_heads[..labels].fill(no_span);
+        scratch.trace_root_run_tails[..labels].fill(no_span);
+        scratch
+            .trace_root_run_next
+            .resize(scratch.cc_runs.len(), no_span);
+
+        for run_index in 0..scratch.cc_runs.len() {
+            let run = scratch.cc_runs[run_index];
+            let x0 = run.x0.min(width);
+            let x1 = run.x1.min(width);
+            if x0 >= x1 || run.y >= height {
+                continue;
+            }
+            let root = if labels_compressed {
+                scratch.cc_parent[run.label]
+            } else {
+                cc_find(&mut scratch.cc_parent, run.label)
+            };
+            scratch.cc_runs[run_index].label = root;
+            let pixels = x1 - x0;
+            if scratch.cc_pixels[root] == 0 {
+                scratch.trace_touched_roots.push(root);
+                scratch.cc_x0[root] = x0;
+                scratch.cc_y0[root] = run.y;
+                scratch.cc_x1[root] = x1;
+                scratch.cc_y1[root] = run.y + 1;
+                scratch.cc_pixels[root] = pixels;
+                if prebuild_extrema {
+                    scratch.trace_min_sum[root] = i32::MAX;
+                    scratch.trace_max_sum[root] = i32::MIN;
+                    scratch.trace_min_diff[root] = i32::MAX;
+                    scratch.trace_max_diff[root] = i32::MIN;
+                    scratch.trace_min_sum_point[root] = PointI { x: 0, y: 0 };
+                    scratch.trace_max_sum_point[root] = PointI { x: 0, y: 0 };
+                    scratch.trace_min_diff_point[root] = PointI { x: 0, y: 0 };
+                    scratch.trace_max_diff_point[root] = PointI { x: 0, y: 0 };
+                    scratch.trace_points_seen[root] = 0;
+                }
+            } else {
+                scratch.cc_x0[root] = scratch.cc_x0[root].min(x0);
+                scratch.cc_y0[root] = scratch.cc_y0[root].min(run.y);
+                scratch.cc_x1[root] = scratch.cc_x1[root].max(x1);
+                scratch.cc_y1[root] = scratch.cc_y1[root].max(run.y + 1);
+                scratch.cc_pixels[root] = scratch.cc_pixels[root].saturating_add(pixels);
+            }
+
+            if prebuild_extrema {
+                let sx = x0 as i32;
+                let ex = x1 as i32;
+                let y_top = run.y as i32;
+                let y_bottom = run.y.saturating_add(1).min(height) as i32;
+                for (px, py) in [(sx, y_top), (ex, y_top), (sx, y_bottom), (ex, y_bottom)] {
+                    scratch.trace_points_seen[root] += 1;
+                    let sum = px + py;
+                    let diff = px - py;
+                    if sum < scratch.trace_min_sum[root] {
+                        scratch.trace_min_sum[root] = sum;
+                        scratch.trace_min_sum_point[root] = PointI { x: px, y: py };
+                    }
+                    if sum > scratch.trace_max_sum[root] {
+                        scratch.trace_max_sum[root] = sum;
+                        scratch.trace_max_sum_point[root] = PointI { x: px, y: py };
+                    }
+                    if diff < scratch.trace_min_diff[root] {
+                        scratch.trace_min_diff[root] = diff;
+                        scratch.trace_min_diff_point[root] = PointI { x: px, y: py };
+                    }
+                    if diff > scratch.trace_max_diff[root] {
+                        scratch.trace_max_diff[root] = diff;
+                        scratch.trace_max_diff_point[root] = PointI { x: px, y: py };
+                    }
+                }
+            }
+
+            scratch.trace_root_run_next[run_index] = no_span;
+            let tail = scratch.trace_root_run_tails[root];
+            if tail == no_span {
+                scratch.trace_root_run_heads[root] = run_index;
+            } else {
+                scratch.trace_root_run_next[tail] = run_index;
+            }
+            scratch.trace_root_run_tails[root] = run_index;
+        }
+
+        scratch.mask_cc_bounds_ready = true;
+        scratch.trace_current_chains_ready = true;
+        scratch.mask_cc_run_labels_rooted = true;
+        scratch.trace_current_extrema_ready = prebuild_extrema;
+        if let Some(start) = profile_start {
+            println!(
+                "fastedge_prebuild_chain_profile,{},{},{},{},{},{:.3}",
+                width,
+                height,
+                scratch.cc_runs.len(),
+                labels,
+                scratch.trace_touched_roots.len(),
+                elapsed_us(start),
+            );
+        }
+    }
+
+    fn fastedge_direct_equal_band_splits_y(height: usize) -> Option<[usize; 3]> {
+        if let Some(splits) = env_split_ys("FASTEDGE_DIRECT_SPLIT_YS", height) {
+            return Some(splits);
+        }
+        if let Some(splits) = env_split_pcts("FASTEDGE_DIRECT_SPLIT_PCTS", height) {
+            return Some(splits);
+        }
+        let shift = MASK_TILE / 2;
+        if height < shift.saturating_mul(4) {
+            return None;
+        }
+        let mut splits = [
+            (height / 4 / shift) * shift,
+            (height / 2 / shift) * shift,
+            (height.saturating_mul(3) / 4 / shift) * shift,
+        ];
+        for index in 0..splits.len() {
+            if splits[index] == 0 {
+                splits[index] = shift;
+            }
+            if splits[index] >= height {
+                splits[index] = height.saturating_sub(shift);
+            }
+            if index > 0 && splits[index] <= splits[index - 1] {
+                splits[index] = splits[index - 1].saturating_add(shift);
+            }
+        }
+        if splits[0] < splits[1] && splits[1] < splits[2] && splits[2] < height {
+            Some(splits)
+        } else {
+            None
+        }
+    }
+
+    fn fastedge_direct_equal_eight_band_splits_y(height: usize) -> Option<[usize; 7]> {
+        let shift = MASK_TILE / 2;
+        if height < shift.saturating_mul(8) {
+            return None;
+        }
+        let mut splits = [0usize; 7];
+        for index in 0..splits.len() {
+            let numerator = index + 1;
+            let mut split = (height.saturating_mul(numerator) / 8 / shift) * shift;
+            if split == 0 {
+                split = shift;
+            }
+            if split >= height {
+                split = height.saturating_sub(shift);
+            }
+            if index > 0 && split <= splits[index - 1] {
+                split = splits[index - 1].saturating_add(shift);
+            }
+            splits[index] = split;
+        }
+        if splits.windows(2).all(|pair| pair[0] < pair[1]) && splits[6] < height {
+            Some(splits)
+        } else {
+            None
+        }
+    }
+
+    fn choose_fastedge_direct_auto_band_splits_y(
+        frame: &Frame,
+        scratch: &Scratch,
+        threshold: u8,
+        min_range: u8,
+        min_dark_pixels: usize,
+        min_mixed_cell_range: u8,
+    ) -> Option<[usize; 3]> {
+        let width = frame.width;
+        let height = frame.height;
+        if width == 0 || height == 0 {
+            return None;
+        }
+        let shift = MASK_TILE / 2;
+        let cells_x = width.div_ceil(shift);
+        let cells_y = height.div_ceil(shift);
+        if cells_x == 0 || cells_y < 4 {
+            return None;
+        }
+        let base_weight = env_usize("FASTEDGE_DIRECT_AUTO_SPLIT_BASE_WEIGHT", 1);
+        let active_weight = env_usize("FASTEDGE_DIRECT_AUTO_SPLIT_ACTIVE_WEIGHT", shift);
+        let mut total_cost = 0usize;
+        let mut row_costs = Vec::with_capacity(cells_y);
+        for cy in 0..cells_y {
+            let cost = fastedge_direct_cell_row_cost(
+                frame,
+                scratch,
+                cy,
+                threshold,
+                min_range,
+                min_dark_pixels,
+                min_mixed_cell_range,
+                base_weight,
+                active_weight,
+            );
+            total_cost = total_cost.saturating_add(cost);
+            row_costs.push(cost);
+        }
+        if total_cost == 0 {
+            return None;
+        }
+
+        let targets = [
+            total_cost / 4,
+            total_cost / 2,
+            total_cost.saturating_mul(3) / 4,
+        ];
+        let mut splits_cy = [0usize; 3];
+        let mut previous_cy = 0usize;
+        for (target_index, target) in targets.into_iter().enumerate() {
+            let remaining_splits = 2usize.saturating_sub(target_index);
+            let min_cy = previous_cy.saturating_add(1);
+            let max_cy = cells_y.saturating_sub(remaining_splits + 1);
+            if min_cy > max_cy {
+                return None;
+            }
+            let mut accum = 0usize;
+            let mut best_cy = min_cy;
+            let mut best_delta = usize::MAX;
+            for (cy, cost) in row_costs.iter().copied().enumerate() {
+                accum = accum.saturating_add(cost);
+                let split_cy = (cy + 1).min(cells_y - 1);
+                if split_cy < min_cy || split_cy > max_cy {
+                    continue;
+                }
+                let delta = accum.abs_diff(target);
+                if delta < best_delta {
+                    best_delta = delta;
+                    best_cy = split_cy;
+                }
+            }
+            splits_cy[target_index] = best_cy;
+            previous_cy = best_cy;
+        }
+        let splits = [
+            splits_cy[0].saturating_mul(shift),
+            splits_cy[1].saturating_mul(shift),
+            splits_cy[2].saturating_mul(shift),
+        ];
+        if splits[0] < splits[1] && splits[1] < splits[2] && splits[2] < height {
+            Some(splits)
+        } else {
+            None
+        }
+    }
+
+    fn choose_fastedge_direct_auto_split_y(
+        frame: &Frame,
+        scratch: &Scratch,
+        threshold: u8,
+        min_range: u8,
+        min_dark_pixels: usize,
+        min_mixed_cell_range: u8,
+    ) -> Option<usize> {
+        let width = frame.width;
+        let height = frame.height;
+        if width == 0 || height == 0 {
+            return None;
+        }
+        let shift = MASK_TILE / 2;
+        let cells_x = width.div_ceil(shift);
+        let cells_y = height.div_ceil(shift);
+        if cells_x == 0 || cells_y < 2 {
+            return None;
+        }
+        let base_weight = env_usize("FASTEDGE_DIRECT_AUTO_SPLIT_BASE_WEIGHT", 1);
+        let active_weight = env_usize("FASTEDGE_DIRECT_AUTO_SPLIT_ACTIVE_WEIGHT", shift);
+        let mut total_cost = 0usize;
+        let mut row_costs = Vec::with_capacity(cells_y);
+        for cy in 0..cells_y {
+            let cost = fastedge_direct_cell_row_cost(
+                frame,
+                scratch,
+                cy,
+                threshold,
+                min_range,
+                min_dark_pixels,
+                min_mixed_cell_range,
+                base_weight,
+                active_weight,
+            );
+            total_cost = total_cost.saturating_add(cost);
+            row_costs.push(cost);
+        }
+        if total_cost == 0 {
+            return None;
+        }
+
+        let target = total_cost / 2;
+        let mut accum = 0usize;
+        let mut best_cy = 1usize;
+        let mut best_delta = usize::MAX;
+        for (cy, cost) in row_costs.iter().copied().enumerate() {
+            accum = accum.saturating_add(cost);
+            let split_cy = (cy + 1).min(cells_y - 1);
+            let delta = accum.abs_diff(target);
+            if delta < best_delta {
+                best_delta = delta;
+                best_cy = split_cy;
+            }
+        }
+        let split_y = best_cy.saturating_mul(shift);
+        if split_y == 0 || split_y >= height {
+            None
+        } else {
+            Some(split_y)
+        }
+    }
+
+    fn fastedge_direct_cell_row_cost(
+        frame: &Frame,
+        scratch: &Scratch,
+        cy: usize,
+        threshold: u8,
+        min_range: u8,
+        min_dark_pixels: usize,
+        min_mixed_cell_range: u8,
+        base_weight: usize,
+        active_weight: usize,
+    ) -> usize {
+        let width = frame.width;
+        let height = frame.height;
+        let shift = MASK_TILE / 2;
+        let cells_x = width.div_ceil(shift);
+        let y0 = cy.saturating_mul(shift);
+        if y0 >= height {
+            return 0;
+        }
+        let tya = min(y0 / MASK_TILE, height.div_ceil(MASK_TILE).saturating_sub(1));
+        let tyb = min(
+            (y0 + shift) / MASK_TILE,
+            (height + shift).div_ceil(MASK_TILE).saturating_sub(1),
+        );
+        let mut cost = cells_x.saturating_mul(base_weight);
+        for cx in 0..cells_x {
+            if fastedge_direct_cell_active_from_cached_grids(
+                frame,
+                cx,
+                cy,
+                shift,
+                width.div_ceil(MASK_TILE),
+                tya,
+                (width + shift).div_ceil(MASK_TILE),
+                tyb,
+                scratch.tile_backgrounds.as_slice(),
+                scratch.tile_ranges.as_slice(),
+                scratch.tile_mins.as_slice(),
+                scratch.shifted_backgrounds.as_slice(),
+                scratch.shifted_ranges.as_slice(),
+                scratch.shifted_mins.as_slice(),
+                scratch.cell_mins.as_slice(),
+                scratch.cell_maxs.as_slice(),
+                u32::from(threshold),
+                min_range,
+                min_dark_pixels,
+                min_mixed_cell_range,
+            ) {
+                cost = cost.saturating_add(active_weight);
+            }
+        }
+        let _ = (tya, tyb);
+        cost
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -13745,6 +17700,7 @@ mod fastedge_roi {
         threshold: u8,
         min_range: u8,
         build_bounds: bool,
+        cell_keep: Option<&[u8]>,
         runs: &mut Vec<CcRun>,
         parent: &mut Vec<usize>,
         cc_x0: &mut Vec<usize>,
@@ -13756,6 +17712,7 @@ mod fastedge_roi {
         prev_runs: &mut Vec<CcRowRun>,
         curr_runs: &mut Vec<CcRowRun>,
         active_cells: &mut Vec<DirectActiveCell>,
+        cached_cell_masks: &mut Vec<u16>,
     ) -> usize {
         let width = frame.width;
         let height = frame.height;
@@ -13782,10 +17739,96 @@ mod fastedge_roi {
         let min_dark_pixels = env_usize("FASTEDGE_DIRECT_CELL_MIN_DARK", 0);
         let min_mixed_cell_range = env_u8("FASTEDGE_DIRECT_MIXED_CELL_MIN_RANGE", 0);
         let count_pixels = env_flag("FASTEDGE_DIRECT_COUNT_MASK_PIXELS");
-        let reuse_prev_labels =
-            !build_bounds && env_flag("FASTEDGE_DIRECT_REUSE_PREV_LABELS");
+        let reuse_prev_labels = !build_bounds && env_flag("FASTEDGE_DIRECT_REUSE_PREV_LABELS");
         let reuse_raw_prev_labels =
             reuse_prev_labels && env_flag("FASTEDGE_DIRECT_REUSE_RAW_PREV_LABELS");
+        if env_flag("FASTEDGE_DIRECT_SPECIALIZE_DEFAULTS")
+            && cell_keep.is_none()
+            && threshold == 6
+            && min_range == 11
+            && run_merge_gap == 1
+            && min_dark_pixels == 0
+            && min_mixed_cell_range == 10
+            && !count_pixels
+            && reuse_prev_labels
+            && reuse_raw_prev_labels
+        {
+            if !build_bounds
+                && env_flag("FASTEDGE_DIRECT_LEAN_DEFAULT")
+                && !env_flag("FASTEDGE_DIRECT_PROFILE")
+            {
+                return emit_fastedge_mask_only_labeled_rowruns_nomask_range_default_lean(
+                    frame,
+                    y_start,
+                    y_end,
+                    tile_backgrounds,
+                    tile_ranges,
+                    tile_mins,
+                    shifted_backgrounds,
+                    shifted_ranges,
+                    shifted_mins,
+                    cell_mins,
+                    cell_maxs,
+                    cc_x0,
+                    cc_y0,
+                    cc_x1,
+                    cc_y1,
+                    cc_pixels,
+                    runs,
+                    parent,
+                    row_offsets,
+                    prev_runs,
+                    curr_runs,
+                    active_cells,
+                    cached_cell_masks,
+                );
+            }
+            if build_bounds {
+                return emit_fastedge_mask_only_labeled_rowruns_nomask_range_default_fast_bounds(
+                    frame,
+                    y_start,
+                    y_end,
+                    tile_backgrounds,
+                    tile_ranges,
+                    tile_mins,
+                    shifted_backgrounds,
+                    shifted_ranges,
+                    shifted_mins,
+                    cell_mins,
+                    cell_maxs,
+                    runs,
+                    parent,
+                    cc_x0,
+                    cc_y0,
+                    cc_x1,
+                    cc_y1,
+                    cc_pixels,
+                    row_offsets,
+                    prev_runs,
+                    curr_runs,
+                    active_cells,
+                );
+            }
+            return emit_fastedge_mask_only_labeled_rowruns_nomask_range_default_fast(
+                frame,
+                y_start,
+                y_end,
+                tile_backgrounds,
+                tile_ranges,
+                tile_mins,
+                shifted_backgrounds,
+                shifted_ranges,
+                shifted_mins,
+                cell_mins,
+                cell_maxs,
+                runs,
+                parent,
+                row_offsets,
+                prev_runs,
+                curr_runs,
+                active_cells,
+            );
+        }
         let mut mask_pixels = 0usize;
 
         let mut y0 = y_start;
@@ -13793,12 +17836,20 @@ mod fastedge_roi {
             let y1 = min(y0 + shift, y_end);
             let tya = min(y0 / MASK_TILE, th - 1);
             let tyb = min((y0 + shift) / MASK_TILE, shifted_th - 1);
-            let cell_row_base = (y0 / shift) * cells_x;
+            let cell_row = y0 / shift;
+            let cell_row_base = cell_row * cells_x;
             active_cells.clear();
 
             let mut x0 = 0usize;
             let mut cell_index = 0usize;
             while x0 < width {
+                if let Some(keep) = cell_keep {
+                    if keep.get(cell_row_base + cell_index).copied().unwrap_or(0) == 0 {
+                        x0 += shift;
+                        cell_index += 1;
+                        continue;
+                    }
+                }
                 let txa = min(x0 / MASK_TILE, tw - 1);
                 let txb = min((x0 + shift) / MASK_TILE, shifted_tw - 1);
                 let a_index = tya * tw + txa;
@@ -13838,6 +17889,7 @@ mod fastedge_roi {
                                         index: cell_index as u16,
                                         cutoff,
                                         full_cell,
+                                        group_len: 1,
                                     });
                                 }
                             }
@@ -13951,6 +18003,1925 @@ mod fastedge_roi {
         mask_pixels
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn emit_fastedge_mask_only_labeled_rowruns_nomask_range_default_fast(
+        frame: &Frame,
+        y_start: usize,
+        y_end: usize,
+        tile_backgrounds: &[u32],
+        tile_ranges: &[u8],
+        tile_mins: &[u8],
+        shifted_backgrounds: &[u32],
+        shifted_ranges: &[u8],
+        shifted_mins: &[u8],
+        cell_mins: &[u8],
+        cell_maxs: &[u8],
+        runs: &mut Vec<CcRun>,
+        parent: &mut Vec<usize>,
+        row_offsets: &mut Vec<usize>,
+        prev_runs: &mut Vec<CcRowRun>,
+        curr_runs: &mut Vec<CcRowRun>,
+        active_cells: &mut Vec<DirectActiveCell>,
+    ) -> usize {
+        let width = frame.width;
+        let height = frame.height;
+        let shift = MASK_TILE / 2;
+        let tw = width.div_ceil(MASK_TILE);
+        let th = height.div_ceil(MASK_TILE);
+        let shifted_tw = (width + shift).div_ceil(MASK_TILE);
+        let shifted_th = (height + shift).div_ceil(MASK_TILE);
+        let cells_x = width.div_ceil(shift);
+        let width_aligned_16 = width % shift == 0;
+        let label_from_runs = env_flag("FASTEDGE_DIRECT_LABEL_FROM_RUNS");
+        runs.clear();
+        parent.clear();
+        prev_runs.clear();
+        curr_runs.clear();
+        row_offsets.resize(y_end.saturating_sub(y_start) + 1, 0);
+
+        let profile_enabled = env_flag("FASTEDGE_DIRECT_PROFILE");
+        let profile_total_start = if profile_enabled {
+            Some(Instant::now())
+        } else {
+            None
+        };
+        let mut profile_select_us = 0.0;
+        let mut profile_emit_us = 0.0;
+        let mut profile_label_us = 0.0;
+        let mut profile_active_cells = 0usize;
+        let mut profile_full_cells = 0usize;
+        let mut profile_partial_cells = 0usize;
+        let mut profile_rows = 0usize;
+        let gap1_lut = if env_flag("FASTEDGE_DIRECT_GAP1_LUT") {
+            Some(fastedge_gap1_run_lut())
+        } else {
+            None
+        };
+        let row_pending = env_flag("FASTEDGE_DIRECT_ROW_PENDING") && width_aligned_16;
+        let pair_partial_cells = env_flag("FASTEDGE_DIRECT_PAIR_PARTIAL_CELLS");
+
+        let mut y0 = y_start;
+        while y0 < y_end {
+            let y1 = min(y0 + shift, y_end);
+            let cell_row = y0 / shift;
+            let tya = (cell_row / 2).min(th - 1);
+            let tyb = ((cell_row + 1) / 2).min(shifted_th - 1);
+            let cell_row_base = cell_row * cells_x;
+            active_cells.clear();
+
+            let profile_select_start = if profile_enabled {
+                Some(Instant::now())
+            } else {
+                None
+            };
+            let mut cell_index = 0usize;
+            while cell_index < cells_x {
+                let x0 = cell_index * shift;
+                let txa = (cell_index / 2).min(tw - 1);
+                let txb = ((cell_index + 1) / 2).min(shifted_tw - 1);
+                let a_index = tya * tw + txa;
+                let b_index = tyb * shifted_tw + txb;
+                let a_bg = tile_backgrounds[a_index];
+                let b_bg = shifted_backgrounds[b_index];
+                if tile_ranges[a_index] >= 11
+                    && shifted_ranges[b_index] >= 11
+                    && a_bg >= 6
+                    && b_bg >= 6
+                {
+                    let cutoff = min(a_bg - 6, b_bg - 6).min(255) as u8;
+                    if tile_mins[a_index] <= cutoff && shifted_mins[b_index] <= cutoff {
+                        let cell_stat_index = cell_row_base + cell_index;
+                        let cell_min = cell_mins[cell_stat_index];
+                        if cell_min <= cutoff {
+                            let cell_max = cell_maxs[cell_stat_index];
+                            if cell_max <= cutoff || cell_max.saturating_sub(cell_min) >= 10 {
+                                active_cells.push(DirectActiveCell {
+                                    index: cell_index as u16,
+                                    cutoff,
+                                    full_cell: cell_max <= cutoff,
+                                    group_len: 1,
+                                });
+                            }
+                        }
+                    }
+                }
+                cell_index += 1;
+            }
+            if profile_enabled {
+                profile_select_us += profile_select_start.map(elapsed_us).unwrap_or(0.0);
+                profile_active_cells += active_cells.len();
+                profile_full_cells += active_cells.iter().filter(|cell| cell.full_cell).count();
+                profile_partial_cells += active_cells.iter().filter(|cell| !cell.full_cell).count();
+            }
+
+            if width_aligned_16 {
+                for y in y0..y1 {
+                    row_offsets[y - y_start] = runs.len();
+                    let row_base = y * width;
+                    let profile_emit_start = if profile_enabled {
+                        Some(Instant::now())
+                    } else {
+                        None
+                    };
+                    if row_pending {
+                        let mut pending_valid = false;
+                        let mut pending_x0 = 0usize;
+                        let mut pending_x1 = 0usize;
+                        for cell in active_cells.iter().copied() {
+                            let x0 = usize::from(cell.index) * shift;
+                            if cell.full_cell {
+                                push_pending_cc_run_gap1(
+                                    runs,
+                                    y,
+                                    x0,
+                                    x0 + shift,
+                                    &mut pending_valid,
+                                    &mut pending_x0,
+                                    &mut pending_x1,
+                                );
+                            } else {
+                                let bits = fastedge_bitmask16_le_u8_at(
+                                    &frame.gray,
+                                    width,
+                                    x0,
+                                    y,
+                                    cell.cutoff,
+                                );
+                                push_pending_cc_runs_from_bitmask16_gap1(
+                                    runs,
+                                    y,
+                                    x0,
+                                    bits,
+                                    &mut pending_valid,
+                                    &mut pending_x0,
+                                    &mut pending_x1,
+                                );
+                            }
+                        }
+                        flush_pending_cc_run(runs, y, &mut pending_valid, pending_x0, pending_x1);
+                    } else {
+                        let mut active_index = 0usize;
+                        while active_index < active_cells.len() {
+                            let cell = active_cells[active_index];
+                            let x0 = usize::from(cell.index) * shift;
+                            if cell.full_cell {
+                                push_or_extend_cc_run_gap1(runs, y, x0, x0 + shift);
+                            } else if let Some(lut) = gap1_lut {
+                                mark16_row_runs_le_u8_at_gap1_nocount_lut(
+                                    &frame.gray,
+                                    width,
+                                    x0,
+                                    y,
+                                    cell.cutoff,
+                                    runs,
+                                    lut,
+                                );
+                            } else if pair_partial_cells && active_index + 1 < active_cells.len() {
+                                let next = active_cells[active_index + 1];
+                                if !next.full_cell
+                                    && next.index == cell.index.saturating_add(1)
+                                    && next.cutoff == cell.cutoff
+                                {
+                                    mark32_pair_row_runs_le_u8_at_gap1_nocount_row_base(
+                                        &frame.gray,
+                                        row_base,
+                                        x0,
+                                        y,
+                                        cell.cutoff,
+                                        runs,
+                                    );
+                                    active_index += 2;
+                                    continue;
+                                }
+                                mark16_row_runs_le_u8_at_gap1_nocount_row_base(
+                                    &frame.gray,
+                                    row_base,
+                                    x0,
+                                    y,
+                                    cell.cutoff,
+                                    runs,
+                                );
+                            } else {
+                                mark16_row_runs_le_u8_at_gap1_nocount_row_base(
+                                    &frame.gray,
+                                    row_base,
+                                    x0,
+                                    y,
+                                    cell.cutoff,
+                                    runs,
+                                );
+                            }
+                            active_index += 1;
+                        }
+                    }
+                    if profile_enabled {
+                        profile_emit_us += profile_emit_start.map(elapsed_us).unwrap_or(0.0);
+                    }
+                    let profile_label_start = if profile_enabled {
+                        Some(Instant::now())
+                    } else {
+                        None
+                    };
+                    label_new_current_row_runs_in_buffers_reuse_raw(
+                        y,
+                        y_start,
+                        runs,
+                        parent,
+                        row_offsets,
+                        prev_runs,
+                        curr_runs,
+                    );
+                    if profile_enabled {
+                        profile_label_us += profile_label_start.map(elapsed_us).unwrap_or(0.0);
+                        profile_rows += 1;
+                    }
+                }
+            } else {
+                for y in y0..y1 {
+                    row_offsets[y - y_start] = runs.len();
+                    let row_base = y * width;
+                    let profile_emit_start = if profile_enabled {
+                        Some(Instant::now())
+                    } else {
+                        None
+                    };
+                    for cell in active_cells.iter().copied() {
+                        let cell_index = usize::from(cell.index);
+                        let x0 = cell_index * shift;
+                        let x1 = min(x0 + shift, width);
+                        if cell.full_cell {
+                            push_or_extend_cc_run_gap1(runs, y, x0, x1);
+                        } else if x1 - x0 == shift {
+                            if let Some(lut) = gap1_lut {
+                                mark16_row_runs_le_u8_at_gap1_nocount_lut(
+                                    &frame.gray,
+                                    width,
+                                    x0,
+                                    y,
+                                    cell.cutoff,
+                                    runs,
+                                    lut,
+                                );
+                            } else {
+                                mark16_row_runs_le_u8_at_gap1_nocount_row_base(
+                                    &frame.gray,
+                                    row_base,
+                                    x0,
+                                    y,
+                                    cell.cutoff,
+                                    runs,
+                                );
+                            }
+                        } else {
+                            mark_partial_row_runs_le_u8_at_gap1_nocount(
+                                &frame.gray,
+                                width,
+                                x0,
+                                x1,
+                                y,
+                                cell.cutoff,
+                                runs,
+                            );
+                        }
+                    }
+                    if profile_enabled {
+                        profile_emit_us += profile_emit_start.map(elapsed_us).unwrap_or(0.0);
+                    }
+                    let profile_label_start = if profile_enabled {
+                        Some(Instant::now())
+                    } else {
+                        None
+                    };
+                    label_new_current_row_runs_in_buffers_reuse_raw(
+                        y,
+                        y_start,
+                        runs,
+                        parent,
+                        row_offsets,
+                        prev_runs,
+                        curr_runs,
+                    );
+                    if profile_enabled {
+                        profile_label_us += profile_label_start.map(elapsed_us).unwrap_or(0.0);
+                        profile_rows += 1;
+                    }
+                }
+            }
+            y0 += shift;
+        }
+        row_offsets[y_end - y_start] = runs.len();
+        if profile_enabled {
+            println!(
+                "fastedge_direct_profile,{},{},{},{},{},{},{},{},{},{},{},{:.3},{:.3},{:.3},{:.3}",
+                frame.label,
+                y_start,
+                y_end,
+                width,
+                height,
+                profile_rows,
+                runs.len(),
+                parent.len(),
+                profile_active_cells,
+                profile_full_cells,
+                profile_partial_cells,
+                profile_select_us,
+                profile_emit_us,
+                profile_label_us,
+                profile_total_start.map(elapsed_us).unwrap_or(0.0),
+            );
+        }
+        0
+    }
+
+    fn prepare_direct_active_cell_groups(
+        active_cells: &mut [DirectActiveCell],
+        quad_partial_cells: bool,
+        quad_partial_max: usize,
+        quad_partial_min: usize,
+        pair_partial_cells: bool,
+        pair_any_partial_cells: bool,
+    ) {
+        let mut active_index = 0usize;
+        while active_index < active_cells.len() {
+            let cell = active_cells[active_index];
+            let mut group_len = 1usize;
+            if !cell.full_cell {
+                if quad_partial_cells {
+                    while group_len < quad_partial_max
+                        && active_index + group_len < active_cells.len()
+                    {
+                        let next = active_cells[active_index + group_len];
+                        if next.full_cell
+                            || usize::from(next.index)
+                                != usize::from(cell.index).saturating_add(group_len)
+                        {
+                            break;
+                        }
+                        group_len += 1;
+                    }
+                    if group_len < quad_partial_min {
+                        group_len = 1;
+                    }
+                }
+                if group_len == 1 && pair_partial_cells && active_index + 1 < active_cells.len() {
+                    let next = active_cells[active_index + 1];
+                    if !next.full_cell
+                        && next.index == cell.index.saturating_add(1)
+                        && (pair_any_partial_cells || next.cutoff == cell.cutoff)
+                    {
+                        group_len = 2;
+                    }
+                }
+            }
+
+            active_cells[active_index].group_len = group_len as u8;
+            for offset in 1..group_len {
+                active_cells[active_index + offset].group_len = 0;
+            }
+            active_index += group_len;
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    fn push_pregrouped_partial_active_cell_runs_gap2_inner(
+        gray: &[u8],
+        row_base: usize,
+        y: usize,
+        active_cells: &[DirectActiveCell],
+        active_index: usize,
+        group_len: usize,
+        runs: &mut Vec<CcRun>,
+        pending_valid: &mut bool,
+        pending_x0: &mut usize,
+        pending_x1: &mut usize,
+    ) {
+        if group_len > 4 {
+            let mut offset = 0usize;
+            while offset < group_len {
+                let chunk_len = (group_len - offset).min(4);
+                push_pregrouped_partial_active_cell_runs_gap2_inner(
+                    gray,
+                    row_base,
+                    y,
+                    active_cells,
+                    active_index + offset,
+                    chunk_len,
+                    runs,
+                    pending_valid,
+                    pending_x0,
+                    pending_x1,
+                );
+                offset += chunk_len;
+            }
+            return;
+        }
+
+        let cell = active_cells[active_index];
+        let x0 = usize::from(cell.index) * (MASK_TILE / 2);
+        if group_len >= 3 {
+            let mut cutoffs = [cell.cutoff; 4];
+            let limit = group_len.min(4);
+            let mut same_cutoff = true;
+            for offset in 1..limit {
+                let cutoff = active_cells[active_index + offset].cutoff;
+                cutoffs[offset] = cutoff;
+                same_cutoff &= cutoff == cell.cutoff;
+            }
+            if same_cutoff {
+                let bits =
+                    fastedge_bitmask64_same_cutoff_row_base(gray, row_base, x0, cell.cutoff, limit);
+                push_pending_cc_runs_from_bitmask64_gap2_inner(
+                    runs,
+                    y,
+                    x0,
+                    bits,
+                    pending_valid,
+                    pending_x0,
+                    pending_x1,
+                );
+            } else {
+                let bits = fastedge_bitmask64_cutoffs_row_base(gray, row_base, x0, cutoffs, limit);
+                push_pending_cc_runs_from_bitmask64_gap2_inner(
+                    runs,
+                    y,
+                    x0,
+                    bits,
+                    pending_valid,
+                    pending_x0,
+                    pending_x1,
+                );
+            }
+            return;
+        }
+
+        if group_len == 2 {
+            let next = active_cells[active_index + 1];
+            if next.cutoff == cell.cutoff {
+                let bits = fastedge_bitmask32_same_cutoff_row_base(gray, row_base, x0, cell.cutoff);
+                push_pending_cc_runs_from_bitmask32_gap2_inner(
+                    runs,
+                    y,
+                    x0,
+                    bits,
+                    pending_valid,
+                    pending_x0,
+                    pending_x1,
+                );
+            } else {
+                let bits = fastedge_bitmask32_cutoffs_row_base(
+                    gray,
+                    row_base,
+                    x0,
+                    cell.cutoff,
+                    next.cutoff,
+                );
+                push_pending_cc_runs_from_bitmask32_gap2_inner(
+                    runs,
+                    y,
+                    x0,
+                    bits,
+                    pending_valid,
+                    pending_x0,
+                    pending_x1,
+                );
+            }
+            return;
+        }
+
+        let bits = fastedge_bitmask16_le_u8_at_row_base(gray, row_base, x0, cell.cutoff);
+        push_pending_cc_runs_from_bitmask16_gap2_inner(
+            runs,
+            y,
+            x0,
+            bits,
+            pending_valid,
+            pending_x0,
+            pending_x1,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    fn push_pregrouped_partial_active_cell_runs(
+        gray: &[u8],
+        row_base: usize,
+        y: usize,
+        active_cells: &[DirectActiveCell],
+        active_index: usize,
+        group_len: usize,
+        gap2_partial_cells: bool,
+        gap2_inner_cells: bool,
+        gap1_lut: Option<&[u64]>,
+        gap2_inner_lut: Option<&[u64]>,
+        runs: &mut Vec<CcRun>,
+        pending_valid: &mut bool,
+        pending_x0: &mut usize,
+        pending_x1: &mut usize,
+    ) {
+        if group_len > 4 {
+            let mut offset = 0usize;
+            while offset < group_len {
+                let chunk_len = (group_len - offset).min(4);
+                push_pregrouped_partial_active_cell_runs(
+                    gray,
+                    row_base,
+                    y,
+                    active_cells,
+                    active_index + offset,
+                    chunk_len,
+                    gap2_partial_cells,
+                    gap2_inner_cells,
+                    gap1_lut,
+                    gap2_inner_lut,
+                    runs,
+                    pending_valid,
+                    pending_x0,
+                    pending_x1,
+                );
+                offset += chunk_len;
+            }
+            return;
+        }
+
+        let cell = active_cells[active_index];
+        let x0 = usize::from(cell.index) * (MASK_TILE / 2);
+        if group_len >= 3 {
+            let mut cutoffs = [cell.cutoff; 4];
+            for offset in 1..group_len.min(4) {
+                cutoffs[offset] = active_cells[active_index + offset].cutoff;
+            }
+            let same_cutoff = cutoffs[..group_len.min(4)]
+                .iter()
+                .all(|&cutoff| cutoff == cell.cutoff);
+            if gap2_partial_cells {
+                if same_cutoff {
+                    let bits = fastedge_bitmask64_same_cutoff_row_base(
+                        gray,
+                        row_base,
+                        x0,
+                        cell.cutoff,
+                        group_len,
+                    );
+                    push_pending_cc_runs_from_bitmask64_gap2(
+                        runs,
+                        y,
+                        x0,
+                        bits,
+                        pending_valid,
+                        pending_x0,
+                        pending_x1,
+                    );
+                } else {
+                    push_pending_cc_runs_from_quad_bitmask16_gap2_row_base_cutoffs(
+                        gray,
+                        row_base,
+                        x0,
+                        y,
+                        cutoffs,
+                        group_len,
+                        runs,
+                        pending_valid,
+                        pending_x0,
+                        pending_x1,
+                    );
+                }
+            } else if gap2_inner_cells {
+                if same_cutoff {
+                    let bits = fastedge_bitmask64_same_cutoff_row_base(
+                        gray,
+                        row_base,
+                        x0,
+                        cell.cutoff,
+                        group_len,
+                    );
+                    if let Some(lut) = gap2_inner_lut {
+                        push_pending_cc_runs_from_bitmask64_gap2_inner_lut(
+                            runs,
+                            y,
+                            x0,
+                            bits,
+                            group_len,
+                            pending_valid,
+                            pending_x0,
+                            pending_x1,
+                            lut,
+                        );
+                    } else {
+                        push_pending_cc_runs_from_bitmask64_gap2_inner(
+                            runs,
+                            y,
+                            x0,
+                            bits,
+                            pending_valid,
+                            pending_x0,
+                            pending_x1,
+                        );
+                    }
+                } else if let Some(lut) = gap2_inner_lut {
+                    let bits =
+                        fastedge_bitmask64_cutoffs_row_base(gray, row_base, x0, cutoffs, group_len);
+                    push_pending_cc_runs_from_bitmask64_gap2_inner_lut(
+                        runs,
+                        y,
+                        x0,
+                        bits,
+                        group_len,
+                        pending_valid,
+                        pending_x0,
+                        pending_x1,
+                        lut,
+                    );
+                } else {
+                    push_pending_cc_runs_from_quad_bitmask16_gap2_inner_row_base_cutoffs(
+                        gray,
+                        row_base,
+                        x0,
+                        y,
+                        cutoffs,
+                        group_len,
+                        runs,
+                        pending_valid,
+                        pending_x0,
+                        pending_x1,
+                    );
+                }
+            } else if let Some(lut) = gap1_lut {
+                if same_cutoff {
+                    let bits = fastedge_bitmask64_same_cutoff_row_base(
+                        gray,
+                        row_base,
+                        x0,
+                        cell.cutoff,
+                        group_len,
+                    );
+                    push_pending_cc_runs_from_bitmask64_gap1_lut(
+                        runs,
+                        y,
+                        x0,
+                        bits,
+                        group_len,
+                        pending_valid,
+                        pending_x0,
+                        pending_x1,
+                        lut,
+                    );
+                } else {
+                    push_pending_cc_runs_from_quad_bitmask16_gap1_row_base_cutoffs_lut(
+                        gray,
+                        row_base,
+                        x0,
+                        y,
+                        cutoffs,
+                        group_len,
+                        runs,
+                        pending_valid,
+                        pending_x0,
+                        pending_x1,
+                        lut,
+                    );
+                }
+            } else {
+                if same_cutoff {
+                    let bits = fastedge_bitmask64_same_cutoff_row_base(
+                        gray,
+                        row_base,
+                        x0,
+                        cell.cutoff,
+                        group_len,
+                    );
+                    push_pending_cc_runs_from_bitmask64_gap1(
+                        runs,
+                        y,
+                        x0,
+                        bits,
+                        pending_valid,
+                        pending_x0,
+                        pending_x1,
+                    );
+                } else {
+                    push_pending_cc_runs_from_quad_bitmask16_gap1_row_base_cutoffs(
+                        gray,
+                        row_base,
+                        x0,
+                        y,
+                        cutoffs,
+                        group_len,
+                        runs,
+                        pending_valid,
+                        pending_x0,
+                        pending_x1,
+                    );
+                }
+            }
+            return;
+        }
+
+        if group_len == 2 {
+            let next = active_cells[active_index + 1];
+            if next.cutoff == cell.cutoff {
+                if gap2_partial_cells {
+                    push_pending_cc_runs_from_pair_bitmask16_gap2_row_base(
+                        gray,
+                        row_base,
+                        x0,
+                        y,
+                        cell.cutoff,
+                        runs,
+                        pending_valid,
+                        pending_x0,
+                        pending_x1,
+                    );
+                } else if gap2_inner_cells {
+                    if let Some(lut) = gap2_inner_lut {
+                        let bits = fastedge_bitmask32_same_cutoff_row_base(
+                            gray,
+                            row_base,
+                            x0,
+                            cell.cutoff,
+                        );
+                        push_pending_cc_runs_from_bitmask32_gap2_inner_lut(
+                            runs,
+                            y,
+                            x0,
+                            bits,
+                            pending_valid,
+                            pending_x0,
+                            pending_x1,
+                            lut,
+                        );
+                    } else {
+                        push_pending_cc_runs_from_pair_bitmask16_gap2_inner_row_base(
+                            gray,
+                            row_base,
+                            x0,
+                            y,
+                            cell.cutoff,
+                            runs,
+                            pending_valid,
+                            pending_x0,
+                            pending_x1,
+                        );
+                    }
+                } else if let Some(lut) = gap1_lut {
+                    push_pending_cc_runs_from_pair_bitmask16_gap1_row_base_lut(
+                        gray,
+                        row_base,
+                        x0,
+                        y,
+                        cell.cutoff,
+                        runs,
+                        pending_valid,
+                        pending_x0,
+                        pending_x1,
+                        lut,
+                    );
+                } else {
+                    push_pending_cc_runs_from_pair_bitmask16_gap1_row_base(
+                        gray,
+                        row_base,
+                        x0,
+                        y,
+                        cell.cutoff,
+                        runs,
+                        pending_valid,
+                        pending_x0,
+                        pending_x1,
+                    );
+                }
+            } else if gap2_partial_cells {
+                push_pending_cc_runs_from_pair_bitmask16_gap2_row_base_cutoffs(
+                    gray,
+                    row_base,
+                    x0,
+                    y,
+                    cell.cutoff,
+                    next.cutoff,
+                    runs,
+                    pending_valid,
+                    pending_x0,
+                    pending_x1,
+                );
+            } else if gap2_inner_cells {
+                if let Some(lut) = gap2_inner_lut {
+                    let bits = fastedge_bitmask32_cutoffs_row_base(
+                        gray,
+                        row_base,
+                        x0,
+                        cell.cutoff,
+                        next.cutoff,
+                    );
+                    push_pending_cc_runs_from_bitmask32_gap2_inner_lut(
+                        runs,
+                        y,
+                        x0,
+                        bits,
+                        pending_valid,
+                        pending_x0,
+                        pending_x1,
+                        lut,
+                    );
+                } else {
+                    push_pending_cc_runs_from_pair_bitmask16_gap2_inner_row_base_cutoffs(
+                        gray,
+                        row_base,
+                        x0,
+                        y,
+                        cell.cutoff,
+                        next.cutoff,
+                        runs,
+                        pending_valid,
+                        pending_x0,
+                        pending_x1,
+                    );
+                }
+            } else if let Some(lut) = gap1_lut {
+                push_pending_cc_runs_from_pair_bitmask16_gap1_row_base_cutoffs_lut(
+                    gray,
+                    row_base,
+                    x0,
+                    y,
+                    cell.cutoff,
+                    next.cutoff,
+                    runs,
+                    pending_valid,
+                    pending_x0,
+                    pending_x1,
+                    lut,
+                );
+            } else {
+                push_pending_cc_runs_from_pair_bitmask16_gap1_row_base_cutoffs(
+                    gray,
+                    row_base,
+                    x0,
+                    y,
+                    cell.cutoff,
+                    next.cutoff,
+                    runs,
+                    pending_valid,
+                    pending_x0,
+                    pending_x1,
+                );
+            }
+            return;
+        }
+
+        let bits = fastedge_bitmask16_le_u8_at_row_base(gray, row_base, x0, cell.cutoff);
+        if gap2_partial_cells {
+            push_pending_cc_runs_from_bitmask16_gap2(
+                runs,
+                y,
+                x0,
+                bits,
+                pending_valid,
+                pending_x0,
+                pending_x1,
+            );
+        } else if gap2_inner_cells {
+            if let Some(lut) = gap2_inner_lut {
+                push_pending_cc_runs_from_bitmask16_gap2_inner_lut(
+                    runs,
+                    y,
+                    x0,
+                    bits,
+                    pending_valid,
+                    pending_x0,
+                    pending_x1,
+                    lut,
+                );
+            } else {
+                push_pending_cc_runs_from_bitmask16_gap2_inner(
+                    runs,
+                    y,
+                    x0,
+                    bits,
+                    pending_valid,
+                    pending_x0,
+                    pending_x1,
+                );
+            }
+        } else if let Some(lut) = gap1_lut {
+            push_pending_cc_runs_from_bitmask16_gap1_lut(
+                runs,
+                y,
+                x0,
+                bits,
+                pending_valid,
+                pending_x0,
+                pending_x1,
+                lut,
+            );
+        } else {
+            push_pending_cc_runs_from_bitmask16_gap1(
+                runs,
+                y,
+                x0,
+                bits,
+                pending_valid,
+                pending_x0,
+                pending_x1,
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn emit_fastedge_mask_only_labeled_rowruns_nomask_range_default_lean(
+        frame: &Frame,
+        y_start: usize,
+        y_end: usize,
+        tile_backgrounds: &[u32],
+        tile_ranges: &[u8],
+        tile_mins: &[u8],
+        shifted_backgrounds: &[u32],
+        shifted_ranges: &[u8],
+        shifted_mins: &[u8],
+        cell_mins: &[u8],
+        cell_maxs: &[u8],
+        cc_x0: &mut Vec<usize>,
+        cc_y0: &mut Vec<usize>,
+        cc_x1: &mut Vec<usize>,
+        cc_y1: &mut Vec<usize>,
+        cc_pixels: &mut Vec<usize>,
+        runs: &mut Vec<CcRun>,
+        parent: &mut Vec<usize>,
+        row_offsets: &mut Vec<usize>,
+        prev_runs: &mut Vec<CcRowRun>,
+        curr_runs: &mut Vec<CcRowRun>,
+        active_cells: &mut Vec<DirectActiveCell>,
+        cached_cell_masks: &mut Vec<u16>,
+    ) -> usize {
+        let width = frame.width;
+        let height = frame.height;
+        let shift = MASK_TILE / 2;
+        let tw = width.div_ceil(MASK_TILE);
+        let th = height.div_ceil(MASK_TILE);
+        let shifted_tw = (width + shift).div_ceil(MASK_TILE);
+        let shifted_th = (height + shift).div_ceil(MASK_TILE);
+        let cells_x = width.div_ceil(shift);
+        let width_aligned_16 = width % shift == 0;
+        let label_from_runs = env_flag("FASTEDGE_DIRECT_LABEL_FROM_RUNS");
+        let lean_bounds = env_flag("FASTEDGE_DIRECT_LEAN_BOUNDS");
+        let pair_partial_cells = width_aligned_16 && env_flag("FASTEDGE_DIRECT_LEAN_PAIR_PENDING");
+        let pair_any_partial_cells =
+            pair_partial_cells && env_flag("FASTEDGE_DIRECT_LEAN_PAIR_ANY_PENDING");
+        let quad_partial_cells =
+            pair_partial_cells && env_flag("FASTEDGE_DIRECT_LEAN_QUAD_PENDING");
+        let quad_partial_max = if env_flag("FASTEDGE_DIRECT_LEAN_OCT_PENDING") {
+            env_usize("FASTEDGE_DIRECT_LEAN_GROUP_MAX", 8).clamp(4, 8)
+        } else {
+            4
+        };
+        let quad_partial_min = env_usize("FASTEDGE_DIRECT_LEAN_QUAD_MIN", 3).clamp(3, 4);
+        let gap2_partial_cells = width_aligned_16 && env_flag("FASTEDGE_DIRECT_LEAN_GAP2");
+        let gap2_inner_cells =
+            width_aligned_16 && !gap2_partial_cells && env_flag("FASTEDGE_DIRECT_LEAN_GAP2_INNER");
+        let pregroup_active_cells = width_aligned_16 && env_flag("FASTEDGE_DIRECT_LEAN_PREGROUP");
+        let pack_full_spans =
+            env_flag("FASTEDGE_DIRECT_LEAN_FULL_SPANS") && cells_x <= u8::MAX as usize;
+        let gap1_lut = if !gap2_partial_cells
+            && !gap2_inner_cells
+            && env_flag("FASTEDGE_DIRECT_LEAN_GAP1_LUT")
+        {
+            Some(fastedge_gap1_run_lut())
+        } else {
+            None
+        };
+        let gap2_inner_lut = if gap2_inner_cells && env_flag("FASTEDGE_DIRECT_LEAN_GAP2_INNER_LUT")
+        {
+            Some(fastedge_filled_run_lut())
+        } else {
+            None
+        };
+        let fixed_gap2_inner_groups = env_flag("FASTEDGE_DIRECT_LEAN_FIXED_GAP2_INNER")
+            && pregroup_active_cells
+            && gap2_inner_cells
+            && !gap2_partial_cells
+            && gap1_lut.is_none()
+            && gap2_inner_lut.is_none();
+        let cache_cell_masks = env_flag("FASTEDGE_DIRECT_LEAN_CACHE_CELL_MASKS")
+            && width_aligned_16
+            && !pregroup_active_cells
+            && !gap2_partial_cells
+            && gap2_inner_cells
+            && gap1_lut.is_none()
+            && gap2_inner_lut.is_none();
+        let profile_enabled = env_flag("FASTEDGE_DIRECT_LEAN_PROFILE");
+        let profile_total_start = if profile_enabled {
+            Some(Instant::now())
+        } else {
+            None
+        };
+        let mut profile_select_us = 0.0;
+        let mut profile_emit_us = 0.0;
+        let mut profile_label_us = 0.0;
+        let mut profile_active_cells = 0usize;
+        let mut profile_full_cells = 0usize;
+        let mut profile_partial_cells = 0usize;
+        let mut profile_rows = 0usize;
+        runs.clear();
+        parent.clear();
+        if lean_bounds {
+            cc_x0.clear();
+            cc_y0.clear();
+            cc_x1.clear();
+            cc_y1.clear();
+            cc_pixels.clear();
+        }
+        prev_runs.clear();
+        curr_runs.clear();
+        row_offsets.resize(y_end.saturating_sub(y_start) + 1, 0);
+
+        let mut y0 = y_start;
+        while y0 < y_end {
+            let y1 = min(y0 + shift, y_end);
+            let cell_row = y0 / shift;
+            let tya = (cell_row / 2).min(th - 1);
+            let tyb = ((cell_row + 1) / 2).min(shifted_th - 1);
+            let cell_row_base = cell_row * cells_x;
+            active_cells.clear();
+
+            let profile_select_start = if profile_enabled {
+                Some(Instant::now())
+            } else {
+                None
+            };
+            let mut cell_index = 0usize;
+            while cell_index < cells_x {
+                let txa = (cell_index / 2).min(tw - 1);
+                let txb = ((cell_index + 1) / 2).min(shifted_tw - 1);
+                let a_index = tya * tw + txa;
+                let b_index = tyb * shifted_tw + txb;
+                let a_bg = tile_backgrounds[a_index];
+                let b_bg = shifted_backgrounds[b_index];
+                if tile_ranges[a_index] >= 11
+                    && shifted_ranges[b_index] >= 11
+                    && a_bg >= 6
+                    && b_bg >= 6
+                {
+                    let cutoff = min(a_bg - 6, b_bg - 6).min(255) as u8;
+                    if tile_mins[a_index] <= cutoff && shifted_mins[b_index] <= cutoff {
+                        let cell_stat_index = cell_row_base + cell_index;
+                        let cell_min = cell_mins[cell_stat_index];
+                        if cell_min <= cutoff {
+                            let cell_max = cell_maxs[cell_stat_index];
+                            let full_cell = cell_max <= cutoff;
+                            if full_cell || cell_max.saturating_sub(cell_min) >= 10 {
+                                if pack_full_spans && full_cell {
+                                    if let Some(last) = active_cells.last_mut() {
+                                        if last.full_cell && usize::from(last.cutoff) == cell_index
+                                        {
+                                            last.cutoff = (cell_index + 1) as u8;
+                                            cell_index += 1;
+                                            continue;
+                                        }
+                                    }
+                                    active_cells.push(DirectActiveCell {
+                                        index: cell_index as u16,
+                                        cutoff: (cell_index + 1) as u8,
+                                        full_cell: true,
+                                        group_len: 1,
+                                    });
+                                    cell_index += 1;
+                                    continue;
+                                }
+                                active_cells.push(DirectActiveCell {
+                                    index: cell_index as u16,
+                                    cutoff,
+                                    full_cell,
+                                    group_len: 1,
+                                });
+                            }
+                        }
+                    }
+                }
+                cell_index += 1;
+            }
+            if profile_enabled {
+                profile_select_us += profile_select_start.map(elapsed_us).unwrap_or(0.0);
+                profile_active_cells += active_cells.len();
+                profile_full_cells += active_cells.iter().filter(|cell| cell.full_cell).count();
+                profile_partial_cells += active_cells.iter().filter(|cell| !cell.full_cell).count();
+            }
+            if pregroup_active_cells {
+                prepare_direct_active_cell_groups(
+                    active_cells.as_mut_slice(),
+                    quad_partial_cells,
+                    quad_partial_max,
+                    quad_partial_min,
+                    pair_partial_cells,
+                    pair_any_partial_cells,
+                );
+            }
+
+            if width_aligned_16 && cache_cell_masks {
+                let band_rows = y1.saturating_sub(y0);
+                cached_cell_masks.clear();
+                cached_cell_masks.resize(active_cells.len().saturating_mul(band_rows), 0);
+                for (cell_index_in_band, cell) in active_cells.iter().copied().enumerate() {
+                    if cell.full_cell {
+                        continue;
+                    }
+                    let x0 = usize::from(cell.index) * shift;
+                    fill_cached_gap2_inner_masks16(
+                        &frame.gray,
+                        width,
+                        x0,
+                        y0,
+                        band_rows,
+                        cell.cutoff,
+                        &mut cached_cell_masks
+                            [cell_index_in_band * band_rows..(cell_index_in_band + 1) * band_rows],
+                    );
+                }
+                for (dy, y) in (y0..y1).enumerate() {
+                    row_offsets[y - y_start] = runs.len();
+                    let mut pending_valid = false;
+                    let mut pending_x0 = 0usize;
+                    let mut pending_x1 = 0usize;
+                    let profile_emit_start = if profile_enabled {
+                        Some(Instant::now())
+                    } else {
+                        None
+                    };
+                    for (active_index, cell) in active_cells.iter().copied().enumerate() {
+                        let x0 = usize::from(cell.index) * shift;
+                        if cell.full_cell {
+                            let full_x1 = if pack_full_spans {
+                                usize::from(cell.cutoff) * shift
+                            } else {
+                                x0 + shift
+                            };
+                            push_pending_cc_run_gap1(
+                                runs,
+                                y,
+                                x0,
+                                full_x1,
+                                &mut pending_valid,
+                                &mut pending_x0,
+                                &mut pending_x1,
+                            );
+                        } else {
+                            let bits = cached_cell_masks[active_index * band_rows + dy];
+                            push_pending_cc_runs_from_filled_bitmask16_gap1(
+                                runs,
+                                y,
+                                x0,
+                                bits,
+                                &mut pending_valid,
+                                &mut pending_x0,
+                                &mut pending_x1,
+                            );
+                        }
+                    }
+                    flush_pending_cc_run(runs, y, &mut pending_valid, pending_x0, pending_x1);
+                    if profile_enabled {
+                        profile_emit_us += profile_emit_start.map(elapsed_us).unwrap_or(0.0);
+                    }
+                    let profile_label_start = if profile_enabled {
+                        Some(Instant::now())
+                    } else {
+                        None
+                    };
+                    if lean_bounds {
+                        label_new_current_row_runs_in_place_reuse_raw_with_bounds(
+                            y,
+                            y_start,
+                            runs,
+                            parent,
+                            cc_x0,
+                            cc_y0,
+                            cc_x1,
+                            cc_y1,
+                            cc_pixels,
+                            row_offsets,
+                        );
+                    } else if label_from_runs {
+                        label_new_current_row_runs_in_place_reuse_raw(
+                            y,
+                            y_start,
+                            runs,
+                            parent,
+                            row_offsets,
+                        );
+                    } else {
+                        label_new_current_row_runs_in_buffers_reuse_raw(
+                            y,
+                            y_start,
+                            runs,
+                            parent,
+                            row_offsets,
+                            prev_runs,
+                            curr_runs,
+                        );
+                    }
+                    if profile_enabled {
+                        profile_label_us += profile_label_start.map(elapsed_us).unwrap_or(0.0);
+                        profile_rows += 1;
+                    }
+                }
+            } else if width_aligned_16 {
+                for y in y0..y1 {
+                    row_offsets[y - y_start] = runs.len();
+                    let row_base = y * width;
+                    let mut pending_valid = false;
+                    let mut pending_x0 = 0usize;
+                    let mut pending_x1 = 0usize;
+                    let mut active_index = 0usize;
+                    let profile_emit_start = if profile_enabled {
+                        Some(Instant::now())
+                    } else {
+                        None
+                    };
+                    while active_index < active_cells.len() {
+                        let cell = active_cells[active_index];
+                        let x0 = usize::from(cell.index) * shift;
+                        if cell.full_cell {
+                            let full_x1 = if pack_full_spans {
+                                usize::from(cell.cutoff) * shift
+                            } else {
+                                x0 + shift
+                            };
+                            if gap2_partial_cells {
+                                push_pending_cc_run_gap2(
+                                    runs,
+                                    y,
+                                    x0,
+                                    full_x1,
+                                    &mut pending_valid,
+                                    &mut pending_x0,
+                                    &mut pending_x1,
+                                );
+                            } else {
+                                push_pending_cc_run_gap1(
+                                    runs,
+                                    y,
+                                    x0,
+                                    full_x1,
+                                    &mut pending_valid,
+                                    &mut pending_x0,
+                                    &mut pending_x1,
+                                );
+                            }
+                            active_index += 1;
+                            continue;
+                        } else {
+                            if pregroup_active_cells {
+                                let group_len = usize::from(cell.group_len).max(1);
+                                if fixed_gap2_inner_groups {
+                                    push_pregrouped_partial_active_cell_runs_gap2_inner(
+                                        &frame.gray,
+                                        row_base,
+                                        y,
+                                        active_cells.as_slice(),
+                                        active_index,
+                                        group_len,
+                                        runs,
+                                        &mut pending_valid,
+                                        &mut pending_x0,
+                                        &mut pending_x1,
+                                    );
+                                } else {
+                                    push_pregrouped_partial_active_cell_runs(
+                                        &frame.gray,
+                                        row_base,
+                                        y,
+                                        active_cells.as_slice(),
+                                        active_index,
+                                        group_len,
+                                        gap2_partial_cells,
+                                        gap2_inner_cells,
+                                        gap1_lut,
+                                        gap2_inner_lut,
+                                        runs,
+                                        &mut pending_valid,
+                                        &mut pending_x0,
+                                        &mut pending_x1,
+                                    );
+                                }
+                                active_index += group_len;
+                                continue;
+                            }
+                            if quad_partial_cells {
+                                let mut cutoffs8 = [cell.cutoff; 8];
+                                let mut group_len = 1usize;
+                                let group_max = quad_partial_max.min(8);
+                                while group_len < group_max
+                                    && active_index + group_len < active_cells.len()
+                                {
+                                    let next = active_cells[active_index + group_len];
+                                    if next.full_cell
+                                        || usize::from(next.index)
+                                            != usize::from(cell.index).saturating_add(group_len)
+                                    {
+                                        break;
+                                    }
+                                    cutoffs8[group_len] = next.cutoff;
+                                    group_len += 1;
+                                }
+                                if group_len >= quad_partial_min {
+                                    if group_len > 4 && gap2_inner_cells {
+                                        push_pending_cc_runs_from_oct_bitmask16_gap2_inner_row_base_cutoffs(
+                                            &frame.gray,
+                                            row_base,
+                                            x0,
+                                            y,
+                                            cutoffs8,
+                                            group_len,
+                                            runs,
+                                            &mut pending_valid,
+                                            &mut pending_x0,
+                                            &mut pending_x1,
+                                        );
+                                    } else {
+                                        let cutoffs =
+                                            [cutoffs8[0], cutoffs8[1], cutoffs8[2], cutoffs8[3]];
+                                        if gap2_partial_cells {
+                                            push_pending_cc_runs_from_quad_bitmask16_gap2_row_base_cutoffs(
+                                                &frame.gray,
+                                                row_base,
+                                                x0,
+                                                y,
+                                                cutoffs,
+                                                group_len,
+                                                runs,
+                                                &mut pending_valid,
+                                                &mut pending_x0,
+                                                &mut pending_x1,
+                                            );
+                                        } else if gap2_inner_cells {
+                                            push_pending_cc_runs_from_quad_bitmask16_gap2_inner_row_base_cutoffs(
+                                                &frame.gray,
+                                                row_base,
+                                                x0,
+                                                y,
+                                                cutoffs,
+                                                group_len,
+                                                runs,
+                                                &mut pending_valid,
+                                                &mut pending_x0,
+                                                &mut pending_x1,
+                                            );
+                                        } else if let Some(lut) = gap1_lut {
+                                            push_pending_cc_runs_from_quad_bitmask16_gap1_row_base_cutoffs_lut(
+                                                &frame.gray,
+                                                row_base,
+                                                x0,
+                                                y,
+                                                cutoffs,
+                                                group_len,
+                                                runs,
+                                                &mut pending_valid,
+                                                &mut pending_x0,
+                                                &mut pending_x1,
+                                                lut,
+                                            );
+                                        } else {
+                                            push_pending_cc_runs_from_quad_bitmask16_gap1_row_base_cutoffs(
+                                                &frame.gray,
+                                                row_base,
+                                                x0,
+                                                y,
+                                                cutoffs,
+                                                group_len,
+                                                runs,
+                                                &mut pending_valid,
+                                                &mut pending_x0,
+                                                &mut pending_x1,
+                                            );
+                                        }
+                                    }
+                                    active_index += group_len;
+                                    continue;
+                                }
+                            }
+                            if pair_partial_cells && active_index + 1 < active_cells.len() {
+                                let next = active_cells[active_index + 1];
+                                if !next.full_cell && next.index == cell.index.saturating_add(1) {
+                                    if next.cutoff == cell.cutoff {
+                                        if gap2_partial_cells {
+                                            push_pending_cc_runs_from_pair_bitmask16_gap2_row_base(
+                                                &frame.gray,
+                                                row_base,
+                                                x0,
+                                                y,
+                                                cell.cutoff,
+                                                runs,
+                                                &mut pending_valid,
+                                                &mut pending_x0,
+                                                &mut pending_x1,
+                                            );
+                                        } else if gap2_inner_cells {
+                                            push_pending_cc_runs_from_pair_bitmask16_gap2_inner_row_base(
+                                                &frame.gray,
+                                                row_base,
+                                                x0,
+                                                y,
+                                                cell.cutoff,
+                                                runs,
+                                                &mut pending_valid,
+                                                &mut pending_x0,
+                                                &mut pending_x1,
+                                            );
+                                        } else if let Some(lut) = gap1_lut {
+                                            push_pending_cc_runs_from_pair_bitmask16_gap1_row_base_lut(
+                                                &frame.gray,
+                                                row_base,
+                                                x0,
+                                                y,
+                                                cell.cutoff,
+                                                runs,
+                                                &mut pending_valid,
+                                                &mut pending_x0,
+                                                &mut pending_x1,
+                                                lut,
+                                            );
+                                        } else {
+                                            push_pending_cc_runs_from_pair_bitmask16_gap1_row_base(
+                                                &frame.gray,
+                                                row_base,
+                                                x0,
+                                                y,
+                                                cell.cutoff,
+                                                runs,
+                                                &mut pending_valid,
+                                                &mut pending_x0,
+                                                &mut pending_x1,
+                                            );
+                                        }
+                                        active_index += 2;
+                                        continue;
+                                    } else if pair_any_partial_cells {
+                                        if gap2_partial_cells {
+                                            push_pending_cc_runs_from_pair_bitmask16_gap2_row_base_cutoffs(
+                                                &frame.gray,
+                                                row_base,
+                                                x0,
+                                                y,
+                                                cell.cutoff,
+                                                next.cutoff,
+                                                runs,
+                                                &mut pending_valid,
+                                                &mut pending_x0,
+                                                &mut pending_x1,
+                                            );
+                                        } else if gap2_inner_cells {
+                                            push_pending_cc_runs_from_pair_bitmask16_gap2_inner_row_base_cutoffs(
+                                                &frame.gray,
+                                                row_base,
+                                                x0,
+                                                y,
+                                                cell.cutoff,
+                                                next.cutoff,
+                                                runs,
+                                                &mut pending_valid,
+                                                &mut pending_x0,
+                                                &mut pending_x1,
+                                            );
+                                        } else if let Some(lut) = gap1_lut {
+                                            push_pending_cc_runs_from_pair_bitmask16_gap1_row_base_cutoffs_lut(
+                                                &frame.gray,
+                                                row_base,
+                                                x0,
+                                                y,
+                                                cell.cutoff,
+                                                next.cutoff,
+                                                runs,
+                                                &mut pending_valid,
+                                                &mut pending_x0,
+                                                &mut pending_x1,
+                                                lut,
+                                            );
+                                        } else {
+                                            push_pending_cc_runs_from_pair_bitmask16_gap1_row_base_cutoffs(
+                                                &frame.gray,
+                                                row_base,
+                                                x0,
+                                                y,
+                                                cell.cutoff,
+                                                next.cutoff,
+                                                runs,
+                                                &mut pending_valid,
+                                                &mut pending_x0,
+                                                &mut pending_x1,
+                                            );
+                                        }
+                                        active_index += 2;
+                                        continue;
+                                    }
+                                }
+                            }
+                            let bits = fastedge_bitmask16_le_u8_at_row_base(
+                                &frame.gray,
+                                row_base,
+                                x0,
+                                cell.cutoff,
+                            );
+                            if gap2_partial_cells {
+                                push_pending_cc_runs_from_bitmask16_gap2(
+                                    runs,
+                                    y,
+                                    x0,
+                                    bits,
+                                    &mut pending_valid,
+                                    &mut pending_x0,
+                                    &mut pending_x1,
+                                );
+                            } else if gap2_inner_cells {
+                                push_pending_cc_runs_from_bitmask16_gap2_inner(
+                                    runs,
+                                    y,
+                                    x0,
+                                    bits,
+                                    &mut pending_valid,
+                                    &mut pending_x0,
+                                    &mut pending_x1,
+                                );
+                            } else if let Some(lut) = gap1_lut {
+                                push_pending_cc_runs_from_bitmask16_gap1_lut(
+                                    runs,
+                                    y,
+                                    x0,
+                                    bits,
+                                    &mut pending_valid,
+                                    &mut pending_x0,
+                                    &mut pending_x1,
+                                    lut,
+                                );
+                            } else {
+                                push_pending_cc_runs_from_bitmask16_gap1(
+                                    runs,
+                                    y,
+                                    x0,
+                                    bits,
+                                    &mut pending_valid,
+                                    &mut pending_x0,
+                                    &mut pending_x1,
+                                );
+                            }
+                        }
+                        active_index += 1;
+                    }
+                    flush_pending_cc_run(runs, y, &mut pending_valid, pending_x0, pending_x1);
+                    if profile_enabled {
+                        profile_emit_us += profile_emit_start.map(elapsed_us).unwrap_or(0.0);
+                    }
+                    let profile_label_start = if profile_enabled {
+                        Some(Instant::now())
+                    } else {
+                        None
+                    };
+                    if lean_bounds {
+                        label_new_current_row_runs_in_place_reuse_raw_with_bounds(
+                            y,
+                            y_start,
+                            runs,
+                            parent,
+                            cc_x0,
+                            cc_y0,
+                            cc_x1,
+                            cc_y1,
+                            cc_pixels,
+                            row_offsets,
+                        );
+                    } else if label_from_runs {
+                        label_new_current_row_runs_in_place_reuse_raw(
+                            y,
+                            y_start,
+                            runs,
+                            parent,
+                            row_offsets,
+                        );
+                    } else {
+                        label_new_current_row_runs_in_buffers_reuse_raw(
+                            y,
+                            y_start,
+                            runs,
+                            parent,
+                            row_offsets,
+                            prev_runs,
+                            curr_runs,
+                        );
+                    }
+                    if profile_enabled {
+                        profile_label_us += profile_label_start.map(elapsed_us).unwrap_or(0.0);
+                        profile_rows += 1;
+                    }
+                }
+            } else {
+                for y in y0..y1 {
+                    row_offsets[y - y_start] = runs.len();
+                    let row_base = y * width;
+                    let profile_emit_start = if profile_enabled {
+                        Some(Instant::now())
+                    } else {
+                        None
+                    };
+                    for cell in active_cells.iter().copied() {
+                        let x0 = usize::from(cell.index) * shift;
+                        let x1 = min(x0 + shift, width);
+                        if cell.full_cell {
+                            push_or_extend_cc_run_gap1(runs, y, x0, x1);
+                        } else if x1 - x0 == shift {
+                            mark16_row_runs_le_u8_at_gap1_nocount_row_base(
+                                &frame.gray,
+                                row_base,
+                                x0,
+                                y,
+                                cell.cutoff,
+                                runs,
+                            );
+                        } else {
+                            mark_partial_row_runs_le_u8_at_gap1_nocount(
+                                &frame.gray,
+                                width,
+                                x0,
+                                x1,
+                                y,
+                                cell.cutoff,
+                                runs,
+                            );
+                        }
+                    }
+                    if profile_enabled {
+                        profile_emit_us += profile_emit_start.map(elapsed_us).unwrap_or(0.0);
+                    }
+                    let profile_label_start = if profile_enabled {
+                        Some(Instant::now())
+                    } else {
+                        None
+                    };
+                    if lean_bounds {
+                        label_new_current_row_runs_in_place_reuse_raw_with_bounds(
+                            y,
+                            y_start,
+                            runs,
+                            parent,
+                            cc_x0,
+                            cc_y0,
+                            cc_x1,
+                            cc_y1,
+                            cc_pixels,
+                            row_offsets,
+                        );
+                    } else if label_from_runs {
+                        label_new_current_row_runs_in_place_reuse_raw(
+                            y,
+                            y_start,
+                            runs,
+                            parent,
+                            row_offsets,
+                        );
+                    } else {
+                        label_new_current_row_runs_in_buffers_reuse_raw(
+                            y,
+                            y_start,
+                            runs,
+                            parent,
+                            row_offsets,
+                            prev_runs,
+                            curr_runs,
+                        );
+                    }
+                    if profile_enabled {
+                        profile_label_us += profile_label_start.map(elapsed_us).unwrap_or(0.0);
+                        profile_rows += 1;
+                    }
+                }
+            }
+            y0 += shift;
+        }
+        row_offsets[y_end - y_start] = runs.len();
+        if profile_enabled {
+            println!(
+                "fastedge_direct_lean_profile,{},{},{},{},{},{},{},{},{},{},{},{},{:.3},{:.3},{:.3},{:.3}",
+                frame.label,
+                width,
+                height,
+                y_start,
+                y_end,
+                profile_rows,
+                profile_active_cells,
+                profile_full_cells,
+                profile_partial_cells,
+                runs.len(),
+                parent.len(),
+                row_offsets.len(),
+                profile_select_us,
+                profile_emit_us,
+                profile_label_us,
+                profile_total_start.map(elapsed_us).unwrap_or(0.0),
+            );
+        }
+        0
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn emit_fastedge_mask_only_labeled_rowruns_nomask_range_default_fast_bounds(
+        frame: &Frame,
+        y_start: usize,
+        y_end: usize,
+        tile_backgrounds: &[u32],
+        tile_ranges: &[u8],
+        tile_mins: &[u8],
+        shifted_backgrounds: &[u32],
+        shifted_ranges: &[u8],
+        shifted_mins: &[u8],
+        cell_mins: &[u8],
+        cell_maxs: &[u8],
+        runs: &mut Vec<CcRun>,
+        parent: &mut Vec<usize>,
+        cc_x0: &mut Vec<usize>,
+        cc_y0: &mut Vec<usize>,
+        cc_x1: &mut Vec<usize>,
+        cc_y1: &mut Vec<usize>,
+        cc_pixels: &mut Vec<usize>,
+        row_offsets: &mut Vec<usize>,
+        prev_runs: &mut Vec<CcRowRun>,
+        curr_runs: &mut Vec<CcRowRun>,
+        active_cells: &mut Vec<DirectActiveCell>,
+    ) -> usize {
+        let width = frame.width;
+        let height = frame.height;
+        let shift = MASK_TILE / 2;
+        let tw = width.div_ceil(MASK_TILE);
+        let th = height.div_ceil(MASK_TILE);
+        let shifted_tw = (width + shift).div_ceil(MASK_TILE);
+        let shifted_th = (height + shift).div_ceil(MASK_TILE);
+        let cells_x = width.div_ceil(shift);
+        runs.clear();
+        parent.clear();
+        cc_x0.clear();
+        cc_y0.clear();
+        cc_x1.clear();
+        cc_y1.clear();
+        cc_pixels.clear();
+        prev_runs.clear();
+        curr_runs.clear();
+        row_offsets.resize(y_end.saturating_sub(y_start) + 1, 0);
+
+        let mut y0 = y_start;
+        while y0 < y_end {
+            let y1 = min(y0 + shift, y_end);
+            let cell_row = y0 / shift;
+            let tya = (cell_row / 2).min(th - 1);
+            let tyb = ((cell_row + 1) / 2).min(shifted_th - 1);
+            let cell_row_base = cell_row * cells_x;
+            active_cells.clear();
+
+            let mut cell_index = 0usize;
+            while cell_index < cells_x {
+                let x0 = cell_index * shift;
+                let txa = (cell_index / 2).min(tw - 1);
+                let txb = ((cell_index + 1) / 2).min(shifted_tw - 1);
+                let a_index = tya * tw + txa;
+                let b_index = tyb * shifted_tw + txb;
+                let a_bg = tile_backgrounds[a_index];
+                let b_bg = shifted_backgrounds[b_index];
+                if tile_ranges[a_index] >= 11
+                    && shifted_ranges[b_index] >= 11
+                    && a_bg >= 6
+                    && b_bg >= 6
+                {
+                    let cutoff = min(a_bg - 6, b_bg - 6).min(255) as u8;
+                    if tile_mins[a_index] <= cutoff && shifted_mins[b_index] <= cutoff {
+                        let cell_stat_index = cell_row_base + cell_index;
+                        let cell_min = cell_mins[cell_stat_index];
+                        if cell_min <= cutoff {
+                            let cell_max = cell_maxs[cell_stat_index];
+                            if cell_max <= cutoff || cell_max.saturating_sub(cell_min) >= 10 {
+                                active_cells.push(DirectActiveCell {
+                                    index: cell_index as u16,
+                                    cutoff,
+                                    full_cell: cell_max <= cutoff,
+                                    group_len: 1,
+                                });
+                            }
+                        }
+                    }
+                }
+                cell_index += 1;
+            }
+
+            for y in y0..y1 {
+                row_offsets[y - y_start] = runs.len();
+                for cell in active_cells.iter().copied() {
+                    let cell_index = usize::from(cell.index);
+                    let x0 = cell_index * shift;
+                    let x1 = min(x0 + shift, width);
+                    if cell.full_cell {
+                        push_or_extend_cc_run_gap1(runs, y, x0, x1);
+                    } else if x1 - x0 == shift {
+                        mark16_row_runs_le_u8_at_gap1_nocount(
+                            &frame.gray,
+                            width,
+                            x0,
+                            y,
+                            cell.cutoff,
+                            runs,
+                        );
+                    } else {
+                        mark_partial_row_runs_le_u8_at_gap1_nocount(
+                            &frame.gray,
+                            width,
+                            x0,
+                            x1,
+                            y,
+                            cell.cutoff,
+                            runs,
+                        );
+                    }
+                }
+                label_new_current_row_runs_in_buffers_reuse_raw_with_bounds(
+                    y,
+                    y_start,
+                    runs,
+                    parent,
+                    cc_x0,
+                    cc_y0,
+                    cc_x1,
+                    cc_y1,
+                    cc_pixels,
+                    row_offsets,
+                    prev_runs,
+                    curr_runs,
+                );
+            }
+            y0 += shift;
+        }
+        row_offsets[y_end - y_start] = runs.len();
+        0
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn label_new_current_row_runs_in_buffers_reuse_raw_with_bounds(
+        y: usize,
+        y_start: usize,
+        runs: &mut [CcRun],
+        parent: &mut Vec<usize>,
+        cc_x0: &mut Vec<usize>,
+        cc_y0: &mut Vec<usize>,
+        cc_x1: &mut Vec<usize>,
+        cc_y1: &mut Vec<usize>,
+        cc_pixels: &mut Vec<usize>,
+        row_offsets: &[usize],
+        prev_runs: &mut Vec<CcRowRun>,
+        curr_runs: &mut Vec<CcRowRun>,
+    ) {
+        let row_index = y.saturating_sub(y_start);
+        let row_start = row_offsets[row_index].min(runs.len());
+        let row_end = runs.len();
+        curr_runs.clear();
+        let mut prev_start = 0usize;
+        for run_index in row_start..row_end {
+            let run = runs[run_index];
+            let mut root = usize::MAX;
+            while prev_start < prev_runs.len() && prev_runs[prev_start].x1 < run.x0 {
+                prev_start += 1;
+            }
+            let mut prev_index = prev_start;
+            while prev_index < prev_runs.len() && prev_runs[prev_index].x0 <= run.x1 {
+                let prev = prev_runs[prev_index];
+                if prev.x1 >= run.x0 && run.x1 >= prev.x0 {
+                    if root == usize::MAX {
+                        root = cc_find(parent, prev.label);
+                    } else {
+                        root = cc_union_new_label_min_root_with_stats(
+                            parent, cc_x0, cc_y0, cc_x1, cc_y1, cc_pixels, root, prev.label,
+                        );
+                    }
+                }
+                prev_index += 1;
+            }
+
+            let pixels = run.x1.saturating_sub(run.x0);
+            if root == usize::MAX {
+                root = parent.len();
+                parent.push(root);
+                cc_x0.push(run.x0);
+                cc_y0.push(y);
+                cc_x1.push(run.x1);
+                cc_y1.push(y.saturating_add(1));
+                cc_pixels.push(pixels);
+            } else {
+                root = cc_find(parent, root);
+                cc_x0[root] = cc_x0[root].min(run.x0);
+                cc_y0[root] = cc_y0[root].min(y);
+                cc_x1[root] = cc_x1[root].max(run.x1);
+                cc_y1[root] = cc_y1[root].max(y.saturating_add(1));
+                cc_pixels[root] = cc_pixels[root].saturating_add(pixels);
+            }
+
+            runs[run_index].label = root;
+            curr_runs.push(CcRowRun {
+                x0: run.x0,
+                x1: run.x1,
+                label: root,
+            });
+        }
+        prev_runs.clear();
+        std::mem::swap(prev_runs, curr_runs);
+    }
+
     fn emit_fastedge_mask_only_labeled_rowruns_nomask_from_cached_grids(
         frame: &Frame,
         scratch: &mut Scratch,
@@ -14001,8 +19972,7 @@ mod fastedge_roi {
         let count_pixels = std::env::var("FASTEDGE_DIRECT_COUNT_MASK_PIXELS")
             .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
             .unwrap_or(false);
-        let reuse_prev_labels =
-            !build_bounds && env_flag("FASTEDGE_DIRECT_REUSE_PREV_LABELS");
+        let reuse_prev_labels = !build_bounds && env_flag("FASTEDGE_DIRECT_REUSE_PREV_LABELS");
         let reuse_raw_prev_labels =
             reuse_prev_labels && env_flag("FASTEDGE_DIRECT_REUSE_RAW_PREV_LABELS");
         let mut mask_pixels = 0usize;
@@ -14066,6 +20036,7 @@ mod fastedge_roi {
                                         index: cell_index as u16,
                                         cutoff,
                                         full_cell,
+                                        group_len: 1,
                                     });
                                 }
                             }
@@ -14346,6 +20317,209 @@ mod fastedge_roi {
         std::mem::swap(prev_runs, curr_runs);
     }
 
+    fn label_new_current_row_runs_in_buffers_reuse_raw(
+        y: usize,
+        y_start: usize,
+        runs: &mut [CcRun],
+        parent: &mut Vec<usize>,
+        row_offsets: &[usize],
+        prev_runs: &mut Vec<CcRowRun>,
+        curr_runs: &mut Vec<CcRowRun>,
+    ) {
+        let row_index = y.saturating_sub(y_start);
+        let row_start = row_offsets[row_index].min(runs.len());
+        let row_end = runs.len();
+        curr_runs.clear();
+        let mut prev_start = 0usize;
+        for run_index in row_start..row_end {
+            let run = runs[run_index];
+            let mut root = usize::MAX;
+            while prev_start < prev_runs.len() && prev_runs[prev_start].x1 < run.x0 {
+                prev_start += 1;
+            }
+            let mut prev_index = prev_start;
+            while prev_index < prev_runs.len() && prev_runs[prev_index].x0 <= run.x1 {
+                let prev = prev_runs[prev_index];
+                if prev.x1 >= run.x0 && run.x1 >= prev.x0 {
+                    root = if root == usize::MAX {
+                        prev.label
+                    } else {
+                        cc_union_new_label_min_root(parent, root, prev.label)
+                    };
+                }
+                prev_index += 1;
+            }
+            if root == usize::MAX {
+                root = parent.len();
+                parent.push(root);
+            }
+            runs[run_index].label = root;
+            curr_runs.push(CcRowRun {
+                x0: run.x0,
+                x1: run.x1,
+                label: root,
+            });
+        }
+        prev_runs.clear();
+        std::mem::swap(prev_runs, curr_runs);
+    }
+
+    fn label_new_current_row_runs_in_place_reuse_raw(
+        y: usize,
+        y_start: usize,
+        runs: &mut [CcRun],
+        parent: &mut Vec<usize>,
+        row_offsets: &[usize],
+    ) {
+        let row_index = y.saturating_sub(y_start);
+        let row_start = row_offsets[row_index].min(runs.len());
+        let row_end = runs.len();
+        let (prev_row_start, prev_row_end) = if row_index == 0 {
+            (row_start, row_start)
+        } else {
+            (
+                row_offsets[row_index - 1].min(runs.len()),
+                row_offsets[row_index].min(runs.len()),
+            )
+        };
+        let row_len = row_end.saturating_sub(row_start);
+        if row_len != 0 && row_len == prev_row_end.saturating_sub(prev_row_start) {
+            let mut same = true;
+            for offset in 0..row_len {
+                let prev = runs[prev_row_start + offset];
+                let run_index = row_start + offset;
+                let run = runs[run_index];
+                if prev.x0 != run.x0 || prev.x1 != run.x1 {
+                    same = false;
+                    break;
+                }
+                runs[run_index].label = prev.label;
+            }
+            if same {
+                return;
+            }
+        }
+        let mut prev_start = prev_row_start;
+        for run_index in row_start..row_end {
+            let run = runs[run_index];
+            let mut root = usize::MAX;
+            while prev_start < prev_row_end && runs[prev_start].x1 < run.x0 {
+                prev_start += 1;
+            }
+            let mut prev_index = prev_start;
+            while prev_index < prev_row_end && runs[prev_index].x0 <= run.x1 {
+                let prev = runs[prev_index];
+                if prev.x1 >= run.x0 && run.x1 >= prev.x0 {
+                    root = if root == usize::MAX {
+                        prev.label
+                    } else {
+                        cc_union_new_label_min_root(parent, root, prev.label)
+                    };
+                }
+                prev_index += 1;
+            }
+            if root == usize::MAX {
+                root = parent.len();
+                parent.push(root);
+            }
+            runs[run_index].label = root;
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn label_new_current_row_runs_in_place_reuse_raw_with_bounds(
+        y: usize,
+        y_start: usize,
+        runs: &mut [CcRun],
+        parent: &mut Vec<usize>,
+        cc_x0: &mut Vec<usize>,
+        cc_y0: &mut Vec<usize>,
+        cc_x1: &mut Vec<usize>,
+        cc_y1: &mut Vec<usize>,
+        cc_pixels: &mut Vec<usize>,
+        row_offsets: &[usize],
+    ) {
+        let row_index = y.saturating_sub(y_start);
+        let row_start = row_offsets[row_index].min(runs.len());
+        let row_end = runs.len();
+        let (prev_row_start, prev_row_end) = if row_index == 0 {
+            (row_start, row_start)
+        } else {
+            (
+                row_offsets[row_index - 1].min(runs.len()),
+                row_offsets[row_index].min(runs.len()),
+            )
+        };
+        let row_len = row_end.saturating_sub(row_start);
+        if row_len != 0 && row_len == prev_row_end.saturating_sub(prev_row_start) {
+            let mut same = true;
+            for offset in 0..row_len {
+                let prev = runs[prev_row_start + offset];
+                let run = runs[row_start + offset];
+                if prev.x0 != run.x0 || prev.x1 != run.x1 {
+                    same = false;
+                    break;
+                }
+            }
+            if same {
+                for offset in 0..row_len {
+                    let run_index = row_start + offset;
+                    let run = runs[run_index];
+                    let root = cc_find(parent, runs[prev_row_start + offset].label);
+                    let pixels = run.x1.saturating_sub(run.x0);
+                    cc_x0[root] = cc_x0[root].min(run.x0);
+                    cc_y0[root] = cc_y0[root].min(y);
+                    cc_x1[root] = cc_x1[root].max(run.x1);
+                    cc_y1[root] = cc_y1[root].max(y.saturating_add(1));
+                    cc_pixels[root] = cc_pixels[root].saturating_add(pixels);
+                    runs[run_index].label = root;
+                }
+                return;
+            }
+        }
+        let mut prev_start = prev_row_start;
+        for run_index in row_start..row_end {
+            let run = runs[run_index];
+            let mut root = usize::MAX;
+            while prev_start < prev_row_end && runs[prev_start].x1 < run.x0 {
+                prev_start += 1;
+            }
+            let mut prev_index = prev_start;
+            while prev_index < prev_row_end && runs[prev_index].x0 <= run.x1 {
+                let prev = runs[prev_index];
+                if prev.x1 >= run.x0 && run.x1 >= prev.x0 {
+                    root = if root == usize::MAX {
+                        cc_find(parent, prev.label)
+                    } else {
+                        cc_union_new_label_min_root_with_stats(
+                            parent, cc_x0, cc_y0, cc_x1, cc_y1, cc_pixels, root, prev.label,
+                        )
+                    };
+                }
+                prev_index += 1;
+            }
+
+            let pixels = run.x1.saturating_sub(run.x0);
+            if root == usize::MAX {
+                root = parent.len();
+                parent.push(root);
+                cc_x0.push(run.x0);
+                cc_y0.push(y);
+                cc_x1.push(run.x1);
+                cc_y1.push(y.saturating_add(1));
+                cc_pixels.push(pixels);
+            } else {
+                root = cc_find(parent, root);
+                cc_x0[root] = cc_x0[root].min(run.x0);
+                cc_y0[root] = cc_y0[root].min(y);
+                cc_x1[root] = cc_x1[root].max(run.x1);
+                cc_y1[root] = cc_y1[root].max(y.saturating_add(1));
+                cc_pixels[root] = cc_pixels[root].saturating_add(pixels);
+            }
+            runs[run_index].label = root;
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn merge_labeled_run_split_boundary(
         split_y: usize,
@@ -14381,6 +20555,57 @@ mod fastedge_roi {
                         );
                     } else {
                         cc_union_min_root(parent, run.label, prev.label);
+                    }
+                }
+                prev_index += 1;
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn merge_labeled_run_split_boundary_with_current_label_offset(
+        split_y: usize,
+        current_label_offset: usize,
+        row_offsets: &[usize],
+        runs: &[CcRun],
+        parent: &mut [usize],
+        cc_x0: &mut [usize],
+        cc_y0: &mut [usize],
+        cc_x1: &mut [usize],
+        cc_y1: &mut [usize],
+        cc_pixels: &mut [usize],
+        build_bounds: bool,
+    ) {
+        if split_y == 0 || split_y + 1 >= row_offsets.len() {
+            return;
+        }
+        let prev_start = row_offsets[split_y - 1].min(runs.len());
+        let prev_end = row_offsets[split_y].min(runs.len());
+        let curr_start = prev_end;
+        let curr_end = row_offsets[split_y + 1].min(runs.len());
+        let mut prev_start_index = prev_start;
+        for run in runs[curr_start..curr_end].iter().copied() {
+            while prev_start_index < prev_end && runs[prev_start_index].x1 < run.x0 {
+                prev_start_index += 1;
+            }
+            let mut prev_index = prev_start_index;
+            let current_label = run.label.saturating_add(current_label_offset);
+            while prev_index < prev_end && runs[prev_index].x0 <= run.x1 {
+                let prev = runs[prev_index];
+                if prev.x1 >= run.x0 && run.x1 >= prev.x0 {
+                    if build_bounds {
+                        cc_union_min_root_with_stats(
+                            parent,
+                            cc_x0,
+                            cc_y0,
+                            cc_x1,
+                            cc_y1,
+                            cc_pixels,
+                            current_label,
+                            prev.label,
+                        );
+                    } else {
+                        cc_union_min_root(parent, current_label, prev.label);
                     }
                 }
                 prev_index += 1;
@@ -15302,17 +21527,12 @@ mod fastedge_roi {
         #[cfg(target_arch = "aarch64")]
         unsafe {
             use std::arch::aarch64::*;
-            const BIT_WEIGHTS: [u8; 16] =
-                [1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128];
 
             let row = y * stride + x0;
             let values = vld1q_u8(gray.as_ptr().add(row));
             let maskv = vcleq_u8(values, vdupq_n_u8(cutoff));
             vst1q_u8(mask.as_mut_ptr().add(row), maskv);
-            let weighted = vandq_u8(maskv, vld1q_u8(BIT_WEIGHTS.as_ptr()));
-            let lo = vaddv_u8(vget_low_u8(weighted)) as u16;
-            let hi = vaddv_u8(vget_high_u8(weighted)) as u16;
-            let bits = lo | (hi << 8);
+            let bits = neon_movemask16_u8(maskv);
             push_cc_runs_from_bitmask16(runs, y, x0, bits);
             bits.count_ones() as u8
         }
@@ -15342,6 +21562,43 @@ mod fastedge_roi {
         mark16_row_runs_le_u8_at_gap(gray, stride, x0, y, cutoff, 0, runs)
     }
 
+    #[inline(always)]
+    fn fill_cached_gap2_inner_masks16(
+        gray: &[u8],
+        stride: usize,
+        x0: usize,
+        y0: usize,
+        rows: usize,
+        cutoff: u8,
+        dst: &mut [u16],
+    ) {
+        #[cfg(target_arch = "aarch64")]
+        unsafe {
+            use std::arch::aarch64::*;
+
+            let cutv = vdupq_n_u8(cutoff);
+            for dy in 0..rows {
+                let row = (y0 + dy) * stride + x0;
+                let values = vld1q_u8(gray.as_ptr().add(row));
+                let maskv = vcleq_u8(values, cutv);
+                dst[dy] = fill_bitmask16_gap2(neon_movemask16_u8(maskv));
+            }
+        }
+        #[cfg(not(target_arch = "aarch64"))]
+        {
+            for dy in 0..rows {
+                let row = (y0 + dy) * stride;
+                let mut bits = 0u16;
+                for dx in 0..16 {
+                    if gray[row + x0 + dx] <= cutoff {
+                        bits |= 1u16 << dx;
+                    }
+                }
+                dst[dy] = fill_bitmask16_gap2(bits);
+            }
+        }
+    }
+
     fn mark16_row_runs_le_u8_at_gap(
         gray: &[u8],
         stride: usize,
@@ -15354,16 +21611,11 @@ mod fastedge_roi {
         #[cfg(target_arch = "aarch64")]
         unsafe {
             use std::arch::aarch64::*;
-            const BIT_WEIGHTS: [u8; 16] =
-                [1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128];
 
             let row = y * stride + x0;
             let values = vld1q_u8(gray.as_ptr().add(row));
             let maskv = vcleq_u8(values, vdupq_n_u8(cutoff));
-            let weighted = vandq_u8(maskv, vld1q_u8(BIT_WEIGHTS.as_ptr()));
-            let lo = vaddv_u8(vget_low_u8(weighted)) as u16;
-            let hi = vaddv_u8(vget_high_u8(weighted)) as u16;
-            let bits = lo | (hi << 8);
+            let bits = neon_movemask16_u8(maskv);
             push_cc_runs_from_bitmask16_gap(runs, y, x0, bits, gap);
             bits.count_ones() as u8
         }
@@ -15392,16 +21644,11 @@ mod fastedge_roi {
         #[cfg(target_arch = "aarch64")]
         unsafe {
             use std::arch::aarch64::*;
-            const BIT_WEIGHTS: [u8; 16] =
-                [1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128];
 
             let row = y * stride + x0;
             let values = vld1q_u8(gray.as_ptr().add(row));
             let maskv = vcleq_u8(values, vdupq_n_u8(cutoff));
-            let weighted = vandq_u8(maskv, vld1q_u8(BIT_WEIGHTS.as_ptr()));
-            let lo = vaddv_u8(vget_low_u8(weighted)) as u16;
-            let hi = vaddv_u8(vget_high_u8(weighted)) as u16;
-            push_cc_runs_from_bitmask16(runs, y, x0, lo | (hi << 8));
+            push_cc_runs_from_bitmask16(runs, y, x0, neon_movemask16_u8(maskv));
         }
         #[cfg(not(target_arch = "aarch64"))]
         {
@@ -15428,16 +21675,11 @@ mod fastedge_roi {
         #[cfg(target_arch = "aarch64")]
         unsafe {
             use std::arch::aarch64::*;
-            const BIT_WEIGHTS: [u8; 16] =
-                [1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128];
 
             let row = y * stride + x0;
             let values = vld1q_u8(gray.as_ptr().add(row));
             let maskv = vcleq_u8(values, vdupq_n_u8(cutoff));
-            let weighted = vandq_u8(maskv, vld1q_u8(BIT_WEIGHTS.as_ptr()));
-            let lo = vaddv_u8(vget_low_u8(weighted)) as u16;
-            let hi = vaddv_u8(vget_high_u8(weighted)) as u16;
-            push_cc_runs_from_bitmask16_gap(runs, y, x0, lo | (hi << 8), gap);
+            push_cc_runs_from_bitmask16_gap(runs, y, x0, neon_movemask16_u8(maskv), gap);
         }
         #[cfg(not(target_arch = "aarch64"))]
         {
@@ -15450,6 +21692,136 @@ mod fastedge_roi {
             }
             push_cc_runs_from_bitmask16_gap(runs, y, x0, bits, gap);
         }
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    #[inline(always)]
+    unsafe fn neon_movemask16_u8(maskv: std::arch::aarch64::uint8x16_t) -> u16 {
+        use std::arch::aarch64::*;
+
+        let weights8 = vcreate_u8(0x8040_2010_0804_0201);
+        let weights = vcombine_u8(weights8, weights8);
+        let masked = vandq_u8(maskv, weights);
+        let pair16 = vpaddlq_u8(masked);
+        let pair32 = vpaddlq_u16(pair16);
+        let pair64 = vpaddlq_u32(pair32);
+        let lo = vgetq_lane_u64::<0>(pair64) as u16;
+        let hi = vgetq_lane_u64::<1>(pair64) as u16;
+        lo | (hi << 8)
+    }
+
+    #[inline(always)]
+    fn mark16_row_runs_le_u8_at_gap1_nocount(
+        gray: &[u8],
+        stride: usize,
+        x0: usize,
+        y: usize,
+        cutoff: u8,
+        runs: &mut Vec<CcRun>,
+    ) {
+        #[cfg(target_arch = "aarch64")]
+        unsafe {
+            use std::arch::aarch64::*;
+
+            let row = y * stride + x0;
+            let values = vld1q_u8(gray.as_ptr().add(row));
+            let maskv = vcleq_u8(values, vdupq_n_u8(cutoff));
+            push_cc_runs_from_bitmask16_gap1(runs, y, x0, neon_movemask16_u8(maskv));
+        }
+        #[cfg(not(target_arch = "aarch64"))]
+        {
+            let row = y * stride;
+            let mut bits = 0u16;
+            for dx in 0..16 {
+                if gray[row + x0 + dx] <= cutoff {
+                    bits |= 1u16 << dx;
+                }
+            }
+            push_cc_runs_from_bitmask16_gap1(runs, y, x0, bits);
+        }
+    }
+
+    #[inline(always)]
+    fn mark16_row_runs_le_u8_at_gap1_nocount_row_base(
+        gray: &[u8],
+        row_base: usize,
+        x0: usize,
+        y: usize,
+        cutoff: u8,
+        runs: &mut Vec<CcRun>,
+    ) {
+        #[cfg(target_arch = "aarch64")]
+        unsafe {
+            use std::arch::aarch64::*;
+
+            let row = row_base + x0;
+            let values = vld1q_u8(gray.as_ptr().add(row));
+            let maskv = vcleq_u8(values, vdupq_n_u8(cutoff));
+            push_cc_runs_from_bitmask16_gap1(runs, y, x0, neon_movemask16_u8(maskv));
+        }
+        #[cfg(not(target_arch = "aarch64"))]
+        {
+            let mut bits = 0u16;
+            for dx in 0..16 {
+                if gray[row_base + x0 + dx] <= cutoff {
+                    bits |= 1u16 << dx;
+                }
+            }
+            push_cc_runs_from_bitmask16_gap1(runs, y, x0, bits);
+        }
+    }
+
+    #[inline(always)]
+    fn mark32_pair_row_runs_le_u8_at_gap1_nocount_row_base(
+        gray: &[u8],
+        row_base: usize,
+        x0: usize,
+        y: usize,
+        cutoff: u8,
+        runs: &mut Vec<CcRun>,
+    ) {
+        #[cfg(target_arch = "aarch64")]
+        unsafe {
+            use std::arch::aarch64::*;
+
+            let cutv = vdupq_n_u8(cutoff);
+
+            let row0 = row_base + x0;
+            let values0 = vld1q_u8(gray.as_ptr().add(row0));
+            let mask0 = vcleq_u8(values0, cutv);
+            push_cc_runs_from_bitmask16_gap1(runs, y, x0, neon_movemask16_u8(mask0));
+
+            let row1 = row0 + 16;
+            let values1 = vld1q_u8(gray.as_ptr().add(row1));
+            let mask1 = vcleq_u8(values1, cutv);
+            push_cc_runs_from_bitmask16_gap1(runs, y, x0 + 16, neon_movemask16_u8(mask1));
+        }
+        #[cfg(not(target_arch = "aarch64"))]
+        {
+            mark16_row_runs_le_u8_at_gap1_nocount_row_base(gray, row_base, x0, y, cutoff, runs);
+            mark16_row_runs_le_u8_at_gap1_nocount_row_base(
+                gray,
+                row_base,
+                x0 + 16,
+                y,
+                cutoff,
+                runs,
+            );
+        }
+    }
+
+    #[inline(always)]
+    fn mark16_row_runs_le_u8_at_gap1_nocount_lut(
+        gray: &[u8],
+        stride: usize,
+        x0: usize,
+        y: usize,
+        cutoff: u8,
+        runs: &mut Vec<CcRun>,
+        lut: &[u64],
+    ) {
+        let bits = fastedge_bitmask16_le_u8_at(gray, stride, x0, y, cutoff);
+        push_cc_runs_from_bitmask16_gap1_lut(runs, y, x0, bits, lut);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -15579,6 +21951,1608 @@ mod fastedge_roi {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn mark_partial_row_runs_le_u8_at_gap1_nocount(
+        gray: &[u8],
+        stride: usize,
+        x0: usize,
+        x1: usize,
+        y: usize,
+        cutoff: u8,
+        runs: &mut Vec<CcRun>,
+    ) {
+        let row = y * stride;
+        let mut x = x0;
+        while x < x1 {
+            while x < x1 && gray[row + x] > cutoff {
+                x += 1;
+            }
+            let run_start = x;
+            while x < x1 && gray[row + x] <= cutoff {
+                x += 1;
+            }
+            if run_start < x {
+                push_or_extend_cc_run_gap1(runs, y, run_start, x);
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn flush_pending_cc_run(
+        runs: &mut Vec<CcRun>,
+        y: usize,
+        pending_valid: &mut bool,
+        pending_x0: usize,
+        pending_x1: usize,
+    ) {
+        if !*pending_valid || pending_x0 >= pending_x1 {
+            return;
+        }
+        runs.push(CcRun {
+            y,
+            x0: pending_x0,
+            x1: pending_x1,
+            label: runs.len(),
+        });
+        *pending_valid = false;
+    }
+
+    #[inline(always)]
+    fn push_pending_cc_run_gap1(
+        runs: &mut Vec<CcRun>,
+        y: usize,
+        x0: usize,
+        x1: usize,
+        pending_valid: &mut bool,
+        pending_x0: &mut usize,
+        pending_x1: &mut usize,
+    ) {
+        if x0 >= x1 {
+            return;
+        }
+        if *pending_valid {
+            if pending_x1.saturating_add(1) >= x0 {
+                *pending_x1 = (*pending_x1).max(x1);
+                return;
+            }
+            flush_pending_cc_run(runs, y, pending_valid, *pending_x0, *pending_x1);
+        }
+        *pending_valid = true;
+        *pending_x0 = x0;
+        *pending_x1 = x1;
+    }
+
+    #[inline(always)]
+    fn push_pending_cc_run_gap2(
+        runs: &mut Vec<CcRun>,
+        y: usize,
+        x0: usize,
+        x1: usize,
+        pending_valid: &mut bool,
+        pending_x0: &mut usize,
+        pending_x1: &mut usize,
+    ) {
+        if x0 >= x1 {
+            return;
+        }
+        if *pending_valid {
+            if pending_x1.saturating_add(2) >= x0 {
+                *pending_x1 = (*pending_x1).max(x1);
+                return;
+            }
+            flush_pending_cc_run(runs, y, pending_valid, *pending_x0, *pending_x1);
+        }
+        *pending_valid = true;
+        *pending_x0 = x0;
+        *pending_x1 = x1;
+    }
+
+    #[inline(always)]
+    fn push_pending_cc_runs_from_bitmask16_gap1(
+        runs: &mut Vec<CcRun>,
+        y: usize,
+        x0: usize,
+        mut bits: u16,
+        pending_valid: &mut bool,
+        pending_x0: &mut usize,
+        pending_x1: &mut usize,
+    ) {
+        if bits == 0 {
+            return;
+        }
+        bits = fill_bitmask16_gap1(bits);
+        if bits == 0xffff {
+            push_pending_cc_run_gap1(runs, y, x0, x0 + 16, pending_valid, pending_x0, pending_x1);
+            return;
+        }
+        let start = bits.trailing_zeros() as usize;
+        let shifted = bits >> start;
+        if (shifted & shifted.wrapping_add(1)) == 0 {
+            let end = start + shifted.count_ones() as usize;
+            push_pending_cc_run_gap1(
+                runs,
+                y,
+                x0 + start,
+                x0 + end,
+                pending_valid,
+                pending_x0,
+                pending_x1,
+            );
+            return;
+        }
+        while bits != 0 {
+            let start = bits.trailing_zeros() as usize;
+            let shifted = bits >> start;
+            let len = ((!shifted) & 0xffff).trailing_zeros() as usize;
+            let end = (start + len).min(16);
+            push_pending_cc_run_gap1(
+                runs,
+                y,
+                x0 + start,
+                x0 + end,
+                pending_valid,
+                pending_x0,
+                pending_x1,
+            );
+            bits &= bits.wrapping_add(1u16 << start);
+        }
+    }
+
+    #[inline(always)]
+    fn push_pending_cc_runs_from_filled_bitmask16_gap1(
+        runs: &mut Vec<CcRun>,
+        y: usize,
+        x0: usize,
+        mut bits: u16,
+        pending_valid: &mut bool,
+        pending_x0: &mut usize,
+        pending_x1: &mut usize,
+    ) {
+        if bits == 0 {
+            return;
+        }
+        if bits == 0xffff {
+            push_pending_cc_run_gap1(runs, y, x0, x0 + 16, pending_valid, pending_x0, pending_x1);
+            return;
+        }
+        let start = bits.trailing_zeros() as usize;
+        let shifted = bits >> start;
+        if (shifted & shifted.wrapping_add(1)) == 0 {
+            let end = start + shifted.count_ones() as usize;
+            push_pending_cc_run_gap1(
+                runs,
+                y,
+                x0 + start,
+                x0 + end,
+                pending_valid,
+                pending_x0,
+                pending_x1,
+            );
+            return;
+        }
+        while bits != 0 {
+            let start = bits.trailing_zeros() as usize;
+            let shifted = bits >> start;
+            let len = ((!shifted) & 0xffff).trailing_zeros() as usize;
+            let end = (start + len).min(16);
+            push_pending_cc_run_gap1(
+                runs,
+                y,
+                x0 + start,
+                x0 + end,
+                pending_valid,
+                pending_x0,
+                pending_x1,
+            );
+            bits &= bits.wrapping_add(1u16 << start);
+        }
+    }
+
+    #[inline(always)]
+    fn push_pending_cc_runs_from_bitmask16_gap1_lut(
+        runs: &mut Vec<CcRun>,
+        y: usize,
+        x0: usize,
+        bits: u16,
+        pending_valid: &mut bool,
+        pending_x0: &mut usize,
+        pending_x1: &mut usize,
+        lut: &[u64],
+    ) {
+        let mut packed = lut[usize::from(bits)];
+        let count = (packed & 0x0f) as usize;
+        packed >>= 4;
+        for _ in 0..count {
+            let run = packed & 0xff;
+            let start = (run & 0x0f) as usize;
+            let len = ((run >> 4) as usize) + 1;
+            push_pending_cc_run_gap1(
+                runs,
+                y,
+                x0 + start,
+                x0 + start + len,
+                pending_valid,
+                pending_x0,
+                pending_x1,
+            );
+            packed >>= 8;
+        }
+    }
+
+    #[inline(always)]
+    fn push_pending_cc_runs_from_bitmask16_gap2(
+        runs: &mut Vec<CcRun>,
+        y: usize,
+        x0: usize,
+        mut bits: u16,
+        pending_valid: &mut bool,
+        pending_x0: &mut usize,
+        pending_x1: &mut usize,
+    ) {
+        if bits == 0 {
+            return;
+        }
+        bits = fill_bitmask16_gap2(bits);
+        if bits == 0xffff {
+            push_pending_cc_run_gap2(runs, y, x0, x0 + 16, pending_valid, pending_x0, pending_x1);
+            return;
+        }
+        let start = bits.trailing_zeros() as usize;
+        let shifted = bits >> start;
+        if (shifted & shifted.wrapping_add(1)) == 0 {
+            let end = start + shifted.count_ones() as usize;
+            push_pending_cc_run_gap2(
+                runs,
+                y,
+                x0 + start,
+                x0 + end,
+                pending_valid,
+                pending_x0,
+                pending_x1,
+            );
+            return;
+        }
+        while bits != 0 {
+            let start = bits.trailing_zeros() as usize;
+            let shifted = bits >> start;
+            let len = ((!shifted) & 0xffff).trailing_zeros() as usize;
+            let end = (start + len).min(16);
+            push_pending_cc_run_gap2(
+                runs,
+                y,
+                x0 + start,
+                x0 + end,
+                pending_valid,
+                pending_x0,
+                pending_x1,
+            );
+            bits &= bits.wrapping_add(1u16 << start);
+        }
+    }
+
+    #[inline(always)]
+    fn push_pending_cc_runs_from_bitmask16_gap2_inner(
+        runs: &mut Vec<CcRun>,
+        y: usize,
+        x0: usize,
+        bits: u16,
+        pending_valid: &mut bool,
+        pending_x0: &mut usize,
+        pending_x1: &mut usize,
+    ) {
+        push_pending_cc_runs_from_filled_bitmask16_gap1(
+            runs,
+            y,
+            x0,
+            fill_bitmask16_gap2(bits),
+            pending_valid,
+            pending_x0,
+            pending_x1,
+        );
+    }
+
+    #[inline(always)]
+    fn push_pending_cc_runs_from_bitmask16_gap2_inner_lut(
+        runs: &mut Vec<CcRun>,
+        y: usize,
+        x0: usize,
+        bits: u16,
+        pending_valid: &mut bool,
+        pending_x0: &mut usize,
+        pending_x1: &mut usize,
+        lut: &[u64],
+    ) {
+        push_pending_cc_runs_from_filled_bitmask16_gap1_lut(
+            runs,
+            y,
+            x0,
+            fill_bitmask16_gap2(bits),
+            pending_valid,
+            pending_x0,
+            pending_x1,
+            lut,
+        );
+    }
+
+    #[inline(always)]
+    fn push_pending_cc_runs_from_bitmask32_gap1(
+        runs: &mut Vec<CcRun>,
+        y: usize,
+        x0: usize,
+        mut bits: u32,
+        pending_valid: &mut bool,
+        pending_x0: &mut usize,
+        pending_x1: &mut usize,
+    ) {
+        if bits == 0 {
+            return;
+        }
+        bits |= (bits << 1) & (bits >> 1);
+        if bits == u32::MAX {
+            push_pending_cc_run_gap1(runs, y, x0, x0 + 32, pending_valid, pending_x0, pending_x1);
+            return;
+        }
+        let start = bits.trailing_zeros() as usize;
+        let shifted = bits >> start;
+        if (shifted & shifted.wrapping_add(1)) == 0 {
+            let end = start + shifted.count_ones() as usize;
+            push_pending_cc_run_gap1(
+                runs,
+                y,
+                x0 + start,
+                x0 + end,
+                pending_valid,
+                pending_x0,
+                pending_x1,
+            );
+            return;
+        }
+        while bits != 0 {
+            let start = bits.trailing_zeros() as usize;
+            let shifted = bits >> start;
+            let len = ((!shifted) as u32).trailing_zeros() as usize;
+            let end = (start + len).min(32);
+            push_pending_cc_run_gap1(
+                runs,
+                y,
+                x0 + start,
+                x0 + end,
+                pending_valid,
+                pending_x0,
+                pending_x1,
+            );
+            bits &= bits.wrapping_add(1u32 << start);
+        }
+    }
+
+    #[inline(always)]
+    fn push_pending_cc_runs_from_filled_bitmask32_gap1(
+        runs: &mut Vec<CcRun>,
+        y: usize,
+        x0: usize,
+        mut bits: u32,
+        pending_valid: &mut bool,
+        pending_x0: &mut usize,
+        pending_x1: &mut usize,
+    ) {
+        if bits == 0 {
+            return;
+        }
+        if bits == u32::MAX {
+            push_pending_cc_run_gap1(runs, y, x0, x0 + 32, pending_valid, pending_x0, pending_x1);
+            return;
+        }
+        let start = bits.trailing_zeros() as usize;
+        let shifted = bits >> start;
+        if (shifted & shifted.wrapping_add(1)) == 0 {
+            let end = start + shifted.count_ones() as usize;
+            push_pending_cc_run_gap1(
+                runs,
+                y,
+                x0 + start,
+                x0 + end,
+                pending_valid,
+                pending_x0,
+                pending_x1,
+            );
+            return;
+        }
+        while bits != 0 {
+            let start = bits.trailing_zeros() as usize;
+            let shifted = bits >> start;
+            let len = ((!shifted) as u32).trailing_zeros() as usize;
+            let end = (start + len).min(32);
+            push_pending_cc_run_gap1(
+                runs,
+                y,
+                x0 + start,
+                x0 + end,
+                pending_valid,
+                pending_x0,
+                pending_x1,
+            );
+            bits &= bits.wrapping_add(1u32 << start);
+        }
+    }
+
+    #[inline(always)]
+    fn push_pending_cc_runs_from_bitmask32_gap1_lut(
+        runs: &mut Vec<CcRun>,
+        y: usize,
+        x0: usize,
+        bits: u32,
+        pending_valid: &mut bool,
+        pending_x0: &mut usize,
+        pending_x1: &mut usize,
+        lut: &[u64],
+    ) {
+        if bits == 0 {
+            return;
+        }
+        let low = bits as u16;
+        if low != 0 {
+            push_pending_cc_runs_from_bitmask16_gap1_lut(
+                runs,
+                y,
+                x0,
+                low,
+                pending_valid,
+                pending_x0,
+                pending_x1,
+                lut,
+            );
+        }
+        let high = (bits >> 16) as u16;
+        if high != 0 {
+            push_pending_cc_runs_from_bitmask16_gap1_lut(
+                runs,
+                y,
+                x0 + 16,
+                high,
+                pending_valid,
+                pending_x0,
+                pending_x1,
+                lut,
+            );
+        }
+    }
+
+    #[inline(always)]
+    fn push_pending_cc_runs_from_bitmask32_gap2(
+        runs: &mut Vec<CcRun>,
+        y: usize,
+        x0: usize,
+        mut bits: u32,
+        pending_valid: &mut bool,
+        pending_x0: &mut usize,
+        pending_x1: &mut usize,
+    ) {
+        if bits == 0 {
+            return;
+        }
+        bits = fill_bitmask32_gap2(bits);
+        if bits == u32::MAX {
+            push_pending_cc_run_gap2(runs, y, x0, x0 + 32, pending_valid, pending_x0, pending_x1);
+            return;
+        }
+        let start = bits.trailing_zeros() as usize;
+        let shifted = bits >> start;
+        if (shifted & shifted.wrapping_add(1)) == 0 {
+            let end = start + shifted.count_ones() as usize;
+            push_pending_cc_run_gap2(
+                runs,
+                y,
+                x0 + start,
+                x0 + end,
+                pending_valid,
+                pending_x0,
+                pending_x1,
+            );
+            return;
+        }
+        while bits != 0 {
+            let start = bits.trailing_zeros() as usize;
+            let shifted = bits >> start;
+            let len = (!shifted).trailing_zeros() as usize;
+            let end = (start + len).min(32);
+            push_pending_cc_run_gap2(
+                runs,
+                y,
+                x0 + start,
+                x0 + end,
+                pending_valid,
+                pending_x0,
+                pending_x1,
+            );
+            bits &= bits.wrapping_add(1u32 << start);
+        }
+    }
+
+    #[inline(always)]
+    fn push_pending_cc_runs_from_bitmask32_gap2_inner(
+        runs: &mut Vec<CcRun>,
+        y: usize,
+        x0: usize,
+        bits: u32,
+        pending_valid: &mut bool,
+        pending_x0: &mut usize,
+        pending_x1: &mut usize,
+    ) {
+        push_pending_cc_runs_from_filled_bitmask32_gap1(
+            runs,
+            y,
+            x0,
+            fill_bitmask32_gap2(bits),
+            pending_valid,
+            pending_x0,
+            pending_x1,
+        );
+    }
+
+    #[inline(always)]
+    fn push_pending_cc_runs_from_bitmask32_gap2_inner_lut(
+        runs: &mut Vec<CcRun>,
+        y: usize,
+        x0: usize,
+        bits: u32,
+        pending_valid: &mut bool,
+        pending_x0: &mut usize,
+        pending_x1: &mut usize,
+        lut: &[u64],
+    ) {
+        let filled = fill_bitmask32_gap2(bits);
+        if filled == 0 {
+            return;
+        }
+        let low = filled as u16;
+        if low != 0 {
+            push_pending_cc_runs_from_filled_bitmask16_gap1_lut(
+                runs,
+                y,
+                x0,
+                low,
+                pending_valid,
+                pending_x0,
+                pending_x1,
+                lut,
+            );
+        }
+        let high = (filled >> 16) as u16;
+        if high != 0 {
+            push_pending_cc_runs_from_filled_bitmask16_gap1_lut(
+                runs,
+                y,
+                x0 + 16,
+                high,
+                pending_valid,
+                pending_x0,
+                pending_x1,
+                lut,
+            );
+        }
+    }
+
+    #[inline(always)]
+    fn push_pending_cc_runs_from_bitmask64_gap1(
+        runs: &mut Vec<CcRun>,
+        y: usize,
+        x0: usize,
+        mut bits: u64,
+        pending_valid: &mut bool,
+        pending_x0: &mut usize,
+        pending_x1: &mut usize,
+    ) {
+        if bits == 0 {
+            return;
+        }
+        bits |= (bits << 1) & (bits >> 1);
+        if bits == u64::MAX {
+            push_pending_cc_run_gap1(runs, y, x0, x0 + 64, pending_valid, pending_x0, pending_x1);
+            return;
+        }
+        let start = bits.trailing_zeros() as usize;
+        let shifted = bits >> start;
+        if (shifted & shifted.wrapping_add(1)) == 0 {
+            let end = start + shifted.count_ones() as usize;
+            push_pending_cc_run_gap1(
+                runs,
+                y,
+                x0 + start,
+                x0 + end,
+                pending_valid,
+                pending_x0,
+                pending_x1,
+            );
+            return;
+        }
+        while bits != 0 {
+            let start = bits.trailing_zeros() as usize;
+            let shifted = bits >> start;
+            let len = (!shifted).trailing_zeros() as usize;
+            let end = (start + len).min(64);
+            push_pending_cc_run_gap1(
+                runs,
+                y,
+                x0 + start,
+                x0 + end,
+                pending_valid,
+                pending_x0,
+                pending_x1,
+            );
+            bits &= bits.wrapping_add(1u64 << start);
+        }
+    }
+
+    #[inline(always)]
+    fn push_pending_cc_runs_from_filled_bitmask64_gap1(
+        runs: &mut Vec<CcRun>,
+        y: usize,
+        x0: usize,
+        mut bits: u64,
+        pending_valid: &mut bool,
+        pending_x0: &mut usize,
+        pending_x1: &mut usize,
+    ) {
+        if bits == 0 {
+            return;
+        }
+        if bits == u64::MAX {
+            push_pending_cc_run_gap1(runs, y, x0, x0 + 64, pending_valid, pending_x0, pending_x1);
+            return;
+        }
+        let start = bits.trailing_zeros() as usize;
+        let shifted = bits >> start;
+        if (shifted & shifted.wrapping_add(1)) == 0 {
+            let end = start + shifted.count_ones() as usize;
+            push_pending_cc_run_gap1(
+                runs,
+                y,
+                x0 + start,
+                x0 + end,
+                pending_valid,
+                pending_x0,
+                pending_x1,
+            );
+            return;
+        }
+        while bits != 0 {
+            let start = bits.trailing_zeros() as usize;
+            let shifted = bits >> start;
+            let len = (!shifted).trailing_zeros() as usize;
+            let end = (start + len).min(64);
+            push_pending_cc_run_gap1(
+                runs,
+                y,
+                x0 + start,
+                x0 + end,
+                pending_valid,
+                pending_x0,
+                pending_x1,
+            );
+            bits &= bits.wrapping_add(1u64 << start);
+        }
+    }
+
+    #[inline(always)]
+    fn push_pending_cc_runs_from_bitmask64_gap1_lut(
+        runs: &mut Vec<CcRun>,
+        y: usize,
+        x0: usize,
+        bits: u64,
+        chunks: usize,
+        pending_valid: &mut bool,
+        pending_x0: &mut usize,
+        pending_x1: &mut usize,
+        lut: &[u64],
+    ) {
+        if bits == 0 {
+            return;
+        }
+        let chunk_count = chunks.min(4);
+        for chunk in 0..chunk_count {
+            let chunk_bits = (bits >> (chunk * 16)) as u16;
+            if chunk_bits != 0 {
+                push_pending_cc_runs_from_bitmask16_gap1_lut(
+                    runs,
+                    y,
+                    x0 + chunk * 16,
+                    chunk_bits,
+                    pending_valid,
+                    pending_x0,
+                    pending_x1,
+                    lut,
+                );
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn push_pending_cc_runs_from_bitmask64_gap2(
+        runs: &mut Vec<CcRun>,
+        y: usize,
+        x0: usize,
+        mut bits: u64,
+        pending_valid: &mut bool,
+        pending_x0: &mut usize,
+        pending_x1: &mut usize,
+    ) {
+        if bits == 0 {
+            return;
+        }
+        bits = fill_bitmask64_gap2(bits);
+        if bits == u64::MAX {
+            push_pending_cc_run_gap2(runs, y, x0, x0 + 64, pending_valid, pending_x0, pending_x1);
+            return;
+        }
+        let start = bits.trailing_zeros() as usize;
+        let shifted = bits >> start;
+        if (shifted & shifted.wrapping_add(1)) == 0 {
+            let end = start + shifted.count_ones() as usize;
+            push_pending_cc_run_gap2(
+                runs,
+                y,
+                x0 + start,
+                x0 + end,
+                pending_valid,
+                pending_x0,
+                pending_x1,
+            );
+            return;
+        }
+        while bits != 0 {
+            let start = bits.trailing_zeros() as usize;
+            let shifted = bits >> start;
+            let len = (!shifted).trailing_zeros() as usize;
+            let end = (start + len).min(64);
+            push_pending_cc_run_gap2(
+                runs,
+                y,
+                x0 + start,
+                x0 + end,
+                pending_valid,
+                pending_x0,
+                pending_x1,
+            );
+            bits &= bits.wrapping_add(1u64 << start);
+        }
+    }
+
+    #[inline(always)]
+    fn push_pending_cc_runs_from_bitmask64_gap2_inner(
+        runs: &mut Vec<CcRun>,
+        y: usize,
+        x0: usize,
+        bits: u64,
+        pending_valid: &mut bool,
+        pending_x0: &mut usize,
+        pending_x1: &mut usize,
+    ) {
+        push_pending_cc_runs_from_filled_bitmask64_gap1(
+            runs,
+            y,
+            x0,
+            fill_bitmask64_gap2(bits),
+            pending_valid,
+            pending_x0,
+            pending_x1,
+        );
+    }
+
+    #[inline(always)]
+    fn push_pending_cc_runs_from_bitmask64_gap2_inner_lut(
+        runs: &mut Vec<CcRun>,
+        y: usize,
+        x0: usize,
+        bits: u64,
+        chunks: usize,
+        pending_valid: &mut bool,
+        pending_x0: &mut usize,
+        pending_x1: &mut usize,
+        lut: &[u64],
+    ) {
+        let filled = fill_bitmask64_gap2(bits);
+        if filled == 0 {
+            return;
+        }
+        let chunk_count = chunks.min(4);
+        for chunk in 0..chunk_count {
+            let chunk_bits = (filled >> (chunk * 16)) as u16;
+            if chunk_bits != 0 {
+                push_pending_cc_runs_from_filled_bitmask16_gap1_lut(
+                    runs,
+                    y,
+                    x0 + chunk * 16,
+                    chunk_bits,
+                    pending_valid,
+                    pending_x0,
+                    pending_x1,
+                    lut,
+                );
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn fastedge_bitmask32_same_cutoff_row_base(
+        gray: &[u8],
+        row_base: usize,
+        x0: usize,
+        cutoff: u8,
+    ) -> u32 {
+        #[cfg(target_arch = "aarch64")]
+        unsafe {
+            use std::arch::aarch64::*;
+
+            let cutv = vdupq_n_u8(cutoff);
+            let row0 = row_base + x0;
+            let values0 = vld1q_u8(gray.as_ptr().add(row0));
+            let mask0 = vcleq_u8(values0, cutv);
+            let bits0 = u32::from(neon_movemask16_u8(mask0));
+
+            let values1 = vld1q_u8(gray.as_ptr().add(row0 + 16));
+            let mask1 = vcleq_u8(values1, cutv);
+            let bits1 = u32::from(neon_movemask16_u8(mask1));
+            bits0 | (bits1 << 16)
+        }
+        #[cfg(not(target_arch = "aarch64"))]
+        {
+            let bits0 = fastedge_bitmask16_le_u8_at_row_base(gray, row_base, x0, cutoff);
+            let bits1 = fastedge_bitmask16_le_u8_at_row_base(gray, row_base, x0 + 16, cutoff);
+            u32::from(bits0) | (u32::from(bits1) << 16)
+        }
+    }
+
+    #[inline(always)]
+    fn fastedge_bitmask32_cutoffs_row_base(
+        gray: &[u8],
+        row_base: usize,
+        x0: usize,
+        cutoff0: u8,
+        cutoff1: u8,
+    ) -> u32 {
+        #[cfg(target_arch = "aarch64")]
+        unsafe {
+            use std::arch::aarch64::*;
+
+            let row0 = row_base + x0;
+            let values0 = vld1q_u8(gray.as_ptr().add(row0));
+            let mask0 = vcleq_u8(values0, vdupq_n_u8(cutoff0));
+            let bits0 = u32::from(neon_movemask16_u8(mask0));
+
+            let values1 = vld1q_u8(gray.as_ptr().add(row0 + 16));
+            let mask1 = vcleq_u8(values1, vdupq_n_u8(cutoff1));
+            let bits1 = u32::from(neon_movemask16_u8(mask1));
+            bits0 | (bits1 << 16)
+        }
+        #[cfg(not(target_arch = "aarch64"))]
+        {
+            let bits0 = fastedge_bitmask16_le_u8_at_row_base(gray, row_base, x0, cutoff0);
+            let bits1 = fastedge_bitmask16_le_u8_at_row_base(gray, row_base, x0 + 16, cutoff1);
+            u32::from(bits0) | (u32::from(bits1) << 16)
+        }
+    }
+
+    #[inline(always)]
+    fn fastedge_bitmask64_cutoffs_row_base(
+        gray: &[u8],
+        row_base: usize,
+        x0: usize,
+        cutoffs: [u8; 4],
+        count: usize,
+    ) -> u64 {
+        #[cfg(target_arch = "aarch64")]
+        unsafe {
+            use std::arch::aarch64::*;
+
+            let row0 = row_base + x0;
+
+            let values0 = vld1q_u8(gray.as_ptr().add(row0));
+            let mask0 = vcleq_u8(values0, vdupq_n_u8(cutoffs[0]));
+            let mut bits = u64::from(neon_movemask16_u8(mask0));
+
+            if count >= 2 {
+                let values1 = vld1q_u8(gray.as_ptr().add(row0 + 16));
+                let mask1 = vcleq_u8(values1, vdupq_n_u8(cutoffs[1]));
+                bits |= u64::from(neon_movemask16_u8(mask1)) << 16;
+            }
+
+            if count >= 3 {
+                let values2 = vld1q_u8(gray.as_ptr().add(row0 + 32));
+                let mask2 = vcleq_u8(values2, vdupq_n_u8(cutoffs[2]));
+                bits |= u64::from(neon_movemask16_u8(mask2)) << 32;
+            }
+
+            if count >= 4 {
+                let values3 = vld1q_u8(gray.as_ptr().add(row0 + 48));
+                let mask3 = vcleq_u8(values3, vdupq_n_u8(cutoffs[3]));
+                bits |= u64::from(neon_movemask16_u8(mask3)) << 48;
+            }
+            bits
+        }
+        #[cfg(not(target_arch = "aarch64"))]
+        {
+            let mut bits = 0u64;
+            for (index, cutoff) in cutoffs.iter().copied().enumerate().take(count) {
+                bits |= u64::from(fastedge_bitmask16_le_u8_at_row_base(
+                    gray,
+                    row_base,
+                    x0 + index * 16,
+                    cutoff,
+                )) << (index * 16);
+            }
+            bits
+        }
+    }
+
+    #[inline(always)]
+    fn fastedge_bitmask64_same_cutoff_row_base(
+        gray: &[u8],
+        row_base: usize,
+        x0: usize,
+        cutoff: u8,
+        count: usize,
+    ) -> u64 {
+        #[cfg(target_arch = "aarch64")]
+        unsafe {
+            use std::arch::aarch64::*;
+
+            let row0 = row_base + x0;
+            let cutv = vdupq_n_u8(cutoff);
+            let values0 = vld1q_u8(gray.as_ptr().add(row0));
+            let mask0 = vcleq_u8(values0, cutv);
+            let mut bits = u64::from(neon_movemask16_u8(mask0));
+
+            if count >= 2 {
+                let values1 = vld1q_u8(gray.as_ptr().add(row0 + 16));
+                let mask1 = vcleq_u8(values1, cutv);
+                bits |= u64::from(neon_movemask16_u8(mask1)) << 16;
+            }
+            if count >= 3 {
+                let values2 = vld1q_u8(gray.as_ptr().add(row0 + 32));
+                let mask2 = vcleq_u8(values2, cutv);
+                bits |= u64::from(neon_movemask16_u8(mask2)) << 32;
+            }
+            if count >= 4 {
+                let values3 = vld1q_u8(gray.as_ptr().add(row0 + 48));
+                let mask3 = vcleq_u8(values3, cutv);
+                bits |= u64::from(neon_movemask16_u8(mask3)) << 48;
+            }
+            bits
+        }
+        #[cfg(not(target_arch = "aarch64"))]
+        {
+            let mut bits = 0u64;
+            for index in 0..count.min(4) {
+                bits |= u64::from(fastedge_bitmask16_le_u8_at_row_base(
+                    gray,
+                    row_base,
+                    x0 + index * 16,
+                    cutoff,
+                )) << (index * 16);
+            }
+            bits
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    fn push_pending_cc_runs_from_pair_bitmask16_gap1_row_base(
+        gray: &[u8],
+        row_base: usize,
+        x0: usize,
+        y: usize,
+        cutoff: u8,
+        runs: &mut Vec<CcRun>,
+        pending_valid: &mut bool,
+        pending_x0: &mut usize,
+        pending_x1: &mut usize,
+    ) {
+        #[cfg(target_arch = "aarch64")]
+        unsafe {
+            use std::arch::aarch64::*;
+
+            let cutv = vdupq_n_u8(cutoff);
+            let row0 = row_base + x0;
+            let values0 = vld1q_u8(gray.as_ptr().add(row0));
+            let mask0 = vcleq_u8(values0, cutv);
+            let bits0 = u32::from(neon_movemask16_u8(mask0));
+
+            let row1 = row0 + 16;
+            let values1 = vld1q_u8(gray.as_ptr().add(row1));
+            let mask1 = vcleq_u8(values1, cutv);
+            let bits1 = u32::from(neon_movemask16_u8(mask1));
+            push_pending_cc_runs_from_bitmask32_gap1(
+                runs,
+                y,
+                x0,
+                bits0 | (bits1 << 16),
+                pending_valid,
+                pending_x0,
+                pending_x1,
+            );
+        }
+        #[cfg(not(target_arch = "aarch64"))]
+        {
+            let bits0 = fastedge_bitmask16_le_u8_at_row_base(gray, row_base, x0, cutoff);
+            let bits1 = fastedge_bitmask16_le_u8_at_row_base(gray, row_base, x0 + 16, cutoff);
+            push_pending_cc_runs_from_bitmask32_gap1(
+                runs,
+                y,
+                x0,
+                u32::from(bits0) | (u32::from(bits1) << 16),
+                pending_valid,
+                pending_x0,
+                pending_x1,
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    fn push_pending_cc_runs_from_pair_bitmask16_gap1_row_base_lut(
+        gray: &[u8],
+        row_base: usize,
+        x0: usize,
+        y: usize,
+        cutoff: u8,
+        runs: &mut Vec<CcRun>,
+        pending_valid: &mut bool,
+        pending_x0: &mut usize,
+        pending_x1: &mut usize,
+        lut: &[u64],
+    ) {
+        let bits = fastedge_bitmask32_same_cutoff_row_base(gray, row_base, x0, cutoff);
+        push_pending_cc_runs_from_bitmask32_gap1_lut(
+            runs,
+            y,
+            x0,
+            bits,
+            pending_valid,
+            pending_x0,
+            pending_x1,
+            lut,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    fn push_pending_cc_runs_from_pair_bitmask16_gap2_row_base(
+        gray: &[u8],
+        row_base: usize,
+        x0: usize,
+        y: usize,
+        cutoff: u8,
+        runs: &mut Vec<CcRun>,
+        pending_valid: &mut bool,
+        pending_x0: &mut usize,
+        pending_x1: &mut usize,
+    ) {
+        let bits = fastedge_bitmask32_same_cutoff_row_base(gray, row_base, x0, cutoff);
+        push_pending_cc_runs_from_bitmask32_gap2(
+            runs,
+            y,
+            x0,
+            bits,
+            pending_valid,
+            pending_x0,
+            pending_x1,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    fn push_pending_cc_runs_from_pair_bitmask16_gap2_inner_row_base(
+        gray: &[u8],
+        row_base: usize,
+        x0: usize,
+        y: usize,
+        cutoff: u8,
+        runs: &mut Vec<CcRun>,
+        pending_valid: &mut bool,
+        pending_x0: &mut usize,
+        pending_x1: &mut usize,
+    ) {
+        let bits = fastedge_bitmask32_same_cutoff_row_base(gray, row_base, x0, cutoff);
+        push_pending_cc_runs_from_bitmask32_gap2_inner(
+            runs,
+            y,
+            x0,
+            bits,
+            pending_valid,
+            pending_x0,
+            pending_x1,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    fn push_pending_cc_runs_from_quad_bitmask16_gap1_row_base_cutoffs(
+        gray: &[u8],
+        row_base: usize,
+        x0: usize,
+        y: usize,
+        cutoffs: [u8; 4],
+        count: usize,
+        runs: &mut Vec<CcRun>,
+        pending_valid: &mut bool,
+        pending_x0: &mut usize,
+        pending_x1: &mut usize,
+    ) {
+        #[cfg(target_arch = "aarch64")]
+        unsafe {
+            use std::arch::aarch64::*;
+
+            let row0 = row_base + x0;
+
+            let values0 = vld1q_u8(gray.as_ptr().add(row0));
+            let mask0 = vcleq_u8(values0, vdupq_n_u8(cutoffs[0]));
+            let mut bits = u64::from(neon_movemask16_u8(mask0));
+
+            let values1 = vld1q_u8(gray.as_ptr().add(row0 + 16));
+            let mask1 = vcleq_u8(values1, vdupq_n_u8(cutoffs[1]));
+            bits |= u64::from(neon_movemask16_u8(mask1)) << 16;
+
+            let values2 = vld1q_u8(gray.as_ptr().add(row0 + 32));
+            let mask2 = vcleq_u8(values2, vdupq_n_u8(cutoffs[2]));
+            bits |= u64::from(neon_movemask16_u8(mask2)) << 32;
+
+            if count >= 4 {
+                let values3 = vld1q_u8(gray.as_ptr().add(row0 + 48));
+                let mask3 = vcleq_u8(values3, vdupq_n_u8(cutoffs[3]));
+                bits |= u64::from(neon_movemask16_u8(mask3)) << 48;
+            }
+
+            push_pending_cc_runs_from_bitmask64_gap1(
+                runs,
+                y,
+                x0,
+                bits,
+                pending_valid,
+                pending_x0,
+                pending_x1,
+            );
+        }
+        #[cfg(not(target_arch = "aarch64"))]
+        {
+            let mut bits = 0u64;
+            for (index, cutoff) in cutoffs.iter().copied().enumerate().take(count) {
+                bits |= u64::from(fastedge_bitmask16_le_u8_at_row_base(
+                    gray,
+                    row_base,
+                    x0 + index * 16,
+                    cutoff,
+                )) << (index * 16);
+            }
+            push_pending_cc_runs_from_bitmask64_gap1(
+                runs,
+                y,
+                x0,
+                bits,
+                pending_valid,
+                pending_x0,
+                pending_x1,
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    fn push_pending_cc_runs_from_quad_bitmask16_gap1_row_base_cutoffs_lut(
+        gray: &[u8],
+        row_base: usize,
+        x0: usize,
+        y: usize,
+        cutoffs: [u8; 4],
+        count: usize,
+        runs: &mut Vec<CcRun>,
+        pending_valid: &mut bool,
+        pending_x0: &mut usize,
+        pending_x1: &mut usize,
+        lut: &[u64],
+    ) {
+        let bits = fastedge_bitmask64_cutoffs_row_base(gray, row_base, x0, cutoffs, count);
+        push_pending_cc_runs_from_bitmask64_gap1_lut(
+            runs,
+            y,
+            x0,
+            bits,
+            count,
+            pending_valid,
+            pending_x0,
+            pending_x1,
+            lut,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    fn push_pending_cc_runs_from_quad_bitmask16_gap2_row_base_cutoffs(
+        gray: &[u8],
+        row_base: usize,
+        x0: usize,
+        y: usize,
+        cutoffs: [u8; 4],
+        count: usize,
+        runs: &mut Vec<CcRun>,
+        pending_valid: &mut bool,
+        pending_x0: &mut usize,
+        pending_x1: &mut usize,
+    ) {
+        #[cfg(target_arch = "aarch64")]
+        unsafe {
+            use std::arch::aarch64::*;
+
+            let row0 = row_base + x0;
+
+            let values0 = vld1q_u8(gray.as_ptr().add(row0));
+            let mask0 = vcleq_u8(values0, vdupq_n_u8(cutoffs[0]));
+            let mut bits = u64::from(neon_movemask16_u8(mask0));
+
+            if count >= 2 {
+                let values1 = vld1q_u8(gray.as_ptr().add(row0 + 16));
+                let mask1 = vcleq_u8(values1, vdupq_n_u8(cutoffs[1]));
+                bits |= u64::from(neon_movemask16_u8(mask1)) << 16;
+            }
+
+            if count >= 3 {
+                let values2 = vld1q_u8(gray.as_ptr().add(row0 + 32));
+                let mask2 = vcleq_u8(values2, vdupq_n_u8(cutoffs[2]));
+                bits |= u64::from(neon_movemask16_u8(mask2)) << 32;
+            }
+
+            if count >= 4 {
+                let values3 = vld1q_u8(gray.as_ptr().add(row0 + 48));
+                let mask3 = vcleq_u8(values3, vdupq_n_u8(cutoffs[3]));
+                bits |= u64::from(neon_movemask16_u8(mask3)) << 48;
+            }
+
+            push_pending_cc_runs_from_bitmask64_gap2(
+                runs,
+                y,
+                x0,
+                bits,
+                pending_valid,
+                pending_x0,
+                pending_x1,
+            );
+        }
+        #[cfg(not(target_arch = "aarch64"))]
+        {
+            let mut bits = 0u64;
+            for (index, cutoff) in cutoffs.iter().copied().enumerate().take(count) {
+                bits |= u64::from(fastedge_bitmask16_le_u8_at_row_base(
+                    gray,
+                    row_base,
+                    x0 + index * 16,
+                    cutoff,
+                )) << (index * 16);
+            }
+            push_pending_cc_runs_from_bitmask64_gap2(
+                runs,
+                y,
+                x0,
+                bits,
+                pending_valid,
+                pending_x0,
+                pending_x1,
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    fn push_pending_cc_runs_from_quad_bitmask16_gap2_inner_row_base_cutoffs(
+        gray: &[u8],
+        row_base: usize,
+        x0: usize,
+        y: usize,
+        cutoffs: [u8; 4],
+        count: usize,
+        runs: &mut Vec<CcRun>,
+        pending_valid: &mut bool,
+        pending_x0: &mut usize,
+        pending_x1: &mut usize,
+    ) {
+        #[cfg(target_arch = "aarch64")]
+        unsafe {
+            use std::arch::aarch64::*;
+
+            let row0 = row_base + x0;
+
+            let values0 = vld1q_u8(gray.as_ptr().add(row0));
+            let mask0 = vcleq_u8(values0, vdupq_n_u8(cutoffs[0]));
+            let mut bits = u64::from(neon_movemask16_u8(mask0));
+
+            if count >= 2 {
+                let values1 = vld1q_u8(gray.as_ptr().add(row0 + 16));
+                let mask1 = vcleq_u8(values1, vdupq_n_u8(cutoffs[1]));
+                bits |= u64::from(neon_movemask16_u8(mask1)) << 16;
+            }
+
+            if count >= 3 {
+                let values2 = vld1q_u8(gray.as_ptr().add(row0 + 32));
+                let mask2 = vcleq_u8(values2, vdupq_n_u8(cutoffs[2]));
+                bits |= u64::from(neon_movemask16_u8(mask2)) << 32;
+            }
+
+            if count >= 4 {
+                let values3 = vld1q_u8(gray.as_ptr().add(row0 + 48));
+                let mask3 = vcleq_u8(values3, vdupq_n_u8(cutoffs[3]));
+                bits |= u64::from(neon_movemask16_u8(mask3)) << 48;
+            }
+
+            push_pending_cc_runs_from_bitmask64_gap2_inner(
+                runs,
+                y,
+                x0,
+                bits,
+                pending_valid,
+                pending_x0,
+                pending_x1,
+            );
+        }
+        #[cfg(not(target_arch = "aarch64"))]
+        {
+            let mut bits = 0u64;
+            for (index, cutoff) in cutoffs.iter().copied().enumerate().take(count) {
+                bits |= u64::from(fastedge_bitmask16_le_u8_at_row_base(
+                    gray,
+                    row_base,
+                    x0 + index * 16,
+                    cutoff,
+                )) << (index * 16);
+            }
+            push_pending_cc_runs_from_bitmask64_gap2_inner(
+                runs,
+                y,
+                x0,
+                bits,
+                pending_valid,
+                pending_x0,
+                pending_x1,
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    fn push_pending_cc_runs_from_oct_bitmask16_gap2_inner_row_base_cutoffs(
+        gray: &[u8],
+        row_base: usize,
+        x0: usize,
+        y: usize,
+        cutoffs: [u8; 8],
+        count: usize,
+        runs: &mut Vec<CcRun>,
+        pending_valid: &mut bool,
+        pending_x0: &mut usize,
+        pending_x1: &mut usize,
+    ) {
+        let low = fastedge_bitmask64_cutoffs_row_base(
+            gray,
+            row_base,
+            x0,
+            [cutoffs[0], cutoffs[1], cutoffs[2], cutoffs[3]],
+            count.min(4),
+        );
+        push_pending_cc_runs_from_bitmask64_gap2_inner(
+            runs,
+            y,
+            x0,
+            low,
+            pending_valid,
+            pending_x0,
+            pending_x1,
+        );
+        if count <= 4 {
+            return;
+        }
+        let high_count = count.saturating_sub(4).min(4);
+        let high = fastedge_bitmask64_cutoffs_row_base(
+            gray,
+            row_base,
+            x0 + 64,
+            [cutoffs[4], cutoffs[5], cutoffs[6], cutoffs[7]],
+            high_count,
+        );
+        push_pending_cc_runs_from_bitmask64_gap2_inner(
+            runs,
+            y,
+            x0 + 64,
+            high,
+            pending_valid,
+            pending_x0,
+            pending_x1,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    fn push_pending_cc_runs_from_pair_bitmask16_gap1_row_base_cutoffs(
+        gray: &[u8],
+        row_base: usize,
+        x0: usize,
+        y: usize,
+        cutoff0: u8,
+        cutoff1: u8,
+        runs: &mut Vec<CcRun>,
+        pending_valid: &mut bool,
+        pending_x0: &mut usize,
+        pending_x1: &mut usize,
+    ) {
+        #[cfg(target_arch = "aarch64")]
+        unsafe {
+            use std::arch::aarch64::*;
+
+            let row0 = row_base + x0;
+            let values0 = vld1q_u8(gray.as_ptr().add(row0));
+            let mask0 = vcleq_u8(values0, vdupq_n_u8(cutoff0));
+            let bits0 = u32::from(neon_movemask16_u8(mask0));
+
+            let row1 = row0 + 16;
+            let values1 = vld1q_u8(gray.as_ptr().add(row1));
+            let mask1 = vcleq_u8(values1, vdupq_n_u8(cutoff1));
+            let bits1 = u32::from(neon_movemask16_u8(mask1));
+            push_pending_cc_runs_from_bitmask32_gap1(
+                runs,
+                y,
+                x0,
+                bits0 | (bits1 << 16),
+                pending_valid,
+                pending_x0,
+                pending_x1,
+            );
+        }
+        #[cfg(not(target_arch = "aarch64"))]
+        {
+            let bits0 = fastedge_bitmask16_le_u8_at_row_base(gray, row_base, x0, cutoff0);
+            let bits1 = fastedge_bitmask16_le_u8_at_row_base(gray, row_base, x0 + 16, cutoff1);
+            push_pending_cc_runs_from_bitmask32_gap1(
+                runs,
+                y,
+                x0,
+                u32::from(bits0) | (u32::from(bits1) << 16),
+                pending_valid,
+                pending_x0,
+                pending_x1,
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    fn push_pending_cc_runs_from_pair_bitmask16_gap1_row_base_cutoffs_lut(
+        gray: &[u8],
+        row_base: usize,
+        x0: usize,
+        y: usize,
+        cutoff0: u8,
+        cutoff1: u8,
+        runs: &mut Vec<CcRun>,
+        pending_valid: &mut bool,
+        pending_x0: &mut usize,
+        pending_x1: &mut usize,
+        lut: &[u64],
+    ) {
+        let bits = fastedge_bitmask32_cutoffs_row_base(gray, row_base, x0, cutoff0, cutoff1);
+        push_pending_cc_runs_from_bitmask32_gap1_lut(
+            runs,
+            y,
+            x0,
+            bits,
+            pending_valid,
+            pending_x0,
+            pending_x1,
+            lut,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    fn push_pending_cc_runs_from_pair_bitmask16_gap2_row_base_cutoffs(
+        gray: &[u8],
+        row_base: usize,
+        x0: usize,
+        y: usize,
+        cutoff0: u8,
+        cutoff1: u8,
+        runs: &mut Vec<CcRun>,
+        pending_valid: &mut bool,
+        pending_x0: &mut usize,
+        pending_x1: &mut usize,
+    ) {
+        #[cfg(target_arch = "aarch64")]
+        unsafe {
+            use std::arch::aarch64::*;
+
+            let row0 = row_base + x0;
+            let values0 = vld1q_u8(gray.as_ptr().add(row0));
+            let mask0 = vcleq_u8(values0, vdupq_n_u8(cutoff0));
+            let bits0 = u32::from(neon_movemask16_u8(mask0));
+
+            let values1 = vld1q_u8(gray.as_ptr().add(row0 + 16));
+            let mask1 = vcleq_u8(values1, vdupq_n_u8(cutoff1));
+            let bits1 = u32::from(neon_movemask16_u8(mask1));
+
+            push_pending_cc_runs_from_bitmask32_gap2(
+                runs,
+                y,
+                x0,
+                bits0 | (bits1 << 16),
+                pending_valid,
+                pending_x0,
+                pending_x1,
+            );
+        }
+        #[cfg(not(target_arch = "aarch64"))]
+        {
+            let bits0 = fastedge_bitmask16_le_u8_at_row_base(gray, row_base, x0, cutoff0);
+            let bits1 = fastedge_bitmask16_le_u8_at_row_base(gray, row_base, x0 + 16, cutoff1);
+            push_pending_cc_runs_from_bitmask32_gap2(
+                runs,
+                y,
+                x0,
+                u32::from(bits0) | (u32::from(bits1) << 16),
+                pending_valid,
+                pending_x0,
+                pending_x1,
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    fn push_pending_cc_runs_from_pair_bitmask16_gap2_inner_row_base_cutoffs(
+        gray: &[u8],
+        row_base: usize,
+        x0: usize,
+        y: usize,
+        cutoff0: u8,
+        cutoff1: u8,
+        runs: &mut Vec<CcRun>,
+        pending_valid: &mut bool,
+        pending_x0: &mut usize,
+        pending_x1: &mut usize,
+    ) {
+        #[cfg(target_arch = "aarch64")]
+        unsafe {
+            use std::arch::aarch64::*;
+
+            let row0 = row_base + x0;
+            let values0 = vld1q_u8(gray.as_ptr().add(row0));
+            let mask0 = vcleq_u8(values0, vdupq_n_u8(cutoff0));
+            let bits0 = u32::from(neon_movemask16_u8(mask0));
+
+            let values1 = vld1q_u8(gray.as_ptr().add(row0 + 16));
+            let mask1 = vcleq_u8(values1, vdupq_n_u8(cutoff1));
+            let bits1 = u32::from(neon_movemask16_u8(mask1));
+
+            push_pending_cc_runs_from_bitmask32_gap2_inner(
+                runs,
+                y,
+                x0,
+                bits0 | (bits1 << 16),
+                pending_valid,
+                pending_x0,
+                pending_x1,
+            );
+        }
+        #[cfg(not(target_arch = "aarch64"))]
+        {
+            let bits0 = fastedge_bitmask16_le_u8_at_row_base(gray, row_base, x0, cutoff0);
+            let bits1 = fastedge_bitmask16_le_u8_at_row_base(gray, row_base, x0 + 16, cutoff1);
+            push_pending_cc_runs_from_bitmask32_gap2_inner(
+                runs,
+                y,
+                x0,
+                u32::from(bits0) | (u32::from(bits1) << 16),
+                pending_valid,
+                pending_x0,
+                pending_x1,
+            );
+        }
+    }
+
     #[inline(always)]
     fn push_cc_runs_from_bitmask16(runs: &mut Vec<CcRun>, y: usize, x0: usize, mut bits: u16) {
         if bits == 0 {
@@ -15594,7 +23568,7 @@ mod fastedge_roi {
             let len = ((!shifted) & 0xffff).trailing_zeros() as usize;
             let end = (start + len).min(16);
             push_or_extend_cc_run(runs, y, x0 + start, x0 + end);
-            bits &= !(((1u32 << end) - (1u32 << start)) as u16);
+            bits &= bits.wrapping_add(1u16 << start);
         }
     }
 
@@ -15626,13 +23600,186 @@ mod fastedge_roi {
             let len = ((!shifted) & 0xffff).trailing_zeros() as usize;
             let end = (start + len).min(16);
             push_or_extend_cc_run_gap(runs, y, x0 + start, x0 + end, gap);
-            bits &= !(((1u32 << end) - (1u32 << start)) as u16);
+            bits &= bits.wrapping_add(1u16 << start);
+        }
+    }
+
+    #[inline(always)]
+    fn push_cc_runs_from_bitmask16_gap1(runs: &mut Vec<CcRun>, y: usize, x0: usize, mut bits: u16) {
+        if bits == 0 {
+            return;
+        }
+        bits = fill_bitmask16_gap1(bits);
+        if bits == 0xffff {
+            push_or_extend_cc_run_gap1(runs, y, x0, x0 + 16);
+            return;
+        }
+        while bits != 0 {
+            let start = bits.trailing_zeros() as usize;
+            let shifted = bits >> start;
+            let len = ((!shifted) & 0xffff).trailing_zeros() as usize;
+            let end = (start + len).min(16);
+            push_or_extend_cc_run_gap1(runs, y, x0 + start, x0 + end);
+            bits &= bits.wrapping_add(1u16 << start);
         }
     }
 
     #[inline(always)]
     fn fill_bitmask16_gap1(bits: u16) -> u16 {
         bits | ((bits << 1) & (bits >> 1))
+    }
+
+    #[inline(always)]
+    fn fill_bitmask16_gap2(bits: u16) -> u16 {
+        let gap1 = (bits << 1) & (bits >> 1);
+        let gap2_left = (bits << 1) & (bits >> 2);
+        bits | gap1 | gap2_left | (gap2_left << 1)
+    }
+
+    #[inline(always)]
+    fn fill_bitmask32_gap2(bits: u32) -> u32 {
+        let gap1 = (bits << 1) & (bits >> 1);
+        let gap2_left = (bits << 1) & (bits >> 2);
+        bits | gap1 | gap2_left | (gap2_left << 1)
+    }
+
+    #[inline(always)]
+    fn fill_bitmask64_gap2(bits: u64) -> u64 {
+        let gap1 = (bits << 1) & (bits >> 1);
+        let gap2_left = (bits << 1) & (bits >> 2);
+        bits | gap1 | gap2_left | (gap2_left << 1)
+    }
+
+    fn fastedge_gap1_run_lut() -> &'static [u64] {
+        static LUT: std::sync::OnceLock<Box<[u64]>> = std::sync::OnceLock::new();
+        LUT.get_or_init(|| {
+            let mut table = Vec::with_capacity(usize::from(u16::MAX) + 1);
+            for bits in 0..=u16::MAX {
+                table.push(encode_gap1_run_lut_entry(bits));
+            }
+            table.into_boxed_slice()
+        })
+        .as_ref()
+    }
+
+    fn encode_gap1_run_lut_entry(bits: u16) -> u64 {
+        let mut bits = fill_bitmask16_gap1(bits);
+        let mut packed = 0u64;
+        let mut count = 0u64;
+        while bits != 0 {
+            let start = bits.trailing_zeros() as usize;
+            let shifted = bits >> start;
+            let len = ((!shifted) & 0xffff).trailing_zeros() as usize;
+            let end = (start + len).min(16);
+            let len_minus_one = end.saturating_sub(start).saturating_sub(1);
+            let run = (start as u64) | ((len_minus_one as u64) << 4);
+            packed |= run << (4 + count * 8);
+            count += 1;
+            bits &= bits.wrapping_add(1u16 << start);
+        }
+        packed | count
+    }
+
+    fn fastedge_filled_run_lut() -> &'static [u64] {
+        static LUT: std::sync::OnceLock<Box<[u64]>> = std::sync::OnceLock::new();
+        LUT.get_or_init(|| {
+            let mut table = Vec::with_capacity(usize::from(u16::MAX) + 1);
+            for bits in 0..=u16::MAX {
+                table.push(encode_filled_run_lut_entry(bits));
+            }
+            table.into_boxed_slice()
+        })
+        .as_ref()
+    }
+
+    fn encode_filled_run_lut_entry(mut bits: u16) -> u64 {
+        let mut packed = 0u64;
+        let mut count = 0u64;
+        while bits != 0 {
+            let start = bits.trailing_zeros() as usize;
+            let shifted = bits >> start;
+            let len = ((!shifted) & 0xffff).trailing_zeros() as usize;
+            let end = (start + len).min(16);
+            if count >= 7 {
+                return 0x0f;
+            }
+            let len_minus_one = end.saturating_sub(start).saturating_sub(1);
+            let run = (start as u64) | ((len_minus_one as u64) << 4);
+            packed |= run << (4 + count * 8);
+            count += 1;
+            bits &= bits.wrapping_add(1u16 << start);
+        }
+        packed | count
+    }
+
+    #[inline(always)]
+    fn push_pending_cc_runs_from_filled_bitmask16_gap1_lut(
+        runs: &mut Vec<CcRun>,
+        y: usize,
+        x0: usize,
+        bits: u16,
+        pending_valid: &mut bool,
+        pending_x0: &mut usize,
+        pending_x1: &mut usize,
+        lut: &[u64],
+    ) {
+        if bits == 0 {
+            return;
+        }
+        if bits == 0xffff {
+            push_pending_cc_run_gap1(runs, y, x0, x0 + 16, pending_valid, pending_x0, pending_x1);
+            return;
+        }
+        let mut packed = lut[usize::from(bits)];
+        let count = (packed & 0x0f) as usize;
+        if count == 0x0f {
+            push_pending_cc_runs_from_filled_bitmask16_gap1(
+                runs,
+                y,
+                x0,
+                bits,
+                pending_valid,
+                pending_x0,
+                pending_x1,
+            );
+            return;
+        }
+        packed >>= 4;
+        for _ in 0..count {
+            let run = packed & 0xff;
+            let start = (run & 0x0f) as usize;
+            let len = ((run >> 4) as usize) + 1;
+            push_pending_cc_run_gap1(
+                runs,
+                y,
+                x0 + start,
+                x0 + start + len,
+                pending_valid,
+                pending_x0,
+                pending_x1,
+            );
+            packed >>= 8;
+        }
+    }
+
+    #[inline(always)]
+    fn push_cc_runs_from_bitmask16_gap1_lut(
+        runs: &mut Vec<CcRun>,
+        y: usize,
+        x0: usize,
+        bits: u16,
+        lut: &[u64],
+    ) {
+        let mut packed = lut[usize::from(bits)];
+        let count = (packed & 0x0f) as usize;
+        packed >>= 4;
+        for _ in 0..count {
+            let run = packed & 0xff;
+            let start = (run & 0x0f) as usize;
+            let len = ((run >> 4) as usize) + 1;
+            push_or_extend_cc_run_gap1(runs, y, x0 + start, x0 + start + len);
+            packed >>= 8;
+        }
     }
 
     #[inline(always)]
@@ -15651,7 +23798,6 @@ mod fastedge_roi {
             x0,
             x1,
             label: runs.len(),
-            max_count: 0,
         });
     }
 
@@ -15677,7 +23823,25 @@ mod fastedge_roi {
             x0,
             x1,
             label: runs.len(),
-            max_count: 0,
+        });
+    }
+
+    #[inline(always)]
+    fn push_or_extend_cc_run_gap1(runs: &mut Vec<CcRun>, y: usize, x0: usize, x1: usize) {
+        if x0 >= x1 {
+            return;
+        }
+        if let Some(last) = runs.last_mut() {
+            if last.y == y && last.x1 + 1 >= x0 {
+                last.x1 = last.x1.max(x1);
+                return;
+            }
+        }
+        runs.push(CcRun {
+            y,
+            x0,
+            x1,
+            label: runs.len(),
         });
     }
 
@@ -17623,13 +25787,7 @@ mod fastedge_roi {
                     prev_index += 1;
                 }
                 scratch.cc_curr_runs.push(CcRowRun { x0, x1, label });
-                scratch.cc_runs.push(CcRun {
-                    y,
-                    x0,
-                    x1,
-                    label,
-                    max_count: 0,
-                });
+                scratch.cc_runs.push(CcRun { y, x0, x1, label });
             }
             scratch.cc_prev_runs.clear();
             std::mem::swap(&mut scratch.cc_prev_runs, &mut scratch.cc_curr_runs);
@@ -18354,13 +26512,7 @@ mod fastedge_roi {
             return;
         }
         let label = runs.len();
-        runs.push(CcRun {
-            y,
-            x0,
-            x1,
-            label,
-            max_count: 0,
-        });
+        runs.push(CcRun { y, x0, x1, label });
     }
 
     #[inline(always)]
@@ -18786,13 +26938,7 @@ mod fastedge_roi {
             let mut x = 0usize;
             while let Some((x0, x1)) = next_trace_mask_run(row_mask, &mut x, foreground) {
                 let label = scratch.cc_runs.len();
-                scratch.cc_runs.push(CcRun {
-                    y,
-                    x0,
-                    x1,
-                    label,
-                    max_count: 0,
-                });
+                scratch.cc_runs.push(CcRun { y, x0, x1, label });
             }
         }
         scratch.cc_row_offsets[height] = scratch.cc_runs.len();
@@ -18895,13 +27041,7 @@ mod fastedge_roi {
             prev_index += 1;
         }
         scratch.cc_fg_curr_runs.push(CcRowRun { x0, x1, label });
-        scratch.cc_fg_runs.push(CcRun {
-            y,
-            x0,
-            x1,
-            label,
-            max_count: 0,
-        });
+        scratch.cc_fg_runs.push(CcRun { y, x0, x1, label });
     }
 
     fn build_trace_mask_run_labels(
@@ -18943,13 +27083,7 @@ mod fastedge_roi {
                     prev_index += 1;
                 }
                 scratch.cc_curr_runs.push(CcRowRun { x0, x1, label });
-                scratch.cc_runs.push(CcRun {
-                    y,
-                    x0,
-                    x1,
-                    label,
-                    max_count: 0,
-                });
+                scratch.cc_runs.push(CcRun { y, x0, x1, label });
             }
             scratch.cc_prev_runs.clear();
             std::mem::swap(&mut scratch.cc_prev_runs, &mut scratch.cc_curr_runs);
@@ -19011,13 +27145,7 @@ mod fastedge_roi {
                     prev_index += 1;
                 }
                 scratch.cc_curr_runs.push(CcRowRun { x0, x1, label });
-                scratch.cc_runs.push(CcRun {
-                    y,
-                    x0,
-                    x1,
-                    label,
-                    max_count: 0,
-                });
+                scratch.cc_runs.push(CcRun { y, x0, x1, label });
             }
             scratch.cc_prev_runs.clear();
             std::mem::swap(&mut scratch.cc_prev_runs, &mut scratch.cc_curr_runs);
@@ -19186,6 +27314,16 @@ mod fastedge_roi {
             index = parent[index];
         }
         index
+    }
+
+    #[inline(always)]
+    fn cc_find_compressed_or_readonly(parent: &[usize], index: usize) -> usize {
+        let root = parent[index];
+        if parent[root] == root {
+            root
+        } else {
+            cc_find_readonly(parent, index)
+        }
     }
 
     #[inline(always)]
@@ -19978,7 +28116,6 @@ mod fastedge_roi {
                 x0: run.x0 as usize,
                 x1: run.x1 as usize,
                 label: index,
-                max_count: 0,
             });
         }
         scratch.cc_row_offsets.clear();
@@ -20009,6 +28146,33 @@ mod fastedge_roi {
             runs.iter().copied(),
         )?;
         Ok(mask_pixels)
+    }
+
+    fn materialize_scratch_mask_from_binary_runs(
+        frame: &Frame,
+        scratch: &mut Scratch,
+        runs: &[BinaryRun],
+    ) -> usize {
+        let pixels = frame.width.saturating_mul(frame.height);
+        scratch.mask.resize(pixels, 0);
+        scratch.mask.fill(0);
+        let mut mask_pixels = 0usize;
+        for run in runs.iter().copied() {
+            let y = run.y as usize;
+            if y >= frame.height {
+                continue;
+            }
+            let x0 = (run.start_x as usize).min(frame.width);
+            let x1 = (run.end_x as usize).min(frame.width);
+            if x0 >= x1 {
+                continue;
+            }
+            scratch.mask[y * frame.width + x0..y * frame.width + x1].fill(255);
+            mask_pixels += x1 - x0;
+        }
+        scratch.mask_ready = true;
+        scratch.mask_pixels_cached = mask_pixels;
+        mask_pixels
     }
 
     fn materialize_cc_runs_compact_runs(
@@ -20285,7 +28449,6 @@ mod fastedge_roi {
                 x0: x_offset + start_x,
                 x1: x_offset + x,
                 label: runs.len(),
-                max_count: 0,
             });
         }
         mask_pixels
@@ -21713,9 +29876,14 @@ mod fastedge_roi {
         frame_height: usize,
         dst: &mut ArucoQuads,
     ) {
-        const MIN_MAJOR_LEN: f32 = 16.0;
-        const MIN_ASPECT: f32 = 4.0;
-        const OTHER_DIAGONAL_RATIOS: [f32; 1] = [0.40];
+        static SLIVER_CONFIG: std::sync::OnceLock<(f32, f32, f32)> = std::sync::OnceLock::new();
+        let (min_major_len, min_aspect, ratio) = *SLIVER_CONFIG.get_or_init(|| {
+            (
+                env_f32("FASTEDGE_SLIVER_MIN_MAJOR_LEN", 16.0),
+                env_f32("FASTEDGE_SLIVER_MIN_ASPECT", 4.0),
+                env_f32("FASTEDGE_SLIVER_RATIO", 0.40),
+            )
+        });
 
         let mut max_side = 0usize;
         let mut max_len = 0.0f32;
@@ -21734,7 +29902,7 @@ mod fastedge_roi {
                 min_len = min_len.min(len);
             }
         }
-        if max_len < MIN_MAJOR_LEN || min_len == f32::MAX || max_len / min_len < MIN_ASPECT {
+        if max_len < min_major_len || min_len == f32::MAX || max_len / min_len < min_aspect {
             return;
         }
 
@@ -21755,35 +29923,33 @@ mod fastedge_roi {
         let px = -dy / len;
         let py = dx / len;
 
-        for ratio in OTHER_DIAGONAL_RATIOS {
-            let half_other = len * ratio * 0.5;
-            let c0 = PointI {
-                x: (cx - px * half_other).round() as i32,
-                y: (cy - py * half_other).round() as i32,
-            };
-            let c2 = PointI {
-                x: (cx + px * half_other).round() as i32,
-                y: (cy + py * half_other).round() as i32,
-            };
-            push_unique_quad_variant(
-                dst,
-                ArucoQuad {
-                    corners: [c0, b, c2, a],
-                },
-                frame_width,
-                frame_height,
-                usize::MAX,
-            );
-            push_unique_quad_variant(
-                dst,
-                ArucoQuad {
-                    corners: [c2, b, c0, a],
-                },
-                frame_width,
-                frame_height,
-                usize::MAX,
-            );
-        }
+        let half_other = len * ratio * 0.5;
+        let c0 = PointI {
+            x: (cx - px * half_other).round() as i32,
+            y: (cy - py * half_other).round() as i32,
+        };
+        let c2 = PointI {
+            x: (cx + px * half_other).round() as i32,
+            y: (cy + py * half_other).round() as i32,
+        };
+        push_unique_quad_variant(
+            dst,
+            ArucoQuad {
+                corners: [c0, b, c2, a],
+            },
+            frame_width,
+            frame_height,
+            usize::MAX,
+        );
+        push_unique_quad_variant(
+            dst,
+            ArucoQuad {
+                corners: [c2, b, c0, a],
+            },
+            frame_width,
+            frame_height,
+            usize::MAX,
+        );
     }
 
     fn trace_component_boundary_extrema_quads(
@@ -22163,16 +30329,11 @@ mod fastedge_roi {
         #[cfg(target_arch = "aarch64")]
         unsafe {
             use std::arch::aarch64::*;
-            const BIT_WEIGHTS: [u8; 16] =
-                [1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128];
 
             let row = y * stride + x0;
             let values = vld1q_u8(gray.as_ptr().add(row));
             let maskv = vcleq_u8(values, vdupq_n_u8(cutoff));
-            let weighted = vandq_u8(maskv, vld1q_u8(BIT_WEIGHTS.as_ptr()));
-            let lo = vaddv_u8(vget_low_u8(weighted)) as u16;
-            let hi = vaddv_u8(vget_high_u8(weighted)) as u16;
-            lo | (hi << 8)
+            neon_movemask16_u8(maskv)
         }
         #[cfg(not(target_arch = "aarch64"))]
         {
@@ -22180,6 +30341,34 @@ mod fastedge_roi {
             let mut bits = 0u16;
             for dx in 0..16 {
                 if gray[row + x0 + dx] <= cutoff {
+                    bits |= 1u16 << dx;
+                }
+            }
+            bits
+        }
+    }
+
+    #[inline(always)]
+    fn fastedge_bitmask16_le_u8_at_row_base(
+        gray: &[u8],
+        row_base: usize,
+        x0: usize,
+        cutoff: u8,
+    ) -> u16 {
+        #[cfg(target_arch = "aarch64")]
+        unsafe {
+            use std::arch::aarch64::*;
+
+            let row = row_base + x0;
+            let values = vld1q_u8(gray.as_ptr().add(row));
+            let maskv = vcleq_u8(values, vdupq_n_u8(cutoff));
+            neon_movemask16_u8(maskv)
+        }
+        #[cfg(not(target_arch = "aarch64"))]
+        {
+            let mut bits = 0u16;
+            for dx in 0..16 {
+                if gray[row_base + x0 + dx] <= cutoff {
                     bits |= 1u16 << dx;
                 }
             }
@@ -22333,7 +30522,7 @@ mod fastedge_roi {
                 pending_x1,
                 prev_start,
             );
-            bits &= !(((1u32 << end) - (1u32 << start)) as u16);
+            bits &= bits.wrapping_add(1u16 << start);
         }
     }
 
@@ -22819,10 +31008,21 @@ mod fastedge_roi {
         }
         if scratch.split_active.len() < labels {
             scratch.split_active.resize(labels, 0);
+        }
+        if scratch.split_seen.len() < labels {
             scratch.split_seen.resize(labels, 0);
         }
-        scratch.split_active[..labels].fill(0);
-        scratch.split_seen[..labels].fill(0);
+        if env_flag("TRACE_COMPACT_RESET_TOUCHED_ONLY") {
+            for &root in &scratch.trace_touched_roots {
+                if root < labels {
+                    scratch.split_active[root] = 0;
+                    scratch.split_seen[root] = 0;
+                }
+            }
+        } else {
+            scratch.split_active[..labels].fill(0);
+            scratch.split_seen[..labels].fill(0);
+        }
 
         if scratch.trace_min_sum.len() < labels {
             scratch.trace_min_sum.resize(labels, i32::MAX);
@@ -22964,7 +31164,6 @@ mod fastedge_roi {
                         x0,
                         x1,
                         label: root,
-                        max_count: 0,
                     },
                     RoiBox {
                         x0: scratch.cc_x0[root].min(width),
@@ -23038,6 +31237,10 @@ mod fastedge_roi {
                     append_sliver_diagonal_completion_variants(quad, width, height, dst);
                 }
             }
+        }
+
+        if env_flag("TRACE_COMPACT_SKIP_HULL_DP") {
+            return Ok(());
         }
 
         let hull_dp_row4_max_rows = if hull_dp_row4_max_rows == 0 {
@@ -23267,7 +31470,6 @@ mod fastedge_roi {
                     x0: run_start,
                     x1: run_end,
                     label,
-                    max_count: 0,
                 });
             }
             scratch.cc_prev_runs.clear();
@@ -23469,7 +31671,7 @@ mod fastedge_roi {
                                         let len = ((!shifted) & 0xffff).trailing_zeros() as usize;
                                         let end = (start + len).min(16);
                                         append_exact_segment!(y, x0 + start, x0 + end);
-                                        bits &= !(((1u32 << end) - (1u32 << start)) as u16);
+                                        bits &= bits.wrapping_add(1u16 << start);
                                     }
                                 } else {
                                     let row = y * width;
@@ -23823,6 +32025,32 @@ mod fastedge_roi {
         if rois.is_empty() {
             return Ok(());
         }
+        if env_flag("TRACE_USE_CURRENT_FUSED_RUNS")
+            && use_current_cc_runs
+            && scratch.mask_cc_labels_ready
+            && !component_gate_mode.uses_support_gate()
+            && frame_width <= u16::MAX as usize
+            && frame_height <= u16::MAX as usize
+        {
+            return trace_current_labeled_fused_runs_component_hull_dp_quads(
+                scratch,
+                frame_width,
+                frame_height,
+                Some(frame.gray.as_ref()),
+                rois,
+                allow_sliver_variants,
+                component_gate_mode,
+                hull_dp_min_bbox_area,
+                hull_dp_row_points,
+                hull_dp_row4_max_rows,
+                hull_dp_max_sampled_rows,
+                boundary_points,
+                hull,
+                hull_points,
+                dp_scratch,
+                dst,
+            );
+        }
         let profile_enabled = std::env::var_os("TRACE_HULL_PROFILE").is_some();
         let profile_total_start = if profile_enabled {
             Some(Instant::now())
@@ -23942,6 +32170,8 @@ mod fastedge_roi {
         }
         if scratch.split_active.len() < labels {
             scratch.split_active.resize(labels, 0);
+        }
+        if scratch.split_seen.len() < labels {
             scratch.split_seen.resize(labels, 0);
         }
         scratch.split_active[..labels].fill(0);
@@ -24000,7 +32230,13 @@ mod fastedge_roi {
             let (left_bounds, right_bounds) = rayon::join(
                 || collect_trace_bounds_chunk(left_runs, parent, labels, frame_width, frame_height),
                 || {
-                    collect_trace_bounds_chunk(right_runs, parent, labels, frame_width, frame_height)
+                    collect_trace_bounds_chunk(
+                        right_runs,
+                        parent,
+                        labels,
+                        frame_width,
+                        frame_height,
+                    )
                 },
             );
             for chunk in [left_bounds, right_bounds] {
@@ -24364,10 +32600,8 @@ mod fastedge_roi {
                             if sx < ex && run.y < frame_height {
                                 let tail = hull_run_tails[root];
                                 if tail != no_run && hull_row_spans[tail].y == run.y {
-                                    hull_row_spans[tail].min_x =
-                                        hull_row_spans[tail].min_x.min(sx);
-                                    hull_row_spans[tail].max_x =
-                                        hull_row_spans[tail].max_x.max(ex);
+                                    hull_row_spans[tail].min_x = hull_row_spans[tail].min_x.min(sx);
+                                    hull_row_spans[tail].max_x = hull_row_spans[tail].max_x.max(ex);
                                 } else {
                                     let span_index = hull_row_spans.len();
                                     hull_row_spans.push(HullRowSpan {
@@ -24728,6 +32962,1357 @@ mod fastedge_roi {
     }
 
     #[inline(always)]
+    fn bbox_active_extrema_allows_active_for_root(
+        force_bbox_active_extrema: bool,
+        active_min_area: usize,
+        active_max_area: usize,
+        scratch: &Scratch,
+        root: usize,
+    ) -> bool {
+        if !force_bbox_active_extrema {
+            return true;
+        }
+        if active_min_area == 0 && active_max_area == 0 {
+            return false;
+        }
+        let bbox_area = scratch.cc_x1[root]
+            .saturating_sub(scratch.cc_x0[root])
+            .saturating_mul(scratch.cc_y1[root].saturating_sub(scratch.cc_y0[root]));
+        (active_min_area == 0 || bbox_area >= active_min_area)
+            && (active_max_area == 0 || bbox_area <= active_max_area)
+    }
+
+    #[inline(always)]
+    fn early_hull_span_sample_allows_root_row(
+        scratch: &Scratch,
+        root: usize,
+        y: usize,
+        hull_dp_max_sampled_rows: usize,
+        hull_large_area: usize,
+        hull_large_max_rows: usize,
+        min_bbox_height: usize,
+    ) -> bool {
+        let y0 = scratch.cc_y0[root];
+        let y1 = scratch.cc_y1[root];
+        let bbox_h = y1.saturating_sub(y0);
+        if bbox_h <= 1 || bbox_h < min_bbox_height {
+            return true;
+        }
+        let bbox_area = scratch.cc_x1[root]
+            .saturating_sub(scratch.cc_x0[root])
+            .saturating_mul(bbox_h);
+        let max_sampled_rows =
+            if hull_large_area > 0 && hull_large_max_rows > 0 && bbox_area >= hull_large_area {
+                hull_large_max_rows
+            } else {
+                hull_dp_max_sampled_rows
+            };
+        if max_sampled_rows == 0 || bbox_h <= max_sampled_rows {
+            return true;
+        }
+        if y <= y0 || y.saturating_add(1) >= y1 {
+            return true;
+        }
+        hull_dp_sample_touched_row(y.saturating_sub(y0), bbox_h, max_sampled_rows)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn trace_current_labeled_fused_runs_component_hull_dp_quads(
+        scratch: &mut Scratch,
+        frame_width: usize,
+        frame_height: usize,
+        frame_gray: Option<&[u8]>,
+        rois: &[RoiBox],
+        allow_sliver_variants: bool,
+        component_gate_mode: ComponentGateMode,
+        hull_dp_min_bbox_area: usize,
+        hull_dp_row_points: usize,
+        hull_dp_row4_max_rows: usize,
+        hull_dp_max_sampled_rows: usize,
+        boundary_points: &mut Vec<PointI>,
+        hull: &mut ConvexHullScratch,
+        hull_points: &mut Vec<PointI>,
+        dp_scratch: &mut DouglasPeuckerQuadScratch,
+        dst: &mut ArucoQuads,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        const MIN_COMPONENT_BBOX_AREA: usize = 1024;
+        let no_span = usize::MAX;
+        let labels = scratch.cc_parent.len();
+        dst.items.clear();
+        if labels == 0 {
+            return Ok(());
+        }
+        let skip_hull_dp = env_flag("TRACE_COMPACT_SKIP_HULL_DP");
+        let hull_gate_min_area = env_usize("TRACE_COMPACT_HULL_MIN_AREA", 0);
+        let hull_gate_max_area = env_usize("TRACE_COMPACT_HULL_MAX_AREA", 0);
+        let hull_gate_min_aspect_x100 = env_usize("TRACE_COMPACT_HULL_MIN_ASPECT_X100", 0);
+        let hull_gate_max_density_x1000 = env_usize("TRACE_COMPACT_HULL_MAX_DENSITY_X1000", 0);
+        let hull_gate_min_density_x1000 = env_usize("TRACE_COMPACT_HULL_MIN_DENSITY_X1000", 0);
+        let hull_large_area = env_usize("TRACE_COMPACT_HULL_LARGE_AREA", 0);
+        let hull_large_max_rows = env_usize("TRACE_COMPACT_HULL_LARGE_MAX_ROWS", 0);
+        let early_sample_hull_spans = env_flag("TRACE_COMPACT_HULL_EARLY_SAMPLE");
+        let early_sample_min_bbox_height =
+            env_usize("TRACE_COMPACT_HULL_EARLY_SAMPLE_MIN_HEIGHT", 24);
+        let active_early_sample = env_flag("TRACE_COMPACT_ACTIVE_EARLY_SAMPLE");
+        let active_early_sample_min_bbox_height =
+            env_usize("TRACE_COMPACT_ACTIVE_EARLY_SAMPLE_MIN_HEIGHT", 24);
+        let hull_only = env_flag("TRACE_COMPACT_HULL_ONLY");
+        let hull_extrema = env_flag("TRACE_COMPACT_HULL_EXTREMA");
+        let hull_span_extrema = env_flag("TRACE_COMPACT_HULL_SPAN_EXTREMA");
+        let append_active_geom_alternates = env_flag("TRACE_COMPACT_APPEND_ACTIVE_GEOM_ALTS");
+        let active_min_area = env_usize("TRACE_COMPACT_ACTIVE_MIN_AREA", MIN_COMPONENT_BBOX_AREA);
+        let active_max_area = env_usize("TRACE_COMPACT_ACTIVE_MAX_AREA", 0);
+        let active_bbox_only = env_flag("TRACE_COMPACT_ACTIVE_BBOX_ONLY");
+        let skip_hull_when_active = env_flag("TRACE_COMPACT_SKIP_HULL_WHEN_ACTIVE");
+        let skip_hull_when_active_max_area = env_usize(
+            "TRACE_COMPACT_SKIP_HULL_WHEN_ACTIVE_MAX_AREA",
+            active_max_area,
+        );
+        let force_bbox_active_extrema = env_flag("TRACE_COMPACT_FORCE_BBOX_ACTIVE_EXTREMA");
+        let bbox_active_extrema =
+            env_flag("TRACE_COMPACT_BBOX_ACTIVE_EXTREMA") || force_bbox_active_extrema;
+        let bbox_active_extrema_active_min_area =
+            env_usize("TRACE_COMPACT_BBOX_ACTIVE_EXTREMA_ACTIVE_MIN_AREA", 0);
+        let bbox_active_extrema_active_max_area =
+            env_usize("TRACE_COMPACT_BBOX_ACTIVE_EXTREMA_ACTIVE_MAX_AREA", 0);
+        let active_pregate_min_delta = env_i16("TRACE_COMPACT_ACTIVE_PREGATE_MIN_DELTA", 0);
+        let active_pregate_min_range = env_i16("TRACE_COMPACT_ACTIVE_PREGATE_MIN_RANGE", 0);
+        let active_pregate_point_exact = env_flag("TRACE_COMPACT_ACTIVE_PREGATE_POINT_EXACT");
+        let active_pregate_point_max_hamming =
+            env_i16("TRACE_COMPACT_ACTIVE_PREGATE_POINT_MAX_HAMMING", -1);
+        let active_pregate_enabled = env_flag("TRACE_COMPACT_SKIP_HULL_ACTIVE_PREGATE")
+            && (predecode_grid_pregate_enabled(active_pregate_min_delta, active_pregate_min_range)
+                || predecode_point_pregate_enabled(
+                    active_pregate_point_exact,
+                    active_pregate_point_max_hamming,
+                ));
+        let active_pregate_frame = if active_pregate_enabled
+            && frame_gray
+                .map(|data| data.len() >= frame_width.saturating_mul(frame_height))
+                .unwrap_or(false)
+        {
+            frame_gray
+        } else {
+            None
+        };
+        let profile_enabled = env_flag("TRACE_CURRENT_PROFILE");
+        let profile_total_start = if profile_enabled {
+            Some(Instant::now())
+        } else {
+            None
+        };
+        let mut profile_first_us = 0.0;
+        let mut profile_gate_us = 0.0;
+        let mut profile_process_us = 0.0;
+        let mut profile_emit_us = 0.0;
+        let mut profile_hull_us = 0.0;
+
+        if scratch.cc_x0.len() < labels {
+            scratch.cc_x0.resize(labels, frame_width);
+            scratch.cc_y0.resize(labels, frame_height);
+            scratch.cc_x1.resize(labels, 0);
+            scratch.cc_y1.resize(labels, 0);
+            scratch.cc_pixels.resize(labels, 0);
+        }
+        if scratch.split_active.len() < labels {
+            scratch.split_active.resize(labels, 0);
+        }
+        if scratch.split_seen.len() < labels {
+            scratch.split_seen.resize(labels, 0);
+        }
+        if scratch.trace_min_sum.len() < labels {
+            scratch.trace_min_sum.resize(labels, i32::MAX);
+            scratch.trace_max_sum.resize(labels, i32::MIN);
+            scratch.trace_min_diff.resize(labels, i32::MAX);
+            scratch.trace_max_diff.resize(labels, i32::MIN);
+            scratch
+                .trace_min_sum_point
+                .resize(labels, PointI { x: 0, y: 0 });
+            scratch
+                .trace_max_sum_point
+                .resize(labels, PointI { x: 0, y: 0 });
+            scratch
+                .trace_min_diff_point
+                .resize(labels, PointI { x: 0, y: 0 });
+            scratch
+                .trace_max_diff_point
+                .resize(labels, PointI { x: 0, y: 0 });
+            scratch.trace_points_seen.resize(labels, 0);
+        }
+        if !skip_hull_dp && scratch.trace_hull_run_heads.len() < labels {
+            scratch.trace_hull_run_heads.resize(labels, no_span);
+            scratch.trace_hull_run_tails.resize(labels, no_span);
+            scratch.trace_hull_span_counts.resize(labels, 0);
+        }
+
+        let use_post_compact_runs = env_flag("TRACE_USE_POST_COMPACT_RUNS")
+            && scratch.mask_cc_bounds_ready
+            && !scratch.trace_fused_runs.is_empty();
+        let chain_runs = env_flag("TRACE_COMPACT_CHAIN_RUNS") && !use_post_compact_runs;
+        let onepass_geom =
+            env_flag("TRACE_COMPACT_ONEPASS_GEOM") && !use_post_compact_runs && !chain_runs;
+        let scan_cc_runs = env_flag("TRACE_COMPACT_SCAN_CC_RUNS")
+            && !use_post_compact_runs
+            && !chain_runs
+            && !onepass_geom;
+        let scan_cc_run_count = scratch.cc_runs.len();
+        let firstpass_extrema =
+            env_flag("TRACE_COMPACT_FIRSTPASS_EXTREMA") && !use_post_compact_runs;
+        let mut lazy_candidate_reset_enabled = env_flag("TRACE_COMPACT_LAZY_CANDIDATE_RESET")
+            && !chain_runs
+            && !onepass_geom
+            && !firstpass_extrema;
+        let rois_full_frame = rois_cover_full_frame(rois, frame_width, frame_height);
+        let bounds_ready = !use_post_compact_runs
+            && scratch.mask_cc_bounds_ready
+            && scratch.cc_x0.len() >= labels
+            && scratch.cc_y0.len() >= labels
+            && scratch.cc_x1.len() >= labels
+            && scratch.cc_y1.len() >= labels
+            && scratch.cc_pixels.len() >= labels;
+        let run_labels_rooted = scratch.mask_cc_run_labels_rooted;
+        let parent_labels_compressed =
+            env_flag("TRACE_COMPACT_PARENT_LABELS_COMPRESSED") && !run_labels_rooted;
+        let prebuilt_current_geom = env_flag("TRACE_USE_PREBUILT_CURRENT_GEOM")
+            && scratch.trace_current_geom_ready
+            && bounds_ready
+            && scratch.trace_min_sum.len() >= labels
+            && scratch.trace_points_seen.len() >= labels
+            && scratch.trace_hull_run_heads.len() >= labels;
+        let prebuilt_current_chains = env_flag("TRACE_USE_PREBUILT_CURRENT_CHAINS")
+            && scratch.trace_current_chains_ready
+            && bounds_ready
+            && scratch.trace_root_run_heads.len() >= labels
+            && scratch.trace_root_run_tails.len() >= labels
+            && scratch.trace_root_run_next.len() >= scratch.cc_runs.len();
+        let prebuilt_current_extrema = prebuilt_current_geom
+            || (env_flag("TRACE_USE_PREBUILT_CURRENT_EXTREMA")
+                && (bounds_ready || prebuilt_current_chains)
+                && scratch.trace_current_extrema_ready
+                && scratch.trace_min_sum.len() >= labels
+                && scratch.trace_points_seen.len() >= labels);
+        let trust_current_run_bounds = env_flag("TRACE_COMPACT_TRUST_RUN_BOUNDS")
+            && scratch.mask_cc_labels_ready
+            && frame_width <= u16::MAX as usize
+            && frame_height <= u16::MAX as usize;
+        if prebuilt_current_extrema {
+            lazy_candidate_reset_enabled = false;
+        }
+        scratch.split_active[..labels].fill(0);
+        scratch.split_seen[..labels].fill(0);
+        if !skip_hull_dp && !prebuilt_current_geom {
+            scratch.trace_hull_run_next.clear();
+            scratch.trace_hull_row_spans.clear();
+        }
+        if chain_runs {
+            if scratch.trace_root_run_heads.len() < labels {
+                scratch.trace_root_run_heads.resize(labels, no_span);
+                scratch.trace_root_run_tails.resize(labels, no_span);
+            }
+            if scratch.trace_root_run_next.len() < scratch.cc_runs.len() {
+                scratch
+                    .trace_root_run_next
+                    .resize(scratch.cc_runs.len(), no_span);
+            }
+        }
+
+        macro_rules! process_component_run {
+            ($root:expr, $y:expr, $x0:expr, $x1:expr, $hull_candidate:expr, $active:expr) => {{
+                let root = $root;
+                let y = $y;
+                let x0 = $x0;
+                let x1 = $x1;
+                if $hull_candidate
+                    && (!early_sample_hull_spans
+                        || early_hull_span_sample_allows_root_row(
+                            scratch,
+                            root,
+                            y,
+                            hull_dp_max_sampled_rows,
+                            hull_large_area,
+                            hull_large_max_rows,
+                            early_sample_min_bbox_height,
+                        ))
+                {
+                    let (sx, ex) = if trust_current_run_bounds {
+                        (x0 as i32, x1 as i32)
+                    } else {
+                        (x0.min(frame_width) as i32, x1.min(frame_width) as i32)
+                    };
+                    if sx < ex && (trust_current_run_bounds || y < frame_height) {
+                        let tail = scratch.trace_hull_run_tails[root];
+                        if tail != no_span && scratch.trace_hull_row_spans[tail].y == y {
+                            scratch.trace_hull_row_spans[tail].min_x =
+                                scratch.trace_hull_row_spans[tail].min_x.min(sx);
+                            scratch.trace_hull_row_spans[tail].max_x =
+                                scratch.trace_hull_row_spans[tail].max_x.max(ex);
+                        } else {
+                            let span_index = scratch.trace_hull_row_spans.len();
+                            scratch.trace_hull_row_spans.push(HullRowSpan {
+                                y,
+                                min_x: sx,
+                                max_x: ex,
+                            });
+                            scratch.trace_hull_run_next.push(no_span);
+                            if scratch.trace_hull_run_heads[root] == no_span {
+                                scratch.trace_hull_run_heads[root] = span_index;
+                            } else {
+                                scratch.trace_hull_run_next[scratch.trace_hull_run_tails[root]] =
+                                    span_index;
+                            }
+                            scratch.trace_hull_run_tails[root] = span_index;
+                            scratch.trace_hull_span_counts[root] =
+                                scratch.trace_hull_span_counts[root].saturating_add(1);
+                        }
+                    }
+                }
+                if $active
+                    && (!active_early_sample
+                        || early_hull_span_sample_allows_root_row(
+                            scratch,
+                            root,
+                            y,
+                            hull_dp_max_sampled_rows,
+                            hull_large_area,
+                            hull_large_max_rows,
+                            active_early_sample_min_bbox_height,
+                        ))
+                {
+                    let (sx, ex) = if trust_current_run_bounds {
+                        (x0 as i32, x1 as i32)
+                    } else {
+                        (x0.min(frame_width) as i32, x1.min(frame_width) as i32)
+                    };
+                    if sx < ex {
+                        let (y_top, y_bottom) = if trust_current_run_bounds {
+                            (y as i32, y.saturating_add(1) as i32)
+                        } else {
+                            (
+                                y.min(frame_height) as i32,
+                                y.saturating_add(1).min(frame_height) as i32,
+                            )
+                        };
+                        scratch.trace_points_seen[root] += 4;
+
+                        let min_sum = sx + y_top;
+                        if min_sum < scratch.trace_min_sum[root] {
+                            scratch.trace_min_sum[root] = min_sum;
+                            scratch.trace_min_sum_point[root] = PointI { x: sx, y: y_top };
+                        }
+
+                        let max_sum = ex + y_bottom;
+                        if max_sum > scratch.trace_max_sum[root] {
+                            scratch.trace_max_sum[root] = max_sum;
+                            scratch.trace_max_sum_point[root] = PointI { x: ex, y: y_bottom };
+                        }
+
+                        let min_diff = sx - y_bottom;
+                        if min_diff < scratch.trace_min_diff[root] {
+                            scratch.trace_min_diff[root] = min_diff;
+                            scratch.trace_min_diff_point[root] = PointI { x: sx, y: y_bottom };
+                        }
+
+                        let max_diff = ex - y_top;
+                        if max_diff > scratch.trace_max_diff[root] {
+                            scratch.trace_max_diff[root] = max_diff;
+                            scratch.trace_max_diff_point[root] = PointI { x: ex, y: y_top };
+                        }
+                    }
+                }
+            }};
+        }
+
+        let profile_first_start = if profile_enabled {
+            Some(Instant::now())
+        } else {
+            None
+        };
+        if prebuilt_current_geom || prebuilt_current_chains {
+            // Geometry or root run chains were built while preparing current labeled runs.
+            if prebuilt_current_chains {
+                for &root in &scratch.trace_touched_roots {
+                    if !prebuilt_current_extrema {
+                        scratch.trace_min_sum[root] = i32::MAX;
+                        scratch.trace_max_sum[root] = i32::MIN;
+                        scratch.trace_min_diff[root] = i32::MAX;
+                        scratch.trace_max_diff[root] = i32::MIN;
+                        scratch.trace_min_sum_point[root] = PointI { x: 0, y: 0 };
+                        scratch.trace_max_sum_point[root] = PointI { x: 0, y: 0 };
+                        scratch.trace_min_diff_point[root] = PointI { x: 0, y: 0 };
+                        scratch.trace_max_diff_point[root] = PointI { x: 0, y: 0 };
+                        scratch.trace_points_seen[root] = 0;
+                    }
+                    if !skip_hull_dp {
+                        scratch.trace_hull_run_heads[root] = no_span;
+                        scratch.trace_hull_run_tails[root] = no_span;
+                        scratch.trace_hull_span_counts[root] = 0;
+                    }
+                }
+                if !skip_hull_dp && scratch.trace_hull_run_next.capacity() < scratch.cc_runs.len() {
+                    scratch.trace_hull_run_next.reserve(scratch.cc_runs.len());
+                }
+                if !skip_hull_dp && scratch.trace_hull_row_spans.capacity() < scratch.cc_runs.len()
+                {
+                    scratch.trace_hull_row_spans.reserve(scratch.cc_runs.len());
+                }
+            }
+        } else if use_post_compact_runs {
+            for &root in &scratch.trace_touched_roots {
+                scratch.trace_min_sum[root] = i32::MAX;
+                scratch.trace_max_sum[root] = i32::MIN;
+                scratch.trace_min_diff[root] = i32::MAX;
+                scratch.trace_max_diff[root] = i32::MIN;
+                scratch.trace_min_sum_point[root] = PointI { x: 0, y: 0 };
+                scratch.trace_max_sum_point[root] = PointI { x: 0, y: 0 };
+                scratch.trace_min_diff_point[root] = PointI { x: 0, y: 0 };
+                scratch.trace_max_diff_point[root] = PointI { x: 0, y: 0 };
+                scratch.trace_points_seen[root] = 0;
+                if !skip_hull_dp {
+                    scratch.trace_hull_run_heads[root] = no_span;
+                    scratch.trace_hull_run_tails[root] = no_span;
+                    scratch.trace_hull_span_counts[root] = 0;
+                }
+            }
+            if !skip_hull_dp
+                && scratch.trace_hull_run_next.capacity() < scratch.trace_fused_runs.len()
+            {
+                scratch
+                    .trace_hull_run_next
+                    .reserve(scratch.trace_fused_runs.len());
+            }
+            if !skip_hull_dp
+                && scratch.trace_hull_row_spans.capacity() < scratch.trace_fused_runs.len()
+            {
+                scratch
+                    .trace_hull_row_spans
+                    .reserve(scratch.trace_fused_runs.len());
+            }
+        } else {
+            let reused_bounds_touched_roots = if bounds_ready
+                && run_labels_rooted
+                && env_flag("TRACE_REUSE_BOUNDS_TOUCHED_ROOTS")
+                && !scratch.trace_touched_roots.is_empty()
+            {
+                Some(std::mem::take(&mut scratch.trace_touched_roots))
+            } else {
+                scratch.trace_touched_roots.clear();
+                None
+            };
+            if !scan_cc_runs {
+                scratch.trace_fused_runs.clear();
+                if scratch.trace_fused_runs.capacity() < scratch.cc_runs.len() {
+                    scratch.trace_fused_runs.reserve(scratch.cc_runs.len());
+                }
+            }
+            if chain_runs && scratch.trace_root_run_next.capacity() < scratch.cc_runs.len() {
+                scratch.trace_root_run_next.reserve(scratch.cc_runs.len());
+            }
+            if !skip_hull_dp && scratch.trace_hull_run_next.capacity() < scan_cc_run_count {
+                scratch.trace_hull_run_next.reserve(scan_cc_run_count);
+            }
+            if !skip_hull_dp && scratch.trace_hull_row_spans.capacity() < scan_cc_run_count {
+                scratch.trace_hull_row_spans.reserve(scan_cc_run_count);
+            }
+            if bounds_ready {
+                if let Some(mut touched_roots) = reused_bounds_touched_roots {
+                    touched_roots.retain(|&root| {
+                        root < labels
+                            && scratch.cc_parent[root] == root
+                            && scratch.cc_pixels[root] != 0
+                    });
+                    scratch.trace_touched_roots = touched_roots;
+                } else {
+                    for root in 0..labels {
+                        if scratch.cc_parent[root] != root || scratch.cc_pixels[root] == 0 {
+                            continue;
+                        }
+                        scratch.trace_touched_roots.push(root);
+                    }
+                }
+                if !lazy_candidate_reset_enabled {
+                    let touched_len = scratch.trace_touched_roots.len();
+                    for touched_index in 0..touched_len {
+                        let root = scratch.trace_touched_roots[touched_index];
+                        if !prebuilt_current_extrema {
+                            reset_current_extrema_root(root, scratch);
+                        }
+                        if !skip_hull_dp {
+                            scratch.trace_hull_run_heads[root] = no_span;
+                            scratch.trace_hull_run_tails[root] = no_span;
+                            scratch.trace_hull_span_counts[root] = 0;
+                        }
+                        if chain_runs {
+                            scratch.trace_root_run_heads[root] = no_span;
+                            scratch.trace_root_run_tails[root] = no_span;
+                        }
+                    }
+                } else if chain_runs {
+                    for &root in &scratch.trace_touched_roots {
+                        scratch.trace_root_run_heads[root] = no_span;
+                        scratch.trace_root_run_tails[root] = no_span;
+                    }
+                }
+                let needs_bounds_ready_run_scan = chain_runs
+                    || onepass_geom
+                    || !scan_cc_runs
+                    || firstpass_extrema
+                    || !run_labels_rooted;
+                if needs_bounds_ready_run_scan {
+                    for run_index in 0..scratch.cc_runs.len() {
+                        let run = scratch.cc_runs[run_index];
+                        let root = if run_labels_rooted {
+                            run.label
+                        } else if parent_labels_compressed {
+                            cc_find_compressed_or_readonly(&scratch.cc_parent, run.label)
+                        } else {
+                            cc_find_readonly(&scratch.cc_parent, run.label)
+                        };
+                        if scan_cc_runs && !run_labels_rooted {
+                            scratch.cc_runs[run_index].label = root;
+                        }
+                        if chain_runs {
+                            scratch.trace_root_run_next[run_index] = no_span;
+                            let tail = scratch.trace_root_run_tails[root];
+                            if tail == no_span {
+                                scratch.trace_root_run_heads[root] = run_index;
+                            } else {
+                                scratch.trace_root_run_next[tail] = run_index;
+                            }
+                            scratch.trace_root_run_tails[root] = run_index;
+                            if firstpass_extrema {
+                                process_component_run!(root, run.y, run.x0, run.x1, false, true);
+                            }
+                        } else if onepass_geom {
+                            process_component_run!(
+                                root,
+                                run.y,
+                                run.x0,
+                                run.x1,
+                                !skip_hull_dp,
+                                true
+                            );
+                        } else if scan_cc_runs {
+                            if firstpass_extrema {
+                                process_component_run!(root, run.y, run.x0, run.x1, false, true);
+                            }
+                        } else {
+                            if firstpass_extrema {
+                                process_component_run!(root, run.y, run.x0, run.x1, false, true);
+                            }
+                            scratch.trace_fused_runs.push(FusedRun {
+                                y: run.y as u16,
+                                x0: run.x0 as u16,
+                                x1: run.x1 as u16,
+                                label: root as u32,
+                            });
+                        }
+                    }
+                }
+            } else {
+                for run_index in 0..scratch.cc_runs.len() {
+                    let run = scratch.cc_runs[run_index];
+                    let root = if run_labels_rooted {
+                        run.label
+                    } else if parent_labels_compressed {
+                        cc_find_compressed_or_readonly(&scratch.cc_parent, run.label)
+                    } else {
+                        cc_find_readonly(&scratch.cc_parent, run.label)
+                    };
+                    if scan_cc_runs && !run_labels_rooted {
+                        scratch.cc_runs[run_index].label = root;
+                    }
+                    if scratch.split_seen[root] == 0 {
+                        scratch.split_seen[root] = 1;
+                        scratch.trace_touched_roots.push(root);
+                        scratch.cc_x0[root] = run.x0;
+                        scratch.cc_y0[root] = run.y;
+                        scratch.cc_x1[root] = run.x1;
+                        scratch.cc_y1[root] = run.y + 1;
+                        scratch.cc_pixels[root] = run.x1.saturating_sub(run.x0);
+                        scratch.trace_min_sum[root] = i32::MAX;
+                        scratch.trace_max_sum[root] = i32::MIN;
+                        scratch.trace_min_diff[root] = i32::MAX;
+                        scratch.trace_max_diff[root] = i32::MIN;
+                        scratch.trace_min_sum_point[root] = PointI { x: 0, y: 0 };
+                        scratch.trace_max_sum_point[root] = PointI { x: 0, y: 0 };
+                        scratch.trace_min_diff_point[root] = PointI { x: 0, y: 0 };
+                        scratch.trace_max_diff_point[root] = PointI { x: 0, y: 0 };
+                        scratch.trace_points_seen[root] = 0;
+                        if !skip_hull_dp {
+                            scratch.trace_hull_run_heads[root] = no_span;
+                            scratch.trace_hull_run_tails[root] = no_span;
+                            scratch.trace_hull_span_counts[root] = 0;
+                        }
+                        if chain_runs {
+                            scratch.trace_root_run_heads[root] = no_span;
+                            scratch.trace_root_run_tails[root] = no_span;
+                        }
+                    } else {
+                        scratch.cc_x0[root] = scratch.cc_x0[root].min(run.x0);
+                        scratch.cc_y0[root] = scratch.cc_y0[root].min(run.y);
+                        scratch.cc_x1[root] = scratch.cc_x1[root].max(run.x1);
+                        scratch.cc_y1[root] = scratch.cc_y1[root].max(run.y + 1);
+                        scratch.cc_pixels[root] =
+                            scratch.cc_pixels[root].saturating_add(run.x1.saturating_sub(run.x0));
+                    }
+                    if chain_runs {
+                        scratch.trace_root_run_next[run_index] = no_span;
+                        let tail = scratch.trace_root_run_tails[root];
+                        if tail == no_span {
+                            scratch.trace_root_run_heads[root] = run_index;
+                        } else {
+                            scratch.trace_root_run_next[tail] = run_index;
+                        }
+                        scratch.trace_root_run_tails[root] = run_index;
+                        if firstpass_extrema {
+                            process_component_run!(root, run.y, run.x0, run.x1, false, true);
+                        }
+                    } else if onepass_geom {
+                        process_component_run!(root, run.y, run.x0, run.x1, !skip_hull_dp, true);
+                    } else if scan_cc_runs {
+                        if firstpass_extrema {
+                            process_component_run!(root, run.y, run.x0, run.x1, false, true);
+                        }
+                    } else {
+                        if firstpass_extrema {
+                            process_component_run!(root, run.y, run.x0, run.x1, false, true);
+                        }
+                        scratch.trace_fused_runs.push(FusedRun {
+                            y: run.y as u16,
+                            x0: run.x0 as u16,
+                            x1: run.x1 as u16,
+                            label: root as u32,
+                        });
+                    }
+                }
+            }
+        }
+        profile_first_us = profile_first_start.map(elapsed_us).unwrap_or(0.0);
+
+        let profile_gate_start = if profile_enabled {
+            Some(Instant::now())
+        } else {
+            None
+        };
+        for &root in &scratch.trace_touched_roots {
+            let bbox = RoiBox {
+                x0: scratch.cc_x0[root].min(frame_width),
+                y0: scratch.cc_y0[root].min(frame_height),
+                x1: scratch.cc_x1[root].min(frame_width),
+                y1: scratch.cc_y1[root].min(frame_height),
+            };
+            if !rois_full_frame
+                && !rois
+                    .iter()
+                    .copied()
+                    .any(|roi| roi_intersection_area(roi, bbox) > 0)
+            {
+                scratch.split_seen[root] = 0;
+                scratch.split_active[root] = 0;
+                continue;
+            }
+            let bbox_area = bbox
+                .x1
+                .saturating_sub(bbox.x0)
+                .saturating_mul(bbox.y1.saturating_sub(bbox.y0));
+            let bbox_w = bbox.x1.saturating_sub(bbox.x0);
+            let bbox_h = bbox.y1.saturating_sub(bbox.y0);
+            let bbox_min_side = bbox_w.min(bbox_h).max(1);
+            let bbox_aspect_x100 = bbox_w.max(bbox_h).saturating_mul(100) / bbox_min_side;
+            let density_x1000 = if bbox_area == 0 {
+                0
+            } else {
+                scratch.cc_pixels[root].saturating_mul(1000) / bbox_area
+            };
+            let hull_gate_passes = (hull_gate_min_area == 0 || bbox_area >= hull_gate_min_area)
+                && (hull_gate_max_area == 0 || bbox_area <= hull_gate_max_area)
+                && (hull_gate_min_aspect_x100 == 0
+                    || bbox_aspect_x100 >= hull_gate_min_aspect_x100)
+                && (hull_gate_max_density_x1000 == 0
+                    || density_x1000 <= hull_gate_max_density_x1000)
+                && (hull_gate_min_density_x1000 == 0
+                    || density_x1000 >= hull_gate_min_density_x1000);
+            let component_prefilter_passed = component_prefilter_passes(
+                component_gate_mode,
+                scratch.cc_pixels[root],
+                bbox,
+                bbox_area,
+            );
+            scratch.split_seen[root] = u8::from(
+                !skip_hull_dp
+                    && hull_gate_passes
+                    && hull_dp_union_bbox_prefilter(
+                        bbox,
+                        bbox_area,
+                        frame_width,
+                        frame_height,
+                        hull_dp_min_bbox_area,
+                    ),
+            );
+            scratch.split_active[root] = u8::from(
+                !hull_only
+                    && bbox_area >= active_min_area
+                    && (active_max_area == 0 || bbox_area <= active_max_area)
+                    && component_prefilter_passed,
+            );
+            if skip_hull_when_active
+                && scratch.split_seen[root] != 0
+                && scratch.split_active[root] != 0
+                && (skip_hull_when_active_max_area == 0
+                    || bbox_area <= skip_hull_when_active_max_area)
+                && bbox_active_extrema_allows_active_for_root(
+                    force_bbox_active_extrema,
+                    bbox_active_extrema_active_min_area,
+                    bbox_active_extrema_active_max_area,
+                    scratch,
+                    root,
+                )
+            {
+                scratch.split_seen[root] = 0;
+            }
+            if active_pregate_enabled
+                && scratch.split_seen[root] != 0
+                && scratch.split_active[root] != 0
+            {
+                if let Some(data) = active_pregate_frame {
+                    let active_extrema_allowed = !active_bbox_only
+                        && bbox_active_extrema_allows_active_for_root(
+                            force_bbox_active_extrema,
+                            bbox_active_extrema_active_min_area,
+                            bbox_active_extrema_active_max_area,
+                            scratch,
+                            root,
+                        );
+                    let quad = if active_extrema_allowed && scratch.trace_points_seen[root] >= 4 {
+                        Some(ArucoQuad {
+                            corners: [
+                                scratch.trace_min_sum_point[root],
+                                scratch.trace_max_diff_point[root],
+                                scratch.trace_max_sum_point[root],
+                                scratch.trace_min_diff_point[root],
+                            ],
+                        })
+                    } else if bbox_active_extrema {
+                        Some(bbox_quad_from_bounds(
+                            bbox.x0 as i32,
+                            bbox.y0 as i32,
+                            bbox.x1 as i32,
+                            bbox.y1 as i32,
+                        ))
+                    } else {
+                        None
+                    };
+                    if let Some(quad) = quad {
+                        let tables = apriltag16h5_predecode_tables();
+                        if quad_passes_basic_filters(quad)
+                            && predecode_quad_grid_pregate_passes(
+                                data,
+                                frame_width,
+                                frame_height,
+                                quad,
+                                active_pregate_min_delta,
+                                active_pregate_min_range,
+                                active_pregate_point_exact,
+                                active_pregate_point_max_hamming,
+                                &tables.0,
+                                &tables.1,
+                            )
+                        {
+                            scratch.split_seen[root] = 0;
+                        }
+                    }
+                }
+            }
+            if lazy_candidate_reset_enabled
+                && (scratch.split_seen[root] != 0 || scratch.split_active[root] != 0)
+            {
+                scratch.trace_min_sum[root] = i32::MAX;
+                scratch.trace_max_sum[root] = i32::MIN;
+                scratch.trace_min_diff[root] = i32::MAX;
+                scratch.trace_max_diff[root] = i32::MIN;
+                scratch.trace_min_sum_point[root] = PointI { x: 0, y: 0 };
+                scratch.trace_max_sum_point[root] = PointI { x: 0, y: 0 };
+                scratch.trace_min_diff_point[root] = PointI { x: 0, y: 0 };
+                scratch.trace_max_diff_point[root] = PointI { x: 0, y: 0 };
+                scratch.trace_points_seen[root] = 0;
+                if !skip_hull_dp {
+                    scratch.trace_hull_run_heads[root] = no_span;
+                    scratch.trace_hull_run_tails[root] = no_span;
+                    scratch.trace_hull_span_counts[root] = 0;
+                }
+            }
+        }
+        if env_flag("TRACE_COMPACT_RETAIN_CANDIDATE_ROOTS") {
+            let split_seen = scratch.split_seen.as_slice();
+            let split_active = scratch.split_active.as_slice();
+            scratch
+                .trace_touched_roots
+                .retain(|&root| split_seen[root] != 0 || split_active[root] != 0);
+        }
+        profile_gate_us = profile_gate_start.map(elapsed_us).unwrap_or(0.0);
+
+        let process_by_bbox_rows = env_flag("TRACE_COMPACT_PROCESS_BY_BBOX_ROWS")
+            && scan_cc_runs
+            && bounds_ready
+            && run_labels_rooted
+            && scratch.cc_row_offsets.len() >= frame_height.saturating_add(1);
+        let packed_run_flags = !process_by_bbox_rows
+            && env_flag("TRACE_COMPACT_PACK_RUN_FLAGS")
+            && (scan_cc_runs || use_post_compact_runs)
+            && !component_gate_mode.uses_support_gate();
+        if packed_run_flags {
+            if scratch.trace_support_bits.len() < labels {
+                scratch.trace_support_bits.resize(labels, 0);
+            }
+            scratch.trace_support_bits[..labels].fill(0);
+            for &root in &scratch.trace_touched_roots {
+                let extrema_candidate = scratch.split_active[root] != 0
+                    || (hull_extrema && scratch.split_seen[root] != 0);
+                scratch.trace_support_bits[root] = u8::from(scratch.split_seen[root] != 0)
+                    | (u8::from(
+                        !active_bbox_only
+                            && extrema_candidate
+                            && !firstpass_extrema
+                            && !prebuilt_current_extrema
+                            && (hull_extrema
+                                || append_active_geom_alternates
+                                || bbox_active_extrema_allows_active_for_root(
+                                    force_bbox_active_extrema,
+                                    bbox_active_extrema_active_min_area,
+                                    bbox_active_extrema_active_max_area,
+                                    scratch,
+                                    root,
+                                )),
+                    ) << 1);
+            }
+        }
+
+        let profile_process_start = if profile_enabled {
+            Some(Instant::now())
+        } else {
+            None
+        };
+        if prebuilt_current_geom {
+            // Current extrema and hull spans are already populated.
+        } else if chain_runs || prebuilt_current_chains {
+            for &root in &scratch.trace_touched_roots {
+                let hull_candidate = scratch.split_seen[root] != 0;
+                let extrema_candidate =
+                    scratch.split_active[root] != 0 || (hull_extrema && hull_candidate);
+                let active = !active_bbox_only
+                    && extrema_candidate
+                    && !firstpass_extrema
+                    && !prebuilt_current_extrema
+                    && (hull_extrema
+                        || append_active_geom_alternates
+                        || bbox_active_extrema_allows_active_for_root(
+                            force_bbox_active_extrema,
+                            bbox_active_extrema_active_min_area,
+                            bbox_active_extrema_active_max_area,
+                            scratch,
+                            root,
+                        ));
+                if !hull_candidate && !active {
+                    continue;
+                }
+                let mut run_index = scratch.trace_root_run_heads[root];
+                while run_index != no_span {
+                    let run = scratch.cc_runs[run_index];
+                    process_component_run!(root, run.y, run.x0, run.x1, hull_candidate, active);
+                    run_index = scratch.trace_root_run_next[run_index];
+                }
+            }
+        } else if scan_cc_runs {
+            if process_by_bbox_rows {
+                for &root in &scratch.trace_touched_roots {
+                    let hull_candidate = scratch.split_seen[root] != 0;
+                    let extrema_candidate =
+                        scratch.split_active[root] != 0 || (hull_extrema && hull_candidate);
+                    let active = !active_bbox_only
+                        && extrema_candidate
+                        && !firstpass_extrema
+                        && !prebuilt_current_extrema
+                        && (hull_extrema
+                            || append_active_geom_alternates
+                            || bbox_active_extrema_allows_active_for_root(
+                                force_bbox_active_extrema,
+                                bbox_active_extrema_active_min_area,
+                                bbox_active_extrema_active_max_area,
+                                scratch,
+                                root,
+                            ));
+                    if !hull_candidate && !active {
+                        continue;
+                    }
+                    let y0 = scratch.cc_y0[root].min(frame_height);
+                    let y1 = scratch.cc_y1[root].min(frame_height);
+                    for y in y0..y1 {
+                        let row_start = scratch.cc_row_offsets[y].min(scratch.cc_runs.len());
+                        let row_end = scratch.cc_row_offsets[y + 1].min(scratch.cc_runs.len());
+                        for run in scratch.cc_runs[row_start..row_end].iter().copied() {
+                            if run.label == root {
+                                process_component_run!(
+                                    root,
+                                    run.y,
+                                    run.x0,
+                                    run.x1,
+                                    hull_candidate,
+                                    active
+                                );
+                            }
+                        }
+                    }
+                }
+            } else if packed_run_flags {
+                for run in scratch.cc_runs.iter().copied() {
+                    let root = run.label;
+                    let flags = scratch.trace_support_bits[root];
+                    if flags == 0 {
+                        continue;
+                    }
+                    process_component_run!(
+                        root,
+                        run.y,
+                        run.x0,
+                        run.x1,
+                        flags & 1 != 0,
+                        flags & 2 != 0
+                    );
+                }
+            } else {
+                for run in scratch.cc_runs.iter().copied() {
+                    let root = run.label;
+                    let hull_candidate = scratch.split_seen[root] != 0;
+                    let extrema_candidate =
+                        scratch.split_active[root] != 0 || (hull_extrema && hull_candidate);
+                    let active = !active_bbox_only
+                        && extrema_candidate
+                        && !firstpass_extrema
+                        && !prebuilt_current_extrema
+                        && (hull_extrema
+                            || append_active_geom_alternates
+                            || bbox_active_extrema_allows_active_for_root(
+                                force_bbox_active_extrema,
+                                bbox_active_extrema_active_min_area,
+                                bbox_active_extrema_active_max_area,
+                                scratch,
+                                root,
+                            ));
+                    if !hull_candidate && !active {
+                        continue;
+                    }
+                    process_component_run!(root, run.y, run.x0, run.x1, hull_candidate, active);
+                }
+            }
+        } else if !onepass_geom {
+            if packed_run_flags {
+                for run in scratch.trace_fused_runs.iter().copied() {
+                    let root = run.label as usize;
+                    let flags = scratch.trace_support_bits[root];
+                    if flags == 0 {
+                        continue;
+                    }
+                    process_component_run!(
+                        root,
+                        usize::from(run.y),
+                        usize::from(run.x0),
+                        usize::from(run.x1),
+                        flags & 1 != 0,
+                        flags & 2 != 0
+                    );
+                }
+            } else {
+                for run in scratch.trace_fused_runs.iter().copied() {
+                    let root = run.label as usize;
+                    let hull_candidate = scratch.split_seen[root] != 0;
+                    let extrema_candidate =
+                        scratch.split_active[root] != 0 || (hull_extrema && hull_candidate);
+                    let active = !active_bbox_only
+                        && extrema_candidate
+                        && !firstpass_extrema
+                        && !prebuilt_current_extrema
+                        && (hull_extrema
+                            || append_active_geom_alternates
+                            || bbox_active_extrema_allows_active_for_root(
+                                force_bbox_active_extrema,
+                                bbox_active_extrema_active_min_area,
+                                bbox_active_extrema_active_max_area,
+                                scratch,
+                                root,
+                            ));
+                    if !hull_candidate && !active {
+                        continue;
+                    }
+                    process_component_run!(
+                        root,
+                        usize::from(run.y),
+                        usize::from(run.x0),
+                        usize::from(run.x1),
+                        hull_candidate,
+                        active
+                    );
+                }
+            }
+        }
+        profile_process_us = profile_process_start.map(elapsed_us).unwrap_or(0.0);
+
+        let profile_emit_start = if profile_enabled {
+            Some(Instant::now())
+        } else {
+            None
+        };
+        dst.items
+            .reserve(scratch.trace_touched_roots.len().saturating_mul(2));
+        for &root in &scratch.trace_touched_roots {
+            let hull_extrema_candidate = hull_extrema && scratch.split_seen[root] != 0;
+            if scratch.split_active[root] == 0 && !hull_extrema_candidate {
+                continue;
+            }
+            let active_extrema_allowed = (!active_bbox_only
+                && bbox_active_extrema_allows_active_for_root(
+                    force_bbox_active_extrema,
+                    bbox_active_extrema_active_min_area,
+                    bbox_active_extrema_active_max_area,
+                    scratch,
+                    root,
+                ))
+                || hull_extrema_candidate;
+            let active_quad = if scratch.trace_points_seen[root] >= 4 {
+                Some(ArucoQuad {
+                    corners: [
+                        scratch.trace_min_sum_point[root],
+                        scratch.trace_max_diff_point[root],
+                        scratch.trace_max_sum_point[root],
+                        scratch.trace_min_diff_point[root],
+                    ],
+                })
+            } else {
+                None
+            };
+            let quad = if active_extrema_allowed {
+                if let Some(quad) = active_quad {
+                    quad
+                } else {
+                    continue;
+                }
+            } else if bbox_active_extrema {
+                bbox_quad_from_bounds(
+                    scratch.cc_x0[root].min(frame_width) as i32,
+                    scratch.cc_y0[root].min(frame_height) as i32,
+                    scratch.cc_x1[root].min(frame_width) as i32,
+                    scratch.cc_y1[root].min(frame_height) as i32,
+                )
+            } else {
+                continue;
+            };
+            if quad_passes_basic_filters(quad) {
+                dst.items.push(quad);
+                if allow_sliver_variants {
+                    append_sliver_diagonal_completion_variants(
+                        quad,
+                        frame_width,
+                        frame_height,
+                        dst,
+                    );
+                }
+            }
+            if append_active_geom_alternates
+                && !active_extrema_allowed
+                && let Some(active_quad) = active_quad
+                && quad_passes_basic_filters(active_quad)
+            {
+                dst.items.push(active_quad);
+            }
+        }
+        profile_emit_us = profile_emit_start.map(elapsed_us).unwrap_or(0.0);
+
+        if skip_hull_dp && !hull_span_extrema {
+            if profile_enabled {
+                println!(
+                    "trace_current_profile,{},{},{},{},{},{},{},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3}",
+                    frame_width,
+                    frame_height,
+                    scan_cc_run_count,
+                    labels,
+                    scratch.trace_touched_roots.len(),
+                    dst.items.len(),
+                    0,
+                    profile_first_us,
+                    profile_gate_us,
+                    profile_process_us,
+                    profile_emit_us,
+                    profile_hull_us,
+                    profile_total_start.map(elapsed_us).unwrap_or(0.0),
+                );
+            }
+            return Ok(());
+        }
+
+        let profile_hull_start = if profile_enabled {
+            Some(Instant::now())
+        } else {
+            None
+        };
+        let mut hull_components = 0usize;
+        let hull_dp_row4_max_rows = if hull_dp_row4_max_rows == 0 {
+            usize::MAX
+        } else {
+            hull_dp_row4_max_rows
+        };
+        let parallel_hull = env_flag("TRACE_COMPACT_PAR_HULL")
+            && scratch.trace_touched_roots.len()
+                >= env_usize("TRACE_COMPACT_PAR_HULL_MIN_ROOTS", 64);
+        if parallel_hull {
+            let mid = scratch.trace_touched_roots.len() / 2;
+            let (left_roots, right_roots) = scratch.trace_touched_roots.split_at(mid);
+            let (mut left, mut right) = rayon::join(
+                || {
+                    collect_current_hull_dp_quads_for_roots(
+                        scratch,
+                        left_roots,
+                        no_span,
+                        frame_width,
+                        frame_height,
+                        hull_dp_row_points,
+                        hull_dp_row4_max_rows,
+                        hull_dp_max_sampled_rows,
+                        hull_large_area,
+                        hull_large_max_rows,
+                    )
+                },
+                || {
+                    collect_current_hull_dp_quads_for_roots(
+                        scratch,
+                        right_roots,
+                        no_span,
+                        frame_width,
+                        frame_height,
+                        hull_dp_row_points,
+                        hull_dp_row4_max_rows,
+                        hull_dp_max_sampled_rows,
+                        hull_large_area,
+                        hull_large_max_rows,
+                    )
+                },
+            );
+            hull_components = left.components.saturating_add(right.components);
+            dst.items.append(&mut left.quads);
+            dst.items.append(&mut right.quads);
+        } else {
+            hull_components = collect_current_hull_dp_quads_for_roots_into(
+                scratch,
+                scratch.trace_touched_roots.as_slice(),
+                no_span,
+                frame_width,
+                frame_height,
+                hull_dp_row_points,
+                hull_dp_row4_max_rows,
+                hull_dp_max_sampled_rows,
+                hull_large_area,
+                hull_large_max_rows,
+                boundary_points,
+                hull,
+                hull_points,
+                dp_scratch,
+                &mut dst.items,
+            );
+        }
+        profile_hull_us = profile_hull_start.map(elapsed_us).unwrap_or(0.0);
+        if profile_enabled {
+            println!(
+                "trace_current_profile,{},{},{},{},{},{},{},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3}",
+                frame_width,
+                frame_height,
+                scan_cc_run_count,
+                labels,
+                scratch.trace_touched_roots.len(),
+                dst.items.len(),
+                hull_components,
+                profile_first_us,
+                profile_gate_us,
+                profile_process_us,
+                profile_emit_us,
+                profile_hull_us,
+                profile_total_start.map(elapsed_us).unwrap_or(0.0),
+            );
+        }
+        Ok(())
+    }
+
+    struct CurrentHullDpResult {
+        components: usize,
+        quads: Vec<ArucoQuad>,
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn collect_current_hull_dp_quads_for_roots(
+        scratch: &Scratch,
+        roots: &[usize],
+        no_span: usize,
+        frame_width: usize,
+        frame_height: usize,
+        hull_dp_row_points: usize,
+        hull_dp_row4_max_rows: usize,
+        hull_dp_max_sampled_rows: usize,
+        hull_large_area: usize,
+        hull_large_max_rows: usize,
+    ) -> CurrentHullDpResult {
+        let mut boundary_points = Vec::new();
+        let mut hull = ConvexHullScratch::default();
+        let mut hull_points = Vec::new();
+        let mut dp_scratch = DouglasPeuckerQuadScratch::default();
+        let mut quads = Vec::with_capacity(roots.len());
+        let components = collect_current_hull_dp_quads_for_roots_into(
+            scratch,
+            roots,
+            no_span,
+            frame_width,
+            frame_height,
+            hull_dp_row_points,
+            hull_dp_row4_max_rows,
+            hull_dp_max_sampled_rows,
+            hull_large_area,
+            hull_large_max_rows,
+            &mut boundary_points,
+            &mut hull,
+            &mut hull_points,
+            &mut dp_scratch,
+            &mut quads,
+        );
+        CurrentHullDpResult { components, quads }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    fn collect_current_hull_dp_quads_for_roots_into(
+        scratch: &Scratch,
+        roots: &[usize],
+        no_span: usize,
+        frame_width: usize,
+        frame_height: usize,
+        hull_dp_row_points: usize,
+        hull_dp_row4_max_rows: usize,
+        hull_dp_max_sampled_rows: usize,
+        hull_large_area: usize,
+        hull_large_max_rows: usize,
+        boundary_points: &mut Vec<PointI>,
+        hull: &mut ConvexHullScratch,
+        hull_points: &mut Vec<PointI>,
+        dp_scratch: &mut DouglasPeuckerQuadScratch,
+        dst: &mut Vec<ArucoQuad>,
+    ) -> usize {
+        let mut hull_components = 0usize;
+        let hull_span_extrema = env_flag("TRACE_COMPACT_HULL_SPAN_EXTREMA");
+        let hull_span_extrema_only = hull_span_extrema && env_flag("TRACE_COMPACT_SKIP_HULL_DP");
+        for &root in roots {
+            if scratch.split_seen[root] == 0 || scratch.trace_hull_run_heads[root] == no_span {
+                continue;
+            }
+            boundary_points.clear();
+            let touched_row_count = scratch.trace_hull_span_counts[root];
+            let use_row4_points =
+                hull_dp_row_points != 2 && touched_row_count <= hull_dp_row4_max_rows;
+            let bbox_area = scratch.cc_x1[root]
+                .saturating_sub(scratch.cc_x0[root])
+                .saturating_mul(scratch.cc_y1[root].saturating_sub(scratch.cc_y0[root]));
+            let component_max_sampled_rows =
+                if hull_large_area > 0 && hull_large_max_rows > 0 && bbox_area >= hull_large_area {
+                    hull_large_max_rows
+                } else {
+                    hull_dp_max_sampled_rows
+                };
+            let mut span_index = scratch.trace_hull_run_heads[root];
+            let mut row_index = 0usize;
+            let mut row_sampler =
+                HullDpRowSampler::new(touched_row_count, component_max_sampled_rows);
+            while span_index != no_span {
+                let span = scratch.trace_hull_row_spans[span_index];
+                if row_sampler.take(row_index) && span.min_x < span.max_x {
+                    let y_top = span.y as i32;
+                    boundary_points.push(PointI {
+                        x: span.min_x,
+                        y: y_top,
+                    });
+                    boundary_points.push(PointI {
+                        x: span.max_x,
+                        y: y_top,
+                    });
+                    if use_row4_points {
+                        let y_bottom = span.y.saturating_add(1).min(frame_height) as i32;
+                        boundary_points.push(PointI {
+                            x: span.min_x,
+                            y: y_bottom,
+                        });
+                        boundary_points.push(PointI {
+                            x: span.max_x,
+                            y: y_bottom,
+                        });
+                    }
+                }
+                row_index += 1;
+                span_index = scratch.trace_hull_run_next[span_index];
+            }
+            if boundary_points.len() < 4 {
+                continue;
+            }
+            hull_components = hull_components.saturating_add(1);
+            if hull_span_extrema {
+                if let Some(quad) = extrema_quad_from_points(boundary_points.as_slice()) {
+                    if quad_passes_basic_filters(quad)
+                        && hull_dp_union_quad_passes_filter(quad, frame_width, frame_height)
+                    {
+                        dst.push(quad);
+                    }
+                }
+                if hull_span_extrema_only {
+                    continue;
+                }
+            }
+
+            let source_contour = Contour {
+                points: std::mem::take(boundary_points),
+            };
+            convex_hull_into(&source_contour, hull, hull_points);
+            *boundary_points = source_contour.points;
+            if hull_points.len() < 4 {
+                continue;
+            }
+
+            let hull_contour = Contour {
+                points: std::mem::take(hull_points),
+            };
+            let candidate = approximate_quad_douglas_peucker(
+                &hull_contour,
+                DouglasPeuckerConfig {
+                    epsilon: 0.0,
+                    closed: true,
+                    epsilon_policy: DouglasPeuckerEpsilonPolicy::PerimeterFraction {
+                        fraction: 0.05,
+                        min: 1.0,
+                    },
+                },
+                dp_scratch,
+            );
+            *hull_points = hull_contour.points;
+
+            if let Some(candidate) = candidate {
+                let quad = ArucoQuad {
+                    corners: candidate.quad.corners.map(|point| PointI {
+                        x: point.x.round() as i32,
+                        y: point.y.round() as i32,
+                    }),
+                };
+                if quad_passes_basic_filters(quad)
+                    && hull_dp_union_quad_passes_filter(quad, frame_width, frame_height)
+                {
+                    dst.push(quad);
+                }
+            }
+        }
+        hull_components
+    }
+
+    #[inline(always)]
     fn hull_dp_sample_touched_row(index: usize, total: usize, max_sampled_rows: usize) -> bool {
         if max_sampled_rows == 0 || total <= max_sampled_rows {
             return true;
@@ -24771,6 +34356,43 @@ mod fastedge_roi {
                 false
             }
         }
+    }
+
+    fn extrema_quad_from_points(points: &[PointI]) -> Option<ArucoQuad> {
+        if points.len() < 4 {
+            return None;
+        }
+        let mut min_sum = i32::MAX;
+        let mut max_sum = i32::MIN;
+        let mut min_diff = i32::MAX;
+        let mut max_diff = i32::MIN;
+        let mut min_sum_point = PointI { x: 0, y: 0 };
+        let mut max_sum_point = PointI { x: 0, y: 0 };
+        let mut min_diff_point = PointI { x: 0, y: 0 };
+        let mut max_diff_point = PointI { x: 0, y: 0 };
+        for point in points.iter().copied() {
+            let sum = point.x + point.y;
+            let diff = point.x - point.y;
+            if sum < min_sum {
+                min_sum = sum;
+                min_sum_point = point;
+            }
+            if sum > max_sum {
+                max_sum = sum;
+                max_sum_point = point;
+            }
+            if diff < min_diff {
+                min_diff = diff;
+                min_diff_point = point;
+            }
+            if diff > max_diff {
+                max_diff = diff;
+                max_diff_point = point;
+            }
+        }
+        Some(ArucoQuad {
+            corners: [min_sum_point, max_diff_point, max_sum_point, min_diff_point],
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -25090,9 +34712,17 @@ mod fastedge_roi {
         scaled_single_side_scales_x100: &[i32],
         scaled_single_side_offsets: &[i32],
         translate_offsets: &[i32],
+        scaled_translate_scales_x100: &[i32],
+        scaled_translate_offsets: &[i32],
         bbox_rect_variants: bool,
         bbox_square_scales_x100: &[i32],
         parallelogram_corner_variants: bool,
+        corner_offsets: &[i32],
+        module_shape_variants: bool,
+        module_shape_scales_x100: &[i32],
+        module_shape_aspects_x100: &[i32],
+        module_shape_skews_x100: &[i32],
+        module_shape_yskews_x100: &[i32],
         split_quad_variants: bool,
         split_segments: &[i32],
         split_segments_by_aspect: bool,
@@ -25109,6 +34739,17 @@ mod fastedge_roi {
         dst: &mut ArucoQuads,
     ) {
         let max_variants = max_variants.max(1);
+        let cap_output_variants =
+            pregate.is_some() && env_flag_default("EIDOS_PREDECODE_CAP_OUTPUT_VARIANTS", true);
+        let max_attempted_variants = if cap_output_variants {
+            env_usize(
+                "EIDOS_PREDECODE_MAX_ATTEMPT_VARIANTS",
+                max_variants.saturating_mul(16).max(max_variants),
+            )
+            .max(max_variants)
+        } else {
+            max_variants
+        };
 
         dst.items.clear();
         let skip_centers = build_skip_detection_centers_x4(skip_detections);
@@ -25126,6 +34767,11 @@ mod fastedge_roi {
                     .saturating_sub(1),
             )
             .saturating_add(
+                scaled_translate_scales_x100
+                    .len()
+                    .saturating_mul(scaled_translate_offsets.len().saturating_add(1).pow(2)),
+            )
+            .saturating_add(
                 scaled_single_side_scales_x100
                     .len()
                     .saturating_mul(scaled_single_side_offsets.len())
@@ -25134,6 +34780,16 @@ mod fastedge_roi {
             .saturating_add(usize::from(bbox_rect_variants))
             .saturating_add(bbox_square_scales_x100.len())
             .saturating_add(usize::from(parallelogram_corner_variants).saturating_mul(4))
+            .saturating_add(corner_offsets.len().saturating_mul(32))
+            .saturating_add(
+                usize::from(module_shape_variants).saturating_mul(
+                    module_shape_scales_x100
+                        .len()
+                        .saturating_mul(module_shape_aspects_x100.len())
+                        .saturating_mul(module_shape_skews_x100.len())
+                        .saturating_mul(module_shape_yskews_x100.len()),
+                ),
+            )
             .saturating_add(
                 usize::from(split_quad_variants).saturating_mul(
                     split_segments
@@ -25167,6 +34823,9 @@ mod fastedge_roi {
             height,
             max_variants,
             produced_variants: 0,
+            max_attempted_variants,
+            attempted_variants: 0,
+            cap_output_variants,
             seen: &mut seen,
             skip_centers: skip_centers.as_slice(),
             skip_dist_x4: if skip_center_dist_px > 0.0 {
@@ -25205,8 +34864,34 @@ mod fastedge_roi {
             if !source_near_skip_center && parallelogram_corner_variants {
                 push_parallelogram_corner_variants(dst, quad, &mut push_ctx);
             }
+            if !source_near_skip_center && !corner_offsets.is_empty() {
+                push_corner_offset_variants(dst, quad, corner_offsets, &mut push_ctx);
+            }
+            if !source_near_skip_center && module_shape_variants {
+                push_module_shape_variants(
+                    dst,
+                    quad,
+                    module_shape_scales_x100,
+                    module_shape_aspects_x100,
+                    module_shape_skews_x100,
+                    module_shape_yskews_x100,
+                    &mut push_ctx,
+                );
+            }
             if !source_near_skip_center && !translate_offsets.is_empty() {
                 push_translated_variants(dst, quad, translate_offsets, false, &mut push_ctx);
+            }
+            if !source_near_skip_center
+                && !scaled_translate_scales_x100.is_empty()
+                && !scaled_translate_offsets.is_empty()
+            {
+                push_scaled_translated_variants(
+                    dst,
+                    quad,
+                    scaled_translate_scales_x100,
+                    scaled_translate_offsets,
+                    &mut push_ctx,
+                );
             }
             if split_quad_variants {
                 push_split_quad_variants(
@@ -25272,7 +34957,7 @@ mod fastedge_roi {
                     }
                 }
             }
-            if push_ctx.produced_variants >= max_variants {
+            if variant_push_exhausted(&push_ctx) {
                 break;
             }
         }
@@ -25293,9 +34978,17 @@ mod fastedge_roi {
         scaled_single_side_scales_x100: &[i32],
         scaled_single_side_offsets: &[i32],
         translate_offsets: &[i32],
+        scaled_translate_scales_x100: &[i32],
+        scaled_translate_offsets: &[i32],
         bbox_rect_variants: bool,
         bbox_square_scales_x100: &[i32],
         parallelogram_corner_variants: bool,
+        corner_offsets: &[i32],
+        module_shape_variants: bool,
+        module_shape_scales_x100: &[i32],
+        module_shape_aspects_x100: &[i32],
+        module_shape_skews_x100: &[i32],
+        module_shape_yskews_x100: &[i32],
         split_quad_variants: bool,
         split_segments: &[i32],
         split_segments_by_aspect: bool,
@@ -25341,9 +35034,17 @@ mod fastedge_roi {
                         scaled_single_side_scales_x100,
                         scaled_single_side_offsets,
                         translate_offsets,
+                        scaled_translate_scales_x100,
+                        scaled_translate_offsets,
                         bbox_rect_variants,
                         bbox_square_scales_x100,
                         parallelogram_corner_variants,
+                        corner_offsets,
+                        module_shape_variants,
+                        module_shape_scales_x100,
+                        module_shape_aspects_x100,
+                        module_shape_skews_x100,
+                        module_shape_yskews_x100,
                         split_quad_variants,
                         split_segments,
                         split_segments_by_aspect,
@@ -25387,9 +35088,17 @@ mod fastedge_roi {
             scaled_single_side_scales_x100,
             scaled_single_side_offsets,
             translate_offsets,
+            scaled_translate_scales_x100,
+            scaled_translate_offsets,
             bbox_rect_variants,
             bbox_square_scales_x100,
             parallelogram_corner_variants,
+            corner_offsets,
+            module_shape_variants,
+            module_shape_scales_x100,
+            module_shape_aspects_x100,
+            module_shape_skews_x100,
+            module_shape_yskews_x100,
             split_quad_variants,
             split_segments,
             split_segments_by_aspect,
@@ -25413,6 +35122,9 @@ mod fastedge_roi {
         height: usize,
         max_variants: usize,
         produced_variants: usize,
+        max_attempted_variants: usize,
+        attempted_variants: usize,
+        cap_output_variants: bool,
         seen: &'a mut std::collections::HashSet<u128>,
         skip_centers: &'a [(i32, i32)],
         skip_dist_x4: i64,
@@ -25431,6 +35143,13 @@ mod fastedge_roi {
         point_max_hamming: i16,
         dictionary_key_bits16: &'a [u64; 1024],
         dictionary_min_hamming16: &'a [u8; 65536],
+    }
+
+    #[inline(always)]
+    fn variant_push_exhausted(push_ctx: &VariantPushContext<'_>) -> bool {
+        push_ctx.produced_variants >= push_ctx.max_variants
+            || (push_ctx.cap_output_variants
+                && push_ctx.attempted_variants >= push_ctx.max_attempted_variants)
     }
 
     fn build_skip_detection_centers_x4(detections: Option<&ArucoDetections>) -> Vec<(i32, i32)> {
@@ -25625,6 +35344,25 @@ mod fastedge_roi {
         }
     }
 
+    fn push_scaled_translated_variants(
+        dst: &mut ArucoQuads,
+        quad: ArucoQuad,
+        scales_x100: &[i32],
+        offsets: &[i32],
+        push_ctx: &mut VariantPushContext<'_>,
+    ) {
+        for scale_x100 in scales_x100.iter().copied() {
+            if scale_x100 <= 0 {
+                continue;
+            }
+            let scaled = scale_quad_about_center(quad, scale_x100 as f32 / 100.0);
+            push_translated_variants(dst, scaled, offsets, scale_x100 != 100, push_ctx);
+            if variant_push_exhausted(push_ctx) {
+                return;
+            }
+        }
+    }
+
     fn translate_quad(quad: ArucoQuad, dx: i32, dy: i32) -> ArucoQuad {
         let mut corners = quad.corners;
         for point in &mut corners {
@@ -25663,6 +35401,138 @@ mod fastedge_roi {
         for corners in candidates {
             push_unique_quad_variant_with_ctx(dst, ArucoQuad { corners }, push_ctx);
         }
+    }
+
+    fn push_corner_offset_variants(
+        dst: &mut ArucoQuads,
+        quad: ArucoQuad,
+        corner_offsets: &[i32],
+        push_ctx: &mut VariantPushContext<'_>,
+    ) {
+        for offset in corner_offsets.iter().map(|value| value.abs()) {
+            if offset == 0 {
+                continue;
+            }
+            let deltas = [
+                (-offset, 0),
+                (offset, 0),
+                (0, -offset),
+                (0, offset),
+                (-offset, -offset),
+                (offset, -offset),
+                (-offset, offset),
+                (offset, offset),
+            ];
+            for corner in 0..4 {
+                for (dx, dy) in deltas {
+                    let mut candidate = quad;
+                    candidate.corners[corner].x = candidate.corners[corner].x.saturating_add(dx);
+                    candidate.corners[corner].y = candidate.corners[corner].y.saturating_add(dy);
+                    push_unique_quad_variant_with_ctx(dst, candidate, push_ctx);
+                }
+            }
+        }
+    }
+
+    fn push_module_shape_variants(
+        dst: &mut ArucoQuads,
+        quad: ArucoQuad,
+        scales_x100: &[i32],
+        aspects_x100: &[i32],
+        skews_x100: &[i32],
+        yskews_x100: &[i32],
+        push_ctx: &mut VariantPushContext<'_>,
+    ) {
+        if scales_x100.is_empty()
+            || aspects_x100.is_empty()
+            || skews_x100.is_empty()
+            || yskews_x100.is_empty()
+        {
+            return;
+        }
+        for scale_x100 in scales_x100.iter().copied() {
+            for aspect_x100 in aspects_x100.iter().copied() {
+                for skew_x100 in skews_x100.iter().copied() {
+                    for yskew_x100 in yskews_x100.iter().copied() {
+                        if variant_push_exhausted(push_ctx) {
+                            return;
+                        }
+                        let Some(candidate) =
+                            module_shape_quad(quad, scale_x100, aspect_x100, skew_x100, yskew_x100)
+                        else {
+                            continue;
+                        };
+                        push_unique_quad_variant_with_ctx(dst, candidate, push_ctx);
+                    }
+                }
+            }
+        }
+    }
+
+    fn module_shape_quad(
+        quad: ArucoQuad,
+        scale_x100: i32,
+        aspect_x100: i32,
+        skew_x100: i32,
+        yskew_x100: i32,
+    ) -> Option<ArucoQuad> {
+        if scale_x100 <= 0 || aspect_x100 <= 0 {
+            return None;
+        }
+        let center = quad_center(&quad);
+        let c = quad.corners;
+        let x_axis = (
+            ((c[1].x - c[0].x) + (c[2].x - c[3].x)) as f32 * 0.5,
+            ((c[1].y - c[0].y) + (c[2].y - c[3].y)) as f32 * 0.5,
+        );
+        let y_axis = (
+            ((c[3].x - c[0].x) + (c[2].x - c[1].x)) as f32 * 0.5,
+            ((c[3].y - c[0].y) + (c[2].y - c[1].y)) as f32 * 0.5,
+        );
+        let x_len = (x_axis.0 * x_axis.0 + x_axis.1 * x_axis.1).sqrt();
+        let y_len = (y_axis.0 * y_axis.0 + y_axis.1 * y_axis.1).sqrt();
+        if x_len < 4.0 || y_len < 4.0 {
+            return None;
+        }
+        let x_unit = (x_axis.0 / x_len, x_axis.1 / x_len);
+        let y_unit = (y_axis.0 / y_len, y_axis.1 / y_len);
+        let base_side = (x_len + y_len) * 0.5 * scale_x100 as f32 / 100.0;
+        let width = base_side * aspect_x100 as f32 / 100.0;
+        let height = base_side * 100.0 / aspect_x100 as f32;
+        let half_x = (x_unit.0 * width * 0.5, x_unit.1 * width * 0.5);
+        let half_y = (y_unit.0 * height * 0.5, y_unit.1 * height * 0.5);
+        let x_skew = (
+            x_unit.0 * width * skew_x100 as f32 / 100.0,
+            x_unit.1 * width * skew_x100 as f32 / 100.0,
+        );
+        let y_skew = (
+            y_unit.0 * height * yskew_x100 as f32 / 100.0,
+            y_unit.1 * height * yskew_x100 as f32 / 100.0,
+        );
+        let make_point = |x: f32, y: f32| PointI {
+            x: x.round() as i32,
+            y: y.round() as i32,
+        };
+        Some(ArucoQuad {
+            corners: [
+                make_point(
+                    center.0 - half_x.0 - half_y.0 + x_skew.0 - y_skew.0,
+                    center.1 - half_x.1 - half_y.1 + x_skew.1 - y_skew.1,
+                ),
+                make_point(
+                    center.0 + half_x.0 - half_y.0 + x_skew.0 + y_skew.0,
+                    center.1 + half_x.1 - half_y.1 + x_skew.1 + y_skew.1,
+                ),
+                make_point(
+                    center.0 + half_x.0 + half_y.0 - x_skew.0 + y_skew.0,
+                    center.1 + half_x.1 + half_y.1 - x_skew.1 + y_skew.1,
+                ),
+                make_point(
+                    center.0 - half_x.0 + half_y.0 - x_skew.0 - y_skew.0,
+                    center.1 - half_x.1 + half_y.1 - x_skew.1 - y_skew.1,
+                ),
+            ],
+        })
     }
 
     fn point_add_sub(a: PointI, b: PointI, sub: PointI) -> PointI {
@@ -25751,7 +35621,7 @@ mod fastedge_roi {
         quad: ArucoQuad,
         push_ctx: &mut VariantPushContext<'_>,
     ) {
-        if push_ctx.produced_variants >= push_ctx.max_variants
+        if variant_push_exhausted(push_ctx)
             || !quad_passes_basic_filters(quad)
             || !quad_within_frame_slop(quad, push_ctx.width, push_ctx.height, 8)
         {
@@ -25764,7 +35634,11 @@ mod fastedge_roi {
         if !push_ctx.seen.insert(key) {
             return;
         }
-        push_ctx.produced_variants += 1;
+        if push_ctx.cap_output_variants {
+            push_ctx.attempted_variants += 1;
+        } else {
+            push_ctx.produced_variants += 1;
+        }
         if let Some(pregate) = push_ctx.pregate {
             if !predecode_quad_grid_pregate_passes(
                 pregate.data,
@@ -25780,6 +35654,9 @@ mod fastedge_roi {
             ) {
                 return;
             }
+        }
+        if push_ctx.cap_output_variants {
+            push_ctx.produced_variants += 1;
         }
         dst.items.push(quad);
     }
