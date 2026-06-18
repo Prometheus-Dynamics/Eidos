@@ -1,1 +1,0 @@
-det=1330 matched=1330 missed=8 suspects=0 targets=1338 hams={0: 1330} ignored_frame_clipped_targets=35 ignored_frame_clipped_detections=35

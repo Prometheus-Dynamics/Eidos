@@ -435,6 +435,14 @@ impl ContourFinder {
             }
         }
 
+        if self.config.external_only {
+            return self.trace_suzuki_abe_ccomp_prepared_u8_external_only(
+                padded_width,
+                width,
+                height,
+            );
+        }
+
         self.suzuki_nbd_to_contour.clear();
         self.suzuki_border_parent_nbd.clear();
         self.suzuki_border_is_hole.clear();
@@ -527,10 +535,28 @@ impl ContourFinder {
         let padded_width = width + 2;
         let padded_height = height + 2;
         let padded_pixels = padded_width * padded_height;
-        self.suzuki_labels_u8.resize(padded_pixels, 0);
-        self.suzuki_labels_u8.fill(0);
+        if self.suzuki_labels_u8.len() < padded_pixels {
+            self.suzuki_labels_u8.resize(padded_pixels, 0);
+        }
         self.suzuki_u8_row_states.resize(height, SUZUKI_ROW_EMPTY);
         self.suzuki_u8_row_states.fill(SUZUKI_ROW_EMPTY);
+        static COMPACT_SPARSE_CLEAR: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let sparse_clear = *COMPACT_SPARSE_CLEAR.get_or_init(|| {
+            std::env::var("CONTOUR_COMPACT_SPARSE_CLEAR")
+                .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
+                .unwrap_or(false)
+        });
+        if sparse_clear {
+            self.suzuki_labels_u8[..padded_width].fill(0);
+            self.suzuki_labels_u8[(padded_height - 1) * padded_width..padded_pixels].fill(0);
+            for y in 0..height {
+                let row_base = (y + 1) * padded_width;
+                self.suzuki_labels_u8[row_base] = 0;
+                self.suzuki_labels_u8[row_base + width + 1] = 0;
+            }
+        } else {
+            self.suzuki_labels_u8[..padded_pixels].fill(0);
+        }
 
         let roi_x0 = roi.x as usize;
         let roi_y0 = roi.y as usize;
@@ -557,6 +583,12 @@ impl ContourFinder {
                 let first = row_runs.partition_point(|run| run.end_x as usize <= roi_x0);
                 let last = first
                     + row_runs[first..].partition_point(|run| (run.start_x as usize) < roi_x1);
+                if sparse_clear
+                    && first < last
+                    && self.suzuki_u8_row_states[dst_y] == SUZUKI_ROW_EMPTY
+                {
+                    self.suzuki_labels_u8[row_base..row_base + width].fill(0);
+                }
                 for run in &row_runs[first..last] {
                     let run_x0 = run.start_x as usize;
                     let run_x1 = run.end_x as usize;
@@ -579,6 +611,21 @@ impl ContourFinder {
                 };
             }
         }
+        if sparse_clear {
+            for y in 0..height {
+                if self.suzuki_u8_row_states[y] != SUZUKI_ROW_EMPTY {
+                    continue;
+                }
+                let previous_nonempty =
+                    y > 0 && self.suzuki_u8_row_states[y - 1] != SUZUKI_ROW_EMPTY;
+                let next_nonempty =
+                    y + 1 < height && self.suzuki_u8_row_states[y + 1] != SUZUKI_ROW_EMPTY;
+                if previous_nonempty || next_nonempty {
+                    let row_base = (y + 1) * padded_width + 1;
+                    self.suzuki_labels_u8[row_base..row_base + width].fill(0);
+                }
+            }
+        }
 
         if self
             .suzuki_u8_row_states
@@ -587,6 +634,14 @@ impl ContourFinder {
         {
             self.trace_all_foreground_frame_contour(width, height);
             return false;
+        }
+
+        if self.config.external_only {
+            return self.trace_suzuki_abe_ccomp_prepared_u8_external_only(
+                padded_width,
+                width,
+                height,
+            );
         }
 
         self.suzuki_nbd_to_contour.clear();
@@ -612,8 +667,10 @@ impl ContourFinder {
         let width = roi.width as usize;
         let height = roi.height as usize;
         let pixels = width.saturating_mul(height);
-        self.suzuki_labels_i16.resize(pixels, 0);
-        self.suzuki_labels_i16.fill(0);
+        if self.suzuki_labels_i16.len() < pixels {
+            self.suzuki_labels_i16.resize(pixels, 0);
+        }
+        self.suzuki_labels_i16[..pixels].fill(0);
         self.suzuki_u8_row_states.resize(height, SUZUKI_ROW_EMPTY);
         self.suzuki_u8_row_states.fill(SUZUKI_ROW_EMPTY);
 
@@ -1045,7 +1102,15 @@ impl ContourFinder {
                 return true;
             }
             *nbd += 1;
-            self.trace_suzuki_abe_ccomp_border_u8(padded_width, 1, y, 0, y, *nbd as u8, false, 1);
+            self.trace_suzuki_abe_ccomp_external_border_u8(
+                padded_width,
+                1,
+                y,
+                0,
+                y,
+                *nbd as u8,
+                false,
+            );
         }
 
         let run_end = width;
@@ -1059,7 +1124,7 @@ impl ContourFinder {
                 return true;
             }
             *nbd += 1;
-            self.trace_suzuki_abe_ccomp_border_u8(
+            self.trace_suzuki_abe_ccomp_external_border_u8(
                 padded_width,
                 run_end,
                 y,
@@ -1067,11 +1132,74 @@ impl ContourFinder {
                 y,
                 *nbd as u8,
                 true,
-                1,
             );
         }
 
         false
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn trace_suzuki_abe_ccomp_external_border_u8(
+        &mut self,
+        padded_width: usize,
+        start_x: usize,
+        start_y: usize,
+        neighbor_x: usize,
+        neighbor_y: usize,
+        nbd: u8,
+        is_hole: bool,
+    ) {
+        if is_hole {
+            let point_count = trace_suzuki_abe_border_u8_mark_only(
+                &mut self.suzuki_labels_u8,
+                padded_width,
+                start_x,
+                start_y,
+                neighbor_x,
+                neighbor_y,
+                nbd,
+            );
+            self.record_suzuki_border_trace(point_count);
+            return;
+        }
+
+        let contour = if self.config.approximation == ContourApproximationMode::ChainApproxSimple {
+            trace_suzuki_abe_border_u8::<true>(
+                &mut self.suzuki_labels_u8,
+                &mut self.point_buffers,
+                self.config.roi_offset,
+                padded_width,
+                start_x,
+                start_y,
+                neighbor_x,
+                neighbor_y,
+                nbd,
+            )
+        } else {
+            trace_suzuki_abe_border_u8::<false>(
+                &mut self.suzuki_labels_u8,
+                &mut self.point_buffers,
+                self.config.roi_offset,
+                padded_width,
+                start_x,
+                start_y,
+                neighbor_x,
+                neighbor_y,
+                nbd,
+            )
+        };
+        self.record_suzuki_border_trace(contour.points.len());
+        if contour.points.is_empty() {
+            return;
+        }
+        if self.push_external_contour_if_accepted(contour).is_some() {
+            self.hierarchy.push(ContourHierarchyEntry {
+                parent: None,
+                first_child: None,
+                next_sibling: None,
+                is_hole: false,
+            });
+        }
     }
 
     #[allow(clippy::too_many_arguments)]

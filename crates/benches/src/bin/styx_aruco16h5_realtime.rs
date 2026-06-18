@@ -4,15 +4,15 @@ mod component_prefilter;
 
 use eidos_aruco::{ArucoDetections, ArucoDictionaryKind, ArucoQuads, PointI};
 use eidos_core::{ColorSpace, FourCc, FrameLease, MaskFrame, MediaFormat, Resolution, Rgba8};
+use eidos_detectors::aruco::fastedge;
 use eidos_draw::{DetectionDrawArgs, DetectionDrawer, DrawArgs, DrawConfig, DrawPrimitive};
 use eidos_frame::FrameRoi;
-use fastedge_roi_quad_timing::fastedge_roi;
 use std::{
     error::Error,
     fs,
     io::BufRead,
     path::{Path, PathBuf},
-    sync::mpsc,
+    sync::{Arc, mpsc},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -25,7 +25,7 @@ use styx::prelude::{
 fn main() -> Result<(), Box<dyn Error>> {
     let args = Args::parse()?;
     if args.profile == DetectorProfile::CurrentNoRescue {
-        fastedge_roi::install_live_fastedge_env_defaults();
+        fastedge::install_live_fastedge_env_defaults();
     }
     let selected = select_first_camera(args.width, args.height, args.backend)?;
     let mode = selected.mode.format;
@@ -96,8 +96,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         active_res.height.get() as usize,
         args.dictionary,
     )?;
-    let mut raw_luma =
-        vec![0; (active_res.width.get() as usize).saturating_mul(active_res.height.get() as usize)];
+    let luma_pixels =
+        (active_res.width.get() as usize).saturating_mul(active_res.height.get() as usize);
+    let mut raw_luma_buffers = vec![
+        Arc::<[u8]>::from(vec![0; luma_pixels].into_boxed_slice()),
+        Arc::<[u8]>::from(vec![0; luma_pixels].into_boxed_slice()),
+    ];
+    let mut raw_luma_index = 0usize;
     let mut source_display_frame = None;
     let mut mask_display_frame = None;
     let mut quads_display_frame = None;
@@ -149,15 +154,19 @@ fn main() -> Result<(), Box<dyn Error>> {
                     &frame
                 };
 
-                if let Err(err) = copy_frame_to_luma_raw(detect_frame, &mut raw_luma) {
-                    detect_errors += 1;
-                    eprintln!(
-                        "luma materialize failed for {}: {err}",
-                        detect_frame.meta().format.code
-                    );
-                    continue;
+                {
+                    let raw_luma = Arc::make_mut(&mut raw_luma_buffers[raw_luma_index]);
+                    if let Err(err) = copy_frame_to_luma_raw(detect_frame, raw_luma) {
+                        detect_errors += 1;
+                        eprintln!(
+                            "luma materialize failed for {}: {err}",
+                            detect_frame.meta().format.code
+                        );
+                        continue;
+                    }
                 }
-                let detect_output = match detector.detect_luma(&raw_luma) {
+                let detect_luma = Arc::clone(&raw_luma_buffers[raw_luma_index]);
+                let detect_output = match detector.detect_luma_arc(Arc::clone(&detect_luma)) {
                     Ok(output) => output,
                     Err(err) => {
                         detect_errors += 1;
@@ -182,7 +191,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         active_res.height.get() as usize,
                         capture_frames,
                         saved_frames,
-                        &raw_luma,
+                        detect_luma.as_ref(),
                         &detections,
                     ) {
                         Ok(path) => println!("saved detector frame: {}", path.display()),
@@ -235,6 +244,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     );
                     status_timer = Instant::now();
                 }
+                raw_luma_index ^= 1;
             }
             RecvOutcome::Empty => {
                 skipped_frames += 1;
@@ -356,6 +366,15 @@ impl DetectorProfile {
             Self::LegacyUniversal => "cm5-universal-3000",
         }
     }
+
+    fn detector_label(self) -> &'static str {
+        match self {
+            Self::CurrentNoRescue => "LiveFastedgeDetector::new_current_reviewed",
+            Self::TestedStillFast | Self::LegacyUniversal => {
+                "RealtimeComponentPrefilterDetector::detect_luma"
+            }
+        }
+    }
 }
 
 fn parse_detector_profile(value: &str) -> Result<DetectorProfile, Box<dyn Error>> {
@@ -436,7 +455,7 @@ fn spawn_enter_capture_thread() -> mpsc::Receiver<()> {
 }
 
 enum RealtimeDetector {
-    FastedgeCurrent(fastedge_roi::LiveFastedgeDetector),
+    FastedgeCurrent(fastedge::LiveFastedgeDetector),
     Component(component_prefilter::RealtimeComponentPrefilterDetector),
 }
 
@@ -465,9 +484,7 @@ impl RealtimeDetector {
     ) -> Result<Self, Box<dyn Error>> {
         match profile {
             DetectorProfile::CurrentNoRescue => Ok(Self::FastedgeCurrent(
-                fastedge_roi::LiveFastedgeDetector::new_current_reviewed(
-                    width, height, dictionary,
-                )?,
+                fastedge::LiveFastedgeDetector::new_current_reviewed(width, height, dictionary)?,
             )),
             DetectorProfile::TestedStillFast => Ok(Self::Component(
                 component_prefilter::RealtimeComponentPrefilterDetector::new_tested_still_fast(
@@ -505,6 +522,32 @@ impl RealtimeDetector {
         }
     }
 
+    fn detect_luma_arc(
+        &mut self,
+        raw_luma: Arc<[u8]>,
+    ) -> Result<RealtimeDetectorOutput, Box<dyn Error>> {
+        match self {
+            Self::FastedgeCurrent(detector) => {
+                let output = detector.detect_luma_arc(raw_luma)?;
+                Ok(RealtimeDetectorOutput {
+                    rois: output.rois.to_vec(),
+                    quads: output.quads.clone(),
+                    detections: output.detections.clone(),
+                    timing: output.timing.into(),
+                })
+            }
+            Self::Component(detector) => {
+                let output = detector.detect_luma(raw_luma.as_ref())?;
+                Ok(RealtimeDetectorOutput {
+                    rois: output.rois.to_vec(),
+                    quads: output.quads.clone(),
+                    detections: output.detections.clone(),
+                    timing: output.timing.into(),
+                })
+            }
+        }
+    }
+
     fn materialize_threshold_mask(&mut self) -> Result<&MaskFrame, Box<dyn Error>> {
         match self {
             Self::FastedgeCurrent(detector) => detector.materialize_threshold_mask(),
@@ -513,8 +556,8 @@ impl RealtimeDetector {
     }
 }
 
-impl From<fastedge_roi::LiveFastedgeTiming> for RealtimeTiming {
-    fn from(timing: fastedge_roi::LiveFastedgeTiming) -> Self {
+impl From<fastedge::LiveFastedgeTiming> for RealtimeTiming {
+    fn from(timing: fastedge::LiveFastedgeTiming) -> Self {
         Self {
             total: timing.total,
             mask_prep: timing.mask_prep,
@@ -1412,9 +1455,10 @@ fn save_luma_capture(
     let ids = detection_ids(detections);
     let profile = args.profile.label();
     let raw_runner_profile = args.profile.raw_runner_profile();
+    let detector = args.profile.detector_label();
     let metadata = format!(
         "mode=SINGLE_DETECTOR_PROFILE\n\
-         detector=RealtimeComponentPrefilterDetector::detect_luma\n\
+         detector={detector}\n\
          profile={profile}\n\
          hybrid_wrapper=false\n\
          width={width}\n\
@@ -1428,7 +1472,8 @@ fn save_luma_capture(
          ids={ids}\n\
          raw={}\n\
          pgm={}\n\
-         bench_command=cargo run --release -p eidos-benches --features rayon --bin video_aruco_component_prefilter -- --raw-gray {} --width {width} --height {height} --dictionary {dictionary} --profile {raw_runner_profile} --total-only\n",
+         replay_command=target/release/styx_aruco16h5_realtime --width {width} --height {height} --dictionary {dictionary} --profile {profile}\n\
+         legacy_component_bench_command=cargo run --release -p eidos-benches --features rayon --bin video_aruco_component_prefilter -- --raw-gray {} --width {width} --height {height} --dictionary {dictionary} --profile {raw_runner_profile} --total-only\n",
         detections.items.len(),
         raw_path.display(),
         pgm_path.display(),

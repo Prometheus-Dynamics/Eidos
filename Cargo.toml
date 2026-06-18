@@ -22,7 +22,6 @@ members = [
     "crates/test-fixtures",
     "examples",
 ]
-exclude = ["testing/fastedge_roi_quad_timing"]
 resolver = "3"
 
 [workspace.package]

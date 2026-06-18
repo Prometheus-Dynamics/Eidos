@@ -1,0 +1,923 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  cat <<'USAGE'
+usage: scripts/cm5-fastedge-run.sh [options]
+
+Build, upload, run, and archive CM5 fastedge detector timing cases.
+
+Options:
+  --case NAME:ENV...       Run only the provided case. May be repeated.
+  --extra-case NAME:ENV... Add a case after the defaults. May be repeated.
+  --preset NAME            Built-in case set: current, speed, legacy, none (default: current).
+  --out DIR                Local archive root (default: metrics/cm5-fastedge-runs).
+  --host USER@HOST         CM5 ssh target (default: root@172.31.250.1).
+  --pass PASS              sshpass password (default: root). Empty uses plain ssh.
+  --remote-root DIR        CM5 corpus root containing manifest.csv.
+  --remote-bin PATH        CM5 binary install path (default: /tmp/eidos_detect_image_current).
+  --baseline-csv PATH      Local detections_all.csv to compare every case against.
+                           Use "none" to disable. If omitted, only cases in this
+                           run are compared against the first case.
+  --threads N              RAYON_NUM_THREADS for remote run (default: 2).
+  --repeats N              Repeat each selected case N times in one upload/run (default: 1).
+  --no-build               Skip cross build and upload the existing local binary.
+  --no-upload              Skip binary upload.
+  --allow-fail             Archive failed cases instead of returning a failing exit.
+  --keep-remote            Do not delete the remote run directory after pulling results.
+  --sheet                  Ask runner to write detections_sheet.png for each case.
+  --write-overlays         Ask runner to write per-frame overlays for each case.
+  --trace-profile          Save per-ROI compact trace profile CSVs for each case.
+  -h, --help               Show this help.
+
+Presets:
+  current  Run the current detector with its compiled/default env path.
+  speed    Run current plus the current speed candidates we have been testing.
+  legacy   Run the older broad ablation set.
+  none     Run no defaults; useful with --case/--extra-case only.
+
+Useful examples:
+  scripts/cm5-fastedge-run.sh
+  scripts/cm5-fastedge-run.sh --preset speed --sheet
+  scripts/cm5-fastedge-run.sh --preset speed --repeats 3
+  scripts/cm5-fastedge-run.sh --case base:
+  scripts/cm5-fastedge-run.sh --case 'roi_mode:FASTEDGE_LIVE_ROI_FRONTEND=countgrid-hyst'
+
+Every run is archived under metrics/cm5-fastedge-runs/<run_id> with binary hashes,
+source hashes, dataset hashes, archive hashes, git diffs, device info, remote logs,
+timing CSVs, detection CSVs, and a rerun.sh file.
+USAGE
+}
+
+original_args=("$@")
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$repo_root"
+
+tmp_files=()
+cleanup_tmp_files() {
+  local tmp_file
+  for tmp_file in "${tmp_files[@]}"; do
+    [[ -n "$tmp_file" ]] && rm -f "$tmp_file" || true
+  done
+}
+trap cleanup_tmp_files EXIT
+
+cm5_host="${CM5_HOST:-root@172.31.250.1}"
+cm5_pass="${CM5_PASS:-root}"
+cm5_root="${CM5_ROOT:-/var/lib/helios/eidos-opencv-neon/eidos/stills/local78_20260605}"
+cm5_bin="${CM5_BIN:-/tmp/eidos_detect_image_current}"
+baseline_csv="${CM5_BASELINE_CSV:-auto}"
+out_root="${CM5_OUT_ROOT:-metrics/cm5-fastedge-runs}"
+target="${CM5_TARGET:-aarch64-unknown-linux-gnu}"
+features="${CM5_FEATURES:-neon}"
+threads="${RAYON_NUM_THREADS:-2}"
+preset="${CM5_PRESET:-current}"
+repeats="${CM5_REPEATS:-1}"
+rustflags="${RUSTFLAGS:-}"
+cargo_encoded_rustflags="${CARGO_ENCODED_RUSTFLAGS:-}"
+build=1
+upload=1
+keep_remote=0
+allow_fail=0
+sheet=0
+write_overlays=0
+trace_profile=0
+
+cases=()
+extra_cases=()
+custom_cases=0
+
+speed_env_common="FASTEDGE_LIVE_FUSED_PRIMARY_VARIANTS=1 EIDOS_DETECTION_GUARDED_CORNER_SELECT=0 FASTEDGE_LIVE_APPEND_HULL_FROM_CURRENT=1 TRACE_COMPACT_HULL_ONLY=1 FASTEDGE_LIVE_DISABLE_VARIANT_EXTRA_DECODER=1 FASTEDGE_LIVE_TRACE_ROI_MIN_AREA=128"
+
+preset_cases() {
+  local name="$1"
+  case "$name" in
+    current)
+      printf '%s\n' "current:"
+      ;;
+    speed)
+      printf '%s\n' \
+        "current:" \
+        "best_overlap_seqtrace:${speed_env_common} FASTEDGE_LIVE_TRACE_ROI_SPLIT_SIZE=192 FASTEDGE_LIVE_TRACE_ROI_SPLIT_PAD=0 FASTEDGE_LIVE_PRIMARY_MAX_VARIANTS=4 FASTEDGE_LIVE_PARALLEL_ROI_TRACE=0 FASTEDGE_LIVE_PARALLEL_QUAD_SOURCES=1" \
+        "best_overlap_seqtrace_pregate:${speed_env_common} FASTEDGE_LIVE_TRACE_ROI_SPLIT_SIZE=192 FASTEDGE_LIVE_TRACE_ROI_SPLIT_PAD=0 FASTEDGE_LIVE_PRIMARY_MAX_VARIANTS=4 FASTEDGE_LIVE_PARALLEL_ROI_TRACE=0 FASTEDGE_LIVE_PARALLEL_QUAD_SOURCES=1 FASTEDGE_LIVE_BASE_EXTRA_PREGATE_MIN_DELTA=4 FASTEDGE_LIVE_BASE_EXTRA_PREGATE_MIN_RANGE=6" \
+        "best_split192_cap4_parallel:${speed_env_common} FASTEDGE_LIVE_TRACE_ROI_SPLIT_SIZE=192 FASTEDGE_LIVE_TRACE_ROI_SPLIT_PAD=0 FASTEDGE_LIVE_PRIMARY_MAX_VARIANTS=4 FASTEDGE_LIVE_PARALLEL_ROI_TRACE=1" \
+        "best_split192_cap4:${speed_env_common} FASTEDGE_LIVE_TRACE_ROI_SPLIT_SIZE=192 FASTEDGE_LIVE_TRACE_ROI_SPLIT_PAD=0 FASTEDGE_LIVE_PRIMARY_MAX_VARIANTS=4" \
+        "fast_no_compact_trace:${speed_env_common} FASTEDGE_LIVE_TRACE_ROI_SPLIT_SIZE=256 FASTEDGE_LIVE_TRACE_ROI_SPLIT_PAD=0 FASTEDGE_LIVE_PRIMARY_MAX_VARIANTS=8 FASTEDGE_LIVE_DISABLE_COMPACT_TRACE=1" \
+        "experimental_selective_trace:${speed_env_common} FASTEDGE_LIVE_TRACE_ROI_SPLIT_SIZE=256 FASTEDGE_LIVE_TRACE_ROI_SPLIT_PAD=0 FASTEDGE_LIVE_PRIMARY_MAX_VARIANTS=8 FASTEDGE_LIVE_SELECTIVE_COMPACT_TRACE=1 FASTEDGE_LIVE_SELECTIVE_TRACE_SKIP_COVER_X100=5"
+      ;;
+    legacy)
+      printf '%s\n' \
+        "base:" \
+        "split2_o128:FASTEDGE_LIVE_PARALLEL_ROI_TRACE=1 FASTEDGE_LIVE_PARALLEL_TRACE_SPLITS=2 FASTEDGE_LIVE_PARALLEL_TRACE_OVERLAP=128" \
+        "no_guarded:EIDOS_DETECTION_GUARDED_CORNER_SELECT=0" \
+        "no_edge_no_guarded:EIDOS_DETECTION_EDGE_REFINE=0 EIDOS_DETECTION_GUARDED_CORNER_SELECT=0" \
+        "no_hull:FASTEDGE_APPEND_COMPONENT_HULL_DP_QUADS=0" \
+        "no_boundary:FASTEDGE_APPEND_COMPONENT_BOUNDARY_EXTREMA_QUADS=0" \
+        "no_hull_boundary:FASTEDGE_APPEND_COMPONENT_HULL_DP_QUADS=0 FASTEDGE_APPEND_COMPONENT_BOUNDARY_EXTREMA_QUADS=0"
+      ;;
+    none)
+      ;;
+    *)
+      echo "unknown preset: $name" >&2
+      echo "valid presets: current, speed, legacy, none" >&2
+      exit 2
+      ;;
+  esac
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --case)
+      [[ $# -ge 2 ]] || { echo "missing value for --case" >&2; exit 2; }
+      if [[ "$custom_cases" -eq 0 ]]; then
+        cases=()
+        custom_cases=1
+      fi
+      cases+=("$2")
+      shift 2
+      ;;
+    --extra-case)
+      [[ $# -ge 2 ]] || { echo "missing value for --extra-case" >&2; exit 2; }
+      extra_cases+=("$2")
+      shift 2
+      ;;
+    --preset)
+      [[ $# -ge 2 ]] || { echo "missing value for --preset" >&2; exit 2; }
+      preset="$2"
+      shift 2
+      ;;
+    --out)
+      [[ $# -ge 2 ]] || { echo "missing value for --out" >&2; exit 2; }
+      out_root="$2"
+      shift 2
+      ;;
+    --host)
+      [[ $# -ge 2 ]] || { echo "missing value for --host" >&2; exit 2; }
+      cm5_host="$2"
+      shift 2
+      ;;
+    --pass)
+      [[ $# -ge 2 ]] || { echo "missing value for --pass" >&2; exit 2; }
+      cm5_pass="$2"
+      shift 2
+      ;;
+    --remote-root)
+      [[ $# -ge 2 ]] || { echo "missing value for --remote-root" >&2; exit 2; }
+      cm5_root="$2"
+      shift 2
+      ;;
+    --remote-bin)
+      [[ $# -ge 2 ]] || { echo "missing value for --remote-bin" >&2; exit 2; }
+      cm5_bin="$2"
+      shift 2
+      ;;
+    --baseline-csv)
+      [[ $# -ge 2 ]] || { echo "missing value for --baseline-csv" >&2; exit 2; }
+      baseline_csv="$2"
+      shift 2
+      ;;
+    --threads)
+      [[ $# -ge 2 ]] || { echo "missing value for --threads" >&2; exit 2; }
+      threads="$2"
+      shift 2
+      ;;
+    --repeats)
+      [[ $# -ge 2 ]] || { echo "missing value for --repeats" >&2; exit 2; }
+      repeats="$2"
+      shift 2
+      ;;
+    --no-build)
+      build=0
+      shift
+      ;;
+    --no-upload)
+      upload=0
+      shift
+      ;;
+    --allow-fail)
+      allow_fail=1
+      shift
+      ;;
+    --keep-remote)
+      keep_remote=1
+      shift
+      ;;
+    --sheet)
+      sheet=1
+      shift
+      ;;
+    --write-overlays)
+      write_overlays=1
+      shift
+      ;;
+    --trace-profile)
+      trace_profile=1
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "unknown argument: $1" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+done
+
+if [[ "${#cases[@]}" -eq 0 ]]; then
+  mapfile -t cases < <(preset_cases "$preset")
+fi
+cases+=("${extra_cases[@]}")
+
+if [[ "$baseline_csv" == "auto" ]]; then
+  baseline_csv=""
+elif [[ "$baseline_csv" == "none" ]]; then
+  baseline_csv=""
+fi
+
+if [[ "${#cases[@]}" -eq 0 ]]; then
+  echo "no cases selected; use --preset current, --preset speed, or at least one --case" >&2
+  exit 2
+fi
+if [[ ! "$repeats" =~ ^[1-9][0-9]*$ ]]; then
+  echo "--repeats must be a positive integer, got: $repeats" >&2
+  exit 2
+fi
+if [[ "$repeats" -gt 1 ]]; then
+  repeated_cases=()
+  for spec in "${cases[@]}"; do
+    name="${spec%%:*}"
+    envs=""
+    if [[ "$spec" == *:* ]]; then
+      envs="${spec#*:}"
+    fi
+    for ((repeat_index = 1; repeat_index <= repeats; repeat_index++)); do
+      repeated_cases+=("$(printf '%s_r%02d:%s' "$name" "$repeat_index" "$envs")")
+    done
+  done
+  cases=("${repeated_cases[@]}")
+fi
+if [[ -n "$baseline_csv" && ! -f "$baseline_csv" ]]; then
+  echo "baseline CSV does not exist: $baseline_csv" >&2
+  exit 2
+fi
+
+need_cmd() {
+  command -v "$1" >/dev/null 2>&1 || {
+    echo "missing required command: $1" >&2
+    exit 127
+  }
+}
+
+need_cmd awk
+need_cmd date
+need_cmd git
+need_cmd mktemp
+need_cmd sha256sum
+need_cmd sort
+need_cmd ssh
+need_cmd tar
+if [[ "$build" -eq 1 ]]; then
+  need_cmd cross
+fi
+if [[ -n "$cm5_pass" ]]; then
+  need_cmd sshpass
+fi
+
+ssh_opts=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR)
+ssh_base=(ssh "${ssh_opts[@]}" "$cm5_host")
+if [[ -n "$cm5_pass" ]]; then
+  ssh_base=(sshpass -p "$cm5_pass" ssh "${ssh_opts[@]}" "$cm5_host")
+fi
+
+target_dir="${CARGO_TARGET_DIR:-target}"
+bin_path="$target_dir/$target/release/eidos_detect_image"
+build_log_tmp="$(mktemp)"
+tmp_files+=("$build_log_tmp")
+
+if [[ "$build" -eq 1 ]]; then
+  {
+    printf 'command='
+    if [[ -n "$rustflags" ]]; then
+      printf 'RUSTFLAGS=%q ' "$rustflags"
+    fi
+    if [[ -n "$cargo_encoded_rustflags" ]]; then
+      printf 'CARGO_ENCODED_RUSTFLAGS=%q ' "$cargo_encoded_rustflags"
+    fi
+    printf '%q ' cross build -p eidos-examples --bin eidos_detect_image --release --target "$target" --features "$features"
+    echo
+    cross build -p eidos-examples --bin eidos_detect_image --release --target "$target" --features "$features"
+  } 2>&1 | tee "$build_log_tmp"
+else
+  {
+    echo "build skipped by --no-build"
+    echo "expected_binary=$bin_path"
+  } > "$build_log_tmp"
+fi
+
+if [[ ! -x "$bin_path" ]]; then
+  echo "missing built binary: $bin_path" >&2
+  exit 1
+fi
+
+git_head="$(git rev-parse HEAD 2>/dev/null || echo unknown)"
+git_short="${git_head:0:12}"
+bin_sha="$(sha256sum "$bin_path" | awk '{print $1}')"
+bin_short="${bin_sha:0:12}"
+stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+
+source_list_raw_tmp="$(mktemp)"
+source_list_tmp="$(mktemp)"
+source_manifest_tmp="$(mktemp)"
+tmp_files+=("$source_list_raw_tmp" "$source_list_tmp" "$source_manifest_tmp")
+git ls-files -z --cached --others --exclude-standard \
+  Cargo.toml Cargo.lock crates examples scripts \
+  | sort -z > "$source_list_raw_tmp"
+while IFS= read -r -d '' source_file; do
+  [[ -f "$source_file" ]] && printf '%s\0' "$source_file"
+done < "$source_list_raw_tmp" > "$source_list_tmp"
+while IFS= read -r -d '' source_file; do
+      [[ -f "$source_file" ]] && sha256sum "$source_file"
+done < "$source_list_tmp" > "$source_manifest_tmp"
+source_tree_sha="$(sha256sum "$source_manifest_tmp" | awk '{print $1}')"
+source_short="${source_tree_sha:0:12}"
+
+run_id="${stamp}_${git_short}_${source_short}_${bin_short}"
+local_dir="$out_root/$run_id"
+remote_dir="/tmp/eidos_cm5_fastedge_${run_id}"
+mkdir -p "$local_dir"
+ln -sfn "$run_id" "$out_root/latest"
+mv "$source_manifest_tmp" "$local_dir/source_files.sha256"
+mv "$build_log_tmp" "$local_dir/build.log"
+tmp_files=("${tmp_files[@]/$source_manifest_tmp}")
+tmp_files=("${tmp_files[@]/$build_log_tmp}")
+printf '%s  source_files.sha256\n' "$source_tree_sha" > "$local_dir/source_tree.sha256"
+tr '\0' '\n' < "$source_list_tmp" > "$local_dir/source_files.txt"
+tar --null -czf "$local_dir/source_snapshot.tar.gz" -T "$source_list_tmp"
+rm -f "$source_list_raw_tmp" "$source_list_tmp"
+tmp_files=("${tmp_files[@]/$source_list_raw_tmp}")
+tmp_files=("${tmp_files[@]/$source_list_tmp}")
+git diff --binary > "$local_dir/git_diff_worktree.patch" || true
+git diff --cached --binary > "$local_dir/git_diff_cached.patch" || true
+git ls-files --others --exclude-standard > "$local_dir/git_untracked_files.txt" || true
+git show --no-patch --format=fuller HEAD > "$local_dir/git_head.txt" 2>/dev/null || true
+
+cases_tsv="$local_dir/cases.tsv"
+: > "$cases_tsv"
+for spec in "${cases[@]}"; do
+  name="${spec%%:*}"
+  envs=""
+  if [[ "$spec" == *:* ]]; then
+    envs="${spec#*:}"
+  fi
+  if [[ -z "$name" || "$name" == "$spec" && "$spec" != *:* ]]; then
+    echo "case must be NAME:ENV..., got: $spec" >&2
+    exit 2
+  fi
+  if [[ ! "$name" =~ ^[A-Za-z0-9_.-]+$ ]]; then
+    echo "case name must be filesystem-safe, got: $name" >&2
+    exit 2
+  fi
+  printf '%s\t%s\n' "$name" "$envs" >> "$cases_tsv"
+done
+
+{
+  echo "run_id=$run_id"
+  echo "utc=$stamp"
+  echo "repo_root=$repo_root"
+  echo "git_head=$git_head"
+  echo "source_tree_sha256=$source_tree_sha"
+  echo "git_dirty_count=$(git status --short | wc -l | tr -d ' ')"
+  echo "target=$target"
+  echo "features=$features"
+  echo "RUSTFLAGS=$rustflags"
+  echo "CARGO_ENCODED_RUSTFLAGS=$cargo_encoded_rustflags"
+  echo "preset=$preset"
+  printf 'argv='
+  printf '%q ' "${original_args[@]}"
+  echo
+  echo "bin_path=$bin_path"
+  echo "bin_sha256=$bin_sha"
+  echo "source_tree_sha256=$source_tree_sha"
+  echo "bin_size_bytes=$(wc -c < "$bin_path" | tr -d ' ')"
+  echo "cm5_host=$cm5_host"
+  echo "cm5_root=$cm5_root"
+  echo "cm5_bin=$cm5_bin"
+  echo "baseline_csv=$baseline_csv"
+  echo "remote_dir=$remote_dir"
+  echo "threads=$threads"
+  echo "repeats=$repeats"
+  echo "case_count=${#cases[@]}"
+  echo "allow_fail=$allow_fail"
+  echo "sheet=$sheet"
+  echo "write_overlays=$write_overlays"
+  echo "trace_profile=$trace_profile"
+  echo
+  echo "[binary_file]"
+  file "$bin_path" 2>/dev/null || true
+  echo
+  echo "[tool_versions]"
+  rustc --version 2>/dev/null || true
+  cargo --version 2>/dev/null || true
+  cross --version 2>/dev/null || true
+  echo
+  echo "[git_status_short]"
+  git status --short
+  echo
+  echo "[git_diff_stat]"
+  git diff --stat
+} > "$local_dir/run_info.txt"
+
+printf '%s  %s\n' "$bin_sha" "$bin_path" > "$local_dir/binary.sha256"
+cp "$bin_path" "$local_dir/eidos_detect_image"
+chmod +x "$local_dir/eidos_detect_image"
+sha256sum "$local_dir/eidos_detect_image" > "$local_dir/archived_binary.sha256"
+{
+  echo "path=$bin_path"
+  echo "archived_path=$local_dir/eidos_detect_image"
+  echo "sha256=$bin_sha"
+  echo "size_bytes=$(wc -c < "$bin_path" | tr -d ' ')"
+  echo "target=$target"
+  echo "features=$features"
+  echo "RUSTFLAGS=$rustflags"
+  echo "CARGO_ENCODED_RUSTFLAGS=$cargo_encoded_rustflags"
+  file "$bin_path" 2>/dev/null || true
+} > "$local_dir/binary_info.txt"
+
+{
+  echo "{"
+  printf '  "run_id": "%s",\n' "$run_id"
+  printf '  "utc": "%s",\n' "$stamp"
+  printf '  "git_head": "%s",\n' "$git_head"
+  printf '  "source_tree_sha256": "%s",\n' "$source_tree_sha"
+  printf '  "binary_sha256": "%s",\n' "$bin_sha"
+  printf '  "target": "%s",\n' "$target"
+  printf '  "features": "%s",\n' "$features"
+  printf '  "rustflags": "%s",\n' "$rustflags"
+  printf '  "cargo_encoded_rustflags": "%s",\n' "$cargo_encoded_rustflags"
+  printf '  "cm5_host": "%s",\n' "$cm5_host"
+  printf '  "cm5_root": "%s",\n' "$cm5_root"
+  printf '  "cm5_bin": "%s",\n' "$cm5_bin"
+  printf '  "baseline_csv": "%s",\n' "$baseline_csv"
+  printf '  "threads": "%s",\n' "$threads"
+  printf '  "repeats": "%s",\n' "$repeats"
+  printf '  "preset": "%s",\n' "$preset"
+  printf '  "allow_fail": %s,\n' "$([[ "$allow_fail" -eq 1 ]] && echo true || echo false)"
+  printf '  "sheet": %s,\n' "$([[ "$sheet" -eq 1 ]] && echo true || echo false)"
+  printf '  "write_overlays": %s,\n' "$([[ "$write_overlays" -eq 1 ]] && echo true || echo false)"
+  printf '  "trace_profile": %s\n' "$([[ "$trace_profile" -eq 1 ]] && echo true || echo false)"
+  echo "}"
+} > "$local_dir/provenance.json"
+
+{
+  echo "CM5 fastedge test run"
+  echo
+  echo "run_id: $run_id"
+  echo "git_head: $git_head"
+  echo "source_tree_sha256: $source_tree_sha"
+  echo "binary_sha256: $bin_sha"
+  echo "target: $target"
+  echo "features: $features"
+  echo "RUSTFLAGS: $rustflags"
+  echo "CARGO_ENCODED_RUSTFLAGS: $cargo_encoded_rustflags"
+  echo "cm5_host: $cm5_host"
+  echo "cm5_root: $cm5_root"
+  echo "rayon_threads: $threads"
+  echo "repeats: $repeats"
+  echo "preset: $preset"
+  echo "case_count: ${#cases[@]}"
+  echo "allow_fail: $allow_fail"
+  echo
+  echo "Important files:"
+  echo "  build.log                    local cross build command and output"
+  echo "  overview.csv                 one-line p95/max summary per case"
+  echo "  SUMMARY.txt                  human-readable run summary and diff status"
+  echo "  cases.tsv                    exact case names and env overrides"
+  echo "  run_info.txt                 local git/build metadata"
+  echo "  binary_info.txt              local binary file metadata"
+  echo "  binary.sha256                local binary hash"
+  echo "  archived_binary.sha256       hash of archived runnable binary copy"
+  echo "  eidos_detect_image           exact local binary that was uploaded and timed"
+  echo "  provenance.json              machine-readable run/build/device inputs"
+  echo "  remote_binary.sha256         remote binary hash that must match local before timing"
+  echo "  source_tree.sha256           hash of source_files.sha256"
+  echo "  source_files.sha256          per-file hash of Cargo/crates/examples/scripts inputs"
+  echo "  source_files.txt             source files included in source hash/snapshot"
+  echo "  source_snapshot.tar.gz       reproducible snapshot of the hashed source inputs"
+  echo "  archive_files.sha256         per-file hash of every saved artifact in this run"
+  echo "  archive_tree.sha256          hash of archive_files.sha256"
+  echo "  git_diff_worktree.patch      unstaged tracked-file diff at run time"
+  echo "  git_diff_cached.patch        staged tracked-file diff at run time"
+  echo "  git_untracked_files.txt      untracked files present at run time"
+  echo "  git_head.txt                 HEAD commit metadata"
+  echo "  remote/device_info.txt       CM5 host, CPU, disk, and remote binary metadata"
+  echo "  remote/dataset_info.txt      CM5 manifest/input image count and hashes"
+  echo "  remote/dataset_files.sha256  sha256 list for manifest.csv and input images"
+  echo "  remote/stage_summary.csv     all case timing_stats.csv rows prefixed with case"
+  echo "  remote/results/<case>/case_info.txt exact remote command/env for the case"
+  echo "  remote/results/<case>/       per-case summary.csv, timing_stats.csv, detections"
+  echo "  remote/results/<case>/trace_profile.csv per-ROI trace profile when --trace-profile is used"
+  echo "  remote/logs/<case>.log       full remote stdout/stderr for each case"
+  echo "  detection_set_compare/       exact label,id set diff and full row diff against the first case"
+  echo "  baseline_compare/            exact label,id set diff and full row diff against --baseline-csv"
+  echo "  rerun.sh                     reproduces this runner invocation"
+} > "$local_dir/MANIFEST.txt"
+
+{
+  echo "#!/usr/bin/env bash"
+  echo "set -euo pipefail"
+  printf 'cd %q\n' "$repo_root"
+  printf 'CM5_HOST=%q CM5_ROOT=%q CM5_BIN=%q CM5_TARGET=%q CM5_FEATURES=%q CM5_BASELINE_CSV=%q RAYON_NUM_THREADS=%q RUSTFLAGS=%q CARGO_ENCODED_RUSTFLAGS=%q %q' \
+    "$cm5_host" "$cm5_root" "$cm5_bin" "$target" "$features" "$baseline_csv" "$threads" "$rustflags" "$cargo_encoded_rustflags" "scripts/cm5-fastedge-run.sh"
+  for arg in "${original_args[@]}"; do
+    printf ' %q' "$arg"
+  done
+  echo
+} > "$local_dir/rerun.sh"
+chmod +x "$local_dir/rerun.sh"
+
+echo "run_dir=$local_dir"
+echo "bin_sha256=$bin_sha"
+
+remote_bin_q="$(printf '%q' "$cm5_bin")"
+remote_dir_q="$(printf '%q' "$remote_dir")"
+remote_root_q="$(printf '%q' "$cm5_root")"
+
+"${ssh_base[@]}" "rm -rf $remote_dir_q && mkdir -p $remote_dir_q/results $remote_dir_q/logs"
+"${ssh_base[@]}" "cat > $remote_dir_q/cases.tsv" < "$cases_tsv"
+
+if [[ "$upload" -eq 1 ]]; then
+  "${ssh_base[@]}" "cat > ${remote_bin_q}.new && chmod +x ${remote_bin_q}.new && mv ${remote_bin_q}.new $remote_bin_q" < "$bin_path"
+fi
+
+remote_bin_sha="$("${ssh_base[@]}" "sha256sum $remote_bin_q" | awk '{print $1}')"
+printf '%s  %s\n' "$remote_bin_sha" "$cm5_host:$cm5_bin" > "$local_dir/remote_binary.sha256"
+if [[ "$remote_bin_sha" != "$bin_sha" ]]; then
+  {
+    echo "remote binary hash mismatch"
+    echo "local:  $bin_sha  $bin_path"
+    echo "remote: $remote_bin_sha  $cm5_host:$cm5_bin"
+    echo "Refusing to run because timing would not correspond to this build."
+  } >&2
+  exit 1
+fi
+
+runner_flags=()
+if [[ "$sheet" -eq 1 ]]; then
+  runner_flags+=(--sheet)
+fi
+if [[ "$write_overlays" -eq 1 ]]; then
+  runner_flags+=(--write-overlays)
+fi
+
+remote_script="$local_dir/remote_run.sh"
+cat > "$remote_script" <<'REMOTE_SCRIPT'
+#!/usr/bin/env bash
+set -euo pipefail
+
+remote_dir="$1"
+cm5_root="$2"
+cm5_bin="$3"
+threads="$4"
+trace_profile="$5"
+shift 5
+runner_flags=("$@")
+
+if [[ ! -x "$cm5_bin" ]]; then
+  echo "remote binary is missing or not executable: $cm5_bin" >&2
+  exit 1
+fi
+if [[ ! -f "$cm5_root/manifest.csv" ]]; then
+  echo "remote manifest is missing: $cm5_root/manifest.csv" >&2
+  exit 1
+fi
+
+{
+  echo "utc=$(date -u +%Y%m%dT%H%M%SZ)"
+  echo "hostname=$(hostname 2>/dev/null || true)"
+  echo "uname=$(uname -a 2>/dev/null || true)"
+  echo "arch=$(uname -m 2>/dev/null || true)"
+  echo "cm5_root=$cm5_root"
+  echo "cm5_bin=$cm5_bin"
+  echo "threads=$threads"
+  echo
+  echo "[df]"
+  df -h / /tmp 2>/dev/null || true
+  echo
+  echo "[binary]"
+  sha256sum "$cm5_bin" 2>/dev/null || true
+  ls -l "$cm5_bin" 2>/dev/null || true
+  command -v file >/dev/null 2>&1 && file "$cm5_bin" || true
+  echo
+  echo "[cpu]"
+  command -v lscpu >/dev/null 2>&1 && lscpu || sed -n '1,120p' /proc/cpuinfo 2>/dev/null || true
+} > "$remote_dir/device_info.txt"
+
+{
+  echo "cm5_root=$cm5_root"
+  echo "manifest=$cm5_root/manifest.csv"
+  echo "manifest_sha256=$(sha256sum "$cm5_root/manifest.csv" 2>/dev/null | awk '{print $1}')"
+  echo "manifest_rows=$(awk 'END { print NR + 0 }' "$cm5_root/manifest.csv" 2>/dev/null)"
+  echo "input_file_count=$(find "$cm5_root" -maxdepth 1 -type f \
+    \( -name 'manifest.csv' -o -name '*.png' -o -name '*.jpg' -o -name '*.jpeg' -o -name '*.bmp' -o -name '*.pgm' -o -name '*.ppm' \) \
+    | wc -l | tr -d ' ')"
+} > "$remote_dir/dataset_info.txt"
+
+find "$cm5_root" -maxdepth 1 -type f \
+  \( -name 'manifest.csv' -o -name '*.png' -o -name '*.jpg' -o -name '*.jpeg' -o -name '*.bmp' -o -name '*.pgm' -o -name '*.ppm' \) \
+  -print0 \
+  | sort -z \
+  | xargs -0 sha256sum > "$remote_dir/dataset_files.sha256"
+
+overview="$remote_dir/remote_overview.csv"
+stage_summary="$remote_dir/stage_summary.csv"
+echo "case,status,detections,trace_roi_avg,trace_roi_max,detect_avg_ms,detect_p50_ms,detect_p90_ms,detect_p95_ms,detect_p99_ms,detect_max_ms,internal_p95_ms,mask_p95_ms,roi_p95_ms,trace_p95_ms,hull_p95_ms,boundary_p95_ms,decode_p95_ms,post_p95_ms" > "$overview"
+echo "case,stage,avg_ms,p50_ms,p90_ms,p95_ms,p99_ms,max_ms" > "$stage_summary"
+
+stage_stat() {
+  local file="$1"
+  local stage="$2"
+  local col="$3"
+  awk -F, -v stage="$stage" -v col="$col" '$1 == stage { print $col }' "$file"
+}
+
+while IFS=$'\t' read -r name envs; do
+  [[ -n "$name" ]] || continue
+  out="$remote_dir/results/$name"
+  log="$remote_dir/logs/$name.log"
+  rm -rf "$out"
+  mkdir -p "$out"
+  echo "running case=$name env=$envs"
+  env_args=()
+  if [[ -n "${envs:-}" ]]; then
+    # shellcheck disable=SC2206
+    env_args=($envs)
+  fi
+  if [[ "$trace_profile" -eq 1 ]]; then
+    env_args+=("FASTEDGE_LIVE_TRACE_PROFILE_CSV=$out/trace_profile.csv")
+  fi
+  {
+    echo "case=$name"
+    echo "env=$envs"
+    echo "cm5_bin=$cm5_bin"
+    echo "cm5_root=$cm5_root"
+    echo "threads=$threads"
+    echo "runner_flags=${runner_flags[*]}"
+    printf 'command='
+    printf '%q ' env "RAYON_NUM_THREADS=$threads" "${env_args[@]}" "$cm5_bin" \
+      --manifest "$cm5_root/manifest.csv" \
+      --input-dir "$cm5_root" \
+      --output-dir "$out" \
+      "${runner_flags[@]}"
+    echo
+  } > "$out/case_info.txt"
+  set +e
+  {
+    echo "case=$name"
+    echo "env=$envs"
+    echo "start_utc=$(date -u +%Y%m%dT%H%M%SZ)"
+    env RAYON_NUM_THREADS="$threads" "${env_args[@]}" "$cm5_bin" \
+      --manifest "$cm5_root/manifest.csv" \
+      --input-dir "$cm5_root" \
+      --output-dir "$out" \
+      "${runner_flags[@]}"
+    status=$?
+    echo "end_utc=$(date -u +%Y%m%dT%H%M%SZ)"
+    echo "exit_status=$status"
+  } > "$log" 2>&1
+  set -e
+
+  if [[ "$status" -ne 0 || ! -f "$out/summary.csv" || ! -f "$out/timing_stats.csv" ]]; then
+    printf '%s,FAILED,0,0.000,0,,,,,,,,,,,,,,\n' "$name" >> "$overview"
+    continue
+  fi
+
+  det="$(awk -F, 'NR > 1 { s += $5 } END { print s + 0 }' "$out/summary.csv")"
+  trace_roi_avg="$(awk -F, 'NR > 1 { s += $40; n += 1 } END { if (n) printf "%.3f", s / n; else print "0.000" }' "$out/summary.csv")"
+  trace_roi_max="$(awk -F, 'NR > 1 { if ($40 > m) m = $40 } END { print m + 0 }' "$out/summary.csv")"
+  timing="$out/timing_stats.csv"
+  awk -F, -v case_name="$name" 'NR > 1 { print case_name "," $0 }' "$timing" >> "$stage_summary"
+  printf '%s,OK,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s\n' \
+    "$name" "$det" "$trace_roi_avg" "$trace_roi_max" \
+    "$(stage_stat "$timing" detect_wall 2)" \
+    "$(stage_stat "$timing" detect_wall 3)" \
+    "$(stage_stat "$timing" detect_wall 4)" \
+    "$(stage_stat "$timing" detect_wall 5)" \
+    "$(stage_stat "$timing" detect_wall 6)" \
+    "$(stage_stat "$timing" detect_wall 7)" \
+    "$(stage_stat "$timing" internal_total 5)" \
+    "$(stage_stat "$timing" mask_prep 5)" \
+    "$(stage_stat "$timing" roi_quads 5)" \
+    "$(stage_stat "$timing" trace_compact_quads 5)" \
+    "$(stage_stat "$timing" append_hull_dp_quads 5)" \
+    "$(stage_stat "$timing" append_boundary_extrema_quads 5)" \
+    "$(stage_stat "$timing" decode_post 5)" \
+    "$(stage_stat "$timing" final_postprocess 5)" >> "$overview"
+
+  {
+    echo "label,detections,detect_ms,internal_ms,roi_ms,trace_ms,hull_ms,boundary_ms,decode_ms,post_ms"
+    awk -F, 'NR > 1 {
+      printf "%s,%s,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f\n",
+        $1, $5, $6/1000.0, $7/1000.0, $17/1000.0, $18/1000.0,
+        $19/1000.0, $20/1000.0, $25/1000.0, $37/1000.0
+    }' "$out/summary.csv" | sort -t, -k3,3nr | head -11
+  } > "$out/worst_frames.csv"
+done < "$remote_dir/cases.tsv"
+REMOTE_SCRIPT
+
+"${ssh_base[@]}" "bash -s -- $remote_dir_q $remote_root_q $remote_bin_q $(printf '%q' "$threads") $(printf '%q' "$trace_profile") ${runner_flags[*]@Q}" < "$remote_script" | tee "$local_dir/remote_stdout.log"
+
+mkdir -p "$local_dir/remote"
+"${ssh_base[@]}" "tar -C $remote_dir_q -cf - ." | tar -C "$local_dir/remote" -xf -
+
+cp "$local_dir/remote/remote_overview.csv" "$local_dir/overview.csv"
+cp "$local_dir/remote/stage_summary.csv" "$local_dir/stage_summary.csv"
+find "$local_dir/remote/results" -maxdepth 2 -name work_stats.csv -print | while read -r work_stats; do
+  case_name="$(basename "$(dirname "$work_stats")")"
+  cp "$work_stats" "$local_dir/${case_name}_work_stats.csv"
+done
+
+failed_cases_file="$local_dir/failed_cases.txt"
+awk -F, 'NR > 1 && $2 != "OK" { print $1 "," $2 }' "$local_dir/overview.csv" > "$failed_cases_file"
+failed_case_count="$(wc -l < "$failed_cases_file" | tr -d ' ')"
+detection_mismatch_file="$local_dir/detection_mismatch_cases.txt"
+: > "$detection_mismatch_file"
+baseline_mismatch_file="$local_dir/baseline_mismatch_cases.txt"
+: > "$baseline_mismatch_file"
+
+compare_dir="$local_dir/detection_set_compare"
+mkdir -p "$compare_dir/sets"
+baseline_case="$(awk -F $'\t' 'NR == 1 { print $1 }' "$cases_tsv")"
+baseline_set="$compare_dir/sets/${baseline_case}.set"
+if [[ -n "$baseline_case" && -f "$local_dir/remote/results/$baseline_case/detections_all.csv" ]]; then
+  awk -F, 'NR > 1 { print $1 "," $3 }' \
+    "$local_dir/remote/results/$baseline_case/detections_all.csv" \
+    | sort -u > "$baseline_set"
+  baseline_rows="$compare_dir/sets/${baseline_case}.rows"
+  tail -n +2 "$local_dir/remote/results/$baseline_case/detections_all.csv" | sort > "$baseline_rows"
+  echo "case,baseline_case,baseline_rows,case_rows,missing_set_count,extra_set_count,missing_row_count,extra_row_count,missing_items,extra_items" > "$compare_dir/detection_set_diff.csv"
+  while IFS=$'\t' read -r name _envs; do
+    [[ -n "$name" ]] || continue
+    detections_csv="$local_dir/remote/results/$name/detections_all.csv"
+    [[ -f "$detections_csv" ]] || continue
+    case_set="$compare_dir/sets/${name}.set"
+    case_rows_file="$compare_dir/sets/${name}.rows"
+    awk -F, 'NR > 1 { print $1 "," $3 }' "$detections_csv" | sort -u > "$case_set"
+    tail -n +2 "$detections_csv" | sort > "$case_rows_file"
+    missing_file="$compare_dir/${name}_missing_vs_${baseline_case}.txt"
+    extra_file="$compare_dir/${name}_extra_vs_${baseline_case}.txt"
+    missing_rows_file="$compare_dir/${name}_missing_rows_vs_${baseline_case}.txt"
+    extra_rows_file="$compare_dir/${name}_extra_rows_vs_${baseline_case}.txt"
+    comm -23 "$baseline_set" "$case_set" > "$missing_file"
+    comm -13 "$baseline_set" "$case_set" > "$extra_file"
+    comm -23 "$baseline_rows" "$case_rows_file" > "$missing_rows_file"
+    comm -13 "$baseline_rows" "$case_rows_file" > "$extra_rows_file"
+    baseline_row_count="$(wc -l < "$baseline_rows" | tr -d ' ')"
+    case_row_count="$(wc -l < "$case_rows_file" | tr -d ' ')"
+    missing_count="$(wc -l < "$missing_file" | tr -d ' ')"
+    extra_count="$(wc -l < "$extra_file" | tr -d ' ')"
+    missing_row_count="$(wc -l < "$missing_rows_file" | tr -d ' ')"
+    extra_row_count="$(wc -l < "$extra_rows_file" | tr -d ' ')"
+    missing_items="$(paste -sd ';' "$missing_file")"
+    extra_items="$(paste -sd ';' "$extra_file")"
+    printf '%s,%s,%s,%s,%s,%s,%s,%s,"%s","%s"\n' \
+      "$name" "$baseline_case" "$baseline_row_count" "$case_row_count" \
+      "$missing_count" "$extra_count" "$missing_row_count" "$extra_row_count" \
+      "$missing_items" "$extra_items" \
+      >> "$compare_dir/detection_set_diff.csv"
+    if [[ "$name" != "$baseline_case" && ( "$missing_count" -gt 0 || "$extra_count" -gt 0 ) ]]; then
+      printf '%s,missing=%s,extra=%s\n' "$name" "$missing_count" "$extra_count" \
+        >> "$detection_mismatch_file"
+    fi
+  done < "$cases_tsv"
+fi
+detection_mismatch_count="$(wc -l < "$detection_mismatch_file" | tr -d ' ')"
+
+baseline_compare_dir="$local_dir/baseline_compare"
+if [[ -n "$baseline_csv" ]]; then
+  mkdir -p "$baseline_compare_dir/sets"
+  cp "$baseline_csv" "$baseline_compare_dir/baseline_detections_all.csv"
+  baseline_name="$(basename "$baseline_csv")"
+  baseline_set_external="$baseline_compare_dir/sets/baseline.set"
+  baseline_rows_external="$baseline_compare_dir/sets/baseline.rows"
+  awk -F, 'NR > 1 { print $1 "," $3 }' "$baseline_csv" | sort -u > "$baseline_set_external"
+  tail -n +2 "$baseline_csv" | sort > "$baseline_rows_external"
+  echo "case,baseline_csv,baseline_rows,case_rows,missing_set_count,extra_set_count,missing_row_count,extra_row_count,missing_items,extra_items" > "$baseline_compare_dir/detection_set_diff.csv"
+  while IFS=$'\t' read -r name _envs; do
+    [[ -n "$name" ]] || continue
+    detections_csv="$local_dir/remote/results/$name/detections_all.csv"
+    [[ -f "$detections_csv" ]] || continue
+    case_set="$baseline_compare_dir/sets/${name}.set"
+    case_rows_file="$baseline_compare_dir/sets/${name}.rows"
+    awk -F, 'NR > 1 { print $1 "," $3 }' "$detections_csv" | sort -u > "$case_set"
+    tail -n +2 "$detections_csv" | sort > "$case_rows_file"
+    missing_file="$baseline_compare_dir/${name}_missing_vs_baseline.txt"
+    extra_file="$baseline_compare_dir/${name}_extra_vs_baseline.txt"
+    missing_rows_file="$baseline_compare_dir/${name}_missing_rows_vs_baseline.txt"
+    extra_rows_file="$baseline_compare_dir/${name}_extra_rows_vs_baseline.txt"
+    comm -23 "$baseline_set_external" "$case_set" > "$missing_file"
+    comm -13 "$baseline_set_external" "$case_set" > "$extra_file"
+    comm -23 "$baseline_rows_external" "$case_rows_file" > "$missing_rows_file"
+    comm -13 "$baseline_rows_external" "$case_rows_file" > "$extra_rows_file"
+    baseline_row_count="$(wc -l < "$baseline_rows_external" | tr -d ' ')"
+    case_row_count="$(wc -l < "$case_rows_file" | tr -d ' ')"
+    missing_count="$(wc -l < "$missing_file" | tr -d ' ')"
+    extra_count="$(wc -l < "$extra_file" | tr -d ' ')"
+    missing_row_count="$(wc -l < "$missing_rows_file" | tr -d ' ')"
+    extra_row_count="$(wc -l < "$extra_rows_file" | tr -d ' ')"
+    missing_items="$(paste -sd ';' "$missing_file")"
+    extra_items="$(paste -sd ';' "$extra_file")"
+    printf '%s,%s,%s,%s,%s,%s,%s,%s,"%s","%s"\n' \
+      "$name" "$baseline_name" "$baseline_row_count" "$case_row_count" \
+      "$missing_count" "$extra_count" "$missing_row_count" "$extra_row_count" \
+      "$missing_items" "$extra_items" \
+      >> "$baseline_compare_dir/detection_set_diff.csv"
+    if [[ "$missing_count" -gt 0 || "$extra_count" -gt 0 ]]; then
+      printf '%s,missing=%s,extra=%s\n' "$name" "$missing_count" "$extra_count" \
+        >> "$baseline_mismatch_file"
+    fi
+  done < "$cases_tsv"
+fi
+baseline_mismatch_count="$(wc -l < "$baseline_mismatch_file" | tr -d ' ')"
+
+{
+  echo "CM5 fastedge test run"
+  echo
+  echo "saved=$local_dir"
+  echo "latest=$out_root/latest"
+  echo "run_id=$run_id"
+  echo "git_head=$git_head"
+  echo "source_tree_sha256=$source_tree_sha"
+  echo "binary_sha256=$bin_sha"
+  echo "remote_binary_sha256=$remote_bin_sha"
+  echo "cm5_host=$cm5_host"
+  echo "cm5_root=$cm5_root"
+  echo "threads=$threads"
+  echo "repeats=$repeats"
+  echo "failed_case_count=$failed_case_count"
+  echo "detection_mismatch_count=$detection_mismatch_count"
+  echo "baseline_mismatch_count=$baseline_mismatch_count"
+  echo
+  echo "[overview]"
+  cat "$local_dir/overview.csv"
+  if [[ -f "$compare_dir/detection_set_diff.csv" ]]; then
+    echo
+    echo "[detection_set_diff]"
+    cat "$compare_dir/detection_set_diff.csv"
+  fi
+  if [[ -f "$baseline_compare_dir/detection_set_diff.csv" ]]; then
+    echo
+    echo "[baseline_compare]"
+    cat "$baseline_compare_dir/detection_set_diff.csv"
+  fi
+} > "$local_dir/SUMMARY.txt"
+
+archive_manifest_tmp="$(mktemp)"
+tmp_files+=("$archive_manifest_tmp")
+find "$local_dir" -type f \
+  ! -name archive_files.sha256 \
+  ! -name archive_tree.sha256 \
+  -print0 \
+  | sort -z \
+  | xargs -0 sha256sum > "$archive_manifest_tmp"
+archive_tree_sha="$(sha256sum "$archive_manifest_tmp" | awk '{print $1}')"
+mv "$archive_manifest_tmp" "$local_dir/archive_files.sha256"
+tmp_files=("${tmp_files[@]/$archive_manifest_tmp}")
+printf '%s  archive_files.sha256\n' "$archive_tree_sha" > "$local_dir/archive_tree.sha256"
+{
+  echo
+  echo "archive_tree_sha256=$archive_tree_sha"
+  echo "archive_files_sha256=$local_dir/archive_files.sha256"
+} >> "$local_dir/SUMMARY.txt"
+
+if [[ "$keep_remote" -eq 0 ]]; then
+  "${ssh_base[@]}" "rm -rf $remote_dir_q" || true
+fi
+
+echo
+echo "saved=$local_dir"
+echo "latest=$out_root/latest"
+echo "overview=$local_dir/overview.csv"
+echo "stage_summary=$local_dir/stage_summary.csv"
+echo "archive_tree_sha256=$archive_tree_sha"
+cat "$local_dir/overview.csv"
+
+if [[ "$detection_mismatch_count" -gt 0 && "$allow_fail" -eq 0 ]]; then
+  echo "detection_mismatches=$local_dir/detection_mismatch_cases.txt" >&2
+  cat "$detection_mismatch_file" >&2
+  exit 1
+fi
+
+if [[ "$baseline_mismatch_count" -gt 0 && "$allow_fail" -eq 0 ]]; then
+  echo "baseline_mismatches=$local_dir/baseline_mismatch_cases.txt" >&2
+  cat "$baseline_mismatch_file" >&2
+  exit 1
+fi
+
+if [[ "$failed_case_count" -gt 0 && "$allow_fail" -eq 0 ]]; then
+  echo "failed_cases=$local_dir/failed_cases.txt" >&2
+  cat "$failed_cases_file" >&2
+  exit 1
+fi

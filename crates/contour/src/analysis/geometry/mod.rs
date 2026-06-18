@@ -78,12 +78,9 @@ pub fn convex_hull_into(
 ) {
     output.clear();
     scratch.sorted.clear();
-    scratch.sorted.reserve(
-        contour
-            .points
-            .len()
-            .saturating_sub(scratch.sorted.capacity()),
-    );
+    if scratch.sorted.capacity() < contour.points.len() {
+        scratch.sorted.reserve(contour.points.len());
+    }
     scratch.sorted.extend_from_slice(&contour.points);
     scratch
         .sorted
@@ -107,12 +104,9 @@ pub fn convex_hull_into(
     }
 
     scratch.upper.clear();
-    scratch.upper.reserve(
-        scratch
-            .sorted
-            .len()
-            .saturating_sub(scratch.upper.capacity()),
-    );
+    if scratch.upper.capacity() < scratch.sorted.len() {
+        scratch.upper.reserve(scratch.sorted.len());
+    }
     for point in scratch.sorted.iter().rev() {
         while scratch.upper.len() >= 2
             && cross(
@@ -304,7 +298,9 @@ impl ContourQuadExtractor {
             {
                 continue;
             }
-            let candidate = if let Some(config) = self.config.douglas_peucker {
+            let candidate = if contour.points.len() == 4 {
+                quad_candidate(contour)
+            } else if let Some(config) = self.config.douglas_peucker {
                 approximate_quad_douglas_peucker_with_rejection(
                     contour,
                     config,
@@ -319,6 +315,54 @@ impl ContourQuadExtractor {
             }
         }
         Ok(&self.candidates)
+    }
+
+    pub fn for_each_with_measurements_no_report<F>(
+        &mut self,
+        contours: &Contours,
+        measurements: &ContourMeasurements,
+        mut visit: F,
+    ) -> EidosResult<usize>
+    where
+        F: FnMut(QuadCandidate),
+    {
+        if contours.items.len() != measurements.items.len() {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "quad extraction contour measurements must align one-to-one with contours",
+            });
+        }
+        let mut accepted = 0usize;
+        for (contour, measurement) in contours
+            .items
+            .iter()
+            .zip(measurements.items.iter().copied())
+        {
+            if contour.points.len() < self.config.min_points {
+                continue;
+            }
+            if measurement.bounds.width < self.config.min_width
+                || measurement.bounds.height < self.config.min_height
+            {
+                continue;
+            }
+            let candidate = if contour.points.len() == 4 {
+                quad_candidate(contour)
+            } else if let Some(config) = self.config.douglas_peucker {
+                approximate_quad_douglas_peucker_with_rejection(
+                    contour,
+                    config,
+                    &mut self.approximation_scratch,
+                )
+                .candidate
+            } else {
+                quad_candidate(contour)
+            };
+            if let Some(candidate) = candidate {
+                visit(candidate);
+                accepted = accepted.saturating_add(1);
+            }
+        }
+        Ok(accepted)
     }
 
     fn apply_with_measurement_iter(
@@ -358,7 +402,9 @@ impl ContourQuadExtractor {
                 self.last_report.rejected_count = self.last_report.rejected_count.saturating_add(1);
                 continue;
             }
-            let candidate = if let Some(config) = self.config.douglas_peucker {
+            let candidate = if contour.points.len() == 4 {
+                quad_candidate(contour)
+            } else if let Some(config) = self.config.douglas_peucker {
                 let extraction = approximate_quad_douglas_peucker_with_rejection(
                     contour,
                     config,

@@ -67,6 +67,14 @@ impl ContourFinder {
         &self.contour_measurements
     }
 
+    pub fn borders_followed(&self) -> u64 {
+        self.borders_followed
+    }
+
+    pub fn border_pixels_visited(&self) -> u64 {
+        self.border_pixels_visited
+    }
+
     pub fn release_retained_scratch(&mut self) {
         self.labels.release();
         self.queue = Vec::new();

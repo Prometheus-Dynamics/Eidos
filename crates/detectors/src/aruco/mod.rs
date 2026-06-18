@@ -23,6 +23,8 @@ use eidos_mask::{
 };
 use std::time::Duration;
 
+pub mod fastedge;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ArucoDetectorConfig {
     pub dictionary: ArucoDictionaryKind,
@@ -729,15 +731,16 @@ impl CandidateQuadFinder {
         let (contours, measurements) = self.contours.apply_contiguous_rows_with_offset_no_metrics(
             rows_data, stride, width, height, roi_offset,
         )?;
-        let candidates = self
-            .extractor
-            .apply_with_measurements_no_report(contours, measurements)?;
         let start_len = dst.items.len();
-        dst.items.reserve(candidates.items.len());
-        for candidate in &candidates.items {
-            dst.items
-                .push(aruco_quad_from_points(candidate.quad.corners));
-        }
+        dst.items.reserve(contours.items.len());
+        self.extractor.for_each_with_measurements_no_report(
+            contours,
+            measurements,
+            |candidate| {
+                dst.items
+                    .push(aruco_quad_from_points(candidate.quad.corners));
+            },
+        )?;
         Ok(dst.items.len().saturating_sub(start_len))
     }
 
@@ -800,16 +803,136 @@ impl CandidateQuadFinder {
                 args.bands,
                 args.roi,
             )?;
-        let candidates = self
-            .extractor
-            .apply_with_measurements_no_report(contours, measurements)?;
         let start_len = dst.items.len();
-        dst.items.reserve(candidates.items.len());
-        for candidate in &candidates.items {
-            dst.items
-                .push(aruco_quad_from_points(candidate.quad.corners));
-        }
+        dst.items.reserve(contours.items.len());
+        self.extractor.for_each_with_measurements_no_report(
+            contours,
+            measurements,
+            |candidate| {
+                dst.items
+                    .push(aruco_quad_from_points(candidate.quad.corners));
+            },
+        )?;
         Ok(dst.items.len().saturating_sub(start_len))
+    }
+
+    pub fn apply_compact_run_bands_roi_indexed_quads_into_no_metrics<'a, I>(
+        &mut self,
+        args: CandidateQuadFinderCompactRunBandsRoiArgs<'a, I>,
+        roi_index: usize,
+        dst: &mut Vec<(usize, ArucoQuad)>,
+    ) -> EidosResult<usize>
+    where
+        I: Clone + IntoIterator<Item = (usize, &'a CompactRunImage)>,
+    {
+        let (contours, measurements) = self
+            .contours
+            .apply_compact_run_bands_roi_with_offset_no_metrics(
+                args.frame_width,
+                args.frame_height,
+                args.bands,
+                args.roi,
+            )?;
+        let start_len = dst.len();
+        dst.reserve(contours.items.len());
+        self.extractor.for_each_with_measurements_no_report(
+            contours,
+            measurements,
+            |candidate| {
+                dst.push((roi_index, aruco_quad_from_points(candidate.quad.corners)));
+            },
+        )?;
+        Ok(dst.len().saturating_sub(start_len))
+    }
+
+    pub fn apply_compact_run_bands_roi_indexed_quads_i16_into_no_metrics<'a, I>(
+        &mut self,
+        args: CandidateQuadFinderCompactRunBandsRoiArgs<'a, I>,
+        roi_index: usize,
+        dst: &mut Vec<(usize, ArucoQuad)>,
+    ) -> EidosResult<usize>
+    where
+        I: IntoIterator<Item = (usize, &'a CompactRunImage)>,
+    {
+        let (contours, measurements) = self
+            .contours
+            .apply_compact_run_bands_roi_with_offset_i16_no_metrics(
+                args.frame_width,
+                args.frame_height,
+                args.bands,
+                args.roi,
+            )?;
+        let start_len = dst.len();
+        dst.reserve(contours.items.len());
+        self.extractor.for_each_with_measurements_no_report(
+            contours,
+            measurements,
+            |candidate| {
+                dst.push((roi_index, aruco_quad_from_points(candidate.quad.corners)));
+            },
+        )?;
+        Ok(dst.len().saturating_sub(start_len))
+    }
+
+    pub fn apply_compact_run_bands_roi_indexed_quads_into_no_metrics_timed<'a, I>(
+        &mut self,
+        args: CandidateQuadFinderCompactRunBandsRoiArgs<'a, I>,
+        roi_index: usize,
+        dst: &mut Vec<(usize, ArucoQuad)>,
+    ) -> EidosResult<CandidateQuadTiming>
+    where
+        I: Clone + IntoIterator<Item = (usize, &'a CompactRunImage)>,
+    {
+        let contour_start = std::time::Instant::now();
+        let (contour_count, points_emitted, extract_ns, quads_added) = {
+            let (contours, measurements) = self
+                .contours
+                .apply_compact_run_bands_roi_with_offset_no_metrics(
+                    args.frame_width,
+                    args.frame_height,
+                    args.bands,
+                    args.roi,
+                )?;
+            let contour_count = contours.items.len();
+            let points_emitted = contours
+                .items
+                .iter()
+                .map(|contour| contour.points.len() as u64)
+                .sum();
+            let extract_start = std::time::Instant::now();
+            let start_len = dst.len();
+            dst.reserve(contours.items.len());
+            self.extractor.for_each_with_measurements_no_report(
+                contours,
+                measurements,
+                |candidate| {
+                    dst.push((roi_index, aruco_quad_from_points(candidate.quad.corners)));
+                },
+            )?;
+            (
+                contour_count,
+                points_emitted,
+                extract_start.elapsed().as_nanos(),
+                dst.len().saturating_sub(start_len),
+            )
+        };
+        let contour_ns = contour_start
+            .elapsed()
+            .as_nanos()
+            .saturating_sub(extract_ns);
+        let border_pixels_visited = self.contours.border_pixels_visited();
+        let borders_followed = self.contours.borders_followed();
+        Ok(CandidateQuadTiming {
+            quads_added,
+            contours: contour_count,
+            borders_followed,
+            border_pixels_visited,
+            points_emitted,
+            contour_ns,
+            label_setup_ns: 0,
+            raster_follow_ns: 0,
+            extract_ns,
+        })
     }
 
     pub fn apply_compact_run_bands_roi_quads_i16_into_no_metrics<'a, I>(
@@ -828,15 +951,16 @@ impl CandidateQuadFinder {
                 args.bands,
                 args.roi,
             )?;
-        let candidates = self
-            .extractor
-            .apply_with_measurements_no_report(contours, measurements)?;
         let start_len = dst.items.len();
-        dst.items.reserve(candidates.items.len());
-        for candidate in &candidates.items {
-            dst.items
-                .push(aruco_quad_from_points(candidate.quad.corners));
-        }
+        dst.items.reserve(contours.items.len());
+        self.extractor.for_each_with_measurements_no_report(
+            contours,
+            measurements,
+            |candidate| {
+                dst.items
+                    .push(aruco_quad_from_points(candidate.quad.corners));
+            },
+        )?;
         Ok(dst.items.len().saturating_sub(start_len))
     }
 

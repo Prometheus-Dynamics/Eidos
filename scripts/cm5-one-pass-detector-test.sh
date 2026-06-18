@@ -1,0 +1,177 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  cat <<'USAGE'
+usage: scripts/cm5-one-pass-detector-test.sh [options] [-- harness-options...]
+
+One command for trusted CM5 detector testing.
+
+This script:
+  1. cross-builds the current aarch64/neon eidos_detect_image binary
+  2. uploads that exact binary to the CM5
+  3. verifies the remote binary sha256 matches the local binary sha256
+  4. runs the selected detector cases over the CM5 still-image manifest
+  5. pulls all timing, detection, hash, binary, source, git, device, and log
+     artifacts back into a local metrics/cm5-fastedge-runs/<run_id> folder
+
+Defaults:
+  host:        root@172.31.250.1
+  password:    root
+  remote data: /var/lib/helios/eidos-opencv-neon/eidos/stills/local78_20260605
+  threads:     2
+  preset:      current
+  repeats:     3
+  output:      metrics/cm5-fastedge-runs/<run_id>
+
+Common options:
+  --current             Run the current detector path. Default.
+  --speed               Run the speed-candidate preset.
+  --case NAME:ENV       Run an explicit case. May be repeated.
+  --extra-case NAME:ENV Add a case after the selected preset. May be repeated.
+  --repeats N           Repeat each case N times. Default: 3.
+  --threads N           Set RAYON_NUM_THREADS. Default: 2.
+  --sheet               Save detections_sheet.png for each case.
+  --overlays            Save per-frame detection overlays.
+  --trace-profile       Save per-ROI compact trace profile CSVs.
+  --baseline PATH       Compare detections to a local detections_all.csv.
+  --no-baseline         Disable baseline comparison.
+  --host USER@HOST      Override CM5 ssh target.
+  --pass PASS           Override sshpass password. Empty uses plain ssh.
+  --remote-root DIR     Override remote still-suite folder containing manifest.csv.
+  --remote-bin PATH     Override remote binary install path.
+  --out DIR             Override local archive root.
+  --no-build            Reuse the existing local cross-built binary.
+  --no-upload           Do not upload; still verify the remote binary hash.
+  --allow-fail          Archive failed cases instead of returning a failing exit.
+  --keep-remote         Leave the remote temp directory on the CM5.
+  --preset NAME         Pass harness preset: current, speed, legacy, none.
+  --help                Show this help.
+
+Everything after "--" is passed through to scripts/cm5-fastedge-run.sh.
+
+Examples:
+  scripts/cm5-one-pass-detector-test.sh
+  scripts/cm5-one-pass-detector-test.sh --sheet --overlays
+  scripts/cm5-one-pass-detector-test.sh --speed --repeats 3
+  scripts/cm5-one-pass-detector-test.sh --case 'trial:FASTEDGE_LIVE_TRACE_DYNAMIC_WORK_ORDER=1'
+  scripts/cm5-one-pass-detector-test.sh --sheet --overlays --trace-profile --repeats 3
+  scripts/cm5-one-pass-detector-test.sh -- --extra-case 'trial2:FASTEDGE_LIVE_PARALLEL_TRACE_TASKS=4'
+
+The saved run folder contains SUMMARY.txt, MANIFEST.txt, build.log,
+provenance.json, binary_info.txt, binary.sha256, remote_binary.sha256,
+source_tree.sha256, source_files.sha256, archive_tree.sha256,
+archive_files.sha256, git diffs, device_info.txt, dataset_info.txt,
+dataset_files.sha256, overview.csv, stage_summary.csv, detections CSVs,
+optional sheets/overlays, remote logs, the exact timed binary, and rerun.sh.
+USAGE
+}
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$repo_root"
+
+harness="scripts/cm5-fastedge-run.sh"
+if [[ ! -x "$harness" ]]; then
+  echo "missing executable harness: $harness" >&2
+  exit 1
+fi
+
+preset=current
+threads="${RAYON_NUM_THREADS:-2}"
+repeats=3
+args=()
+custom_case=0
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --current)
+      preset=current
+      shift
+      ;;
+    --speed)
+      preset=speed
+      shift
+      ;;
+    --case)
+      [[ $# -ge 2 ]] || { echo "missing value for --case" >&2; exit 2; }
+      if [[ "$custom_case" -eq 0 ]]; then
+        preset=none
+        custom_case=1
+      fi
+      args+=(--case "$2")
+      shift 2
+      ;;
+    --extra-case)
+      [[ $# -ge 2 ]] || { echo "missing value for --extra-case" >&2; exit 2; }
+      args+=(--extra-case "$2")
+      shift 2
+      ;;
+    --repeats)
+      [[ $# -ge 2 ]] || { echo "missing value for --repeats" >&2; exit 2; }
+      repeats="$2"
+      shift 2
+      ;;
+    --threads)
+      [[ $# -ge 2 ]] || { echo "missing value for --threads" >&2; exit 2; }
+      threads="$2"
+      shift 2
+      ;;
+    --sheet)
+      args+=(--sheet)
+      shift
+      ;;
+    --overlays|--write-overlays)
+      args+=(--write-overlays)
+      shift
+      ;;
+    --trace-profile)
+      args+=(--trace-profile)
+      shift
+      ;;
+    --baseline)
+      [[ $# -ge 2 ]] || { echo "missing value for --baseline" >&2; exit 2; }
+      args+=(--baseline-csv "$2")
+      shift 2
+      ;;
+    --no-baseline)
+      args+=(--baseline-csv none)
+      shift
+      ;;
+    --host|--pass|--remote-root|--remote-bin|--out)
+      [[ $# -ge 2 ]] || { echo "missing value for $1" >&2; exit 2; }
+      args+=("$1" "$2")
+      shift 2
+      ;;
+    --preset)
+      [[ $# -ge 2 ]] || { echo "missing value for --preset" >&2; exit 2; }
+      preset="$2"
+      shift 2
+      ;;
+    --no-build|--no-upload|--allow-fail|--keep-remote)
+      args+=("$1")
+      shift
+      ;;
+    --help|-h)
+      usage
+      exit 0
+      ;;
+    --)
+      shift
+      args+=("$@")
+      break
+      ;;
+    *)
+      echo "unknown argument: $1" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+done
+
+cmd_args=(--preset "$preset" --threads "$threads" --repeats "$repeats" "${args[@]}")
+
+printf 'running:'
+printf ' %q' "$harness" "${cmd_args[@]}"
+printf '\n'
+
+exec "$harness" "${cmd_args[@]}"

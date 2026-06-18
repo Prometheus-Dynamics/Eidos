@@ -35,13 +35,12 @@ eidos-sampling.workspace = true
 eidos-scratch.workspace = true
 eidos-temporal.workspace = true
 eidos-test-fixtures.workspace = true
-fastedge-roi-quad-timing = { path = "../../testing/fastedge_roi_quad_timing" }
 rayon = { version = "1.11.0", optional = true }
 styx = { workspace = true, features = ["v4l2", "preview-window", "codec-jpeg-decoder"], optional = true }
 
 [features]
 default = []
-styx-realtime = ["dep:styx"]
+styx-realtime = ["dep:styx", "rayon"]
 rayon = [
     "eidos-color/rayon",
     "eidos-contour/rayon",

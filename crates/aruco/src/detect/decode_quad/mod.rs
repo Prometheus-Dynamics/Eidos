@@ -829,30 +829,33 @@ fn decode_quads_into(
         .ok()
         .and_then(|value| value.parse::<usize>().ok())
         .unwrap_or(512);
-    if adaptive_sample_mode
-        && parallel_adaptive_contiguous_supported(sampler.config.sample_mode)
-        && args.quads.items.len() >= parallel_min_quads
+    #[cfg(feature = "rayon")]
     {
-        if let Some(rows) = adaptive_rows.as_ref() {
-            if let Some(data) = rows.contiguous_data() {
-                let data_width = rows.width();
-                let data_height = rows.len();
-                if data_width > 0
-                    && data_height > 0
-                    && data.len() >= data_width.saturating_mul(data_height)
-                {
-                    return decode_quads_into_parallel_adaptive_contiguous(
-                        decoder,
-                        sampler.config,
-                        args.quads,
-                        detections,
-                        report,
-                        width,
-                        height,
-                        data,
-                        data_width,
-                        data_height,
-                    );
+        if adaptive_sample_mode
+            && parallel_adaptive_contiguous_supported(sampler.config.sample_mode)
+            && args.quads.items.len() >= parallel_min_quads
+        {
+            if let Some(rows) = adaptive_rows.as_ref() {
+                if let Some(data) = rows.contiguous_data() {
+                    let data_width = rows.width();
+                    let data_height = rows.len();
+                    if data_width > 0
+                        && data_height > 0
+                        && data.len() >= data_width.saturating_mul(data_height)
+                    {
+                        return decode_quads_into_parallel_adaptive_contiguous(
+                            decoder,
+                            sampler.config,
+                            args.quads,
+                            detections,
+                            report,
+                            width,
+                            height,
+                            data,
+                            data_width,
+                            data_height,
+                        );
+                    }
                 }
             }
         }
@@ -1397,10 +1400,7 @@ fn exact16_lookup_fixed_threshold(
 }
 
 #[inline(always)]
-fn exact16_lookup_minmax_threshold(
-    decoder: &QuadDecoder,
-    values: &[u8],
-) -> Option<DecodedMarker> {
+fn exact16_lookup_minmax_threshold(decoder: &QuadDecoder, values: &[u8]) -> Option<DecodedMarker> {
     let mut min_value = u8::MAX;
     let mut max_value = u8::MIN;
     for value in values.iter().copied() {
@@ -1423,11 +1423,14 @@ fn exact16_lookup_value_sweep(decoder: &QuadDecoder, values: &[u8]) -> Option<De
 
 #[inline(always)]
 fn exact16_lookup_key(decoder: &QuadDecoder, key: u16) -> Option<DecodedMarker> {
-    decoder.exact_hash.lookup(u64::from(key)).map(|entry| DecodedMarker {
-        id: entry.id,
-        rotation: entry.rotation,
-        hamming_distance: 0,
-    })
+    decoder
+        .exact_hash
+        .lookup(u64::from(key))
+        .map(|entry| DecodedMarker {
+            id: entry.id,
+            rotation: entry.rotation,
+            hamming_distance: 0,
+        })
 }
 
 #[inline(always)]
